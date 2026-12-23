@@ -40,13 +40,21 @@ perf. Before rung 6 judges its frame.
 
 
 ## Next
-astra's review of 593f03bb; then main in, CI, counted merge with the named suite, harvest.
+The fix round (94c0d4a5) is verified, MERGE (2026-12-23). Main in, CI, counted merge with the named suite, harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - task/lit-draw 593f03bb, on the reference machine (2676164b, the same but for a test): the actors' share with the beam on a near crowd 4.953 -> 3.770 and 3.772 of 4 ms (criterion 2); unlit night 3.608 -> 3.023, day 3.672 -> 3.184, 256 far off unchanged, the own beam 1.892 -> 0.750. The experiment (criterion 1): the beams' walk 0.973, culling 0.779, overdraw 0.464, all shading 1.090. A rig drew the same frame both ways, 691 frames with no differing pixel (criterion 3). The price: the main thread's frame 4.48 -> 5.44 ms at p99 with the beam, of 8. The bench is flat: culling alone leaves 4.12, and the walk is proved clear for 52 % of the zombies on 0.5 m steps and 33 % on 1 m steps, so uneven ground may still pass 4 ms.
 
+- The fix round, 94c0d4a5 (review: OPEN 4, all four answered), four runs on the reference machine: the actors' share 3.772 and 3.770 with the beam near, 3.177 by day, 1.328 at night, of 4 ms; the frame's CPU p99 at most 5.50 of 8. The boxes, proofs and writes are now a judged system, `actors-upload`, at most 1.80 of 3 ms. `check`, `analysis` and the suite pass (2016).
+- `actors-pump` passed its 3 ms in any frame twice over the rounds, 3.097 (night-near-lit) and 3.242 (near, 4f2b8f3c); the four final runs hold it, at most 2.596. The change does not touch the pump, and single frames of 3.2 to 4.9 ms at 192 to 256 actors were measured before it (L-3JBCEEU4W7AHIAAA, L-3BRX7IV4VTFUCQIC). The cause is not found, and no parent run beside these went over.
+
 ## Harvest
+- [ ] learning: proving the beam's walk clear changes no pixel, but what it saves falls with rough ground: all of the zombies on flat ground, 52 % on 0.5 m steps, 33 % on 1 m steps
+- [ ] learning: a signed voxel index cast to `usize` can wrap into an empty range, which reads as "all open"
+- [ ] backlog: the lit crowd's overdraw (0.464 ms), a cheaper box, and the measure on rough ground
+- [ ] backlog: `Beam::point` subtracts chunks in i32 and overflows in a debug build at extreme chunks
+- [ ] backlog: single frames of `actors-pump` over 3 ms with 256 near, their cause not found
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
