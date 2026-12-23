@@ -32,11 +32,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-Steps 1, 2, 3, 3b, 4 and 6 are on main; 3 and 3b are f6035526, over the bound 3b missed, as the owner said.
-
-1. **Step 5** (PLAN.md): graphs by the column, `GRAPH_UNIT` 16 and `nav_work_per_tick` 4,000. The next code here.
-2. **Step 4b** (PLAN.md), a hunter goes over the edge after its player: its count and its throwaway experiment can run beside step 5; its graph work follows step 5. Three numbers wait on the owner: drive-calls/2026-12-23-over-the-edge of the shelf.
-3. Then 5b, 7, 8 and 9 in PLAN.md's order.
+-
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
@@ -142,6 +138,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - The owner (sheet cliffs-and-words, 2026-12-22): merge-following = merge, so step 3b merges over its missed limit; cliff-behaviour = over-the-edge: a hunting zombie goes over the edge after its player, and takes a way round where that is short. It needs a design and its own measurements.
 - Step 5's fix round (970bd41f, gpc21, the 32 gate seeds): served share cold 0.9498 ±0.0229, routed 0.9924 ±0.0031, each held to 0.9 less two errors. On 16 fixtures no hunt measure is worse than main's (no heading: cold −189 ±48, routed −410 ±60). A changed voxel marks exactly the columns that read it. check, analysis and the suite (2065) pass; tick time on the reference machine not yet measured.
 - Verification of step 5's fix round: four of five closed. The fifth stood for a body whose box ends within a rounding of a voxel's side (radius 0.75099993 m; no shipped body): re-scoped to a margin of half the skin in the reach, with a test seen to fail without it. Builds that start over while chunks come and go are main's behaviour as well: B-NM43KH3SHO6H33ZS.
+- Step 5 on the reference machine (970bd41f, one run; beside it three runs of desk-tick's d2d3d7ac or before, which has main's routes): hunt128.tick.cpu.p99 8.96 ms against 12.3 to 13.4, p95 8.19 against 10.8 to 11.6; hunt32 p99 4.7 against 5.6 to 10.6; r128.concentrated p99 6.7 against 9.3 to 9.9; run p99 8.06 against 11.3 to 11.6. The dearest navigation tick of hunt128 is 3.1 ms against 8.1 to 10.1. No missed tick. Over 8 ms are still hunt128's p95 and p99 and run's p99, by at most 1 ms, and the desk's two figures, which task/desk-tick mends.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
