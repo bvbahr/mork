@@ -2,12 +2,14 @@
 created: 2026-12-08
 ---
 
-# B-5MJ655G37MPYXPNP Perf: a tick of fresh-chunk edits sits near its 8 ms bound on rob1
+# B-5MJ655G37MPYXPNP Perf: the p99 of a tick full of the desk's fresh-chunk edits is unmeasured
 
 ## Why
 The desk's cap of 24 requests a tick (D-6SOY4R5SXJMLFWWL) was sized so a tick of edits that each generate a fresh chunk stays under the 8 ms tick p99, at 7.3 ms on rob1 then. a_tick_full_of_edits_to_fresh_chunks_holds_the_budget (server/tests/world.rs) has since read 2.5 to 8.1 ms over 40 ticks, and one run failed at 8.13 ms. A test that close to its bound flakes, and a real regression hides among the flakes.
 
 ## Notes
+Today (2026-12-23): such a tick has a gate of its own, `world.desk_tick`, 13 ms at p95 and 22 edits a tick (the owner; D-6SOY4R5SXJMLFWWL), and read 10.6 to 11.0 ms on the reference machine. Spawns stay under `world.tick`'s 8 ms. What is open is only the tail: too few full ticks run for a p99. Everything below that names 8 ms, 24 edits or `world.tick` for edits is history.
+
 Perf: the remaining gap is desk tick CPU p99, not the old flake. U-25AUAKLX5ZM3LGZ3 found the 24/23 fixture held: 4.680 ms estimated full tick, 4.914 and 4.964 ms spawn-shape means, p95 5.695 ms over 36 ticks. Measure enough full desk ticks for p99 alongside the prescribed mean-based estimate; neither means nor short-phase p95 establish the tail.
 
 History. Merged from B-F6MSKIKCY23PY5YI and B-JSYFN2YQEJG2PN7A's desk-cap bullet.
