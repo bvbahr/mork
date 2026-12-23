@@ -2119,6 +2119,10 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
         return;
     }
     if (look_field_on()) {
+        /* In play the field is as MORK_LOOK_FIELD says; the lab's asks say it otherwise. */
+        if (look.field.corner_count == 0 && !look_lab_on()) {
+            take_field(getenv("MORK_LOOK_FIELD"));
+        }
         if (look.field_new) {
             map_field();
             upload_columns();
