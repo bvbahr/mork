@@ -17,3 +17,4 @@ A step stops a body only at the faces it newly enters, so one that already overl
 - A mob already in a block as it goes from the full tier to the reduced one in the air falls on, as in the full tier.
 - Seen by a probe at e1195fcf (task/tiers-walk) that was not kept.
 - held: the owner says whether a block laid in a near body holds it
+- Asked on the sheet drive-calls/2026-12-23-walk-and-bash (block-in-near-zombie).
