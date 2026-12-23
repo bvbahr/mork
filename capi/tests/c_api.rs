@@ -32,15 +32,16 @@ use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
     mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view,
     mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest,
-    mork_core_check_light, mork_core_chunk, mork_core_connect, mork_core_content, mork_core_content_footprint,
-    mork_core_content_load, mork_core_content_release, mork_core_content_seed, mork_core_crowd_stand,
-    mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_decline_join_for_actors,
+    mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_connect, mork_core_content,
+    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_content_seed,
+    mork_core_crowd_stand, mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_decline_join_for_actors,
     mork_core_decline_join_for_view_distance, mork_core_disconnect, mork_core_footprint, mork_core_forget_server,
-    mork_core_init, mork_core_join, mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken,
-    mork_core_load_settings, mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump,
-    mork_core_send_input, mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_shutdown,
-    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
-    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_init, mork_core_join, mork_core_keep_view_settings, mork_core_known_servers, mork_core_light_slots,
+    mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui, mork_core_look_from,
+    mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end,
+    mork_core_session_plan, mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust,
+    mork_core_unwant_chunk, mork_core_view, mork_core_view_settings_fault, mork_core_walk, mork_core_walk_report,
+    mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -68,6 +69,8 @@ use mork_core::replica::{
 };
 use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
+use mork_core::view_choice::{MorkViewSetting, VIEW_SETTINGS, ViewChoice};
+use mork_core::world::ChunkPos;
 use mork_test_support::Scratch;
 use mork_test_support::wall::HangGuard;
 use tokio::runtime::{Builder, Runtime};
@@ -95,7 +98,7 @@ fn announcement() -> MorkAnnouncement {
 /// A player of their own for a test that joins a server: a key, and the pins it is asked to
 /// write, in a folder removed after the test.
 struct Player {
-    _folder: Scratch,
+    folder: Scratch,
     dir: CString,
 }
 
@@ -103,7 +106,7 @@ impl Player {
     fn new() -> Self {
         let folder = Scratch::new("c_api-player");
         let dir = CString::new(folder.path().to_str().expect("a temporary folder's path is text")).expect("no NUL");
-        Self { _folder: folder, dir }
+        Self { folder, dir }
     }
 }
 
@@ -813,7 +816,7 @@ fn the_session_plan_writes_on_success_only() {
 }
 
 /// A call of the session API from where it must be an error, as `(what, result)`.
-fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 6] {
+fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static str, MorkResult); 7] {
     let mut chunk = MorkChunk { version: 0, hash: 0, voxels: null() };
     // SAFETY: the handle is live or one the API gives an error for; the pointers are valid or null
     // as each call allows.
@@ -823,7 +826,8 @@ fn session_calls(core: *mut MorkCore, block: *mut u8, len: usize) -> [(&'static 
             ("end", mork_core_session_end(core)),
             ("want", mork_core_want_chunk(core, 0, 0, 0)),
             ("unwant", mork_core_unwant_chunk(core, 0, 0, 0)),
-            ("look", mork_core_look_from(core, 0, 0, 0, MorkViewDistance::cube(0))),
+            ("look", mork_core_look_from(core, 0, 0, 0)),
+            ("choose", mork_core_choose_view(core, MorkViewSetting::Fog as u32, 0)),
             ("chunk", mork_core_chunk(core, 0, 0, 0, &raw mut chunk)),
         ]
     }
@@ -889,10 +893,12 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     let spare = Block::of(&MorkFootprint { bytes: 64, alignment: 64 });
     assert_eq!(begin_in(spare.0, spare.1.size()), MorkResult::BadState, "no session is planned yet");
     // The player's view distance until a session opens.
-    assert_eq!(view().view_distance_m, config().view_distance_m);
+    let offers = config().view_offers;
+    let default = ViewChoice::default_of(&offers).view_in(ViewChoice::default_of(&offers).distance);
+    assert_eq!(view().view_distance_m, default);
     let plan = session_plan(core, Some(&tuning()), Some(&LIMITS)).expect("a session that fits");
     let session = Block::of(&plan.footprint);
-    assert_eq!(view().view_distance_m, config().view_distance_m, "a plan alone changes nothing in use");
+    assert_eq!(view().view_distance_m, default, "a plan alone changes nothing in use");
     // A block that is not as large as planned is the block.
     assert_eq!(begin_in(null_mut(), 0), MorkResult::BadBlock);
     assert_eq!(begin_in(session.0, 8), MorkResult::BadBlock);
@@ -916,14 +922,19 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     };
     assert_eq!(want(0, 1 << 20, 0), MorkResult::BadArgument, "outside the world");
     assert_eq!(want(0, 0, 0), MorkResult::Ok);
-    let look = |radius| {
+    let look = || {
         // SAFETY: the handle is live.
-        unsafe { mork_core_look_from(core, 0, 0, 0, MorkViewDistance::cube(radius)) }
+        unsafe { mork_core_look_from(core, 0, 0, 0) }
     };
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_unwant_chunk(core, 0, 0, 1) }, MorkResult::Ok, "not wanted is let go already");
-    assert_eq!(look(1 << 20), MorkResult::NoRoom, "wider than the session was sized for");
-    assert_eq!(look(0), MorkResult::Ok);
+    assert_eq!(view().world.view_distance_chunks, 0, "it has not looked yet");
+    assert_eq!(look(), MorkResult::Ok);
+    let seen = view().view_chunks;
+    assert_eq!(seen, plan.view_chunks);
+    let reach = |chunks: u32| i32::try_from(chunks).expect("few");
+    let around = ChunkPos::new(0, 0, 0).chunks_in_world_around(reach(seen.horizontal), reach(seen.vertical));
+    assert_eq!(view().world.view_distance_chunks, around, "it looks as far as the view distance in use");
     let mut chunk = MorkChunk { version: 7, hash: 7, voxels: null() };
     assert_eq!(chunk_at(&raw mut chunk), MorkResult::NotHeld);
     assert_eq!((chunk.version, chunk.hash), (7, 7), "an error writes nothing");
@@ -937,6 +948,98 @@ fn a_session_is_begun_held_and_ended_through_the_c_api() {
     until("the block to come back", &|view| view.session == MorkSessionState::Absent);
     assert_eq!(view().view_distance_m, plan.view, "the view distance in use stays after the session");
     assert_eq!(begin(core, &session), MorkResult::Ok, "the block is reusable once Absent");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// The player's view settings file is read by init, which says of a damaged one why, and written by the keep: only
+/// when the choice is not what it holds, and a write that fails is its own result with the file and the reason.
+#[test]
+fn the_view_settings_file_is_read_at_init_and_kept_through_the_c_api() {
+    let server = StubServer::start();
+    let player = Player::new();
+    let file = player.folder.path().join(VIEW_SETTINGS);
+    std::fs::write(&file, "nonsense\n").expect("written");
+    let said = |why: &[c_char]| {
+        // SAFETY: the core ends what it writes with a NUL inside the buffer.
+        unsafe { CStr::from_ptr(why.as_ptr()) }.to_str().expect("text").to_owned()
+    };
+    let fault = |core| {
+        let mut why = [c_char::from(1_i8); 512];
+        // SAFETY: the buffer is as long as said.
+        let result = unsafe { mork_core_view_settings_fault(core, why.as_mut_ptr(), why.len()) };
+        (result, if result == MorkResult::Ok { said(&why) } else { String::new() })
+    };
+    let keep = |core| {
+        let (mut wrote, mut why) = (7_u8, [c_char::from(1_i8); 512]);
+        // SAFETY: both are valid for writes, `why` of the length said.
+        let result = unsafe { mork_core_keep_view_settings(core, &raw mut wrote, why.as_mut_ptr(), why.len()) };
+        (result, wrote, said(&why))
+    };
+
+    let process_block = Block::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let (result, why) = fault(core);
+    assert_eq!(result, MorkResult::Ok);
+    assert!(why.starts_with(&format!("{}: ", file.display())), "{why}");
+    assert_eq!(keep(core), (MorkResult::Ok, 1, String::new()), "a damaged file is replaced");
+    assert_eq!(keep(core), (MorkResult::Ok, 0, String::new()));
+    // SAFETY: the handle is live; a null pointer is an error.
+    let no_wrote = unsafe { mork_core_keep_view_settings(core, null_mut(), null_mut(), 0) };
+    assert_eq!(no_wrote, MorkResult::BadArgument);
+    assert_eq!(keep(null_mut()), (MorkResult::BadArgument, 7, String::new()), "an error writes no `wrote`");
+    assert_eq!(fault(null_mut()).0, MorkResult::BadArgument);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+
+    // A choice kept: the offers' first view distance, which the next core shows before any session.
+    let offers = config().view_offers;
+    let nearest = offers.distances().next().expect("offered");
+    let coarse = offers.coarse()[0];
+    let text = format!(
+        "view-distance-m {} {}\ncoarse {} {}\nfog-start {}\n",
+        nearest.horizontal_m,
+        nearest.vertical_m,
+        coarse[0],
+        coarse[1],
+        offers.fog_starts()[0]
+    );
+    std::fs::write(&file, &text).expect("written");
+    let process_block = Block::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    assert_eq!(fault(core), (MorkResult::Ok, String::new()));
+    // SAFETY: the live core's view, read at once.
+    let view = unsafe { &*mork_core_view(core) };
+    assert_eq!((view.choices.distance, view.choices.coarse, view.choices.fog), (0, 0, 0));
+    assert_eq!(view.view_distance_m.horizontal, nearest.horizontal_m);
+    assert_eq!(view.choices.distance_count, offers.distance_count);
+    assert_eq!(keep(core), (MorkResult::Ok, 0, String::new()));
+
+    // In a session, a code no setting has and a place past a list are the caller's error.
+    let _content = hold_content(core);
+    server.join(core);
+    let plan = session_plan(core, Some(&tuning()), Some(&LIMITS)).expect("a session that fits");
+    let session = Block::of(&plan.footprint);
+    assert_eq!(begin(core, &session), MorkResult::Ok);
+    let choose = |setting, choice| {
+        // SAFETY: the handle is live.
+        unsafe { mork_core_choose_view(core, setting, choice) }
+    };
+    assert_eq!(choose(3, 0), MorkResult::BadArgument);
+    assert_eq!(choose(MorkViewSetting::Fog as u32, offers.fog_count), MorkResult::BadArgument);
+    assert_eq!(choose(MorkViewSetting::Fog as u32, 0), MorkResult::Ok);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+
+    // A folder where the file belongs: it neither reads nor takes a rename.
+    std::fs::remove_file(&file).expect("removed");
+    std::fs::create_dir_all(file.join("in-the-way")).expect("made");
+    let process_block = Block::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    assert_ne!(fault(core).1, "");
+    let (result, wrote, why) = keep(core);
+    assert_eq!((result, wrote), (MorkResult::ViewSettingsUnwritten, 7));
+    assert!(why.starts_with(&format!("{}: ", file.display())), "{why}");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

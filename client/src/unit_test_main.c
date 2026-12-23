@@ -11,7 +11,7 @@ int main(void)
     visit_log_checks();
     admission_checks();
     kit_keys_checks();
-    devtools_keys_checks();
+    panels_checks();
     figures_checks();
     mouse_checks();
     press_hold_checks();
@@ -24,5 +24,6 @@ int main(void)
     budget_checks();
     sky_checks();
     gpu_errors_checks();
+    visit_checks();
     return check_summary("unit-test", "");
 }

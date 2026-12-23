@@ -81,6 +81,28 @@ local VIEW_CAUSES: {[types.ViewCause]: Text} = {
 local TOP = {0.5, 0}
 local BELOW_TOP = {0, 16}
 
+-- The view settings pane, in the middle of the screen: a row of toggles a setting, the player's choice on.
+local VIEW_SETTINGS = words("mork.ui:view_settings")
+local VIEW_DISTANCE = words("mork.ui:view_distance")
+local VIEW_COARSE = words("mork.ui:view_coarse")
+local VIEW_FOG = words("mork.ui:view_fog")
+local VIEW_OFFER = words("mork.ui:view_offer")
+local VIEW_OFFER_REJOIN = words("mork.ui:view_offer_rejoin")
+local COARSE_OFFER = words("mork.ui:coarse_offer")
+local FOG_OFFER = words("mork.ui:fog_offer")
+local VIEW_DENIED: {[types.ViewCause]: Text} = {
+    server = words("mork.ui:view_denied_server"),
+    memory = words("mork.ui:view_denied_memory"),
+    gpu = words("mork.ui:view_denied_gpu"),
+}
+local VIEW_REJOIN_MARK = words("mork.ui:view_rejoin_mark")
+local VIEW_REJOIN_OWED = words("mork.ui:view_rejoin_owed")
+local REJOINING = words("mork.ui:rejoining")
+local SETTINGS_TROUBLES: {[types.SettingsCause]: Text} = {
+    unread = words("mork.ui:settings_unread"),
+    unwritten = words("mork.ui:settings_unwritten"),
+}
+
 -- Every screen is the one window, so a screen that follows another stands where it stood.
 local function titled(title: Text, children: {Node | false}): Node
     return {tag = "window", id = "join", title = title, anchor = MIDDLE, size = {WIDTH, 0}, children = children}
@@ -138,10 +160,56 @@ local function devtools(panel: types.Devtools): Node
     return {tag = "window", id = "devtools", title = DEVTOOLS, anchor = CORNER, offset = INSET, children = children}
 end
 
-local function shortened(notice: types.ViewNotice): Node
-    local line = fill(VIEW_CAUSES[notice.cause], notice.horizontal, notice.vertical)
-    return {tag = "window", id = "view-notice", title = VIEW_TITLE, anchor = TOP, offset = BELOW_TOP,
-        size = {WIDTH, 0}, children = {text(line)}}
+local function offer_toggle(label: Text, on: boolean, usable: boolean, setting: "distance" | "coarse" | "fog",
+    place: number): Node
+    return {
+        tag = "toggle", label = label, on = on, disabled = not usable,
+        onClick = {verb = "view_settings", setting = setting, choice = place},
+    }
+end
+
+-- Each setting under its name, its offers side by side; under the view distances, why each that cannot be picked
+-- cannot. Every node keeps its place, as a toggle's id is its place, so that the keys stay on it across a choice.
+local function view_settings(pane: types.ViewSettings): Node
+    local distances: {Node | false} = {}
+    local denied: {Node | false} = {}
+    local marked = false
+    for i, offer in pane.distances do
+        marked = marked or offer.rejoins
+        local label = fill(if offer.rejoins then VIEW_OFFER_REJOIN else VIEW_OFFER, offer.horizontal, offer.vertical)
+        distances[i] = offer_toggle(label, offer.on, offer.usable, "distance", i)
+        denied[i] = if offer.why then text(fill(VIEW_DENIED[offer.why], offer.horizontal, offer.vertical)) else false
+    end
+    local coarse: {Node | false} = {}
+    for i, offer in pane.coarse do
+        coarse[i] = offer_toggle(fill(COARSE_OFFER, offer.near, offer.far), offer.on, true, "coarse", i)
+    end
+    local fog: {Node | false} = {}
+    for i, offer in pane.fog do
+        fog[i] = offer_toggle(fill(FOG_OFFER, offer.from), offer.on, true, "fog", i)
+    end
+    -- The reasons go last, as their number varies, and so would move what followed them.
+    local children: {Node | false} = {
+        {tag = "text", text = VIEW_DISTANCE}, {tag = "row", children = distances},
+        {tag = "text", text = VIEW_COARSE}, {tag = "row", children = coarse},
+        {tag = "text", text = VIEW_FOG}, {tag = "row", children = fog},
+        if marked then text(VIEW_REJOIN_MARK) else false,
+        if pane.rejoinOwed then text(VIEW_REJOIN_OWED) else false,
+    }
+    for i, line in denied do
+        children[8 + i] = line
+    end
+    return {tag = "window", id = "view-settings", title = VIEW_SETTINGS, anchor = MIDDLE, children = children}
+end
+
+-- What is told for a while: what keeps the view distance short, and what went wrong with its file.
+local function noticed(vm: ViewModel): Node
+    local view, settings = vm.viewNotice, vm.settingsNotice
+    return {tag = "window", id = "view-notice", title = if view then VIEW_TITLE else VIEW_SETTINGS, anchor = TOP, offset = BELOW_TOP,
+        size = {WIDTH, 0}, children = {
+            if view then text(fill(VIEW_CAUSES[view.cause], view.horizontal, view.vertical)) else false,
+            if settings then text(fill(SETTINGS_TROUBLES[settings.cause], settings.why)) else false,
+        }}
 end
 
 local function ui(vm: ViewModel): types.Screen
@@ -157,7 +225,10 @@ local function ui(vm: ViewModel): types.Screen
     end
     local server = text(vm.address)
     if vm.stage == "connecting" then
-        return window({{tag = "text", text = fill(CONNECTING, vm.address)}})
+        return window({
+            {tag = "text", text = fill(CONNECTING, vm.address)},
+            if vm.rejoining then text(REJOINING) else false,
+        })
     elseif vm.stage == "declined" then
         return ended({text(fill(DECLINED, vm.address)), if vm.reason then text(vm.reason) else false})
     elseif vm.stage == "failed" then
@@ -199,17 +270,18 @@ local function ui(vm: ViewModel): types.Screen
         return window({server, text(REPLACED), SPACE, QUIT_BUTTON})
     elseif vm.stage == "other-content" then
         return window({server, text(OTHER_CONTENT), SPACE, QUIT_BUTTON})
-    elseif vm.viewNotice then
-        -- The devtools panel first, so that it keeps its place among the windows as the notice goes.
-        if vm.devtools then
-            local windows: types.Windows = {devtools(vm.devtools), shortened(vm.viewNotice)}
+    end
+    -- A panel first, so that it keeps its place among the windows as the notice goes.
+    local panel: Node? = if vm.viewSettings then view_settings(vm.viewSettings)
+        elseif vm.devtools then devtools(vm.devtools) else nil
+    if vm.viewNotice or vm.settingsNotice then
+        if panel then
+            local windows: types.Windows = {panel, noticed(vm)}
             return windows
         end
-        return shortened(vm.viewNotice)
-    elseif vm.devtools then
-        return devtools(vm.devtools)
+        return noticed(vm)
     end
-    return false
+    return panel or false
 end
 
 local script: types.Script = {ui = ui}

@@ -53,8 +53,10 @@ typedef struct Options {
        `<stage>-<step>-<key>.png`, as each of those steps presses its button or key: what the
        screen shows before the step acts on it; nullptr for none. */
     const char *ui_shots_dir;
-    /* Frames each of those buttons is left up before it is pressed, so that a run measures the UI
-       with a screen up as long as it asks. */
+    /* Frames each of those buttons is left up, and each of those keys waits, before it is pressed, so that a run
+       measures the UI with a screen up, or lets the world come in, as long as it asks. A step ending
+       `@FRAMES` waits that many instead, and the step `stand` presses nothing and lets the `--hold` keys
+       go. */
     uint32_t ui_hold_frames;
     /* Server ticks between the blocks the client breaks, and between those it places, by itself at
        what its player looks at: the scenarios play the player's part with them, the windowed

@@ -104,6 +104,13 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   `controls.devtools_key` and `devtools` (`content/local/client.ts`). The playtest set has the panel off and grants
   nobody: a server says `devtools grant <word>` among its start lines, a client `client: build <id>, devtools <on|off>`,
   and `mise run bundle --content playtest` ships it.
+- **The view settings.** F8 opens and closes the view pane while you play, and Escape closes it too; arrows, Tab,
+  Space and Enter navigate it. It sets how far you see, where the coarser steps begin and where the fog starts, from
+  the options the content offers. A change shows at once within the view distance you joined with. A longer one, marked
+  `*`, is had when you close the pane: the client joins the server again, and you stand where you stood. A distance you
+  cannot have is greyed, with why: the server does not see that far, or there is not enough memory, on the machine or
+  the graphics card. Closing the pane keeps your choice in the `--player` folder for the next start. The key is content,
+  `controls.view_settings_key` (`content/local/client.ts`), as are the offers (`content/local/view_distance.ts`).
 - **Sending a profile back.** Send the file through dert's Drop page, with a note of what you felt and when: the page
   takes a file and a note from the browser. Without `--player` the folder is a hidden one, so paste its path into the
   page's file dialog: `$XDG_DATA_HOME/mork/profiles` on Linux, `~/.local/share/mork/profiles` when that is unset,

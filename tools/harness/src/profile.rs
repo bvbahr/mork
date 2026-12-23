@@ -65,7 +65,9 @@ enum Cause {
     /// work and before the GPU's times arrive in it, so its row is the capture's stall and holds no
     /// GPU time.
     Key,
-    /// A run for play quit: the profile is written after the last frame, so the frame under way is
+    /// The client began to join again: the profile is written where the key's is.
+    Rejoin,
+    /// A run for play quit, or one that had rejoined: the profile is written after the last frame, so the frame under way is
     /// the game's, its CPU and the GPU's times arrived in it counted as in any other; the mark the
     /// writer gives it stalls no other frame. A quit on a failure cuts that frame short before its
     /// `frame` timing ends and before the GPU's times arrive, so a last row that counted no `frame`
@@ -160,6 +162,34 @@ struct Profile {
     gpu_trail: usize,
     cause: Cause,
     frames: Vec<Frame>,
+}
+
+/// Whether the profile a run quit with, `quit`, counts anew from the rejoin that wrote `rejoin`: its
+/// rows begin after that one's end, and every frame and GPU time it sums up is one of its own rows', so
+/// that none of the ending session's is among them, a GPU result that arrived late included.
+pub(crate) fn check_counted_anew(rejoin: &str, quit: &str) -> Result<(), String> {
+    let (rejoin, after) = (Profile::read(rejoin)?, Profile::read(quit)?);
+    if rejoin.cause != Cause::Rejoin || after.cause != Cause::Quit {
+        return Err("the profiles are not a rejoin's and then a quit's".into());
+    }
+    let ended = rejoin.frames.last().ok_or("the rejoin's profile holds no frame")?.start_us;
+    let began = after.frames.first().ok_or("the quit's profile holds no frame")?.start_us;
+    if began <= ended {
+        return Err(format!("the quit's profile begins at {began} us, before the rejoin's ends at {ended} us"));
+    }
+    for name in ["frame-interval", "frame", "gpu"] {
+        let at = place(name);
+        let held: u64 = after.frames.iter().map(|frame| frame.cells[at].count).sum();
+        let summed = quit
+            .lines()
+            .filter_map(|line| timing(line))
+            .find(|(timed, ..)| *timed == name)
+            .map_or(0, |(.., summary)| summary.counted);
+        if summed == 0 || summed != held {
+            return Err(format!("the quit's profile sums up {summed} of {name}, and its frames hold {held}"));
+        }
+    }
+    Ok(())
 }
 
 /// The rows' columns, after the first two, from their line; refused, saying which, for a column the
@@ -259,6 +289,7 @@ impl Profile {
                 "cause" => {
                     cause = Some(match value {
                         "key" => Cause::Key,
+                        "rejoin" => Cause::Rejoin,
                         "quit" => Cause::Quit,
                         _ => return Err(broken(line)),
                     });
@@ -334,9 +365,10 @@ impl Profile {
     /// Whether the last row is a frame under way that did not reach its GPU's times: a key's always,
     /// a quit's when it counted no `frame`, the quit a failure's (`Cause`).
     fn cut_short(&self) -> bool {
-        self.frames
-            .last()
-            .is_some_and(|last| last.under_way && (self.cause == Cause::Key || last.cells[place("frame")].count == 0))
+        self.frames.last().is_some_and(|last| {
+            last.under_way
+                && (matches!(self.cause, Cause::Key | Cause::Rejoin) || last.cells[place("frame")].count == 0)
+        })
     }
 
     /// Each timing's usual figure, by place in `TIMINGS`: the median of what it counted in the steady
@@ -618,6 +650,15 @@ mod tests {
         assert!(said.contains("; 2 in which a profile was written, passed over;"), "{said}");
         assert!(said.contains("stood out: 2 frames whose"), "{said}");
         assert!(!said.contains("frame 19 at") && !said.contains("frame 15 at"), "the captures' stalls: {said}");
+    }
+
+    #[test]
+    fn a_rejoins_frame_under_way_is_cut_short_as_a_keys_is() {
+        // Written while the client runs on, so its frame under way is not the game's, whatever it counted.
+        let text = made_up("quit").replacen("cause quit", "cause rejoin", 1);
+        let profile = Profile::read(&text).unwrap();
+        assert_eq!(profile.cause, Cause::Rejoin);
+        assert!(profile.cut_short());
     }
 
     #[test]

@@ -50,7 +50,8 @@ use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
-use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance};
+use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample};
+use mork_core::view_choice::MorkViewSetting;
 use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
@@ -735,7 +736,7 @@ pub unsafe extern "C" fn mork_core_session_plan(
                 return MorkResult::BadArgument;
             };
             let plan = api.session_plan(tuning, limits).map_err(|unplanned| match unplanned {
-                Unplanned::NothingFits(_) => MorkResult::NoRoom,
+                Unplanned::NothingFits(..) => MorkResult::NoRoom,
                 Unplanned::Call(result) => result,
             });
             deliver(out, plan)
@@ -1293,26 +1294,96 @@ pub unsafe extern "C" fn mork_core_unwant_chunk(core: *mut MorkCore, x: i32, y: 
     unsafe { enter(core, |api| api.unwant_chunk(ChunkPos::new(x, y, z))) }
 }
 
-/// Says where the client looks from, the chunk at chunk coordinates (x, y, z), and that it sees
-/// `view_distance` chunks from there. The chunks the session holds follow from then on, a part of
-/// the way each pump: the nearest that are missing are asked for first, and when the session has no
-/// room for one, the chunk farthest outside the view distance is let go. The view's world stats say
-/// how much of it is held. A client that looks from somewhere leaves `mork_core_want_chunk` and
-/// `mork_core_unwant_chunk` alone. `MorkResult_NoRoom` when the session was sized for less.
+/// Says where the client looks from, the chunk at chunk coordinates (x, y, z); it sees the view distance in use
+/// (`MorkView::view_distance_m`) from there. The chunks the session holds follow from then on, a part of the way each
+/// pump: the nearest that are missing are asked for first, and when the session has no room for one, the chunk
+/// farthest outside the view distance is let go. The view's world stats say how much of it is held. A client that
+/// looks from somewhere leaves `mork_core_want_chunk` and `mork_core_unwant_chunk` alone. `MorkResult_BadState`
+/// without an open session; `MorkResult_NoRoom` when the session was sized for less.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`.
-#[must_use = "an error means the view distance was not taken"]
+#[must_use = "an error means the chunks do not follow"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_look_from(
-    core: *mut MorkCore,
-    x: i32,
-    y: i32,
-    z: i32,
-    view_distance: MorkViewDistance,
-) -> MorkResult {
+pub unsafe extern "C" fn mork_core_look_from(core: *mut MorkCore, x: i32, y: i32, z: i32) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
-    unsafe { enter(core, |api| api.look_from(ChunkPos::new(x, y, z), view_distance)) }
+    unsafe { enter(core, |api| api.look_in_use(ChunkPos::new(x, y, z))) }
+}
+
+/// Takes the offer at `choice` of the `MorkViewSetting` `setting` as the player's (`MorkView::choices`), and looks
+/// from where `mork_core_look_from` last said as far as it has the session see. A view distance farther than the
+/// session's is taken and shows once the client has rejoined (`MorkViewChoices::rejoin_owed`).
+/// `MorkResult_BadArgument` for a value no setting has, a place past its list and a view distance that cannot be had;
+/// `MorkResult_BadState` without an open session; `MorkResult_NoRoom` when the session holds less than it was sized
+/// for. The choice is written to the player's folder by `mork_core_keep_view_settings`, not here.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`.
+#[must_use = "an error means the choice was not taken"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_choose_view(core: *mut MorkCore, setting: u32, choice: u32) -> MorkResult {
+    let Some(setting) = MorkViewSetting::from_code(setting) else {
+        return MorkResult::BadArgument;
+    };
+    // SAFETY: the caller guarantees the handle.
+    unsafe { enter(core, |api| api.choose_view(setting, choice)) }
+}
+
+/// Writes the player's choice of view to their folder when it is not what the file there holds, and stores 1 in
+/// `wrote` once written, 0 when there was nothing to write. It writes and syncs on the calling thread: a client calls
+/// it when the player is done choosing. On `MorkResult_ViewSettingsUnwritten` `why` is the file and the system's
+/// reason, NUL-terminated and cut to `why_len`, and the next call tries again; empty otherwise.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `wrote` null or valid for a write; `why` null or valid for
+/// writes of `why_len` bytes.
+#[must_use = "an error means the choice is not kept and `wrote` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_keep_view_settings(
+    core: *mut MorkCore,
+    wrote: *mut u8,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    panic_hook::install();
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
+    if wrote.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, `why`, and `wrote`, which is valid for a write.
+    unsafe {
+        enter(core, |api| {
+            let kept = api.keep_view_settings().map(u8::from).map_err(|error| {
+                explain(why, why_len, &error.why);
+                error.result
+            });
+            deliver(wrote, kept)
+        })
+    }
+}
+
+/// Writes to `why` why the player's view settings file could not be read at init, naming it, NUL-terminated and cut to
+/// `why_len`: the player then has content's default, and the next keep replaces the file. Empty when it could be read.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `why` null or valid for writes of `why_len` bytes.
+#[must_use = "an error means the core is gone or called from the wrong thread"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_view_settings_fault(
+    core: *mut MorkCore,
+    why: *mut c_char,
+    why_len: usize,
+) -> MorkResult {
+    // SAFETY: from the caller.
+    unsafe { explain(why, why_len, "") };
+    // SAFETY: the caller guarantees the handle and `why`.
+    unsafe {
+        enter(core, |api| {
+            explain(why, why_len, api.view_settings_fault());
+            MorkResult::Ok
+        })
+    }
 }
 
 /// Tells the server what the player wants for server tick `tick`: `forward` and `strafe` from -127

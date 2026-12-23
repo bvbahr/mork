@@ -60,6 +60,44 @@ export type ViewNotice = {
     vertical: number,
 }
 
+-- One view distance of the view settings pane, in metres across the ground and up and down: whether it is the
+-- player's choice, whether it can be picked and, when it cannot, what keeps it from them, and whether having it
+-- takes a rejoin.
+export type DistanceOffer = {
+    horizontal: number,
+    vertical: number,
+    on: boolean,
+    usable: boolean,
+    rejoins: boolean,
+    why: ViewCause?,
+}
+-- Where each of two coarser steps begins, and where the fog begins, in metres at the view distance in use.
+export type CoarseOffer = {
+    near: number,
+    far: number,
+    on: boolean,
+}
+export type FogOffer = {
+    from: number,
+    on: boolean,
+}
+
+-- The view settings pane, while the player has it open: the offers of each setting, in content's order, and
+-- whether closing it rejoins the server.
+export type ViewSettings = {
+    distances: {DistanceOffer},
+    coarse: {CoarseOffer},
+    fog: {FogOffer},
+    rejoinOwed: boolean,
+}
+
+-- What went wrong with the file the player's view settings are kept in, and why, as the game says it.
+export type SettingsCause = "unread" | "unwritten"
+export type SettingsNotice = {
+    cause: SettingsCause,
+    why: Text,
+}
+
 export type ViewModel = {
     stage: Stage,
     -- The server being joined, as the player gave it; empty at the stage where the game did not
@@ -86,11 +124,18 @@ export type ViewModel = {
     devtools: Devtools?,
     -- For a while after a join that sees less far than the player asked; nil otherwise.
     viewNotice: ViewNotice?,
+    -- The view settings pane, while the player has it open as they play; nil otherwise.
+    viewSettings: ViewSettings?,
+    -- For a while after the view settings file could not be read or written; nil otherwise.
+    settingsNotice: SettingsNotice?,
+    -- At the connecting stage, set while the player joins again to change their view distance.
+    rejoining: boolean?,
     revision: number,
 }
 
--- A "tool" intent asks for the tool its id names to be switched on or off.
-export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"} | {verb: "known-server"} | {verb: "forget"} | {verb: "back"} | {verb: "tool", tool: string}
+-- A "tool" intent asks for the tool its id names to be switched on or off; a "view_settings" one for the offer at
+-- a place, from 1, in one of the pane's lists to be chosen.
+export type Intent = {verb: "retry"} | {verb: "quit"} | {verb: "trust"} | {verb: "leave"} | {verb: "known-server"} | {verb: "forget"} | {verb: "back"} | {verb: "tool", tool: string} | {verb: "view_settings", setting: "distance" | "coarse" | "fog", choice: number}
 
 -- A point of the screen, from 0 to 1 across and down.
 export type Anchor = {number}

@@ -124,11 +124,10 @@ export function told(zombies: number) {
 
 // The view trial's frame of a view statement: no crowd, so the frame is the terrain's, on a viewpoint that stands
 // over the visit's centre and looks along the horizon.
-export function horizon({ server, client, fog }: ReturnType<typeof viewDistance>) {
+export function horizon({ server, client }: ReturnType<typeof viewDistance>) {
   return trialSet({ name: 'horizon', eye_m: [8, 30, 8], target_m: [8 + 200, 22, 8] }, {
     'server.json': { world: { view_distance: server } },
     'client.json': { world: { actors: 0, view_distance: client } },
-    'view.json': { fog },
   });
 }
 

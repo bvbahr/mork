@@ -855,4 +855,3 @@ Risks:
 - Whether a smaller choice should let chunks past it go at once, rather than keeping them as hysteresis, depends on
   the cull's cost measured above. Keeping them follows D-KFVSEX4SLQPSYIIH's room, and changing that is not in this
   slice.
-- D-VZPQDJVWHHPG62Y5's refs name `client/src/devtools_keys.c`; the rename leaves them for the lead to update on main.

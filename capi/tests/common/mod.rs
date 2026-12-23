@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use std::ptr::null;
 
 use mork_capi::state::MorkConfig;
-use mork_core::content::{ClientContent, Local, MorkRemoteEasing};
+use mork_core::content::{ClientContent, Local, MorkRemoteEasing, MorkViewOffers};
 
 /// The test content pack under the local files every set has (common.ts), which the core's
 /// mechanisms are tested on.
@@ -52,8 +52,7 @@ pub fn config() -> MorkConfig {
         pump: client.pump,
         profiling: client.profiling,
         content_cache_entries: client.content_cache_entries,
-        view_distance_m: client.world.view_distance.default_view(),
-        fog_start: 0.0,
+        view_offers: MorkViewOffers::of(&client.world.view_distance),
         check_pixels: CHECK_PIXELS,
         check_light_exponent: 1.5,
         trust_key: null(),

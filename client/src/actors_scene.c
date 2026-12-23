@@ -74,13 +74,31 @@ void actors_scene_rekind(ActorsScene *scene, const MorkContent *content)
 }
 
 /* The renderer is made to the table the session holds, its slots and its palette row, which only the session's view
-   gives. */
+   gives, and serves every later session, whose table is of the same tuning. */
+static bool make_renderer(ActorsScene *scene, const MorkActorsView *view)
+{
+    if (!scene->started) {
+        if (!actors_render_init(&scene->renderer, scene->core, view->capacity, view->row_floats, scene->lit_as,
+                                scene->check)) {
+            return false;
+        }
+        scene->started = true;
+        return true;
+    }
+    if (view->capacity != scene->renderer.capacity) {
+        fprintf(stderr, "actors: the session holds %" PRIu32 " slots, and the renderer was made for %" PRIu32 "\n",
+                view->capacity, scene->renderer.capacity);
+        return false;
+    }
+    return true;
+}
+
+/* Stands the crowd in the session's table. */
 static bool start(ActorsScene *scene, MorkPosition corner)
 {
     MorkActorsView view = {};
     if (core_failed(mork_core_actors_view(scene->core, &view), "the actors' view")
-        || !actors_render_init(&scene->renderer, scene->core, view.capacity, view.row_floats, scene->lit_as,
-                               scene->check)
+        || !make_renderer(scene, &view)
         || core_failed(scene->crowd_counted
                            ? mork_core_crowd_stand_counts(scene->core, scene->crowd_counts, MORK_MAX_ACTOR_KINDS, &corner,
                                                           &scene->crowd_side)
@@ -90,8 +108,14 @@ static bool start(ActorsScene *scene, MorkPosition corner)
         return false;
     }
     printf("actors: %" PRIu32 " spawned over %.0f m\n", scene->crowd_count, (double)scene->crowd_side);
-    scene->started = true;
+    scene->stood = true;
     return true;
+}
+
+void actors_scene_new_session(ActorsScene *scene)
+{
+    scene->stood = false;
+    scene->composed = false;
 }
 
 void actors_scene_report(const ActorsScene *scene)
@@ -132,7 +156,7 @@ void actors_scene_report(const ActorsScene *scene)
 bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, const MorkPosition *eye,
                          const MorkFirstPersonEye *first_person)
 {
-    if (!scene->started && !start(scene, corner)) {
+    if (!scene->stood && !start(scene, corner)) {
         return false;
     }
     if (core_failed(mork_core_actors_pump(scene->core, dt, eye, first_person), "the actors' pump")) {

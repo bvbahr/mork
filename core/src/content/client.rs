@@ -8,6 +8,7 @@ use super::{
     SharedContent, at_least, between, columns_lighting, held_key, key_code, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::MorkMovementMode;
+use crate::replica::MORK_COARSE_LEVELS;
 use crate::replica::{MorkViewDistance, MorkViewDistanceMetres};
 use crate::session::{CONE_SLOT_RESERVE, MAX_MESH_PAGES, MorkSessionSpec};
 use crate::world::ChunkPos;
@@ -79,13 +80,16 @@ pub struct VisitContent {
 }
 
 /// The most view distances content may offer: a bound of the mechanism, so that what holds them is of one size.
-pub const MAX_VIEW_OFFERS: usize = 8;
+pub const MORK_MAX_VIEW_OFFERS: usize = 8;
 
 /// The most coarse options content may offer, bounded as the view distances are.
-pub const MAX_COARSE_OPTIONS: usize = 4;
+pub const MORK_MAX_COARSE_OPTIONS: usize = 4;
 
 /// Where each step of coarser terrain begins, nearest first, as shares of the view distance on the ground.
-pub type CoarseShares = [f64; COARSE_LEVELS];
+pub type CoarseShares = [f64; MORK_COARSE_LEVELS];
+
+/// The most options content may offer for where the fog begins, bounded as the view distances are.
+pub const MORK_MAX_FOG_OPTIONS: usize = 4;
 
 /// The view distances a player may have: how far the client sees (D-CBCY4M2MH23FPM7A), a box of whole chunks around
 /// the chunk it looks from, and where in it terrain is meshed coarser. Everything the session holds of the world is
@@ -103,13 +107,26 @@ pub struct ViewDistanceContent {
     pub coarse: Vec<CoarseShares>,
     /// The option a player who has chosen none has.
     pub default_coarse: CoarseShares,
+    /// Where the fog may begin, each a share in [0, 1) of the view distance in use on the ground, at which it hides
+    /// everything, so that it shortens and lengthens with what is seen; each farther out than the one before.
+    pub fog_starts: Vec<f32>,
+    /// The option a player who has chosen none has.
+    pub default_fog_start: f32,
 }
 
 impl ViewDistanceContent {
-    /// The one view distance `view`, its coarse steps beginning at `coarse_beyond_m` metres.
-    pub fn held(view: ExtentContent, coarse_beyond_m: [u32; COARSE_LEVELS]) -> Self {
+    /// The one view distance `view`, its coarse steps beginning at `coarse_beyond_m` metres and its fog at the share
+    /// `fog_start`.
+    pub fn held(view: ExtentContent, coarse_beyond_m: [u32; COARSE_LEVELS], fog_start: f32) -> Self {
         let shares = coarse_beyond_m.map(|metres| f64::from(metres) / f64::from(view.horizontal_m));
-        Self { offers: vec![view], default: view, coarse: vec![shares], default_coarse: shares }
+        Self {
+            offers: vec![view],
+            default: view,
+            coarse: vec![shares],
+            default_coarse: shares,
+            fog_starts: vec![fog_start],
+            default_fog_start: fog_start,
+        }
     }
 
     /// `view` with its coarse steps where `shares` of its distance on the ground put them, in whole metres, rounded
@@ -130,8 +147,9 @@ impl ViewDistanceContent {
 
     /// The lists are few and ordered, the defaults are among them, and every share is one.
     fn validate(&self) -> Result<(), String> {
-        between("the view distances of offers", self.offers.len(), 1, MAX_VIEW_OFFERS)?;
-        between("the options of coarse", self.coarse.len(), 1, MAX_COARSE_OPTIONS)?;
+        between("the view distances of offers", self.offers.len(), 1, MORK_MAX_VIEW_OFFERS)?;
+        between("the options of coarse", self.coarse.len(), 1, MORK_MAX_COARSE_OPTIONS)?;
+        between("the options of fog_starts", self.fog_starts.len(), 1, MORK_MAX_FOG_OPTIONS)?;
         for (at, view) in self.offers.iter().enumerate() {
             view.validate().map_err(|why| format!("offers[{at}].{why}"))?;
             at_least("offers[].horizontal_m", view.horizontal_m, MIN_RENDERED_VIEW_METRES)?;
@@ -164,12 +182,25 @@ impl ViewDistanceContent {
                 at + 1
             ));
         }
+        if let Some(at) = self.fog_starts.iter().position(|start| !(0.0..1.0).contains(start)) {
+            return Err(format!(
+                "fog_starts[{at}] {} is a share outside [0, 1): the fog divides by the span between its start and its \
+                 end, the view distance in use",
+                self.fog_starts[at]
+            ));
+        }
+        if let Some(at) = self.fog_starts.windows(2).position(|pair| pair[1] <= pair[0]) {
+            return Err(format!("fog_starts[{}] does not start farther out than the option before", at + 1));
+        }
         if !self.offers.contains(&self.default) {
             let ExtentContent { horizontal_m, vertical_m } = self.default;
             return Err(format!("default, {horizontal_m} m by {vertical_m} m, is not one of offers"));
         }
         if !self.coarse.contains(&self.default_coarse) {
             return Err(format!("default_coarse {:?} is not one of coarse", self.default_coarse));
+        }
+        if !self.fog_starts.contains(&self.default_fog_start) {
+            return Err(format!("default_fog_start {} is not one of fog_starts", self.default_fog_start));
         }
         Ok(())
     }
@@ -237,37 +268,105 @@ pub struct ActorPoseRate {
     pub every: u32,
 }
 
-/// The view distances and coarse steps of content, in a size of their own, for a holder that plans sessions from them
-/// without allocating.
-#[derive(Clone, Copy, Debug)]
-pub struct HeldViews {
-    offers: [ExtentContent; MAX_VIEW_OFFERS],
-    count: usize,
-    /// The view distance and coarse option of the player, content's defaults.
-    pub player: ExtentContent,
-    pub player_coarse: CoarseShares,
-    /// The option a session is sized for, so that every other fits its block.
-    pub finest_coarse: CoarseShares,
+/// A view distance's metres on the ground and up and down, as it crosses the C API (`ExtentContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkExtent {
+    pub horizontal_m: u32,
+    pub vertical_m: u32,
 }
 
-impl HeldViews {
+/// What content offers a player of their view (`ViewDistanceContent`), in a size of its own, for a holder that plans
+/// sessions and keeps a choice without allocating. Each list is in content's order, its first `_count` entries.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkViewOffers {
+    pub distances: [MorkExtent; MORK_MAX_VIEW_OFFERS],
+    pub coarse: [[f64; MORK_COARSE_LEVELS]; MORK_MAX_COARSE_OPTIONS],
+    pub fog_starts: [f32; MORK_MAX_FOG_OPTIONS],
+    pub distance_count: u32,
+    pub coarse_count: u32,
+    pub fog_count: u32,
+    /// The place in each list of the offer a player who has chosen none has.
+    pub default_distance: u32,
+    pub default_coarse: u32,
+    pub default_fog: u32,
+}
+
+impl MorkViewOffers {
     /// What `content`, which has passed the load, offers.
+    #[expect(clippy::float_cmp, reason = "the load holds each default to one of its list's own values")]
     pub fn of(content: &ViewDistanceContent) -> Self {
-        let mut offers = [content.default; MAX_VIEW_OFFERS];
-        offers[..content.offers.len()].copy_from_slice(&content.offers);
-        let finest_coarse = *content.coarse.last().expect("validated as at least one");
-        Self {
-            offers,
-            count: content.offers.len(),
-            player: content.default,
-            player_coarse: content.default_coarse,
-            finest_coarse,
+        let place = |found: Option<usize>| {
+            u32::try_from(found.expect("validated as one of its list")).expect("a list of a few")
+        };
+        let mut offers = Self {
+            distances: [MorkExtent::default(); MORK_MAX_VIEW_OFFERS],
+            coarse: [[0.0; MORK_COARSE_LEVELS]; MORK_MAX_COARSE_OPTIONS],
+            fog_starts: [0.0; MORK_MAX_FOG_OPTIONS],
+            distance_count: u32::try_from(content.offers.len()).expect("a list of a few"),
+            coarse_count: u32::try_from(content.coarse.len()).expect("a list of a few"),
+            fog_count: u32::try_from(content.fog_starts.len()).expect("a list of a few"),
+            default_distance: place(content.offers.iter().position(|offer| *offer == content.default)),
+            default_coarse: place(content.coarse.iter().position(|shares| *shares == content.default_coarse)),
+            default_fog: place(content.fog_starts.iter().position(|start| *start == content.default_fog_start)),
+        };
+        for (to, from) in offers.distances.iter_mut().zip(&content.offers) {
+            *to = MorkExtent { horizontal_m: from.horizontal_m, vertical_m: from.vertical_m };
+        }
+        offers.coarse[..content.coarse.len()].copy_from_slice(&content.coarse);
+        offers.fog_starts[..content.fog_starts.len()].copy_from_slice(&content.fog_starts);
+        offers
+    }
+
+    /// What these offer, as content states it: for counts and default places that `validate` has found in bounds.
+    fn stated(&self) -> ViewDistanceContent {
+        let distances: Vec<_> = self.distances().collect();
+        ViewDistanceContent {
+            default: distances[self.default_distance as usize],
+            offers: distances,
+            coarse: self.coarse().to_vec(),
+            default_coarse: self.coarse()[self.default_coarse as usize],
+            fog_starts: self.fog_starts().to_vec(),
+            default_fog_start: self.fog_starts()[self.default_fog as usize],
         }
     }
 
+    /// Fails with the reason when these, handed back by a caller, are not offers content could state: held to the
+    /// load's own checks.
+    pub fn validate(&self) -> Result<(), String> {
+        let count = |name: &str, count: u32, most: usize| {
+            between(name, count, 1, u32::try_from(most).expect("a list of a few"))
+        };
+        count("distance_count", self.distance_count, MORK_MAX_VIEW_OFFERS)?;
+        count("coarse_count", self.coarse_count, MORK_MAX_COARSE_OPTIONS)?;
+        count("fog_count", self.fog_count, MORK_MAX_FOG_OPTIONS)?;
+        between("default_distance", self.default_distance, 0, self.distance_count - 1)?;
+        between("default_coarse", self.default_coarse, 0, self.coarse_count - 1)?;
+        between("default_fog", self.default_fog, 0, self.fog_count - 1)?;
+        self.stated().validate()
+    }
+
     /// The view distances offered, nearest first.
-    pub fn offers(&self) -> &[ExtentContent] {
-        &self.offers[..self.count]
+    pub fn distances(&self) -> impl DoubleEndedIterator<Item = ExtentContent> + ExactSizeIterator + '_ {
+        self.distances[..self.distance_count as usize]
+            .iter()
+            .map(|&MorkExtent { horizontal_m, vertical_m }| ExtentContent { horizontal_m, vertical_m })
+    }
+
+    /// The coarse options offered, the finest last.
+    pub fn coarse(&self) -> &[CoarseShares] {
+        &self.coarse[..self.coarse_count as usize]
+    }
+
+    /// Where the fog may begin, nearest first.
+    pub fn fog_starts(&self) -> &[f32] {
+        &self.fog_starts[..self.fog_count as usize]
+    }
+
+    /// The option a session is sized for, so that every other fits its block.
+    pub fn finest_coarse(&self) -> CoarseShares {
+        *self.coarse().last().expect("validated as at least one")
     }
 }
 
@@ -559,6 +658,8 @@ pub struct ControlsContent {
     pub profile_key: String,
     /// The key that opens and closes the devtools panel, by name, while `devtools.enabled`.
     pub devtools_key: String,
+    /// The key that opens and closes the view settings pane, by name.
+    pub view_settings_key: String,
     /// How the mouse turns the player while the window holds the pointer.
     pub mouse: MouseContent,
 }
@@ -604,15 +705,21 @@ impl ControlsContent {
         key_code(&self.devtools_key).expect("the content check named only keys")
     }
 
+    /// The code of the key that opens and closes the view settings pane.
+    pub fn view_settings_key_code(&self) -> u32 {
+        key_code(&self.view_settings_key).expect("the content check named only keys")
+    }
+
     /// Every global control key that stays live alongside the devtools panel, by its content field
     /// name and key name: one source for `validate_keys` and `DevtoolsContent::validate`
     /// (D-UHPSJ722ZYLIDYK3). Destructuring without `..` forces any new `ControlsContent` field to
     /// be weighed here.
-    fn global_keys(&self) -> [(&'static str, &str); 3] {
+    fn global_keys(&self) -> [(&'static str, &str); 4] {
         let Self {
             debug_text_key,
             profile_key,
             devtools_key,
+            view_settings_key,
             full_turn_ms: _,
             hold_ms: _,
             place_block: _,
@@ -623,6 +730,7 @@ impl ControlsContent {
             ("controls.debug_text_key", debug_text_key.as_str()),
             ("controls.profile_key", profile_key.as_str()),
             ("controls.devtools_key", devtools_key.as_str()),
+            ("controls.view_settings_key", view_settings_key.as_str()),
         ]
     }
 
@@ -1094,7 +1202,8 @@ mod tests {
             r#"{{"net_threads": 1, "worker_threads": 2, "window": {{"width": {width}, "height": 720}},
                 "visit": {{"ticks": 20, "timeout_ms": 30000, "centre": {centre}}},
                 "world": {{"view_distance": {{"offers": [{view}], "default": {view},
-                                     "coarse": [{shares}], "default_coarse": {shares}}},
+                                     "coarse": [{shares}], "default_coarse": {shares},
+                                     "fog_starts": [0.625], "default_fog_start": 0.625}},
                            "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "crowd_bands": {{"percent": [], "nearest_m": 2, "depth_m": 15, "front_percent": 80, "front_degrees": 90}},
                            "remote_actors": 0,
@@ -1103,6 +1212,7 @@ mod tests {
                 "input_lead_margin_ticks": 0,
                 "controls": {{"full_turn_ms": 2850, "hold_ms": 500, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
                               "debug_text_key": "F3", "profile_key": "F9", "devtools_key": "F12",
+                              "view_settings_key": "F8",
                               "mouse": {{"full_turn_counts": 3600, "invert_pitch": false}}}},
                 "pump": {{"events": 1, "completions": 1, "held_changes": 1, "view_distance_checks": 1, "held_checks": 1,
                           "mesh_checks": 1, "retries": 1}},
@@ -1146,7 +1256,7 @@ mod tests {
         assert_eq!(at(184, [9.0 / 16.0, 3.0 / 4.0]), [104, 138], "103.5 m rounds up");
         assert_eq!(at(100, [0.07, 1.5]), [7, 150], "7.000000000000001 m is 7 m, and a step may start past the view");
         let view = ExtentContent { horizontal_m: 24, vertical_m: 16 };
-        let held = ViewDistanceContent::held(view, [32, 64]);
+        let held = ViewDistanceContent::held(view, [32, 64], 0.5);
         assert_eq!(
             held.default_view(),
             MorkViewDistanceMetres { horizontal: 24, vertical: 16, coarse_beyond: [32, 64] }
@@ -1349,6 +1459,19 @@ mod tests {
         let names = (b'0'..=b'9').chain(b'A'..=b'Z').map(|byte| char::from(byte).to_string());
         let function_keys = (1..=12).map(|number| format!("F{number}"));
         assert!(names.chain(function_keys).all(|name| key_code(&name) != Some(escape)), "no name is Escape's");
+    }
+
+    #[test]
+    fn the_view_settings_key_is_a_key_no_other_control_has() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        assert_eq!(base.controls.view_settings_key_code(), 297, "F8");
+        let keyed = |view_settings_key: &str| {
+            let controls = ControlsContent { view_settings_key: view_settings_key.to_owned(), ..base.controls.clone() };
+            ClientContent { controls, ..base.clone() }.validate()
+        };
+        assert_eq!(keyed("F10"), Ok(()), "a key nothing else has");
+        assert_eq!(keyed("F12"), Err("controls.view_settings_key \"F12\" is controls.devtools_key's already".into()));
+        assert_eq!(keyed("W"), Err("controls.view_settings_key \"W\" is the walk's already".into()));
     }
 
     #[test]
@@ -1648,6 +1771,8 @@ mod tests {
             default: view(128, 96),
             coarse: vec![[0.375, 0.625], [0.5625, 0.75], [0.75, 0.875]],
             default_coarse: [0.5625, 0.75],
+            fog_starts: vec![0.5, 0.625, 0.75],
+            default_fog_start: 0.625,
         }
     }
 
@@ -1704,6 +1829,27 @@ mod tests {
     }
 
     #[test]
+    fn the_fog_starts_are_few_shares_short_of_the_views_end_each_farther_out_with_the_default_among_them() {
+        let starts = |starts: &[f32]| {
+            offered(|views| (views.fog_starts, views.default_fog_start) = (starts.to_vec(), starts[0]))
+        };
+        let none = offered(|views| views.fog_starts.clear()).expect_err("no option");
+        assert!(none.contains("the options of fog_starts 0 is outside 1..=4"), "{none}");
+        assert_eq!(starts(&[0.0, 0.25, 0.5, 1.0 - f32::EPSILON]), Ok(()), "from the camera to just short of the end");
+        assert!(starts(&[0.0, 0.25, 0.5, 0.75, 0.875]).is_err_and(|why| why.contains("5 is outside 1..=4")));
+        for share in [1.0, 1.5, -0.25, f32::NAN, f32::INFINITY] {
+            let why = starts(&[0.5, share]).expect_err("not a share the fog can start at");
+            assert!(why.contains("fog_starts[1]") && why.contains("divides by the span"), "{share}: {why}");
+        }
+        for second in [0.5, 0.25] {
+            let why = starts(&[0.5, second]).expect_err("does not start farther out");
+            assert!(why.contains("fog_starts[1] does not start farther out"), "{why}");
+        }
+        let absent = offered(|views| views.default_fog_start = 0.375).expect_err("not offered");
+        assert!(absent.contains("default_fog_start 0.375 is not one of fog_starts"), "{absent}");
+    }
+
+    #[test]
     fn every_view_distance_offered_is_one_a_session_holds_at_the_finest_coarse_option() {
         let view = |horizontal_m, vertical_m| ExtentContent { horizontal_m, vertical_m };
         // 184 by 96 m is 49 by 49 by 25 chunks with the ring, 192 by 96 m 51 by 51 by 25, past a session's slots.
@@ -1717,6 +1863,8 @@ mod tests {
                 default: view(128, 48),
                 default_coarse: coarse[0],
                 coarse,
+                fog_starts: vec![0.625],
+                default_fog_start: 0.625,
             };
             let world = ClientWorldContent { view_distance, mesh_pages_per_column: [250, 1, 1], ..base.world.clone() };
             ClientContent { world, ..base.clone() }.validate()

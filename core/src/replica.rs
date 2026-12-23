@@ -1095,6 +1095,12 @@ impl Replica {
         Ok(())
     }
 
+    /// Where the client last said it looks from; `None` before it has.
+    #[must_use]
+    pub fn looks_from(&self) -> Option<ChunkPos> {
+        self.within.map(|within| within.centre)
+    }
+
     /// Says where the client looks from, and how many chunks each way it sees: the held volume
     /// follows,
     /// a bounded part of the way each pump. A client that looks from somewhere leaves wanting and

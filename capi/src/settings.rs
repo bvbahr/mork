@@ -8,12 +8,11 @@ use std::path::Path;
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND, MorkDebugText,
-    MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, MouseContent,
+    MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, MorkViewOffers, MouseContent,
     OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::Decline;
-use mork_core::replica::MorkViewDistanceMetres;
 use mork_core::world::light::MAX_LIGHT;
 
 use crate::state::MorkDecline;
@@ -45,6 +44,10 @@ pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
 pub const MORK_VIEWPOINT_NAME_BYTES: usize = 32;
 pub const MORK_COARSE_LEVELS: usize = 2;
+/// The most view distances, coarse options and fog starts content offers (`MorkViewOffers`).
+pub const MORK_MAX_VIEW_OFFERS: usize = 8;
+pub const MORK_MAX_COARSE_OPTIONS: usize = 4;
+pub const MORK_MAX_FOG_OPTIONS: usize = 4;
 pub const MORK_MESH_LEVELS: usize = 3;
 pub const MORK_UI_SCRIPT_BYTES: usize = 65536;
 pub const MORK_UI_SCRIPT_NAME_BYTES: usize = 128;
@@ -91,6 +94,9 @@ const _: () = {
     assert!(MORK_MAX_VIEWPOINTS == mork_core::content::MORK_MAX_VIEWPOINTS);
     assert!(MORK_VIEWPOINT_NAME_BYTES == mork_core::content::MORK_VIEWPOINT_NAME_BYTES);
     assert!(MORK_COARSE_LEVELS == mork_core::replica::MORK_COARSE_LEVELS);
+    assert!(MORK_MAX_VIEW_OFFERS == mork_core::content::MORK_MAX_VIEW_OFFERS);
+    assert!(MORK_MAX_COARSE_OPTIONS == mork_core::content::MORK_MAX_COARSE_OPTIONS);
+    assert!(MORK_MAX_FOG_OPTIONS == mork_core::content::MORK_MAX_FOG_OPTIONS);
     assert!(MORK_MESH_LEVELS == mork_core::replica::MORK_MESH_LEVELS);
     assert!(MORK_BUILD_ID_BYTES == mork_core::identity::MORK_BUILD_ID_BYTES);
     assert!(MORK_TEXT_BYTES == mork_core::content::MORK_TEXT_BYTES);
@@ -217,6 +223,8 @@ pub struct MorkSettings {
     pub profile_key: u32,
     /// The key code that opens and closes the devtools panel, held to the same rules.
     pub devtools_key: u32,
+    /// The key that opens and closes the view settings pane.
+    pub view_settings_key: u32,
     pub devtools: MorkDevtools,
     /// The selected language for the UI script: pairs of NUL-terminated strings (id, words),
     /// then an empty id. The content check bounds the whole table, including that final NUL.
@@ -231,9 +239,8 @@ pub struct MorkSettings {
     /// The chunk a visit looks from first, in chunk coordinates, around which the content check has made sure
     /// every view distance offered lies inside the world.
     pub visit_centre: [i32; 3],
-    /// The view distance the player asks for, at its coarse option: `MorkConfig::view_distance_m`, the one in use
-    /// until a session opens.
-    pub view_distance_m: MorkViewDistanceMetres,
+    /// What the player may choose of their view: goes into `MorkConfig::view_offers`.
+    pub view_offers: MorkViewOffers,
     /// What the player is told when a join is declined, indexed by the view's `decline` code.
     pub decline_texts: [MorkText; MORK_DECLINE_TEXTS],
     /// What the player is told when the game did not start, and what they can do about it, indexed
@@ -362,8 +369,6 @@ pub struct MorkViewSettings {
     /// time of day's (`MorkView::sky`).
     pub sun_direction: [f32; 3],
     pub max_light: u32,
-    /// Where the fog begins, as a share of the view distance in use (`MorkView`), at which it hides everything.
-    pub fog_start: f32,
     /// The last share of the fog's depth, over which its haze turns to the sky's own colour.
     pub fog_to_sky: f32,
     pub light_exponent: f32,
@@ -419,7 +424,6 @@ impl MorkViewSettings {
             near_m: content.camera.near_m,
             sun_direction: content.actor_light.sun_direction().expect("the content check gave the sun a direction"),
             max_light: u32::from(MAX_LIGHT),
-            fog_start: content.fog.start,
             fog_to_sky: content.fog.to_sky,
             light_exponent: content.light.exponent,
             light_occluded: content.light.occluded,
@@ -480,6 +484,7 @@ impl MorkSettings {
             debug_text_key: content.controls.debug_text_key_code(),
             profile_key: content.controls.profile_key_code(),
             devtools_key: content.controls.devtools_key_code(),
+            view_settings_key: content.controls.view_settings_key_code(),
             devtools: MorkDevtools::from_content(&content.devtools, text),
             translations,
             mouse: MorkMouseSettings::from_content(content.controls.mouse),
@@ -488,7 +493,7 @@ impl MorkSettings {
             visit_ticks: content.visit.ticks,
             visit_timeout_ms: content.visit.timeout_ms,
             visit_centre: content.visit.centre,
-            view_distance_m: content.world.view_distance.default_view(),
+            view_offers: MorkViewOffers::of(&content.world.view_distance),
             decline_texts,
             start_failure_texts,
             view: MorkViewSettings::from_content(view),

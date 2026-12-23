@@ -24,6 +24,7 @@ static void begin(Visit *visit)
     visit->stage = VISIT_CONNECT;
     visit->ok = true;
     visit->joined = false;
+    visit->rejoining = false;
     visit->decline = MorkDecline_None;
     visit->client_declined = false;
     visit->content_staged = false;
@@ -69,13 +70,41 @@ bool visit_done(const Visit *visit)
 
 bool visit_can_retry(const Visit *visit)
 {
-    return visit_done(visit) && !visit->ok && !visit->joined;
+    /* A rejoin that failed may still wait for the core to give its old block back. */
+    return visit_done(visit) && !visit->ok && !visit->joined && visit->session_block == nullptr;
+}
+
+/* Begins the visit again as begin does, but from where it looks, as a player who was in the world is placed
+   there again. */
+static void begin_where_it_looks(Visit *visit)
+{
+    int32_t centre[3];
+    memcpy(centre, visit->centre, sizeof centre);
+    begin(visit);
+    memcpy(visit->centre, centre, sizeof visit->centre);
 }
 
 void visit_retry(Visit *visit)
 {
     visit_log_show(&visit->log, "retrying the join");
-    begin(visit);
+    if (visit->rejoined) {
+        /* Only a rejoin that failed can be tried again once one has begun, and its retry is a rejoin too. */
+        visit->rejoin_ns = now_ns();
+        begin_where_it_looks(visit);
+        visit->rejoining = true;
+    } else {
+        begin(visit);
+    }
+}
+
+/* Marks the time the join took to `reached`, or the rejoin's under its own name. */
+static void mark(const Visit *visit, const char *join_name, const char *rejoin_name)
+{
+    if (visit->rejoined) {
+        report_mark(rejoin_name, visit->rejoin_ns);
+    } else {
+        report_mark(join_name, visit->connect_ns);
+    }
 }
 
 void visit_release(Visit *visit)
@@ -87,11 +116,29 @@ void visit_release(Visit *visit)
     }
 }
 
+/* Gives the server its seat back, unless the core's full queue refuses: a connection already ending or ended
+   holds none. */
+static void leave_seat(Visit *visit)
+{
+    visit->leaving_seat = mork_core_disconnect(visit->core) == MorkResult_QueueFull;
+}
+
+/* A rejoin that fails short of its new session holds neither a session nor a seat, and is retried as a join that
+   was never let in. */
 static void fail(Visit *visit, const char *reason)
 {
     visit_log_show(&visit->log, "FAIL: %s", reason);
     visit->ok = false;
     visit->stage = VISIT_DONE;
+    if (visit->rejoining) {
+        visit->joined = false;
+        const MorkView *view = mork_core_view(visit->core);
+        if (view != nullptr && view->session == MorkSessionState_Open
+            && mork_core_session_end(visit->core) != MorkResult_Ok) {
+            visit_log_show(&visit->log, "the core gave an error for the session's end");
+        }
+        leave_seat(visit);
+    }
 }
 
 static void finish(Visit *visit, const MorkView *view)
@@ -322,7 +369,7 @@ static void forget_step(Visit *visit, const MorkView *view)
 static bool look(Visit *visit)
 {
     const int32_t *centre = visit->centre;
-    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2], visit->plan.view_chunks) != MorkResult_Ok) {
+    if (mork_core_look_from(visit->core, centre[0], centre[1], centre[2]) != MorkResult_Ok) {
         fail(visit, "the core gave an error for the view distance");
         return false;
     }
@@ -344,13 +391,6 @@ static void report_actors_table(const Visit *visit)
     if (mork_core_actors_view(visit->core, &actors) == MorkResult_Ok) {
         report_actors_frozen(actors.capacity, visit->plan.actors_bytes);
     }
-}
-
-/* Gives the server its seat back, unless the core's full queue refuses: a connection already ending or ended
-   holds none. */
-static void leave_seat(Visit *visit)
-{
-    visit->leaving_seat = mork_core_disconnect(visit->core) == MorkResult_QueueFull;
 }
 
 /* Fails the visit for memory the session cannot have, which may be free on a retry. The seat is given up at
@@ -389,28 +429,28 @@ static bool open_session(Visit *visit)
     report_actors_table(visit);
     MorkViewDistance seen = plan->view_chunks;
     MorkViewDistanceMetres metres = plan->view;
-    float fog_end_m = (float)metres.horizontal;
+    const MorkView *view = mork_core_view(visit->core);
+    float fog_start_m = view != nullptr ? view->fog_start_m : 0.0f;
     visit_log_show(&visit->log,
                    "holding a session of %" PRIu64 " bytes and a store of %" PRIu64 " bytes on the GPU, seeing %" PRIu32
                    " chunks each way and %" PRIu32 " up and down: %" PRIu32 " m each way and %" PRIu32
                    " m up and down, coarser from %" PRIu32 " m and %" PRIu32 " m, fog from %g m to %g m",
                    visit->session_bytes, store_bytes, seen.horizontal, seen.vertical, metres.horizontal,
                    metres.vertical, metres.coarse_beyond[0], metres.coarse_beyond[1],
-                   (double)(visit->settings->view.fog_start * fog_end_m), (double)fog_end_m);
+                   (double)fog_start_m, (double)metres.horizontal);
     static const char *const KEPT_SHORT_BY[] = {
         [MorkViewBound_Nothing] = "nothing",
         [MorkViewBound_Server] = "the server",
         [MorkViewBound_Memory] = "memory",
         [MorkViewBound_Gpu] = "the GPU",
     };
-    MorkViewDistanceMetres asked = visit->settings->view_distance_m;
-    const MorkView *view = mork_core_view(visit->core);
+    MorkExtent asked = view != nullptr ? view->choices.distances[view->choices.distance].asked : (MorkExtent){};
     MorkViewDistanceMetres in_use = view != nullptr ? view->view_distance_m : metres;
     visit_log_show(&visit->log,
                    "view distance in use %" PRIu32 " m by %" PRIu32 " m, the session's %" PRIu32 " m by %" PRIu32
                    " m, the player's %" PRIu32 " m by %" PRIu32 " m, kept short by %s",
-                   in_use.horizontal, in_use.vertical, metres.horizontal, metres.vertical, asked.horizontal,
-                   asked.vertical, KEPT_SHORT_BY[plan->bound]);
+                   in_use.horizontal, in_use.vertical, metres.horizontal, metres.vertical, asked.horizontal_m,
+                   asked.vertical_m, KEPT_SHORT_BY[plan->bound]);
     return look(visit);
 }
 
@@ -435,23 +475,23 @@ static void listen_step(Visit *visit, const MorkView *view)
     }
     if (!visit->first_chunk && view->world.chunks_resident > 0) {
         visit->first_chunk = true;
-        report_mark("connect-to-first-chunk", visit->connect_ns);
+        mark(visit, "connect-to-first-chunk", "rejoin-to-first-chunk");
     }
     const MorkWorldStats *world = &view->world;
     if (!visit->near_meshed && world->near_chunks > 0 && world->near_meshed >= world->near_chunks) {
         visit->near_meshed = true;
-        report_mark("connect-to-near-meshed", visit->connect_ns);
+        mark(visit, "connect-to-near-meshed", "rejoin-to-near-meshed");
     }
     /* Every chunk within the view distance held ends the join (D-CBCY4M2MH23FPM7A; owner, 2026-12-12). */
     if (!visit->playable && world->view_distance_chunks > 0
         && world->view_distance_resident >= world->view_distance_chunks) {
         visit->playable = true;
-        report_mark("connect-to-playable", visit->connect_ns);
+        mark(visit, "connect-to-playable", "rejoin-to-playable");
     }
     if (visit->settle && !visit->settled && settle_view_settled(view, visit->near_meshed, visit->playable)) {
         visit->settled = true;
         visit->ticks_at_settled = view->ticks_received;
-        report_mark("connect-to-settled", visit->connect_ns);
+        mark(visit, "connect-to-settled", "rejoin-to-settled");
         visit_log_show(&visit->log, "settled: at server tick %" PRIu64 ", %" PRIu64 " ticks heard",
                        view->last_server_tick, view->ticks_received);
         visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
@@ -482,7 +522,40 @@ static void listen_step(Visit *visit, const MorkView *view)
     visit->stage = VISIT_LEAVE;
 }
 
-void visit_step(Visit *visit)
+void visit_rejoin(Visit *visit)
+{
+    if (visit->stage != VISIT_LISTEN) {
+        return;
+    }
+    visit_log_show(&visit->log, "rejoining the server for the view distance");
+    visit->rejoining = true;
+    visit->rejoined = true;
+    visit->rejoin_ns = now_ns();
+    if (mork_core_session_end(visit->core) != MorkResult_Ok) {
+        fail(visit, "could not leave");
+        return;
+    }
+    visit->deadline_ms = now_ms() + visit->settings->visit_timeout_ms;
+    visit->stage = VISIT_LEAVE;
+    leave_seat(visit);
+}
+
+/* The leave of a rejoin: a disconnect the core's full queue refused is asked again, and once the session is
+   released and the connection is over, however it ended, the visit joins again. */
+static void rejoin_step(Visit *visit, const MorkView *view)
+{
+    if (visit->leaving_seat) {
+        leave_seat(visit);
+    }
+    if ((view->state == MorkConnState_Closed || view->state == MorkConnState_Failed)
+        && view->session == MorkSessionState_Absent) {
+        visit_release(visit);
+        begin_where_it_looks(visit);
+        visit->rejoining = true;
+    }
+}
+
+static void step(Visit *visit)
 {
     const MorkView *view = mork_core_view(visit->core);
     if (view == nullptr) {
@@ -530,7 +603,7 @@ void visit_step(Visit *visit)
         if (view->state == MorkConnState_Connected) {
             visit->joined = true;
             /* The join's time, its content stage and any fetch in it, less a question of trust's wait. */
-            report_mark("connect-to-joined", visit->connect_ns);
+            mark(visit, "connect-to-joined", "rejoin-to-joined");
             visit_log_show(&visit->log, "joined: server ticks %" PRIu32 " times a second", view->server_tick_hz);
             /* The time limit is for the waits; under --settle the wait to settle is bounded by
                visit.timeout_ms and the ticks' time is added at the settle. */
@@ -540,6 +613,7 @@ void visit_step(Visit *visit)
                 visit->deadline_ms += ticks_to_ns(visit->ticks_wanted, view->server_tick_hz) / NANOS_PER_MILLI;
             }
             if (open_session(visit)) {
+                visit->rejoining = false;
                 visit->stage = VISIT_LISTEN;
             }
         } else if (view->state == MorkConnState_AwaitingContent) {
@@ -569,7 +643,9 @@ void visit_step(Visit *visit)
         listen_step(visit, view);
         break;
     case VISIT_LEAVE:
-        if (view->state == MorkConnState_Closed && view->session == MorkSessionState_Absent) {
+        if (visit->rejoining && view->state != MorkConnState_Replaced) {
+            rejoin_step(visit, view);
+        } else if (view->state == MorkConnState_Closed && view->session == MorkSessionState_Absent) {
             visit_release(visit);
             finish(visit, view);
         } else if (view->state == MorkConnState_Failed) {
@@ -587,5 +663,15 @@ void visit_step(Visit *visit)
             leave_seat(visit);
         }
         break;
+    }
+}
+
+void visit_step(Visit *visit)
+{
+    step(visit);
+    /* A rejoin that failed gives its old block up as soon as the core lets it go, so that it can be tried again. */
+    const MorkView *view = mork_core_view(visit->core);
+    if (visit->stage == VISIT_DONE && !visit->joined && view != nullptr && view->session == MorkSessionState_Absent) {
+        visit_release(visit);
     }
 }

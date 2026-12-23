@@ -212,6 +212,11 @@ static void draw_text(const Pass *pass, const UiDrawCmd *cmd)
     }
 }
 
+static UiAsk asked_by(const UiDrawCmd *cmd)
+{
+    return (UiAsk){ .intent = cmd->intent, .tool = cmd->tool, .setting = cmd->setting, .choice = cmd->choice };
+}
+
 static void draw_button(Pass *pass, const UiDrawCmd *cmd)
 {
     /* The node's id seeds Dear ImGui's, and "###" drops the label from it, so a label can change
@@ -228,7 +233,7 @@ static void draw_button(Pass *pass, const UiDrawCmd *cmd)
         UiRendered *rendered = &pass->rendered;
         rendered->interactive = true;
         if (clicked) {
-            rendered->asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
+            rendered->asked = asked_by(cmd);
         }
         /* A window is laid out unseen on the frame it appears, where nothing can be pressed and
            its buttons are not yet where they will be. */
@@ -259,7 +264,7 @@ static void draw_toggle(Pass *pass, const UiDrawCmd *cmd)
     if (!disabled) {
         pass->rendered.interactive = true;
         if (pressed) {
-            pass->rendered.asked = (UiAsk){ .intent = cmd->intent, .tool = cmd->tool };
+            pass->rendered.asked = asked_by(cmd);
         }
     }
 }

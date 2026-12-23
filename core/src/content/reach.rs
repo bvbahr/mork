@@ -21,6 +21,15 @@ pub struct ExtentContent {
 }
 
 impl ExtentContent {
+    /// This extent, no farther on either axis than `bound`.
+    #[must_use]
+    pub fn within(self, bound: Self) -> Self {
+        Self {
+            horizontal_m: self.horizontal_m.min(bound.horizontal_m),
+            vertical_m: self.vertical_m.min(bound.vertical_m),
+        }
+    }
+
     /// Fails with the reason when a way reaches past the world's height.
     pub fn validate(&self) -> Result<(), String> {
         between("horizontal_m", self.horizontal_m, 0, WORLD_HEIGHT_METRES)?;

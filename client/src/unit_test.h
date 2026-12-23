@@ -14,8 +14,8 @@ void visit_log_checks(void);
 void admission_checks(void);
 /* The kit slot a key chooses with no content held (kit_keys_test.c). */
 void kit_keys_checks(void);
-/* Routing a tool's key to its intent while the devtools panel is open (devtools_keys_test.c). */
-void devtools_keys_checks(void);
+/* Routing the panels' keys, and a tool's key to its intent while the devtools panel is open (panels_test.c). */
+void panels_checks(void);
 /* The debug text's figures from a made-up window, and the levels its key steps (figures_test.c). */
 void figures_checks(void);
 /* The turn a mouse's movement makes by the settings (mouse_test.c). */
@@ -41,5 +41,7 @@ void budget_checks(void);
 void sky_checks(void);
 /* A lost context and a GPU out of memory, as GL reports them (gpu_errors_test.c). */
 void gpu_errors_checks(void);
+/* A rejoin refused, out of time or declined, over a made-up core (visit_test.c). */
+void visit_checks(void);
 
 #endif

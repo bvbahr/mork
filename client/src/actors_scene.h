@@ -22,8 +22,9 @@ typedef struct ActorsScene {
     MorkCore *core;
     const MorkViewSettings *lit_as;
     LightCheckShading check;
-    /* Whether the crowd was stood. */
+    /* Whether the renderer was made, which it is once, and whether the crowd stands in the session's table. */
     bool started;
+    bool stood;
     /* The crowd's size, and the kind every actor is, or MORK_ACTOR_KIND_MIXED for a mix of the core's kinds. */
     uint32_t crowd_count;
     uint32_t crowd_kind;
@@ -66,6 +67,9 @@ bool actors_scene_init(ActorsScene *scene, MorkCore *core, uint32_t count, const
 /* Has the crowd, not yet stood, be of the mix `content` states from now on, as once the client holds a
    server's content. */
 void actors_scene_rekind(ActorsScene *scene, const MorkContent *content);
+
+/* The session whose table the crowd stands in is ending: the next update stands it in the next session's. */
+void actors_scene_new_session(ActorsScene *scene);
 
 /* One frame's actors, before the frame's passes, while a session holds them: the first call stands
    them with their grid's low corner at `corner`. Then the core scripts the crowd over `dt` seconds

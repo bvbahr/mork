@@ -8,16 +8,15 @@
 // and worldgen lay them: the tunnel runs along x -311 to -309 from z 364 to 391, the pit is open to the sky over z
 // 356 to 369, and the basin's floor lies near y -40 over x -326 to -310, z 316 to 340.
 import { change } from '../lib/overlay.ts';
-import { narrowedView } from '../lib/view_distance.ts';
+import { fogFrom, narrowedView } from '../lib/view_distance.ts';
 import glowCave from './glow-cave.content.ts';
 
 const view = narrowedView(glowCave['client.json'].world.view_distance, { horizontal_m: 14, vertical_m: 14 });
 
 export default change(glowCave, {
   'time.json': { day: { start_hour: 12 } },
-  'client.json': { world: { view_distance: view } },
+  'client.json': { world: { view_distance: { ...view, ...fogFrom(2 / 14) } } },
   'view.json': {
-    fog: { start: 2 / 14 },
     camera: {
       viewpoints: [
         { name: 'tunnel', eye_m: [-155.25, -16.8, 182.0], target_m: [-155.25, -17.0, 190.7], hold_ms: 8000 },

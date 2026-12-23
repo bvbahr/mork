@@ -84,6 +84,12 @@ typedef struct Visit {
     /* How the client holds the content a server announces when it holds other content. */
     VisitHold hold;
     void *hold_context;
+    /* Whether the visit is leaving and joining the server again (visit_rejoin), until its new session opens. */
+    bool rejoining;
+    /* Whether the visit has rejoined, whose marks then name the last rejoin and are timed from `rejoin_ns`,
+       when it began, or when a retry of it did; the marks of the first join are a run's only ones. */
+    bool rejoined;
+    uint64_t rejoin_ns;
     /* The chunk the visit looks from. */
     int32_t centre[3];
     uint64_t deadline_ms;
@@ -170,8 +176,16 @@ void visit_forget(Visit *visit);
 /* Says which chunk the client looks from now: the chunks the session holds follow it. Nothing
    while the visit holds no session. An error fails the visit. */
 void visit_look_from(Visit *visit, const int32_t chunk[3]);
+/* Leaves the server and joins it again, for a session sized for the player's view distance as it now is:
+   the session ends and the connection closes, then the visit is done again from the connect, looking from
+   where it did, and asks no question, as the server is trusted and its content held. Nothing unless the
+   visit is at VISIT_LISTEN. A disconnect the core's full queue refuses is asked again. A rejoin that ends short of
+   its new session ends the visit as a first join does, its session and seat given up, to be retried once the core
+   has let the old block go. */
+void visit_rejoin(Visit *visit);
 bool visit_done(const Visit *visit);
-/* A visit that ended before the server let the client in holds nothing, so it can begin again. */
+/* A visit that ended before the server let the client in, or a rejoin that ended short of its session, and holds
+   no block, can begin again. */
 bool visit_can_retry(const Visit *visit);
 /* Begins the visit again, with its time limit afresh. Only when visit_can_retry. */
 void visit_retry(Visit *visit);

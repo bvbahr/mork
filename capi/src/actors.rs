@@ -26,7 +26,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
     ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin,
-    CrowdFraming, HeldViews, Local, MorkHabitusTable, SharedContent, WieldedLights,
+    CrowdFraming, Local, MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::{ActorState, Ladders, Solids};
@@ -185,7 +185,6 @@ struct ContentFiles {
     lods: Vec<ActorLodLevel>,
     pose: ActorPoseRate,
     framing: Option<CrowdFraming>,
-    views: HeldViews,
     kinds: Option<Vec<KindFiles>>,
 }
 
@@ -206,14 +205,13 @@ impl ContentFiles {
             ContentFailure::declining(MorkDecline::ContentUnusable, format!("{}: {why}", content_dir.display()), why)
         })?;
         let kinds = assets_dir.map(|assets_dir| kind_files(&shared, assets_dir)).transpose()?;
-        let views = HeldViews::of(&client.world.view_distance);
         let framing = client
             .world
             .crowd_bands
             .framing(&client.world.actor_lod, client.world.actor_pose)
             .map_err(|why| ContentFailure::broken(&why))?;
         let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
-        Ok(Self { shared, origin, references, lods, pose, framing, views, kinds })
+        Ok(Self { shared, origin, references, lods, pose, framing, kinds })
     }
 
     /// Places the content in `arena`, the record first, then the day, the items' lights, then the kinds, each with
@@ -227,7 +225,7 @@ impl ContentFiles {
             .as_deref()
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
-        Ok(Held { content, day, lights, rigs, origin: self.origin, views: self.views, framing: self.framing })
+        Ok(Held { content, day, lights, rigs, origin: self.origin, framing: self.framing })
     }
 }
 
@@ -294,8 +292,6 @@ struct Held<'a> {
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
     origin: ContentOrigin,
-    /// The view distances the client's own content offers, which a session is planned from.
-    views: HeldViews,
     /// The bands the client's content frames its own crowd in, or `None` for the grid.
     framing: Option<CrowdFraming>,
 }
@@ -395,11 +391,6 @@ impl Actors {
     /// The held content's record.
     pub fn content(&self) -> Option<&'static MorkContent> {
         self.content.as_ref().map(|held| held.content)
-    }
-
-    /// The view distances offered beside the held content.
-    pub fn views(&self) -> Option<&HeldViews> {
-        self.content.as_ref().map(|held| &held.views)
     }
 
     /// The held content's identity, and the cache entry it was loaded from.
