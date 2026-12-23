@@ -4,7 +4,7 @@
 use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
-use super::field::{Field, UNREACHED};
+use super::field::{Costs, UNREACHED};
 use super::graph::{GraphPool, Places};
 use super::{DIRECTIONS, EDGE_I};
 
@@ -34,24 +34,30 @@ pub(super) struct Descent {
     pub(super) gone: bool,
 }
 
+/// Where the edge of the cell `from` in `direction` leads: the chunk, column and rest, where there is an edge.
+pub(super) fn target(graphs: &GraphPool, from: Standing, direction: usize) -> Option<(ChunkPos, usize, u8)> {
+    let (layer_offset, rest) = graphs.column(from.place, from.column)[from.level].target(direction)?;
+    let [dx, dz] = DIRECTIONS[direction];
+    let x = i32::try_from(from.column % EDGE).expect("a column") + dx;
+    let z = i32::try_from(from.column / EDGE).expect("a column") + dz;
+    let next = ChunkPos::new(
+        from.chunk.x + x.div_euclid(EDGE_I),
+        from.chunk.y + layer_offset,
+        from.chunk.z + z.div_euclid(EDGE_I),
+    );
+    let column = usize::try_from(z.rem_euclid(EDGE_I) * EDGE_I + x.rem_euclid(EDGE_I)).expect("a column");
+    Some((next, column, rest))
+}
+
 /// The descent of `field` from `from`, along the edges `graphs` has now: a cell the field reaches.
-pub(super) fn descend(graphs: &GraphPool, field: &Field, places: &impl Places, from: Standing) -> Descent {
+pub(super) fn descend(graphs: &GraphPool, field: &impl Costs, places: &impl Places, from: Standing) -> Descent {
     let class = graphs.class();
     let here = field.cost(from.chunk, from.column, from.level);
     let cell = graphs.column(from.place, from.column)[from.level];
-    let (x, z) =
-        (i32::try_from(from.column % EDGE).expect("a column"), i32::try_from(from.column / EDGE).expect("a column"));
     let mut best: Option<(u32, Step)> = None;
     let mut gone = false;
-    for (direction, [dx, dz]) in DIRECTIONS.iter().enumerate() {
-        let Some((layer_offset, rest)) = cell.target(direction) else { continue };
-        let (nx, nz) = (x + dx, z + dz);
-        let next = ChunkPos::new(
-            from.chunk.x + nx.div_euclid(EDGE_I),
-            from.chunk.y + layer_offset,
-            from.chunk.z + nz.div_euclid(EDGE_I),
-        );
-        let column = usize::try_from(nz.rem_euclid(EDGE_I) * EDGE_I + nx.rem_euclid(EDGE_I)).expect("a column");
+    for direction in 0..DIRECTIONS.len() {
+        let Some((next, column, rest)) = target(graphs, from, direction) else { continue };
         let Some(place) = places.slot(next).filter(|&place| graphs.is_built(place, next)) else {
             gone = true;
             continue;
@@ -64,7 +70,7 @@ pub(super) fn descend(graphs: &GraphPool, field: &Field, places: &impl Places, f
         if cost >= here {
             continue;
         }
-        let rise = layer_offset * EDGE_I + i32::from(rest) - i32::from(cell.rest);
+        let rise = (next.y - from.chunk.y) * EDGE_I + i32::from(rest) - i32::from(cell.rest);
         let total = class.edge_cost(direction, rise) + cost;
         if best.is_none_or(|(least, _)| total < least) {
             best = Some((total, Step { at: Standing { chunk: next, place, column, level }, rest }));
@@ -76,7 +82,13 @@ pub(super) fn descend(graphs: &GraphPool, field: &Field, places: &impl Places, f
 /// Whether a narrow cell is among `from` and the next `lead` cells of the descent of `field` from it: where a
 /// pursuer reading `field` is within `lead` cells of a passage one lane wide. The descent ends at the goal, at a
 /// cell the field does not reach, and where no neighbour is lower.
-pub(super) fn narrow_within(graphs: &GraphPool, field: &Field, places: &impl Places, from: Standing, lead: u8) -> bool {
+pub(super) fn narrow_within(
+    graphs: &GraphPool,
+    field: &impl Costs,
+    places: &impl Places,
+    from: Standing,
+    lead: u8,
+) -> bool {
     let mut at = from;
     for ahead in 0..=lead {
         if graphs.column(at.place, at.column)[at.level].narrow() {

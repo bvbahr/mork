@@ -142,7 +142,7 @@ fn wall_route_m(from: [f32; 2], to: [f32; 2], at: i32, gap: &std::ops::RangeIncl
 }
 
 /// A course: the player stands beyond a wall from the mob and in its sight through a window of glass in the wall,
-/// where the mob holds them as its target until it has adopted its first route, nothing written into what it
+/// where the mob holds them as its target until it is given its first heading, from the build under way, nothing written into what it
 /// remembers; the glass is then made stone, which the player stays behind, and the mob's count of unseen ticks starts
 /// with the place still where it saw them. It regains sight when it comes round the wall to where the player is, and
 /// is timed from the first unseen tick. A `budget` of work a tick that is not the content's builds the graphs at once;
@@ -180,8 +180,8 @@ fn wall_course(
     arena.run_until_look(player, Arena::step_tick);
     // In sight until the first route is adopted, or for as many ticks as the course's navigator took.
     let mut staged = 0;
-    while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {
-        assert!(staged < STAGING_LIMIT, "the first route is adopted within {STAGING_LIMIT} ticks");
+    while staging.map_or(!arena.headed(mob), |ticks| staged < ticks) {
+        assert!(staged < STAGING_LIMIT, "a heading is given within {STAGING_LIMIT} ticks");
         arena.step_tick();
         staged += 1;
         let held = target_of(&arena).expect("the mob sees the player");
@@ -752,8 +752,15 @@ fn a_mob_that_turns_to_another_target_drops_the_route_it_had() {
     let second = arena.add_player(1, 15.0, 4.0);
     let mob = pursuing(&mut arena, first, NAVIGATOR, [-12, 6], 0.0);
     step_until(&mut arena, 200, "a route is given", |arena| route_of(arena, mob).is_some());
-    // The second is remembered at the same cell: the field is the first's, and the mob is not its follower.
+    // The second is remembered at the same cell: its goal has that field, so the field is followed and kept.
+    let built = arena.stats().nav.builds_started;
     remember(&mut arena, mob, second, [-12, 6]);
+    arena.step_tick();
+    assert!(route_of(&arena, mob).is_some(), "the field of its goal");
+    let nav = arena.stats().nav;
+    assert_eq!((nav.slots_released, nav.builds_started), (0, built), "nothing let go or built again: {nav:?}");
+    // The first is remembered elsewhere.
+    remember(&mut arena, mob, first, [-10, -6]);
     arena.step_tick();
     assert_eq!(route_of(&arena, mob), None, "the route is dropped with the target");
     assert_eq!(arena.stats().nav.slots_released, 1, "and the field nobody follows with it");
@@ -825,14 +832,15 @@ fn goals_that_all_change_at_once_near_the_table_s_capacity_are_all_wanted_and_al
     let nav = arena.stats().nav;
     assert_eq!(nav.builds_completed, 0, "the build is still running: {nav:?}");
     assert_eq!(nav.wanted_goals, 5, "every new goal is wanted, though the old ones filled the table: {nav:?}");
-    step_until(&mut arena, 6000, "all five are given a route", |arena| {
-        mobs.iter().all(|&mob| route_of(arena, mob).is_some())
+    // The builder's mob stays for the field of the goal it left, a route to an older place, and its own goal's turn
+    // may come after all the others'.
+    step_until(&mut arena, 6000, "all five follow the fields of their goals", |arena| {
+        let routes = arena.sim.navigation.as_ref().expect("navigation");
+        mobs.iter().all(|&mob| {
+            let id = usize::from(mob.id);
+            route_of(arena, mob).is_some() && routes.route_goal_of(id) == routes.goal_of(id)
+        })
     });
-    let routes = arena.sim.navigation.as_ref().expect("navigation");
-    for &mob in &mobs {
-        let id = usize::from(mob.id);
-        assert_eq!(routes.route_goal_of(id), routes.goal_of(id), "{mob:?} follows the field of its goal");
-    }
 }
 
 #[test]

@@ -120,10 +120,15 @@ impl NavSizing {
                 .checked_mul(body.cells_per_place())
                 .filter(|&cells| u32::try_from(cells).is_ok_and(|cells| cells < u32::MAX))
                 .ok_or(SizingError::TooLarge)?;
-            // At most `cells` edges on a route, so under 2^32 of them at under 2^17: it fits a u64, and
-            // a cost past a u32 is refused.
+            // At most `cells` edges on a route, so under 2^32 of them at under 2^17: it fits a u64. A drawn build's
+            // key adds the least a walk across the box can cost, and its looks and their reach past a key a few steps
+            // more; one past a u32 is refused.
             let longest = u64::try_from(cells).map_err(|_| SizingError::TooLarge)? * u64::from(body.max_edge_cost());
-            if longest >= u64::from(u32::MAX) {
+            let across =
+                u64::try_from(sides[0].max(sides[2]).saturating_mul(EDGE)).map_err(|_| SizingError::TooLarge)?;
+            let drawn = across.saturating_mul(u64::from(body.least_apart()[1]));
+            let past = 7 * u64::from(body.costs.walk);
+            if longest.saturating_add(drawn).saturating_add(past) >= u64::from(u32::MAX) {
                 return Err(SizingError::Costs { class });
             }
             let one = ClassSizing {

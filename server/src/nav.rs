@@ -26,7 +26,7 @@ use class::{BodyClass, BodyClasses, EdgeCosts};
 #[cfg(test)]
 pub(crate) use field::UNREACHED;
 #[cfg(test)]
-use field::{CellRef, Field, FieldBox, FieldBuild, Progress};
+use field::{CellRef, Field, FieldBox, FieldBuild, Near, Progress};
 #[cfg(test)]
 pub(crate) use graph::GRAPH_UNIT;
 pub(crate) use graph::Places;

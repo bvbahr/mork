@@ -791,7 +791,8 @@ impl Sim {
         navigation.find_goals(&self.residency, tick, |id| {
             let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
             let target = mobs.get(handle)?.target?;
-            Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen })
+            let at = actor.state.position;
+            Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen, at })
         });
         self.laps.lap(Stage::Goals);
         navigation.build(&self.residency);
@@ -2122,6 +2123,9 @@ mod doorway;
 mod hearing;
 
 #[cfg(test)]
+mod hunt_floor;
+
+#[cfg(test)]
 mod ladder;
 
 #[cfg(test)]
@@ -3326,6 +3330,11 @@ mod tests {
         /// The world of the content set `set`, its own terrain and buildings as they generate and its mobs placed,
         /// no floor laid and no player yet.
         pub(super) fn generated(set: &str) -> Self {
+            Self::generated_with(set, |_| {})
+        }
+
+        /// `generated`, with the set's options as `customize` leaves them.
+        pub(super) fn generated_with(set: &str, customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
             use mork_core::content::{ServerLocal, SharedContent};
             let folder = mork_test_support::content::compiled(set);
             let shared = SharedContent::load(&folder).expect("the set's shared content loads");
@@ -3333,7 +3342,8 @@ mod tests {
                 ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
             let _ = mob_spawns;
-            let options = crate::block::options_of(&shared, &server.config(), ramp_cap);
+            let mut options = crate::block::options_of(&shared, &server.config(), ramp_cap);
+            customize(&mut options);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
             let seed = options.content.world.terrain_seed;
             let centre = (options.content.players.spawn_x, options.content.players.spawn_z);
@@ -3416,6 +3426,11 @@ mod tests {
                 crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander),
             );
             handle
+        }
+
+        /// Whether `mob` was given a heading this tick.
+        pub(super) fn headed(&self, mob: ActorHandle) -> bool {
+            self.sim.navigation.as_ref().is_some_and(|routes| routes.headed(usize::from(mob.id)).1)
         }
 
         pub(super) fn step_tick(&mut self) {

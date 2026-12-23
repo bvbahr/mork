@@ -230,8 +230,8 @@ fn run(course: Course, staging: Option<u64>) -> Outcome {
     arena.run_until_look(player, Arena::step_tick);
     // In sight, until the first route is adopted, or for as many ticks as the course's navigator took.
     let mut staged = 0;
-    while staging.map_or(staged == 0 || arena.stats().nav.routes_adopted == 0, |ticks| staged < ticks) {
-        assert!(staged < STAGING_LIMIT, "the first route is adopted within {STAGING_LIMIT} ticks");
+    while staging.map_or(!arena.headed(mob), |ticks| staged < ticks) {
+        assert!(staged < STAGING_LIMIT, "a heading is given within {STAGING_LIMIT} ticks");
         arena.step_tick();
         staged += 1;
         let held = target_of(&arena).expect("the pursuer sees the player");
