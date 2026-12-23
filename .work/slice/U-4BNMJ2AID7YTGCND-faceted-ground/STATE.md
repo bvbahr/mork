@@ -43,22 +43,33 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-1. When the car spike on task/look-ground has reported: one sheet for the owner, reviewed first. It asks for these criteria, and for new words for slice/ramps' first and fifth criteria and milestone/vehicles' first two, with its Purpose and Scope. It also asks whether far ground is drawn in facets.
+1. The car spike has reported. One sheet for the owner, reviewed first: how rough the ground is, these criteria with the far hills in facets, and what becomes of slice/ramps and its slope tool, with the new words for milestone/vehicles' first two criteria, Purpose and Scope.
 2. The first step after the owner's yes is the box, tested on low tunnels, the seam between facets and dug or placed blocks, a step up onto a block standing 0.25 to 0.75 m, cliff edges, roofs of rock, and the server and prediction agreeing on all of it. It needs a rule for going down, jumping or falling onto ground past the limit.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-None of the criteria is met. What the car spike has shown so far (task/look-ground at 24a1f0d9, Rapier, one 1.9 t 4x4 on cast wheels tuned on flat ground; physics only, not timed), over the same 71 gentle lines of 40 m:
+None of the criteria is met. What the car spike has shown (task/look-ground at ba7b8dfd, Rapier 0.36.1; one 1.9 t 4x4 on cast wheels, tuned on flat ground and then frozen; no driver's skill), over the same 71 gentle lines of 40 m and 102 climbs of 30 to 35 degrees:
 
-| Ground | Finished at 5 / 10 / 15 m/s | Ride at 5 m/s, median g RMS | Climbs of 30 to 35 degrees made at 5 m/s |
+| Ground | Finished at 5 / 10 / 15 m/s | Ride, median g RMS | Climbs made at 5 / 10 m/s |
 |---|---|---|---|
-| the trial's facets, as the owner saw them (nodes moved by up to 0.45 m) | 76 / 35 / 15 % | 1.05 | 9 % |
-| the same hill as ramps | 76 / 44 / 30 % | 0.87 | 5 % |
-| facets, half the noise and half the bumps | 99 / 94 / 73 % | 0.54 | not run |
-| facets, a third of the noise and no bumps | 100 / 100 / 94 % | 0.24 | 73 % |
-| that last hill as ramps | 100 / 99 / 87 % | 0.28 | 40 % |
+| `facets`: the trial's, as the owner saw them (nodes moved by up to 0.45 m) | 76 / 35 / 15 % | 1.05 / 1.86 / 2.43 | 9 / 26 % |
+| the same hill as ramps | 76 / 44 / 30 % | 0.87 / 1.67 / 2.48 | 5 / 15 % |
+| `half`: half the noise and half the bumps | 99 / 94 / 73 % | 0.54 / 1.28 / 2.03 | 66 / 79 % |
+| that hill as ramps | 100 / 87 / 73 % | 0.46 / 1.18 / 1.92 | 25 / 56 % |
+| `mixed`: calm up to a lean of 12 degrees, the trial's from 28 | 94 / 92 / 83 % | 0.33 / 0.70 / 1.23 | 20 / 42 % |
+| that hill as ramps | 100 / 94 / 83 % | 0.34 / 0.75 / 1.44 | 7 / 26 % |
+| `calm`: a third of the noise and no bumps | 100 / 100 / 94 % | 0.24 / 0.48 / 1.09 | 73 / 93 % |
+| that hill as ramps | 100 / 99 / 87 % | 0.28 / 0.60 / 1.37 | 40 / 68 % |
+| half-metre steps | 1 / 0 / 0 % | - | not run |
 
-So the roughness of the field decides whether one can drive, and facets do no worse than ramps on the same calm hill. A field that is calm where it is gentle and rough where it is steep (D-EMEOATUI2UBTABFN) is being tried.
+- The roughness of the field decides whether one can drive. On `calm` facets do as well as ramps or better, and climb better on every field.
+- A car sprung better for it closes 14 % of the gap in ride between the trial's facets and `calm` at 5 m/s and 20 % at 10. So it is mostly the ground.
+- Across a hill (one course) only `calm` is finished at all three speeds. `mixed` stops the car where the hill is steep, as it is meant to; 54 % of the trial's stage is steeper than 28 degrees and 10 % gentler than 12, so it shows more of the rough than a world would.
+- The limit said before the first drive was 0.30 g over the gentle and the hill course at 5 m/s: `calm` 0.16 and 0.31, `mixed` 0.36 on the gentle one and stuck on the hill.
+- One voxel placed on natural ground and driven over at 5 m/s: 0.85 g on `calm`, 0.36 g on its ramps.
+- `calm` loses the knolls and the bare rock of the trial's hill near by; `mixed` looks like it there and keeps the lumps of the steep hills.
+
+What the spike says of Rapier is milestone/vehicles' evidence (U-PCVPSGR2BQ3ZLP6E).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
