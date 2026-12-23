@@ -1,7 +1,7 @@
 // The scenes round three of the look study is photographed in (task/look-study, never merged): the things of gear,
 // arms, buildings and vehicle stood together on the levelled clearing (MORK_LOOK_GENTLE=yard). Each scene is written
 // about the clearing's middle as who looks at it sees it: metres to their right, metres toward them, and a yaw, 0
-// facing them. By day the light comes over their left shoulder.
+// facing them; then a lift, and the height of a floor to stand on in place of the ground. By day the light comes over their left shoulder.
 import { STATIC, block, finish, hull, pose, poses, seed, stance, stuff } from './modelling.mjs';
 import { survivorFacet } from './people.mjs';
 import * as clothes from './gear.mjs';
@@ -22,35 +22,41 @@ function torchBearer() {
   const at = stance(pose('Idle_Torch_Loop', 0.4));
   return [survivorFacet([poses[at]], { torch: true }), at];
 }
+/** Something to be placed first, far behind who looks: the client's torch light is always at the first thing placed. */
+const unlit = () => [trestle(1), 0, 0, 38];
+/** The height the trestle and what lies on it stand at, metres in the world: the ground under it is uneven. */
+const TABLE = -8.35;
 /** A trestle of three planks, `wide` metres, its top half a metre up. */
 function trestle(wide) {
   seed('trestle');
   const plank = stuff(0x7d7462, { shift: 0.12 }), leg = stuff(0x5d4c3c, { shift: 0.12 });
   for (const z of [-0.21, 0, 0.21]) hull(block([0, 0.475, z], [wide / 2, 0.025, 0.098]), STATIC, plank);
-  for (const s of [-1, 1]) for (const z of [-0.22, 0.22]) hull(block([s * (wide / 2 - 0.3), 0.1, z], [0.04, 0.35, 0.04]), STATIC, leg);
+  for (const s of [-1, 1]) for (const z of [-0.22, 0.22]) hull(block([s * (wide / 2 - 0.3), -0.15, z], [0.04, 0.60, 0.04]), STATIC, leg);
   return finish({ height: -0.01, reach: 0.4 });
 }
 
 const SCENES = {
-  /** What people wear, from the front; to the right the same from behind; to the left the packs alone. */
+  /** What people wear, from the front; to the right the same from behind; to the left the packs alone, on a trestle. */
   gear() {
     const { models, show } = clothes.gear();
     const at = Object.fromEntries(show.map(([mesh, own]) => [Object.keys(models).find((name) => models[name] === mesh), own]));
     const people = ['doll', 'scavenger', 'farm hand', 'utility worker', 'soldier', 'traveller'];
     const packs = Object.keys(models).filter((name) => !people.includes(name));
     return [
-      ...people.map((name, i) => [models[name], at[name], (i - 2.5) * 1.15, 0, [-6, 14, 10, 4, -6, -16][i]]),
-      ...people.slice(1).map((name, i) => [models[name], at[name], 24 + (i - 2) * 1.25, 0, 180 + [38, 30, 0, -28, -38][i]]),
-      [trestle(packs.length * 0.9 + 0.4), 0, -24, 0, 0],
-      ...packs.map((name, i) => [models[name], 0, -24 + (i - (packs.length - 1) / 2) * 0.9, -0.15, 24, 0.5]),
+      unlit(),
+      ...people.map((name, i) => [models[name], at[name], (i - 2.5) * 1.15, 14, [-6, 14, 10, 4, -6, -16][i]]),
+      ...people.slice(1).map((name, i) => [models[name], at[name], 13 + (i - 2) * 1.25, 14, 180 + [38, 30, 0, -28, -38][i]]),
+      [trestle(packs.length * 0.9 + 0.2), 0, -13, 14, 0, 0, TABLE],
+      ...packs.map((name, i) => [models[name], 0, -13 + (i - (packs.length - 1) / 2) * 0.9, 13.85, 24, 0.5, TABLE]),
     ];
   },
   /** The board of tools and weapons, and to its right five people, each with one in their hands. */
   arms() {
-    const people = [['shotgun, low', clothes.farmHand, -14], ['pistol, aimed', clothes.scavenger, 48], ['fire axe, ready', clothes.traveller, 10], ['rifle, at the shoulder', clothes.soldier, 42], ['torch and crowbar', clothes.utilityWorker, 24]];
+    const people = [['shotgun, low', clothes.farmHand, 44], ['pistol, aimed', clothes.scavenger, 48], ['fire axe, ready', clothes.traveller, -12], ['rifle, at the shoulder', clothes.soldier, 42], ['torch and crowbar', clothes.utilityWorker, 24]];
     return [
-      [rack(), 0, 0, 0, 0],
-      ...people.map(([name, build, yaw], i) => [...holding(build, name), 24 + (i - 2) * 1.5, i % 2 ? -0.6 : 0, yaw]),
+      unlit(),
+      [rack(), 0, 0, 14, 0],
+      ...people.map(([name, build, yaw], i) => [...holding(build, name), 13 + (i - 2) * 1.5, i % 2 ? 13.4 : 14, yaw]),
     ];
   },
   rural({ night = false } = {}) {
@@ -102,6 +108,6 @@ export function yard(name) {
   const [scene, night] = name.split('-');
   const c = Math.cos(YAW * Math.PI / 180), s = Math.sin(YAW * Math.PI / 180);
   const show = SCENES[scene]({ night: night !== undefined })
-    .map(([mesh, at, right, ahead, yaw = 0, lift = 0]) => [mesh, at, MIDDLE[0] + c * right + s * ahead, MIDDLE[1] - s * right + c * ahead, YAW + yaw, lift]);
+    .map(([mesh, at, right, ahead, yaw = 0, lift = 0, floor]) => [mesh, at, MIDDLE[0] + c * right + s * ahead, MIDDLE[1] - s * right + c * ahead, YAW + yaw, lift, floor]);
   return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show };
 }

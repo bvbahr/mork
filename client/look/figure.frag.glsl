@@ -18,7 +18,7 @@ void main() {
   float sunlit = 1.0;
   if (look_parts[0].w > 0.0) {
     vec3 q = v_seen * 2.0 + look_eye.xyz + vec3(0.0, 1.4, 0.0);
-    float hidden = uintBitsToFloat(look_columns[look_at(ivec2(floor(q.xz))) + 1].y);
+    float hidden = uintBitsToFloat(look_columns[look_at(ivec2(floor(q.xz))) + 3].x);
     sunlit = smoothstep(-0.3, 0.9, q.y - hidden);
   }
   float torch = look_torch_level(v_seen);

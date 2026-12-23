@@ -26,7 +26,8 @@ constexpr int EASE = 4;
 /* A column of the map as the shaders read it: each corner's rise (8 bits, of a cell) and the ground's
    slope there (two signed bytes in 32nds), and whether something stands over it; then the top's height,
    the height the sun is hidden below, what the top is, and the lowest pane's height over 1024 below the
-   world's middle, or 0; then the top's corners as `facets` moves them (look_facets.h). */
+   world's middle, or 0; then the top's corners as `facets` moves them (look_facets.h); then the height the
+   sun is hidden below for what is placed there, which the placed buildings and things do not shade. */
 typedef struct Column {
     uint32_t corner[4];
     float top;
@@ -34,8 +35,10 @@ typedef struct Column {
     uint32_t what;
     uint32_t pane;
     uint32_t moved[4];
+    float hidden_placed;
+    uint32_t unused[3];
 } Column;
-static_assert(sizeof(Column) == 48, "a column is three uvec4");
+static_assert(sizeof(Column) == 64, "a column is four uvec4");
 
 enum { LEVEL_MASK = 3, NATURAL_BIT = 4, GRASS_BIT = 8 };
 
@@ -54,6 +57,12 @@ typedef struct Figure {
     float floor;
 } Figure;
 constexpr float NO_FLOOR = -1000000;
+
+/* A column in which a placed building or thing stands, and how high, in metres over what it stands on. */
+typedef struct Cast {
+    int figure, x, z;
+    float high;
+} Cast;
 static_assert(sizeof(Figure) == 9 * sizeof(float), "a placed figure is nine floats in the file");
 
 typedef struct Draw {
@@ -150,6 +159,8 @@ static struct {
     sg_view poses_view;
     Figure *placed;
     int placed_count;
+    Cast *casts;
+    int cast_count;
     /* The middle of the first figure's flame, from its feet and before its yaw, in metres; height 0 for none. */
     float flame[3];
     /* The height each placed figure stands at on the faceted ground, in metres, or NO_FLOOR. */
@@ -177,7 +188,7 @@ static struct {
     /* Named apart in each stage, as its binding is. */                                                               \
     "#define look_columns look_columns_" VALUE(binding) "\n"                                                           \
     "layout(std430, binding = " VALUE(binding) ") readonly buffer Ground" VALUE(binding) " { uvec4 look_columns[]; };\n" \
-    "int look_at(ivec2 c) { return ((c.y & 511) * 512 + (c.x & 511)) * 3; }\n"                                         \
+    "int look_at(ivec2 c) { return ((c.y & 511) * 512 + (c.x & 511)) * 4; }\n"                                         \
     "float look_rise(uint corner) { return float(corner & 255u) / 255.0; }\n"                                          \
     "vec2 look_slope(uint corner) {\n"                                                                                 \
     "  return vec2(float(int(corner << 16) >> 24), float(int(corner << 8) >> 24)) / 32.0;\n"                           \
@@ -457,7 +468,7 @@ static const char *const FIGURE_FS =
     "  float sunlit = 1.0;\n"
     "  if (look_parts[0].w > 0.0) {\n"
     "    vec3 q = v_seen * 2.0 + look_eye.xyz + vec3(0.0, 0.5, 0.0);\n"
-    "    float hidden = uintBitsToFloat(look_columns[look_at(ivec2(floor(q.xz))) + 1].y);\n"
+    "    float hidden = uintBitsToFloat(look_columns[look_at(ivec2(floor(q.xz))) + 3].x);\n"
     "    sunlit = smoothstep(-0.3, 0.9, q.y - hidden);\n"
     "  }\n"
     "  vec3 shade = look_shade(n, 0.38 + 0.6 * max(dot(n, look_sun.xyz), 0.0), sunlit, 1.0);\n"
@@ -1220,6 +1231,76 @@ static void find_flame(const FigureVertex *mesh, size_t vertices, const float *r
     }
 }
 
+/* The columns the placed buildings and things cast from: those with something near the ground, which fills
+   the column's side or its top. What only hangs over a column, an eave, casts nothing, nor does a wire. */
+static void find_casts(const FigureVertex *mesh, size_t vertices)
+{
+    enum { ACROSS = 64, MOST = 65536 };
+    typedef struct Filled {
+        float low, high, area, above;
+    } Filled;
+    static Filled filled[ACROSS][ACROSS];
+    look.cast_count = 0;
+    look.casts = look.casts != nullptr ? look.casts : malloc(MOST * sizeof *look.casts);
+    for (int i = 0; look.casts != nullptr && i < look.placed_count; i++) {
+        const Figure *figure = &look.placed[i];
+        /* A person has a height, and a tree one below nothing. */
+        if (figure->height >= 0 || figure->height < -0.5f) {
+            continue;
+        }
+        memset(filled, 0, sizeof filled);
+        float c = cosf(figure->yaw), s = sinf(figure->yaw);
+        int left = (int)floorf(figure->x * 2) - ACROSS / 2, back = (int)floorf(figure->z * 2) - ACROSS / 2;
+        size_t end = (size_t)(figure->first + figure->count);
+        for (size_t v = (size_t)figure->first; v + 2 < end && v + 2 < vertices; v += 3) {
+            float at[3][3], a[3], b[3];
+            for (int k = 0; k < 3; k++) {
+                const float *from = mesh[v + (size_t)k].position;
+                at[k][0] = figure->x + c * from[0] + s * from[2];
+                at[k][1] = figure->lift + from[1];
+                at[k][2] = figure->z - s * from[0] + c * from[2];
+            }
+            float longest = 0;
+            for (int k = 0; k < 3; k++) {
+                a[k] = at[1][k] - at[0][k];
+                b[k] = at[2][k] - at[0][k];
+                longest = fmaxf(longest, fmaxf(fmaxf(fabsf(a[k]), fabsf(b[k])), fabsf(b[k] - a[k])));
+            }
+            float cross[3] = { a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0] };
+            float area = sqrtf(cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]) / 2;
+            int steps = 1 + (int)(longest / 0.12f);
+            float share = 1.0f / (float)(steps * steps);
+            /* The middles of the triangle's steps * steps parts. */
+            for (int u = 0; u < steps; u++) {
+                for (int w = 0; w < 2 * (steps - u) - 1; w++) {
+                    float fu = ((float)u + (w % 2 == 0 ? 1.0f : 2.0f) / 3) / (float)steps;
+                    float fw = ((float)(w / 2) + (w % 2 == 0 ? 1.0f : 2.0f) / 3) / (float)steps;
+                    float y = at[0][1] + fu * a[1] + fw * b[1];
+                    int x = (int)floorf((at[0][0] + fu * a[0] + fw * b[0]) * 2) - left;
+                    int z = (int)floorf((at[0][2] + fu * a[2] + fw * b[2]) * 2) - back;
+                    if (x < 0 || z < 0 || x >= ACROSS || z >= ACROSS || y < 0) {
+                        continue;
+                    }
+                    Filled *column = &filled[z][x];
+                    column->low = column->area > 0 ? fminf(column->low, y) : y;
+                    column->high = fmaxf(column->high, y);
+                    column->area += area * share;
+                    column->above += cross[1] > 0 ? cross[1] / 2 * share : 0;
+                }
+            }
+        }
+        for (int z = 0; z < ACROSS; z++) {
+            for (int x = 0; x < ACROSS; x++) {
+                const Filled *column = &filled[z][x];
+                bool side = column->area > 0.25f * (column->high - column->low) + 0.05f, top = column->above > 0.2f;
+                if (column->area > 0 && column->low < 1.2f && (side || top) && look.cast_count < MOST) {
+                    look.casts[look.cast_count++] = (Cast){ i, left + x, back + z, column->high };
+                }
+            }
+        }
+    }
+}
+
 static bool load_figures(const char *path)
 {
     if (path == nullptr) {
@@ -1252,6 +1333,7 @@ static bool load_figures(const char *path)
             look.stands[i] = NO_FLOOR;
         }
         find_flame(mesh, vertices, rows, bones);
+        find_casts(mesh, vertices);
         sg_destroy_view(look.poses_view);
         sg_destroy_image(look.poses);
         sg_destroy_buffer(look.figure_vertices);
@@ -1289,7 +1371,7 @@ bool look_init(int width, int height, uint32_t pages)
     }
     for (size_t i = 0; i < COLUMNS; i++) {
         look.tops_before[i] = NOTHING;
-        look.columns[i].top = look.columns[i].hidden = (float)NOTHING;
+        look.columns[i].top = look.columns[i].hidden = look.columns[i].hidden_placed = (float)NOTHING;
     }
     look.ground = sg_make_buffer(&(sg_buffer_desc){
         .usage = { .storage_buffer = true, .copy_dst = true },
@@ -1358,6 +1440,7 @@ void look_shutdown(void)
     free(look.tops_before);
     free(look.whats);
     free(look.hidden);
+    free(look.casts);
     free(look.columns);
     free(look.placed);
     free(look.stands);
@@ -1534,17 +1617,36 @@ static void ease_cell(int x, int z, int side)
     }
 }
 
-/* The height below which the sun is hidden in each column: its neighbour toward the sun's, top or
-   hidden, less what the sun climbs between them. */
-static void sweep_shadows(int eye_x, int eye_z)
+/* The height below which the sun is hidden in each column by what the columns hold up to `casts`: its
+   neighbour toward the sun's, top or hidden, less what the sun climbs between them. */
+static void sweep(const float *casts, float *hidden, int eye_x, int eye_z)
 {
     float sun[3];
     sun_toward(sun);
     float major = fmaxf(fabsf(sun[0]), fabsf(sun[2]));
     float dx = sun[0] / major, dz = sun[2] / major, climb = sun[1] / major;
     for (int i = 0; i < SIDE * SIDE; i++) {
-        look.hidden[i] = (float)NOTHING;
+        hidden[i] = (float)NOTHING;
     }
+    /* The sun lies along x more than z: columns go from the side of the map toward it back. */
+    int step_x = (int)lroundf(dx);
+    for (int n = 2; n < 2 * REACH - 2; n++) {
+        int x = eye_x + step_x * (REACH - n);
+        for (int z = eye_z - REACH + 2; z < eye_z + REACH - 2; z++) {
+            float toward = (float)z + dz;
+            int z0 = (int)floorf(toward);
+            float f = toward - (float)z0;
+            int a = at_column(x + step_x, z0), b = at_column(x + step_x, z0 + 1);
+            float ha = fmaxf(casts[a], hidden[a]), hb = fmaxf(casts[b], hidden[b]);
+            float over = fminf(ha, hb) < (float)NOTHING / 2 ? fmaxf(ha, hb) : ha * (1 - f) + hb * f;
+            hidden[at_column(x, z)] = over - climb;
+        }
+    }
+}
+
+static void sweep_shadows(void)
+{
+    int eye_x = look.eye_chunk[0] * MORK_CHUNK_EDGE_VOXELS + 8, eye_z = look.eye_chunk[2] * MORK_CHUNK_EDGE_VOXELS + 8;
     /* The trees cast as cones of columns, which carry the ground's own height where there are none. */
     static float casts[LOOK_SIDE * LOOK_SIDE];
     for (int i = 0; i < SIDE * SIDE; i++) {
@@ -1569,19 +1671,21 @@ static void sweep_shadows(int eye_x, int eye_z)
             }
         }
     }
-    /* The sun lies along x more than z: columns go from the side of the map toward it back. */
-    int step_x = (int)lroundf(dx);
-    for (int n = 2; n < 2 * REACH - 2; n++) {
-        int x = eye_x + step_x * (REACH - n);
-        for (int z = eye_z - REACH + 2; z < eye_z + REACH - 2; z++) {
-            float toward = (float)z + dz;
-            int z0 = (int)floorf(toward);
-            float f = toward - (float)z0;
-            int a = at_column(x + step_x, z0), b = at_column(x + step_x, z0 + 1);
-            float ha = fmaxf(casts[a], look.hidden[a]), hb = fmaxf(casts[b], look.hidden[b]);
-            float over = fminf(ha, hb) < (float)NOTHING / 2 ? fmaxf(ha, hb) : ha * (1 - f) + hb * f;
-            look.hidden[at_column(x, z)] = over - climb;
-        }
+    sweep(casts, look.hidden, eye_x, eye_z);
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        look.columns[i].hidden_placed = look.hidden[i];
+    }
+    for (int i = 0; i < look.cast_count; i++) {
+        const Cast *cast = &look.casts[i];
+        const Figure *figure = &look.placed[cast->figure];
+        int foot = look.tops[at_column((int)floorf(figure->x * 2), (int)floorf(figure->z * 2))];
+        float stand = look.stands[cast->figure] > NO_FLOOR ? look.stands[cast->figure] * 2 : (float)foot;
+        float *column = &casts[at_column(cast->x, cast->z)];
+        *column = fmaxf(*column, stand + cast->high * 2);
+    }
+    sweep(casts, look.hidden, eye_x, eye_z);
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        look.columns[i].hidden = look.hidden[i];
     }
 }
 
@@ -1653,6 +1757,8 @@ static void build_facets(const MorkTerrain *terrain)
     }
     map_moved();
     stand_figures();
+    /* Again, from where the placed things stand now. */
+    sweep_shadows();
     for (int i = 0; look_lab_on() && i < look.placed_count; i++) {
         const Figure *figure = &look.placed[i];
         printf("look: figure %d at %.2f %.2f stands at %.2f, the ground's top %.1f\n", i, (double)figure->x, (double)figure->z,
@@ -1711,10 +1817,7 @@ static void map_ground(const MorkTerrain *terrain, const int32_t *chunk)
             }
         }
     }
-    sweep_shadows(eye_x, eye_z);
-    for (int i = 0; i < SIDE * SIDE; i++) {
-        look.columns[i].hidden = look.hidden[i];
-    }
+    sweep_shadows();
 }
 
 void look_shot_due(void)
