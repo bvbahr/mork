@@ -863,8 +863,8 @@ function zombieFacet(stances) {
   return finish({ height: 1.72, stances });
 }
 
-/** A pine of few heavy tiers, some boughs of them short or gone. */
-function pineFacet(name, tall, { tiers, gone, bare = 0.20 }) {
+/** A pine of few heavy tiers, some boughs of them short or gone, with `stubs` of branches on its bare trunk. */
+function pineFacet(name, tall, { tiers, gone, bare = 0.20, stubs = true }) {
   seed(name);
   const lean = [(random() - 0.5) * tall * 0.05, 0, (random() - 0.5) * tall * 0.05];
   const at = (share, x = 0, z = 0) => add([x, tall * share, z], scale(lean, share * share));
@@ -879,7 +879,10 @@ function pineFacet(name, tall, { tiers, gone, bare = 0.20 }) {
     const share = bare * (0.45 + 0.2 * i), angle = i * 2.3 + random(), long = tall * (0.035 + 0.045 * random());
     const from = at(share), to = add(from, [Math.cos(angle) * long, long * 0.15, Math.sin(angle) * long]);
     const across = scale([-Math.sin(angle), 0, Math.cos(angle)], foot * 0.3), up = [0, foot * 0.35, 0];
+    const before = vertices.length;
     loft([[add(from, across), add(from, up), sub(from, across), sub(from, up)], [across, up, scale(across, -1), scale(up, -1)].map((v) => add(to, scale(v, 0.45)))], STATIC, bark);
+    // Built and dropped, so that the chances the boughs are made by stay the same.
+    if (!stubs) vertices.length = before;
   }
   for (let t = 0; t < tiers; t++) {
     const share = t / (tiers - 0.2);
@@ -1090,7 +1093,7 @@ function facetStage() {
   const pines = [
     pineFacet('pine low', 5.6, { tiers: 4, gone: [[0, 2], [1, 5]], bare: 0.16 }),
     pineFacet('pine mid', 8.4, { tiers: 5, gone: [[0, 1], [0, 2], [2, 4]], bare: 0.20 }),
-    pineFacet('pine tall', 11.2, { tiers: 6, gone: [[0, 3], [0, 4], [1, 0], [3, 2], [3, 3]], bare: 0.24 }),
+    pineFacet('pine tall', 11.2, { tiers: 6, gone: [[0, 3], [0, 4], [1, 0], [3, 2], [3, 3]], bare: 0.24, stubs: false }),
   ];
   const dead = deadFacet(7.4);
   const rocks = [
@@ -1138,10 +1141,18 @@ function facetStage() {
     [survivor, 0, 151.4, 124.6, 142, 0, -20.0],
     [zombie, 1, 154.9, 122.4, -58, 0, -19.0],
     [zombie, 3, 157.6, 123.6, -81, 0.05, -19.0],
-    [crag, 0, 156.0, 128.0, 160, -0.15, -20.0], [stone, 0, 150.0, 121.2, 75, -0.15, -20.0],
+    [crag, 0, 156.0, 128.0, 160, -0.15, -20.0], [stone, 0, 150.0, 121.2, 75, -0.42, -20.0],
     [chip, 0, 148.6, 126.9, 20, -0.1, -21.0], [chip, 0, 154.6, 122.0, 230, -0.1, -19.0],
     [stone, 0, 162.0, 126.4, 300, -0.15, -19.0],
     [crate, 0, 152.7, 127.2, -62, -0.06, -20.5], [drum, 0, 153.9, 126.6, 95, -0.05, -20.0],
+    // What fell from the roof, most of each stone sunk in the floor.
+    [chip, 0, 150.9, 122.5, 200, -0.30, -19.8], [chip, 0, 149.3, 122.0, 310, -0.30, -20.4],
+    [stone, 0, 153.4, 120.9, 140, -0.45, -19.0], [chip, 0, 152.7, 121.5, 45, -0.16, -19.2],
+    [chip, 0, 152.3, 120.7, 100, -0.28, -19.1], [stone, 0, 158.6, 126.6, 20, -0.40, -19.5],
+    [chip, 0, 157.6, 126.0, 150, -0.18, -19.5], [chip, 0, 159.6, 125.7, 260, -0.26, -19.2],
+    [chip, 0, 148.3, 123.6, 80, -0.24, -21.0], [stone, 0, 156.9, 120.2, 250, -0.50, -18.5],
+    [chip, 0, 156.0, 120.8, 330, -0.20, -18.7], [chip, 0, 154.3, 128.4, 60, -0.22, -20.5],
+    [crag, 0, 161.6, 121.6, 110, -0.55, -18.2], [chip, 0, 160.4, 122.2, 190, -0.20, -18.3],
   ];
   const stages = { show, day, cave };
   if (stages[options.stage] === undefined) throw new Error(`no stage ${options.stage}`);
