@@ -198,13 +198,17 @@ pub(super) fn hold<S: Solids + Ladders>(
             velocity[Y] = 0.0;
         }
     } else if rise < 0.0 {
+        let before = position[Y];
         let ground = collider.slide(&mut position, Y, rise);
         if ground || position[Y] < foot {
-            position[Y] = position[Y].max(foot);
             velocity[Y] = 0.0;
         }
+        if position[Y] < foot {
+            // A body that started the tick under the foot is under it by a skin at most, and is set up to it.
+            position[Y] = if before < foot { collider.set_back(position, Y, before, foot) } else { foot };
+        }
     }
-    Outcome::Climbing(placed(state, input, position, velocity, false))
+    Outcome::Climbing(placed(state, input, collider.carried(position), velocity, false))
 }
 
 /// The run of `facing` that holds the body of `state` in `Climb`: the one it is on, or
