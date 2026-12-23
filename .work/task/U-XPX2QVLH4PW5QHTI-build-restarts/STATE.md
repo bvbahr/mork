@@ -13,14 +13,14 @@ success_criteria:
 # task/build-restarts
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+Hunters get their routes sooner while ground loads or changes round them, since a build goes on over changes it does not rest on.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the build in hand restarts only for a column it has read
+Out: finished fields, which keep their rule; how the graphs are built
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+A field is never finished on ground that has since changed. Graphs know their ground by the column (D-LL4DCYJ4OKNMGWCJ).
 
 ### Origin
 Promoted from backlog: B-NM43KH3SHO6H33ZS A route build starts over for any chunk that comes or goes in its box
@@ -42,11 +42,11 @@ It was so before the graphs were built by the column. Now that a graph knows its
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+- In review (shelf briefs/build-restarts-review.md), and served in time is run on step 5's 32 gate worlds. Then it merges, by the merge order.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- task/build-restarts 4664a0b5: a build notes every column it reads (32 B a box place, 4,000 B a class) and starts over only for those. Seed 10's cold start: restarts by tick 600 from 33 to 4, first headings by site from ticks 47, 70, 104, 129 to 47, 70, 103, 126. 48 worlds, after less before: no measure of the hunts worse, cold time without a heading -10.19 ±8.52 and lasting pursuits -6.83 ±5.93, the rest within their error. Tests cover an edit, a departure and an arrival in read and unread columns, and one holds every field placed through changes to a fresh search. check passes; the suite passed at a4637df3, 158 s on an unmeasured host, before the property test was cut from 7.5 to 1.1 s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,3 +55,5 @@ It was so before the graphs were built by the column. Now that a graph knows its
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: a build's restart rests on the columns it has read, D-LL4DCYJ4OKNMGWCJ's Consequences amended, and the slice's DESIGN.md section 3 with it
+- [ ] backlog: a finished field could go stale only for the columns it read, at some 4,000 B a slot
