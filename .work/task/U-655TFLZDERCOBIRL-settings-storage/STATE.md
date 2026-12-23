@@ -33,9 +33,9 @@ astra's review of 43006114; then main in, CI, and the merge as a fix to review 7
 - task/settings-storage 43006114: criteria 1 and 2 by a_loaded_choice_holds_no_heap_and_a_keep_allocates_none, what_the_view_settings_retain_lies_in_the_process_block and the_choice_is_kept_once_it_differs_from_what_the_file_holds, each failing on 132ab31c (319 live bytes outside the block, 8 allocations a save); criterion 3 in trials.json. Check, analysis and the suite pass (2017 passed, 22 skipped). Windows: cross-compiled, three modules' tests under wine; CI's windows-run is still to say. The core struct grew 13,312 bytes.
 
 ## Harvest
-- [ ] backlog: other heap of the core lasts between sessions outside the block (the profiles folder's path, the pins, the content cache)
-- [ ] backlog: Draft and WholeFile are two ways to replace a file; net/trust.rs could move to WholeFile
-- [ ] learning: std::fs may allocate for a path, and showing a system io::Error always does, so code run in play needs prepared names and its own words for errors
+- [x] backlog: other heap of the core lasts between sessions outside the block (the profiles folder's path, the pins, the content cache)
+- [x] backlog: Draft and WholeFile are two ways to replace a file; net/trust.rs could move to WholeFile
+- [x] learning: std::fs may allocate for a path, and showing a system io::Error always does, so code run in play needs prepared names and its own words for errors
 - [ ] decision: D-VJ4AJBXXRDPTBKNA cites core/src/view_choice.rs#KeptView
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
