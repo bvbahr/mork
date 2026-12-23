@@ -67,7 +67,7 @@ The slices, their order and the owner's calls are in PLAN.md; the shape of the w
     - mork as a platform (D-3POLEMZNRYHNLS6C). Tiers, navigation and priorities are engine mechanisms; counts, kinds, abilities and horde density are deadvox's content.
   - The same rules for every actor (D-PEN2IMC2LDAPWBO2): a ladder is climbed by any body whose content gives it the ability, never by a rule for players alone.
   - Navigation data is derived and server-only, never sent or saved, and clients do not predict other actors (D-ZCXI4AUT53R6AEKI).
-- **Budgets** (D-CBCY4M2MH23FPM7A, on the reference machine, powersave):
+- **Budgets** (D-CBCY4M2MH23FPM7A, on the reference machine, on performance):
   - Frame: 60 fps at a 720p world, GPU p99 14 ms with actors 4 ms, main-thread p99 8 ms, no system over 3 ms in any frame.
   - Server tick: 8 ms CPU p99 of its 33.3 ms.
   - Downlink: 500 kbit/s steady per player (owner, 2026-12-13, link-1m). D-CBCY4M2MH23FPM7A is amended when slice 1 starts, as B-2A7BOWBMRMBGMAOP says.

@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-ZNOMEY6DKQTPHO2G
 owner:
   - BR
@@ -38,7 +38,7 @@ Support work; it unblocks the timings owed by task/largest-view and task/view-se
 
 
 ## Next
-Step 2, the owner's ruling of 2026-12-23 (hunt-gates sheet, tick-clock: "let's measure only on `performance` setting"), read as every measured run, frames and ticks: built and reviewed on task/governor-everywhere, waiting for its turn to merge. With its merge the records that say powersave for the reference machine change (D-CBCY4M2MH23FPM7A, D-NDLPFZEBKPAENHEZ, L-B4FDU6J4UGHQGRBS, L-G7PS3MIVRPPJ5CTQ, milestone/horde's budgets). The suite's limit is the owner's, 158 s, set on the same branch: D-4DCUEZRCVRYPM5K4 and D-RU5OXNOXJ2EKDEIZ still name 151.
+Merged; closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,6 +49,7 @@ Step 2, the owner's ruling of 2026-12-23 (hunt-gates sheet, tick-clock: "let's m
 - Step 2 is built on task/governor-everywhere (1fab78c8): the reference machine's runs count on performance alone too, on the wait, at the start and on the exit, and a scenarios run confirms another only on the same setup. check, analysis and the suite pass (2167). Its review left 1 medium and 1 low on confirmations; both fixed and verified closed. rob1 was on powersave when last read, so its measured runs are void from the merge until it is set.
 - One more counted run on performance: main at 423e2718, deb15, others 0.0 %, 136 s.
 - The owner, 2026-12-23 (sheet suite-limit, slowest-plus-15): 158 s on performance, and the 151 goes. Set in 1ca4b9de on task/governor-everywhere.
+- Merged as 6ed397df (branch 14b4e7c0, CI 51396475719 green; main's CI 51400495898 green). The reference machine is on performance since 2026-12-23 (the owner; all 8 cores read so). The records that named powersave or 151 s are changed with this commit.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
