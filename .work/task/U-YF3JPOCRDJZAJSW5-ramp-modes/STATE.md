@@ -28,7 +28,7 @@ Out: the player tool and its request (PLAN step 7), any read of slopes by drawin
 - Generated chunks keep their hashes: a worldgen pin that moves is a defect of this task
 
 ## Next
-Task/desk-tick (08b07268): main in, the content's 24 becomes 22, three measured runs on the reference machine, review, CI, counted merge. Then close.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -44,6 +44,7 @@ Task/desk-tick (08b07268): main in, the content's 24 becomes 22, three measured 
 - The desk's figure is not this change's cost: 92 of the 288 blocks the scenario places are rock on rock, which main skips and a mark off makes real edits. Timed apart, a real edit that generates its chunk costs 2.3 % more than on main, with ground in the chunk (88.1 to 91.6 us) and without (42.3 to 43.6): the median of 100 pairs of runs on one core of the build host, judged against 5 %, set beforehand. What main's figure hides is B-VVVVT2UG6OOZKN7A
 - The owner (sheet desk-tick-2, 2026-12-22): admin-edit-limit = fewer: 13 ms stays and the desk takes 22 edits a tick instead of 24.
 - At 22 edits and spawn weight 21 (82a1e560, three runs on the reference machine): `desk.edits.tick.cpu.p95` 14.72, 15.23 and 15.62 ms, over the 13, at 416 to 422 us an edit against 343 to 346 before main came in. Not the count: 0a2a8ca1 made the terrain generator generic, so the server's was compiled in its own crate without the inlining, 98 us an edit against 74 on gpc21. Mended at ccdf8d9d; measured again.
+- With the generator mended (ccdf8d9d, three runs on the reference machine): `desk.edits.tick.cpu.p95` 11.01, 10.62 and 11.01 ms, within the 13, no missed tick; `desk.spawns` 5.8 to 5.9 ms.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
