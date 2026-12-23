@@ -163,7 +163,7 @@ The recommendation is to keep the ruling of 2026-12-15, so slice/ramps is not re
 Two things would reopen it. If coarse ground comes nearer to save time, it comes out of the haze: at 48 m that hides under a third. The frames are then taken again. And stills cannot show a hill changing shape as one walks towards it; that is judged in play once ramps are drawn.
 
 ## The ground
-A draft, 2026-12-23, read three times by the reviewer and once by mork-lead-2, whose findings are worked in. Its trial is built (task/look-ground, b6c4fcc3) and the sheet `look-ground` asks the owner; nothing is decided. The owner chose facets for their shape. The study only draws them: it welds and smooths the whole view's mesh on the client, up to 0.75 m from the blocks before a further push, which no server can read. This says what the ground would be if one stood on what one sees.
+A draft, 2026-12-23, read three times by the reviewer and once by mork-lead-2, whose findings are worked in. Its trial is built (task/look-ground, b6c4fcc3), and on the sheet `look-ground` the owner chose it the same day: the facets are the real ground, walked up to 50 degrees, with rough-hewn cuts (D-BBQJOQ6UQIO44Q34). The owner chose facets for their shape. The study only draws them: it welds and smooths the whole view's mesh on the client, up to 0.75 m from the blocks before a further push, which no server can read. This says what the ground would be if one stood on what one sees.
 
 ### Proposed: the ground is a field, and its blocks are samples of it
 - **The field.** Worldgen gets one signed number, how deep in the ground a place lies, whole and from the seed, with overhangs and caves in it: today it answers blocks by a chain of tests, so this is a new formula. It is asked at the nodes of a 2 m lattice (4 voxels) alone, and all of its parts are joined at the node, before anything is interpolated. Between nodes it is linear in each of the six tetrahedra of a lattice cell, all split the same way so that neighbours' faces match. So the ground in each tetrahedron ends in one flat plane. That is the facet, on the lattice the study draws; the study's push becomes noise at the nodes.
@@ -171,7 +171,7 @@ A draft, 2026-12-23, read three times by the reviewer and once by mork-lead-2, w
 - **A voxel's shape is its own word's.** Unmarked, it is what the field fills of its cube, whether its block is ground or air. Marked `off`, it is a whole cube, or nothing. No reader looks at a neighbour's voxel to know a shape, so nothing reaches across a chunk's border. The mark is stored already: digging and placing write it (D-WAOXUGTAMGD2HA2M).
 - **A sliver has one owner.** A sliver is ground in an unmarked voxel whose middle is open. Its owner is the first of the voxels below, at -x, +x, -z, +z and above it whose middle the field fills. The field alone says so, never what was dug since, so it is the same for everybody, for ever. A sliver with none of the six is its own.
 - **Digging** marks the voxel dug and every unmarked sliver it owns: at most seven voxels. A sliver that touches the dug voxel but belongs to another stays. Aiming at a sliver digs its owner, or the sliver itself where the owner is gone or it has none, so all ground that is seen can be dug.
-- **What is left hanging stays**, as blocks do today: nothing in mork falls. A fin of ground whose foot is dug away is one more such piece.
+- **What is left hanging stays**, as blocks do today: nothing in mork falls. A fin of ground whose foot is dug away is one more such piece. The owner wants that fixed, in a slice of its own (U-NKRKKR4ZQKDC7326).
 - **Placing** puts the block on the side of the ground voxel that its plane faces most, and makes whole cubes of two voxels of natural ground: the one aimed at and the one under the new block. Aimed at a sliver, the block takes the sliver's own voxel, in its place, and the owner becomes the whole cube. Only voxels whose middle the field fills are made whole, so none has to be given a material, and a block with no solid voxel beside it is refused, as today. So nothing shows daylight where it was set down, be it on a floor or against a wall. Its other sides may stand up to a voxel's part from the ground beside them. The edit is refused where any of the cubes would hold a body, and that includes the placer's own feet on a slope, which may prove a nuisance.
 - **No node of the field is sent.** Both sides generate from the seed (D-276Z5EFVMZJ73CIW), so both have the nodes: 125 for a chunk of 16³ voxels. An edit that writes several voxels, though, is new to the wire and to prediction, which follow one address and one chunk's version for each build. See what is not worked out.
 - **Worldgen's buildings** are cubes, so their blocks and the air inside them come marked.
@@ -207,10 +207,10 @@ One block of rise is walked today and two are a wall (D-4DJW22T654YXHX4K). That 
 
 So the facets do not make a world one can walk; a calm generator does. The study's pictures looked calm as its smoothing took the bumps away.
 
-**Vehicles**, the ramps' first purpose: a ramp climbs half a metre over up to 2.5 m, about 11°, and is flat between. A facet is about as long as a car, with bends between that a wheel feels, sharp ones where the relief is rough. On calm ground that is ordinary rough country, on the shipped relief no car would do. It is reasoned, not tried.
+**Vehicles**, the ramps' first purpose: a ramp climbs half a metre over up to 2.5 m, about 11°, and is flat between. A facet is about as long as a car, with bends between that a wheel feels, sharp ones where the relief is rough. On calm ground that is ordinary rough country, on the shipped relief no car would do. It is reasoned; the owner asked for a car to be tried on it, which is under way with Rapier.
 
 ### Distant ground
-The same field on lattices of 4 m and 8 m draws far hills in larger facets. The owner chose steps for far ground (sheet look-study) when near ground was steps too, so it is asked again. Far ground still has to show large diggings and buildings, which the field does not know, and the seams between lattices need closing. Neither is worked out.
+The same field on lattices of 4 m and 8 m draws far hills in larger facets. The owner chose steps for far ground (sheet look-study) when near ground was steps too, so it is to be asked again; the sheet `look-ground` did not. Far ground still has to show large diggings and buildings, which the field does not know, and the seams between lattices need closing. Neither is worked out.
 
 ### Measured before the trial
 On gpc21, in `/scratch/agent2/mork/look-study/ground` (`field.py`, `slivers.py`, `steep.py`), with the generator's noise copied:
@@ -237,7 +237,7 @@ Built on task/look-ground at b6c4fcc3 (`core/src/look_ground/`, throwaway) and d
 - **Ramps, drawn the same way,** look well close by, in smaller patches. Far off steep hills look like scales, and rises of two blocks stay as dark squares.
 - **Going down has no limit** in the trial's walk, and jumping up ground too steep to walk was not looked at. Both need a rule.
 
-The walk follows the height under one point, so it proves nothing of a body's box. That is the first task if the owner says yes, and a mob that walks the hill in both tiers belongs to it.
+The walk follows the height under one point, so it proves nothing of a body's box. That is the first task now that the owner has said yes, and a mob that walks the hill in both tiers belongs to it.
 
 ### Not worked out
 - A body's box against planes, above all in low tunnels, at cliff edges and under roofs of rock.
