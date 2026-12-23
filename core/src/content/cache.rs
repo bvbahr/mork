@@ -358,7 +358,16 @@ fn is_partial(name: &str) -> bool {
 /// in one process or in two, ever share one: a name that exists is passed by for the next. Its
 /// folder is made when it is not there, as when another placing's scan removed it as empty.
 fn create_partial(folder: &Path, entry: &Path) -> Result<(PathBuf, File), CacheError> {
-    let mut folders_made = 0;
+    create_partial_making(folder, entry, |folder| std::fs::create_dir_all(folder))
+}
+
+/// `create_partial` with the making of the folder handed in, for a test to stand a prune's removals in it.
+fn create_partial_making(
+    folder: &Path,
+    entry: &Path,
+    mut make_folder: impl FnMut(&Path) -> std::io::Result<()>,
+) -> Result<(PathBuf, File), CacheError> {
+    let mut tries = 0;
     loop {
         let n = PARTIALS.fetch_add(1, Ordering::Relaxed);
         let mut name = entry.file_name().expect("an entry has a name").to_owned();
@@ -367,18 +376,39 @@ fn create_partial(folder: &Path, entry: &Path) -> Result<(PathBuf, File), CacheE
         match OpenOptions::new().write(true).create_new(true).open(&partial) {
             Ok(file) => return Ok((partial, file)),
             Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) if error.kind() == ErrorKind::NotFound && folders_made < MAX_FOLDERS_MADE => {
-                std::fs::create_dir_all(folder).map_err(|error| unwritable(folder, &error))?;
-                folders_made += 1;
+            Err(error)
+                if tries < MAX_FOLDER_TRIES && (error.kind() == ErrorKind::NotFound || waited_on_removal(&error)) =>
+            {
+                tries += 1;
+                match make_folder(folder) {
+                    Ok(()) => {}
+                    // `create_dir_all` fails so when its `mkdir` met a folder that was gone at its look.
+                    Err(error)
+                        if tries < MAX_FOLDER_TRIES
+                            && (error.kind() == ErrorKind::AlreadyExists || waited_on_removal(&error)) => {}
+                    Err(error) => return Err(unwritable(folder, &error)),
+                }
             }
             Err(error) => return Err(unwritable(&partial, &error)),
         }
     }
 }
 
-/// How often a placing makes its owner's folder before it gives up: once, and again for each time
-/// another placing's scan removed it, empty, between the making and the file.
-const MAX_FOLDERS_MADE: u32 = 4;
+/// Whether `error` is Windows' refusal of a folder that is removed but still held open, as by another
+/// placing's scan of it, and if so waits a moment for that to end. It refuses a folder with no
+/// permission in the same way, which the bound on the tries then reports.
+fn waited_on_removal(error: &std::io::Error) -> bool {
+    let refused = cfg!(windows) && error.kind() == ErrorKind::PermissionDenied;
+    if refused {
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    refused
+}
+
+/// How often a placing makes its owner's folder before it gives up. Another placing's scan can remove
+/// the folder, empty, while it is made or before the file is in it, once each scan, so a placing loses
+/// at most a try to each one at work beside it: far fewer than these.
+const MAX_FOLDER_TRIES: u32 = 64;
 
 /// Why an entry was not loaded.
 enum Entry {

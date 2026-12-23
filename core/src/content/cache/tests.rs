@@ -285,6 +285,53 @@ fn two_placings_of_one_key_write_two_temporary_files() {
     }
 }
 
+/// A prune beside a placing may take its owner's folder at any step: between the `mkdir` of the making and
+/// its look at what it met, which `create_dir_all` answers with "File exists" and no folder there, and
+/// between the making and the file, once for each other placing's scan. The maker here does each in turn.
+#[test]
+fn a_folder_a_prune_takes_from_a_placing_is_made_again() {
+    let scratch = Scratch::new("content-cache");
+    let cache = ContentCache::new(scratch.path(), BOUND);
+    let entry = cache.entry_path(ContentOrigin::Install, MorkContentIdentity::of(&content(1)));
+    let folder = entry.parent().expect("a folder");
+    let mut makings = 0;
+    let made = create_partial_making(folder, &entry, |folder| {
+        makings += 1;
+        match makings {
+            1 => Err(ErrorKind::AlreadyExists.into()),
+            2..=8 => std::fs::create_dir_all(folder).and_then(|()| std::fs::remove_dir(folder)),
+            _ => std::fs::create_dir_all(folder),
+        }
+    });
+    let (partial, _file) = made.expect("a temporary file");
+    assert!(partial.exists());
+    assert_eq!(makings, 9);
+}
+
+/// A folder that cannot be made fails the placing: one with a file in its place, and one every making
+/// finds in the way and never there, which is tried no more than `MAX_FOLDER_TRIES` times.
+#[test]
+fn a_folder_that_cannot_be_made_is_reported() {
+    let scratch = Scratch::new("content-cache");
+    let cache = ContentCache::new(scratch.path(), BOUND);
+    let shared = content(1);
+    let entry = cache.entry_path(ContentOrigin::Install, MorkContentIdentity::of(&shared));
+    let folder = entry.parent().expect("a folder");
+    let mut makings = 0;
+    let made = create_partial_making(folder, &entry, |_| {
+        makings += 1;
+        Err(ErrorKind::AlreadyExists.into())
+    });
+    let Err(CacheError::Unwritable(why)) = made else { panic!("{made:?}") };
+    assert!(why.starts_with(&folder.display().to_string()), "{why}");
+    assert_eq!(makings, MAX_FOLDER_TRIES);
+    std::fs::create_dir_all(&cache.root).expect("the cache's folder");
+    std::fs::write(folder, b"in the way").expect("a file where the folder goes");
+    let placed = cache.place(ContentOrigin::Install, &shared, &mut quiet());
+    let Err(CacheError::Unwritable(why)) = placed else { panic!("{placed:?}") };
+    assert!(why.starts_with(&folder.display().to_string()), "{why}");
+}
+
 /// Every placing leaves a whole entry, every entry left loads, and placings at work together
 /// leave the bound plus one for each other placing at most (scans that saw the folder differently may
 /// also have let go of more); the next alone brings it to the bound.
