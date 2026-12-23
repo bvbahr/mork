@@ -54,8 +54,8 @@ judged_stamp() {
         "others $2 cpu-seconds over 50.0 s on 8 threads" "gpu none: the headless client opens no graphics context" \
         "render-path none: headless"
 }
-judged_stamp powersave 6.8 > "$work/counts.stamp"
-judged_stamp powersave 28.16 > "$work/busy.stamp"
+judged_stamp performance 6.8 > "$work/counts.stamp"
+judged_stamp performance 28.16 > "$work/busy.stamp"
 
 # machine <name> <governor>: a made-up machine of two cores on that governor, for MORK_STAMP_SYS.
 machine() {
@@ -481,9 +481,8 @@ rm -f "$work/refusing-harness"
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;
-# one whose lock others hold, waited for not at all, or whose governor is not the one its kind needs,
-# performance for the suite's and powersave for a run of the reference machine's, is void and ends
-# the script with the harness's status.
+# one whose lock others hold, waited for not at all, or whose governor is not performance, the suite's
+# and a run of the reference machine's alike, is void and ends the script with the harness's status.
 # waited <start|void> <what> <machine folder> <why the run is void> <the caller's hold: shared|none>
 #     [suite|reference]
 waited() {
@@ -519,9 +518,9 @@ waited() {
 waited start "a suite run that takes the lock on performance" "$work/cpus-performance" "" none
 waited void "a suite run on a governor other than performance" "$work/cpus-powersave" \
     "its CPU governor is not performance, so it did not start: governor powersave" none
-waited start "a reference machine's run that takes the lock on powersave" "$work/cpus-powersave" "" none reference
-waited void "a reference machine's run on a governor other than powersave" "$work/cpus-performance" \
-    "its CPU governor is not powersave, so it did not start: governor performance" none reference
+waited start "a reference machine's run that takes the lock on performance" "$work/cpus-performance" "" none reference
+waited void "a reference machine's run on a governor other than performance" "$work/cpus-powersave" \
+    "its CPU governor is not performance, so it did not start: governor powersave" none reference
 waited void "a run that takes the lock others hold, for no longer than a sample" "$work/cpus-performance" \
     "$lock was not free within its longest wait to start" shared
 
@@ -542,7 +541,7 @@ run_waited() {
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
+    MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK=$lock \
         "$@" bash -euc '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; budget_run_wait world' \
         "$here/scripts/run-waited" "$here" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] \
@@ -564,7 +563,7 @@ gated() {
 }
 
 # A run waits for a quiet host only when it measures (budget_run_wait asks budget_run_measures): on a
-# governor other than powersave and a limit every share exceeds, waited for not at all and with no
+# governor other than performance and a limit every share exceeds, waited for not at all and with no
 # lock held, a measurement is void, a frame run or a shot on a real display among them, while evidence
 # on it, and a measurement drawn in software, start. Given the lock, as bundle-run.sh gives it, a run
 # that measures nothing takes it exclusively without the wait (budget_lock_exclusive) and is never
@@ -579,7 +578,7 @@ gated_wait() {
     [ "${6-}" != lock ] || gated_lock=$lock
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_SYS=$work/cpus-performance TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
+    MORK_STAMP_SYS=$work/cpus-powersave TEST_OTHERS_PERCENT=-1 TEST_QUIET_WAIT_SECONDS=0 MORK_MEASURE_LOCK='' \
         MORK_DISPLAY=$4 MORK_SOFTWARE_RENDER=$5 gated \
         'budget_run_wait "$1" ${2:+"$2"}; echo "held $(harness lock-held "$3")"' "$3" "$gated_lock" "$lock" \
         > "$work/out" 2>&1 || status=$?
@@ -593,8 +592,11 @@ gated_wait start "a frame run drawn in software, on a limit every share exceeds"
 gated_wait void "the world scenario, on a limit every share exceeds" scenario-world "" ""
 gated_wait void "a shot on a real display, on a limit every share exceeds" shot :0 ""
 gated_wait start "a software shot, on a limit every share exceeds" shot "" 1
-gated_wait start "an evidence run given the lock, off powersave and on a limit every share exceeds" doll-grounded :0 "" lock
-gated_wait void "a measurement given the lock, off powersave" world "" "" lock
+gated_wait start "an evidence run given the lock, off performance and on a limit every share exceeds" doll-grounded :0 "" lock
+gated_wait void "a measurement given the lock, off performance" world "" "" lock
+# The limit voids it too, so the reason it gives is what says its governor was judged.
+grep -q "^world is void, neither pass nor fail: its CPU governor is not performance" "$work/out" \
+    || { echo "measure-test: a measurement given the lock, off performance, was not void for its governor:" >&2; cat "$work/out" >&2; failed=1; }
 
 # The gate hands the harness its answer by the run's name, so the verdict follows it (the verdict's
 # own cases are the harness's): on a stamp refused for a power line that changed, a shot on a display

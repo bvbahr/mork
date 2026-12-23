@@ -3,8 +3,8 @@
 # wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
 # the budget holds depends on where the suite runs:
 # - Off CI, the run carries a stamp, and only a measured run's time counts (D-4DCUEZRCVRYPM5K4). It
-#   is taken on the performance governor and judged against TEST_PERFORMANCE_BUDGET_SECONDS, which is
-#   empty while no limit is set, so that the run reports its time and neither passes nor fails for it.
+#   is taken on the performance governor and judged against TEST_PERFORMANCE_BUDGET_SECONDS; with
+#   that empty, no limit is set, and the run reports its time and neither passes nor fails for it.
 #   The suite's time is taken on the measuring host, a quiet machine apart from the build host,
 #   whose load would void the run (D-P3OJF4OCK3VFPXCE): at each overarching review and each
 #   milestone measure, the lead runs `mise run test --measured` there, bare, through

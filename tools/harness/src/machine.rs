@@ -25,7 +25,7 @@ fn read_trimmed(path: &Path) -> Option<String> {
 
 /// The CPU frequency governor of the online cores, as a stamp's `governor` line. It roughly doubles
 /// CPU timings between powersave and performance (L-B4FDU6J4UGHQGRBS), so a run counts only on the
-/// governor its kind needs, which the verdict judges (verdict.rs's `Measurement`), not this line. When
+/// performance governor on a measured run, which the verdict judges (verdict.rs's `wrong_governor`), not this line. When
 /// cores differ, it counts the cores on each. A machine whose kernel scales no core's clock, such as a virtual one,
 /// has none; one where some cores name no governor is unknown, and refused.
 pub fn governor(sys: &Path) -> String {

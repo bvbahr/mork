@@ -517,8 +517,8 @@ mod tests {
     #[test]
     fn frame_judge_voids_measurements_before_client_or_gate_failures() {
         let folder = work("frames-void-precedence");
-        let counts = judged_stamp(&folder, "counts.stamp", "powersave", 6.8);
-        let busy = judged_stamp(&folder, "busy.stamp", "powersave", 28.16);
+        let counts = judged_stamp(&folder, "counts.stamp", "performance", 6.8);
+        let busy = judged_stamp(&folder, "busy.stamp", "performance", 28.16);
         let power_changed = stamp_with_line(
             &folder,
             "power-changed.stamp",
@@ -600,8 +600,8 @@ mod tests {
     #[test]
     fn frame_judge_leaves_evidence_unjudged_and_enforces_software_renderer_rules() {
         let folder = work("frames-evidence");
-        let counts = judged_stamp(&folder, "counts.stamp", "powersave", 6.8);
-        let busy = judged_stamp(&folder, "busy.stamp", "powersave", 28.16);
+        let counts = judged_stamp(&folder, "counts.stamp", "performance", 6.8);
+        let busy = judged_stamp(&folder, "busy.stamp", "performance", 28.16);
         let llvmpipe = stamp_with_line(&folder, "llvmpipe.stamp", &counts, "gpu", LLVMPIPE);
         let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
         let win = Some("window: 1200 frames over 20000 ms, 60 fps");
@@ -648,7 +648,7 @@ mod tests {
     #[test]
     fn frame_judge_enforces_memory_at_exit_and_held_shots() {
         let folder = work("frames-held-and-memory");
-        let counts = judged_stamp(&folder, "counts.stamp", "powersave", 6.8);
+        let counts = judged_stamp(&folder, "counts.stamp", "performance", 6.8);
         let mem = Some("memory at exit: resident 123 bytes; gpu memory unknown");
         let win = Some("window: 1200 frames over 20000 ms, 60 fps");
         let held_shot = "shot: viewpoint near, 10 runs of 64 quads drawn, session held\n";
