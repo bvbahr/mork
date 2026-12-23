@@ -15,6 +15,16 @@ const CELL_SPAN: i32 = CELL / VOXEL;
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of cells")]
 const CHUNK_SPAN: i32 = CHUNK_CELLS as i32;
 
+/// The bits of a cell's voxels from `first` to `last` along every axis, numbered as `dug` and `whole` have them.
+#[inline]
+fn voxels(first: [i32; 3], last: [i32; 3]) -> u64 {
+    let run = |from: i32, to: i32| (u64::MAX >> (63 - to)) & (u64::MAX << from);
+    let along_x = run(first[0], last[0]);
+    let rows = run(4 * first[2], 4 * last[2] + 3) & 0x1111;
+    let layers = run(16 * first[1], 16 * last[1] + 15) & 0x0001_0001_0001_0001;
+    along_x * rows * layers
+}
+
 /// Whether every cell of the box asked for came from a chunk that is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gathered {
@@ -191,30 +201,48 @@ impl Cells {
             }
             return;
         }
-        // The natural ground of the cell's voxels is part of the whole cell's, which is asked once, for all of them.
-        let mut filling = None;
+        Self::voxel_pieces(cell, at, nodes, clip, f);
+    }
+
+    /// The pieces of a cell with voxels marked in it, voxel by voxel.
+    #[inline(never)]
+    fn voxel_pieces(cell: &Cell, at: [i32; 3], nodes: [i32; 8], clip: Aabb, f: &mut impl FnMut(Piece)) {
+        let base = at.map(|c| c * CELL);
+        let block = |low: [i32; 3], edge: i32, face: Face| Piece::Block { low, high: low.map(|c| c + edge), face };
         let first = clip.low.map(|c| c / VOXEL);
         let last = clip.high.map(|c| (c - 1) / VOXEL);
+        let touched = voxels(first, last);
+        let natural = if cell.kind == Kind::Open { 0 } else { !(cell.dug | cell.whole) & touched };
+        // The natural ground of the voxels is part of the whole cell's, which is asked once, for all of them.
+        let filling = if cell.kind == Kind::Mixed && natural != 0 { filled(&nodes, &clip) } else { 0 };
+        let mut left = cell.whole & touched;
+        if cell.kind == Kind::Solid || filling != 0 {
+            left |= natural;
+        }
+        if left == 0 {
+            return;
+        }
         for k in first[2]..=last[2] {
             for j in first[1]..=last[1] {
                 for i in first[0]..=last[0] {
                     let bit = i + CELL_SPAN * (k + CELL_SPAN * j);
+                    if left >> bit & 1 == 0 {
+                        continue;
+                    }
                     let from = [i, j, k].map(|c| c * VOXEL);
                     let corner: [i32; 3] = std::array::from_fn(|a| base[a] + from[a]);
                     if cell.whole >> bit & 1 != 0 {
                         let voxel = [at[0] * CELL_SPAN + i, at[1] * CELL_SPAN + j, at[2] * CELL_SPAN + k];
                         f(block(corner, VOXEL, Face::Cube(voxel)));
-                    } else if cell.dug >> bit & 1 != 0 || cell.kind == Kind::Open {
                     } else if cell.kind == Kind::Solid {
                         f(block(corner, VOXEL, Face::Cut));
                     } else {
                         let of = Aabb { low: from, high: from.map(|c| c + VOXEL) };
-                        let whole_clip = clip;
                         let clip = Aabb {
                             low: std::array::from_fn(|a| clip.low[a].max(of.low[a])),
                             high: std::array::from_fn(|a| clip.high[a].min(of.high[a])),
                         };
-                        let asks = *filling.get_or_insert_with(|| filled(&nodes, &whole_clip)) & meeting(&clip);
+                        let asks = filling & meeting(&clip);
                         if asks != 0 {
                             f(Piece::Field { base, nodes, clip, of, asks });
                         }

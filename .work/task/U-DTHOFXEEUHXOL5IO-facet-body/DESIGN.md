@@ -281,6 +281,7 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Say once for a box in a cell which of the six tetrahedra it has a place in, before any gradient | a seventh to a quarter of a sweep: most have none of it | a second statement of the order's test | step 1, kept |
 | In a marked cell, ask the whole cell before its voxels | a tenth of a sweep on strewn ground: a voxel asks only the tetrahedra the cell's part of the box fills | one more test for each such cell | step 1, kept |
 | Pool the greatest depth's three coordinates without a loop | about a tenth of a sweep | one branch for each way the three can pool | step 1, kept |
+| Leave a marked cell at once where no voxel the box touches has anything to say, by the voxels' bits, and keep that walk out of the unmarked cell's code | a tenth of a sweep on strewn ground, a twentieth on untouched | a mask of the touched voxels | step 1, kept |
 | Answer the jump out of the step's own walk | up to half of a hunter's sweeps | the two become one function | first in step 3; not tried |
 | Skip the feeling where the last tick was stopped by the same thing at the same place | much of the tail, which is bodies pressed against something | what stopped it kept with the body, and dropped on an edit | steps 3 and 7; not tried |
 | A body at rest whose cells did not change is not stepped | nearly all of an idle body's step | a stamp of edits to compare | if a gate needs it: hunters move |
