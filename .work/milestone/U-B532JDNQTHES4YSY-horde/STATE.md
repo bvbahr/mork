@@ -42,7 +42,7 @@ Out:
 - Hard collision between actors: soft separation only, so actors may brush through each other until survival-loop's contact (call 9).
 - Smarter enemies (D-T5XZ24HUDQ6WR2KP), sound propagation over the region graph, night risers and spawn rules per player (survival-loop's dread).
 - Building widened prediction: horde records the verdict, and building it is a unit of its own (call C3, answered yes on 2026-12-16). Predicting other actors reverses D-ZCXI4AUT53R6AEKI and waits for the owner's ruling on slice 7's verdict (call 12), though the owner leans toward predicting computer-controlled actors (C3's comment).
-- The edit-burst limit the owner's link-1m ruling also sets: it is applied apart from horde, by B-2A7BOWBMRMBGMAOP's edit-burst criterion (its steady half is in slice told). The 8 Mbit/s streaming allowance is not an edit budget.
+- The edit-burst limit the owner's link-1m ruling also sets: it is applied by task/edit-burst (U-ERP4JCLODBGSZ55N) (its steady half is in slice told). The 8 Mbit/s streaming allowance is not an edit budget.
 - Harness, CI and devtools work beyond what a horde slice's own measurement needs (owner, 2026-12-15: game-facing work first; AGENTS.md's pull rule). No measurement programme runs beyond each slice's named runs.
 
 The slices, their order and the owner's calls are in PLAN.md; the shape of the work is in DESIGN.md.

@@ -22,13 +22,11 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 ## Context & constraints
 - Split from task/link-budgets (U-2EF3AOO3THK7NDPC, its third criterion) on 2026-12-22, when the verification of that change found new faults in its fixes.
 - The design and the owner's questions: drive-calls/2026-12-22-edit-bursts of the shelf.
-- The measurement is built on branch task/link-budgets at 7197df1c, unmerged. It reads 1040 to 1660 kbit/s for the busiest player. Open there: the callers' stop guard is made only after all 24 are spawned, so a failed spawn hangs the run (briefs/link-budgets-verify-result.md); the uplink's raising is redone on task/steady-uplink, so take only the burst from it.
-- The uplink in a burst reads 57 to 81 kbit/s, over the steady limit of 64. Whether that limit covers a burst is not settled; measure it after step 1 before asking.
+- Before the fix the busiest player read 1040 to 1660 kbit/s down and 57 to 81 up. After steps 1 and 2 the uplink reads 27 to 29, under the steady limit.
 
 
 ## Next
-- Steps 0 to 2 are built and reviewed on task/edit-burst (0c60cb06). It merges after corner-grid: main in again, CI.
-- Then step 3, actors yield to edits: their byte budget falls by what edits need, never under the 790 B reservation (core/src/told/budget.rs), judged with eight builders beside the 256 zombies, then with the desk. Design: drive-calls/2026-12-22-edit-bursts/design.md of the shelf.
+Steps 0 to 2 are merged (43e67f58). Step 3 is next, on a new branch of main: actors yield to edits. Their byte budget falls by what the edits need, never under the 790 B reservation (core/src/told/budget.rs), judged with eight builders beside the 256 zombies, then with the desk. Design: drive-calls/2026-12-22-edit-bursts/design.md of the shelf.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -38,6 +36,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 - Review of step 2 (b8c5147c): OPEN 5, all closed at ff8afbff, with B-C47WX2AYJN75M2QP; check, analysis and the suite (2035) pass. Its verification left one point open, rated high: an edit that comes after a newer one of its chunk is not read by the aim. Main has the same rule (on_edit drops what is older than the server's known version) and read no edit past a gap at all, so the change is no worse there and better elsewhere: a backlog item of its own, and no second round.
 - rob1, ff8afbff and b903a3c0 (20261223T052200Z and 20261223T053914Z-scenario-world): both stopped before the bursts, so no figure. Player 7 of the crowd that had paced among the horde jumped for the whole wait of the bursts' gather in one spot, at the place of a stop on gpc21 too. Going round (b903a3c0) did not free it, so the spot is closed on all sides: a hole, by inference one the `build` phase dug near the spawn (not looked at). Since 4e78de0e the bursts have a crowd of their own, as the phases before do. The run is repeated.
 - rob1, 4e78de0e (20261223T055748Z-scenario-world, desk still at 24): the busiest player's average is 255 kbit/s in the gathered burst and 385 in the spread one, limit 500, peaks 542 and 809, uplink 27 and 29; no chunk or column refetched, the pool of waiting edits never full, no datagram dropped, no missed tick, tick p99 1.7 and 1.1 ms. So the refetches seen on gpc21 were that host's load. The run fails world.tick only: the desk's 17.4 ms, which main has since mended (0f3144bb), and the horde's (hunt32 10.9, hunt128 14.0, r128.concentrated 11.4 ms p99), over on main too (B-IZCKTFB64LTVZQRD). Steps 1 and 2 can merge; step 3 follows.
+- Merged on 2026-12-23 as 43e67f58: the branch's CI (51271877677), the named suite and main's CI (51274632651) are green.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -46,6 +45,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: cbindgen exports a `pub` associated const of an internal type; `pub(super)` keeps it out of the C header
-- [ ] learning: with a tick's edits batched and the outbox's least size holding the worst tick, only a network task that lags fills an outbox, so no test with valid content can provoke it end to end
-- [ ] backlog: the world scenario's crowd now and then does not gather: one player stays 8 m from the midpoint with a whole world about it (2 of 6 runs on a loaded host, e90e6cd4 and b8c5147c)
+- [x] learning: cbindgen exports a `pub` associated const of an internal type; `pub(super)` keeps it out of the C header
+- [x] learning: with a tick's edits batched and the outbox's least size holding the worst tick, only a network task that lags fills an outbox, so no test with valid content can provoke it end to end
+- [x] backlog: the world scenario's crowd now and then does not gather → explained by a hole near the spawn and mended at 4e78de0e, the bursts having a crowd of their own
+- [x] decision: the edit burst's limit → D-CBCY4M2MH23FPM7A; the edit the aim leaves out → D-A3PKFAYI5N7Q5QMI

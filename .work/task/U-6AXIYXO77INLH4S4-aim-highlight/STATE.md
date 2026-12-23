@@ -35,10 +35,12 @@ Owner's taste on the look.
 
 
 ## Next
-- An Opus coder builds it on task/aim-highlight; then review, and the owner's choice of look by sheet.
+- In review (shelf briefs/aim-highlight-review.md); frame-build runs on the reference machine; the look is with the owner on the sheet drive-calls/2026-12-23-aim-highlight (look, in-the-dark).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Built on task/aim-highlight (6e0e47cf): the core's walk names the side it met, one shader-made draw after the terrain lays the mark on the block's edges, the look is content (look.crosshair.block_mark). 18 faults put in, each fails a test; check, analysis and the suite pass, the Windows build builds. 62 frames of the real client by day, night and below ground: light reads in all twelve views, dark nearly goes at night, face hides the block's extent; nothing drawn at the sky or with the crosshair hidden. Not covered by a test: the condition in window_main.c; the far cave views stand under the night sky.
+- frame-build on the reference machine at 6e0e47cf, clean run, 2,583 frames: GPU p99 8.2 ms of the 14 ms budget, terrain 5.5 ms, the frame's CPU 3.3 ms. To be run again after the review's fixes.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -47,3 +49,5 @@ Owner's taste on the look.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: to lay something over a block, scale it toward the eye; grown past the block it goes under its neighbours
+- [ ] backlog: the mark follows the full voxel on slopes; a second, contrasting edge for pale blocks
