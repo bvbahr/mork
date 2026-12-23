@@ -38,7 +38,7 @@ perf. From task/night-tune's close (U-C6Q227MPER5U6YTO, 171c2dff; slice/night's 
 
 
 ## Next
-Queued for a free slot: a plan from the probe, then a coder on a new branch off main. The old worktree and task/corner-grid are not built on.
+A planner makes the plan from the probe (2026-12-23), against main with task/lit-draw in; then an Opus coder on a new branch off main. The old worktree and task/corner-grid are not built on.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

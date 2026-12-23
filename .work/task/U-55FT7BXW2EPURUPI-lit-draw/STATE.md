@@ -40,7 +40,7 @@ perf. Before rung 6 judges its frame.
 
 
 ## Next
-The verification of the one fix round (94c0d4a5) runs; then main in, CI, counted merge with the named suite, harvest. On a finding still open at medium or above, the change stops and is re-scoped.
+The fix round (94c0d4a5) is verified, MERGE (2026-12-23). Main in, CI, counted merge with the named suite, harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
