@@ -5,7 +5,7 @@
 #   ground     the ground trial's stage: facets as the ground's own shape, with its cave, tunnel and dug pit
 #   rural, utility, military, cars, gear, arms, rural-night
 #              the look's models, stood on a clearing to the left of where one starts; nobody bumps into them.
-#              Each is a file <what>.bin of figures.mjs' stage `yard:<what>`, read from MORK_LOOK_SCENES.
+#              Each is a file scenes/<what>.bin, which figures.mjs wrote as its stage `yard:<what>`.
 # The server is this script's own, on a port of the loopback, and ends with the window. Its world and the player are
 # kept from one time to the next in the build's folder, one for each <what>.
 set -euo pipefail
@@ -26,7 +26,7 @@ case "$what" in
     hills) export MORK_LOOK_GENTLE=1 ;;
     ground) export MORK_LOOK_FIELD=rough ;;
     *)
-        export MORK_LOOK_GENTLE=yard MORK_LOOK_FIGURES=${MORK_LOOK_SCENES:-$out/look-scenes}/$what.bin
+        export MORK_LOOK_GENTLE=yard MORK_LOOK_FIGURES=$PWD/client/look/scenes/$what.bin
         MORK_LOOK+=,actor,trees
         [ -s "$MORK_LOOK_FIGURES" ] || { echo "play: no $MORK_LOOK_FIGURES" >&2 && exit 2; }
         [ "${what%-night}" = "$what" ] || set=look-night
