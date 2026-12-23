@@ -6,7 +6,8 @@ owner:
   - claude
 created: 2026-12-23
 success_criteria:
-  - 'A player''s and a mob''s body walk, jump, land and stand on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels, across the seam between facets and blocks, and up onto a block standing 0.25 to 0.75 m, with the server and prediction agreeing'
+  - 'A player''s and a mob''s body walk, land and stand, and a player''s jumps, on facets and on dug or placed blocks without sticking, sinking in or passing through: in low tunnels and across the seam between facets and blocks, with the server and prediction agreeing'
+  - On gentle natural ground a player and a mob walk up a single block, wherever it stands, and two are a wall
   - 'Natural ground is one surface: it is drawn, walked, shot at, dug and built against where it is seen, and in dug ground within about 10 cm of it'
   - Natural ground is walked up to a steepness that content sets, 50 degrees to start with, the same for players and zombies
   - A mob far from players stands on the same ground, and does not jump when a player comes near
@@ -37,6 +38,9 @@ Out:
 - Worldgen is bit-exact on every platform (D-276Z5EFVMZJ73CIW). The trial's hills are not: they are worked out in floating point.
 - Every mob near a player takes the same step as a player (D-PEN2IMC2LDAPWBO2). Far mobs read ground nobody holds within a bound of reads, and how they find the facets there is open.
 - Main's voxels are the ground until this one replaces them. slice/tiers is built against them.
+- The owner approved for the horde that a zombie "walks up single blocks" (sheet straight-zombies, goal, 2026-12-23), and zombies do not jump. On facets a placed block's height depends on where the ground passes through the grid. Counted over the trial's fields where they lean less than 12 degrees, for a body before each side of each block: today's step_height of 0.6 m fails at 27 to 31 % of the single blocks and walks 0.1 to 0.5 % of two. At 0.75 m it is 3 to 7 % and 3 to 7 %, at 0.7 m 10 to 13 % and 0.4 to 3 %. So no step_height keeps both, and a horde that slides along a wall finds the low place. The rule to try in the box's proof counts blocks: one marked cube on natural ground is a step whatever its height, two are a wall. It would amend D-4DJW22T654YXHX4K, which goes by the rise.
+- Main's ground changing under slice/tiers and slice/bashing means measuring their runs on the reference machine again. So the box is proved on a branch beside them, and the new ground lands after the first version of bashing. That is mork-lead-2's proposal and ours; the owner has not ruled it.
+- A kind of enemy that finds routes would need the walkability graph worked out anew on facets. The horde's zombie does not (D-4CAVBY52XNUR55NB).
 - Slice/bashing comes right after slice/tiers: zombies break blocks, natural ground included, with a toughness for each block. What one broken voxel takes away on facets is the same question as a dig (the voxel and the slivers it owns), and needs its word here.
 
 
