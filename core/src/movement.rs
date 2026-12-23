@@ -23,6 +23,8 @@ use crate::world::block::Facing;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 
 mod climb;
+#[cfg(test)]
+mod edge_tests;
 
 pub(crate) use climb::rows_read;
 
@@ -296,6 +298,59 @@ impl<S: Solids> Collider<'_, S> {
         self.any_in_layer(position, axis, layer, |voxel| self.solids.solid(voxel))
     }
 
+    /// The layers along `axis` at the two ends of the box standing at `position` on it, summed as `overlaps` sums
+    /// them: sums that are equal on paper round to either side of a layer's edge.
+    fn ends(&self, axis: usize, position: f32) -> (i32, i32) {
+        let (below, above) = self.reach(axis);
+        Self::layers(position - below, position + above).into_inner()
+    }
+
+    /// Where a box at `from` along `axis` goes when it is set at `to`, a move of under two skins that no layer was
+    /// asked about for: `to`, or `from` where the box at `to` would reach into a solid voxel of a layer that it is
+    /// not in at `from`, as one about as long as a whole number of voxels may. Only solid voxels hold it back: a
+    /// run's top, which `fall` stops at, bears a box coming down and is passed through going up.
+    fn set_back(&self, position: [f32; 3], axis: usize, from: f32, to: f32) -> f32 {
+        let ((first, last), (low, high)) = (self.ends(axis, from), self.ends(axis, to));
+        let mut reached = (low..first).chain(last + 1..=high);
+        if reached.any(|layer| self.blocked_at(position, axis, layer)) { from } else { to }
+    }
+
+    /// `offset`, where a step leaves the box in this collider's frame, made fit to be stored in the chunk it is in.
+    ///
+    /// Carrying an offset into another chunk rounds it, and the sums for the box's ends round differently there, so
+    /// that an end on a layer's edge may come to lie in the layer past it, which nothing has asked about. Where an
+    /// axis would, the box is first put within the layers it is in here, a skin or less away: there both ends are a
+    /// skin from where they would leave those layers, far more than any rounding, and it is in no voxel it was not
+    /// in here, on this axis or at a corner. That holds for every size that loads: the one length with no such room,
+    /// whole voxels and two skins, content is refused (`content::habitus`).
+    fn carried(&self, mut offset: [f32; 3]) -> [f32; 3] {
+        let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
+        if offset.iter().all(|&metres| (0.0..layer_start(edge)).contains(&metres)) {
+            return offset;
+        }
+        let Some(there) = (MorkPosition { chunk: [0; 3], offset }).moved([0.0; 3]) else { return offset };
+        for axis in [X, Y, Z] {
+            // An offset inside the chunk is stored as it is.
+            if there.offset[axis].to_bits() == offset[axis].to_bits() {
+                continue;
+            }
+            let (first, last) = self.ends(axis, offset[axis]);
+            let (low, high) = self.ends(axis, there.offset[axis]);
+            let shift = there.chunk[axis] * edge;
+            if low + shift < first || high + shift > last {
+                let (below, above) = self.reach(axis);
+                let (nearest, farthest) = (layer_start(first) + below, layer_start(last + 1) - above);
+                // A box a hair longer than those layers overhangs them by as little either side.
+                offset[axis] = if nearest <= farthest {
+                    offset[axis].clamp(nearest, farthest)
+                } else {
+                    f32::midpoint(nearest, farthest)
+                };
+            }
+        }
+        offset
+    }
+
     /// Whether the box at `position` overlaps any solid voxel.
     #[must_use]
     pub fn overlaps(&self, position: [f32; 3]) -> bool {
@@ -310,6 +365,10 @@ impl<S: Solids> Collider<'_, S> {
     }
 
     /// `slide`, stopped at the first layer `blocked` says holds the box at the position it is asked at.
+    ///
+    /// A box that overlaps no solid voxel where it starts overlaps none where this leaves it, in this frame: every
+    /// layer the box is in there is one it was in at the start, or one asked about here. `carried` keeps it so in the
+    /// frame it is stored in, for every size that loads.
     fn slide_stopped_by(
         &self,
         position: &mut [f32; 3],
@@ -323,22 +382,19 @@ impl<S: Solids> Collider<'_, S> {
         let (below, above) = self.reach(axis);
         let at = position[axis];
         if delta > 0.0 {
-            let lead = at + above;
-            let first = floor_layer(lead - SKIN) + 1;
-            let last = floor_layer(lead + delta - SKIN);
-            for layer in first..=last {
+            for layer in self.ends(axis, at).1 + 1..=self.ends(axis, at + delta).1 {
                 if blocked(*position, layer) {
-                    position[axis] = layer_start(layer) - above - SKIN;
+                    let stop = layer_start(layer) - above - SKIN;
+                    // A box nearer the face than a skin is pushed back from it.
+                    position[axis] = if stop < at { self.set_back(*position, axis, at, stop) } else { stop };
                     return true;
                 }
             }
         } else {
-            let lead = at - below;
-            let first = floor_layer(lead + SKIN) - 1;
-            let last = floor_layer(lead + delta + SKIN);
-            for layer in (last..=first).rev() {
+            for layer in (self.ends(axis, at + delta).0..self.ends(axis, at).0).rev() {
                 if blocked(*position, layer) {
-                    position[axis] = layer_start(layer + 1) + below + SKIN;
+                    let stop = layer_start(layer + 1) + below + SKIN;
+                    position[axis] = if stop > at { self.set_back(*position, axis, at, stop) } else { stop };
                     return true;
                 }
             }
@@ -690,7 +746,7 @@ pub fn step<S: Solids + Ladders>(
         velocity[Y] = 0.0;
     }
 
-    placed(state, input, position, velocity, grounded)
+    placed(state, input, collider.carried(position), velocity, grounded)
 }
 
 /// Finds a jump's apex height from `start_y`, capped at `max_y` and bounded to at most

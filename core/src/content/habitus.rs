@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use super::between;
 use crate::identity::IdentityHasher;
-use crate::movement::step_seconds;
+use crate::movement::{SKIN, step_seconds};
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// How many chunks each way from its own an actor's step reads: its box and the step it takes are
@@ -23,6 +23,34 @@ pub const MAX_BODY_METRES: f32 = 4.0;
 /// its own, which is where the sim reads what is there.
 #[allow(clippy::cast_precision_loss)] // 1 and 8
 pub const MAX_REACH_METRES: f32 = STEP_REACH_CHUNKS as f32 * CHUNK_EDGE_METRES as f32;
+
+/// How near a box's width or height may not come to a whole number of voxels and two skins, in metres. A box that
+/// long can have both ends on the edges of voxel layers at once, with no room to set it clear of either before a
+/// change of chunk rounds them (`movement::Collider::carried`): a box off that length by `d` has `d / 2` of room
+/// at each end. A step leaves an offset within a chunk of the chunk it starts in and a box is at most
+/// `MAX_BODY_METRES` long, so every sum that places an end is under 32 m, where an `f32` rounds by at most 2^-20 m.
+/// Five such roundings lie between the layers a box is in before the change and the layer an end is found in
+/// after it: the two places it may be set to, their midpoint, the change of chunk, the end, and the skin taken off
+/// it, the two places counting as one for being halved. Room of five roundings at each end is a length of ten.
+const ON_A_SEAM_METRES: f64 = 10.0 / (1 << 20) as f64;
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // 4
+const _: () = assert!(2 * CHUNK_EDGE_METRES + (MAX_BODY_METRES as u32) < 32, "the sums stay under 32 m");
+
+/// Fails with the reason when a box `length` metres long, which `name` set to `value` gives it, is too near a whole
+/// number of voxels and two skins to be kept out of a wall (`ON_A_SEAM_METRES`); `per_voxel` is the value that
+/// lengthens it by one voxel.
+fn off_the_seams(name: &str, value: f32, length: f32, per_voxel: f32) -> Result<(), String> {
+    let (length, voxel, skins) = (f64::from(length), f64::from(VOXEL_METRES), 2.0 * f64::from(SKIN));
+    let voxels = ((length - skins) / voxel).round();
+    if (length - (voxels * voxel + skins)).abs() > ON_A_SEAM_METRES {
+        return Ok(());
+    }
+    let instead = voxels * f64::from(per_voxel);
+    Err(format!(
+        "{name} {value} makes the box whole voxels ({voxels}) and two skins long, which a change of chunk rounds \
+         into a wall: {name} {instead} would do"
+    ))
+}
 
 /// An actor kind's habitus: its size, its eyes, its reach and how it moves, in metres and seconds.
 /// The client hands the core its player's (`MorkSettings::habitus` into `MorkConfig::habitus`), which
@@ -278,6 +306,8 @@ impl MorkHabitus {
         between("terminal_speed", self.terminal_speed, LEAST_RATE, MAX_SPEED_METRES)?;
         between("radius", self.radius, LEAST_RADIUS_METRES, MAX_BODY_METRES / 2.0)?;
         between("height", self.height, LEAST_HEIGHT_METRES, MAX_BODY_METRES)?;
+        off_the_seams("radius", self.radius, 2.0 * self.radius, VOXEL_METRES / 2.0)?;
+        off_the_seams("height", self.height, self.height, VOXEL_METRES)?;
         between("eye_height", self.eye_height, 0.0, self.height)?;
         between("reach", self.reach, VOXEL_METRES, MAX_REACH_METRES - self.eye_height)?;
         between("step_height", self.step_height, 0.0, self.height / 2.0)?;
@@ -373,6 +403,32 @@ mod tests {
             fly_through: MorkFlight::default(),
             climbing: MorkClimbing::default(),
             ..test_habitus()
+        }
+    }
+
+    #[test]
+    fn a_box_of_whole_voxels_and_two_skins_is_refused() {
+        let sized =
+            |radius, height| MorkHabitus { radius, height, eye_height: 0.0, step_height: 0.0, ..test_habitus() };
+        assert_eq!(
+            sized(0.251, 1.8).validate(),
+            Err("radius 0.251 makes the box whole voxels (1) and two skins long, which a change of chunk rounds \
+                 into a wall: radius 0.25 would do"
+                .to_owned())
+        );
+        assert!(sized(0.3, 2.002).validate().is_err_and(|why| why.starts_with("height 2.002 makes the box")));
+        // Every whole number of voxels a box may be, as near as the band's edge on either side.
+        for voxels in 1..=8_u8 {
+            let seam = f32::from(voxels) * VOXEL_METRES + 2.0 * SKIN;
+            #[allow(clippy::cast_possible_truncation)] // a few micrometres
+            let band = ON_A_SEAM_METRES as f32;
+            for (off, loads) in [(-1.2, true), (-0.8, false), (0.0, false), (0.8, false), (1.2, true)] {
+                let length = seam + off * band;
+                let tall = sized(0.3, length).validate();
+                assert_eq!(tall.is_ok(), loads && length <= MAX_BODY_METRES, "height {length}: {tall:?}");
+                let wide = sized(length / 2.0, 1.8).validate();
+                assert_eq!(wide.is_ok(), loads && length <= MAX_BODY_METRES, "radius {}: {wide:?}", length / 2.0);
+            }
         }
     }
 
