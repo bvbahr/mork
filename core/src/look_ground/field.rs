@@ -10,8 +10,11 @@ pub const CELL: i32 = 4;
 /// The stage: what the client draws, round the ground map's side of 512 voxels.
 pub const STAGE_LOW: Place = [-152, -128, 124];
 pub const STAGE_SIZE: Place = [512, 256, 512];
-/// How far the noise at the nodes moves the ground, in voxels.
-const PUSH: f64 = 0.45;
+/// How far the noise at the nodes moves the ground, in voxels. The study pushed a corner 0.9 sideways and 0.45 up; the
+/// field has the one number for both, and at 0.45 its hills look smoothed beside the study's.
+pub const PUSH: f64 = 0.9;
+/// The share of the generator's small bumps that is left.
+pub const BUMPS: f64 = 1.0 / 3.0;
 
 /// The steps from a cell's low corner to its high one in each of its tetrahedra.
 pub const FIRST: [usize; 6] = [0, 0, 2, 1, 1, 2];
@@ -86,7 +89,8 @@ pub struct Flat {
     pub middle: [f64; 2],
     /// How far it reaches along x and along z.
     pub half: [f64; 2],
-    pub height: f64,
+    /// Its height on the low side of its middle along x, and on the high one.
+    pub height: [f64; 2],
 }
 
 pub struct Field {
@@ -112,7 +116,7 @@ fn slot(n: Place) -> Option<usize> {
 
 impl Field {
     pub fn new(seed: u64) -> Self {
-        Self::with(seed, PUSH, 1.0 / 3.0)
+        Self::with(seed, PUSH, BUMPS)
     }
 
     /// The field with another throw of its noise and another share of the generator's small bumps.
@@ -156,8 +160,9 @@ impl Field {
                 .map(|i| ((p[2 * i] - flat.middle[i]).abs() - flat.half[i]).max(0.0) / 16.0)
                 .fold(0.0, f64::max)
                 .min(1.0);
-            with = with * out + (flat.height - p[1]) * (1.0 - out);
-            without = without * out + (flat.height - p[1]) * (1.0 - out);
+            let level = flat.height[usize::from(p[0] >= flat.middle[0])] - p[1];
+            with = with * out + level * (1.0 - out);
+            without = without * out + level * (1.0 - out);
         }
         (exact(with), exact(without))
     }
@@ -208,14 +213,17 @@ impl Field {
 
     /// The side of the voxel that the ground's plane at its middle faces most.
     pub fn faces(&self, v: Place) -> Place {
-        let p = v.map(|c| f64::from(c) + 0.5);
-        let cell = v.map(|c| c.div_euclid(CELL));
-        let f = [0, 1, 2].map(|i| p[i] / f64::from(CELL) - f64::from(cell[i]));
-        let n = self.normal(cell, tetra(f));
+        let n = self.normal_at(v.map(|c| f64::from(c) + 0.5));
         let most = (0..3).fold(1, |m, i| if n[i].abs() > n[m].abs() { i } else { m });
         let mut side = [0; 3];
         side[most] = if n[most] < 0.0 { -1 } else { 1 };
         side
+    }
+
+    /// What the ground's plane faces in the tetrahedron that holds the point.
+    pub fn normal_at(&self, p: [f64; 3]) -> [f64; 3] {
+        let cell = p.map(|c| (c / f64::from(CELL)).floor() as i32);
+        self.normal(cell, tetra([0, 1, 2].map(|i| p[i] / f64::from(CELL) - f64::from(cell[i]))))
     }
 
     /// What the ground's plane faces in a tetrahedron.

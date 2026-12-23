@@ -163,6 +163,8 @@ static struct {
     int cast_count;
     /* The middle of the first figure's flame, from its feet and before its yaw, in metres; height 0 for none. */
     float flame[3];
+    /* The lab's choice of figures (its shots' `only`). */
+    int only[3];
     /* The height each placed figure stands at on the faceted ground, in metres, or NO_FLOOR. */
     float *stands;
     /* The field's ground, with MORK_LOOK_FIELD: what the core lent, by which options, and whether it is new. */
@@ -2157,6 +2159,12 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
 
 /* --- The frame. --- */
 
+static bool figure_shown(int i)
+{
+    const int *only = look.only;
+    return only[2] == 0 || i >= only[1] || (i >= only[0] && (i - only[0]) % only[2] == 0);
+}
+
 /* Where a figure stands, from the eye, in metres: on the drawn ground of its column. */
 static void figure_place(const Figure *figure, const Camera *camera, float out[3])
 {
@@ -2220,7 +2228,7 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
     }
     int bodies = 0;
     for (int i = 0; on[LOOK_ACTOR] && i < look.placed_count && bodies < LOOK_BODIES; i++) {
-        if (look.placed[i].height > 0) {
+        if (look.placed[i].height > 0 && figure_shown(i)) {
             figure_place(&look.placed[i], camera, u->bodies[bodies]);
             if (i == 0) {
                 memcpy(u->torch, u->bodies[0], sizeof u->torch);
@@ -2296,7 +2304,7 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
     sg_apply_uniforms(3, &SG_RANGE(look.uniforms));
     for (int i = 0; i < look.placed_count; i++) {
         const Figure *figure = &look.placed[i];
-        if (!look.parts[figure->height > 0 ? LOOK_ACTOR : LOOK_TREES]) {
+        if (!look.parts[figure->height > 0 ? LOOK_ACTOR : LOOK_TREES] || !figure_shown(i)) {
             continue;
         }
         figure_place(figure, camera, draw.place);
@@ -2497,6 +2505,7 @@ static struct {
         char path[512];
         float eye[3], target[3];
         float fov_y; /* in radians, or 0 for the view's own */
+        int only[3]; /* of the figures before the second, only the first and each so many-th after it are drawn; 0 for all */
     } shots[LAB_SHOTS];
     int count, at, frames;
     uint64_t since_ms;
@@ -2518,6 +2527,13 @@ bool look_lab_idle(void)
     return look_lab_on() && !lab.working && lab.frames > 0;
 }
 
+/* A height of a shot: in metres, or with a leading `+` over the field's drawn ground at the place. */
+static float lab_height(const char *word, float x, float z)
+{
+    float value = strtof(word, nullptr);
+    return word[0] == '+' ? value + (float)mork_look_floor((double)x * 2, (double)z * 2, 1e6) / 2 : value;
+}
+
 static bool lab_take(bool *quit)
 {
     char path[1024], line[4096];
@@ -2529,6 +2545,8 @@ static bool lab_take(bool *quit)
     char parts[1024] = "", tune[4096] = "";
     static char field[256];
     static char kept_parts[1024];
+    static char heights[LAB_SHOTS][2][32];
+    int only[3] = {};
     lab.count = lab.at = 0;
     lab.wait_ms = 400;
     while (fgets(line, sizeof line, file) != nullptr) {
@@ -2543,14 +2561,17 @@ static bool lab_take(bool *quit)
             snprintf(field, sizeof field, "%s", line + 5 + (line[5] == ' '));
         } else if (strncmp(line, "wait ", 5) == 0) {
             lab.wait_ms = strtoull(line + 5, nullptr, 10);
+        } else if (strncmp(line, "only ", 5) == 0) {
+            sscanf(line + 5, "%d %d %d", &only[0], &only[1], &only[2]);
         } else if (strcmp(line, "quit") == 0) {
             *quit = true;
         } else if (strncmp(line, "shot ", 5) == 0 && lab.count < LAB_SHOTS) {
             float *e = lab.shots[lab.count].eye, *t = lab.shots[lab.count].target;
             float degrees = 0;
-            if (sscanf(line + 5, "%511s %f %f %f %f %f %f %f", lab.shots[lab.count].path, &e[0], &e[1], &e[2], &t[0],
-                       &t[1], &t[2], &degrees) >= 7) {
+            if (sscanf(line + 5, "%511s %f %31s %f %f %31s %f %f", lab.shots[lab.count].path, &e[0],
+                       heights[lab.count][0], &e[2], &t[0], heights[lab.count][1], &t[2], &degrees) >= 7) {
                 lab.shots[lab.count].fov_y = degrees * 3.14159265f / 180;
+                memcpy(lab.shots[lab.count].only, only, sizeof only);
                 lab.count++;
             }
         }
@@ -2566,6 +2587,11 @@ static bool lab_take(bool *quit)
     look_tune_take(look.tune, look.parts[LOOK_COLD_BLEAK], tune);
     if (look_field_on() && !*quit) {
         take_field(field);
+    }
+    for (int i = 0; i < lab.count; i++) {
+        float *e = lab.shots[i].eye, *t = lab.shots[i].target;
+        e[1] = lab_height(heights[i][0], e[0], e[2]);
+        t[1] = lab_height(heights[i][1], t[0], t[2]);
     }
     return true;
 }
@@ -2604,6 +2630,7 @@ void look_lab_place(Camera *camera, bool playable, bool *remade, bool *quit)
         return;
     }
     const float *eye = lab.shots[lab.at].eye, *target = lab.shots[lab.at].target;
+    memcpy(look.only, lab.shots[lab.at].only, sizeof look.only);
     float length = 0;
     static float own_fov_y;
     own_fov_y = own_fov_y == 0 ? camera->fov_y : own_fov_y;

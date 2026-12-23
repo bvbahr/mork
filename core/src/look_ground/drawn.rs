@@ -1,6 +1,6 @@
 //! The stage as the client takes it: its triangles, the ground map's columns, and where a figure stands.
 
-use super::field::{CELL, Field, STAGE_LOW, STAGE_SIZE};
+use super::field::{BUMPS, CELL, Field, PUSH, STAGE_LOW, STAGE_SIZE};
 use super::paint::{EARTH, EARTH_LEVEL, ROCK, TURF, TURF_LEVEL, column, drift, hash_at, hashed, paint, tone_of, unit};
 use super::rules::Mark;
 use super::shape::{Point, Shape, cross, long, sub};
@@ -37,7 +37,7 @@ impl Drawn {
         let value = |name: &str| options.split_whitespace().find_map(|o| o.strip_prefix(name)?.parse::<f64>().ok());
         let own;
         let world = if has("plain") || value("push=").is_some() || value("bumps=").is_some() {
-            let field = Field::with(super::SEED, value("push=").unwrap_or(0.45), value("bumps=").unwrap_or(1.0 / 3.0));
+            let field = Field::with(super::SEED, value("push=").unwrap_or(PUSH), value("bumps=").unwrap_or(BUMPS));
             let acts = if has("plain") { Vec::new() } else { scenes::acts(&field) };
             own = World::new(field, &acts);
             &own
