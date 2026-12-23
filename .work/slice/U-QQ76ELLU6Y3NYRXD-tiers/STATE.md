@@ -32,9 +32,8 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-- 7, the first gates, is built on task/tiers-gates and has run once on the reference machine: P256 with its burst misses the 8 ms, no edit rebuilt a route in use, and r256's desk phases fail their share of builds. A coder looks into the first and the third; proto/tiers-rebuilds measures what an edit costs a route, and the owner gets a sheet on it.
-- 8c and 8d wait for the owner (sheet far-zombies). 4b stops by its rule; whether routes go down cliffs is with the owner (sheet drive-calls/2026-12-23-over-the-edge-2). The count (task/tiers-edge) does not merge as it is: on after-far or build, one fix round and one verification, then it merges; on never, the branch goes.
-- 5b is measured, not worth building, and with the owner (sheet regions).
+The owner answered straight-zombies on 2026-12-23: straight-then-bash, keep-off, and yes to the milestone's new wording (D-4CAVBY52XNUR55NB). Held until the workers on tiers-gates and tiers-walk have reported, as it changes this slice's and the milestone's criteria: reword criteria 1 and 3 here and criterion 2 of milestone/horde (the sheet's text, word for word, with bashing right after this slice), and PLAN.md: a step that makes routes a kind's choice in content, off for zombie_1; P256's gate counts hunters that reach a player or stand blocked, not routes; bashing becomes a slice of its own right after this one. The sheet is marked applied when that is done.
+Under way: 8c with 8d (task/tiers-walk: far mobs walk, and no edge stops one) and R256's footing for its builders (task/tiers-gates). Tick times are judged on the performance governor from now on (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).

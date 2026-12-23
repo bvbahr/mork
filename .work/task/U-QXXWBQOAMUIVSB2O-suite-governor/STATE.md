@@ -8,8 +8,6 @@ created: 2026-12-23
 success_criteria:
   - A timed suite run on the performance governor counts, one on any other is void before it starts, and the reference machine's runs still count on powersave only, each held by a test
   - Three counted runs on performance are in Evidence, and the owner has set the limit from them
-awaiting: owner
-awaiting_since: 2026-12-23
 ---
 
 # task/suite-governor
@@ -40,9 +38,9 @@ Support work; it unblocks the timings owed by task/largest-view and task/view-se
 
 
 ## Next
-Hold: The owner sets the measuring host's CPU governor to performance, which needs root there (asked in chat, 2026-12-23)
-
-Then three counted runs (mise run suite-measure 1ea2b031, or a later main) and the owner's limit: TEST_PERFORMANCE_BUDGET_SECONDS is empty; TEST_BUDGET_SECONDS = 151 was set on powersave and no script reads it, so ask whether it goes. The rule was 1.15 x the slowest of three.
+1. Three counted runs on deb15 at 91db3d58 (its governor is on performance since 2026-12-23, the owner): logs /scratch/agent2/mork/suite-measure/run1..3.log. Then the owner's limit: TEST_PERFORMANCE_BUDGET_SECONDS is empty; 1.15 x the slowest of three was the rule before. Ask in the same question whether TEST_BUDGET_SECONDS = 151, set on powersave and read by no script, goes.
+2. The reference machine too. The owner, 2026-12-23 (hunt-gates, tick-clock, no option taken): "let's measure only on `performance` setting". So every measured run, frames as well as ticks, counts on performance only. In tools/harness/src/verdict.rs Measurement::Reference still needs powersave; its tests, scripts/measure-test.sh and the comments follow. The limits themselves stay as they are. With it: D-CBCY4M2MH23FPM7A's sentence on powersave, D-NDLPFZEBKPAENHEZ, L-B4FDU6J4UGHQGRBS, L-G7PS3MIVRPPJ5CTQ and milestone/horde's Budgets line. Figures from before are not compared with those after.
+3. rob1's governor is powersave (read 2026-12-23 14:41) and needs the owner's root. Until step 2 is in the measured branch a run there on performance is void, so step 2 merges first or the branch has it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

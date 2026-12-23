@@ -26,7 +26,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Two answers from the owner: drive-calls/2026-12-23-build-beside-horde on the shelf. At 256 the yield reclaims nearly only the repeats of close hunters, which the earlier sheet said would not be affected, and players' own building is under 500 without it. So: does the yield stay or is it dropped, the measuring kept; and may the desk's spread burst reach about 620. The review of a1ecb7e8 left four points open, which the coder is mending on task/edit-yield; the verification waits for the answer.
+The owner's answers (2026-12-23, sheet build-beside-horde): close zombies stay smooth, so the yield is dropped and its measuring kept; the desk's spread burst beside 256 may reach about 620 kbit/s. On task/edit-yield the yield comes out of the server, and the scenario judges the players' own bursts at 500 and the desk's spread one at 620; then a review of what is left, the merge and the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -39,6 +39,7 @@ Two answers from the owner: drive-calls/2026-12-23-build-beside-horde on the she
 - Merged on 2026-12-23 as 43e67f58: the branch's CI (51271877677), the named suite and main's CI (51274632651) are green.
 - rob1, a1ecb7e8 (20261223T100305Z-scenario-world): beside the 256 the busiest player's average is 427 kbit/s in the gathered burst and 430 in the spread one, and with the desk 482 and 585; limit 500, the owner took about 530 for the desk's. Actors take 330 of it, edits 31 to 192, digests 80. No actor lost, oldest word 14 ticks, no refetch, uplink 30 to 32. The run fails world.tick only: hunt128 8.4 ms p99, over on main too (B-IZCKTFB64LTVZQRD). gpc21 before and after the yield: 448 and 423, 462 and 427, 505 and 471, 617 and 599.
 - The review of a1ecb7e8: OPEN 4 (3 medium, 1 low), all mended at 47856c4f, each with its fault seen: a new actor in a slot whose departure ran out waits afresh; repeats are judged by the ticks that had an edit, and a host too slow to tell fails and says so; hunters lost on the last tick are counted. check, analysis and the suite pass (2126, 131 s). Its verification waits for the owner's answer.
+- rob1, scenario-world at 3d886106, 2026-12-23, powersave, others 0.0 % (/scratch/agent2/mork/edit-yield/U-ERP4JCLODBGSZ55N-lead-deploy-3.log): failed two checks, so its desk bursts are no evidence of the 620 kbit/s limit. Beside the desk's edits (21.9 a tick) the players' builds stopped: gathered sent 411 and 258 changed the world of 2400 due, spread sent none. gpc21 did not show it. With players' builds alone (r256.edits.spread) 1762 were sent, 4.11 a tick, 456 kbit/s. Read with the desk but without the players' builds: 492 and 592 kbit/s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
