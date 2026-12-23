@@ -22,6 +22,7 @@ mork drew its actors from skelly-assets, whose models are voxels, beside flat-co
 - The look aims at Valheim's feel. The feel is the reference: no file, texture or model of Valheim's is used or copied.
 - Amended by the owner, 2026-12-23: Valheim stays the reference for air and light alone. Shapes take after the faceted low-poly of Deep Rock Galactic, with the colours toned down for grit. The same bar holds: nothing of either game's is used or copied. How it comes out is task/look-study's to show and the owner's to choose.
 - Settled by the owner, 2026-12-23, on the sheet look-facets: the faceted style is the look ("This style I like far more than the previous!"). Its warm, cold and in-between colours and light are not a choice between looks but states of one ambience: "we can accommodate all variants by way of relaying different ambient effects, like temperature, level of hostility, and other such things". What drives the ambience, and how it moves between states, is not yet designed.
+- The owner, 2026-12-23, on the sheet look-things, said yes to building on the study's clothes and packs, tools and weapons, buildings and 1980s 4x4 in this style. The firearms' proportions are to be redone first.
 - The world stays voxels. Ramps (slice/ramps) smooth its ground, for the picture and for play alike.
 - mork builds its own models, through a pipeline in this repository. The models of skelly-assets are not part of the look.
 - Until a model of mork's own replaces it, the pinned release's model is drawn as a placeholder, so that play is not held for art.
