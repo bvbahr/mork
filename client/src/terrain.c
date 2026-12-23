@@ -548,7 +548,9 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = look_samples(),
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
-        .cull_mode = SG_CULLMODE_BACK,
+        /* The look study's facets fold here and there, on crests above all, and the backs of the faces fill
+           the slits that opens. */
+        .cull_mode = look_has(LOOK_FACETS) && !look_has(LOOK_ONE_SIDED) ? SG_CULLMODE_NONE : SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = ladders ? "terrain ladders pipeline" : "terrain pipeline",
     });
@@ -639,7 +641,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     if (!terrain_cull_init(&renderer->cull, page_count, session->resident_chunks)) {
         return false;
     }
-    renderer->cull.strays = look_has(LOOK_FACETS);
+    renderer->cull.ways = look_ways();
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");

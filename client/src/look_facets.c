@@ -57,7 +57,7 @@ static uint32_t hashed(uint32_t x)
     return x ^ x >> 16;
 }
 
-static uint32_t hash_at(int x, int y, int z)
+uint32_t facets_hash_at(int x, int y, int z)
 {
     return hashed((uint32_t)(x & 511) + 512u * (uint32_t)(z & 511) + 262144u * (uint32_t)(y & 4095));
 }
@@ -81,7 +81,7 @@ static int tetra(const float f[3], int first[3], int second[3])
 
 static void add_throw(const int c[3], float share, float out[3])
 {
-    uint32_t h = hash_at(c[0], c[1], c[2]);
+    uint32_t h = facets_hash_at(c[0], c[1], c[2]);
     float side = ground.tune[TUNE_push_side][0], up = ground.tune[TUNE_push_up][0];
     out[0] += share * ((float)(h & 1023) / 511.5f - 1) * side;
     out[1] += share * ((float)(h >> 10 & 1023) / 511.5f - 1) * up;
@@ -426,8 +426,7 @@ static void straighten(void)
     move_by(0.6f);
 }
 
-/* Smooth noise, as common.glsl's `look_drift`. */
-static float drift(float x, float y)
+float facets_drift(float x, float y)
 {
     int bx = (int)floorf(x), by = (int)floorf(y);
     float fx = x - (float)bx, fy = y - (float)by, v[4];
@@ -499,7 +498,7 @@ static void make_facets(void)
         Facet *facet = &ground.facets[f];
         float own = unit(hashed((uint32_t)facet->key ^ hashed((uint32_t)(facet->key >> 32)))) - 0.5f;
         float x = facet->centre[0], z = facet->centre[2];
-        float broad = 0.75f * drift(x / 60 + ground.tune[TUNE_patch_at][0], z / 60 + 4) + 0.25f * drift(x / 21, z / 21 + 31);
+        float broad = 0.75f * facets_drift(x / 60 + ground.tune[TUNE_patch_at][0], z / 60 + 4) + 0.25f * facets_drift(x / 21, z / 21 + 31);
         float crest = facet->centre[1] - facet->height;
         float level = 0.75f * facet->land + 0.25f * facet->level - ground.tune[TUNE_crest][0] * fmaxf(crest, 0)
                     + 0.16f * (broad - 0.5f) + 0.02f * own;
@@ -583,7 +582,39 @@ static uint32_t packed_normal(const float n[3])
     return (uint32_t)lroundf((a + 1) * 127) | (uint32_t)lroundf((b + 1) * 127) << 8;
 }
 
-bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved)
+/* Counts a facet along `n` to the way nearest it, for the run of quads it is drawn in. */
+static void face_way(FacetWays *ways, uint32_t run, const float n[3])
+{
+    if (n[0] == 0 && n[1] == 0 && n[2] == 0) {
+        return;
+    }
+    int nearest = 0;
+    float most = -2;
+    for (int w = 0; w < FACET_WAYS; w++) {
+        const float *way = ways->way[w];
+        float along = way[0] * n[0] + way[1] * n[1] + way[2] * n[2];
+        nearest = along > most ? w : nearest;
+        most = fmaxf(most, along);
+    }
+    ways->runs[run] |= 1u << nearest;
+    ways->way[nearest][3] = fmaxf(ways->way[nearest][3], sqrtf(fmaxf(1 - most * most, 0)));
+}
+
+/* The ways, evenly over the sphere on a spiral, and no run facing any yet. */
+static void begin_ways(FacetWays *ways, uint32_t runs)
+{
+    memset(ways->runs, 0, runs * sizeof *ways->runs);
+    for (int w = 0; w < FACET_WAYS; w++) {
+        float y = 1 - (2 * (float)w + 1) / FACET_WAYS, turn = 2.3999632f * (float)w, wide = sqrtf(1 - y * y);
+        ways->way[w][0] = wide * cosf(turn);
+        ways->way[w][1] = y;
+        ways->way[w][2] = wide * sinf(turn);
+        ways->way[w][3] = 0;
+    }
+}
+
+bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved,
+                  FacetWays *ways)
 {
     memcpy(ground.tune, tune, sizeof ground.tune);
     if (!weld(terrain, made)) {
@@ -601,18 +632,28 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
     for (int round = 0; round < 5; round++) {
         settle_facets();
     }
+    begin_ways(ways, terrain->page_count * (MORK_PAGE_QUADS / MORK_RUN_QUADS));
     for (uint32_t f = 0; f < ground.face_count; f++) {
         const FacetFace *face = &ground.faces[f];
         uint32_t *words = &moved[(size_t)face->quad * MOVED_WORDS];
+        uint32_t run = face->quad / MORK_RUN_QUADS;
         for (int k = 0; k < 4; k++) {
             words[k] = packed(&ground.corners[face->corners[k]]);
             if (face->made != FACET_BUILT) {
                 words[k] |= (uint32_t)(ground.facets[face->facets[k / 2]].made >> (k & 1) & 1) << 31;
             }
         }
-        if (face->made != FACET_BUILT) {
-            words[4] = packed_normal(ground.facets[face->facets[0]].normal)
-                     | packed_normal(ground.facets[face->facets[1]].normal) << 16;
+        words[4] = 0;
+        if (face->made == FACET_BUILT) {
+            float n[3] = {};
+            n[face->face >> 1] = face->face & 1 ? 1 : -1;
+            face_way(ways, run, n);
+            continue;
+        }
+        for (int t = 0; t < 2; t++) {
+            const float *n = ground.facets[face->facets[t]].normal;
+            words[4] |= packed_normal(n) << (16 * t);
+            face_way(ways, run, n);
         }
     }
     return true;

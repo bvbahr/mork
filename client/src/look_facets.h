@@ -28,9 +28,24 @@ typedef struct FacetFace {
    two facets' normals. */
 constexpr size_t MOVED_WORDS = 5;
 
+/* Which ways the drawn facets of each run of quads face, so that the cull can leave out a run that faces
+   away from the eye, as it does by the voxels' six facings without `facets`. A way is a direction and the
+   sine of the farthest any facet counted to it lies from it. */
+enum { FACET_WAYS = 32 };
+typedef struct FacetWays {
+    float way[FACET_WAYS][4];
+    /* A bit a way for each run of each page; every bit where the run's facets are not known. */
+    uint32_t *runs;
+} FacetWays;
+
 /* Moves the ground of `terrain`, whose blocks are made of what `made` says by kind, and writes the words
-   of each quad the vertex stage reads into `moved`. False when there is no memory. */
-bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved);
+   of each quad the vertex stage reads into `moved`, and into `ways` where its runs face. False when there
+   is no memory. */
+bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved,
+                  FacetWays *ways);
+/* The noise the coats and the tufts lie by, as common.glsl's `look_drift`, and the hash of a voxel. */
+float facets_drift(float x, float y);
+uint32_t facets_hash_at(int x, int y, int z);
 void facets_shutdown(void);
 
 /* The faces of the last build, and where the corner `k` of one is in voxels: on the mesh, and as drawn. */

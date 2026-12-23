@@ -4,6 +4,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "look_facets.h"
 #include "mork_core.h"
 
 /* The terrain's cull: the client's copy of the live pages by sector and of every page's header, as
@@ -29,7 +30,7 @@ enum {
 enum { TERRAIN_RINGS = MORK_WORLD_HEIGHT_METRES / MORK_CHUNK_EDGE_METRES + 1 };
 
 /* A page the camera may see: its ring, and the facings of the faces in its chunk that may point at
-   the camera. */
+   the camera; the ways, where the cull has them. */
 typedef struct TerrainSeenPage {
     uint32_t page;
     uint32_t ring;
@@ -57,9 +58,10 @@ typedef struct TerrainCull {
     uint32_t drawn_count;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
-    /* Whether faces are drawn off their own planes and out of their chunks, by the look study's facets:
-       then none is left out for where it points, and boxes are taken wider. */
-    bool strays;
+    /* Which ways each run's faces are drawn, where the look study's facets draw them off their own planes
+       and out of their chunks, or null: runs are then left out by these ways in place of the voxels'
+       facings, and boxes are taken wider. */
+    const FacetWays *ways;
     /* How many live pages the last cull examined: those of the sectors it may see. */
     uint32_t examined;
 } TerrainCull;

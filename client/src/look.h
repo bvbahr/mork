@@ -15,6 +15,7 @@
 #include <stdint.h>
 
 #include "camera.h"
+#include "look_facets.h"
 #include "look_tune.h"
 #include "mork_core.h"
 #include "sky.h"
@@ -63,7 +64,7 @@ typedef enum LookPart {
 } LookPart;
 
 /* The buffers the study adds to the pool. */
-constexpr int LOOK_GPU_BUFFERS = 6;
+constexpr int LOOK_GPU_BUFFERS = 7;
 
 #define LOOK_BODIES 8
 /* The ground map's bindings: a storage buffer's is its own in each stage. */
@@ -77,7 +78,8 @@ typedef struct LookUniforms {
     float parts[2][4];
     /* Toward the sun, and how much of it is day. */
     float sun[4];
-    /* The eye in voxels, x and z around the ground map's edge, y absolute. */
+    /* The eye in voxels, x and z around the ground map's edge, y absolute; and whether it stands in the
+       open, above its column's top. */
     float eye[4];
     /* Each study figure's feet from the eye, in metres, and its height. */
     float bodies[LOOK_BODIES][4];
@@ -123,6 +125,7 @@ bool look_init(int width, int height, uint32_t pages);
 void look_shutdown(void);
 /* After the pages changed, or the eye left its chunk: rebuilds the ground map. */
 void look_ground(const MorkTerrain *terrain, const Camera *camera);
+const FacetWays *look_ways(void);
 void look_frame(const Camera *camera, const SkyUniforms *sky);
 const LookUniforms *look_uniforms(void);
 sg_view look_ground_view(void);

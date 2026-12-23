@@ -3,6 +3,9 @@
 uniform mat4 view_proj;
 uniform vec4 place;
 uniform vec4 pose;
+/* The instance's square of 2 by 2 voxels, round the ground map's side: one the client's list let by
+   (look.c, `list_clumps`), which leaves out by the first of the tests below. */
+in vec2 stands;
 const int SIDE_CELLS = CLUMP_CELLS;
 const int BLADE_VERTICES = 12;
 const int STONE_VERTICES = 39;
@@ -20,7 +23,7 @@ void main() {
   v_sky = look_more.w > 0.0 ? 0.0 : 15.0;
   if (look_more.w > 0.0) { return; }
   /* A clump may stand in every square of 2 by 2 voxels, by its own place in the world. */
-  ivec2 square = (ivec2(floor(look_eye.xz)) >> 1) - SIDE_CELLS / 2 + ivec2(gl_InstanceID % SIDE_CELLS, gl_InstanceID / SIDE_CELLS);
+  ivec2 square = ivec2(stands);
   uint h = look_hash_at(ivec3(square.x * 2, 900, square.y * 2));
   uint h2 = look_hashed(h + 1u);
   vec2 at = (vec2(square) + vec2(look_unit(h), look_unit(h >> 13))) * 2.0;

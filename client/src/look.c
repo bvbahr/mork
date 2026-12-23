@@ -112,6 +112,14 @@ static struct {
     sg_buffer moved_buffer;
     sg_buffer moved_staging;
     sg_view moved_view;
+    FacetWays ways;
+    /* The squares a clump may stand in, round the eye's, and those of them the frame draws. */
+    float (*clumps)[2];
+    int clump_count;
+    int clumps_at[2];
+    bool clumps_stale;
+    sg_buffer clump_buffer;
+    int clumps_drawn;
     sg_buffer ground;
     sg_buffer ground_staging;
     sg_view ground_view;
@@ -975,8 +983,15 @@ static bool make_world_pipelines(void)
                                       .glsl_name = "look_surface" },
         .label = "look grass shader",
     };
+    sg_vertex_layout_state laid = {};
+    if (facets) {
+        grass.attrs[0] = (sg_shader_vertex_attr){ .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "stands" };
+        laid.buffers[0].step_func = SG_VERTEXSTEP_PER_INSTANCE;
+        laid.attrs[0].format = SG_VERTEXFORMAT_FLOAT2;
+    }
     look.grass = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = sg_make_shader(&grass),
+        .layout = laid,
         .sample_count = look_samples(),
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
@@ -1240,9 +1255,12 @@ bool look_init(int width, int height, uint32_t pages)
     if (look_has(LOOK_FACETS) || look_lab_on()) {
         look.moved_bytes = (size_t)pages * MORK_PAGE_QUADS * MOVED_WORDS * sizeof *look.moved;
         look.moved = calloc(1, look.moved_bytes);
-        if (look.moved == nullptr) {
+        size_t runs = (size_t)pages * (MORK_PAGE_QUADS / MORK_RUN_QUADS);
+        look.ways.runs = malloc(runs * sizeof *look.ways.runs);
+        if (look.moved == nullptr || look.ways.runs == nullptr) {
             return false;
         }
+        memset(look.ways.runs, 0xff, runs * sizeof *look.ways.runs);
         look.moved_buffer = sg_make_buffer(&(sg_buffer_desc){
             .usage = { .storage_buffer = true, .copy_dst = true }, .size = look.moved_bytes, .label = "look moved",
         });
@@ -1254,6 +1272,16 @@ bool look_init(int width, int height, uint32_t pages)
         look.moved_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = look.moved_buffer });
         printf("look: %zu MiB for how the ground's corners move\n", look.moved_bytes >> 20);
     }
+    constexpr size_t CLUMPS = (size_t)CLUMP_CELLS * CLUMP_CELLS;
+    look.clumps = malloc(CLUMPS * sizeof *look.clumps);
+    if (look.clumps == nullptr) {
+        return false;
+    }
+    look.clump_buffer = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .vertex_buffer = true, .write_transient = true },
+        .size = CLUMPS * sizeof *look.clumps,
+        .label = "look clumps",
+    });
     look.linear = sg_make_sampler(&(sg_sampler_desc){
         .min_filter = SG_FILTER_LINEAR, .mag_filter = SG_FILTER_LINEAR,
         .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
@@ -1280,6 +1308,8 @@ void look_shutdown(void)
     free(look.placed);
     free(look.stands);
     free(look.moved);
+    free(look.ways.runs);
+    free(look.clumps);
     facets_shutdown();
 }
 
@@ -1561,7 +1591,7 @@ static void map_moved(void)
 static void build_facets(const MorkTerrain *terrain)
 {
     uint64_t began = now_ms();
-    if (!facets_build(terrain, look.made, look.tune, look.moved)) {
+    if (!facets_build(terrain, look.made, look.tune, look.moved, &look.ways)) {
         fprintf(stderr, "look: no memory for the faceted ground\n");
         return;
     }
@@ -1635,6 +1665,72 @@ void look_shot_due(void)
     look.due = true;
 }
 
+const FacetWays *look_ways(void)
+{
+    return look_has(LOOK_FACETS) ? &look.ways : nullptr;
+}
+
+/* The squares of 2 by 2 voxels round the eye where a clump or a stone may stand, by the first tests of
+   clumps.vert.glsl, a little widely where they turn on what the GPU reckons: most squares hold neither,
+   and the GPU would draw each one's empty triangles. */
+static void list_clumps(int eye_x, int eye_z)
+{
+    look.clump_count = 0;
+    for (int i = 0; i < CLUMP_CELLS * CLUMP_CELLS; i++) {
+        int x = eye_x - CLUMP_CELLS / 2 + i % CLUMP_CELLS, z = eye_z - CLUMP_CELLS / 2 + i / CLUMP_CELLS;
+        uint32_t h = facets_hash_at(x * 2, 900, z * 2), h2 = hashed(h + 1);
+        float at_x = ((float)x + unit(h)) * 2, at_z = ((float)z + unit(h >> 13)) * 2;
+        int cell_x = (int)floorf(at_x), cell_z = (int)floorf(at_z);
+        const Column *column = &look.columns[at_column(cell_x, cell_z)];
+        if ((column->what & GRASS_BIT) == 0 || (column->what & LEVEL_MASK) != 0) {
+            continue;
+        }
+        bool third = at_x - (float)cell_x > at_z - (float)cell_z;
+        const uint32_t *moved = &column->moved[third ? 2 : 0];
+        bool turf = (moved[0] >> 31 | moved[1] >> 31) == 0;
+        float most = turf ? facets_drift(at_x / 11 + 5, at_z / 11 + 5) * 0.72f + facets_drift(at_x / 4, at_z / 4) * 0.28f
+                          : facets_drift(at_x / 7 + 23, at_z / 7 + 23);
+        float eased = fminf(fmaxf((most - 0.35f) / 0.4f, 0), 1);
+        float least = turf ? 1 - look.tune[TUNE_tuft_cover][0] + 0.22f * unit(h2)
+                           : unit(h2) / fmaxf(look.tune[TUNE_rubble][0], 0.001f);
+        most = turf ? most : eased * eased * (3 - 2 * eased);
+        if (most < least - 0.01f) {
+            continue;
+        }
+        look.clumps[look.clump_count][0] = (float)x;
+        look.clumps[look.clump_count++][1] = (float)z;
+    }
+}
+
+/* The clumps for the frame: those listed that do not stand behind the eye. */
+static void take_clumps(const Camera *camera)
+{
+    const float *eye = look.uniforms.eye;
+    int at[2] = { (int)floorf(eye[0]) >> 1, (int)floorf(eye[2]) >> 1 };
+    if (look.clumps_stale || at[0] != look.clumps_at[0] || at[1] != look.clumps_at[1]) {
+        look.clumps_stale = false;
+        memcpy(look.clumps_at, at, sizeof at);
+        list_clumps(at[0], at[1]);
+    }
+    static float drawn[CLUMP_CELLS * CLUMP_CELLS][2];
+    look.clumps_drawn = 0;
+    for (int i = 0; i < look.clump_count; i++) {
+        const float *square = look.clumps[i];
+        float top = look.columns[at_column((int)square[0] * 2, (int)square[1] * 2)].top;
+        const float from[3] = { square[0] * 2 + 1 - eye[0], top - eye[1], square[1] * 2 + 1 - eye[2] };
+        float ahead = from[0] * camera->forward[0] + from[1] * camera->forward[1] + from[2] * camera->forward[2];
+        if (ahead > -4) {
+            memcpy(drawn[look.clumps_drawn++], square, sizeof *drawn);
+        }
+    }
+    if (look.clumps_drawn > 0) {
+        size_t bytes = (size_t)look.clumps_drawn * sizeof *drawn;
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data = { drawn, bytes }, .dst.buffer = look.clump_buffer, .size = bytes,
+        });
+    }
+}
+
 void look_ground(const MorkTerrain *terrain, const Camera *camera)
 {
     if (!look_on()) {
@@ -1650,6 +1746,11 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
         look.stale = true;
         look.changed_ms = now_ms();
     }
+    /* Which ways a changed run faces is not known until the ground is built anew. */
+    constexpr size_t PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS;
+    for (uint32_t i = 0; look.ways.runs != nullptr && i < terrain->dirty_count; i++) {
+        memset(&look.ways.runs[terrain->dirty[i] * PAGE_RUNS], 0xff, PAGE_RUNS * sizeof *look.ways.runs);
+    }
     /* The faceted ground costs far more than a frame: it is built once the pages rest, and now and then
        while they do not. */
     constexpr uint64_t REST_MS = 150;
@@ -1663,6 +1764,7 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     if (!changed) {
         return;
     }
+    look.clumps_stale = true;
     size_t bytes = (size_t)SIDE * SIDE * sizeof *look.columns;
     sg_write_buffer_transient(&(sg_write_buffer_desc){
         .src.data = { look.columns, bytes }, .dst.buffer = look.ground_staging, .size = bytes,
@@ -1722,6 +1824,10 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
     for (int i = 0; i < 3; i++) {
         int chunk = i == 1 ? camera->eye.chunk[i] : camera->eye.chunk[i] & (SIDE / MORK_CHUNK_EDGE_VOXELS - 1);
         u->eye[i] = (float)chunk * MORK_CHUNK_EDGE_VOXELS + camera->eye.offset[i] * 2;
+    }
+    u->eye[3] = u->eye[1] > (float)look.tops[at_column((int)u->eye[0], (int)u->eye[2])];
+    if (on[LOOK_FACETS] && on[LOOK_TUFTS]) {
+        take_clumps(camera);
     }
     int bodies = 0;
     for (int i = 0; on[LOOK_ACTOR] && i < look.placed_count && bodies < LOOK_BODIES; i++) {
@@ -1815,17 +1921,21 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
         camera_view_projection(camera, aspect, draw.view_proj);
         Surroundings around = surroundings_of(fog, curve);
         sg_apply_pipeline(look.grass);
-        sg_apply_bindings(&(sg_bindings){
+        sg_bindings bound = {
             .views = { look.surface_view, look.ground_view, look.ground_view },
             .samplers[0] = look.surface_sampler,
-        });
+        };
+        if (facets) {
+            bound.vertex_buffers[0] = look.clump_buffer;
+        }
+        sg_apply_bindings(&bound);
         sg_apply_uniforms(0, &SG_RANGE(draw));
         sg_apply_uniforms(1, &(sg_range){ sky, sizeof *sky });
         sg_apply_uniforms(2, &SG_RANGE(around));
         sg_apply_uniforms(3, &SG_RANGE(look.uniforms));
         sg_apply_uniforms(4, &SG_RANGE(look.uniforms));
         if (facets) {
-            sg_draw(0, CLUMP_VERTICES, CLUMP_CELLS * CLUMP_CELLS);
+            sg_draw(0, CLUMP_VERTICES, look.clumps_drawn);
         } else {
             sg_draw(0, GRASS_VERTICES, GRASS_CELLS * GRASS_CELLS * GRASS_TUFTS);
         }
