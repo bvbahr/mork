@@ -9,8 +9,6 @@ success_criteria:
   - The owner has chosen a look toward Valheim's feel from frames the real client drew, sloped ground and an actor in one frame, by day and by night.
   - A decision says how mork's models are made and drawn, and whether skelly-assets' rigs, clips and composer outlive its models.
   - The chosen look's cost is judged on the reference machine against the terrain and actor budgets.
-awaiting: owner
-awaiting_since: 2026-12-23
 ---
 
 # task/look-study
@@ -56,13 +54,12 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-Hold: the owner's answer to the sheet look-facets (gpc21:/opt/coding/share/mork/look-facets/look-facets.ask.json): halfway, warm or cold
+The owner answered the sheet `look-facets` (2026-12-23, no option picked): "This style I like far more than the previous! i think we can accommodate all variants by way of relaying different ambient effects, like temperature, level of hostility, and other such things". So warm, halfway and cold are states of one ambience, and the faceted style stands (D-CY5FH4CY3BX7P2ZV, amended).
 
-Round two stands on task/look-study (791c2b8b): faceted ground, figures, trees, rocks and props under the air and light of round one, as `warm` (worn, dusty) and `cold` (bleak), each at noon, by night and in a cave (`client/look/frames.sh`), with the plain average of the two palettes between them.
-1. The sheet `look-facets` (gpc21:/opt/coding/share/mork/look-facets/look-facets.ask.json) asks for the colours and light alone, `halfway` recommended; the reviewer passed it (review.md beside it).
-2. With the answer: the look's decision, and a proposal for the ground as a question of its own. Facets are not the slopes slice/ramps has built, so it says what becomes of that slice's steps 1 to 3 (model, stored modes, drawing), which surface the server and prediction read, the two agreeing bit for bit, how a dug hole meets facets, and what becomes of the steps the owner chose for distant ground. The slice's steps 4 and 5 wait for it.
-
-Texture grain and larger pixels are dropped from the round: the owner took "gritty and pixelly" back.
+Round three, asked for the same day: "looks real good! I'd like to see a couple of examples of equipment and such / 1) worn stuff on the doll: backpacks, clothes and the like / 2) tools and weapons: a couple of different tools, melee weapons and firearms / 3) a couple of variants of buildings: utility type buildings and military/government type and rural/domiciles / 4) a 1980s range rover look/feel vehicle".
+1. Four groups of models on task/look-study, each a module in `client/look/` (`gear`, `arms`, `buildings`, `vehicle`), on a flat clearing (`MORK_LOOK_GENTLE=yard`). Building walls stand on the half-metre grid, so that blocks could make them; roofs and fittings are models.
+2. Frames from the real client, in more than one ambience, on a sheet the reviewer reads first.
+3. Then the ground as a question of its own. Facets are not the slopes slice/ramps has built, so the proposal says what becomes of that slice's steps 1 to 3 (model, stored modes, drawing), which surface the server and prediction read, the two agreeing bit for bit, how a dug hole meets facets, and what becomes of the steps the owner chose for distant ground. The slice's steps 4 and 5 wait for it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
