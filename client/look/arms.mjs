@@ -169,7 +169,7 @@ function handTorch(lit = true) {
 }
 
 function bowSaw() {
-  const paint = painted(0x91633c, 0.12), iron = steel(0x7d7f80, 0.10), face = bright(), tape = cloth(), dark = stuff(0x3a3835);
+  const paint = painted(0x91633c, 0.12), iron = steel(0x55585a, 0.10), face = bright(), tape = cloth(), dark = stuff(0x3a3835);
   bar([[-0.022, -0.128, 0.015], [-0.010, -0.070, 0.015], [0.000, 0.070, 0.015], [0.026, 0.118, 0.015], [0.082, 0.142, 0.015], [0.400, 0.112, 0.015], [0.505, 0.050, 0.015], [0.548, -0.040, 0.015], [0.560, -0.128, 0.015]], paint);
   bar([[-0.0085, -0.062, 0.0205], [0.0005, 0.076, 0.0205]], tape);
   for (const z of [-0.022, 0.560]) hull(block([0, -0.128, z], [0.017, 0.017, 0.017]), STATIC, dark);
@@ -472,7 +472,7 @@ function holds() {
   // The chest turned to its right, the left shoulder before, and the face back over the sights.
   const bladed = { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] };
   const torchHand = { turn: limb(1, [-0.10, 1, 0.14], [0.16, 0.16, -1]), wrist: [0.265, 1.395, 0.255], elbow: [0.45, -1, 0.1] };
-  const crowbarHeld = held('crowbar', { clip: 'Idle_Torch_Loop', seconds: 0.4, at: [-0.400, 1.020, 0.210], aim: [-50, -24, 0], elbow: [-0.6, -0.4, -1], other: { name: 'torch', ...torchHand } });
+  const crowbarHeld = held('crowbar', { clip: 'Idle_Torch_Loop', seconds: 0.4, at: [-0.230, 1.080, 0.290], aim: [-38, 70, 0], elbow: [-1, -0.5, -0.4], other: { name: 'torch', ...torchHand } });
   return {
     'pistol, aimed': held('pistol', {
       clip: 'Pistol_Aim_Neutral', at: [-0.075, 1.435, 0.405], aim: [0, 0, 0], elbow: [-0.7, -1, 0],
@@ -505,7 +505,7 @@ function holds() {
 const LEVEL = [0, 90, 0], HEAD_UP = [0, 90, 90], HEAD_DOWN = [0, 90, -90];
 const HUNG = {
   shovel: [-1.61, 1.42, HEAD_DOWN],
-  'bow saw': [-1.36, 1.93, LEVEL], crowbar: [-1.14, 1.60, LEVEL], wrench: [-1.17, 1.21, LEVEL], hammer: [-1.27, 0.87, LEVEL], torch: [-0.83, 0.83, LEVEL],
+  'bow saw': [-1.36, 2.03, LEVEL], crowbar: [-1.14, 1.60, LEVEL], wrench: [-1.17, 1.21, LEVEL], hammer: [-1.27, 0.87, LEVEL], torch: [-0.83, 0.83, LEVEL],
   'hunting rifle': [-0.27, 1.98, LEVEL], 'service rifle': [-0.20, 1.62, LEVEL], shotgun: [-0.23, 1.26, LEVEL], 'submachine gun': [-0.29, 0.87, LEVEL], pistol: [0.25, 0.87, LEVEL], revolver: [0.54, 0.87, LEVEL],
   sledge: [0.74, 1.57, HEAD_UP], bat: [1.02, 1.49, HEAD_UP], 'fire axe': [1.32, 1.32, HEAD_UP], spear: [1.66, 1.30, HEAD_UP], machete: [0.88, 0.84, LEVEL],
 };

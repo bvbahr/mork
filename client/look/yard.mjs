@@ -24,8 +24,8 @@ function torchBearer() {
 }
 /** Something to be placed first, far behind who looks: the client's torch light is always at the first thing placed. */
 const unlit = () => [trestle(1), 0, 0, 38];
-/** The height the trestle and what lies on it stand at, metres in the world: the ground under it is uneven. */
-const TABLE = -8.35;
+/** The height the trestle and what lies on it stand at, metres in the world: the ground there, near enough. */
+const TABLE = -7.98;
 /** A trestle of three planks, `wide` metres, its top half a metre up. */
 function trestle(wide) {
   seed('trestle');
