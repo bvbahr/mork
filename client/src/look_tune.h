@@ -23,19 +23,22 @@ typedef enum TuneKind {
     X(push_up,       NUMBER,  0.45,     0.45)                                                                          \
     X(smooth,        NUMBER,  4,        4)                                                                             \
     X(flatten,       NUMBER,  8,        8)                                                                             \
-    /* Where the turf gives way: how level a facet must be to keep it, and to be earth, not rock; and how much         \
-       of the level ground is bare. */                                                                                 \
-    X(turf_level,    NUMBER,  0.80,     0.82)                                                                          \
-    X(earth_level,   NUMBER,  0.60,     0.62)                                                                          \
-    X(bare,          NUMBER,  0.42,     0.40)                                                                          \
+    /* What the land wears: over how many facets around its lie is taken, and how much a voxel above them counts       \
+       as steepness; how level it must lie to keep its turf, and to be earth, not rock; and how much of the level      \
+       ground is bare. */                                                                                              \
+    X(land,          NUMBER,  22,       22)                                                                            \
+    X(crest,         NUMBER,  0.10,     0.10)                                                                          \
+    X(turf_level,    NUMBER,  0.83,     0.84)                                                                          \
+    X(earth_level,   NUMBER,  0.735,    0.735)                                                                         \
+    X(bare,          NUMBER,  0.36,     0.34)                                                                          \
     /* The surfaces. */                                                                                                \
     X(patch_at,      NUMBER,  21,       21)                                                                            \
-    X(turf,          LINEAR,  0x5e5c3e, 0x4c5147)                                                                      \
-    X(turf_dry,      LINEAR,  0x7a6f55, 0x656657)                                                                      \
+    X(turf,          LINEAR,  0x5e5c3e, 0x525a4a)                                                                      \
+    X(turf_dry,      LINEAR,  0x7a6f55, 0x6b6f59)                                                                      \
     X(earth,         LINEAR,  0x40382f, 0x393632)                                                                      \
-    X(earth_pale,    LINEAR,  0x5f564b, 0x524e48)                                                                      \
-    X(rock,          LINEAR,  0x7d766c, 0x6d7073)                                                                      \
-    X(rock_dark,     LINEAR,  0x5c564e, 0x505457)                                                                      \
+    X(earth_pale,    LINEAR,  0x5f564b, 0x57524b)                                                                      \
+    X(rock,          LINEAR,  0x71716c, 0x65696c)                                                                      \
+    X(rock_dark,     LINEAR,  0x56544f, 0x4c5053)                                                                      \
     X(dust,          LINEAR,  0x8f826c, 0x7c7f7e)                                                                      \
     X(dry_from,      NUMBER,  0.52,     0.60)                                                                          \
     X(facet_value,   NUMBER,  0.16,     0.15)                                                                          \
@@ -68,10 +71,10 @@ typedef enum TuneKind {
     /* The sun: its height and its bearing in degrees, its light, and the sky's from above and below. */               \
     X(sun_high,      NUMBER,  27,       46)                                                                            \
     X(sun_bearing,   NUMBER,  162,      150)                                                                           \
-    X(sun,           LINEAR,  0xffe2c2, 0xdfe8f0)                                                                      \
+    X(sun,           LINEAR,  0xffd8ae, 0xdfe8f0)                                                                      \
     X(sun_much,      NUMBER,  1.75,     0.80)                                                                          \
-    X(sky_up,        LINEAR,  0xb8bcc4, 0xd9dfe6)                                                                      \
-    X(sky_down,      LINEAR,  0x9a8c7c, 0x8a9098)                                                                      \
+    X(sky_up,        LINEAR,  0x9db0cc, 0xd9dfe6)                                                                      \
+    X(sky_down,      LINEAR,  0x8b8c90, 0x8a9098)                                                                      \
     X(sky_much,      NUMBER,  0.95,     1.10)                                                                          \
     X(moon,          LINEAR,  0xdfe9ff, 0xdfe9ff)                                                                      \
     X(moon_key,      NUMBER,  1.5,      1.3)                                                                           \
@@ -96,8 +99,8 @@ typedef enum TuneKind {
     X(haze_far,      NUMBER,  120,      74)                                                                            \
     X(haze_power,    NUMBER,  1.25,     1.15)                                                                          \
     X(sky_flat,      NUMBER,  0.05,     0.05)                                                                          \
-    X(sky_low,       ENCODED, 0xb9aa90, 0x9fa7ad)                                                                      \
-    X(sky_high,      ENCODED, 0x7f8c93, 0x858f98)                                                                      \
+    X(sky_low,       ENCODED, 0xb2aa9a, 0x9fa7ad)                                                                      \
+    X(sky_high,      ENCODED, 0x6d8598, 0x858f98)                                                                      \
     X(glow,          ENCODED, 0xe8c896, 0xc4cacd)                                                                      \
     X(glow_much,     NUMBER,  0.75,     0.35)                                                                          \
     X(disc,          NUMBER,  0.9,      0.0)                                                                           \
@@ -105,7 +108,7 @@ typedef enum TuneKind {
     X(night_high,    ENCODED, 0x090c14, 0x0a0f16)                                                                      \
     X(moon_glow,     ENCODED, 0x10151d, 0x0c1218)                                                                      \
     X(cloud_light,   ENCODED, 0xe6d2ae, 0xb4bbc0)                                                                      \
-    X(cloud_dark,    ENCODED, 0x9a917f, 0x79838c)                                                                      \
+    X(cloud_dark,    ENCODED, 0x8b9092, 0x79838c)                                                                      \
     X(night_cloud,   ENCODED, 0x151a22, 0x161c23)                                                                      \
     X(cloud_much,    NUMBER,  0.60,     0.80)                                                                          \
     X(cloud_from,    NUMBER,  0.12,     0.10)                                                                          \
@@ -116,9 +119,9 @@ typedef enum TuneKind {
     X(rim,           NUMBER,  0.55,     0.55)                                                                          \
     /* The tone. */                                                                                                    \
     X(bloom,         NUMBER,  0.32,     0.22)                                                                          \
-    X(saturation,    NUMBER,  0.76,     0.72)                                                                          \
+    X(saturation,    NUMBER,  0.80,     0.72)                                                                          \
     X(contrast,      NUMBER,  0.45,     0.46)                                                                          \
-    X(tint,          ENCODED, 0xfff8ec, 0xf4faff)                                                                      \
+    X(tint,          ENCODED, 0xfffaf2, 0xf4faff)                                                                      \
     X(tint_much,     NUMBER,  1.02,     1.02)                                                                          \
     X(vignette,      NUMBER,  0.22,     0.22)
 /* clang-format on */

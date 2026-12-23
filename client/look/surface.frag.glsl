@@ -9,17 +9,22 @@ vec3 look_varied(vec3 c, uint h, float value, float hue) {
   float a = look_unit(h) * 2.0 - 1.0, b = look_unit(look_hashed(h + 5u)) * 2.0 - 1.0;
   return c * (1.0 + a * value) * (1.0 + vec3(b, 0.0, -b) * hue);
 }
-/* `far` calms the facets' own shifts with distance, where they would only be noise. */
-vec3 look_natural(uint made, uint h, vec3 centre, float far) {
-  float broad = look_drift(centre.xz / 22.0 + centre.y / 40.0);
+/* The facets' own shifts and each coat's tones calm with distance (`away`, in metres), and farther off the
+   coats draw together too, so that far hills read by their planes of light and shade. */
+vec3 look_natural(uint made, uint h, vec3 centre, float away) {
+  float far = smoothstep(14.0, 55.0, away);
+  /* Rock lies in broader beds than turf. */
+  float broad = made == 2u ? look_drift(centre.xz / 46.0 + centre.y / 26.0) : look_drift(centre.xz / 26.0 + centre.y / 40.0);
   float own = look_unit(look_hashed(h + 11u));
   float pick = mix(broad, own, 0.22 - 0.14 * far);
-  vec3 c = made == 0u ? mix(T_turf, T_turf_dry, pick > T_dry_from ? 1.0 : pick > T_dry_from - 0.14 ? 0.45 : 0.0)
-         : made == 1u ? mix(T_earth, T_earth_pale, pick > 0.55 ? 1.0 : pick > 0.42 ? 0.5 : 0.0)
-         : made == 2u ? mix(T_rock, T_rock_dark, pick > 0.60 ? 1.0 : pick > 0.45 ? 0.5 : 0.0) : T_dust;
-  /* Far off, the patches draw together too, or the hills would look like a camouflage net. */
-  c = mix(c, (T_turf + T_turf_dry + T_earth_pale + T_rock) * 0.25, T_far_calm * far);
-  return look_varied(c, h, T_facet_value * (1.0 - 0.75 * far), T_facet_hue);
+  float tone = made == 0u ? (pick > T_dry_from ? 1.0 : pick > T_dry_from - 0.14 ? 0.45 : 0.0)
+             : made == 1u ? (pick > 0.55 ? 1.0 : pick > 0.42 ? 0.5 : 0.0)
+             : (pick > 0.60 ? 1.0 : pick > 0.45 ? 0.5 : 0.0);
+  tone = mix(tone, 0.5, 0.85 * far);
+  vec3 c = made == 0u ? mix(T_turf, T_turf_dry, tone) : made == 1u ? mix(T_earth, T_earth_pale, tone)
+         : made == 2u ? mix(T_rock, T_rock_dark, tone) : T_dust;
+  c = mix(c, (T_turf + T_turf_dry + T_earth_pale + T_rock) * 0.25, T_far_calm * smoothstep(16.0, 75.0, away));
+  return look_varied(c, h, T_facet_value * (1.0 - 0.85 * far), T_facet_hue * (1.0 - far));
 }
 /* A built block's colour at `p`, in voxels, on a face of `axis` and outward side `out_of`. */
 vec3 look_built(vec3 base, float layer, vec3 p, uint axis, vec3 out_of) {
@@ -82,7 +87,7 @@ vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint 
   vec3 n = natural ? look_flat_normal(seen) : out_of;
   vec3 albedo;
   if (natural) {
-    albedo = look_natural(v_facet.y, v_facet.x, v_centre, smoothstep(12.0, 60.0, length(seen)));
+    albedo = look_natural(v_facet.y, v_facet.x, v_centre, length(seen));
   } else {
     vec3 p = v_cell;
     p[axis] = floor(p[axis] + 0.5);

@@ -5,6 +5,8 @@
 #include <stdlib.h>
 #include <string.h>
 
+enum { MOST_MEET = 4 };
+
 typedef struct Corner {
     int32_t at[3];
     float p[3];
@@ -14,6 +16,9 @@ typedef struct Corner {
     uint32_t open;
     /* How many triangles about it are made of each. */
     uint8_t near[4];
+    /* The facets that meet there, the first few, and how many. */
+    uint32_t meet[MOST_MEET];
+    uint8_t meets;
     uint8_t level;
     /* A built block's corner: neither moved nor pushed. */
     bool built;
@@ -26,6 +31,8 @@ typedef struct Facet {
     float of[4];
     /* How level the ground lies there before the push. */
     float level;
+    /* The same and the height, averaged over the land around. */
+    float land, height;
     uint8_t made;
 } Facet;
 
@@ -361,6 +368,64 @@ static void flatten(void)
     move_by(1);
 }
 
+/* The facets that meet at each corner. */
+static void meet_facets(void)
+{
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+            for (int n = 0; n < 3; n++) {
+                Corner *corner = &ground.corners[face->corners[TRIANGLES[t][n]]];
+                int m = 0;
+                while (m < corner->meets && corner->meet[m] != face->facets[t]) {
+                    m++;
+                }
+                if (m == corner->meets && m < MOST_MEET) {
+                    corner->meet[corner->meets++] = face->facets[t];
+                }
+            }
+        }
+    }
+}
+
+/* Whether two facets meet all along the edge between two corners. */
+static bool on_border(const Corner *a, const Corner *b)
+{
+    int shared = 0;
+    for (int m = 0; m < a->meets; m++) {
+        for (int n = 0; n < b->meets; n++) {
+            shared += a->meet[m] == b->meet[n];
+        }
+    }
+    return shared >= 2;
+}
+
+/* Draws the corners along each border of two facets toward one line between its ends, where more facets
+   meet, and those inside a facet after them: the voxels' steps would leave a border a saw's edge wherever
+   the two lie nearly in one plane. */
+static void straighten(void)
+{
+    static const int EDGES[5][2] = { { 0, 1 }, { 1, 2 }, { 2, 3 }, { 3, 0 }, { 0, 2 } };
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        for (int e = 0; e < 5 && face->made != FACET_BUILT; e++) {
+            Corner *a = &ground.corners[face->corners[EDGES[e][0]]], *b = &ground.corners[face->corners[EDGES[e][1]]];
+            bool border = on_border(a, b);
+            for (int way = 0; way < 2; way++) {
+                Corner *to = way == 0 ? a : b;
+                const Corner *from = way == 0 ? b : a;
+                if (to->meets < 2 || (to->meets == 2 && border)) {
+                    for (int i = 0; i < 3; i++) {
+                        to->sum[i] += from->p[i];
+                    }
+                    to->weight += 1;
+                }
+            }
+        }
+    }
+    move_by(0.6f);
+}
+
 /* Smooth noise, as common.glsl's `look_drift`. */
 static float drift(float x, float y)
 {
@@ -374,28 +439,77 @@ static float drift(float x, float y)
     return (v[0] * (1 - fx) + v[1] * fx) * (1 - fy) + (v[2] * (1 - fx) + v[3] * fx) * fy;
 }
 
-/* What each facet is made of: by the most of its blocks, how level it lies as drawn, and the broad
-   noise. */
+/* The lie of the land about each facet: its level and its height, averaged with those of the facets it
+   shares a corner with, `rounds` times over, each reaching a facet farther. */
+static void take_land(int rounds)
+{
+    for (uint32_t f = 0; f < ground.facet_count; f++) {
+        Facet *facet = &ground.facets[f];
+        facet->land = facet->level;
+        facet->height = facet->centre[1];
+    }
+    for (int round = 0; round < rounds; round++) {
+        for (uint32_t f = 0; f < ground.face_count; f++) {
+            const FacetFace *face = &ground.faces[f];
+            for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+                const Facet *facet = &ground.facets[face->facets[t]];
+                for (int n = 0; n < 3; n++) {
+                    Corner *corner = &ground.corners[face->corners[TRIANGLES[t][n]]];
+                    corner->sum[0] += facet->land;
+                    corner->sum[1] += facet->height;
+                    corner->weight += 1;
+                }
+            }
+        }
+        for (uint32_t f = 0; f < ground.facet_count; f++) {
+            ground.facets[f].land = ground.facets[f].height = ground.facets[f].area = 0;
+        }
+        for (uint32_t f = 0; f < ground.face_count; f++) {
+            const FacetFace *face = &ground.faces[f];
+            for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+                Facet *facet = &ground.facets[face->facets[t]];
+                for (int n = 0; n < 3; n++) {
+                    const Corner *corner = &ground.corners[face->corners[TRIANGLES[t][n]]];
+                    facet->land += corner->sum[0] / corner->weight;
+                    facet->height += corner->sum[1] / corner->weight;
+                    facet->area += 1;
+                }
+            }
+        }
+        for (uint32_t f = 0; f < ground.facet_count; f++) {
+            ground.facets[f].land /= fmaxf(ground.facets[f].area, 1);
+            ground.facets[f].height /= fmaxf(ground.facets[f].area, 1);
+        }
+        for (uint32_t c = 0; c < ground.corner_count; c++) {
+            Corner *corner = &ground.corners[c];
+            corner->weight = corner->sum[0] = corner->sum[1] = 0;
+        }
+    }
+}
+
+/* What each facet is made of. The land decides more than the facet: turf where it lies level, rock where it
+   is steep and on crests, and earth between them; the broad noise moves the borders and lays level ground
+   bare here and there. */
 static void make_facets(void)
 {
     take_planes(false);
     take_planes(true);
+    take_land((int)ground.tune[TUNE_land][0]);
     for (uint32_t f = 0; f < ground.facet_count; f++) {
         Facet *facet = &ground.facets[f];
         float own = unit(hashed((uint32_t)facet->key ^ hashed((uint32_t)(facet->key >> 32)))) - 0.5f;
         float x = facet->centre[0], z = facet->centre[2];
-        /* The lie of the land more than the facet's own tilt, so that a slope wears one coat and not a
-           patchwork. */
-        float level = 0.65f * facet->level + 0.35f * facet->normal[1] + 0.05f * own;
-        float broad = drift(x / 34 + ground.tune[TUNE_patch_at][0], z / 34 + 4) * 0.70f + drift(x / 11, z / 11 + 31) * 0.30f + 0.07f * own;
+        float broad = 0.75f * drift(x / 60 + ground.tune[TUNE_patch_at][0], z / 60 + 4) + 0.25f * drift(x / 21, z / 21 + 31);
+        float crest = facet->centre[1] - facet->height;
+        float level = 0.75f * facet->land + 0.25f * facet->level - ground.tune[TUNE_crest][0] * fmaxf(crest, 0)
+                    + 0.16f * (broad - 0.5f) + 0.02f * own;
         int most = facet->of[1] > facet->of[0] ? 1 : 0;
         most = facet->of[2] > facet->of[most] ? 2 : most;
-        bool rocky = level < ground.tune[TUNE_earth_level][0];
         if (most == FACET_ROCK) {
-            facet->made = level > 0.80f && broad > 0.52f ? FACET_EARTH : level > 0.86f && broad < 0.34f ? FACET_DUST : FACET_ROCK;
-        } else if (rocky || (most == FACET_EARTH && broad < 0.47f)) {
+            facet->made = level > 0.84f && broad > 0.55f ? FACET_EARTH : level > 0.88f && broad < 0.36f ? FACET_DUST : FACET_ROCK;
+        } else if (level < ground.tune[TUNE_earth_level][0]) {
             facet->made = FACET_ROCK;
-        } else if (most == FACET_TURF && level > ground.tune[TUNE_turf_level][0] && broad > ground.tune[TUNE_bare][0]) {
+        } else if (facet->of[0] * 2 > facet->of[1] && level > ground.tune[TUNE_turf_level][0] && broad > ground.tune[TUNE_bare][0]) {
             facet->made = FACET_TURF;
         } else {
             facet->made = FACET_EARTH;
@@ -462,7 +576,9 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
     for (int round = 0; round < (int)tune[TUNE_smooth][0]; round++) {
         smooth();
     }
+    meet_facets();
     for (int round = 0; round < (int)tune[TUNE_flatten][0]; round++) {
+        straighten();
         flatten();
     }
     make_facets();
