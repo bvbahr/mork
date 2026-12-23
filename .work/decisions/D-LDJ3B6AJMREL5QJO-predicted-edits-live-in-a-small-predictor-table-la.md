@@ -28,5 +28,6 @@ Each sent build keeps an entry in a fixed predictor table beside the replay ring
 
 ## Consequences
 - The replica never needs an undo. Every entry eventually leaves, through its outcome, through the replica reaching the version it landed at, or with its chunk, so correctness never rests on an outcome arriving.
-- A landed entry is laid over the replica only until the replica's contiguous heard version covers it, so it never masks a later edit already heard.
+- A landed entry is laid over the replica only until the replica's contiguous heard version covers it or a newer edit of its voxel is heard, so it never masks a later edit already heard. The second is needed because the contiguous version stops at a gap, and it cannot replace the first, which also ends a build whose chunk has arrived.
+- An entry older than one that has landed at its voxel writes nothing more, also after the newer has left: the server takes builds in the order they were sent, and the older one's outcome may be lost.
 - A build sent while the table is full goes untracked and is counted. The table's size is content (`world.predicted_builds`) under a ceiling set in code.

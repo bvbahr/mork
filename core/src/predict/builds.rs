@@ -325,13 +325,19 @@ pub struct Entry {
     pub cover_tick: Option<u64>,
     /// Whether this build's stamp followed the previous input's stamp by more than one tick.
     pub after_stamp_gap: bool,
+    /// The newest version at which an edit of the entry's voxel has been heard while it is kept
+    /// (`Builds::hear`), if any has.
+    edited: Option<u32>,
+    /// Whether a newer build at the entry's voxel has landed: the server takes builds in the order they
+    /// were sent, so this one's block is no longer the voxel's, whether or not the newer is still kept.
+    passed: bool,
     writes: bool,
 }
 
 impl Entry {
     /// Whether the entry's block is laid over the replica now.
     pub const fn writes(&self) -> bool {
-        self.writes
+        self.writes && !self.passed
     }
 
     /// The voxel a build that landed leaves where it was aimed.
@@ -424,8 +430,17 @@ impl Builds {
         if self.len >= self.capacity {
             return false;
         }
-        let entry =
-            Entry { seq, build, judgement, state: State::Pending, cover_tick: None, after_stamp_gap, writes: false };
+        let entry = Entry {
+            seq,
+            build,
+            judgement,
+            state: State::Pending,
+            cover_tick: None,
+            after_stamp_gap,
+            edited: None,
+            passed: false,
+            writes: false,
+        };
         let key = (build.at().chunk(), seq);
         let at = self.entries[..self.len].partition_point(|held| {
             let held = held.as_ref().expect("an entry below the table's length");
@@ -442,8 +457,25 @@ impl Builds {
         self.position(seq).map(|at| *self.entry(at))
     }
 
-    /// The voxel the newest entry that writes at `at` leaves there, if one does and is not already
-    /// covered by the replica's contiguous `heard_version` for that chunk.
+    /// An edit of the voxel `at`, making its chunk's version `version`, was heard. It is noted on every
+    /// entry of that voxel, whatever its state: an edit can be heard before the outcome that says at
+    /// which version the build landed, and the replica keeps the edit no longer than it needs it.
+    pub(super) fn hear(&mut self, at: VoxelPos, version: u32) {
+        for index in 0..self.len {
+            let entry = self.entry_mut(index);
+            if entry.build.at() == at {
+                entry.edited = entry.edited.max(Some(version));
+            }
+        }
+    }
+
+    /// The voxel the newest entry that writes at `at` leaves there, if one does and the replica's word
+    /// has not passed it. A landed entry yields to either of two: an edit of its voxel heard at a
+    /// version newer than the one it landed at (`hear`), or the chunk's `heard_version` reaching that
+    /// one. The first speaks of this voxel alone, holds past a gap, and holds for as long as the entry
+    /// is kept; the second says the chunk read has the build and all before it, whether or not any edit
+    /// of this voxel is still on its way. An entry not landed has no version, and yields to neither.
+    /// An entry older than one that has landed at its voxel writes nothing more (`land_unresolved`).
     pub fn written(&self, at: VoxelPos, heard_version: impl FnOnce() -> Option<u32>) -> Option<Voxel> {
         if self.len == 0 {
             return None;
@@ -457,9 +489,10 @@ impl Builds {
         }
         let rest = &entries[first..];
         let end = rest.partition_point(|held| chunk_of(held) == chunk);
-        let entry = rest[..end].iter().flatten().rev().find(|entry| entry.writes && entry.build.at() == at)?;
+        let entry = rest[..end].iter().flatten().rev().find(|entry| entry.writes() && entry.build.at() == at)?;
         if let State::Landed { version } = entry.state
-            && heard_version().is_some_and(|heard| version <= heard)
+            && (entry.edited.is_some_and(|edit| edit > version)
+                || heard_version().is_some_and(|heard| version <= heard))
         {
             return None;
         }
@@ -486,7 +519,7 @@ impl Builds {
             {
                 return false;
             }
-            entry.writes
+            entry.writes()
         })
     }
 
@@ -518,7 +551,7 @@ impl Builds {
                         continue;
                     }
                 }
-                if entry.writes {
+                if entry.writes() {
                     let index = u16::try_from(entry.build.at().index()).expect("voxel index fits u16");
                     let voxel = entry.voxel();
                     if let Some(existing) = voxels[..count].iter_mut().find(|v| v.index == index) {
@@ -693,6 +726,13 @@ impl Builds {
         let prior = *entry;
         entry.judgement.get_or_insert(Judgement::Unjudged(Cause::Fallback));
         (entry.state, entry.writes) = (State::Landed { version }, true);
+        let voxel = entry.build.at();
+        for index in 0..self.len {
+            let older = self.entry_mut(index);
+            if older.seq < seq && older.build.at() == voxel {
+                older.passed = true;
+            }
+        }
         Some(prior)
     }
 
@@ -884,6 +924,12 @@ mod tests {
         assert!(table.insert(3, placing(in_chunk(0, 5)), None));
         judged(&mut table, 3, Judgement::Landed);
         assert_eq!(table.written(at, || Some(12)), Some(built(test_block("stone"))));
+        // Once that one has landed, those older than it stay silent after it has left.
+        assert!(table.land(3, 13));
+        table.leave(|_| ChunkHeld::Resident(13));
+        assert_eq!(order(&table), [1], "the landed two are in the chunk held");
+        assert_eq!(table.written(at, || Some(13)), None);
+        assert!(!table.has_writing_entries(at.chunk(), Some(13)));
     }
 
     #[test]
