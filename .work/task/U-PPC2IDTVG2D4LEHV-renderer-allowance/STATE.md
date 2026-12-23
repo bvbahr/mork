@@ -35,7 +35,8 @@ Review 79's finding 2 (medium), against D-PSG42SGCEEZ762OS and D-VJ4AJBXXRDPTBKN
 
 
 ## Next
--
+- Built and reviewed on task/renderer-allowance (de199686). It merges after edit-burst, with review 79's finding 2. One conflict with main waits in core's capi plan.rs, in the test of what bound a plan that does not fit: keep the branch's figures and main's two texts.
+- Then harvest and close; actors-rejoin, built on it, follows.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

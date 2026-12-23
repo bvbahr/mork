@@ -32,7 +32,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
--
+- 4b stops by its rule after the experiment; whether routes go down cliffs is with the owner (sheet drive-calls/2026-12-23-over-the-edge-2). Recommended: after step 8, then the same experiment again.
+- The count (task/tiers-edge) does not merge as it is: its review left 5 open. On after-far or build, one fix round and one verification, then it merges; on never, the branch goes.
+- Next to build: 5b (what regions cost), 7 (the first gates), 8 and 9. U-XPX2QVLH4PW5QHTI, builds that start over, is in work and comes before 7.
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
@@ -141,6 +143,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 5 on the reference machine (970bd41f, one run; beside it three runs of desk-tick's d2d3d7ac or before, which has main's routes): hunt128.tick.cpu.p99 8.96 ms against 12.3 to 13.4, p95 8.19 against 10.8 to 11.6; hunt32 p99 4.7 against 5.6 to 10.6; r128.concentrated p99 6.7 against 9.3 to 9.9; run p99 8.06 against 11.3 to 11.6. The dearest navigation tick of hunt128 is 3.1 ms against 8.1 to 10.1. No missed tick. Over 8 ms are still hunt128's p95 and p99 and run's p99, by at most 1 ms, and the desk's two figures, which task/desk-tick mends.
 - Step 4b's count (8484d212, gpc21, 48 worlds; every line the hunt printed before is unchanged): a hunter is stepped, grounded and over 1.5 m above its player in 3.44 ±0.49 % of all its ticks on cold ground and 3.39 ±0.50 on routed, 34 of 1,000. Of that time, cold and routed: a long way round 12.6 and 23.2 %, a route to an older place 25.5 and 27.9, a place on the top 22.2 and 21.6, something in the line 9.1 and 7.0, other 30.7 and 20.2, which steer straight at a place below and mostly walk, down hillsides too. Drops could serve at most about 31 and 47 % of it, by the coder's reading. Saw its player last on the top and heard nothing since: 17.8 ±4.0 and 18.3 ±4.2 %, not over the fifth that would take it to the owner, though the error reaches past it.
 - Step 5 merged as 68d6945e (main's CI green, suite-named 3 of 3). A zombie that loses its player before it has a route reaches the place it remembers, within the doorway course's bound, where one going straight stalls (server/src/sim/doorway.rs), which is what B-4OPG7C7TW2V3CIVT asked for: dropped.
+- Step 4b's experiment (proto/tiers-drops 92880ca6, never merged; gpc21, 48 worlds against 8484d212, whose lines it matches at 1.5 m): with drops to 7.5 m, cold ticks not hunted fall by 2.98 ±3.16 a hunter, 32.7 to 29.7, so by PLAN.md's rule it dies. Cold ground is no worse by step 3's rule; on routed ground time without a heading is +13.22 ±9.11, open. Served in time falls from 94.3 to 91.5 % cold and from 99.2 to 98.6 routed. Leaps mostly replace falls, 1.86 a hunter before and 1.84 after, since a mob without a route walks off a cliff anyway; cold columns built rise by 54 %. Of the 32.7 ticks, 27.5 are in spells that begin over 7.5 m above the nearest player, and in 19.3 the hunter was not stepped when the spell began. Fourteen older tests pin the old limit. On the shelf: drive-calls/2026-12-23-over-the-edge-2/result.md.
+- Review of the count (task/tiers-edge 8484d212, shelf briefs/tiers-edge-review-result.md): OPEN 5, 2 high, 1 medium, 2 low. The totals on top stand; their split by cause does not yet: a route is called older by the goal wanted before the tick's senses, and a player last seen in the air past the lip counts as seen on the top, so the 17.8 and 18.3 % are too high by an unknown amount. The experiment's verdict rests on ticks not hunted and uses none of the split.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
@@ -174,4 +178,5 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] decision: a goal's cell is kept until ground it could have come from changes, and is looked up again after a build that failed (with step 1)
 - [ ] learning: a course that stages sight waits for the player's first look and tells a fresh sight by the look's tick, and a staged occlusion leaves room for up to three ticks of walking (step 4)
 - [x] backlog: the `allocation` binary without `mise run assets` aborts with "is not unpacked", where it should say what to run
+- [ ] learning: most time hunters lose above their player starts more than 7.5 m up, half of it where they are not stepped; and a route that drops mostly replaces a fall, since a mob without a route walks off the cliff anyway (step 4b)
 - [ ] backlog: for the owner in play, step 4: a mob may notice or lose a player up to three ticks later, stand a moment where its prey left, go for whoever was nearer a moment ago, and miss a glimpse under four ticks

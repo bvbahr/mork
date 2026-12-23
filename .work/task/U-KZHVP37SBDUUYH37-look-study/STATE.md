@@ -9,6 +9,8 @@ success_criteria:
   - The owner has chosen a look toward Valheim's feel from frames the real client drew, sloped ground and an actor in one frame, by day and by night.
   - A decision says how mork's models are made and drawn, and whether skelly-assets' rigs, clips and composer outlive its models.
   - The chosen look's cost is judged on the reference machine against the terrain and actor budgets.
+awaiting: owner
+awaiting_since: 2026-12-23
 ---
 
 # task/look-study
@@ -54,17 +56,22 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-Round two, in work on task/look-study: faceted ground, toned down, under the air and light of round one, in two versions the owner judges by eye:
-- `warm`: worn and dusty, still warm
-- `cold`: cold and bleak
+Hold: the owner's answer to the sheet look-facets (gpc21:/opt/coding/share/mork/look-facets/look-facets.ask.json): halfway, warm or cold
 
-Each at noon, by night and in a cave, with figures, trees, rocks and a few props cut in the same facets. Then the cost of the faceted parts and of anti-aliased far steps on the reference machine, and a sheet with the look question alone, which the reviewer reads first. Texture grain and larger pixels are dropped from the round: the owner took "gritty and pixelly" back.
+Round two stands on task/look-study (791c2b8b): faceted ground, figures, trees, rocks and props under the air and light of round one, as `warm` (worn, dusty) and `cold` (bleak), each at noon, by night and in a cave (`client/look/frames.sh`), with the plain average of the two palettes between them.
+1. The sheet `look-facets` (gpc21:/opt/coding/share/mork/look-facets/look-facets.ask.json) asks for the colours and light alone, `halfway` recommended; the reviewer passed it (review.md beside it).
+2. With the answer: the look's decision, and a proposal for the ground as a question of its own. Facets are not the slopes slice/ramps has built, so it says what becomes of that slice's steps 1 to 3 (model, stored modes, drawing), which surface the server and prediction read, the two agreeing bit for bit, how a dug hole meets facets, and what becomes of the steps the owner chose for distant ground. The slice's steps 4 and 5 wait for it.
+
+Texture grain and larger pixels are dropped from the round: the owner took "gritty and pixelly" back.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-22, the owner: the topology of the default map was never designed, ruled or agreed upon, and a much flatter world might make the work much easier. The records agree: D-QM2KRIGLVLWDQP7E rules that the shape numbers are content, and none rules the shape. The sheet's relief question asks it; it has no answer yet.
 - The owner (sheet look-study, 2026-12-23): look = no option picked, "the direction is all right, but it needs to be more gritty and perhaps pixelly"; distant-ground = steps, "but maybe we can antialias the far terrain?"; models = code-ual; relief = mixed. The look itself is therefore not chosen yet.
 - The owner, 2026-12-23, in session, on the next round: "'gritty and pixelly' might not be reflective of the direction", and "i think it'd be interesting to explore a direction where we'd be inspired by the low-poly type feel of Deep Rock Galactic while toning the colors down to make for a more gritty feel". Asked what draws them to it: "faceted shapes, no doubt - it's simple yet good looking". Warm and worn, or cold and bleak: "i think we should spike both and eyeball it". Whether it replaces Valheim, or Valheim's air and light stay over such shapes: "yes, the second one".
+- Round two's first timing, 2026-12-23, `mise run deploy look-study frame` at 86c9579e, viewpoint `horizon` of `base`, no crowd and none of the study's figures; GPU mean in ms, whole frame / terrain: plain 4.8 / 3.2, round one's look 10.1 / 4.5, warm 17.0 / 11.4, cold 17.0 / 11.4, warm with `msaa` 20.6 / 13.3, warm with `smooth-edges` 18.5 / 11.4. At `near`, warm 21.5 / 17.4. The facets alone are 7.8 of terrain's 8.3 ms over plain; the shadows are 0.5 and bloom and tone 2.1 of the frame.
+- Round two timed again, 2026-12-23, at 791c2b8b with the facets worked out once for the mesh, same command, GPU p99 in ms, whole frame / terrain, at `horizon`, `near`, `far` and `cave`: plain 5.6 / 3.2, 6.6 / 4.3, 6.3 / 3.9, 6.7 / 4.4; warm 10.8 / 6.9, 11.4 / 7.9, 11.3 / 7.7, 11.1 / 7.8; warm with `smooth-edges` 11.4 / 6.8, 12.3 / 7.9, not run, 11.8 / 7.8. Cold as warm. With `msaa` 15.0 / 9.2 at `horizon` and 16.1 / 10.6 at `near`, over the frame's 14. So the frame fits without actors, terrain is over its 7 at three of four viewpoints, and a crowd at its full 4 ms would put the frame at about 15 to 16. No run drew the study's figures or trees.
+- The far terrain's anti-aliasing the owner asked about is answered: `smooth-edges` costs 0.6 to 0.9 ms of the frame and smooths near and far alike, `msaa` is finer and does not fit.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -80,3 +87,8 @@ Each at noon, by night and in a cave, with figures, trees, rocks and a few props
 - [ ] learning: a frame run that draws no actor exits 1 for the missing `timing gpu-actors` line, though its shots are whole
 - [x] backlog: the world's relief as the owner chooses on the sheet, with trees and rocks in the same change of the generator, since each starts worlds anew
 - [ ] backlog: a player in the sun's shade looks half hidden and is seen as in the open; the sim's light knows no sun
+- [ ] learning: facets worked out in the vertex stage every frame made the look cost 8.3 ms of terrain's GPU time over plain on the reference machine, and 3.7 once a corner's place and a facet's plane were worked out once for the mesh, runs were culled by their facets' own directions and even ground had a shorter pixel stage
+- [ ] learning: runs of quads that neither sky nor block light reaches take 0.9 ms of the faceted frame at `horizon` and 2.6 at `near` (`skip-dark`, a trial that is wrong where a dark cave is in view); what the plain client would gain was not measured
+- [ ] backlog: leave out unlit runs of quads that no open air joins to the eye, measured in the plain client first; the trial `skip-dark` on task/look-study says what it may save
+- [ ] backlog: facets are only drawn; where the owner chooses them, walking, aim and collision must follow the drawn ground, which is sim work
+- [ ] backlog: at base's `cave` viewpoint the client never meshes 560 to 2,200 of the view's 27,225 chunks, the plain look too, as the study's settling counted; not looked into
