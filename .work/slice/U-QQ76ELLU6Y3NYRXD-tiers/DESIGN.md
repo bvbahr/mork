@@ -225,7 +225,7 @@ The last row is not kept by seat, since a seat's next holder would inherit it. A
 ## Alternatives considered
 - **Tiers first, as the milestone planned.** With today's light and lookups the tick takes 16.7 ms with 26 mobs stepped.
 - **A stagger by mob.** It still lights every player every tick, so it does not cut what leads.
-- **Keeping a flood across neighbouring voxels**, as B-YHZKS4NJBEIHOW4T suggests. It keeps 50,653 voxels a player and must be mended at every edge the body crosses.
+- **Keeping a flood across neighbouring voxels.** It keeps 50,653 voxels a player and must be mended at every edge the body crosses.
 - **Mending whole graphs after an edit.** Graphs still took 68 % of the units in a pursuit, and 92 % with an edit a tick.
 - **A chunk's hash kept up by the edit.** Out of the plan: it saved 43 us an edit, and the burst's raw p99 was no lower with it. It comes back only if the burst's gate fails at the real cadence.
 - **Seed tops for the reduced tier's ground**, the milestone's plan. They know no interior, and would put a mob on the roof it was walking under.

@@ -2,7 +2,7 @@
 created: 2026-12-23
 ---
 
-# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 84)
+# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 85)
 
 ## Why
 Each tells a reader something the code no longer does.
@@ -18,3 +18,4 @@ Each tells a reader something the code no longer does.
 - server/tests/world.rs (the players trial) and tools/harness/src/trial/logs.rs and report.rs: `uplink_kbit` is the busiest uplink raised to one input a tick, not what was received; the report's heading and the trial's opening comment say so (80.4).
 - server/src/sim.rs, on `step_mobs`: mobs are not all stepped in id order. After the players come the tiers, then the reduced tier's round of falls and checks, from the last one served, then the full tier in id order (83.1, 84.1; D-BN5TKHGKJBAZO7PI).
 - server/src/stats.rs, the `reduced:` line and `reduced_reads_most`: the most charged to the allowance in a tick, which leaves out the reads over held ground (83.3). `reduced_held_reads` counts those of checks as well as of falls (84.2).
+- tools/harness/src/frame_gates.rs, `none_left_out` as `lit` calls it: the error says the missing lit actors stand on the picture. The count is of the nearest band's actors whose middle a beam lights, wherever their feet are (85.2).

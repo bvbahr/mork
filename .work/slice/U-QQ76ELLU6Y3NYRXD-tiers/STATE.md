@@ -187,7 +187,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [x] decision: a graph is built by the column where a field asks (with step 5).
 - [x] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held: D-7ZSMOGYIDFXYGOEJ (with step 6).
 - [ ] backlog: when ramps open, count the slope reads in a mob's box and test a mob at the edge of held ground beside a slope (with slice/ramps' step 6).
-- [ ] backlog: B-YHZKS4NJBEIHOW4T is answered by steps 2 and 4, and B-IZCKTFB64LTVZQRD closes as PLAN.md, Verification says; drop each when that has merged.
+- [x] backlog: B-YHZKS4NJBEIHOW4T is answered by the short flood and the staggered looks, on main since 61a20025, and dropped.
+- [ ] backlog: B-IZCKTFB64LTVZQRD closes as PLAN.md, Verification says; drop it when that has merged.
 - [ ] backlog: regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
 - [ ] learning: a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
 - [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.
