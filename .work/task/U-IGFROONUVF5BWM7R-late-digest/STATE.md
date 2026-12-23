@@ -43,6 +43,7 @@ Prediction then walks on a block the client has been told is gone, until the nex
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The review of 741de080: OPEN 2 (1 high, 1 medium), both real and mended at ab84bb4b and 20ca6483, each with its fault seen: a chunk told to differ by a whole hash stays behind until that hash, at the held version, is the held one, through a repair's install and its failure too; the random test's end asks for the last version. check, analysis and the suite pass (2174). Left as it is: a differing whole hash that folds the same, on a chunk not yet known to differ, is read until the next comparison.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

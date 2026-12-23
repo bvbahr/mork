@@ -1,0 +1,24 @@
+---
+status: accepted
+date: 2026-12-23
+read_if:
+  - you change what the client culls of the actors
+  - you add a run of a crowd or change its gates
+refs:
+  - client/src/actors_cull.c#actors_cull_left_out
+  - tools/harness/src/frame_gates.rs#none_left_out
+---
+
+# D-PFMVTCYQJRJJWAVB A crowd run fails on any actor left out whose feet are on the picture, and on fewer submitted than its framing stands in front
+
+## Context
+The crowd gates counted the actors before the renderer culls, so a cull that dropped zombies it should draw made the frame cheaper and passed. The framing stands some of the crowd behind the eye on purpose, so all of it can never be asked for.
+
+## Decision
+Two checks stand together. No actor whose feet are on the picture may be missing from what is submitted, the beam-lit ones counted apart. And a framed run submits at least the share its framing stands in front of the eye past the nearest band. A crowd told by a server has the first check alone, since no framing says how many its picture holds.
+
+## Why
+The first finds a wrong cull and passes a camera that shows no horde; the second finds that camera and is too low to find a few left out. The count reads the matrix the actors are drawn with and their feet, and neither the planes nor the boxes the cull judges by, so a fault there cannot hide itself.
+
+## Consequences
+The check takes it that only what is off the picture may be culled. A cull of hidden actors, behind a wall or a hill, would fail it rightly drawn, and has to change this count with it. A body with its feet off the picture and its head on it is not counted.
