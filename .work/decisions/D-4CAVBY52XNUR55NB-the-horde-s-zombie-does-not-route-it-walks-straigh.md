@@ -23,4 +23,6 @@ It is how the owner wants the horde to feel. The prototypes point the same way o
 ## Consequences
 - Drops in routes, regions and route rebuilds are not built for this zombie.
 - Until zombies can damage blocks, a closed wall stops them.
-- When bashing comes, whether the route finding stays for later enemies, and the horde milestone's second criterion are with the owner (sheet drive-calls/2026-12-23-straight-zombies). Routes stay on until they have answered.
+- The order (owner, 2026-12-23, sheet drive-calls/2026-12-23-straight-zombies, before-bashing = straight-then-bash): straight walking in slice/tiers, and bashing right after that slice, so block damage moves forward out of survival-loop.
+- The route finding stays, chosen for each kind of enemy in content and off for this zombie (route-code = keep-off). Its tests keep running, and it is checked that it costs nothing while no enemy uses it.
+- The horde milestone's second criterion says this instead of routes (goal = yes, in the sheet's words).

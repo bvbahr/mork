@@ -32,9 +32,8 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-- 8c with 8d is being built on task/tiers-walk: far mobs walk, and no edge stops them (PLAN.md, by the owner's answers of 2026-12-23).
-- The owner ruled that the horde's zombie does not route (2026-12-23, sheet over-the-edge-2). Regions (5b) and drops (4b) are dropped, and task/tiers-edge does not merge. The sheet drive-calls/2026-12-23-straight-zombies asks when bashing comes, whether the route code stays, and for the milestone's second goal in new words. This slice's criteria 1 (route rebuilds) and 3 (regions) are reworded with its answers, and PLAN.md after them.
-- 7: R256's builders go to level ground on task/tiers-gates, which then loses the yield it was built on (the owner dropped it). P256's burst across routes is measured again once zombies walk straight. How tick times are judged is with the owner (sheet drive-calls/2026-12-23-hunt-gates).
+The owner answered straight-zombies on 2026-12-23: straight-then-bash, keep-off, and yes to the milestone's new wording (D-4CAVBY52XNUR55NB). Held until the workers on tiers-gates and tiers-walk have reported, as it changes this slice's and the milestone's criteria: reword criteria 1 and 3 here and criterion 2 of milestone/horde (the sheet's text, word for word, with bashing right after this slice), and PLAN.md: a step that makes routes a kind's choice in content, off for zombie_1; P256's gate counts hunters that reach a player or stand blocked, not routes; bashing becomes a slice of its own right after this one. The sheet is marked applied when that is done.
+Under way: 8c with 8d (task/tiers-walk: far mobs walk, and no edge stops one) and R256's footing for its builders (task/tiers-gates). Tick times are judged on the performance governor from now on (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
