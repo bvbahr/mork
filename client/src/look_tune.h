@@ -39,6 +39,7 @@ typedef enum TuneKind {
     X(dust,          LINEAR,  0x8f826c, 0x7c7f7e)                                                                      \
     X(dry_from,      NUMBER,  0.52,     0.60)                                                                          \
     X(facet_value,   NUMBER,  0.16,     0.15)                                                                          \
+    X(far_calm,      NUMBER,  0.75,     0.75)                                                                          \
     X(facet_hue,     NUMBER,  0.045,    0.03)                                                                          \
     X(concrete,      LINEAR,  0x8d8576, 0x7b8083)                                                                      \
     X(brick,         LINEAR,  0x614a40, 0x51474a)                                                                      \
@@ -73,10 +74,10 @@ typedef enum TuneKind {
     X(sky_down,      LINEAR,  0x9a8c7c, 0x8a9098)                                                                      \
     X(sky_much,      NUMBER,  0.95,     1.10)                                                                          \
     X(moon,          LINEAR,  0xdfe9ff, 0xdfe9ff)                                                                      \
-    X(moon_key,      NUMBER,  0.95,     0.80)                                                                          \
+    X(moon_key,      NUMBER,  1.5,      1.3)                                                                           \
     X(moon_up,       LINEAR,  0xd8dce4, 0xdce4ee)                                                                      \
     X(moon_down,     LINEAR,  0xb0aca8, 0xacb2ba)                                                                      \
-    X(moon_much,     NUMBER,  1.05,     1.15)                                                                          \
+    X(moon_much,     NUMBER,  1.9,      2.0)                                                                           \
     X(floor,         NUMBER,  0.26,     0.26)                                                                          \
     X(shadow_soft,   NUMBER,  0.22,     1.6)                                                                           \
     X(shadow_lift,   NUMBER,  0.55,     0.55)                                                                          \

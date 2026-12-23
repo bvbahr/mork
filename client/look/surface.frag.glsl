@@ -17,6 +17,8 @@ vec3 look_natural(uint made, uint h, vec3 centre, float far) {
   vec3 c = made == 0u ? mix(T_turf, T_turf_dry, pick > T_dry_from ? 1.0 : pick > T_dry_from - 0.14 ? 0.45 : 0.0)
          : made == 1u ? mix(T_earth, T_earth_pale, pick > 0.55 ? 1.0 : pick > 0.42 ? 0.5 : 0.0)
          : made == 2u ? mix(T_rock, T_rock_dark, pick > 0.60 ? 1.0 : pick > 0.45 ? 0.5 : 0.0) : T_dust;
+  /* Far off, the patches draw together too, or the hills would look like a camouflage net. */
+  c = mix(c, (T_turf + T_turf_dry + T_earth_pale + T_rock) * 0.25, T_far_calm * far);
   return look_varied(c, h, T_facet_value * (1.0 - 0.75 * far), T_facet_hue);
 }
 /* A built block's colour at `p`, in voxels, on a face of `axis` and outward side `out_of`. */
