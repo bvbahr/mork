@@ -3,6 +3,9 @@
 //! study's model has it (client/look/vehicle.mjs). "Model" below is that file, "guess" is my own and unmeasured.
 //! Tuned once on flat ground and frozen before any drive over the hill (the commit says when).
 
+use std::sync::LazyLock;
+
+#[derive(Clone, Copy)]
 pub struct Car {
     /// Kerb weight and a driver. The brief.
     pub mass: f64,
@@ -87,7 +90,25 @@ pub struct Car {
 
 pub const GRAVITY: f64 = 9.81;
 
-pub const CAR: Car = Car {
+/// The car of the drive: the frozen one, or in its place the soft one for a diagnosis.
+pub static CAR: LazyLock<Car> = LazyLock::new(|| match std::env::var("LOOK_DRIVE_CAR").as_deref() {
+    Ok("soft") => SOFT,
+    _ => FROZEN,
+});
+
+/// The frozen car with the legs of a good off-roader, to find what of a bad ride is the car's: never in a table of
+/// the grounds. 0.35 m of travel, springs of 1.2 and 1.3 Hz, and tyres let down to some 1 bar, half as stiff.
+pub const SOFT: Car = Car {
+    spring_hz: [1.20, 1.30],
+    bump: 0.19,
+    rubber: 0.08,
+    rubber_rate: 100_000.0,
+    tyre_rate: 120_000.0,
+    tyre_flat: 0.12,
+    ..FROZEN
+};
+
+pub const FROZEN: Car = Car {
     mass: 1900.0,
     centre: [0.0, 0.70, 0.08],
     inertia: [2900.0, 3100.0, 750.0],

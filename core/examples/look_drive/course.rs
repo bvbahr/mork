@@ -18,7 +18,7 @@
 use serde::Serialize;
 
 use crate::car::CAR;
-use crate::ground::{BLOCK, Ground};
+use crate::ground::{BLOCK, Ground, VOXEL};
 
 /// A line over the ground, by x and z in metres of the world.
 #[derive(Clone, Debug)]
@@ -75,19 +75,20 @@ pub struct Way {
     pub steps: u32,
     pub split: Split,
     pub moving: bool,
+    /// How far from the car the local frame's origin lies, along x and z, in metres: 0 for near it.
+    pub far: i32,
     pub frames: bool,
 }
 
 impl Default for Way {
     fn default() -> Self {
-        Self { steps: 4, split: Split::Columns, moving: false, frames: false }
+        Self { steps: 4, split: Split::Columns, moving: false, far: 0, frames: false }
     }
 }
 
 /// The courses by name. The stage is steep: these are its gentlest 60 m, its easiest way over 8 m of height, its most
 /// even 40 m along a slope of some 20 degrees and its straightest way down one of 33.
 pub fn courses() -> Vec<Course> {
-    let block = f64::from(BLOCK[1]) * 0.5 + 0.25;
     vec![
         Course::new("gentle", &[[36.0, 158.0], [51.5, 216.0]]),
         Course::new("hill", &[[40.0, 242.0], [5.0, 181.4]]),
@@ -96,9 +97,18 @@ pub fn courses() -> Vec<Course> {
         Course::new("trench", &[[64.0, 146.0], [64.0, 174.0]]),
         // The left wheels go some 0.3 m within the edge of the stage's own pit, 2 m deep.
         Course::new("pit", &[[47.0, 170.0], [47.0, 200.0]]),
-        // The wheels of the car's left, which is +z ahead of -x, meet the block square.
-        Course::new("block", &[[54.0, block - CAR.half_track], [26.0, block - CAR.half_track]]),
+        // From nearer than the others, as a bounce on today's ground takes the car past or over it.
+        Course { name: "block".into(), ..to_block(5.0, 0.0) },
     ]
+}
+
+/// A course whose left wheels meet the lone block: so far before it, from the front wheels' tread to its face, and so
+/// far aside of its middle.
+pub fn to_block(run: f64, aside: f64) -> Course {
+    let [x, z] = BLOCK.map(|c| f64::from(c) * VOXEL);
+    let z = z + VOXEL / 2.0 - CAR.half_track + aside;
+    let from = x + VOXEL + run + CAR.half_base + CAR.radius;
+    Course::new(&format!("block {run} {aside}"), &[[from, z], [from - 20.0, z]])
 }
 
 /// The mean slope of the ground round a place: its fall to +x and to +z, by a plane fitted over some metres.
@@ -266,6 +276,8 @@ pub struct Report {
     pub inside: u32,
     pub failed: u32,
     pub sweeps: u32,
+    /// Whether a tyre met the lone block: it was over or beside it, and hung lower than its top.
+    pub met: bool,
     /// A hash of the bits of every tick's body.
     pub bits: u64,
     #[serde(skip)]

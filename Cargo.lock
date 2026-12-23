@@ -567,6 +567,7 @@ dependencies = [
  "bincode",
  "bytes",
  "libc",
+ "mork-heap",
  "mork-test-support",
  "quinn",
  "quinn-proto",

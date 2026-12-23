@@ -14,7 +14,7 @@ use super::rapier::parry::shape::Cylinder;
 use super::rapier::prelude::*;
 use crate::car::{CAR, GRAVITY};
 use crate::course::Split;
-use crate::ground::{COLUMN, Column, Ground};
+use crate::ground::{COLUMN, Column, Ground, VOXEL};
 
 /// The server's ticks a second.
 pub const TICKS: f64 = 30.0;
@@ -215,7 +215,7 @@ impl Sim {
         Rotation::from_rotation_z(std::f64::consts::FRAC_PI_2 as Real)
     }
 
-    fn snapped(at: [f64; 3]) -> [i32; 3] {
+    pub fn snapped(at: [f64; 3]) -> [i32; 3] {
         at.map(|c| (c / f64::from(COLUMN)).floor() as i32 * COLUMN)
     }
     fn local(&self, at: [f64; 3]) -> Vector {
@@ -243,6 +243,19 @@ impl Sim {
         wide(body.velocity_at_point(body.position() * vector(on)))
     }
 
+    /// Whether a wheel's tyre would cut into a whole block on the ground at a column of voxels: how the lone block is
+    /// known to have been met. Its height is the untouched ground's, asked of the ground a metre beside it.
+    pub fn over(&self, car: usize, wheel: usize, column: [i32; 2]) -> bool {
+        let mut middle = hub(wheel);
+        middle[1] += self.cars[car].wheels[wheel].strut as f64 - sag(wheel);
+        let at = self.at(car, middle);
+        let (x, z) = (f64::from(column[0]) * VOXEL, f64::from(column[1]) * VOXEL);
+        let near = |c: f64, low: f64| (low - c).max(c - low - VOXEL).max(0.0);
+        let level = |dx: f64| self.ground.under(x + VOXEL / 2.0 + dx, z + VOXEL / 2.0, 500.0).map_or(f64::MIN, |h| h.0);
+        let top = level(0.0).max(level(1.0).midpoint(level(-1.0)));
+        near(at[0], x) < CAR.radius && near(at[2], z) < CAR.width / 2.0 && at[1] - CAR.radius < top - 0.05
+    }
+
     fn place(&self, own: (i32, i32)) -> Vector {
         vector([
             f64::from(own.0 * COLUMN - self.origin[0]),
@@ -252,6 +265,14 @@ impl Sim {
     }
 
     /// Sets a car going along its own axis at a speed, its wheels rolling with it.
+    /// Lifts a car to another place, level and with its springs at rest, and sends it off.
+    pub fn put(&mut self, car: usize, at: [f64; 3], yaw: f64, speed: f64) {
+        let pose = Pose::from_parts(self.local(at), Rotation::from_rotation_y(yaw as Real));
+        let handle = self.cars[car].body;
+        self.world.bodies[handle].set_position(pose, true);
+        self.cars[car].wheels = [0, 1, 2, 3].map(|i| Wheel { strut: sag(i) as Real, ..Wheel::default() });
+        self.launch(car, speed);
+    }
     pub fn launch(&mut self, car: usize, speed: f64) {
         let way = self.axes(car)[2].map(|c| c * speed);
         let handle = self.cars[car].body;
@@ -357,6 +378,71 @@ impl Sim {
         self.follow();
     }
 
+    /// Builds every column anew from the same ground, as an edit that changes nothing would.
+    pub fn rebuild(&mut self) {
+        let keys: Vec<(i32, i32)> = self.placed.keys().copied().collect();
+        for key in keys {
+            self.lift(key);
+        }
+        self.follow();
+    }
+
+    /// The whole of the physics with the cars as bytes, and with it a drive that goes on from them.
+    pub fn save(&self) -> Vec<u8> {
+        bincode::serialize(&(&self.world, &self.cars, &self.placed, &self.origin)).expect("the world takes to bytes")
+    }
+    pub fn load(bytes: &[u8], ground: Arc<Ground>, steps: u32) -> Self {
+        let mut sim = Self::new(ground, Split::Columns, steps);
+        (sim.world, sim.cars, sim.placed, sim.origin) = bincode::deserialize(bytes).expect("the bytes of a save");
+        sim.told = vec![Told::default(); sim.cars.len()];
+        sim.unhindered = vec![Vector::ZERO; sim.cars.len()];
+        sim
+    }
+
+    /// What mork itself would keep of the cars: where each is, how it moves and its wheels.
+    pub fn save_cars(&self) -> Vec<u8> {
+        let cars: Vec<_> = self
+            .cars
+            .iter()
+            .map(|car| {
+                let body = &self.world.bodies[car.body];
+                (*body.position(), body.linvel(), body.angvel(), car.wheels, car.steer)
+            })
+            .collect();
+        bincode::serialize(&(&self.origin, cars)).expect("the cars take to bytes")
+    }
+    pub fn load_cars(bytes: &[u8], ground: Arc<Ground>, steps: u32) -> Self {
+        type Kept = ([i32; 3], Vec<(Pose, Vector, AngVector, [Wheel; 4], Real)>);
+        let (origin, cars): Kept = bincode::deserialize(bytes).expect("the bytes of a save");
+        let mut sim = Self::new(ground, Split::Columns, steps);
+        sim.origin = origin;
+        for (i, (pose, linear, angular, wheels, steer)) in cars.into_iter().enumerate() {
+            sim.add([0.0; 3], 0.0, [0.0, 1.0, 0.0]);
+            let handle = sim.cars[i].body;
+            // A new body has no mass of its own until Rapier's next step, and our pushes come before that.
+            let PhysicsWorld { bodies, colliders, .. } = &mut sim.world;
+            let body = &mut bodies[handle];
+            body.recompute_mass_properties_from_colliders(colliders);
+            body.set_position(pose, true);
+            body.set_linvel(linear, true);
+            body.set_angvel(angular, true);
+            sim.cars[i].wheels = wheels;
+            sim.cars[i].steer = steer;
+        }
+        sim
+    }
+
+    /// Lays the first car on another side and sets it sliding, its wheels off: how the hull alone meets the ground.
+    pub fn topple(&mut self, lean: f64, lift: f64, way: [f64; 3]) {
+        let handle = self.cars[0].body;
+        let body = &mut self.world.bodies[handle];
+        let turn = *body.rotation() * Rotation::from_rotation_z(lean as Real);
+        let at = body.center_of_mass() + Vector::Y * lift as Real;
+        body.set_position(Pose::from_parts(at - turn * vector(CAR.centre), turn), true);
+        body.set_linvel(vector(way), true);
+        body.set_angvel(Vector::ZERO, true);
+    }
+
     /// Rapier's queries find a new collider once its collisions are looked for again, not when it is put in.
     fn see(&mut self) {
         self.world.detect_collisions(&(), &());
@@ -374,6 +460,13 @@ impl Sim {
 
     /// One step of physics, with every car's wheels read before anything is pushed.
     pub fn step(&mut self) {
+        self.push();
+        self.world.step();
+        self.tell();
+    }
+
+    /// Our own half of a step: the wheels' sweeps and what the cars are pushed with.
+    pub fn push(&mut self) {
         let dt = self.world.integration_parameters.dt;
         for c in 0..self.cars.len() {
             let Pushes { force, torque, wheels, steer, told } = self.pushes(c, dt);
@@ -392,7 +485,10 @@ impl Sim {
             all.inside += told.inside;
             all.failed += told.failed;
         }
-        self.world.step();
+    }
+
+    /// What Rapier's half did to the cars.
+    pub fn tell(&mut self) {
         for c in 0..self.cars.len() {
             let car = &self.cars[c];
             let by = (self.world.bodies[car.body].linvel() - self.unhindered[c]).length() as f64;

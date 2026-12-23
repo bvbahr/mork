@@ -5,7 +5,7 @@ use std::sync::Arc;
 use super::sim::{Input, Sim, TICKS};
 use crate::car::{CAR, GRAVITY};
 use crate::course::{Course, Frame, Report, Split, Way};
-use crate::ground::Ground;
+use crate::ground::{BLOCK, Ground};
 
 /// The driver: steers for a place ahead on the line, holds a speed, and eases off when the wheels spin.
 #[derive(Clone, Copy, Default)]
@@ -41,6 +41,12 @@ impl Driver {
 
 /// Puts a car at the start of a course, at rest on its wheels and then going at the asked speed.
 pub fn start(ground: &Arc<Ground>, course: &Course, asked: f64, way: Way) -> Option<Sim> {
+    let ground = &if way.split == Split::One {
+        let places: Vec<[f64; 2]> = (0..=course.length() as u32).map(|s| course.at(f64::from(s))).collect();
+        Arc::new(ground.around(&places, 16.0))
+    } else {
+        Arc::clone(ground)
+    };
     let mut sim = Sim::new(Arc::clone(ground), way.split, way.steps);
     sim.moving = way.moving;
     let (a, b) = (course.at(0.0), course.at(1.0));
@@ -51,6 +57,11 @@ pub fn start(ground: &Arc<Ground>, course: &Course, asked: f64, way: Way) -> Opt
         let (x, z) = (x * CAR.half_track, z * CAR.half_base);
         let (px, pz) = (a[0] + x * yaw.cos() + z * yaw.sin(), a[1] - x * yaw.sin() + z * yaw.cos());
         top = top.max(ground.under(px, pz, 500.0)?.0);
+    }
+    if way.far != 0 {
+        sim.origin = Sim::snapped([a[0], top, a[1]]);
+        sim.origin[0] -= way.far;
+        sim.origin[2] -= way.far;
     }
     sim.add([a[0], top + 0.05, a[1]], yaw, [0.0, 1.0, 0.0]);
     sim.cars[0].input = Input { brake: 1.0, handbrake: true, ..Input::default() };
@@ -104,6 +115,9 @@ pub fn drive(name: &str, ground: &Arc<Ground>, course: &Course, asked: f64, way:
         out.pitch = out.pitch.max(axes[2][1].abs().min(1.0).asin().to_degrees());
         out.roll = out.roll.max(axes[0][1].abs().min(1.0).asin().to_degrees());
 
+        for i in 0..4 {
+            out.met |= sim.over(0, i, BLOCK);
+        }
         let told = sim.told[0];
         if told.hull {
             out.strikes += u32::from(quiet > 3);

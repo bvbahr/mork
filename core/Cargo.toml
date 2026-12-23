@@ -39,6 +39,8 @@ test-hooks = []
 [dev-dependencies]
 # The counting allocator the allocation tests install.
 mork-test-support = { path = "../test-support" }
+# The bytes that allocator counts, which the look study's drive reads.
+mork-heap = { path = "../heap" }
 # Connection ids of the longest length, which quinn does not re-export, for the datagram ceiling's test.
 quinn-proto = { version = "0.11", default-features = false }
 # The look study's drive over its ground (examples/look_drive, never merged): the physics in both precisions, and the

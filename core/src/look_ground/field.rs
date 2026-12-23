@@ -16,6 +16,21 @@ pub const PUSH: f64 = 0.9;
 /// The share of the generator's small bumps that is left.
 pub const BUMPS: f64 = 1.0 / 3.0;
 
+/// `Rough::Leaning`: the push where the land is gentle, none of the small bumps being left there, and the lean in
+/// degrees up to which it is that and from which it is `PUSH` and `BUMPS`.
+pub const GENTLE_PUSH: f64 = 0.3;
+pub const GENTLE: f64 = 12.0;
+pub const STEEP: f64 = 28.0;
+
+/// How far the noise moves the ground and what share of the small bumps is left.
+#[derive(Clone, Copy, Debug)]
+pub enum Rough {
+    /// The same everywhere.
+    Even { push: f64, bumps: f64 },
+    /// By how steeply the land leans before either: calm where it is gentle, with an even passage to the whole.
+    Leaning,
+}
+
 /// The steps from a cell's low corner to its high one in each of its tetrahedra.
 pub const FIRST: [usize; 6] = [0, 0, 2, 1, 1, 2];
 pub const NEXT: [usize; 6] = [1, 2, 0, 0, 2, 1];
@@ -95,8 +110,7 @@ pub struct Flat {
 
 pub struct Field {
     seed: u64,
-    push: f64,
-    bumps: f64,
+    rough: Rough,
     bores: Vec<Bore>,
     flats: Vec<Flat>,
     /// The stage's nodes, and the same without the noise.
@@ -121,8 +135,12 @@ impl Field {
 
     /// The field with another throw of its noise and another share of the generator's small bumps.
     pub fn with(seed: u64, push: f64, bumps: f64) -> Self {
+        Self::by(seed, Rough::Even { push, bumps })
+    }
+
+    pub fn by(seed: u64, rough: Rough) -> Self {
         let (bores, flats) = super::scenes::carved();
-        let mut field = Self { seed, push, bumps, bores, flats, nodes: Vec::new(), calm: Vec::new() };
+        let mut field = Self { seed, rough, bores, flats, nodes: Vec::new(), calm: Vec::new() };
         let low = STAGE_LOW.map(|c| c / CELL);
         let mut nodes = Vec::with_capacity(NODES.iter().product());
         let mut calm = Vec::with_capacity(NODES.iter().product());
@@ -141,9 +159,33 @@ impl Field {
 
     /// The height of the land before the noise and before anything is carved out of it.
     pub fn relief(&self, x: f64, z: f64) -> f64 {
+        let small = (noise(self.seed, 3, x, z, 3) - 128.0) / 20.0;
+        self.land(x, z) + small * self.rough_at(x, z).1
+    }
+
+    /// The land without the small bumps.
+    fn land(&self, x: f64, z: f64) -> f64 {
         let part = |salt, shift| noise(self.seed, salt, x, z, shift) - 128.0;
         let mountain = (part(4, 8) - 22.0).max(0.0) * 1.5;
-        part(1, 7) / 4.0 + part(2, 5) / 7.0 + part(3, 3) / 20.0 * self.bumps + mountain + 1.0
+        part(1, 7) / 4.0 + part(2, 5) / 7.0 + mountain + 1.0
+    }
+
+    /// How steeply the land leans without the small bumps, in degrees.
+    pub fn lean(&self, x: f64, z: f64) -> f64 {
+        let along = (self.land(x + 1.0, z) - self.land(x - 1.0, z)) / 2.0;
+        let across = (self.land(x, z + 1.0) - self.land(x, z - 1.0)) / 2.0;
+        along.hypot(across).atan().to_degrees()
+    }
+
+    /// The push and the share of the small bumps at a place.
+    fn rough_at(&self, x: f64, z: f64) -> (f64, f64) {
+        match self.rough {
+            Rough::Even { push, bumps } => (push, bumps),
+            Rough::Leaning => {
+                let t = ((self.lean(x, z) - GENTLE) / (STEEP - GENTLE)).clamp(0.0, 1.0);
+                (GENTLE_PUSH + (PUSH - GENTLE_PUSH) * t, BUMPS * t)
+            }
+        }
     }
 
     /// The node's depth, and the same without the noise.
@@ -153,7 +195,8 @@ impl Field {
         for bore in &self.bores {
             depth = depth.min(bore.past(p));
         }
-        let noise = self.push * ((mix(self.seed, 77, n[0], n[1], n[2]) & 1023) as f64 / 511.5 - 1.0);
+        let push = self.rough_at(p[0], p[2]).0;
+        let noise = push * ((mix(self.seed, 77, n[0], n[1], n[2]) & 1023) as f64 / 511.5 - 1.0);
         let (mut with, mut without) = (depth + noise, depth);
         for flat in &self.flats {
             let out = (0..2)

@@ -109,6 +109,15 @@ impl Ground {
         Ok(out)
     }
 
+    /// The columns within some metres of any of the places.
+    pub fn around(&self, places: &[[f64; 2]], reach: f64) -> Self {
+        let near = |own: &(i32, i32)| {
+            let middle = [own.0, own.1].map(|c| f64::from(c * COLUMN + COLUMN / 2));
+            places.iter().any(|p| (p[0] - middle[0]).abs() < reach && (p[1] - middle[1]).abs() < reach)
+        };
+        Self { columns: self.columns.iter().filter(|(own, _)| near(own)).map(|(&own, c)| (own, c.clone())).collect() }
+    }
+
     pub fn count(&self) -> usize {
         self.columns.values().map(|c| c.triangles.len()).sum()
     }

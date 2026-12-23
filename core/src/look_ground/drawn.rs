@@ -1,6 +1,6 @@
 //! The stage as the client takes it: its triangles, the ground map's columns, and where a figure stands.
 
-use super::field::{BUMPS, CELL, Field, PUSH, STAGE_LOW, STAGE_SIZE};
+use super::field::{BUMPS, CELL, Field, PUSH, Rough, STAGE_LOW, STAGE_SIZE};
 use super::paint::{EARTH, EARTH_LEVEL, ROCK, Sky, TURF, TURF_LEVEL, drift, hash_at, hashed, paint, tone_of, unit};
 use super::ramps::ramped;
 use super::rules::Mark;
@@ -36,14 +36,15 @@ pub struct Drawn {
 
 impl Drawn {
     /// `options` are words: `plain` for the untouched ground, `rough` for rough-hewn cuts, `ramps` for the same voxels
-    /// as blocks with ramps, and `push=` and `bumps=` for another throw of the noise and another share of the small
-    /// bumps.
+    /// as blocks with ramps, `push=` and `bumps=` for another throw of the noise and another share of the small bumps,
+    /// and `mixed` for both by how steeply the land leans.
     pub fn new(options: &str) -> Self {
         let has = |word: &str| options.split_whitespace().any(|o| o == word);
         let value = |name: &str| options.split_whitespace().find_map(|o| o.strip_prefix(name)?.parse::<f64>().ok());
         let own;
-        let world = if has("plain") || value("push=").is_some() || value("bumps=").is_some() {
-            let field = Field::with(super::SEED, value("push=").unwrap_or(PUSH), value("bumps=").unwrap_or(BUMPS));
+        let world = if has("plain") || has("mixed") || value("push=").is_some() || value("bumps=").is_some() {
+            let even = Rough::Even { push: value("push=").unwrap_or(PUSH), bumps: value("bumps=").unwrap_or(BUMPS) };
+            let field = Field::by(super::SEED, if has("mixed") { Rough::Leaning } else { even });
             let acts = if has("plain") { Vec::new() } else { scenes::acts(&field) };
             own = World::new(field, &acts);
             &own
