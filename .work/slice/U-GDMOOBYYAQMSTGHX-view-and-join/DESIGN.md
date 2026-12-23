@@ -582,7 +582,7 @@ What is new is in the client:
 - `client/src/window_main.c` calls `visit_rejoin` when the pane closes and the view says a rejoin is owed.
 - The figures that live per session are written at the rejoin, as at quit: the walk report (`report_walk`) and a
   profile under a new cause, `MorkProfileCause_Rejoin`, since `connect` and `Connected` reset the walk report and the
-  prediction counts. A player trying view distances then has one profile per view distance tried, and the quit's
+  prediction counts. A player trying view distances then has one profile per session, not per setting tried, and the quit's
   covers the last.
 - The crowd a set stands (`client/src/actors_scene.c#start`, once per process today) is stood again per session, so
   a set with a client crowd keeps it after a rejoin.

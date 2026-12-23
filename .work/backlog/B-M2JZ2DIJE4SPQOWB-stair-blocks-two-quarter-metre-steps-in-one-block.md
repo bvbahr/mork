@@ -16,3 +16,4 @@ The owner moved stair blocks out of horde (drive-calls/2026-12-17-stair-blocks, 
 - Was flow's steps 3a–3c.
 - A stair block is four palette ids, one per facing (owner, 2026-12-17); the draft above holds the choice.
 - From slice/ladder, there to build on: the block shape (values 5 to 8 are free), the expansion of an entry into its facings, a shape byte per voxel in the light volume, and the ladder pages' panel bit. Each oriented block costs four of the 64 palette ids.
+- The bit places in this draft are old. Since task/ramp-draw its seven bits are the quad's field, bits 6 to 12, and a cell beside a stair must stay square.

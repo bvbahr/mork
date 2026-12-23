@@ -45,11 +45,12 @@ The owner (2026-12-17, laptop playtest at 192 m by 128 m) wants to feel out the 
 
 
 ## Next
-Main into task/view-settings (57b5aac0), CI, counted merge. Then the owner tries the pane (criterion 5).
+The owner tries the pane (criterion 5: its words, its key and how a farther view feels). Then a timed suite run, owed since view-and-gates, the harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The owner, 2026-12-22 (sheet view-and-gates): suite-time-gate = defer, so it merges and is owed a timed suite run.
+- Merged as 132ab31c: branch run 51196324439, main's CI 51200217972, both green. On this unmeasured host keeping a choice took 1.5 to 6.8 ms and a rejoin 119, 191 and 227 ms.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -58,3 +59,5 @@ Main into task/view-settings (57b5aac0), CI, counted merge. Then the owner tries
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: a scripted press in the window UI that changes nothing hangs until the run's guard ends it
+- [ ] backlog: `net::client::tests::probe_retry_does_not_apply_to_another_address` failed once and passed when run again

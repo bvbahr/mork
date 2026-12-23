@@ -8,8 +8,6 @@ created: 2026-12-22
 success_criteria:
   - The world scenario, which holds the busiest player's steady downlink to 500 kbit/s (done by slice/told), also measures steady per-player uplink (receive deltas per player) over the same phases, join excluded, names the busiest player, and holds it to 64 kbit/s.
   - Burst rates (joins) are reported separately from the steady figures.
-awaiting: owner
-awaiting_since: 2026-12-23
 ---
 
 # task/link-budgets
@@ -51,14 +49,14 @@ Owner, 2026-12-08: the 256 is a placeholder; set it from a stated target (e.g. w
 
 
 ## Next
-Hold: the owner's answer to one-more-fix, drive-calls/2026-12-23-uplink-rounding of the shelf: may the two rounding faults of the fixes be mended in a second small round
-
-Being narrowed to the steady uplink and the joins on task/steady-uplink; then one review, as its scope is new.
+Ready: main in, check, CI, counted merge in its turn, then the harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - task/steady-uplink at 2946744c. Reference machine: the busiest player's steady uplink is 22 to 32 kbit/s over the thirteen phases, against 64; open.join 420 down and 176 up, viewer.join 1335 and 606; the run breaks only the ten world.tick lines main breaks. Players trial, eight players: 28 kbit/s, a walker. Suite 1993 passed.
 - Review and its one verification (briefs/steady-uplink-*-result.md of the shelf): the five findings are closed; two mediums are new in the fixes: the busiest is chosen after rounding, so near ties name the wrong player, and rounding twice reads a rate a hair under 64 as 65.
+- The owner (sheet uplink-rounding, 2026-12-23): one-more-fix = mend-and-merge. Mended at d71e225e: rates are compared as exact fractions and rounded once for the figure; the six unit tests and the check pass.
+- astra's last look at d71e225e: MERGE, both findings closed and nothing new (briefs/steady-uplink-verify2-result.md on the shelf).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

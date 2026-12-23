@@ -49,6 +49,7 @@ Merged at 9c8fa4d8 with 32 m as the near for players. The owner is asked whether
 Players first costs the close pursuers nothing measurable (-0.52 and -0.10 points). In window 3, "both" sent 1161 bytes a client a tick with 1.55 repeated words, its busiest connection at 279 kbit/s; "players" 1110 bytes and 267 kbit/s. The other player is still misplaced in about a quarter of frames, as DESIGN foresaw.
 - World scenario on the reference machine at 79583cd1, with the change and with both halves off, one run each (stored 20261222T163657Z and the next): r256.busiest 415 against 380 kbit/s, limit 500; hunt128.busiest 342 against 308. world.tick is over its 8 ms in both, run.tick.cpu.p99 14.8 against 15.2 ms, hunt128 12.7 against 14.1, r128.concentrated 12.4 against 11.6, so the breach is main's own and the change adds none that one run each can show. Every other budget holds. Missed ticks 0.
 - The packer's guarantees: module tests in `server/src/told/tests.rs`. The last fix of the code review was closed by the lead alone; overarching review 76 read it and found that it keeps the byte limit, the turns and what each setting at 0 gives (review-overarching-2026-12-22f.md on the shelf).
+- The owner (sheet cliffs-and-words, 2026-12-22): near-player = 64, so another player within 64 m is told at the freshest word, where it is 32.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
