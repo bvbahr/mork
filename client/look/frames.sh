@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # The faceted look study's frames: `frames.sh [warm|cold|all] [day|night|cave|all] [<folder>]`, `all` where
-# nothing is named, as <folder>/<palette>-<scene>-<viewpoint>.png.
+# nothing is named, as <folder>/<palette>-<scene>-<viewpoint>.png. `frames.sh warm aa` shoots two viewpoints
+# with the edges left as they are, smoothed by a pass and drawn at 4 samples, as
+# <folder>/aa-<none|smooth|msaa>-<viewpoint>.png.
 #
 # Needs `mise run build` first. Each scene is one client, drawn in software, which stays up and shoots both
 # palettes (MORK_LOOK_LAB, client/src/look.c): it draws only the frames it saves, once the world has come
@@ -19,6 +21,7 @@ store=${MORK_LOOK_STORE:-/scratch/$USER/mork/look-study}
 palettes=${1:-all} scenes=${2:-all} out=${3:-$store/frames}
 [ "$palettes" = all ] && palettes="warm cold"
 [ "$scenes" = all ] && scenes="day night cave"
+[ "$scenes" = aa ] && scenes="aa-pass aa-msaa"
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
 
@@ -26,6 +29,8 @@ out=$(cd "$out" && pwd)
 ask_for() {
     local palette=$1 scene=$2 part=warm-worn figures=$store/figures-facet.bin
     [ "$palette" = cold ] && part=cold-bleak
+    [ "$palette" = smooth ] && part=warm-worn,smooth-edges
+    [ "$palette" = msaa ] && part=warm-worn,msaa
     [ "$scene" = cave ] && figures=$store/figures-facet-cave.bin
     echo "parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,$part"
     echo "figures $figures"
@@ -36,6 +41,13 @@ ask_for() {
         echo "shot $out/$palette-cave-wall.png 150 -18.2 129 156 -18.4 118"
         return
     fi
+    if [ "${scene#aa-}" != "$scene" ]; then
+        # The far hills keep some of the detail the last view asked for, so each view is shot after the other.
+        echo "shot $out/aa-$palette-slope.png 44 -4 200 70 -7.5 178"
+        echo "shot $out/aa-$palette-far.png 30 9 209 85 -8 145"
+        echo "shot $out/aa-$palette-slope.png 44 -4 200 70 -7.5 178"
+        return
+    fi
     echo "shot $out/$palette-$scene-ground.png 47.6 -6.8 195.8 52.6 -8 185"
     echo "shot $out/$palette-$scene-actor.png 50.6 -6.9 193.3 52 -8 188.6"
     echo "shot $out/$palette-$scene-slope.png 44 -4 200 70 -7.5 178"
@@ -44,14 +56,19 @@ ask_for() {
 }
 
 shoot() {
-    local scene=$1 run=$store/runs/frames-$1 client palette shot failed=0
+    local scene=$1 run=$store/runs/frames-$1 set=look-$1 look=facets client palette shot failed=0
+    # The samples are set when the client starts, so `msaa` has one of its own.
+    case "$scene" in
+        aa-pass) local palettes="none smooth" set=look-day ;;
+        aa-msaa) local palettes=msaa set=look-day look=facets,msaa ;;
+    esac
     mkdir -p "$run"
     rm -f "$run/ask" "$run/done"
     (
         cd "$here"
         if [ "$scene" != cave ]; then export MORK_LOOK_GENTLE=1; fi
-        MORK_LOOK=facets MORK_LOOK_LAB=$run MORK_LOOK_FIGURES=$store/figures-facet.bin MORK_SOFTWARE_RENDER=1 \
-            MORK_RUN_DIR=$run exec timeout 900 mise run harness run frame 100000 "look-$scene"
+        MORK_LOOK=$look MORK_LOOK_LAB=$run MORK_LOOK_FIGURES=$store/figures-facet.bin MORK_SOFTWARE_RENDER=1 \
+            MORK_RUN_DIR=$run exec timeout 900 mise run harness run frame 100000 "$set"
     ) > "$run/log" 2>&1 &
     client=$!
     for palette in $palettes; do

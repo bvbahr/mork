@@ -11,6 +11,7 @@ const int BLADE_VERTICES = 12;
 const int STONE_VERTICES = 39;
 SPAN out vec3 v_seen;
 SPAN out vec3 v_rest;
+out vec3 v_middle;
 flat out vec3 v_colour;
 flat out vec3 v_ground;
 flat out float v_sky;
@@ -18,7 +19,7 @@ flat out float v_sky;
 const int BLADE[12] = int[12](0, 1, 3, 0, 3, 2, 1, 4, 3, 3, 4, 2);
 void main() {
   gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
-  v_seen = v_rest = v_colour = vec3(0.0);
+  v_seen = v_middle = v_rest = v_colour = vec3(0.0);
   v_ground = vec3(0.0, 1.0, 0.0);
   v_sky = look_more.w > 0.0 ? 0.0 : 15.0;
   if (look_more.w > 0.0) { return; }
@@ -70,7 +71,7 @@ void main() {
     vec2 tilt = (vec2(look_unit(hs >> 2), look_unit(hs >> 14)) - 0.5) * 0.9;
     vec3 q = top ? vec3(round.x * 0.68, tall + dot(tilt, round), round.y * 0.68) : vec3(round.x, -0.35 * size, round.y);
     v_rest = (foot - look_eye.xyz) * 0.5;
-    v_seen = v_rest + spot + q;
+    v_seen = v_middle = v_rest + spot + q;
     v_ground = vec3(0.0);
     v_colour = mix(T_rock, T_rock_dark, look_unit(hs >> 6)) * (0.80 + 0.25 * look_unit(hs >> 10));
     gl_Position = view_proj * vec4(v_seen, 1.0);
@@ -93,7 +94,7 @@ void main() {
   if (corner == 3) { p += out_way * (lean * 0.35 - wide * 0.7) + vec3(0.0, tall * 0.56, 0.0); }
   if (corner == 4) { p += out_way * lean + vec3(0.0, tall, 0.0); }
   v_rest = (foot - look_eye.xyz) * 0.5;
-  v_seen = v_rest + p - vec3(0.0, 0.04, 0.0);
+  v_seen = v_middle = v_rest + p - vec3(0.0, 0.04, 0.0);
   v_ground = ground;
   /* Two tones to a blade: its lower half dark, its tip dry. */
   float dry = look_unit(look_hashed(h + 21u));

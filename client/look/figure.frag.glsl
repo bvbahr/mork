@@ -3,10 +3,12 @@ uniform vec4 curve;
 SPAN in vec3 v_seen;
 SPAN in vec3 v_normal;
 SPAN in vec4 v_colour;
+/* v_seen at the pixel's middle: a centroid's derivatives jump at a triangle's edge. */
+in vec3 v_middle;
 SPAN in vec3 v_rest;
 out vec4 frag;
 void main() {
-  vec3 n = look_flat_normal(v_seen);
+  vec3 n = look_flat_normal(v_middle);
   vec3 c = v_colour.rgb;
   /* Muted with the world, but for what is strongly red: blood keeps its colour. */
   float grey = dot(c, vec3(0.30, 0.59, 0.11));
