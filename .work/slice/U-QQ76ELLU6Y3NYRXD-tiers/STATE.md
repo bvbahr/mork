@@ -24,7 +24,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Context & constraints
 - The tick is over its 8 ms already with 32 hunters, and 128 cost about the same: what leads it is work done again for every player that moved, light, goal lookups and routes, and not the horde's count (DESIGN.md, Where the tick goes). So the plan cuts those first.
-- The reduced tier waits for a design of its own (DESIGN.md, 7): what moves a whole body safely over ground that is not held has no measured price, and the cheap move the prototypes priced can pass through walls.
+- The reduced tier is designed (DESIGN.md, 7; the shelf's drive-calls/2026-12-23-reduced-tier). Its 1 ms is in doubt until the reference machine runs L512 with it, in step 8c.
 - A step stays deterministic and the same for every actor (D-276Z5EFVMZJ73CIW, D-PEN2IMC2LDAPWBO2); pools are sized at freeze (D-PSG42SGCEEZ762OS).
 - The sim loads blocks and column tops only for the chunks and columns within 16 m of players. That says what is wanted and not what is held: wanted ground may not have come yet, and ground an earlier visitor left stays until its place is needed. So a read that succeeds never proves a player near, and a mob's tier may not follow from one (D-7ZSMOGYIDFXYGOEJ).
 - Regions carried from flow have two open findings to resolve before they start (horde PLAN.md, section 5). They stay in this slice, as the owner placed them: in the last hunts on new ground, 16 to 27 % of the route budget goes to builds that end having found none of their followers. What real regions cost within the budget is found out before they are built.
@@ -34,7 +34,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 ## Next
 - 4b stops by its rule after the experiment; whether routes go down cliffs is with the owner (sheet drive-calls/2026-12-23-over-the-edge-2). Recommended: after step 8, then the same experiment again.
 - The count (task/tiers-edge) does not merge as it is: its review left 5 open. On after-far or build, one fix round and one verification, then it merges; on never, the branch goes.
-- Next to build: 5b (what regions cost), 7 (the first gates), 8 and 9. U-XPX2QVLH4PW5QHTI, builds that start over, is in work and comes before 7.
+- Next to build: 8a and 8b, which need no answer; 7 (the first gates), after U-XPX2QVLH4PW5QHTI, builds that start over; then 8c. With the owner: over-the-edge-2 for 4b, far-zombies for 8c and 8d. 5b is measured and its verdict is in review.
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
@@ -145,6 +145,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 5 merged as 68d6945e (main's CI green, suite-named 3 of 3). A zombie that loses its player before it has a route reaches the place it remembers, within the doorway course's bound, where one going straight stalls (server/src/sim/doorway.rs), which is what B-4OPG7C7TW2V3CIVT asked for: dropped.
 - Step 4b's experiment (proto/tiers-drops 92880ca6, never merged; gpc21, 48 worlds against 8484d212, whose lines it matches at 1.5 m): with drops to 7.5 m, cold ticks not hunted fall by 2.98 ±3.16 a hunter, 32.7 to 29.7, so by PLAN.md's rule it dies. Cold ground is no worse by step 3's rule; on routed ground time without a heading is +13.22 ±9.11, open. Served in time falls from 94.3 to 91.5 % cold and from 99.2 to 98.6 routed. Leaps mostly replace falls, 1.86 a hunter before and 1.84 after, since a mob without a route walks off a cliff anyway; cold columns built rise by 54 %. Of the 32.7 ticks, 27.5 are in spells that begin over 7.5 m above the nearest player, and in 19.3 the hunter was not stepped when the spell began. Fourteen older tests pin the old limit. On the shelf: drive-calls/2026-12-23-over-the-edge-2/result.md.
 - Review of the count (task/tiers-edge 8484d212, shelf briefs/tiers-edge-review-result.md): OPEN 5, 2 high, 1 medium, 2 low. The totals on top stand; their split by cause does not yet: a route is called older by the goal wanted before the tick's senses, and a player last seen in the air past the lip counts as seen on the top, so the 17.8 and 18.3 % are too high by an unknown amount. The experiment's verdict rests on ticks not hunted and uses none of the split.
+
+**Step 8, the reduced tier's design** (proto/tiers-reduced, f259a970, never merged): astra's review found twelve gaps, six of them high; its verification of the one fix round found eight, four high. The lead narrowed the design in place of a new round, taking out the worst case derived at load, the box of a turn's own reads and the promises about edges, and put the walk last. Reviews of the code judge those points, each named as a test in PLAN.md. The prototype's figures, all from gpc21: 6.9 spins at p99 of 7 allowed, at most 471 reads a tick of 500, 71 ticks the longest wait.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
