@@ -26,7 +26,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Steps 0 to 2 are merged (43e67f58). Step 3 is next, on a new branch of main: actors yield to edits. Their byte budget falls by what the edits need, never under the 790 B reservation (core/src/told/budget.rs), judged with eight builders beside the 256 zombies, then with the desk. Design: drive-calls/2026-12-22-edit-bursts/design.md of the shelf.
+Steps 0 to 2 are merged (43e67f58). Step 3 is in work on task/edit-yield, narrowed on 2026-12-23: the design's floor of 790 B would leave far actors unheard for 111 ticks beside 128 and 239 beside 256, past the 48 at which a client drops them, and content at that floor is refused at load. So the actors' bytes fall only to what the tick's floor records and departures need, and first tellings, repeats and early departure repeats give way. The bursts beside the 256 zombies are measured before and after, with eight builders and with the desk. By estimate the eight hold 500 kbit/s and the desk's scattered burst reaches 570 to 650, over the 530 the owner took; if the reference machine confirms that, it goes to the owner with the figures.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
