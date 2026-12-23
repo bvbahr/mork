@@ -47,6 +47,7 @@ It was so before the graphs were built by the column. Now that a graph knows its
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - task/build-restarts 4664a0b5: a build notes every column it reads (32 B a box place, 4,000 B a class) and starts over only for those. Seed 10's cold start: restarts by tick 600 from 33 to 4, first headings by site from ticks 47, 70, 104, 129 to 47, 70, 103, 126. 48 worlds, after less before: no measure of the hunts worse, cold time without a heading -10.19 ±8.52 and lasting pursuits -6.83 ±5.93, the rest within their error. Tests cover an edit, a departure and an arrival in read and unread columns, and one holds every field placed through changes to a fresh search. check passes; the suite passed at a4637df3, 158 s on an unmeasured host, before the property test was cut from 7.5 to 1.1 s.
+- Served in time on step 5's 32 gate worlds (gpc21, 2026-12-23): cold 0.9617 ±0.0149, routed 0.9924 ±0.0039, both hold 0.9 less two errors (cold 0.9498 ±0.0229 at step 5).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
