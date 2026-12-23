@@ -1,10 +1,9 @@
 //! Two patches of the trial's ground, for tests and the bench, and a store to hold chunks of ground in.
 //!
-//! The files were written once by `/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step1-patches`, from the trial's
-//! field with the seed 1618033988749: a `.nodes` file holds the depths at the cells' corners as little-endian `i16`, x
-//! fastest, then z, then y; a `.marks` file holds four bytes a marked voxel, its place x, y, z and 1 for empty or 2 for
-//! whole, y counted from a chunk under the patch. The marks are those of 312 acts, as thick as 20,000 on 512 by 512
-//! columns, strewn with the seed 3: blocks, blocks two high, digs and pits.
+//! The files were written once, from the field of the ground's trial, which is not kept: a `.nodes` file holds the
+//! depths at the cells' corners as little-endian `i16`, x fastest, then z, then y; a `.marks` file holds four bytes a
+//! marked voxel, its place x, y, z and 1 for empty or 2 for whole, y counted from a chunk under the patch. The marks
+//! are those of 312 acts, as thick as 20,000 on 512 by 512 columns: blocks, blocks two high, digs and pits.
 
 use super::{CELL_VOXELS, CHUNK_CELLS, ChunkGround, Ground, Mark, NODES};
 use crate::world::ChunkPos;

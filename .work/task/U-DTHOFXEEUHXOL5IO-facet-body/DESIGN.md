@@ -326,7 +326,7 @@ What changes for them later:
 
 **What it runs on.**
 
-- Two patches of the trial's nodes, one of its rough field with the cave's mouth and one of its calm field with the overhang, each 64 by 64 voxels and as high as its surface needs, as `i16` files of some 5 kB. A throwaway program writes them from the trial once, and none of its `f64` code comes along. For the bench it also writes the marks of acts strewn as thickly as the prototype's, 20,000 on 512 by 512 columns. Tests write their own marks out.
+- Two patches of the trial's nodes, one of its rough field with the cave's mouth and one of its calm field with the overhang, each 64 by 64 voxels and as high as its surface needs, as `i16` files of 7.5 and 9.8 kB. A throwaway program writes them from the trial once, and none of its `f64` code comes along. For the bench it also writes the marks of acts strewn as thickly as the prototype's, 20,000 on 512 by 512 columns. Tests write their own marks out.
 - Foam: nodes from an integer hash of a seed, for the random check.
 - Small hand-made cells for the table: one plane, a ridge, a valley, a roof.
 
