@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -42,7 +42,7 @@ It was so before the graphs were built by the column. Now that a graph knows its
 
 
 ## Next
-- Reviewed and verified (89bd4bb4). It merges after actors-rejoin: main in, CI. Then harvest and close.
+- Merged; harvested and closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,6 +50,7 @@ It was so before the graphs were built by the column. Now that a graph knows its
 - Served in time on step 5's 32 gate worlds (gpc21, 2026-12-23): cold 0.9617 ±0.0149, routed 0.9924 ±0.0039, both hold 0.9 less two errors (cold 0.9498 ±0.0229 at step 5).
 - The review's two are fixed at 89bd4bb4: a change whose chunks do not meet the build's box is turned away first (an i32 overflow between the world's ends), and the arrival test waits for the absent column itself. Each fault put back fails its test. check, analysis, the nav and sim tests and the suite pass (suite 166 s on a loaded, unmeasured host).
 - Verified: merge, both closed (shelf briefs/build-restarts-verify-result.md).
+- Merged as 15d5ad6b (branch 6dff9611; CI 51295190947 green; the named suite passed 3 of 3 on the same tree).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -58,5 +59,5 @@ It was so before the graphs were built by the column. Now that a graph knows its
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a build's restart rests on the columns it has read, D-LL4DCYJ4OKNMGWCJ's Consequences amended, and the slice's DESIGN.md section 3 with it
-- [ ] backlog: a finished field could go stale only for the columns it read, at some 4,000 B a slot
+- [x] decision: a build's restart rests on the columns it has read, D-LL4DCYJ4OKNMGWCJ's Consequences amended, and the slice's DESIGN.md section 3 with it
+- [x] backlog: a finished field could go stale only for the columns it read, at some 4,000 B a slot

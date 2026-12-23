@@ -73,7 +73,7 @@ Nearly nine tenths of what today's builds spend on fields they finish goes to go
 - One found stays marked, for its class and this start of the build, or one who walks off would hold the field back.
 - One with no cell and no column left to build is passed over, or a hunter frozen on ground that has gone would hold up every build.
 - One follower in six cannot be reached, mostly under a cliff or in a pocket, and nothing tells it from one with a long way round. Once a build has found somebody, it goes on for the others only while no hunter without a route waits for another goal.
-- A change of ground restarts it, for its queue names cells that may be gone. So where the ground changes on every tick, nothing is promised.
+- A change of ground in a column it has read restarts it, for its queue names cells that may be gone. So where the ground changes on every tick, nothing is promised.
 
 **A follower reads the build under way** where its cell is settled, for that is final until a restart.
 
@@ -231,7 +231,7 @@ The last row is not kept by seat, since a seat's next holder would inherit it. A
 
 ## Risks and open questions
 - **Section 3's bar is a mean, and new ground has bad worlds.** At 16 and 4,000 the 31 worlds alone leave it open, at 89 % less two errors. The worst of them serves a third of its hunters there, all at 6,000 and three quarters at 8,000 and 12,000, so a single world tells little of a pair. Lasting pursuits, spells without a heading longer than a hunter remembers, fall from 123 ticks a hunter to 78 on the 26, but grow in the two worst, from 254 and 228 to 312 and 301.
-- **Ground that keeps changing** was tried at one voxel a second at each of four sites. Hunters are served as without it, and wait 10 ticks on average for a newer field on routed ground and 14 on cold, one in a hundred 2.5 and 5 s. Digging without a pause restarts the builds about it each time, and is not covered.
+- **Ground that keeps changing** was tried at one voxel a second at each of four sites. Hunters are served as without it, and wait 10 ticks on average for a newer field on routed ground and 14 on cold, one in a hundred 2.5 and 5 s. Digging without a pause restarts the builds that have read the dug column each time, and is not covered.
 - **504 mobs all close to players do not fit**: 9.1 ms raw at 3,000 units, 10.6 at 4,000. L512's row spreads its mobs over 48 m, but a hunt gathers them, and four close groups satisfy the row's written bounds too. It is a recorded overload and not headroom; L512's mobs start spread (the owner, 2026-12-22, horde-tick, how-the-500-stand = spread-start): at each site the 126 start at the centres of a fixed 14-by-9 grid over the 96 by 96 m about its centre, its two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks after a warm-up of 300.
 - **A pursuit edited in every tick does not fit** either: 9.9 ms raw with one edit a tick, 11.3 with 24. The criterion's burst ends after some 80 ticks. Step 7 runs it beside the gate, reported and not judged.
 - **The burst is at the bound at 4,000 units**: 7.4 raw in one variant, and 7.995 in a later one, inside by less than the width of the gate's bucket. It was never run there with graphs by the column.

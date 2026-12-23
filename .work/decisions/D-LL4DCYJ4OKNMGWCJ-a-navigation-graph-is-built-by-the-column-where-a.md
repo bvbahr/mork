@@ -27,4 +27,4 @@ Most columns of a box are never asked for, since a field stops at its followers.
 ## Consequences
 - A reader of a graph may meet a stale column, and must ask for it and not take it for ground without a way.
 - A wider step or a deeper drop widens what a change marks and what is built before a cell is relaxed.
-- A build in hand still starts over for a change in its box that it has not read (B-NM43KH3SHO6H33ZS).
+- A build in hand notes the columns it has read and starts over only for a change that reaches one of them. A placed field still goes stale for any change in its box.

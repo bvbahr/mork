@@ -25,11 +25,12 @@ Out: the reduced tier, whose prototype found the fault (proto/tiers-reduced, f25
 - The step is shared by the server, the prediction and the replays, so all change at once.
 
 ## Next
-Re-scoped on 2026-12-23, after its one fix round and verification left two open (shelf briefs/slide-rounding-verify-result.md). A box of whole voxels and two skins has no place that rounding cannot put in the next layer, so no rule of the step can hold for it: such sizes are refused at load, a new criterion. And a push back asks about solid voxels only, since a ladder's top over the head is not in its way. Then one review of what this adds, and the merge.
+Reviewed (197acbe6), and waits its turn to merge. Then harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 1a98c79e: the slide's layers are summed as `overlaps` sums them, a push back takes a new layer only if it is empty, and a box that crosses a chunk's border is held to the layers it was clear in. Sweeps of 100,000 tries, over borders too, fail without each part. No golden moved; check, analysis and the suite pass. A step within a chunk costs what it did, one over a border some 25 ns more.
+- 197acbe6, after the re-scoping: a width or height within 10 x 2^-20 m of whole voxels and two skins is refused at load, all 69 content sets load, and a ladder's top overhead no longer holds a climb down. check, analysis and the suite pass (2119, 124 s); no golden moved. Its review found nothing (shelf briefs/slide-rounding-review-2-result.md).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
