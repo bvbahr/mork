@@ -26,7 +26,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Two answers from the owner: drive-calls/2026-12-23-build-beside-horde on the shelf. At 256 the yield reclaims nearly only the repeats of close hunters, which the earlier sheet said would not be affected, and players' own building is under 500 without it. So: does the yield stay or is it dropped, the measuring kept; and may the desk's spread burst reach about 620. The review of a1ecb7e8 left four points open, which the coder is mending on task/edit-yield; the verification waits for the answer.
+The owner's answers (2026-12-23, sheet build-beside-horde): close zombies stay smooth, so the yield is dropped and its measuring kept; the desk's spread burst beside 256 may reach about 620 kbit/s. On task/edit-yield the yield comes out of the server, and the scenario judges the players' own bursts at 500 and the desk's spread one at 620; then a review of what is left, the merge and the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

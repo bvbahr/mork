@@ -32,9 +32,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
+- 8c with 8d is next, once a worker is free: far mobs walk, and no edge stops them (PLAN.md, by the owner's answers of 2026-12-23).
 - The owner ruled that the horde's zombie does not route (2026-12-23, sheet over-the-edge-2). Regions (5b) and drops (4b) are dropped, and task/tiers-edge does not merge. The sheet drive-calls/2026-12-23-straight-zombies asks when bashing comes, whether the route code stays, and for the milestone's second goal in new words. This slice's criteria 1 (route rebuilds) and 3 (regions) are reworded with its answers, and PLAN.md after them.
-- 7: R256's builders go to level ground on task/tiers-gates. P256's burst across routes is measured again once zombies walk straight. How tick times are judged is with the owner (sheet drive-calls/2026-12-23-hunt-gates).
-- 8c and 8d wait for the owner (sheet far-zombies).
+- 7: R256's builders go to level ground on task/tiers-gates, which then loses the yield it was built on (the owner dropped it). P256's burst across routes is measured again once zombies walk straight. How tick times are judged is with the owner (sheet drive-calls/2026-12-23-hunt-gates).
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
