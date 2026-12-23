@@ -79,7 +79,8 @@ const _: () = assert!(MAX_SECTION_EDITS <= MAX_RUN_EDITS, "one job builds a whol
 
 /// The server's word on a chunk or a column, as the replica keeps it: the version, and the hash
 /// folded (`fold_check`), which is all an `Edits` says of it. Answers and digests carry the hash
-/// whole, and are folded as they are taken.
+/// whole, and are folded as they are taken into a word; the hash of a chunk nobody has edited is
+/// kept beside it (`Entry::generated_hash`), since the chunk this client generates is held to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Word {
     version: u32,
@@ -346,6 +347,9 @@ struct Entry {
     pos: ChunkPos,
     /// The newest state the server has told this client of.
     server: Option<Word>,
+    /// The whole hash the server told of the chunk as the seed makes it, read while `server` is at
+    /// version 0, which only an answer or a digest says, and both say the hash whole.
+    generated_hash: u64,
     resident: Option<Resident>,
     inflight: Option<Inflight>,
     /// A whole chunk the server sent, waiting for a slot and a worker.
@@ -390,6 +394,7 @@ impl Entry {
         Self {
             pos: ChunkPos::new(0, 0, 0),
             server: None,
+            generated_hash: 0,
             resident: None,
             inflight: None,
             parcel: None,
@@ -414,6 +419,14 @@ impl Entry {
             release_version: 0,
             counted: Tally::NONE,
             counted_in: 0,
+        }
+    }
+
+    /// Takes what an answer or a digest says of the chunk as the server's word.
+    fn hear(&mut self, state: ChunkState) {
+        self.server = Some(state.into());
+        if state.version == 0 {
+            self.generated_hash = state.hash;
         }
     }
 
@@ -1682,7 +1695,7 @@ impl Replica {
         // A refusal the chunk had was of a want before the one this answers.
         entry.refused = None;
         if entry.server.is_none_or(|known| state.version >= known.version) {
-            entry.server = Some(state.into());
+            entry.hear(state);
         }
         // An answer older than what is held or under way would take the chunk back in time. One
         // older than the edits queued is no use either, unless the chunk needs a whole one to reach
@@ -1713,26 +1726,26 @@ impl Replica {
                 self.tables.edits.drop_through(&mut entry.queued, state.version);
             }
         }
-        if overtaken && self.generate(index, state.into()) {
+        if overtaken && self.generate(index, state.hash) {
             return;
         }
         self.reconcile(index);
     }
 
-    /// Gives the chunk as the seed makes it, which the server said is `target`, to a worker; false
-    /// where that waits for room.
-    fn generate(&mut self, index: usize, target: Word) -> bool {
+    /// Gives the chunk as the seed makes it, which the server said hashes to `hash`, to a worker;
+    /// false where that waits for room.
+    fn generate(&mut self, index: usize, hash: u64) -> bool {
         let job = Job {
             kind: JobKind::Generate,
             pos: self.tables.entries[index].pos,
             seed: self.terrain_seed,
             version: 0,
-            expected_hash: u64::from(target.check),
+            expected_hash: hash,
             source: 0,
             input_len: 0,
             record: 0,
         };
-        self.request(index, &job, target, &[])
+        self.request(index, &job, Word::of(0, hash), &[])
     }
 
     /// A section that follows the newest version heard of or under way is queued behind it, the
@@ -1782,7 +1795,7 @@ impl Replica {
         let Some(index) = self.entry_of(pos) else { return };
         let entry = &mut self.tables.entries[index];
         if entry.server.is_none_or(|known| state.version > known.version) {
-            entry.server = Some(state.into());
+            entry.hear(state);
         }
         if let Some(held) = entry.resident.filter(|held| held.state != state && state.version >= held.state.version) {
             self.stats.digests_differing += 1;
@@ -1859,7 +1872,8 @@ impl Replica {
             return;
         }
         if server.version == 0 && !entry.needs_full {
-            self.generate(index, server);
+            let hash = entry.generated_hash;
+            self.generate(index, hash);
         } else if !entry.asked_full {
             self.ask_full(index);
         }
@@ -3612,6 +3626,104 @@ pub(crate) mod tests {
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         let index = u16::try_from(at.index()).expect("a voxel index");
         EditEvent { pos: ORIGIN, version, index, voxel, hash }
+    }
+
+    /// A hash other than `hash` that folds to the same check, as a chunk the server generated
+    /// differently might have.
+    fn alike_folded(hash: u64) -> u64 {
+        let alike = hash ^ 0x0000_0001_0000_0001;
+        assert!(alike != hash && fold_check(alike) == fold_check(hash));
+        alike
+    }
+
+    /// The server's answer for `ORIGIN` as the seed makes it, but for what the fold loses.
+    fn answer_alike_the_generated(replica: &mut Replica) {
+        let hash = alike_folded(crate::world::codec::chunk_hash(generated_at_origin().iter().copied()));
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash }, parcel: None });
+    }
+
+    /// Waits for the chunk built at `ORIGIN` to be found wrong and asked for whole, not held, then
+    /// answers with `theirs` at `version` and waits for it.
+    fn assert_refetched_and_repaired(replica: &mut Replica, version: u32, theirs: &Blocks) {
+        advance_until(replica, "the chunk to be built", |replica| {
+            replica.stats().refetches > 0 || replica.chunk(ORIGIN).is_some()
+        });
+        assert!(replica.chunk(ORIGIN).is_none(), "the generated chunk is not taken for the server's");
+        assert_eq!(replica.stats().refetches, 1);
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(theirs, &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        let state = ChunkState { version, hash: crate::world::codec::chunk_hash(theirs.iter().copied()) };
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(replica, "the server's chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        assert_eq!(replica.chunk(ORIGIN).map(|chunk| chunk.state), Some(state));
+        let at = VoxelPos::new(2, 0, 0);
+        assert_eq!(replica.voxel(at), Some(theirs[at.index()]));
+    }
+
+    /// The chunk the server holds in these tests: not the one the seed makes here.
+    fn server_s_own() -> Box<Blocks> {
+        let mut theirs = generated_at_origin();
+        let at = VoxelPos::new(2, 0, 0).index();
+        theirs[at] = other(theirs[at]);
+        theirs
+    }
+
+    #[test]
+    fn a_generated_chunk_is_held_to_the_whole_hash() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
+        replica.want(ORIGIN).expect("room");
+        answer_alike_the_generated(&mut replica);
+        assert_refetched_and_repaired(&mut replica, 0, &server_s_own());
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_generated_chunk_edits_are_built_on_is_held_to_the_whole_hash() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
+        replica.want(ORIGIN).expect("room");
+        // The edit overtakes the answer. Its own check is of the edit on the chunk generated here,
+        // so only the base can be found wrong.
+        let mut blocks = generated_at_origin();
+        let at = VoxelPos::new(0, 0, 0);
+        replica.hear_edit(next_edit(&mut blocks, 1, at));
+        answer_alike_the_generated(&mut replica);
+        let mut theirs = server_s_own();
+        theirs[at.index()] = blocks[at.index()];
+        assert_refetched_and_repaired(&mut replica, 1, &theirs);
+        assert_eq!(replica.stats().edits_applied, 0, "nothing was built on the wrong chunk");
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_generation_that_waited_for_room_is_held_to_the_whole_hash() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
+        // The server's own hash first: what waits keeps the hash it was told, not merely one that differs.
+        replica.want(ORIGIN).expect("room");
+        let held = hold_jobs(&mut replica);
+        let hash = crate::world::codec::chunk_hash(generated_at_origin().iter().copied());
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash }, parcel: None });
+        release_jobs(&mut replica, held);
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        assert_eq!(replica.stats().refetches, 0);
+        replica.unwant(ORIGIN).expect("queue room");
+
+        replica.want(ORIGIN).expect("room");
+        let held = hold_jobs(&mut replica);
+        answer_alike_the_generated(&mut replica);
+        assert!(replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].inflight.is_none());
+        release_jobs(&mut replica, held);
+        assert_refetched_and_repaired(&mut replica, 0, &server_s_own());
+        pool.stop();
+        worker.join().expect("the worker ends");
     }
 
     /// Takes every free node of the edit pool, so that the next edit finds it full.

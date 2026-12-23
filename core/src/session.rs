@@ -311,8 +311,8 @@ pub struct Job {
     pub seed: u64,
     /// The version the chunk is when the job is done.
     pub version: u32,
-    /// What the server says of that chunk's hash; the job reports whether it came out so. `Install`: the hash, as the
-    /// answer carries it. `Generate`/`Edit`: its check (`fold_check`), which is all an `Edits` says of it.
+    /// What the server says of that chunk's hash; the job reports whether it came out so. `Generate`/`Install`: the
+    /// hash, as the answer carries it. `Edit`: its check (`fold_check`), which is all an `Edits` says of it.
     pub expected_hash: u64,
     /// `Install`: the inbox buffer holding the chunk. `Edit`/`Overlay`: the slot whose chunk is copied.
     pub source: u32,

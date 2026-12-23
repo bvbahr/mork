@@ -444,7 +444,8 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
         return Outcome::Built;
     }
     let hash = chunk_hash(scratch.blocks.iter().copied());
-    let found = if job.kind == JobKind::Install { hash } else { u64::from(fold_check(hash)) };
+    // A section of edits says its chunk's hash folded; an answer says it whole.
+    let found = if job.kind == JobKind::Edit { u64::from(fold_check(hash)) } else { hash };
     if found == job.expected_hash { Outcome::Ready { hash } } else { Outcome::Mismatch { hash } }
 }
 
@@ -709,19 +710,13 @@ mod tests {
             pos,
             seed: 1,
             version: 0,
-            expected_hash: u64::from(fold_check(ground_hash)),
+            expected_hash: ground_hash,
             source: 0,
             input_len: 0,
             record: 0,
         };
         submit(api.request_chunk(0, &job, 0), Task::Chunk(0));
-        let install = Job {
-            kind: JobKind::Install,
-            expected_hash: ground_hash,
-            source: parcel.buffer,
-            input_len: parcel.len,
-            ..job
-        };
+        let install = Job { kind: JobKind::Install, source: parcel.buffer, input_len: parcel.len, ..job };
         submit(api.request_chunk(1, &install, 0), Task::Chunk(1));
         let mut edited = ground.clone();
         edited[0] = Voxel::default();
