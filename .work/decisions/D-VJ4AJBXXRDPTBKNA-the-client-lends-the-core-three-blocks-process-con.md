@@ -13,6 +13,7 @@ refs:
   - capi/src/ffi.rs#mork_core_content_release
   - server/tests/allocation.rs#a_content_seed_footprint_fill_and_release_each_leave_no_net_heap
   - core/src/net/conditioner.rs#ConditionedSocket
+  - core/src/view_choice.rs#KeptView
 ---
 
 # D-VJ4AJBXXRDPTBKNA The client lends the core three blocks, process, content and session, each sized exactly by its own footprint and frozen when filled
