@@ -13,14 +13,14 @@ success_criteria:
 # task/late-digest
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A client that was told of a newer version of a chunk goes on knowing it, so no late digest makes prediction walk on a block that is gone.
 
 ## Scope
-In: TODO
-Out: TODO
+In: what the replica remembers of the server's word when an install fails, and when a held chunk counts as current.
+Out: the wire format, how often a server is asked again after a chunk that did not build, the aim's reading of heard edits (task/late-edit).
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
+Stands on task/late-edit (95c8c7da). A server at fault must still not be asked in a tight loop: that is why a failed install forgets its word.
 
 ### Origin
 Promoted from backlog: B-D7OAZXGAZPYV6UDR A digest that comes late makes a chunk current again though a newer edit of it was heard
