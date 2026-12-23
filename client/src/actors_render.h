@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "actors_cull.h"
 #include "beams.h"
 #include "camera.h"
 #include "carried.h"
@@ -11,8 +12,8 @@
 #include "mork_core.h"
 #include "sokol_gfx.h"
 
-/* Draws the actors as one instanced draw per kind and level of detail that has any actor: the
-   kind's static mesh at the level the core picked for the actor by its distance, every vertex moved
+/* Draws the actors as one instanced draw per kind and level of detail that has any actor the view
+   may see (actors_cull.h), and submits no other: the kind's static mesh at the level the core picked for the actor by its distance, every vertex moved
    rigidly by its bone's transform from the core's palette, which lives in an RGBA32F texture with
    one row per actor and three texels per bone, placed relative to the camera. GL only for now: the
    shaders are GLSL. */
@@ -30,14 +31,8 @@ typedef struct ActorLighting {
     LightCurve curve;
 } ActorLighting;
 
-/* An actor's light as its vertex stage takes it: the sky light and the block light its body stands in. */
-typedef struct ActorLightLevels {
-    float sky;
-    float block;
-} ActorLightLevels;
-
 /* The GPU buffers the renderer holds at most: a vertex and an index buffer for each kind's mesh at each
-   level, then the placements and the lights. */
+   level, then the placements and the instances. */
 constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 2;
 
 typedef struct ActorsRenderer {
@@ -55,13 +50,29 @@ typedef struct ActorsRenderer {
     sg_image palette;
     sg_view palette_view;
     sg_sampler nearest;
+    /* The placements and the instances of the actors the view may see, written each frame. */
     sg_buffer placements;
-    /* Each row's light, as the vertex stage takes it, and the actors there is room for. */
-    sg_buffer lights;
-    ActorLightLevels *light_levels;
+    sg_buffer instances;
+    /* Each kind's spheres, a bone each, what its actors' boxes are made from. */
+    ActorSphere *spheres[MORK_MAX_ACTOR_KINDS];
+    /* Room for this many actors in each of the arrays below. */
     uint32_t capacity;
-    /* Each kind's rows at each level as last uploaded: what is drawn, until the next upload. */
+    /* Each row's box, placement and instance as last uploaded, which each frame's cull reads. */
+    MorkBounds *boxes;
+    MorkPlacement *row_placements;
+    ActorInstance *row_instances;
+    /* The frame's visible actors, as they are written to the buffers. */
+    MorkPlacement *seen_placements;
+    ActorInstance *seen_instances;
+    /* Of those, the boxes the core judges the beams' walks to, what it says, and how many have any beam
+       proved. */
+    MorkBounds *seen_bounds;
+    uint32_t *seen_proven;
+    uint32_t proven;
+    /* Each kind's rows at each level as last uploaded: what there is to draw, until the next upload. */
     MorkKindRange drawn[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
+    /* Where each kind's visible actors at each level lie in the buffers, as last culled. */
+    MorkKindRange submitted[MORK_MAX_ACTOR_KINDS][MORK_MAX_ACTOR_LEVELS];
 } ActorsRenderer;
 
 
@@ -72,9 +83,15 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
                         const MorkViewSettings *view, LightCheckShading check);
 void actors_render_shutdown(ActorsRenderer *renderer);
 
-/* Copies the view's palette rows and placements to the GPU, before the frame's draws of them. They
-   stay drawn until the next upload, so the view may be gone by the draw. */
+/* Copies the view's palette rows to the GPU and keeps its placements, lights and boxes, before the
+   frame's cull. They stay drawn until the next upload, so the view may be gone by the draw. */
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
+
+/* Writes to the GPU the actors last uploaded that `camera` may see, before the frame's draw of them
+   from that camera, each with the beams the core proves clear to it: every frame, as the camera and the
+   beams move whether or not the actors do, and after the frame's beams are uploaded. False, after saying why
+   on stderr, when the core gives an error. */
+bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *camera, float aspect);
 
 /* Inside the world's pass, under the frame's sky, lit by the carried lights `seen` lists from `carried`
    and the beams `beamed` lists from `beams`. */
@@ -82,13 +99,17 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                         const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                         const BeamUniforms *beamed);
 
-/* The load last uploaded: the actors drawn, in all, of each kind and at each level, the vertices and
-   triangles their meshes hold, the instanced draws (the kinds and levels that have an actor) and the
-   bones posed. */
+/* The load last uploaded and culled: the actors there are to draw, in all, of each kind and at each
+   level, and the bones posed; of those, the actors submitted as the view may see them, the vertices
+   and triangles their meshes hold and the instanced draws (the kinds and levels that have one); and of
+   the submitted, those a beam is proved clear to. */
 typedef struct ActorsLoad {
     uint64_t actors;
     uint64_t by_kind[MORK_MAX_ACTOR_KINDS];
     uint64_t by_level[MORK_MAX_ACTOR_LEVELS];
+    uint64_t submitted;
+    /* The submitted actors that skip a beam's walk. */
+    uint64_t proven;
     uint64_t vertices;
     uint64_t triangles;
     uint64_t draws;

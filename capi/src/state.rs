@@ -53,6 +53,7 @@ use mork_core::shared::{Command, Event, Shared};
 use mork_core::view_choice::{KeptView, MorkViewSetting, ViewSaid};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockId;
+use mork_core::world::cone::MorkBounds;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
@@ -1771,6 +1772,15 @@ impl CoreApi {
     pub fn near_crowd_beamed(&self, camera: &MorkPosition) -> Result<u32, MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         Ok(self.actors.near_crowd_lit(camera, |at| replica.beam_lit(at)))
+    }
+
+    /// Which published beams' walks to each of `bounds` are clear (`Replica::beams_clear`); none while no
+    /// session's world is held.
+    pub fn beams_clear(&self, camera: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
+        match self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            Some(replica) => replica.beams_clear(camera, bounds, masks),
+            None => masks.fill(0),
+        }
     }
 
     /// The client has copied the light slots' changes through `through`.

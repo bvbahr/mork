@@ -72,6 +72,7 @@ one source to two; for generated or shared definitions the check exercises the c
 | `core/src/world/cone.rs` ↔ `capi/src/beams.rs` ↔ `client/src/beams.h` | `const` assertions in `beams.rs`; `the_shader_finds_each_voxel_and_block_in_the_published_words` |
 | `core/src/world/mesh.rs` ↔ `client/src/{terrain,actors_render,carried,sky}.{c,h}` | `a_quad_keeps_what_it_was_made_of`, `the_copies_stand_for_the_shaders_as_they_are_written` |
 | `core/src/session.rs` (`page_header`) and `core/src/world/slope.rs` (`RISE_ONE`) ↔ `client/src/terrain_cull.c` | `the_culler_s_floor_slope_has_the_header_its_page_would`; `client/src/terrain_cull_test.c#a_floor_slope_is_seen_at_a_frustum_s_and_a_sector_s_edge` |
+| `client/src/actors_cull.c` ↔ `client/src/actors_render.c` (the actor vertex stage's arithmetic) | `client/src/actors_cull_test.c#every_vertex_drawn_lies_in_its_box`; `the_actor_vertex_stage_places_a_vertex_as_the_cull_reckons_it` |
 | `client/src/{terrain,actors_render}.{c,h}` ↔ `{sky,carried,beams}.h` (C, sokol and GLSL) | `tools/harness/tests/checkout/uniforms.rs` |
 | `mise.toml` ↔ `mise-tasks/prerequisites.tsv`, `scripts/{build,env}.sh` | `tools/harness/tests/checkout.rs` setup test; `scripts/prune-builds-test.sh` checkout key |
 | `.github/workflows/ci.yml` ↔ `mise-tasks/`, `.config/nextest.toml`, `scripts/{test,ci-shots,suite-times}.sh` | `tools/harness/tests/checkout.rs` CI tests (including check → analysis → test order); `windows-run` checks the staged binaries and test names |

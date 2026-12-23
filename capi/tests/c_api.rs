@@ -31,17 +31,17 @@ use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
     mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view,
-    mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder, mork_core_check_digest,
-    mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_connect, mork_core_content,
-    mork_core_content_footprint, mork_core_content_load, mork_core_content_release, mork_core_content_seed,
-    mork_core_crowd_stand, mork_core_crowd_stand_counts, mork_core_decline_join, mork_core_decline_join_for_actors,
-    mork_core_decline_join_for_view_distance, mork_core_disconnect, mork_core_footprint, mork_core_forget_server,
-    mork_core_init, mork_core_join, mork_core_keep_view_settings, mork_core_known_servers, mork_core_light_slots,
-    mork_core_light_slots_taken, mork_core_load_settings, mork_core_load_ui, mork_core_look_from,
-    mork_core_player_folder, mork_core_pump, mork_core_send_input, mork_core_session_begin, mork_core_session_end,
-    mork_core_session_plan, mork_core_shutdown, mork_core_timing_line, mork_core_timing_summary, mork_core_trust,
-    mork_core_unwant_chunk, mork_core_view, mork_core_view_settings_fault, mork_core_walk, mork_core_walk_report,
-    mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_aim, mork_core_beams_clear, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder,
+    mork_core_check_digest, mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_connect,
+    mork_core_content, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
+    mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts, mork_core_decline_join,
+    mork_core_decline_join_for_actors, mork_core_decline_join_for_view_distance, mork_core_disconnect,
+    mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_keep_view_settings,
+    mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
+    mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_shutdown, mork_core_timing_line,
+    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_view_settings_fault,
+    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -72,6 +72,7 @@ use mork_core::session::MorkSessionSpec;
 use mork_core::thread_cpu;
 use mork_core::view_choice::{MorkViewSetting, VIEW_SETTINGS, ViewChoice};
 use mork_core::world::ChunkPos;
+use mork_core::world::cone::MorkBounds;
 use mork_test_support::Scratch;
 use mork_test_support::wall::HangGuard;
 use tokio::runtime::{Builder, Runtime};
@@ -1488,8 +1489,28 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     assert_eq!(taken(1), MorkResult::BadArgument, "a change not made");
     assert_eq!(taken(0), MorkResult::Ok);
 
+    // Which walks of the beams are clear: with no beam, none, and no error either without a session.
+    let camera = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+    let bounds = [MorkBounds { low: [1.0; 3], high: [2.0; 3] }];
+    let clear = |core, camera: &MorkPosition, bounds: *const MorkBounds, count, masks: *mut u32| {
+        // SAFETY: the handle is live or null; `bounds` and `masks` are null or hold `count`.
+        unsafe { mork_core_beams_clear(core, camera, bounds, count, masks) }
+    };
+    let mut mask = u32::MAX;
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, &raw mut mask), MorkResult::Ok);
+    assert_eq!(mask, 0, "no beam");
+    assert_eq!(clear(core, &camera, null(), 0, null_mut()), MorkResult::Ok, "nothing asked");
+    assert_eq!(clear(null_mut(), &camera, bounds.as_ptr(), 1, &raw mut mask), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, null(), 1, &raw mut mask), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, null_mut()), MorkResult::BadArgument);
+    let endless = [MorkBounds { low: [1.0; 3], high: [f32::INFINITY; 3] }];
+    assert_eq!(clear(core, &camera, endless.as_ptr(), 1, &raw mut mask), MorkResult::BadArgument);
+
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
+    mask = u32::MAX;
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, &raw mut mask), MorkResult::Ok, "a session ending");
+    assert_eq!(mask, 0, "holds no beam");
     assert_eq!(light_slots(core), Err(MorkResult::BadState), "a session ending holds no slots");
     assert_eq!(taken(0), MorkResult::BadState);
     assert_eq!(shutdown(core), MorkResult::Ok);

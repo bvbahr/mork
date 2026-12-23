@@ -20,8 +20,8 @@ use crate::actors::position::MorkPosition;
 use crate::clock;
 use crate::session::{ConeJob, LIGHT_SLOTS, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::{
-    BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, BEAM_BOX_WORDS, Beam, OpacityBox,
-    beam_box_chunk_offset, beam_box_origin,
+    BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, BEAM_BOX_WORDS, Beam, MorkBounds,
+    OpacityBox, beam_box_chunk_offset, beam_box_origin,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -279,15 +279,31 @@ impl Replica {
     }
 
     /// Whether a published beam lights `at`, walked through the box it is drawn with.
-    #[allow(unsafe_code)] // the published boxes, read as the client reads them
     pub fn beam_lit(&self, at: &MorkPosition) -> bool {
         self.beams().any(|view| {
-            // SAFETY: a published box's buffer is written again only by a job asked for after another was
-            // published in a pump, and `self` is borrowed here.
-            let words = unsafe { std::slice::from_raw_parts(view.words, BEAM_BOX_WORDS) };
             let beam = view.pose.beam;
-            OpacityBox { words, centre: view.held.centre }.light_at(&beam, beam.point(at)) > 0
+            self.drawn_box(&view).light_at(&beam, beam.point(at)) > 0
         })
+    }
+
+    /// Stores in each of `masks` a bit for each light slot whose published beam's walk to every point of
+    /// the bounds of the same place, in metres from `from`, is clear (`OpacityBox::mark_clear`).
+    pub fn beams_clear(&self, from: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
+        masks.fill(0);
+        for view in self.beams() {
+            let beam = view.pose.beam;
+            self.drawn_box(&view).mark_clear(view.slot, &beam, from, bounds, masks);
+        }
+    }
+
+    /// The box `view`'s beam is drawn with.
+    #[allow(unsafe_code)] // the published boxes, read as the client reads them
+    #[allow(clippy::unused_self)] // the borrow is what keeps the box from being written again
+    fn drawn_box(&self, view: &BeamView) -> OpacityBox<'_> {
+        // SAFETY: a published box's buffer is written again only by a job asked for after another was
+        // published in a pump, and `self` is borrowed for as long as the box is.
+        let words = unsafe { std::slice::from_raw_parts(view.words, BEAM_BOX_WORDS) };
+        OpacityBox { words, centre: view.held.centre }
     }
 
     /// No beam is due a box or having one built.
@@ -298,3 +314,4 @@ impl Replica {
 }
 
 const _: () = assert!(LIGHT_SLOTS <= u8::MAX as u32, "a light slot's number is a byte");
+const _: () = assert!(LIGHT_SLOTS <= u32::BITS, "a light slot has a bit of a mask");

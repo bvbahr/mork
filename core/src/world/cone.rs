@@ -82,6 +82,19 @@ impl Beam {
         inside.then(|| f32::from(self.level) * (1.0 - distance / self.range))
     }
 
+    /// Whether the box from `low` to `high` may hold a point inside the cone's angle: false only when the
+    /// sphere around it lies wholly outside.
+    fn meets(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        let to: [f32; 3] = std::array::from_fn(|axis| f32::midpoint(low[axis], high[axis]) - self.eye[axis]);
+        let radius = (0..3).map(|axis| (high[axis] - low[axis]).powi(2)).sum::<f32>().sqrt() / 2.0;
+        let along: f32 = to.iter().zip(&self.look).map(|(d, look)| d * look).sum();
+        let across = (to.iter().map(|d| d * d).sum::<f32>() - along * along).max(0.0).sqrt();
+        // How far the centre is outside the cone's surface; past its apex's reach this is no more than the
+        // distance to the cone, so it never says outside of a sphere that meets it.
+        let sine = (1.0 - self.cos_half_angle * self.cos_half_angle).max(0.0).sqrt();
+        across * self.cos_half_angle - along * sine <= radius
+    }
+
     /// The light the beam gives `point`: its reach rounded down, so that a picture drawing it
     /// unrounded is never darker (D-DN5S2O3ILYK6OQWP), where the walk to it finds no voxel for
     /// which `opaque`, given world voxels, holds. An eye in an opaque voxel lights nothing.
@@ -209,6 +222,34 @@ pub const BEAM_BOX_CHUNKS_A_SIDE: usize = (BEAM_BOX_SIDE - 1).div_ceil(EDGE) + 1
 pub const BEAM_BOX_CHUNKS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(3);
 pub const BEAM_BOX_COLUMNS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(2);
 const _: () = assert!(BLOCK_VOXELS.is_multiple_of(32), "a block's bits are whole words");
+
+/// How far the volume `OpacityBox::mark_clear` tests is widened, in voxels: more than a picture's point and
+/// walk, in `f32`, stray from the segments it stands for, or a tie steps past them.
+const CLEAR_MARGIN: f32 = 1.0 / 16.0;
+
+/// The furthest from a beam's frame, in voxels on each axis, that a picture's place may lie for anything to be
+/// proved of it: an `f32` there is spaced 2⁻¹¹ voxels, so the sums with it stray far less than `CLEAR_MARGIN`.
+const PROOF_REACH: f32 = 4096.0;
+
+/// `at` in the frame `frame`, in voxels, as `Beam::point` gives it, for a place within `PROOF_REACH`; `None` past
+/// it, whatever the chunks.
+#[allow(clippy::cast_precision_loss)] // one past the reach is refused however it rounds
+fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
+    let frame = [frame.x, frame.y, frame.z];
+    let from: [f32; 3] = std::array::from_fn(|axis| {
+        let chunks = i64::from(at.chunk[axis]) - i64::from(frame[axis]);
+        (chunks << SHIFT) as f32 + at.offset[axis] * VOXELS_PER_METRE as f32
+    });
+    from.iter().all(|from| from.abs() <= PROOF_REACH).then_some(from)
+}
+
+/// A box by its lowest and highest corners, in metres from a position: what a drawn figure lies within.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkBounds {
+    pub low: [f32; 3],
+    pub high: [f32; 3],
+}
 
 /// The lowest voxel of the box centred on `centre`.
 #[allow(clippy::cast_possible_wrap)] // a few dozen
@@ -366,6 +407,102 @@ impl OpacityBox<'_> {
         }
         let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
         if (sub >> vox) & 1 != 0 { Cell::Opaque } else { Cell::Clear(1) }
+    }
+
+    /// Sets bit `slot` of `masks[i]` where `beam`'s walk, through this box, to every point of `bounds[i]` is
+    /// clear, the bounds in metres from `at`; a picture need not walk the beam there. Bounds past its range or
+    /// outside its cone are not looked into, and are left as they are, as are those nothing is proved of: all of
+    /// them where `at` lies past `PROOF_REACH` of the beam's frame.
+    pub fn mark_clear(&self, slot: u32, beam: &Beam, at: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
+        let Some(from) = proof_from(beam.frame, at) else { return };
+        let voxels = VOXELS_PER_METRE as f32;
+        for (bounds, mask) in bounds.iter().zip(masks) {
+            let low: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.low[axis] * voxels);
+            let high: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.high[axis] * voxels);
+            let apart: [f32; 3] =
+                std::array::from_fn(|axis| beam.eye[axis].clamp(low[axis], high[axis].max(low[axis])) - beam.eye[axis]);
+            let reached = apart.iter().map(|d| d * d).sum::<f32>() < beam.range * beam.range;
+            if reached && beam.meets(low, high) && self.clear_to(beam, low, high) {
+                *mask |= 1 << slot;
+            }
+        }
+    }
+
+    /// Whether every voxel from `first` to `last`, the box's own, is open: a block with none opaque is passed
+    /// over whole.
+    fn open(&self, first: [usize; 3], last: [usize; 3]) -> bool {
+        let blocks = |axis: usize| first[axis] / BEAM_BLOCK..=last[axis] / BEAM_BLOCK;
+        let within = |axis: usize, block: usize| {
+            first[axis].max(block * BEAM_BLOCK)..=last[axis].min(block * BEAM_BLOCK + BEAM_BLOCK - 1)
+        };
+        blocks(1).all(|by| {
+            blocks(2).all(|bz| {
+                blocks(0).all(|bx| {
+                    !self.block_opaque([bx, by, bz])
+                        || within(1, by)
+                            .all(|y| within(2, bz).all(|z| within(0, bx).all(|x| !bit(self.words, voxel_bit(x, y, z)))))
+                })
+            })
+        })
+    }
+
+    /// Whether every walk from `beam`'s eye to a point of the box from `low` to `high`, in the beam's frame,
+    /// is clear. True only when every voxel within `CLEAR_MARGIN` of those segments lies in this box and is
+    /// open: the volume is the hull of the eye and the box, taken a slab of voxels at a time across the
+    /// axis they are furthest apart on. An eye within the box's span on every axis proves nothing.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // inside the box
+    fn clear_to(&self, beam: &Beam, low: [f32; 3], high: [f32; 3]) -> bool {
+        let eye = beam.eye;
+        let origin = beam_box_origin(self.centre);
+        let frame = beam.frame;
+        let shift = [(frame.x << SHIFT) - origin.x, (frame.y << SHIFT) - origin.y, (frame.z << SHIFT) - origin.z];
+        for axis in 0..3 {
+            let least = eye[axis].min(low[axis]) - CLEAR_MARGIN + shift[axis] as f32;
+            let most = eye[axis].max(high[axis]) + CLEAR_MARGIN + shift[axis] as f32;
+            // Said so that a corner that is not a number is refused, as is an empty box.
+            if !(low[axis] <= high[axis] && least >= 0.0 && most < BEAM_BOX_SIDE as f32) {
+                return false;
+            }
+        }
+        let gap: [f32; 3] = std::array::from_fn(|axis| (low[axis] - eye[axis]).max(eye[axis] - high[axis]));
+        let along = (1..3).fold(0, |best, axis| if gap[axis] > gap[best] { axis } else { best });
+        let near = gap[along];
+        if near <= 0.0 {
+            return false;
+        }
+        // From here `from` and `to` are distances from the eye along that axis, toward the box.
+        let (sign, far) =
+            if low[along] > eye[along] { (1.0, high[along] - eye[along]) } else { (-1.0, eye[along] - low[along]) };
+        let end = eye[along] + sign * far;
+        let first = (eye[along].min(end) - CLEAR_MARGIN).floor() as i32;
+        let last = (eye[along].max(end) + CLEAR_MARGIN).floor() as i32;
+        for slab in first..=last {
+            let one = sign * (slab as f32 - CLEAR_MARGIN - eye[along]);
+            let other = sign * ((slab + 1) as f32 + CLEAR_MARGIN - eye[along]);
+            let (from, to) = (one.min(other).max(0.0), one.max(other).min(far));
+            if from > to {
+                continue;
+            }
+            // The fractions of the way to the box's points at which a segment can be in the slab.
+            let (early, late) = (from / far, (to / near).min(1.0));
+            let mut span = [(slab, slab); 3];
+            for axis in (0..3).filter(|&axis| axis != along) {
+                let (under, over) = (low[axis] - eye[axis], high[axis] - eye[axis]);
+                let lowest = eye[axis] + (early * under).min(late * under) - CLEAR_MARGIN;
+                let highest = eye[axis] + (early * over).max(late * over) + CLEAR_MARGIN;
+                span[axis] = (lowest.floor() as i32, highest.floor() as i32);
+            }
+            // A span found afresh can round past the box the ends were found in, and a number under 0 would wrap.
+            if (0..3).any(|axis| span[axis].0 + shift[axis] < 0 || span[axis].1 + shift[axis] >= BEAM_BOX_SIDE as i32) {
+                return false;
+            }
+            let first_voxel = std::array::from_fn(|axis| (span[axis].0 + shift[axis]) as usize);
+            let last_voxel = std::array::from_fn(|axis| (span[axis].1 + shift[axis]) as usize);
+            if !self.open(first_voxel, last_voxel) {
+                return false;
+            }
+        }
+        true
     }
 
     /// `Beam::light_at` from the box: the same for an eye in the box's centre voxel, with a cone

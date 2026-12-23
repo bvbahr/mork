@@ -68,6 +68,7 @@ pub const REPORTED_TIMINGS: &[&str] = &[
     "pump",
     "actors-pump",
     "actors-script",
+    "actors-upload",
     "ui",
 ];
 

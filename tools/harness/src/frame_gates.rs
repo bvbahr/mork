@@ -391,6 +391,8 @@ mod tests {
             for (level, (fewest, most)) in levels.into_iter().enumerate().filter(|(_, (_, most))| *most > 0) {
                 actors.push(format!("actors: window level {level} drawn {fewest} to {most}"));
             }
+            // The view leaves out those it cannot see, which the gate does not ask after.
+            actors.push("actors: window submitted 200 to 202".to_owned());
             actors.push(format!("actors: window posed {} to {}", posed.0, posed.1));
             let window = WindowReport::Opened(Window { frames: 1200, ..Window::default() });
             ClientReport { actors, window: Some(window), ..ClientReport::default() }

@@ -47,10 +47,7 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
         _ => (renderer, "", desc),
     };
     let mut slots = members.lines().filter(|line| line.contains("SG_UNIFORMTYPE_"));
-    let mut layout = fields(header, block);
-    if block == "ActorUniforms" {
-        assert_eq!(layout.pop().as_deref(), Some("int32_t pad[3]"));
-    }
+    let layout = fields(header, block);
     for (index, field) in layout.iter().enumerate() {
         let (ty, declarator) = field.split_once(' ').expect("type and member");
         let name = declarator.split('[').next().expect("name");

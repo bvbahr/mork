@@ -20,6 +20,7 @@ typedef enum {
     FIGURE_VISIT,
     FIGURE_ACTORS_SCRIPT,
     FIGURE_UPLOAD,
+    FIGURE_ACTORS_UPLOAD,
     FIGURE_DRAW,
     FIGURE_UI,
     FIGURE_UI_SCRIPT,
@@ -46,7 +47,7 @@ typedef struct {
 /* The longest figure line, with its NUL. */
 constexpr size_t FIGURE_LINE_BYTES = 160;
 /* The most lines a shape has: the table's, which fills them. */
-constexpr int FIGURE_LINES = 20;
+constexpr int FIGURE_LINES = 21;
 
 /* The lines of one shape, made at the text's cadence and drawn each frame until the next. Past
    FIGURE_LINES a line is left out, and so is what would be added to it. */

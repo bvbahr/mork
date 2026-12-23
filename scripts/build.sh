@@ -41,10 +41,10 @@ ui_sources="threads triple_buffer ui_pool ui_tree luau_env ui_script ui_view_mod
 # What unit-test tests of the windowed client, compiled once and linked into both; the headless
 # client also lists those of them it runs. The camera's view is apart from its placing (camera.c),
 # which calls the core, so the terrain's cull is tested without the core library.
-unit_tested_sources="platform budget display_line visit visit_log admission kit_keys panels figures mouse press_hold walk camera_view sky terrain_cull beam_exposure settle shader_discards gpu_errors gl_needs"
+unit_tested_sources="platform budget display_line visit visit_log admission kit_keys panels figures mouse press_hold walk camera_view sky terrain_cull actors_cull beam_exposure settle shader_discards gpu_errors gl_needs"
 # The client's tests that need no display and no server (unit_test.h): the runner and each subject's
 # checks, linked with the sources they test.
-unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test panels_test figures_test mouse_test press_hold_test walk_test terrain_cull_test beam_exposure_test settle_test shader_discards_test budget_test sky_test gpu_errors_test gl_needs_test visit_test"
+unit_sources="unit_test_main display_line_test visit_log_test admission_test kit_keys_test panels_test figures_test mouse_test press_hold_test walk_test terrain_cull_test actors_cull_test beam_exposure_test settle_test shader_discards_test budget_test sky_test gpu_errors_test gl_needs_test visit_test"
 # The checks every test binary counts (test_check.h), ui-test's and unit-test's.
 check_sources="test_check"
 build_window=yes

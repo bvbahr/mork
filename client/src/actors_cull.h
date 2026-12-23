@@ -1,0 +1,50 @@
+#ifndef MORK_CLIENT_ACTORS_CULL_H
+#define MORK_CLIENT_ACTORS_CULL_H
+
+#include <stdint.h>
+
+#include "camera.h"
+#include "mork_core.h"
+
+/* Which actors the view may see, so that the others' vertices are never submitted. An actor's box is
+   made from its pose: each bone's vertices lie in a sphere in the mesh, which its bone's transform, the
+   actor's yaw and its feet carry to where the vertex stage draws them. The box holds every vertex drawn,
+   so leaving out the actors whose box the frustum misses leaves the picture as it was. Actors cast no
+   shadows (D-ZS43UVPNS5JBWJAV) and their carried lights belong to the slots, not the figures
+   (D-KVS3DS6QHWFJRKUP). Plain arithmetic that calls nothing of the core. */
+
+/* A sphere in the mesh's frame that holds a bone's vertices at every level; a negative radius for a bone
+   with none. */
+typedef struct ActorSphere {
+    float centre[3];
+    float radius;
+} ActorSphere;
+
+/* What the vertex stage takes of each instance beside its placement: the sky light and the block light its
+   body stands in, its row of the palette, and the beams whose walk its fragments skip, a bit a light slot, those
+   at or above `above`, relative to the eye. */
+typedef struct ActorInstance {
+    float sky;
+    float block;
+    uint32_t row;
+    uint32_t proven;
+    float above;
+} ActorInstance;
+
+/* Writes into `out` the sphere of each of a kind's `bones`, from the vertices of its `levels` meshes,
+   `meshes[level]` holding `counts[level]`. Every vertex's bone is below `bones`. */
+void actors_cull_bone_spheres(const MorkActorVertex *const meshes[], const uint32_t counts[], uint32_t levels,
+                              uint32_t bones, ActorSphere out[]);
+
+/* The box, relative to the eye, of an actor at `placement` posed by its palette row, a row-major 3x4 transform a bone
+   (MORK_FLOATS_PER_BONE), of a kind with the `bones` spheres. */
+MorkBounds actors_cull_box(const ActorSphere spheres[], uint32_t bones, const float palette_row[],
+                         const MorkPlacement *placement);
+
+/* Of the rows `first` to `first + rows`, appends those whose box `frustum` may see to `placements` and
+   `instances` from `at`, in their order, and returns how many. */
+uint32_t actors_cull_compact(const Frustum *frustum, const MorkBounds boxes[], const MorkPlacement row_placements[],
+                             const ActorInstance row_instances[], uint32_t first, uint32_t rows,
+                             MorkPlacement placements[], ActorInstance instances[], uint32_t at);
+
+#endif
