@@ -2,7 +2,7 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the edge, was tried; what becomes of both is with the owner. Next are 8a and 8b, which need no answer, and 7, after the route builds that go on through a change of ground (U-XPX2QVLH4PW5QHTI). Step 8 designed the reduced tier, and 8a to 8d build it; criterion 2 and the last gates wait for them.
+Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the edge, was tried; what becomes of both is with the owner. Step 8 designed the reduced tier, and 8a to 8d build it: 8a and 8b are on main, and 8c waits for the owner. Step 7 is built on task/tiers-gates and under measurement; criterion 2 and the last gates wait for them.
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
@@ -86,7 +86,7 @@ Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the e
 - [x] 8a. **A mob in the air comes down, whoever is near** (0.6). DESIGN.md, 7: the reader, the round and its allowance, falls. Needs no answer. The rounding of `slide`, which the prototype found, is mended on its own (U-3JP2J27SIURVISSZ).
   - Done when: a mob in the air whose box is not ready falls over the world's own ground, within the round, and stays the reduced tier's until it lands; a kind whose fall cannot move is refused at load; the report counts reads and falls. Mobs that stand still stand.
   - Tests: the reader gives `block_at`'s block over random voxels, across the edges of cells and plots; it says the same of a chunk held, edited and generated in turn; a mob that jumps across as the last player leaves lands where a full step lands it; one whose box is ready again lands first, with one owner each tick; one falls where the ground was dug out, and to the world's floor; one that is not served keeps its place and its speed; more in the air than a tick serves all land, none waits longer than a round, and no tick is charged over 500 reads; a fall over its reads gets the tick to itself, and past 500 waits for held ground, whose reads are counted apart; the sizing test counts the reader and the allocation test has a mob that falls far off.
-- [ ] 8b. **Promotion is checked** (0.5). DESIGN.md, 7, in the same round. After 8a. Needs no answer.
+- [x] 8b. **Promotion is checked** (0.5). DESIGN.md, 7, in the same round. After 8a. Needs no answer.
   - Done when: no mob takes a full step before its place has passed against held blocks; the report and `scenario-world` give promotions moved and held back and the longest wait. A mob that fails stands and is asked again.
   - Tests: a top over a cave; in and on a top that is opaque and not solid; a gap too low, then dug higher; more candidates than a tick serves, some of which never fit, and each that fits is promoted within a round; no check while a chunk of its box is not held; a restored mob whose support is gone falls.
 - [ ] 8c. **Far mobs walk** (1.4). DESIGN.md, 7: turns, ways, edits, targets. After 8b, and the owner's word on block-in-body and large-kinds.
