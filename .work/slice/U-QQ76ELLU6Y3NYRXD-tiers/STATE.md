@@ -162,6 +162,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - The verification of task/tiers-walk at e1195fcf: MERGE, all six closed and nothing new (briefs/tiers-walk-verify-result.md on the shelf). Owed: L512 on the reference machine, on the performance governor, and the owner's look at a far crowd on a demo server.
 - Straight pursuit near players, and bashing after it, are designed (shelf, drive-calls/2026-12-23-walk-and-bash/straight-DESIGN.md and bashing-DESIGN.md). The review asked for 14 changes; its follow-up left 6 open, each with its smallest change, and the lead made those without another look. The owner's nine questions are on walk-and-bash.ask.json there.
 - A demo of far mobs walking, for the owner: 128 zombies 18 to 45 m about the spawn, on e1195fcf, :7786 of gpc21. With nobody joined they walked 805 m in 423 ticks.
+- Straight walking, step 2 (task/spacing 8a167f6d, on tiers-walk): a kind's spacing is an entry of its own and its table the sim's. The pack courses' trace is byte for byte the same before and after; check, analysis and the suite pass (2191 tests, unmeasured). In review. At its merge: the refs to nav/separation.rs in D-RKBGQLEFAYO4LGIZ and B-4OQQ2UZS2VYSMK4C move to spacing.rs, and D-SAINYWY2CZTTDPCV lists spacing.
+- Step 2 of straight walking passed its review: one medium (two statistics read under two locks) and one low (a lint guard lost) mended in 96c29568, and the check of the fixes found nothing. The suite passes (2191). It merges after tiers-walk.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall

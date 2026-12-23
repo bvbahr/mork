@@ -163,7 +163,7 @@ The recommendation is to keep the ruling of 2026-12-15, so slice/ramps is not re
 Two things would reopen it. If coarse ground comes nearer to save time, it comes out of the haze: at 48 m that hides under a third. The frames are then taken again. And stills cannot show a hill changing shape as one walks towards it; that is judged in play once ramps are drawn.
 
 ## The ground
-A draft, 2026-12-23, read three times by the reviewer and once by mork-lead-2, whose findings are worked in. It is not the owner's yet, and its trial is not built. The owner chose facets for their shape. The study only draws them: it welds and smooths the whole view's mesh on the client, up to 0.75 m from the blocks before a further push, which no server can read. This says what the ground would be if one stood on what one sees.
+A draft, 2026-12-23, read three times by the reviewer and once by mork-lead-2, whose findings are worked in. Its trial is built (task/look-ground, b6c4fcc3) and the sheet `look-ground` asks the owner; nothing is decided. The owner chose facets for their shape. The study only draws them: it welds and smooths the whole view's mesh on the client, up to 0.75 m from the blocks before a further push, which no server can read. This says what the ground would be if one stood on what one sees.
 
 ### Proposed: the ground is a field, and its blocks are samples of it
 - **The field.** Worldgen gets one signed number, how deep in the ground a place lies, whole and from the seed, with overhangs and caves in it: today it answers blocks by a chain of tests, so this is a new formula. It is asked at the nodes of a 2 m lattice (4 voxels) alone, and all of its parts are joined at the node, before anything is interpolated. Between nodes it is linear in each of the six tetrahedra of a lattice cell, all split the same way so that neighbours' faces match. So the ground in each tetrahedron ends in one flat plane. That is the facet, on the lattice the study draws; the study's push becomes noise at the nodes.
@@ -226,8 +226,18 @@ On gpc21, in `/scratch/agent2/mork/look-study/ground` (`field.py`, `slivers.py`,
 | **Ramps, coloured in facets** | one surface, nearly built, eased by content | the ground's form is half-metre steps eased over 2.5 m, not the shapes the owner chose |
 | **Digging bends the field** | round, natural craters | a dig moves ground up to 2 m around, under others too; half-metre building does not meet it; the marks and the wire change |
 
-### What the trial has to show
-Drawn by the real client, from a generator changed as above on a branch of the study, with the diggings and buildings written into the world by the rules above, as no edit is sent: a hillside with somebody standing on it, a pit, steps cut into a slope, a tunnel, a wall and a floor built on a slope and seen from below too, a block set against an upright face, a cave mouth, a flat top just above and just below a voxel's middle with a block on each, a sliver whose neighbour is dug but not its owner, and a fin left hanging. Cut faces two ways, square and rough-hewn (each corner moved up to 0.1 m, for the eye only). The same hill with ramps, from the same places. Then somebody walking over it, over a crest, up a cut of one block and against one of two, by the height under the feet and a steepness limit, and the hill coloured by what each of several limits lets one walk. That walk is for the eye: it proves nothing of a body's box, which is the first task afterwards if the owner says yes. A mob that walks the hill in both tiers belongs to that task.
+### What the trial showed
+Built on task/look-ground at b6c4fcc3 (`core/src/look_ground/`, throwaway) and drawn by the real client in software: the field, the marks by the rules above, square and rough-hewn cuts, the same hill with ramps, and the hill coloured by what may be walked. A cave and an overhang are bored by hand. The pictures are on the sheet's shelf folder.
+- **The rules hold together.** The generator and the drawn shape agree on all 9,601,024 voxels of the stage. Its mesh has no open edge and no doubled face, square or rough. 1,216 marks were made and no act refused.
+- **Noise at the nodes is 0.9 voxel**, twice the study's upward push, since a node no longer moves sideways; at 0.45 the hills look flatter than the study's. The median bend is then 14°, as in the study, and 14 % of the ground is over 50°.
+- **Polygons a chunk column**: 129 on average over 1,021 untouched ones (169 triangles), 406 at most. The tunnel's column takes 375, the built floor's 413. Buildings the generator makes reach 21,195, as their faces are not merged. Nothing was timed.
+- **A lone block's height varies**, from 0.25 to 0.75 m over level natural ground: 0.72 and 0.28 m in the two worst cases drawn. Every walking kind steps 0.6 m, so the same block is a step in one place and has to be jumped in another, and the gorehorn's jump, 0.33 m, does not clear the high one. So "one block is walked" (D-4DJW22T654YXHX4K) does not hold from natural ground up to a placed block.
+- **The rule for slivers at a hole's rim is unclear in use.** One that touches the hole but is owned from outside stays, which looks like the rim. Aiming at it digs its owner, outside the hole.
+- **The fixed lattice shows** as long straight creases from some places, which the noise does not fully hide.
+- **Ramps, drawn the same way,** look well close by, in smaller patches. Far off steep hills look like scales, and rises of two blocks stay as dark squares.
+- **Going down has no limit** in the trial's walk, and jumping up ground too steep to walk was not looked at. Both need a rule.
+
+The walk follows the height under one point, so it proves nothing of a body's box. That is the first task if the owner says yes, and a mob that walks the hill in both tiers belongs to it.
 
 ### Not worked out
 - A body's box against planes, above all in low tunnels, at cliff edges and under roofs of rock.
