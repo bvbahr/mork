@@ -55,6 +55,18 @@ pub(super) fn meeting(clip: &Aabb) -> u32 {
     })
 }
 
+/// The tetrahedra in which the ground shares volume with `clip`, a bit each. A part of `clip` shares none with any
+/// other.
+pub(super) fn filled(cell: &[i32; 8], clip: &Aabb) -> u32 {
+    let meets = meeting(clip);
+    (0..TETRAHEDRA).fold(0, |filled, t| {
+        let fills = meets >> t & 1 != 0
+            && corners(cell, t).iter().any(|&d| d > 0)
+            && greatest(cell[0], gradient(cell, t), t, clip, None).is_some_and(|g| g.depth > 0);
+        filled | u32::from(fills) << t
+    })
+}
+
 /// Neighbours in the tetrahedron's order that have to take one value, since each alone would take one out of order.
 #[derive(Clone, Copy)]
 struct Group {

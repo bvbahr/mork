@@ -279,7 +279,7 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Find the contact by the depth's tangents, not by halving | up to 20 evaluations a contact; the result is the same, as the two places beside it are checked | a division | step 1, from the start |
 | Ask one unit on before the tangents | about a twentieth of a sweep: over half the contacts are with what the body rests on or moves up | an evaluation more for any other contact | step 1, kept |
 | Say once for a box in a cell which of the six tetrahedra it has a place in, before any gradient | a seventh to a quarter of a sweep: most have none of it | a second statement of the order's test | step 1, kept |
-| In a marked cell, ask the whole cell before its voxels | much of what edits add: 2.5 times the tetrahedra | one more test for each such cell | step 1, if the sweep is over its bound; not tried |
+| In a marked cell, ask the whole cell before its voxels | a tenth of a sweep on strewn ground: a voxel asks only the tetrahedra the cell's part of the box fills | one more test for each such cell | step 1, kept |
 | Pool the greatest depth's three coordinates without a loop | about a tenth of a sweep | one branch for each way the three can pool | step 1, kept |
 | Answer the jump out of the step's own walk | up to half of a hunter's sweeps | the two become one function | first in step 3; not tried |
 | Skip the feeling where the last tick was stopped by the same thing at the same place | much of the tail, which is bodies pressed against something | what stopped it kept with the body, and dropped on an edit | steps 3 and 7; not tried |

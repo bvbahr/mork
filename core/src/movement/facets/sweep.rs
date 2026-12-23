@@ -76,9 +76,9 @@ impl Cells {
         let mut any = false;
         self.each_piece(body, |piece| match piece {
             Piece::Block { .. } => any = true,
-            Piece::Field { nodes, clip, .. } => {
+            Piece::Field { nodes, clip, asks, .. } => {
                 any = any
-                    || (0..TETRAHEDRA).any(|t| {
+                    || (0..TETRAHEDRA).filter(|t| asks >> t & 1 != 0).any(|t| {
                         Tetrahedron { t, low_depth: nodes[0], grows: depth::gradient(&nodes, t) }.fills(&clip)
                     });
             }
@@ -124,12 +124,11 @@ impl Cells {
                     nearest.take(self.limit, distance, met);
                 }
             }
-            Piece::Field { base, nodes, clip, of } => {
+            Piece::Field { base, nodes, clip, of, asks } => {
                 // The face of the box that leads, from the cell's low corner.
                 let way = Way { axis: a, up, leads: face - base[a], length };
-                let meets = depth::meeting(&clip);
                 for t in 0..TETRAHEDRA {
-                    if meets >> t & 1 == 0 || corners(&nodes, t).iter().all(|&d| d <= 0) {
+                    if asks >> t & 1 == 0 || corners(&nodes, t).iter().all(|&d| d <= 0) {
                         continue;
                     }
                     let tetrahedron = Tetrahedron { t, low_depth: nodes[0], grows: depth::gradient(&nodes, t) };

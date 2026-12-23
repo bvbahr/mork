@@ -3,6 +3,7 @@
 //! and is told apart from the ground.
 
 use super::chunk::ChunkGround;
+use super::depth::{filled, meeting};
 use super::sweep::{Face, Limit};
 use super::{Aabb, CELL, CHUNK_CELLS, Ground, VOXEL};
 use crate::world::ChunkPos;
@@ -47,8 +48,9 @@ pub(super) enum Piece {
     /// A box that is solid throughout.
     Block { low: [i32; 3], high: [i32; 3], face: Face },
     /// Natural ground. `clip` is the part of the asked region within `of`, the voxel or the cell that the ground is
-    /// cut to; both are from `base`, the cell's low corner.
-    Field { base: [i32; 3], nodes: [i32; 8], clip: Aabb, of: Aabb },
+    /// cut to; both are from `base`, the cell's low corner. `asks` has the tetrahedra in which the ground may share
+    /// volume with `clip`, a bit each.
+    Field { base: [i32; 3], nodes: [i32; 8], clip: Aabb, of: Aabb, asks: u32 },
 }
 
 pub struct Cells {
@@ -185,10 +187,12 @@ impl Cells {
                 // Natural ground met from outside of it: something was dug away in front of it.
                 f(block(base, CELL, Face::Cut));
             } else {
-                f(Piece::Field { base, nodes, clip, of: Aabb { low: [0; 3], high: [CELL; 3] } });
+                f(Piece::Field { base, nodes, clip, of: Aabb { low: [0; 3], high: [CELL; 3] }, asks: meeting(&clip) });
             }
             return;
         }
+        // The natural ground of the cell's voxels is part of the whole cell's, which is asked once, for all of them.
+        let mut filling = None;
         let first = clip.low.map(|c| c / VOXEL);
         let last = clip.high.map(|c| (c - 1) / VOXEL);
         for k in first[2]..=last[2] {
@@ -205,11 +209,15 @@ impl Cells {
                         f(block(corner, VOXEL, Face::Cut));
                     } else {
                         let of = Aabb { low: from, high: from.map(|c| c + VOXEL) };
+                        let whole_clip = clip;
                         let clip = Aabb {
                             low: std::array::from_fn(|a| clip.low[a].max(of.low[a])),
                             high: std::array::from_fn(|a| clip.high[a].min(of.high[a])),
                         };
-                        f(Piece::Field { base, nodes, clip, of });
+                        let asks = *filling.get_or_insert_with(|| filled(&nodes, &whole_clip)) & meeting(&clip);
+                        if asks != 0 {
+                            f(Piece::Field { base, nodes, clip, of, asks });
+                        }
                     }
                 }
             }
