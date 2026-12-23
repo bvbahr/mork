@@ -40,6 +40,19 @@ typedef struct TerrainSeenPage {
     uint32_t facing;
 } TerrainSeenPage;
 
+/* What may light or shade the ground besides the open sky, from the eye in metres: places with how far each
+   reaches, and bodies whose shadows fall along `away`. */
+enum { TERRAIN_BODIES = 16 };
+typedef struct TerrainStirs {
+    /* Any place may be lit. */
+    bool everywhere;
+    uint32_t light_count;
+    float lights[MORK_LIGHT_SLOTS][4];
+    uint32_t body_count;
+    float bodies[TERRAIN_BODIES][3];
+    float away[3];
+} TerrainStirs;
+
 typedef struct TerrainCull {
     /* The session's pages, and the most sectors it holds: its chunks held. */
     uint32_t page_count;
@@ -64,6 +77,12 @@ typedef struct TerrainCull {
     /* Under `facets`, the runs of natural ground alone, apart from the rest. */
     uint32_t *natural_runs;
     uint32_t natural_count;
+    /* And of those, the runs that one light lies on all of: the open sky's, then none, `dark_count` of them. */
+    uint32_t *even_runs;
+    uint32_t even_count;
+    uint32_t *dark_runs;
+    uint32_t dark_count;
+    TerrainStirs stirs;
     /* What each run draws, where the look study's facets draw faces off their own planes and out of their
        chunks, or null: runs are then left out by this in place of the voxels' facings. */
     const FacetRuns *facets;

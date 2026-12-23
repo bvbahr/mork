@@ -766,6 +766,7 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     if (!look_has(LOOK_ACTOR)) {
         actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     }
+    terrain_stirred(&app.terrain, &carried, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
@@ -1540,6 +1541,12 @@ static void cleanup(void)
         uint64_t timed_frames = app.frames >= app.settle_frame ? app.frames - app.settle_frame : 0;
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
         look_report_times();
+        const TerrainCull *cull = &app.terrain.cull;
+        if (cull->facets != nullptr) {
+            printf("look: last drew %u of open ground, %u of dark, %u of other ground, %u with what is built\n",
+                   (unsigned)(cull->even_count - cull->dark_count), (unsigned)cull->dark_count, (unsigned)cull->natural_count,
+                   (unsigned)(cull->drawn_count + cull->ladder_count));
+        }
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {

@@ -348,6 +348,10 @@ static const char *const TERRAIN_FS =
     "  frag = vec4(v_light / 15.0, 1.0);\n"
     "  return;\n"
     "#endif\n"
+    "#ifdef EVEN_LIGHT\n"
+    "  frag = vec4(look_unpacked(v_ground.w) * v_air.a + v_air.rgb, 1.0);\n"
+    "  return;\n"
+    "#endif\n"
     "  int coarse = coarse_of(v_block);\n"
     "  float sky_level = sky_lit(v_light.x);\n"
     "  vec3 tint = vec3(0.0);\n"
@@ -421,7 +425,7 @@ typedef struct TerrainPlacement {
 constexpr size_t TERRAIN_SOURCE_CAPACITY = 131072;
 
 /* Which pages, or under the look study's `facets` which runs, a pipeline draws. */
-typedef enum TerrainPages { OTHER_PAGES, LADDER_PAGES, NATURAL_PAGES } TerrainPages;
+typedef enum TerrainPages { OTHER_PAGES, LADDER_PAGES, NATURAL_PAGES, EVEN_PAGES } TerrainPages;
 
 /* `source` after the version line, which says what SPAN is, and, for the ladders' pipeline, LADDERS' definition, written into
    `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
@@ -431,7 +435,8 @@ static const char *versioned(char *out, size_t capacity, const char *source, Ter
                            look_has(LOOK_FACETS) ? "#define FACETS\n" : "",
                            look_has(LOOK_BARE_PIXELS) ? "#define BARE_PIXELS\n" : "",
                            pages == LADDER_PAGES ? "#define LADDERS\n" : "",
-                           pages == NATURAL_PAGES ? "#define NATURAL\n" : "", source);
+                           pages == NATURAL_PAGES ? "#define NATURAL\n"
+                           : pages == EVEN_PAGES  ? "#define NATURAL\n#define EVEN_LIGHT\n" : "", source);
     if (written < 0 || (size_t)written >= capacity) {
         fprintf(stderr, "terrain: a shader's source is past its %zu bytes\n", capacity);
         return nullptr;
@@ -618,10 +623,11 @@ void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, c
 
 bool terrain_remake(TerrainRenderer *renderer)
 {
-    sg_pipeline *const pipelines[3] = { [OTHER_PAGES] = &renderer->pipeline, [LADDER_PAGES] = &renderer->ladder_pipeline,
-                                        [NATURAL_PAGES] = &renderer->natural_pipeline };
+    sg_pipeline *const pipelines[4] = { [OTHER_PAGES] = &renderer->pipeline, [LADDER_PAGES] = &renderer->ladder_pipeline,
+                                        [NATURAL_PAGES] = &renderer->natural_pipeline,
+                                        [EVEN_PAGES] = &renderer->even_pipeline };
     bool made = true;
-    for (int pages = 0; pages < (look_has(LOOK_FACETS) ? 3 : 2); pages++) {
+    for (int pages = 0; pages < (look_has(LOOK_FACETS) ? 4 : 2); pages++) {
         if (pipelines[pages]->id != SG_INVALID_ID) {
             sg_destroy_shader(sg_query_pipeline_desc(*pipelines[pages]).shader);
             sg_destroy_pipeline(*pipelines[pages]);
@@ -679,13 +685,18 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     renderer->pipeline = make_pipeline(check, OTHER_PAGES, &discards);
     renderer->ladder_pipeline = make_pipeline(check, LADDER_PAGES, &ladders_discard);
     if (look_runs() != nullptr) {
-        ShaderDiscards natural_discards;
+        ShaderDiscards natural_discards, even_discards;
         renderer->natural_drawn = make_storage(drawn_bytes, "terrain drawn natural runs");
         renderer->natural_drawn_staging = make_staging(drawn_bytes, "terrain drawn natural runs staging");
         renderer->natural_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->natural_drawn });
         renderer->natural_pipeline = make_pipeline(check, NATURAL_PAGES, &natural_discards);
+        renderer->even_drawn = make_storage(drawn_bytes, "terrain drawn even runs");
+        renderer->even_drawn_staging = make_staging(drawn_bytes, "terrain drawn even runs staging");
+        renderer->even_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->even_drawn });
+        renderer->even_pipeline = make_pipeline(check, EVEN_PAGES, &even_discards);
         if (sg_query_pipeline_state(renderer->natural_pipeline) != SG_RESOURCESTATE_VALID
-            || natural_discards != SHADER_DISCARDS_NEVER) {
+            || natural_discards != SHADER_DISCARDS_NEVER || sg_query_pipeline_state(renderer->even_pipeline) != SG_RESOURCESTATE_VALID
+            || even_discards != SHADER_DISCARDS_NEVER) {
             fprintf(stderr, "terrain: the GPU refused the natural ground's pipeline, or it may discard\n");
             return false;
         }
@@ -831,11 +842,40 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
                 renderer->cull.ladder_count);
     upload_runs(renderer->natural_drawn_staging, renderer->natural_drawn, renderer->cull.natural_runs,
                 renderer->cull.natural_count);
+    upload_runs(renderer->even_drawn_staging, renderer->even_drawn, renderer->cull.even_runs, renderer->cull.even_count);
 }
 
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect)
 {
     return camera_same(&renderer->culled_for, camera) && renderer->culled_aspect == aspect;
+}
+
+void terrain_stirred(TerrainRenderer *renderer, const CarriedUniforms *seen, const BeamUniforms *beamed)
+{
+    if (renderer->cull.facets == nullptr) {
+        return;
+    }
+    TerrainStirs *stirs = &renderer->cull.stirs;
+    constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / MORK_CHUNK_EDGE_VOXELS;
+    /* A carried light's reads take in a few voxels more than its farthest lit one. */
+    constexpr float MARGIN = 6;
+    const LookUniforms *look = look_uniforms();
+    static_assert(TERRAIN_BODIES >= LOOK_BODIES);
+    for (stirs->body_count = 0; stirs->body_count < LOOK_BODIES && look->bodies[stirs->body_count][3] > 0; stirs->body_count++) {
+        memcpy(stirs->bodies[stirs->body_count], look->bodies[stirs->body_count], sizeof *stirs->bodies);
+    }
+    for (int axis = 0; axis < 3; axis++) {
+        stirs->away[axis] = -look->sun[axis];
+    }
+    /* A beam may reach across the whole view, and in a cave the study's torch lights all. */
+    stirs->everywhere = look->more[3] > 0 || beamed->count[0] > 0;
+    stirs->light_count = (uint32_t)seen->count[0];
+    for (uint32_t i = 0; i < stirs->light_count; i++) {
+        for (int axis = 0; axis < 3; axis++) {
+            stirs->lights[i][axis] = (seen->reach[i][axis] - seen->eye[axis]) * VOXEL_METRES;
+        }
+        stirs->lights[i][3] = (seen->reach[i][3] + MARGIN) * VOXEL_METRES;
+    }
 }
 
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
@@ -854,6 +894,7 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
         sg_view drawn;
         uint32_t runs;
     } passes[] = {
+        { renderer->even_pipeline, renderer->even_drawn_view, renderer->cull.even_count },
         { renderer->natural_pipeline, renderer->natural_drawn_view, renderer->cull.natural_count },
         { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count },
         { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count },

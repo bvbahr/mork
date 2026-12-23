@@ -12,6 +12,15 @@ SPAN out vec4 v_air;
 void look_facet_vertex(ivec3 chunk, uint look, uint face, uint k, uint vertex, uint quad, bool as_meshed) {
   uint at = quad * MOVED_WORDS;
   v_seen += look_moved_by(as_meshed ? 0u : look_moved[at + k], float(1u << (look >> 24))) * VOXEL_METRES;
+#ifdef EVEN_LIGHT
+  if (v_light.x <= 0.0) {
+    /* No light reaches the run: it is black behind what the sky lights of the air before it. */
+    v_air = look_air(curve, fog, 0.0, v_seen);
+    v_air = vec4(v_air.rgb * (look_air_lit(0.0, length(v_seen)) > 0.0 ? v_air.a : 0.0), 0.0);
+    v_ground = uvec4(0u);
+    return;
+  }
+#endif
   v_air = look_air(curve, fog, 15.0, v_seen);
   v_air = vec4(v_air.rgb * v_air.a, (1.0 - v_air.a) * pow(look_open(v_light.z), 1.0 / GAMMA));
   /* The triangle: the one with the quad's corner 1, or the one with its corner 3. Flat outputs are the
@@ -28,8 +37,12 @@ void look_facet_vertex(ivec3 chunk, uint look, uint face, uint k, uint vertex, u
   vec3 seen = vec3(chunk - eye_chunk.xyz) * CHUNK_METRES + middle * VOXEL_METRES - eye_offset.xyz;
   vec3 albedo = look_natural(w >> 26 & 3u, w >> 28 & 3u, w >> 30, vec2(own & 255u, own >> 8 & 255u) / 127.5 - 1.0, length(seen));
   float sunlit = look_sunlit(seen);
+#ifdef EVEN_LIGHT
+  v_ground = uvec4(0u, 0u, 0u, look_packed(look_encoded(albedo * look_light(curve, n, seen, sunlit, 15.0, 0.0, 0.0, 1.0))));
+#else
   v_ground.x = look_packed(sqrt(albedo));
   v_ground.y = w & 0xffffu | uint(sunlit * 255.0 + 0.5) << 16;
   v_ground.z = look_packed(look_encoded(albedo * look_light(curve, n, seen, 0.0, 15.0, 0.0, 0.0, 1.0)));
   v_ground.w = look_packed(look_encoded(albedo * look_light(curve, n, seen, sunlit, 15.0, 0.0, 0.0, 1.0)));
+#endif
 }

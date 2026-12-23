@@ -20,9 +20,13 @@ bool terrain_cull_init(TerrainCull *cull, uint32_t page_count, uint32_t chunks)
     cull->drawn_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->drawn_runs);
     cull->ladder_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->ladder_runs);
     cull->natural_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->natural_runs);
+    cull->even_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->even_runs);
+    cull->dark_runs = malloc((size_t)page_count * TERRAIN_PAGE_RUNS * sizeof *cull->dark_runs);
+    cull->stirs.everywhere = true;
     if (cull->page_headers == nullptr || cull->next_live == nullptr || cull->sectors == nullptr
         || cull->seen_pages == nullptr || cull->seen_order == nullptr || cull->drawn_runs == nullptr
-        || cull->ladder_runs == nullptr || cull->natural_runs == nullptr) {
+        || cull->ladder_runs == nullptr || cull->natural_runs == nullptr || cull->even_runs == nullptr
+        || cull->dark_runs == nullptr) {
         fprintf(stderr, "terrain: no memory for the cull's copy of %u pages in %u sectors\n", (unsigned)page_count,
                 (unsigned)chunks);
         return false;
@@ -40,6 +44,8 @@ void terrain_cull_shutdown(TerrainCull *cull)
     free(cull->drawn_runs);
     free(cull->ladder_runs);
     free(cull->natural_runs);
+    free(cull->even_runs);
+    free(cull->dark_runs);
     memset(cull, 0, sizeof *cull);
 }
 
@@ -139,6 +145,42 @@ static bool run_may_see(const FacetRun *run, const float eye[3])
     return reach + 0.01f * length + 0.05f > run->depth;
 }
 
+/* Whether a light or a shadow of `stirs` may fall in the box from `low` to `high`. They are those of the frame
+   before, so each reaches a little farther. */
+static bool stirred(const TerrainStirs *stirs, const float low[3], const float high[3])
+{
+    constexpr float MORE = 2;
+    for (uint32_t i = 0; i < stirs->light_count; i++) {
+        const float *light = stirs->lights[i];
+        float squared = 0;
+        for (int axis = 0; axis < 3; axis++) {
+            float off = fmaxf(fmaxf(low[axis] - light[axis], light[axis] - high[axis]), 0);
+            squared += off * off;
+        }
+        if (squared <= (light[3] + MORE) * (light[3] + MORE)) {
+            return true;
+        }
+    }
+    for (uint32_t i = 0; i < stirs->body_count; i++) {
+        /* The stretch of the shadow's way inside the box, metres along it. */
+        float from = -MORE, to = 1e6f;
+        for (int axis = 0; axis < 3; axis++) {
+            float way = stirs->away[axis], at = stirs->bodies[i][axis];
+            float one = low[axis] - MORE - at, two = high[axis] + MORE - at;
+            if (fabsf(way) < 1e-4f) {
+                to = one <= 0 && two >= 0 ? to : -1e6f;
+                continue;
+            }
+            from = fmaxf(from, fminf(one / way, two / way));
+            to = fminf(to, fmaxf(one / way, two / way));
+        }
+        if (from <= to) {
+            return true;
+        }
+    }
+    return stirs->everywhere;
+}
+
 /* Lists the runs of the seen pages that hold a face that may point at the camera, nearest ring
    first, so that the depth test hides a face behind a nearer one before its fragments are shaded,
    those of the pages of ladders' faces apart. A count of each ring orders them in two passes, which a
@@ -154,6 +196,8 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
     cull->drawn_count = 0;
     cull->ladder_count = 0;
     cull->natural_count = 0;
+    cull->even_count = 0;
+    cull->dark_count = 0;
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &cull->seen_pages[cull->seen_order[at]];
         uint32_t page = seen_page->page, facing = seen_page->facing;
@@ -162,9 +206,17 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
         uint32_t *runs = ladders ? cull->ladder_runs : cull->drawn_runs;
         uint32_t *count = ladders ? &cull->ladder_count : &cull->drawn_count;
         uint32_t facings = word >> MORK_PAGE_COUNT_BITS;
-        float low[3], high[3];
+        float from_low[3] = {}, low[3], high[3];
+        bool stirs = false;
         if (cull->facets != nullptr) {
+            const FacetBox *box = &cull->facets->boxes[page];
             terrain_chunk_box(eye, &cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS], low, high);
+            for (int axis = 0; axis < 3; axis++) {
+                from_low[axis] = -low[axis];
+                high[axis] = low[axis] + box->high[axis];
+                low[axis] += box->low[axis];
+            }
+            stirs = stirred(&cull->stirs, low, high);
         }
         for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
             uint32_t of = facings >> (run * MORK_FACES) & TERRAIN_FACINGS_MASK;
@@ -173,15 +225,25 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
                 const FacetRun *facets = &cull->facets->runs[number];
                 if (!facets->known) {
                     cull->drawn_runs[cull->drawn_count++] = number | TERRAIN_RUN_AS_MESHED;
-                } else if (run_may_see(facets, (float[3]){ -low[0], -low[1], -low[2] })) {
-                    uint32_t **list = facets->natural ? &cull->natural_runs : &cull->drawn_runs;
-                    (*list)[(*(facets->natural ? &cull->natural_count : &cull->drawn_count))++] = number;
+                } else if (run_may_see(facets, from_low)) {
+                    if (facets->even && facets->dark && !stirs) {
+                        cull->dark_runs[cull->dark_count++] = number;
+                    } else if (facets->even && !stirs) {
+                        cull->even_runs[cull->even_count++] = number;
+                    } else if (facets->natural) {
+                        cull->natural_runs[cull->natural_count++] = number;
+                    } else {
+                        cull->drawn_runs[cull->drawn_count++] = number;
+                    }
                 }
             } else if ((of & facing) != 0) {
                 runs[(*count)++] = number;
             }
         }
     }
+    /* The dark after the rest, which hides nearly all of it. */
+    memcpy(&cull->even_runs[cull->even_count], cull->dark_runs, cull->dark_count * sizeof *cull->dark_runs);
+    cull->even_count += cull->dark_count;
 }
 
 /* The box as far as faces that stray may lie: the look study's farthest, a coarse one's. */
@@ -265,5 +327,5 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
 
 uint32_t terrain_cull_runs(const TerrainCull *cull)
 {
-    return cull->drawn_count + cull->ladder_count + cull->natural_count;
+    return cull->drawn_count + cull->ladder_count + cull->natural_count + cull->even_count;
 }

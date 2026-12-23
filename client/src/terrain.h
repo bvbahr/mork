@@ -40,7 +40,7 @@ typedef struct TerrainLight {
 
 /* The GPU buffers the mirror holds: quads, headers, drawn runs and drawn ladder runs, each with its
    staging buffer. */
-constexpr int TERRAIN_GPU_BUFFERS = 10;
+constexpr int TERRAIN_GPU_BUFFERS = 12;
 
 typedef struct TerrainRenderer {
     /* The GPU's copies, which the draw reads, and the staging buffers each frame's changes are
@@ -58,6 +58,11 @@ typedef struct TerrainRenderer {
     sg_buffer natural_drawn_staging;
     sg_view natural_drawn_view;
     sg_pipeline natural_pipeline;
+    /* And of those the runs that one light lies on all of. */
+    sg_buffer even_drawn;
+    sg_buffer even_drawn_staging;
+    sg_view even_drawn_view;
+    sg_pipeline even_pipeline;
     sg_view quads_view;
     sg_view headers_view;
     sg_view drawn_view;
@@ -104,6 +109,10 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
 /* Whether the pages last culled are those `camera` may see in a picture `aspect` times as wide as
    it is tall, which a shot checks: terrain culled for another camera goes missing from the picture. */
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect);
+
+/* Once a frame: what the next frame's cull takes for lit or shaded by more than the sky, from the carried lights
+   and the beams this one lists and the look study's figures. */
+void terrain_stirred(TerrainRenderer *renderer, const CarriedUniforms *seen, const BeamUniforms *beamed);
 
 /* Inside the world's pass: the pages last culled, under the frame's sky, lit by the carried lights
    `seen` lists from `carried` and the beams `beamed` lists from `beams`. */

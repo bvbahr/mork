@@ -684,9 +684,20 @@ static void faced(const FacetFace *face, int t, float n[3])
     n[face->face >> 1] = face->face & 1 ? 1 : -1;
 }
 
-/* Gives the faces `first` to `end`, a chunk's, the places they are drawn from: its own quads', the natural
-   ground's faces first. */
-static void order_chunk(uint32_t first, uint32_t end)
+/* What a run holds, the simplest to draw first: natural ground that the open sky alone lights, that no light
+   reaches, the rest of it, and what is built. */
+enum { OPEN_FACES, DARK_FACES, NATURAL_FACES, BUILT_FACES, FACE_GROUPS };
+
+static int group_of(const MorkTerrain *terrain, const FacetFace *face)
+{
+    /* Each corner's sky light at its most, and no block's. */
+    constexpr uint32_t OPEN_SKY = 0xf0f0f0f0;
+    uint32_t light = terrain->pages[(size_t)face->quad * MORK_QUAD_WORDS + 2];
+    return face->made == FACET_BUILT ? BUILT_FACES : light == OPEN_SKY ? OPEN_FACES : light == 0 ? DARK_FACES : NATURAL_FACES;
+}
+
+/* Gives the faces `first` to `end`, a chunk's, the places they are drawn from: its own quads', group by group. */
+static void order_chunk(const MorkTerrain *terrain, uint32_t first, uint32_t end)
 {
     static Ordered *items;
     static uint32_t room;
@@ -696,20 +707,19 @@ static void order_chunk(uint32_t first, uint32_t end)
         }
         return;
     }
-    uint32_t natural = 0, count = 0;
-    for (int built = 0; built < 2; built++) {
+    uint32_t count = 0;
+    for (int group = 0; group < FACE_GROUPS; group++) {
+        uint32_t before = count;
         for (uint32_t f = first; f < end; f++) {
-            if ((ground.faces[f].made == FACET_BUILT) == (built == 1)) {
+            if (group_of(terrain, &ground.faces[f]) == group) {
                 float n[2][3];
                 faced(&ground.faces[f], 0, n[0]);
                 faced(&ground.faces[f], 1, n[1]);
                 items[count++] = (Ordered){ .n = { n[0][0] + n[1][0], n[0][1] + n[1][1], n[0][2] + n[1][2] }, .face = f };
             }
         }
-        natural = built == 0 ? count : natural;
+        cluster(items + before, count - before, before % MORK_RUN_QUADS);
     }
-    cluster(items, natural, 0);
-    cluster(items + natural, count - natural, natural % MORK_RUN_QUADS);
     for (uint32_t i = 0; i < count; i++) {
         ground.faces[items[i].face].slot = ground.faces[first + i].quad;
     }
@@ -742,7 +752,10 @@ static void sum_runs(const MorkTerrain *terrain, FacetRuns *runs)
     for (uint32_t f = 0; f < ground.face_count; f++) {
         const FacetFace *face = &ground.faces[f];
         FacetRun *run = &runs->runs[face->slot / MORK_RUN_QUADS];
-        run->natural = (!run->known || run->natural) && face->made != FACET_BUILT;
+        int group = group_of(terrain, face);
+        run->natural = (!run->known || run->natural) && group != BUILT_FACES;
+        run->even = !run->known ? group <= DARK_FACES : run->even && run->dark == (group == DARK_FACES);
+        run->dark = (!run->known || run->dark) && group == DARK_FACES;
         run->known = true;
         for (int t = 0; t < 2; t++) {
             float n[3];
@@ -835,7 +848,7 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
                 break;
             }
         }
-        order_chunk(first, end);
+        order_chunk(terrain, first, end);
     }
     sum_runs(terrain, runs);
     memcpy(pages, terrain->pages, (size_t)terrain->page_count * MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof *pages);
