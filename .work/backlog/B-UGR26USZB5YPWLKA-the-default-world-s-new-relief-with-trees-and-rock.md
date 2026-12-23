@@ -11,6 +11,7 @@ The owner chose gentle ground with steep regions to find (sheet look-study, 2026
 <!-- Optional. Write one observable outcome per line, starting each with "- ". -->
 
 ## Notes
+- The design is task/map-design's (U-B3DYJFH5EUPAZBQV), widened by the owner to whole maps with roads (D-NX5OKNFBX6N4WQQT). The relief itself is built with slice/faceted-ground's generator, so what is left here is trees and rocks.
 - Both changes start worlds anew, so they land together.
 - The owner has seen no frame of the mix. Frames come before the build.
 - The standing terrain budgets are judged on today's ground, so the measured scenes move with it.
