@@ -154,20 +154,16 @@ This changes D-4DJW22T654YXHX4K, which goes by the rise.
 
 ## 4. Steep ground (expected; step 2)
 
-**The rule, as ruled: no walk rises faster than the limit over any part of it that rises 1/16 m, and a steep piece lower than that is not seen.** 1/16 m is a resolution. It does not say that a steep facet is never crossed: a narrow one is, when what lies before it makes up for it.
+**The rule: over a whole walk the climbed rise is at most tan 50° times the way, and over any stretch of it at most 1/8 m more than that.** The way is the two legs' lengths added. It does not say that a steep facet is never crossed: a narrow one is, when what lies beside it makes up for it.
 
 - *Going up:* a climb is done in parts that rise at most 1/16 m. Each is kept only if the body is borne where it ends (section 2) and has risen by no more than tan 50° times the way it went. Otherwise the facet is a wall.
 - *Where a climb begins:* at any facet that faces up. The prototype began one only at a facet within the limit, which would stop a body walking up a gentle gully at the gully's own side, against section 2.
 - *Along a wall:* what is left of the walk is turned along the facet's level line, and the axis that leads away from the facet goes first, so the body slides along instead of stopping dead.
 - *Going down, falling, jumping:* a body that is not borne falls, and the facet turns the fall into a slide until something bears it. The part of the fall that goes into the facet is lost. A sliding body cannot jump. A jump from good ground may cross a steep piece, and lands on it as a fall does.
 
-**An objection to the sentence in bold, for the parent to settle.** Parts do not give "any part of it that rises 1/16 m". Take gentle ground, a piece at 60 degrees that rises 0.04 m over 0.023 m, 2 mm of level, a second such piece, and gentle ground again. If one part ends on the 2 mm and the next begins there, each rises less than tan 50° times its way of up to 0.052 m, and both are kept. The stretch from the foot of the first piece to the top of the second rises 0.08 m over 0.048 m, which is 59 degrees. What the parts do give:
+**Why 1/8 m, and not the 1/16 m of a part.** A stretch can begin and end inside a part, and each of the two may be all rise. Take gentle ground, a piece at 60 degrees that rises 0.04 m over 0.023 m, 2 mm of level, a second such piece, and gentle ground again. If one part ends on the 2 mm and the next begins there, both are kept, and the stretch from the foot of the first piece to the top of the second rises 0.08 m over 0.048 m, which is 59 degrees. To hold every 1/16 m of rise to the limit, the step would have to measure across parts and ticks and carry that in the state, the wire and the save, for a difference nobody can see.
 
-- over a whole walk the climbed rise is at most tan 50° times the way;
-- over any stretch of it, at most 1/8 m more than that, a part's rise at either end;
-- the way is the two legs' lengths added. As the crow flies a diagonal can come to 1.41 times as much, up to 59 degrees, though only over a run of such narrow pieces.
-
-To hold the sentence itself, the step would have to measure over the last 1/16 m of rise, across parts and ticks, and carry that in the state, the wire and the save. We advise the weaker words. Until it is settled step 2 asserts the first bound and reports the worst stretch.
+As the crow flies a diagonal can rise 1.41 times as much, up to 59 degrees, though only over a run of such narrow pieces.
 
 **Why the way is measured at all.** The highest ground under a box is a maximum of heights. Where every facet bears and nothing is cut, each changes by at most tan 50° a metre, so their maximum does too. The converse does not hold: a walk within the bound may still have crossed a steep facet. Without the measure, lips of steep facets were climbed in the foam at up to eight times the way along. *Checked:* none of 7.4 million lifts broke the bound for one part.
 
@@ -363,7 +359,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 2 | the 5° and 49° gullies are walked up and the 51° one is not | a climb begun only at a facet within the limit |
 | 2 | a stand on two facets, a ridge narrower than the box, facet and cube | bearing judged under the middle of the feet |
 | 2 | 49° is walked up and 51° is not, on eight headings | the limit taken for each axis alone |
-| 2 | section 4's open cases, at 0.17 m and 1 m a leg: the climbed rise over the way, over the whole walk | only the part's end asked |
+| 2 | section 4's open cases, at 0.17 m and 1 m a leg: the climbed rise over the way, over the whole walk and over its worst stretch | only the part's end asked |
 | 2 | on calm ground with every facet within reach inside the limit, every walk goes on; for a stopped one, all facets it touches are listed | a climb held to the slope of the facet it met |
 | 2 | a body pressed at 45° on a steep facet turned from the axes moves along it | no turn along the level line; the wrong axis first |
 | 2 | a fall onto steep ground slides to the foot and then stands | a steep facet that bears |

@@ -37,10 +37,9 @@ The bound's arithmetic is in DESIGN.md, "What a sweep may cost". It is not touch
 
 What bears a body, legs in their parts, following the ground, the slide down and along, jumps and falls. No step up yet. DESIGN.md's sections 2 and 4.
 
-- *Proves or changes:* the one rule for bearing; the limit along a walk and its grain of 1/16 m; criterion 3, and criterion 1 on natural ground.
+- *Proves or changes:* the one rule for bearing; the limit along a walk and its 1/8 m of play; criterion 3, and criterion 1 on natural ground.
 - *First:* the slide along the line that two planes share. Without it the trial cannot part 49 from 51 degrees where the sides are very steep. If it still cannot, the report says what it can part.
-- *Settled by the parent before it starts:* DESIGN.md's objection in section 4, on what the parts of a climb promise.
-- *Tests:* section 12's for step 2. Asserted for a walk is the climbed rise over the way, over the whole of it. The worst stretch is reported.
+- *Tests:* section 12's for step 2. Asserted for a walk are both bounds of DESIGN.md's section 4, over the whole of it and over its worst stretch.
 - *Records:* contacts from the sweep itself, every lift, and for a walk that stops, all the facets the body touches.
 - *Stops the task:* a body that sticks on untouched ground of either patch where a jump cannot free it; or one that makes no way *without a jump* where every facet within its reach is within the limit.
 - *Watch:* content's new check may refuse a kind that loads today. None of the base game's comes near it.
