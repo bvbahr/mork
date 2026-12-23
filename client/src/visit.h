@@ -204,7 +204,7 @@ void visit_look_from(Visit *visit, const int32_t chunk[3]);
 void visit_rejoin(Visit *visit);
 bool visit_done(const Visit *visit);
 /* A visit that ended before the server let the client in, or a rejoin that ended short of its session, and holds
-   no block, can begin again. */
+   no block, can begin again, unless it ended replaced. */
 bool visit_can_retry(const Visit *visit);
 /* Begins the visit again, with its time limit afresh. Only when visit_can_retry. */
 void visit_retry(Visit *visit);
