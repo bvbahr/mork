@@ -38,7 +38,7 @@ Support work; it unblocks the timings owed by task/largest-view and task/view-se
 
 
 ## Next
-Step 2, the owner's ruling of 2026-12-23 (hunt-gates sheet, tick-clock: "let's measure only on `performance` setting"), read as every measured run, frames and ticks: a coder works on task/governor-everywhere, from main. With its merge the records that say powersave for the reference machine change (D-CBCY4M2MH23FPM7A, D-NDLPFZEBKPAENHEZ, L-B4FDU6J4UGHQGRBS, L-G7PS3MIVRPPJ5CTQ, milestone/horde's budgets). The suite's limit waits for the owner: sheet suite-limit.
+Step 2, the owner's ruling of 2026-12-23 (hunt-gates sheet, tick-clock: "let's measure only on `performance` setting"), read as every measured run, frames and ticks: built and reviewed on task/governor-everywhere, waiting for its turn to merge. With its merge the records that say powersave for the reference machine change (D-CBCY4M2MH23FPM7A, D-NDLPFZEBKPAENHEZ, L-B4FDU6J4UGHQGRBS, L-G7PS3MIVRPPJ5CTQ, milestone/horde's budgets). The suite's limit is the owner's, 158 s, set on the same branch: D-4DCUEZRCVRYPM5K4 and D-RU5OXNOXJ2EKDEIZ still name 151.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +48,7 @@ Step 2, the owner's ruling of 2026-12-23 (hunt-gates sheet, tick-clock: "let's m
 - Three counted runs of 91db3d58 on deb15, governor performance, 2026-12-23: 137 s, 135 s, 134 s (others at most 0.3 % in the first two; logs /scratch/agent2/mork/suite-measure/run1..3.log, and each exited 0). The limit is asked on the sheet drive-calls/2026-12-23-suite-limit.
 - Step 2 is built on task/governor-everywhere (1fab78c8): the reference machine's runs count on performance alone too, on the wait, at the start and on the exit, and a scenarios run confirms another only on the same setup. check, analysis and the suite pass (2167). Its review left 1 medium and 1 low on confirmations; both fixed and verified closed. rob1 was on powersave when last read, so its measured runs are void from the merge until it is set.
 - One more counted run on performance: main at 423e2718, deb15, others 0.0 %, 136 s.
+- The owner, 2026-12-23 (sheet suite-limit, slowest-plus-15): 158 s on performance, and the 151 goes. Set in 1ca4b9de on task/governor-everywhere.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
