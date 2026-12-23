@@ -96,6 +96,8 @@ esac
 # where MORK_DEPLOY_ENV is the host's standing config for the target, so the two are kept apart.
 forwarded=""
 [ -z "${MORK_TRIAL_PLAYERS:-}" ] || forwarded=" $(quote "MORK_TRIAL_PLAYERS=$MORK_TRIAL_PLAYERS")"
+# The look study's parts, which the client reads (client/src/look.c).
+[ -z "${MORK_LOOK:-}" ] || forwarded="$forwarded $(quote "MORK_LOOK=$MORK_LOOK")"
 # And what the run is told of where it runs: the target deploy names, the reference machine (AGENTS.md,
 # Drive), which a trial's report records as its machine's provenance (MORK_DEPLOY_TARGET, trial/report.rs).
 target=$(quote "MORK_DEPLOY_TARGET=$host")

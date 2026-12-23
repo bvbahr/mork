@@ -148,6 +148,10 @@ static struct {
     uint64_t settle_refetches;
     uint64_t settle_column_refetches;
     uint64_t settle_digests_differing;
+    /* The look study's `facets`: whether they had settled, which began the run's timings anew, and the
+       ticks heard by then. */
+    bool look_settled;
+    uint64_t look_settled_ticks;
     int frames_after_done;
     /* Whether the shot --eyes asks for is saved, and when the player last asked for a build, in ms. */
     bool eyes_shot;
@@ -197,6 +201,9 @@ static bool open_world(void)
     if (!app.world) {
         printf("world: left out, as this graphics backend has no world shaders yet\n");
         return true;
+    }
+    if (!look_stand(&app.settings.view)) {
+        return false;
     }
     const MorkViewSettings *view = &app.settings.view;
     camera_path_init(&app.path, view);
@@ -481,7 +488,7 @@ static bool place_camera(const MorkView *view, int32_t *ended)
         return true;
     }
     uint64_t now = now_ms();
-    if (!sees_from_eyes() && app.visit.playable && !app.path.started) {
+    if (!sees_from_eyes() && app.visit.playable && !app.path.started && !look_unbuilt()) {
         camera_path_start(&app.path, now);
     }
     return camera_path_step(&app.path, now, &app.camera, ended);
@@ -1240,6 +1247,42 @@ static bool settle_frame_begin(MorkCore *core)
     return true;
 }
 
+/* Begins the run's timings anew at the first frame after the look study's faceted ground has settled with the
+   path flown, as `settle_frame_begin` does, so that no build of it falls in the frames they cover. A measured window
+   opens no sooner (frame()). Returns true on that frame. */
+static bool look_settle_begin(MorkCore *core)
+{
+    const MorkView *view = mork_core_view(core);
+    if (view != nullptr) {
+        look_view_whole(measure_view_whole(&view->world));
+    }
+    if (view == nullptr || app.look_settled || !look_settles() || !look_settled()
+        || !(camera_path_done(&app.path) || sees_from_eyes() || look_lab_on())) {
+        return false;
+    }
+    app.look_settled = true;
+    app.look_settled_ticks = view->ticks_received;
+    if (app.measure.stage != MEASURE_OPEN && !app.options.settle) {
+        if (mork_core_timings_clear(core) != MorkResult_Ok) {
+            fprintf(stderr, "the core gave an error when asked to clear its timings\n");
+        }
+        gpu_timer_restart();
+        memset(&app.exposure, 0, sizeof app.exposure);
+        app.settle_frame = app.frames;
+    }
+    printf("look: %s settled\n", look_has(LOOK_FACETS) ? "facets" : "view");
+    fflush(stdout);
+    return true;
+}
+
+/* Whether the visit stays for the look study's faceted ground: until it has settled, and for as many ticks
+   after as the visit was to hear. */
+static bool stays_for_look(const MorkView *view)
+{
+    return view != nullptr && look_settles()
+        && (!app.look_settled || view->ticks_received - app.look_settled_ticks < app.visit.ticks_wanted);
+}
+
 /* The figures a measured window covers, as it closes: the actors drawn, the timings, and the GPU's
    untimed frames, all over the same frames. The run's end prints none again, as the frames after
    the window would blur them. The GPU timer still runs, so the window's last few frames, whose
@@ -1318,6 +1361,7 @@ static void frame(void)
         memset(&app.exposure, 0, sizeof app.exposure);
     }
     bool settled_opened = settle_frame_begin(core);
+    settled_opened = look_settle_begin(core) || settled_opened;
     CpuScope whole = cpu_scope_begin();
     if (app.frames > 0 && !opened && !settled_opened) {
         report_timing(core, MorkTiming_FrameInterval, start - app.frame_start_ns);
@@ -1354,7 +1398,7 @@ static void frame(void)
     }
     CpuScope visit = cpu_scope_begin();
     app.visit.stays = look_lab_on() || for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
-                   || ui_window_steps_left(&app.ui);
+                   || ui_window_steps_left(&app.ui) || stays_for_look(view);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
     if (!play_step(core, view)) {
@@ -1414,6 +1458,9 @@ static void frame(void)
         sapp_request_quit();
     }
     draws = draws && (!look_lab_on() || look_lab_draws());
+    /* The faceted ground is not drawn before it first stands whole: that leaves the time to the world's
+       coming, which goes by the frame, and a frame of it as voxels is none of the look's. */
+    draws = draws && (app.look_settled || viewpoint_ended >= 0 || !look_unbuilt());
     CpuScope draw = cpu_scope_begin();
     if (draws) {
         float aspect = world_aspect();
@@ -1454,7 +1501,7 @@ static void frame(void)
     }
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
-    if (measure_frame_end(&app.measure, at_last_viewpoint(), view, terrain_cull_runs(&app.terrain.cull))) {
+    if (measure_frame_end(&app.measure, at_last_viewpoint() && look_settled(), view, terrain_cull_runs(&app.terrain.cull))) {
         report_window(core, view);
     }
 }

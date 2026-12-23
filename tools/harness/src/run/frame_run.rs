@@ -907,6 +907,12 @@ fn run_body(
 
 /// The timings the judge wants of a visit of `mode` only when it had work for them.
 fn on_work_timings(def: &FrameRun, mode: Mode) -> &'static [&'static str] {
+    // The look study's client times only what follows its settling (client/src/look.h, `look_settles`),
+    // when a still world gives no such work.
+    let look = std::env::var("MORK_LOOK").unwrap_or_default();
+    if look.split(',').any(|part| part == "facets" || part.starts_with("at:")) {
+        return &[];
+    }
     match (def.on_work, mode) {
         (OnWork::Only(timings), _) => timings,
         (OnWork::ByMode, Mode::Ticks) => frames::REPORTED_ON_WORK_TIMINGS,

@@ -40,8 +40,7 @@ bool measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns)
     return true;
 }
 
-/* Whether every chunk within the view distance is held and meshed. */
-static bool view_whole(const MorkWorldStats *world)
+bool measure_view_whole(const MorkWorldStats *world)
 {
     return world->view_distance_chunks > 0 && world->view_distance_resident >= world->view_distance_chunks
         && world->view_distance_meshed >= world->view_distance_chunks;
@@ -63,7 +62,7 @@ static void print_window(const Measure *measure, uint64_t elapsed_ns, const Mork
            " at close, %" PRIu32 " live pages, %" PRIu32 " runs drawn",
            measure->open_resident, measure->open_meshed, measure->open_chunks, world->view_distance_resident,
            world->view_distance_meshed, world->view_distance_chunks, world->pages_live, runs_drawn);
-    if (!view_whole(world)) {
+    if (!measure_view_whole(world)) {
         printf("; not whole at close");
     }
     if (measure->frames < measure->limits.least_frames) {
@@ -99,7 +98,7 @@ bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view
         measure->arrived_ns = now;
     }
     /* The warm-up runs with the view whole, and starts again whenever it is not. */
-    if (!view_whole(world)) {
+    if (!measure_view_whole(world)) {
         measure->stage = MEASURE_WAITING;
         if (now - measure->arrived_ns >= (uint64_t)measure->limits.longest_ms * NANOS_PER_MILLI) {
             printf("window: none, the view was not whole in %" PRIu32 " ms; view %" PRIu32 "/%" PRIu32 "/%" PRIu32

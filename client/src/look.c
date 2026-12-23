@@ -87,6 +87,8 @@ static struct {
     bool read;
     bool on;
     bool parts[LOOK_PARTS];
+    /* The one viewpoint the camera stands at, or empty. */
+    char stands_at[32];
     LookUniforms uniforms;
     LookTuneValues tune;
     /* The map: what the columns are, and as uploaded. */
@@ -106,6 +108,10 @@ static struct {
     uint64_t facets_ms;
     /* Whether this frame is a shot, which waits for no rest. */
     bool due;
+    /* Whether the view is all there, since when, and when the ground was first asked for. */
+    bool whole;
+    uint64_t whole_ms;
+    uint64_t began_ms;
     uint64_t changed_ms;
     uint32_t *moved;
     size_t moved_bytes;
@@ -603,11 +609,17 @@ static const char *look_glsl(int which)
 
 static void take_parts(const char *name)
 {
+    static const char AT[] = "at:";
     memset(look.parts, 0, sizeof look.parts);
     look.on = false;
+    look.stands_at[0] = '\0';
     while (name != nullptr && *name != '\0') {
         size_t length = strcspn(name, ",");
-        bool known = false;
+        bool known = strncmp(name, AT, sizeof AT - 1) == 0;
+        if (known) {
+            snprintf(look.stands_at, sizeof look.stands_at, "%.*s", (int)(length - (sizeof AT - 1)),
+                     name + sizeof AT - 1);
+        }
         for (int part = 0; part < LOOK_PARTS; part++) {
             if (strlen(NAMES[part]) == length && memcmp(name, NAMES[part], length) == 0) {
                 look.parts[part] = known = look.on = true;
@@ -1665,6 +1677,49 @@ void look_shot_due(void)
     look.due = true;
 }
 
+void look_view_whole(bool whole)
+{
+    look.whole_ms = whole && !look.whole ? now_ms() : look.whole_ms;
+    look.whole = whole;
+}
+
+bool look_settles(void)
+{
+    return look_has(LOOK_FACETS) || look.stands_at[0] != '\0';
+}
+
+bool look_stand(MorkViewSettings *view)
+{
+    if (!look_settles() || look.stands_at[0] == '\0') {
+        return true;
+    }
+    for (uint32_t i = 0; i < view->viewpoint_count; i++) {
+        if (strcmp((const char *)view->viewpoints[i].name, look.stands_at) == 0) {
+            view->viewpoints[0] = view->viewpoints[i];
+            view->viewpoint_count = 1;
+            return true;
+        }
+    }
+    fprintf(stderr, "look: the content has no viewpoint named %s\n", look.stands_at);
+    return false;
+}
+
+bool look_settled(void)
+{
+    constexpr uint64_t STILL_MS = 1000;
+    uint64_t now = now_ms();
+    return !look_settles()
+        || (look.whole && now - look.whole_ms > STILL_MS
+            && (!look_has(LOOK_FACETS)
+                || (look.facets_ms > 0 && !look.stale && now - look.changed_ms > STILL_MS
+                    && now - look.facets_ms > STILL_MS)));
+}
+
+bool look_unbuilt(void)
+{
+    return look_has(LOOK_FACETS) && (!look.whole || look.facets_ms == 0 || look.stale);
+}
+
 const FacetWays *look_ways(void)
 {
     return look_has(LOOK_FACETS) ? &look.ways : nullptr;
@@ -1742,21 +1797,23 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
         map_ground(terrain, chunk);
         map_moved();
     }
-    if (terrain->dirty_count > 0 || look.facets_ms == 0) {
+    if (terrain->dirty_count > 0 || look.began_ms == 0) {
         look.stale = true;
         look.changed_ms = now_ms();
+        look.began_ms = look.began_ms == 0 ? look.changed_ms : look.began_ms;
     }
     /* Which ways a changed run faces is not known until the ground is built anew. */
     constexpr size_t PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS;
     for (uint32_t i = 0; look.ways.runs != nullptr && i < terrain->dirty_count; i++) {
         memset(&look.ways.runs[terrain->dirty[i] * PAGE_RUNS], 0xff, PAGE_RUNS * sizeof *look.ways.runs);
     }
-    /* The faceted ground costs far more than a frame: it is built once the pages rest, and now and then
-       while they do not. */
-    constexpr uint64_t REST_MS = 150;
+    /* The faceted ground costs far more than a frame: it is built once the view is whole and its pages
+       rest, and now and then while they do not. */
+    constexpr uint64_t REST_MS = 400;
     constexpr uint64_t AT_LEAST_MS = 20000;
     if (look.moved != nullptr && look.parts[LOOK_FACETS] && look.stale
-        && (look.due || now_ms() - look.changed_ms > REST_MS || now_ms() - look.facets_ms > AT_LEAST_MS)) {
+        && (look.due || (look.whole && now_ms() - look.changed_ms > REST_MS)
+            || now_ms() - (look.facets_ms > look.began_ms ? look.facets_ms : look.began_ms) > AT_LEAST_MS)) {
         build_facets(terrain);
         changed = true;
     }

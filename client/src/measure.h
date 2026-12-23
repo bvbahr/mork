@@ -65,6 +65,9 @@ void measure_init(Measure *measure, const MorkViewSettings *view);
    closed. */
 bool measure_holds(const Measure *measure);
 
+/* Whether every chunk within the view distance is held and meshed. */
+bool measure_view_whole(const MorkWorldStats *world);
+
 /* As a frame begins at `now_ns`, before any of its timings is counted: opens the window the last
    frame's end found warm, and counts the frame in an open one. True when the window opened with
    this frame, whose interval since the last runs from outside the window. */
