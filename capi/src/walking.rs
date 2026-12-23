@@ -12,10 +12,9 @@ use mork_core::predict::{
     Base, Crowd, MorkBuildCounts, MorkBuildRollup, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown,
     Stamp, Terrain,
 };
-use mork_core::protocol::{ActorsHeader, BuildOutcome};
+use mork_core::protocol::{ActorsHeader, BuildOutcome, ChunkEntry};
 use mork_core::replica::{ChunkHeld, Replica};
 use mork_core::world::ChunkPos;
-use mork_core::world::store::EditEvent;
 
 /// What the walk's inputs and predicted builds came to, as the view shows it.
 #[repr(C)]
@@ -213,7 +212,7 @@ impl Walking {
     }
 
     /// An edit the session's stream told of (`Predictor::hear`).
-    pub fn hear(&mut self, edit: &EditEvent) {
+    pub fn hear(&mut self, edit: &ChunkEntry) {
         self.predictor.hear(edit);
     }
 

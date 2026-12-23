@@ -641,7 +641,7 @@ fn fly_and_land_over_the_link(client: &mut ScriptedClient, name: &str) {
 
 /// The wall is taken down by the server while the player stands at it: on a lossless link the bulk of the wall is
 /// cleared and held while a blocking pillar remains, then the pillar's two voxels are removed live so contiguous
-/// `Edit` datagrams stay within the replica's edit queue and reach the replay with no stall; on a lossy link edits are
+/// `Edits` datagrams are built as they arrive and reach the replay with no stall; on a lossy link edits are
 /// held before walking so dropped edit datagrams do not mask prediction. Both prove predicted movement ahead of the
 /// server's word past the breached wall face, and exact settlement once the server's word covers the last input.
 fn walk_through_a_wall_taken_down_while_replaying(
@@ -660,8 +660,8 @@ fn walk_through_a_wall_taken_down_while_replaying(
 
     let (before, through) = if lossless {
         let [vx, vy, _] = way.start;
-        // Two voxels tall (1.0 m > step_height) in one chunk: still blocks the player, and removing it fits
-        // the replica's edit queue without triggering a burst refetch.
+        // Two voxels tall (1.0 m > step_height) in one chunk: still blocks the player, and removing it is
+        // two edits that follow each other, which the replica builds without fetching the chunk.
         let pillar = [VoxelPos::new(vx, vy, way.wall_z), VoxelPos::new(vx, vy + 1, way.wall_z)];
         let rest_of_wall: Vec<VoxelPos> = way.wall().into_iter().filter(|at| !pillar.contains(at)).collect();
         support::fill(server, &rest_of_wall, AIR);
@@ -692,11 +692,7 @@ fn walk_through_a_wall_taken_down_while_replaying(
     );
     let rest = settle(client, &through);
     if lossless {
-        assert_eq!(
-            client.view().prediction.counts.stalls,
-            before.stalls,
-            "{name}: live pillar edits within the edit queue stalled replay"
-        );
+        assert_eq!(client.view().prediction.counts.stalls, before.stalls, "{name}: live pillar edits stalled replay");
     }
     assert_eq!(metres(&rest.position), metres(&rest.told_position), "{name}: shown is told after the edit");
     let at = metres(&rest.position)[2];

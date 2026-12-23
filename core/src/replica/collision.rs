@@ -4,8 +4,7 @@
 //! or whose repair is not done, answers nothing, and the prediction gives way to the server's own
 //! pose, never to invented ground.
 
-use super::{Entry, Replica};
-use crate::world::store::ChunkState;
+use super::{Entry, Replica, Word};
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -34,10 +33,9 @@ pub enum ChunkHeld {
 impl Entry {
     /// Whether the chunk held is, with the edits that are in flight or queued behind it, exactly the
     /// state the server last told: a verified chunk, then edits that follow it one version at a time,
-    /// ending on the version and the hash of the server's word. Contiguous live edits stay current up
-    /// to the in-flight edit plus `EditQueue`; a larger per-chunk burst between worker completions
-    /// overflows the queue into a whole-chunk repair (`Unready` until installed). A gap, a chunk that
-    /// needs fetching whole, a fetched one not yet installed and a job that is not an edit all say it
+    /// ending on the version and the hash of the server's word. A job may build several of them at
+    /// once, and any number may wait behind it while the pool has room. A gap, a chunk that needs
+    /// fetching whole, a fetched one not yet installed and a job that is not an edit all say it
     /// is not, unless what they bring is what is held: a chunk sent again as it stands (a want made
     /// twice) is replaced with itself, and what is held is read until it is. `head` would call a
     /// chunk ready that only waits for a whole chunk to be installed, and `asked_full` is cleared by
@@ -47,22 +45,20 @@ impl Entry {
         if self.needs_full || self.refused.is_some() || self.parcel.is_some_and(|(_, sent)| sent != held.state) {
             return false;
         }
-        let mut tip = held.state;
-        let follows = |tip: ChunkState, next: ChunkState| next.version == tip.version.wrapping_add(1);
+        let mut tip = Word::from(held.state);
+        let follows = |tip: Word, first: u32| first == tip.version.wrapping_add(1);
         if let Some(job) = self.inflight {
-            match job.edit {
+            match job.run.first_version() {
                 None if job.target == tip => {}
-                Some(_) if follows(tip, job.target) => tip = job.target,
+                Some(first) if follows(tip, first) => tip = job.target,
                 _ => return false,
             }
         }
-        for queued in &self.queued.edits[..self.queued.len] {
-            let Some(queued) = queued else { return false };
-            let next = ChunkState { version: queued.edit.version, hash: queued.edit.hash };
-            if !follows(tip, next) {
+        if let (Some(first), Some(last)) = (self.queued.first_version(), self.queued.last()) {
+            if !follows(tip, first) {
                 return false;
             }
-            tip = next;
+            tip = last;
         }
         tip == server
     }
@@ -71,22 +67,15 @@ impl Entry {
     pub(super) fn heard_version(&self) -> Option<u32> {
         let mut tip = self.resident?.state.version;
         if let Some(job) = self.inflight
-            && let Some(queued) = job.edit
+            && let Some(first) = job.run.first_version()
         {
-            if queued.edit.version == tip.wrapping_add(1) {
-                tip = queued.edit.version;
+            if first == tip.wrapping_add(1) {
+                tip = job.target.version;
             } else {
                 return Some(tip);
             }
         }
-        for queued in self.queued.edits[..self.queued.len].iter().flatten() {
-            if queued.edit.version == tip.wrapping_add(1) {
-                tip = queued.edit.version;
-            } else {
-                break;
-            }
-        }
-        Some(tip)
+        Some(self.queued.reach_from(tip).unwrap_or(tip))
     }
 }
 

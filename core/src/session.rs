@@ -17,6 +17,7 @@
 //!   slot (`world::cone::BEAM_BOX_WORDS`): the published one and the one its next cone job writes;
 //! - one `OverlayRecord` per shown chunk slot (`predicted_slots`), holding the voxel list a
 //!   `JobKind::Overlay` worker applies over its resident source chunk;
+//! - one `EditRecord` per edit job out at once (`EDIT_RECORDS`), holding the run of edits it makes;
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
@@ -252,7 +253,7 @@ pub enum JobKind {
     Generate = 1,
     /// A chunk the server sent whole, which the client's inbox holds.
     Install = 2,
-    /// Another slot's chunk with one voxel set.
+    /// Another slot's chunk with a run of edits made to it (`EditRecord`).
     Edit = 3,
     /// Another slot's chunk with a list of predicted voxels laid over it (`OverlayRecord`), no expected hash.
     Overlay = 4,
@@ -267,7 +268,15 @@ impl JobKind {
     }
 }
 
-/// One voxel override applied by a `JobKind::Overlay` worker job.
+/// The most edits one `JobKind::Edit` job builds: a tick's worth of the heaviest building the rules
+/// allow, which is the server desk's edits and one of each player's, so a chunk that took them all
+/// is brought up to date by one job.
+pub const MAX_RUN_EDITS: usize = 32;
+/// The edit jobs out at once, each with an `EditRecord` of its own; a chunk whose run finds none free
+/// waits, as one that finds no free slot does.
+pub const EDIT_RECORDS: u32 = 64;
+
+/// One voxel a job writes over the chunk it copies (`JobKind::Edit` and `JobKind::Overlay`).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OverlayVoxel {
@@ -284,6 +293,15 @@ pub struct OverlayRecord {
     pub voxels: [OverlayVoxel; MAX_PREDICTED_BUILDS as usize],
 }
 
+/// The edits a `JobKind::Edit` job builds into its source chunk, in the order the server made them:
+/// lives in the session block's edit-record region, `EDIT_RECORDS` of them.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditRecord {
+    pub len: u32,
+    pub voxels: [OverlayVoxel; MAX_RUN_EDITS],
+}
+
 /// What a worker is asked to build in a chunk slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Job {
@@ -293,14 +311,15 @@ pub struct Job {
     pub seed: u64,
     /// The version the chunk is when the job is done.
     pub version: u32,
-    /// The hash the server says that chunk has; the job reports whether it came out so.
+    /// What the server says of that chunk's hash; the job reports whether it came out so. `Install`: the hash, as the
+    /// answer carries it. `Generate`/`Edit`: its check (`fold_check`), which is all an `Edits` says of it.
     pub expected_hash: u64,
     /// `Install`: the inbox buffer holding the chunk. `Edit`/`Overlay`: the slot whose chunk is copied.
     pub source: u32,
     /// `Install`: how many bytes of the inbox buffer are the chunk. Unused by `Overlay`, whose record is bound to its shown slot.
     pub input_len: u32,
-    pub edit_index: u16,
-    pub edit_voxel: Voxel,
+    /// `Edit`: the `EditRecord` that holds its edits.
+    pub record: u32,
 }
 
 /// What a worker is asked to light and mesh in a mesh slot: a chunk, from its neighbourhood.
@@ -632,6 +651,7 @@ struct Layout {
     cones_offset: usize,
     beam_buffers_offset: usize,
     overlays_offset: usize,
+    edits_offset: usize,
     tables_offset: usize,
     tables_bytes: usize,
     total: usize,
@@ -665,6 +685,7 @@ fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
         cones_offset: region(MAX_CONE_JOBS_OUT as usize * size_of::<ConeHeader>()),
         beam_buffers_offset: region(LIGHT_SLOTS as usize * BEAM_BUFFERS as usize * BEAM_BUFFER_BYTES),
         overlays_offset: region(spec.predicted_slots as usize * size_of::<OverlayRecord>()),
+        edits_offset: region(EDIT_RECORDS as usize * size_of::<EditRecord>()),
         tables_offset: region(tables_bytes),
         tables_bytes,
         total: at,
@@ -851,6 +872,10 @@ impl Session {
         self.record(self.layout.overlays_offset, self.predicted_slots, slot - base)
     }
 
+    fn edit_record(&self, record: u32) -> *mut EditRecord {
+        self.record(self.layout.edits_offset, EDIT_RECORDS, record)
+    }
+
     fn page_header(&self, page: u32) -> *mut PageHeader {
         self.record(self.layout.page_headers_offset, self.pages, page)
     }
@@ -866,7 +891,6 @@ impl Session {
     /// The job a chunk slot was given.
     pub fn job(&self, slot: u32) -> Job {
         let header = self.header(slot);
-        let edit = header.edit.load(Relaxed);
         Job {
             kind: JobKind::from_raw(header.kind.load(Relaxed)),
             pos: load_pos(&header.pos),
@@ -875,8 +899,7 @@ impl Session {
             expected_hash: header.expected_hash.load(Relaxed),
             source: header.source.load(Relaxed),
             input_len: header.input_len.load(Relaxed),
-            edit_index: (edit >> 16) as u16,
-            edit_voxel: Voxel::from_bits((edit & 0xffff) as u16).expect("a job holds the word it was given"),
+            record: header.edit.load(Relaxed),
         }
     }
 
@@ -1001,9 +1024,38 @@ impl ApiSide {
 
     /// Claims a Free chunk slot for `job`; false when the slot is not free to be requested.
     pub fn request_chunk(&self, slot: u32, job: &Job, now_ns: u64) -> bool {
-        assert!(job.kind != JobKind::Overlay, "use request_overlay for JobKind::Overlay");
-        let header = self.header(slot);
+        assert!(
+            !matches!(job.kind, JobKind::Edit | JobKind::Overlay),
+            "use request_edit and request_overlay for jobs with records"
+        );
+        self.request(Task::Chunk(slot), now_ns, self.write_job(slot, job))
+    }
+
+    /// Claims a Free chunk slot for a `JobKind::Edit` job, writing `edits` into its record
+    /// (`Job::record`); false when the slot is not free. The record is no other job's until this
+    /// one is delivered.
+    pub fn request_edit(&self, slot: u32, job: &Job, edits: &[OverlayVoxel], now_ns: u64) -> bool {
+        assert!(job.kind == JobKind::Edit, "request_edit requires JobKind::Edit");
+        assert!((1..=MAX_RUN_EDITS).contains(&edits.len()), "a run fits in an EditRecord");
+        let record_ptr = self.edit_record(job.record);
+        let write_job = self.write_job(slot, job);
         self.request(Task::Chunk(slot), now_ns, || {
+            write_job();
+            let mut record = EditRecord {
+                len: u32::try_from(edits.len()).expect("a run's length fits u32"),
+                voxels: [OverlayVoxel::default(); MAX_RUN_EDITS],
+            };
+            record.voxels[..edits.len()].copy_from_slice(edits);
+            // SAFETY: the caller keeps the record for this job alone until it is delivered, and no
+            // worker reads it before the request is queued.
+            unsafe { record_ptr.write(record) };
+        })
+    }
+
+    /// Writes `job` into the header of chunk slot `slot`, which the API thread holds.
+    fn write_job<'a>(&'a self, slot: u32, job: &'a Job) -> impl FnOnce() + 'a {
+        let header = self.header(slot);
+        move || {
             header.kind.store(job.kind as u32, Relaxed);
             store_pos(&header.pos, job.pos);
             header.seed.store(job.seed, Relaxed);
@@ -1011,9 +1063,9 @@ impl ApiSide {
             header.expected_hash.store(job.expected_hash, Relaxed);
             header.source.store(job.source, Relaxed);
             header.input_len.store(job.input_len, Relaxed);
-            header.edit.store(u32::from(job.edit_index) << 16 | u32::from(job.edit_voxel.bits()), Relaxed);
+            header.edit.store(job.record, Relaxed);
             header.hash.store(0, Relaxed);
-        })
+        }
     }
 
     /// Claims a Free shown slot for a `JobKind::Overlay` job, writing `voxels` into the slot's
@@ -1337,6 +1389,16 @@ impl WorkerSide<'_> {
         unsafe { &*self.session.overlay_record_for_slot(slot) }
     }
 
+    /// The edits an edit job was requested with in record `record` (`Job::record`).
+    ///
+    /// # Safety
+    /// The calling worker owns the slot of the job that names `record`.
+    pub unsafe fn edit_input(&self, record: u32) -> &EditRecord {
+        // SAFETY: from the caller; the request wrote the job's record before queueing, and nothing
+        // writes it again before the job is delivered.
+        unsafe { &*self.session.edit_record(record) }
+    }
+
     /// The buffer a light job writes its carried light to.
     ///
     /// # Safety
@@ -1533,9 +1595,14 @@ mod tests {
             "the block holds every light slot, its header and its three buffers"
         );
         assert_eq!(
-            (lights.beam_buffers_offset - lights.cones_offset, lights.tables_offset - lights.beam_buffers_offset),
+            (lights.beam_buffers_offset - lights.cones_offset, lights.overlays_offset - lights.beam_buffers_offset),
             (MAX_CONE_JOBS_OUT as usize * 26 * BLOCK_ALIGNMENT, LIGHT_SLOTS as usize * 2 * BEAM_BUFFER_BYTES),
             "and every cone job's record, and two beam boxes a light slot"
+        );
+        assert_eq!(
+            lights.tables_offset - lights.edits_offset,
+            EDIT_RECORDS as usize * 3 * BLOCK_ALIGNMENT,
+            "and every edit job's record, however many slots there are"
         );
         assert_eq!(BEAM_BUFFER_BYTES, 75_264, "a box of 84 a side, a bit a voxel and a bit a block of 4");
         for refused in [
@@ -1581,16 +1648,21 @@ mod tests {
             expected_hash: 9,
             source: 1,
             input_len: 0,
-            edit_index: 4095,
-            edit_voxel: Voxel::bare(8).expect("it fits"),
+            record: EDIT_RECORDS - 1,
         };
-        assert!(api.request_chunk(0, &job, 11));
-        assert!(!api.request_chunk(0, &job, 11), "a requested slot cannot be requested again");
+        let edits = [OverlayVoxel { index: 4095, voxel: Voxel::bare(8).expect("it fits") }];
+        assert!(api.request_edit(0, &job, &edits, 11));
+        assert!(!api.request_edit(0, &job, &edits, 11), "a requested slot cannot be requested again");
         assert_eq!(
             (api.job(0), api.state(Task::Chunk(0)), api.requested_ns(Task::Chunk(0))),
             (job, SlotState::Queued, 11)
         );
         assert!(!api.release(Task::Chunk(0)), "only a delivered slot can be released");
+        // SAFETY: the test plays the worker owning slot 0.
+        let worker = unsafe { api.worker_side(Task::Chunk(0)) };
+        // SAFETY: as above.
+        let record = unsafe { worker.edit_input(job.record) };
+        assert_eq!((record.len, record.voxels[0]), (1, edits[0]));
         let mesh = MeshJob {
             pos: ChunkPos::new(1, -2, 3),
             version: 4,
@@ -1874,8 +1946,7 @@ mod tests {
             expected_hash: 0,
             source: 0,
             input_len: 0,
-            edit_index: 0,
-            edit_voxel: Voxel::default(),
+            record: 0,
         };
         let laid = |index, block| OverlayVoxel { index, voxel: Voxel::bare(block).expect("it fits") };
         let voxels = [laid(5, 1), laid(99, 2)];

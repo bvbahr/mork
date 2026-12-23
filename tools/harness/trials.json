@@ -56,6 +56,10 @@
       "kpi": "world.burst", "limit_kbit": 8000, "ref": "D-CBCY4M2MH23FPM7A",
       "figures": ["peak", "build.busiest", "roof.clean.burst", "roof.lossy.burst"]
     },
+    {
+      "kpi": "world.edit_burst", "limit_kbit": 500, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["edits.burst.busiest", "edits.spread.busiest"]
+    },
     { "kpi": "world.edit_drawn", "limit_count": 4, "ref": "D-RST3TMLDWCF77PJZ", "figures": ["viewer.edit_drawn.frames"] }
   ],
   "rounds": {
@@ -67,7 +71,7 @@
   "scenarios": {
     "world": [
       "world.tick", "world.desk_tick", "world.load_overruns", "world.missed_ticks", "world.generation",
-      "world.steady", "world.uplink", "world.burst", "world.edit_drawn", "join", "pump.p99"
+      "world.steady", "world.uplink", "world.burst", "world.edit_burst", "world.edit_drawn", "join", "pump.p99"
     ],
     "frame-unsynced": [
       "gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join", "first-frame"

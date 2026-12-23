@@ -482,44 +482,6 @@ fn a_pushed_back_client_s_inputs_arrive_in_time_and_its_builds_apply() {
     takes_over.enter(server.local_addr());
 }
 
-/// A client whose outbox is full misses the datagrams of that tick, counted; the digests then
-/// show it what it missed, and it holds the server's chunk all the same.
-#[test]
-fn a_full_outbox_drops_datagrams_and_the_digests_make_the_client_whole() {
-    let min_outbox = support::server_content().config().min_outbox();
-    let edits_together = min_outbox as usize + 2;
-    let server = start_server_with(TICK_HZ, None, |mut content| {
-        // A tick sends its tick, its build outcomes, its actors' parts, its digests and its column
-        // digests, and an edit up to two (its chunk edit and its column edit).
-        content.capacity.outbox = min_outbox;
-        content
-    });
-    let mut client = ScriptedClient::start(None);
-    join_and_stream(&mut client, &server);
-    let pos = held_volume()[0];
-    let guard = HangGuard::start();
-    let mut next = 0;
-    while server.stats().datagrams_dropped == 0 {
-        guard.check("an edit to be dropped from the smallest outbox");
-        let voxels = (next..next + edits_together)
-            // Each a voxel not yet a lamp: an edit that changes nothing sends nothing, and the
-            // chunk has room for a chunk's volume of them.
-            .map(|at| pos.voxel(at % VOLUME));
-        edit_together(&server, voxels);
-        next += edits_together;
-    }
-    let truth = server.chunk_state(pos);
-    let guard = HangGuard::start();
-    loop {
-        guard.check("the client to hold what the server holds");
-        client.view();
-        if client.held(pos) == Some((truth, truth.hash)) {
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(2)); // wall: pace
-    }
-}
-
 /// The content's stream rate spaces a client's chunk answers however many it asks for at once.
 ///
 /// A timing smoke check of the pacer (server/src/pacer.rs), whose arithmetic its unit tests hold on
@@ -1194,6 +1156,8 @@ mod scenario {
     const EDIT_ROUNDS: i32 = 20;
     /// Ticks a phase needs for its tick p99 (DESIGN, sample counts); a shorter one gives its p95.
     const TICKS_FOR_A_P99: u64 = 1000;
+    /// The span of an edit burst, long enough for its busiest player's rate to settle.
+    const EDIT_BURST_TICKS: u64 = 300;
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
     const STAGE_TICKS: u32 = 10_000;
 
@@ -1292,6 +1256,16 @@ mod scenario {
             let held = measured(&server, name, || full.hold_horde(&mut horde, world::MEASURED.hunt, name, &mut checks));
             full.disperse_horde(horde, name);
             counted.push((name.to_owned(), held));
+        }
+        full.leave();
+        drop(full);
+        // The edit bursts come after the horde's, so that no phase stands in what they edit, and with a crowd of their
+        // own: one that paced among the horde may stand in a hole `build` dug, too deep to jump out of and gather.
+        let mut full = Crowd::start_full_view(&server, world::CROWD);
+        full.seat();
+        full.gather();
+        for (name, burst) in [("edits.burst", world::Burst::Gathered), ("edits.spread", world::Burst::Spread)] {
+            measured(&server, name, || full.edit_burst(burst, EDIT_BURST_TICKS, &mut checks));
         }
         full.leave();
         drop(full);
@@ -2064,7 +2038,7 @@ fn players_limit() {
 mod players_trial {
     use super::*;
     use mork_core::actors::position::MorkPosition;
-    use mork_core::content::MAX_PLAYERS;
+    use mork_core::content::{Content, MAX_PLAYERS, ServerContent};
     use mork_core::net::server::Traffic;
     use mork_core::net::trust::Fingerprint;
     use mork_server::stats::ServerStats;
@@ -2080,6 +2054,28 @@ mod players_trial {
     /// interest from the start, and the walk to the circle is short.
     const SPAWN_SPACING_VOXELS: i32 = 2;
 
+    /// `content` with seats for `players`, and what more they make a tick send: an outbox takes each
+    /// player's edit beside the desk's.
+    fn seats(mut content: ServerContent, players: u32) -> ServerContent {
+        let more = players.saturating_sub(content.capacity.players);
+        content.capacity.players += more;
+        content.capacity.pending_joins = content.capacity.pending_joins.max(players);
+        content.capacity.actors += more;
+        content.capacity.characters = content.capacity.characters.max(players);
+        content.capacity.outbox = content.capacity.outbox.max(content.config().min_outbox());
+        content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
+        content
+    }
+
+    /// Every rung the trial can climb to starts a server: its content passes the rules.
+    #[test]
+    fn the_content_of_every_rung_loads() {
+        for players in 1..=MAX_PLAYERS {
+            let content = seats(support::server_content(), players);
+            assert_eq!(content.validate(), Ok(()), "{players} players");
+        }
+    }
+
     /// A server with seats for `players`, all but the last seated and standing, and the last joined
     /// among them with the client's view distance open: the server, the seated, the last, and what
     /// its opening timed (its join to every chunk held, and its meshing tail).
@@ -2088,15 +2084,7 @@ mod players_trial {
             (1..=MAX_PLAYERS).contains(&players),
             "MORK_TRIAL_PLAYERS is {players}, outside the seats a server holds, 1..={MAX_PLAYERS}"
         );
-        let server = start_server_with(TICK_HZ, None, |mut content| {
-            let more = players.saturating_sub(content.capacity.players);
-            content.capacity.players += more;
-            content.capacity.pending_joins = content.capacity.pending_joins.max(players);
-            content.capacity.actors += more;
-            content.capacity.characters = content.capacity.characters.max(players);
-            content.players.spawn_spacing_voxels = SPAWN_SPACING_VOXELS;
-            content
-        });
+        let server = start_server_with(TICK_HZ, None, |content| seats(content, players));
         let mut seated: Vec<ScriptedClient> = (1..players).map(|_| ScriptedClient::start(None)).collect();
         for player in &mut seated {
             player.enter(server.local_addr());

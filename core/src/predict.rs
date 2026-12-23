@@ -17,10 +17,9 @@ use crate::build::{Aim, Build, BuildKind, Look};
 use crate::content::{MAX_INPUT_LEAD_TICKS, MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::held::{Held, applied_at};
 use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
-use crate::protocol::{BuildOutcome, OFFSET_QUANTUM_METRES, told_position};
+use crate::protocol::{BuildOutcome, ChunkEntry, OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{ChunkHeld, Collision, Replica};
 use crate::world::block::{Facing, MorkBlockTable};
-use crate::world::store::EditEvent;
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -620,7 +619,7 @@ impl Predictor {
 
     /// An edit the session's stream told of (`Builds::hear`): the replica takes it, and the entries of its
     /// voxel note it.
-    pub fn hear(&mut self, edit: &EditEvent) {
+    pub fn hear(&mut self, edit: &ChunkEntry) {
         self.builds.hear(edit.pos.voxel(usize::from(edit.index)), edit.version);
     }
 
