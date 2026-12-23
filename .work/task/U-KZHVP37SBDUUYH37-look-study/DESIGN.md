@@ -7,6 +7,8 @@ The study put each part into the real client behind a switch of its own, on `tas
 
 Answered 2026-12-23: the direction holds but the look must be grittier and perhaps pixelly, so a second round of frames comes first; distant ground keeps its steps, and anti-aliasing it is to be tried; models are built by code with UAL's skeleton tried first; the world becomes gentle with steep regions to find.
 
+Changed the same day, in session: the grit is to come from faceted low-poly shapes in the manner of Deep Rock Galactic, with toned-down colours, and not from texture or pixels. The air and light found below stay. Round two draws it in a warm and a cold version. What this document says of surfaces, grass, smoothed slopes and figures is round one's until that round is judged.
+
 Two views matter below, and every figure says which it is at:
 - **the shipped view**, 128 m by 96 m, coarse ground from 72 m and 96 m: what a player gets, and what the study's frames show;
 - **the measured view**, 128 m by 48 m, coarse ground from 48 m and 96 m: what the budgets are judged at (D-CBCY4M2MH23FPM7A, slice/view-and-join).
