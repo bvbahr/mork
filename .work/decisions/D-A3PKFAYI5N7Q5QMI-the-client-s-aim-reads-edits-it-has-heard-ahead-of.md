@@ -23,4 +23,4 @@ The aim reads the replica's voxels with heard edits applied and the player's own
 A player breaking or placing blocks in a row aims at what the server will judge — including heard edits and the player's own in-flight predicted builds — not at what is still drawn.
 
 ## Consequences
-The aim and the server agree on targets while meshes and round trips lag; a landed predicted build stays overlaid until the replica's contiguous heard version covers its landed version or a newer edit of its voxel is heard, past a gap too.
+The aim and the server agree on targets while meshes and round trips lag; a landed predicted build stays overlaid until the replica's contiguous heard version covers its landed version or a newer edit of its voxel is heard, past a gap too. One heard edit is left out: one that arrives after a newer edit of its chunk (B-K3I63VRVCAQTYAHU).
