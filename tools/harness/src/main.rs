@@ -72,8 +72,9 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   measured <lock file>         exits 0 when the run holds the lock exclusively, which makes it measured,
                                and 1 when it does not
   wait-quiet <what> <others' limit in percent> <longest wait in seconds> [<lock file>]
-                               holds the run back until the host is quiet; given the lock, takes it on
-                               descriptor 9, which the caller opened on it
+                               holds the suite's run back until the host is quiet; given the lock, takes it
+                               on descriptor 9, which the caller opened on it, and voids the run at once
+                               off the suite's governor
   run-wait <what> [<lock file>]
                                the same for a run that measures apart from the suite, by the limits in
                                TEST_OTHERS_PERCENT and TEST_QUIET_WAIT_SECONDS, unless it holds
@@ -96,9 +97,10 @@ usage: harness <command> [arguments]   (<pid> is the script that runs the measur
   logs-hold <logs folder> <run>
                                fails unless the logs hold a complete stamp, or say the run measures nothing
   judge <what> <limit in seconds> <seconds spent> <stamp> <others' limit in percent> <lock file> <status>
+        [<rust tests' stamp>]
   judge <what> <stamp> <others' limit in percent> <lock file> <status>
                                the suite's judgement of its run (or, without a budget, a measured run's
-                               void judgement alone); exits with the verdict
+                               void judgement alone), an empty limit being none; exits with the verdict
   budget <what> <seconds spent> <limit in seconds>
                                says what a run took of its budget, and fails when it took more
   trial run <actors|view|players> <folder>
@@ -262,7 +264,8 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         }
         ["wait-quiet", what, limit, longest, lock @ ..] if lock.len() <= 1 => {
             let lock = lock.first().filter(|file| !file.is_empty()).map(Path::new);
-            wait::wait_quiet(&wait::Wait::new(what, parse(limit)?, parse(longest)?, lock)?, &mut wait::Machine, out)
+            let wait = wait::Wait::new(what, verdict::Measurement::Suite, parse(limit)?, parse(longest)?, lock)?;
+            wait::wait_quiet(&wait, &mut wait::Machine, out)
         }
         ["run-wait", what, lock @ ..] if lock.len() <= 1 => {
             wait::run_wait(what, lock.first().filter(|file| !file.is_empty()).map(Path::new), out)
@@ -278,11 +281,12 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
         }
         ["run-tell", run, folder] => verdict::run_tell(run, Path::new(folder)),
         ["logs-hold", folder, run] => verdict::logs_hold(Path::new(folder), run),
-        ["judge", what, limit, spent, file, others, lock, status] => verdict::judge(
+        ["judge", what, limit, spent, file, others, lock, status, tests @ ..] if tests.len() <= 1 => verdict::judge(
             &verdict::Judge {
                 what,
-                budget: Some((parse(limit)?, parse(spent)?)),
+                budget: Some((if limit.is_empty() { None } else { Some(parse(limit)?) }, parse(spent)?)),
                 stamp: Path::new(file),
+                tests_stamp: tests.first().filter(|file| !file.is_empty()).map(Path::new),
                 others: parse(others)?,
                 lock,
                 status: parse(status)?,
@@ -294,6 +298,7 @@ fn run(arguments: &[String], out: &mut dyn Write) -> Done {
                 what,
                 budget: None,
                 stamp: Path::new(file),
+                tests_stamp: None,
                 others: parse(others)?,
                 lock,
                 status: parse(status)?,
@@ -446,9 +451,16 @@ mod tests {
         assert_eq!(status, 0, "{out}");
         assert!(out.starts_with("the suite took 130 s of its 120 s budget\n"), "{out}");
         assert_eq!(called(&["judge", "the suite", "120", "100", stamp, "7", "", "5"]).0, 5);
+        let (status, out, _) = called(&["judge", "the suite", "", "130", stamp, "7", "", "0"]);
+        assert_eq!(status, 0, "{out}");
+        assert!(out.starts_with("the suite took 130 s; no limit is set "), "{out}");
         let (status, out, _) = called(&["judge", "the suite", "120", "100", stamp, "7", lock, "0"]);
         assert_eq!(status, verdict::VOID, "{out}");
         assert!(out.contains("the suite is void, neither pass nor fail: its stamp does not hold"), "{out}");
+        // The stamp of the suite's Rust tests comes last.
+        let (status, out, _) = called(&["judge", "the suite", "120", "100", stamp, "7", lock, "0", "no.stamp"]);
+        assert_eq!(status, verdict::VOID, "{out}");
+        assert!(out.contains("; its Rust tests' stamp does not hold"), "{out}");
         let (status, out, _) = called(&["judge", "harness build", stamp, "7", lock, "0"]);
         assert_eq!(status, verdict::VOID, "{out}");
         assert!(out.contains("harness build is void, neither pass nor fail: its stamp does not hold"), "{out}");

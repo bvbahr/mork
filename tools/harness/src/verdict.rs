@@ -1,8 +1,8 @@
 //! The verdicts on a run (D-4DCUEZRCVRYPM5K4): a run whose conditions make its time or its failure
 //! mean nothing is void, neither pass nor fail, and is run again. The suite (`judge`) shares the load
-//! and governor rules with the reference machine, whose power profile and supply also matter. The
-//! runs that measure apart from the suite use the same limits mise.toml
-//! sets, `TEST_OTHERS_PERCENT` and `TEST_QUIET_WAIT_SECONDS`, which a bundle carries in its
+//! rule with the reference machine, whose power profile and supply also matter; each needs its own
+//! governor (`Measurement`). The runs that measure apart from the suite use the same limits
+//! mise.toml sets, `TEST_OTHERS_PERCENT` and `TEST_QUIET_WAIT_SECONDS`, which a bundle carries in its
 //! measure.env, through budget.sh's gate: its verdict (`run_verdict`), and the answer whether a run
 //! measures, which the run's logs carry back to deploy.sh (`run_tell`, `logs_hold`).
 
@@ -31,11 +31,32 @@ pub fn quiet(share: f64, limit: f64) -> bool {
     share <= limit
 }
 
-/// The governor rule, and the one place it is applied: a stamp's governor, its line without the part's
-/// name, is plain powersave, the governor budgets are judged on (D-CBCY4M2MH23FPM7A). A measured run
-/// checks it before it waits (wait.rs), and is judged by it on its exit.
-pub fn powersave(governor: &str) -> bool {
-    governor == "powersave"
+/// The kind of run a judgement is of, which decides the governor it counts on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Measurement {
+    /// A run that holds no measurement lock exclusively, so no governor is asked of it.
+    Unlocked,
+    /// The suite's timed run and its harness build's, on the measuring host.
+    Suite,
+    /// A run on the reference machine.
+    Reference,
+}
+
+impl Measurement {
+    /// The governor rule, and the one place it is held: why a run of this kind does not count on
+    /// `governor`, a stamp's governor line without the part's name, if it does not. The suite's time
+    /// is taken on performance, which its measuring host runs; the reference machine's budgets are
+    /// judged on powersave (D-CBCY4M2MH23FPM7A). A time on one is never held against the other's
+    /// limit. A measured run is checked before it waits and again before it starts (wait.rs), and
+    /// judged on its exit.
+    pub fn wrong_governor(self, governor: &str) -> Option<String> {
+        let needed = match self {
+            Self::Unlocked => return None,
+            Self::Suite => "performance",
+            Self::Reference => "powersave",
+        };
+        (governor != needed).then(|| format!("its CPU governor is not {needed}"))
+    }
 }
 
 /// The line that says other processes' share, over `when`.
@@ -100,24 +121,35 @@ pub fn stamp_end(file: &Path, pid: u32, status: u8, client: Option<(&Path, &str)
     Err(Exit { status: if status == 0 { 1 } else { status }, said: Some("the run could not end its stamp".into()) })
 }
 
-/// Both locked measurements require powersave, but the suite runs on a separate measuring host.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Measurement {
-    Unlocked,
-    Suite,
-    Reference,
+/// Whether an ended stamp verifies; it says why on stderr when it does not.
+fn holds(file: &Path) -> bool {
+    let Err(refused) = stamp::verify(file) else { return true };
+    if let Some(said) = refused.said {
+        eprintln!("{said}");
+    }
+    false
+}
+
+/// Why the stamp of the suite's Rust tests voids its run, if it does: it does not hold, a governor
+/// or power line that changed during the tests among the reasons, or its governor is not the
+/// suite's. The suite's own stamp reads the machine at the run's ends alone, so a governor that
+/// changed and changed back during the tests shows in this one only.
+fn tests_void(file: &Path) -> Result<Option<String>, Exit> {
+    if !holds(file) {
+        return Ok(Some("its Rust tests' stamp does not hold".into()));
+    }
+    let governor = stamp::part(&file.to_string_lossy(), "governor")?;
+    Ok(Measurement::Suite.wrong_governor(&governor).map(|why| format!("{why} in its Rust tests' stamp")))
 }
 
 /// Why a run whose stamp has ended is void, each reason in turn, none when it counts; it says the
-/// share and the governor it judged by. Void when the stamp does not hold (`stamp::verify` refuses an
-/// unknown governor or power line, one that changed during the run among them), or other processes'
-/// share passed the limit (`quiet`); and, on a measured run only, when its governor is not powersave
-/// (`powersave`). The reference machine must also have started on the budget's power settings.
+/// share and the governor it judged by. Void when the stamp does not hold (`stamp::verify` refuses
+/// an unknown governor or power line, one that changed during the run among them), or other
+/// processes' share passed the limit (`quiet`); and, on a measured run only, when its governor is
+/// not the one its kind needs (`Measurement::wrong_governor`). The reference machine must also have
+/// started on the budget's power settings.
 fn why_void(file: &Path, limit: f64, measurement: Measurement, out: &mut dyn Write) -> Result<Vec<String>, Exit> {
-    if let Err(refused) = stamp::verify(file) {
-        if let Some(said) = refused.said {
-            eprintln!("{said}");
-        }
+    if !holds(file) {
         return Ok(vec!["its stamp does not hold".into()]);
     }
     let mut why = Vec::new();
@@ -128,9 +160,7 @@ fn why_void(file: &Path, limit: f64, measurement: Measurement, out: &mut dyn Wri
     }
     let governor = stamp::part(&file.to_string_lossy(), "governor")?;
     writeln!(out, "governor {governor}")?;
-    if measurement != Measurement::Unlocked && !powersave(&governor) {
-        why.push("its CPU governor is not powersave".into());
-    }
+    why.extend(measurement.wrong_governor(&governor));
     if measurement == Measurement::Reference {
         let power = stamp::part(&file.to_string_lossy(), "power")?;
         writeln!(out, "power {power}")?;
@@ -342,13 +372,25 @@ pub fn logs_hold(logs: &Path, run: &str) -> Done {
     crate::trial::hold(logs)
 }
 
+/// Says what a run took when no limit is set for it, so that it neither passes nor fails for it.
+fn took_unlimited(what: &str, spent: u64, out: &mut dyn Write) -> Done {
+    Ok(writeln!(
+        out,
+        "{what} took {spent} s; no limit is set for a run on performance, so it neither passes nor fails for its time"
+    )?)
+}
+
 /// What a run's judgement weighs.
 pub struct Judge<'a> {
     pub what: &'a str,
-    /// `(limit, spent)` in seconds when the run is held to a single time budget; `None` when only
-    /// the measurement's void conditions are judged (e.g. `suite-measure.sh --harness-build`).
-    pub budget: Option<(u64, u64)>,
+    /// `(limit, spent)` in seconds when the run's time is reported, `limit` being `None` while none
+    /// is set; `None` when only the measurement's void conditions are judged (e.g.
+    /// `suite-measure.sh --harness-build`).
+    pub budget: Option<(Option<u64>, u64)>,
     pub stamp: &'a Path,
+    /// The ended stamp of the suite's Rust tests; `None` for a run that has none, one that stopped
+    /// before that stamp ended among them.
+    pub tests_stamp: Option<&'a Path>,
     /// Others' limit, in percent.
     pub others: f64,
     /// The measurement lock, empty when the host names none.
@@ -359,31 +401,35 @@ pub struct Judge<'a> {
 
 /// The judgement of a run off CI on any exit but one by a signal, which is not judged; it ends
 /// with the verdict. When `budget` is `Some((limit, spent))`, only a run that held the lock
-/// exclusively is measured: an unmeasured pass says on one line that its time is not judged and
-/// how to have it judged, and an unmeasured failure leaves its exit to its tests. When `budget` is
-/// `None`, the run is always a measured run and missing the exclusive lock voids it. A measured
-/// run counts when its stamp holds, keeps to `powersave` and keeps to `quiet` (`why_void`); it
-/// then fails as its tests did, saying that its failure counts, or passes (and checks `budget`, if
-/// any). One that misses any is void, a failed one too, whose failure is then not judged. The lock
-/// is checked here, not read from the stamp, as only the run's own process tree can tell who holds
-/// it.
+/// exclusively is measured: an unmeasured pass says what it took, and on one line that its time is
+/// not judged and how to have it counted, and an unmeasured failure leaves its exit to its tests.
+/// When `budget` is `None`, the run is always a measured run and missing the exclusive lock voids
+/// it. A measured run counts when its stamp holds, keeps to the suite's governor (`Measurement`)
+/// and keeps to `quiet` (`why_void`), and the stamp of its Rust tests, if given, holds and names
+/// that governor too (`tests_void`); it then fails as its tests did, saying that its failure
+/// counts, or passes (and checks the limit, if one is set). One that misses any is void, a failed
+/// one too, whose failure is then not judged. The lock is checked here, not read from the stamp, as
+/// only the run's own process tree can tell who holds it.
 pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
-    let Judge { what, budget, stamp, others, lock, status } = *judge;
+    let Judge { what, budget, stamp, tests_stamp, others, lock, status } = *judge;
     let failed = if status == 0 { Ok(()) } else { Err(Exit::status(status)) };
     if let Some((limit, spent)) = budget {
         if status == 0 {
-            took(what, spent, limit, out)?;
+            match limit {
+                Some(limit) => took(what, spent, limit, out)?,
+                None => took_unlimited(what, spent, out)?,
+            }
             if lock.is_empty() {
                 writeln!(
                     out,
-                    "time not judged: not run under a measurement lock exclusively, as MORK_MEASURE_LOCK names none on this host; for a judged run: name it in the host's mise config, then mise run test --measured"
+                    "time not judged: not run under a measurement lock exclusively, as MORK_MEASURE_LOCK names none on this host; for a counted run: name it in the host's mise config, then mise run test --measured"
                 )?;
                 return Ok(());
             }
             if !lock::measured(lock) {
                 writeln!(
                     out,
-                    "time not judged: not run under {lock} exclusively; for a judged run: mise run test --measured"
+                    "time not judged: not run under {lock} exclusively; for a counted run: mise run test --measured"
                 )?;
                 return Ok(());
             }
@@ -402,7 +448,10 @@ pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
         return Err(void(out, what, &why));
     }
     writeln!(out, "the run held {lock} exclusively")?;
-    let why = why_void(stamp, others, Measurement::Suite, out)?;
+    let mut why = why_void(stamp, others, Measurement::Suite, out)?;
+    if let Some(tests) = tests_stamp {
+        why.extend(tests_void(tests)?);
+    }
     if !why.is_empty() {
         let mut why = why.join("; ");
         if status != 0 {
@@ -415,15 +464,15 @@ pub fn judge(judge: &Judge, out: &mut dyn Write) -> Done {
         return failed;
     }
     match budget {
-        Some((limit, spent)) => over(what, spent, limit),
-        None => Ok(()),
+        Some((Some(limit), spent)) => over(what, spent, limit),
+        Some((None, _)) | None => Ok(()),
     }
 }
 
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
-    use crate::machine::{self, NOT_POWERSAVE, ticks_f64};
+    use crate::machine::{self, ticks_f64};
     use crate::stamp::tests::{begun, good, with, work};
     use crate::sys;
     use std::fs;
@@ -436,10 +485,18 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_governor_rule_takes_plain_powersave_alone() {
-        assert!(powersave("powersave"));
-        assert!(!powersave(&format!("performance{NOT_POWERSAVE}")));
-        assert!(!powersave(&format!("none, the kernel scales no core's clock{NOT_POWERSAVE}")));
+    fn each_kind_of_run_counts_on_its_own_governor_alone() {
+        use Measurement::*;
+        let others = ["none, the kernel scales no core's clock", "mixed (2 performance, 1 powersave cores)"];
+        for (kind, needed, other) in [(Suite, "performance", "powersave"), (Reference, "powersave", "performance")] {
+            assert_eq!(kind.wrong_governor(needed), None, "{kind:?}");
+            for found in [other].iter().chain(&others) {
+                let why = format!("its CPU governor is not {needed}");
+                assert_eq!(kind.wrong_governor(found), Some(why), "{kind:?} on {found}");
+            }
+        }
+        assert_eq!(Unlocked.wrong_governor("performance"), None);
+        assert_eq!(Unlocked.wrong_governor("powersave"), None);
     }
 
     /// A good stamp with its governor and its ticks set: 8 threads over 50 s, so that other
@@ -493,7 +550,8 @@ pub(crate) mod tests {
         let (lock, _held) = held_lock(&folder, hold);
         let lock = if named { lock.to_string_lossy().into_owned() } else { String::new() };
         let mut said = Vec::new();
-        let judge = Judge { what: "the run", budget: Some((120, spent)), stamp, others: 7.0, lock: &lock, status };
+        let budget = Some((Some(120), spent));
+        let judge = Judge { what: "the run", budget, stamp, tests_stamp: None, others: 7.0, lock: &lock, status };
         let exited = judge_exit(super::judge(&judge, &mut said));
         let said = String::from_utf8(said).unwrap();
         let want = match verdict {
@@ -535,15 +593,14 @@ pub(crate) mod tests {
     fn the_suite_judges_a_measured_run_and_leaves_any_other_to_its_tests() {
         use {Hold::*, Verdict::*};
         let work = work("judge");
-        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
+        let counts = judged_stamp(&work, "counts.stamp", "performance", 6.8);
         // The suite's measuring host need not describe laptop power settings.
         let desktop = with(&fs::read_to_string(&counts).unwrap(), "power", &["power profile none, no mains described"]);
         fs::write(&counts, desktop).unwrap();
         // 7.04 %, which reads 7.0 once rounded: the share is judged before it is rounded.
-        let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
-        let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
-        let none =
-            judged_stamp(&work, "none.stamp", &format!("none, the kernel scales no core's clock{NOT_POWERSAVE}"), 6.8);
+        let busy = judged_stamp(&work, "busy.stamp", "performance", 28.16);
+        let powersave = judged_stamp(&work, "powersave.stamp", "powersave", 6.8);
+        let none = judged_stamp(&work, "none.stamp", "none, the kernel scales no core's clock", 6.8);
         let unknown_governor = work.join("unknown-governor.stamp");
         fs::write(&unknown_governor, with(&good(), "governor", &["governor unknown: 1 of 8 cores name none"])).unwrap();
         let unknown_power = work.join("unknown-power.stamp");
@@ -556,7 +613,8 @@ pub(crate) mod tests {
         judged(&Fail, "counts over its time", 130, 0, &counts, &Exclusive, true);
         judged(&Void, "beside busy others", 100, 0, &busy, &Exclusive, true);
         judged(&Void, "beside busy others over its time", 130, 0, &busy, &Exclusive, true);
-        judged(&Void, "off powersave", 100, 0, &performance, &Exclusive, true);
+        judged(&Void, "off performance", 100, 0, &powersave, &Exclusive, true);
+        judged(&Void, "off performance over its time", 130, 0, &powersave, &Exclusive, true);
         judged(&Void, "scaling no core's clock", 100, 0, &none, &Exclusive, true);
         judged(&Void, "whose stamp does not hold", 100, 0, &unknown_governor, &Exclusive, true);
         judged(&Void, "whose power is unknown", 100, 0, &unknown_power, &Exclusive, true);
@@ -567,22 +625,22 @@ pub(crate) mod tests {
         // one where it does not is void.
         judged(&Fail, "counts whose tests failed", 60, 100, &counts, &Exclusive, true);
         judged(&Void, "beside busy others whose tests failed", 60, 100, &busy, &Exclusive, true);
-        judged(&Void, "off powersave whose tests failed", 60, 100, &performance, &Exclusive, true);
+        judged(&Void, "off performance whose tests failed", 60, 100, &powersave, &Exclusive, true);
         judged(&Unjudged, "not holding the lock whose tests failed", 60, 100, &busy, &None, true);
     }
 
     #[test]
     fn a_measured_run_without_a_single_budget_is_judged_for_void_conditions_alone() {
         let work = work("judge-no-budget");
-        let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
-        let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
-        let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
+        let counts = judged_stamp(&work, "counts.stamp", "performance", 6.8);
+        let busy = judged_stamp(&work, "busy.stamp", "performance", 28.16);
+        let powersave = judged_stamp(&work, "powersave.stamp", "powersave", 6.8);
         let unknown_power = unknown_power(&work);
         let (lock, file) = held_lock(&work, &Hold::Exclusive);
         let lock_str = lock.to_string_lossy().into_owned();
         let run = |stamp: &Path, lock: &str, status: u8| -> (u8, String) {
             let mut said = Vec::new();
-            let j = Judge { what: "harness build", budget: None, stamp, others: 7.0, lock, status };
+            let j = Judge { what: "harness build", budget: None, stamp, tests_stamp: None, others: 7.0, lock, status };
             let code = judge_exit(super::judge(&j, &mut said));
             (code, String::from_utf8(said).unwrap())
         };
@@ -591,13 +649,72 @@ pub(crate) mod tests {
         assert!(!said.contains("s budget"), "no budget line expected: {said}");
         assert!(said.contains("the run held "), "{said}");
         assert_eq!(run(&busy, &lock_str, 0).0, VOID, "busy host is void");
-        assert_eq!(run(&performance, &lock_str, 0).0, VOID, "non-powersave is void");
+        assert_eq!(run(&powersave, &lock_str, 0).0, VOID, "off performance is void");
         assert_eq!(run(&unknown_power, &lock_str, 0).0, VOID, "changed power/governor is void");
         assert_eq!(run(&counts, &lock_str, 101).0, 101, "quiet failure keeps its exit");
         assert_eq!(run(&busy, &lock_str, 101).0, VOID, "busy failure is void");
         file.unlock().unwrap();
         assert_eq!(run(&counts, &lock_str, 0).0, VOID, "missing exclusive lock is void");
         assert_eq!(run(&counts, "", 0).0, VOID, "empty lock is void");
+    }
+
+    /// With no limit set the suite's counted run says its time and says no limit is set, neither
+    /// passing nor failing for it, whatever the time; its failures and voids are as with a limit.
+    #[test]
+    fn a_suite_run_with_no_limit_reports_its_time_and_is_not_judged_by_it() {
+        let work = work("judge-no-limit");
+        let counts = judged_stamp(&work, "counts.stamp", "performance", 6.8);
+        let powersave = judged_stamp(&work, "powersave.stamp", "powersave", 6.8);
+        let (lock, _held) = held_lock(&work, &Hold::Exclusive);
+        let lock = lock.to_string_lossy().into_owned();
+        let run = |stamp: &Path, lock: &str, status: u8| -> (u8, String) {
+            let mut said = Vec::new();
+            let budget = Some((None, 9999));
+            let judge = Judge { what: "the run", budget, stamp, tests_stamp: None, others: 7.0, lock, status };
+            let code = judge_exit(super::judge(&judge, &mut said));
+            (code, String::from_utf8(said).unwrap())
+        };
+        let unlimited = "the run took 9999 s; no limit is set for a run on performance, so it neither passes nor fails for its time";
+        let (code, said) = run(&counts, &lock, 0);
+        assert_eq!(code, 0, "{said}");
+        assert!(said.lines().any(|line| line == unlimited), "{said}");
+        assert!(!said.contains("budget"), "no limit was named: {said}");
+        let (code, said) = run(&counts, "", 0);
+        assert_eq!(code, 0, "{said}");
+        assert!(said.contains("time not judged: ") && said.lines().any(|line| line == unlimited), "{said}");
+        assert_eq!(run(&counts, &lock, 101).0, 101, "a counted failure keeps its exit");
+        assert_eq!(run(&powersave, &lock, 0).0, VOID, "off performance is void with no limit too");
+    }
+
+    #[test]
+    fn a_suite_run_is_judged_by_the_stamp_of_its_rust_tests_beside_its_own() {
+        let work = work("judge-tests-stamp");
+        let counts = judged_stamp(&work, "counts.stamp", "performance", 6.8);
+        let powersave = judged_stamp(&work, "powersave.stamp", "powersave", 6.8);
+        let changed = work.join("changed.stamp");
+        let line = "governor unknown: it changed during the run, from 'performance' to 'powersave'";
+        fs::write(&changed, with(&good(), "governor", &[line])).unwrap();
+        let (lock, _held) = held_lock(&work, &Hold::Exclusive);
+        let lock = lock.to_string_lossy().into_owned();
+        let run = |tests: Option<&Path>, lock: &str, status: u8| -> (u8, String) {
+            let mut said = Vec::new();
+            let budget = Some((None, 100));
+            let judge =
+                Judge { what: "the run", budget, stamp: &counts, tests_stamp: tests, others: 7.0, lock, status };
+            let code = judge_exit(super::judge(&judge, &mut said));
+            (code, String::from_utf8(said).unwrap())
+        };
+        assert_eq!(run(None, &lock, 0).0, 0, "no stamp of the tests");
+        assert_eq!(run(Some(&counts), &lock, 0).0, 0, "a stamp of the tests that holds");
+        for status in [0, 101] {
+            let (code, said) = run(Some(&changed), &lock, status);
+            assert_eq!(code, VOID, "{said}");
+            assert!(said.contains("is void, neither pass nor fail: its Rust tests' stamp does not hold"), "{said}");
+            let (code, said) = run(Some(&powersave), &lock, status);
+            assert_eq!(code, VOID, "{said}");
+            assert!(said.contains("its CPU governor is not performance in its Rust tests' stamp"), "{said}");
+            assert_eq!(run(Some(&changed), "", status).0, status, "an unmeasured run is its tests' alone");
+        }
     }
 
     fn unknown_power(folder: &Path) -> std::path::PathBuf {
@@ -665,7 +782,7 @@ pub(crate) mod tests {
         let work = work("run-verdict");
         let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
         let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
-        let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
+        let performance = judged_stamp(&work, "performance.stamp", "performance", 6.8);
         let unknown_power = unknown_power(&work);
         let (lock, file) = held_lock(&work, &Hold::None);
         let lock = lock.to_string_lossy();
@@ -729,7 +846,7 @@ pub(crate) mod tests {
         let work = work("view-capped");
         let counts = judged_stamp(&work, "counts.stamp", "powersave", 6.8);
         let busy = judged_stamp(&work, "busy.stamp", "powersave", 28.16);
-        let performance = judged_stamp(&work, "performance.stamp", &format!("performance{NOT_POWERSAVE}"), 6.8);
+        let performance = judged_stamp(&work, "performance.stamp", "performance", 6.8);
         let unknown_power = unknown_power(&work);
         let (lock, file) = held_lock(&work, &Hold::Exclusive);
         let lock = lock.to_string_lossy();
