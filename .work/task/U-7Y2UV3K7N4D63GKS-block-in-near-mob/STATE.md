@@ -1,0 +1,58 @@
+---
+phase: execute
+parent: U-BG2G5L2AFA3Y5FQD
+owner:
+  - BR
+  - claude
+created: 2026-12-23
+success_criteria:
+  - A mob near a player with a block laid in its body stays where it is until the block is dug out, and then goes on, as a far one does
+  - 'No mob is held by ground it only touches: the hunts, the pack courses and the replay give what they gave before'
+---
+
+# task/block-in-near-mob
+
+## Purpose
+A block laid in a zombie's body near a player holds it, as it holds a far one, so an admin's wall is not walked or fallen through.
+
+## Scope
+In: the server's step of a mob in the full tier.
+Out: players. The question was put about zombies, and a player's step is predicted; how a player with a block laid in them moves stays as it is.
+
+## Context & constraints
+- The owner, 2026-12-23 (sheet drive-calls/2026-12-23-walk-and-bash, block-in-near-zombie = both-stuck): "Near ones get stuck too. The same rule everywhere, and the one you chose."
+- A far mob asks `overlaps_solid` (server/src/sim/reduced.rs) and stays; its test is in sim/reduced/walking.rs. So this is built on task/spacing, which holds that work.
+- A kind that flies through blocks is not held.
+
+### Origin
+Promoted from backlog: B-WZTPHG4NU3XVWWA3 A body near a player with a block laid in it walks or falls out of the block
+
+### Why
+A step stops a body only at the faces it newly enters, so one that already overlaps a solid voxel goes through it: the coder of slice/tiers saw a full-tier mob with a block laid in it fall some 3 m through it, and another walk out of it sideways. The owner was told on 2026-12-23 that a near zombie is stuck there today, and answered that a far one be stuck until dug out on that footing (sheet reduced-tier/far-zombies, block-in-body). So near and far mobs differ, and a mob can pass a wall that an admin builds over it.
+
+### Done-when
+<!-- Optional. Write one observable outcome per line, starting each with "- ". -->
+
+### Notes
+- core/src/movement.rs (`slide_stopped_by`, shared by players and mobs). Only the desk can lay a block in a body: a player's build is refused there.
+- The owner's call: near ones stuck as far ones are, or far ones let out as near ones are. Players share the step, so a change there touches prediction.
+- A mob already in a block as it goes from the full tier to the reduced one in the air falls on, as in the full tier.
+- Seen by a probe at e1195fcf (task/tiers-walk) that was not kept.
+- held: the owner says whether a block laid in a near body holds it
+- Asked on the sheet drive-calls/2026-12-23-walk-and-bash (block-in-near-zombie).
+- The owner, 2026-12-23 (block-in-near-zombie = both-stuck): near ones get stuck too, the same rule everywhere.
+
+
+## Next
+A coder builds it on task/block-in-near-mob, from task/spacing.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
