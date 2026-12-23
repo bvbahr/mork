@@ -245,7 +245,10 @@ impl Field {
 
     /// The y of the column's highest solid voxel, as generated.
     pub fn surface(&self, x: i32, z: i32) -> i32 {
-        let mut y = self.relief(f64::from(x) + 0.5, f64::from(z) + 0.5).ceil() as i32 + 3;
+        // What is levelled may stand above the relief.
+        let land = self.relief(f64::from(x) + 0.5, f64::from(z) + 0.5);
+        let high = self.flats.iter().flat_map(|f| f.height).fold(land, f64::max);
+        let mut y = high.ceil() as i32 + 3;
         while !self.filled([x, y, z]) {
             y -= 1;
         }

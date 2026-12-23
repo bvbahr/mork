@@ -47,9 +47,9 @@ fn clear(field: &Field, low: Place, high: Place, acts: &mut Vec<Act>) {
     }
 }
 
-/// A pit of 2.5 by 2 metres, two metres deep at its lower rim.
+/// A pit of 3.5 by 3 metres, two metres deep.
 fn pit(field: &Field, acts: &mut Vec<Act>) {
-    clear(field, [96, -24, 372], [100, -12, 375], acts);
+    clear(field, [95, -23, 371], [101, -12, 376], acts);
 }
 
 /// Steps three voxels wide up a hillside of some 40 degrees: each tread a voxel deep and a voxel high.
@@ -115,7 +115,8 @@ fn corners(field: &Field, acts: &mut Vec<Act>) {
     acts.extend(under.into_iter().filter(|&v| field.filled(v) && !skin.contains(&v)).map(Act::Dig));
 }
 
-/// The stage's plainest sliver on the ground below it, beside a voxel of the ground at its own height, and that one.
+/// The plainest sliver near the stand that the ground below it owns, beside a voxel of the ground at its own height,
+/// and that one.
 pub fn lone(field: &Field) -> Option<(Place, Place)> {
     let mut best: Option<(f64, Place, Place)> = None;
     for (x, z) in (166..178).flat_map(|x| (358..372).map(move |z| (x, z))) {
@@ -123,7 +124,8 @@ pub fn lone(field: &Field) -> Option<(Place, Place)> {
         if !field.sliver(v) || field.owner(v) != add(v, [0, -1, 0]) {
             continue;
         }
-        for side in [[-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]] {
+        // The sun stands toward -x, so there the dug side is seen in its light.
+        for side in [[-1, 0, 0]] {
             let n = add(v, side);
             if !field.filled(n) || field.filled(add(n, UP)) {
                 continue;
@@ -151,7 +153,7 @@ pub fn lone(field: &Field) -> Option<(Place, Place)> {
 
 /// The skin of a slope, one voxel thick and three by three wide, and all that is dug from under it and round it.
 pub fn hanging(field: &Field) -> (Vec<Place>, Vec<Place>) {
-    let (x0, z0) = (180, 352);
+    let (x0, z0) = (203, 342);
     let skin: Vec<Place> = (x0..x0 + 3)
         .flat_map(|x| (z0..z0 + 3).map(move |z| (x, z)))
         .map(|(x, z)| [x, field.surface(x, z), z])

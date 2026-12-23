@@ -16,6 +16,7 @@ use crate::world::worldgen::{MorkShape, MorkWorldgen, building_at};
 pub mod drawn;
 pub mod field;
 pub mod paint;
+pub mod ramps;
 pub mod rules;
 pub mod scenes;
 pub mod shape;

@@ -1,7 +1,8 @@
 //! The stage as the client takes it: its triangles, the ground map's columns, and where a figure stands.
 
 use super::field::{BUMPS, CELL, Field, PUSH, STAGE_LOW, STAGE_SIZE};
-use super::paint::{EARTH, EARTH_LEVEL, ROCK, TURF, TURF_LEVEL, column, drift, hash_at, hashed, paint, tone_of, unit};
+use super::paint::{EARTH, EARTH_LEVEL, ROCK, Sky, TURF, TURF_LEVEL, drift, hash_at, hashed, paint, tone_of, unit};
+use super::ramps::ramped;
 use super::rules::Mark;
 use super::shape::{Point, Shape, cross, long, sub};
 use super::{Place, World, scenes, stage};
@@ -14,6 +15,8 @@ const PAST: u32 = 1 << 16;
 /// The land drawn past the stage's rim, for the eye alone: how far, and its cells, in voxels.
 const FAR: i32 = 512;
 const WIDE: i32 = 8;
+/// The side of a patch by which a place's triangles are found, in voxels.
+const PATCH: i32 = 4;
 
 /// By the ground map's order, each column at its place round the map's side.
 #[derive(Default)]
@@ -26,12 +29,15 @@ pub struct Drawn {
     pub grown: Vec<u8>,
     /// How the top's four corners lie from its low corner, as the tufts read them.
     pub moved: Vec<[u32; 4]>,
-    sky: Option<super::paint::Sky>,
+    sky: Option<Sky>,
+    /// The triangles over each patch of `PATCH` columns a side, by the triangle's number.
+    over: Vec<Vec<u32>>,
 }
 
 impl Drawn {
-    /// `options` are words: `plain` for the untouched ground, `rough` for rough-hewn cuts, and `push=` and `bumps=`
-    /// for another throw of the noise and another share of the small bumps.
+    /// `options` are words: `plain` for the untouched ground, `rough` for rough-hewn cuts, `ramps` for the same voxels
+    /// as blocks with ramps, and `push=` and `bumps=` for another throw of the noise and another share of the small
+    /// bumps.
     pub fn new(options: &str) -> Self {
         let has = |word: &str| options.split_whitespace().any(|o| o == word);
         let value = |name: &str| options.split_whitespace().find_map(|o| o.strip_prefix(name)?.parse::<f64>().ok());
@@ -45,50 +51,64 @@ impl Drawn {
             stage()
         };
         let shape = Shape::new(world, if has("rough") { ROUGH } else { 0.0 });
-        let painted = paint(&world.field, &shape);
         let sides = (STAGE_SIZE[0] * STAGE_SIZE[2]) as usize;
-        let mut out = Self {
-            corners: painted.corners,
-            heights: vec![0.0; sides],
-            grown: vec![255; sides],
-            moved: vec![[0; 4]; sides],
-            sky: None,
+        let mut out =
+            Self { heights: vec![0.0; sides], grown: vec![255; sides], moved: vec![[0; 4]; sides], ..Self::default() };
+        // By column, the drawn height at its middle and at its corners 00, 01, 10 and 11 by (x, z).
+        let tops: Vec<(f64, [f64; 4])>;
+        let (grown, sky) = if has("ramps") {
+            let ramped = ramped(world, &shape);
+            (out.corners, tops) = (ramped.corners, ramped.tops);
+            (ramped.grown, ramped.sky)
+        } else {
+            let painted = paint(&world.field, &shape);
+            out.corners = painted.corners;
+            tops = columns(world, &shape, &painted.sky);
+            (painted.grown, painted.sky)
         };
-        for dz in 0..STAGE_SIZE[2] {
-            for dx in 0..STAGE_SIZE[0] {
-                let (x, z) = (dx + STAGE_LOW[0], dz + STAGE_LOW[2]);
-                let (at, own) = (((z & 511) * 512 + (x & 511)) as usize, column(x, z));
-                let top = painted.sky.top([x, 0, z]);
-                let middle = [f64::from(x) + 0.5, f64::from(z) + 0.5];
-                out.heights[at] = match shape.marks.get(&[x, top, z]) {
-                    Some(Mark::Whole(_)) => f64::from(top) + 1.0,
-                    _ => surface(&world.field, middle, f64::from(top) + 0.5),
-                } as f32;
-                let made = painted.grown[own];
-                out.grown[at] = made;
-                if made == 255 {
-                    continue;
-                }
-                // The corners in the order of the map's: (z, x) 00, 10, 11, 01.
-                for (k, (cx, cz)) in [(0, 0), (0, 1), (1, 1), (1, 0)].into_iter().enumerate() {
-                    let corner = [f64::from(x + cx), f64::from(z + cz)];
-                    let from = f64::from(top) - 3.0;
-                    let up = surface(&world.field, corner, from) - f64::from(out.heights[at]);
-                    let up = (up * 128.0).round().clamp(-511.0, 511.0) as i32 as u32 & 1023;
-                    let bit = if k % 2 == 0 { made & 1 } else { made >> 1 };
-                    out.moved[at][k] = up << 10 | u32::from(bit) << 31;
-                }
+        for (own, (height, around)) in tops.into_iter().enumerate() {
+            let (x, z) = (own as i32 % STAGE_SIZE[0] + STAGE_LOW[0], own as i32 / STAGE_SIZE[0] + STAGE_LOW[2]);
+            let at = ((z & 511) * 512 + (x & 511)) as usize;
+            let made = grown[own];
+            out.heights[at] = height as f32;
+            out.grown[at] = made;
+            // The corners in the order of the map's: (z, x) 00, 10, 11, 01.
+            for (k, c) in [0, 1, 3, 2].into_iter().enumerate() {
+                let up = ((around[c] - height) * 128.0).round().clamp(-511.0, 511.0) as i32 as u32 & 1023;
+                let bit = if k % 2 == 0 { made & 1 } else { made >> 1 & 1 };
+                out.moved[at][k] = up << 10 | u32::from(bit) << 31;
             }
         }
         far(&world.field, &mut out.corners);
-        out.sky = Some(painted.sky);
+        out.sky = Some(sky);
+        out.find();
         out
     }
 
-    /// The highest drawn floor at a place that is not above `from`, all in voxels.
+    /// Lists the stage's triangles by the patches they lie over.
+    fn find(&mut self) {
+        let wide = STAGE_SIZE[0] / PATCH;
+        self.over = vec![Vec::new(); (wide * wide) as usize];
+        for (i, t) in self.corners.as_chunks::<48>().0.iter().enumerate() {
+            let span = |k: usize| {
+                let of = [t[k], t[k + 16], t[k + 32]].map(|c| (c as f64 - f64::from(STAGE_LOW[k])) / f64::from(PATCH));
+                let low = of.iter().copied().fold(f64::MAX, f64::min) - 1e-3;
+                let high = of.iter().copied().fold(f64::MIN, f64::max) + 1e-3;
+                (low.floor() as i32).max(0)..=(high.floor() as i32).min(wide - 1)
+            };
+            for (z, x) in span(2).flat_map(|z| span(0).map(move |x| (z, x))) {
+                self.over[(z * wide + x) as usize].push(i as u32);
+            }
+        }
+    }
+
+    /// The highest drawn floor of the stage at a place that is not above `from`, all in voxels.
     pub fn floor(&self, x: f64, z: f64, from: f64) -> f64 {
         let mut best = f64::NEG_INFINITY;
-        for t in self.corners.as_chunks::<48>().0 {
+        let patch = |c: f64, k: usize| (c.floor() as i32 - STAGE_LOW[k]).clamp(0, STAGE_SIZE[k] - 1) / PATCH;
+        let triangles = self.corners.as_chunks::<48>().0;
+        for &i in &self.over[(patch(z, 2) * (STAGE_SIZE[0] / PATCH) + patch(x, 0)) as usize] {
+            let t = &triangles[i as usize];
             let p = [0, 1, 2].map(|k| [0, 1, 2].map(|i| f64::from(t[k * 16 + i])));
             let whole = (p[1][0] - p[0][0]) * (p[2][2] - p[0][2]) - (p[2][0] - p[0][0]) * (p[1][2] - p[0][2]);
             // Seen from above, what faces up goes round this way.
@@ -112,6 +132,26 @@ impl Drawn {
     pub fn sky(&self, p: Point) -> f32 {
         self.sky.as_ref().map_or(15.0, |s| s.on(p, [0.0, 0.0, 0.0]))
     }
+}
+
+/// The facets' tops by column: the height drawn over its middle, and at its corners.
+fn columns(world: &World, shape: &Shape, sky: &Sky) -> Vec<(f64, [f64; 4])> {
+    let (sx, sz) = (STAGE_SIZE[0], STAGE_SIZE[2]);
+    (0..sz)
+        .flat_map(|z| (0..sx).map(move |x| (x + STAGE_LOW[0], z + STAGE_LOW[2])))
+        .map(|(x, z)| {
+            let top = sky.top([x, 0, z]);
+            if let Some(Mark::Whole(_)) = shape.marks.get(&[x, top, z]) {
+                return (f64::from(top) + 1.0, [f64::from(top) + 1.0; 4]);
+            }
+            let at = |dx: f64, dz: f64, from| surface(&world.field, [f64::from(x) + dx, f64::from(z) + dz], from);
+            let low = f64::from(top) - 3.0;
+            (
+                at(0.5, 0.5, f64::from(top) + 0.5),
+                [at(0.0, 0.0, low), at(0.0, 1.0, low), at(1.0, 0.0, low), at(1.0, 1.0, low)],
+            )
+        })
+        .collect()
 }
 
 /// The height the field ends at over a place, going up from `from`, which it fills.

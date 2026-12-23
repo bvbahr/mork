@@ -1,7 +1,7 @@
 // The scenes of the look study's ground trial (never merged): who stands where on the field's ground, and the places
-// each scene is photographed from. A stage is `ground:<scene>`, or `ground:<scene>-rough` for rough-hewn cuts. Beside
-// the figures' file it writes the lab's ask for the scene's pictures (`<out.bin>.ask`), named in the folder
-// LOOK_GROUND_FRAMES. LOOK_GROUND_TOOL is the built example `look_ground` of the core: it says where the drawn ground
+// each scene is photographed from. A stage is `ground:<scene>`, with `-rough` for rough-hewn cuts or `-ramps` for the
+// same ground as blocks with ramps. Beside the figures' file it writes the lab's asks for the scene's pictures
+// (`<out.bin>.<n>.ask`), which go to the folder LOOK_GROUND_FRAMES. LOOK_GROUND_TOOL is the built example `look_ground` of the core: it says where the drawn ground
 // lies, so that each foot is set down on it.
 import { execFileSync } from 'node:child_process';
 import { readFileSync, writeFileSync } from 'node:fs';
@@ -27,6 +27,26 @@ const world = ({ x, z, yaw }, [fx, , fz]) => {
   const c = Math.cos(yaw / degrees), s = Math.sin(yaw / degrees);
   return [x + c * fx + s * fz, z - s * fx + c * fz];
 };
+
+/** Moves everybody who may choose to the most level spot within a step or two: nobody stands about on a steep one. */
+function choose(people) {
+  const free = people.filter((p) => p.from === undefined && !p.still);
+  const spots = [];
+  for (let dx = -1.5; dx <= 1.5; dx += 0.25) for (let dz = -1.5; dz <= 1.5; dz += 0.25) spots.push([dx, dz]);
+  const round = [[0, 0], [0.35, 0], [-0.35, 0], [0, 0.35], [0, -0.35]];
+  const asked = free.flatMap((p) => spots.flatMap(([dx, dz]) => round.map(([ax, az]) => [p.x + dx + ax, p.z + dz + az, SKY])));
+  if (asked.length === 0) return;
+  const found = floors('square', asked);
+  free.forEach((p, i) => {
+    let best = Infinity, to;
+    spots.forEach(([dx, dz], j) => {
+      const at = (i * spots.length + j) * round.length, five = found.slice(at, at + round.length);
+      const cost = Math.max(...five) - Math.min(...five) + 0.08 * Math.hypot(dx, dz);
+      if (cost < best) [best, to] = [cost, [dx, dz]];
+    });
+    p.x += to[0]; p.z += to[1];
+  });
+}
 
 /** Bends the legs of everybody so that each foot is set on the ground under it, and gives how much each one is
     lifted from the ground under their middle. */
@@ -78,70 +98,71 @@ const { scavenger, farmHand, utilityWorker, soldier, traveller } = clothes;
 /** The scenes: `people`, whether `trees` stand about, and `shots` as [name, eye x, height, z, target x, height, z,
     degrees]: a height as text is over the ground there. The torch is the first one's, if they bear it. */
 const EYE = '+1.65';
+/** Five people about the hillside; the view from its foot, and from the slope across. */
+const hill = () => [walking(scavenger, 52, 196.4, 70, 0.3), idle(farmHand, 54.4, 192.6, -120), idle(utilityWorker, 57.4, 197.6, -100), idle(soldier, 60.6, 191.4, -80), walking(traveller, 50.4, 190.4, 60, 0.7)];
+const NEAR = [47.2, EYE, 201, 56, '+0.5', 193.6], FAR = [41.5, EYE, 203.6, 56, '+0.6', 193.6];
 export const SCENES = {
   hill: () => ({
     trees: true,
-    people: [idle(scavenger, 49.4, 195.6, -150), idle(farmHand, 51.6, 192.2, 60), walking(traveller, 55.2, 189.4, 140, 0.25), idle(utilityWorker, 59.6, 193.4, -60), idle(soldier, 63.5, 183.5, 160)],
-    shots: [
-      ['hill-near', 44, EYE, 200, 60, '+0.6', 186],
-      ['hill-feet', 46.4, '+1.1', 197.4, 50.4, '+0.35', 194.4],
-      ['hill-far', 23.5, EYE, 221, 58, '+1', 186],
-      ['hill-across', 62, EYE, 205, 50, '+0.5', 189],
-    ],
+    people: hill(),
+    shots: [['hill-near', ...NEAR], ['hill-feet', 49.6, '+0.9', 199.2, 52.6, '+0.35', 195.4], ['hill-far', ...FAR], ['hill-across', 62, EYE, 205, 50, '+0.5', 189]],
   }),
   pit: () => ({
     trees: true,
-    people: [idle(farmHand, 49.4, 187.1, 40, { from: -11 }), idle(scavenger, 47.4, 189.2, 130)],
-    shots: [['pit', 53.2, EYE, 190.6, 48.9, -10.6, 187], ['pit-over', 47.2, '+1.75', 184.4, 49.4, -11.2, 187.4]],
+    people: [idle(farmHand, 49.8, 187.0, -70, { from: -10.5 }), idle(scavenger, 51.6, 190.6, 200)],
+    shots: [['pit', 44.4, EYE, 189, 49.8, -10.4, 187], ['pit-over', 46.7, '+1.7', 184.9, 49.8, -11.2, 187.6]],
   }),
   steps: () => ({
     trees: true,
-    people: [walking(traveller, 38.75, 197.75, 0, 0.3), idle(utilityWorker, 40.8, 193.4, 200)],
-    shots: [['steps', 43.2, EYE, 191.4, 38.6, -6.4, 198.4], ['steps-near', 41.4, EYE, 196.4, 38.6, -7.0, 197.6]],
+    people: [walking(traveller, 38.75, 197.75, 0, 0.3, { still: true }), idle(utilityWorker, 36.6, 192.6, 60)],
+    shots: [['steps', 42.6, EYE, 190.6, 38.4, -6.6, 198.4], ['steps-near', 41.4, EYE, 196.4, 38.6, -7.0, 197.6]],
   }),
   tunnel: () => ({
     trees: true,
-    people: [torch(61.9, 189.6, 176, { from: -11.5 }), idle(soldier, 60.4, 180.9, 160)],
+    people: [torch(61.9, 189.6, 176, { from: -11.5 }), idle(soldier, 63.8, 179.8, 200)],
     shots: [
-      ['tunnel-out', 64.6, EYE, 175.6, 61.4, -11.2, 184],
+      ['tunnel-out', 59.8, EYE, 176.8, 61.9, -11.6, 182.6],
       ['tunnel-in', 61.5, -10.95, 184.4, 61.9, -11.5, 194],
       ['tunnel-mouth', 61.9, -10.9, 193.6, 61.7, -11.4, 183],
     ],
   }),
   build: () => ({
     trees: true,
-    people: [idle(farmHand, 54.6, 209.4, 200), idle(scavenger, 69.4, 202.6, 60), idle(soldier, 71.6, 206.0, 100), idle(traveller, 73.6, 211.6, -30)],
+    people: [idle(farmHand, 54.6, 209.4, 200), idle(scavenger, 69.4, 202.6, 60), idle(soldier, 72.4, 206.4, 100), idle(traveller, 73.6, 211.6, -30), idle(utilityWorker, 59.2, 212.6, -40)],
     shots: [
       ['wall-below', 50.8, EYE, 205.6, 56.4, -3.9, 211],
-      ['wall-above', 61.4, EYE, 215.6, 55.6, -4.6, 211],
-      ['floor-above', 62.6, EYE, 197.6, 69.8, -3.2, 203],
+      ['wall-above', 61.8, EYE, 214.4, 55.6, -4.6, 210.6],
+      ['floor-above', 62.8, EYE, 204.8, 69.8, -3.4, 202],
       ['floor-below', 76.2, EYE, 207.6, 69.2, -4.6, 202.4],
-      ['upright', 77.4, EYE, 210.4, 71.4, -8.9, 213.8],
+      ['upright', 76, EYE, 211.6, 71.2, -8.9, 213.8, 55],
     ],
   }),
   cave: () => ({
     trees: true,
-    people: [torch(33.6, 206.4, 170, { from: -8 }), idle(traveller, 34.8, 193.6, 200)],
+    people: [torch(33.6, 206.4, 170, { from: -8 }), idle(traveller, 32.6, 194.4, 20), idle(soldier, 75.4, 220.4, -100)],
     shots: [
-      ['cave-mouth', 37.4, EYE, 187.4, 33.2, -7.4, 199],
+      ['cave-mouth', 34.6, EYE, 188.6, 33.2, -7.2, 199],
       ['cave-inside', 34.2, -8.2, 211, 33, -8.4, 197],
       ['overhang', 82.4, EYE, 217.6, 73.4, -12, 222],
     ],
   }),
   corners: () => ({
-    people: [idle(scavenger, 80.05, 173.6, 10), idle(farmHand, 92.6, 178.2, -160)],
+    people: [idle(scavenger, 80.05, 173.6, -60), idle(farmHand, 100.4, 174.6, -160), idle(utilityWorker, SLIVER[0] / 2 + 1.7, SLIVER[2] / 2 - 0.6, -110)],
     shots: [
-      ['corner-tops', 80, EYE, 180.2, 80, -5.0, 174.6],
-      ['corner-above', 77.75, -4.0, 177.4, 77.75, -4.9, 174.75, 40],
-      ['corner-below', 82.25, -4.0, 177.4, 82.25, -5.1, 174.75, 40],
-      ['corner-skin', 94.2, EYE, 180.4, 90.75, -7.7, 176.75, 45],
+      ['corner-tops', 74.6, EYE, 178, 80, -5.2, 174.6],
+      ['corner-above', 75.7, -4.0, 176.7, 77.75, -4.9, 174.75, 40],
+      ['corner-below', 80.2, -4.0, 176.7, 82.25, -5.1, 174.75, 40],
+      ['corner-sliver', SLIVER[0] / 2 - 1.3, '+1.65', SLIVER[2] / 2 - 0.9, SLIVER[0] / 2, SLIVER[1] / 2, SLIVER[2] / 2 + 0.25, 40],
+      ['corner-skin', 98.4, EYE, 169.4, 102, -6.9, 171.6, 55],
     ],
   }),
   walkable: () => ({
-    people: [idle(scavenger, 49.4, 195.6, -150), idle(farmHand, 51.6, 192.2, 60), idle(soldier, 63.5, 183.5, 160)],
-    shots: [40, 50, 60].map((limit) => ({ tune: `walk=${limit}`, shots: [[`walkable-${limit}`, 23.5, EYE, 221, 58, '+1', 186], [`walkable-${limit}-near`, 44, EYE, 200, 60, '+0.6', 186]] })).flat(),
+    people: hill(),
+    shots: [40, 50, 60].map((limit) => ({ tune: `walk=${limit}`, shots: [[`walkable-${limit}`, ...FAR], [`walkable-${limit}-near`, ...NEAR]] })),
   }),
 };
+/** The lone sliver's voxel, as the tool prints it. */
+const SLIVER = [176, -12, 365];
 
 /** The walk: a figure for each frame, from the tool's path. */
 const WALK = { from: [52, 208.25], step: 0.14, frames: 236, limit: 50 };
@@ -179,9 +200,10 @@ function dressing({ models: m, stages: { day } }) {
 
 export function ground(name, figures) {
   const [scene, cut] = name.split('-');
-  const options = cut === 'rough' ? 'rough' : 'square';
+  const options = cut ?? 'square';
   const { people, shots, trees, one } = scene === 'walk' ? walk() : SCENES[scene]();
   stance(pose('Idle_Loop', 0));
+  if (one === undefined) choose(people);
   settle(people, options);
   const made = new Map();
   const mesh = (p) => {
@@ -189,6 +211,7 @@ export function ground(name, figures) {
     if (one && !made.has(p.build)) made.set(p.build, make());
     return one ? made.get(p.build) : make();
   };
+  if (one === undefined) console.log(people.map((p) => `${p.x} ${p.z}`).join(', '));
   const show = people.map((p) => [mesh(p), stance(p.rows), p.x, p.z, p.yaw, p.lift, p.from]);
   const all = trees ? figures() : undefined;
   if (all !== undefined) {
@@ -196,7 +219,7 @@ export function ground(name, figures) {
     const rest = 0;
     show.push(...dressing(all).map(([m, , ...place]) => [m, rest, ...place]));
   }
-  const out = process.argv[3], end = cut === 'rough' ? '-rough' : '';
+  const out = process.argv[3], end = cut === undefined ? '' : `-${cut}`;
   const lines = [`parts ${PARTS}`, `figures ${out}`, `field ${options}`, 'wait 700'];
   const asks = (Array.isArray(shots[0]) ? [{ shots }] : shots).flatMap(({ shots: of, only, tune }) => of.map((shot) => ({ shot, only, tune: tune ?? '' })));
   // The lab takes 32 shots an ask, and one tune.

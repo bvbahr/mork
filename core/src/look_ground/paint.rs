@@ -146,13 +146,44 @@ pub fn coats(field: &Field, shape: &Shape) -> Vec<Coat> {
 }
 
 /// The coat of a face that a cut laid bare: earth in the ground's upper voxels and rock under them, flat to a voxel's
-/// face.
-fn cut_coat(field: &Field, solid: Place, side: Place) -> Coat {
+/// face, its tone by broad patches as the ground's is.
+pub(super) fn cut_coat(field: &Field, solid: Place, side: Place) -> Coat {
     let made = if field.coat(solid) < 2 { EARTH } else { ROCK };
     let h = hashed(hash_at(solid).wrapping_add((side[0] + 3 * side[1] + 9 * side[2] + 13) as u32 * 7919));
     let own = unit(hashed(h.wrapping_add(11)));
-    let near = if own < 0.4 { 0 } else { 1 + u8::from(own > 0.88) };
-    Coat { made, near, off: near.min(1), by: [unit(h) * 2.0 - 1.0, unit(hashed(h.wrapping_add(5))) * 2.0 - 1.0] }
+    let [x, y, z] = solid.map(|c| c.rem_euclid(512) as f32);
+    let broad = drift(x / 14.0 + y / 11.0, z / 14.0 + y / 11.0 + 9.0);
+    let by = [unit(h) - 0.5, unit(hashed(h.wrapping_add(5))) - 0.5];
+    let tone = |own_share: f32| tone_of(made, broad + own_share * (own - broad));
+    Coat { made, near: tone(0.3), off: tone(0.1), by }
+}
+
+/// The coats of the untouched ground, found by the voxel under them.
+pub(super) struct Tops<'a> {
+    shape: &'a Shape,
+    pub coats: Vec<Coat>,
+    by_cell: HashMap<Place, Vec<u32>>,
+}
+
+impl<'a> Tops<'a> {
+    pub fn new(field: &Field, shape: &'a Shape) -> Self {
+        let mut by_cell: HashMap<Place, Vec<u32>> = HashMap::new();
+        for (i, f) in shape.facets.iter().enumerate() {
+            by_cell.entry(f.cell).or_default().push(i as u32);
+        }
+        Self { shape, coats: coats(field, shape), by_cell }
+    }
+
+    /// The coat of the facet nearest over a voxel, which its whole cube wears on top.
+    pub fn over(&self, v: Place) -> Option<Coat> {
+        let top = [f64::from(v[0]) + 0.5, f64::from(v[1]) + 1.0, f64::from(v[2]) + 0.5];
+        let cell = v.map(|c| c.div_euclid(CELL));
+        let far = |i: u32| long(sub(self.shape.facets[i as usize].middle, top));
+        (-1..=1)
+            .flat_map(|y| self.by_cell.get(&add(cell, [0, y, 0])).into_iter().flatten())
+            .min_by(|&&a, &&b| far(a).total_cmp(&far(b)))
+            .map(|&i| self.coats[i as usize])
+    }
 }
 
 /// The sky's light over the stage's voxels: 15 above each column's topmost opaque voxel, and one less for each open
@@ -292,78 +323,87 @@ pub struct Painted {
     pub grown: Vec<u8>,
 }
 
+/// Gives `out` a triangle in the client's form: lit by the sky and by how open its corners are, its sun asked at
+/// `centre`.
+#[allow(clippy::too_many_arguments, reason = "a triangle's own parts")]
+pub(super) fn lay(
+    sky: &Sky,
+    solid_at: &impl Fn(Point) -> bool,
+    at: [Point; 3],
+    normal: Point,
+    centre: Point,
+    coat: Coat,
+    stuff: u32,
+    out: &mut Vec<f32>,
+) {
+    let before = [0, 1, 2].map(|i| (centre[i] + normal[i] * 0.4).floor() as i32);
+    let roofed = f64::from(sky.top(before)) > centre[1] + 1.2;
+    let axis = (0..3).fold(0, |m, i| if normal[i].abs() > normal[m].abs() { i } else { m });
+    let face = 2 * axis as u32 + u32::from(normal[axis] > 0.0);
+    let word = u32::from(coat.made)
+        | u32::from(coat.near) << 2
+        | u32::from(coat.off) << 4
+        | u32::from(roofed) << 6
+        | face << 8
+        | stuff << 12;
+    for p in at {
+        out.extend([p, normal, centre].concat().into_iter().map(|c| c as f32));
+        out.extend([sky.on(p, normal), open(solid_at, p, normal), word as f32]);
+        out.extend([coat.by[0], coat.by[1], 0.0, 0.0]);
+    }
+}
+
+/// What a built block is made of, as the client's word has it.
+pub(super) fn built(stuff: Stuff) -> u32 {
+    2 + match stuff {
+        Stuff::Slab | Stuff::Wall(1) => 3,
+        Stuff::Wall(_) => 4,
+        Stuff::Window => 9,
+        Stuff::Lamp | Stuff::Ground => 5,
+    }
+}
+
+/// Built blocks take their colour from their stuff.
+pub(super) const PLAIN: Coat = Coat { made: 0, near: 0, off: 0, by: [0.0; 2] };
+
+/// A place just off the middle of a voxel's face, where the light on it is asked.
+pub(super) fn before(solid: Place, side: Place) -> Point {
+    [0, 1, 2].map(|i| f64::from(solid[i]) + 0.5 + 0.8 * f64::from(side[i]))
+}
+
 pub fn paint(field: &Field, shape: &Shape) -> Painted {
-    let coats = coats(field, shape);
+    let tops = Tops::new(field, shape);
+    let coats = &tops.coats;
     let sky = Sky::new(field, &shape.marks);
     let solid_at = |p: Point| match shape.marks.get(&p.map(|c| c.floor() as i32)) {
         Some(Mark::Whole(_)) => true,
         Some(Mark::Nothing) => false,
         None => field.at(p) > 0.0,
     };
-    let mut by_cell: HashMap<Place, Vec<u32>> = HashMap::new();
-    for (i, f) in shape.facets.iter().enumerate() {
-        by_cell.entry(f.cell).or_default().push(i as u32);
-    }
-    // The coat of the facet nearest over a voxel, which its whole cube wears on top.
-    let above = |v: Place| {
-        let top = [f64::from(v[0]) + 0.5, f64::from(v[1]) + 1.0, f64::from(v[2]) + 0.5];
-        let cell = v.map(|c| c.div_euclid(CELL));
-        (-1..=1)
-            .flat_map(|y| by_cell.get(&add(cell, [0, y, 0])).into_iter().flatten())
-            .min_by(|&&a, &&b| {
-                let far = |i: u32| long(sub(shape.facets[i as usize].middle, top));
-                far(a).total_cmp(&far(b))
-            })
-            .map(|&i| coats[i as usize])
-    };
     let mut corners = Vec::new();
     for poly in &shape.polys {
-        let off = |solid: Place, side: Place| [0, 1, 2].map(|i| f64::from(solid[i]) + 0.5 + 0.8 * f64::from(side[i]));
         let (coat, stuff, centre) = match poly.kind {
             Kind::Facet(i) => (coats[i as usize], 0, shape.facets[i as usize].middle),
             Kind::Cut { solid, side, whole } => {
                 let mut coat = cut_coat(field, solid, side);
                 if whole && side == [0, 1, 0] && field.coat(solid) == 0 {
-                    coat = above(solid).map_or(coat, |c| Coat { by: coat.by, ..c });
+                    coat = tops.over(solid).map_or(coat, |c| Coat { by: coat.by, ..c });
                 }
-                (coat, 1, off(solid, side))
+                (coat, 1, before(solid, side))
             }
-            Kind::Built { stuff, solid, side } => {
-                let layer = match stuff {
-                    Stuff::Slab | Stuff::Wall(1) => 3,
-                    Stuff::Wall(_) => 4,
-                    Stuff::Window => 9,
-                    Stuff::Lamp | Stuff::Ground => 5,
-                };
-                (Coat { made: 0, near: 0, off: 0, by: [0.0; 2] }, 2 + layer, off(solid, side))
-            }
+            Kind::Built { stuff, solid, side } => (PLAIN, built(stuff), before(solid, side)),
         };
         for t in &poly.triangles {
             let at = t.map(|i| shape.drawn[i as usize]);
             let around = cross(sub(at[1], at[0]), sub(at[2], at[0]));
-            let length = long(around);
-            if length < 1e-9 {
+            if long(around) < 1e-9 {
                 continue;
             }
             let normal = match poly.kind {
                 Kind::Facet(i) => shape.facets[i as usize].normal,
-                _ => around.map(|c| c / length),
+                _ => around.map(|c| c / long(around)),
             };
-            let before = [0, 1, 2].map(|i| (centre[i] + normal[i] * 0.4).floor() as i32);
-            let roofed = f64::from(sky.top(before)) > centre[1] + 1.2;
-            let axis = (0..3).fold(0, |m, i| if normal[i].abs() > normal[m].abs() { i } else { m });
-            let face = 2 * axis as u32 + u32::from(normal[axis] > 0.0);
-            let word = u32::from(coat.made)
-                | u32::from(coat.near) << 2
-                | u32::from(coat.off) << 4
-                | u32::from(roofed) << 6
-                | face << 8
-                | stuff << 12;
-            for p in at {
-                corners.extend([p, normal, centre].concat().into_iter().map(|c| c as f32));
-                corners.extend([sky.on(p, normal), open(&solid_at, p, normal), word as f32]);
-                corners.extend([coat.by[0], coat.by[1], 0.0, 0.0]);
-            }
+            lay(&sky, &solid_at, at, normal, centre, coat, stuff, &mut corners);
         }
     }
     let mut grown = vec![255; (STAGE_SIZE[0] * STAGE_SIZE[2]) as usize];

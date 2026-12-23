@@ -242,7 +242,7 @@ fn unmarked(marks: &HashMap<Place, Mark>, poly: Vec<Point>, low: Place, size: Pl
 
 /// The face of voxel `v` toward `side`, seen from there, and which of its corners the field's cut turns at: the
 /// field is linear over the face, or over each half of it along the diagonal from its low corner.
-fn face(v: Place, side: Place) -> ([Place; 4], bool) {
+pub(super) fn face(v: Place, side: Place) -> ([Place; 4], bool) {
     let a = side.iter().position(|&c| c != 0).unwrap_or(0);
     let (b, c) = ((a + 1) % 3, (a + 2) % 3);
     let mut base = v;
