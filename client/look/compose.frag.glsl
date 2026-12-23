@@ -15,8 +15,9 @@ void main() {
 #endif
   vec3 e = textureLod(from, at, 0.0).rgb;
   vec3 shines = step_by.x > 0.0 ? texture(glow, v_uv).rgb * T_bloom : vec3(0.0);
-  /* Most of the picture lies where nothing shines, and is as it was. */
-  if (shines.r + shines.g + shines.b > 0.0003) {
+  /* Most of the picture lies where nothing shines, and is as it was. The least glow counts, as over black 0.0003
+     would be four of 255 levels, and the glow would end in an edge. */
+  if (shines.r + shines.g + shines.b > 0.000001) {
     e = pow(pow(e, vec3(2.2)) + shines, vec3(1.0 / 2.2));
   }
   if (step_by.y > 0.0) {
