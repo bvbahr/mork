@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-13
 read_if:
   - you add a recurring filesystem call to a frozen thread

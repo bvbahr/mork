@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -40,7 +40,7 @@ perf. Before rung 6 judges its frame.
 
 
 ## Next
-The fix round (94c0d4a5) is verified, MERGE (2026-12-23). Main in, CI, counted merge with the named suite, harvest.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,11 +50,11 @@ The fix round (94c0d4a5) is verified, MERGE (2026-12-23). Main in, CI, counted m
 - `actors-pump` passed its 3 ms in any frame twice over the rounds, 3.097 (night-near-lit) and 3.242 (near, 4f2b8f3c); the four final runs hold it, at most 2.596. The change does not touch the pump, and single frames of 3.2 to 4.9 ms at 192 to 256 actors were measured before it (L-3JBCEEU4W7AHIAAA, L-3BRX7IV4VTFUCQIC). The cause is not found, and no parent run beside these went over.
 
 ## Harvest
-- [ ] learning: proving the beam's walk clear changes no pixel, but what it saves falls with rough ground: all of the zombies on flat ground, 52 % on 0.5 m steps, 33 % on 1 m steps
-- [ ] learning: a signed voxel index cast to `usize` can wrap into an empty range, which reads as "all open"
-- [ ] backlog: the lit crowd's overdraw (0.464 ms), a cheaper box, and the measure on rough ground
-- [ ] backlog: `Beam::point` subtracts chunks in i32 and overflows in a debug build at extreme chunks
-- [ ] backlog: single frames of `actors-pump` over 3 ms with 256 near, their cause not found
+- [x] learning: proving the beam's walk clear changes no pixel, but what it saves falls with rough ground: all of the zombies on flat ground, 52 % on 0.5 m steps, 33 % on 1 m steps
+- [x] learning: a signed voxel index cast to `usize` can wrap into an empty range, which reads as "all open"
+- [x] backlog: the lit crowd's overdraw (0.464 ms), a cheaper box, and the measure on rough ground
+- [x] backlog: `Beam::point` subtracts chunks in i32 and overflows in a debug build at extreme chunks
+- [x] backlog: single frames of `actors-pump` over 3 ms with 256 near, their cause not found
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning

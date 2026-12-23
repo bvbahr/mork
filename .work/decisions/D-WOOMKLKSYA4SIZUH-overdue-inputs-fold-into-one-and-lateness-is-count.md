@@ -21,6 +21,7 @@ Inputs apply in the order made, at their stamped tick. Overdue inputs fold into 
 A stall of any length must refuse nothing from a client that stamps within the lead, and the late count must measure the network, not the server's stalls. A link that held a player's inputs makes every build among them overdue at once, and a barricade placed in a hurry must not lose blocks to that.
 
 ## Consequences
+- What is promised is a burst of the builds a client can predict. A client can send more than it has room to predict, and those can still be refused (B-SVMG73J5FYN2PMYR).
 - A folded input never takes effect and is never acknowledged.
 - The size assumes a client that stamps ticks in order; one that does not can be refused.
 - An input that builds is an action: while its player steps, a newer input does not replace it, and one build applies a tick. A client that builds at every tick therefore never drains a late burst, and more jitter grows its backlog until it is refused; a player's clicks are far sparser, so only a scripted client meets this.

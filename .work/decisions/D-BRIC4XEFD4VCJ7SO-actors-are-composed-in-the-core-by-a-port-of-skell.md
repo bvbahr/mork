@@ -37,7 +37,7 @@ Actors must be posed identically on server and client, from the content skelly-a
   the full content digest, so authoritative server posing, perception included, may consume it: poses that affect
   gameplay cannot depend on content the peers' identities omit.
 - The port keeps skelly's units and facing so assets and conformance fixtures load unchanged. It starts with humanoids, which share one motion path and are most of the cast; the other kinds follow.
-- The client draws one instanced draw per occupied (kind, level) pair, with rigid bones read from an RGBA32F palette texture in the vertex shader. A kind's level is the mesh its actor's distance picks (D-R37EWRSJYI4E3JIJ): `Table::pump` orders the rows by kind, then by level, and each pair's rows are one draw over the shared palette. With no level derived, a kind has one level and the rule is one draw per kind, as it was when this was decided (2026-12-04).
+- The client draws one instanced draw per occupied (kind, level) pair, with rigid bones read from an RGBA32F palette texture in the vertex shader. A kind's level is the mesh its actor's distance picks (D-R37EWRSJYI4E3JIJ): `Table::pump` orders the rows by kind, then by level, and each pair's rows are one draw over the shared palette. With no level derived, a kind has one level and the rule is one draw per kind, as it was when this was decided (2026-12-04). The renderer then leaves out the actors outside the view, so what is composed (`drawn`) and what the GPU is given (`submitted`) are two counts.
 
 ## Why
 - One composer in the core gives the server the same poses as the client, for hits on body parts, attachment sites (grips, muzzles) and perception, without trusting the client.
