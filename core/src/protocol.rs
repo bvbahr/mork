@@ -25,13 +25,18 @@
 //! - datagrams (unreliable), server to client: a `Tick` per server tick, `Builds` carrying the
 //!   client's recent build outcomes (repeated for `BUILD_OUTCOME_REPEATS` ticks), the actors of
 //!   the client's told set each tick in up to `MAX_PARTS` parts (an `Actors`, which is part 0 and
-//!   carries the client's own state, then an `ActorsPart` each), an `Edit` per edit of a chunk the
-//!   client wants, and `Digests` of the chunks it wants; likewise a `ColumnEdit` per change of a
-//!   height in a column it wants, and `ColumnDigests` of the columns it wants whose heights an
-//!   edit has changed.
+//!   carries the client's own state, then an `ActorsPart` each), `Edits` in the ticks that edit
+//!   something it wants, `Digests` of the chunks it wants, and `ColumnDigests` of the columns it
+//!   wants whose heights an edit has changed. An `Edits` holds the tick's edits of the client's
+//!   chunks and the changes of height of its columns, each run of one chunk or column as a section
+//!   (`edits`): the voxels or tops, the version the run reaches and the hash of the state there
+//!   folded to 32 bits (`fold_check`). A tick's edits take one datagram unless the room or the
+//!   offset its places are told by runs out. A client acts on a section once it has the whole of
+//!   it, skips what it already holds of it and checks the hash once, at its end.
 //!
-//! Versioned state is the truth and datagrams are hints: a client that misses an `Edit` learns of
-//! it from a digest and asks for the chunk again, and one that misses a part of a tick's actors
+//! Versioned state is the truth and datagrams are hints: a client that misses an `Edits` learns of
+//! it from the next section that does not follow what it holds, or from a digest, whose hashes are
+//! whole, and asks for the chunk or the column again, and one that misses a part of a tick's actors
 //! has the actor's next word, which is the actor's whole state again, never a change of it, its
 //! last build among it: its kind and how many ticks ago it took effect, so that a lost part loses
 //! no build. An actor leaves the told set by a departure stamped with its own tick, or by expiry
@@ -65,13 +70,18 @@ use crate::movement::{
 use crate::told;
 use crate::world::block::{Facing, MORK_SHAPE_LADDER_LAST};
 use crate::world::codec::MAX_ENCODED_BYTES;
-use crate::world::coords::{ChunkPos, ColumnPos, MAX_Y, VoxelPos};
+use crate::world::coords::{ChunkPos, ColumnPos, VoxelPos};
 use crate::world::hash::source_digest;
-use crate::world::light::NO_TOP;
-use crate::world::sky::{ColumnEdit, ColumnState, MAX_HEIGHTS_BYTES};
+use crate::world::sky::{ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::slope::MAX_RUN;
-use crate::world::store::{ChunkState, EditEvent};
-use crate::world::voxel::Voxel;
+use crate::world::store::ChunkState;
+
+mod edits;
+
+pub use edits::{
+    ChunkEntry, ChunkSection, ColumnEntry, ColumnSection, EditsEncoder, EditsRecord, MAX_SECTION_EDITS,
+    chunk_section_bytes, column_section_bytes, edits_in, fold_check,
+};
 
 /// Which protocol this core speaks: a digest of the source that lays its messages out, derived by
 /// the compiler, so that nobody assigns it and no two branches can pick the same one
@@ -87,8 +97,9 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// voxel is in them and the hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 15] = [
+const PROTOCOL_SOURCES: [&[u8]; 16] = [
     include_bytes!("protocol.rs"),
+    include_bytes!("protocol/edits.rs"),
     include_bytes!("told.rs"),
     include_bytes!("world/codec.rs"),
     include_bytes!("world/hash.rs"),
@@ -796,8 +807,8 @@ pub enum Message {
     Tick {
         tick: u64,
     },
-    Edit(EditEvent),
-    ColumnEdit(ColumnEdit),
+    /// A tick's edits (`edits`), as `edits_in` reads them.
+    Edits(Vec<EditsRecord>),
     Digests(Vec<ChunkDigest>),
     ColumnDigests(Vec<ColumnDigest>),
     /// Part 0 of a tick's actors, with the client's own state: every record in it is the actor's whole
@@ -843,7 +854,6 @@ pub enum Tag {
     Welcome = 4,
     ChunkState = 5,
     Tick = 6,
-    Edit = 7,
     Digests = 8,
     Refused = 9,
     Declined = 10,
@@ -854,7 +864,6 @@ pub enum Tag {
     WantColumn = 15,
     ColumnState = 16,
     ColumnRefused = 17,
-    ColumnEdit = 18,
     ColumnDigests = 19,
     Unwant = 20,
     UnwantColumn = 21,
@@ -862,6 +871,7 @@ pub enum Tag {
     SharedContent = 23,
     Builds = 24,
     ActorsPart = 25,
+    Edits = 26,
 }
 
 impl Tag {
@@ -873,7 +883,6 @@ impl Tag {
             Self::Welcome,
             Self::ChunkState,
             Self::Tick,
-            Self::Edit,
             Self::Digests,
             Self::Refused,
             Self::Declined,
@@ -884,7 +893,6 @@ impl Tag {
             Self::WantColumn,
             Self::ColumnState,
             Self::ColumnRefused,
-            Self::ColumnEdit,
             Self::ColumnDigests,
             Self::Unwant,
             Self::UnwantColumn,
@@ -892,6 +900,7 @@ impl Tag {
             Self::SharedContent,
             Self::Builds,
             Self::ActorsPart,
+            Self::Edits,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -910,14 +919,14 @@ impl Tag {
             Self::WantColumn | Self::UnwantColumn => COLUMN_POS_BYTES,
             Self::ColumnRefused => COLUMN_POS_BYTES + 1,
             Self::ColumnState => COLUMN_POS_BYTES + STATE_BYTES + HEIGHTS_LEN_BYTES,
-            Self::ColumnEdit => COLUMN_POS_BYTES + 4 + 1 + 2 + 8,
             Self::Welcome => 4 + 1 + 8 + 8 + 2 + 4 + 4 + 1 + 8 + MOVEMENT_MODES,
             Self::Input => 4 + PLACEMENT_BYTES + 8 + 1 + 1 + 2 + 2 + KEYS_BYTES + MODE_BYTES + HAND_BYTES + BUILD_BYTES,
             Self::Actors => ACTORS_HEADER_BYTES - 1,
             Self::ActorsPart => ACTORS_PART_HEADER_BYTES - 1,
             Self::Announce => ANNOUNCEMENT_BYTES,
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
-            Self::Edit => CHUNK_POS_BYTES + 4 + 2 + 2 + 8,
+            // The origin and the two section counts; what follows them is a datagram's to bound.
+            Self::Edits => CHUNK_POS_BYTES + 2,
         }
     }
 
@@ -953,6 +962,8 @@ impl Tag {
                 let count = usize::from(*body.first()?);
                 (count <= MAX_BUILD_OUTCOMES).then_some(count * BUILD_OUTCOME_BYTES)
             }
+            // Only a datagram carries one (`edits_in`), so no stream can say what follows.
+            Self::Edits => None,
             Self::SharedContent => {
                 let len = u32::from_le_bytes(body.get(..SHARED_CONTENT_LEN_BYTES)?.try_into().ok()?);
                 usize::try_from(len).ok().filter(|len| *len <= MAX_SHARED_CONTENT_BYTES)
@@ -970,6 +981,7 @@ struct PartCounts {
 }
 
 /// A cursor over a message's bytes.
+#[derive(Clone, Copy)]
 struct Reader<'a>(&'a [u8]);
 
 impl<'a> Reader<'a> {
@@ -1731,7 +1743,7 @@ impl Message {
             Self::Declined { .. } => Tag::Declined,
             Self::ChunkState { .. } => Tag::ChunkState,
             Self::Tick { .. } => Tag::Tick,
-            Self::Edit(_) => Tag::Edit,
+            Self::Edits(_) => Tag::Edits,
             Self::Digests(_) => Tag::Digests,
             Self::Refused { .. } => Tag::Refused,
             Self::WantColumn { .. } => Tag::WantColumn,
@@ -1739,7 +1751,6 @@ impl Message {
             Self::UnwantColumn { .. } => Tag::UnwantColumn,
             Self::ColumnState { .. } => Tag::ColumnState,
             Self::ColumnRefused { .. } => Tag::ColumnRefused,
-            Self::ColumnEdit(_) => Tag::ColumnEdit,
             Self::ColumnDigests(_) => Tag::ColumnDigests,
             Self::Input { .. } => Tag::Input,
             Self::Actors { .. } => Tag::Actors,
@@ -1759,6 +1770,7 @@ impl Message {
                 return encode_actors_part(out, *tick, *part, actors, departures);
             }
             Self::Builds(outcomes) => return encode_builds(out, outcomes),
+            Self::Edits(records) => return edits::encode_records(out, records),
             Self::SharedContent { payload } => {
                 encode_shared_content_header(out, payload.len());
                 return out.put_slice(payload);
@@ -1775,7 +1787,8 @@ impl Message {
             | Self::ColumnDigests(_)
             | Self::Actors { .. }
             | Self::ActorsPart { .. }
-            | Self::Builds(_) => {}
+            | Self::Builds(_)
+            | Self::Edits(_) => {}
             Self::WantColumn { column } | Self::UnwantColumn { column } => put_column(out, *column),
             Self::Unwant { pos } => put_pos(out, *pos),
             Self::ColumnState { column, state, payload } => {
@@ -1787,13 +1800,6 @@ impl Message {
             Self::ColumnRefused { column, reason } => {
                 put_column(out, *column);
                 out.put_u8(*reason as u8);
-            }
-            Self::ColumnEdit(edit) => {
-                put_column(out, edit.column);
-                out.put_u32_le(edit.version);
-                out.put_u8(edit.index);
-                out.put_i16_le(i16::try_from(edit.top).expect("a height is inside the world"));
-                out.put_u64_le(edit.hash);
             }
             Self::Input { seq, placement, tick, input, hand, build, mode } => {
                 out.put_u32_le(*seq);
@@ -1848,13 +1854,6 @@ impl Message {
                 out.put_u8(*reason as u8);
             }
             Self::Tick { tick } => out.put_u64_le(*tick),
-            Self::Edit(edit) => {
-                put_pos(out, edit.pos);
-                out.put_u32_le(edit.version);
-                out.put_u16_le(edit.index);
-                out.put_u16_le(edit.voxel.bits());
-                out.put_u64_le(edit.hash);
-            }
         }
     }
 
@@ -1951,13 +1950,7 @@ impl Message {
             }
             Tag::Refused => Self::Refused { pos: reader.pos()?, reason: Refusal::from_byte(reader.u8()?)? },
             Tag::Tick => Self::Tick { tick: reader.u64()? },
-            Tag::Edit => Self::Edit(EditEvent {
-                pos: reader.pos()?,
-                version: reader.u32()?,
-                index: reader.u16()?,
-                voxel: Voxel::from_bits(reader.u16()?)?,
-                hash: reader.u64()?,
-            }),
+            Tag::Edits => return Some(Self::Edits(edits_in(bytes)?.collect())),
             Tag::Digests => {
                 let count = usize::from(reader.u8()?);
                 if count > MAX_DIGESTS {
@@ -1981,13 +1974,6 @@ impl Message {
             Tag::ColumnRefused => {
                 Self::ColumnRefused { column: reader.column()?, reason: Refusal::from_byte(reader.u8()?)? }
             }
-            Tag::ColumnEdit => Self::ColumnEdit(ColumnEdit {
-                column: reader.column()?,
-                version: reader.u32()?,
-                index: reader.u8()?,
-                top: Some(i32::from(reader.i16()?)).filter(|top| (NO_TOP..MAX_Y).contains(top))?,
-                hash: reader.u64()?,
-            }),
             Tag::ColumnDigests => {
                 let count = usize::from(reader.u8()?);
                 if count > MAX_DIGESTS {
@@ -2012,9 +1998,12 @@ mod tests {
     use crate::world::chunk::air;
     use crate::world::codec;
     use crate::world::coords::AREA;
+    use crate::world::coords::MAX_Y;
     use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
+    use crate::world::light::NO_TOP;
     use crate::world::sky::{SEEDED, encode_heights};
     use crate::world::voxel::RampMode;
+    use crate::world::voxel::Voxel;
 
     fn pos() -> ChunkPos {
         ChunkPos::new(-3, 7, i32::MAX)
@@ -2226,13 +2215,7 @@ mod tests {
             Message::Refused { pos: pos(), reason: Refusal::OutOfWorld },
             Message::Refused { pos: pos(), reason: Refusal::TooManyFollowed },
             Message::Tick { tick: 7 },
-            Message::Edit(EditEvent {
-                pos: pos(),
-                version: 9,
-                index: 4095,
-                voxel: Voxel::new(3, RampMode::On(15)).expect("it fits"),
-                hash: 5,
-            }),
+            Message::Edits(edits_of_both_kinds()),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::Digests(Vec::new()),
             Message::WantColumn { column: column() },
@@ -2241,7 +2224,6 @@ mod tests {
             Message::ColumnState { column: column(), state, payload: vec![0; MAX_HEIGHTS_BYTES] },
             Message::ColumnState { column: column(), state, payload: Vec::new() },
             Message::ColumnRefused { column: column(), reason: Refusal::TooManyFollowed },
-            Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
             Message::ColumnDigests(Vec::new()),
             Message::Builds(all_build_outcomes().into_iter().cycle().take(MAX_BUILD_OUTCOMES).collect()),
@@ -2269,6 +2251,43 @@ mod tests {
         ColumnPos::new(-3, i32::MAX)
     }
 
+    /// A chunk section of two edits and a column section of two changes, each at its bounds.
+    fn edits_of_both_kinds() -> Vec<EditsRecord> {
+        let (at, column) = (ChunkPos::new(-3, -64, 1000), ColumnPos::new(124, 873));
+        let ramp = Voxel::new(3, RampMode::On(15)).expect("it fits");
+        let (last, check) = (u32::MAX, 0x0102_0304);
+        let voxel = |version, index, voxel| EditsRecord::Voxel(ChunkEntry { pos: at, version, index, voxel });
+        let top = |version, index, top| EditsRecord::Top(ColumnEntry { column, version, index, top });
+        vec![
+            EditsRecord::Chunk(ChunkSection { pos: at, count: 2, last, check }),
+            voxel(last - 1, 0, Voxel::default()),
+            voxel(last, 4095, ramp),
+            EditsRecord::Column(ColumnSection { column, count: 2, last: 2, check }),
+            top(1, 0, NO_TOP),
+            top(2, 255, MAX_Y - 1),
+        ]
+    }
+
+    /// `count` edits, each of a chunk of its own that also moves its column's top: a datagram's
+    /// worst, the chunk sections first as a decoder yields them.
+    fn lone_edits(count: i32) -> Vec<EditsRecord> {
+        let chunks = (0..count).flat_map(|n| {
+            let (pos, voxel) = (ChunkPos::new(n, 0, -n), Voxel::bare(3).expect("it fits"));
+            [
+                EditsRecord::Chunk(ChunkSection { pos, count: 1, last: 9, check: 5 }),
+                EditsRecord::Voxel(ChunkEntry { pos, version: 9, index: 4095, voxel }),
+            ]
+        });
+        let columns = (0..count).flat_map(|n| {
+            let column = ColumnPos::new(n, -n);
+            [
+                EditsRecord::Column(ColumnSection { column, count: 1, last: 9, check: 5 }),
+                EditsRecord::Top(ColumnEntry { column, version: 9, index: 255, top: NO_TOP }),
+            ]
+        });
+        chunks.chain(columns).collect()
+    }
+
     #[test]
     fn column_messages_read_in_place_and_refuse_what_is_malformed() {
         let state = ChunkState { version: 4, hash: 9 };
@@ -2288,12 +2307,6 @@ mod tests {
         long[at..at + HEIGHTS_LEN_BYTES].copy_from_slice(&u16::MAX.to_le_bytes());
         assert_eq!(Tag::ColumnState.trailing_len(&long[1..]), None);
         assert!(column_answer_in(&long).is_none());
-
-        let mut edit =
-            Message::ColumnEdit(ColumnEdit { column: column(), version: 1, index: 0, top: 0, hash: 0 }).encode();
-        let top = 1 + COLUMN_POS_BYTES + 4 + 1;
-        edit[top..top + 2].copy_from_slice(&i16::MAX.to_le_bytes());
-        assert_eq!(Message::decode(&edit), None, "a height above the world");
     }
 
     #[test]
@@ -2309,23 +2322,14 @@ mod tests {
             let bytes = message.encode();
             let tag = Tag::from_byte(bytes[0]).expect("a known tag");
             let body = &bytes[1..];
+            // Only a datagram carries `Edits`, so no stream asks its tag how much follows.
+            if tag == Tag::Edits {
+                assert_eq!(tag.trailing_len(body), None);
+                continue;
+            }
             let trailing = tag.trailing_len(body).expect("a bounded payload");
             assert_eq!(body.len(), tag.fixed_body_len() + trailing, "{message:?}");
         }
-    }
-
-    #[test]
-    fn a_word_with_no_such_mode_is_refused() {
-        // Mode 16, on with a run of 15, is the last there is; 17 is none. Block 1 in both.
-        let (last, past) = (0x8001_u16, 0x8801_u16);
-        let voxel = Voxel::new(1, RampMode::On(15)).expect("it fits");
-        let edit = EditEvent { pos: pos(), version: 1, index: 0, voxel, hash: 0 };
-        let mut bytes = Message::Edit(edit).encode();
-        // The word is what the hash follows.
-        let at = bytes.len() - size_of::<u64>() - size_of::<u16>();
-        assert_eq!(bytes[at..at + 2], last.to_le_bytes());
-        bytes[at..at + 2].copy_from_slice(&past.to_le_bytes());
-        assert_eq!(Message::decode(&bytes), None);
     }
 
     #[test]
@@ -2590,15 +2594,8 @@ mod tests {
                 actors: vec![actor(0); MAX_PART_ACTORS],
                 departures: Vec::new(),
             },
-            Message::Edit(EditEvent {
-                pos: pos(),
-                version: 9,
-                index: 4095,
-                voxel: Voxel::bare(3).expect("it fits"),
-                hash: 5,
-            }),
+            Message::Edits(lone_edits(32)),
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
-            Message::ColumnEdit(ColumnEdit { column: column(), version: 9, index: 255, top: NO_TOP, hash: 5 }),
             Message::ColumnDigests(vec![ColumnDigest { column: column(), state }; MAX_DIGESTS]),
             Message::Builds(vec![BuildOutcome::Landed { seq: 1, version: 2 }; MAX_BUILD_OUTCOMES]),
         ];
@@ -3375,7 +3372,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 3_040_089_689_067_076_855, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 871_761_860_148_010_703, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
@@ -3407,6 +3404,7 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let layout = [
             "protocol.rs",
+            "protocol/edits.rs",
             "told.rs",
             "world/codec.rs",
             "world/hash.rs",

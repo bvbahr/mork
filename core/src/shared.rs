@@ -16,10 +16,12 @@ use crate::inbox::{Inbox, Parcel};
 use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput};
 use crate::net::MorkFailure;
 use crate::net::trust::{Fingerprint, Offer, Verdict};
-use crate::protocol::{ActorWire, ActorsHeader, BuildOutcome, Decline, Departure, MorkDeclineDetail, Part, Refusal};
+use crate::protocol::{
+    ActorWire, ActorsHeader, BuildOutcome, Decline, Departure, EditsRecord, MorkDeclineDetail, Part, Refusal,
+};
 use crate::ring::Ring;
-use crate::world::sky::{ColumnEdit, ColumnState};
-use crate::world::store::{ChunkState, EditEvent};
+use crate::world::sky::ColumnState;
+use crate::world::store::ChunkState;
 use crate::world::{ChunkPos, ColumnPos};
 
 /// API thread to runtime.
@@ -146,7 +148,8 @@ pub enum Event {
         state: ChunkState,
         parcel: Option<Parcel>,
     },
-    Edit(EditEvent),
+    /// A piece of an `Edits` datagram: a section's head, then its entries, each a record.
+    Edits(EditsRecord),
     /// What the server says a chunk is now, to be compared with what the client holds.
     Digest {
         pos: ChunkPos,
@@ -164,7 +167,6 @@ pub enum Event {
         state: ColumnState,
         parcel: Option<Parcel>,
     },
-    ColumnEdit(ColumnEdit),
     ColumnDigest {
         column: ColumnPos,
         state: ColumnState,

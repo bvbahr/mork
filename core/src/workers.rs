@@ -23,6 +23,7 @@ use crate::actors::arena::{Arena, Full};
 use crate::fifo::Fifo;
 use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram};
+use crate::protocol::fold_check;
 use crate::session::{
     ColumnMode, JobKind, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged, WorkerSide,
 };
@@ -411,10 +412,14 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
         JobKind::Edit => {
             // SAFETY: the API thread keeps the source slot as it is until this job's completion.
             chunk::load(unsafe { side.payload(job.source) }, scratch.blocks);
-            let Some(block) = scratch.blocks.get_mut(usize::from(job.edit_index)) else {
-                return Outcome::Failed;
-            };
-            *block = job.edit_voxel;
+            // SAFETY: as above; the record is this job's until its completion.
+            let record = unsafe { side.edit_input(job.record) };
+            for edit in &record.voxels[..record.len as usize] {
+                let Some(block) = scratch.blocks.get_mut(usize::from(edit.index)) else {
+                    return Outcome::Failed;
+                };
+                *block = edit.voxel;
+            }
         }
         JobKind::Overlay => {
             // SAFETY: the API thread keeps the source slot and overlay record untouched until completion.
@@ -439,7 +444,8 @@ fn build_chunk(side: &WorkerSide, session: &Session, slot: u32, inbox: &Inbox, s
         return Outcome::Built;
     }
     let hash = chunk_hash(scratch.blocks.iter().copied());
-    if hash == job.expected_hash { Outcome::Ready { hash } } else { Outcome::Mismatch { hash } }
+    let found = if job.kind == JobKind::Install { hash } else { u64::from(fold_check(hash)) };
+    if found == job.expected_hash { Outcome::Ready { hash } } else { Outcome::Mismatch { hash } }
 }
 
 fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scratch) -> Outcome {
@@ -694,7 +700,7 @@ mod tests {
         let pos = ChunkPos::new(0, crate::world::worldgen::surface_height(1, 8, 8) >> SHIFT, 0);
         let mut ground = air();
         Generator::new().generate_chunk(&worldgen, 1, pos, &mut ground);
-        let expected_hash = chunk_hash(ground.iter().copied());
+        let ground_hash = chunk_hash(ground.iter().copied());
         let mut encoded = Vec::new();
         codec::encode(&ground, &mut encoded);
         let parcel = inbox.put(&encoded).expect("a free buffer");
@@ -703,19 +709,25 @@ mod tests {
             pos,
             seed: 1,
             version: 0,
-            expected_hash,
+            expected_hash: u64::from(fold_check(ground_hash)),
             source: 0,
             input_len: 0,
-            edit_index: 0,
-            edit_voxel: Voxel::default(),
+            record: 0,
         };
         submit(api.request_chunk(0, &job, 0), Task::Chunk(0));
-        let install = Job { kind: JobKind::Install, source: parcel.buffer, input_len: parcel.len, ..job };
+        let install = Job {
+            kind: JobKind::Install,
+            expected_hash: ground_hash,
+            source: parcel.buffer,
+            input_len: parcel.len,
+            ..job
+        };
         submit(api.request_chunk(1, &install, 0), Task::Chunk(1));
         let mut edited = ground.clone();
         edited[0] = Voxel::default();
-        let edit = Job { kind: JobKind::Edit, expected_hash: chunk_hash(edited.iter().copied()), ..job };
-        submit(api.request_chunk(2, &edit, 0), Task::Chunk(2));
+        let edited_check = u64::from(fold_check(chunk_hash(edited.iter().copied())));
+        let edit = Job { kind: JobKind::Edit, expected_hash: edited_check, ..job };
+        submit(api.request_edit(2, &edit, &[OverlayVoxel { index: 0, voxel: Voxel::default() }], 0), Task::Chunk(2));
         let overlay = Job { kind: JobKind::Overlay, ..edit };
         let voxels = [OverlayVoxel { index: 0, voxel: Voxel::default() }];
         submit(api.request_overlay(overlaid, &overlay, &voxels, 0), Task::Chunk(overlaid));

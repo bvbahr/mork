@@ -59,9 +59,9 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
-/// The datagrams a tick sends a client besides its actors' parts: its tick, its build outcomes, its digests and
-/// its column digests, and an edit up to two, its chunk edit and its column edit.
-pub const DATAGRAMS_BESIDE_ACTORS: u32 = 6;
+/// The datagrams a tick sends a client besides its actors' parts and its edits: its tick, its build outcomes, its
+/// digests and its column digests.
+pub const DATAGRAMS_BESIDE_ACTORS: u32 = 4;
 
 /// The most actors a server's table holds; a slot's number is sixteen bits on the wire.
 pub const MAX_SERVER_ACTORS: u32 = 1 << 14;
@@ -619,7 +619,7 @@ impl ServerConfig {
 
     /// The fewest datagrams an outbox must hold: the actors' parts of a tick and the others it sends.
     pub fn min_outbox(&self) -> u32 {
-        min_outbox(&self.told_budget())
+        min_outbox(&self.told_budget(), self.world.desk_requests_per_tick, self.capacity.players)
     }
 
     /// What navigation is sized and paced by; `None` where the content states none, which the load
@@ -633,9 +633,13 @@ impl ServerConfig {
     }
 }
 
-/// The fewest datagrams an outbox must hold when a tick of actors takes `told`'s parts.
-fn min_outbox(told: &Budget) -> u32 {
-    DATAGRAMS_BESIDE_ACTORS + u32::try_from(told.parts()).expect("a tick has at most 16 parts")
+/// The fewest datagrams an outbox must hold when a tick of actors takes `told`'s parts and the desk and the players
+/// make their most edits. The edits of one chunk column are kept in one datagram, so a tick's `Edits` are at most as
+/// many as its edits, each far from the others.
+fn min_outbox(told: &Budget, desk_edits: u32, players: u32) -> u32 {
+    let parts = u32::try_from(told.parts()).expect("a tick has at most 16 parts");
+    let edits = desk_edits.saturating_add(players);
+    (DATAGRAMS_BESIDE_ACTORS + parts).saturating_add(edits)
 }
 
 impl ServerContent {
@@ -810,7 +814,12 @@ impl Content for ServerContent {
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         world.told.expiry_ticks(self.tick_hz).map_err(|bound| format!("world.told: {bound}"))?;
         let told = world.told.budget(self.tick_hz, capacity.actors).map_err(|fault| format!("world.told: {fault}"))?;
-        between("capacity.outbox", capacity.outbox, min_outbox(&told), MAX_QUEUE_DEPTH)?;
+        between(
+            "capacity.outbox",
+            capacity.outbox,
+            min_outbox(&told, world.desk_requests_per_tick, capacity.players),
+            MAX_QUEUE_DEPTH,
+        )?;
         between("world.told.near_player_m", world.told.near_player_m, 0, world.interest.horizontal_m)?;
         between("world.told.close_hunter_m", world.told.close_hunter_m, 0, world.interest.horizontal_m)?;
         let turn = world.told.close_turn_ticks;
@@ -860,7 +869,7 @@ mod tests {
 
     const TOLD: &str = r#"{"others_every_tick": 16, "bytes_per_tick": 1536, "losses_covered": 2, "delay_ms": 100, "near_player_m": 32, "close_hunter_m": 6, "close_turn_ticks": 3}"#;
 
-    const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "joins_in_flight": 2, "input_ring": 8, "outbox": 8,
+    const CAPACITY: &str = r#""capacity": {"players": 2, "pending_joins": 2, "joins_in_flight": 2, "input_ring": 8, "outbox": 16,
         "answers_in_flight": 4, "chunk_answers_in_flight": 2, "loads_in_flight": 4, "operator_requests": 4,
         "actors": 4, "characters": 4, "control_streams": 1, "input_streams": 1,
         "stream_receive_bytes": 4096, "receive_bytes": 8192, "send_bytes": 8192,
@@ -935,6 +944,8 @@ mod tests {
             if name == "players" {
                 capacity["capacity"]["actors"] = value.max(1).into();
                 capacity["capacity"]["characters"] = value.max(1).into();
+                // Each player's build is an edit a tick can have to tell.
+                capacity["capacity"]["outbox"] = MAX_QUEUE_DEPTH.into();
             }
             let capacity = capacity.to_string();
             server_with(&capacity[1..capacity.len() - 1], 20, 5000, &world).is_ok()
@@ -961,8 +972,8 @@ mod tests {
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
         assert!(
-            checked("outbox", 8) && !checked("outbox", 7),
-            "the defaults' two parts, five others and an edit's two"
+            checked("outbox", 12) && !checked("outbox", 11),
+            "the defaults' two parts, four others and one for each of six edits"
         );
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
@@ -1141,14 +1152,15 @@ mod tests {
             let told = TOLD
                 .replace(r#""others_every_tick": 16"#, &format!(r#""others_every_tick": {others}"#))
                 .replace(r#""bytes_per_tick": 1536"#, &format!(r#""bytes_per_tick": {bytes}"#));
-            let capacity = CAPACITY.replace(r#""outbox": 8"#, &format!(r#""outbox": {outbox}"#));
+            let capacity = CAPACITY.replace(r#""outbox": 16"#, &format!(r#""outbox": {outbox}"#));
             server_with(&capacity, 30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
         };
-        assert!(outbox(4, 600, 7).is_ok() && outbox(4, 600, 6).is_err(), "one part: it and the six others");
-        assert!(outbox(16, 1536, 8).is_ok() && outbox(16, 1536, 7).is_err(), "two parts");
-        let content = outbox(16, 2400, 9).expect("three parts and the six others");
-        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 9));
-        assert!(outbox(16, 2400, 8).is_err());
+        // Beside the parts: the four other datagrams and one for each of the desk's four edits and two players' builds.
+        assert!(outbox(4, 600, 11).is_ok() && outbox(4, 600, 10).is_err(), "one part");
+        assert!(outbox(16, 1536, 12).is_ok() && outbox(16, 1536, 11).is_err(), "two parts");
+        let content = outbox(16, 2400, 13).expect("three parts and the ten others");
+        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 13));
+        assert!(outbox(16, 2400, 12).is_err());
     }
 
     #[test]

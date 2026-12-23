@@ -2444,15 +2444,13 @@ impl CoreApi {
         }
     }
 
-    /// Takes an event of the world's: the builds note an edit, and the replica takes the event.
+    /// Takes an event of the world's: the replica takes it, and the builds note the edits it took.
     fn apply_world(&mut self, event: Event) {
         match &mut self.replica {
-            Some(replica) => {
-                if let Event::Edit(edit) = &event {
-                    self.walking.hear(edit);
-                }
-                replica.on_event(event);
-            }
+            Some(replica) => match event {
+                Event::Edits(record) => replica.on_edits(record, |edit| self.walking.hear(edit)),
+                event => replica.on_event(event),
+            },
             None => {
                 if let Some(parcel) = event.parcel() {
                     self.shared.inbox.free(parcel.buffer);
@@ -3064,6 +3062,19 @@ mod tests {
             unsafe { CoreApi::of(self.core) }
         }
 
+        /// Applies the `Edits` of `edit` alone, as the session's stream brings it.
+        fn apply_edit(&mut self, edit: mork_core::world::store::EditEvent) {
+            use mork_core::protocol::{EditsEncoder, edits_in};
+
+            let mut encoder = EditsEncoder::new();
+            assert!(encoder.chunk_run(&[edit]));
+            let mut bytes = Vec::new();
+            encoder.finish(&mut bytes);
+            for record in edits_in(&bytes).expect("an Edits") {
+                self.api().apply(Event::Edits(record));
+            }
+        }
+
         fn queue_actors_at(&mut self, tick: u64, applied_seq: u32, refused_seq: u32, position: MorkPosition, kind: u8) {
             use mork_core::protocol::ActorsHeader;
 
@@ -3475,8 +3486,7 @@ mod tests {
         assert!(fx.own_action().is_some_and(|a| a.cut.is_some()), "Denied outcome cuts Unjudged strike");
     }
 
-    /// The edit that breaks the player's place is heard through the same events the replica takes, and past a gap
-    /// the replica queues nothing of it.
+    /// The edit that breaks the player's place is heard through the same events the replica takes, past a gap too.
     #[test]
     fn an_edit_heard_past_a_gap_hides_the_landed_place_it_broke_from_the_aim() {
         use mork_core::build::Build;
@@ -3513,9 +3523,70 @@ mod tests {
 
         let index = u16::try_from(at.index()).expect("a voxel index");
         let broken = Voxel::default();
-        fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: 3, index, voxel: broken, hash: 0 }));
+        fx.apply_edit(EditEvent { pos: at.chunk(), version: 3, index, voxel: broken, hash: 0 });
         fx.api().pump_untimed();
         assert_eq!(fx.api().aim(down).expect("aim ok").map(|aim| aim.hit), Some(floor.hit), "through it again");
+    }
+
+    /// The pump's bound can fall inside a section, which the replica takes whole. The builds hear its edits then,
+    /// not as they come: a landed place shows until the block that replaced it is there to be read.
+    #[test]
+    fn a_landed_place_shows_until_the_replica_has_the_whole_section_that_replaced_it() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::{BuildOutcome, EditsEncoder, edits_in};
+        use mork_core::world::VoxelPos;
+        use mork_core::world::store::EditEvent;
+
+        let mut fx = StateFixture::start(2);
+        let (stone, player_kind) = (fx.stone(), fx.shared.actors().player_kind());
+        let (surface, table) = (fx.surface_y, fx.shared.table());
+        let ground = {
+            let replica = fx.api().replica.as_ref().expect("open");
+            let solid = |y| replica.voxel(VoxelPos::new(4, y, 4)).is_some_and(|voxel| table.solid(voxel.block()));
+            (surface - 16..=surface).rev().find(|&y| solid(y)).expect("ground under the player")
+        };
+        let feet = MorkPosition::at_metres([2.0, f64::from(ground + 1) * 0.5, 2.0]).expect("in world");
+        fx.queue_actors_at(110, 0, 0, feet, player_kind);
+        fx.api().pump_untimed();
+        fx.api().clock.hear(112);
+        fx.api().pump_untimed();
+        let down = fx.placeable_dir();
+        let floor = fx.api().aim(down).expect("aim ok").expect("aims at floor");
+        let at = floor.before.expect("placeable");
+        let build = Build::Place { at, block: stone, look: floor.look };
+        let still = MoveInput::default();
+        let walked =
+            fx.api().walk(Controls { input: still, hand: None, build: Some(build), mode: None }).expect("sent");
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Landed { seq: walked.seq, version: 2 }));
+        fx.queue_actors_at(111, walked.seq, 0, feet, player_kind);
+        fx.api().pump_untimed();
+        let aimed = |fx: &mut StateFixture| fx.api().aim(down).expect("aim ok").map(|aim| aim.hit);
+        assert_eq!(aimed(&mut fx), Some(at), "the place is aimed at");
+
+        // Another block where the place was, and an edit beside it, in one section.
+        let index = u16::try_from(at.index()).expect("a voxel index");
+        let replaced = fx.api().replica.as_ref().expect("open").voxel(floor.hit).expect("held");
+        let edit = |version, index| EditEvent { pos: at.chunk(), version, index, voxel: replaced, hash: 0 };
+        let mut encoder = EditsEncoder::new();
+        assert!(encoder.chunk_run(&[edit(3, index), edit(4, index ^ 1)]));
+        let mut bytes = Vec::new();
+        encoder.finish(&mut bytes);
+        let api = fx.api();
+        api.runtime.as_ref().expect("running").block_on(async {
+            for record in edits_in(&bytes).expect("an Edits") {
+                api.shared.emit(Event::Edits(record)).await;
+            }
+        });
+        // The section's head and its first edit.
+        let events = std::mem::replace(&mut api.pump.events, 2);
+        fx.api().pump_untimed();
+        assert_eq!(aimed(&mut fx), Some(at), "with the section part heard");
+
+        fx.api().pump.events = events;
+        fx.api().pump_untimed();
+        assert_eq!(aimed(&mut fx), Some(at), "with the section taken");
+        assert_eq!(fx.api().replica.as_ref().expect("open").voxel(at), Some(replaced));
     }
 
     #[test]
@@ -3735,7 +3806,7 @@ mod tests {
         let hash = mork_core::world::codec::chunk_hash(blocks.iter().copied());
         let index = u16::try_from(at.index()).expect("a voxel index");
         let voxel = blocks[at.index()];
-        fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: 1, index, voxel, hash }));
+        fx.apply_edit(EditEvent { pos: at.chunk(), version: 1, index, voxel, hash });
         for _ in 0..500 {
             fx.api().pump_untimed();
             if fx.api().replica.as_ref().expect("open").chunk_held(at.chunk()) == ChunkHeld::Resident(1) {
@@ -3800,7 +3871,7 @@ mod tests {
             *version += 1;
             let hash = mork_core::world::codec::chunk_hash(blocks.iter().copied());
             let index = u16::try_from(at.index()).expect("a voxel index");
-            fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: *version, index, voxel, hash }));
+            fx.apply_edit(EditEvent { pos: at.chunk(), version: *version, index, voxel, hash });
         }
         let built = |api: &mut CoreApi| {
             let replica = api.replica.as_ref().expect("open");

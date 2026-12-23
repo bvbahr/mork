@@ -558,8 +558,7 @@ impl Replica {
             expected_hash: 0,
             source: resident.slot,
             input_len: 0,
-            edit_index: 0,
-            edit_voxel: Voxel::default(),
+            record: 0,
         };
         let desired_len = shown.desired_len as usize;
         let submitted = self.api.request_overlay(slot, &job, &shown.desired[..desired_len], clock::now_ns())

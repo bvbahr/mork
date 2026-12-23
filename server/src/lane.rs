@@ -11,8 +11,8 @@ use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, Departure, MAX_DATAGRAM_BYTES, Message, Part,
-    Refusal, encode_actors, encode_actors_part, encode_builds, encode_column_digests, encode_digests,
+    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, Departure, EditsEncoder, MAX_DATAGRAM_BYTES,
+    Message, Part, Refusal, encode_actors, encode_actors_part, encode_builds, encode_column_digests, encode_digests,
 };
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
@@ -70,6 +70,11 @@ impl Datagram {
     /// A `ColumnDigests` message of at most `MAX_DIGESTS` digests.
     pub(crate) fn of_column_digests(digests: &[ColumnDigest]) -> Self {
         Self::encoded(|out| encode_column_digests(out, digests))
+    }
+
+    /// The `Edits` laid in `encoder`, which starts over.
+    pub(crate) fn of_edits(encoder: &mut EditsEncoder) -> Self {
+        Self::encoded(|out| encoder.finish(out))
     }
 
     /// An `Actors` message, a tick's part 0, of at most `MAX_ACTORS` actors and the departures that fit beside them.

@@ -11,10 +11,12 @@
 
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::Server;
-use mork_capi::state::MorkConnState;
+use mork_capi::state::{MorkConnState, MorkPlayer};
+use mork_capi::walking::MorkPrediction;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::content::{ExtentContent, ServerContent, ViewDistanceContent};
@@ -24,8 +26,8 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::BUILD_OUTCOME_REPEATS;
 use mork_core::replica::{MorkViewDistance, MorkWorldStats, Tables};
 use mork_core::session::MorkSessionSpec;
-use mork_core::world::block::MorkBlockId;
-use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::block::{AIR, MorkBlockId};
+use mork_core::world::coords::{EDGE, MAX_Y, VOXEL_METRES};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stages::{Pursuit, Stage, StageLog, TickStages};
@@ -57,6 +59,12 @@ const DENIED_AMONG_OTHERS: [Denied; 6] =
 const LEAST_MEAN_WALKED_M: f32 = 12.0;
 /// Rounds of 2 ms the crowd's burst is read over: 20 ms at the least.
 const PEAK_ROUNDS: u32 = 10;
+/// How high over its column's top an edit burst lays and lifts its voxel: over the players' heads
+/// and out of their builds' reach, so that every one of those edits moves a top.
+const BURST_OVER_TOP_VOXELS: i32 = 12;
+/// How near the gathered crowd's midpoint a chunk column lies for a player's build to change it,
+/// horizontally: a build's ray, aimed down from the eye (`build_in_sector`), ends within this.
+const BUILD_REACH_VOXELS: i32 = 8;
 /// Distance within which a player counts as gathered at the crowd's midpoint.
 const GATHER_RADIUS_M: f32 = 0.5;
 /// Voxels south of the gathered crowd where the hunter spawns, facing north (`180°`), so every
@@ -523,6 +531,26 @@ pub fn build_of(client: &mut ScriptedClient, turn: usize, placed: MorkBlockId) -
     if turn.is_multiple_of(2) { Some(aim.breaking()) } else { aim.placing(placed) }
 }
 
+/// `build_of` for the `n`th of `of` players standing together: it breaks and places within its own
+/// part of the ground around them, at two distances and two bearings by turns, so that no two aim
+/// at one voxel.
+fn build_in_sector(
+    client: &mut ScriptedClient,
+    (n, of): (usize, usize),
+    turn: usize,
+    placed: MorkBlockId,
+) -> Option<Build> {
+    let spot = (turn / 2) % 4;
+    #[allow(clippy::cast_precision_loss)] // a few players and spots
+    let bearing = std::f32::consts::TAU / of as f32 * (n as f32 + if spot.is_multiple_of(2) { 0.25 } else { 0.75 });
+    let out = if spot < 2 { 1.0 } else { 1.6 };
+    // Where the ground falls away past a ray's reach, a steeper one finds it.
+    let aim = [1.0, 0.6, 0.3, 0.1]
+        .into_iter()
+        .find_map(|steeper: f32| client.aim([steeper * out * bearing.sin(), -1.0, steeper * out * bearing.cos()]))?;
+    if turn.is_multiple_of(2) { Some(aim.breaking()) } else { aim.placing(placed) }
+}
+
 /// Pumps every player until each has heard the server's last tick (`ServerStats::last_tick`), or the
 /// next if that was a period skipped, which no client hears. A player that waited unpumped stamps its
 /// inputs late and aims from a world that has moved on, which is the test's staleness, not the
@@ -561,6 +589,41 @@ fn for_ticks(
     }
 }
 
+/// The players a gather still waits on and what each waits on, for its give-up to say.
+#[derive(Default)]
+struct Missing(Vec<(usize, f32, MorkPlayer, MorkWorldStats, MorkPrediction)>);
+
+impl Missing {
+    fn note(&mut self, n: usize, dist: f32, player: &mut ScriptedClient) {
+        let view = player.view();
+        self.0.push((n, dist, view.player, view.world, view.prediction));
+    }
+}
+
+impl std::fmt::Display for Missing {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (n, dist, player, world, prediction) in &self.0 {
+            write!(
+                f,
+                "; player {n}: {dist:.2} m away, shown at {:?}, told at {:?}, grounded {}, applied input {}, \
+                 {} of {} wanted chunks held, {} refetches, {} digests differing, {} inputs pending, \
+                 {} prediction stalls",
+                player.position,
+                player.told_position,
+                player.grounded,
+                player.applied_seq,
+                world.chunks_resident,
+                world.chunks_wanted,
+                world.refetches,
+                world.digests_differing,
+                prediction.pending,
+                prediction.counts.stalls,
+            )?;
+        }
+        Ok(())
+    }
+}
+
 /// Reports the rates the `joiners` have carried since their handshakes, which for connections that
 /// have only joined and opened their views are their joins': the highest to one as `<name>.down` and
 /// from one as `<name>.up`, apart from the steady figures and held to no budget.
@@ -581,6 +644,33 @@ pub fn report_join_rates(name: &str, joiners: &[Traffic]) {
     report(&format!("{name}.down"), down, "kbit/s");
     // wall: measure
     report(&format!("{name}.up"), up, "kbit/s");
+}
+
+/// Raises its flag as it is dropped.
+struct StopOnDrop<'a>(&'a AtomicBool);
+
+impl Drop for StopOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Where an edit burst's desk edits stand.
+#[derive(Clone, Copy)]
+pub enum Burst {
+    /// In a block about the crowd's midpoint, in a few chunks.
+    Gathered,
+    /// Each in a chunk column of its own, none of which the players' builds change.
+    Spread,
+}
+
+impl Burst {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Gathered => "edits.burst",
+            Self::Spread => "edits.spread",
+        }
+    }
 }
 
 /// The bytes sent to every connection between two reads of the server's stats.
@@ -775,11 +865,16 @@ impl<'a> Crowd<'a> {
         pump_current(self.server, &mut self.players);
         let centre = &self.midpoint();
         let mut guard = HangGuard::start();
+        let mut missing = Missing::default();
         loop {
             let mut arrived = 0_usize;
-            for player in &mut self.players {
+            missing.0.clear();
+            for (n, player) in self.players.iter_mut().enumerate() {
                 let [dx, _, dz] = player.player().position.to(centre);
                 let dist = dx.hypot(dz);
+                if dist > GATHER_RADIUS_M {
+                    missing.note(n, dist, player);
+                }
                 if dist <= GATHER_RADIUS_M {
                     arrived += 1;
                     player.walk_once_a_tick(MoveInput::default());
@@ -812,21 +907,23 @@ impl<'a> Crowd<'a> {
                 pump_current(self.server, &mut self.players);
                 // The neutral ticks let the crowd come to rest: it counts only as gathered if it did so
                 // within the radius and standing, else it walks on.
-                arrived = self
-                    .players
-                    .iter_mut()
-                    .map(ScriptedClient::player)
-                    .filter(|player| {
-                        let [dx, _, dz] = player.position.to(centre);
-                        dx.hypot(dz) <= GATHER_RADIUS_M && player.grounded == 1
-                    })
-                    .count();
+                arrived = 0;
+                for (n, player) in self.players.iter_mut().enumerate() {
+                    let at = player.player();
+                    let [dx, _, dz] = at.position.to(centre);
+                    let dist = dx.hypot(dz);
+                    if dist <= GATHER_RADIUS_M && at.grounded == 1 {
+                        arrived += 1;
+                    } else {
+                        missing.note(n, dist, player);
+                    }
+                }
                 if arrived == self.players.len() {
                     break;
                 }
             }
             guard.saw((arrived as u64, self.players.len() as u64));
-            guard.check("the crowd to gather within reach of its midpoint, standing");
+            guard.check(format_args!("the crowd to gather within reach of its midpoint, standing{missing}"));
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
     }
@@ -1284,6 +1381,135 @@ impl<'a> Crowd<'a> {
                 format!("{denied} builds denied as {reason:?}, which a build among others never is")
             });
         }
+    }
+
+    /// The densest edits the rules let the crowd be told of at once, for `ticks`: each tick the
+    /// desk's cap of edits (D-6SOY4R5SXJMLFWWL), each in a column of its own that the crowd follows
+    /// and each raising or lowering that column's top, so that every one is told as an edit and as
+    /// a change of height, and every player's build, one an input and one input a tick, each on its
+    /// own part of the ground (`build_in_sector`) so that the builds change the world too. `burst`
+    /// says where the desk's columns stand. A chunk told of more edits than its client can hold is
+    /// fetched again whole, which the chunks served show. Reports, under `Burst::name`, what the
+    /// busiest player was sent and sent over the span and what repairs carried.
+    pub fn edit_burst(&mut self, burst: Burst, ticks: u64, checks: &mut Checks) {
+        let name = burst.name();
+        self.restore_hands();
+        all_drawn(&mut self.players, "the chunks before an edit burst");
+        self.settle();
+        let voxels = self.burst_voxels(burst);
+        let (server, placed, rock) = (self.server, super::placed_block(), super::rock());
+        let worlds_before: Vec<MorkWorldStats> = self.players.iter_mut().map(|player| player.view().world).collect();
+        let (stop, mut builds) = (AtomicBool::new(false), 0_u64);
+        let (before, after, over, peak, inputs) = std::thread::scope(|scope| {
+            // Stops the desk however this ends, a failed spawn among them, or the scope would wait
+            // for it for ever.
+            let _stop = StopOnDrop(&stop);
+            // A caller to each voxel, standing for the whole span: a request is answered at a tick,
+            // and each has its next in before the one after, however busy the host is with the rest.
+            let applied = server.stats().edits_applied;
+            for &at in &voxels {
+                let stop = &stop;
+                scope.spawn(move || {
+                    // Laid and lifted in turn, so that the world is left as it was.
+                    while !stop.load(Ordering::Relaxed) {
+                        server.edit(at, rock).expect("the edit is allowed");
+                        server.edit(at, AIR).expect("the edit is allowed");
+                    }
+                });
+            }
+            // The window opens on a desk at work, not on its callers starting.
+            let at_work = applied + voxels.len() as u64;
+            wait_for("the desk to edit", || server.stats().edits_applied, |&now| now >= at_work);
+            let (before, took, inputs) = (server.stats(), Stopwatch::start(), self.inputs_sent());
+            let of = self.players.len();
+            let peak = for_ticks(server, ticks, &mut self.players, |n, player| {
+                let built = player.build_once_a_tick(|player, tick| {
+                    build_in_sector(player, (n, of), usize::try_from(tick).expect("a short run"), placed)
+                });
+                builds += u64::from(built);
+            });
+            let (after, over) = (server.stats(), took.wall());
+            (before, after, over, peak, inputs)
+        });
+        self.report_uplink_since(name, (&before, &after), &inputs, checks);
+        busiest(&before.connections, &after.connections, over).report(&format!("{name}.busiest"));
+        peak.report(&format!("{name}.peak"));
+        let ticked = after.ticks - before.ticks;
+        // The server counts every change as an edit, and a player's build among them by its kind too.
+        let built = |stats: &ServerStats| stats.breaks_applied + stats.placings_applied;
+        let applied = built(&after) - built(&before);
+        let desk = (after.edits_applied - before.edits_applied).saturating_sub(applied);
+        let cap = u64::from(super::desk_requests_per_tick());
+        let due = self.players.len() as u64 * ticked;
+        #[allow(clippy::cast_precision_loss)] // a few thousand
+        let per_tick = |count: u64| count as f64 / ticked.max(1) as f64;
+        report(&format!("{name}.desk_edits_per_tick"), per_tick(desk), "edits");
+        report(&format!("{name}.builds_per_tick"), per_tick(applied), "builds");
+        report(&format!("{name}.builds_sent"), builds, "builds");
+        // The span is shorter than a phase's p99 takes (`ticks` in world.rs), and the burst is
+        // short by its nature: the p99 is printed beside the phase's p95.
+        let p99 = after.busy_cpu.since(&before.busy_cpu).percentile(0.99).as_micros();
+        report(&format!("{name}.tick.cpu.p99"), p99, "us");
+        // wall: measure
+        report(&format!("{name}.datagrams_dropped"), after.datagrams_dropped - before.datagrams_dropped, "datagrams");
+        pump_current(server, &mut self.players);
+        let (mut told, mut refetched, mut chunks_refetched, mut pool_full) = (u64::MAX, 0, 0, 0);
+        for (player, before) in self.players.iter_mut().zip(worlds_before) {
+            let world = player.view().world;
+            told = told.min(world.column_edits_applied - before.column_edits_applied);
+            refetched += world.column_refetches - before.column_refetches;
+            chunks_refetched += world.refetches - before.refetches;
+            pool_full += world.edit_pool_full - before.edit_pool_full;
+        }
+        report(&format!("{name}.column_edits.applied.fewest"), told, "edits");
+        report(&format!("{name}.column_refetches"), refetched, "columns");
+        report(&format!("{name}.chunk_refetches"), chunks_refetched, "chunks");
+        report(&format!("{name}.edit_pool_full"), pool_full, "edits");
+        // The chunks sent over the span, which in a crowd that stands are those fetched again.
+        report(&format!("{name}.chunks_served"), after.chunks_served - before.chunks_served, "chunks");
+        report(&format!("{name}.chunk_bytes_served"), after.chunk_bytes_served - before.chunk_bytes_served, "bytes");
+        // The desk is given its cap a tick. A tick is missed where a caller's next request arrives
+        // late, and the window's two ends each read the ticks and the edits an instant apart: a
+        // fiftieth is allowed.
+        checks.check(name, desk * 50 >= cap * ticked * 49, || {
+            format!("the desk changed {desk} voxels over {ticked} ticks, short of its {cap} a tick")
+        });
+        // A player is due a build a tick. Half are asked: a player's aim finds nothing to build on
+        // where the ground has been dug past its reach, and the server denies a build aimed at a
+        // world a round trip old. Seen: 63 to 81 in a hundred applied; 23 where all aimed alike.
+        checks.check(name, 2 * applied >= due, || {
+            format!("{applied} builds changed the world, under half of the {due} the players were due")
+        });
+        // Every player follows every column the desk edits, so one told of few changes of height was
+        // not sent what the burst is read for. A change lost on the way is repaired by fetching the column.
+        checks.check(name, told >= cap * ticked / 2, || {
+            format!("a player applied {told} changes of height over {ticked} ticks of {cap} edits")
+        });
+    }
+
+    /// A voxel over each of as many columns as the desk takes edits in a tick, about the crowd's
+    /// midpoint and arranged as `burst` says.
+    fn burst_voxels(&mut self, burst: Burst) -> Vec<VoxelPos> {
+        const ROW: i32 = 6;
+        const APART: i32 = 2;
+        let [x, _, z] = self.midpoint().voxel();
+        let count = i32::try_from(super::desk_requests_per_tick()).expect("a small cap");
+        let columns: Vec<(i32, i32)> = match burst {
+            Burst::Gathered => {
+                (0..count).map(|n| (x + (n % ROW - ROW / 2) * APART, z + (n / ROW - count / ROW / 2) * APART)).collect()
+            }
+            Burst::Spread => spread_columns((x, z), usize::try_from(count).expect("a count")),
+        };
+        let shared = super::shared();
+        let (table, worldgen) = (shared.table(), shared.worldgen());
+        let seed = super::server_content().world.terrain_seed;
+        columns
+            .into_iter()
+            .map(|(x, z)| {
+                let top = mork_core::world::worldgen::column_top(&worldgen, seed, x, z, |block| table.solid(block));
+                VoxelPos::new(x, (top + BURST_OVER_TOP_VOXELS).min(MAX_Y - 1), z)
+            })
+            .collect()
     }
 
     /// Each player walks straight on, its own way round the compass, for `ticks`, the suite's span or
@@ -1933,4 +2159,25 @@ impl Viewer {
         });
         report("viewer.edit_drawn.frames", frames, "frames");
     }
+}
+
+/// The middles of the `count` chunk columns nearest `(x, z)` that no voxel of lies within a
+/// build's reach of it.
+fn spread_columns((x, z): (i32, i32), count: usize) -> Vec<(i32, i32)> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // a chunk's edge
+    const SIDE: i32 = EDGE as i32;
+    const RING: i32 = 3;
+    let gap = |at: i32, chunk: i32| (chunk * SIDE - at).max(at - (chunk * SIDE + SIDE - 1)).max(0);
+    let (cx, cz) = (x.div_euclid(SIDE), z.div_euclid(SIDE));
+    let mut found: Vec<(i32, (i32, i32))> = (cx - RING..=cx + RING)
+        .flat_map(|chunk_x| (cz - RING..=cz + RING).map(move |chunk_z| (chunk_x, chunk_z)))
+        .filter_map(|(chunk_x, chunk_z)| {
+            let (dx, dz) = (gap(x, chunk_x), gap(z, chunk_z));
+            let middle = (chunk_x * SIDE + SIDE / 2, chunk_z * SIDE + SIDE / 2);
+            (dx.max(dz) > BUILD_REACH_VOXELS).then_some((dx * dx + dz * dz, middle))
+        })
+        .collect();
+    found.sort_unstable();
+    assert!(found.len() >= count, "{} chunk columns lie out of reach, under the {count} asked", found.len());
+    found.into_iter().take(count).map(|(_, middle)| middle).collect()
 }

@@ -26,8 +26,8 @@ use mork_core::movement::{
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, ExactBody, MAX_DIGESTS, Message, Part,
-    Refusal, ToldFlags, told_position,
+    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, EditsEncoder, ExactBody, MAX_DIGESTS,
+    MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -481,6 +481,8 @@ pub(crate) struct Sim {
     sky: SkyStore,
     generator: Generator,
     clients: Box<[Client]>,
+    /// The changes this tick has made, which each client is told of together.
+    edits: TickEdits,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
     column_digests: [ColumnDigest; MAX_DIGESTS],
@@ -563,6 +565,7 @@ impl Sim {
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
+            edits: TickEdits::new(tick_edits(content)),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
@@ -613,6 +616,7 @@ impl Sim {
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
+            + TickEdits::bytes(tick_edits(content))
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
             + Outbox::bytes(&content.told_budget())
@@ -763,10 +767,12 @@ impl Sim {
         self.laps.lap(Stage::Stepping);
         self.publish_navigation(shared);
         self.laps.skip();
+        self.edits.group();
         let told = (!tick_first).then(|| Datagram::of(&Message::Tick { tick }));
         for turn in 0..seats {
             self.tell(order(turn), shared, tick, told.as_ref());
         }
+        self.edits.clear();
         self.laps.lap(Stage::Telling);
         self.ran += 1;
         self.completed.complete(tick);
@@ -1309,8 +1315,8 @@ impl Sim {
         self.set_voxel(at, block, PLAYER_WORK, shared)
     }
 
-    /// Sets the voxel, and tells the clients that follow what changed of the chunk and of the
-    /// heights of its column. The first edit of a chunk the sim holds copies it rather than
+    /// Sets the voxel, and keeps what changed of the chunk and of the heights of its column for
+    /// the tick to tell. The first edit of a chunk the sim holds copies it rather than
     /// generate it, so that only the desk's edits, which it caps, generate on the tick
     /// (D-6SOY4R5SXJMLFWWL): a player builds only in a held chunk.
     fn set_voxel(
@@ -1337,34 +1343,17 @@ impl Sim {
             if let Some(navigation) = self.navigation.as_mut() {
                 navigation.edited(&self.residency, [at.x, at.y, at.z]);
             }
-            self.announce_edit(event, shared);
+            if !TickEdits::keep(&mut self.edits.chunks, event) {
+                shared.stats.outbox_dropped();
+            }
             if let Some(change) = self.sky.edit(at, before, block, &self.store) {
                 self.residency.tops_edited();
-                self.announce_column_edit(change, shared);
+                if !TickEdits::keep(&mut self.edits.columns, change) {
+                    shared.stats.outbox_dropped();
+                }
             }
         }
         edit
-    }
-
-    /// Tells every client that follows the heights of the column that one changed.
-    fn announce_column_edit(&self, change: ColumnEdit, shared: &Shared) {
-        let datagram = Datagram::of(&Message::ColumnEdit(change));
-        for (client, lane) in self.clients.iter().zip(&shared.lanes) {
-            let follows = client.column_index.get(change.column.key()).is_some();
-            if client.seat == Seat::Occupied && follows && send(lane, shared, &datagram) {
-                lane.wake.notify_one();
-            }
-        }
-    }
-
-    /// Tells every client that follows the chunk of an edit made to it.
-    fn announce_edit(&self, event: EditEvent, shared: &Shared) {
-        let datagram = Datagram::of(&Message::Edit(event));
-        for (client, lane) in self.clients.iter().zip(&shared.lanes) {
-            if client.seat == Seat::Occupied && client.index.get(event.pos).is_some() && send(lane, shared, &datagram) {
-                lane.wake.notify_one();
-            }
-        }
     }
 
     /// Answers every join waiting at a gate.
@@ -1881,7 +1870,8 @@ impl Sim {
             return;
         }
         let lane = &shared.lanes[seat];
-        let mut queued = tick_datagram.is_some_and(|datagram| send(lane, shared, datagram));
+        let mut queued = send_edits(&self.edits, client, lane, shared);
+        queued |= tick_datagram.is_some_and(|datagram| send(lane, shared, datagram));
         let mut outcomes = [BuildOutcome::Unstored { seq: 1 }; BUILD_OUTCOME_RING];
         let count = client.pilot.outcomes_for(tick, &mut outcomes);
         if count > 0 {
@@ -2099,6 +2089,96 @@ fn resident_places(content: &ServerConfig) -> usize {
 /// The places of the pool of column tops the sim holds for its players.
 fn resident_column_places(content: &ServerConfig) -> usize {
     content.world.resident_columns_per_player() as usize * content.capacity.players as usize
+}
+
+/// The most changes of each kind a tick makes: the desk's edits, and a build of each player.
+fn tick_edits(content: &ServerConfig) -> usize {
+    content.world.desk_requests_per_tick as usize + content.capacity.players as usize
+}
+
+/// The changes of one tick, the chunks' and the columns' of heights, in room taken once.
+struct TickEdits {
+    chunks: Vec<EditEvent>,
+    columns: Vec<ColumnEdit>,
+}
+
+impl TickEdits {
+    fn new(most: usize) -> Self {
+        Self { chunks: Vec::with_capacity(most), columns: Vec::with_capacity(most) }
+    }
+
+    const fn bytes(most: usize) -> usize {
+        most * (size_of::<EditEvent>() + size_of::<ColumnEdit>())
+    }
+
+    /// False where `list` has no room, which only edits made outside a tick's requests can find.
+    fn keep<T>(list: &mut Vec<T>, change: T) -> bool {
+        let room = list.len() < list.capacity();
+        if room {
+            list.push(change);
+        }
+        room
+    }
+
+    /// Brings the changes of each chunk column together, and of each chunk in it, in the order of
+    /// their versions.
+    fn group(&mut self) {
+        self.chunks.sort_unstable_by_key(|edit| (edit.pos.x, edit.pos.z, edit.pos.y, edit.version));
+        self.columns.sort_unstable_by_key(|change| (change.column.x, change.column.z, change.version));
+    }
+
+    fn clear(&mut self) {
+        self.chunks.clear();
+        self.columns.clear();
+    }
+}
+
+/// Tells the client the changes of the chunks and the columns it follows, in as few `Edits` as hold
+/// them; `edits` is grouped. What one chunk column changed goes in one datagram where it fits, so
+/// that a tick takes no more datagrams than it made edits. Whether any was queued.
+fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) -> bool {
+    let mut encoder = EditsEncoder::new();
+    let mut queued = false;
+    let mut flush = |encoder: &mut EditsEncoder| queued |= send(lane, shared, &Datagram::of_edits(encoder));
+    let (mut chunks, mut columns) = (&edits.chunks[..], &edits.columns[..]);
+    loop {
+        let next_chunk = chunks.first().map(|edit| edit.pos.column());
+        let next_column = columns.first().map(|change| change.column);
+        let Some(column) = next_chunk.into_iter().chain(next_column).min_by_key(|column| (column.x, column.z)) else {
+            break;
+        };
+        let (voxels, rest) = chunks.split_at(chunks.iter().take_while(|edit| edit.pos.column() == column).count());
+        chunks = rest;
+        let (tops, rest) = columns.split_at(columns.iter().take_while(|change| change.column == column).count());
+        columns = rest;
+        let voxels = voxels
+            .chunk_by(|one, next| one.pos == next.pos)
+            .filter(|run| client.index.get(run[0].pos).is_some())
+            .flat_map(|run| run.chunks(MAX_SECTION_EDITS));
+        let followed = client.column_index.get(column.key()).is_some();
+        let tops = if followed { tops } else { &[] }.chunks(MAX_SECTION_EDITS);
+        let bytes = voxels.clone().map(|run| chunk_section_bytes(run.len())).sum::<usize>()
+            + tops.clone().map(|run| column_section_bytes(run.len())).sum::<usize>();
+        if !encoder.is_empty() && !encoder.holds(column, bytes) {
+            flush(&mut encoder);
+        }
+        for run in voxels {
+            if !encoder.chunk_run(run) {
+                flush(&mut encoder);
+                assert!(encoder.chunk_run(run), "an empty datagram holds a section");
+            }
+        }
+        for run in tops {
+            if !encoder.column_run(run) {
+                flush(&mut encoder);
+                assert!(encoder.column_run(run), "an empty datagram holds a section");
+            }
+        }
+    }
+    if !encoder.is_empty() {
+        flush(&mut encoder);
+    }
+    queued
 }
 
 /// Puts a datagram in the client's outbox. A full outbox drops it, counted: what a lost datagram
@@ -5158,20 +5238,101 @@ mod tests {
     }
 
     #[test]
-    fn a_tick_with_every_datagram_and_a_height_changing_edit_drops_nothing_at_min_outbox() {
+    fn a_tick_with_every_datagram_and_the_most_edits_drops_nothing_at_min_outbox() {
         use mork_core::protocol::Tag;
 
-        let rest = [Tag::Builds, Tag::Actors, Tag::ActorsPart, Tag::Digests, Tag::ColumnDigests];
-        let with_the_rest = [Tag::Edit, Tag::ColumnEdit, Tag::Tick].into_iter().chain(rest);
-        // Sent first, the tick's number leads what the tick's work queues after it: the early send in `run_tick`.
-        let first = [Tag::Tick, Tag::Edit, Tag::ColumnEdit].into_iter().chain(rest);
-        assert_eq!(a_full_tick_tags(false), with_the_rest.map(Some).collect::<Vec<_>>());
-        assert_eq!(a_full_tick_tags(true), first.map(Some).collect::<Vec<_>>());
+        let rest = [Tag::Builds, Tag::Actors, Tag::ActorsPart, Tag::Digests, Tag::ColumnDigests].map(Some);
+        for tick_first in [false, true] {
+            let (tags, edits) = a_full_tick_tags(tick_first);
+            let told = iter::repeat_n(Some(Tag::Edits), edits);
+            // Sent first, the tick's number leads what the tick's work queues after it: the early send in `run_tick`.
+            let tick = iter::once(Some(Tag::Tick));
+            let expected: Vec<_> = if tick_first {
+                tick.chain(told).chain(rest).collect()
+            } else {
+                told.chain(tick).chain(rest).collect()
+            };
+            assert_eq!(tags, expected);
+        }
     }
 
-    /// The datagrams, by tag, that a tick with every kind of datagram queues for its one client, run at the least
-    /// outbox that holds them, the tick's number sent first or with the rest.
-    fn a_full_tick_tags(tick_first: bool) -> Vec<Option<mork_core::protocol::Tag>> {
+    /// More edits of one chunk in a tick than a section holds go as sections that follow each other, each saying its
+    /// own last version.
+    #[test]
+    fn a_chunk_edited_more_than_a_section_holds_is_told_in_sections_that_follow() {
+        use mork_core::protocol::{EditsRecord, edits_in};
+
+        let edits = MAX_SECTION_EDITS + 8;
+        let options = test_options(|content| {
+            content.world.desk_requests_per_tick = u32::try_from(edits).expect("few");
+            content.capacity.outbox = content.min_outbox();
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let block = (-64..1024)
+            .rev()
+            .map(|y| sim.store.voxel(VoxelPos::new(0, y, 0)).block())
+            .find(|&block| is_solid(block))
+            .expect("ground");
+        let pos = VoxelPos::new(0, 800, 0).chunk();
+        sim.clients[0].seat = Seat::Occupied;
+        sim.clients[0].follow(pos).expect("follow chunk");
+        for n in 0..i32::try_from(edits).expect("few") {
+            let at = VoxelPos::new(n % 16, 800 + n / 16, 0);
+            assert!(sim.edit(at, block, &shared).expect("edits").is_some());
+        }
+        sim.run_tick(&shared, 1);
+
+        let sections: Vec<(usize, u32)> = std::iter::from_fn(|| shared.lanes[0].outbox.pop())
+            .filter_map(|datagram| edits_in(datagram.as_slice()).map(Iterator::collect::<Vec<_>>))
+            .flatten()
+            .filter_map(|record| match record {
+                EditsRecord::Chunk(section) => Some((usize::from(section.count), section.last)),
+                _ => None,
+            })
+            .collect();
+        let full = u32::try_from(MAX_SECTION_EDITS).expect("few");
+        assert_eq!(sections, [(MAX_SECTION_EDITS, full), (8, full + 8)]);
+    }
+
+    /// A client whose outbox is full, as one whose network task is behind has it, misses a tick's edits, counted; the
+    /// digests of a later tick say what the chunk is now.
+    #[test]
+    fn a_full_outbox_drops_the_edits_counted_and_the_digests_tell_the_chunk_as_it_is() {
+        let options = test_options(|content| content.capacity.outbox = 2);
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let block = (-64..1024)
+            .rev()
+            .map(|y| sim.store.voxel(VoxelPos::new(0, y, 0)).block())
+            .find(|&block| is_solid(block))
+            .expect("ground");
+        let at = VoxelPos::new(0, 800, 0);
+        sim.clients[0].seat = Seat::Occupied;
+        sim.clients[0].follow(at.chunk()).expect("follow chunk");
+        // Left undrained: the tick's number and the digest.
+        sim.run_tick(&shared, 1);
+        assert!(sim.edit(at, block, &shared).expect("edits").is_some());
+        sim.run_tick(&shared, 2);
+        assert!(sim_stats(&shared).datagrams_dropped > 0, "a full outbox counts what it drops");
+        while shared.lanes[0].outbox.pop().is_some() {}
+
+        sim.run_tick(&shared, 3);
+        let digests: Vec<_> = std::iter::from_fn(|| shared.lanes[0].outbox.pop())
+            .filter_map(|datagram| match Message::decode(datagram.as_slice()) {
+                Some(Message::Digests(digests)) => Some(digests),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert_eq!(
+            digests,
+            [ChunkDigest { pos: at.chunk(), state: sim.store.edited_state(at.chunk()).expect("edited") }]
+        );
+    }
+
+    /// The datagrams, by tag, that a tick with every kind of datagram and the most edits there can be, each too far
+    /// from the others to share a datagram, queues for its one client, run at the least outbox that holds them, the
+    /// tick's number sent first or with the rest; and how many edits that is.
+    fn a_full_tick_tags(tick_first: bool) -> (Vec<Option<mork_core::protocol::Tag>>, usize) {
         use mork_core::protocol::Tag;
 
         let options = test_options(|content| {
@@ -5181,9 +5342,16 @@ mod tests {
             content.world.told.others_every_tick = 29;
             content.world.told.bytes_per_tick = 2000;
             content.capacity.actors = 40;
+            content.world.desk_requests_per_tick = 4;
             content.capacity.outbox = content.min_outbox();
         });
-        assert_eq!(options.content.min_outbox(), 8, "the tick's two parts and the six datagrams beside them");
+        let edits = tick_edits(&options.content);
+        let least = u32::try_from(edits).expect("few") + 6;
+        assert_eq!(
+            options.content.min_outbox(),
+            least,
+            "the edits, the tick's two parts and the four datagrams beside"
+        );
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let seed = options.content.world.terrain_seed;
         let state =
@@ -5216,7 +5384,16 @@ mod tests {
             .find(|&at| is_solid(sim.store.voxel(at).block()))
             .expect("ground");
 
-        // Follow the edited chunk and its column so the tick queues Edit, ColumnEdit, Digests and
+        // The desk's edits and all but one player's build, further apart than an `Edits` can say.
+        let block = sim.store.voxel(ground).block();
+        for k in 1..i32::try_from(edits).expect("few") {
+            let at = VoxelPos::new(ground.x + k * 300 * 16, ground.y + 8, ground.z);
+            sim.clients[0].follow(at.chunk()).expect("follow chunk");
+            sim.clients[0].follow_column(at.chunk().column()).expect("follow column");
+            assert!(sim.edit(at, block, &shared).expect("edits").is_some());
+        }
+
+        // Follow the edited chunk and its column so the tick queues Edits, Digests and
         // ColumnDigests alongside Tick, Builds and Actors.
         sim.clients[0].follow(ground.chunk()).expect("follow chunk");
         sim.clients[0].follow_column(ground.chunk().column()).expect("follow column");
@@ -5238,10 +5415,11 @@ mod tests {
 
         sim.run_tick(&shared, tick);
 
-        assert_eq!(sim_stats(&shared).datagrams_dropped, 0, "the minimum holds all eight datagrams without dropping");
-        std::iter::from_fn(|| shared.lanes[0].outbox.pop())
+        assert_eq!(sim_stats(&shared).datagrams_dropped, 0, "the minimum holds them all without dropping");
+        let tags = std::iter::from_fn(|| shared.lanes[0].outbox.pop())
             .map(|datagram| datagram.as_slice().first().copied().and_then(Tag::from_byte))
-            .collect()
+            .collect();
+        (tags, edits)
     }
 
     /// A stranger knocking on the tick the sole seat's player leaves waits at the gate instead of

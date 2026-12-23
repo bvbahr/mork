@@ -7,7 +7,10 @@ use std::thread::JoinHandle;
 use super::view::Overlaid;
 use super::{Builds, Crowd, Judgement, Other, ReplicaTerrain};
 use crate::build::{Build, Look};
-use crate::replica::tests::{ORIGIN, SPEC, advance_until, generated_at_origin, replica_and_pool, send_chunk, serve};
+use crate::replica::tests::{
+    ORIGIN, SPEC, advance_until, exhaust_edit_pool, generated_at_origin, hold_jobs, release_jobs, replica_and_pool,
+    send_chunk, serve,
+};
 use crate::replica::{Collision, Replica};
 use crate::shared::Event;
 use crate::workers::Pool;
@@ -89,7 +92,7 @@ impl Told {
         let edit = EditEvent { pos: ORIGIN, version, index, voxel, hash };
         // As the client takes it: the builds note it, and the replica takes it.
         self.builds.hear(edit.pos.voxel(usize::from(edit.index)), edit.version);
-        self.replica.on_event(Event::Edit(edit));
+        self.replica.hear_edit(edit);
     }
 
     /// The server tells its state, and sends the whole chunk as it asks to be repaired with.
@@ -277,6 +280,7 @@ fn a_broken_place_stays_broken_when_the_queue_overflows() {
         told.edit(beside, worked(block));
         assert_eq!(told.aim(at), Some(worked(AIR)), "the break is still queued");
     }
+    exhaust_edit_pool(&mut told.replica);
     told.edit(beside, worked(2));
     assert_eq!(told.aim(at), Some(was), "the place is not shown again");
     told.end();
@@ -296,7 +300,6 @@ fn a_broken_place_stays_broken_when_a_newer_chunk_covers_the_break() {
 fn a_break_heard_before_the_place_is_said_to_have_landed_hides_it() {
     let mut told = Told::held();
     let (at, beside) = voxels(&told.blocks);
-    let was = told.blocks[at];
     told.builds = pending(at);
     told.edit(beside, worked(2));
     told.missed(at, worked(1));
@@ -305,7 +308,7 @@ fn a_break_heard_before_the_place_is_said_to_have_landed_hides_it() {
     told.edit(at, worked(AIR));
     assert_eq!(told.aim(at), Some(worked(1)), "a pending build has no version to be passed");
     assert!(told.builds.land(1, placed_at));
-    assert_eq!(told.aim(at), Some(was));
+    assert_eq!(told.aim(at), Some(worked(AIR)), "the break, heard past a gap, and not the place");
     told.end();
 }
 
@@ -332,5 +335,28 @@ fn a_place_under_a_landed_break_stays_broken_after_the_break_has_left() {
     assert_eq!(told.builds.len(), 1, "the place's entry is all that is left");
     assert_eq!(told.aim(at), Some(worked(AIR)));
     assert_eq!(told.stands_on(at), Collision::Voxel(worked(AIR)));
+    told.end();
+}
+
+/// One job builds a run of edits, and a build that landed at a version inside it is handed to the
+/// server's word as soon as the run is under way, not only at a chunk of that very version.
+#[test]
+fn a_landed_build_hands_over_in_the_middle_of_a_run() {
+    let mut told = Told::held();
+    let (at, beside) = voxels(&told.blocks);
+    let held = hold_jobs(&mut told.replica);
+    told.edit(beside, worked(2));
+    told.edit(at, worked(1));
+    told.builds = landed(at, told.version);
+    told.edit(beside, worked(AIR));
+    release_jobs(&mut told.replica, held);
+    assert_eq!(told.replica.chunk(ORIGIN).map(|chunk| chunk.state.version), Some(0), "the run is not built yet");
+    let written = told.builds.written(position(at), || told.replica.heard_version(ORIGIN));
+    assert_eq!(written, None, "the server's word has passed the build");
+    assert_eq!((told.aim(at), told.stands_on(at)), (Some(worked(1)), Collision::Voxel(worked(1))));
+    let mut told = told.settle();
+    let replica = &told.replica;
+    told.builds.leave(|chunk| replica.chunk_held(chunk));
+    assert_eq!(told.builds.len(), 0, "the chunk held has passed it");
     told.end();
 }

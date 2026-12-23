@@ -36,6 +36,7 @@ mod beams;
 mod check;
 mod collision;
 mod lights;
+mod queue;
 mod shown;
 pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{
@@ -43,6 +44,7 @@ pub use check::{
 };
 pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
+use queue::{EditPool, EditQueue, Queued};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use shown::DrawnChecks;
 use shown::{BuildingPhase, NO_SHOWN, ShownState};
@@ -53,10 +55,10 @@ use crate::content::{MAX_HELD_CHANGES_PER_PUMP, MAX_PREDICTED_BUILDS, MorkPumpLi
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
-use crate::protocol::Refusal;
+use crate::protocol::{ChunkEntry, ChunkSection, ColumnSection, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check};
 use crate::session::{
-    ApiSide, ColumnJob, ColumnMode, Job, JobKind, LIGHT_SLOTS, MeshJob, MorkSessionSpec, NO_SLOT, PageHeader,
-    SlotState, Task, TopsChanged,
+    ApiSide, ColumnJob, ColumnMode, EDIT_RECORDS, Job, JobKind, LIGHT_SLOTS, MAX_RUN_EDITS, MeshJob, MorkSessionSpec,
+    NO_SLOT, OverlayVoxel, PageHeader, SlotState, Task, TopsChanged,
 };
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
@@ -66,17 +68,51 @@ use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
 };
 use crate::world::mesh::{COARSE_LEVELS, Quad};
-use crate::world::sky::{ColumnEdit, ColumnState, Heights, SEEDED, decode_heights, heights_hash};
-use crate::world::store::{ChunkState, EditEvent};
+use crate::world::sky::{ColumnState, Heights, SEEDED, decode_heights, heights_hash};
+use crate::world::store::ChunkState;
 use crate::world::table::{self, PosTable};
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 const NO_ENTRY: u32 = u32::MAX;
-/// Edits of one chunk that may wait for the job in front of them. A chunk edited more often than
-/// that between two jobs is fetched whole, which is the repair for any other gap too.
-const QUEUED_EDITS: usize = 4;
+const _: () = assert!(MAX_SECTION_EDITS <= MAX_RUN_EDITS, "one job builds a whole section");
 
+/// The server's word on a chunk or a column, as the replica keeps it: the version, and the hash
+/// folded (`fold_check`), which is all an `Edits` says of it. Answers and digests carry the hash
+/// whole, and are folded as they are taken.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Word {
+    version: u32,
+    check: u32,
+}
+
+impl Word {
+    const fn of(version: u32, hash: u64) -> Self {
+        Self { version, check: fold_check(hash) }
+    }
+
+    /// The word of a digest of `hash` at the version held with `held`, the two hashes compared
+    /// whole: where they differ the word matches nothing held, though the folds may collide.
+    const fn against(version: u32, hash: u64, held: u64) -> Self {
+        let word = Self::of(version, hash);
+        if hash != held && word.check == fold_check(held) { Self { check: !word.check, ..word } } else { word }
+    }
+}
+
+impl From<ChunkState> for Word {
+    fn from(state: ChunkState) -> Self {
+        Self::of(state.version, state.hash)
+    }
+}
+
+/// The section of an `Edits` being heard: its head and the entries so far. It is acted on once it
+/// has them all, so that no job, and nothing read, ever sees a part of one.
+#[derive(Clone, Copy)]
+enum Staged {
+    Nothing,
+    Chunk { section: ChunkSection, len: usize, entries: [(u16, Voxel); MAX_SECTION_EDITS] },
+    Column { section: ColumnSection, len: usize, entries: [(u8, i32); MAX_SECTION_EDITS] },
+}
 /// What the replica holds now, and what it has done, cumulative over the session.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -105,6 +141,8 @@ pub struct MorkWorldStats {
     pub edits_applied: u64,
     /// Whole chunks asked for again: a gap in the edits, or a build that did not come out right.
     pub refetches: u64,
+    /// Edits that found the pool of waiting edits full, each a gap its chunk is asked for over.
+    pub edit_pool_full: u64,
     /// Digests that said a held chunk was not the server's.
     pub digests_differing: u64,
     /// Chunks the server refused to serve.
@@ -123,57 +161,6 @@ pub struct MorkWorldStats {
     pub columns_refused: u32,
 }
 
-/// An edit waiting for its job, and when it arrived, which how soon it shows is measured from.
-#[derive(Clone, Copy)]
-struct Queued {
-    edit: EditEvent,
-    arrived_ns: u64,
-}
-
-/// The edits of one chunk that follow each other and wait for the job before them, in order.
-#[derive(Clone, Copy, Default)]
-struct EditQueue {
-    edits: [Option<Queued>; QUEUED_EDITS],
-    len: usize,
-}
-
-impl EditQueue {
-    fn last_version(&self) -> Option<u32> {
-        self.len.checked_sub(1).and_then(|last| self.edits[last]).map(|queued| queued.edit.version)
-    }
-
-    /// False when the queue is full.
-    fn push(&mut self, edit: EditEvent, arrived_ns: u64) -> bool {
-        if self.len == QUEUED_EDITS {
-            return false;
-        }
-        self.edits[self.len] = Some(Queued { edit, arrived_ns });
-        self.len += 1;
-        true
-    }
-
-    fn first(&self) -> Option<Queued> {
-        self.edits[0]
-    }
-
-    fn pop_first(&mut self) {
-        self.edits.rotate_left(1);
-        self.edits[QUEUED_EDITS - 1] = None;
-        self.len = self.len.saturating_sub(1);
-    }
-
-    fn clear(&mut self) {
-        *self = Self::default();
-    }
-
-    /// Forgets the edits that a chunk at `version` has already got.
-    fn drop_through(&mut self, version: u32) {
-        while self.first().is_some_and(|queued| queued.edit.version <= version) {
-            self.pop_first();
-        }
-    }
-}
-
 #[derive(Clone, Copy)]
 struct Resident {
     slot: u32,
@@ -184,9 +171,9 @@ struct Resident {
 struct Inflight {
     /// The slot the job builds in.
     slot: u32,
-    target: ChunkState,
-    /// For the job of an edit, the edit.
-    edit: Option<Queued>,
+    target: Word,
+    /// For the job of edits, the run it builds; empty for any other.
+    run: EditQueue,
 }
 
 /// A mesh drawn: its slot, the version of the chunk it is of, and whether it was built from a shown slot.
@@ -292,7 +279,7 @@ struct Column {
     /// from it lies between, which bounds the chunks a change to its tops is looked for in.
     lit: (i32, i32),
     /// The newest state the server has told this client of.
-    server: Option<ColumnState>,
+    server: Option<Word>,
     /// The state of the heights the client holds; `None` until the server's answer is taken.
     held: Option<ColumnState>,
     fetch: Fetch,
@@ -346,7 +333,8 @@ impl Column {
         match (self.held, self.server) {
             (None, _) => self.fetch != Fetch::Refused,
             (Some(held), Some(server)) => {
-                server.version > held.version || (server.version == held.version && server.hash != held.hash)
+                server.version > held.version
+                    || (server.version == held.version && server.check != fold_check(held.hash))
             }
             (Some(_), None) => false,
         }
@@ -357,16 +345,18 @@ impl Column {
 struct Entry {
     pos: ChunkPos,
     /// The newest state the server has told this client of.
-    server: Option<ChunkState>,
+    server: Option<Word>,
     resident: Option<Resident>,
     inflight: Option<Inflight>,
     /// A whole chunk the server sent, waiting for a slot and a worker.
     parcel: Option<(Parcel, ChunkState)>,
     /// What is held cannot be brought up to date by generating or by an edit.
     needs_full: bool,
-    /// A whole chunk has been asked for and has not come yet.
+    /// The server owes an answer: to the want that made the entry, or to one for a whole chunk.
     asked_full: bool,
-    /// Edits that follow what is under way, to be built when it is done.
+    /// The newest run of edits heard with none missing among them, to be built when what is under
+    /// way is done. After a gap it need not follow that: a whole chunk on its way may bring what
+    /// is between.
     queued: EditQueue,
     /// The server will not serve this chunk.
     refused: Option<Refusal>,
@@ -405,7 +395,7 @@ impl Entry {
             parcel: None,
             needs_full: false,
             asked_full: false,
-            queued: EditQueue { edits: [None; QUEUED_EDITS], len: 0 },
+            queued: EditQueue::EMPTY,
             refused: None,
             neighbours: [NO_ENTRY; NEIGHBOURS],
             columns: [NO_ENTRY; NEIGHBOUR_COLUMNS],
@@ -427,29 +417,42 @@ impl Entry {
         }
     }
 
-    /// The version the chunk will be at once everything under way, waiting or queued is done.
-    fn head(&self) -> Option<u32> {
-        self.queued
-            .last_version()
-            .or_else(|| self.parcel.map(|(_, state)| state.version))
+    /// The version the chunk will be at once what is under way or waiting to be installed is done.
+    fn base(&self) -> Option<u32> {
+        self.parcel
+            .map(|(_, state)| state.version)
             .or_else(|| self.inflight.map(|job| job.target.version))
             .or_else(|| self.resident.map(|held| held.state.version))
     }
 
+    /// The newest version heard of or under way, which an edit must be one past to follow.
+    fn head(&self) -> Option<u32> {
+        self.queued.last().map(|last| last.version).or_else(|| self.base())
+    }
+
+    /// Whether the queued edits, built on what is under way, stop short of `version`: some are
+    /// missing before them or after.
+    fn falls_short_of(&self, version: u32) -> bool {
+        self.base().is_some_and(|base| self.queued.reach_from(base).is_none_or(|reach| version > reach))
+    }
+
     /// Whether installing a whole chunk at `state` replaces a `needs_full` chunk with a valid
     /// state no older than what is held and consistent with the server's latest word.
-    fn repairs(&self, state: ChunkState) -> bool {
-        self.resident.is_none_or(|held| state.version >= held.state.version && state != held.state)
+    fn repairs(&self, state: Word) -> bool {
+        self.resident.is_none_or(|held| state.version >= held.state.version && state != held.state.into())
             && self.server.is_none_or(|server| state.version < server.version || state == server)
     }
 
     /// The version a held or in-flight whole-chunk repair, plus any edits queued behind it, will
-    /// reach.
+    /// reach; `None` where there is no repair, or edits are missing between it and those queued.
     fn repair_head(&self) -> Option<u32> {
-        let base = self.parcel.map(|(_, state)| state).filter(|&state| self.repairs(state)).or_else(|| {
-            self.inflight.filter(|job| job.edit.is_none() && self.repairs(job.target)).map(|job| job.target)
-        })?;
-        Some(self.queued.last_version().unwrap_or(base.version))
+        let base =
+            self.parcel.map(|(_, state)| Word::from(state)).filter(|&state| self.repairs(state)).or_else(|| {
+                self.inflight
+                    .filter(|job| job.run.first_version().is_none() && self.repairs(job.target))
+                    .map(|job| job.target)
+            })?;
+        self.queued.reach_from(base.version)
     }
 }
 
@@ -707,6 +710,10 @@ pub struct Tables<'a> {
     /// The entry each slot belongs to, while it does; `NO_ENTRY` for a slot whose job is an orphan.
     owner: &'a mut [u32],
     free_slots: Stack<'a, u32>,
+    /// The edits waiting for their chunks, and those in jobs.
+    edits: EditPool<'a>,
+    /// The `EditRecord`s no job holds.
+    free_records: Stack<'a, u32>,
     /// Free shown slots (`regular_slots..total_slots`) for drawing chunks with predicted builds.
     free_shown_slots: Stack<'a, u32>,
     /// Per-chunk shown-slot state, allocated only while a chunk has writing entries.
@@ -760,6 +767,8 @@ impl<'a> Tables<'a> {
             by_pos: PosTable::in_arena(arena, chunks)?,
             owner: arena.slice(slots, NO_ENTRY)?,
             free_slots: Stack::of(arena, numbers(regular_slots), 0)?,
+            edits: EditPool::lay(arena)?,
+            free_records: Stack::of(arena, numbers(EDIT_RECORDS as usize), 0)?,
             free_shown_slots: Stack::of(arena, shown_range, 0)?,
             shown_states: arena.slice(shown_capacity, ShownState::VACANT)?,
             free_shown_states: Stack::of(arena, numbers(shown_capacity), 0)?,
@@ -856,6 +865,8 @@ pub struct Replica {
     /// (D-XDQ52J3CWCCNGQVL), which the never-darker check judges against.
     settle_epoch: u64,
     stats: MorkWorldStats,
+    /// The section being heard.
+    staged: Staged,
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
     /// player aims at, which a build aimed before it shows is judged against the old world by.
     edits_shown: &'static Histogram,
@@ -919,6 +930,7 @@ impl Replica {
             lights: lights::Lights::default(),
             settle_epoch: 0,
             stats: MorkWorldStats::default(),
+            staged: Staged::Nothing,
             edits_shown,
         }
     }
@@ -994,7 +1006,7 @@ impl Replica {
         self.tables.by_pos.insert(pos, index).expect("the index has room for every entry");
         self.tables.places[index as usize] = Some(pos);
         let entry = &mut self.tables.entries[index as usize];
-        *entry = Entry { pos, neighbours, columns, ..Entry::vacant(entry.drawing) };
+        *entry = Entry { pos, neighbours, columns, asked_full: true, ..Entry::vacant(entry.drawing) };
         self.stats.chunks_wanted += 1;
         Ok(())
     }
@@ -1021,10 +1033,13 @@ impl Replica {
             self.shared.inbox.free(parcel.buffer);
         }
         // A job under way is an orphan from here: its completion gives back what it holds.
-        if let Some(job) = entry.inflight {
+        if let Some(mut job) = entry.inflight {
             self.tables.owner[job.slot as usize] = NO_ENTRY;
             self.api.cancel(Task::Chunk(job.slot));
+            self.tables.edits.clear(&mut job.run);
         }
+        let mut queued = entry.queued;
+        self.tables.edits.clear(&mut queued);
         if let Some(mesh) = entry.drawing.job {
             self.tables.mesh_owner[mesh as usize] = NO_ENTRY;
             self.api.cancel(Task::Mesh(mesh));
@@ -1411,23 +1426,23 @@ impl Replica {
 
     /// The voxel the newest edit of the voxel at `at` makes it, while that edit waits for the job that
     /// builds it into the chunk held or is in it; `None` where no edit of the voxel is on its way. Each
-    /// such edit counts, whether or not it follows the chunk held one version at a time, as one behind a
-    /// repair need not: the server has said the voxel became that, and what the versions between did to
-    /// it is older. That is a word on this voxel alone, where `heard_version` is one on the whole chunk
+    /// such edit counts that follows what is under way, whether or not it follows the chunk held one
+    /// version at a time, as one behind a repair need not: the server has said the voxel became that,
+    /// and what the versions between did to it is older. That is a word on this voxel alone, where `heard_version` is one on the whole chunk
     /// and stops at a gap.
     fn heard(&self, at: VoxelPos) -> Option<Voxel> {
         let entry = &self.tables.entries[self.entry_of(at.chunk())?];
         let held = entry.resident.map(|held| held.state.version);
         let index = u16::try_from(at.index()).expect("a voxel index fits an edit's");
-        let building = entry.inflight.and_then(|job| job.edit);
-        entry.queued.edits[..entry.queued.len]
-            .iter()
-            .rev()
-            .flatten()
-            .chain(&building)
-            .filter(|queued| held.is_none_or(|held| queued.edit.version > held))
-            .find(|queued| queued.edit.index == index)
-            .map(|queued| queued.edit.voxel)
+        let newest = |run| {
+            self.tables
+                .edits
+                .iter(run)
+                .filter(|queued| queued.index == index && held.is_none_or(|held| queued.version > held))
+                .last()
+                .map(|queued| queued.voxel)
+        };
+        newest(entry.queued).or_else(|| newest(entry.inflight?.run))
     }
 
     /// Takes one event of the session's stream; others are not the replica's.
@@ -1440,11 +1455,10 @@ impl Replica {
         }
         match event {
             Event::ChunkState { pos, state, parcel } => self.on_chunk_state(pos, state, parcel),
-            Event::Edit(edit) => self.on_edit(&edit),
+            Event::Edits(record) => self.on_edits(record, |_| {}),
             Event::Digest { pos, state } => self.on_digest(pos, state),
             Event::Refused { pos, reason } => self.on_refused(pos, reason),
             Event::ColumnState { column, state, parcel } => self.on_column_state(column, state, parcel),
-            Event::ColumnEdit(edit) => self.on_column_edit(&edit),
             Event::ColumnDigest { column, state } => self.on_column_digest(column, state),
             Event::ColumnRefused { column, .. } => self.on_column_refused(column),
             Event::Connected { .. }
@@ -1497,7 +1511,7 @@ impl Replica {
         let genuine = decoded.is_ok() && (state.version == 0 || heights_hash(&sent) == state.hash);
         column.fetch = if genuine { Fetch::Idle } else { Fetch::Failed };
         if genuine && column.server.is_none_or(|known| state.version >= known.version) {
-            column.server = Some(state);
+            column.server = Some(Word::of(state.version, state.hash));
         }
         // An answer older than what is held would take the heights back in time; one of the same
         // version with another hash is the server's word against ours.
@@ -1512,25 +1526,113 @@ impl Replica {
         self.reconcile_column(index);
     }
 
-    /// A change that follows the heights held is applied at once; any other is a gap, which the
-    /// server's state turns into a fetch of the column.
-    fn on_column_edit(&mut self, edit: &ColumnEdit) {
-        let Some(index) = self.column_index(edit.column) else { return };
-        let column = &mut self.tables.columns[index];
-        let target = ColumnState { version: edit.version, hash: edit.hash };
-        if column.server.is_none_or(|known| target.version > known.version) {
-            column.server = Some(target);
+    /// Hears `edit` as an `Edits` of it alone says it, as records so that a test counting this
+    /// thread's allocations counts none of them.
+    #[cfg(test)]
+    pub(crate) fn hear_edit(&mut self, edit: crate::world::store::EditEvent) {
+        let crate::world::store::EditEvent { pos, version, index, voxel, hash } = edit;
+        let section = ChunkSection { pos, count: 1, last: version, check: fold_check(hash) };
+        self.on_event(Event::Edits(EditsRecord::Chunk(section)));
+        self.on_event(Event::Edits(EditsRecord::Voxel(ChunkEntry { pos, version, index, voxel })));
+    }
+
+    /// Hears `change` as an `Edits` of it alone says it.
+    #[cfg(test)]
+    pub(crate) fn hear_change(&mut self, change: crate::world::sky::ColumnEdit) {
+        let crate::world::sky::ColumnEdit { column, version, index, top, hash } = change;
+        let section = ColumnSection { column, count: 1, last: version, check: fold_check(hash) };
+        self.on_event(Event::Edits(EditsRecord::Column(section)));
+        self.on_event(Event::Edits(EditsRecord::Top(crate::protocol::ColumnEntry { column, version, index, top })));
+    }
+
+    /// Hears the `Edits` `encoder` lays, as the session's stream brings one.
+    #[cfg(test)]
+    pub(crate) fn hear_datagram(&mut self, encoder: &mut crate::protocol::EditsEncoder) {
+        let mut bytes = Vec::new();
+        encoder.finish(&mut bytes);
+        for record in crate::protocol::edits_in(&bytes).expect("an Edits") {
+            self.on_event(Event::Edits(record));
         }
-        if column.held.is_some_and(|held| held.version + 1 == edit.version) {
+    }
+
+    /// Stages a record of an `Edits`, and acts on its section once that is whole. An entry that is
+    /// not of the section staged is dropped, which the session's stream never sends.
+    ///
+    /// `taken` is then told each edit of a chunk's section, whatever the replica made of it: what
+    /// hears of an edit beside the replica must not do so before the replica reads it, and a pump
+    /// may end with a section part heard.
+    pub fn on_edits(&mut self, record: EditsRecord, mut taken: impl FnMut(&ChunkEntry)) {
+        if self.ending {
+            return;
+        }
+        match record {
+            EditsRecord::Chunk(section) => {
+                let entries = [(0, Voxel::default()); MAX_SECTION_EDITS];
+                self.staged = Staged::Chunk { section, len: 0, entries };
+            }
+            EditsRecord::Column(section) => {
+                self.staged = Staged::Column { section, len: 0, entries: [(0, 0); MAX_SECTION_EDITS] };
+            }
+            EditsRecord::Voxel(entry) => {
+                let Staged::Chunk { section, len, entries } = &mut self.staged else { return };
+                if section.pos != entry.pos {
+                    return;
+                }
+                entries[*len] = (entry.index, entry.voxel);
+                *len += 1;
+                if *len == usize::from(section.count) {
+                    let (section, len, entries) = (*section, *len, *entries);
+                    self.staged = Staged::Nothing;
+                    self.on_chunk_section(section, &entries[..len]);
+                    let first = section.last - (u32::from(section.count) - 1);
+                    for (&(index, voxel), version) in entries[..len].iter().zip(first..=section.last) {
+                        taken(&ChunkEntry { pos: section.pos, version, index, voxel });
+                    }
+                }
+            }
+            EditsRecord::Top(entry) => {
+                let Staged::Column { section, len, entries } = &mut self.staged else { return };
+                if section.column != entry.column {
+                    return;
+                }
+                entries[*len] = (entry.index, entry.top);
+                *len += 1;
+                if *len == usize::from(section.count) {
+                    let (section, len, entries) = (*section, *len, *entries);
+                    self.staged = Staged::Nothing;
+                    self.on_column_section(section, &entries[..len]);
+                }
+            }
+        }
+    }
+
+    /// The changes of a section that follow the heights held are applied together and checked
+    /// once, skipping those the heights have; where they do not come out as the server said, the
+    /// heights are put back. Those, and any other gap, the server's state turns into a fetch of
+    /// the column.
+    fn on_column_section(&mut self, section: ColumnSection, changes: &[(u8, i32)]) {
+        let Some(index) = self.column_index(section.column) else { return };
+        let column = &mut self.tables.columns[index];
+        if column.server.is_none_or(|known| section.last > known.version) {
+            column.server = Some(Word { version: section.last, check: section.check });
+        }
+        let first = section.last - (u32::from(section.count) - 1);
+        let follows = |held: &ColumnState| held.version < section.last && held.version >= first - 1;
+        if let Some(held) = column.held.filter(follows) {
+            let had = (held.version + 1 - first) as usize;
             let heights = &mut self.tables.heights[index];
-            let before = std::mem::replace(&mut heights[usize::from(edit.index)], edit.top);
-            if heights_hash(heights) == edit.hash {
-                column.held = Some(target);
+            let before = *heights;
+            for &(at, top) in &changes[had..] {
+                heights[usize::from(at)] = top;
+            }
+            let hash = heights_hash(heights);
+            if fold_check(hash) == section.check {
+                column.held = Some(ColumnState { version: section.last, hash });
                 self.heights_changed(index, ColumnMode::Edit);
-                self.stats.column_edits_applied += 1;
+                self.stats.column_edits_applied += (changes.len() - had) as u64;
                 self.retop(index);
             } else {
-                heights[usize::from(edit.index)] = before;
+                *heights = before;
             }
         }
         self.reconcile_column(index);
@@ -1542,10 +1644,13 @@ impl Replica {
         if column.fetch == Fetch::Failed {
             column.fetch = Fetch::Idle;
         }
-        let same_version_apart =
-            column.held.is_some_and(|held| held.version == state.version && held.hash != state.hash);
-        if column.server.is_none_or(|known| state.version > known.version) || same_version_apart {
-            column.server = Some(state);
+        // One older than the server's latest word says nothing of what is held.
+        let current = column.server.is_none_or(|known| state.version >= known.version);
+        let apart = column.held.filter(|held| current && held.version == state.version && held.hash != state.hash);
+        if let Some(held) = apart {
+            column.server = Some(Word::against(state.version, state.hash, held.hash));
+        } else if column.server.is_none_or(|known| state.version > known.version) {
+            column.server = Some(Word::of(state.version, state.hash));
         }
         self.reconcile_column(index);
     }
@@ -1577,10 +1682,27 @@ impl Replica {
         // A refusal the chunk had was of a want before the one this answers.
         entry.refused = None;
         if entry.server.is_none_or(|known| state.version >= known.version) {
-            entry.server = Some(state);
+            entry.server = Some(state.into());
         }
-        // An answer older than what is held or under way would take the chunk back in time.
-        let outdated = entry.head().is_some_and(|head| state.version < head);
+        // An answer older than what is held or under way would take the chunk back in time. One
+        // older than the edits queued is no use either, unless the chunk needs a whole one to reach
+        // them or to be repaired: they are built on top of it. With nothing held or under way, one
+        // the edits go on from, or newer than they are, is of use, whatever has been heard since.
+        let outdated = match entry.base() {
+            None => entry.queued.reach_from(state.version).is_none(),
+            Some(base) => {
+                let server = entry.server.map_or(state.version, |server| server.version);
+                let needed = entry.needs_full || entry.falls_short_of(server);
+                state.version < if needed { base } else { entry.head().unwrap_or(base) }
+            }
+        };
+        // The answer for a chunk never edited carries no parcel; edits of it can overtake it, and
+        // are built on the generated chunk.
+        let overtaken = parcel.is_none()
+            && state.version == 0
+            && entry.base().is_none()
+            && entry.queued.first_version().is_some()
+            && !outdated;
         if let Some(parcel) = parcel {
             if outdated {
                 self.shared.inbox.free(parcel.buffer);
@@ -1588,29 +1710,67 @@ impl Replica {
                 if let Some((older, _)) = entry.parcel.replace((parcel, state)) {
                     self.shared.inbox.free(older.buffer);
                 }
-                entry.queued.drop_through(state.version);
+                self.tables.edits.drop_through(&mut entry.queued, state.version);
             }
+        }
+        if overtaken && self.generate(index, state.into()) {
+            return;
         }
         self.reconcile(index);
     }
 
-    /// An edit that follows the chunk's newest version is queued behind whatever is under way, and
-    /// built when that is done; any other is a gap, which the server's state turns into a refetch.
-    /// So is one of a block the palette lacks: it is not queued, since what waits in the queue is
-    /// read as the world.
-    fn on_edit(&mut self, edit: &EditEvent) {
-        let Some(index) = self.entry_of(edit.pos) else { return };
-        let known = self.api.table().knows(edit.voxel.block());
+    /// Gives the chunk as the seed makes it, which the server said is `target`, to a worker; false
+    /// where that waits for room.
+    fn generate(&mut self, index: usize, target: Word) -> bool {
+        let job = Job {
+            kind: JobKind::Generate,
+            pos: self.tables.entries[index].pos,
+            seed: self.terrain_seed,
+            version: 0,
+            expected_hash: u64::from(target.check),
+            source: 0,
+            input_len: 0,
+            record: 0,
+        };
+        self.request(index, &job, target, &[])
+    }
+
+    /// A section that follows the newest version heard of or under way is queued behind it, the
+    /// edits it holds of versions already there skipped. One past a gap starts the queue over:
+    /// what the server's state then brings, a whole chunk, may reach it, and it is built on top of
+    /// that. A section with a block the palette lacks is not queued, since what waits in the queue
+    /// is read as the world, and one the full pool has no room for is dropped with what was queued
+    /// before it: either leaves a gap, which the server's state turns into a refetch.
+    fn on_chunk_section(&mut self, section: ChunkSection, edits: &[(u16, Voxel)]) {
+        let Some(index) = self.entry_of(section.pos) else { return };
+        let known = edits.iter().all(|&(_, voxel)| self.api.table().knows(voxel.block()));
         // What the player aims at reads it at once (`voxel`), before a job builds it in.
         self.unsettle();
         let entry = &mut self.tables.entries[index];
-        let target = ChunkState { version: edit.version, hash: edit.hash };
-        // A digest may have told of this version before its edit arrived; the edit still applies.
-        let unseen = entry.server.is_none_or(|known| known.version <= edit.version);
-        let follows = entry.head().is_some_and(|head| head + 1 == edit.version);
-        // A queue that is full leaves a gap, which the state set below turns into a refetch.
-        if follows && unseen && known {
-            entry.queued.push(*edit, clock::now_ns());
+        let target = Word { version: section.last, check: section.check };
+        // A digest may have told of this version before its edits arrived; they still apply.
+        let unseen = entry.server.is_none_or(|known| known.version <= section.last);
+        let first = section.last - (u32::from(section.count) - 1);
+        let head = entry.head();
+        if unseen && known && head.is_none_or(|head| section.last > head) {
+            // Ahead of the head by more than one: what is between was missed.
+            if head.is_some_and(|head| head + 1 < first) {
+                self.tables.edits.clear(&mut entry.queued);
+            }
+            let skipped = head.map_or(0, |head| (head + 1).saturating_sub(first)) as usize;
+            let arrived_ns = clock::now_ns();
+            // The range ends at the section's last: one that did not would pass the last version there is.
+            for (at, (&(voxel_index, voxel), version)) in
+                edits.iter().zip(first..=section.last).enumerate().skip(skipped)
+            {
+                let check = (version == section.last).then_some(section.check);
+                let queued = Queued { version, index: voxel_index, voxel, check, arrived_ns };
+                if !self.tables.edits.push(&mut entry.queued, queued) {
+                    self.tables.edits.clear(&mut entry.queued);
+                    self.stats.edit_pool_full += (edits.len() - at) as u64;
+                    break;
+                }
+            }
         }
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
@@ -1622,14 +1782,14 @@ impl Replica {
         let Some(index) = self.entry_of(pos) else { return };
         let entry = &mut self.tables.entries[index];
         if entry.server.is_none_or(|known| state.version > known.version) {
-            entry.server = Some(state);
+            entry.server = Some(state.into());
         }
         if let Some(held) = entry.resident.filter(|held| held.state != state && state.version >= held.state.version) {
             self.stats.digests_differing += 1;
             if held.state.version == state.version {
                 // The same version with another hash: what is held is wrong, whatever the edits say.
                 if entry.server.is_none_or(|known| state.version >= known.version) {
-                    entry.server = Some(state);
+                    entry.server = Some(Word::against(state.version, state.hash, held.state.hash));
                 }
                 entry.needs_full = true;
             }
@@ -1638,25 +1798,29 @@ impl Replica {
     }
 
     /// Does the next thing a chunk needs to be what the server says, if it is idle. A chunk whose
-    /// server state is ahead of its contiguous chain (a missed edit, a full edit queue or a
-    /// mismatched hash) drops queued edits that can never bridge the gap and asks for a whole chunk
-    /// at once, without waiting for an in-flight job to drain them.
+    /// server state is ahead of its contiguous chain (a missed edit, a full edit pool or a
+    /// mismatched hash) drops the queued edits from before the gap and asks for a whole chunk at
+    /// once, without waiting for an in-flight job. Those heard past the gap stay queued for what it
+    /// brings.
     fn reconcile(&mut self, index: usize) {
         let entry = &mut self.tables.entries[index];
         if entry.refused.is_some() {
             return;
         }
         if let Some(server) = entry.server {
-            if entry.resident.is_some_and(|held| held.state == server) {
+            if entry.resident.is_some_and(|held| Word::from(held.state) == server) {
                 entry.needs_full = false;
             } else {
                 let gapped = if entry.needs_full {
                     entry.repair_head().is_none_or(|head| server.version > head)
                 } else {
-                    entry.head().is_some_and(|head| server.version > head)
+                    entry.falls_short_of(server.version)
                 };
                 if gapped {
-                    entry.queued.clear();
+                    // Edits from before a gap are no use: the chunk that answers has them already.
+                    if entry.queued.last().is_some_and(|last| server.version > last.version) {
+                        self.tables.edits.clear(&mut entry.queued);
+                    }
                     if !entry.asked_full {
                         self.ask_full(index);
                     }
@@ -1683,65 +1847,66 @@ impl Replica {
                 expected_hash: state.hash,
                 source: parcel.buffer,
                 input_len: parcel.len,
-                edit_index: 0,
-                edit_voxel: Voxel::default(),
+                record: 0,
             };
-            if self.request(index, &job, None) {
+            if self.request(index, &job, state.into(), &[]) {
                 self.tables.entries[index].parcel = None;
             }
             return;
         }
         let Some(server) = entry.server else { return };
-        if entry.resident.is_some_and(|held| held.state == server) {
+        if entry.resident.is_some_and(|held| Word::from(held.state) == server) {
             return;
         }
         if server.version == 0 && !entry.needs_full {
-            let job = Job {
-                kind: JobKind::Generate,
-                pos: entry.pos,
-                seed: self.terrain_seed,
-                version: 0,
-                expected_hash: server.hash,
-                source: 0,
-                input_len: 0,
-                edit_index: 0,
-                edit_voxel: Voxel::default(),
-            };
-            self.request(index, &job, None);
+            self.generate(index, server);
         } else if !entry.asked_full {
             self.ask_full(index);
         }
     }
 
-    /// Builds the first queued edit from the chunk as held; true when that is under way, or the
-    /// queue still waits for a slot.
+    /// Builds the run of queued edits that follows the chunk as held, as many as one job takes;
+    /// true when that is under way, or waits for a slot or a record.
     fn start_queued_edit(&mut self, index: usize) -> bool {
         let entry = &mut self.tables.entries[index];
-        let Some(held) = entry.resident.filter(|_| !entry.needs_full) else {
-            entry.queued.clear();
-            return false;
-        };
-        entry.queued.drop_through(held.state.version);
-        let Some(queued) = entry.queued.first() else { return false };
-        let edit = queued.edit;
-        if held.state.version + 1 != edit.version {
-            // Something between was missed; the server's state will bring the whole chunk.
-            entry.queued.clear();
+        // What waits for a repair stays queued for it.
+        let Some(held) = entry.resident.filter(|_| !entry.needs_full) else { return false };
+        self.tables.edits.drop_through(&mut entry.queued, held.state.version);
+        // Something between was missed; the server's state will bring the whole chunk.
+        // A first version is at least 1, so the one before it is a number whatever is held.
+        if entry.queued.first_version().map(|first| first - 1) != Some(held.state.version) {
             return false;
         }
+        let (pos, queued) = (entry.pos, entry.queued);
+        let mut run = [OverlayVoxel::default(); MAX_RUN_EDITS];
+        // The run ends where a section does, which is where the server said what the chunk is.
+        let mut end = None;
+        for (at, (slot, queued)) in run.iter_mut().zip(self.tables.edits.iter(queued)).enumerate() {
+            *slot = OverlayVoxel { index: queued.index, voxel: queued.voxel };
+            if let Some(check) = queued.check {
+                end = Some((at + 1, Word { version: queued.version, check }));
+            }
+        }
+        let (count, last) = end.expect("a queue ends a section within a job's edits of its head");
+        let Some(record) = self.tables.free_records.pop() else {
+            self.retry(index);
+            return true;
+        };
         let job = Job {
             kind: JobKind::Edit,
-            pos: edit.pos,
+            pos,
             seed: self.terrain_seed,
-            version: edit.version,
-            expected_hash: edit.hash,
+            version: last.version,
+            expected_hash: u64::from(last.check),
             source: held.slot,
             input_len: 0,
-            edit_index: edit.index,
-            edit_voxel: edit.voxel,
+            record,
         };
-        if self.request(index, &job, Some(queued)) {
-            self.tables.entries[index].queued.pop_first();
+        if self.request(index, &job, last, &run[..count]) {
+            let taken = self.tables.edits.split(&mut self.tables.entries[index].queued, count);
+            self.tables.entries[index].inflight.as_mut().expect("just requested").run = taken;
+        } else {
+            self.tables.free_records.push(record);
         }
         true
     }
@@ -1766,14 +1931,20 @@ impl Replica {
         self.tables.retry_shown.put(u32::try_from(index).expect("the held volume is small"));
     }
 
-    /// Gives `job` a free slot and a worker; false, with the work listed to be tried again, when
-    /// there is no slot or the queue is full. `edit` is the edit a job of one builds.
-    fn request(&mut self, index: usize, job: &Job, edit: Option<Queued>) -> bool {
+    /// Gives `job`, which makes the chunk `target`, a free slot and a worker; false, with the
+    /// work listed to be tried again, when there is no slot or the queue is full. `run` is the
+    /// edits of an edit job, empty for others.
+    fn request(&mut self, index: usize, job: &Job, target: Word, run: &[OverlayVoxel]) -> bool {
         let Some(slot) = self.tables.free_slots.pop() else {
             self.retry(index);
             return false;
         };
-        if !self.api.request_chunk(slot, job, clock::now_ns()) || !self.pool.submit(Task::Chunk(slot)) {
+        let requested = if job.kind == JobKind::Edit {
+            self.api.request_edit(slot, job, run, clock::now_ns())
+        } else {
+            self.api.request_chunk(slot, job, clock::now_ns())
+        };
+        if !requested || !self.pool.submit(Task::Chunk(slot)) {
             self.api.unrequest(Task::Chunk(slot));
             self.tables.free_slots.push(slot);
             self.retry(index);
@@ -1784,8 +1955,7 @@ impl Replica {
             self.tables.pins[job.source as usize] += 1;
         }
         self.tables.owner[slot as usize] = u32::try_from(index).expect("the held volume is small");
-        let target = ChunkState { version: job.version, hash: job.expected_hash };
-        self.tables.entries[index].inflight = Some(Inflight { slot, target, edit });
+        self.tables.entries[index].inflight = Some(Inflight { slot, target, run: EditQueue::EMPTY });
         true
     }
 
@@ -2202,7 +2372,11 @@ impl Replica {
         let job = self.api.job(slot);
         match job.kind {
             JobKind::Install => self.shared.inbox.free(job.source),
-            JobKind::Edit | JobKind::Overlay => self.unpin(job.source),
+            JobKind::Edit => {
+                self.tables.free_records.push(job.record);
+                self.unpin(job.source);
+            }
+            JobKind::Overlay => self.unpin(job.source),
             JobKind::Generate => {}
         }
         if owner == NO_ENTRY {
@@ -2219,27 +2393,31 @@ impl Replica {
             return;
         }
         let index = owner as usize;
-        let inflight = self.tables.entries[index].inflight.take().expect("a finished slot belonged to a job in flight");
+        let mut inflight =
+            self.tables.entries[index].inflight.take().expect("a finished slot belonged to a job in flight");
         match self.api.state(Task::Chunk(slot)) {
             SlotState::Ready => {
-                if inflight.edit.is_none() && self.tables.entries[index].repairs(inflight.target) {
+                if inflight.run.first_version().is_none() && self.tables.entries[index].repairs(inflight.target) {
                     self.tables.entries[index].needs_full = false;
                 }
-                match self.tables.entries[index].resident.replace(Resident { slot, state: inflight.target }) {
+                // The word says the hash folded; the job has it whole.
+                let state = ChunkState { version: inflight.target.version, hash: self.api.hash(slot) };
+                match self.tables.entries[index].resident.replace(Resident { slot, state }) {
                     Some(old) => self.retire(old.slot),
                     None => self.stats.chunks_resident += 1,
                 }
                 self.recount(index);
-                if let Some(Queued { arrived_ns, .. }) = inflight.edit {
+                let now = clock::now_ns();
+                for queued in self.tables.edits.iter(inflight.run) {
                     self.stats.edits_applied += 1;
-                    self.edits_shown.record(Duration::from_nanos(clock::now_ns().saturating_sub(arrived_ns)));
+                    self.edits_shown.record(Duration::from_nanos(now.saturating_sub(queued.arrived_ns)));
                 }
                 self.touch(index);
             }
             outcome => {
                 self.give_back(slot);
                 let entry = &mut self.tables.entries[index];
-                entry.queued.clear();
+                self.tables.edits.clear(&mut entry.queued);
                 if outcome != SlotState::Cancelled {
                     entry.needs_full = true;
                     if job.kind == JobKind::Install {
@@ -2250,6 +2428,7 @@ impl Replica {
                 }
             }
         }
+        self.tables.edits.clear(&mut inflight.run);
         self.reconcile(index);
     }
 
@@ -2347,8 +2526,10 @@ pub(crate) mod tests {
     use crate::world::coords::{VOLUME, local_index, local_xyz};
     use crate::world::light::{MAX_LIGHT, SkyLevels, carried_corner};
     use crate::world::mesh::{Corner, JobGround};
+    use crate::world::sky::ColumnEdit;
     use crate::world::sky::encode_heights;
     use crate::world::slope::{Diagonal, Ramps, Slope};
+    use crate::world::store::EditEvent;
     use crate::world::voxel::{PLAYER_WORK, RampMode};
     use mork_test_support::thread_allocations;
     use std::alloc::{Layout, alloc_zeroed};
@@ -2491,7 +2672,7 @@ pub(crate) mod tests {
         let mut replica = wanting();
         answer(&mut replica, 1, &roofed(40));
         assert_eq!(home(&replica).held, Some(state_of(1, &roofed(40))));
-        replica.on_column_edit(&edit(2, &roofed(60), 5));
+        replica.hear_change(edit(2, &roofed(60), 5));
         assert_eq!(replica.column_state(HOME), Some(state_of(2, &roofed(60))));
         assert_eq!(replica.stats().column_edits_applied, 1);
         assert_eq!(home(&replica).pending, Some(ColumnMode::Edit), "an edit only sets a height");
@@ -2501,7 +2682,7 @@ pub(crate) mod tests {
     fn a_change_that_does_not_come_out_as_said_is_not_applied() {
         let mut replica = wanting();
         answer(&mut replica, 1, &roofed(40));
-        replica.on_column_edit(&edit(2, &roofed(60), 6));
+        replica.hear_change(edit(2, &roofed(60), 6));
         assert_eq!(replica.stats().column_edits_applied, 0);
         assert_eq!(replica.column_state(HOME).map(|state| state.version), Some(1));
         assert_eq!(home(&replica).fetch, Fetch::Asked, "the server's state is ahead, so the column is fetched");
@@ -2511,7 +2692,7 @@ pub(crate) mod tests {
     fn a_gap_in_the_changes_is_repaired_by_fetching_the_column() {
         let mut replica = wanting();
         answer(&mut replica, 1, &roofed(40));
-        replica.on_column_edit(&edit(3, &roofed(60), 5));
+        replica.hear_change(edit(3, &roofed(60), 5));
         assert_eq!(replica.stats().column_edits_applied, 0);
         assert_eq!(replica.column_state(HOME).map(|state| state.version), Some(1));
         assert_eq!((home(&replica).fetch, replica.stats().column_refetches), (Fetch::Asked, 1));
@@ -2524,8 +2705,8 @@ pub(crate) mod tests {
     fn a_change_no_newer_than_what_is_held_is_dropped() {
         let mut replica = wanting();
         answer(&mut replica, 2, &roofed(60));
-        replica.on_column_edit(&edit(2, &roofed(40), 5));
-        replica.on_column_edit(&edit(1, &roofed(40), 5));
+        replica.hear_change(edit(2, &roofed(40), 5));
+        replica.hear_change(edit(1, &roofed(40), 5));
         assert_eq!(replica.stats().column_edits_applied, 0);
         assert_eq!(home_height(&replica), 60);
         assert_eq!(home(&replica).server.map(|state| state.version), Some(2));
@@ -2563,6 +2744,30 @@ pub(crate) mod tests {
         answer(&mut replica, 2, &roofed(40));
         assert_eq!(replica.column_state(HOME), Some(state_of(2, &roofed(40))));
         assert_eq!(home_height(&replica), 40);
+    }
+
+    /// A digest carries the hash whole: where it differs from what is held at the same version, the
+    /// column is fetched again, though the two folded come out the same.
+    #[test]
+    fn a_digest_that_differs_only_in_what_the_fold_loses_still_fetches() {
+        let mut replica = wanting();
+        answer(&mut replica, 2, &roofed(60));
+        let held = state_of(2, &roofed(60));
+        let state = ColumnState { hash: held.hash ^ 0x0000_0001_0000_0001, ..held };
+        assert_eq!(fold_check(state.hash), fold_check(held.hash));
+        replica.on_event(Event::ColumnDigest { column: HOME, state });
+        assert_eq!((home(&replica).fetch, replica.stats().column_refetches), (Fetch::Asked, 1));
+    }
+
+    /// A digest older than what the server has since told does not take its word back.
+    #[test]
+    fn a_late_digest_does_not_move_the_column_s_word_back() {
+        let mut replica = wanting();
+        answer(&mut replica, 2, &roofed(60));
+        replica.hear_change(edit(3, &roofed(40), 6));
+        assert_eq!(home(&replica).server.map(|state| state.version), Some(3));
+        replica.on_event(Event::ColumnDigest { column: HOME, state: state_of(2, &roofed(40)) });
+        assert_eq!(home(&replica).server.map(|state| state.version), Some(3));
     }
 
     #[test]
@@ -2914,7 +3119,7 @@ pub(crate) mod tests {
     fn a_column_let_go_with_its_tops_still_to_find_leaves_none_to_find() {
         let mut replica = wanting();
         answer(&mut replica, 1, &roofed(40));
-        replica.on_column_edit(&edit(2, &roofed(60), 5));
+        replica.hear_change(edit(2, &roofed(60), 5));
         let index = replica.column_index(HOME).expect("wanted");
         assert!(replica.tables.columns[index].pending.is_some(), "the edit's tops are still to find");
         replica.unwant(ORIGIN).expect("queue room");
@@ -3173,7 +3378,7 @@ pub(crate) mod tests {
         blocks[at.index()] = voxel;
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         assert_eq!(replica.voxel(at), Some(was));
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel, hash }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel, hash });
         assert_eq!((replica.heard(at), replica.voxel(at)), (Some(voxel), Some(voxel)), "heard before its job is done");
         assert_eq!(replica.voxel(beside), Some(by), "only the voxel edited");
         advance_until(&mut replica, "the edit to be held", |replica| replica.stats().edits_applied == 1);
@@ -3208,7 +3413,7 @@ pub(crate) mod tests {
             let voxel = marked(blocks[at.index()], mode);
             blocks[at.index()] = voxel;
             let index = u16::try_from(at.index()).expect("a voxel index");
-            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, voxel, hash: hash(&blocks) }));
+            replica.hear_edit(EditEvent { pos: ORIGIN, version, index, voxel, hash: hash(&blocks) });
         }
         let shows = |replica: &Replica| {
             for (at, _) in edits {
@@ -3250,7 +3455,7 @@ pub(crate) mod tests {
         let at = VoxelPos::new(x, y, z);
         let voxel = Voxel::bare(past).expect("it fits the word");
         let index = u16::try_from(index).expect("a voxel index");
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, voxel, hash }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index, voxel, hash });
         // The aim still reads the ground held; the chunk, now behind, is not ready to be stood on.
         assert_eq!(replica.voxel(at), Some(blocks[usize::from(index)]));
         assert!(matches!(replica.collision(at), Collision::Unready));
@@ -3298,14 +3503,12 @@ pub(crate) mod tests {
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
         let (at, beside) = (VoxelPos::new(0, 0, 0), VoxelPos::new(1, 0, 0));
         let (was, by) = (blocks[at.index()], blocks[beside.index()]);
-        let edit = |version, at: VoxelPos, voxel, blocks: &Blocks| {
-            Event::Edit(EditEvent {
-                pos: ORIGIN,
-                version,
-                index: u16::try_from(at.index()).expect("a voxel index"),
-                voxel,
-                hash: hash(blocks),
-            })
+        let edit = |version, at: VoxelPos, voxel, blocks: &Blocks| EditEvent {
+            pos: ORIGIN,
+            version,
+            index: u16::try_from(at.index()).expect("a voxel index"),
+            voxel,
+            hash: hash(blocks),
         };
         let held = |replica: &Replica| replica.chunk(ORIGIN).is_some();
         let tracked = |replica: &Replica| (replica.chunk_held(ORIGIN), replica.heard_version(ORIGIN));
@@ -3328,9 +3531,9 @@ pub(crate) mod tests {
 
         // Edits that follow each other are read at once, in flight, queued or built in.
         blocks[at.index()] = other(was);
-        replica.on_event(edit(1, at, other(was), &blocks));
+        replica.hear_edit(edit(1, at, other(was), &blocks));
         blocks[beside.index()] = other(by);
-        replica.on_event(edit(2, beside, other(by), &blocks));
+        replica.hear_edit(edit(2, beside, other(by), &blocks));
         assert_eq!((replica.collision(at), replica.collision(beside)), (Block(other(was)), Block(other(by))));
         assert_eq!(replica.heard_version(ORIGIN), Some(2), "contiguous across inflight and queued edits");
         advance_until(&mut replica, "both edits to be held", |replica| replica.stats().edits_applied == 2);
@@ -3338,7 +3541,7 @@ pub(crate) mod tests {
 
         // A gap: the edit between is missed, so nothing the edits say is what the server judges by.
         blocks[at.index()] = was;
-        replica.on_event(edit(4, at, was, &blocks));
+        replica.hear_edit(edit(4, at, was, &blocks));
         assert_eq!((replica.collision(at), replica.collision(beside)), (Unready, Unready), "behind the server's word");
         assert_eq!(replica.heard_version(ORIGIN), Some(2), "a non-contiguous edit does not advance heard_version");
         assert!(held(&replica), "the chunk is not let go while it waits for its repair");
@@ -3402,69 +3605,440 @@ pub(crate) mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// A burst of more than `1 + QUEUED_EDITS` contiguous edits overflows the edit queue, marking
-    /// collision `Unready` until a whole-chunk repair installs; the replica drops queued edits that
-    /// can never bridge the gap and asks for the whole chunk at once instead of draining them one by
-    /// one before refetching.
-    #[test]
-    fn an_edit_burst_past_the_queue_marks_collision_unready_drops_queued_edits_and_refetches_at_once() {
-        use super::Collision::{Unready, Voxel as Block};
+    /// The server's next edit of the chunk at `ORIGIN`, of the voxel at `at`, taken by `blocks`.
+    fn next_edit(blocks: &mut Blocks, version: u32, at: VoxelPos) -> EditEvent {
+        let voxel = other(blocks[at.index()]);
+        blocks[at.index()] = voxel;
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        let index = u16::try_from(at.index()).expect("a voxel index");
+        EditEvent { pos: ORIGIN, version, index, voxel, hash }
+    }
+
+    /// Takes every free node of the edit pool, so that the next edit finds it full.
+    pub(crate) fn exhaust_edit_pool(replica: &mut Replica) -> Vec<u32> {
+        std::iter::from_fn(|| replica.tables.edits.free.pop()).collect()
+    }
+
+    /// Takes every free slot, so that no job starts and what is heard waits.
+    pub(crate) fn hold_jobs(replica: &mut Replica) -> Vec<u32> {
+        std::iter::from_fn(|| replica.tables.free_slots.pop()).collect()
+    }
+
+    /// Gives the slots back and starts what waited for them.
+    pub(crate) fn release_jobs(replica: &mut Replica, slots: Vec<u32>) {
+        for slot in slots {
+            replica.tables.free_slots.push(slot);
+        }
+        replica.advance();
+    }
+
+    /// A replica holding the generated chunk at `ORIGIN`, the chunk's voxels, and the worker.
+    fn holding_origin() -> (Replica, Box<Blocks>, &'static Pool, std::thread::JoinHandle<()>) {
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
-        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let worker = serve(&replica, pool);
+        let blocks = generated_at_origin();
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: ChunkState { version: 0, hash }, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        (replica, blocks, pool, worker)
+    }
+
+    fn chunk_at(version: u32, blocks: &Blocks) -> ChunkState {
+        ChunkState { version, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) }
+    }
+
+    fn held_at(replica: &Replica, state: ChunkState) -> bool {
+        replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state)
+    }
+
+    fn along_x(x: u32) -> VoxelPos {
+        VoxelPos::new(i32::try_from(x % 8).expect("small"), i32::try_from(x / 8).expect("small"), 0)
+    }
+
+    /// Hears `run`, edits of one chunk, as one section of an `Edits`.
+    fn hear_section(replica: &mut Replica, run: &[EditEvent]) {
+        let mut encoder = crate::protocol::EditsEncoder::new();
+        assert!(encoder.chunk_run(run));
+        replica.hear_datagram(&mut encoder);
+    }
+
+    /// The server's next `count` edits of the chunk at `ORIGIN` after version `after`, along x.
+    fn next_edits(blocks: &mut Blocks, after: u32, count: u32) -> Vec<EditEvent> {
+        (after + 1..=after + count).map(|version| next_edit(blocks, version, along_x(version))).collect()
+    }
+
+    /// A chunk wanted and not yet answered takes the sections heard meanwhile: the answer is of use
+    /// where they go on from it, and nothing more is asked for.
+    #[test]
+    fn sections_heard_before_the_answer_are_built_on_it() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
         let mut blocks = generated_at_origin();
+        replica.want(ORIGIN).expect("room");
+        while replica.shared.try_next_command().is_some() {}
+        next_edits(&mut blocks, 0, 2);
+        let sent = blocks.clone();
+        hear_section(&mut replica, &next_edits(&mut blocks, 2, 2));
+        hear_section(&mut replica, &next_edits(&mut blocks, 4, 2));
+        send_chunk(&mut replica, chunk_at(2, &sent), &sent);
+        hear_section(&mut replica, &next_edits(&mut blocks, 6, 2));
+        let state = chunk_at(8, &blocks);
+        advance_until(&mut replica, "the answer and the sections", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().refetches, replica.stats().edits_applied), (0, 6));
+        assert!(replica.shared.try_next_command().is_none(), "no further want");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// An answer the sections heard before it do not go on from is of no use: one more is asked for.
+    #[test]
+    fn a_gap_after_an_answer_not_yet_come_asks_for_the_chunk_once() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
+        let mut blocks = generated_at_origin();
+        replica.want(ORIGIN).expect("room");
+        next_edits(&mut blocks, 0, 2);
+        let sent = blocks.clone();
+        hear_section(&mut replica, &next_edits(&mut blocks, 2, 2));
+        next_edits(&mut blocks, 4, 2);
+        hear_section(&mut replica, &next_edits(&mut blocks, 6, 2));
+        send_chunk(&mut replica, chunk_at(2, &sent), &sent);
+        assert_eq!((replica.stats().refetches, replica.chunk(ORIGIN).is_some()), (1, false));
+        send_chunk(&mut replica, chunk_at(8, &blocks), &blocks);
+        let state = chunk_at(8, &blocks);
+        advance_until(&mut replica, "the second answer", |replica| held_at(replica, state));
+        assert_eq!(replica.stats().refetches, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The first edit of a chunk can overtake the answer that says it was never edited: it is built
+    /// on the generated chunk.
+    #[test]
+    fn a_section_that_overtakes_the_answer_of_a_chunk_never_edited_is_built_on_it() {
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = serve(&replica, pool);
+        let mut blocks = generated_at_origin();
+        let seeded = chunk_at(0, &blocks);
+        replica.want(ORIGIN).expect("room");
+        hear_section(&mut replica, &next_edits(&mut blocks, 0, 2));
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: seeded, parcel: None });
+        let state = chunk_at(2, &blocks);
+        advance_until(&mut replica, "the chunk and the section", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().refetches, replica.stats().edits_applied), (0, 2));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// What the player aims at reads an edit heard past a lost one, while the chunk is asked for and
+    /// once it has come.
+    #[test]
+    fn an_edit_past_a_lost_one_is_what_its_voxel_holds() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        let solid = blocks.iter().position(|&voxel| voxel != Voxel::default()).expect("ground in the chunk");
+        let (x, y, z) = crate::world::coords::local_xyz(solid);
+        let [x, y, z] = [x, y, z].map(|at| i32::try_from(at).expect("small"));
+        let at = VoxelPos::new(x, y, z);
+        next_edit(&mut blocks, 1, VoxelPos::new(i32::from(at.x == 0), at.y, at.z));
+        let lost = blocks.clone();
+        blocks[solid] = Voxel::default();
+        let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
+        let index = u16::try_from(solid).expect("a voxel index");
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 2, index, voxel: Voxel::default(), hash });
+        assert_eq!(replica.stats().refetches, 1, "the first edit was lost");
+        assert_eq!(replica.voxel(at), Some(Voxel::default()), "before the repair");
+
+        send_chunk(&mut replica, chunk_at(1, &lost), &lost);
+        assert_eq!(replica.voxel(at), Some(Voxel::default()), "with the repair on its way");
+        let state = chunk_at(2, &blocks);
+        advance_until(&mut replica, "the repair and the edit after it", |replica| held_at(replica, state));
+        assert_eq!(replica.voxel(at), Some(Voxel::default()), "after the repair");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The last version a chunk can have: it installs, and takes a section that ends there.
+    #[test]
+    fn a_chunk_at_the_last_version_is_held() {
+        clock::start();
+        for at in [u32::MAX, u32::MAX - 2] {
+            let (mut replica, pool) = replica_and_pool(&SPEC);
+            let worker = serve(&replica, pool);
+            let mut blocks = generated_at_origin();
+            replica.want(ORIGIN).expect("room");
+            send_chunk(&mut replica, chunk_at(at, &blocks), &blocks);
+            let state = chunk_at(at, &blocks);
+            advance_until(&mut replica, "the chunk", |replica| held_at(replica, state));
+            if at < u32::MAX {
+                hear_section(&mut replica, &next_edits(&mut blocks, at, 2));
+                let state = chunk_at(u32::MAX, &blocks);
+                advance_until(&mut replica, "the section", |replica| held_at(replica, state));
+                assert_eq!(replica.stats().edits_applied, 2);
+            }
+            assert_eq!(replica.stats().refetches, 0);
+
+            pool.stop();
+            worker.join().expect("the worker ends");
+        }
+    }
+
+    /// A section is acted on once it is whole: an idle chunk starts one job that builds all of it.
+    #[test]
+    fn a_section_is_built_by_one_job() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        hear_section(&mut replica, &next_edits(&mut blocks, 0, 8));
+        assert_eq!((entry(&replica).inflight.expect("a job").run.len(), entry(&replica).queued.len()), (8, 0));
+        let state = chunk_at(8, &blocks);
+        advance_until(&mut replica, "the section to be held", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().edits_applied, replica.stats().refetches), (8, 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A section heard twice, and one that begins before what is held: what is held already is
+    /// skipped, the rest is applied and checked at the section's end, and nothing is asked for.
+    #[test]
+    fn a_section_heard_again_or_over_what_is_held_applies_only_what_is_new() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        let first = next_edits(&mut blocks, 0, 2);
+        let second = blocks.clone();
+        let mut over = first.clone();
+        over.extend(next_edits(&mut blocks, 2, 2));
+        hear_section(&mut replica, &first);
+        let state = chunk_at(2, &second);
+        advance_until(&mut replica, "the first section to be held", |replica| held_at(replica, state));
+        hear_section(&mut replica, &first);
+        assert!(replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].inflight.is_none());
+
+        hear_section(&mut replica, &over);
+        let state = chunk_at(4, &blocks);
+        advance_until(&mut replica, "the rest to be held", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().edits_applied, replica.stats().refetches), (4, 0));
+
+        // Over what still waits for a job.
+        let held = hold_jobs(&mut replica);
+        let waiting = next_edits(&mut blocks, 4, 2);
+        let mut over = waiting.clone();
+        over.extend(next_edits(&mut blocks, 6, 2));
+        hear_section(&mut replica, &waiting);
+        hear_section(&mut replica, &over);
+        release_jobs(&mut replica, held);
+        let state = chunk_at(8, &blocks);
+        advance_until(&mut replica, "what waited and the rest to be held", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().edits_applied, replica.stats().refetches), (8, 0));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A lost datagram shows in the next section of the chunk as a gap, which the chunk is asked for
+    /// over; the sections heard meanwhile are built on the answer.
+    #[test]
+    fn a_lost_section_asks_for_the_chunk_and_keeps_the_ones_after_it() {
+        use super::Collision::Unready;
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        next_edits(&mut blocks, 0, 3);
+        let lost = blocks.clone();
+        hear_section(&mut replica, &next_edits(&mut blocks, 3, 3));
+        assert_eq!((replica.collision(along_x(4)), replica.stats().refetches), (Unready, 1));
+        send_chunk(&mut replica, chunk_at(3, &lost), &lost);
+        let state = chunk_at(6, &blocks);
+        advance_until(&mut replica, "the chunk and the section after it", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().refetches, replica.stats().edits_applied), (1, 3));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A section the pool has not room for is dropped whole, each edit of it left out counted.
+    #[test]
+    fn a_section_the_edit_pool_has_no_room_for_is_dropped_whole() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        let held = hold_jobs(&mut replica);
+        hear_section(&mut replica, &next_edits(&mut blocks, 0, 2));
+        let mut drained = exhaust_edit_pool(&mut replica);
+        replica.tables.edits.free.push(drained.pop().expect("a node"));
+        hear_section(&mut replica, &next_edits(&mut blocks, 2, 3));
+        let entry = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        assert_eq!(entry.queued.len(), 0, "neither a part of it nor what it would have followed is kept");
+        assert_eq!((replica.stats().edit_pool_full, replica.stats().refetches), (2, 1));
+        release_jobs(&mut replica, held);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The changes of a column's section are applied together and checked once; where they do not
+    /// come out as said, the heights are as they were and the column is asked for.
+    #[test]
+    fn a_column_section_is_applied_together_and_checked_once() {
+        let mut heights = roofed(40);
+        heights[5] = 60;
+        heights[6] = 30;
+        let section = |replica: &mut Replica, first: u32, said: &Heights| {
+            let changes = [5, 6].map(|index| edit(first + u32::from(index - 5), said, index));
+            let mut encoder = crate::protocol::EditsEncoder::new();
+            assert!(encoder.column_run(&changes));
+            replica.hear_datagram(&mut encoder);
+        };
+
+        let mut replica = wanting();
+        answer(&mut replica, 1, &roofed(40));
+        section(&mut replica, 2, &heights);
+        assert_eq!(replica.column_state(HOME), Some(state_of(3, &heights)));
+        assert_eq!((replica.stats().column_edits_applied, replica.stats().column_refetches), (2, 0));
+
+        // Over what is held: the first change is skipped, the second applied.
+        let mut replica = wanting();
+        let mut held = roofed(40);
+        held[5] = 60;
+        answer(&mut replica, 2, &held);
+        section(&mut replica, 2, &heights);
+        assert_eq!(replica.column_state(HOME), Some(state_of(3, &heights)));
+        assert_eq!((replica.stats().column_edits_applied, replica.stats().column_refetches), (1, 0));
+
+        // Heights other than the server's: put back.
+        let mut replica = wanting();
+        let mut other = roofed(40);
+        other[7] = 10;
+        answer(&mut replica, 1, &other);
+        section(&mut replica, 2, &heights);
+        assert_eq!(replica.column_state(HOME), Some(state_of(1, &other)));
+        let index = replica.column_index(HOME).expect("wanted");
+        assert_eq!(replica.tables.heights[index], other);
+        assert_eq!((replica.stats().column_edits_applied, replica.stats().column_refetches), (0, 1));
+    }
+
+    /// Edits that pile up while a chunk has no slot to be built in are built by one job, as many as
+    /// it takes, and the rest by the next.
+    #[test]
+    fn a_run_of_edits_is_built_by_one_job() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        let held = hold_jobs(&mut replica);
+        let edits = u32::try_from(MAX_RUN_EDITS).expect("small") + 8;
+        for version in 1..=edits {
+            replica.hear_edit(next_edit(&mut blocks, version, along_x(version)));
+        }
+        assert_eq!((entry(&replica).queued.len(), replica.heard_version(ORIGIN)), (edits as usize, Some(edits)));
+        release_jobs(&mut replica, held);
+        let run = entry(&replica).inflight.expect("a job").run;
+        assert_eq!((run.len(), entry(&replica).queued.len()), (MAX_RUN_EDITS, 8), "one job takes a run");
+        // With the run in its job, what the chunk was told is still all read.
+        let last = along_x(edits);
+        assert_eq!(replica.heard_version(ORIGIN), Some(edits));
+        assert_eq!(replica.collision(last), Collision::Voxel(blocks[last.index()]));
+        assert_eq!(replica.voxel(along_x(1)), Some(blocks[along_x(1).index()]), "of the run in the job");
+
+        let state = chunk_at(edits, &blocks);
+        advance_until(&mut replica, "the edits to be held", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().edits_applied, replica.stats().refetches), (u64::from(edits), 0));
+        assert_eq!(replica.edits_shown.summary().count, u64::from(edits), "each is timed");
+        assert_eq!(replica.tables.edits.free.len(), queue::POOLED_EDITS, "every node is given back");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn a_run_waits_for_an_edit_record_as_for_a_slot() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        let drained: Vec<u32> = std::iter::from_fn(|| replica.tables.free_records.pop()).collect();
+        assert_eq!(drained.len(), EDIT_RECORDS as usize);
+        replica.hear_edit(next_edit(&mut blocks, 1, along_x(1)));
+        replica.advance();
+        let entry = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
+        assert!(entry.inflight.is_none() && entry.queued.len() == 1, "it waits");
+        for record in drained {
+            replica.tables.free_records.push(record);
+        }
+        let state = chunk_at(1, &blocks);
+        advance_until(&mut replica, "the edit to be held", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().refetches, replica.tables.free_records.len()), (0, EDIT_RECORDS as usize));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// The edits heard after a lost one, while the whole chunk asked for is on its way, are built on
+    /// it: it is not asked for again.
+    #[test]
+    fn edits_heard_while_a_chunk_is_fetched_are_built_on_it() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        next_edit(&mut blocks, 1, along_x(1));
+        replica.hear_edit(next_edit(&mut blocks, 2, along_x(2)));
+        assert_eq!(replica.stats().refetches, 1, "the first edit was lost");
+        let sent = blocks.clone();
+        for version in 3..=4 {
+            replica.hear_edit(next_edit(&mut blocks, version, along_x(version)));
+        }
+        send_chunk(&mut replica, chunk_at(2, &sent), &sent);
+        let state = chunk_at(4, &blocks);
+        advance_until(&mut replica, "the chunk and the edits after it", |replica| held_at(replica, state));
+        assert_eq!((replica.stats().refetches, replica.stats().edits_applied), (1, 2));
+        assert_eq!(replica.collision(along_x(4)), Collision::Voxel(blocks[along_x(4).index()]));
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A second loss among the edits kept: those before it are dropped, and a chunk that does not
+    /// reach past it is asked for once more, which the newest edits then follow.
+    #[test]
+    fn a_gap_among_the_edits_kept_asks_for_the_chunk_once_more() {
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
+        next_edit(&mut blocks, 1, along_x(1));
+        replica.hear_edit(next_edit(&mut blocks, 2, along_x(2)));
+        replica.hear_edit(next_edit(&mut blocks, 3, along_x(3)));
+        let third = blocks.clone();
+        next_edit(&mut blocks, 4, along_x(4));
+        let fourth = blocks.clone();
+        replica.hear_edit(next_edit(&mut blocks, 5, along_x(5)));
+        replica.hear_edit(next_edit(&mut blocks, 6, along_x(6)));
+        assert_eq!(replica.stats().refetches, 1, "one is on its way already");
+
+        send_chunk(&mut replica, chunk_at(3, &third), &third);
+        assert_eq!(replica.stats().refetches, 2, "the fourth edit is in neither the chunk nor the queue");
+        send_chunk(&mut replica, chunk_at(4, &fourth), &fourth);
+        let state = chunk_at(6, &blocks);
+        advance_until(&mut replica, "the second chunk and the edits after it", |replica| held_at(replica, state));
+        assert_eq!(replica.stats().refetches, 2);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A full edit pool drops the chunk's queue, which marks its collision `Unready`, is counted, and
+    /// asks for the whole chunk at once, as any gap does.
+    #[test]
+    fn a_full_edit_pool_counts_the_edit_and_refetches_the_chunk_at_once() {
+        use super::Collision::{Unready, Voxel as Block};
+        let (mut replica, mut blocks, pool, worker) = holding_origin();
         let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
         let entry = |replica: &Replica| replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")];
 
-        replica.want(ORIGIN).expect("room");
-        replica.on_event(Event::ChunkState {
-            pos: ORIGIN,
-            state: ChunkState { version: 0, hash: hash(&blocks) },
-            parcel: None,
-        });
-        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
-
-        // Fill the one in-flight slot and all `QUEUED_EDITS` queued slots in one pump: stays current.
-        let burst = 1 + QUEUED_EDITS;
-        for step in 1..=burst {
-            let at = VoxelPos::new(i32::try_from(step).expect("small"), 0, 0);
-            let next = other(blocks[at.index()]);
-            blocks[at.index()] = next;
-            replica.on_event(Event::Edit(EditEvent {
-                pos: ORIGIN,
-                version: u32::try_from(step).expect("small"),
-                index: u16::try_from(at.index()).expect("a voxel index"),
-                voxel: next,
-                hash: hash(&blocks),
-            }));
-            assert_eq!(replica.collision(at), Block(next), "edit {step} within the queue stays current");
-        }
-        assert_eq!(replica.stats().refetches, 0, "no refetch while edits fit the queue");
-        assert_eq!(replica.heard_version(ORIGIN), Some(u32::try_from(burst).expect("small")));
-
-        // One more edit overflows the queue: collision turns Unready, doomed queued edits are dropped,
-        // and the full-chunk refetch is requested immediately without waiting for them to drain.
-        let overflow_version = u32::try_from(burst + 1).expect("small");
-        let overflow_at = VoxelPos::new(i32::try_from(burst + 1).expect("small"), 0, 0);
-        let overflow_block = other(blocks[overflow_at.index()]);
-        blocks[overflow_at.index()] = overflow_block;
-        replica.on_event(Event::Edit(EditEvent {
-            pos: ORIGIN,
-            version: overflow_version,
-            index: u16::try_from(overflow_at.index()).expect("a voxel index"),
-            voxel: overflow_block,
-            hash: hash(&blocks),
-        }));
-        assert_eq!(replica.collision(overflow_at), Unready, "overflow leaves the chunk behind the server's word");
-        assert_eq!(entry(&replica).queued.len, 0, "queued edits behind a gap are dropped instead of drained");
-        assert_eq!(replica.stats().refetches, 1, "refetch is asked at once on overflow");
+        let drained = exhaust_edit_pool(&mut replica);
+        let overflow_version = 1;
+        let overflow_at = along_x(1);
+        replica.hear_edit(next_edit(&mut blocks, overflow_version, overflow_at));
+        let overflow_block = blocks[overflow_at.index()];
+        assert_eq!(replica.collision(overflow_at), Unready, "the chunk is left behind the server's word");
+        assert_eq!((replica.stats().edit_pool_full, replica.stats().refetches), (1, 1));
         assert!(entry(&replica).asked_full, "full chunk want is in flight at once");
-
-        // Completing the single in-flight edit runs none of the dropped queued edits and asks no second refetch.
-        advance_until(&mut replica, "the in-flight edit to finish", |replica| entry(replica).inflight.is_none());
-        assert_eq!(replica.stats().edits_applied, 1, "only the already in-flight edit ran");
-        assert_eq!(replica.stats().refetches, 1, "no duplicate refetch after the in-flight edit finishes");
-        assert_eq!(replica.collision(overflow_at), Unready, "stays unready until the whole chunk installs");
+        for node in drained {
+            replica.tables.edits.free.push(node);
+        }
 
         // Installing the whole-chunk repair restores collision readiness without re-asking.
         let mut bytes = Vec::new();
@@ -3473,9 +4047,7 @@ pub(crate) mod tests {
         let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: repaired, parcel: Some(parcel) });
         assert_eq!(replica.stats().refetches, 1, "receiving the repair parcel asks no second refetch");
-        advance_until(&mut replica, "the repair to install", |replica| {
-            replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == repaired)
-        });
+        advance_until(&mut replica, "the repair to install", |replica| held_at(replica, repaired));
         assert_eq!(replica.collision(overflow_at), Block(overflow_block));
         assert_eq!(replica.heard_version(ORIGIN), Some(overflow_version));
 
@@ -3501,15 +4073,15 @@ pub(crate) mod tests {
         let after_install_block = other(blocks[after_install_at.index()]);
         blocks[after_install_at.index()] = after_install_block;
         let after_install = ChunkState { version: after_install_version, hash: hash(&blocks) };
-        replica.on_event(Event::Edit(EditEvent {
+        replica.hear_edit(EditEvent {
             pos: ORIGIN,
             version: after_install_version,
             index: u16::try_from(after_install_at.index()).expect("a voxel index"),
             voxel: after_install_block,
             hash: after_install.hash,
-        }));
+        });
         assert_eq!(replica.stats().refetches, 2, "contiguous edit during needs_full install asks no second refetch");
-        assert_eq!(entry(&replica).queued.len, 1, "contiguous edit during needs_full install stays queued");
+        assert_eq!(entry(&replica).queued.len(), 1, "contiguous edit during needs_full install stays queued");
         replica.on_event(Event::Digest { pos: ORIGIN, state: mismatch });
         assert_eq!(replica.stats().refetches, 2, "stale mismatch digest during repair asks no refetch");
         advance_until(&mut replica, "the hash repair and queued edit to install", |replica| {
@@ -3517,7 +4089,7 @@ pub(crate) mod tests {
         });
         assert!(!entry(&replica).needs_full, "verified whole-chunk install clears needs_full");
         assert_eq!(replica.stats().refetches, 2, "stale mismatch digest left server state at the queued edit");
-        assert_eq!(replica.stats().edits_applied, 2, "queued edit behind repair install applied");
+        assert_eq!(replica.stats().edits_applied, 1, "queued edit behind repair install applied");
         assert_eq!(replica.collision(mutated_at), Block(mutated_block));
         assert_eq!(replica.collision(after_install_at), Block(after_install_block));
 
@@ -3555,11 +4127,13 @@ pub(crate) mod tests {
 
         // `start_queued_edit` refuses to build on a `needs_full` resident even if called directly.
         let index = replica.entry_of(ORIGIN).expect("wanted");
-        replica.tables.entries[index]
-            .queued
-            .push(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 0 }, 0);
+        let queued = Queued { version: 1, index: 0, voxel: bare(1), check: Some(0), arrived_ns: 0 };
+        let tables = &mut replica.tables;
+        assert!(tables.edits.push(&mut tables.entries[index].queued, queued));
         assert!(!replica.start_queued_edit(index), "start_queued_edit refuses a needs_full resident");
-        assert_eq!(entry(&replica).queued.len, 0, "refused queued edit is cleared");
+        assert_eq!(entry(&replica).queued.len(), 1, "a queued edit waits for the repair");
+        let tables = &mut replica.tables;
+        tables.edits.clear(&mut tables.entries[index].queued);
 
         let mut drained = Vec::new();
         while let Some(slot) = replica.tables.free_slots.pop() {
@@ -3576,15 +4150,15 @@ pub(crate) mod tests {
         let next_block = other(blocks[next_at.index()]);
         blocks[next_at.index()] = next_block;
         let after_held = ChunkState { version: 1, hash: hash(&blocks) };
-        replica.on_event(Event::Edit(EditEvent {
+        replica.hear_edit(EditEvent {
             pos: ORIGIN,
             version: 1,
             index: u16::try_from(next_at.index()).expect("a voxel index"),
             voxel: next_block,
             hash: after_held.hash,
-        }));
+        });
         assert_eq!(replica.stats().refetches, 1, "contiguous edit during held repair asks no second refetch");
-        assert_eq!(entry(&replica).queued.len, 1, "contiguous edit stays queued behind held repair parcel");
+        assert_eq!(entry(&replica).queued.len(), 1, "contiguous edit stays queued behind held repair parcel");
         replica.on_event(Event::Digest { pos: ORIGIN, state: mismatch });
         assert_eq!(replica.stats().refetches, 1, "stale mismatch digest during held repair asks no refetch");
 
@@ -3630,16 +4204,16 @@ pub(crate) mod tests {
             let at = VoxelPos::new(i32::try_from(step).expect("small"), 0, 0);
             let next = other(blocks[at.index()]);
             blocks[at.index()] = next;
-            replica.on_event(Event::Edit(EditEvent {
+            replica.hear_edit(EditEvent {
                 pos: ORIGIN,
                 version: step,
                 index: u16::try_from(at.index()).expect("a voxel index"),
                 voxel: next,
                 hash: hash(&blocks),
-            }));
+            });
         }
         assert!(entry(&replica).inflight.is_some(), "edit 1 is in flight");
-        assert_eq!(entry(&replica).queued.len, 1, "edit 2 is queued behind edit 1");
+        assert_eq!(entry(&replica).queued.len(), 1, "edit 2 is queued behind edit 1");
 
         // A whole-chunk parcel at version 3 arrives while edit 1 is still in flight: it supersedes
         // queued edit 2 and advances `head()` to 3 without refetching.
@@ -3651,7 +4225,7 @@ pub(crate) mod tests {
         crate::world::codec::encode(&blocks, &mut bytes);
         let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
         replica.on_event(Event::ChunkState { pos: ORIGIN, state: state_v3, parcel: Some(parcel) });
-        assert_eq!(entry(&replica).queued.len, 0, "newer parcel drops superseded queued edits");
+        assert_eq!(entry(&replica).queued.len(), 0, "newer parcel drops superseded queued edits");
         assert!(entry(&replica).parcel.is_some(), "parcel waits behind the in-flight edit");
         assert_eq!(replica.stats().refetches, 0, "newer parcel triggers no refetch");
 
@@ -3660,14 +4234,14 @@ pub(crate) mod tests {
         let block_v4 = other(blocks[at_v4.index()]);
         blocks[at_v4.index()] = block_v4;
         let state_v4 = ChunkState { version: 4, hash: hash(&blocks) };
-        replica.on_event(Event::Edit(EditEvent {
+        replica.hear_edit(EditEvent {
             pos: ORIGIN,
             version: 4,
             index: u16::try_from(at_v4.index()).expect("a voxel index"),
             voxel: block_v4,
             hash: state_v4.hash,
-        }));
-        assert_eq!(entry(&replica).queued.len, 1, "edit following the held parcel is queued");
+        });
+        assert_eq!(entry(&replica).queued.len(), 1, "edit following the held parcel is queued");
         assert_eq!(replica.stats().refetches, 0, "contiguous edit after newer parcel triggers no refetch");
 
         advance_until(&mut replica, "parcel v3 and edit v4 to install", |replica| {
@@ -3705,7 +4279,7 @@ pub(crate) mod tests {
         let at = VoxelPos::new(0, 0, 0);
         blocks[at.index()] = other(blocks[at.index()]);
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: blocks[at.index()], hash }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: blocks[at.index()], hash });
         assert!(!replica.is_at_rest(), "the edit is being applied");
         advance_until(&mut replica, "the replica to rest", Replica::is_at_rest);
         assert_eq!(replica.mesh_version(ORIGIN), Some(1), "at rest, the edit held is drawn");
@@ -3778,7 +4352,7 @@ pub(crate) mod tests {
         drawn(&mut replica);
         let source = replica.tables.entries[replica.entry_of(ORIGIN).expect("wanted")].resident.expect("held").slot;
         // The job is an orphan before its result is looked at, so the edit's hash is never compared.
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 0 }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 0, voxel: bare(1), hash: 0 });
         assert_eq!(replica.tables.pins[source as usize], 1, "the edit reads the chunk held");
         replica.unwant(ORIGIN).expect("queue room");
         assert!(replica.tables.retired[source as usize], "what the job reads is kept until it is done");
@@ -3979,7 +4553,7 @@ pub(crate) mod tests {
             blocks[index] = bare(1);
             let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
             let index = u16::try_from(index).expect("a chunk's voxel");
-            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index, voxel: bare(1), hash }));
+            replica.hear_edit(EditEvent { pos: ORIGIN, version, index, voxel: bare(1), hash });
         };
         // Drawn at each level in turn, from view distances of one chunk away from the one held.
         let far = MorkViewDistance { coarse_beyond: [1, 3], ..MorkViewDistance::cube(0) };
@@ -4176,7 +4750,7 @@ pub(crate) mod tests {
         blocks[wall.index()] = bare(stone);
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         let index = u16::try_from(wall.index()).expect("a chunk's voxel");
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: bare(stone), hash }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: bare(stone), hash });
         advance_until(&mut replica, "the shadow published", |replica| {
             replica.light_slots().next().is_some_and(|view| grid_at(&view, wall) == 0)
         });
@@ -4380,7 +4954,7 @@ pub(crate) mod tests {
         blocks[wall.index()] = bare(stone);
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
         let index = u16::try_from(wall.index()).expect("a chunk's voxel");
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: bare(stone), hash }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index, voxel: bare(stone), hash });
         assert_eq!(judged_at_midnight(&replica, &mut check, &drawn, &black), Ok(MorkLightCheck::default()));
         advance_until(&mut replica, "the edit settled", Replica::settled);
         assert_eq!(
@@ -5372,13 +5946,7 @@ pub(crate) mod tests {
         replica.note_landed(ORIGIN, 1);
         origin_blocks[target.index()] = new_block;
         let v1_hash = hash(&origin_blocks);
-        replica.on_event(Event::Edit(EditEvent {
-            pos: ORIGIN,
-            version: 1,
-            index: voxel.index,
-            voxel: new_block,
-            hash: v1_hash,
-        }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: voxel.index, voxel: new_block, hash: v1_hash });
         advance_until(&mut replica, "resident advances to v1", |r| {
             r.chunk(ORIGIN).is_some_and(|c| c.state.version == 1)
         });
@@ -5561,7 +6129,7 @@ pub(crate) mod tests {
         let mut edit = |replica: &mut Replica, version, voxel| {
             origin_blocks[target] = voxel;
             let hash = hash(&origin_blocks);
-            replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version, index: idx, voxel, hash }));
+            replica.hear_edit(EditEvent { pos: ORIGIN, version, index: idx, voxel, hash });
         };
         edit(&mut replica, 1, broken);
         advance_until(&mut replica, "the marked air meshed and settled", |r| {
@@ -5726,13 +6294,13 @@ pub(crate) mod tests {
         // X's build lands at v1 and Edit(X, v1) arrives; X's entries leave -> X enters releasing.
         replica.note_landed(x_pos, 1);
         x_blocks[5] = vx.voxel;
-        replica.on_event(Event::Edit(EditEvent {
+        replica.hear_edit(EditEvent {
             pos: x_pos,
             version: 1,
             index: vx.index,
             voxel: vx.voxel,
             hash: hash(&x_blocks),
-        }));
+        });
         advance_until(&mut replica, "X resident reaches v1", |r| r.chunk(x_pos).is_some_and(|c| c.state.version == 1));
         replica.begin_overlay_sync();
         replica.set_overlay(y_pos, &[vy], 0);
@@ -5887,7 +6455,7 @@ pub(crate) mod tests {
 
         // Pin the shown slot (as an in-flight mesh would), then complete a resident Edit(v1).
         replica.tables.pins[shown_slot as usize] += 1;
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, voxel: bare(1), hash: 0 }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 2, voxel: bare(1), hash: 0 });
         let edit_slot = replica.tables.entries[origin_idx].inflight.expect("edit inflight").slot;
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(edit_slot)) }.finish(Outcome::Ready { hash: 0 });
@@ -6029,13 +6597,13 @@ pub(crate) mod tests {
         }
         replica.note_landed(x_pos, 1);
         x_blocks[5] = vx.voxel;
-        replica.on_event(Event::Edit(EditEvent {
+        replica.hear_edit(EditEvent {
             pos: x_pos,
             version: 1,
             index: vx.index,
             voxel: vx.voxel,
             hash: hash(&x_blocks),
-        }));
+        });
         assert!(replica.tables.entries[x_idx].inflight.is_none(), "X edit queued while regular slots empty");
         assert!(replica.tables.retry_entries.contains(u32::try_from(x_idx).expect("small")));
         for s in drained_slots.into_iter().rev() {
@@ -6488,7 +7056,7 @@ pub(crate) mod tests {
         replica.tables.entries[origin_idx].drawing.due = false;
 
         // Resident advances to v1 (another player's edit on voxel 2).
-        replica.on_event(Event::Edit(EditEvent { pos: ORIGIN, version: 1, index: 2, voxel: bare(1), hash: 0 }));
+        replica.hear_edit(EditEvent { pos: ORIGIN, version: 1, index: 2, voxel: bare(1), hash: 0 });
         let edit_slot = replica.tables.entries[origin_idx].inflight.expect("edit inflight").slot;
         // SAFETY: no worker thread started.
         unsafe { replica.api.worker_side(Task::Chunk(edit_slot)) }.finish(Outcome::Ready { hash: 0 });
@@ -7491,13 +8059,13 @@ pub(crate) mod tests {
         let z_block = bare(if origin_blocks[z.index()].block() == stone { AIR } else { stone });
         origin_blocks[z.index()] = z_block;
         let v1_hash = hash(&origin_blocks);
-        replica.on_event(Event::Edit(EditEvent {
+        replica.hear_edit(EditEvent {
             pos: ORIGIN,
             version: 1,
             index: u16::try_from(z.index()).expect("u16"),
             voxel: z_block,
             hash: v1_hash,
-        }));
+        });
         advance_until(&mut replica, "resident edit to V=1 applied", |r| {
             r.chunk(ORIGIN).is_some_and(|c| c.state.version == 1)
         });

@@ -26,7 +26,8 @@ use crate::content::{CacheNotes, ContentCache, ContentOrigin, SharedContent};
 use crate::identity::MorkContentIdentity;
 use crate::protocol::{
     ActorsHeader, CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Part, PartRecords, Tag, actors_in,
-    actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, digests_in, shared_content_in,
+    actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, digests_in, edits_in,
+    shared_content_in,
 };
 use crate::shared::{Command, Event, Shared};
 
@@ -817,6 +818,11 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], parts: &mut Parts) -> Result
                 shared.emit(Event::ColumnDigest { column: digest.column, state: digest.state }).await;
             }
         }
+        Some(Tag::Edits) => {
+            for record in edits_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
+                shared.emit(Event::Edits(record)).await;
+            }
+        }
         Some(Tag::Builds) => {
             for outcome in builds_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
                 shared.emit(Event::BuildOutcome(outcome)).await;
@@ -833,8 +839,6 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], parts: &mut Parts) -> Result
         }
         _ => match Message::decode(bytes) {
             Some(Message::Tick { tick }) => shared.record_tick(tick),
-            Some(Message::Edit(edit)) => shared.emit(Event::Edit(edit)).await,
-            Some(Message::ColumnEdit(edit)) => shared.emit(Event::ColumnEdit(edit)).await,
             _ => return Err(Failure(MorkFailure::Protocol)),
         },
     }
