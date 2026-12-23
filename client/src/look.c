@@ -156,13 +156,13 @@ static struct {
     /* The post passes. */
     sg_image shown;
     sg_view shown_attachment;
-    sg_view shown_texture;
     sg_image glow[2];
     sg_view glow_attachment[2];
     sg_view glow_texture[2];
     sg_pipeline bright;
     sg_pipeline blur;
     sg_pipeline compose;
+    sg_pipeline window;
     /* `smooth-edges`: its picture, which takes the place of all before it. */
 } look;
 
@@ -1137,12 +1137,13 @@ static sg_pipeline make_post(const char *fragment, int textures, sg_pixel_format
     return sg_make_pipeline(&(sg_pipeline_desc){
         .shader = sg_make_shader(&description),
         .colors[0].pixel_format = format,
-        .depth.pixel_format = SG_PIXELFORMAT_NONE,
+        .depth.pixel_format = format == _SG_PIXELFORMAT_DEFAULT ? _SG_PIXELFORMAT_DEFAULT : SG_PIXELFORMAT_NONE,
         .label = label,
     });
 }
 
-static sg_pipeline make_compose(void)
+/* What lays the bloom, the tone and the smoothed edges on, in a target of `format`: by default the window's. */
+static sg_pipeline make_compose(sg_pixel_format format)
 {
     static char source[SOURCE_BYTES];
     const char *fragment = COMPOSE_FS;
@@ -1151,7 +1152,7 @@ static sg_pipeline make_compose(void)
         fragment = SOURCE(source, "#version 430\n", look_tune_glsl(), edges ? "#define SMOOTH_EDGES\n" : "",
                           edges ? look_glsl(EDGES_FRAG) : "", look_glsl(COMPOSE_FRAG));
     }
-    return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 2, WORLD_COLOUR_FORMAT, "look compose");
+    return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 2, format, "look compose");
 }
 
 static sg_image make_target(int width, int height, sg_pixel_format format, const char *label)
@@ -1172,7 +1173,6 @@ static bool make_post_passes(int width, int height)
 {
     look.shown = make_target(width, height, WORLD_COLOUR_FORMAT, "look shown");
     look.shown_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.shown });
-    look.shown_texture = sg_make_view(&(sg_view_desc){ .texture.image = look.shown });
     for (int i = 0; i < 2; i++) {
         look.glow[i] = make_target(width / GLOW_SHARE, height / GLOW_SHARE, SG_PIXELFORMAT_RGBA16F, "look glow");
         look.glow_attachment[i] = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.glow[i] });
@@ -1180,10 +1180,12 @@ static bool make_post_passes(int width, int height)
     }
     look.bright = make_post(BRIGHT_FS, 1, SG_PIXELFORMAT_RGBA16F, "look bright");
     look.blur = make_post(BLUR_FS, 1, SG_PIXELFORMAT_RGBA16F, "look blur");
-    look.compose = make_compose();
+    look.compose = make_compose(WORLD_COLOUR_FORMAT);
+    look.window = make_compose(_SG_PIXELFORMAT_DEFAULT);
     return sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.blur) == SG_RESOURCESTATE_VALID
-        && sg_query_pipeline_state(look.compose) == SG_RESOURCESTATE_VALID;
+        && sg_query_pipeline_state(look.compose) == SG_RESOURCESTATE_VALID
+        && sg_query_pipeline_state(look.window) == SG_RESOURCESTATE_VALID;
 }
 
 /* The study's figures from MORK_LOOK_FIGURES: a header of six counts as floats, then the vertices, the
@@ -2081,13 +2083,8 @@ void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky,
     gpu_span_end(GPU_SPAN_SKY);
 }
 
-static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view glow, const float step_by[4], bool toned)
+static void draw_over(sg_pipeline pipeline, sg_view from, sg_view glow, const float step_by[4], bool toned)
 {
-    sg_begin_pass(&(sg_pass){
-        .action.colors[0].load_action = SG_LOADACTION_DONTCARE,
-        .attachments.colors[0] = to,
-        .label = "look post",
-    });
     sg_apply_pipeline(pipeline);
     sg_apply_bindings(&(sg_bindings){ .views = { from, glow }, .samplers[0] = look.linear });
     if (step_by != nullptr) {
@@ -2097,24 +2094,25 @@ static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view gl
         sg_apply_uniforms(1, &SG_RANGE(look.uniforms));
     }
     sg_draw(0, 3, 1);
-    sg_end_pass();
 }
 
-static void tone_world(const WorldTarget *target)
+static void begin_post(sg_view to)
 {
-    if (look.parts[LOOK_BLOOM]) {
-        post_pass(look.bright, look.glow_attachment[0], target->colour_texture, (sg_view){}, nullptr, false);
-        post_pass(look.blur, look.glow_attachment[1], look.glow_texture[0], (sg_view){},
-                  (float[4]){ GLOW_SHARE / (float)target->width, 0, 0, 0 }, false);
-        post_pass(look.blur, look.glow_attachment[0], look.glow_texture[1], (sg_view){},
-                  (float[4]){ 0, GLOW_SHARE / (float)target->height, 0, 0 }, false);
-    }
-    post_pass(look.compose, look.shown_attachment, target->colour_texture, look.glow_texture[0],
+    sg_begin_pass(&(sg_pass){
+        .action.colors[0].load_action = SG_LOADACTION_DONTCARE,
+        .attachments.colors[0] = to,
+        .label = "look post",
+    });
+}
+
+static void draw_composed(sg_pipeline pipeline, const WorldTarget *target)
+{
+    draw_over(pipeline, target->colour_texture, look.glow_texture[0],
               (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 1.0f / (float)target->width,
                           1.0f / (float)target->height }, true);
 }
 
-/* Whether the picture is drawn once more, and shown from there. */
+/* Whether something is laid on the picture as the window takes it. */
 static bool look_posts(void)
 {
     return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) || look_has(LOOK_SMOOTH_EDGES);
@@ -2123,8 +2121,16 @@ static bool look_posts(void)
 void look_post(const WorldTarget *target)
 {
     gpu_span_begin(GPU_SPAN_POST);
-    if (look_posts()) {
-        tone_world(target);
+    if (look_has(LOOK_BLOOM)) {
+        begin_post(look.glow_attachment[0]);
+        draw_over(look.bright, target->colour_texture, (sg_view){}, nullptr, false);
+        sg_end_pass();
+        begin_post(look.glow_attachment[1]);
+        draw_over(look.blur, look.glow_texture[0], (sg_view){}, (float[4]){ GLOW_SHARE / (float)target->width, 0, 0, 0 }, false);
+        sg_end_pass();
+        begin_post(look.glow_attachment[0]);
+        draw_over(look.blur, look.glow_texture[1], (sg_view){}, (float[4]){ 0, GLOW_SHARE / (float)target->height, 0, 0 }, false);
+        sg_end_pass();
     }
     gpu_span_end(GPU_SPAN_POST);
 }
@@ -2179,12 +2185,21 @@ void look_report_times(void)
 
 sg_image look_shown(const WorldTarget *target)
 {
-    return look_posts() ? look.shown : target->colour;
+    if (!look_posts()) {
+        return target->colour;
+    }
+    begin_post(look.shown_attachment);
+    draw_composed(look.compose, target);
+    sg_end_pass();
+    return look.shown;
 }
 
-sg_view look_shown_texture(const WorldTarget *target)
+bool look_show(const WorldTarget *target)
 {
-    return look_posts() ? look.shown_texture : target->colour_texture;
+    if (look_posts()) {
+        draw_composed(look.window, target);
+    }
+    return look_posts();
 }
 
 /* --- The lab. --- */
@@ -2267,7 +2282,7 @@ static bool lab_take(bool *quit)
 /* The study's pipelines anew, from the shaders as they are now. */
 static void remake(void)
 {
-    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose };
+    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose, look.window };
     for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
         sg_destroy_shader(sg_query_pipeline_desc(old[i]).shader);
         sg_destroy_pipeline(old[i]);
@@ -2275,7 +2290,8 @@ static void remake(void)
     if (!make_world_pipelines()) {
         fprintf(stderr, "look: a shader of the lab's does not build\n");
     }
-    look.compose = make_compose();
+    look.compose = make_compose(WORLD_COLOUR_FORMAT);
+    look.window = make_compose(_SG_PIXELFORMAT_DEFAULT);
     look.built = false;
     look.facets_ms = look.began_ms = 0;
 }

@@ -167,8 +167,10 @@ void world_target_blit(const WorldTarget *target, int window_width, int window_h
     float scale = scale_x < scale_y ? scale_x : scale_y;
     float width = (float)target->width * scale, height = (float)target->height * scale;
     sg_apply_viewportf(((float)window_width - width) / 2, ((float)window_height - height) / 2, width, height, true);
-    sg_apply_pipeline(target->blit);
-    sg_apply_bindings(&(sg_bindings){ .views[0] = look_shown_texture(target), .samplers[0] = target->sampler });
-    sg_draw(0, 3, 1);
+    if (!look_show(target)) {
+        sg_apply_pipeline(target->blit);
+        sg_apply_bindings(&(sg_bindings){ .views[0] = target->colour_texture, .samplers[0] = target->sampler });
+        sg_draw(0, 3, 1);
+    }
     sg_apply_viewport(0, 0, window_width, window_height, true);
 }

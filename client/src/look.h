@@ -162,10 +162,13 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
 void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
                      const LightCurve *curve);
 
-/* Outside any pass: the world's picture with bloom and tone, and the image to show and shoot. */
+/* Outside any pass: the bloom of the world's picture. */
 void look_post(const WorldTarget *target);
+/* In the window's pass: draws the world's picture with the bloom, the tone and the smoothed edges laid on, or
+   returns false when the look lays nothing on it. */
+bool look_show(const WorldTarget *target);
+/* Outside any pass: the same picture as an image, drawn now, for a shot. */
 sg_image look_shown(const WorldTarget *target);
-sg_view look_shown_texture(const WorldTarget *target);
 
 /* What the study's own spans of the frame cost the GPU: takes a frame's times, forgets them all, and prints
    them as the run ends. */
