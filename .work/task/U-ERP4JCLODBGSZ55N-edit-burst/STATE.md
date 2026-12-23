@@ -28,9 +28,9 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Hold: The change is stopped for the owner's word on two points, asked in chat on 2026-12-23: the limit of the desk's spread burst (636 kbit/s read against about 620; 650 recommended), and how many of a burst's builds the test players may leave out in a judged run (1 in 15 now; 1 in 60 recommended, as the measuring host leaves out about 1 in 300).
+Hold: The change is stopped for the owner's word on the limit of the desk's spread burst (636 and 637 kbit/s read against about 620), asked on the shelf's sheet drive-calls/2026-12-23-edit-burst-limits. How many of a burst's builds the test players may leave out in a judged run is the lead's own call: 1 in 60 in place of 1 in 15, as the measuring host leaves out about 1 in 300.
 
-Once answered: the limit in tools/harness/trials.json and D-CBCY4M2MH23FPM7A, the answered share in check_builds, the refill out of the measured span, one look at just that, then a run on the reference machine on performance, the merge and the close.
+Once answered: the limit in tools/harness/trials.json and D-CBCY4M2MH23FPM7A, 1 in 60 in check_builds, the refill out of the measured span, one look at just that, then a run on the reference machine on performance, the merge and the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
