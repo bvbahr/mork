@@ -54,17 +54,18 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-Round two, in work on task/look-study: faceted ground, toned down, under the air and light of round one, in two versions the owner judges by eye:
-- `warm`: worn and dusty, still warm
-- `cold`: cold and bleak
+Round two stands on task/look-study (86c9579e): faceted ground, figures, trees, rocks and props under the air and light of round one, as `warm` (worn, dusty) and `cold` (bleak), each at noon, by night and in a cave (`client/look/frames.sh`). It is over the frame's budget as prototyped, so in this order:
+1. The facets baked once instead of worked out at every corner of every frame, then timed again on the reference machine, `msaa` and `smooth-edges` for the far ground among it.
+2. A sheet with the look question alone, warm and cold side by side, with its cost and what is faked, which the reviewer reads first.
 
-Each at noon, by night and in a cave, with figures, trees, rocks and a few props cut in the same facets. Then the cost of the faceted parts and of anti-aliased far steps on the reference machine, and a sheet with the look question alone, which the reviewer reads first. Texture grain and larger pixels are dropped from the round: the owner took "gritty and pixelly" back.
+Texture grain and larger pixels are dropped from the round: the owner took "gritty and pixelly" back.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-22, the owner: the topology of the default map was never designed, ruled or agreed upon, and a much flatter world might make the work much easier. The records agree: D-QM2KRIGLVLWDQP7E rules that the shape numbers are content, and none rules the shape. The sheet's relief question asks it; it has no answer yet.
 - The owner (sheet look-study, 2026-12-23): look = no option picked, "the direction is all right, but it needs to be more gritty and perhaps pixelly"; distant-ground = steps, "but maybe we can antialias the far terrain?"; models = code-ual; relief = mixed. The look itself is therefore not chosen yet.
 - The owner, 2026-12-23, in session, on the next round: "'gritty and pixelly' might not be reflective of the direction", and "i think it'd be interesting to explore a direction where we'd be inspired by the low-poly type feel of Deep Rock Galactic while toning the colors down to make for a more gritty feel". Asked what draws them to it: "faceted shapes, no doubt - it's simple yet good looking". Warm and worn, or cold and bleak: "i think we should spike both and eyeball it". Whether it replaces Valheim, or Valheim's air and light stay over such shapes: "yes, the second one".
+- Round two's first timing, 2026-12-23, `mise run deploy look-study frame` at 86c9579e, viewpoint `horizon` of `base`, no crowd and none of the study's figures; GPU mean in ms, whole frame / terrain: plain 4.8 / 3.2, round one's look 10.1 / 4.5, warm 17.0 / 11.4, cold 17.0 / 11.4, warm with `msaa` 20.6 / 13.3, warm with `smooth-edges` 18.5 / 11.4. At `near`, warm 21.5 / 17.4. The facets alone are 7.8 of terrain's 8.3 ms over plain; the shadows are 0.5 and bloom and tone 2.1 of the frame.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -80,3 +81,5 @@ Each at noon, by night and in a cave, with figures, trees, rocks and a few props
 - [ ] learning: a frame run that draws no actor exits 1 for the missing `timing gpu-actors` line, though its shots are whole
 - [x] backlog: the world's relief as the owner chooses on the sheet, with trees and rocks in the same change of the generator, since each starts worlds anew
 - [ ] backlog: a player in the sun's shade looks half hidden and is seen as in the open; the sim's light knows no sun
+- [ ] backlog: facets are only drawn; where the owner chooses them, walking, aim and collision must follow the drawn ground, which is sim work
+- [ ] backlog: at base's `cave` viewpoint the client never meshes 560 to 2,200 of the view's 27,225 chunks, the plain look too, as the study's settling counted; not looked into
