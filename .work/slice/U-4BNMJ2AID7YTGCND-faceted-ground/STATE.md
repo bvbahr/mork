@@ -50,9 +50,6 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-The box, on a branch of its own beside slice/tiers, and nothing else of the slice before it works. Its design is read by the reviewer before code.
-1. It is tested on low tunnels, the seam between facets and dug or placed blocks, a step up onto a block standing 0.25 to 0.75 m, cliff edges, roofs of rock, and the server and prediction agreeing on all of it, on the trial's rough field and on the calm one. It needs a rule for going down, jumping or falling onto ground past the limit.
-2. What a body's step costs on facets is measured against today's step on the same machine, for one player and for the horde's 256 hunters, whose tick has 8 ms at p99. What it may cost is written down before the first run.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
