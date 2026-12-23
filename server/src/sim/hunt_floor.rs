@@ -298,7 +298,7 @@ fn pace(arena: &mut Arena, paced: u64) {
 
 /// Whether `mob` saw a player this tick and asked for a heading.
 fn sought(arena: &Arena, mob: ActorHandle) -> bool {
-    let Some(target) = arena.sim.mobs.get(mob).expect("mob").target else { return false };
+    let Some(target) = arena.sim.mobs.get(mob).expect("mob").target() else { return false };
     let routes = arena.sim.navigation.as_ref().expect("navigation");
     matches!(arena.sim.perception(mob, target.handle).state, PerceptionState::Evaluated { verdict: Verdict::Seen, .. })
         && routes.headed(usize::from(mob.id)).0
@@ -488,7 +488,7 @@ fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
             // As the tick's mobs stepped: after the ground was kept, from where they stood, and the players
             // where they stand now.
             let before = stood[n];
-            let target = arena.sim.mobs.get(hunter).expect("hunter").target;
+            let target = arena.sim.mobs.get(hunter).expect("hunter").target();
             let hunting = stepped(&arena, kind, &before) && target.is_some();
             let headed = hunting && routes.headed(usize::from(hunter.id)).1;
             let in_reach = hunting

@@ -743,7 +743,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
         refuse(&encode(&img), room, "invalid character kit or hand");
     }
 
-    // Malformed mob fields: unknown kind, non-hunter kind, position, velocity, footing, pitch, mode.
+    // Malformed mob fields: unknown kind, the players' kind, position, velocity, footing, pitch, mode.
     {
         let mut img = valid_image();
         img.mobs[0].kind = u8::try_from(shared.actors().kinds.len()).expect("few kinds");
@@ -752,7 +752,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     {
         let mut img = valid_image();
         img.mobs[0].kind = shared.actors().player_kind();
-        refuse(&encode(&img), room, "no hunt or sight");
+        refuse(&encode(&img), room, "is the players'");
     }
     for bad_pos in [
         MorkPosition { chunk: [0, 0, 0], offset: [0.0, f32::NAN, 0.0] },

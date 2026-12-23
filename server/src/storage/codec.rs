@@ -263,11 +263,11 @@ fn read_characters(
 
 fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent) -> io::Result<SavedMob> {
     let [kind] = input.take()?;
-    let Some(actor) = shared.actors().kinds.values().nth(usize::from(kind)) else {
+    if usize::from(kind) >= shared.actors().kinds.len() {
         return Err(invalid("unknown mob kind"));
-    };
-    if actor.hunt.is_none() || actor.sight.is_none() {
-        return Err(invalid("saved mob kind has no hunt or sight"));
+    }
+    if kind == shared.actors().player_kind() {
+        return Err(invalid("saved mob kind is the players'"));
     }
     let position = input.position()?;
     let mut velocity = [0.0; 3];

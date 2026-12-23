@@ -168,11 +168,11 @@ fn course(loses: Loses, replay: Option<&Replay>) -> Course {
         (habitus.reach, habitus.walk_speed)
     };
     let hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
-    let remembered = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let remembered = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     arena.sim.watch_senses(mob, replay.map(|told| told.senses.to_vec()));
     let mut targets = Vec::new();
     // After each tick, the target it holds.
-    let mut keep = |arena: &Arena| targets.push(arena.sim.mobs.get(mob).expect("mob").target);
+    let mut keep = |arena: &Arena| targets.push(arena.sim.mobs.get(mob).expect("mob").target());
 
     // In the room straight in from the door, in the zombie's sight.
     let seen_at = [mid_x, floor, building.min_z + 3];
@@ -190,7 +190,7 @@ fn course(loses: Loses, replay: Option<&Replay>) -> Course {
     loop {
         arena.step_tick();
         keep(&arena);
-        let held = arena.sim.mobs.get(mob).expect("mob").target.expect("the zombie senses the player");
+        let held = arena.sim.mobs.get(mob).expect("mob").target().expect("the zombie senses the player");
         // The senses are what the hunt was given, which for a control are the navigator's.
         let sighted = arena.sim.senses_given().last().is_some_and(|senses| senses.seen.is_some());
         assert!(held.handle == player && sighted, "in sight at tick {}: {held:?}", arena.tick - started);
@@ -232,14 +232,14 @@ fn course(loses: Loses, replay: Option<&Replay>) -> Course {
         if crossed.is_none() && in_doorway(&building, &here) {
             crossed = Some(arena.tick - started);
         }
-        if arena.sim.mobs.get(mob).expect("mob").target.is_none_or(|target| target.ticks_unseen > 0) {
+        if arena.sim.mobs.get(mob).expect("mob").target().is_none_or(|target| target.ticks_unseen > 0) {
             break;
         }
         assert!(waited < remembered, "its sight of the player is cut");
     }
     // The first tick the zombie does not sense the player, with the target still the player and the place where it saw
     // them.
-    let held = arena.sim.mobs.get(mob).expect("mob").target.expect("it still has its target");
+    let held = arena.sim.mobs.get(mob).expect("mob").target().expect("it still has its target");
     assert_eq!((held.handle, held.ticks_unseen), (player, 1), "the first unseen tick: {held:?}");
     let (first_unseen, remembered_at_loss) = (Some(waited), Some(held.last_seen.voxel()));
     let routed_at_loss = arena.stats().nav.routes_adopted > 0;
@@ -254,7 +254,7 @@ fn course(loses: Loses, replay: Option<&Replay>) -> Course {
         if crossed.is_none() && in_doorway(&building, &here) {
             crossed = Some(arena.tick - started);
         }
-        let unseen = arena.sim.mobs.get(mob).expect("mob").target.map(|target| target.ticks_unseen);
+        let unseen = arena.sim.mobs.get(mob).expect("mob").target().map(|target| target.ticks_unseen);
         let fresh = arena.sim.senses_given().last().is_some_and(|senses| senses.seen.is_some_and(|sight| sight.fresh));
         if regained.is_none() && fresh {
             regained = Some(tick);

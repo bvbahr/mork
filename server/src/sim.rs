@@ -18,8 +18,8 @@ use std::time::Instant;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, judge};
 use mork_core::content::{
-    HuntTable, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS, MORK_MAX_ACTOR_KINDS, MorkHabitus,
-    MorkHabitusTable, ServerConfig,
+    HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS, MORK_MAX_ACTOR_KINDS,
+    MorkHabitus, MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds,
@@ -423,8 +423,14 @@ pub(crate) struct Sight {
     fresh: bool,
 }
 
+/// The look a mob of `sight` takes from where it stands; `None` where its eye is out of the world.
+fn viewer_of(sight: KindSight, habitus: &MorkHabitus, state: &ActorState) -> Option<Viewer> {
+    let eye = state.position.moved([0.0, habitus.eye_height, 0.0])?;
+    Some(Viewer { eye, yaw: state.yaw, field_of_view_deg: sight.field_of_view_deg, ranges: sight.ranges })
+}
+
 /// What a mob's senses gave one tick, which its hunt decides on.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Senses {
     /// Of the players it holds a sight of, the one nearest where it stands now.
     seen: Option<Sight>,
@@ -795,7 +801,7 @@ impl Sim {
         self.laps.skip();
         navigation.find_goals(&self.residency, tick, |id| {
             let (handle, actor) = actors.occupant(u16::try_from(id).expect("actor id fits"))?;
-            let target = mobs.get(handle)?.target?;
+            let target = mobs.get(handle)?.target()?;
             let at = actor.state.position;
             Some(crate::nav::Want { kind: actor.kind, target: target.handle, place: target.last_seen, at })
         });
@@ -842,7 +848,7 @@ impl Sim {
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
     /// stepped. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
-    /// least one mob is in the table.
+    /// least one mob in the table has sight.
     fn step_mobs(&mut self, shared: &Shared, tick: u64) {
         self.take_looks(shared, tick);
         if self.mobs.count() == 0 {
@@ -852,10 +858,12 @@ impl Sim {
         // Whose each mob's tick is comes first, and then the reduced tier's round, so that one it passes is stepped
         // on this tick.
         let mut due = false;
+        let mut looking = false;
         for id in 0..self.actors.capacity() {
             let id = u16::try_from(id).expect("actor id fits");
             if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
                 due |= self.assign_tier(mob, shared);
+                looking |= self.mobs.get(mob).is_some_and(|mob| mob.sight.is_some());
             }
         }
         if due {
@@ -869,8 +877,11 @@ impl Sim {
                 self.step_mob(mob, shared, tick);
             }
         }
-        self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
-        shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
+        if looking {
+            self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
+            let word = HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights };
+            shared.stats.publish_hunt(word);
+        }
     }
 
     /// Keeps the look of each player whose turn this tick is, where they stand as the mobs begin to step, mobs or none:
@@ -899,7 +910,7 @@ impl Sim {
         for id in 0..self.actors.capacity() {
             let id = u16::try_from(id).expect("actor id fits");
             let Some((handle, actor)) = self.actors.occupant(id) else { continue };
-            if self.mobs.get(handle).is_some_and(|mob| mob.target.is_some()) {
+            if self.mobs.get(handle).is_some_and(|mob| mob.target().is_some()) {
                 navigation.join_pack(actor.kind, id, &actor.state.position);
             }
         }
@@ -957,24 +968,22 @@ impl Sim {
         let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
         let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return };
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
-        let Some(eye) = state.position.moved([0.0, habitus.eye_height, 0.0]) else { return };
-        let viewer = Viewer {
-            eye,
-            yaw: state.yaw,
-            field_of_view_deg: mob_copy.sight.field_of_view_deg,
-            ranges: mob_copy.sight.ranges,
-        };
+        let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose();
+        let Ok(viewer) = viewer else { return };
         self.laps.lap(Stage::Stepping);
-        let senses = self.sense(handle, &mob_copy, &state.position, kind, &viewer, shared, tick);
+        let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
         self.laps.lap(Stage::Sensing);
         #[cfg(test)]
         let senses = self.tape.pass(handle, senses);
         let tick_hz = shared.options.content.tick_hz;
-        let mob = self.mobs.get_mut(handle).expect("mob exists");
-        let mut intent = if let Some(sight) = senses.seen {
+        let Mob { hunt, wander, .. } = self.mobs.get_mut(handle).expect("mob exists");
+        // A mob that does not hunt is given no senses to act on, and only wanders or stands.
+        let mut intent = if let Some(hunt) = hunt.as_mut()
+            && let Some(sight) = senses.seen
+        {
             // A mob that turns to another target goes by no route until routing has one for it: the route it has
             // is for the first's places.
-            let held = mob.target;
+            let held = hunt.target;
             let turned = held.is_some_and(|held| held.handle != sight.target);
             if let Some(from) = held.filter(|_| turned) {
                 self.verdicts.spend_heard(handle, from.handle);
@@ -987,7 +996,7 @@ impl Sim {
                 self.verdicts.mark_heard(handle, sight.target);
                 shared.stats.noise_heard_in_sight();
             }
-            mob.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
+            hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
             let straight = steer_towards(&state.position, &place, habitus.reach, true, state.yaw);
             // A target within reach is stood before, whatever route there is.
             let [dx, dy, dz] = state.position.to(&place);
@@ -996,10 +1005,12 @@ impl Sim {
             } else {
                 routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
             }
-        } else if let Some(ref mut target) = mob.target {
+        } else if let Some(hunt) = hunt.as_mut()
+            && let Some(ref mut target) = hunt.target
+        {
             if senses.target_gone {
-                mob.target = None;
-                if let Some(ref mut wander) = mob.wander {
+                hunt.target = None;
+                if let Some(wander) = wander {
                     wander.reset_at(state.position);
                 }
                 MoveInput { yaw: state.yaw, ..MoveInput::default() }
@@ -1012,9 +1023,9 @@ impl Sim {
                 } else {
                     target.ticks_unseen += 1;
                 }
-                if target.ticks_unseen >= mob.give_up_ticks {
-                    mob.target = None;
-                    if let Some(ref mut wander) = mob.wander {
+                if target.ticks_unseen >= hunt.give_up_ticks {
+                    hunt.target = None;
+                    if let Some(wander) = wander {
                         wander.reset_at(state.position);
                     }
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
@@ -1024,20 +1035,22 @@ impl Sim {
                     routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
                 }
             }
-        } else if let Some(noise) = senses.woken_by {
+        } else if let Some(hunt) = hunt.as_mut()
+            && let Some(noise) = senses.woken_by
+        {
             // Woken: it hunts the player who made the noise, from where they made it.
-            mob.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
+            hunt.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
             shared.stats.mob_woken_by_hearing();
             let straight = steer_towards(&state.position, &noise.place, LAST_SEEN_ARRIVAL_M, false, state.yaw);
             routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
-        } else if let Some(ref mut wander) = mob.wander {
+        } else if let Some(wander) = wander {
             wander.step_intent(&state.position, state.yaw, tick_hz)
         } else {
             MoveInput { yaw: state.yaw, ..MoveInput::default() }
         };
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
-        let chasing = mob.target.is_some();
+        let chasing = hunt.is_some_and(|hunt| hunt.target.is_some());
         if chasing {
             shared.stats.mob_hunting();
             if let Some(routes) = self.navigation.as_mut() {
@@ -1060,7 +1073,8 @@ impl Sim {
         }
     }
 
-    /// What `handle`'s senses give this tick, which its hunt decides on: the player it holds a sight of; the noise its
+    /// What `handle`'s senses give this tick, which its hunt decides on, after it has looked through `viewer` at the
+    /// players whose look this is, where its kind sees: the player it holds a sight of; the noise its
     /// target made that it hears, unless this very tick's look saw them; and, with no target and none in sight, the
     /// nearest noise that wakes it. A player it turns to by sight is its target from this tick.
     #[allow(clippy::too_many_arguments)]
@@ -1070,17 +1084,20 @@ impl Sim {
         mob: &Mob,
         position: &MorkPosition,
         kind: u8,
-        viewer: &Viewer,
+        viewer: Option<&Viewer>,
         shared: &Shared,
         tick: u64,
     ) -> Senses {
-        self.perceive_targets(handle, viewer, shared, tick);
-        let seen = self.held_sight(handle, mob, position, tick);
+        if let Some(viewer) = viewer {
+            self.perceive_targets(handle, viewer, shared, tick);
+        }
+        let Some(hunt) = mob.hunt else { return Senses::default() };
+        let seen = self.held_sight(handle, hunt.target, position, tick);
         let (mut target_gone, mut heard, mut woken_by) = (false, None, None);
         let hearing = shared.options.hearing_table.of(kind);
         let heard_of =
             |source| hearing.and_then(|ear| self.noises.heard_of(source, position, ear.range_scale)).copied();
-        match (seen, mob.target) {
+        match (seen, hunt.target) {
             (Some(sight), _) => {
                 if !sight.fresh {
                     heard = heard_of(sight.target);
@@ -1097,7 +1114,13 @@ impl Sim {
 
     /// Of the players `viewer_handle` holds a sight of, the one nearest where it stands now to where they stood at
     /// their look, the lower actor id of two at the same distance.
-    fn held_sight(&self, viewer_handle: ActorHandle, mob: &Mob, position: &MorkPosition, tick: u64) -> Option<Sight> {
+    fn held_sight(
+        &self,
+        viewer_handle: ActorHandle,
+        hunted: Option<Target>,
+        position: &MorkPosition,
+        tick: u64,
+    ) -> Option<Sight> {
         let mut best: Option<(f32, Sight)> = None;
         for look in self.looks.all() {
             if self.actors.get(look.handle).is_none() {
@@ -1106,7 +1129,7 @@ impl Sim {
             let entry = self.verdicts.get(viewer_handle.id, look.handle.id);
             let counts = match entry.mark {
                 SightMark::Unmarked => true,
-                SightMark::Heard => mob.target.is_some_and(|target| target.handle == look.handle),
+                SightMark::Heard => hunted.is_some_and(|target| target.handle == look.handle),
                 SightMark::Spent => false,
             };
             if !entry.is_of(viewer_handle, look.handle, look.tick) || entry.verdict != Verdict::Seen || !counts {
@@ -1204,7 +1227,7 @@ impl Sim {
         }
     }
 
-    /// Stands and spawns a hunting mob of `kind` at column `(x, z)` facing `heading_deg`, within
+    /// Stands and spawns a mob of `kind` at column `(x, z)` facing `heading_deg`, within
     /// the mobs' room (`capacity.actors - capacity.players`).
     pub(crate) fn spawn_mob(
         &mut self,
@@ -1233,9 +1256,7 @@ impl Sim {
         place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
     ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
-        let habitus = options.habitus_table.of(kind).ok_or(SpawnMobError::UnknownKind)?;
-        let hunt = options.hunt_table.of(kind).ok_or(SpawnMobError::NotAHunter)?;
-        let sight = options.sight_table.spec(kind).ok_or(SpawnMobError::NotAHunter)?;
+        let habitus = options.mob_habitus(kind)?;
         if !self.mobs.has_room() {
             return Err(SpawnMobError::NoRoom);
         }
@@ -1256,7 +1277,8 @@ impl Sim {
             let stream = WanderStream::for_mob(options.secret_seed, options.content.world.terrain_seed, handle);
             WanderState::new(params, state.position, stream)
         });
-        self.mobs.insert(handle, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz, wander, self.ran));
+        let (sight, hunt) = (options.sight_table.spec(kind).copied(), options.hunt_table.of(kind));
+        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, self.ran));
         Ok(handle)
     }
 
@@ -1932,7 +1954,7 @@ impl Sim {
             self.interest.rank(&self.actors, own, reach, |handle| {
                 if !mobs.is_mob(handle.id) {
                     Stance::Player
-                } else if mobs.get(handle).and_then(|mob| mob.target).is_some_and(|target| target.handle == hunted) {
+                } else if mobs.get(handle).and_then(Mob::target).is_some_and(|target| target.handle == hunted) {
                     Stance::Hunter
                 } else {
                     Stance::Other
@@ -2252,6 +2274,9 @@ mod looks;
 mod pack;
 
 #[cfg(test)]
+mod passive;
+
+#[cfg(test)]
 mod pursuit;
 
 #[cfg(test)]
@@ -2327,7 +2352,7 @@ mod tests {
             let spawned = spawned.expect("room to stand");
             let last_seen = spawned.position.moved([dx, 0.0, dz]).expect("in the world");
             let target = Target { handle: actor, last_seen, ticks_unseen: 0 };
-            sim.mobs.get_mut(spawned.handle).expect("a mob").target = Some(target);
+            sim.mobs.get_mut(spawned.handle).expect("a mob").hunt.as_mut().expect("it hunts").target = Some(target);
             spawned.handle
         });
         let mut states = Vec::new();
@@ -3428,20 +3453,30 @@ mod tests {
         pub(super) fn open_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
             let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
             customize(&mut options);
-            let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+            let mut arena = Self::on(&options, Block::allocate(&options, &[], &[]));
+            arena.lay_floor();
+            arena
+        }
+
+        /// The arena of `block`, which was made with `options`, its ground as the block has it.
+        pub(super) fn on(options: &crate::ServerOptions, block: Block) -> Self {
+            let Block { shared, sim, .. } = block;
             let seed = options.content.world.terrain_seed;
-            let (cx, cz) = (options.content.players.spawn_x, options.content.players.spawn_z);
-            let floor_y = 64;
-            // Lay a flat stone floor at floor_y and clear air above it across a 33x33 voxel area.
+            let centre = (options.content.players.spawn_x, options.content.players.spawn_z);
+            Self { shared, sim, floor_y: 64, centre, seed, tick: 0 }
+        }
+
+        /// Lays a flat stone floor at `floor_y` and clears the air above it across a 33x33 voxel area.
+        pub(super) fn lay_floor(&mut self) {
+            let (cx, cz) = self.centre;
             for dz in -16..=16 {
                 for dx in -16..=16 {
-                    let _ = sim.edit(VoxelPos::new(cx + dx, floor_y, cz + dz), block("stone"), &shared);
+                    let _ = self.sim.edit(VoxelPos::new(cx + dx, self.floor_y, cz + dz), block("stone"), &self.shared);
                     for dy in 1..=8 {
-                        let _ = sim.edit(VoxelPos::new(cx + dx, floor_y + dy, cz + dz), AIR, &shared);
+                        let _ = self.sim.edit(VoxelPos::new(cx + dx, self.floor_y + dy, cz + dz), AIR, &self.shared);
                     }
                 }
             }
-            Self { shared, sim, floor_y, centre: (cx, cz), seed, tick: 0 }
         }
 
         /// The world of the content set `set`, its own terrain and buildings as they generate and its mobs placed,
@@ -3525,8 +3560,8 @@ mod tests {
         pub(super) fn add_mob(&mut self, key: &str, dx: f32, dz: f32) -> ActorHandle {
             let kind = test_shared().actors().kind_number(key).expect("a test kind");
             let habitus = self.shared.options.habitus_table.of(kind).expect("the kind's habitus");
-            let sight = *self.shared.options.sight_table.spec(kind).expect("the kind's sight");
-            let hunt = self.shared.options.hunt_table.of(kind).expect("the kind's hunt");
+            let sight = self.shared.options.sight_table.spec(kind).copied();
+            let hunt = self.shared.options.hunt_table.of(kind);
             let state = self.standing_at(dx, dz);
             let handle = self.sim.actors.spawn(Actor::new(kind, state)).expect("actor room");
             let wander = self.shared.options.wander_table.of(kind).map(|w| {
@@ -3540,7 +3575,7 @@ mod tests {
             });
             self.sim.mobs.insert(
                 handle,
-                crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander, self.sim.ran),
+                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, self.sim.ran),
             );
             handle
         }
@@ -3639,7 +3674,7 @@ mod tests {
 
         /// Who `mob` holds as its hunt target.
         fn target_of(&self, mob: ActorHandle) -> Option<ActorHandle> {
-            self.sim.mobs.get(mob).expect("mob").target.map(|target| target.handle)
+            self.sim.mobs.get(mob).expect("mob").target().map(|target| target.handle)
         }
     }
 
@@ -3675,7 +3710,7 @@ mod tests {
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         arena.step_to_look(p0);
-        let target = arena.sim.mobs.get(mob).expect("mob").target.expect("seen");
+        let target = arena.sim.mobs.get(mob).expect("mob").target().expect("seen");
         assert_eq!(target.handle, p0);
         let last_seen = target.last_seen;
 
@@ -3683,8 +3718,8 @@ mod tests {
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
         // The first look that fails is where it starts to count.
         arena.step_to_look(p0);
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("remembered").ticks_unseen, 1);
-        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target().expect("remembered").ticks_unseen, 1);
+        let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
         let dist_to_last_seen = |arena: &Arena| {
             let d = arena.sim.actors.get(mob).expect("mob").state.position.to(&last_seen);
             d[0].hypot(d[2])
@@ -3698,7 +3733,7 @@ mod tests {
         for unseen in 2..give_up {
             arena.step_tick();
             assert!(
-                arena.sim.mobs.get(mob).expect("mob").target.is_some(),
+                arena.sim.mobs.get(mob).expect("mob").target().is_some(),
                 "still remembers at unseen tick {unseen} (< {give_up})"
             );
             if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M {
@@ -3728,7 +3763,7 @@ mod tests {
         );
         for _ in 0..remaining {
             arena.step_tick();
-            assert!(arena.sim.mobs.get(mob).expect("mob").target.is_some(), "still remembers while standing");
+            assert!(arena.sim.mobs.get(mob).expect("mob").target().is_some(), "still remembers while standing");
             let pos = arena.sim.actors.get(mob).expect("mob").state.position;
             let moved = stand_pos.to(&pos);
             assert_eq!(moved, [0.0, 0.0, 0.0], "hunter moved while standing at last_seen: {moved:?}");
@@ -3736,7 +3771,7 @@ mod tests {
 
         // One more unseen tick reaches give_up_ticks and forgets the target.
         arena.step_tick();
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none(), "forgot target after give_up_s");
+        assert!(arena.sim.mobs.get(mob).expect("mob").target().is_none(), "forgot target after give_up_s");
     }
 
     #[test]
@@ -3801,17 +3836,17 @@ mod tests {
         arena.settle();
         let mob = arena.add_hunter(0.0, 0.0);
         arena.step_to_look(p0);
-        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
 
         // Lose sight for half of give_up, then return into sight: ticks_unseen resets to 0.
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(15.0, 0.0);
         for _ in 0..give_up / 2 {
             arena.step_tick();
         }
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.expect("still tracking").ticks_unseen > 0);
+        assert!(arena.sim.mobs.get(mob).expect("mob").target().expect("still tracking").ticks_unseen > 0);
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
         arena.step_to_look(p0);
-        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target.expect("reacquired").ticks_unseen, 0);
+        assert_eq!(arena.sim.mobs.get(mob).expect("mob").target().expect("reacquired").ticks_unseen, 0);
 
         // Lose sight past give_up, then return into sight: reacquired cleanly. Off to the side, as the
         // mob walks toward where it last saw the player and would see it again straight past there.
@@ -3820,7 +3855,7 @@ mod tests {
         for _ in 0..give_up - 1 {
             arena.step_tick();
         }
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none());
+        assert!(arena.sim.mobs.get(mob).expect("mob").target().is_none());
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_at(4.0, 0.0);
         arena.step_to_look(p0);
         assert_eq!(arena.target_of(mob), Some(p0), "reacquired after give_up");
@@ -3838,7 +3873,7 @@ mod tests {
         assert!(!chasing(&arena, mob), "no target before its first tick");
         arena.step_to_look(p0);
         assert!(chasing(&arena, mob), "a target in sight");
-        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
         // Off to the side, as the mob would see the player again straight past where it goes.
         arena.sim.actors.get_mut(p0).expect("p0").state = arena.standing_past_the_floor_at(0.0, 15.0);
         arena.step_to_look(p0);
@@ -3847,7 +3882,7 @@ mod tests {
             assert!(chasing(&arena, mob), "still after where it was last seen");
         }
         arena.step_tick();
-        assert!(arena.sim.mobs.get(mob).expect("mob").target.is_none());
+        assert!(arena.sim.mobs.get(mob).expect("mob").target().is_none());
         assert!(!chasing(&arena, mob), "given up");
         assert!(!chasing(&arena, p0), "a player never chases");
     }
@@ -4115,8 +4150,8 @@ mod tests {
         sim.mobs.insert(
             m_id,
             crate::mobs::Mob::new(
-                *options.sight_table.spec(kind).expect("sight"),
-                options.hunt_table.of(kind).expect("hunt").give_up_s,
+                options.sight_table.spec(kind).copied(),
+                options.hunt_table.of(kind),
                 options.content.tick_hz,
                 None,
                 sim.ran,
@@ -4162,11 +4197,11 @@ mod tests {
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[content_spawn]);
         assert_eq!(sim.mobs.count(), 1, "content spawn took 1 of 2 mob slots");
 
-        // Typed errors: unknown kind, kind without hunt, column outside world.
+        // Typed errors: unknown kind, the players' kind, column outside world.
         assert_eq!(sim.spawn_mob(&shared, 250, 0, 0, 0.0), Err(SpawnMobError::UnknownKind));
         assert_eq!(
             sim.spawn_mob(&shared, options.habitus_table.player_kind(), 0, 0, 0.0),
-            Err(SpawnMobError::NotAHunter)
+            Err(SpawnMobError::PlayersKind)
         );
         assert!(matches!(sim.spawn_mob(&shared, hunter, i32::MAX, 0, 0.0), Err(SpawnMobError::NoPlace(_))));
 
@@ -4380,9 +4415,8 @@ mod tests {
 
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         let m_handle = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
-        let sight = *options.sight_table.spec(hunter).expect("sight");
-        let hunt = options.hunt_table.of(hunter).expect("hunt");
-        sim.mobs.insert(m_handle, Mob::new(sight, hunt.give_up_s, options.content.tick_hz, None, sim.ran));
+        let (sight, hunt) = (options.sight_table.spec(hunter).copied(), options.hunt_table.of(hunter));
+        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, sim.ran));
         let nobody = |id| ActorHandle { id, generation: 1 };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
@@ -4676,6 +4710,9 @@ mod tests {
             edit(actors.kinds.get_mut(key).expect("a test kind"));
         }
         options.habitus_table = actors.habitus_table();
+        options.sight_table = actors.sight_table();
+        options.hunt_table = actors.hunt_table();
+        options.hearing_table = actors.hearing_table();
         options.wander_table = actors.wander_table();
     }
 
@@ -4825,7 +4862,7 @@ mod tests {
 
         // Player goes dark: mob gives up, pauses in slack stance, then resumes wandering near where it stopped.
         arena.sim.actors.get_mut(p0).expect("p0").wielded = 0;
-        let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+        let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
         arena.step_to_look(p0);
         for _ in 0..give_up - 1 {
             arena.step_tick();

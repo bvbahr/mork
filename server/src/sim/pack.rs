@@ -271,7 +271,8 @@ fn course(kind: &str) -> Outcome {
         stats = now;
         // Spacing, by the places the tick ended at.
         let places: Vec<_> = mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
-        let pursuing: Vec<_> = mobs.iter().map(|&mob| arena.sim.mobs.get(mob).expect("mob").target.is_some()).collect();
+        let pursuing: Vec<_> =
+            mobs.iter().map(|&mob| arena.sim.mobs.get(mob).expect("mob").target().is_some()).collect();
         let at_the_door: Vec<_> = places.iter().map(|here| zone.holds(relative(here, &wall))).collect();
         for (member, here) in places.iter().enumerate() {
             left[member] |= zone.past(relative(here, &wall));
@@ -427,7 +428,7 @@ fn a_pair_flush_to_the_wall_gives_way_where_it_is_bound_and_pushed_and_the_count
         spared_ticks += u32::from(!gave_way.is_empty());
         assert!(nav.separation_candidates - reads <= 2 * 8, "reads stay at most pursuers x candidates");
         (spared_total, reads) = (nav.separation_spared, nav.separation_candidates);
-        if pair.iter().all(|&mob| arena.sim.mobs.get(mob).expect("mob").target.is_none()) {
+        if pair.iter().all(|&mob| arena.sim.mobs.get(mob).expect("mob").target().is_none()) {
             break;
         }
     }

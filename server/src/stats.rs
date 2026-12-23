@@ -241,8 +241,8 @@ pub struct ServerStats {
     pub mob_promotions_held_back: u64,
     /// The longest a mob has waited for a check it was due, in ticks.
     pub mob_check_wait_longest_ticks: u64,
-    /// Completed ticks with at least one mob in the table, and successful target light evaluations,
-    /// read from one atomic word.
+    /// Completed ticks with at least one mob that has sight in the table, and successful target light
+    /// evaluations, read from one atomic word. A mob without sight takes no look, so it moves neither.
     pub hunt: HuntWord,
     /// Target lights whose world light was flooded, and those that reused the world light a
     /// target already had (`HuntWord::perception_lights` counts both).

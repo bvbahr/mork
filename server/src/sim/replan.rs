@@ -220,7 +220,7 @@ fn floor_voxels(arena: &Arena, mob: ActorHandle) -> [f32; 2] {
 
 /// Whether `player` is the target `mob` holds, seen at their last look.
 fn in_sight(arena: &Arena, mob: ActorHandle, player: ActorHandle) -> bool {
-    arena.sim.mobs.get(mob).expect("mob").target.is_some_and(|held| held.handle == player)
+    arena.sim.mobs.get(mob).expect("mob").target().is_some_and(|held| held.handle == player)
         && arena.holds_sight(mob, player)
 }
 
@@ -312,7 +312,7 @@ fn run(course: Course) -> Outcome {
 
     let edit_at = VoxelPos::new(cx + at - 1, arena.floor_y + 2, cz + A_Z);
     let ceilings = ceilings(&arena, edit_at);
-    let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     let reach = arena.shared.options.habitus_table.of(kind).expect("habitus").reach;
 
     let position = |arena: &Arena| arena.sim.actors.get(mob).expect("mob").state.position;
@@ -351,7 +351,7 @@ fn run(course: Course) -> Outcome {
         // Until the route takes it round, which may be past the look that finds the wall between them, what the
         // rebuild is for stays the player's place: where the player is, seen or remembered. A sealed pen's wall
         // never takes them out of its sight.
-        let held = arena.sim.mobs.get(mob).expect("mob").target;
+        let held = arena.sim.mobs.get(mob).expect("mob").target();
         assert!(
             adopted.is_some() || held.is_some_and(|held| held.handle == player && held.last_seen == place),
             "it still hunts the player where they are, tick {tick}: {held:?}"

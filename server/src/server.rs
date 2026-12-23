@@ -14,7 +14,8 @@ use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    HearingTable, HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WanderTable, WieldedLights,
+    HearingTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WanderTable,
+    WieldedLights,
 };
 use mork_core::net::server::Listener;
 use mork_core::net::trust::Credential;
@@ -124,6 +125,34 @@ pub struct Server {
     supervisor: JoinHandle<()>,
 }
 
+impl ServerOptions {
+    /// The habitus of `kind` as a mob has it: any kind of the content that no player plays, whatever mechanisms it
+    /// has. The one rule of what may be a mob, for every way one is placed.
+    pub(crate) fn mob_habitus(&self, kind: u8) -> Result<&MorkHabitus, SpawnMobError> {
+        let habitus = self.habitus_table.of(kind).ok_or(SpawnMobError::UnknownKind)?;
+        if kind == self.habitus_table.player_kind() {
+            return Err(SpawnMobError::PlayersKind);
+        }
+        Ok(habitus)
+    }
+
+    /// Why a world cannot be made with the mobs `spawns` place: more than the mobs' room holds, or one of a kind
+    /// that cannot be a mob (`mob_habitus`), the first such spawn named by its place in the list.
+    fn check_mob_spawns(&self, spawns: &[MobSpawn]) -> Result<(), String> {
+        let room = self.content.capacity.mob_room();
+        if spawns.len() > room {
+            return Err(format!("mob spawns: {} exceeds the mobs' room ({room})", spawns.len()));
+        }
+        for (i, spawn) in spawns.iter().enumerate() {
+            if let Err(why) = self.mob_habitus(spawn.kind) {
+                let why = if why == SpawnMobError::PlayersKind { "is the players'" } else { "is not one of the kinds" };
+                return Err(format!("mob spawn {i}: kind {} {why}", spawn.kind));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// A world that already exists runs on the seeds and the clock it was saved with; the options'
 /// seeds and day start are for creating one. A world just created is left as the options say.
 pub(crate) fn restoring(file: &WorldFile, options: &mut ServerOptions, data: &Path) {
@@ -152,18 +181,7 @@ impl Server {
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
-        let room = options.content.capacity.mob_room();
-        if spawns.len() > room {
-            return Err(refused(format!("mob spawns: {} exceeds the mobs' room ({room})", spawns.len())));
-        }
-        for (i, spawn) in spawns.iter().enumerate() {
-            if options.habitus_table.of(spawn.kind).is_none() {
-                return Err(refused(format!("mob spawn {i}: kind {} is not one of the kinds", spawn.kind)));
-            }
-            if options.hunt_table.of(spawn.kind).is_none() || options.sight_table.spec(spawn.kind).is_none() {
-                return Err(refused(format!("mob spawn {i}: kind {} has no hunt/sight", spawn.kind)));
-            }
-        }
+        options.check_mob_spawns(spawns).map_err(refused)?;
         let capacity = Room::new(&options.content, options.spawn_kit.slots());
         let (mut file, store) = WorldFile::open(data, content, capacity, || Seeds {
             terrain: options.content.world.terrain_seed,
@@ -277,7 +295,7 @@ impl Server {
         self.shared.desk.column_state(column)
     }
 
-    /// Spawns a hunting mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.
+    /// Spawns a mob of `kind` at column `(x, z)` facing `heading_deg`, at the sim's next tick.
     pub fn spawn_mob(&self, kind: u8, x: i32, z: i32, heading_deg: f32) -> Result<SpawnedMob, SpawnMobError> {
         self.shared.desk.spawn_mob(kind, x, z, heading_deg)
     }
@@ -522,12 +540,13 @@ mod tests {
         assert_eq!(shared.connections.available_permits(), queued_places);
     }
 
-    /// Why `options` do not start a server, which they must not.
-    fn start_error(options: &ServerOptions) -> String {
+    /// Why `options` and `spawns` do not start a server, which they must not.
+    fn start_error(options: &ServerOptions, spawns: &[MobSpawn]) -> String {
         let folder = mork_test_support::Scratch::new("invalid-options");
-        let error = Server::start(*options, crate::block::test_shared(), &[], &Credential::generate(), folder.path())
-            .err()
-            .expect("the options are refused");
+        let error =
+            Server::start(*options, crate::block::test_shared(), spawns, &Credential::generate(), folder.path())
+                .err()
+                .expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }
@@ -536,11 +555,33 @@ mod tests {
     fn options_the_content_s_own_checks_refuse_start_nothing() {
         let mut palette = test_options(|_| {});
         palette.blocks.kinds = 0;
-        assert_eq!(start_error(&palette), format!("blocks: kinds 0 is outside 1..={MORK_BLOCK_KINDS}"));
+        assert_eq!(start_error(&palette, &[]), format!("blocks: kinds 0 is outside 1..={MORK_BLOCK_KINDS}"));
         let mut worldgen = test_options(|_| {});
         worldgen.worldgen.wall_kinds = 0;
-        assert_eq!(start_error(&worldgen), format!("worldgen: wall_kinds 0 is outside 1..={MORK_MAX_WALLS}"));
+        assert_eq!(start_error(&worldgen, &[]), format!("worldgen: wall_kinds 0 is outside 1..={MORK_MAX_WALLS}"));
         let slow = test_options(|content| content.tick_hz = 1);
-        assert!(start_error(&slow).contains("actor kind"));
+        assert!(start_error(&slow, &[]).contains("actor kind"));
+    }
+
+    #[test]
+    fn a_world_s_content_places_a_mob_of_any_kind_no_player_plays() {
+        let options = test_options(|_| {});
+        let actors = crate::block::test_shared().actors();
+        let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
+        let spawn = |kind: u8| MobSpawn { kind, x, z, heading_deg: 0.0 };
+        // A kind with no mechanism at all.
+        let passive = spawn(actors.kind_number("mork.test:crawler").expect("a test kind"));
+        assert_eq!(options.check_mob_spawns(&[passive]), Ok(()));
+        let player = actors.player_kind();
+        let players = format!("mob spawn 1: kind {player} is the players'");
+        assert_eq!(options.check_mob_spawns(&[passive, spawn(player)]), Err(players));
+        let unknown = "mob spawn 0: kind 255 is not one of the kinds".to_owned();
+        assert_eq!(options.check_mob_spawns(&[spawn(u8::MAX)]), Err(unknown));
+        let room = options.content.capacity.mob_room();
+        let crowd = vec![passive; room + 1];
+        let full = format!("mob spawns: {} exceeds the mobs' room ({room})", room + 1);
+        assert_eq!(options.check_mob_spawns(&crowd), Err(full));
+        // The start refuses what the check refuses.
+        assert_eq!(start_error(&options, &[spawn(player)]), format!("mob spawn 0: kind {player} is the players'"));
     }
 }

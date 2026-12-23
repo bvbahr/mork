@@ -79,7 +79,7 @@ fn within(ticks: usize, limit: f32) -> bool {
 
 /// The target `mob` holds, as the player it hunts, where it last had it and how long it has been without it.
 pub(super) fn hunted(arena: &Arena, mob: ActorHandle) -> Option<Target> {
-    arena.sim.mobs.get(mob).expect("mob").target
+    arena.sim.mobs.get(mob).expect("mob").target()
 }
 
 /// A placing of a block on the floor `ahead` voxels along x from the voxel under `player`.
@@ -287,7 +287,7 @@ fn one_noise_wakes_a_mob_which_hunts_from_where_it_was_made_remembers_it_and_for
         }
     }
     let mob = arena.add_mob(NAVIGATOR, 0.0, 0.0);
-    let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     assert!(hunted(&arena, mob).is_none());
     let leg = on_a_wander_leg(&mut arena, mob);
     assert_eq!(noises_made(&arena), 0, "standing still is silent");
@@ -651,7 +651,7 @@ fn course(kind: &str, moves_on: bool) -> Course {
     let kind_number = arena.sim.actors.get(mob).expect("mob").kind;
     let habitus = arena.shared.options.habitus_table.of(kind_number).expect("habitus");
     let (reach, walk_speed) = (habitus.reach, habitus.walk_speed);
-    let give_up = arena.sim.mobs.get(mob).expect("mob").give_up_ticks;
+    let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     let mut after = Vec::new();
     let mut stopped = None;
     // The mob holds its sight until the player's next look, which is the first that fails: what comes after the player
@@ -925,7 +925,7 @@ fn an_idle_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_alr
     let walked = ticks.len();
     let hiding = ground.place(arena, HIDING_AT[0], HIDING_AT[1]);
     arena.sim.actors.get_mut(player).expect("player").state.position = hiding;
-    let give_up = arena.sim.mobs.get(waker).expect("mob").give_up_ticks;
+    let give_up = arena.sim.mobs.get(waker).expect("mob").hunt.expect("it hunts").give_up_ticks;
     let first_heard = ticks.iter().position(|tick| tick.heard).expect("the waker hears the walk");
     let last_heard = ticks.iter().rposition(|tick| tick.heard).expect("a last noise");
     for _ in 0..give_up + 150 {
