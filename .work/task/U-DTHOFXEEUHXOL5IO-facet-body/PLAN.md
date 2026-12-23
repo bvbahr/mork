@@ -1,57 +1,77 @@
 # Plan
 
-Each step is one brief and one review. The first three can show the idea wrong, so they come before anything that only completes it. Everything stays on `task/facet-body`, in `core/src/movement/facets` and its tests; `core/src/movement.rs` gets the module's declaration and nothing else.
+**Only step 1 is approved to be built now:** the ground, the exact sweep, and what a sweep costs. The rules for standing, steep ground and the counted step (DESIGN.md, sections 2 to 5) are what we expect to hold. Each is proven or changed in the step that builds it, its open cases are that step's tests, and it is reviewed there as code. **Nothing of the rules is written before step 1's figure from the reference machine is in.**
 
-A stop means: write down what was found, change DESIGN.md, and have it read again before going on.
+Each step is one brief and one review. Everything stays on `task/facet-body`, in `core/src/movement/facets` and its tests; `core/src/movement.rs` gets the module's declaration and nothing else. The benches alone go into `server/tests/world.rs`.
 
-Every test is first run with the fault DESIGN.md names for it, and the step's report lists each fault with the test that failed. A test that stays green with its fault in is not done. What would disprove a check is written down before it runs.
+A stop means: write down what was found and take it to the parent before going on. A rule that a step changes is changed in DESIGN.md in the same commit.
 
-## 1. The ground and the exact sweep
+Every test is first run with the fault DESIGN.md's section 12 names for it, that fault alone, and the step's report lists each fault with the test that failed. A test that stays green with its fault in is not done. What would disprove a check is written down before it runs, and one added later says so.
 
-Cells, marks, overlap and sweep in whole numbers; the two patches and the foam as test data. The convention for zero, rounding and a box's size, and what kind of face a sweep met.
+## 1. The ground, the exact sweep and what a sweep costs
 
-- *Proves:* the box never overlaps the ground after a sweep, at any speed, for every habitus, and never ends on the far side of a thing.
-- *Tests:* greatest depth against the brute search; random sweeps; the thin wall and the single voxel at 64 m/s; seams; the same cut floor in four kinds of field; middles and faces at a depth of exactly zero; all of these across a chunk's border, which the prototype did not have.
+Cells, marks, overlap and sweep in whole numbers; the convention for zero, rounding and a box's size; what face a sweep met. The cells gathered once for a body within a provisional box, their flags, and the contact found by tangents. The two patches, the strewn marks and the foam as test data.
+
+- *Proves:* the box never overlaps the ground after a sweep, at any speed, for every habitus, and never ends on the far side of a thing. And whether a sweep can be cheap enough.
+- *Tests:* section 12's for step 1, all of them across a chunk's border as well, which the prototype did not have. For the voxel that hangs alone, a sweep of 3 m down by a box 1.8 m tall that starts 0.1 m over it ends wholly under it.
 - *Stops the task:* one overlap that no plain mistake explains. The proof is then wrong, and the design falls with it.
+
+**The bench** is `facet_sweep::bench` in `server/tests/world.rs`, ignored as the benches beside it are, so no new run is needed:
+
+`mise run deploy <unit> world --ignored --exact facet_sweep::bench`
+
+- *What it times:* passes of 256 turns, on both patches, untouched and with the strewn marks, over a chunk store shaped like the server's. A turn gathers its cells and makes 26 sweeps with the box of zombie_1. Each body has 60 places, 0.1 m apart along a heading of its own, let down onto the ground by a sweep before the clock starts, and pass *n* uses place *n* mod 60.
+- *The 26 sweeps:* 10 along a level axis by 0.1 m, 2 the same from 1/16 m higher, 2 up by 1/16 m, 10 down by 1/16 m and 2 down by one unit. This is the order of the prototype's walk, once for the jump and once for the step. It is read from the code, not counted.
+- *What it says:* the p99 of at least 10,000 passes on each of the four grounds, divided by 256 · 26. The worst of the four is held to the bound. It also says how many sweeps met something, and the time of the gathering alone.
+- *Before the run:* the parent says when the reference machine is free. The run has to be on the performance governor, which it checks itself.
+
+| The worst p99 of a sweep | What is done |
+|---|---|
+| at most 0.19 µs | step 2 |
+| over 0.19, under 0.38 | ask the whole marked cell before its voxels, and what else a profile there shows, one at a time, each measured. If it is still over when they are used up, the parent decides, with the figures |
+| 0.38 or more | the same choices are tried. If it is still there, the task stops |
+
+The bound's arithmetic is in DESIGN.md, "What a sweep may cost". It is not touched after the run.
 
 ## 2. Walking, standing and steep ground
 
-What bears a body, legs in their parts, following the ground, the slide down and along, jumps and falls. The least movement content may set. No step up yet.
+What bears a body, legs in their parts, following the ground, the slide down and along, jumps and falls. No step up yet. DESIGN.md's sections 2 and 4.
 
-- *Proves:* criterion 3's one rule, and criterion 1 on natural ground.
-- *Tests:* standing, wedge, jump and the promotion's question at 10, 30, 60, 120 and 1000 Hz; the limit on eight headings and along a leg, with the steep strip and legs of 1 m; sliding, alternating facets, cliff edges; the diagonal walk down, also with the second leg stopped; the narrow passage without a jump; the least speed at the fastest tick; random walks.
+- *Proves or changes:* the one rule for bearing; the limit along a walk and its grain of 1/16 m; criterion 3, and criterion 1 on natural ground.
+- *First:* the slide along the line that two planes share. Without it the trial cannot part 49 from 51 degrees where the sides are very steep. If it still cannot, the report says what it can part.
+- *Settled by the parent before it starts:* DESIGN.md's objection in section 4, on what the parts of a climb promise.
+- *Tests:* section 12's for step 2. Asserted for a walk is the climbed rise over the way, over the whole of it. The worst stretch is reported.
+- *Records:* contacts from the sweep itself, every lift, and for a walk that stops, all the facets the body touches.
 - *Stops the task:* a body that sticks on untouched ground of either patch where a jump cannot free it; or one that makes no way *without a jump* where every facet within its reach is within the limit.
 - *Watch:* content's new check may refuse a kind that loads today. None of the base game's comes near it.
 
-## 3. The first look at the cost, on the reference machine
+## 3. The first look at the cost of a step
 
-Before the bench: the reach of a step worked out from content (DESIGN.md, section 7), the cells gathered within it, and the cells' flags, because without them the lookups hide everything else. A read outside the reach fails the test.
+First the reach (DESIGN.md, section 7): worked out from content over every mode, the speed a body brings along, the jump's apex and the ladder's ray. Then the cells are gathered within it instead of the provisional box, and the ground counts what is read outside.
 
-The bench runs today's step and the new one in turn, both on a chunk store shaped like the server's, on both patches: passes of 256 hunters with the jump each asks for, whole replays of 12, and single steps. The performance governor, and a fixed spin timed beside both. The step up is not there yet, so its place is taken by what it will ask at most: the same sweeps, with the answer thrown away.
+The bench runs as step 1's does, by a name of its own. Today's step and the new one take turns over the same bodies from the same starts: passes of 256 hunters with the jump each asks for, whole replays of 12, and single steps. What is not built yet is stood in for: for the step up its feeling and both its levels, for the jump the walk again and one feeling up to its apex, the answers thrown away. The sweeps of a turn are counted, the jump's among them.
 
-- *Proves:* whether the limits in DESIGN.md are within reach before the rest is written.
-- *Expect it to be close or over.* On the loaded build host the prototype was over both limits.
-- *Goes on:* at most 1.3 ms added at p99 for 256 turns, and at most 167 µs at p99 for a whole replay.
-- *Over a limit, under twice:* take the next choices from DESIGN.md's table one at a time, and measure each.
-- *Stops the task:* over 2.6 ms or over 334 µs once the table's first four choices are in.
+- *Goes on:* within all three limits: 1.3 ms, 167 µs and 15 µs, each at p99.
+- *Over a limit, under twice:* the next choices from DESIGN.md's table one at a time, each measured. If they are used up and it is still over, step 3 ends as step 7 does: the parent gets the figure, what each choice gave, and what it takes from the horde's headroom, and decides.
+- *Stops the task:* at twice a limit or more (2.6 ms, 334 µs, 30 µs) once those choices are in.
 - *Before the run:* the parent says when the reference machine is free. The limits are not touched after it.
 
 ## 4. The step that counts
 
-Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead.
+Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
 
-- *Proves:* criterion 2, for the player and for each mob's box and speed.
-- *Tests:* one and two blocks, rows, holes, hollows, blocks in steps, against a steep facet; the hole through a sliver, the one filled again by half and the floor partly blocks; a slab one voxel up; a kind with a low `step_height`; under a roof: the rim of 0.65 m, a stepped tunnel, the overhang; a leg of 1 m at one cube and at two.
-- *Records:* which voxel bore the body, each step given with its two levels and its rise, whether the fixture could be made, and how many approaches there were. Success is standing on the block meant. The last ticks of every miss are kept.
-- *Passes:* on land under 28 degrees at least 99 % of single blocks stood on, on each patch, and no step given from the ground onto a second block. Each miss is listed with its reason.
-- *Stops the task:* a miss on gentle ground that is none of three: a facet past the limit; a block on the side of steep ground, whose own column is two below it; a body two voxels or more below the block's top. The owner is then asked again, with the cases. The last two were added after the prototype met them, three times in some 6,000 approaches.
+- *Proves or changes:* criterion 2, for the player and for each mob's box and speed.
+- *Tests:* section 12's for step 4.
+- *Records:* the face each block was placed against, the filled middles of its column, what bore the body, the slopes there, the contact as the step's own sweep reported it, and every lift with its levels, slope lifts too. Also whether the fixture could be made, how many approaches there were, and the last ticks of every miss.
+- *Passes:* on land under 28 degrees at least 99 % of single blocks stood on, on each patch, and no lift given from the ground onto a second block. Each miss is listed with its reason. The 99 % is no licence for the rest.
+- *Stops, and the owner is asked again with the case:* a single block on gentle ground that holds a body with no facet past the limit in the way. There are no exceptions. The prototype met three such approaches of some 6,000 for each body, so this is likely, and the records above are what the owner will need.
 
 ## 5. The questions beside the step, ladders and flight
 
 Overlap, clearance for a changed mode and for a mob's promotion; whether a jump clears what the step refuses; ladders and flight over the same sweeps.
 
 - *Proves:* the questions and the step never disagree.
-- *Tests:* a random body for which "clear and borne" is true stays where it is in the next step, wedged ones included; ladders at a seam between facet and cube; reads stay within the declared reach.
+- *Tests:* a random body for which "clear and borne" is true stays where it is in the next step, those in gullies and wedges included; ladders at a seam between facet and cube; section 12's for step 5.
 - *Stops the task:* nothing expected. If ladders need more than the sweeps give, they become a step of their own.
 
 ## 6. Agreement over edits
@@ -59,18 +79,18 @@ Overlap, clearance for a changed mode and for a mob's promotion; whether a jump 
 The act that marks several voxels at once, the overlay, the replay against the step. Marks and `stands_in` take their numbers from where the step takes them.
 
 - *Proves:* criterion 4, for the shared step. The client's own prediction is slice/faceted-ground's to prove.
-- *Tests:* two stores, an edit in the middle, a replay from before it; an act across two chunks; the same with one of the chunks missing, broken off with state and judgements as they were, and tried again; an input path for each mark that goes wrong without it; feet under a block's ground made whole.
+- *Tests:* section 11's cases, and section 12's for step 6.
 - *Another host:* the walk's hash is pinned in a test whose name goes into both lists of the Windows job in `.github/workflows/ci.yml`, the filter and the check of its log. The step is done when that job's log shows the line `… the_facet_step_is_pinned_across_builds ... ok`; a green job without it proves nothing.
 - *Stops the task:* a difference between hosts. Whole numbers leave only the velocity's `f32` to blame, and that would be main's fault too.
 
 ## 7. The gate
 
-Never left out, whatever step 3 said: step 3 measured no real step up. The finished step on the reference machine, with blocks, holes and rows strewn on the patches and hunters pressed against walls, which is the tail. Whole hunters' turns with their jump, whole replays, and single steps, compared as DESIGN.md's "Cost limits" says. Replays of 8 and of the longest the content allows are reported beside them.
+Never left out, whatever step 3 said: step 3 measured no real step up. The finished step on the reference machine, with blocks, holes and rows strewn on the patches and hunters pressed against walls, which is the tail. Whole hunters' turns with their jump, whole replays, and single steps, compared as DESIGN.md's "Cost limits" says.
 
 - *Proves:* criterion 5, and that the table of choices was weighed with counts.
-- *Within both limits:* the task can close.
-- *Over a limit, under twice:* the choices left in the table are taken one at a time and measured, until it is within or they are used up. If it is still over then, the task does not close on its own word. The parent gets the figure, what each choice gave, and what it takes from the horde's headroom, and decides before slice/faceted-ground builds on the step. The limit is not moved to fit.
-- *Over twice a limit:* the task stops.
+- *Within all three limits:* the task can close.
+- *Over a limit, under twice:* the choices left in the table are taken one at a time and measured, until it is within or they are used up. If it is still over then, the parent decides before slice/faceted-ground builds on the step, with the figure, what each choice gave, and what it takes from the horde's headroom. The limit is not moved to fit.
+- *At twice a limit or more:* the task stops.
 
 ## After this task
 

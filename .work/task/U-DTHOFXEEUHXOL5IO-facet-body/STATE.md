@@ -41,15 +41,17 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-DESIGN.md and PLAN.md went through their one fix round after a review of 12 findings. A verification looks at the fixes only. Then PLAN.md's step 1.
+PLAN.md's step 1: the ground, the exact sweep, and what a sweep costs on the reference machine. **Only that is approved to be built.** Two reviews upheld it, and neither upheld the rules for standing, steep ground and the counted step. Those are hypotheses, each proven or changed in the step that builds it and reviewed there as code. None of them is written before the sweep's figure is in.
 
-The open risk is the cost: on the loaded build host the prototype was over both limits, so PLAN.md's step 3 may stop the task.
+For the parent: DESIGN.md's section 4 objects to one sentence of the ruling on the grain, to be settled before step 2. Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
+
+The open risk is the cost: a sweep may take 0.19 µs, and on the loaded build host the prototype was over that.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 No criterion is met: nothing of the step is built. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
 
-The cost limits were committed (42f7f013) before the prototype first ran.
+The cost limits were committed (42f7f013) before the prototype first ran, and the bound for a sweep before any bench.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -60,13 +62,14 @@ The cost limits were committed (42f7f013) before the prototype first ran.
 -->
 - [ ] decision: a box meets facets by exact sweeps in whole numbers, one axis at a time, on a grid of 2⁻²⁰ m, and there is no skin (once PLAN.md's step 1 holds)
 - [ ] decision: a step up on natural ground counts naturally filled voxels built above or dug below it, not height, for a kind whose step_height is a voxel or more; changes D-4DJW22T654YXHX4K (once step 4 holds)
-- [ ] decision: a facet past the limit never bears, and no part of a walk rises faster than the limit: a wall to who walks, a slide to who falls, and no jump from it (once step 2 holds)
-- [ ] decision: whether something bears a body is one question of place and ground, with no speed or tick in it, asked for standing, jumping and promotion alike (once step 2 holds)
+- [ ] decision: a body is borne where the way it would slide is no steeper than the limit, so a gentle gully between steep sides is ground; one question of place and ground, with no speed or tick in it, for standing, jumping and promotion alike (once step 2 holds)
+- [ ] decision: a walk rises no faster than the limit, at a resolution of 1/16 m, and what is steeper is a wall to who walks and a slide to who falls, with no jump from it (once step 2 holds, in the words the parent settles)
 - [ ] learning: a linear depth in a cell cut into six tetrahedra along its diagonal is greatest, on a box clipped to one of them, at a point made of the box's own bounds, so the overlap is exact in whole numbers
 - [ ] learning: a body that walks downhill has to be put down after each axis' leg; put down once a tick, it hangs a hair above the ground in the second leg and does not know what it stands on
 - [ ] learning: what a sweep returns names the cell it met, which at a cell's border is not the voxel that was dug; ask a floor's level of the voxels under the feet
-- [ ] learning: the highest ground under a box rises no faster than the steepest facet under it, so where all of it bears the limit's own tangent is always lift enough, and a body that needs more is carried by something steep
-- [ ] learning: a table of walks counts nothing until success is read from what the feet touch; "at the right height" passed bodies that stood beside the block
+- [ ] learning: the highest ground under a box rises no faster than the steepest facet under it, so where all of it bears and nothing is cut the limit's own tangent is always lift enough; the converse fails, as a walk within it may have crossed a narrow steep facet
+- [ ] learning: a table of walks counts nothing until success is read from what the feet touch; "at the right height" passed bodies that stood beside the block. Nor does it count approaches until contact is read from the step's own sweep and not from a probe after it
+- [ ] learning: a fault put in together with another proves only the test that caught it; the fall onto one voxel stayed green with its own, as the body still overlapped the voxel where it ended
 - [ ] backlog: prediction's `crowded` goes by a kind's highest speed, which leaves falls out; on facets a fall goes sideways by up to half its speed (slice/faceted-ground)
 - [ ] backlog: a placed block makes the ground under it whole, which can rise into somebody's feet; the judge has to ask of every voxel an act makes whole (slice/faceted-ground)
 - [ ] backlog: prediction's table keeps one voxel for each build, and an act on facets marks up to seven, to be laid over all together or not at all (slice/faceted-ground)
