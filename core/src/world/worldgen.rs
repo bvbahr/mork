@@ -137,7 +137,7 @@ const OVERHANG_SHIFT: u32 = 4;
 const TUNNEL_SHIFT: u32 = 4;
 const CAVERN_SHIFT: u32 = 5;
 
-fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
+pub(crate) fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
     let mut h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for v in [x, y, z] {
         h = (h ^ u64::from(v as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -255,6 +255,9 @@ impl LatticeCache {
 /// Ground height in voxels: broad rolling land, hills, bumps, and mountains where a slow field
 /// passes a threshold.
 pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
+    if stage_seed(seed) {
+        return crate::look_ground::land().surface(x, z);
+    }
     let broad = noise2(seed, SALT_BROAD, x, z, 7) as i32 - 128;
     let hills = noise2(seed, SALT_HILLS, x, z, 5) as i32 - 128;
     let bumps = noise2(seed, SALT_BUMPS, x, z, 3) as i32 - 128;
@@ -265,6 +268,11 @@ pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
         return if out == YARD_EDGE { height } else { flat + (height - flat) * out / YARD_EDGE };
     }
     broad * 3 / 4 + hills / 4 + bumps / 16 + mountain * 3
+}
+
+/// Whether the look study's stage stands in for the world of this seed (`crate::look_ground`).
+fn stage_seed(seed: u64) -> bool {
+    seed == crate::look_ground::SEED && crate::look_ground::on()
 }
 
 /// The look study's stand-in for a calmer world: `MORK_LOOK_GENTLE` in the environment of the server and the
@@ -336,7 +344,7 @@ impl Building {
 
     /// The block this building puts at `v`, or `None` where it leaves the terrain alone. Assumes
     /// `v` is inside the footprint.
-    fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
+    pub(crate) fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
         let &MorkWorldgen {
             slab, ladder, window, lamp, shape: MorkShape { storey, foundation, door_height, .. }, ..
         } = worldgen;
@@ -460,6 +468,9 @@ fn terrain(
 
 /// The generated block at `v`: the definition every other path must agree with.
 pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId {
+    if stage_seed(seed) {
+        return crate::look_ground::stage().block(worldgen, v);
+    }
     if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
     }
@@ -549,6 +560,12 @@ impl Generator {
         let y0 = pos.voxel(0).y;
         if self.bound.iter().all(|&b| b < y0) {
             out.fill(AIR);
+            return;
+        }
+        if stage_seed(seed) {
+            for (i, out) in out.iter_mut().enumerate() {
+                *out = crate::look_ground::stage().block(worldgen, pos.voxel(i));
+            }
             return;
         }
         self.overhang.fill(seed, pos);
