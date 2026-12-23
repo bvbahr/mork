@@ -234,8 +234,15 @@ fn blocks(world: &World, shape: &Shape) -> Vec<Triangle> {
     out
 }
 
-/// The drive's own digs and blocks: made later, where the courses need them.
-pub fn acts(_field: &Field) -> Vec<Act> {
-    let _ = Stuff::Ground;
-    Vec::new()
+/// The voxel of the trench's middle, by x and z, and the lone block's.
+pub const TRENCH: [i32; 2] = [128, 320];
+pub const BLOCK: [i32; 2] = [80, 256];
+
+/// The drive's own digs and blocks: a trench one block wide and deep across the course of that name, and a block that
+/// stands alone in the way of one side's wheels.
+pub fn acts(field: &Field) -> Vec<Act> {
+    let top = |x: i32, z: i32| [x, field.surface(x, z), z];
+    let mut acts: Vec<Act> = (-8..8).map(|k| Act::Dig(top(TRENCH[0] + k, TRENCH[1]))).collect();
+    acts.push(Act::Against(top(BLOCK[0], BLOCK[1]), [0, 1, 0], Stuff::Ground));
+    acts
 }

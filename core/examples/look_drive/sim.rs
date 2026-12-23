@@ -13,6 +13,7 @@ use super::rapier::parry::query::{ShapeCastOptions, ShapeCastStatus};
 use super::rapier::parry::shape::Cylinder;
 use super::rapier::prelude::*;
 use crate::car::{CAR, GRAVITY};
+use crate::course::Split;
 use crate::ground::{COLUMN, Column, Ground};
 
 /// The server's ticks a second.
@@ -90,14 +91,6 @@ pub struct Told {
     /// Sweeps that started inside something, and ones that did not converge.
     pub inside: u32,
     pub failed: u32,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Split {
-    /// A collider for each chunk column round the cars.
-    Columns,
-    /// The whole ground as one collider.
-    One,
 }
 
 pub struct Sim {

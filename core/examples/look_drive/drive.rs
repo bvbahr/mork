@@ -2,9 +2,183 @@
 
 use std::sync::Arc;
 
-use super::sim::{Input, Sim, Split, TICKS};
+use super::sim::{Input, Sim, TICKS};
 use crate::car::{CAR, GRAVITY};
+use crate::course::{Course, Frame, Report, Split, Way};
 use crate::ground::Ground;
+
+/// The driver: steers for a place ahead on the line, holds a speed, and eases off when the wheels spin.
+#[derive(Clone, Copy, Default)]
+pub struct Driver {
+    pub gathered: f64,
+}
+
+impl Driver {
+    pub fn input(&mut self, sim: &Sim, car: usize, course: &Course, s: f64, asked: f64) -> Input {
+        let axes = sim.axes(car);
+        let at = sim.at(car, [0.0, 0.0, -CAR.half_base]);
+        let v = sim.velocity(car, [0.0; 3]);
+        let ahead = (0..3).map(|i| v[i] * axes[2][i]).sum::<f64>();
+        let to = course.at(s + 2.5 + 0.5 * ahead.max(0.0) + CAR.half_base);
+        let way = [to[0] - at[0], to[1] - at[2]];
+        let forward = way[0] * axes[2][0] + way[1] * axes[2][2];
+        let left = way[0] * axes[0][0] + way[1] * axes[0][2];
+        let far = forward.hypot(left).max(0.5);
+        let steer = (4.0 * CAR.half_base * (left / far) / far).atan();
+
+        let short = asked - ahead;
+        self.gathered = (self.gathered + short * 0.3 / TICKS).clamp(0.0, 1.0);
+        // How far the wheels run ahead of the ground, each by what it bears: a lifted one spins as it will.
+        let wheels = sim.cars[car].wheels.map(|w| (w.load as f64, w.spin as f64 * CAR.radius - ahead));
+        let whole = wheels.iter().map(|w| w.0).sum::<f64>().max(1.0);
+        let slip = wheels.iter().map(|w| w.0 * w.1).sum::<f64>() / whole;
+        let eased = (1.0 - (slip - 0.6) / 1.5).clamp(0.1, 1.0);
+        let throttle = (short * 0.5 + self.gathered).clamp(0.0, 1.0) * eased;
+        let brake = if short < -0.5 { (-short - 0.5) * 0.3 } else { 0.0 };
+        Input { throttle: if brake > 0.0 { 0.0 } else { throttle }, brake: brake.min(1.0), steer, handbrake: false }
+    }
+}
+
+/// Puts a car at the start of a course, at rest on its wheels and then going at the asked speed.
+pub fn start(ground: &Arc<Ground>, course: &Course, asked: f64, way: Way) -> Option<Sim> {
+    let mut sim = Sim::new(Arc::clone(ground), way.split, way.steps);
+    sim.moving = way.moving;
+    let (a, b) = (course.at(0.0), course.at(1.0));
+    let yaw = (b[0] - a[0]).atan2(b[1] - a[1]);
+    // It is let down flat over the highest ground under its wheels, and finds its own lean.
+    let mut top = f64::MIN;
+    for (x, z) in [(1.0, 1.0), (1.0, -1.0), (-1.0, 1.0), (-1.0, -1.0), (0.0, 0.0)] {
+        let (x, z) = (x * CAR.half_track, z * CAR.half_base);
+        let (px, pz) = (a[0] + x * yaw.cos() + z * yaw.sin(), a[1] - x * yaw.sin() + z * yaw.cos());
+        top = top.max(ground.under(px, pz, 500.0)?.0);
+    }
+    sim.add([a[0], top + 0.05, a[1]], yaw, [0.0, 1.0, 0.0]);
+    sim.cars[0].input = Input { brake: 1.0, handbrake: true, ..Input::default() };
+    for _ in 0..(1.5 * TICKS) as u32 {
+        sim.tick();
+    }
+    sim.launch(0, asked);
+    Some(sim)
+}
+
+pub fn drive(name: &str, ground: &Arc<Ground>, course: &Course, asked: f64, way: Way) -> Report {
+    let mut out = Report {
+        ground: name.into(),
+        course: course.name.clone(),
+        asked,
+        steps: way.steps,
+        length: course.length(),
+        ..Report::default()
+    };
+    let Some(mut sim) = start(ground, course, asked, way) else {
+        out.end = "no ground".into();
+        return out;
+    };
+    let mut driver = Driver::default();
+    let (mut s, mut bumps) = (0.0, Vec::new());
+    let mut old = sim.velocity(0, CAR.seat)[1];
+    let mut trail: Vec<f64> = Vec::new();
+    let (mut quiet, mut quiet_rims) = (99, 99);
+    let (mut one, mut two, mut four) = (0, 0, 0);
+    out.bits = 0xcbf2_9ce4_8422_2325;
+    let mut ticks = 0u32;
+    out.end = loop {
+        sim.cars[0].input = driver.input(&sim, 0, course, s, asked);
+        sim.tick();
+        ticks += 1;
+        let at = sim.at(0, [0.0; 3]);
+        let axes = sim.axes(0);
+        let (now, off) = course.nearest(s, at[0], at[2]);
+        s = now;
+        out.off = out.off.max(off);
+        out.last = at;
+
+        let up = sim.velocity(0, CAR.seat)[1];
+        let bump = (up - old) * TICKS / GRAVITY;
+        old = up;
+        bumps.push(bump.abs());
+        let lifted = sim.cars[0].wheels.iter().filter(|w| !w.on).count();
+        one += u32::from(lifted == 1);
+        two += u32::from(lifted >= 2);
+        four += u32::from(lifted == 4);
+        out.pitch = out.pitch.max(axes[2][1].abs().min(1.0).asin().to_degrees());
+        out.roll = out.roll.max(axes[0][1].abs().min(1.0).asin().to_degrees());
+
+        let told = sim.told[0];
+        if told.hull {
+            out.strikes += u32::from(quiet > 3);
+            out.struck = out.struck.max(told.struck);
+            quiet = 0;
+        } else {
+            quiet += 1;
+        }
+        if told.hub && !told.hull {
+            out.rims += u32::from(quiet_rims > 3);
+            out.rimmed = out.rimmed.max(told.struck);
+            quiet_rims = 0;
+        } else {
+            quiet_rims += 1;
+        }
+        out.capped += told.capped;
+        out.capped_by = out.capped_by.max(told.capped_by);
+        out.inside += told.inside;
+        out.failed += told.failed;
+        out.sweeps += 4 * way.steps;
+
+        let rotation = sim.rotation(0);
+        for bits in at.iter().chain(&rotation).map(|c| c.to_bits()) {
+            out.bits = (out.bits ^ bits).wrapping_mul(0x0000_0100_0000_01b3).rotate_left(23);
+        }
+        if way.frames {
+            let wheels = sim.cars[0].wheels;
+            out.frames.push(Frame {
+                at,
+                rotation,
+                strut: wheels.map(|w| w.strut as f64),
+                steer: wheels.map(|w| w.steer as f64),
+                turned: wheels.map(|w| w.turned as f64),
+                on: wheels.map(|w| w.on),
+                speed: planar(sim.velocity(0, [0.0; 3])),
+                bump,
+                hull: told.hull,
+                throttle: sim.cars[0].input.throttle,
+                spin: wheels.map(|w| w.spin as f64 * CAR.radius),
+                load: wheels.map(|w| w.load as f64),
+            });
+        }
+
+        trail.push(s);
+        if s >= out.length - 1.0 {
+            break "finished";
+        }
+        if axes[1][1] < 0.3 {
+            break "rolled";
+        }
+        if off > 6.0 {
+            break "off the line";
+        }
+        if trail.len() > 120 && s - trail[trail.len() - 120] < 0.5 {
+            break "stuck";
+        }
+        if f64::from(ticks) > 120.0 * TICKS {
+            break "too slow";
+        }
+    }
+    .into();
+    let whole = f64::from(ticks);
+    // A car that is stuck stood there for the last four seconds, which are no ride.
+    let ridden = if out.end == "stuck" { bumps.len().saturating_sub(120).max(1) } else { bumps.len() };
+    bumps.truncate(ridden);
+    out.rms = (bumps.iter().map(|b| b * b).sum::<f64>() / bumps.len() as f64).sqrt();
+    bumps.sort_by(f64::total_cmp);
+    out.p99 = bumps[((bumps.len() as f64 * 0.99) as usize).min(bumps.len() - 1)];
+    (out.one_off, out.two_off) = (f64::from(one) / whole, f64::from(two) / whole);
+    out.four_off = f64::from(four) / whole;
+    out.came = s;
+    out.seconds = whole / TICKS;
+    out.speed = s / out.seconds;
+    out
+}
 
 fn planar(v: [f64; 3]) -> f64 {
     v[0].hypot(v[2])
