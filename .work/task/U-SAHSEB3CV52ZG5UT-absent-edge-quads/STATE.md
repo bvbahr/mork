@@ -36,11 +36,11 @@ Two tests stop short of it. `a_marked_edge_beside_an_absent_neighbour_stays_down
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Wait for its turn to merge: main in, CI, the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Built in 4f4321f9 (task/absent-edge-quads): sloped_ground_leaves_no_edge_open now judges the points up to the absent chunk, each of the six in turn, at runs 1, 5 and MAX_RUN. Ground counted a voxel too high there leaves 16 points open and fails it; the old test passed with that fault. The slopes are stone's own, not marked ones: a mark only changes the run. It goes through the tests' Scene::mesh, which repeats mesh_chunk, so a fault in mesh_chunk's own laying or storing is not seen. check, analysis and the suite pass (2173). The review found nothing.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,3 +49,5 @@ Two tests stop short of it. `a_marked_edge_beside_an_absent_neighbour_stays_down
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: a corner beside a chunk no job holds never rises, so what closes a mesh at that border is mostly the ground's side faces
+- [ ] backlog: the coarse levels are not judged beside an absent chunk
