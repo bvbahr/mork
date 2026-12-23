@@ -260,7 +260,9 @@ pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
     let bumps = noise2(seed, SALT_BUMPS, x, z, 3) as i32 - 128;
     let mountain = (noise2(seed, SALT_MOUNTAIN, x, z, 8) as i32 - 150).max(0);
     if gentle() {
-        return broad / 4 + hills / 7 + bumps / 20 + mountain * 3 / 2;
+        let height = broad / 4 + hills / 7 + bumps / 20 + mountain * 3 / 2;
+        let (out, flat) = (from_yard(x, z), YARD_HEIGHT + bumps / 90);
+        return if out == YARD_EDGE { height } else { flat + (height - flat) * out / YARD_EDGE };
     }
     broad * 3 / 4 + hills / 4 + bumps / 16 + mountain * 3
 }
@@ -272,6 +274,26 @@ fn gentle() -> bool {
     static GENTLE: std::sync::LazyLock<bool> =
         std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_GENTLE").is_some());
     *GENTLE
+}
+
+/// The clearing `MORK_LOOK_GENTLE=yard` levels, to stand the study's buildings in: its middle, how far it is flat
+/// and over how far it goes back to the hills, in voxels.
+const YARD: [i32; 2] = [110, 330];
+const YARD_FLAT: i32 = 84;
+const YARD_EDGE: i32 = 72;
+const YARD_HEIGHT: i32 = -17;
+
+/// How far the column lies out from the yard's flat ground, 0 on it and `YARD_EDGE` where the hills are whole
+/// again; `YARD_EDGE` everywhere without a yard.
+#[allow(clippy::disallowed_methods, reason = "the look study's stage alone, on a branch that is never merged")]
+fn from_yard(x: i32, z: i32) -> i32 {
+    static ON: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_GENTLE").is_some_and(|v| v == "yard"));
+    if !*ON {
+        return YARD_EDGE;
+    }
+    let (dx, dz) = (i64::from(x - YARD[0]), i64::from(z - YARD[1]));
+    ((dx * dx + dz * dz).isqrt() as i32 - YARD_FLAT).clamp(0, YARD_EDGE)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -371,6 +393,9 @@ pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Op
     let storeys = if (h >> 24).is_multiple_of(4) { 10 + ((h >> 28) % 21) as i32 } else { 1 + ((h >> 28) % 4) as i32 };
     let min_x = (px << PLOT_SHIFT) + plot_margin + ((h >> 36) % (plot - 2 * plot_margin - width) as u64) as i32;
     let min_z = (pz << PLOT_SHIFT) + plot_margin + ((h >> 46) % (plot - 2 * plot_margin - depth) as u64) as i32;
+    if from_yard(min_x + width / 2, min_z + depth / 2) < YARD_EDGE {
+        return None;
+    }
     let base = surface_height(seed, min_x + width / 2, min_z + depth / 2);
     let roof = base + storeys * storey;
     Some(Building {
