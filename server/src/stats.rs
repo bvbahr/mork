@@ -65,12 +65,14 @@ pub struct NavStats {
     pub graph_units: u64,
     /// Graphs of places an edit or a neighbour's arrival had made stale, rebuilt.
     pub graphs_rebuilt: u64,
-    /// Field builds started, finished (taken into a slot), restarted by a change under them, and discarded
-    /// finished with no pursuer left to follow them.
+    /// Field builds started, finished (taken into a slot), restarted by a change under them, and discarded,
+    /// finished or not, with no pursuer left to take them.
     pub builds_started: u64,
     pub builds_completed: u64,
     pub builds_restarted: u64,
     pub builds_discarded: u64,
+    /// Of those completed, the builds that stopped at their followers, short of their boxes.
+    pub builds_stopped: u64,
     /// Builds whose goal was no cell of its place's graph when the build started or was restarted.
     pub builds_without_goal: u64,
     /// Routes a pursuer took by adopting a completed build, and by following a slot already complete.
@@ -88,6 +90,8 @@ pub struct NavStats {
     pub pursuits_without_route: u64,
     /// Of those, the ticks a route's next edge was not in the graph any more.
     pub pursuits_off_graph: u64,
+    /// Of those without a route, the ticks a field that stopped short of its box gave its goal's pursuer no heading.
+    pub followers_missed: u64,
     /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
     /// tick.
     pub separation_candidates: u64,
@@ -325,14 +329,15 @@ impl ServerStats {
         let nav = &self.nav;
         writeln!(
             f,
-            "nav: work {} graphs rebuilt {} builds started {} completed {} restarted {} discarded {} no-goal {}; \
+            "nav: work {} graphs rebuilt {} builds started {} completed {} (stopped at followers {}) restarted {} discarded {} no-goal {}; \
              routes adopted {} shared {} released {}; slots in use {} released {}, wanted {}, oldest route {} ticks; \
-             goal lookups {}; headings asked {}, pursuits without a route {} (edge gone {}); separation candidates \
+             goal lookups {}; headings asked {}, pursuits without a route {} (edge gone {}, field stopped short {}); separation candidates \
              read {} spared {}",
             nav.work_units,
             nav.graphs_rebuilt,
             nav.builds_started,
             nav.builds_completed,
+            nav.builds_stopped,
             nav.builds_restarted,
             nav.builds_discarded,
             nav.builds_without_goal,
@@ -347,6 +352,7 @@ impl ServerStats {
             nav.headings_asked,
             nav.pursuits_without_route,
             nav.pursuits_off_graph,
+            nav.followers_missed,
             nav.separation_candidates,
             nav.separation_spared,
         )?;

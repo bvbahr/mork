@@ -56,6 +56,11 @@ fn what_sizing_counts_is_what_the_slabs_take() {
     assert_eq!(GraphPool::new(class, grid_places).allocated_bytes(), sizing.class(0).graphs);
     assert_eq!(Field::new(&class, sizing.box_places()).allocated_bytes(), sizing.class(0).field);
     assert_eq!(FieldBuild::new(&class, sizing.box_places()).allocated_bytes(), sizing.class(0).build);
+    // Three slabs of a cell each, and a bucket for every key an edge can queue: a key rises by at most the edge's cost
+    // and the least a diagonal column costs, which a drawn build adds where the edge leads away.
+    let ring = class.max_edge_cost() + class.least_apart()[1] + 1;
+    let cells = sizing.box_places() * class.cells_per_place();
+    assert_eq!(sizing.class(0).build, (3 * cells + ring as usize) * size_of::<u32>());
     assert_eq!(
         sizing.bytes(),
         sizing.class(0).graphs + limits().fields * sizing.class(0).field + sizing.class(0).build

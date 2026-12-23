@@ -563,8 +563,8 @@ impl Hall {
     }
 }
 
-/// The most ticks the player is kept in the mob's view waiting for its first route: the content's budget adopts it
-/// after some hundred.
+/// The most ticks a course stages while it waits for a first heading or route. Its ground is built beforehand or
+/// part of it is, so it holds nothing of the budget on cold ground: `doorway.rs` does.
 const STAGING_TICKS: u64 = 600;
 
 /// One tick of a course after the player left the mob's sight.
@@ -605,23 +605,29 @@ struct Course {
 fn course(kind: &str, moves_on: bool) -> Course {
     let mut hall = Hall::built(kind, false);
     let (arena, ground, player, mob) = (&mut hall.arena, &hall.ground, hall.player, hall.mob);
+    // A field is built only as far as its followers, so the course builds the ground it walks over beforehand: that
+    // of a whole field for each place the mob, the player and where it stops stand at.
+    let kind = arena.sim.actors.get(mob).expect("mob").kind;
+    for [u, v] in [MOB_AT, SEEN_AT, STOPS_AT] {
+        let at = ground.place(arena, u, v);
+        arena.sim.navigation.as_mut().expect("navigation").warm_field(&arena.sim.residency, kind, &at);
+    }
     let mut staging = Vec::new();
     // Until its first look at the player the mob has no sight of them.
     arena.run_until_look(player, |arena| {
         stand(arena, &[(0, None)]);
         staging.push(position_of(arena, mob));
     });
-    while arena.stats().nav.routes_adopted == 0 {
+    while !arena.headed(mob) {
         assert!(
             arena.tick < STAGING_TICKS,
-            "the mob has a route while the player is in its sight, within {STAGING_TICKS} ticks"
+            "the mob has a heading while the player is in its sight, within {STAGING_TICKS} ticks"
         );
         stand(arena, &[(0, None)]);
         staging.push(position_of(arena, mob));
         let held = hunted(arena, mob).expect("it sees the player through the window");
         assert_eq!((held.handle, held.ticks_unseen), (player, 0), "the mob senses the player by sight, staged so");
     }
-    assert!(arena.sim.navigation.as_ref().expect("navigation").route_of(usize::from(mob.id)).is_some());
     let seen_at = position_of(arena, player);
 
     // The graphs a route over the places needs are built by now: those of the chunks the mob, the player and where
@@ -848,6 +854,12 @@ const WAKING_END: [i32; 2] = [6, 1];
 fn warm_the_graphs(hall: &mut Hall, waker: ActorHandle) {
     let (ground, player, deaf) = (&hall.ground, hall.player, hall.mob);
     let arena = &mut hall.arena;
+    // A field is built only as far as its followers, so the ground the walk goes over is built beforehand.
+    let kind = arena.sim.actors.get(waker).expect("mob").kind;
+    for [u, v] in [WAKER_AT, WAKING_END, STOPS_AT] {
+        let at = ground.place(arena, u, v);
+        arena.sim.navigation.as_mut().expect("navigation").warm_field(&arena.sim.residency, kind, &at);
+    }
     while arena.stats().nav.routes_adopted == 0 {
         assert!(arena.tick < STAGING_TICKS, "the deaf mob has a route within {STAGING_TICKS} ticks of sight");
         stand(arena, &[(0, None)]);

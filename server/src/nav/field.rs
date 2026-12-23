@@ -7,6 +7,12 @@
 //! place between calls; the goal is the snapshot it started with. A field is keyed by its goal, a place to go
 //! to, and knows nothing of who asked for it.
 //!
+//! A build may be drawn to where its followers stood (`FieldBuild::draw`): cells are then settled by their *key*, the
+//! cost and the least a walk from there to those columns can cost. No edge costs less than it brings that down, so a
+//! cell is still settled at its final cost. Such a build halts at every plain step past its goal's key for its
+//! followers to be looked for, and may end there, short of its box; its field then answers only for keys under the
+//! one it ended at, all of which are settled.
+//!
 //! Graphs are built on demand when the build reaches a place, from the same budget.
 
 use std::alloc::Layout;
@@ -74,17 +80,77 @@ impl FieldBox {
     }
 }
 
+/// The bounds of the columns a build is drawn to, in voxels across (x, z).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Near {
+    low: [i32; 2],
+    high: [i32; 2],
+}
+
+impl Near {
+    /// Every column: nothing is any way from it, so a key is its cost.
+    pub(crate) const NONE: Self = Self { low: [i32::MIN; 2], high: [i32::MAX; 2] };
+
+    /// The bounds of the columns `stood`, each brought into `area`, which holds a key to what the queue's ring and
+    /// a field's cost have room for; `NONE` for none.
+    pub(crate) fn of(area: FieldBox, stood: impl Iterator<Item = [i32; 2]>) -> Self {
+        let first = [area.origin.x * EDGE_I, area.origin.z * EDGE_I];
+        let sides = [area.extent[0] * EDGE_I, area.extent[2] * EDGE_I];
+        stood
+            .map(|at| [0, 1].map(|axis| at[axis].clamp(first[axis], first[axis] + sides[axis] - 1)))
+            .map(|at| Self { low: at, high: at })
+            .reduce(|near, one| Self {
+                low: [0, 1].map(|axis| near.low[axis].min(one.low[axis])),
+                high: [0, 1].map(|axis| near.high[axis].max(one.high[axis])),
+            })
+            .unwrap_or(Self::NONE)
+    }
+
+    /// The least a walk from `column` of `chunk` to the bounds can cost, `apart` being the class's `least_apart`.
+    fn least(&self, apart: [u32; 2], chunk: ChunkPos, column: usize) -> u32 {
+        let column = i32::try_from(column).expect("a column");
+        let at = [chunk.x * EDGE_I + column % EDGE_I, chunk.z * EDGE_I + column / EDGE_I];
+        let far = |axis: usize| {
+            let under = self.low[axis].saturating_sub(at[axis]);
+            under.max(at[axis].saturating_sub(self.high[axis])).max(0).unsigned_abs()
+        };
+        let (most, least) = (far(0).max(far(1)), far(0).min(far(1)));
+        apart[0] * (most - least) + apart[1] * least
+    }
+}
+
+/// What a descent reads costs from: a field, or what a build has settled.
+pub(super) trait Costs {
+    /// The cost from the cell at `level` of `column` in `chunk`; `UNREACHED` where it does not say.
+    fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32;
+}
+
+impl Costs for Field {
+    fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
+        Field::cost(self, chunk, column, level)
+    }
+}
+
+impl Costs for FieldBuild {
+    fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
+        self.settled(chunk, column, level).map_or(UNREACHED, |(cost, _)| cost)
+    }
+}
+
 /// The dimensions of a class's field slabs.
 #[derive(Clone, Copy, Debug)]
 struct Dims {
     levels: usize,
     cells_per_place: usize,
     box_places: usize,
+    /// The class's `least_apart`, which the keys go by.
+    apart: [u32; 2],
 }
 
 impl Dims {
     fn of(class: &BodyClass, box_places: usize) -> Self {
-        Self { levels: class.levels(), cells_per_place: class.cells_per_place(), box_places }
+        let (levels, cells_per_place) = (class.levels(), class.cells_per_place());
+        Self { levels, cells_per_place, box_places, apart: class.least_apart() }
     }
 
     /// The cells of the slabs; sizing has checked that this does not overflow.
@@ -107,12 +173,16 @@ pub(crate) struct Field {
     area: Option<FieldBox>,
     goal: Option<CellRef>,
     cost: Box<[u32]>,
+    /// What its build was drawn to, and the key it stopped at; `UNREACHED` where it searched its whole box.
+    near: Near,
+    stopped_at: u32,
 }
 
 impl Field {
     pub(crate) fn new(class: &BodyClass, box_places: usize) -> Self {
         let dims = Dims::of(class, box_places);
-        Self { dims, area: None, goal: None, cost: vec![UNREACHED; dims.cells()].into_boxed_slice() }
+        let cost = vec![UNREACHED; dims.cells()].into_boxed_slice();
+        Self { dims, area: None, goal: None, cost, near: Near::NONE, stopped_at: UNREACHED }
     }
 
     /// The bytes a field of `class` over `box_places` places takes; `None` where the count overflows.
@@ -147,12 +217,25 @@ impl Field {
         self.goal = None;
     }
 
+    /// Whether its build stopped short of its box, so that a cell it gives no cost for may yet reach the goal.
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped_at != UNREACHED
+    }
+
+    /// The key its build stopped at, where it stopped.
+    #[cfg(test)]
+    pub(crate) fn stopped_at(&self) -> Option<u32> {
+        self.stopped().then_some(self.stopped_at)
+    }
+
     /// The cost from the cell at `level` of `column` in `chunk`; `UNREACHED` when it cannot reach the goal or
-    /// the field does not cover it.
+    /// the field does not cover it, by its box or by where its build stopped: a cost past that may be tentative,
+    /// and a descent probes neighbours of any cost.
     pub(crate) fn cost(&self, chunk: ChunkPos, column: usize, level: usize) -> u32 {
-        self.area
-            .and_then(|area| area.index(chunk))
-            .map_or(UNREACHED, |place| self.cost[self.dims.index(place, column, level)])
+        let Some(place) = self.area.and_then(|area| area.index(chunk)) else { return UNREACHED };
+        let cost = self.cost[self.dims.index(place, column, level)];
+        let key = cost.saturating_add(self.near.least(self.dims.apart, chunk, column));
+        if key < self.stopped_at { cost } else { UNREACHED }
     }
 }
 
@@ -161,6 +244,9 @@ impl Field {
 pub(crate) enum Progress {
     /// Not finished: the budget ran out.
     Pending,
+    /// A drawn build is where its followers are looked for (`FieldBuild::looked` says what was found); budget is
+    /// left, and nothing of this key or past it is settled.
+    Look,
     /// Finished: the field is ready to be taken.
     Done,
     /// The goal is not a cell of its place's graph: there is nothing to route to.
@@ -186,6 +272,13 @@ enum Phase {
     Running,
     Done,
     NoGoal,
+}
+
+/// What the queue gives next.
+enum Popped {
+    Cell(Settling),
+    Look,
+    Empty,
 }
 
 /// The cell being settled and the direction its predecessors are read in next.
@@ -214,12 +307,17 @@ pub(crate) struct FieldBuild {
     area: FieldBox,
     goal: CellRef,
     settling: Option<Settling>,
+    near: Near,
+    /// The key at which the followers are looked for next, `UNREACHED` for a build that is not drawn.
+    next_look: u32,
+    /// The key it stopped at, `UNREACHED` until it does.
+    stopped_at: u32,
 }
 
 impl FieldBuild {
     pub(crate) fn new(class: &BodyClass, box_places: usize) -> Self {
         let dims = Dims::of(class, box_places);
-        let ring = class.max_edge_cost() + 1;
+        let ring = ring_of(class);
         let origin = ChunkPos::new(0, 0, 0);
         Self {
             dims,
@@ -235,6 +333,9 @@ impl FieldBuild {
             area: FieldBox { origin, extent: [0; 3] },
             goal: CellRef { chunk: origin, column: 0, rest: 0 },
             settling: None,
+            near: Near::NONE,
+            next_look: UNREACHED,
+            stopped_at: UNREACHED,
         }
     }
 
@@ -242,7 +343,7 @@ impl FieldBuild {
     /// `None` where the count overflows.
     pub(crate) fn bytes(class: &BodyClass, box_places: usize) -> Option<usize> {
         let cells = Dims::of(class, box_places).checked_cells()?;
-        let ring = usize::try_from(class.max_edge_cost() + 1).ok()?;
+        let ring = usize::try_from(ring_of(class)).ok()?;
         // Three slabs of a cell each (the costs and the queue's links), and the ring.
         let slab = Layout::array::<u32>(cells).ok()?.size();
         slab.checked_mul(3)?.checked_add(Layout::array::<u32>(ring).ok()?.size())
@@ -277,10 +378,60 @@ impl FieldBuild {
         self.queued = 0;
         self.now = 0;
         self.settling = None;
+        self.near = Near::NONE;
+        self.next_look = UNREACHED;
+        self.stopped_at = UNREACHED;
         self.area = area;
         self.goal = goal;
         self.phase = Phase::Seeding;
         Ok(())
+    }
+
+    /// Draws the build just started to `near`: cells are settled by their keys, and it halts for a look at every
+    /// plain step past its goal's.
+    pub(crate) fn draw(&mut self, near: Near) {
+        assert_eq!(self.phase, Phase::Seeding, "a build is drawn before it is advanced");
+        self.near = near;
+        self.next_look = 0;
+    }
+
+    /// Ends the look `advance` halted for: the build stops here, or goes on to the next.
+    pub(crate) fn looked(&mut self, stop: bool) {
+        if stop {
+            self.stopped_at = self.now;
+            self.phase = Phase::Done;
+        } else {
+            self.next_look += u32::from(self.class.costs.walk);
+        }
+    }
+
+    /// The key the build has come to: every cell of a lesser one is settled.
+    pub(crate) fn now(&self) -> u32 {
+        self.now
+    }
+
+    /// The goal's key, the least there is.
+    pub(crate) fn goal_key(&self) -> u32 {
+        let goal = self.goal;
+        self.near.least(self.dims.apart, goal.chunk, usize::from(goal.column))
+    }
+
+    /// Whether it stopped at a look, short of its box.
+    pub(crate) fn stopped(&self) -> bool {
+        self.stopped_at != UNREACHED
+    }
+
+    /// The cost and key of the cell at `level` of `column` in `chunk`, where that is final: the key is under the one
+    /// the build has come to, or the whole box is searched.
+    pub(crate) fn settled(&self, chunk: ChunkPos, column: usize, level: usize) -> Option<(u32, u32)> {
+        let limit = match self.phase {
+            Phase::Running => self.now,
+            Phase::Done => self.stopped_at,
+            Phase::Idle | Phase::Seeding | Phase::NoGoal => return None,
+        };
+        let cost = self.cost[self.dims.index(self.area.index(chunk)?, column, level)];
+        let key = cost.saturating_add(self.near.least(self.dims.apart, chunk, column));
+        (key < limit).then_some((cost, key))
     }
 
     /// Takes a finished build into `field`, swapping their slabs, so the complete field stays in use until
@@ -290,6 +441,8 @@ impl FieldBuild {
         std::mem::swap(&mut self.cost, &mut field.cost);
         field.area = Some(self.area);
         field.goal = Some(self.goal);
+        field.near = self.near;
+        field.stopped_at = self.stopped_at;
         self.phase = Phase::Idle;
     }
 
@@ -309,9 +462,19 @@ impl FieldBuild {
             self.phase = Phase::Running;
         }
         while self.phase == Phase::Running {
-            let Some(settling) = self.settling.or_else(|| self.pop(graphs, places)) else {
-                self.phase = Phase::Done;
-                break;
+            let popped = match self.settling {
+                Some(settling) => Popped::Cell(settling),
+                None => self.pop(graphs, places),
+            };
+            let settling = match popped {
+                Popped::Cell(settling) => settling,
+                // No look begins with the budget spent.
+                Popped::Look if *budget == 0 => return Progress::Pending,
+                Popped::Look => return Progress::Look,
+                Popped::Empty => {
+                    self.phase = Phase::Done;
+                    break;
+                }
             };
             self.settling = Some(settling);
             if !self.read_predecessors(graphs, places, solids, budget) {
@@ -343,13 +506,20 @@ impl FieldBuild {
         let place = self.area.index(goal.chunk).expect("start checked the goal's place");
         let at = self.dims.index(place, usize::from(goal.column), level);
         self.cost[at] = 0;
-        self.link(at, 0);
+        self.now = self.goal_key();
+        if self.next_look != UNREACHED {
+            self.next_look = self.now + u32::from(self.class.costs.walk);
+        }
+        self.link(at, self.now);
         true
     }
 
-    /// The next cell to settle, the least cost queued, if any.
-    fn pop(&mut self, graphs: &GraphPool, places: &impl Places) -> Option<Settling> {
+    /// The next cell to settle, the least key queued, if any, or the look that comes before it.
+    fn pop(&mut self, graphs: &GraphPool, places: &impl Places) -> Popped {
         while self.queued > 0 {
+            if self.now == self.next_look {
+                return Popped::Look;
+            }
             let bucket = (self.now % self.ring) as usize;
             let at = self.head[bucket];
             if at == NIL {
@@ -364,9 +534,9 @@ impl FieldBuild {
             let chunk = self.area.chunk_at(place);
             let slot = places.slot(chunk).expect("a queued cell's place is held");
             let rest = graphs.column(slot, column)[level].rest;
-            return Some(Settling { cost: self.now, chunk, column, rest, direction: 0 });
+            return Popped::Cell(Settling { cost: self.cost[at], chunk, column, rest, direction: 0 });
         }
-        None
+        Popped::Empty
     }
 
     /// Reads the settled cell's predecessors in each direction, relaxing them; whether it finished, or ran out
@@ -420,11 +590,12 @@ impl FieldBuild {
                     let cost = settling.cost + self.class.edge_cost(direction, rise);
                     let at = self.dims.index(place, column, level);
                     if cost < self.cost[at] {
+                        let least = self.near.least(self.dims.apart, chunk, column);
                         if self.cost[at] != UNREACHED {
-                            self.unlink(u32::try_from(at).expect("cells fit"), self.cost[at]);
+                            self.unlink(u32::try_from(at).expect("cells fit"), self.cost[at] + least);
                         }
                         self.cost[at] = cost;
-                        self.link(at, cost);
+                        self.link(at, cost + least);
                     }
                 }
             }
@@ -433,8 +604,8 @@ impl FieldBuild {
         true
     }
 
-    fn link(&mut self, at: usize, cost: u32) {
-        let bucket = (cost % self.ring) as usize;
+    fn link(&mut self, at: usize, key: u32) {
+        let bucket = (key % self.ring) as usize;
         let at32 = u32::try_from(at).expect("cells fit");
         let old = self.head[bucket];
         self.next[at] = old;
@@ -446,10 +617,10 @@ impl FieldBuild {
         self.queued += 1;
     }
 
-    fn unlink(&mut self, at: u32, cost: u32) {
+    fn unlink(&mut self, at: u32, key: u32) {
         let (next, prev) = (self.next[at as usize], self.prev[at as usize]);
         if prev == NIL {
-            self.head[(cost % self.ring) as usize] = next;
+            self.head[(key % self.ring) as usize] = next;
         } else {
             self.next[prev as usize] = next;
         }
@@ -460,8 +631,20 @@ impl FieldBuild {
     }
 }
 
+/// The buckets a class's queue needs: a queued key is at most an edge past the one being settled, and past it by what
+/// the edge leads away from where the build is drawn to, at most the least a diagonal column costs.
+fn ring_of(class: &BodyClass) -> u32 {
+    class.max_edge_cost() + class.least_apart()[1] + 1
+}
+
 /// Makes sure `slot` holds `chunk`'s finished graph, building it on the budget; whether it does.
-fn ensure<S: Solids>(graphs: &mut GraphPool, slot: usize, chunk: ChunkPos, solids: &S, budget: &mut u32) -> bool {
+pub(super) fn ensure<S: Solids>(
+    graphs: &mut GraphPool,
+    slot: usize,
+    chunk: ChunkPos,
+    solids: &S,
+    budget: &mut u32,
+) -> bool {
     if graphs.chunk(slot) != Some(chunk) || graphs.state(slot) == SlotState::Empty {
         graphs.assign(slot, chunk);
     }
