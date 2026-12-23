@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -25,12 +25,13 @@ Out: the reduced tier, whose prototype found the fault (proto/tiers-reduced, f25
 - The step is shared by the server, the prediction and the replays, so all change at once.
 
 ## Next
-Reviewed (197acbe6), and waits its turn to merge. Then harvest and close.
+Merged; harvested and closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 1a98c79e: the slide's layers are summed as `overlaps` sums them, a push back takes a new layer only if it is empty, and a box that crosses a chunk's border is held to the layers it was clear in. Sweeps of 100,000 tries, over borders too, fail without each part. No golden moved; check, analysis and the suite pass. A step within a chunk costs what it did, one over a border some 25 ns more.
 - 197acbe6, after the re-scoping: a width or height within 10 x 2^-20 m of whole voxels and two skins is refused at load, all 69 content sets load, and a ladder's top overhead no longer holds a climb down. check, analysis and the suite pass (2119, 124 s); no golden moved. Its review found nothing (shelf briefs/slide-rounding-review-2-result.md).
+- Merged as d1b0bcac (branch ac071888, CI 51328336110 green; main's CI 51331564076 green).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,3 +40,5 @@ Reviewed (197acbe6), and waits its turn to merge. Then harvest and close.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] learning: a box's edges are summed as the overlap test sums them
+- [x] backlog: standable ground for a body of whole voxels is untested
