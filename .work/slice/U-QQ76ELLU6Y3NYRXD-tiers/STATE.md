@@ -152,9 +152,14 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 8b (task/tiers-promotion, 2cfc4000): a mob is the full tier's only after its place passes a check over held ground, in one round with the falls. 128 due at once and fitting: 12 ticks, 4736 reads, at most 407 in a tick; 48 falls beside 48 checks: all in the full tier after 33 ticks, a check waits at most 4; a round takes 15 us p99 on gpc21. check, analysis and the suite pass (2135), each test seen to fail with its fault. Review: OPEN 2 (a climber's check asks what an onlooker sees and not what the step holds; a lifetime maximum under a phase's name), in the fix round.
 - Step 8b at 0b13450e: both findings mended (a climber's check asks one shared step with no input, 45 reads in the test; the longest wait is one figure of the run), check, analysis, the suite (2138, 131 s) and mork-capi pass; the verification says MERGE, no findings. It merges after step 8a, with 8a's squash brought in.
 - Step 8b on the reference machine at 0b13450e (20261223T104247Z-scenario-world): every budget holds but the known hunt128 tick, p99 8703 us of 8000, between the last two like runs (8959, 8447; B-IZCKTFB64LTVZQRD). One mob was promoted in the run, none held back, no check waited, so the run does not exercise a crowd coming back.
+- Step 8a merged as 928970fc: gate CI 51314808958 on the squash's tree, suite-named 3 of 3. Step 7 (task/tiers-gates c57aa49c, gpc21, unjudged): the burst of 4,096 edits crosses held routes 159 times and its tick p99 reads 3295 us with no overrun, but no edit rebuilds a route in use in any phase, so the run fails its own check. Edits restart builds 39, 47 and 422 times. A slot an edit dirtied waits while any hunter of its class has a goal and no route (DESIGN.md, 3), and some hunter always has: the oldest waited 532 ticks. What that costs in play is being measured (proto/tiers-rebuilds; the shelf's briefs/tiers-7-rebuilds-measure.md), then it goes to the owner, since criterion 1 asks for the rebuilds.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
+- [ ] learning: a cache of read voxels narrower than the widest box counts voxels twice, and can refuse a fall that is within the allowance (step 8a)
+- [ ] backlog: a mob on a ladder that is dug out, or one that flies, never comes down with nobody near (step 8a)
+- [ ] backlog: a large crowd falls in slow motion, some 41 served a tick and 12 times slower at 512 (step 8a)
+- [ ] decision: what bears a climber and a flier when the full tier takes a mob back (step 8b)
 - [ ] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision

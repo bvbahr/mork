@@ -41,6 +41,7 @@ A coder works on task/near-horde-judged; then the frame runs on the reference ma
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 13ab8f28 (4dc360d5, 92fbec42, 13ab8f28), software rendering on gpc21: check, analysis, the suite (126 s) and the harness's tests pass. The client reports, for each frame of the window, how many actors with their feet on the picture it did not submit, and of the beam-lit ones how many; the gates want 0 of both, and a framed run at least the framing's front share past the nearest band (101 by day, 100 by night). Four gated runs pass: near 202 submitted, night-near 201, lit 201, told 128, none left out. With the cull narrowed the lit run submits 174 to 185, over the floor, and fails on 16 to 27 left out. The three near runs are parts of the scenarios with the limits of D-CBCY4M2MH23FPM7A. In review; the reference machine's runs are owed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

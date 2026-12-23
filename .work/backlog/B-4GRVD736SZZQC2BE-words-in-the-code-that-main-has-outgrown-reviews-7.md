@@ -16,3 +16,5 @@ Each tells a reader something the code no longer does.
 - core/src/content/server.rs (the told settings) and capi/src/remotes.rs: a repeat is eligible each configured turn, not promised, and the client judges the ticks between two words, not a lost turn; `r256.without` in server/tests/world.rs drops the near players' rank and the repeats, not the hunters' rank (80.2).
 - core/src/predict.rs, on `Predictor::aim`: aim, the replay's collision and the drawn overlay read the replica by rules of their own, so the view is not all that is drawn (80.3).
 - server/tests/world.rs (the players trial) and tools/harness/src/trial/logs.rs and report.rs: `uplink_kbit` is the busiest uplink raised to one input a tick, not what was received; the report's heading and the trial's opening comment say so (80.4).
+- server/src/sim.rs, on `step_mobs`: mobs are not all stepped in id order; those falling come after, in the reduced tier's round (83.1).
+- server/src/stats.rs, the `reduced:` line and `reduced_reads_most`: the most charged to the allowance in a tick, which leaves out the reads over held ground (83.3).
