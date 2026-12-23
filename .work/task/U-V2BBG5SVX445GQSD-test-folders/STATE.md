@@ -44,11 +44,14 @@ suite run on task/tiers-gates that way (PermissionDenied at machine.rs:327).
 
 
 ## Next
-A review of task/test-folders (ffc629f3), CI, and the merge in turn, which is after overarching review 87. agent2's session ended before the review.
+CI on c0b2e0ca (51435439245), then the merge. The review is done and its one finding fixed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Built in ffc629f3: check and analysis pass, and the suite on its second run (2205 passed, 22 skipped, gpc21; /scratch/agent2/mork/test-folders). The run before it stopped as void, other processes having used the build host's CPU. The folder the coder seems to have given a run as its temp folder (U-V2BBG5SVX445GQSD-tmp there) is empty after it; the review checks that this is what it shows.
+- Reviewed: one finding, medium, that the supervise tests' shell lines did not quote the temp folder's path; fixed in c0b2e0ca.
+- Criterion 1, seen with a temp folder made empty for each run: the tests of tools/harness and tools/assets at 07581500 (main merged in; 317 of 318 passed, the one failure for want of this worktree's compiled content) left 0 entries; mork-harness at c0b2e0ca, with a space in the folder's path, 302 of 302 and 0 left; a test broken on purpose to panic with its folder made, 0 left.
+- Criterion 2: a folder's name is drawn from the system's randomness, and one that is there already is passed by, never taken over (test-support/src/scratch.rs).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
