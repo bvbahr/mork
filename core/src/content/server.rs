@@ -116,8 +116,7 @@ pub const MAX_NAV_FIELDS: u32 = 64;
 /// The most places a flow field's box reaches along one axis.
 pub const MAX_NAV_FIELD_BOX_SIDE: u32 = 9;
 
-/// The most work units navigation may spend in a tick: each predecessor direction examined while settling a field
-/// cell is one, and a graph's column scan or edge test is sixty-four.
+/// The largest budget of work units a tick may give navigation (`ServerWorldContent::nav_work_per_tick`).
 pub const MAX_NAV_WORK_PER_TICK: u32 = 1 << 20;
 
 /// One mob placed in the world at server start, keyed `<content pack>:<name>` in `world.mobs`
@@ -330,11 +329,12 @@ pub struct ServerWorldContent {
     /// than the ticks of any hunting kind's `hunt.give_up_s`, or a mob woken by a noise could forget the player
     /// before it looked at them (`ServerContent::validate_looks`).
     pub look_every_ticks: u32,
-    /// The most work navigation does in a tick, in units: one for each predecessor direction examined while a
-    /// flow field settles a cell, sixty-four for each graph column scan or edge test. A step is paid for in
-    /// full before it runs, across ticks where this is short of one. The graphs of edited places are rebuilt
-    /// first, then the field builds take what is left, so a build's length in ticks follows from this alone.
-    /// Required where a kind navigates.
+    /// The work navigation is budgeted in a tick, in units: one for each predecessor direction examined while a
+    /// flow field settles a cell, sixteen for each graph column scan or edge test, one for each follower a build
+    /// looks for. A build's work is paid for before it is done, across ticks where this is short of one step. Its
+    /// look for its followers runs whole, and what that costs past the budget is repaid from its body class's
+    /// later turns, so one tick can do more than the budget. The columns followers ask for are built first, then
+    /// the field build takes what is left, building the columns it asks for. Required where a kind navigates.
     #[serde(default)]
     pub nav_work_per_tick: Option<u32>,
     /// Mobs placed in the world at start, keyed `<content pack>:<name>` and spawned in sorted-key

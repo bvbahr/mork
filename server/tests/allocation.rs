@@ -701,8 +701,8 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
 /// Spawns a navigator beside the pad's hunter-to-be, round the same wall, and has the sim replan it across an edit,
 /// inside the counted window: its first route is adopted (a cold start, which only the hang guard bounds), the
 /// operator's desk changes a voxel of the pad's own stone to another solid block, and the navigator's field is
-/// rebuilt and adopted again, its graphs rebuilt. Solid for solid, so the rebuild settles the cells the first build
-/// did and asks for no graph that build had not. The navigator is turned to face the player (towards -x), as it
+/// rebuilt and adopted again, the columns it asks for built again. Solid for solid, so the rebuild settles the cells
+/// the first build did and asks for no column that build had not. The navigator is turned to face the player (towards -x), as it
 /// sees ahead only. The counters are read before it exists, so that no build it starts is missed; they are returned
 /// with it. Its tick bound is the Arena course's (`server/src/sim/replan.rs`): the live counters' tick numbers
 /// count skipped periods and are sampled apart from the sim's, so no ceiling is asserted on them here.
@@ -744,7 +744,7 @@ fn establish_a_navigator_and_replan_it(
             server.stats().nav
         },
         |nav| {
-            nav.graphs_rebuilt > before_edit.graphs_rebuilt
+            nav.columns_built > before_edit.columns_built
                 && nav.builds_completed > before_edit.builds_completed
                 && nav.routes_adopted > before_edit.routes_adopted
         },

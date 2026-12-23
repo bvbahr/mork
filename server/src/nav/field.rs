@@ -22,7 +22,7 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
 use super::class::BodyClass;
-use super::graph::{GraphPool, Places, SlotState};
+use super::graph::{GraphPool, Places};
 use super::{COLUMNS, DIRECTIONS, EDGE_I};
 
 /// The cost of a cell the goal cannot be reached from.
@@ -446,7 +446,7 @@ impl FieldBuild {
         self.phase = Phase::Idle;
     }
 
-    /// Spends at most `budget` units on the build: the graphs it needs, and one for each direction a settled
+    /// Spends at most `budget` units on the build: the columns it needs, and one for each direction a settled
     /// cell's predecessors are read in.
     pub(crate) fn advance<S: Solids>(
         &mut self,
@@ -489,14 +489,14 @@ impl FieldBuild {
         }
     }
 
-    /// Builds the goal's graph and queues the goal; whether the build can go on.
+    /// Builds the goal's column and queues the goal; whether the build can go on.
     fn seed<S: Solids>(&mut self, graphs: &mut GraphPool, places: &impl Places, solids: &S, budget: &mut u32) -> bool {
         let goal = self.goal;
         let Some(slot) = places.slot(goal.chunk) else {
             self.phase = Phase::NoGoal;
             return false;
         };
-        if !ensure(graphs, slot, goal.chunk, solids, budget) {
+        if !graphs.ensure(slot, goal.chunk, usize::from(goal.column), solids, budget) {
             return false;
         }
         let Some(level) = graphs.level_of(slot, usize::from(goal.column), goal.rest) else {
@@ -560,13 +560,18 @@ impl FieldBuild {
             let (fx, fz) = (ax.div_euclid(EDGE_I), az.div_euclid(EDGE_I));
             let column = usize::try_from(az.rem_euclid(EDGE_I) * EDGE_I + ax.rem_euclid(EDGE_I)).expect("a column");
             let layer = |dy: i32| ChunkPos::new(settling.chunk.x + fx, settling.chunk.y + dy, settling.chunk.z + fz);
-            for dy in -1..=1 {
+            // The layers of chunks a cell that steps up to this one, or drops to it, can rest in: the column is
+            // built in each before any is read.
+            let rest = i32::from(settling.rest);
+            let layers = (rest - self.class.step_layers()).div_euclid(EDGE_I)
+                ..=(rest + self.class.drop_layers()).div_euclid(EDGE_I);
+            for dy in layers.clone() {
                 let chunk = layer(dy);
                 if self.area.index(chunk).is_none() {
                     continue;
                 }
                 if let Some(slot) = places.slot(chunk)
-                    && !ensure(graphs, slot, chunk, solids, budget)
+                    && !graphs.ensure(slot, chunk, column, solids, budget)
                 {
                     self.settling = Some(settling);
                     return false;
@@ -577,7 +582,7 @@ impl FieldBuild {
                 return false;
             }
             *budget -= 1;
-            for dy in -1..=1 {
+            for dy in layers {
                 let chunk = layer(dy);
                 let Some(place) = self.area.index(chunk) else { continue };
                 let Some(slot) = places.slot(chunk) else { continue };
@@ -635,20 +640,6 @@ impl FieldBuild {
 /// the edge leads away from where the build is drawn to, at most the least a diagonal column costs.
 fn ring_of(class: &BodyClass) -> u32 {
     class.max_edge_cost() + class.least_apart()[1] + 1
-}
-
-/// Makes sure `slot` holds `chunk`'s finished graph, building it on the budget; whether it does.
-pub(super) fn ensure<S: Solids>(
-    graphs: &mut GraphPool,
-    slot: usize,
-    chunk: ChunkPos,
-    solids: &S,
-    budget: &mut u32,
-) -> bool {
-    if graphs.chunk(slot) != Some(chunk) || graphs.state(slot) == SlotState::Empty {
-        graphs.assign(slot, chunk);
-    }
-    graphs.step(slot, solids, budget) == SlotState::Built
 }
 
 const _: () = assert!(COLUMNS == EDGE * EDGE);

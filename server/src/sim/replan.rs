@@ -8,9 +8,11 @@
 //! chunk face nearest the centre: a pen round the player, walls two thick and four high. Its west wall stands on
 //! the face, x = at - 1 and at, and has two gaps two voxels wide, A at z = `A_Z` and `A_Z` + 1 on the pursuer's
 //! line to the player, and B seven voxels along. Its other walls have no opening. The player stands inside, in
-//! view through A, and stays there. The pursuer starts far enough west that its first route is adopted before it
+//! view through A, and does not move. The pursuer starts far enough west that its first route is adopted before it
 //! is at A, walks towards A on it, and, when it is within `NEAR_M` of A's mouth, a block at body height is put in
-//! A's west column, leaving its upper voxels open, so that the player stays in sight and the one way in is B.
+//! A's west column, leaving its upper voxels open, so that the one way in is B. The pursuer may lose sight of the
+//! player before it has the route round: until then it is asked only to hunt them still, where they are, seen or
+//! remembered.
 //!
 //! The edit's region is laid whole, so that the work the rebuild may cost is counted before the course runs from
 //! constants and the laying (the formula is in PLAN.md, 4a): the two chunks either side of the face, in the layer
@@ -25,7 +27,7 @@ use super::staircase::{CLEARANCE, fill, metres};
 use super::tests::*;
 use super::*;
 use crate::block::test_block as block;
-use crate::nav::{COLUMNS, GRAPH_UNIT, edit_region};
+use crate::nav::{GRAPH_UNIT, edit_region, reach_of};
 
 /// The navigator that does not hear, so that the player's build noise cannot move its goal.
 const DEAF: &str = "mork.test:deaf_navigator";
@@ -81,7 +83,9 @@ struct Outcome {
     adopted: Option<u64>,
     graph_units: u64,
     field_units: u64,
-    graphs_rebuilt: u64,
+    columns_built: u64,
+    /// The most columns the edit can make stale.
+    marked_columns: u64,
     builds_completed: u64,
     routes_adopted: u64,
     routeless: u64,
@@ -153,13 +157,14 @@ fn route(at: i32, from: [f32; 2], reach: f32) -> f32 {
 /// edit marks.
 struct Ceilings {
     units: u64,
+    marked: u64,
     ticks: u64,
     edited: Vec<ChunkPos>,
 }
 
-/// The ceilings of an edit of `edit_at`: each place the edit's region marks costs its graph's rebuild, at most
-/// `(COLUMNS + cells * 8) * GRAPH_UNIT` units (a place laid solid has no cell, the floor's layer at most
-/// `CELLS_A_COLUMN` a column), and the field's rebuild at most `FIELD_UNITS_A_CELL` for each cell of the box.
+/// The ceilings of an edit of `edit_at`: each column the edit marks costs its rebuild, at most
+/// `(1 + cells * 8) * GRAPH_UNIT` units (a column laid solid has no cell, one of the floor's layer at most
+/// `CELLS_A_COLUMN`), and the field's rebuild at most `FIELD_UNITS_A_CELL` for each cell of the box.
 fn ceilings(arena: &Arena, edit_at: VoxelPos) -> Ceilings {
     let routes = arena.sim.navigation.as_ref().expect("navigation");
     let (low, high) = edit_region(routes.body(0), [edit_at.x, edit_at.y, edit_at.z]);
@@ -174,20 +179,17 @@ fn ceilings(arena: &Arena, edit_at: VoxelPos) -> Ceilings {
         (ChunkPos::new(face_x - 1, floor_layer - 1, z_chunk), ChunkPos::new(face_x, floor_layer, z_chunk)),
         "the edit's region is two chunks across the face, two layers, one in z"
     );
-    let columns = u64::try_from(COLUMNS).expect("a count");
-    let graphs: u64 = edited
-        .iter()
-        .map(|chunk| {
-            let cells = if chunk.y == floor_layer { CELLS_A_COLUMN * columns } else { 0 };
-            (columns + cells * 8) * u64::from(GRAPH_UNIT)
-        })
-        .sum();
+    // The marked columns are a square round the edit, in each of the two layers of chunks: one in the floor's layer
+    // costs its scan and its cells' edges, the solid one under it its scan alone.
+    let (from, to) = reach_of(routes.body(0), [edit_at.x, edit_at.y, edit_at.z], [edit_at.x, edit_at.y, edit_at.z]);
+    let square = u64::try_from((to[0] - from[0] + 1) * (to[2] - from[2] + 1)).expect("a count");
+    let graphs = square * ((1 + CELLS_A_COLUMN * 8) + 1) * u64::from(GRAPH_UNIT);
     let content = &arena.shared.options.content;
     let box_places: u64 = content.capacity.nav_field_box.expect("a box").iter().map(|&side| u64::from(side)).product();
     let cells_per_place = u64::try_from(routes.body(0).cells_per_place()).expect("a count");
     let units = graphs + FIELD_UNITS_A_CELL * box_places * cells_per_place;
     let budget = u64::from(content.world.nav_work_per_tick.expect("a budget"));
-    Ceilings { units, ticks: units.div_ceil(budget), edited }
+    Ceilings { units, marked: 2 * square, ticks: units.div_ceil(budget), edited }
 }
 
 /// Makes the edit, who makes it, in one tick, and checks that it landed in that tick.
@@ -283,6 +285,7 @@ fn bound_ticks(arena: &Arena, mob: ActorHandle, at: i32, place: &MorkPosition) -
     (1.5 * length / habitus.walk_speed + 2.0) * hz
 }
 
+#[allow(clippy::too_many_lines, reason = "one course, told from its start to its end")]
 fn run(course: Course) -> Outcome {
     let mut arena = Arena::open();
     let at = boundary_offset(&arena);
@@ -345,17 +348,25 @@ fn run(course: Course) -> Outcome {
         tick += 1;
         arena.step_tick();
         end = arena.stats().nav;
-        // Seen until the route takes it round the wall, where it holds the place it last saw them.
+        // Until the route takes it round, which may be past the look that finds the wall between them, what the
+        // rebuild is for stays the player's place: where the player is, seen or remembered. A sealed pen's wall
+        // never takes them out of its sight.
+        let held = arena.sim.mobs.get(mob).expect("mob").target;
         assert!(
-            !(adopted.is_none() || course.sealed) || in_sight(&arena, mob, player),
-            "the player stays in sight, tick {tick}"
+            adopted.is_some() || held.is_some_and(|held| held.handle == player && held.last_seen == place),
+            "it still hunts the player where they are, tick {tick}: {held:?}"
         );
+        assert!(!course.sealed || in_sight(&arena, mob, player), "the player stays in sight, tick {tick}");
         if adopted.is_none() && end.routes_adopted > before.routes_adopted {
             (adopted, at_adoption, cost_after) = (Some(tick), end, cost_at(&arena, &beside_a));
         }
         if course.sealed && adopted.is_some() {
             let here = cost_at(&arena, &position(&arena));
-            assert_eq!(here, Some(crate::nav::UNREACHED), "no way in from where it stands, tick {tick}");
+            // None where the column it stands in is stale yet, which it asks for.
+            assert!(
+                here.is_none_or(|cost| cost == crate::nav::UNREACHED),
+                "no way in from where it stands, tick {tick}"
+            );
         }
         let (in_a, in_b) = in_lanes(at, floor_voxels(&arena, mob));
         (through_a, through_b) = (through_a || in_a, through_b || in_b);
@@ -376,7 +387,8 @@ fn run(course: Course) -> Outcome {
         adopted,
         graph_units: at_adoption.graph_units - before.graph_units,
         field_units: (at_adoption.work_units - before.work_units) - (at_adoption.graph_units - before.graph_units),
-        graphs_rebuilt: at_adoption.graphs_rebuilt - before.graphs_rebuilt,
+        columns_built: at_adoption.columns_built - before.columns_built,
+        marked_columns: ceilings.marked,
         builds_completed: at_adoption.builds_completed - before.builds_completed,
         routes_adopted: at_adoption.routes_adopted - before.routes_adopted,
         routeless: at_adoption.pursuits_without_route - before.pursuits_without_route,
@@ -402,9 +414,13 @@ fn assert_replanned(outcome: &Outcome, how: &str) {
         outcome.graph_units + outcome.field_units <= outcome.ceiling_units,
         "{how}: within the work ceiling: {outcome:?}"
     );
-    assert_eq!(outcome.unbuilt, outcome.edited, "{how}: only the edited places lacked a graph at the edit");
+    let outside = outcome.unbuilt.iter().find(|chunk| !outcome.edited.contains(chunk));
+    assert_eq!(outside, None, "{how}: only places the edit marks lacked a column at the edit: {outcome:?}");
     assert_eq!((outcome.builds_completed, outcome.routes_adopted), (1, 1), "{how}: one rebuild: {outcome:?}");
-    assert!((1..=4).contains(&outcome.graphs_rebuilt), "{how}: the edited places' graphs: {outcome:?}");
+    assert!(
+        (1..=outcome.marked_columns).contains(&outcome.columns_built),
+        "{how}: only columns the edit marks are built: {outcome:?}"
+    );
     let (before, after) = (outcome.cost_before.expect("a cost"), outcome.cost_after.expect("a cost"));
     assert!(after > before, "{how}: the stale field is gone: {before} then {after}");
     let arrived = outcome.arrived.unwrap_or_else(|| panic!("{how}: the pursuer arrived: {outcome:?}"));

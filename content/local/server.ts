@@ -72,10 +72,11 @@ export default {
     // one who comes into view, or loses one behind a new wall or a light put out, up to 3 ticks late, may miss a
     // glimpse shorter than 4, and a horde's looks cost a quarter of looking every tick.
     look_every_ticks: 4,
-    // A tuning target of about a millisecond and a half of the tick, not a bound on it: a predecessor direction
-    // examined while a field settles a cell costs one unit, a graph column scan or edge test sixty-four, each paid
-    // for in full across ticks before it runs.
-    nav_work_per_tick: 12000,
+    // A tuning target for what builds take of a tick, not a bound on it: a predecessor direction
+    // examined while a field settles a cell costs one unit, a graph column scan or edge test sixteen, each paid
+    // for before it runs, across ticks. A build's look for its followers runs whole, one unit for each, and is
+    // repaid from later ticks, so a tick can do more than this.
+    nav_work_per_tick: 4000,
     mobs: {} as Record<string, unknown>,
   },
   players: {

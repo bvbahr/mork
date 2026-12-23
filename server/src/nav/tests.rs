@@ -1,5 +1,6 @@
 //! Navigation's module tests: no sim, a `Solids` laid out by hand and `movement::step` as the judge.
 
+mod columns;
 mod doorway;
 mod edits;
 mod fields;
@@ -14,12 +15,15 @@ mod turns;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, SharedContent};
-use mork_core::movement::{Ladders, Solids};
+use mork_core::movement::{Collider, Ladders, Solids};
 use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::EDGE;
 
-use super::{BodyClass, Cell, CellRef, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress};
+use super::graph::{column_cells, transition};
+use super::{
+    BodyClass, COLUMNS, Cell, CellRef, DIRECTIONS, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress,
+};
 
 /// The layer a flat scene's ground rests a body at: the first one over the floor's solid voxels.
 pub(super) const GROUND: i32 = 4;
@@ -134,13 +138,37 @@ impl Places for Grid {
     }
 }
 
+/// The cells of `column` of `chunk` with their edges, all at once: the whole graph as it is defined, which the graph
+/// built by the column is held to.
+pub(super) fn whole_column<S: Solids>(class: &BodyClass, chunk: ChunkPos, column: usize, solids: &S) -> Vec<Cell> {
+    let mut cells = vec![Cell::default(); class.levels()];
+    let count = column_cells(class, chunk, column, solids, &mut cells);
+    cells.truncate(count);
+    let collider = Collider::of(&class.habitus, [chunk.x, chunk.y, chunk.z], solids);
+    for cell in &mut cells {
+        for direction in 0..DIRECTIONS.len() {
+            if let Some(to) = transition(&collider, class, column, *cell, direction) {
+                cell.mask |= 1 << direction;
+                cell.to[direction] = to;
+            }
+        }
+    }
+    cells
+}
+
+/// Gives `place` of `pool` the whole graph of `chunk`, outside any budget.
+pub(super) fn build_whole<S: Solids>(pool: &mut GraphPool, place: usize, chunk: ChunkPos, solids: &S) {
+    let class = *pool.class();
+    for column in 0..COLUMNS {
+        pool.put(place, chunk, column, &whole_column(&class, chunk, column, solids));
+    }
+}
+
 /// A pool with every graph of `grid` built, whatever the work.
 pub(super) fn built(class: BodyClass, grid: &Grid, scene: &Scene) -> GraphPool {
     let mut pool = GraphPool::new(class, grid.chunks().len());
     for (slot, &chunk) in grid.chunks().iter().enumerate() {
-        pool.assign(slot, chunk);
-        let mut budget = u32::MAX;
-        pool.step(slot, scene, &mut budget);
+        build_whole(&mut pool, slot, chunk, scene);
     }
     pool
 }

@@ -13,7 +13,7 @@ use mork_core::world::store::generated_chunk;
 use mork_core::world::worldgen::{MorkWorldgen, block_at, surface_height};
 use mork_test_support::wall::Stopwatch;
 
-use crate::nav::{CellRef, FieldBox, FieldBuild, GRAPH_UNIT, GraphPool, Places, Progress};
+use crate::nav::{COLUMNS, CellRef, FieldBox, FieldBuild, GRAPH_UNIT, GraphPool, Places, Progress};
 
 /// The terrain and buildings a seed generates, solid where a block is.
 pub(super) struct Terrain<'a> {
@@ -91,9 +91,10 @@ fn a_graph_step_costs_what_graph_unit_says() {
     let mut units = 0u64;
     for chunk in region.chunks() {
         let slot = region.slot(chunk).expect("in the region");
-        pool.assign(slot, chunk);
         let mut budget = u32::MAX;
-        pool.step(slot, &terrain, &mut budget);
+        for column in 0..COLUMNS {
+            assert!(pool.ensure(slot, chunk, column, &terrain, &mut budget), "built");
+        }
         units += u64::from(u32::MAX - budget);
     }
     println!(

@@ -10,7 +10,11 @@
 //!
 //! A cell stores its rest height, its eight out-edges as a mask, and for each edge the target's rest height
 //! in the neighbouring column and which chunk layer it is in, so edges need no pool of their own. In-edges
-//! are read as the neighbours' out-edges. A graph is built a column at a time under a work budget.
+//! are read as the neighbours' out-edges.
+//!
+//! A graph is built a column at a time, under a work budget, where a field or a follower asks. A column's cells and
+//! edges are read from the voxels alone, never from another column's, so each stands by itself. A change of ground
+//! marks the columns it can reach as stale, and a stale column is not read until it is built again.
 
 use std::alloc::Layout;
 
@@ -23,11 +27,10 @@ use super::class::{BodyClass, Lattice};
 use super::{COLUMNS, DIRECTIONS, EDGE_I, ROUNDED, STRAIGHT};
 
 /// The work units a graph's column scan or edge test costs, where a relaxation of a field costs one: a test
-/// sweeps the box at quarter-voxel spacing, and over held chunks a step took about 4.7 us where a relaxation took
-/// 130 ns (the zombie's class, in the test profile, measured by `nav::tests::price`), a ratio of about 36 where
-/// one unit each made it one. It is a tuning weight that aims a tick's budget at the time it is meant to take,
-/// set above the measured ratio, not a bound on either.
-pub(crate) const GRAPH_UNIT: u32 = 64;
+/// sweeps the box at quarter-voxel spacing and takes many times as long. A tick's budget bounds units and not time,
+/// so this weight is set to have a unit of either take about the same time where the server's build was measured
+/// (the owner, 2026-12-22, zombie-routes); it is a tuning weight, not a bound. `nav::tests::price` measures the two.
+pub(crate) const GRAPH_UNIT: u32 = 16;
 
 /// Spacing of the samples of a swept edge, in metres: a stair tread's run.
 const SAMPLE_METRES: f32 = VOXEL_METRES / 4.0;
@@ -72,43 +75,55 @@ pub(crate) trait Places {
     fn slot(&self, chunk: ChunkPos) -> Option<usize>;
 }
 
-/// Where a place's graph stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum SlotState {
-    /// No chunk's graph: free, or emptied.
-    Empty,
-    /// Built a column at a time, not finished.
-    Building,
-    Built,
+/// What a place's graph is of: the chunk it was last asked for, and which of its columns are as the world is.
+#[derive(Clone, Copy)]
+struct Place {
+    chunk: Option<ChunkPos>,
+    fresh: [u64; COLUMN_WORDS],
 }
 
+const COLUMN_WORDS: usize = COLUMNS / 64;
+
+const EMPTY_PLACE: Place = Place { chunk: None, fresh: [0; COLUMN_WORDS] };
+
+/// The word and the bit of `column` in a set of columns.
+fn bit(column: usize) -> (usize, u64) {
+    (column / 64, 1 << (column % 64))
+}
+
+/// A column part built, where the budget cut it short: whether its cells are found, the cell and direction next
+/// tested, and the units already paid toward that step, of the `GRAPH_UNIT` it costs.
 #[derive(Clone, Copy)]
-struct Slot {
-    chunk: Option<ChunkPos>,
-    state: SlotState,
-    /// Where the build stands: the column, whether its cells are found, and the cell and direction next tested.
-    column: u16,
+struct Cut {
+    place: usize,
+    column: usize,
     scanned: bool,
     cell: u8,
     direction: u8,
-    /// Work units already paid toward the scan or edge test next, of the `GRAPH_UNIT` it costs.
     paid: u8,
+}
+
+impl Cut {
+    fn start(place: usize, column: usize) -> Self {
+        Self { place, column, scanned: false, cell: 0, direction: 0, paid: 0 }
+    }
 }
 
 const _: () = assert!(GRAPH_UNIT <= u8::MAX as u32, "a part-paid step's units fit a byte");
 
-const EMPTY_SLOT: Slot =
-    Slot { chunk: None, state: SlotState::Empty, column: 0, scanned: false, cell: 0, direction: 0, paid: 0 };
-
-/// One body class's graph slots, one per residency place.
+/// One body class's graphs, one per residency place.
 pub(crate) struct GraphPool {
     class: BodyClass,
     levels: usize,
     cells: Box<[Cell]>,
     counts: Box<[u8]>,
-    slots: Box<[Slot]>,
+    places: Box<[Place]>,
+    /// The one column the budget has cut short, which is finished before another is started.
+    cut: Option<Cut>,
     /// The work units every step of this pool has been paid in all.
     paid_units: u64,
+    /// The columns built in all.
+    columns_built: u64,
 }
 
 impl GraphPool {
@@ -119,8 +134,10 @@ impl GraphPool {
             levels,
             cells: vec![Cell::default(); places * COLUMNS * levels].into_boxed_slice(),
             counts: vec![0; places * COLUMNS].into_boxed_slice(),
-            slots: vec![EMPTY_SLOT; places].into_boxed_slice(),
+            places: vec![EMPTY_PLACE; places].into_boxed_slice(),
+            cut: None,
             paid_units: 0,
+            columns_built: 0,
         }
     }
 
@@ -129,126 +146,184 @@ impl GraphPool {
         self.paid_units
     }
 
+    /// The columns this pool has built in all.
+    pub(crate) fn columns_built(&self) -> u64 {
+        self.columns_built
+    }
+
     /// The bytes a pool of `places` slots of `class` allocates; `None` where a count overflows or a slab
     /// is more than a single allocation can hold (`isize::MAX` bytes), which would panic when made.
     pub(crate) fn bytes(class: &BodyClass, places: usize) -> Option<usize> {
         let columns = places.checked_mul(COLUMNS)?;
         Layout::array::<Cell>(columns.checked_mul(class.levels())?).ok()?;
         Layout::array::<u8>(columns).ok()?;
-        Layout::array::<Slot>(places).ok()?;
+        Layout::array::<Place>(places).ok()?;
         places.checked_mul(Self::bytes_per_place(class))
     }
 
     /// The bytes one place's graph takes.
     pub(crate) fn bytes_per_place(class: &BodyClass) -> usize {
-        COLUMNS * class.levels() * size_of::<Cell>() + COLUMNS + size_of::<Slot>()
+        COLUMNS * class.levels() * size_of::<Cell>() + COLUMNS + size_of::<Place>()
     }
 
     /// The bytes the slabs hold, counted from them, for the test that holds `bytes` to what is made.
     #[cfg(test)]
     pub(crate) fn allocated_bytes(&self) -> usize {
-        self.cells.len() * size_of::<Cell>() + self.counts.len() + self.slots.len() * size_of::<Slot>()
+        // Every field of the pool is named, so that a new table cannot go uncounted.
+        let Self { class: _, levels: _, cells, counts, places, cut: _, paid_units: _, columns_built: _ } = self;
+        cells.len() * size_of::<Cell>() + counts.len() + places.len() * size_of::<Place>()
     }
 
     pub(crate) fn class(&self) -> &BodyClass {
         &self.class
     }
 
-    pub(crate) fn state(&self, slot: usize) -> SlotState {
-        self.slots[slot].state
-    }
-
-    /// The chunk a slot's graph is of, built or building.
-    pub(crate) fn chunk(&self, slot: usize) -> Option<ChunkPos> {
-        self.slots[slot].chunk
-    }
-
-    /// The cells a place holds.
+    /// The chunk a place's graph is of, whatever columns of it are built.
     #[cfg(test)]
-    pub(crate) fn cell_count(&self, slot: usize) -> usize {
-        self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].iter().map(|&count| usize::from(count)).sum()
+    pub(crate) fn chunk(&self, place: usize) -> Option<ChunkPos> {
+        self.places[place].chunk
     }
 
-    /// Whether `slot` holds `chunk`'s finished graph.
-    pub(crate) fn is_built(&self, slot: usize, chunk: ChunkPos) -> bool {
-        let meta = &self.slots[slot];
-        meta.state == SlotState::Built && meta.chunk == Some(chunk)
+    /// Whether `column` of `chunk`, held in `place`, is built as the world is.
+    pub(crate) fn ready(&self, place: usize, chunk: ChunkPos, column: usize) -> bool {
+        self.places[place].chunk == Some(chunk) && self.is_fresh(place, column)
     }
 
-    /// Starts `slot` building `chunk`'s graph, dropping what it held.
-    pub(crate) fn assign(&mut self, slot: usize, chunk: ChunkPos) {
-        self.slots[slot] = Slot { chunk: Some(chunk), state: SlotState::Building, ..EMPTY_SLOT };
-        self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].fill(0);
+    fn is_fresh(&self, place: usize, column: usize) -> bool {
+        let (word, mask) = bit(column);
+        self.places[place].fresh[word] & mask != 0
     }
 
-    /// Empties `slot`.
-    pub(crate) fn release(&mut self, slot: usize) {
-        self.slots[slot] = EMPTY_SLOT;
-        self.counts[slot * COLUMNS..(slot + 1) * COLUMNS].fill(0);
+    /// The cells a place holds in its built columns.
+    #[cfg(test)]
+    pub(crate) fn cell_count(&self, place: usize) -> usize {
+        (0..COLUMNS).filter(|&column| self.is_fresh(place, column)).map(|column| self.column(place, column).len()).sum()
     }
 
-    /// The cells of a column of a place, lowest first.
-    pub(crate) fn column(&self, slot: usize, column: usize) -> &[Cell] {
-        let at = slot * COLUMNS + column;
+    /// Gives `place` to `chunk`, with no column built, dropping what it held.
+    fn assign(&mut self, place: usize, chunk: ChunkPos) {
+        self.release(place);
+        self.places[place].chunk = Some(chunk);
+    }
+
+    /// Empties `place`.
+    pub(crate) fn release(&mut self, place: usize) {
+        self.places[place] = EMPTY_PLACE;
+        self.cut = self.cut.filter(|cut| cut.place != place);
+    }
+
+    /// Marks stale the columns of `chunk`, held in `place`, whose voxel coordinates in the world lie from `low` to
+    /// `high` across (x, z): a change of ground can reach them.
+    pub(crate) fn mark_stale(&mut self, place: usize, chunk: ChunkPos, low: [i32; 2], high: [i32; 2]) {
+        if self.places[place].chunk != Some(chunk) {
+            return;
+        }
+        let within =
+            |low: i32, high: i32, chunk: i32| (low - chunk * EDGE_I).max(0)..=(high - chunk * EDGE_I).min(EDGE_I - 1);
+        for z in within(low[1], high[1], chunk.z) {
+            for x in within(low[0], high[0], chunk.x) {
+                let column = usize::try_from(z * EDGE_I + x).expect("a column");
+                let (word, mask) = bit(column);
+                self.places[place].fresh[word] &= !mask;
+                self.cut = self.cut.filter(|cut| (cut.place, cut.column) != (place, column));
+            }
+        }
+    }
+
+    /// The cells of a built column of a place, lowest first.
+    pub(crate) fn column(&self, place: usize, column: usize) -> &[Cell] {
+        debug_assert!(self.is_fresh(place, column), "a column is read only where it is built");
+        let at = place * COLUMNS + column;
         &self.cells[at * self.levels..at * self.levels + usize::from(self.counts[at])]
     }
 
     /// The index of the cell of `column` resting at layer `rest`, among the column's.
-    pub(crate) fn level_of(&self, slot: usize, column: usize, rest: u8) -> Option<usize> {
-        self.column(slot, column).iter().position(|cell| cell.rest == rest)
+    pub(crate) fn level_of(&self, place: usize, column: usize, rest: u8) -> Option<usize> {
+        self.column(place, column).iter().position(|cell| cell.rest == rest)
     }
 
-    /// Builds on `slot`'s graph while `budget` lasts: `GRAPH_UNIT` work units for finding a column's cells and
-    /// for each edge tested, paid before the work is done and across calls where a budget is short of one, so
-    /// no call spends more than it is given. Returns where the slot stands.
-    pub(crate) fn step<S: Solids>(&mut self, slot: usize, solids: &S, budget: &mut u32) -> SlotState {
-        let mut meta = self.slots[slot];
-        let Some(chunk) = meta.chunk.filter(|_| meta.state == SlotState::Building) else { return meta.state };
+    /// Makes `column` of `chunk`, held in `place`, readable, building it while `budget` lasts; whether it is. A
+    /// column the budget has cut short, this one or another, is finished first, so that no paid work is lost and no
+    /// column waits on others' for good.
+    pub(crate) fn ensure<S: Solids>(
+        &mut self,
+        place: usize,
+        chunk: ChunkPos,
+        column: usize,
+        solids: &S,
+        budget: &mut u32,
+    ) -> bool {
+        if self.places[place].chunk != Some(chunk) {
+            self.assign(place, chunk);
+        }
+        if self.is_fresh(place, column) {
+            return true;
+        }
+        if let Some(cut) = self.cut.take() {
+            if (cut.place, cut.column) == (place, column) {
+                return self.step(cut, solids, budget);
+            }
+            if !self.step(cut, solids, budget) {
+                return false;
+            }
+        }
+        self.step(Cut::start(place, column), solids, budget)
+    }
+
+    /// Builds on a column from where `cut` stands while `budget` lasts: `GRAPH_UNIT` work units for finding its
+    /// cells and for each edge tested, paid before the work is done and across calls where a budget is short of
+    /// one, so no call spends more than it is given. Whether it is built; where not, it is kept as the cut.
+    fn step<S: Solids>(&mut self, mut cut: Cut, solids: &S, budget: &mut u32) -> bool {
+        let chunk = self.places[cut.place].chunk.expect("a column is built in a place that holds its chunk");
         let class = self.class;
         let collider = Collider::of(&class.habitus, [chunk.x, chunk.y, chunk.z], solids);
-        while usize::from(meta.column) < COLUMNS {
-            let column = usize::from(meta.column);
-            let at = slot * COLUMNS + column;
-            let base = at * self.levels;
-            // A scan or an edge test is paid for before it is run, over as many ticks as the budget takes.
-            let costs = !meta.scanned || (usize::from(meta.cell) < usize::from(self.counts[at]) && meta.direction < 8);
-            if costs {
-                let pay = (GRAPH_UNIT - u32::from(meta.paid)).min(*budget);
-                *budget -= pay;
-                self.paid_units += u64::from(pay);
-                meta.paid += u8::try_from(pay).expect("a payment is within a graph unit");
-                if u32::from(meta.paid) < GRAPH_UNIT {
-                    break;
-                }
-                meta.paid = 0;
+        let at = cut.place * COLUMNS + cut.column;
+        let base = at * self.levels;
+        while !cut.scanned || cut.cell < self.counts[at] {
+            let pay = (GRAPH_UNIT - u32::from(cut.paid)).min(*budget);
+            *budget -= pay;
+            self.paid_units += u64::from(pay);
+            cut.paid += u8::try_from(pay).expect("a payment is within a graph unit");
+            if u32::from(cut.paid) < GRAPH_UNIT {
+                // One of which nothing is paid or done is not begun.
+                self.cut = (cut.scanned || cut.paid > 0).then_some(cut);
+                return false;
             }
-            if !meta.scanned {
+            cut.paid = 0;
+            if !cut.scanned {
                 let found = &mut self.cells[base..base + self.levels];
-                self.counts[at] = scan(&collider, &class, column, found);
-                meta.scanned = true;
-            } else if usize::from(meta.cell) >= usize::from(self.counts[at]) {
-                meta.column += 1;
-                meta.scanned = false;
-                meta.cell = 0;
-                meta.direction = 0;
-            } else if meta.direction == 8 {
-                meta.cell += 1;
-                meta.direction = 0;
-            } else {
-                let cell = &mut self.cells[base + usize::from(meta.cell)];
-                let direction = usize::from(meta.direction);
-                if let Some(to) = transition(&collider, &class, column, *cell, direction) {
-                    cell.mask |= 1 << direction;
-                    cell.to[direction] = to;
-                }
-                meta.direction += 1;
+                self.counts[at] = scan(&collider, &class, cut.column, found);
+                cut.scanned = true;
+                continue;
+            }
+            let cell = &mut self.cells[base + usize::from(cut.cell)];
+            let direction = usize::from(cut.direction);
+            if let Some(to) = transition(&collider, &class, cut.column, *cell, direction) {
+                cell.mask |= 1 << direction;
+                cell.to[direction] = to;
+            }
+            cut.direction += 1;
+            if usize::from(cut.direction) == DIRECTIONS.len() {
+                (cut.cell, cut.direction) = (cut.cell + 1, 0);
             }
         }
-        if usize::from(meta.column) == COLUMNS {
-            meta.state = SlotState::Built;
+        let (word, mask) = bit(cut.column);
+        self.places[cut.place].fresh[word] |= mask;
+        self.columns_built += 1;
+        true
+    }
+
+    /// Takes `cells` as the built column `column` of `chunk`, held in `place`, for the tests' own whole build.
+    #[cfg(test)]
+    pub(super) fn put(&mut self, place: usize, chunk: ChunkPos, column: usize, cells: &[Cell]) {
+        if self.places[place].chunk != Some(chunk) {
+            self.assign(place, chunk);
         }
-        self.slots[slot] = meta;
-        meta.state
+        let at = place * COLUMNS + column;
+        self.cells[at * self.levels..at * self.levels + cells.len()].copy_from_slice(cells);
+        self.counts[at] = u8::try_from(cells.len()).expect("a few cells");
+        let (word, mask) = bit(column);
+        self.places[place].fresh[word] |= mask;
     }
 }
 
@@ -265,16 +340,8 @@ fn layer_start(layer: i32) -> f32 {
 #[allow(clippy::cast_precision_loss, reason = "a column within a few chunks")]
 pub(crate) fn anchor(class: &BodyClass, column: usize) -> [f32; 2] {
     let (x, z) = column_xz(column);
-    let within = lattice_offset(class);
+    let within = class.lattice().offset();
     [(x as f32 + within) * VOXEL_METRES, (z as f32 + within) * VOXEL_METRES]
-}
-
-/// How far into a voxel, as a fraction of it, the class's anchors lie.
-fn lattice_offset(class: &BodyClass) -> f32 {
-    match class.lattice() {
-        Lattice::Centre => 0.5,
-        Lattice::Corner => 0.0,
-    }
 }
 
 /// Where a body stands in the cell of `column` resting at layer `rest` of `chunk`.
@@ -295,7 +362,7 @@ pub(crate) fn columns_near(class: &BodyClass, position: &MorkPosition) -> ([[i32
         Lattice::Centre => ([[x, z]; 4], 1),
         Lattice::Corner => ([[x, z], [x + 1, z], [x, z + 1], [x + 1, z + 1]], 4),
     };
-    let within = lattice_offset(class);
+    let within = class.lattice().offset();
     // How far the anchor of a column is from the position, squared, in metres.
     let away = |column: [i32; 2]| {
         let along = |axis: usize, voxel: i32| {
@@ -356,7 +423,7 @@ fn scan<S: Solids>(collider: &Collider<S>, class: &BodyClass, column: usize, fou
 }
 
 /// The edge of `cell` in `direction`, as the byte its cell stores, if the box swept there rests and gets there.
-fn transition<S: Solids>(
+pub(super) fn transition<S: Solids>(
     collider: &Collider<S>,
     class: &BodyClass,
     column: usize,
@@ -395,7 +462,8 @@ fn transition<S: Solids>(
         at = rested;
     }
     let layer = layer_of(at[Y]);
-    if from_layer - layer > class.drop_layers() {
+    // A field builds the columns a cell can be reached from by these two bounds, so no edge passes either.
+    if layer - from_layer > class.step_layers() || from_layer - layer > class.drop_layers() {
         return None;
     }
     let chunk_layer = layer.div_euclid(EDGE_I);

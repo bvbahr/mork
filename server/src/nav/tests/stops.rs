@@ -6,7 +6,7 @@ use mork_core::world::ChunkPos;
 
 use super::goals::{Land, at};
 use super::turns::{Chase, narrow, on_a_shelf, on_ground};
-use super::{Grid, Scene, built, cell_at, field_for, zombie_class};
+use super::{Grid, Scene, build_whole, built, cell_at, field_for, zombie_class};
 use crate::nav::descent::{Standing, descend, narrow_within};
 use crate::nav::{BodyClass, CellRef, EdgeCosts, Field, FieldBuild, GraphPool, Heading, Near, Progress, UNREACHED};
 
@@ -169,8 +169,7 @@ fn graphs_of(class: BodyClass, land: &Land) -> GraphPool {
     let mut pool = GraphPool::new(class, land.places.len());
     for (place, chunk) in land.places.iter().enumerate() {
         if let Some(chunk) = *chunk {
-            pool.assign(place, chunk);
-            pool.step(place, land, &mut u32::MAX.clone());
+            build_whole(&mut pool, place, chunk, land);
         }
     }
     pool
