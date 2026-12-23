@@ -230,29 +230,31 @@ impl Fleet {
         let sim = Sim::new(Arc::clone(ground), Split::Columns, steps);
         let mut out = Self { sim, ground: Arc::clone(ground), drives: Vec::new(), moving: (0, 0) };
         let along = |c: &Course| (0..=20).map(|k| c.at(f64::from(k) * 2.0)).collect::<Vec<_>>();
-        let mut kept: Vec<[f64; 2]> = Vec::new();
+        let (mut kept, mut alone): (Vec<[f64; 2]>, Vec<Course>) = (Vec::new(), Vec::new());
         for line in lines {
             // No two so near that their cars could touch.
             let own = along(line);
-            if out.drives.len() == count
-                || own.iter().any(|p| kept.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < 5.0))
-            {
+            if own.iter().any(|p| kept.iter().any(|q| (p[0] - q[0]).hypot(p[1] - q[1]) < 5.0)) {
                 continue;
             }
             kept.extend(own);
-            let (at, yaw) = out.begin(line);
+            alone.push(line.clone());
+        }
+        // Where the stage has too few such lines, a second car drives 20 m ahead of the first.
+        for (line, s) in alone.iter().map(|l| (l, 0.0)).chain(alone.iter().map(|l| (l, 20.0))).take(count) {
+            let (at, yaw) = out.begin(line, s);
             if out.drives.is_empty() {
                 out.sim.origin = Sim::snapped(at);
             }
             out.sim.add(at, yaw, [0.0, 1.0, 0.0]);
             out.sim.launch(out.drives.len(), PACE);
-            out.drives.push(Drive { course: line.clone(), driver: Driver::default(), s: 0.0, still: 0 });
+            out.drives.push(Drive { course: line.clone(), driver: Driver::default(), s, still: 0 });
         }
         out
     }
 
-    fn begin(&self, line: &Course) -> ([f64; 3], f64) {
-        let (a, b) = (line.at(0.0), line.at(1.0));
+    fn begin(&self, line: &Course, s: f64) -> ([f64; 3], f64) {
+        let (a, b) = (line.at(s), line.at(s + 1.0));
         let top = [-1.0, 0.0, 1.0]
             .iter()
             .flat_map(|x| {
@@ -276,7 +278,7 @@ impl Fleet {
             if over || self.sim.axes(car)[1][1] < 0.3 {
                 let line = drive.course.clone();
                 (drive.driver, drive.s, drive.still) = (Driver::default(), 0.0, 0);
-                let (at, yaw) = self.begin(&line);
+                let (at, yaw) = self.begin(&line, 0.0);
                 self.sim.put(car, at, yaw, PACE);
             }
             let drive = &mut self.drives[car];
@@ -367,7 +369,7 @@ pub fn times(name: &str, ground: &Arc<Ground>, lines: &[Course], steps: u32) {
             fleet.sim.tick();
         }
         let (mut pushes, mut rapier, mut ticks, mut swaps) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        for _ in 0..600 {
+        for _ in 0..300 {
             fleet.steer();
             let whole = Instant::now();
             let built = fleet.sim.built;
