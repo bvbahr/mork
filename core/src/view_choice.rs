@@ -2,20 +2,27 @@
 //! each one of content's offers, kept in their folder between starts. A preference, not a key: a file
 //! that cannot be read gives content's default and never keeps the game from starting.
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 use std::fs::File;
 use std::io::{self, Read as _};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use crate::content::{CoarseShares, ExtentContent, MorkViewOffers, ViewDistanceContent};
-use crate::draft::Draft;
+use crate::fixed_text::FixedText;
+use crate::publication::{MOST_WHOLE_PATH_BYTES, WholeFile, say_error};
 use crate::replica::MorkViewDistanceMetres;
 
 /// The file of the player's folder that keeps their choice.
 pub const VIEW_SETTINGS: &str = "view_settings";
 
 /// The most bytes a view settings file holds; a longer one is not one.
-const MOST_BYTES: u64 = 1024;
+const MOST_BYTES: usize = 1024;
+
+/// The most bytes of what is said of the file: its path, and after it room for the reason.
+const SAID_BYTES: usize = MOST_WHOLE_PATH_BYTES + 1024;
+
+/// What is said of the file when it cannot be read or written, naming it.
+pub type ViewSaid = FixedText<SAID_BYTES>;
 
 /// The names the file's lines begin with, one line a setting.
 const DISTANCE: &str = "view-distance-m";
@@ -122,11 +129,11 @@ impl ViewChoice {
     }
 
     /// The file's text: a line a setting.
-    fn text(&self) -> String {
+    fn text(&self) -> FixedText<MOST_BYTES> {
         let Self { distance: ExtentContent { horizontal_m, vertical_m }, coarse: [first, second], fog_start } = *self;
-        let mut text = String::new();
+        let mut text = FixedText::new();
         writeln!(text, "{DISTANCE} {horizontal_m} {vertical_m}\n{COARSE} {first} {second}\n{FOG} {fog_start}")
-            .expect("a String takes any text");
+            .expect("a fixed text takes any text");
         text
     }
 
@@ -175,42 +182,55 @@ fn read(path: &Path) -> Result<Option<String>, String> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
-    file.take(MOST_BYTES + 1).read_to_string(&mut text).map_err(|error| error.to_string())?;
-    if text.len() as u64 > MOST_BYTES {
+    file.take(MOST_BYTES as u64 + 1).read_to_string(&mut text).map_err(|error| error.to_string())?;
+    if text.len() > MOST_BYTES {
         return Err(format!("it is longer than {MOST_BYTES} bytes"));
     }
     Ok(Some(text))
 }
 
-/// The player's choice as the core holds it, and the file that keeps it.
+/// The player's choice as the core holds it, and the file that keeps it. It holds no heap: what it keeps
+/// lies where it does, in the client's process block.
 #[derive(Debug)]
 pub struct KeptView {
     offers: MorkViewOffers,
     choice: ViewChoice,
     /// The choice the file holds, or stands for when there is none; `None` for a file that could not be
-    /// read, which the next keep replaces.
+    /// read, or whose last write failed, which the next keep replaces.
     kept: Option<ViewChoice>,
-    file: PathBuf,
+    file: WholeFile,
+    /// The file's path, to name it by.
+    named: FixedText<MOST_WHOLE_PATH_BYTES>,
     /// Why the file could not be read at the start, naming it; empty when it could.
-    fault: String,
+    fault: ViewSaid,
 }
 
 impl KeptView {
     /// The choice kept in the player's `folder`, as `offers` has it: content's default without a file,
-    /// and with one that cannot be read, which `fault` then says.
-    #[must_use]
-    pub fn load(folder: &Path, offers: MorkViewOffers) -> Self {
-        let file = folder.join(VIEW_SETTINGS);
+    /// and with one that cannot be read, which `fault` then says. Refused when the file's path is longer
+    /// than is held. It uses transient heap, so it belongs to startup.
+    pub fn load(folder: &Path, offers: MorkViewOffers) -> io::Result<Self> {
+        let path = folder.join(VIEW_SETTINGS);
+        let file = WholeFile::new(&path).map_err(|error| {
+            let why = format!("the view settings file cannot be named, as {error}: {}", path.display());
+            io::Error::new(error.kind(), why)
+        })?;
+        let mut named = FixedText::new();
+        write!(named, "{}", path.display()).expect("a fixed text takes any text");
         let default = ViewChoice::default_of(&offers);
-        let loaded = read(&file).and_then(|text| text.map(|text| ViewChoice::parse(&text)).transpose());
-        let (choice, kept, fault) = match loaded {
+        let loaded = read(&path).and_then(|text| text.map(|text| ViewChoice::parse(&text)).transpose());
+        let mut fault = ViewSaid::new();
+        let (choice, kept) = match loaded {
             Ok(kept) => {
                 let choice = kept.map_or(default, |kept| ViewChoice::snapped(kept, &offers));
-                (choice, Some(choice), String::new())
+                (choice, Some(choice))
             }
-            Err(why) => (default, None, format!("{}: {why}", file.display())),
+            Err(why) => {
+                write!(fault, "{}: {why}", path.display()).expect("a fixed text takes any text");
+                (default, None)
+            }
         };
-        Self { offers, choice, kept, file, fault }
+        Ok(Self { offers, choice, kept, file, named, fault })
     }
 
     #[must_use]
@@ -226,18 +246,7 @@ impl KeptView {
     /// Why the file could not be read at the start; empty when it could.
     #[must_use]
     pub fn fault(&self) -> &str {
-        &self.fault
-    }
-
-    #[must_use]
-    pub fn file(&self) -> &Path {
-        &self.file
-    }
-
-    /// Lets the heap go, for a holder whose memory is freed without drops; nothing is kept from then on.
-    pub fn release(&mut self) {
-        self.file = PathBuf::new();
-        self.fault = String::new();
+        self.fault.as_str()
     }
 
     /// Takes `choice` as the player's, which the next keep writes.
@@ -247,13 +256,27 @@ impl KeptView {
 
     /// Writes the choice to the file when it is not what the file holds: true once written, false when
     /// there was nothing to write. A crash leaves the old file or the new one, never part of either.
+    /// Neither a write nor its failure uses the heap.
     pub fn keep(&mut self) -> io::Result<bool> {
         if self.kept == Some(self.choice) {
             return Ok(false);
         }
-        Draft::write(&self.file, self.choice.text().as_bytes())?.place()?;
+        let text = self.choice.text();
+        if text.is_cut() {
+            // A file longer than is read back would not keep the choice.
+            return Err(io::Error::from(io::ErrorKind::FileTooLarge));
+        }
+        // A write that fails may still have put the new file in place, so what the file holds is unknown.
+        self.kept = None;
+        self.file.replace(text.as_str().as_bytes())?;
         self.kept = Some(self.choice);
         Ok(true)
+    }
+
+    /// Says to `out` why a keep failed with `error`, naming the file.
+    pub fn say_unwritten(&self, error: &io::Error, out: &mut dyn fmt::Write) -> fmt::Result {
+        write!(out, "{}: ", self.named.as_str())?;
+        say_error(error, out)
     }
 }
 
@@ -261,9 +284,13 @@ impl KeptView {
 mod tests {
     use std::fs;
 
-    use mork_test_support::Scratch;
+    use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
 
     use super::*;
+
+    fn load(folder: &Path, offers: MorkViewOffers) -> KeptView {
+        KeptView::load(folder, offers).expect("the path is held")
+    }
 
     const fn view(horizontal_m: u32, vertical_m: u32) -> ExtentContent {
         ExtentContent { horizontal_m, vertical_m }
@@ -297,13 +324,13 @@ mod tests {
     fn a_choice_kept_reads_back_as_it_was_chosen() {
         let scratch = Scratch::new("view-settings");
         fs::create_dir_all(scratch.path()).expect("the folder is made");
-        let mut kept = KeptView::load(scratch.path(), offers());
+        let mut kept = load(scratch.path(), offers());
         let chosen = choice(view(184, 96), [0.375, 0.625], 0.75);
         kept.choose(chosen);
         assert!(kept.keep().expect("written"));
         let text = fs::read_to_string(scratch.path().join(VIEW_SETTINGS)).expect("the file is there");
         assert_eq!(text, "view-distance-m 184 96\ncoarse 0.375 0.625\nfog-start 0.75\n", "metres and shares");
-        let again = KeptView::load(scratch.path(), offers());
+        let again = load(scratch.path(), offers());
         assert_eq!((again.choice(), again.fault()), (chosen, ""));
         assert_eq!(fs::read_dir(scratch.path()).expect("the folder reads").count(), 1, "no draft stays");
     }
@@ -313,7 +340,7 @@ mod tests {
         let scratch = Scratch::new("view-settings-unchanged");
         fs::create_dir_all(scratch.path()).expect("the folder is made");
         let file = scratch.path().join(VIEW_SETTINGS);
-        let mut kept = KeptView::load(scratch.path(), offers());
+        let mut kept = load(scratch.path(), offers());
         let default = kept.choice();
         assert!(!kept.keep().expect("nothing to write"));
         kept.choose(choice(view(64, 48), default.coarse, default.fog_start));
@@ -325,6 +352,28 @@ mod tests {
         fs::remove_file(&file).expect("removed");
         assert!(!kept.keep().expect("nothing to write"), "written once");
         assert!(!file.exists());
+    }
+
+    /// A folder that may be written to and not read lets the new file be put in place and refuses the sync after.
+    #[cfg(unix)]
+    #[test]
+    fn a_choice_gone_back_to_after_a_failed_keep_is_written() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let scratch = Scratch::new("view-settings-unsynced");
+        fs::create_dir_all(scratch.path()).expect("the folder is made");
+        let allow = |mode| fs::set_permissions(scratch.path(), fs::Permissions::from_mode(mode)).expect("set");
+        let mut kept = load(scratch.path(), offers());
+        let first = kept.choice();
+        let second = choice(view(64, 48), first.coarse, first.fog_start);
+        kept.choose(second);
+        allow(0o300);
+        let failed = kept.keep();
+        allow(0o700);
+        assert_eq!(failed.expect_err("the folder cannot be synced").kind(), io::ErrorKind::PermissionDenied);
+        assert_eq!(load(scratch.path(), offers()).choice(), second, "the file was put in place");
+        kept.choose(first);
+        assert!(kept.keep().expect("written"));
+        assert_eq!(load(scratch.path(), offers()).choice(), first);
     }
 
     #[test]
@@ -351,7 +400,7 @@ mod tests {
         let file = scratch.path().join(VIEW_SETTINGS);
         let text = "view-distance-m 160 96\ncoarse 0.6 0.8\nfog-start 0.7\n";
         fs::write(&file, text).expect("written");
-        let mut loaded = KeptView::load(scratch.path(), shrunk);
+        let mut loaded = load(scratch.path(), shrunk);
         assert_eq!(loaded.choice(), choice(view(128, 96), [0.5625, 0.75], 0.625));
         assert!(!loaded.keep().expect("nothing to write"));
         assert_eq!(fs::read_to_string(&file).expect("kept"), text, "what was chosen stays until a change");
@@ -360,7 +409,7 @@ mod tests {
     #[test]
     fn without_a_file_the_choice_is_contents_default() {
         let scratch = Scratch::new("view-settings-missing");
-        let kept = KeptView::load(scratch.path(), offers());
+        let kept = load(scratch.path(), offers());
         assert_eq!(kept.choice(), choice(view(128, 96), [0.5625, 0.75], 0.625));
         assert_eq!(kept.fault(), "");
     }
@@ -379,18 +428,18 @@ mod tests {
             "view-distance-m 64 48\ncoarse 0.375 0.625\nfog-start 0.5\nfog-start 0.5\n",
             "view-distance-m 64 48\ncoarse 0.375 0.625\nfog-start 0.5\nrain 1\n",
             // Every byte read of it is in order: only its length says it is not the file.
-            &format!("{}{}\n", whole.trim_end(), "0".repeat(usize::try_from(MOST_BYTES).expect("a few bytes"))),
+            &format!("{}{}\n", whole.trim_end(), "0".repeat(MOST_BYTES)),
         ];
         for text in damaged {
             let scratch = Scratch::new("view-settings-damaged");
             fs::create_dir_all(scratch.path()).expect("the folder is made");
             let file = scratch.path().join(VIEW_SETTINGS);
             fs::write(&file, text).expect("written");
-            let mut kept = KeptView::load(scratch.path(), offers());
+            let mut kept = load(scratch.path(), offers());
             assert_eq!(kept.choice(), ViewChoice::default_of(&offers()), "{text:?}");
             assert!(kept.fault().starts_with(&format!("{}: ", file.display())), "{text:?}: {}", kept.fault());
             assert!(kept.keep().expect("written"), "{text:?}: replaced though nothing was chosen");
-            let again = KeptView::load(scratch.path(), offers());
+            let again = load(scratch.path(), offers());
             assert_eq!((again.choice(), again.fault()), (ViewChoice::default_of(&offers()), ""), "{text:?}");
         }
     }
@@ -400,7 +449,7 @@ mod tests {
         let scratch = Scratch::new("view-settings-unreadable");
         // A folder where the file belongs: it neither reads nor takes a rename.
         fs::create_dir_all(scratch.path().join(VIEW_SETTINGS).join("in-the-way")).expect("the folder is made");
-        let mut kept = KeptView::load(scratch.path(), offers());
+        let mut kept = load(scratch.path(), offers());
         assert_eq!(kept.choice(), ViewChoice::default_of(&offers()));
         assert_ne!(kept.fault(), "");
         assert!(kept.keep().is_err());
@@ -419,5 +468,42 @@ mod tests {
         assert_eq!(in_use(view(128, 128)), (128, 96, [64, 96]), "coarse steps are shares of what is seen");
         assert_eq!(in_use(view(256, 48)), (184, 48, [92, 138]), "each axis on its own");
         assert_eq!(chosen.fog_start_m(128), 80.0);
+    }
+
+    #[test]
+    fn a_loaded_choice_holds_no_heap_and_a_keep_allocates_none() {
+        let scratch = Scratch::new("view-settings-heap");
+        fs::create_dir_all(scratch.path()).expect("the folder is made");
+        let file = scratch.path().join(VIEW_SETTINGS);
+        fs::write(&file, "nonsense\n").expect("written");
+        let held = thread_live_bytes();
+        let mut kept = load(scratch.path(), offers());
+        assert_eq!(thread_live_bytes(), held, "the path and the fault lie in the value");
+        assert_ne!(kept.fault(), "");
+
+        kept.choose(choice(view(184, 96), [0.375, 0.625], 0.75));
+        let made = thread_allocations();
+        assert!(kept.keep().expect("written"));
+        assert!(!kept.keep().expect("nothing to write"));
+        assert_eq!(thread_allocations(), made);
+
+        fs::remove_file(&file).expect("removed");
+        fs::create_dir_all(file.join("in-the-way")).expect("made");
+        kept.choose(choice(view(64, 48), [0.375, 0.625], 0.75));
+        let mut said = ViewSaid::new();
+        let made = thread_allocations();
+        let error = kept.keep().expect_err("a folder is in the way");
+        kept.say_unwritten(&error, &mut said).expect("said");
+        assert_eq!(thread_allocations(), made);
+        assert_eq!(said.as_str(), format!("{}: {error}", file.display()));
+    }
+
+    #[test]
+    fn a_folder_too_long_to_keep_a_file_in_is_refused_by_name() {
+        let folder = "a".repeat(MOST_WHOLE_PATH_BYTES);
+        let error = KeptView::load(Path::new(&folder), offers()).expect_err("too long");
+        let said = error.to_string();
+        assert!(said.contains(&format!("the most is {MOST_WHOLE_PATH_BYTES}")), "{said}");
+        assert!(said.ends_with(&format!("{folder}/{VIEW_SETTINGS}").replace('/', std::path::MAIN_SEPARATOR_STR)));
     }
 }

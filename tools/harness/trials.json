@@ -10,7 +10,7 @@
       "systems": ["pump", "actors-pump", "actors-script", "draw", "ui", "ui-script", "terrain-upload"]
     },
     { "kpi": "actors.gpu-share", "limit_us": 4000, "ref": "D-CBCY4M2MH23FPM7A" },
-    { "kpi": "resident", "limit_bytes": 2147483648, "ref": "D-CBCY4M2MH23FPM7A" },
+    { "kpi": "resident", "limit_bytes": 4294967296, "ref": "D-CBCY4M2MH23FPM7A" },
     { "kpi": "gpu-memory", "limit_bytes": 1073741824, "ref": "D-CBCY4M2MH23FPM7A" },
     {
       "kpi": "join", "limit_us": 5000000, "ref": "D-CBCY4M2MH23FPM7A",

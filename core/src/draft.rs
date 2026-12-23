@@ -1,5 +1,5 @@
-//! A file written whole and put in place in one step: how the player's folder's files are written,
-//! their keys and pins (`net::trust`) and their view settings (`view_choice`).
+//! A file written whole and put in place in one step: how the player's keys and pins (`net::trust`) are
+//! written. A writer that may not use the heap has `publication::WholeFile`.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};

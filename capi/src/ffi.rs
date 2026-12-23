@@ -51,7 +51,7 @@ use mork_core::metrics::MorkSummary;
 use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
 use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample};
-use mork_core::view_choice::MorkViewSetting;
+use mork_core::view_choice::{MorkViewSetting, ViewSaid};
 use mork_core::world::ChunkPos;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
@@ -392,7 +392,8 @@ pub unsafe extern "C" fn mork_core_footprint(config: *const MorkConfig, out: *mu
 /// core's words for the client's log of what is wrong with it (which file and why; for an exposed
 /// key or a folder that is not private, also what mends it); on `MorkResult_StartFailed`,
 /// which startup failed and the system's reason; empty otherwise. The player is told the words
-/// named by `start_failures.json`. `MorkResult_BadArgument` for a `trust_key` that is no key.
+/// named by `start_failures.json`. `MorkResult_BadArgument` for a `trust_key` that is no key, and, with the
+/// path in `why`, for a `player_dir` too long for the view settings file in it to be held.
 /// `MorkResult_DigestMismatch`
 /// until `mork_core_check_digest` has agreed.
 ///
@@ -1354,10 +1355,9 @@ pub unsafe extern "C" fn mork_core_keep_view_settings(
     // SAFETY: the caller guarantees the handle, `why`, and `wrote`, which is valid for a write.
     unsafe {
         enter(core, |api| {
-            let kept = api.keep_view_settings().map(u8::from).map_err(|error| {
-                explain(why, why_len, &error.why);
-                error.result
-            });
+            let mut said = ViewSaid::new();
+            let kept = api.keep_view_settings(&mut said).map(u8::from);
+            explain(why, why_len, said.as_str());
             deliver(wrote, kept)
         })
     }

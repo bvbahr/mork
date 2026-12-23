@@ -50,7 +50,7 @@ use mork_core::session::{
     PAGE_LADDERS, PAGE_QUADS, RUN_QUADS, SECTOR_CHUNKS, Session,
 };
 use mork_core::shared::{Command, Event, Shared};
-use mork_core::view_choice::{KeptView, MorkViewSetting};
+use mork_core::view_choice::{KeptView, MorkViewSetting, ViewSaid};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
@@ -1014,6 +1014,9 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
     }
     // SAFETY: the caller guarantees the config's string.
     let player_dir = unsafe { folder_arg(config.player_dir) }.ok_or(MorkResult::BadArgument)?;
+    // Read first, so that a folder whose path is too long to keep it in is refused before anything is made.
+    let kept_view = KeptView::load(&player_dir, config.view_offers)
+        .map_err(|error| CallError { result: MorkResult::BadArgument, why: error.to_string() })?;
     let (player, pins) = player_key(&player_dir)?;
     let pins = Arc::new(pins);
     // SAFETY: the caller guarantees the config's string.
@@ -1098,7 +1101,7 @@ pub unsafe fn init(block: *mut u8, len: usize, config: &MorkConfig) -> Result<No
             pump: config.pump,
             profiles: Profiles::new(&player_dir, config.profiling.profiles_kept),
             verdicts: plan::unplanned(&config.view_offers),
-            kept_view: KeptView::load(&player_dir, config.view_offers),
+            kept_view,
             session_view: None,
             pins: Some(pins.clone()),
             cache: Some(cache.clone()),
@@ -1182,7 +1185,6 @@ impl CoreApi {
         self.cache = None;
         // The folder's path is on the heap; the default holds none.
         self.profiles = Profiles::default();
-        self.kept_view.release();
     }
 
     /// What the block of a session of this size must be like. A session needs the content held, as
@@ -1554,11 +1556,12 @@ impl CoreApi {
     }
 
     /// Writes the player's choice of view to their folder when it is not what the file there holds: true once
-    /// written.
-    pub fn keep_view_settings(&mut self) -> Result<bool, CallError> {
-        self.kept_view.keep().map_err(|error| CallError {
-            result: MorkResult::ViewSettingsUnwritten,
-            why: format!("{}: {error}", self.kept_view.file().display()),
+    /// written. A write that fails says to `why` which file and the system's reason. No heap is used, as this
+    /// is called in play.
+    pub fn keep_view_settings(&mut self, why: &mut ViewSaid) -> Result<bool, MorkResult> {
+        self.kept_view.keep().map_err(|error| {
+            self.kept_view.say_unwritten(&error, why).expect("a fixed text takes any text");
+            MorkResult::ViewSettingsUnwritten
         })
     }
 
@@ -4406,7 +4409,7 @@ mod tests {
             let mut fx = Self::start(4);
             let folder = fx.dirs.0.path().to_path_buf();
             let api = fx.api();
-            api.kept_view = KeptView::load(&folder, small_offers());
+            api.kept_view = KeptView::load(&folder, small_offers()).expect("the path is held");
             api.verdicts = crate::plan::unplanned(&small_offers());
             api.show_view();
             fx
@@ -4577,25 +4580,44 @@ mod tests {
     }
 
     #[test]
+    fn what_the_view_settings_retain_lies_in_the_process_block() {
+        let mut fx = StateFixture::choosing();
+        let folder = fx.dirs.0.path().to_path_buf();
+        std::fs::write(folder.join(mork_core::view_choice::VIEW_SETTINGS), "nonsense\n").expect("written");
+        let block = fx.core_mem as usize..fx.core_mem as usize + fx.core_layout.size();
+        let api = fx.api();
+        api.kept_view = KeptView::load(&folder, small_offers()).expect("the path is held");
+        let fault = api.view_settings_fault().as_bytes().as_ptr_range();
+        assert_ne!(api.view_settings_fault(), "");
+        assert!(block.contains(&(fault.start as usize)) && block.contains(&(fault.end as usize)), "{fault:?}");
+        assert!(size_of::<MorkCore>() >= size_of::<KeptView>() + size_of::<Shared>());
+    }
+
+    #[test]
     fn the_choice_is_kept_once_it_differs_from_what_the_file_holds() {
         let mut fx = StateFixture::choosing();
         let file = fx.dirs.0.path().join(mork_core::view_choice::VIEW_SETTINGS);
         fx.rejoin(FAR, &ROOMY);
         let api = fx.api();
-        assert!(!api.keep_view_settings().expect("nothing to write"));
+        let why = &mut ViewSaid::new();
+        assert!(!api.keep_view_settings(why).expect("nothing to write"));
         assert!(!file.exists());
         assert_eq!(api.choose_view(MorkViewSetting::Fog, 0), MorkResult::Ok);
         assert!(!file.exists(), "a choice is not written as it is made");
-        assert!(api.keep_view_settings().expect("written"));
-        assert!(!api.keep_view_settings().expect("nothing to write"));
+        // A change kept in an open session: the core's heap is not touched.
+        let made = mork_test_support::thread_allocations();
+        assert!(api.keep_view_settings(why).expect("written"));
+        assert!(!api.keep_view_settings(why).expect("nothing to write"));
+        assert_eq!(mork_test_support::thread_allocations(), made);
         assert_eq!(api.view_settings_fault(), "");
 
         std::fs::remove_file(&file).expect("removed");
         std::fs::create_dir_all(file.join("in-the-way")).expect("made");
         assert_eq!(api.choose_view(MorkViewSetting::Fog, 1), MorkResult::Ok);
-        let error = api.keep_view_settings().expect_err("a folder is in the way");
-        assert_eq!(error.result, MorkResult::ViewSettingsUnwritten);
-        assert!(error.why.starts_with(&format!("{}: ", file.display())), "{}", error.why);
+        let made = mork_test_support::thread_allocations();
+        assert_eq!(api.keep_view_settings(why), Err(MorkResult::ViewSettingsUnwritten), "a folder is in the way");
+        assert_eq!(mork_test_support::thread_allocations(), made);
+        assert!(why.as_str().starts_with(&format!("{}: ", file.display())), "{why:?}");
     }
 
     #[test]
