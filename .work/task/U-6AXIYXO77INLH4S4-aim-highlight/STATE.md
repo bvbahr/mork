@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -35,7 +35,7 @@ Owner's taste on the look.
 
 
 ## Next
-The owner chose the dark look, and it is in the content on task/aim-highlight. The branch waits for its turn: main in, CI and the merge.
+Merged; closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,14 +45,15 @@ The owner chose the dark look, and it is in the content on task/aim-highlight. T
 - Verification of the fixes: the order of aim and build and the refused shader are closed. Two findings are left, both small by their cost, and are one backlog item: the mark for an eye inside or on a block, which only flying reaches, and an option a scripted run should refuse. A third asked for evidence that was in this file on main and not on the branch.
 - The reference machine at c4ad29fc, frame-build, clean, exit 0, 2,911 frames: GPU p99 7.7 ms of 14, terrain 5.5, frame CPU 3.1. The run before the fixes read 8.2, 5.5 and 3.3.
 - The owner chose from the real client's frames (2026-12-23, sheet aim-highlight): dark, and no exception for full darkness. The look on the branch has the values those frames were drawn with.
+- Merged as f0485a8d (branch 1c8d6f33, CI 51387325497 green; main's CI 51391314905 green).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
+     - [x] learning: …   → record learning
+     - [x] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: to lay something over a block, scale it toward the eye; grown past the block it goes under its neighbours
+- [x] learning: to lay something over a block, scale it toward the eye; grown past the block it goes under its neighbours
 - [x] decision: the look the owner chose, and no aid for the dark (recorded)
-- [ ] backlog: the mark follows the full voxel on slopes
+- [x] backlog: the mark follows the full voxel on slopes
