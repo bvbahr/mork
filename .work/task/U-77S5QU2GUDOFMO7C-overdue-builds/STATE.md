@@ -43,9 +43,9 @@ Main in, CI, counted merge, harvest, close.
 - Review (briefs/overdue-builds-review-result.md on the shelf): one medium, more than lead + 2 ladder actions beside 64 builds lose a build. A fix with shares of its own for builds and the rest (044f04c9) closed it and brought two mediums of its own (overdue-builds-verify-result.md), so it was reverted: criterion 1 is not met in that one case.
 
 ## Harvest
-- [ ] decision: amend D-WOOMKLKSYA4SIZUH: the queue holds the lead window plus two, and MAX_PREDICTED_BUILDS more for overdue inputs that keep their places; a held link makes every build in it overdue at once; ladder actions share the room; what is lost is counted (builds_refused); N late builds delay the inputs behind them by up to N ticks
-- [ ] learning: a fold or a share judged by when a waiting input will apply is wrong once a stall or a drain changes that; both faults of 044f04c9 came from it
-- [ ] backlog: the client sends builds its table cannot track, so what it can owe has no declared limit
+- [x] decision: amend D-WOOMKLKSYA4SIZUH: the queue holds the lead window plus two, and MAX_PREDICTED_BUILDS more for overdue inputs that keep their places; a held link makes every build in it overdue at once; ladder actions share the room; what is lost is counted (builds_refused); N late builds delay the inputs behind them by up to N ticks
+- [x] learning: a fold or a share judged by when a waiting input will apply is wrong once a stall or a drain changes that; both faults of 044f04c9 came from it
+- [x] backlog: the client sends builds its table cannot track, so what it can owe has no declared limit
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
