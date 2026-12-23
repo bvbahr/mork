@@ -24,6 +24,7 @@ Skelly's unloaded zombies became regional hordes. mork adds multiplayer, vertica
   - full near a player;
   - reduced and staggered further out in the volume;
   - abstract regional hordes outside every player's volume.
+- Position says which tier wants a mob, not always which one moves it on a tick: a hand-over waits for the mob to land and for its ground to be held.
 
 ## Why
 - Plain data and tiers keep hundreds of actors within budget and deterministic per build. Tiers that follow position, never load timing, are skelly's lesson.
