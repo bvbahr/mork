@@ -64,6 +64,9 @@ typedef enum LookPart {
     /* For measuring, and no part of the look, so that the plain client takes it too: the terrain's pixels in a
        flat colour, with nothing worked out. */
     LOOK_BARE_PIXELS,
+    /* For measuring: `facets` without the ground that no light reaches, and without all but the evenly lit. */
+    LOOK_SKIP_DARK,
+    LOOK_SKIP_REST,
     LOOK_PARTS,
 } LookPart;
 

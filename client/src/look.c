@@ -81,6 +81,7 @@ static const char *const NAMES[LOOK_PARTS] = {
     [LOOK_FACETS] = "facets", [LOOK_TUFTS] = "tufts", [LOOK_WARM_WORN] = "warm-worn", [LOOK_COLD_BLEAK] = "cold-bleak",
     [LOOK_TORCH_FACING] = "torch-facing", [LOOK_MSAA] = "msaa", [LOOK_SMOOTH_EDGES] = "smooth-edges",
     [LOOK_ONE_SIDED] = "one-sided", [LOOK_BARE_PIXELS] = "bare-pixels",
+    [LOOK_SKIP_DARK] = "skip-dark", [LOOK_SKIP_REST] = "skip-rest",
 };
 
 static struct {
@@ -1636,7 +1637,7 @@ static void map_moved(void)
             const int32_t *at = facets_corner(&faces[f], 0);
             int c = at_column(at[0], at[2]);
             if (look.tops[c] == at[1]) {
-                memcpy(look.columns[c].moved, &look.moved[(size_t)faces[f].slot * MOVED_WORDS], sizeof look.columns[c].moved);
+                facets_moves(&faces[f], look.columns[c].moved);
             }
         }
     }

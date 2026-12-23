@@ -113,6 +113,21 @@ static void pushed(const float p[3], float out[3])
     }
 }
 
+/* The steps of a voxel that a corner's place is drawn in. */
+static const float PLACE_SCALES[3] = { 80, 40, 80 };
+
+void facets_drawn(const FacetFace *face, int k, float out[3])
+{
+    const Corner *corner = &ground.corners[face->corners[k]];
+    memcpy(out, corner->p, sizeof corner->p);
+    if (!corner->built) {
+        pushed(corner->p, out);
+    }
+    for (int i = 0; i < 3; i++) {
+        out[i] = roundf(out[i] * PLACE_SCALES[i]) / PLACE_SCALES[i];
+    }
+}
+
 static bool room_for(void **items, uint32_t *room, uint32_t wanted, size_t size)
 {
     if (wanted <= *room) {
@@ -558,6 +573,21 @@ static void settle_facets(void)
     }
 }
 
+/* Where a corner is drawn, for a quad of the chunk whose low corner is `base`: from 4 voxels before that, x and z
+   in 11 bits each, in 80ths of a voxel, and y in 10, in 40ths. */
+static uint32_t placed(const FacetFace *face, int k, const int32_t base[3])
+{
+    static const int BITS[3] = { 11, 10, 11 }, AT[3] = { 0, 11, 21 };
+    float drawn[3];
+    facets_drawn(face, k, drawn);
+    uint32_t word = 0;
+    for (int i = 0; i < 3; i++) {
+        long place = lroundf((drawn[i] - (float)base[i] + 4) * PLACE_SCALES[i]), most = (1L << BITS[i]) - 1;
+        word |= (uint32_t)(place < 0 ? 0 : place > most ? most : place) << AT[i];
+    }
+    return word;
+}
+
 /* A corner's move from the mesh to where it is drawn: 10 bits an axis, signed, in 128ths of its cell. */
 static uint32_t packed(const Corner *corner)
 {
@@ -602,8 +632,8 @@ static uint32_t tone_of(int made, float pick)
 /* A facet as the vertex stage reads it, for a quad of the chunk whose low corner is `base`: in the first word
    its normal (16 bits), its middle's x and z from 8 voxels before the chunk (5 bits each), what it is made of
    (2 bits) and its tone near by and far off (2 bits each); in the second its own shifts of value and hue (8
-   bits each) and the ground's height at that middle before the push, in 32nds from 32 voxels below the chunk
-   (12 bits). */
+   bits each) and the ground's height at that middle before the push, in 32nds from 8 voxels below the chunk
+   (10 bits), which leaves 6 for how open its corners are. */
 static void packed_facet(const Facet *facet, const int32_t base[3], uint32_t out[2])
 {
     int b[3], first[3], second[3], middle[3];
@@ -625,12 +655,12 @@ static void packed_facet(const Facet *facet, const int32_t base[3], uint32_t out
     float own = unit(hashed(h + 11));
     float fall = -(((float)middle[0] - facet->rest[0]) * facet->normal[0] + ((float)middle[2] - facet->rest[2]) * facet->normal[2])
                / fmaxf(facet->normal[1], 0.25f);
-    float height = facet->rest[1] + fminf(fmaxf(fall, -3), 3) - (float)base[1] + 32;
+    float height = facet->rest[1] + fminf(fmaxf(fall, -3), 3) - (float)base[1] + 8;
     out[0] = packed_normal(facet->normal) | (uint32_t)((middle[0] - base[0] + 8) & 31) << 16
            | (uint32_t)((middle[2] - base[2] + 8) & 31) << 21 | (uint32_t)facet->made << 26
            | tone_of(facet->made, broad + 0.22f * (own - broad)) << 28 | tone_of(facet->made, broad + 0.08f * (own - broad)) << 30;
     out[1] = (uint32_t)lroundf(unit(h) * 255) | (uint32_t)lroundf(unit(hashed(h + 5)) * 255) << 8
-           | (uint32_t)lroundf(fminf(fmaxf(height, 0), 127) * 32) << 16;
+           | (uint32_t)lroundf(fminf(fmaxf(height, 0), 31.96f) * 32) << 16;
 }
 
 /* A face of a chunk, and what its two facets face, added. */
@@ -673,15 +703,40 @@ static void cluster(Ordered *items, uint32_t count, uint32_t before)
     cluster(items + half, count - half, 0);
 }
 
-/* What the triangle `t` of a face faces. */
+static float dot(const float a[3], const float b[3])
+{
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+/* What the triangle `t` of a natural face faces as it is drawn, or false where it has no breadth. */
+static bool own_normal(const FacetFace *face, int t, float n[3])
+{
+    float at[3][3];
+    const float *corners[3] = { at[0], at[1], at[2] };
+    for (int c = 0; c < 3; c++) {
+        facets_drawn(face, TRIANGLES[t][c], at[c]);
+    }
+    normal_of(face, corners, n);
+    float length = sqrtf(dot(n, n));
+    for (int i = 0; i < 3 && length > 1e-4f; i++) {
+        n[i] /= length;
+    }
+    return length > 1e-4f;
+}
+
+/* What the cull takes the triangle `t` of a face to face: as it is drawn, or, where it is folded over, as its
+   facet does, since a fold is seen from the front only from under the ground. */
 static void faced(const FacetFace *face, int t, float n[3])
 {
-    if (face->made != FACET_BUILT) {
-        memcpy(n, ground.facets[face->facets[t]].normal, 3 * sizeof *n);
+    if (face->made == FACET_BUILT) {
+        n[0] = n[1] = n[2] = 0;
+        n[face->face >> 1] = face->face & 1 ? 1 : -1;
         return;
     }
-    n[0] = n[1] = n[2] = 0;
-    n[face->face >> 1] = face->face & 1 ? 1 : -1;
+    const float *facet = ground.facets[face->facets[t]].normal;
+    if (!own_normal(face, t, n) || dot(n, facet) <= 0) {
+        memcpy(n, facet, 3 * sizeof *n);
+    }
 }
 
 /* What a run holds, the simplest to draw first: natural ground that the open sky alone lights, that no light
@@ -851,26 +906,44 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
         order_chunk(terrain, first, end);
     }
     sum_runs(terrain, runs);
+    const size_t facets_from = (size_t)terrain->page_count * MORK_PAGE_QUADS * PLACE_WORDS;
+    memset(moved, 0, (size_t)terrain->page_count * MORK_PAGE_QUADS * MOVED_WORDS * sizeof *moved);
     memcpy(pages, terrain->pages, (size_t)terrain->page_count * MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof *pages);
     for (uint32_t f = 0; f < ground.face_count; f++) {
         const FacetFace *face = &ground.faces[f];
         memcpy(&pages[(size_t)face->slot * MORK_QUAD_WORDS], &terrain->pages[(size_t)face->quad * MORK_QUAD_WORDS],
                MORK_QUAD_WORDS * sizeof *pages);
-        uint32_t *words = &moved[(size_t)face->slot * MOVED_WORDS];
-        for (int k = 0; k < 4; k++) {
-            words[k] = packed(&ground.corners[face->corners[k]]);
-            if (face->made != FACET_BUILT) {
-                words[k] |= (uint32_t)(ground.facets[face->facets[k / 2]].made >> (k & 1) & 1) << 31;
-            }
-        }
-        memset(&words[4], 0, 4 * sizeof *words);
         int32_t base[3];
         chunk_base(terrain, face->quad, base);
-        for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
-            packed_facet(&ground.facets[face->facets[t]], base, &words[4 + 2 * t]);
+        /* The strip's corners, and which of the quad's triangles come first and second in it: a face toward the
+           low side of its axis goes round the other way. */
+        static const int CORNERS[2][4] = { { 3, 2, 0, 1 }, { 1, 2, 0, 3 } };
+        int way = face->face & 1;
+        uint32_t look_word = terrain->pages[(size_t)face->quad * MORK_QUAD_WORDS + 1], open[4];
+        for (int v = 0; v < 4; v++) {
+            int k = CORNERS[way][v];
+            moved[(size_t)face->slot * PLACE_WORDS + (size_t)v] = placed(face, k, base);
+            open[v] = look_word >> (16 + 2 * k) & 3;
+        }
+        if (face->made != FACET_BUILT) {
+            uint32_t *words = &moved[facets_from + (size_t)face->slot * FACET_WORDS];
+            packed_facet(&ground.facets[face->facets[1 - way]], base, &words[0]);
+            packed_facet(&ground.facets[face->facets[way]], base, &words[2]);
+            words[1] |= open[0] << 26 | open[1] << 28 | open[2] << 30;
+            words[3] |= open[3] << 26;
         }
     }
     return true;
+}
+
+void facets_moves(const FacetFace *face, uint32_t out[4])
+{
+    for (int k = 0; k < 4; k++) {
+        out[k] = packed(&ground.corners[face->corners[k]]);
+        if (face->made != FACET_BUILT) {
+            out[k] |= (uint32_t)(ground.facets[face->facets[k / 2]].made >> (k & 1) & 1) << 31;
+        }
+    }
 }
 
 void facets_shutdown(void)
@@ -891,13 +964,4 @@ const FacetFace *facets_faces(uint32_t *count)
 const int32_t *facets_corner(const FacetFace *face, int k)
 {
     return ground.corners[face->corners[k]].at;
-}
-
-void facets_drawn(const FacetFace *face, int k, float out[3])
-{
-    const Corner *corner = &ground.corners[face->corners[k]];
-    memcpy(out, corner->p, sizeof corner->p);
-    if (!corner->built) {
-        pushed(corner->p, out);
-    }
 }

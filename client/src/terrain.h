@@ -58,6 +58,11 @@ typedef struct TerrainRenderer {
     sg_buffer natural_drawn_staging;
     sg_view natural_drawn_view;
     sg_pipeline natural_pipeline;
+    /* The same two from the front alone, for the runs by the eye. Where the smoothing folds a corner through the
+       ground, the pocket's back is a dark line close by; far off, on crests above all, the backs fill the slits
+       that such folds open. */
+    sg_pipeline natural_near_pipeline;
+    sg_pipeline even_near_pipeline;
     /* And of those the runs that one light lies on all of. */
     sg_buffer even_drawn;
     sg_buffer even_drawn_staging;

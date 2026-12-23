@@ -26,9 +26,12 @@ typedef struct FacetFace {
     uint8_t face, level, made;
 } FacetFace;
 
-/* The words of a quad: its four corners' moves to where they are drawn (`packed`), with what its two triangles'
-   facets are made of in their high bits, then two words for each triangle's facet (`packed_facet`). */
-constexpr size_t MOVED_WORDS = 8;
+/* The words of a quad: where its four corners are drawn (`placed`), and two for the facet of each of its two
+   triangles (`packed_facet`), corners and triangles in the order they are drawn in. Every quad's places come
+   before the first one's facets, so that ground no light reaches reads nothing else. */
+constexpr size_t PLACE_WORDS = 4;
+constexpr size_t FACET_WORDS = 4;
+constexpr size_t MOVED_WORDS = PLACE_WORDS + FACET_WORDS;
 
 /* What the cull reads of a run of quads, in place of the voxels' six facings: the mesh's order puts a slope's
    treads in one run and its risers in another, each with facets of every lean, so a chunk's quads are drawn in
@@ -71,6 +74,9 @@ void facets_shutdown(void);
 
 /* The faces of the last build, and where the corner `k` of one is in voxels: on the mesh, and as drawn. */
 const FacetFace *facets_faces(uint32_t *count);
+/* How far each corner of a face is moved from the mesh, 10 bits an axis, signed, in 128ths of its cell, with what
+   its two triangles' facets are made of in the high bits. */
+void facets_moves(const FacetFace *face, uint32_t out[4]);
 const int32_t *facets_corner(const FacetFace *face, int k);
 void facets_drawn(const FacetFace *face, int k, float out[3]);
 

@@ -44,6 +44,7 @@ constexpr int QUAD_VERTICES = 4;
    discard keeps the GPU from writing depth before it shades, for every fragment it draws: drawn in
    one pipeline with the ladders, all terrain cost 11 to 16 % more at p99 on the reference machine
    with no ladder in sight. Each source follows its version line (`versioned`). */
+#pragma GCC diagnostic ignored "-Woverlength-strings"
 static const char *const TERRAIN_VS =
     "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
     "const uint RUN_QUADS = " GLSL_VALUE(MORK_RUN_QUADS) "u;\n"
@@ -85,14 +86,27 @@ static const char *const TERRAIN_VS =
     "flat out uint v_riser;\n"
     "#endif\n"
     "#endif\n"
+    "#ifdef EVEN_LIGHT\n"
+    /* Ground that one light lies on all of needs nothing of its quad as meshed. */
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
-    "  uint run = drawn[quad / RUN_QUADS];\n"
+    "  uint run = drawn[uint(gl_VertexID) / 4u + quad / RUN_QUADS];\n"
+    "  bool dark = (run >> 30) != 0u;\n"
+    "  run &= 0x3fffffffu;\n"
+    "  look_even_vertex(headers[run / PAGE_RUNS].xyz, dark, uint(gl_VertexID) & 3u, run * RUN_QUADS + quad % RUN_QUADS);\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n"
+    "#else\n"
+    "void main() {\n"
+    "  uint quad = uint(gl_InstanceID);\n"
     "#ifdef FACETS\n"
+    "  uint run = drawn[uint(gl_VertexID) / 4u + quad / RUN_QUADS];\n"
     "  bool as_meshed = (run >> 31) != 0u;\n"
     "  run &= 0x7fffffffu;\n"
+    "#else\n"
+    "  uint run = drawn[quad / RUN_QUADS];\n"
     "#endif\n"
-    "  uint vertex = uint(gl_VertexID);\n"
+    "  uint vertex = uint(gl_VertexID) & 3u;\n"
     "  uint page = run / PAGE_RUNS;\n"
     "  uint slot = run % PAGE_RUNS * RUN_QUADS + quad % RUN_QUADS;\n"
     "  ivec4 header = headers[page];\n"
@@ -136,7 +150,7 @@ static const char *const TERRAIN_VS =
     "#endif\n"
     "  v_face = face;\n"
     "#ifdef FACETS\n"
-    "  look_facet_vertex(header.xyz, look, face, k, vertex, page * PAGE_QUADS + slot, as_meshed);\n"
+    "  look_facet_vertex(header.xyz, face, vertex, page * PAGE_QUADS + slot, as_meshed);\n"
     "#elif defined(LOOK)\n"
     "  v_normal = vec3(0.0);\n"
     "  v_normal[axis] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
@@ -170,7 +184,8 @@ static const char *const TERRAIN_VS =
     "  }\n"
     "#endif\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
-    "}\n";
+    "}\n"
+    "#endif\n";
 
 /* The light level is interpolated, unrounded, between corners each at least as bright as the voxel
    in front of them, so the level a face is shaded from is never below the sim's
@@ -251,7 +266,6 @@ static const char *const TERRAIN_FS_HEAD =
     "  return normal;\n"
     "}\n"
     SKY_GLSL;
-#pragma GCC diagnostic ignored "-Woverlength-strings"
 static const char *const TERRAIN_FS =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
@@ -621,6 +635,24 @@ void terrain_recolour(TerrainRenderer *renderer, const MorkViewSettings *view, c
     renderer->light = light_of(view, content);
 }
 
+/* The near runs' own pipelines: the shaders are those of the farther ones'. */
+static bool make_near(TerrainRenderer *renderer)
+{
+    const sg_pipeline from[2] = { renderer->natural_pipeline, renderer->even_pipeline };
+    sg_pipeline *const to[2] = { &renderer->natural_near_pipeline, &renderer->even_near_pipeline };
+    bool made = true;
+    for (int i = 0; i < 2; i++) {
+        if (to[i]->id != SG_INVALID_ID) {
+            sg_destroy_pipeline(*to[i]);
+        }
+        sg_pipeline_desc description = sg_query_pipeline_desc(from[i]);
+        description.cull_mode = SG_CULLMODE_BACK;
+        *to[i] = sg_make_pipeline(&description);
+        made = made && sg_query_pipeline_state(*to[i]) == SG_RESOURCESTATE_VALID;
+    }
+    return made;
+}
+
 bool terrain_remake(TerrainRenderer *renderer)
 {
     sg_pipeline *const pipelines[4] = { [OTHER_PAGES] = &renderer->pipeline, [LADDER_PAGES] = &renderer->ladder_pipeline,
@@ -636,7 +668,7 @@ bool terrain_remake(TerrainRenderer *renderer)
         *pipelines[pages] = make_pipeline((LightCheckShading){ .darken = 1 }, (TerrainPages)pages, &discards);
         made = made && sg_query_pipeline_state(*pipelines[pages]) == SG_RESOURCESTATE_VALID;
     }
-    return made;
+    return made && (!look_has(LOOK_FACETS) || make_near(renderer));
 }
 
 bool terrain_supported(void)
@@ -696,7 +728,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
         renderer->even_pipeline = make_pipeline(check, EVEN_PAGES, &even_discards);
         if (sg_query_pipeline_state(renderer->natural_pipeline) != SG_RESOURCESTATE_VALID
             || natural_discards != SHADER_DISCARDS_NEVER || sg_query_pipeline_state(renderer->even_pipeline) != SG_RESOURCESTATE_VALID
-            || even_discards != SHADER_DISCARDS_NEVER) {
+            || even_discards != SHADER_DISCARDS_NEVER || !make_near(renderer)) {
             fprintf(stderr, "terrain: the GPU refused the natural ground's pipeline, or it may discard\n");
             return false;
         }
@@ -887,20 +919,27 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
         .eye_offset = { camera->eye.offset[0], camera->eye.offset[1], camera->eye.offset[2] },
     };
     camera_view_projection(camera, aspect, placement.view_proj);
+    const TerrainCull *cull = &renderer->cull;
+    bool skips_rest = look_has(LOOK_SKIP_REST);
     /* The ladders after the rest, so that their cut fragments are shaded only where nothing nearer
        hides them. */
     const struct {
         sg_pipeline pipeline;
         sg_view drawn;
-        uint32_t runs;
+        /* The first run of the list to draw, and the one past the last. */
+        uint32_t from, to;
     } passes[] = {
-        { renderer->even_pipeline, renderer->even_drawn_view, renderer->cull.even_count },
-        { renderer->natural_pipeline, renderer->natural_drawn_view, renderer->cull.natural_count },
-        { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count },
-        { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count },
+        { renderer->even_near_pipeline, renderer->even_drawn_view, 0, cull->even_near },
+        { renderer->natural_near_pipeline, renderer->natural_drawn_view, 0, skips_rest ? 0 : cull->natural_near },
+        { renderer->even_pipeline, renderer->even_drawn_view, cull->even_near,
+          cull->even_count - (look_has(LOOK_SKIP_DARK) ? cull->dark_count : 0) },
+        { renderer->natural_pipeline, renderer->natural_drawn_view, cull->natural_near,
+          skips_rest ? cull->natural_near : cull->natural_count },
+        { renderer->pipeline, renderer->drawn_view, 0, skips_rest ? 0 : cull->drawn_count },
+        { renderer->ladder_pipeline, renderer->ladder_drawn_view, 0, cull->ladder_count },
     };
     for (size_t pass = 0; pass < sizeof passes / sizeof *passes; pass++) {
-        if (passes[pass].runs == 0) {
+        if (passes[pass].to <= passes[pass].from) {
             continue;
         }
         sg_apply_pipeline(passes[pass].pipeline);
@@ -926,6 +965,8 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
         sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
         sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
-        sg_draw(0, QUAD_VERTICES, (int)(passes[pass].runs * MORK_RUN_QUADS));
+        /* The instances are numbered from 0 in every draw, so the vertices tell where the list begins. */
+        sg_draw((int)(passes[pass].from * QUAD_VERTICES), QUAD_VERTICES,
+                (int)((passes[pass].to - passes[pass].from) * MORK_RUN_QUADS));
     }
 }

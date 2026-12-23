@@ -198,6 +198,7 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
     cull->natural_count = 0;
     cull->even_count = 0;
     cull->dark_count = 0;
+    cull->natural_near = cull->even_near = 0;
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &cull->seen_pages[cull->seen_order[at]];
         uint32_t page = seen_page->page, facing = seen_page->facing;
@@ -227,7 +228,7 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
                     cull->drawn_runs[cull->drawn_count++] = number | TERRAIN_RUN_AS_MESHED;
                 } else if (run_may_see(facets, from_low)) {
                     if (facets->even && facets->dark && !stirs) {
-                        cull->dark_runs[cull->dark_count++] = number;
+                        cull->dark_runs[cull->dark_count++] = number | TERRAIN_RUN_DARK;
                     } else if (facets->even && !stirs) {
                         cull->even_runs[cull->even_count++] = number;
                     } else if (facets->natural) {
@@ -239,6 +240,10 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
             } else if ((of & facing) != 0) {
                 runs[(*count)++] = number;
             }
+        }
+        if (seen_page->ring < TERRAIN_NEAR_RINGS) {
+            cull->natural_near = cull->natural_count;
+            cull->even_near = cull->even_count;
         }
     }
     /* The dark after the rest, which hides nearly all of it. */

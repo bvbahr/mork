@@ -9,6 +9,8 @@
 
 /* Over a run's number in the lists, that it is drawn as the mesh has it: its facets are not known. */
 constexpr uint32_t TERRAIN_RUN_AS_MESHED = 1u << 31;
+/* And that no light reaches it. */
+constexpr uint32_t TERRAIN_RUN_DARK = 1u << 30;
 
 /* The terrain's cull: the client's copy of the live pages by sector and of every page's header, as
    last taken from the core, and the runs of them a camera may see, nearest first. Plain
@@ -31,6 +33,9 @@ enum {
    nothing worth shading; pages farther still, which the frustum's corners and the held ring can
    reach, share the last ring and lose only their order among themselves. */
 enum { TERRAIN_RINGS = MORK_WORLD_HEIGHT_METRES / MORK_CHUNK_EDGE_METRES + 1 };
+
+/* The rings by the eye whose facets are drawn from the front alone (terrain.h): 16 m at the least. */
+#define TERRAIN_NEAR_RINGS 3
 
 /* A page the camera may see: its ring, and the facings of the faces in its chunk that may point at
    the camera. */
@@ -82,6 +87,8 @@ typedef struct TerrainCull {
     uint32_t even_count;
     uint32_t *dark_runs;
     uint32_t dark_count;
+    /* How many of the natural runs and of the open sky's lie in the rings by the eye: they are listed first. */
+    uint32_t natural_near, even_near;
     TerrainStirs stirs;
     /* What each run draws, where the look study's facets draw faces off their own planes and out of their
        chunks, or null: runs are then left out by this in place of the voxels' facings. */
