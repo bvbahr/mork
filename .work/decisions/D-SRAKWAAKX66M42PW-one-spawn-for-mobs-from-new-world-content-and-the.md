@@ -27,4 +27,4 @@ A new world needs its zombie, and a scenario phase needs a mob where and when it
 One path means content spawns and test spawns stand a mob by the same search. A keyed map is what D-KXNRJ3JUHPPXMNEZ asks of entries a patch can target, and sorted keys are a deterministic order. Matching the full generation of the handle keeps a stale handle from removing the slot's new occupant; the wire's five-bit incarnation is only a projection of it and is not this guard (D-WVI7RZ4E2DOVIKAN). And refusing players means the desk can never unseat one. The room bound means a mob never takes the place a joining player needs.
 
 ## Consequences
-A game spawn rule (B-P4QVZO3FSG7XQSKZ) and any further spawner go through the same spawn and the same room. Only hunters can be spawned until B-IVCEKS322SZIR4NZ lifts it.
+A game spawn rule (B-P4QVZO3FSG7XQSKZ) and any further spawner go through the same spawn and the same room. Any kind but the player's can be spawned, one that only wanders too: the spawn, the restore of a save and the server's start ask one rule, `ServerOptions::mob_habitus`.

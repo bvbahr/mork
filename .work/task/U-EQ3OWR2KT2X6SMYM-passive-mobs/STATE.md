@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -39,11 +39,12 @@ Promoted from backlog: B-IVCEKS322SZIR4NZ Decouple Mob and mob spawning from req
 
 
 ## Next
-The review of task/passive-mobs; then ancestry-in after tiers-promotion's merge, CI, and the merge. At the close: D-SRAKWAAKX66M42PW and D-SAINYWY2CZTTDPCV still say only hunters are spawned, and D-3YO6ARPK7A6DEFIM that hunt ticks count any mob where they now count a sighted one. A kind with sight and no hunt takes looks and acts on none, as content declares the two apart.
+Merged; closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Built in 319ac2fd and 8046770a (task/passive-mobs, on tiers-promotion's 0b13450e). Criterion 1: server/src/mobs.rs#Mob holds sight and hunt as options, and server/src/sim.rs looks only for a mob with sight. Criterion 2: ServerOptions::mob_habitus is the one rule for the spawn, the restore and the server's start; world content and the save reader apply the same. Criterion 3: server/src/sim/passive.rs spawns, steps, saves and drops a kind that only wanders, and steps every combination content accepts. Each new test failed on the faults put in. check, analysis and the suite pass, determinism included (196 s on gpc21, unmeasured). In review.
+- Merged as 423e2718 (branch 9018247a, CI 51370367467 and the named suite green; main's CI 51373668865 green). The review's findings were closed before it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
