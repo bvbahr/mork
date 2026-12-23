@@ -1,11 +1,19 @@
-/* Bloom and tone under `facets`. The tone fades in above the dark, and never takes a dark place darker. */
+/* Bloom, tone and `smooth-edges` under `facets`, in one pass. The tone fades in above the dark, and never
+   takes a dark place darker. */
+#ifndef SMOOTH_EDGES
 uniform sampler2D from;
+#endif
 uniform sampler2D glow;
+/* Whether there is bloom, and tone; then a pixel's size. */
 uniform vec4 step_by;
 in vec2 v_uv;
 out vec4 frag;
 void main() {
-  vec3 e = texture(from, v_uv).rgb;
+  vec2 at = v_uv;
+#ifdef SMOOTH_EDGES
+  at = look_across(at, step_by.zw);
+#endif
+  vec3 e = textureLod(from, at, 0.0).rgb;
   if (step_by.x > 0.0) {
     e = pow(pow(e, vec3(2.2)) + texture(glow, v_uv).rgb * T_bloom, vec3(1.0 / 2.2));
   }

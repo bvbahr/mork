@@ -164,10 +164,6 @@ static struct {
     sg_pipeline blur;
     sg_pipeline compose;
     /* `smooth-edges`: its picture, which takes the place of all before it. */
-    sg_pipeline edges;
-    sg_image smoothed;
-    sg_view smoothed_attachment;
-    sg_view smoothed_texture;
 } look;
 
 #define LOOK_COMMON(binding)                                                                                           \
@@ -476,8 +472,8 @@ static const char *const BRIGHT_FS = "#version 430\n"
                                      "void main() {\n"
                                      "  vec2 t = 1.0 / vec2(textureSize(from, 0));\n"
                                      "  vec3 c = vec3(0.0);\n"
-                                     "  for (int i = 0; i < 4; i++) {\n"
-                                     "    c += pow(texture(from, v_uv + t * (vec2(i & 1, i >> 1) * 2.0 - 1.0)).rgb, vec3(2.2)) * 0.25;\n"
+                                     "  for (int i = 0; i < 16; i++) {\n"
+                                     "    c += pow(texture(from, v_uv + t * (vec2(i & 3, i >> 2) * 2.0 - 3.0)).rgb, vec3(2.2)) * 0.0625;\n"
                                      "  }\n"
                                      "  float bright = max(c.r, max(c.g, c.b));\n"
                                      "  frag = vec4(c * smoothstep(0.30, 0.85, bright), 1.0);\n"
@@ -489,10 +485,12 @@ static const char *const BLUR_FS = "#version 430\n"
                                    "in vec2 v_uv;\n"
                                    "out vec4 frag;\n"
                                    "void main() {\n"
-                                   "  vec3 c = texture(from, v_uv).rgb * 0.196;\n"
-                                   "  const float w[4] = float[4](0.175, 0.121, 0.066, 0.040);\n"
-                                   "  for (int i = 0; i < 4; i++) {\n"
-                                   "    vec2 o = step_by.xy * (float(i) * 1.8 + 1.4);\n"
+                                   "  vec3 c = texture(from, v_uv).rgb * 0.0966;\n"
+                                   /* Each tap lies between two texels, so that none is stepped over. */
+                                   "  const float w[6] = float[6](0.1798, 0.1349, 0.0804, 0.0381, 0.0143, 0.0043);\n"
+                                   "  const float far[6] = float[6](1.478, 3.449, 5.420, 7.392, 9.365, 11.338);\n"
+                                   "  for (int i = 0; i < 6; i++) {\n"
+                                   "    vec2 o = step_by.xy * far[i];\n"
                                    "    c += (texture(from, v_uv + o).rgb + texture(from, v_uv - o).rgb) * w[i];\n"
                                    "  }\n"
                                    "  frag = vec4(c, 1.0);\n"
@@ -811,8 +809,40 @@ static void paint_layer(float (*out)[4], int layer)
     }
 }
 
+/* Under `facets`, in the surfaces' place: how thick the clouds are at each point of their lattice and at the
+   three after it, halved, which the sky's stage would else work out from eight hashes each at every pixel. */
+static bool make_clouds(void)
+{
+    enum { SIDE_POINTS = 64 };
+    static uint16_t points[SIDE_POINTS * SIDE_POINTS][4];
+    for (int i = 0; i < SIDE_POINTS * SIDE_POINTS * 4; i++) {
+        /* The lattice's own points, from -32 on: the sky is flat enough that it reaches no farther. */
+        int x = (i / 4 % SIDE_POINTS + (i & 1) + 32) % SIDE_POINTS - 32;
+        int y = (i / 4 / SIDE_POINTS + (i >> 1 & 1) + 32) % SIDE_POINTS - 32;
+        float qx = (float)x / 3.2f, qy = (float)y / 5.0f;
+        float thick = 0.62f * facets_drift(qx * 0.9f + 11, qy * 1.6f + 11) + 0.38f * facets_drift(qy * 2.3f + 3, qx * 2.3f + 3)
+                    + 0.06f * ((float)(facets_hash_at(x, 5, y) & 65535) / 65535 - 0.5f);
+        points[i / 4][i & 3] = (uint16_t)lroundf(fminf(fmaxf(thick / 2, 0), 1) * 65535);
+    }
+    look.surface = sg_make_image(&(sg_image_desc){
+        .type = SG_IMAGETYPE_ARRAY,
+        .width = SIDE_POINTS,
+        .height = SIDE_POINTS,
+        .num_slices = 1,
+        .pixel_format = SG_PIXELFORMAT_RGBA16,
+        .data = SG_RANGE(points),
+        .label = "look clouds",
+    });
+    look.surface_view = sg_make_view(&(sg_view_desc){ .texture.image = look.surface });
+    look.surface_sampler = sg_make_sampler(&(sg_sampler_desc){ .label = "look clouds" });
+    return sg_query_image_state(look.surface) == SG_RESOURCESTATE_VALID;
+}
+
 static bool make_surface(void)
 {
+    if (look_has(LOOK_FACETS)) {
+        return make_clouds();
+    }
     size_t bytes = 0;
     for (int mip = 0; mip < MIPS; mip++) {
         bytes += (size_t)(TEXELS >> mip) * (size_t)(TEXELS >> mip) * 4 * LAYERS;
@@ -1117,16 +1147,11 @@ static sg_pipeline make_compose(void)
     static char source[SOURCE_BYTES];
     const char *fragment = COMPOSE_FS;
     if (look_has(LOOK_FACETS)) {
-        fragment = SOURCE(source, "#version 430\n", look_tune_glsl(), look_glsl(COMPOSE_FRAG));
+        bool edges = look_has(LOOK_SMOOTH_EDGES);
+        fragment = SOURCE(source, "#version 430\n", look_tune_glsl(), edges ? "#define SMOOTH_EDGES\n" : "",
+                          edges ? look_glsl(EDGES_FRAG) : "", look_glsl(COMPOSE_FRAG));
     }
     return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 2, WORLD_COLOUR_FORMAT, "look compose");
-}
-
-static sg_pipeline make_edges(void)
-{
-    static char source[SOURCE_BYTES];
-    const char *fragment = SOURCE(source, "#version 430\n", look_glsl(EDGES_FRAG));
-    return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 1, WORLD_COLOUR_FORMAT, "look edges");
 }
 
 static sg_image make_target(int width, int height, sg_pixel_format format, const char *label)
@@ -1140,25 +1165,23 @@ static sg_image make_target(int width, int height, sg_pixel_format format, const
     });
 }
 
+/* The bloom's targets are this much smaller than the picture, each way. */
+constexpr int GLOW_SHARE = 8;
+
 static bool make_post_passes(int width, int height)
 {
     look.shown = make_target(width, height, WORLD_COLOUR_FORMAT, "look shown");
     look.shown_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.shown });
     look.shown_texture = sg_make_view(&(sg_view_desc){ .texture.image = look.shown });
     for (int i = 0; i < 2; i++) {
-        look.glow[i] = make_target(width / 4, height / 4, SG_PIXELFORMAT_RGBA16F, "look glow");
+        look.glow[i] = make_target(width / GLOW_SHARE, height / GLOW_SHARE, SG_PIXELFORMAT_RGBA16F, "look glow");
         look.glow_attachment[i] = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.glow[i] });
         look.glow_texture[i] = sg_make_view(&(sg_view_desc){ .texture.image = look.glow[i] });
     }
     look.bright = make_post(BRIGHT_FS, 1, SG_PIXELFORMAT_RGBA16F, "look bright");
     look.blur = make_post(BLUR_FS, 1, SG_PIXELFORMAT_RGBA16F, "look blur");
     look.compose = make_compose();
-    look.edges = make_edges();
-    look.smoothed = make_target(width, height, WORLD_COLOUR_FORMAT, "look smoothed");
-    look.smoothed_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.smoothed });
-    look.smoothed_texture = sg_make_view(&(sg_view_desc){ .texture.image = look.smoothed });
-    return sg_query_pipeline_state(look.edges) == SG_RESOURCESTATE_VALID
-        && sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
+    return sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.blur) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.compose) == SG_RESOURCESTATE_VALID;
 }
@@ -1640,6 +1663,7 @@ static void build_facets(const MorkTerrain *terrain)
     });
     look.facets_ms = now_ms();
     look.stale = false;
+    look.pages_new = true;
     uint32_t count = 0;
     facets_faces(&count);
     printf("look: %u faces of the ground moved in %u ms\n", (unsigned)count, (unsigned)(look.facets_ms - began));
@@ -1661,7 +1685,6 @@ static void map_ground(const MorkTerrain *terrain, const int32_t *chunk)
             int cz = c / SIDE / 16, cx = c % SIDE / 16;
             for (int i = 0; i < 9; i++) {
                 changed[(cz + i / 3 - 1 + CHUNKS) % CHUNKS][(cx + i % 3 - 1 + CHUNKS) % CHUNKS] = true;
-    look.pages_new = true;
             }
         }
     }
@@ -1838,6 +1861,7 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     for (uint32_t i = 0; look.runs.runs != nullptr && i < terrain->dirty_count; i++) {
         facets_forget(&look.runs, terrain->dirty[i]);
     }
+    look.pages_new = false;
     /* The faceted ground costs far more than a frame: it is built once the view is whole and its pages
        rest, and now and then while they do not. */
     constexpr uint64_t REST_MS = 400;
@@ -1859,7 +1883,6 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     });
     sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
         .src.buffer = look.ground_staging, .dst.buffer = look.ground, .size = bytes,
-    look.pages_new = false;
     });
 }
 
@@ -2080,30 +2103,28 @@ static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view gl
 static void tone_world(const WorldTarget *target)
 {
     if (look.parts[LOOK_BLOOM]) {
-        float across = 4.0f / (float)target->width, down = 4.0f / (float)target->height;
         post_pass(look.bright, look.glow_attachment[0], target->colour_texture, (sg_view){}, nullptr, false);
-        for (int round = 0; round < 2; round++) {
-            float wide = round == 0 ? 1.0f : 2.4f;
-            post_pass(look.blur, look.glow_attachment[1], look.glow_texture[0], (sg_view){},
-                      (float[4]){ across * wide, 0, 0, 0 }, false);
-            post_pass(look.blur, look.glow_attachment[0], look.glow_texture[1], (sg_view){},
-                      (float[4]){ 0, down * wide, 0, 0 }, false);
-        }
+        post_pass(look.blur, look.glow_attachment[1], look.glow_texture[0], (sg_view){},
+                  (float[4]){ GLOW_SHARE / (float)target->width, 0, 0, 0 }, false);
+        post_pass(look.blur, look.glow_attachment[0], look.glow_texture[1], (sg_view){},
+                  (float[4]){ 0, GLOW_SHARE / (float)target->height, 0, 0 }, false);
     }
     post_pass(look.compose, look.shown_attachment, target->colour_texture, look.glow_texture[0],
-              (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 0, 0 }, true);
+              (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 1.0f / (float)target->width,
+                          1.0f / (float)target->height }, true);
+}
+
+/* Whether the picture is drawn once more, and shown from there. */
+static bool look_posts(void)
+{
+    return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) || look_has(LOOK_SMOOTH_EDGES);
 }
 
 void look_post(const WorldTarget *target)
 {
     gpu_span_begin(GPU_SPAN_POST);
-    bool toned = look_has(LOOK_BLOOM) || look_has(LOOK_TONE);
-    if (toned) {
+    if (look_posts()) {
         tone_world(target);
-    }
-    if (look_has(LOOK_SMOOTH_EDGES)) {
-        post_pass(look.edges, look.smoothed_attachment, toned ? look.shown_texture : target->colour_texture, (sg_view){},
-                  (float[4]){ 1.0f / (float)target->width, 1.0f / (float)target->height, 0, 0 }, false);
     }
     gpu_span_end(GPU_SPAN_POST);
 }
@@ -2158,18 +2179,12 @@ void look_report_times(void)
 
 sg_image look_shown(const WorldTarget *target)
 {
-    if (look_has(LOOK_SMOOTH_EDGES)) {
-        return look.smoothed;
-    }
-    return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown : target->colour;
+    return look_posts() ? look.shown : target->colour;
 }
 
 sg_view look_shown_texture(const WorldTarget *target)
 {
-    if (look_has(LOOK_SMOOTH_EDGES)) {
-        return look.smoothed_texture;
-    }
-    return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown_texture : target->colour_texture;
+    return look_posts() ? look.shown_texture : target->colour_texture;
 }
 
 /* --- The lab. --- */
@@ -2252,7 +2267,7 @@ static bool lab_take(bool *quit)
 /* The study's pipelines anew, from the shaders as they are now. */
 static void remake(void)
 {
-    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose, look.edges };
+    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose };
     for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
         sg_destroy_shader(sg_query_pipeline_desc(old[i]).shader);
         sg_destroy_pipeline(old[i]);
@@ -2261,7 +2276,6 @@ static void remake(void)
         fprintf(stderr, "look: a shader of the lab's does not build\n");
     }
     look.compose = make_compose();
-    look.edges = make_edges();
     look.built = false;
     look.facets_ms = look.began_ms = 0;
 }
