@@ -41,6 +41,7 @@ A coder works on task/told-detail, from main; then its review and merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Built at 72504ba5 and its fix round dc15f9e0, 5eb0a11b and 464755bf: a decline keeps the text it sends apart from the one it logs, and a new join starts with neither. Each fault put back fails a test, but for the clear at the content stage, which has no test of its own. check, analysis and the suite pass (2154). The first review found 3; the verification of the fixes is briefs/told-detail-verify-result.md on the shelf.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
