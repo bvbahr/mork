@@ -38,7 +38,7 @@ Lose version 1 of a chunk, hear 3, then hear 2, which broke the block the player
 
 
 ## Next
-On task/late-edit: a pool of their own for the edits only the aim reads, and an edit heard again after it was lost is read. Then one review of the re-scoped change, and the merge. At the close D-A3PKFAYI5N7Q5QMI's last sentence is replaced and D-LDJ3B6AJMREL5QJO's words on one view are amended.
+On task/late-edit, 4951a775: a pool of their own for the edits only the aim reads. Its review found three faults, all in what follows a lost edit (briefs/late-edit-3-review-result.md on the shelf). The one fix round makes the rule simpler: after a loss the chunk keeps no such edits until a chunk that has the lost one is held, so it shows what main shows. Then one verification, and the merge. If a medium or high fault is left after that, the change is dropped and its item goes back to the backlog: main's fault is rare and lasts a refetch. At the close D-A3PKFAYI5N7Q5QMI's last sentence is replaced and D-LDJ3B6AJMREL5QJO's words on one view are amended.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
