@@ -74,7 +74,7 @@ The owner's spacing criterion stays, and a straight pack is held to it as a rout
 ### 5. Where each hunter stands
 One definition, used for counting here and to start bashing in the next slice.
 
-**The sample.** Each hunter keeps a place and a tick. Whenever it is `stuck_m` or more from that place, across, the sample becomes here and now. It is *stuck* once the sample is `stuck_s` old. The sample also starts anew with a new target, on landing, and on a change of tier.
+**The sample.** Each hunter keeps a place and a tick. Whenever it is `stuck_m` or more from that place, across, the sample becomes here and now. It is *stuck* once the sample is `stuck_s` old. The sample is kept only while the hunter is trying to get on (states 5 to 7): it starts anew after a tick in any other state, with a new target, and on a change of tier. Otherwise one that has stood at a player would count as stuck from the tick its player left, and would bash at once.
 
 **An obstruction** is read from the held blocks in the tick it is used, never kept:
 - the solid blocks its body would enter within one block along an axis its step was stopped on in this tick; or
