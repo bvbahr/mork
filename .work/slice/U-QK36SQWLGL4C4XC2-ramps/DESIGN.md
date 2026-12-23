@@ -34,10 +34,10 @@ mork's terrain is whole 0.5 m voxels: a walker steps a one-voxel rise at once (D
 - That guarantee rests on the ring a player's step holds. A mob steps on less, and carries the longest run and `READS_ABOVE_GROUND` in the box it waits for instead (D-7ZSMOGYIDFXYGOEJ), so opening ramps tests a mob at the edge of held ground beside a slope
 
 ### Drawing
-- The encoding is task/ramp-draw's DESIGN.md, reviewed before code: the rises packed in the quad's three words, and the page header as it is
+- The encoding packs the rises in the quad's three words and leaves the page header as it is (D-BS55ZLRSLFWP4UP5, `core/src/world/mesh.rs`)
 - A slope is of its ground's voxel for the model and its block, and is drawn by the chunk that holds the air voxel it lies in, so every chunk draws inside its own box and the bounds stay. Culling never rejects a visible incline. Tested with slopes at frustum and sector edges
 - Slopes are in the terrain's ordinary paged draw, never in the ladders' (D-ZS43UVPNS5JBWJAV)
-- Lighting and AO on slopes follow the ground top's corners, but for a corner lifted the whole way, which meets the raised top: ramp-draw's DESIGN.md has the rule, under Light
+- Lighting and AO on slopes follow the ground top's corners, but for a corner lifted the whole way, which meets the raised top (`core/src/world/mesh/slopes.rs`)
 - Coarse meshes keep plain steps (owner). Where a fine sloped mesh meets a coarse stepped one, the seam shows no hole. That is required and tested on the actual adjoining meshes, after an edit and across a level transition. The change of shape at distance is allowed
 - The Agreements rows the encoding touches (mesh.rs ↔ terrain.c and its shader-copy test, the culler, the uniforms) are extended in the same change
 
