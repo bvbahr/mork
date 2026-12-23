@@ -1409,9 +1409,12 @@ impl Replica {
         self.heard(at).or_else(|| self.api.chunk_voxel(resident.slot, at.index()))
     }
 
-    /// The voxel the newest edit heard of the voxel at `at` makes it, while that edit waits for
-    /// the job that builds it into the chunk held or is in it. `None` where no edit of the voxel is
-    /// on its way.
+    /// The voxel the newest edit of the voxel at `at` makes it, while that edit waits for the job that
+    /// builds it into the chunk held or is in it; `None` where no edit of the voxel is on its way. Each
+    /// such edit counts, whether or not it follows the chunk held one version at a time, as one behind a
+    /// repair need not: the server has said the voxel became that, and what the versions between did to
+    /// it is older. That is a word on this voxel alone, where `heard_version` is one on the whole chunk
+    /// and stops at a gap.
     fn heard(&self, at: VoxelPos) -> Option<Voxel> {
         let entry = &self.tables.entries[self.entry_of(at.chunk())?];
         let held = entry.resident.map(|held| held.state.version);
@@ -2330,7 +2333,7 @@ impl Replica {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use mork_test_support::wall::HangGuard;
 
     use super::check::LEVEL_TOLERANCE;
@@ -2351,7 +2354,7 @@ mod tests {
     use std::alloc::{Layout, alloc_zeroed};
     use std::collections::BTreeSet;
 
-    const SPEC: MorkSessionSpec = MorkSessionSpec {
+    pub(crate) const SPEC: MorkSessionSpec = MorkSessionSpec {
         resident_chunks: 12,
         spare_slots: 1,
         actors: 0,
@@ -2400,7 +2403,7 @@ mod tests {
 
     /// The chunk at `ORIGIN` as the test world's seed 1 makes it: the state the server tells of one
     /// never edited.
-    fn generated_at_origin() -> Box<Blocks> {
+    pub(crate) fn generated_at_origin() -> Box<Blocks> {
         let mut blocks = crate::world::chunk::air();
         let worldgen = crate::content::tests_support::test_shared().worldgen();
         crate::world::worldgen::Generator::new().generate_chunk(&worldgen, 1, ORIGIN, &mut blocks);
@@ -2417,7 +2420,7 @@ mod tests {
 
     // The session lives in a block the test allocates, as the client lends it one.
     #[allow(unsafe_code)]
-    fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
+    pub(crate) fn replica_and_pool(spec: &MorkSessionSpec) -> (Replica, &'static Pool) {
         let world = crate::content::tests_support::test_shared();
         let table = world.table();
         let size = footprint(spec).expect("accepted");
@@ -2871,7 +2874,7 @@ mod tests {
         assert_eq!((replica.stats().view_distance_resident, replica.stats().near_resident), (3, 3));
     }
 
-    const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
+    pub(crate) const ORIGIN: ChunkPos = ChunkPos::new(0, 0, 0);
 
     fn free(replica: &Replica) -> (usize, usize) {
         (replica.tables.free_entries.len(), replica.tables.free_columns.len())
@@ -3130,8 +3133,21 @@ mod tests {
         );
     }
 
+    /// A worker serving the replica's jobs, until the pool is stopped.
+    pub(crate) fn serve(replica: &Replica, pool: &'static Pool) -> std::thread::JoinHandle<()> {
+        crate::workers::spawn(0, pool, &replica.shared.inbox)
+    }
+
+    /// Delivers the server's whole chunk of `blocks` at `state` for `ORIGIN`.
+    pub(crate) fn send_chunk(replica: &mut Replica, state: ChunkState, blocks: &Blocks) {
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(blocks, &mut bytes);
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+    }
+
     /// Advances until `done`, while a worker serves the replica's jobs.
-    fn advance_until(replica: &mut Replica, what: &str, done: impl Fn(&Replica) -> bool) {
+    pub(crate) fn advance_until(replica: &mut Replica, what: &str, done: impl Fn(&Replica) -> bool) {
         let guard = HangGuard::start();
         while !done(replica) {
             guard.check(what);

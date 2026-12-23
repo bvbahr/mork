@@ -20,6 +20,7 @@ use crate::movement::{Action, ActorState, Ladders, MoveInput, Solids, step};
 use crate::protocol::{BuildOutcome, OFFSET_QUANTUM_METRES, told_position};
 use crate::replica::{ChunkHeld, Collision, Replica};
 use crate::world::block::{Facing, MorkBlockTable};
+use crate::world::store::EditEvent;
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -34,6 +35,8 @@ use view::Overlaid;
 
 #[cfg(test)]
 mod build_tests;
+#[cfg(test)]
+mod view_tests;
 
 /// The inputs a client keeps for replay: one longest lead and one longest run of missing actor frames.
 pub const REPLAY_RING_TICKS: u32 = 2 * MAX_INPUT_LEAD_TICKS;
@@ -195,7 +198,7 @@ pub trait Terrain: Solids + Ladders {
     fn voxel(&self, at: VoxelPos) -> Option<Voxel>;
     /// Whether the replica tracks `chunk`, and its resident version if one has arrived (`Replica::chunk_held`).
     fn chunk_held(&self, chunk: ChunkPos) -> ChunkHeld;
-    /// The highest version of `chunk` contiguously reflected by `block` and `collision` (`Replica::heard_version`).
+    /// The version of `chunk` through which what is read of it has everything (`Replica::heard_version`).
     fn heard_version(&self, chunk: ChunkPos) -> Option<u32>;
     /// Whether a predicted build in `chunk` can be drawn: true when `chunk` already holds a shown
     /// slot or the shown-slot pool has a free slot.
@@ -613,6 +616,12 @@ impl Predictor {
     /// kept an account of.
     pub fn land(&mut self, seq: u32, version: u32) -> bool {
         self.builds.land(seq, version)
+    }
+
+    /// An edit the session's stream told of (`Builds::hear`): the replica takes it, and the entries of its
+    /// voxel note it.
+    pub fn hear(&mut self, edit: &EditEvent) {
+        self.builds.hear(edit.pos.voxel(usize::from(edit.index)), edit.version);
     }
 
     /// Lets go of entries whose chunk the replica no longer tracks, and of landed ones whose version

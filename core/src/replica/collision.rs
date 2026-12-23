@@ -103,8 +103,11 @@ impl Replica {
         entry.resident.map_or(ChunkHeld::Loading, |held| ChunkHeld::Resident(held.state.version))
     }
 
-    /// The highest version of `pos` contiguously reflected by `block` and `collision` (`resident`, plus any
-    /// contiguous inflight and queued edits ahead of it); `None` when the chunk is not resident or ending.
+    /// The version of `pos` through which what is read of it has everything that happened: that of the chunk
+    /// held and of the edits in flight or queued that follow it one version at a time; `None` when the chunk
+    /// is not resident or ending. A build that landed at or below it is in what is read, wherever in the
+    /// chunk. An edit past a gap is not counted, though `voxel` gives it (`heard`): it says nothing of
+    /// the other voxels the versions between changed, a landed build's among them.
     pub fn heard_version(&self, pos: ChunkPos) -> Option<u32> {
         if self.ending {
             return None;

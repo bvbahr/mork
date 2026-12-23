@@ -2432,14 +2432,24 @@ impl CoreApi {
                 }
                 self.enter_state(MorkConnState::Failed);
             }
-            world => match &mut self.replica {
-                Some(replica) => replica.on_event(world),
-                None => {
-                    if let Some(parcel) = world.parcel() {
-                        self.shared.inbox.free(parcel.buffer);
-                    }
+            world => self.apply_world(world),
+        }
+    }
+
+    /// Takes an event of the world's: the builds note an edit, and the replica takes the event.
+    fn apply_world(&mut self, event: Event) {
+        match &mut self.replica {
+            Some(replica) => {
+                if let Event::Edit(edit) = &event {
+                    self.walking.hear(edit);
                 }
-            },
+                replica.on_event(event);
+            }
+            None => {
+                if let Some(parcel) = event.parcel() {
+                    self.shared.inbox.free(parcel.buffer);
+                }
+            }
         }
     }
 }
@@ -3455,6 +3465,49 @@ mod tests {
             .apply(Event::BuildOutcome(BuildOutcome::Denied { seq: w3.seq, reason: mork_core::build::Denied::Taken }));
         fx.api().pump_untimed();
         assert!(fx.own_action().is_some_and(|a| a.cut.is_some()), "Denied outcome cuts Unjudged strike");
+    }
+
+    /// The edit that breaks the player's place is heard through the same events the replica takes, and past a gap
+    /// the replica queues nothing of it.
+    #[test]
+    fn an_edit_heard_past_a_gap_hides_the_landed_place_it_broke_from_the_aim() {
+        use mork_core::build::Build;
+        use mork_core::movement::MoveInput;
+        use mork_core::protocol::BuildOutcome;
+        use mork_core::world::VoxelPos;
+        use mork_core::world::store::EditEvent;
+
+        let mut fx = StateFixture::start(2);
+        let (stone, player_kind) = (fx.stone(), fx.shared.actors().player_kind());
+        // Standing on the ground of the player's own column, so that a step leaves them where they aim from.
+        let (surface, table) = (fx.surface_y, fx.shared.table());
+        let ground = {
+            let replica = fx.api().replica.as_ref().expect("open");
+            let solid = |y| replica.voxel(VoxelPos::new(4, y, 4)).is_some_and(|voxel| table.solid(voxel.block()));
+            (surface - 16..=surface).rev().find(|&y| solid(y)).expect("ground under the player")
+        };
+        let feet = MorkPosition::at_metres([2.0, f64::from(ground + 1) * 0.5, 2.0]).expect("in world");
+        fx.queue_actors_at(110, 0, 0, feet, player_kind);
+        fx.api().pump_untimed();
+        fx.api().clock.hear(112);
+        fx.api().pump_untimed();
+        let down = fx.placeable_dir();
+        let floor = fx.api().aim(down).expect("aim ok").expect("aims at floor");
+        let at = floor.before.expect("placeable");
+        let build = Build::Place { at, block: stone, look: floor.look };
+        let still = MoveInput::default();
+        let walked =
+            fx.api().walk(Controls { input: still, hand: None, build: Some(build), mode: None }).expect("sent");
+        fx.api().apply(Event::BuildOutcome(BuildOutcome::Landed { seq: walked.seq, version: 2 }));
+        fx.queue_actors_at(111, walked.seq, 0, feet, player_kind);
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().aim(down).expect("aim ok").map(|aim| aim.hit), Some(at), "the place is aimed at");
+
+        let index = u16::try_from(at.index()).expect("a voxel index");
+        let broken = Voxel::default();
+        fx.api().apply(Event::Edit(EditEvent { pos: at.chunk(), version: 3, index, voxel: broken, hash: 0 }));
+        fx.api().pump_untimed();
+        assert_eq!(fx.api().aim(down).expect("aim ok").map(|aim| aim.hit), Some(floor.hit), "through it again");
     }
 
     #[test]

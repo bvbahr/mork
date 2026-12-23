@@ -15,6 +15,7 @@ use mork_core::predict::{
 use mork_core::protocol::{ActorsHeader, BuildOutcome};
 use mork_core::replica::{ChunkHeld, Replica};
 use mork_core::world::ChunkPos;
+use mork_core::world::store::EditEvent;
 
 /// What the walk's inputs and predicted builds came to, as the view shows it.
 #[repr(C)]
@@ -209,6 +210,11 @@ impl Walking {
     /// before a later word replaces it in the pump: the replay of the later word must still drop what it dropped.
     pub fn stalled(&mut self, header: &ActorsHeader) {
         self.predictor.strip_stalled(header.applied_seq, header.stalled_seq);
+    }
+
+    /// An edit the session's stream told of (`Predictor::hear`).
+    pub fn hear(&mut self, edit: &EditEvent) {
+        self.predictor.hear(edit);
     }
 
     /// Lets go of entries whose chunk the replica no longer tracks, and of landed ones whose version
