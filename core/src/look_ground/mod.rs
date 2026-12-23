@@ -13,6 +13,7 @@ use crate::world::VoxelPos;
 use crate::world::block::{AIR, MorkBlockId};
 use crate::world::worldgen::{MorkShape, MorkWorldgen, building_at};
 
+pub mod drawn;
 pub mod field;
 pub mod paint;
 pub mod rules;

@@ -774,7 +774,11 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
         actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     }
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    if (look_field_on()) {
+        look_field_draw(&app.camera, aspect, &sky, &app.terrain.light.fog, &app.terrain.light.curve);
+    } else {
+        terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    }
     gpu_span_end(GPU_SPAN_TERRAIN);
     look_draw_after(&app.camera, aspect, &sky, &app.terrain.light.fog, &app.terrain.light.curve);
     sg_end_pass();

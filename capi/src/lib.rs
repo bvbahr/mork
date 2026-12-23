@@ -8,6 +8,8 @@ pub mod beams;
 mod crowd;
 mod ffi;
 pub mod lights;
+#[allow(unsafe_code, reason = "the look study's stage, never merged")]
+pub mod look_ground;
 mod own;
 pub mod profile;
 mod remotes;
@@ -20,6 +22,7 @@ pub mod walk_report;
 pub mod walking;
 
 pub use ffi::*;
+pub use look_ground::*;
 
 // The Rust heap of the client's process, counted into the frames' rows (`timings`): the C client has
 // no Rust allocator of its own to install, so the library it links installs it. The C side's own

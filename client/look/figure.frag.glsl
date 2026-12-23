@@ -6,6 +6,7 @@ SPAN in vec4 v_colour;
 /* v_seen at the pixel's middle: a centroid's derivatives jump at a triangle's edge. */
 in vec3 v_middle;
 SPAN in vec3 v_rest;
+flat in float v_sky;
 out vec4 frag;
 void main() {
   vec3 n = look_flat_normal(v_middle);
@@ -14,7 +15,7 @@ void main() {
   float grey = dot(c, vec3(0.30, 0.59, 0.11));
   float vivid = smoothstep(0.60, 0.85, (c.r - max(c.g, c.b)) / max(c.r, 0.001));
   c = mix(vec3(grey), c, mix(T_figure_colour, 1.0, vivid)) * mix(T_figure_tint * T_figure_much, vec3(1.0), vivid);
-  float sky_in = look_more.w > 0.0 ? 0.0 : 15.0;
+  float sky_in = v_sky;
   float sunlit = 1.0;
   if (look_parts[0].w > 0.0) {
     vec3 q = v_seen * 2.0 + look_eye.xyz + vec3(0.0, 1.4, 0.0);

@@ -21,8 +21,8 @@ void main() {
   gl_Position = vec4(0.0, 0.0, 0.0, 1.0);
   v_seen = v_middle = v_rest = v_colour = vec3(0.0);
   v_ground = vec3(0.0, 1.0, 0.0);
-  v_sky = look_more.w > 0.0 ? 0.0 : 15.0;
-  if (look_more.w > 0.0) { return; }
+  v_sky = look_more.w == 1.0 ? 0.0 : 15.0;
+  if (look_more.w == 1.0) { return; }
   /* A clump may stand in every square of 2 by 2 voxels, by its own place in the world. */
   ivec2 square = ivec2(stands);
   uint h = look_hash_at(ivec3(square.x * 2, 900, square.y * 2));

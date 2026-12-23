@@ -165,6 +165,13 @@ static struct {
     float flame[3];
     /* The height each placed figure stands at on the faceted ground, in metres, or NO_FLOOR. */
     float *stands;
+    /* The field's ground, with MORK_LOOK_FIELD: what the core lent, by which options, and whether it is new. */
+    MorkLookGround field;
+    char field_options[256];
+    bool field_new;
+    float *heights;
+    sg_buffer field_corners;
+    sg_pipeline field_pipeline;
     /* The post passes. */
     sg_image shown;
     sg_view shown_attachment;
@@ -431,6 +438,7 @@ static const char *const FIGURE_VS =
     "SPAN out vec4 v_colour;\n"
     "out vec3 v_middle;\n"
     "SPAN out vec3 v_rest;\n"
+    "flat out float v_sky;\n"
     "vec4 row(float bone, int k) { return texelFetch(poses, ivec2(int(bone) * 3 + k, int(pose.x)), 0); }\n"
     "void main() {\n"
     "  vec4 r[3];\n"
@@ -445,6 +453,7 @@ static const char *const FIGURE_VS =
     "  v_normal = yaw * n;\n"
     "  v_colour = colour;\n"
     "  v_rest = position;\n"
+    "  v_sky = pose.y;\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
 
@@ -534,7 +543,8 @@ enum { SOURCE_BYTES = 65536 };
 
 /* The GLSL of the parts under `facets` (client/look), or as MORK_LOOK_GLSL's folder holds it now. A
    compiler without #embed, which only checks this file, leaves the texts empty. */
-enum { COMMON_GLSL, AIR_FRAG, SURFACE_FRAG, FACETS_VERT, SKY_FRAG, CLUMPS_VERT, CLUMPS_FRAG, FIGURE_FRAG, COMPOSE_FRAG, EDGES_FRAG, GLSL_FILES };
+enum { COMMON_GLSL, AIR_FRAG, SURFACE_FRAG, FACETS_VERT, SKY_FRAG, CLUMPS_VERT, CLUMPS_FRAG, FIGURE_FRAG, COMPOSE_FRAG, EDGES_FRAG,
+       FIELD_VERT, FIELD_FRAG, GLSL_FILES };
 
 static const char *look_glsl(int which)
 {
@@ -598,6 +608,18 @@ static const char *look_glsl(int which)
         ,
 #endif
         0 };
+    static const char FIELD_VS_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/field.vert.glsl"
+        ,
+#endif
+        0 };
+    static const char FIELD_FS_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/field.frag.glsl"
+        ,
+#endif
+        0 };
     static const struct {
         const char *name, *text;
     } FILES[GLSL_FILES] = {
@@ -606,6 +628,7 @@ static const char *look_glsl(int which)
         [SKY_FRAG] = { "sky.frag.glsl", SKY_TEXT_ },          [CLUMPS_VERT] = { "clumps.vert.glsl", CLUMPS_VS_TEXT },
         [CLUMPS_FRAG] = { "clumps.frag.glsl", CLUMPS_FS_TEXT }, [FIGURE_FRAG] = { "figure.frag.glsl", FIGURE_TEXT },
         [COMPOSE_FRAG] = { "compose.frag.glsl", COMPOSE_TEXT }, [EDGES_FRAG] = { "edges.frag.glsl", EDGES_TEXT },
+        [FIELD_VERT] = { "field.vert.glsl", FIELD_VS_TEXT },  [FIELD_FRAG] = { "field.frag.glsl", FIELD_FS_TEXT },
     };
     const char *dir = getenv("MORK_LOOK_GLSL");
     if (dir == nullptr) {
@@ -1115,6 +1138,53 @@ static bool make_world_pipelines(void)
         .face_winding = SG_FACEWINDING_CCW,
         .label = "look figure pipeline",
     });
+    if (look_field_on()) {
+        vs = SOURCE(vertex, look_glsl_version(), look_glsl(FIELD_VERT));
+        fs = SOURCE(fragment, look_glsl_version(), SKY_GLSL, FACETS_FS, "#define FIELD\n", look_glsl(SURFACE_FRAG), look_glsl(FIELD_FRAG));
+        if (vs == nullptr || fs == nullptr) {
+            return false;
+        }
+        sg_shader_desc field = {
+            .vertex_func.source = vs,
+            .fragment_func.source = fs,
+            .attrs = {
+                [0] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "at_in" },
+                [1] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "facing_in" },
+                [2] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "lit_in" },
+                [3] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "own_in" },
+            },
+            .uniform_blocks = {
+                [0] = DRAW_BLOCK,
+                [1] = SKY_BLOCK,
+                [2] = SURROUNDINGS_BLOCK,
+                [3] = LOOK_BLOCK(SG_SHADERSTAGE_FRAGMENT),
+            },
+            .views = { [0] = SURFACE_VIEW, [1] = GROUND_VIEW(SG_SHADERSTAGE_FRAGMENT, LOOK_GROUND_FS) },
+            .samplers[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING },
+            .texture_sampler_pairs[0] = { .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = 0, .sampler_slot = 0,
+                                          .glsl_name = "look_surface" },
+            .label = "look field shader",
+        };
+        look.field_pipeline = sg_make_pipeline(&(sg_pipeline_desc){
+            .shader = sg_make_shader(&field),
+            .layout.attrs = {
+                [0] = { .offset = 0, .format = SG_VERTEXFORMAT_FLOAT4 },
+                [1] = { .offset = 16, .format = SG_VERTEXFORMAT_FLOAT4 },
+                [2] = { .offset = 32, .format = SG_VERTEXFORMAT_FLOAT4 },
+                [3] = { .offset = 48, .format = SG_VERTEXFORMAT_FLOAT4 },
+            },
+            .sample_count = look_samples(),
+            .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
+            .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
+            /* A closed shape: what a hole would show is the sky, not the back of the ground. */
+            .cull_mode = SG_CULLMODE_BACK,
+            .face_winding = SG_FACEWINDING_CCW,
+            .label = "look field pipeline",
+        });
+        if (sg_query_pipeline_state(look.field_pipeline) != SG_RESOURCESTATE_VALID) {
+            return false;
+        }
+    }
     return sg_query_pipeline_state(look.sky) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.grass) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.figures) == SG_RESOURCESTATE_VALID;
@@ -1437,6 +1507,7 @@ bool look_init(int width, int height, uint32_t pages)
 void look_shutdown(void)
 {
     free(look.tops);
+    free(look.heights);
     free(look.tops_before);
     free(look.whats);
     free(look.hidden);
@@ -1650,7 +1721,7 @@ static void sweep_shadows(void)
     /* The trees cast as cones of columns, which carry the ground's own height where there are none. */
     static float casts[LOOK_SIDE * LOOK_SIDE];
     for (int i = 0; i < SIDE * SIDE; i++) {
-        casts[i] = (float)look.tops[i];
+        casts[i] = look_field_on() ? look.heights[i] : (float)look.tops[i];
     }
     for (int i = 0; look.parts[LOOK_TREES] && i < look.placed_count; i++) {
         const Figure *tree = &look.placed[i];
@@ -1874,6 +1945,9 @@ bool look_settled(void)
 
 bool look_unbuilt(void)
 {
+    if (look_field_on()) {
+        return look.field.corner_count == 0 || look.field_new;
+    }
     return look_has(LOOK_FACETS) && (!look.whole || look.facets_ms == 0 || look.stale);
 }
 
@@ -1948,9 +2022,105 @@ static void take_clumps(const Camera *camera)
     }
 }
 
+static void upload_columns(void)
+{
+    look.clumps_stale = true;
+    size_t bytes = (size_t)SIDE * SIDE * sizeof *look.columns;
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data = { look.columns, bytes }, .dst.buffer = look.ground_staging, .size = bytes,
+    });
+    sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
+        .src.buffer = look.ground_staging, .dst.buffer = look.ground, .size = bytes,
+    });
+}
+
+/* --- The field's ground (core/src/look_ground), in place of the terrain. --- */
+
+bool look_field_on(void)
+{
+    static int on = -1;
+    on = on < 0 ? getenv("MORK_LOOK_FIELD") != nullptr : on;
+    return on;
+}
+
+/* Builds the field's ground by `options`, unless it stands so already. */
+static void take_field(const char *options)
+{
+    if (look.field.corner_count == 0 || strcmp(options, look.field_options) != 0) {
+        snprintf(look.field_options, sizeof look.field_options, "%s", options);
+        look.field = mork_look_ground(options);
+        sg_destroy_buffer(look.field_corners);
+        look.field_corners = sg_make_buffer(&(sg_buffer_desc){
+            .data = { look.field.corners, (size_t)look.field.corner_count * 16 * sizeof(float) },
+            .label = "look field",
+        });
+        printf("look: the field (%s) in %u triangles\n", options, (unsigned)look.field.corner_count / 3);
+    }
+    look.field_new = true;
+}
+
+/* The ground map's columns, the shadows and where the figures stand, by the field's ground. */
+static void map_field(void)
+{
+    look.field_new = false;
+    look.heights = look.heights != nullptr ? look.heights : malloc((size_t)SIDE * SIDE * sizeof *look.heights);
+    /* The stage's middle, from where the shadows are swept over all of it. */
+    look.eye_chunk[0] = 6;
+    look.eye_chunk[2] = 23;
+    for (int i = 0; look.heights != nullptr && i < SIDE * SIDE; i++) {
+        look.heights[i] = look.field.heights[i];
+        look.tops[i] = (int)floorf(look.field.heights[i]);
+        look.whats[i] = look.field.grown[i] == 255 ? 0 : NATURAL_BIT | GRASS_BIT;
+        look.columns[i] = (Column){ .top = look.field.heights[i], .what = look.whats[i] };
+        memcpy(look.columns[i].moved, &look.field.moved[(size_t)i * 4], sizeof look.columns[i].moved);
+    }
+    for (int i = 0; i < look.placed_count; i++) {
+        const Figure *figure = &look.placed[i];
+        double from = figure->floor > NO_FLOOR ? (double)figure->floor * 2 + 0.5 : 1e6;
+        look.stands[i] = (float)mork_look_floor((double)figure->x * 2, (double)figure->z * 2, from) / 2;
+        printf("look: figure %d at %.2f %.2f stands at %.2f\n", i, (double)figure->x, (double)figure->z, (double)look.stands[i]);
+    }
+    sweep_shadows();
+    fflush(stdout);
+}
+
+void look_field_draw(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
+                     const LightCurve *curve)
+{
+    if (look.field.corner_count == 0) {
+        return;
+    }
+    Draw draw = {};
+    camera_view_projection(camera, aspect, draw.view_proj);
+    for (int i = 0; i < 3; i++) {
+        draw.place[i] = (float)(camera->eye.chunk[i] * MORK_CHUNK_EDGE_VOXELS) + camera->eye.offset[i] * 2;
+    }
+    Surroundings around = {};
+    memcpy(around.fog, fog->fog, sizeof around.fog);
+    memcpy(around.curve, curve->curve, sizeof around.curve);
+    sg_apply_pipeline(look.field_pipeline);
+    sg_apply_bindings(&(sg_bindings){
+        .vertex_buffers[0] = look.field_corners,
+        .views = { look.surface_view, look.ground_view },
+        .samplers[0] = look.surface_sampler,
+    });
+    sg_apply_uniforms(0, &SG_RANGE(draw));
+    sg_apply_uniforms(1, &(sg_range){ sky, sizeof *sky });
+    sg_apply_uniforms(2, &SG_RANGE(around));
+    sg_apply_uniforms(3, &SG_RANGE(look.uniforms));
+    sg_draw(0, (int)look.field.corner_count, 1);
+}
+
 void look_ground(const MorkTerrain *terrain, const Camera *camera)
 {
     if (!look_on()) {
+        return;
+    }
+    if (look_field_on()) {
+        if (look.field_new) {
+            map_field();
+            upload_columns();
+        }
         return;
     }
     const int32_t *chunk = camera->eye.chunk;
@@ -1982,14 +2152,7 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     if (!changed) {
         return;
     }
-    look.clumps_stale = true;
-    size_t bytes = (size_t)SIDE * SIDE * sizeof *look.columns;
-    sg_write_buffer_transient(&(sg_write_buffer_desc){
-        .src.data = { look.columns, bytes }, .dst.buffer = look.ground_staging, .size = bytes,
-    });
-    sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
-        .src.buffer = look.ground_staging, .dst.buffer = look.ground, .size = bytes,
-    });
+    upload_columns();
 }
 
 /* --- The frame. --- */
@@ -2017,6 +2180,14 @@ static void figure_place(const Figure *figure, const Camera *camera, float out[3
     for (int i = 0; i < 3; i++) {
         out[i] = at[i] - (float)camera->eye.chunk[i] * MORK_CHUNK_EDGE_METRES - camera->eye.offset[i];
     }
+}
+
+/* The sky's light where a figure of the field's ground stands, at its chest. */
+static float figure_sky(const Figure *figure)
+{
+    float up = figure->height > 0 ? 0.6f * figure->height : 0.5f;
+    double y = (double)(look.stands[figure - look.placed] + figure->lift + up);
+    return mork_look_sky((double)figure->x * 2, y * 2, (double)figure->z * 2);
 }
 
 void look_frame(const Camera *camera, const SkyUniforms *sky)
@@ -2059,10 +2230,16 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
                 u->torch[0] += burns ? c * flame[0] + s * flame[2] : 0.6f * sinf(look.placed[0].yaw + 0.4f);
                 u->torch[1] += burns ? flame[1] : 1.55f;
                 u->torch[2] += burns ? c * flame[2] - s * flame[0] : 0.6f * cosf(look.placed[0].yaw + 0.4f);
-                u->torch[3] = 13;
+                u->torch[3] = burns || !look_field_on() ? 13 : 0;
             }
             u->bodies[bodies++][3] = look.placed[i].height;
         }
+    }
+    if (look_field_on()) {
+        /* A torch lights a tunnel as the study's lit its cave, and nothing by day in the open. */
+        bool dark = look.placed_count > 0 && figure_sky(&look.placed[0]) < 8;
+        u->more[3] = u->torch[3] > 0 && (dark || u->sun[3] < 0.5f) ? 2 : 0;
+        u->torch[3] = u->more[3] > 0 ? u->torch[3] : 0;
     }
 }
 
@@ -2125,6 +2302,7 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
         figure_place(figure, camera, draw.place);
         draw.place[3] = figure->yaw;
         draw.pose[0] = figure->pose;
+        draw.pose[1] = look_field_on() ? figure_sky(figure) : look.uniforms.more[3] > 0 ? 0 : 15;
         sg_apply_uniforms(0, &SG_RANGE(draw));
         sg_draw((int)figure->first, (int)figure->count, 1);
     }
@@ -2349,6 +2527,7 @@ static bool lab_take(bool *quit)
         return false;
     }
     char parts[1024] = "", tune[4096] = "";
+    static char field[256];
     static char kept_parts[1024];
     lab.count = lab.at = 0;
     lab.wait_ms = 400;
@@ -2360,6 +2539,8 @@ static bool lab_take(bool *quit)
             snprintf(tune, sizeof tune, "%s", line + 5);
         } else if (strncmp(line, "figures ", 8) == 0) {
             load_figures(line + 8);
+        } else if (strncmp(line, "field", 5) == 0) {
+            snprintf(field, sizeof field, "%s", line + 5 + (line[5] == ' '));
         } else if (strncmp(line, "wait ", 5) == 0) {
             lab.wait_ms = strtoull(line + 5, nullptr, 10);
         } else if (strcmp(line, "quit") == 0) {
@@ -2383,14 +2564,17 @@ static bool lab_take(bool *quit)
         take_parts(parts);
     }
     look_tune_take(look.tune, look.parts[LOOK_COLD_BLEAK], tune);
+    if (look_field_on() && !*quit) {
+        take_field(field);
+    }
     return true;
 }
 
 /* The study's pipelines anew, from the shaders as they are now. */
 static void remake(void)
 {
-    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose, look.window };
-    for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
+    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose, look.window, look.field_pipeline };
+    for (size_t i = 0; i < sizeof old / sizeof *old - (look_field_on() ? 0 : 1); i++) {
         sg_destroy_shader(sg_query_pipeline_desc(old[i]).shader);
         sg_destroy_pipeline(old[i]);
     }
@@ -2442,7 +2626,7 @@ bool look_lab_draws(void)
     /* Once the view is whole, its pages have rested for the wait and the facets stand on them. */
     uint64_t rested = look.changed_ms > lab.since_ms ? look.changed_ms : lab.since_ms;
     lab.draws = lab.working && lab.frames >= 3 && now_ms() - rested >= lab.wait_ms
-             && look.whole && !look_unbuilt();
+             && (look.whole || look_field_on()) && !look_unbuilt();
     return lab.draws;
 }
 

@@ -10,7 +10,8 @@
    - `shadow` sweeps that same map along the sun, on the CPU, whenever pages change;
    - `actor` draws the study's own figures at places a file gives, in place of the actors told;
    - `facets` moves the ground's corners once more on the client's main thread (look_facets.h), and in a
-     cave the study's torch lights the ground as a light of its own, where the sim has none. */
+     cave the study's torch lights the ground as a light of its own, where the sim has none;
+   - with MORK_LOOK_FIELD set, the ground is the stage of core/src/look_ground, drawn in place of the terrain. */
 
 #include <stdint.h>
 
@@ -71,7 +72,7 @@ typedef enum LookPart {
 } LookPart;
 
 /* The buffers the study adds to the pool. */
-constexpr int LOOK_GPU_BUFFERS = 7;
+constexpr int LOOK_GPU_BUFFERS = 8;
 
 #define LOOK_BODIES 8
 /* The ground map's bindings: a storage buffer's is its own in each stage. */
@@ -93,7 +94,8 @@ typedef struct LookUniforms {
     /* The study's torch from the eye, in metres, and its level: what lights the grass and the figures,
        which read no light of the world's. The ground takes the sim's own carried light. */
     float torch[4];
-    /* facets, torch-facing, the palette (0 warm, 1 cold), whether the study stands in a cave. */
+    /* facets, torch-facing, the palette (0 warm, 1 cold), whether the study stands in a cave: 2 where the
+       ground is the field's, whose places carry their own sky light. */
     float more[4];
     LookTuneValues tune;
 } LookUniforms;
@@ -159,6 +161,11 @@ sg_view look_moved_view(void);
 void look_shot_due(void);
 sg_sampler look_surface_sampler(void);
 
+/* Whether the ground is the field's, and inside the world's pass its drawing, in place of the terrain's. */
+bool look_field_on(void);
+void look_field_draw(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
+                     const LightCurve *curve);
+
 /* Inside the world's pass, before and after the terrain. */
 void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
                        const LightCurve *curve);
@@ -180,7 +187,7 @@ void look_forget_times(void);
 void look_report_times(void);
 
 /* The lab, for trying looks with no rebuild and no new visit: with MORK_LOOK_LAB=<dir> the client keeps its
-   visit and draws only what <dir>/ask asks, lines of `parts`, `tune`, `figures`, `wait <ms>`, `quit` and
+   visit and draws only what <dir>/ask asks, lines of `parts`, `tune`, `figures`, `field <options>`, `wait <ms>`, `quit` and
    `shot <png> <eye x y z> <target x y z>`; it takes the ask, reads the shaders again from
    MORK_LOOK_GLSL=<dir>, and writes <dir>/done once every shot is saved. */
 bool look_lab_on(void);

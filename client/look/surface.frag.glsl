@@ -1,5 +1,6 @@
 /* The terrain's surfaces under `facets`: a facet of the ground is one flat colour, and so is a built block
    but for what is worn into it, each with hard borders. */
+#ifndef FIELD
 flat in uvec4 v_ground;
 SPAN in vec4 v_air;
 /* The natural ground's drawn colour. `light` is v_light. Where the open sky alone lights it, as over nearly
@@ -18,6 +19,7 @@ vec3 look_ground_drawn(vec4 curve, vec4 fog, vec3 seen, vec3 light, float carrie
   float level = max(max(sky_lit(light.x), light.y), most);
   return look_fade(curve, fog, look_encoded(albedo * albedo * lit * look_open(light.z)), level, light.x, seen);
 }
+#endif
 #ifndef NATURAL
 /* A block's own shift of value and hue. */
 vec3 look_varied(vec3 c, uint h, float value, float hue) {
@@ -85,6 +87,7 @@ vec3 look_built(vec3 base, float layer, vec3 p, uint axis, vec3 out_of, float aw
   }
   return c;
 }
+#ifndef FIELD
 /* The terrain's drawn colour. `light` is v_light. */
 vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint face, vec3 light, float carried) {
   if (layer < 2.5) { return look_ground_drawn(curve, fog, seen, light, carried); }
@@ -105,4 +108,5 @@ vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint 
   float level = max(max(sky_lit(light.x), light.y), most);
   return look_fade(curve, fog, look_encoded(albedo * lit * open), level, light.x, seen);
 }
+#endif
 #endif

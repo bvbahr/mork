@@ -8,20 +8,20 @@ use super::rules::{Mark, Stuff};
 use super::shape::{Kind, Point, Shape, cross, dot, long, sub};
 use super::{Place, SIDES, add};
 
-const TURF: u8 = 0;
-const EARTH: u8 = 1;
-const ROCK: u8 = 2;
+pub(super) const TURF: u8 = 0;
+pub(super) const EARTH: u8 = 1;
+pub(super) const ROCK: u8 = 2;
 
 /// The study's numbers for the mood halfway between its two (halfway.tune).
-const TURF_LEVEL: f32 = 0.835;
-const EARTH_LEVEL: f32 = 0.735;
+pub(super) const TURF_LEVEL: f32 = 0.835;
+pub(super) const EARTH_LEVEL: f32 = 0.735;
 const BARE: f32 = 0.35;
 const CREST: f32 = 0.10;
 const PATCH_AT: f32 = 21.0;
 const DRY_FROM: f32 = 0.56;
 const LAND: usize = 22;
 
-fn hashed(mut x: u32) -> u32 {
+pub(super) fn hashed(mut x: u32) -> u32 {
     x ^= x >> 16;
     x = x.wrapping_mul(0x7feb_352d);
     x ^= x >> 15;
@@ -29,15 +29,15 @@ fn hashed(mut x: u32) -> u32 {
     x ^ x >> 16
 }
 
-fn hash_at(p: Place) -> u32 {
+pub(super) fn hash_at(p: Place) -> u32 {
     hashed(((p[0] & 511) as u32) + 512 * ((p[2] & 511) as u32) + 262_144 * ((p[1] & 4095) as u32))
 }
 
-fn unit(h: u32) -> f32 {
+pub(super) fn unit(h: u32) -> f32 {
     (h & 0xffff) as f32 / 65535.0
 }
 
-fn drift(x: f32, y: f32) -> f32 {
+pub(super) fn drift(x: f32, y: f32) -> f32 {
     let (bx, by) = (x.floor(), y.floor());
     let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
     let (fx, fy) = (smooth(x - bx), smooth(y - by));
@@ -54,7 +54,7 @@ pub struct Coat {
     pub by: [f32; 2],
 }
 
-fn tone_of(made: u8, pick: f32) -> u8 {
+pub(super) fn tone_of(made: u8, pick: f32) -> u8 {
     let (full, half) = match made {
         TURF => (DRY_FROM, DRY_FROM - 0.14),
         EARTH => (0.55, 0.42),

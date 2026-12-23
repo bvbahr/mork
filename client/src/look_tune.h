@@ -112,6 +112,8 @@ typedef enum TuneKind {
     X(night_cloud,   ENCODED, 0x151a22, 0x161c23)                                                                      \
     X(cloud_much,    NUMBER,  0.60,     0.80)                                                                          \
     X(cloud_from,    NUMBER,  0.12,     0.10)                                                                          \
+    /* The steepest ground that may be walked, in degrees, which colours the field's facets; 0 for none. */            \
+    X(walk,          NUMBER,  0,        0)                                                                             \
     /* The figures, tinted with the world. */                                                                          \
     X(figure_colour, NUMBER,  0.70,     0.50)                                                                          \
     X(figure_tint,   LINEAR,  0xfff4e2, 0xeef6ff)                                                                      \
