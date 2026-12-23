@@ -44,7 +44,7 @@ What is already true, and must stay true:
 - Budgets are D-CBCY4M2MH23FPM7A's, judged on the reference machine (D-RU5OXNOXJ2EKDEIZ), which builds nothing.
 - Measured runs go through budget.sh's gate and are void under load (D-V5L3RY3OGNJDL3DT).
 - Every test runs in its own process (D-LBWFFPODJ6TRMWGB).
-- The whole suite gets 151 s, judged on the measuring host (D-4DCUEZRCVRYPM5K4, D-P3OJF4OCK3VFPXCE).
+- The whole suite gets 158 s, judged on the measuring host (D-4DCUEZRCVRYPM5K4, D-P3OJF4OCK3VFPXCE).
 
 Resources: deploy, bundle-run, the harness's stamp, verdict and trial code, which this slice reuses rather than replaces.
 
