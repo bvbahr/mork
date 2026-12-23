@@ -45,24 +45,24 @@ pub(super) fn at(cell: &[i32; 8], place: [i32; 3]) -> i64 {
     (0..3).fold(i64::from(cell[0]) * i64::from(CELL), |sum, i| sum + i64::from(grows[i]) * i64::from(place[i]))
 }
 
-/// A bound of one of the three coordinates, and whether it is the one that moves.
-#[derive(Clone, Copy)]
-struct Bound {
-    at: i32,
-    moves: bool,
-}
-
 /// Neighbours in the tetrahedron's order that have to take one value, since each alone would take one out of order.
 #[derive(Clone, Copy)]
 struct Group {
     weight: i64,
-    low: Bound,
-    high: Bound,
+    low: i32,
+    high: i32,
 }
 
 impl Group {
-    fn best(self) -> Bound {
+    #[inline]
+    fn best(self) -> i32 {
         if self.weight > 0 { self.high } else { self.low }
+    }
+
+    /// With the next in order, whose bounds are no higher.
+    #[inline]
+    fn pooled(self, next: Self) -> Self {
+        Self { weight: self.weight + next.weight, low: self.low, high: next.high }
     }
 }
 
@@ -70,7 +70,8 @@ impl Group {
 pub(super) struct Greatest {
     /// The depth, times `CELL`.
     pub depth: i64,
-    /// How fast it grows as the moving side of the box moves out.
+    /// How fast it grows as the moving side of the box moves out. Where two bounds coincide it may count the other's
+    /// too: it only proposes a place to look.
     pub growth: i64,
 }
 
@@ -85,42 +86,50 @@ pub(super) fn greatest(
     clip: &Aabb,
     moving: Option<(usize, bool)>,
 ) -> Option<Greatest> {
-    let axes = axes(t);
-    let low = axes.map(|i| clip.low[i]);
-    let high = axes.map(|i| clip.high[i]);
-    if high[0] < low[1] || high[0] < low[2] || high[1] < low[2] {
+    let [a, b, c] = axes(t);
+    // Each coordinate's bounds, tightened by the order: none is over the one before it, nor under the one after.
+    let high_a = clip.high[a];
+    let high_b = clip.high[b].min(high_a);
+    let high_c = clip.high[c].min(high_b);
+    let low_c = clip.low[c];
+    let low_b = clip.low[b].max(low_c);
+    let low_a = clip.low[a].max(low_b);
+    if low_a > high_a || low_b > high_b || low_c > high_c {
         return None;
     }
-    let none = Bound { at: 0, moves: false };
-    let mut groups = [Group { weight: 0, low: none, high: none }; 3];
-    let mut n = 0;
-    for i in 0..3 {
-        let moves = |up: bool| moving == Some((axes[i], up));
-        groups[n] = Group {
-            weight: i64::from(gradient[axes[i]]),
-            low: Bound { at: low[i], moves: moves(false) },
-            high: Bound { at: high[i], moves: moves(true) },
-        };
-        n += 1;
-        while n > 1 && groups[n - 2].best().at < groups[n - 1].best().at {
-            n -= 1;
-            let next = groups[n];
-            let group = &mut groups[n - 1];
-            group.weight += next.weight;
-            if next.low.at >= group.low.at {
-                group.low = next.low;
-            }
-            if next.high.at < group.high.at {
-                group.high = next.high;
+    let group = |i: usize, low, high| Group { weight: i64::from(gradient[i]), low, high };
+    let (first, second, third) = (group(a, low_a, high_a), group(b, low_b, high_b), group(c, low_c, high_c));
+
+    let edge = moving.map(|(axis, up)| (if up { clip.high[axis] } else { clip.low[axis] }, up));
+    let mut out = Greatest { depth: i64::from(low_depth) * i64::from(CELL), growth: 0 };
+    let mut add = |group: Group| {
+        let best = group.best();
+        out.depth += group.weight * i64::from(best);
+        if edge.is_some_and(|(at, up)| best == at && (group.weight > 0) == up) {
+            out.growth += group.weight.abs();
+        }
+    };
+    if first.best() >= second.best() {
+        if second.best() >= third.best() {
+            add(first);
+            add(second);
+            add(third);
+        } else {
+            let rest = second.pooled(third);
+            if first.best() >= rest.best() {
+                add(first);
+                add(rest);
+            } else {
+                add(first.pooled(rest));
             }
         }
-    }
-    let mut out = Greatest { depth: i64::from(low_depth) * i64::from(CELL), growth: 0 };
-    for group in &groups[..n] {
-        let best = group.best();
-        out.depth += group.weight * i64::from(best.at);
-        if best.moves {
-            out.growth += group.weight.abs();
+    } else {
+        let start = first.pooled(second);
+        if start.best() >= third.best() {
+            add(start);
+            add(third);
+        } else {
+            add(start.pooled(third));
         }
     }
     Some(out)
