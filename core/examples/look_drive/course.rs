@@ -13,7 +13,8 @@
 //! - single and double precision that end more than half a metre apart on a course that both finish, or end it otherwise
 //! - a border between two colliders that moves the seat by more than 0.02 g beside the same line without one
 //! - other bits from the same input, or after a save
-//! - an allocation in a step once the drive is warm, or a step for 16 cars above 3 ms, a tenth of a tick
+//! - an allocation in a step once the drive is warm, or a whole tick for 16 cars above 3 ms, a tenth of its 33
+//!   (written before the timing as "a step", of which a tick has four: that was a slip, and a step alone would pass)
 
 use serde::Serialize;
 

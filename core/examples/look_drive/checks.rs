@@ -416,3 +416,117 @@ pub fn times(name: &str, ground: &Arc<Ground>, lines: &[Course], steps: u32) {
         say("the cars alone read and their columns built", few_reads);
     }
 }
+
+/// Where the time goes, by counting and by shares alone: for a loaded host, whose times say nothing.
+pub fn costs(name: &str, ground: &Arc<Ground>, lines: &[Course], steps: u32) {
+    let mut columns: Vec<_> = ground
+        .columns
+        .iter()
+        .map(|(at, column)| {
+            let took = (0..3)
+                .map(|_| {
+                    let from = Instant::now();
+                    black_box(collider(column));
+                    from.elapsed().as_secs_f64()
+                })
+                .fold(f64::MAX, f64::min);
+            // A wall stands upright to the bit; the natural ground's facets and steps are counted apart by their height.
+            let upright = |t: &&[u32; 3]| {
+                let [a, b, c] = t.map(|i| column.points[i as usize]);
+                let (u, v) = ([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k]));
+                let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+                n[1].abs() < 0.02 * (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt()
+            };
+            let heights = column.points.iter().map(|p| p[1]);
+            let tall = heights.clone().fold(f64::MIN, f64::max) - heights.fold(f64::MAX, f64::min);
+            let walls = column.triangles.iter().filter(upright).count();
+            (took, *at, column.triangles.len(), walls, tall)
+        })
+        .collect();
+    columns.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let middle = columns[columns.len() / 2].0;
+    println!("{name}: {} columns; the slowest hundredth, by how many times the middle one's time:", columns.len());
+    for (took, at, triangles, walls, tall) in &columns[..columns.len() / 100] {
+        let (x, z) = (at.0 * 8, at.1 * 8);
+        println!(
+            "  {:.0} times at {x} {z}: {triangles} triangles, {walls} of them upright, {tall:.0} m high",
+            took / middle
+        );
+    }
+    let bare: Vec<_> = columns.iter().filter(|c| c.4 < 25.0 && c.3 * 5 < c.2).collect();
+    println!(
+        "  of the {} columns with few walls, under 25 m high, the slowest: {:.0} times with {} triangles",
+        bare.len(),
+        bare[0].0 / middle,
+        bare[0].2
+    );
+
+    // The same cars with their rims, without them, and without their hulls, step about, for the shares of a step.
+    let mut fleets = [0, 1, 2].map(|_| Fleet::new(ground, lines, 16, steps));
+    for (i, fleet) in fleets.iter_mut().enumerate() {
+        for car in 0..fleet.sim.cars.len() {
+            let (hull, hubs) = (fleet.sim.cars[car].hull, fleet.sim.cars[car].hubs);
+            let off = [&[][..], &hubs, &hull][i];
+            for &part in off {
+                fleet.sim.world.colliders[part].set_enabled(false);
+            }
+        }
+    }
+    let mut took: [Vec<f64>; 3] = Default::default();
+    // By rim and hull: pairs looked at, triangles in them, those that touch, and pairs whose wheel bears meanwhile.
+    let mut counts = [[0usize; 4]; 2];
+    let mut seen = 0;
+    for tick in 0..360 {
+        for (i, fleet) in fleets.iter_mut().enumerate() {
+            fleet.steer();
+            fleet.sim.follow();
+            for _ in 0..steps {
+                fleet.sim.push();
+                let from = Instant::now();
+                fleet.sim.world.step();
+                if tick >= 60 {
+                    took[i].push(from.elapsed().as_secs_f64());
+                }
+                fleet.sim.tell();
+                if i > 0 || tick < 60 {
+                    continue;
+                }
+                seen += 1;
+                for car in &fleet.sim.cars {
+                    for (rim, part) in
+                        car.hull.iter().map(|h| (None, h)).chain(car.hubs.iter().enumerate().map(|(k, h)| (Some(k), h)))
+                    {
+                        let of = &mut counts[usize::from(rim.is_none())];
+                        for pair in fleet.sim.world.contact_pairs_with(*part) {
+                            of[0] += 1;
+                            of[1] += pair.manifolds().len();
+                            of[2] += pair.manifolds().iter().filter(|m| !m.data.solver_contacts.is_empty()).count();
+                            of[3] += usize::from(rim.is_some_and(|k| car.wheels[k].on));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let each = |n: usize| n as f64 / seen as f64 / fleets[0].sim.cars.len() as f64;
+    for (what, [pairs, manifolds, touching, bears]) in ["rims", "hull"].iter().zip(counts) {
+        println!(
+            "  {what}, a car and step: {:.2} pairs, {:.1} triangles in them, {:.2} of these give the solver a contact; \
+             in {:.2} pairs the wheel bears",
+            each(pairs),
+            each(manifolds),
+            each(touching),
+            each(bears)
+        );
+    }
+    let median = |v: &mut Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let [whole, rimless, hullless] = took.each_mut().map(median);
+    println!(
+        "  Rapier's step without the rims: {:.0} % of the whole; without the hull: {:.0} %",
+        100.0 * rimless / whole,
+        100.0 * hullless / whole
+    );
+}

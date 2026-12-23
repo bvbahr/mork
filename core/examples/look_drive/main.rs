@@ -182,7 +182,12 @@ fn main() {
         // One drive told tick by tick: the ground, the course and the speed, as `courses` names them.
         "one" => {
             let ground = read(&folder, word(1));
-            let Some(course) = course::courses().into_iter().find(|c| c.name == word(2)) else {
+            let facets = read(&folder, "facets");
+            let all = course::courses()
+                .into_iter()
+                .chain(course::rides(&facets, 200, 22.0))
+                .chain(course::climbs(&facets, 600).into_iter().map(|(_, c)| c));
+            let Some(course) = all.into_iter().find(|c| c.name == word(2)) else {
                 return eprintln!("no such course");
             };
             let way = Way { steps: steps(4), frames: true, ..Way::default() };
@@ -263,6 +268,12 @@ fn main() {
             println!("in double precision:");
             double::checks::times("calm", &read(&folder, "calm"), &lines, steps(1));
         }
+        "costs" => {
+            let lines = course::rides(&read(&folder, "facets"), 200, 22.0);
+            for name in ["calm", "facets"] {
+                single::checks::costs(name, &read(&folder, name), &lines, steps(1));
+            }
+        }
         // The lone block from several run-ups and a little to either side, to find a start from which it is met.
         "blocks" => {
             let mut drives = Vec::new();
@@ -299,7 +310,7 @@ fn main() {
             say(&all(&drives, word(1) == "double", Way { steps: steps(2), ..Way::default() }));
         }
         _ => eprintln!(
-            "bake | bake-edits | seams | ways <single|double> <steps> | edits | saves | allocations | time, these <steps> | field <name> <push> <bumps>|leaning [ramps] | map <ground> | one <ground> <course> <m/s> <steps> | \
+            "bake | bake-edits | seams | ways <single|double> <steps> | edits | saves | allocations | time | costs, these <steps> | field <name> <push> <bumps>|leaning [ramps] | map <ground> | one <ground> <course> <m/s> <steps> | \
              flat <single|double> <steps> | courses | rides | climbs, these <single|double> <steps> [<ground>...]"
         ),
     }
