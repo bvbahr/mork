@@ -1,9 +1,9 @@
 uniform vec4 fog;
 uniform vec4 curve;
-in vec3 v_seen;
-in vec3 v_normal;
-in vec4 v_colour;
-in vec3 v_rest;
+SPAN in vec3 v_seen;
+SPAN in vec3 v_normal;
+SPAN in vec4 v_colour;
+SPAN in vec3 v_rest;
 out vec4 frag;
 void main() {
   vec3 n = look_flat_normal(v_seen);

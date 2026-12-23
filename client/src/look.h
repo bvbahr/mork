@@ -53,6 +53,12 @@ typedef enum LookPart {
     LOOK_COLD_BLEAK,
     /* The ground near the study's torch lit by the way it faces it. */
     LOOK_TORCH_FACING,
+    /* The world drawn at 4 samples a pixel, and resolved before bloom and tone. */
+    LOOK_MSAA,
+    /* A pass over the finished picture that smooths its edges (client/look/edges.frag.glsl). */
+    LOOK_SMOOTH_EDGES,
+    /* For measuring: `facets` with the ground's back faces culled, as a mesh with no folds would have them. */
+    LOOK_ONE_SIDED,
     LOOK_PARTS,
 } LookPart;
 
@@ -99,6 +105,12 @@ const char *look_terrain_fs(void);
 /* Whether any part is on. */
 bool look_on(void);
 bool look_has(LookPart part);
+/* The samples a pixel of the world's target and of every pipeline that draws to it, the same all run long. */
+int look_samples(void);
+/* The version line of a shader that draws in the world pass, and SPAN, which goes before what its stages
+   hand on by place: at several samples a pixel it is read inside the face, as a face that covers no pixel's
+   middle would else be lit from past its edge. */
+const char *look_glsl_version(void);
 
 /* The layer of the surface texture for a block of `colour`, sRGB. */
 float look_layer(const float colour[4]);

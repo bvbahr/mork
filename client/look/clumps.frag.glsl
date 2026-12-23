@@ -1,7 +1,7 @@
 uniform vec4 fog;
 uniform vec4 curve;
-in vec3 v_seen;
-in vec3 v_rest;
+SPAN in vec3 v_seen;
+SPAN in vec3 v_rest;
 flat in vec3 v_colour;
 flat in vec3 v_ground;
 flat in float v_sky;

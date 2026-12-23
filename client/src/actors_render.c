@@ -6,6 +6,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "look.h"
 #include "world_target.h"
 
 #define GLSL_TEXT(x) #x
@@ -250,7 +251,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
         .color_count = check.on ? 2 : 1,
         .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
-        .sample_count = 1,
+        .sample_count = look_samples(),
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = "actor pipeline",

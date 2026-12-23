@@ -3,9 +3,9 @@
 layout(std430, binding = 7) readonly buffer Moved { uint look_moved[]; };
 const uint MOVED_WORDS = 5u;
 /* The place before the push, from the eye in metres, which shadows are read at. */
-out vec3 v_rest;
+SPAN out vec3 v_rest;
 /* The voxel surface's own point, which a built block's pattern is laid by. */
-out vec3 v_cell;
+SPAN out vec3 v_cell;
 /* The facet's hash and what it is made of (0 turf, 1 earth, 2 rock, 3 dust), and its middle. */
 flat out uvec2 v_facet;
 flat out vec3 v_centre;

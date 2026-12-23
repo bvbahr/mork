@@ -21,6 +21,13 @@ typedef struct WorldTarget {
     sg_view colour_texture;
     sg_sampler sampler;
     sg_pipeline blit;
+    /* With the look study's `msaa`, what the world is drawn to at several samples a pixel, and resolved to
+       `colour` as its pass ends; else none. */
+    sg_image many_colour;
+    sg_image many_depth;
+    sg_view many_colour_attachment;
+    sg_view many_depth_attachment;
+    sg_view resolve_attachment;
     /* In a check run, the second colour the world's pipelines write (light_check.h); else none. */
     sg_image check;
     sg_view check_attachment;

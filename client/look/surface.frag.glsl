@@ -1,7 +1,7 @@
 /* The terrain's surfaces under `facets`: a facet of the ground is one flat colour, and so is a built block
    but for what is worn into it, each with hard borders. */
-in vec3 v_rest;
-in vec3 v_cell;
+SPAN in vec3 v_rest;
+SPAN in vec3 v_cell;
 flat in uvec2 v_facet;
 flat in vec3 v_centre;
 flat in vec3 v_plane;

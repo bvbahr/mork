@@ -69,10 +69,10 @@ static const char *const TERRAIN_VS =
     "uniform ivec4 eye_chunk;\n"
     "uniform vec4 eye_offset;\n"
     /* The corner's sky light, block light and ambient occlusion. */
-    "out vec3 v_light;\n"
+    "SPAN out vec3 v_light;\n"
     /* Relative to the camera, which with the camera's offset in its chunk is the world voxel's place:
        no varying more (L-Q3SNOLQFDSZW5XB5). */
-    "out vec3 v_seen;\n"
+    "SPAN out vec3 v_seen;\n"
     /* The block, above it the steps coarser than every voxel the quad was meshed at, and above those
        a ladder's RUNGS_ALONG_Z, so that no varying is added. */
     "flat out uint v_block;\n"
@@ -80,7 +80,7 @@ static const char *const TERRAIN_VS =
     "#ifdef LOOK\n"
     "LOOK_HERE\n"
     "#ifndef FACETS\n"
-    "out vec3 v_normal;\n"
+    "SPAN out vec3 v_normal;\n"
     /* Whether the quad is the riser of a step no higher than its cell. */
     "flat out uint v_riser;\n"
     "#endif\n"
@@ -205,8 +205,8 @@ static const char *const TERRAIN_VS =
    rebuilt from `v_seen` and the camera's offset, and the quad's step rides in `v_block`'s high bits,
    so no varying is added. */
 static const char *const TERRAIN_FS_HEAD =
-    "in vec3 v_light;\n"
-    "in vec3 v_seen;\n"
+    "SPAN in vec3 v_light;\n"
+    "SPAN in vec3 v_seen;\n"
     "flat in uint v_block;\n"
     "flat in uint v_face;\n"
     "const uint KINDS = " GLSL_VALUE(MORK_BLOCK_KINDS) "u;\n"
@@ -256,7 +256,7 @@ static const char *const TERRAIN_FS =
     "#ifdef LOOK\n"
     "LOOK_HERE\n"
     "#ifndef FACETS\n"
-    "in vec3 v_normal;\n"
+    "SPAN in vec3 v_normal;\n"
     "flat in uint v_riser;\n"
     "#endif\n"
     "#endif\n"
@@ -407,11 +407,11 @@ typedef struct TerrainPlacement {
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
 constexpr size_t TERRAIN_SOURCE_CAPACITY = 131072;
 
-/* `source` after the version line and, for the ladders' pipeline, LADDERS' definition, written into
+/* `source` after the version line, which says what SPAN is, and, for the ladders' pipeline, LADDERS' definition, written into
    `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
 static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
 {
-    int written = snprintf(out, capacity, "#version 430\n%s%s%s%s", look_on() ? "#define LOOK\n" : "",
+    int written = snprintf(out, capacity, "%s%s%s%s%s", look_glsl_version(), look_on() ? "#define LOOK\n" : "",
                            look_has(LOOK_FACETS) ? "#define FACETS\n" : "",
                            ladders ? "#define LADDERS\n" : "", source);
     if (written < 0 || (size_t)written >= capacity) {
@@ -546,7 +546,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         .color_count = check.on ? 2 : 1,
         .colors = { [0].pixel_format = WORLD_COLOUR_FORMAT, [1].pixel_format = LIGHT_CHECK_FORMAT },
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
-        .sample_count = 1,
+        .sample_count = look_samples(),
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,

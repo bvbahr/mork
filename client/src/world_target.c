@@ -47,13 +47,48 @@ bool world_target_supported(void)
     return sg_query_backend() == SG_BACKEND_GLCORE;
 }
 
+/* The target's own at several samples a pixel. */
+static bool make_many(WorldTarget *target, bool checked)
+{
+    if (checked) {
+        fprintf(stderr, "world: the light check reads no target of several samples\n");
+        return false;
+    }
+    sg_image_desc colour = {
+        .usage.color_attachment = true,
+        .width = target->width,
+        .height = target->height,
+        .sample_count = look_samples(),
+        .pixel_format = WORLD_COLOUR_FORMAT,
+        .label = "world colour, many samples",
+    };
+    sg_image_desc depth = colour;
+    depth.usage = (sg_image_usage){ .depth_stencil_attachment = true };
+    depth.pixel_format = WORLD_DEPTH_FORMAT;
+    depth.label = "world depth, many samples";
+    target->many_colour = sg_make_image(&colour);
+    target->many_depth = sg_make_image(&depth);
+    target->many_colour_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = target->many_colour });
+    target->many_depth_attachment =
+        sg_make_view(&(sg_view_desc){ .depth_stencil_attachment.image = target->many_depth });
+    target->resolve_attachment = sg_make_view(&(sg_view_desc){ .resolve_attachment.image = target->colour });
+    if (sg_query_view_state(target->many_colour_attachment) != SG_RESOURCESTATE_VALID
+        || sg_query_view_state(target->many_depth_attachment) != SG_RESOURCESTATE_VALID
+        || sg_query_view_state(target->resolve_attachment) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "world: the GPU refused the %dx%d target of %d samples\n", target->width, target->height,
+                look_samples());
+        return false;
+    }
+    return true;
+}
+
 bool world_target_init(WorldTarget *target, int width, int height, bool checked)
 {
     memset(target, 0, sizeof *target);
     target->width = width;
     target->height = height;
     target->colour = sg_make_image(&(sg_image_desc){
-        .usage.color_attachment = true,
+        .usage = { .color_attachment = true, .resolve_attachment = look_samples() > 1 },
         .width = width,
         .height = height,
         .pixel_format = WORLD_COLOUR_FORMAT,
@@ -82,6 +117,9 @@ bool world_target_init(WorldTarget *target, int width, int height, bool checked)
         fprintf(stderr, "world: the GPU refused the %dx%d target or its blit\n", width, height);
         return false;
     }
+    if (look_samples() > 1 && !make_many(target, checked)) {
+        return false;
+    }
     if (checked) {
         target->check = sg_make_image(&(sg_image_desc){
             .usage.color_attachment = true,
@@ -102,15 +140,21 @@ bool world_target_init(WorldTarget *target, int width, int height, bool checked)
 
 void world_target_begin(const WorldTarget *target, sg_color sky)
 {
+    bool many = target->resolve_attachment.id != SG_INVALID_ID;
     sg_begin_pass(&(sg_pass){
         .action = {
-            .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = sky },
+            .colors[0] = {
+                .load_action = SG_LOADACTION_CLEAR,
+                .store_action = many ? SG_STOREACTION_DONTCARE : SG_STOREACTION_STORE,
+                .clear_value = sky,
+            },
             .colors[1] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { LIGHT_CHECK_NOTHING, 0, 0, 0 } },
             .depth = { .load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f },
         },
         .attachments = {
-            .colors = { target->colour_attachment, target->check_attachment },
-            .depth_stencil = target->depth_attachment,
+            .colors = { many ? target->many_colour_attachment : target->colour_attachment, target->check_attachment },
+            .resolves[0] = target->resolve_attachment,
+            .depth_stencil = many ? target->many_depth_attachment : target->depth_attachment,
         },
         .label = "world pass",
     });

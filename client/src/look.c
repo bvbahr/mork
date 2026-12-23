@@ -79,7 +79,8 @@ static const char *const NAMES[LOOK_PARTS] = {
     [LOOK_GRASS] = "grass",   [LOOK_ACTOR] = "actor", [LOOK_WARM] = "warm",       [LOOK_COARSE_LIT] = "coarse-lit",
     [LOOK_COARSE_EASED] = "coarse-eased", [LOOK_TREES] = "trees",   [LOOK_MUTED] = "muted",
     [LOOK_FACETS] = "facets", [LOOK_TUFTS] = "tufts", [LOOK_WARM_WORN] = "warm-worn", [LOOK_COLD_BLEAK] = "cold-bleak",
-    [LOOK_TORCH_FACING] = "torch-facing",
+    [LOOK_TORCH_FACING] = "torch-facing", [LOOK_MSAA] = "msaa", [LOOK_SMOOTH_EDGES] = "smooth-edges",
+    [LOOK_ONE_SIDED] = "one-sided",
 };
 
 static struct {
@@ -141,6 +142,11 @@ static struct {
     sg_pipeline bright;
     sg_pipeline blur;
     sg_pipeline compose;
+    /* `smooth-edges`: its picture, which takes the place of all before it. */
+    sg_pipeline edges;
+    sg_image smoothed;
+    sg_view smoothed_attachment;
+    sg_view smoothed_texture;
 } look;
 
 #define LOOK_COMMON(binding)                                                                                           \
@@ -316,9 +322,9 @@ static const char *const GRASS_VS =
     "uniform mat4 view_proj;\n"
     "uniform vec4 place;\n"
     "uniform vec4 pose;\n"
-    "out vec3 v_seen;\n"
-    "out vec3 v_normal;\n"
-    "out vec2 v_blade;\n"
+    "SPAN out vec3 v_seen;\n"
+    "SPAN out vec3 v_normal;\n"
+    "SPAN out vec2 v_blade;\n"
     "uint hashed(uint x) { x ^= x >> 16; x *= 0x7feb352du; x ^= x >> 15; x *= 0x846ca68bu; return x ^ (x >> 16); }\n"
     "float unit(uint h) { return float(h & 65535u) / 65535.0; }\n"
     "float patchy(vec2 p) {\n"
@@ -365,9 +371,9 @@ static const char *const GRASS_VS =
 
 static const char *const GRASS_FS = "uniform vec4 fog;\n"
                                     "uniform vec4 curve;\n"
-                                    "in vec3 v_seen;\n"
-                                    "in vec3 v_normal;\n"
-                                    "in vec2 v_blade;\n"
+                                    "SPAN in vec3 v_seen;\n"
+                                    "SPAN in vec3 v_normal;\n"
+                                    "SPAN in vec2 v_blade;\n"
                                     "out vec4 frag;\n"
                                     "void main() {\n"
                                     "  vec3 p = v_seen * 2.0 + look_eye.xyz;\n"
@@ -391,10 +397,10 @@ static const char *const FIGURE_VS =
     "layout(location = 1) in vec3 normal;\n"
     "layout(location = 2) in vec4 colour;\n"
     "layout(location = 3) in vec4 bones;\n"
-    "out vec3 v_seen;\n"
-    "out vec3 v_normal;\n"
-    "out vec4 v_colour;\n"
-    "out vec3 v_rest;\n"
+    "SPAN out vec3 v_seen;\n"
+    "SPAN out vec3 v_normal;\n"
+    "SPAN out vec4 v_colour;\n"
+    "SPAN out vec3 v_rest;\n"
     "vec4 row(float bone, int k) { return texelFetch(poses, ivec2(int(bone) * 3 + k, int(pose.x)), 0); }\n"
     "void main() {\n"
     "  vec4 r[3];\n"
@@ -414,10 +420,10 @@ static const char *const FIGURE_VS =
 static const char *const FIGURE_FS =
     "uniform vec4 fog;\n"
     "uniform vec4 curve;\n"
-    "in vec3 v_seen;\n"
-    "in vec3 v_normal;\n"
-    "in vec4 v_colour;\n"
-    "in vec3 v_rest;\n"
+    "SPAN in vec3 v_seen;\n"
+    "SPAN in vec3 v_normal;\n"
+    "SPAN in vec4 v_colour;\n"
+    "SPAN in vec3 v_rest;\n"
     "out vec4 frag;\n"
     "void main() {\n"
     "  vec3 n = normalize(v_normal);\n"
@@ -495,7 +501,7 @@ enum { SOURCE_BYTES = 65536 };
 
 /* The GLSL of the parts under `facets` (client/look), or as MORK_LOOK_GLSL's folder holds it now. A
    compiler without #embed, which only checks this file, leaves the texts empty. */
-enum { COMMON_GLSL, AIR_FRAG, SURFACE_FRAG, FACETS_VERT, SKY_FRAG, CLUMPS_VERT, CLUMPS_FRAG, FIGURE_FRAG, COMPOSE_FRAG, GLSL_FILES };
+enum { COMMON_GLSL, AIR_FRAG, SURFACE_FRAG, FACETS_VERT, SKY_FRAG, CLUMPS_VERT, CLUMPS_FRAG, FIGURE_FRAG, COMPOSE_FRAG, EDGES_FRAG, GLSL_FILES };
 
 static const char *look_glsl(int which)
 {
@@ -553,6 +559,12 @@ static const char *look_glsl(int which)
         ,
 #endif
         0 };
+    static const char EDGES_TEXT[] = {
+#ifdef __has_embed
+#embed "../look/edges.frag.glsl"
+        ,
+#endif
+        0 };
     static const struct {
         const char *name, *text;
     } FILES[GLSL_FILES] = {
@@ -560,7 +572,7 @@ static const char *look_glsl(int which)
         [SURFACE_FRAG] = { "surface.frag.glsl", SURFACE_TEXT }, [FACETS_VERT] = { "facets.vert.glsl", FACETS_TEXT },
         [SKY_FRAG] = { "sky.frag.glsl", SKY_TEXT_ },          [CLUMPS_VERT] = { "clumps.vert.glsl", CLUMPS_VS_TEXT },
         [CLUMPS_FRAG] = { "clumps.frag.glsl", CLUMPS_FS_TEXT }, [FIGURE_FRAG] = { "figure.frag.glsl", FIGURE_TEXT },
-        [COMPOSE_FRAG] = { "compose.frag.glsl", COMPOSE_TEXT },
+        [COMPOSE_FRAG] = { "compose.frag.glsl", COMPOSE_TEXT }, [EDGES_FRAG] = { "edges.frag.glsl", EDGES_TEXT },
     };
     const char *dir = getenv("MORK_LOOK_GLSL");
     if (dir == nullptr) {
@@ -614,6 +626,20 @@ bool look_on(void)
 bool look_has(LookPart part)
 {
     return look_on() && look.parts[part];
+}
+
+int look_samples(void)
+{
+    static int samples;
+    if (samples == 0) {
+        samples = look_has(LOOK_MSAA) ? 4 : 1;
+    }
+    return samples;
+}
+
+const char *look_glsl_version(void)
+{
+    return look_samples() > 1 ? "#version 430\n#define SPAN centroid\n" : "#version 430\n#define SPAN\n";
 }
 
 float look_layer(const float colour[4])
@@ -916,15 +942,16 @@ static bool make_world_pipelines(void)
     };
     look.sky = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = sg_make_shader(&sky),
+        .sample_count = look_samples(),
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL },
         .label = "look sky pipeline",
     });
-    const char *vs = facets ? SOURCE(vertex, "#version 430\n#define CLUMP_CELLS " VALUE(CLUMP_CELLS) "\n", FACETS_VS,
+    const char *vs = facets ? SOURCE(vertex, look_glsl_version(), "#define CLUMP_CELLS " VALUE(CLUMP_CELLS) "\n", FACETS_VS,
                                      look_glsl(CLUMPS_VERT))
-                            : SOURCE(vertex, "#version 430\n", LOOK_VS_GLSL, GRASS_VS);
-    fs = facets ? SOURCE(fragment, "#version 430\n", SKY_GLSL, FACETS_FS, look_glsl(CLUMPS_FRAG))
-                : SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, GRASS_FS);
+                            : SOURCE(vertex, look_glsl_version(), LOOK_VS_GLSL, GRASS_VS);
+    fs = facets ? SOURCE(fragment, look_glsl_version(), SKY_GLSL, FACETS_FS, look_glsl(CLUMPS_FRAG))
+                : SOURCE(fragment, look_glsl_version(), SKY_GLSL, LOOK_FS_GLSL, GRASS_FS);
     if (vs == nullptr || fs == nullptr) {
         return false;
     }
@@ -950,13 +977,14 @@ static bool make_world_pipelines(void)
     };
     look.grass = sg_make_pipeline(&(sg_pipeline_desc){
         .shader = sg_make_shader(&grass),
+        .sample_count = look_samples(),
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .label = "look grass pipeline",
     });
-    vs = SOURCE(vertex, "#version 430\n", FIGURE_VS);
-    fs = facets ? SOURCE(fragment, "#version 430\n", SKY_GLSL, FACETS_FS, look_glsl(FIGURE_FRAG))
-                : SOURCE(fragment, "#version 430\n", SKY_GLSL, LOOK_FS_GLSL, FIGURE_FS);
+    vs = SOURCE(vertex, look_glsl_version(), FIGURE_VS);
+    fs = facets ? SOURCE(fragment, look_glsl_version(), SKY_GLSL, FACETS_FS, look_glsl(FIGURE_FRAG))
+                : SOURCE(fragment, look_glsl_version(), SKY_GLSL, LOOK_FS_GLSL, FIGURE_FS);
     if (vs == nullptr || fs == nullptr) {
         return false;
     }
@@ -999,6 +1027,7 @@ static bool make_world_pipelines(void)
             [2] = { .offset = offsetof(FigureVertex, colour), .format = SG_VERTEXFORMAT_FLOAT4 },
             [3] = { .offset = offsetof(FigureVertex, bones), .format = SG_VERTEXFORMAT_FLOAT4 },
         },
+        .sample_count = look_samples(),
         .colors[0].pixel_format = WORLD_COLOUR_FORMAT,
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS_EQUAL, .write_enabled = true },
         .cull_mode = SG_CULLMODE_BACK,
@@ -1054,6 +1083,13 @@ static sg_pipeline make_compose(void)
     return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 2, WORLD_COLOUR_FORMAT, "look compose");
 }
 
+static sg_pipeline make_edges(void)
+{
+    static char source[SOURCE_BYTES];
+    const char *fragment = SOURCE(source, "#version 430\n", look_glsl(EDGES_FRAG));
+    return fragment == nullptr ? (sg_pipeline){} : make_post(fragment, 1, WORLD_COLOUR_FORMAT, "look edges");
+}
+
 static sg_image make_target(int width, int height, sg_pixel_format format, const char *label)
 {
     return sg_make_image(&(sg_image_desc){
@@ -1078,7 +1114,12 @@ static bool make_post_passes(int width, int height)
     look.bright = make_post(BRIGHT_FS, 1, SG_PIXELFORMAT_RGBA16F, "look bright");
     look.blur = make_post(BLUR_FS, 1, SG_PIXELFORMAT_RGBA16F, "look blur");
     look.compose = make_compose();
-    return sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
+    look.edges = make_edges();
+    look.smoothed = make_target(width, height, WORLD_COLOUR_FORMAT, "look smoothed");
+    look.smoothed_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = look.smoothed });
+    look.smoothed_texture = sg_make_view(&(sg_view_desc){ .texture.image = look.smoothed });
+    return sg_query_pipeline_state(look.edges) == SG_RESOURCESTATE_VALID
+        && sg_query_pipeline_state(look.bright) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.blur) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.compose) == SG_RESOURCESTATE_VALID;
 }
@@ -1833,11 +1874,8 @@ static void post_pass(sg_pipeline pipeline, sg_view to, sg_view from, sg_view gl
     sg_end_pass();
 }
 
-void look_post(const WorldTarget *target)
+static void tone_world(const WorldTarget *target)
 {
-    if (!look_has(LOOK_BLOOM) && !look_has(LOOK_TONE)) {
-        return;
-    }
     if (look.parts[LOOK_BLOOM]) {
         float across = 4.0f / (float)target->width, down = 4.0f / (float)target->height;
         post_pass(look.bright, look.glow_attachment[0], target->colour_texture, (sg_view){}, nullptr, false);
@@ -1853,13 +1891,31 @@ void look_post(const WorldTarget *target)
               (float[4]){ look.parts[LOOK_BLOOM], look.parts[LOOK_TONE], 0, 0 }, true);
 }
 
+void look_post(const WorldTarget *target)
+{
+    bool toned = look_has(LOOK_BLOOM) || look_has(LOOK_TONE);
+    if (toned) {
+        tone_world(target);
+    }
+    if (look_has(LOOK_SMOOTH_EDGES)) {
+        post_pass(look.edges, look.smoothed_attachment, toned ? look.shown_texture : target->colour_texture, (sg_view){},
+                  (float[4]){ 1.0f / (float)target->width, 1.0f / (float)target->height, 0, 0 }, false);
+    }
+}
+
 sg_image look_shown(const WorldTarget *target)
 {
+    if (look_has(LOOK_SMOOTH_EDGES)) {
+        return look.smoothed;
+    }
     return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown : target->colour;
 }
 
 sg_view look_shown_texture(const WorldTarget *target)
 {
+    if (look_has(LOOK_SMOOTH_EDGES)) {
+        return look.smoothed_texture;
+    }
     return look_has(LOOK_BLOOM) || look_has(LOOK_TONE) ? look.shown_texture : target->colour_texture;
 }
 
@@ -1943,7 +1999,7 @@ static bool lab_take(bool *quit)
 /* The study's pipelines anew, from the shaders as they are now. */
 static void remake(void)
 {
-    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose };
+    const sg_pipeline old[] = { look.sky, look.grass, look.figures, look.compose, look.edges };
     for (size_t i = 0; i < sizeof old / sizeof *old; i++) {
         sg_destroy_shader(sg_query_pipeline_desc(old[i]).shader);
         sg_destroy_pipeline(old[i]);
@@ -1952,6 +2008,7 @@ static void remake(void)
         fprintf(stderr, "look: a shader of the lab's does not build\n");
     }
     look.compose = make_compose();
+    look.edges = make_edges();
     look.built = false;
     look.facets_ms = 0;
 }
