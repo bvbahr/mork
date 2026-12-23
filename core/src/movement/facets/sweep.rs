@@ -192,28 +192,34 @@ impl Way {
         if far < length && !reaches(far) {
             return;
         }
-        // The greatest depth is concave in the way gone, so its tangents lead to where it passes nothing from below.
-        // What they find is proved by the two places beside it; the halves are for where they fail.
-        let mut gone = far;
-        for _ in 0..TANGENTS {
-            let part = entered(gone);
-            let Some(found) = greatest(ground.low_depth, ground.grows, ground.t, &part, Some((a, up))) else { break };
-            if found.growth == 0 {
-                break;
-            }
-            let next = i64::from(gone) + (-found.depth).div_euclid(found.growth);
-            #[allow(clippy::cast_possible_truncation, reason = "clamped to an i32")]
-            let next = next.clamp(0, i64::from(far)) as i32;
-            if next == gone {
-                break;
-            }
-            gone = next;
-        }
         let (mut clear, mut hit) = (0, far);
-        if gone < hit && !reaches(gone) {
-            clear = gone;
-            if reaches(gone + 1) {
-                hit = gone + 1;
+        // More than half the contacts a walk finds are with what the body rests on, or moves up, which one place says.
+        if reaches(1) {
+            hit = 1;
+        } else {
+            // The greatest depth is concave in the way gone, so its tangents lead to where it passes nothing from
+            // below. What they find is proved by the two places beside it; the halves are for where they fail.
+            let mut gone = far;
+            for _ in 0..TANGENTS {
+                let part = entered(gone);
+                let found = greatest(ground.low_depth, ground.grows, ground.t, &part, Some((a, up)));
+                let Some(found) = found else { break };
+                if found.growth == 0 {
+                    break;
+                }
+                let next = i64::from(gone) + (-found.depth).div_euclid(found.growth);
+                #[allow(clippy::cast_possible_truncation, reason = "clamped to an i32")]
+                let next = next.clamp(0, i64::from(far)) as i32;
+                if next == gone {
+                    break;
+                }
+                gone = next;
+            }
+            if gone < hit && !reaches(gone) {
+                clear = gone;
+                if reaches(gone + 1) {
+                    hit = gone + 1;
+                }
             }
         }
         while hit - clear > 1 {

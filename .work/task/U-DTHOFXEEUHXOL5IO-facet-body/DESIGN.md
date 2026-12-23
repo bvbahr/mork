@@ -277,6 +277,7 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Gather each cell once a step | most chunk lookups: some 30 visits become 4 to 12 | a fixed array on the stack, bounded by section 7 | step 1, from the start |
 | A flag for each cell: all solid, all empty, mixed, marked | the nodes and tetrahedra of most cells, and the feeling for a step where nothing near is built or dug | 16 bytes a chunk, and a marked bit | step 1, from the start |
 | Find the contact by the depth's tangents, not by halving | up to 20 evaluations a contact; the result is the same, as the two places beside it are checked | a division | step 1, from the start |
+| Ask one unit on before the tangents | about a twentieth of a sweep: over half the contacts are with what the body rests on or moves up | an evaluation more for any other contact | step 1, kept |
 | In a marked cell, ask the whole cell before its voxels | much of what edits add: 2.5 times the tetrahedra | one more test for each such cell | step 1, if the sweep is over its bound; not tried |
 | Pool the greatest depth's three coordinates without a loop | about a tenth of a sweep | one branch for each way the three can pool | step 1, kept |
 | Answer the jump out of the step's own walk | up to half of a hunter's sweeps | the two become one function | first in step 3; not tried |
