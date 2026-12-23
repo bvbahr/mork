@@ -12,15 +12,13 @@ success_criteria:
 # task/told-detail
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+The text a client keeps for its player never stands where the text for the server is read.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the two texts of a decline or a failure, in the core and the C API
+Out: tracking whether a decline reached the server
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
-
 ### Origin
 Promoted from backlog: B-DLVVFQESMI7P42IK The shared decline keeps the player's text and the server's text apart to the end
 
@@ -37,11 +35,12 @@ A client that declines a join sends the server a text without anything of the pl
 
 
 ## Next
-A coder works on task/told-detail, from main; then its review and merge.
+Built and verified on task/told-detail, 464755bf. It waits for its turn: main in, CI and the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Built at 72504ba5 and its fix round dc15f9e0, 5eb0a11b and 464755bf: a decline keeps the text it sends apart from the one it logs, and a new join starts with neither. Each fault put back fails a test, but for the clear at the content stage, which has no test of its own. check, analysis and the suite pass (2154). The first review found 3; the verification of the fixes is briefs/told-detail-verify-result.md on the shelf.
+- The verification left one finding, called medium: after a send that failed, told_detail holds what was meant for the server. Its one reader outside tests is the code that sends the decline (core/src/net/client.rs, at Command::DeclineJoin), before the send, and the text holds nothing local, so it costs nobody anything: a nit, let go by the lead.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
