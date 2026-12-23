@@ -16,6 +16,7 @@ int main(void)
     mouse_checks();
     press_hold_checks();
     walk_checks();
+    dig_checks();
     terrain_cull_checks();
     actors_cull_checks();
     actors_scene_checks();
@@ -25,6 +26,7 @@ int main(void)
     gl_needs_checks();
     budget_checks();
     sky_checks();
+    block_mark_checks();
     gpu_errors_checks();
     visit_checks();
     return check_summary("unit-test", "");

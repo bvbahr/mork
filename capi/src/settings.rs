@@ -7,9 +7,10 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND, MorkDebugText,
-    MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, MorkViewOffers, MouseContent,
-    OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent, UiLookContent, ViewContent, WindowColoursContent,
+    BlockMarkContent, ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND,
+    MorkDebugText, MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning,
+    MorkViewOffers, MouseContent, OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent, UiLookContent,
+    ViewContent, WindowColoursContent,
 };
 use mork_core::movement::MorkMovementMode;
 use mork_core::protocol::Decline;
@@ -568,6 +569,22 @@ pub struct MorkCrosshair {
     /// Its colour while a block is in reach, and while none is.
     pub aimed: [f32; 3],
     pub unaimed: [f32; 3],
+    pub block_mark: MorkBlockMark,
+}
+
+/// The mark on the block the player's eyes aim at (`content::BlockMarkContent`), drawn only with the
+/// crosshair.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkBlockMark {
+    /// 1 when it is drawn, 0 when it is not.
+    pub shown: u8,
+    /// The outline of each of the block's sides, its opacity last, and how many pixels it reaches in
+    /// from the side's edges.
+    pub outline: [f32; 4],
+    pub outline_px: f32,
+    /// The tint over the side aimed at, its opacity last.
+    pub side: [f32; 4],
 }
 
 /// The colours of a UI window's parts besides its backing (`content::WindowColoursContent`), each
@@ -617,7 +634,25 @@ impl MorkCrosshair {
         for (char, byte) in glyph.iter_mut().zip(content.glyph.bytes()) {
             *char = c_char::from_ne_bytes([byte]);
         }
-        Self { shown: u8::from(content.shown), glyph, aimed: srgb(content.aimed), unaimed: srgb(content.unaimed) }
+        Self {
+            shown: u8::from(content.shown),
+            glyph,
+            aimed: srgb(content.aimed),
+            unaimed: srgb(content.unaimed),
+            block_mark: MorkBlockMark::from_content(&content.block_mark),
+        }
+    }
+}
+
+impl MorkBlockMark {
+    #[expect(clippy::cast_precision_loss, reason = "the content bounds the width to an f32's exact range")]
+    fn from_content(content: &BlockMarkContent) -> Self {
+        Self {
+            shown: u8::from(content.shown),
+            outline: tinted(content.outline.colour, content.outline.opacity_percent),
+            outline_px: content.outline_px as f32,
+            side: tinted(content.side.colour, content.side.opacity_percent),
+        }
     }
 }
 
@@ -764,6 +799,24 @@ mod tests {
         let shape = look("crosshair-shape");
         assert_eq!((shape.crosshair.shown, glyph(&shape.crosshair)), (1, b"[+]".to_vec()));
         assert_ne!(shape.crosshair.aimed, base.crosshair.aimed);
+    }
+
+    #[test]
+    fn the_mark_on_a_block_is_handed_over_as_the_look_states_it() {
+        let folder = mork_test_support::content::compiled("base");
+        let mut content = ClientUi::load(&folder).expect("the base UI content loads").ui.look;
+        content.crosshair.block_mark = BlockMarkContent {
+            shown: true,
+            outline: UiColourContent { colour: [255, 0, 51], opacity_percent: 75 },
+            outline_px: 3,
+            side: UiColourContent { colour: [0, 51, 255], opacity_percent: 25 },
+        };
+        let handed = |content: &UiLookContent| MorkUiLook::from_content(content).crosshair.block_mark;
+        let wanted =
+            MorkBlockMark { shown: 1, outline: [1.0, 0.0, 0.2, 0.75], outline_px: 3.0, side: [0.0, 0.2, 1.0, 0.25] };
+        assert_eq!(handed(&content), wanted);
+        content.crosshair.block_mark.shown = false;
+        assert_eq!(handed(&content), MorkBlockMark { shown: 0, ..wanted });
     }
 
     #[test]

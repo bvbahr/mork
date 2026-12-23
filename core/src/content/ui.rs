@@ -105,8 +105,9 @@ pub struct UiLookContent {
 pub const MORK_CROSSHAIR_GLYPH_BYTES: usize = 16;
 
 /// The mark at the middle of the screen, where the player's eyes aim, while the player plays:
-/// whether it is drawn, the text it is drawn as in the client's font, with no backing, and its
-/// colour while a block is in reach and while none is.
+/// whether it is drawn, the text it is drawn as in the client's font, with no backing, its
+/// colour while a block is in reach and while none is, and the mark on that block, which is drawn
+/// only with the crosshair.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct CrosshairContent {
@@ -114,6 +115,35 @@ pub struct CrosshairContent {
     pub glyph: String,
     pub aimed: [u8; 3],
     pub unaimed: [u8; 3],
+    pub block_mark: BlockMarkContent,
+}
+
+/// The widest outline of the mark on a block: wider, a block at arm's length is all outline.
+pub const MAX_BLOCK_OUTLINE_PX: u32 = 16;
+
+/// The mark in the world on the block the player's eyes aim at, which a break would take: whether it is
+/// drawn; the outline of each side of the block, and how many pixels of the world's picture it reaches in
+/// from the side's edges; and the tint over the side aimed at, which a block would be placed against.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct BlockMarkContent {
+    pub shown: bool,
+    pub outline: UiColourContent,
+    pub outline_px: u32,
+    pub side: UiColourContent,
+}
+
+impl BlockMarkContent {
+    fn validate(&self) -> Result<(), String> {
+        between("outline.opacity_percent", self.outline.opacity_percent, 0, OPAQUE_UI_PERCENT)?;
+        within("outline_px", self.outline_px, MAX_BLOCK_OUTLINE_PX)?;
+        between("side.opacity_percent", self.side.opacity_percent, 0, OPAQUE_UI_PERCENT)?;
+        // As with the crosshair's glyph: a mark that is not drawn says so by `shown`.
+        if self.outline.opacity_percent == 0 && self.side.opacity_percent == 0 {
+            return Err("outline and side both have opacity_percent 0, which draws nothing".to_owned());
+        }
+        Ok(())
+    }
 }
 
 impl CrosshairContent {
@@ -127,7 +157,7 @@ impl CrosshairContent {
                 self.glyph
             ));
         }
-        Ok(())
+        self.block_mark.validate().map_err(|why| format!("block_mark.{why}"))
     }
 }
 
@@ -364,6 +394,43 @@ mod tests {
         assert!(glyph("+\n").is_err());
         let hidden = changed(|values| values["look"]["crosshair"]["shown"] = false.into());
         assert!(hidden.is_ok_and(|ui| !ui.look.crosshair.shown));
+    }
+
+    #[test]
+    fn the_mark_on_a_block_is_one_that_draws_something() {
+        let mark = |path: &[&str], value: serde_json::Value| {
+            changed(|values| {
+                let mark = &mut values["look"]["crosshair"]["block_mark"];
+                *path.iter().fold(mark, |at, step| &mut at[*step]) = value;
+            })
+        };
+        let refused = |path: &[&str], value: u32, range: &str| {
+            let why = format!("look.crosshair.block_mark.{} {value} is outside {range}", path.join("."));
+            assert_eq!(mark(path, value.into()), Err(why));
+        };
+        for part in ["outline", "side"] {
+            assert!(mark(&[part, "opacity_percent"], OPAQUE_UI_PERCENT.into()).is_ok());
+            refused(&[part, "opacity_percent"], OPAQUE_UI_PERCENT + 1, "0..=100");
+        }
+        assert!(mark(&["outline_px"], MAX_BLOCK_OUTLINE_PX.into()).is_ok());
+        refused(&["outline_px"], 0, "1..=16");
+        refused(&["outline_px"], MAX_BLOCK_OUTLINE_PX + 1, "1..=16");
+        let clear = |outline: u32, side: u32| {
+            changed(|values| {
+                let mark = &mut values["look"]["crosshair"]["block_mark"];
+                mark["outline"]["opacity_percent"] = outline.into();
+                mark["side"]["opacity_percent"] = side.into();
+            })
+        };
+        assert!(clear(0, 1).is_ok() && clear(1, 0).is_ok(), "either part may be left out");
+        assert!(clear(0, 0).is_err_and(|why| why.starts_with("look.crosshair.block_mark.outline and side")));
+        let hidden = mark(&["shown"], false.into());
+        assert!(hidden.is_ok_and(|ui| !ui.look.crosshair.block_mark.shown));
+        assert!(mark(&["width"], 1.into()).is_err(), "a field nobody reads is a mistake");
+        let without = changed(|values| {
+            values["look"]["crosshair"].as_object_mut().expect("the crosshair").remove("block_mark");
+        });
+        assert!(without.is_err(), "a mark left out is not a default");
     }
 
     #[test]

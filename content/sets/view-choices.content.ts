@@ -1,7 +1,8 @@
 // A choice of every part of the view on the short view distance set, for the window UI's view settings pane
-// (`harness run window-ui`). It states its own coarse and fog options: the pane's keys count on them, and a measured
+// (`harness run window-ui`), whose shot from the player's eyes shows the aimed block's mark (loud-mark.ts). It states its own coarse and fog options: the pane's keys count on them, and a measured
 // view's tree, which the suite compiles the sets in, offers one of each.
 import { change } from '../lib/overlay.ts';
+import { loudMark } from './loud-mark.ts';
 import short from './short-view-distance.content.ts';
 
 export default change(short, {
@@ -20,4 +21,5 @@ export default change(short, {
       },
     },
   },
+  'ui.json': { look: { crosshair: { block_mark: loudMark } } },
 });

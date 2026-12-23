@@ -6,58 +6,10 @@
 #include <math.h>
 #include <string.h>
 
+#include "sent_input.h"
 #include "test_check.h"
 #include "unit_test.h"
 #include "walk.h"
-
-/* What the walk last offered the core, in place of the core, which says what came of it: `outcome`, as the
-   test sets it. `calls` counts the inputs sent; `offers` every offer. */
-static struct {
-    int calls;
-    int offers;
-    int8_t forward;
-    int8_t strafe;
-    uint16_t yaw;
-    int16_t pitch;
-    bool hand;
-    bool build;
-    bool mode;
-    /* The action and the level of the input last offered, and of each input sent. */
-    uint8_t action;
-    uint8_t grabbing;
-    uint8_t actions[16];
-    uint8_t levels[16];
-    uint32_t seq;
-    MorkWalkOutcome outcome;
-} sent;
-
-MorkResult mork_core_walk(struct MorkCore *core, int8_t forward, int8_t strafe, uint16_t yaw, int16_t pitch,
-                          uint8_t jump, uint8_t descend, uint8_t action, uint8_t grabbing, const uint8_t *hand, const struct MorkBuild *build,
-                          const uint32_t *mode, struct MorkWalked *out)
-{
-    (void)core;
-    (void)jump;
-    (void)descend;
-    sent.offers++;
-    sent.action = action;
-    sent.grabbing = grabbing;
-    sent.forward = forward;
-    sent.strafe = strafe;
-    sent.yaw = yaw;
-    sent.pitch = pitch;
-    sent.hand = hand != nullptr;
-    sent.build = build != nullptr;
-    sent.mode = mode != nullptr;
-    *out = (MorkWalked){ .outcome = sent.outcome };
-    if (sent.outcome == MorkWalkOutcome_Sent) {
-        sent.actions[sent.calls] = action;
-        sent.levels[sent.calls] = grabbing;
-        sent.calls++;
-        sent.seq++;
-        out->seq = sent.seq;
-    }
-    return MorkResult_Ok;
-}
 
 static const MorkContent CONTENT = { .kit_slots = 9 };
 

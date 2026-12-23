@@ -21,6 +21,7 @@ mod layout;
 mod ledger;
 mod lock;
 mod machine;
+mod picture;
 mod process;
 mod profile;
 mod run;
