@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-GDMOOBYYAQMSTGHX
 owner:
   - BR
@@ -12,14 +12,13 @@ success_criteria:
 # task/renderer-allowance
 
 ## Purpose
-TODO: why this unit exists, in one or two sentences.
+A client near its memory allowance never accepts a session it cannot hold: what drawing the actors keeps is counted before the join.
 
 ## Scope
-In: TODO
-Out: TODO
+In: the arrays of the actors' renderer, their count in the session plan and their line in the frozen-memory report.
+Out: resident memory, the core's own heap (B-56DUG4CY5MCM63NZ), the terrain's arrays.
 
 ## Context & constraints
-TODO: what is already true, what must stay true, resources available.
 
 ### Origin
 Promoted from backlog: B-U6L76XBXDWIE2ZFP The client's memory allowance leaves out what the actors' renderer keeps
@@ -35,12 +34,12 @@ Review 79's finding 2 (medium), against D-PSG42SGCEEZ762OS and D-VJ4AJBXXRDPTBKN
 
 
 ## Next
-- Built and reviewed on task/renderer-allowance (de199686). It merges after edit-burst, with review 79's finding 2. One conflict with main waits in core's capi plan.rs, in the test of what bound a plan that does not fit: keep the branch's figures and main's two texts.
-- Then harvest and close; actors-rejoin, built on it, follows.
+Harvested; close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - de199686: the actors' renderer's arrays are one block, counted by the plan and frozen once (3,648 bytes at 16 slots and 104 bones; about 510 KB at 4,096 slots). The coder put in five faults and saw each fail a test. Check, analysis and the suite pass on b0917b25. Review: nothing of medium or above in the change; its low finding (the rejoin check passes with zero bytes) and two faults main has too go to task/actors-rejoin.
+- Merged as cfe2c927 with review 79's finding 2. The branch's CI (51277139535) on the same tree and the named suite passed. Main's first CI run (51279924930) stopped at the check's time budget, 177 s of 60 on a slow runner with every check passed, before its suite; it was started again.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,3 +48,6 @@ Review 79's finding 2 (medium), against D-PSG42SGCEEZ762OS and D-VJ4AJBXXRDPTBKN
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] decision: what the client holds of its own for drawing is counted too → D-VJ4AJBXXRDPTBKNA
+- [x] backlog: the frame runs' list of reported memory lacks `actors`, and the terrain's arrays are in no line of the report
+- [x] learning: scripts/unit-test.sh runs the binary already built → dropped, the script says so
