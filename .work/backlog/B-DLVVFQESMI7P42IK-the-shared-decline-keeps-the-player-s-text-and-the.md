@@ -1,0 +1,16 @@
+---
+created: 2026-12-23
+---
+
+# B-DLVVFQESMI7P42IK The shared decline keeps the player's text and the server's text apart to the end
+
+## Why
+A client that declines a join sends the server a text without anything of the player's computer, and keeps the full text for the player. Then `Shared::decline` writes the full text into both fields, and the cache's failure does the same with a path in it. Nothing private is sent today, since the send comes first. But whoever later reads `told_detail` for what the server was told gets the player's own text, and could pass it on.
+
+## Done-when
+- After a decline by the client, `told_detail` reads what was sent, and a failure that only the player may see leaves no local text there; a test holds both.
+
+## Notes
+- core/src/shared.rs#DeclineDetails, `tell_detail` and `alike`; core/src/net/client.rs; capi/src/state.rs
+- The reading in capi/tests/c_api.rs that is of the local text is named so.
+- Review 81, finding 1, 2026-12-23. D-4SQBHPR4NLSROU5T has the rule.
