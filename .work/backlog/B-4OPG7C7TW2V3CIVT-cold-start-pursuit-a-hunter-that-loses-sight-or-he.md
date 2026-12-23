@@ -15,3 +15,4 @@ A zombie's first route over terrain whose graphs are not built yet takes about 3
 - Filed from the post-tracer direction review of slice/flow (horde/direction-flow.md, 2026-12-17), finding 2.
 - Not a prerequisite of flow's 1d: its courses prove hearing where a route can exist.
 - Figures: flow's STATE.md Evidence (1c's door; graph steps priced at `GRAPH_UNIT`, budget 12000 units a tick).
+- The lever is chosen (the owner, 2026-12-22, zombie-routes): a cheaper first route, by slice/tiers' steps 3b (on main, f6035526) and 5, whose test is this item's course.
