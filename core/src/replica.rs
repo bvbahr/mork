@@ -4500,7 +4500,7 @@ mod tests {
     #[test]
     #[allow(unsafe_code)]
     fn a_beam_turns_in_the_pump_its_frame_is_read_and_its_box_follows_the_eyes_voxel() {
-        use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox};
+        use crate::world::cone::{BEAM_BOX_WORDS, MorkBounds, OpacityBox};
         let (mut replica, pool, worker) = drawing_the_ground(256);
         let feet = standing_place();
         let walker = beam_carrier(3, feet, [0.0; 3], 0);
@@ -4537,6 +4537,16 @@ mod tests {
         assert_eq!((now.pose, now.held), (turned.beam.expect("a beam"), first.held));
         assert!(replica.tables.lights[0].beam.asked.is_none(), "no job was asked for");
 
+        // A box in the open air ahead of the beam is proved clear to in its light slot; one behind is not.
+        let from = crate::actors::position::MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
+        let at = |metres: f32| {
+            let middle = now.pose.beam.look.map(|look| look * metres);
+            MorkBounds { low: middle.map(|at| at - 0.1), high: middle.map(|at| at + 0.1) }
+        };
+        let mut masks = [u32::MAX; 2];
+        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks);
+        assert_eq!(masks, [1 << now.slot, 0]);
+
         // A step into the next voxel keeps the eye inside the box until the new box is published.
         let stepped = beam_carrier(3, VoxelPos::new(feet.x + 1, feet.y, feet.z), [0.0; 3], quarter);
         frame(&mut replica, &[stepped]);
@@ -4564,6 +4574,9 @@ mod tests {
         // Put away: withdrawn at once.
         frame(&mut replica, &[LitActor { beam: None, ..stepped }]);
         assert_eq!(beams(&replica), []);
+        let mut masks = [u32::MAX; 2];
+        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks);
+        assert_eq!(masks, [0, 0], "no beam, nothing proved");
         advance_until(&mut replica, "nothing under way", Replica::lights_settled);
         assert!(replica.tables.pins.iter().all(|&pins| pins == 0), "the cone jobs are done with the chunks");
         assert!(replica.tables.columns.iter().all(|column| column.pins == 0));

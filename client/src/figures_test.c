@@ -21,8 +21,9 @@ static FigureWindow made_up_window(void)
         { FIGURE_INTERVAL, 16667, 18910, 60, 60 }, { FIGURE_CPU, 3620, 5200, 60, 60 },
         { FIGURE_PUMP, 410, 800, 60, 60 },         { FIGURE_ACTORS_PUMP, 100, 200, 60, 60 },
         { FIGURE_VISIT, 50, 90, 60, 60 },          { FIGURE_ACTORS_SCRIPT, 120, 300, 60, 60 },
-        { FIGURE_UPLOAD, 300, 1800, 60, 60 },      { FIGURE_DRAW, 1200, 1500, 60, 60 },
-        { FIGURE_UI, 200, 400, 60, 60 },           { FIGURE_UI_SCRIPT, 410, 580, 60, 60 },
+        { FIGURE_UPLOAD, 300, 1800, 60, 60 },      { FIGURE_ACTORS_UPLOAD, 700, 900, 60, 60 },
+        { FIGURE_DRAW, 1200, 1500, 60, 60 },       { FIGURE_UI, 200, 400, 60, 60 },
+        { FIGURE_UI_SCRIPT, 410, 580, 60, 60 },
         { FIGURE_GPU, 6900, 8100, 58, 58 },        { FIGURE_GPU_TERRAIN, 4000, 5600, 58, 58 },
         { FIGURE_GPU_ACTORS, 1000, 1200, 58, 58 }, { FIGURE_GPU_UPLOAD, 500, 900, 58, 58 },
         { FIGURE_MESH, 1210, 3900, 5, 7 },         { FIGURE_LIGHT, 300, 620, 2, 2 },
@@ -77,9 +78,9 @@ static void compact_checks(void)
                "-1.5");
     window.heap.live_bytes = -2048;
     figures_table(&window, &lines);
-    check_line("table", &lines, 18,
+    check_line("table", &lines, 19,
                "heap                  12      41 allocations a frame, 512 B asked, 3.00 GiB at worst; live -2.0 KiB");
-    check_line("table", &lines, 19, "resident         612.4 MiB, -1.5 over the window");
+    check_line("table", &lines, 20, "resident         612.4 MiB, -1.5 over the window");
 }
 
 static void table_checks(void)
@@ -93,13 +94,14 @@ static void table_checks(void)
     check_line("table", &lines, 1, "frame interval     16.67   18.91 ms wall");
     check_line("table", &lines, 2, "cpu frame           3.62    5.20 ms main thread");
     check_line("table", &lines, 3, "  pump              0.41    0.80");
-    check_line("table", &lines, 11, "gpu frame           6.90    8.10 ms, 58 of 60 frames timed");
-    check_line("table", &lines, 12, "  terrain           4.00    5.60");
-    check_line("table", &lines, 15, "mesh jobs           1.21    3.90 ms, 7 jobs in 5 frames");
-    check_line("table", &lines, 16, "column jobs         0.00    0.00 ms, 0 jobs in 0 frames");
-    check_line("table", &lines, 18,
+    check_line("table", &lines, 8, "  actors upload     0.70    0.90");
+    check_line("table", &lines, 12, "gpu frame           6.90    8.10 ms, 58 of 60 frames timed");
+    check_line("table", &lines, 13, "  terrain           4.00    5.60");
+    check_line("table", &lines, 16, "mesh jobs           1.21    3.90 ms, 7 jobs in 5 frames");
+    check_line("table", &lines, 17, "column jobs         0.00    0.00 ms, 0 jobs in 0 frames");
+    check_line("table", &lines, 19,
                "heap                  12      41 allocations a frame, 3.1 KiB asked, 8.8 KiB at worst; live 41.2 MiB");
-    check_line("table", &lines, 19, "resident         612.4 MiB, +0.0 over the window");
+    check_line("table", &lines, 20, "resident         612.4 MiB, +0.0 over the window");
 }
 
 static void empty_checks(void)

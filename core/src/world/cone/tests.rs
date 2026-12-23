@@ -969,3 +969,184 @@ fn a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front
     }
     assert!(tried > 100, "sides that differ were tried: {tried}");
 }
+
+/// What `mark_clear` says of one box of bounds, given in voxels of the beam's frame.
+fn proved(held: &OpacityBox, beam: &Beam, low: [f32; 3], high: [f32; 3]) -> bool {
+    let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
+    let mut masks = [0];
+    held.mark_clear(
+        0,
+        beam,
+        &MorkPosition::default(),
+        &[MorkBounds { low: metres(low), high: metres(high) }],
+        &mut masks,
+    );
+    masks[0] == 1
+}
+
+/// A beam from the middle of voxel (8, 8, 8) looking along +z, and the box around it with `opaque` set, its voxels
+/// named in the frame.
+fn lit_scene(opaque: impl IntoIterator<Item = [i32; 3]>) -> (Beam, Vec<u32>, VoxelPos) {
+    let centre = VoxelPos::new(8, 8, 8);
+    let lit = beam(WIDEST, ChunkPos::new(0, 0, 0), [8.5, 8.5, 8.5]);
+    let origin = beam_box_origin(centre);
+    let at: Vec<[usize; 3]> = opaque
+        .into_iter()
+        .map(|[x, y, z]| [x - origin.x, y - origin.y, z - origin.z].map(|at| usize::try_from(at).expect("in the box")))
+        .collect();
+    let mut words = vec![0; BEAM_BOX_WORDS];
+    let open = [NO_TOP; AREA];
+    let writer = OpacityBoxWriter::begin(&mut words, centre, [&open; BEAM_BOX_COLUMNS]);
+    for [x, y, z] in at {
+        let at = voxel_bit(x, y, z);
+        writer.words[at / 32] |= 1 << (at % 32);
+    }
+    writer.finish();
+    (lit, words, centre)
+}
+
+#[test]
+fn bounds_behind_a_wall_are_not_proved_and_a_wall_beside_the_way_does_not_matter() {
+    let wall = |z: i32, x: std::ops::Range<i32>| x.flat_map(move |x| (0..16).map(move |y| [x, y, z]));
+    let (low, high) = ([7.0, 7.0, 20.0], [10.0, 10.0, 22.0]);
+    for (opaque, open) in [
+        (wall(14, 0..16).collect::<Vec<_>>(), false),
+        (wall(14, 14..20).collect(), true),
+        // One voxel on the way to a corner is enough.
+        (vec![[7, 7, 17]], false),
+        // Behind the bounds, no walk reaches it.
+        (wall(23, 0..16).collect(), true),
+    ] {
+        let (lit, words, centre) = lit_scene(opaque.iter().copied());
+        assert_eq!(proved(&OpacityBox { words: &words, centre }, &lit, low, high), open, "{:?}", opaque.first());
+    }
+}
+
+#[test]
+fn bounds_a_voxel_over_the_ground_are_proved_where_bounds_that_touch_it_are_not() {
+    let floor = (-4..24).flat_map(|x| (0..36).map(move |z| [x, 3, z]));
+    let (lit, words, centre) = lit_scene(floor);
+    let held = OpacityBox { words: &words, centre };
+    assert!(proved(&held, &lit, [7.0, 5.0, 20.0], [10.0, 9.0, 22.0]), "a voxel over the floor");
+    assert!(!proved(&held, &lit, [7.0, 4.0, 20.0], [10.0, 9.0, 22.0]), "standing on it, within the margin");
+}
+
+#[test]
+fn bounds_the_walk_would_leave_the_box_for_are_not_proved() {
+    let (lit, words, centre) = lit_scene([]);
+    let held = OpacityBox { words: &words, centre };
+    let edge = (beam_box_origin(centre).z + BEAM_BOX_SIDE as i32) as f32;
+    assert!(proved(&held, &lit, [8.0, 8.0, 30.0], [9.0, 9.0, edge - 1.0]), "inside the box");
+    assert!(!proved(&held, &lit, [8.0, 8.0, 30.0], [9.0, 9.0, edge]), "across its edge");
+    assert!(!proved(&held, &lit, [8.0, 8.0, 8.0], [9.0, 9.0, 9.0]), "around the eye");
+    assert!(!proved(&held, &lit, [8.0, 8.0, -30.0], [9.0, 9.0, -20.0]), "behind the eye nothing is asked");
+    let narrow =
+        beam(ConeContent { half_angle_degrees: 20, range_m: MAX_CONE_RANGE_M }, ChunkPos::new(0, 0, 0), lit.eye);
+    assert!(!proved(&held, &narrow, [20.0, 8.0, 18.0], [21.0, 9.0, 19.0]), "outside the cone nothing is asked");
+    assert!(proved(&held, &narrow, [11.0, 8.0, 18.0], [14.0, 9.0, 19.0]), "across its side it is");
+    assert!(!proved(&held, &lit, [8.0, 8.0, 20.0], [9.0, f32::NAN, 22.0]), "a corner that is no number");
+}
+
+/// The box's edge is at x = -26, and these bounds reach it to within a rounding: a slab's span, computed afresh,
+/// falls a voxel outside, which must not be read as a span with no voxel in it.
+#[test]
+fn a_slab_that_rounds_out_of_the_box_proves_nothing() {
+    let centre = VoxelPos::new(15, 8, 8);
+    let lit = beam(WIDEST, ChunkPos::new(0, 0, 0), [15.999_998, 8.5, 8.5]);
+    let origin = beam_box_origin(centre);
+    let [x, y, z] = [15 - origin.x, 8 - origin.y, 20 - origin.z].map(|at| usize::try_from(at).expect("in the box"));
+    let mut words = vec![0; BEAM_BOX_WORDS];
+    let open = [NO_TOP; AREA];
+    let writer = OpacityBoxWriter::begin(&mut words, centre, [&open; BEAM_BOX_COLUMNS]);
+    let at = voxel_bit(x, y, z);
+    writer.words[at / 32] |= 1 << (at % 32);
+    writer.finish();
+    let held = OpacityBox { words: &words, centre };
+    assert!(!proved(&held, &lit, [-25.9375, 8.5, 20.5], [16.0, 8.5, 20.5]));
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // whole chunks of the reach
+fn a_place_past_the_proofs_reach_proves_nothing_whatever_its_chunk() {
+    let (lit, words, centre) = lit_scene([]);
+    let held = OpacityBox { words: &words, centre };
+    let chunk_metres = EDGE as f32 / VOXELS_PER_METRE as f32;
+    // Bounds that lie before the eye, in the metres from a camera `chunks` along x and `offset` metres into it.
+    let marked = |chunks: i32, offset: f32| {
+        let at = MorkPosition { chunk: [chunks, 0, 0], offset: [offset, 0.0, 0.0] };
+        let back = -(chunks as f32 * chunk_metres + offset);
+        let bounds = [MorkBounds { low: [back + 3.5, 3.5, 10.0], high: [back + 5.0, 5.0, 11.0] }];
+        let mut masks = [0];
+        held.mark_clear(0, &lit, &at, &bounds, &mut masks);
+        masks[0] == 1
+    };
+    let edge = PROOF_REACH as i32 / EDGE as i32;
+    assert!(marked(edge, 0.0) && marked(-edge, 0.0), "at the reach's edge");
+    assert!(!marked(edge, 0.5) && !marked(-edge - 1, 0.0), "past it");
+    for chunks in [1 << 21, i32::MIN, i32::MAX] {
+        assert!(!marked(chunks, 0.875), "chunk {chunks}");
+    }
+}
+
+#[test]
+fn each_beam_marks_its_own_slot_by_its_own_box() {
+    let (lit, open, centre) = lit_scene([]);
+    let (_, walled, _) = lit_scene((0..16).flat_map(|x| (0..16).map(move |y| [x, y, 14])));
+    let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
+    let bounds = [MorkBounds { low: metres([7.0, 7.0, 20.0]), high: metres([10.0, 10.0, 22.0]) }];
+    let mut masks = [0];
+    OpacityBox { words: &open, centre }.mark_clear(3, &lit, &MorkPosition::default(), &bounds, &mut masks);
+    OpacityBox { words: &walled, centre }.mark_clear(5, &lit, &MorkPosition::default(), &bounds, &mut masks);
+    assert_eq!(masks, [1 << 3]);
+}
+
+#[test]
+fn every_walk_to_bounds_proved_clear_is_clear_and_proving_allocates_nothing() {
+    let mut seed = 7u32;
+    let mut next = || {
+        seed = mix(i32::try_from(seed % 1_000_000).expect("small"), 13, 29);
+        f32::from(u16::try_from(seed % 65_536).expect("16 bits")) / 65_536.0
+    };
+    let (mut clear, mut unproved) = (0, 0);
+    for _ in 0..300 {
+        // Scattered voxels around the eye, thin enough that many ways are open.
+        let scattered: Vec<[i32; 3]> =
+            (0..600).map(|_| std::array::from_fn(|_| 8 + (next() * 40.0 - 20.0).floor() as i32)).collect();
+        let (_, words, centre) = lit_scene(scattered);
+        let held = OpacityBox { words: &words, centre };
+        let eye: [f32; 3] = std::array::from_fn(|axis| {
+            [centre.x, centre.y, centre.z][axis] as f32 + if next() < 0.2 { 0.0 } else { next() }
+        });
+        let lit = beam(WIDEST, ChunkPos::new(0, 0, 0), eye);
+        let low: [f32; 3] = std::array::from_fn(|_| {
+            let at = 8.0 + next() * 40.0 - 20.0;
+            if next() < 0.3 { at.floor() } else { at }
+        });
+        let high: [f32; 3] = std::array::from_fn(|axis| low[axis] + next() * 4.0);
+        let before = mork_test_support::thread_allocations();
+        let said = held.clear_to(&lit, low, high);
+        assert_eq!(mork_test_support::thread_allocations(), before, "proving allocated");
+        if !said {
+            unproved += 1;
+            continue;
+        }
+        clear += 1;
+        for sample in 0..600 {
+            // Its corners, then points on its faces and inside it.
+            let point: [f32; 3] = std::array::from_fn(|axis| {
+                let way = if sample < 8 {
+                    f32::from(u8::from(sample >> axis & 1 != 0))
+                } else {
+                    let way = next() * 1.4 - 0.2;
+                    way.clamp(0.0, 1.0)
+                };
+                low[axis] + (high[axis] - low[axis]) * way
+            });
+            assert!(
+                held.walk(lit.frame, Walk::new(lit.eye, point)),
+                "eye {eye:?} to {point:?} in {low:?}..{high:?} of a box proved clear"
+            );
+        }
+    }
+    assert!(clear > 40 && unproved > 40, "both were tried: {clear} clear, {unproved} unproved");
+}

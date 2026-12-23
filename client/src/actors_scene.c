@@ -127,6 +127,7 @@ void actors_scene_report(const ActorsScene *scene)
     printf("actors: %" PRIu64 " drawn, %" PRIu64 " vertices, %" PRIu64 " triangles, %" PRIu64 " draws, %" PRIu64
            " bones\n",
            load.actors, load.vertices, load.triangles, load.draws, load.bones);
+    printf("actors: %" PRIu64 " submitted\n", load.submitted);
     for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
         if (load.by_kind[kind] != 0) {
             printf("actors: kind %" PRIu32 " drawn %" PRIu64 "\n", kind, load.by_kind[kind]);
@@ -146,6 +147,10 @@ void actors_scene_report(const ActorsScene *scene)
                        scene->window_levels[level].fewest, scene->window_levels[level].most);
             }
         }
+        printf("actors: window submitted %" PRIu64 " to %" PRIu64 "\n", scene->window_submitted.fewest,
+               scene->window_submitted.most);
+        printf("actors: window proven %" PRIu64 " to %" PRIu64 "\n", scene->window_proven.fewest,
+               scene->window_proven.most);
         printf("actors: window posed %" PRIu64 " to %" PRIu64 "\n", scene->window_posed.fewest,
                scene->window_posed.most);
         printf("actors: window beamed %" PRIu64 " to %" PRIu64 "\n", scene->window_beamed.fewest,
@@ -166,7 +171,7 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
     return scene->composed;
 }
 
-void actors_scene_upload(ActorsScene *scene)
+bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect)
 {
     /* A frame that keeps the last composition drawn posed nobody. */
     scene->posed = 0;
@@ -175,6 +180,7 @@ void actors_scene_upload(ActorsScene *scene)
         scene->posed = scene->view.posed;
         scene->composed = false;
     }
+    return !scene->started || actors_render_cull(&scene->renderer, scene->core, camera, aspect);
 }
 
 /* Widens `spread` to take in `count`, the first of the window's frames setting it. */
@@ -203,6 +209,8 @@ bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye)
     for (uint32_t level = 0; level < MORK_MAX_ACTOR_LEVELS; level++) {
         spread_over(&scene->window_levels[level], load.by_level[level], first);
     }
+    spread_over(&scene->window_submitted, load.submitted, first);
+    spread_over(&scene->window_proven, load.proven, first);
     spread_over(&scene->window_posed, scene->posed, first);
     spread_over(&scene->window_beamed, beamed, first);
     scene->window_frames++;

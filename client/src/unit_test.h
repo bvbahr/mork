@@ -26,6 +26,8 @@ void walk_checks(void);
 void press_hold_checks(void);
 /* The terrain's sector cull against the page-by-page cull, over a scripted view (terrain_cull_test.c). */
 void terrain_cull_checks(void);
+/* The actors' cull: nobody the view sees any of is left out (actors_cull_test.c). */
+void actors_cull_checks(void);
 /* The beams listed in each span's slow frames (beam_exposure_test.c). */
 void beam_exposure_checks(void);
 /* The settled-view predicate for scripted builders (settle_test.c). */

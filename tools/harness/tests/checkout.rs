@@ -1,5 +1,7 @@
 //! Agreements across the checkout, not between a build and whatever tools its host happens to have.
 
+#[path = "checkout/actor_cull.rs"]
+mod actor_cull;
 #[allow(dead_code)] // checkout.rs checks only the path derivations and wine runner against env.sh.
 #[path = "../src/layout.rs"]
 mod layout;

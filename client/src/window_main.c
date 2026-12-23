@@ -760,7 +760,8 @@ static float world_aspect(void)
 /* The frame's changes to the world on the GPU, outside any pass: the terrain's pages and the
    carried lights while a session holds them, the terrain seen from this frame's camera, then the
    actors'. The terrain step is timed whole, as its budget holds it, and its pages and its cull
-   apart, so a run names which of them a step over its budget spent on. */
+   apart, so a run names which of them a step over its budget spent on; the actors' step is a system
+   of its own, under the same budget. */
 static bool upload_world(MorkCore *core)
 {
     gpu_span_begin(GPU_SPAN_UPLOAD);
@@ -776,7 +777,9 @@ static bool upload_world(MorkCore *core)
     terrain_cull(&app.terrain, &app.camera, world_aspect());
     cpu_scope_end(core, MorkTiming_TerrainCull, cull);
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
-    actors_scene_upload(&app.actors);
+    CpuScope actors = cpu_scope_begin();
+    uploaded = actors_scene_upload(&app.actors, &app.camera, world_aspect()) && uploaded;
+    cpu_scope_end(core, MorkTiming_ActorsUpload, actors);
     if (app.measure.stage == MEASURE_OPEN) {
         uploaded = actors_scene_window_frame(&app.actors, &app.camera.eye) && uploaded;
     }

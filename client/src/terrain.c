@@ -510,7 +510,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
     const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
     static char body[TERRAIN_SOURCE_CAPACITY];
     const char *stage = joined(body, sizeof body, TERRAIN_FS_CARRIED, TERRAIN_FS_MAIN, "");
-    const char *beamed = stage == nullptr ? nullptr : beams_shader(after, sizeof after, stage);
+    const char *beamed = stage == nullptr ? nullptr : beams_shader(after, sizeof after, false, stage);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (vertex_source == nullptr || source == nullptr) {

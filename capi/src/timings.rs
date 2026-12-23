@@ -24,7 +24,7 @@ use mork_heap::HeapCounts;
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
-pub const MORK_TIMINGS: usize = 22;
+pub const MORK_TIMINGS: usize = 23;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
@@ -110,6 +110,10 @@ pub enum MorkTiming {
     /// The main thread's CPU listing the runs the frame's camera may see and handing them to the GPU:
     /// part of `TerrainUpload`.
     TerrainCull = 21,
+    /// The main thread's CPU on the frame's actors before they are drawn, a system of its own: the composed
+    /// poses and each figure's box handed on, the figures the camera may see listed, the beams' walks proved
+    /// clear for them, and the GPU given what is drawn.
+    ActorsUpload = 22,
 }
 
 impl MorkTiming {
@@ -137,6 +141,7 @@ impl MorkTiming {
         Self::LightJob,
         Self::TerrainPages,
         Self::TerrainCull,
+        Self::ActorsUpload,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -169,6 +174,7 @@ impl MorkTiming {
             Self::LightJob => "light-job",
             Self::TerrainPages => "terrain-pages",
             Self::TerrainCull => "terrain-cull",
+            Self::ActorsUpload => "actors-upload",
         }
     }
 
@@ -188,6 +194,7 @@ impl MorkTiming {
             | Self::TerrainUpload
             | Self::TerrainPages
             | Self::TerrainCull
+            | Self::ActorsUpload
             | Self::Ui
             | Self::UiScript
             | Self::ColumnJob
@@ -576,6 +583,7 @@ pub struct Timings {
     terrain_upload: Histogram,
     terrain_pages: Histogram,
     terrain_cull: Histogram,
+    actors_upload: Histogram,
     ui: Histogram,
     ui_script: Histogram,
     edits_shown: Histogram,
@@ -716,6 +724,7 @@ impl Timings {
             MorkTiming::TerrainUpload => &self.terrain_upload,
             MorkTiming::TerrainPages => &self.terrain_pages,
             MorkTiming::TerrainCull => &self.terrain_cull,
+            MorkTiming::ActorsUpload => &self.actors_upload,
             MorkTiming::Ui => &self.ui,
             MorkTiming::UiScript => &self.ui_script,
             MorkTiming::Pump
@@ -781,6 +790,7 @@ impl Timings {
             MorkTiming::TerrainUpload => Place::Own(&self.terrain_upload),
             MorkTiming::TerrainPages => Place::Own(&self.terrain_pages),
             MorkTiming::TerrainCull => Place::Own(&self.terrain_cull),
+            MorkTiming::ActorsUpload => Place::Own(&self.actors_upload),
             MorkTiming::Ui => Place::Own(&self.ui),
             MorkTiming::UiScript => Place::Own(&self.ui_script),
             MorkTiming::EditShown => Place::Own(&self.edits_shown),
@@ -1041,7 +1051,7 @@ mod tests {
     #[test]
     fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
         // The process block's rows are this size each (`state::footprint`).
-        assert_eq!(size_of::<FrameRow>(), 224);
+        assert_eq!(size_of::<FrameRow>(), 232);
         assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
         assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));
     }

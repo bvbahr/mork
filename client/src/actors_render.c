@@ -1,5 +1,6 @@
 #include "actors_render.h"
 
+#include <math.h>
 #include <stdckdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -24,7 +25,9 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    moonlit, beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the
    fragment is in, one of the eight around it, and their blend; a light whose lit voxels are all
    farther than those eight is passed over unread. A beam lights the fragment's own point, walked to
-   through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off. The sun's and the sky's shares shade that light
+   through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off; a fragment a voxel or more over its actor's feet skips the
+   walk of a beam the core has proved clear to all of the actor above that height (mork_core_beams_clear), which
+   finds what the walk would. The sun's and the sky's shares shade that light
    by the surface's facing, as the terrain's faces and occlusion shade a face; where no light is,
    black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not; the
    hue, sRGB, is laid on the encoded colour, as terrain lays it, by `lit_hue`, whose light factor
@@ -95,9 +98,12 @@ constexpr int SKY_BLOCK = 2;
 constexpr int CARRIED_BLOCK = 3;
 constexpr int BEAM_BLOCK = 4;
 
+/* How far above an actor's feet its fragments must be to skip a beam's walk: over the ground it stands on, whose
+   voxels would otherwise lie between the eye and nearly every actor's bounds. */
+constexpr float PROVEN_ABOVE_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
+
 static const char *const ACTOR_VS = "#version 430\n"
                                     "uniform mat4 view_proj;\n"
-                                    "uniform int first_row;\n"
                                     "uniform sampler2D palette;\n"
                                     "layout(location = 0) in vec3 position;\n"
                                     "layout(location = 1) in vec3 normal;\n"
@@ -107,13 +113,20 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "layout(location = 4) in vec4 placement;\n"
                                     /* The sky light and the block light its body stands in. */
                                     "layout(location = 5) in vec2 light;\n"
+                                    /* The actor's row of the palette. */
+                                    "layout(location = 6) in uint row;\n"
+                                    /* The beams its fragments need not walk, and from what height. */
+                                    "layout(location = 7) in uint proven;\n"
+                                    "layout(location = 8) in float above;\n"
                                     "out vec3 v_normal;\n"
                                     "out vec3 v_color;\n"
                                     "out vec3 v_seen;\n"
                                     "flat out float v_sky;\n"
                                     "flat out float v_block;\n"
+                                    "flat out uint v_proven;\n"
+                                    "flat out float v_above;\n"
                                     "void main() {\n"
-                                    "  ivec2 at = ivec2(int(bone) * 3, first_row + gl_InstanceID);\n"
+                                    "  ivec2 at = ivec2(int(bone) * 3, int(row));\n"
                                     "  vec4 r0 = texelFetch(palette, at, 0);\n"
                                     "  vec4 r1 = texelFetch(palette, at + ivec2(1, 0), 0);\n"
                                     "  vec4 r2 = texelFetch(palette, at + ivec2(2, 0), 0);\n"
@@ -128,6 +141,8 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "  v_seen = seen;\n"
                                     "  v_sky = light.x;\n"
                                     "  v_block = light.y;\n"
+                                    "  v_proven = proven;\n"
+                                    "  v_above = above;\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
                                     "}\n";
 
@@ -138,15 +153,16 @@ static const char *const ACTOR_FS = LIGHTING "in vec3 v_normal;\n"
                                     "in vec3 v_seen;\n"
                                     "flat in float v_sky;\n"
                                     "flat in float v_block;\n"
+                                    "flat in uint v_proven;\n"
+                                    "flat in float v_above;\n"
                                     "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
+                                    "  beam_proven = v_seen.y >= v_above ? v_proven : 0u;\n"
                                     "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
                                     "}\n";
 
 typedef struct ActorUniforms {
     float view_proj[16];
-    int32_t first_row;
-    int32_t pad[3];
 } ActorUniforms;
 
 /* Room for the fragment stage's source, joined at init (`carried_shader`). */
@@ -158,7 +174,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
     static char fragment[ACTOR_FS_CAPACITY];
     static char after[ACTOR_FS_CAPACITY];
     const char *checked = light_check_head(head, sizeof head, ACTOR_FS_HEAD, check);
-    const char *beamed = beams_shader(after, sizeof after, ACTOR_FS);
+    const char *beamed = beams_shader(after, sizeof after, true, ACTOR_FS);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
     if (source == nullptr) {
@@ -174,13 +190,15 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
             [3] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "bone" },
             [4] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "placement" },
             [5] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "light" },
+            [6] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "row" },
+            [7] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "proven" },
+            [8] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "above" },
         },
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
             .size = sizeof(ActorUniforms),
             .glsl_uniforms = {
                 [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
-                [1] = { .type = SG_UNIFORMTYPE_INT, .glsl_name = "first_row" },
             },
         },
         .uniform_blocks[LIGHTING_BLOCK] = {
@@ -235,7 +253,7 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
             .buffers = {
                 [0] = { .stride = sizeof(MorkActorVertex) },
                 [1] = { .stride = sizeof(MorkPlacement), .step_func = SG_VERTEXSTEP_PER_INSTANCE },
-                [2] = { .stride = sizeof(ActorLightLevels), .step_func = SG_VERTEXSTEP_PER_INSTANCE },
+                [2] = { .stride = sizeof(ActorInstance), .step_func = SG_VERTEXSTEP_PER_INSTANCE },
             },
             .attrs = {
                 [0] = { .buffer_index = 0, .offset = offsetof(MorkActorVertex, position), .format = SG_VERTEXFORMAT_FLOAT3 },
@@ -243,7 +261,10 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check)
                 [2] = { .buffer_index = 0, .offset = offsetof(MorkActorVertex, color), .format = SG_VERTEXFORMAT_FLOAT4 },
                 [3] = { .buffer_index = 0, .offset = offsetof(MorkActorVertex, bone), .format = SG_VERTEXFORMAT_UINT },
                 [4] = { .buffer_index = 1, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT4 },
-                [5] = { .buffer_index = 2, .offset = 0, .format = SG_VERTEXFORMAT_FLOAT2 },
+                [5] = { .buffer_index = 2, .offset = offsetof(ActorInstance, sky), .format = SG_VERTEXFORMAT_FLOAT2 },
+                [6] = { .buffer_index = 2, .offset = offsetof(ActorInstance, row), .format = SG_VERTEXFORMAT_UINT },
+                [7] = { .buffer_index = 2, .offset = offsetof(ActorInstance, proven), .format = SG_VERTEXFORMAT_UINT },
+                [8] = { .buffer_index = 2, .offset = offsetof(ActorInstance, above), .format = SG_VERTEXFORMAT_FLOAT },
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
@@ -287,6 +308,7 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
     renderer->kind_count = kinds;
     renderer->level_count = levels;
     for (uint32_t kind = 0; kind < kinds; kind++) {
+        const MorkActorVertex *meshes[MORK_MAX_ACTOR_LEVELS];
         for (uint32_t level = 0; level < levels; level++) {
             MorkActorMesh mesh = {};
             if (mork_core_actor_mesh(core, kind, level, &mesh) != MorkResult_Ok) {
@@ -319,7 +341,20 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
             renderer->vertex_counts[kind][level] = mesh.vertex_count;
             renderer->index_counts[kind][level] = mesh.index_count;
             renderer->bones[kind] = mesh.bones;
+            meshes[level] = mesh.vertices;
         }
+        /* An actor's box is read from its row of the palette, which must hold all its bones. */
+        if ((uint64_t)renderer->bones[kind] * MORK_FLOATS_PER_BONE > row_floats) {
+            fprintf(stderr, "actors: kind %u has more bones than a palette row holds\n", (unsigned)kind);
+            return false;
+        }
+        renderer->spheres[kind] = calloc(renderer->bones[kind], sizeof *renderer->spheres[kind]);
+        if (renderer->spheres[kind] == nullptr) {
+            fprintf(stderr, "actors: no memory for kind %u's bones\n", (unsigned)kind);
+            return false;
+        }
+        actors_cull_bone_spheres(meshes, renderer->vertex_counts[kind], levels, renderer->bones[kind],
+                                 renderer->spheres[kind]);
     }
     renderer->palette = sg_make_image(&(sg_image_desc){
         .usage.write_transient = true,
@@ -345,18 +380,25 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
         return false;
     }
     renderer->capacity = capacity;
-    renderer->light_levels = calloc(capacity, sizeof *renderer->light_levels);
-    if (renderer->light_levels == nullptr) {
-        fprintf(stderr, "actors: no memory for %u actors' lights\n", (unsigned)capacity);
+    renderer->boxes = calloc(capacity, sizeof *renderer->boxes);
+    renderer->row_placements = calloc(capacity, sizeof *renderer->row_placements);
+    renderer->row_instances = calloc(capacity, sizeof *renderer->row_instances);
+    renderer->seen_placements = calloc(capacity, sizeof *renderer->seen_placements);
+    renderer->seen_instances = calloc(capacity, sizeof *renderer->seen_instances);
+    renderer->seen_bounds = calloc(capacity, sizeof *renderer->seen_bounds);
+    renderer->seen_proven = calloc(capacity, sizeof *renderer->seen_proven);
+    if (renderer->seen_bounds == nullptr || renderer->seen_proven == nullptr || renderer->boxes == nullptr || renderer->row_placements == nullptr || renderer->row_instances == nullptr
+        || renderer->seen_placements == nullptr || renderer->seen_instances == nullptr) {
+        fprintf(stderr, "actors: no memory for %u actors\n", (unsigned)capacity);
         return false;
     }
-    renderer->lights = sg_make_buffer(&(sg_buffer_desc){
+    renderer->instances = sg_make_buffer(&(sg_buffer_desc){
         .usage.write_transient = true,
-        .size = (size_t)capacity * sizeof(ActorLightLevels),
-        .label = "actor lights",
+        .size = (size_t)capacity * sizeof(ActorInstance),
+        .label = "actor instances",
     });
-    if (sg_query_buffer_state(renderer->lights) != SG_RESOURCESTATE_VALID) {
-        fprintf(stderr, "actors: the GPU refused the lights buffer\n");
+    if (sg_query_buffer_state(renderer->instances) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the instances buffer\n");
         return false;
     }
     renderer->actor_pipeline = make_actor_pipeline(check);
@@ -370,7 +412,16 @@ bool actors_render_init(ActorsRenderer *renderer, MorkCore *core, uint32_t capac
 void actors_render_shutdown(ActorsRenderer *renderer)
 {
     /* sg_shutdown releases every resource; nothing outlives it. */
-    free(renderer->light_levels);
+    for (uint32_t kind = 0; kind < MORK_MAX_ACTOR_KINDS; kind++) {
+        free(renderer->spheres[kind]);
+    }
+    free(renderer->boxes);
+    free(renderer->row_placements);
+    free(renderer->row_instances);
+    free(renderer->seen_placements);
+    free(renderer->seen_instances);
+    free(renderer->seen_bounds);
+    free(renderer->seen_proven);
     memset(renderer, 0, sizeof *renderer);
 }
 
@@ -391,20 +442,73 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
         .dst.image = renderer->palette,
         .size = { .width = (int)(view->row_floats / 4), .height = (int)view->rows, .num_slices = 1 },
     });
-    sg_write_buffer_transient(&(sg_write_buffer_desc){
-        .src.data = { view->placements, (size_t)view->rows * sizeof(MorkPlacement) },
-        .dst.buffer = renderer->placements,
-    });
     /* The table the view comes from was made for the renderer's capacity, so its rows fit. The two
-       levels go up as floats, a row at a time: sokol has no vertex format of two unsigned bytes, and
-       eight bytes a row for the few hundred actors in view costs nothing worth a packed format. */
-    for (uint32_t row = 0; row < view->rows; row++) {
-        renderer->light_levels[row] = (ActorLightLevels){ (float)view->lights[row].sky, (float)view->lights[row].block };
+       levels go up as floats: sokol has no vertex format of two unsigned bytes, and a few bytes a row
+       for the few hundred actors in view cost nothing worth a packed format. */
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            const MorkKindRange *range = &renderer->drawn[kind][level];
+            for (uint32_t row = range->first_row; row < range->first_row + range->rows; row++) {
+                renderer->row_placements[row] = view->placements[row];
+                renderer->row_instances[row] = (ActorInstance){
+                    .sky = (float)view->lights[row].sky,
+                    .block = (float)view->lights[row].block,
+                    .row = row,
+                    .above = view->placements[row].offset[1] + PROVEN_ABOVE_METRES,
+                };
+                renderer->boxes[row] =
+                    actors_cull_box(renderer->spheres[kind], renderer->bones[kind],
+                                    &view->palette[(size_t)row * view->row_floats], &view->placements[row]);
+            }
+        }
+    }
+}
+
+bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *camera, float aspect)
+{
+    Frustum frustum;
+    camera_frustum(camera, aspect, &frustum);
+    uint32_t at = 0;
+    for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
+        for (uint32_t level = 0; level < renderer->level_count; level++) {
+            const MorkKindRange *range = &renderer->drawn[kind][level];
+            uint32_t seen = actors_cull_compact(&frustum, renderer->boxes, renderer->row_placements,
+                                                renderer->row_instances, range->first_row, range->rows,
+                                                renderer->seen_placements, renderer->seen_instances, at);
+            renderer->submitted[kind][level] = (MorkKindRange){ .first_row = at, .rows = seen };
+            at += seen;
+        }
+    }
+    renderer->proven = 0;
+    if (at == 0) {
+        return true;
+    }
+    /* What each seen actor lies within above the height its walks are skipped from, which the core judges
+       against the boxes this frame's beams are drawn with. */
+    for (uint32_t i = 0; i < at; i++) {
+        MorkBounds bounds = renderer->boxes[renderer->seen_instances[i].row];
+        bounds.low[1] = fmaxf(bounds.low[1], renderer->seen_instances[i].above);
+        renderer->seen_bounds[i] = bounds;
+    }
+    MorkResult judged =
+        mork_core_beams_clear(core, &camera->eye, renderer->seen_bounds, at, renderer->seen_proven);
+    if (judged != MorkResult_Ok) {
+        fprintf(stderr, "actors: the core gave an error for the beams' clear walks (result %u)\n", (unsigned)judged);
+        return false;
+    }
+    for (uint32_t i = 0; i < at; i++) {
+        renderer->seen_instances[i].proven = renderer->seen_proven[i];
+        renderer->proven += renderer->seen_proven[i] != 0;
     }
     sg_write_buffer_transient(&(sg_write_buffer_desc){
-        .src.data = { renderer->light_levels, (size_t)view->rows * sizeof *renderer->light_levels },
-        .dst.buffer = renderer->lights,
+        .src.data = { renderer->seen_placements, (size_t)at * sizeof *renderer->seen_placements },
+        .dst.buffer = renderer->placements,
     });
+    sg_write_buffer_transient(&(sg_write_buffer_desc){
+        .src.data = { renderer->seen_instances, (size_t)at * sizeof *renderer->seen_instances },
+        .dst.buffer = renderer->instances,
+    });
+    return true;
 }
 
 void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
@@ -414,30 +518,29 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
     ActorUniforms uniforms = {};
     camera_view_projection(camera, aspect, uniforms.view_proj);
     sg_apply_pipeline(renderer->actor_pipeline);
+    sg_apply_uniforms(0, &SG_RANGE(uniforms));
     sg_apply_uniforms(LIGHTING_BLOCK, &SG_RANGE(renderer->lighting));
     sg_apply_uniforms(SKY_BLOCK, &(sg_range){ sky, sizeof *sky });
     sg_apply_uniforms(CARRIED_BLOCK, &(sg_range){ seen, sizeof *seen });
     sg_apply_uniforms(BEAM_BLOCK, &(sg_range){ beamed, sizeof *beamed });
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         for (uint32_t level = 0; level < renderer->level_count; level++) {
-            const MorkKindRange *range = &renderer->drawn[kind][level];
+            const MorkKindRange *range = &renderer->submitted[kind][level];
             if (range->rows == 0) {
                 continue;
             }
-            /* No base instance below GL 4.2: the placements and the lights start at the range's first
-               row by offset, and the palette's by uniform. */
+            /* No base instance below GL 4.2: the placements and the instances start at the range's first
+               by offset. */
             sg_apply_bindings(&(sg_bindings){
-                .vertex_buffers = { renderer->vertices[kind][level], renderer->placements, renderer->lights },
+                .vertex_buffers = { renderer->vertices[kind][level], renderer->placements, renderer->instances },
                 .vertex_buffer_offsets = {
                     [1] = (int)(range->first_row * sizeof(MorkPlacement)),
-                    [2] = (int)(range->first_row * sizeof(ActorLightLevels)),
+                    [2] = (int)(range->first_row * sizeof(ActorInstance)),
                 },
                 .index_buffer = renderer->indices[kind][level],
                 .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
                 .samplers[0] = renderer->nearest,
             });
-            uniforms.first_row = (int32_t)range->first_row;
-            sg_apply_uniforms(0, &SG_RANGE(uniforms));
             sg_draw(0, (int)renderer->index_counts[kind][level], (int)range->rows);
         }
     }
@@ -445,18 +548,20 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
 
 ActorsLoad actors_render_load(const ActorsRenderer *renderer)
 {
-    ActorsLoad load = {};
+    ActorsLoad load = { .proven = renderer->proven };
     for (uint32_t kind = 0; kind < renderer->kind_count; kind++) {
         for (uint32_t level = 0; level < renderer->level_count; level++) {
             uint64_t rows = renderer->drawn[kind][level].rows;
             load.actors += rows;
             load.by_kind[kind] += rows;
             load.by_level[level] += rows;
-            load.vertices += rows * renderer->vertex_counts[kind][level];
-            /* Three indices a triangle. */
-            load.triangles += rows * (renderer->index_counts[kind][level] / 3);
-            load.draws += rows != 0;
             load.bones += rows * renderer->bones[kind];
+            uint64_t submitted = renderer->submitted[kind][level].rows;
+            load.submitted += submitted;
+            load.vertices += submitted * renderer->vertex_counts[kind][level];
+            /* Three indices a triangle. */
+            load.triangles += submitted * (renderer->index_counts[kind][level] / 3);
+            load.draws += submitted != 0;
         }
     }
     return load;

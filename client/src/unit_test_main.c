@@ -17,6 +17,7 @@ int main(void)
     press_hold_checks();
     walk_checks();
     terrain_cull_checks();
+    actors_cull_checks();
     beam_exposure_checks();
     settle_checks();
     shader_discards_checks();

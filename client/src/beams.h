@@ -50,6 +50,17 @@ typedef struct BeamUniforms {
     [4] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "beam_origin" },               \
     [5] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "beam_colour" }
 
+/* For a stage whose fragments were proved, a slot a bit, to be reached clear (mork_core_beams_clear): the walk
+   is skipped for the slots set in `beam_proven`, which the stage's main sets. Joined between BEAMS_GLSL_CLEAR
+   and BEAMS_GLSL_LIGHT, whose calls of the walk it takes over, so that a stage without it has the walk's source
+   unchanged. */
+#define BEAMS_GLSL_PROVEN                                                                                              \
+    "uint beam_proven = 0u;\n"                                                                                         \
+    "bool beam_clear_unless_proven(int i, vec3 point) {\n"                                                             \
+    "  return ((beam_proven >> uint(beam_frame[i].w)) & 1u) != 0u || beam_clear(i, point);\n"                          \
+    "}\n"                                                                                                              \
+    "#define beam_clear beam_clear_unless_proven\n"
+
 /* The boxes' storage and the frame's beams, and how a fragment walks them; after CARRIED_GLSL, whose
    `carried_tint` it uses. `beam_clear` is the sim's walk (`OpacityBox::walk`): from the eye's voxel,
    a step a face the segment to the point crosses, the crossing times computed afresh from the voxel,
@@ -247,10 +258,10 @@ bool beams_init(BeamLights *lights);
    that hold a beam. False, after saying why on stderr, when the core gives an error. */
 bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed);
 
-/* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, then `after`,
-   written into `out`, `capacity` bytes long. Null, after saying why on stderr, when the source does
-   not fit. */
-const char *beams_shader(char *out, size_t capacity, const char *after);
+/* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, with BEAMS_GLSL_PROVEN
+   where `proven`, then `after`, written into `out`, `capacity` bytes long. Null, after saying why on stderr,
+   when the source does not fit. */
+const char *beams_shader(char *out, size_t capacity, bool proven, const char *after);
 
 /* The beams whose box `camera` may see in a picture `aspect` times as wide as it is tall. */
 BeamUniforms beams_seen(const BeamLights *lights, const Camera *camera, float aspect);
