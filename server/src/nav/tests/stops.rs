@@ -446,8 +446,8 @@ fn a_change_of_ground_looks_again_for_one_it_had_found() {
     assert!(!chase.routes.found(1));
     // It walks past where this build would stop, and then the ground changes.
     chase.hunters[0] = Some((player(), along(62.0)));
-    chase.land.edits.insert([20, 4, 20], true);
-    chase.routes.edited(&chase.land, [20, 4, 20]);
+    // Under the goal, which the search has read; the floor there stays as it was.
+    chase.routes.edited(&chase.land, [34, 3, 40]);
     chase.routes.set_budget(1 << 20);
     until(&mut chase, 500, |chase| chase.has_its_own(0));
     assert_eq!(chase.routes.stats().builds_restarted, 1);
@@ -491,10 +491,11 @@ fn hunters_have_headings_once_edits_in_every_tick_stop() {
     chase.hunters[0] = Some((player(), along(38.0)));
     chase.hunters[1] = Some((player(), along(52.0)));
     for tick in 0..40 {
-        chase.land.edits.insert([20, 4, 20], tick % 2 == 0);
-        chase.routes.edited(&chase.land, [20, 4, 20]);
+        chase.land.edits.insert([34, 4, 41], tick % 2 == 0);
+        chase.routes.edited(&chase.land, [34, 4, 41]);
         chase.tick();
     }
+    assert_eq!(chase.routes.stats().builds_completed, 0, "the edits hold every build back");
     until(&mut chase, 2000, |chase| headed(chase, 0) && headed(chase, 1));
 }
 
@@ -513,8 +514,7 @@ fn a_restart_of_one_classs_build_leaves_the_others_marks() {
     assert!(!chase.routes.found(3), "the second class's build goes on");
     // It walks off, so that a second look for it would not find it at once.
     chase.hunters[2] = Some((there, on_ground(127.0, 127.0)));
-    chase.land.edits.insert([20, 4, 20], true);
-    chase.routes.edited(&chase.land, [20, 4, 20]);
+    chase.routes.edited(&chase.land, [24, 3, 24]);
     chase.tick();
     assert_eq!(chase.routes.stats().builds_restarted, 1, "the first class's alone");
     assert!(chase.routes.found(2));
@@ -687,8 +687,7 @@ fn a_follower_reads_the_build_where_it_has_settled_and_its_old_field_after_a_res
     chase.routes.set_budget(400);
     until(&mut chase, 500, |chase| (0..PACK).any(|id| chase.routes.found(id)));
     chase.routes.set_budget(1);
-    chase.land.edits.insert([20, 4, 60], true);
-    chase.routes.edited(&chase.land, [20, 4, 60]);
+    chase.routes.edited(&chase.land, [34, 3, 50]);
     chase.tick();
     assert_eq!(chase.routes.stats().builds_restarted, 1);
     assert_eq!(headings(&mut chase), first, "by the older field again");

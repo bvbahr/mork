@@ -79,16 +79,62 @@ pub(crate) trait Places {
 #[derive(Clone, Copy)]
 struct Place {
     chunk: Option<ChunkPos>,
-    fresh: [u64; COLUMN_WORDS],
+    fresh: Columns,
 }
 
 const COLUMN_WORDS: usize = COLUMNS / 64;
 
-const EMPTY_PLACE: Place = Place { chunk: None, fresh: [0; COLUMN_WORDS] };
+const EMPTY_PLACE: Place = Place { chunk: None, fresh: Columns::NONE };
 
-/// The word and the bit of `column` in a set of columns.
-fn bit(column: usize) -> (usize, u64) {
-    (column / 64, 1 << (column % 64))
+/// A set of a chunk's columns.
+#[derive(Clone, Copy)]
+pub(crate) struct Columns([u64; COLUMN_WORDS]);
+
+// A row of a chunk's columns across x is within one word.
+const _: () = assert!(64 % EDGE == 0);
+
+impl Columns {
+    pub(crate) const NONE: Self = Self([0; COLUMN_WORDS]);
+
+    /// The columns of `chunk` whose voxel coordinates in the world lie from `low` to `high` across (x, z).
+    pub(crate) fn within(chunk: ChunkPos, low: [i32; 2], high: [i32; 2]) -> Self {
+        let span = |low: i32, high: i32, chunk: i32| {
+            let first = (low - chunk * EDGE_I).max(0);
+            let last = (high - chunk * EDGE_I).min(EDGE_I - 1);
+            (first <= last).then_some((first, last))
+        };
+        let mut columns = Self::NONE;
+        let (Some((west, east)), Some((north, south))) =
+            (span(low[0], high[0], chunk.x), span(low[1], high[1], chunk.z))
+        else {
+            return columns;
+        };
+        let row = ((1u64 << (east - west + 1)) - 1) << west;
+        for z in north..=south {
+            let first = usize::try_from(z * EDGE_I).expect("a column");
+            columns.0[first / 64] |= row << (first % 64);
+        }
+        columns
+    }
+
+    pub(crate) fn insert(&mut self, column: usize) {
+        self.0[column / 64] |= 1 << (column % 64);
+    }
+
+    pub(crate) fn contains(&self, column: usize) -> bool {
+        self.0[column / 64] >> (column % 64) & 1 == 1
+    }
+
+    /// Whether the two sets share a column.
+    pub(crate) fn meets(&self, other: Self) -> bool {
+        self.0.iter().zip(other.0).any(|(&own, theirs)| own & theirs != 0)
+    }
+
+    fn remove(&mut self, other: Self) {
+        for (own, theirs) in self.0.iter_mut().zip(other.0) {
+            *own &= !theirs;
+        }
+    }
 }
 
 /// A column part built, where the budget cut it short: whether its cells are found, the cell and direction next
@@ -190,8 +236,7 @@ impl GraphPool {
     }
 
     fn is_fresh(&self, place: usize, column: usize) -> bool {
-        let (word, mask) = bit(column);
-        self.places[place].fresh[word] & mask != 0
+        self.places[place].fresh.contains(column)
     }
 
     /// The cells a place holds in its built columns.
@@ -218,16 +263,9 @@ impl GraphPool {
         if self.places[place].chunk != Some(chunk) {
             return;
         }
-        let within =
-            |low: i32, high: i32, chunk: i32| (low - chunk * EDGE_I).max(0)..=(high - chunk * EDGE_I).min(EDGE_I - 1);
-        for z in within(low[1], high[1], chunk.z) {
-            for x in within(low[0], high[0], chunk.x) {
-                let column = usize::try_from(z * EDGE_I + x).expect("a column");
-                let (word, mask) = bit(column);
-                self.places[place].fresh[word] &= !mask;
-                self.cut = self.cut.filter(|cut| (cut.place, cut.column) != (place, column));
-            }
-        }
+        let reached = Columns::within(chunk, low, high);
+        self.places[place].fresh.remove(reached);
+        self.cut = self.cut.filter(|cut| cut.place != place || !reached.contains(cut.column));
     }
 
     /// The cells of a built column of a place, lowest first.
@@ -307,8 +345,7 @@ impl GraphPool {
                 (cut.cell, cut.direction) = (cut.cell + 1, 0);
             }
         }
-        let (word, mask) = bit(cut.column);
-        self.places[cut.place].fresh[word] |= mask;
+        self.places[cut.place].fresh.insert(cut.column);
         self.columns_built += 1;
         true
     }
@@ -322,8 +359,7 @@ impl GraphPool {
         let at = place * COLUMNS + column;
         self.cells[at * self.levels..at * self.levels + cells.len()].copy_from_slice(cells);
         self.counts[at] = u8::try_from(cells.len()).expect("a few cells");
-        let (word, mask) = bit(column);
-        self.places[place].fresh[word] |= mask;
+        self.places[place].fresh.insert(column);
     }
 }
 

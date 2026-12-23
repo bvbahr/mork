@@ -21,10 +21,10 @@
 //! held column that is not built, it asks for it, and the column is built on the budget before the builds go on.
 //!
 //! A change of ground makes stale the columns it can reach, marks dirty the fields over it (a dirty slot is
-//! rebuilt, and followed in the meantime) and restarts a build under it: an edit reaches by its footprint across
-//! corners and layers, a place given to another chunk by that of each chunk's whole box. The tick works in a fixed
-//! order, by index and id, from a work budget the content sets, and allocates nothing (D-PSG42SGCEEZ762OS,
-//! D-276Z5EFVMZJ73CIW).
+//! rebuilt, and followed in the meantime) and restarts a build that has read one of them: an edit reaches by its
+//! footprint across corners and layers, a place given to another chunk by that of each chunk's whole box. The tick
+//! works in a fixed order, by index and id, from a work budget the content sets, and allocates nothing
+//! (D-PSG42SGCEEZ762OS, D-276Z5EFVMZJ73CIW).
 
 use std::cmp::Reverse;
 
@@ -719,6 +719,25 @@ impl Routes {
         self.work_per_tick = work;
     }
 
+    /// Whether the build of class `class`, as it was last started, has read a column that holds any of the voxels
+    /// from `low` to `high`.
+    #[cfg(test)]
+    pub(crate) fn has_read(&self, class: usize, low: [i32; 3], high: [i32; 3]) -> bool {
+        let pool = &self.pools[class];
+        pool.run.is_some() && pool.build.has_read(low, high)
+    }
+
+    /// Whether the field mob `id` follows is, cost for cost, the field a search of the ground as it is now makes, drawn
+    /// and stopped as its build was, over graphs built aside.
+    #[cfg(test)]
+    pub(crate) fn field_is_of<W: Held>(&self, id: usize, world: &W) -> bool {
+        let pursuer = self.pursuers[id];
+        let pool = &self.pools[usize::from(pursuer.class)];
+        let field = &pool.slots[usize::from(pursuer.route.expect("a route"))].field;
+        let mut graphs = GraphPool::new(*pool.graphs.class(), world.places());
+        field.rebuilt(&mut graphs, world, world).is_some_and(|fresh| fresh.costs() == field.costs())
+    }
+
     /// The goal of the build the first class has in hand.
     #[cfg(test)]
     pub(crate) fn building(&self) -> Option<CellRef> {
@@ -987,17 +1006,33 @@ enum Stands {
 /// place outside the box, and takes no answer past a column that is not built: what other fields have built
 /// changes nothing.
 fn stands<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, world: &W) -> Stands {
+    stands_noting(graphs, area, position, world, |_, _| {})
+}
+
+/// `stands`, telling `read` of each column of the box the answer rests on: those whose cells it looks at, and those
+/// of chunks not held that it passes over.
+fn stands_noting<W: Held>(
+    graphs: &GraphPool,
+    area: FieldBox,
+    position: &MorkPosition,
+    world: &W,
+    mut read: impl FnMut(ChunkPos, usize),
+) -> Stands {
     let mut unbuilt = None;
     let found = find_cell(graphs.class(), position, |chunk, column| {
         if unbuilt.is_some() {
             return None;
         }
         area.index(chunk)?;
-        let place = world.slot(chunk)?;
+        let Some(place) = world.slot(chunk) else {
+            read(chunk, column);
+            return None;
+        };
         if !graphs.ready(place, chunk, column) {
             unbuilt = Some(Stands::Unbuilt { place, chunk, column });
             return None;
         }
+        read(chunk, column);
         Some(rests_of(graphs.column(place, column)))
     });
     if let Some(unbuilt) = unbuilt {
@@ -1179,7 +1214,7 @@ impl Pool {
     }
 
     /// Something changed the columns of the voxels from `low` to `high`: those held are stale, the fields covering
-    /// their places are dirty, and a build over them starts again.
+    /// their places are dirty, and a build that has read any of them starts again.
     fn invalidate<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3], tick: u64) {
         let (from, to) = (chunk_of(low), chunk_of(high));
         for x in from.x..=to.x {
@@ -1198,7 +1233,7 @@ impl Pool {
             }
         }
         if let Some(run) = self.run.as_mut()
-            && self.build.area().meets(from, to)
+            && self.build.has_read(low, high)
         {
             run.dirty = true;
         }
@@ -1294,7 +1329,9 @@ fn look<W: Held>(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, world: &W
     for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class) && pursuer.cohort == Cohort::Sought) {
         units += 1;
         let stood = loop {
-            match stands(&pool.graphs, area, &pursuer.at, world) {
+            let build = &mut pool.build;
+            let read = |chunk, column| build.note_read(chunk, column);
+            match stands_noting(&pool.graphs, area, &pursuer.at, world, read) {
                 Stands::Unbuilt { place, chunk, column } if pool.graphs.ensure(place, chunk, column, world, budget) => {
                 }
                 stood => break stood,

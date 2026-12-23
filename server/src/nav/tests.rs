@@ -8,6 +8,7 @@ mod goals;
 mod narrow;
 mod price;
 mod proof;
+mod restarts;
 mod separation;
 mod sizing;
 mod stops;

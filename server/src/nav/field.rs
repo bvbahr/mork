@@ -14,6 +14,9 @@
 //! one it ended at, all of which are settled.
 //!
 //! Graphs are built on demand when the build reaches a place, from the same budget.
+//!
+//! A build keeps the columns it has read, those it met as not held included, so that a change of ground starts it
+//! over only where it reaches one of them. Its owner notes what its followers are looked for in.
 
 use std::alloc::Layout;
 
@@ -22,7 +25,7 @@ use mork_core::world::ChunkPos;
 use mork_core::world::coords::EDGE;
 
 use super::class::BodyClass;
-use super::graph::{GraphPool, Places};
+use super::graph::{Columns, GraphPool, Places};
 use super::{COLUMNS, DIRECTIONS, EDGE_I};
 
 /// The cost of a cell the goal cannot be reached from.
@@ -201,6 +204,30 @@ impl Field {
         &self.cost
     }
 
+    /// The field a search of the ground as it is makes, for this one's goal, over its box, drawn and stopped as it
+    /// was; `None` where the goal is no cell now.
+    #[cfg(test)]
+    pub(crate) fn rebuilt<S: Solids>(&self, graphs: &mut GraphPool, places: &impl Places, solids: &S) -> Option<Self> {
+        let (area, goal) = (self.area?, self.goal?);
+        let mut build = FieldBuild::new(graphs.class(), self.dims.box_places);
+        build.start(area, goal).expect("the goal is in its box");
+        build.draw(self.near);
+        loop {
+            match build.advance(graphs, places, solids, &mut u32::MAX.clone()) {
+                Progress::Look => {
+                    let stop = build.now() == self.stopped_at;
+                    build.looked(stop);
+                }
+                Progress::Done => break,
+                Progress::Pending => {}
+                Progress::NoGoal | Progress::Idle => return None,
+            }
+        }
+        let mut field = Self::new(graphs.class(), self.dims.box_places);
+        build.finish_into(&mut field);
+        Some(field)
+    }
+
     /// The goal the field was built for; `None` until a build has completed into it.
     pub(crate) fn goal(&self) -> Option<CellRef> {
         self.goal
@@ -312,6 +339,8 @@ pub(crate) struct FieldBuild {
     next_look: u32,
     /// The key it stopped at, `UNREACHED` until it does.
     stopped_at: u32,
+    /// By place of the box, the columns the build has read.
+    read: Box<[Columns]>,
 }
 
 impl FieldBuild {
@@ -336,22 +365,26 @@ impl FieldBuild {
             near: Near::NONE,
             next_look: UNREACHED,
             stopped_at: UNREACHED,
+            read: vec![Columns::NONE; box_places].into_boxed_slice(),
         }
     }
 
-    /// The bytes a build of `class` over `box_places` places takes: the costs and the queue's links and ring;
-    /// `None` where the count overflows.
+    /// The bytes a build of `class` over `box_places` places takes: the costs, the queue's links and ring, and the
+    /// columns read; `None` where the count overflows.
     pub(crate) fn bytes(class: &BodyClass, box_places: usize) -> Option<usize> {
         let cells = Dims::of(class, box_places).checked_cells()?;
         let ring = usize::try_from(ring_of(class)).ok()?;
-        // Three slabs of a cell each (the costs and the queue's links), and the ring.
+        // Three slabs of a cell each (the costs and the queue's links), the ring, and a set of columns a place.
         let slab = Layout::array::<u32>(cells).ok()?.size();
-        slab.checked_mul(3)?.checked_add(Layout::array::<u32>(ring).ok()?.size())
+        let beside = Layout::array::<u32>(ring).ok()?.size();
+        let beside = beside.checked_add(Layout::array::<Columns>(box_places).ok()?.size())?;
+        slab.checked_mul(3)?.checked_add(beside)
     }
 
     #[cfg(test)]
     pub(crate) fn allocated_bytes(&self) -> usize {
         (self.cost.len() + self.next.len() + self.prev.len() + self.head.len()) * size_of::<u32>()
+            + size_of_val(&*self.read)
     }
 
     /// The places the build covers; meaningful while it is running or done.
@@ -381,10 +414,37 @@ impl FieldBuild {
         self.near = Near::NONE;
         self.next_look = UNREACHED;
         self.stopped_at = UNREACHED;
+        self.read[..places].fill(Columns::NONE);
         self.area = area;
         self.goal = goal;
         self.phase = Phase::Seeding;
         Ok(())
+    }
+
+    /// Notes that `column` of `chunk` has been read, where it is in the box: held or not, what the build does from
+    /// here on rests on it.
+    pub(crate) fn note_read(&mut self, chunk: ChunkPos, column: usize) {
+        if let Some(place) = self.area.index(chunk) {
+            self.read[place].insert(column);
+        }
+    }
+
+    /// Whether a column that holds any of the voxels from `low` to `high`, both included, has been read since the
+    /// build was started.
+    pub(crate) fn has_read(&self, low: [i32; 3], high: [i32; 3]) -> bool {
+        // A change that does not meet the box is turned away first. Columns are counted from each place's corner, and a
+        // change at the far edge of the world is further from one than an `i32` holds; a change that meets the box is no
+        // further from it than the box and the change, a chunk and its reach at most, are wide.
+        let chunk = |[x, y, z]: [i32; 3]| ChunkPos::new(x, y, z);
+        if !self.area.meets(chunk(low.map(|at| at.div_euclid(EDGE_I))), chunk(high.map(|at| at.div_euclid(EDGE_I)))) {
+            return false;
+        }
+        let layers = low[1].div_euclid(EDGE_I)..=high[1].div_euclid(EDGE_I);
+        (0..self.area.places().expect("a started build's box")).any(|place| {
+            let chunk = self.area.chunk_at(place);
+            layers.contains(&chunk.y)
+                && self.read[place].meets(Columns::within(chunk, [low[0], low[2]], [high[0], high[2]]))
+        })
     }
 
     /// Draws the build just started to `near`: cells are settled by their keys, and it halts for a look at every
@@ -499,6 +559,7 @@ impl FieldBuild {
         if !graphs.ensure(slot, goal.chunk, usize::from(goal.column), solids, budget) {
             return false;
         }
+        self.note_read(goal.chunk, usize::from(goal.column));
         let Some(level) = graphs.level_of(slot, usize::from(goal.column), goal.rest) else {
             self.phase = Phase::NoGoal;
             return false;
@@ -585,6 +646,7 @@ impl FieldBuild {
             for dy in layers {
                 let chunk = layer(dy);
                 let Some(place) = self.area.index(chunk) else { continue };
+                self.read[place].insert(column);
                 let Some(slot) = places.slot(chunk) else { continue };
                 let abs = |rest: u8, chunk_y: i32| chunk_y * EDGE_I + i32::from(rest);
                 for (level, cell) in graphs.column(slot, column).iter().enumerate() {
