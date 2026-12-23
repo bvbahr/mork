@@ -47,6 +47,7 @@ Support work; it unblocks the timings owed by task/largest-view and task/view-se
 - Built on task/suite-governor (bda5838b): the suite's timed run and its harness build count on performance alone, the reference machine's runs on powersave alone, checked before the wait, again under the lock, and at the end; a measured suite run is also void when the governor changed during its Rust tests. With no performance limit set a counted run reports its time and is not judged by it. check, analysis and the suite pass (2068 passed). Its review left 2 open (1 high, 1 medium); both fixed and verified closed.
 - Merged as 1ea2b031 (branch cfbf71d9, CI 51301817201; main's CI 51304654978 green).
 - The first counted run (1ea2b031) was void before its start: the measuring host's governor is powersave (intel_pstate, all 8 CPUs), as the change is meant to say. Only root can set it there.
+- Three counted runs of 91db3d58 on deb15, governor performance, 2026-12-23:  s,137 s, s,135 s, s,134 s (others at most 0.3 % in the first two; logs /scratch/agent2/mork/suite-measure/run1..3.log, and each exited 0). The limit is asked on the sheet drive-calls/2026-12-23-suite-limit.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
