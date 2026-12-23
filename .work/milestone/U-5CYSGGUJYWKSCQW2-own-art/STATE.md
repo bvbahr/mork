@@ -15,7 +15,7 @@ success_criteria:
 # milestone/own-art
 
 ## Purpose
-The game has a look of its own: Valheim's feel on voxel ground smoothed by ramps, with models built by a pipeline in this repository (D-CY5FH4CY3BX7P2ZV).
+The game has a look of its own: Valheim's air and light over faceted shapes and faceted ground, with models built by a pipeline in this repository (D-CY5FH4CY3BX7P2ZV).
 
 ## Scope
 In:
@@ -24,12 +24,12 @@ In:
 - what becomes of skelly-assets' rigs, clips and the composer's fixtures once its models are gone
 
 Out:
-- the ground's slopes: slice/ramps (U-QK36SQWLGL4C4XC2), which this look stands on
+- the ground's shape: slice/faceted-ground (U-4BNMJ2AID7YTGCND), which this look stands on
 - the HUD and the UI's windows, whose look is content of its own (D-3UEHKHOBQGEXZVHF)
 - sound
 
 ## Context & constraints
-- The owner's direction is D-CY5FH4CY3BX7P2ZV: Valheim's feel is the reference, none of its files are used.
+- The owner's direction is D-CY5FH4CY3BX7P2ZV, amended on 2026-12-23: Valheim is the reference for air and light, Deep Rock Galactic for shapes, and nothing of either is used.
 - The look stays the owner's to judge; a study's shots are evidence, never approval.
 - The picture is never darker than the sim's light (D-DN5S2O3ILYK6OQWP), and night keeps its look (D-POPK6KKQKG2YHS3Z) unless the owner rules otherwise.
 - Terrain's GPU time has 4 % headroom at the shipped view on the reference machine (B-4DRR7ZRHKC6N355G).

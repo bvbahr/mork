@@ -2,7 +2,7 @@
 
 Tasks 1 to 5 leave play with the shipped content unchanged. Content validation refuses a nonzero ramp length until task 6, so neither content nor a mod can show a slope early, and positive-length fixtures live only in tests. The compatibility breaks are intended: task 1's new block fields change the structural schema digest and the protocol digest, so old saves are refused from task 1; task 2 then changes the save format and the protocol again. Later retunes of the values change only the content digest. Task 6 opens the gate and every surface agrees at once. This follows AGENTS.md's tracer rule: no knowingly wrong behaviour reaches main, and a slope is never drawn without being walked.
 
-The owner chose the facets as the ground on 2026-12-23 (STATE.md, constraints). Steps 4 to 7 are stopped, and are planned again or dropped once a body's box against the facets is shown to work.
+The owner chose the facets as the ground on 2026-12-23 (STATE.md, constraints). Steps 4 to 7 are dropped (the owner, 2026-12-23, sheet rough-ground, ramps = stop).
 
 ## Steps
 - [x] 1. Core slope module and block fields: the model, fixed-point corners and query rounding, the footprint and point-height (with normal) queries, the activation gate, and the combined read radius with its cap (and any bound change it forces, to the owner if settled). Unit tests only, no server

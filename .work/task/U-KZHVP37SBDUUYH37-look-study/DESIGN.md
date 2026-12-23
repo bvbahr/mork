@@ -210,7 +210,7 @@ So the facets do not make a world one can walk; a calm generator does. The study
 **Vehicles**, the ramps' first purpose: a ramp climbs half a metre over up to 2.5 m, about 11°, and is flat between. A facet is about as long as a car, with bends between that a wheel feels, sharp ones where the relief is rough. On calm ground that is ordinary rough country, on the shipped relief no car would do. It is reasoned; the owner asked for a car to be tried on it, which is under way with Rapier.
 
 ### Distant ground
-The same field on lattices of 4 m and 8 m draws far hills in larger facets. The owner chose steps for far ground (sheet look-study) when near ground was steps too, so it is to be asked again; the sheet `look-ground` did not. Far ground still has to show large diggings and buildings, which the field does not know, and the seams between lattices need closing. Neither is worked out.
+The same field on lattices of 4 m and 8 m draws far hills in larger facets. The owner chose it on 2026-12-23 (sheet `rough-ground`), in place of the steps they had picked when near ground was steps too. Far ground still has to show large diggings and buildings, which the field does not know, and the seams between lattices need closing. Neither is worked out.
 
 ### Measured before the trial
 On gpc21, in `/scratch/agent2/mork/look-study/ground` (`field.py`, `slivers.py`, `steep.py`), with the generator's noise copied:

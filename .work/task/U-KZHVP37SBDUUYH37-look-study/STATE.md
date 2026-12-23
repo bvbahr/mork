@@ -55,10 +55,9 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 ## Next
 The look is chosen: faceted shapes, with warm, halfway and cold as states of one ambience (D-CY5FH4CY3BX7P2ZV, amended). The owner said yes to all four groups of round three's sheet `look-things` (2026-12-23): clothes and packs, tools and weapons, buildings, the 1980s 4x4. The models are modules in `client/look/` on task/look-study (`gear`, `arms`, `buildings`, `vehicle`, stood together by `yard`), drawn by the real client on a clearing made nearly level.
-1. The ground is chosen: the facets are the real ground (D-BBQJOQ6UQIO44Q34, from the sheet `look-ground`). Under way on task/look-ground, throwaway: a car driven over the facets, the ramps and the plain steps with Rapier, as the owner asked. Its brief asks for the probe milestone/vehicles planned (local frame, f32 against f64, seams, save and replay, allocation), and it is not the engine decision. It ends in clips the owner judges.
-2. A body's box against facets, for a player and for a mob near and far, comes before anything of slice/ramps is removed. It is the first step of slice/faceted-ground (U-4BNMJ2AID7YTGCND), whose criteria the owner has not seen yet. Ground left hanging has its slice (U-NKRKKR4ZQKDC7326).
-3. A decision on what the models are built from, and how a building's blocks get the finish shown, which the study faked by drawing each building as one model.
-4. The cost of the chosen look with its models on the reference machine: round three's were never timed. Ask mork-lead-2 first; measured runs are on the performance governor.
+1. The ground has left this task: the facets are the real ground, far hills too (D-BBQJOQ6UQIO44Q34), and the car has been driven over them. What comes next is slice/faceted-ground's (U-4BNMJ2AID7YTGCND), whose first step is a body's box; how maps are laid out, with their roads, is task/map-design's (U-B3DYJFH5EUPAZBQV); ground left hanging has its slice (U-NKRKKR4ZQKDC7326).
+2. A decision on what the models are built from, and how a building's blocks get the finish shown, which the study faked by drawing each building as one model.
+3. The cost of the chosen look with its models on the reference machine: round three's were never timed. Ask mork-lead-2 first; measured runs are on the performance governor.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -73,6 +72,7 @@ The look is chosen: faceted shapes, with warm, halfway and cold as states of one
 - Round three, asked for the same day: "looks real good! I'd like to see a couple of examples of equipment and such / 1) worn stuff on the doll: backpacks, clothes and the like / 2) tools and weapons: a couple of different tools, melee weapons and firearms / 3) a couple of variants of buildings: utility type buildings and military/government type and rural/domiciles / 4) a 1980s range rover look/feel vehicle". Answered on the sheet `look-things` the same day: `yes` ("build on this") to all four, with "i'd like another pass on the firearms though, their proportions are a bit off. The revolver and the assault rifle are the worst" and, of the car, "looks good!". The reviewer had also found the tools and weapons weakest.
 - The owner, 2026-12-23, on the sheet `look-firearms`: `close`, "the assault rifle's mag is too small given the proportions. It looks like a rifle that uses 556x45 ammo, but the mag is too small for that cartridge". It was 57 mm from front to back, as long as that round; it is 68 now, drawn 15 % larger like the rest of the gun (2524388a; picture `look-firearms/rifle-magazine.png` on the shelf).
 - The owner, 2026-12-23, on the sheet `look-ground`: ground = `facets`, "but we should spike vehicles on the ground. Can we use rapier?"; steep = `50`; cuts = `rough`; building = `hanging`, "overall looks good; but we need to fix the ground left hanging in its own slice".
+- The owner, 2026-12-23, on the sheet `rough-ground`: rough = no option picked, terrain of every kind and roads that are pleasant to drive on (quoted whole in D-NX5OKNFBX6N4WQQT); plan = `yes`, far hills in facets too, "let's also measure and see if there are choices we can make to improve performance"; ramps = `stop`.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -13,6 +13,7 @@ The owner moved stair blocks out of horde (drive-calls/2026-12-17-stair-blocks, 
 
 ## Notes
 - The contracts draft and its two reviews are on branch draft/stair-blocks (6c213e72, 0e76b35d) and on the sheet's folder (contracts-draft.md, verification.md).
+- Ramps are stopped (the owner, 2026-12-23), so what the title, Why and Done-when say of them now falls to slice/faceted-ground (U-4BNMJ2AID7YTGCND): its body step and its quads.
 - Was flow's steps 3a–3c.
 - A stair block is four palette ids, one per facing (owner, 2026-12-17); the draft above holds the choice.
 - From slice/ladder, there to build on: the block shape (values 5 to 8 are free), the expansion of an entry into its facings, a shape byte per voxel in the light volume, and the ladder pages' panel bit. Each oriented block costs four of the 64 palette ids.

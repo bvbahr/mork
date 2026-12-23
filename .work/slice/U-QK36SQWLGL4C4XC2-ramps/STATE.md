@@ -35,6 +35,7 @@ Out:
 - pathing (milestone/horde)
 
 ## Context & constraints
+- **Stopped by the owner, 2026-12-23** (gpc21:/opt/coding/share/mork/rough-ground/rough-ground.ask.json, ramps = stop): steps 4 to 7 are not built, the player's ramp tool among them. The facets replace the slopes (slice/faceted-ground), and building a slope is a goal of milestone/vehicles. What is built stays on main, switched off, until a body is shown to move well on facets, and slice/faceted-ground takes it out. The mark for what a player dug or placed stays for good. The slice is scrapped, by D-BBQJOQ6UQIO44Q34, once its last child is merged or dropped. What follows is as it stood
 - Owner's calls, 2026-12-15, on the ramps sheet (gpc21:/opt/coding/share/mork/ramps/ramps.ask.json, its answers beside it):
   - setup: create the slice
   - scope: a slice of a vehicles milestone, opened and started now

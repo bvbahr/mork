@@ -6,8 +6,9 @@ owner:
   - claude
 created: 2026-12-15
 success_criteria:
-  - Natural ground eases its one-block rises into slopes that drawing, movement, rays and sight meet as one surface, and a player can set a block's ramp mode
-  - A player drives a vehicle defined in content over eased terrain, simulated by the server and seen by every client
+  - Natural ground is faceted, and drawing, movement, rays and sight meet it as one surface
+  - A player drives a vehicle defined in content over natural ground, simulated by the server and seen by every client
+  - A player can build a slope that a vehicle drives up
   - Bodies rest and tumble on the terrain, simulated by the server, by a physics engine a decision chooses before the bodies slice
   - A player goes prone and lies along the ground beneath them
   - Each slice names the measured run that judges it, and its figures are within the standing budgets or budgets the owner rules before the slice closes
@@ -16,19 +17,23 @@ success_criteria:
 # milestone/vehicles
 
 ## Purpose
-Vehicles, bodies and a prone player meet voxel terrain: they drive, rest and lie on it. Skelly's drive spike found that cars stop at a voxel step (its ADR 0013), which is why eased terrain comes first (owner, 2026-12-15, ramps sheet).
+Vehicles, bodies and a prone player meet the ground: they drive, rest and lie on it. Cars stop at a voxel step, in skelly's drive spike (its ADR 0013) and in mork's own, which is why ground without steps comes first (owner, 2026-12-15, ramps sheet).
 
 ## Scope
 In:
-- eased terrain (slice/ramps), first, because every later slice stands on its surface
-- vehicles built from content, driven over that terrain
+- faceted ground (slice/faceted-ground), first, because every later slice stands on its surface
+- vehicles built from content, driven over that ground
+- a way for a player to build a slope a vehicle drives up, designed together with vehicles and judged by the owner then
 - physics bodies on the terrain, by an engine a decision chooses first
 - the prone stance
 Out:
 - pathing for actors (milestone/horde)
-- manufactured blocks and roads, beyond the ramp rule the owner set for asphalt (eased by default)
+- manufactured blocks
+- where roads run and what they are made of (task/map-design, U-B3DYJFH5EUPAZBQV). The owner's rule that asphalt eases into slopes waits until they are designed
 
 ## Context & constraints
+- The owner, 2026-12-23 (sheet rough-ground, ramps = stop): the ramps stop, and building slopes becomes a goal of this milestone. The first three criteria are the sheet's words. What a player builds stays cubes, and the spike's car got over a single block but almost never crossed ground made of half-metre steps. The new way to build a slope may not offer the settings the ramps' tool was to have
+- Off the road, how well a car does depends on the place; roads are made to be pleasant to drive on (D-NX5OKNFBX6N4WQQT)
 - The owner opened and started this milestone on 2026-12-15, on the ramps sheet (gpc21:/opt/coding/share/mork/ramps/ramps.ask.json), where ramps' scope was ruled "with vehicles"
 - Rapier is named in the founding decision (D-EXHBTKQYWWCHTYMC, "deterministic f64 rapier") and allowed as an allocation exception (D-PSG42SGCEEZ762OS), but no decision has chosen it yet. The shared-world review (review-whole-picture.md beside milestone/shared-world) keeps walkers on a kinematic box in the core, with rapier only once bodies need it. Choosing rapier, and its precision against f32 chunk-local positions, is this milestone's decision, made before the bodies slice
 - Skelly is the reference: its ramps (ADR 0013), its drive spike's vehicle models and its groundLie prone fit, at https://github.com/roobie/skelly
