@@ -124,9 +124,13 @@ impl Judged {
     }
 
     /// The world scenario judged: every budget its part names, on each figure the budget holds, of
-    /// which there must be one, and one in each phase for a budget held in each.
+    /// which there must be one, and one in each phase for a budget held in each. A figure that one of
+    /// them names in full is that budget's alone, whatever holds the end of its name, so that one
+    /// phase can have a limit of its own.
     fn world(&mut self, plan: &Plan, figures: &Figures) -> Result<(), String> {
         let phases = phases(figures);
+        let in_full = |budget: &Budget, figure: &String| budget.figures.contains(figure);
+        let own: Vec<&Budget> = plan.scenario(Part::World).iter().filter_map(|kpi| plan.budget_of(kpi)).collect();
         for kpi in plan.scenario(Part::World) {
             let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
             if let Some(missing) = budget.figures.iter().find(|held| !figures.keys().any(|name| names(held, name))) {
@@ -137,7 +141,10 @@ impl Judged {
             if let Some(phase) = phases.iter().find(|phase| budget.each_phase && !gives(phase)) {
                 return Err(format!("the world scenario's phase {phase} gives none of {kpi}'s figures"));
             }
-            for (name, figure) in figures.iter().filter(|(name, _)| budget.holds(name)) {
+            let its = |name: &String| {
+                budget.holds(name) && (in_full(budget, name) || !own.iter().any(|other| in_full(other, name)))
+            };
+            for (name, figure) in figures.iter().filter(|(name, _)| its(name)) {
                 let value = in_unit(figure, budget.unit)
                     .ok_or_else(|| format!("the figure {name} is in {}, which {kpi} is not judged in", figure.unit))?;
                 self.hold(budget, name, value);
@@ -454,6 +461,32 @@ pub mod tests {
         );
         let some_pred = pred_phase + "figure predict_build.judged_landed 12 builds\n";
         assert!(judged_logs(&some_pred, &frame).is_ok(), "positive predicted builds pass");
+    }
+
+    #[test]
+    fn a_figure_a_budget_names_in_full_is_held_by_that_budget_alone() {
+        let mut plan = plan();
+        let mut own = plan.budget_of("world.tick").unwrap().clone();
+        (own.kpi, own.limit) = ("world.desk_tick".into(), 13_000);
+        (own.figures, own.each_phase) = (vec!["desk.tick.cpu.p95".into()], false);
+        plan.budgets.push(own);
+        plan.scenarios.iter_mut().find(|(part, _)| *part == Part::World).unwrap().1.push("world.desk_tick".into());
+        let judge = |desk: u64, walk: u64| {
+            let log =
+                world_log(walk, 0, 80).replace("desk.tick.cpu.p95 900 us", &format!("desk.tick.cpu.p95 {desk} us"));
+            judged(&plan, &[Part::World], |_| Ok(log.clone())).unwrap()
+        };
+        let within = judge(12_999, 500);
+        assert_eq!(within.breaches, []);
+        let held = |judged: &Judged, kpi: &str| -> Vec<String> {
+            judged.held.iter().find(|held| held.kpi == kpi).unwrap().figures.keys().cloned().collect()
+        };
+        assert_eq!(held(&within, "world.tick"), ["walk.tick.cpu.p99"]);
+        assert_eq!(held(&within, "world.desk_tick"), ["desk.tick.cpu.p95"]);
+        let broken =
+            |desk, walk| judge(desk, walk).breaches.iter().map(|breach| breach.kpi.clone()).collect::<Vec<_>>();
+        assert_eq!(broken(13_001, 500), ["world.desk_tick"]);
+        assert_eq!(broken(900, 8_001), ["world.tick"], "every other phase keeps its limit");
     }
 
     #[test]

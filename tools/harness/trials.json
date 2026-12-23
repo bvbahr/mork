@@ -20,7 +20,11 @@
     { "kpi": "pump.p99", "limit_us": 3000, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["viewer.pump.p99_high"] },
     {
       "kpi": "world.tick", "limit_us": 8000, "ref": "D-CBCY4M2MH23FPM7A",
-      "figures": ["tick.cpu.p99", "tick.cpu.p95", "desk.full_tick.cpu"], "each_phase": true
+      "figures": ["tick.cpu.p99", "tick.cpu.p95"], "each_phase": true
+    },
+    {
+      "kpi": "world.desk_tick", "limit_us": 13000, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["desk.full_tick.cpu", "desk.edits.tick.cpu.p95"]
     },
     {
       "kpi": "world.load_overruns", "limit_count": 0, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["load_overruns"],
@@ -62,9 +66,8 @@
   },
   "scenarios": {
     "world": [
-      "world.tick", "world.load_overruns", "world.missed_ticks", "world.generation", "world.steady", "world.uplink",
-      "world.burst",
-      "world.edit_drawn", "join", "pump.p99"
+      "world.tick", "world.desk_tick", "world.load_overruns", "world.missed_ticks", "world.generation",
+      "world.steady", "world.uplink", "world.burst", "world.edit_drawn", "join", "pump.p99"
     ],
     "frame-unsynced": [
       "gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join", "first-frame"

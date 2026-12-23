@@ -199,29 +199,30 @@ fn noise3(seed: u64, salt: u64, v: VoxelPos, shift: u32) -> u32 {
     trilerp(c, (v.x & mask) as u32, (v.y & mask) as u32, (v.z & mask) as u32, shift)
 }
 
-/// One noise field's lattice over a chunk, so the chunk path hashes each lattice point once.
-struct LatticeCache<S: Store = Heap> {
+/// One noise field's lattice over a chunk, so the chunk path hashes each lattice point once. Its values lie in a
+/// generator's buffer.
+struct Lattice<'a> {
     salt: u64,
     shift: u32,
     origin: [i32; 3],
     points: usize,
-    values: S::Buf<u32>,
+    values: &'a mut [u32],
 }
 
-impl<S: Store> LatticeCache<S> {
+impl<'a> Lattice<'a> {
     /// A chunk spans at most EDGE >> shift + 1 cells (unaligned), so this many points per axis.
     const fn points(shift: u32) -> usize {
         (EDGE >> shift) + 2
     }
 
-    /// The bytes the lattice of a field with this cell size holds.
-    const fn bytes(shift: u32) -> usize {
-        Self::points(shift).pow(3) * size_of::<u32>()
+    /// The values the lattice of a field with this cell size holds.
+    const fn len(shift: u32) -> usize {
+        Self::points(shift).pow(3)
     }
 
-    fn made_in(store: &S, salt: u64, shift: u32) -> Result<Self, Full> {
-        let points = Self::points(shift);
-        Ok(Self { salt, shift, origin: [0; 3], points, values: store.buf(points * points * points, 0)? })
+    /// The field's lattice in `values`, which hold nothing of it until it is filled.
+    fn over(values: &'a mut [u32], salt: u64, shift: u32) -> Self {
+        Self { salt, shift, origin: [0; 3], points: Self::points(shift), values }
     }
 
     fn fill(&mut self, seed: u64, chunk: ChunkPos) {
@@ -448,13 +449,11 @@ fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
 /// owns one, made before the core freezes, so generating allocates nothing.
 pub struct Generator<S: Store = Heap> {
-    overhang: LatticeCache<S>,
-    tunnel_a: LatticeCache<S>,
-    tunnel_b: LatticeCache<S>,
-    cavern: LatticeCache<S>,
-    surface: [i32; AREA],
-    bound: [i32; AREA],
-    building: [Option<Building>; AREA],
+    overhang: S::Buf<u32>,
+    tunnel_a: S::Buf<u32>,
+    tunnel_b: S::Buf<u32>,
+    cavern: S::Buf<u32>,
+    columns: Columns,
 }
 
 impl Default for Generator {
@@ -470,27 +469,62 @@ impl Generator {
 
     /// The bytes a generator holds on the heap, its lattices, besides the `size_of` of the struct.
     pub const fn heap_bytes() -> usize {
-        <LatticeCache>::bytes(OVERHANG_SHIFT)
-            + 2 * <LatticeCache>::bytes(TUNNEL_SHIFT)
-            + <LatticeCache>::bytes(CAVERN_SHIFT)
+        (Lattice::len(OVERHANG_SHIFT) + 2 * Lattice::len(TUNNEL_SHIFT) + Lattice::len(CAVERN_SHIFT)) * size_of::<u32>()
     }
 }
 
 impl<S: Store> Generator<S> {
     pub fn made_in(store: &S) -> Result<Self, Full> {
         Ok(Self {
-            overhang: LatticeCache::made_in(store, SALT_OVERHANG, OVERHANG_SHIFT)?,
-            tunnel_a: LatticeCache::made_in(store, SALT_TUNNEL_A, TUNNEL_SHIFT)?,
-            tunnel_b: LatticeCache::made_in(store, SALT_TUNNEL_B, TUNNEL_SHIFT)?,
-            cavern: LatticeCache::made_in(store, SALT_CAVERN, CAVERN_SHIFT)?,
-            surface: [0; AREA],
-            bound: [0; AREA],
-            building: [None; AREA],
+            overhang: store.buf(Lattice::len(OVERHANG_SHIFT), 0)?,
+            tunnel_a: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
+            tunnel_b: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
+            cavern: store.buf(Lattice::len(CAVERN_SHIFT), 0)?,
+            columns: Columns { surface: [0; AREA], bound: [0; AREA], building: [None; AREA] },
         })
     }
 
+    fn work(&mut self) -> Work<'_> {
+        Work {
+            overhang: Lattice::over(&mut self.overhang, SALT_OVERHANG, OVERHANG_SHIFT),
+            tunnel_a: Lattice::over(&mut self.tunnel_a, SALT_TUNNEL_A, TUNNEL_SHIFT),
+            tunnel_b: Lattice::over(&mut self.tunnel_b, SALT_TUNNEL_B, TUNNEL_SHIFT),
+            cavern: Lattice::over(&mut self.cavern, SALT_CAVERN, CAVERN_SHIFT),
+            columns: &mut self.columns,
+        }
+    }
+
+    /// Writes the terrain seed's chunk `pos` into `out`.
+    pub fn generate_chunk(&mut self, worldgen: &MorkWorldgen, seed: u64, pos: ChunkPos, out: &mut Blocks) {
+        self.work().generate_chunk(worldgen, seed, pos, out);
+    }
+
+    /// The topmost generated opaque voxel of every voxel column of chunk column (`cx`, `cz`),
+    /// where the seed's sky light starts (D-DN5S2O3ILYK6OQWP): its chunks are generated from the
+    /// highest bound down until every column has met one. `scratch` is overwritten.
+    pub fn column_tops(
+        &mut self,
+        worldgen: &MorkWorldgen,
+        seed: u64,
+        cx: i32,
+        cz: i32,
+        table: &MorkBlockTable,
+        scratch: &mut Blocks,
+    ) -> ColumnTops {
+        self.work().column_tops(worldgen, seed, cx, cz, table, scratch)
+    }
+}
+
+/// The per-column fields of a chunk column.
+struct Columns {
+    surface: [i32; AREA],
+    bound: [i32; AREA],
+    building: [Option<Building>; AREA],
+}
+
+impl Columns {
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.
-    fn columns(&mut self, worldgen: &MorkWorldgen, seed: u64, cx: i32, cz: i32) {
+    fn fill(&mut self, worldgen: &MorkWorldgen, seed: u64, cx: i32, cz: i32) {
         let (x0, z0) = (cx << SHIFT, cz << SHIFT);
         let mut plots: [(i32, i32, Option<Building>); 4] = [(i32::MIN, i32::MIN, None); 4];
         for z in 0..EDGE {
@@ -511,17 +545,29 @@ impl<S: Store> Generator<S> {
             }
         }
     }
+}
 
-    /// Writes the terrain seed's chunk `pos` into `out`.
-    pub fn generate_chunk(&mut self, worldgen: &MorkWorldgen, seed: u64, pos: ChunkPos, out: &mut Blocks) {
-        self.columns(worldgen, seed, pos.x, pos.z);
+/// A generator at work, its buffers borrowed. What generates is written against this and not against the generator,
+/// whose store is a type parameter: a generic body is compiled in the crate that names the store, away from the
+/// functions it calls for every voxel, and made the server's chunks a third dearer.
+struct Work<'a> {
+    overhang: Lattice<'a>,
+    tunnel_a: Lattice<'a>,
+    tunnel_b: Lattice<'a>,
+    cavern: Lattice<'a>,
+    columns: &'a mut Columns,
+}
+
+impl Work<'_> {
+    fn generate_chunk(&mut self, worldgen: &MorkWorldgen, seed: u64, pos: ChunkPos, out: &mut Blocks) {
+        self.columns.fill(worldgen, seed, pos.x, pos.z);
         let y0 = pos.voxel(0).y;
-        if self.bound.iter().all(|&b| b < y0) {
+        if self.columns.bound.iter().all(|&b| b < y0) {
             out.fill(Voxel::default());
             return;
         }
         self.overhang.fill(seed, pos);
-        let max_surface = self.surface.iter().copied().max().unwrap_or(0);
+        let max_surface = self.columns.surface.iter().copied().max().unwrap_or(0);
         let caves = y0 < max_surface - worldgen.shape.cave_skin;
         if caves {
             self.tunnel_a.fill(seed, pos);
@@ -533,25 +579,23 @@ impl<S: Store> Generator<S> {
                 for x in 0..EDGE {
                     let v = pos.voxel(local_index(x, y, z));
                     let c = column_index(x, z);
-                    let block = self.building[c].and_then(|b| b.block(worldgen, seed, v)).unwrap_or_else(|| {
-                        terrain(
-                            worldgen,
-                            v,
-                            self.surface[c],
-                            || self.overhang.sample(v),
-                            || (self.tunnel_a.sample(v), self.tunnel_b.sample(v), self.cavern.sample(v)),
-                        )
-                    });
+                    let block =
+                        self.columns.building[c].and_then(|b| b.block(worldgen, seed, v)).unwrap_or_else(|| {
+                            terrain(
+                                worldgen,
+                                v,
+                                self.columns.surface[c],
+                                || self.overhang.sample(v),
+                                || (self.tunnel_a.sample(v), self.tunnel_b.sample(v), self.cavern.sample(v)),
+                            )
+                        });
                     out[local_index(x, y, z)] = Voxel::bare(block).expect("worldgen places the palette's blocks");
                 }
             }
         }
     }
 
-    /// The topmost generated opaque voxel of every voxel column of chunk column (`cx`, `cz`),
-    /// where the seed's sky light starts (D-DN5S2O3ILYK6OQWP): its chunks are generated from the
-    /// highest bound down until every column has met one. `scratch` is overwritten.
-    pub fn column_tops(
+    fn column_tops(
         &mut self,
         worldgen: &MorkWorldgen,
         seed: u64,
@@ -560,8 +604,8 @@ impl<S: Store> Generator<S> {
         table: &MorkBlockTable,
         scratch: &mut Blocks,
     ) -> ColumnTops {
-        self.columns(worldgen, seed, cx, cz);
-        let highest = self.bound.iter().copied().max().unwrap_or(MIN_Y).min(MAX_Y - 1);
+        self.columns.fill(worldgen, seed, cx, cz);
+        let highest = self.columns.bound.iter().copied().max().unwrap_or(MIN_Y).min(MAX_Y - 1);
         let mut tops = [NO_TOP; AREA];
         let mut open = AREA;
         let mut pos = ChunkPos::new(cx, highest >> SHIFT, cz);

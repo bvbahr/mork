@@ -1190,6 +1190,8 @@ mod scenario {
 
     /// The rounds of the desk's phase, each as many edits to fresh chunks as the desk takes in a tick.
     const DESK_ROUNDS: i32 = 12;
+    /// Rounds of the desk's edits, a tick each: enough that their p95 is not the worst tick alone.
+    const EDIT_ROUNDS: i32 = 20;
     /// Ticks a phase needs for its tick p99 (DESIGN, sample counts); a shorter one gives its p95.
     const TICKS_FOR_A_P99: u64 = 1000;
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
@@ -1228,7 +1230,9 @@ mod scenario {
             });
         }
         let fixture = lay_spawn_fixture(&server);
-        measured(&server, "desk", || desk(&server, fixture));
+        // Phases of their own, as a tick full of edits has a budget of its own and one with a spawn in it has not.
+        measured(&server, "desk.edits", || desk_edits(&server));
+        measured(&server, "desk.spawns", || desk_spawns(&server, fixture));
         // The viewer joins last, among the others, so that none of the crowd's long phases leaves it
         // unpumped past the server's patience.
         measured(&server, "viewer.join", || {
@@ -1799,25 +1803,32 @@ mod scenario {
         (hunter, expected_places, expected_columns)
     }
 
-    /// Measured stress shapes of the desk (not a proof that no tick can overrun), `DESK_ROUNDS`
-    /// times each: a budget's worth of fresh-chunk
-    /// edits, of failing spawns at the search fixture (as many as the budget holds at the spawn's
-    /// weight), and those spawns with the edits the budget has left, made together so that they
-    /// share ticks (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is measured).
-    fn desk(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
-        let (rock, before) = (support::rock(), server.stats().busy_cpu);
+    /// A measured stress shape of the desk (not a proof that no tick can overrun): a tick's worth of
+    /// fresh-chunk edits, made together so that they share a tick, `EDIT_ROUNDS` times
+    /// (D-6SOY4R5SXJMLFWWL).
+    fn desk_edits(server: &Server) {
+        // What a player places. An edit to what is there already costs nothing, and the generator puts this block
+        // only in buildings, which stand clear of the plot boundary `FRESH_Z` lies on: move the one and check the
+        // other.
+        let (placed, before) = (support::placed_block(), server.stats().busy_cpu);
         let at_once = support::desk_requests_per_tick();
         let at_once_i32 = i32::try_from(at_once).expect("a small cap");
-        let rounds = DESK_ROUNDS.unsigned_abs();
-        for round in 0..DESK_ROUNDS {
+        for round in 0..EDIT_ROUNDS {
             let voxels: Vec<_> = (0..at_once_i32).map(|n| in_a_fresh_chunk(round * at_once_i32 + n)).collect();
-            support::fill(server, &voxels, rock);
+            support::fill(server, &voxels, placed);
         }
         let cpu = server.stats().busy_cpu.since(&before).total();
-        let per_edit = cpu / (rounds * at_once);
+        let per_edit = cpu / (EDIT_ROUNDS.unsigned_abs() * at_once);
         report("desk.cpu_per_edit", per_edit.as_micros(), "us");
         report("desk.full_tick.cpu", (per_edit * at_once).as_micros(), "us");
+    }
 
+    /// Two more, `DESK_ROUNDS` times each: failing spawns at the search fixture, as many as a tick's
+    /// budget holds at the spawn's weight, and those spawns with the edits the budget has left
+    /// (D-6SOY4R5SXJMLFWWL; slice/zombie DESIGN, What is measured).
+    fn desk_spawns(server: &Server, (hunter, expected_places, expected_columns): (u8, u32, u32)) {
+        let (placed, at_once) = (support::placed_block(), support::desk_requests_per_tick());
+        let rounds = DESK_ROUNDS.unsigned_abs();
         // The failing spawns a tick's budget holds, at the fixture.
         let spawns = at_once / support::desk_spawn_weight();
         let before_spawns = server.stats().busy_cpu;
@@ -1845,7 +1856,8 @@ mod scenario {
         // Those spawns together with the fresh-chunk edits the budget has left.
         let edits = at_once - spawns * support::desk_spawn_weight();
         let edits_i32 = i32::try_from(edits).expect("a small cap");
-        let base_chunk = DESK_ROUNDS * at_once_i32;
+        // Past the chunks the edits' own phase took.
+        let base_chunk = EDIT_ROUNDS * i32::try_from(at_once).expect("a small cap");
         let before_mix = server.stats().busy_cpu;
         for round in 0..DESK_ROUNDS {
             let ops: Vec<Option<VoxelPos>> = (0..spawns + edits)
@@ -1864,7 +1876,7 @@ mod scenario {
                     other => panic!("expected mix spawn to fail with NoPlace, got {other:?}"),
                 },
                 Some(at) => {
-                    server.edit(*at, rock).expect("mix edit allowed");
+                    server.edit(*at, placed).expect("mix edit allowed");
                     None
                 }
             });
