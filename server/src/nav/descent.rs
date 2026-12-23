@@ -8,7 +8,7 @@ use super::field::{Costs, UNREACHED};
 use super::graph::{GraphPool, Places};
 use super::{DIRECTIONS, EDGE_I};
 
-/// A cell of a built graph: its chunk, the place that holds it, its column and its level in the column.
+/// A cell of a built column: its chunk, the place that holds it, its column and its level in the column.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Standing {
     pub(super) chunk: ChunkPos,
@@ -30,7 +30,7 @@ pub(super) struct Descent {
     /// The neighbour of least edge cost plus field cost, ties to the first direction; `None` where no neighbour's
     /// field cost is lower.
     pub(super) step: Option<Step>,
-    /// An edge led to a place or cell that is not built (or held), and was passed over.
+    /// An edge led to a column or cell that is not built (or held), and was passed over.
     pub(super) gone: bool,
 }
 
@@ -58,7 +58,7 @@ pub(super) fn descend(graphs: &GraphPool, field: &impl Costs, places: &impl Plac
     let mut gone = false;
     for direction in 0..DIRECTIONS.len() {
         let Some((next, column, rest)) = target(graphs, from, direction) else { continue };
-        let Some(place) = places.slot(next).filter(|&place| graphs.is_built(place, next)) else {
+        let Some(place) = places.slot(next).filter(|&place| graphs.ready(place, next, column)) else {
             gone = true;
             continue;
         };

@@ -17,13 +17,14 @@
 //! followers). A member of the cohort reads the build where its cell is settled, ahead of any field it follows. A
 //! pursuer whom a stopped field of its goal gives no heading marks that slot, which is then built again in its turn.
 //!
-//! A follower's cell is looked up within its field's box, among built graphs. Where the lookup comes first to a
-//! held column without its graph, it asks for it, and the graph is built on the budget before the builds go on.
+//! A follower's cell is looked up within its field's box, among built columns. Where the lookup comes first to a
+//! held column that is not built, it asks for it, and the column is built on the budget before the builds go on.
 //!
-//! Every change under a field marks it dirty (a dirty slot is rebuilt, and followed in the meantime) and every
-//! change under a build restarts it, for an edit by its footprint across corners and layers, for a place given
-//! to another chunk by both chunks and their neighbours. The tick works in a fixed order, by index and id, from
-//! a work budget the content sets, and allocates nothing (D-PSG42SGCEEZ762OS, D-276Z5EFVMZJ73CIW).
+//! A change of ground makes stale the columns it can reach, marks dirty the fields over it (a dirty slot is
+//! rebuilt, and followed in the meantime) and restarts a build under it: an edit reaches by its footprint across
+//! corners and layers, a place given to another chunk by that of each chunk's whole box. The tick works in a fixed
+//! order, by index and id, from a work budget the content sets, and allocates nothing (D-PSG42SGCEEZ762OS,
+//! D-276Z5EFVMZJ73CIW).
 
 use std::cmp::Reverse;
 
@@ -35,8 +36,8 @@ use mork_core::world::ChunkPos;
 
 use super::class::{BodyClass, BodyClasses, EdgeCosts};
 use super::descent::{Standing, descend, narrow_within, target};
-use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Near, Progress, UNREACHED, ensure};
-use super::graph::{Cell, GraphPool, Places, SlotState, column_cells, columns_near, standing_at};
+use super::field::{CellRef, Costs, Field, FieldBox, FieldBuild, Near, Progress, UNREACHED};
+use super::graph::{Cell, GraphPool, Places, column_cells, columns_near, standing_at};
 use super::separation::{Crowd, Spacing, moved};
 use super::sizing::{NavLimits, NavSizing, SizingError};
 use super::{COLUMNS, DIRECTIONS, EDGE_I};
@@ -425,8 +426,8 @@ impl Routes {
         self.refresh(world, &wants);
     }
 
-    /// The rest of the tick: class by class from a place that turns each tick, rebuilds the graphs under the
-    /// changes, places what builds have finished, gives each pursuer the route its goal asks for, and spends
+    /// The rest of the tick: class by class from a place that turns each tick, builds what its followers have asked
+    /// for, places what builds have finished, gives each pursuer the route its goal asks for, and spends
     /// what is left of the budget on the next build. It goes by the goals `find_goals` left, so no edit may be
     /// told between the two.
     pub(crate) fn build<W: Held>(&mut self, world: &W) {
@@ -443,6 +444,7 @@ impl Routes {
         }
         self.stats.work_units += u64::from(start - budget);
         self.stats.graph_units = self.pools.iter().map(|pool| pool.graphs.paid_units()).sum();
+        self.stats.columns_built = self.pools.iter().map(|pool| pool.graphs.columns_built()).sum();
         self.gauge(tick);
     }
 
@@ -463,8 +465,8 @@ impl Routes {
     }
 
     /// Finds the places that now hold another chunk (or none) and drops what was built over the old: the place's
-    /// own graph, those of the chunks around either chunk (their edges and cells reach into it), and the fields
-    /// that cover them.
+    /// own graph, the columns of the chunks around either chunk that reach into it, and the fields that cover
+    /// them.
     fn sense_places<W: Held>(&mut self, world: &W) {
         for at in 0..self.mirror.len().min(world.places()) {
             let now = world.chunk_at(at);
@@ -476,24 +478,25 @@ impl Routes {
                 pool.graphs.release(at);
             }
             for chunk in [before, now].into_iter().flatten() {
-                let low = ChunkPos::new(chunk.x - 1, chunk.y - 1, chunk.z - 1);
-                let high = ChunkPos::new(chunk.x + 1, chunk.y + 1, chunk.z + 1);
-                for (class, pool) in self.pools.iter_mut().enumerate() {
-                    pool.invalidate(world, low, high, self.now);
-                    forget_goals(&mut self.pursuers, class, pool.graphs.class(), low, high);
-                }
+                let low = [chunk.x, chunk.y, chunk.z].map(|at| at * EDGE_I);
+                self.changed(world, low, low.map(|at| at + EDGE_I - 1));
             }
         }
     }
 
-    /// Notes that the voxel at `voxel` was edited: the graphs of the places that read it are rebuilt, the fields
-    /// that cover them are dirty, and the goals found in them are looked up again. Each class reaches as far as its
-    /// box does, around corners and over and under layers.
+    /// Notes that the voxel at `voxel` was edited: the columns that read it are stale, the fields that cover them
+    /// are dirty, and the goals found in them are looked up again. Each class reaches as far as its box does,
+    /// around corners and over and under layers.
     pub(crate) fn edited<W: Held>(&mut self, world: &W, voxel: [i32; 3]) {
+        self.changed(world, voxel, voxel);
+    }
+
+    /// The voxels from `low` to `high` may be other than they were.
+    fn changed<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3]) {
         for (class, pool) in self.pools.iter_mut().enumerate() {
-            let (low, high) = edit_region(pool.graphs.class(), voxel);
+            let (low, high) = reach_of(pool.graphs.class(), low, high);
             pool.invalidate(world, low, high, self.now);
-            forget_goals(&mut self.pursuers, class, pool.graphs.class(), low, high);
+            forget_goals(&mut self.pursuers, class, pool.graphs.class(), chunk_of(low), chunk_of(high));
         }
     }
 
@@ -504,7 +507,7 @@ impl Routes {
         goal_cell(self.pools[usize::from(class)].graphs.class(), place, world)
     }
 
-    /// The cells of the graph of class `class` in `column` of `chunk`, if it is built.
+    /// The cells of the graph of class `class` in `column` of `chunk`, if that column is built.
     #[cfg(test)]
     pub(crate) fn cells_of<W: Held>(
         &self,
@@ -514,7 +517,7 @@ impl Routes {
         column: usize,
     ) -> Option<Vec<Cell>> {
         let graphs = &self.pools[class].graphs;
-        let place = world.slot(chunk).filter(|&place| graphs.is_built(place, chunk))?;
+        let place = world.slot(chunk).filter(|&place| graphs.ready(place, chunk, column))?;
         Some(graphs.column(place, column).to_vec())
     }
 
@@ -522,6 +525,39 @@ impl Routes {
     pub(crate) fn pursuit(&self, id: usize) -> Option<Pursuing> {
         let pursuer = self.pursuers[id];
         pursuer.active.then(|| Pursuing { route_since: pursuer.route.map(|_| pursuer.route_since) })
+    }
+
+    /// For each of `mobs`, by its id and where it stands, whether a whole field of the goal it holds, built aside
+    /// and on no budget, gives it a heading; `None` where it holds none. Routing and its graphs are left as they
+    /// are.
+    #[cfg(test)]
+    pub(crate) fn would_head<W: Held>(&self, world: &W, mobs: &[(usize, MorkPosition)]) -> Vec<Option<bool>> {
+        let mut graphs: Vec<Option<GraphPool>> = self.pools.iter().map(|_| None).collect();
+        let mut whole: Vec<(u8, CellRef, FieldBuild)> = Vec::new();
+        mobs.iter()
+            .map(|(id, position)| {
+                let pursuer = &self.pursuers[*id];
+                let goal = pursuer.goal?;
+                let pool = &self.pools[usize::from(pursuer.class)];
+                let graphs = graphs[usize::from(pursuer.class)]
+                    .get_or_insert_with(|| GraphPool::new(*pool.graphs.class(), world.places()));
+                let area = pool.box_around(&goal);
+                let held = |(class, held, _): &(u8, CellRef, FieldBuild)| (*class, *held) == (pursuer.class, goal);
+                let at = whole.iter().position(held).unwrap_or_else(|| {
+                    let mut build = FieldBuild::new(graphs.class(), area.places().expect("a box"));
+                    build.start(area, goal).expect("the goal is in its box");
+                    while build.advance(graphs, world, world, &mut u32::MAX.clone()) == Progress::Pending {}
+                    whole.push((pursuer.class, goal, build));
+                    whole.len() - 1
+                });
+                build_asked(graphs, area, position, world, &mut u32::MAX.clone());
+                let build = &whole[at].2;
+                Some(match stands(graphs, area, position, world) {
+                    Stands::In(from) => build.cost(from.chunk, from.column, from.level) != UNREACHED,
+                    Stands::Unbuilt { .. } | Stands::Nowhere => false,
+                })
+            })
+            .collect()
     }
 
     /// The route mob `id` follows: the slot's number.
@@ -569,8 +605,9 @@ impl Routes {
         Some(field.cost(at.chunk, at.column, at.level))
     }
 
-    /// Builds, unbudgeted and outside the tick, the graph of every held place of the box a build of a field for
-    /// the place `goal` of a mob of `kind` covers: a superset of what that build can ask for. How many it built.
+    /// Builds, unbudgeted and outside the tick, every column of every held place of the box a build of a field for
+    /// the place `goal` of a mob of `kind` covers: a superset of what that build can ask for. In how many places it
+    /// built any.
     #[cfg(test)]
     pub(crate) fn warm_box<W: Held>(&mut self, world: &W, kind: u8, goal: &MorkPosition) -> usize {
         let class = self.class_of_kind[usize::from(kind)].expect("a navigating kind");
@@ -578,13 +615,7 @@ impl Routes {
         let goal = goal_cell(pool.graphs.class(), goal, world).expect("the goal is a cell");
         let mut built = 0;
         for (place, chunk) in pool.held_box(&goal, world).collect::<Vec<_>>() {
-            if pool.graphs.is_built(place, chunk) {
-                continue;
-            }
-            pool.graphs.assign(place, chunk);
-            let mut budget = u32::MAX;
-            assert_eq!(pool.graphs.step(place, world, &mut budget), SlotState::Built, "an unbudgeted build finishes");
-            built += 1;
+            built += usize::from(build_place(&mut pool.graphs, place, chunk, world));
         }
         built
     }
@@ -603,14 +634,23 @@ impl Routes {
         pool.build.cancel();
     }
 
-    /// The chunks of the box a field for the place `goal` of a mob of `kind` covers that are held and have no
-    /// built graph.
+    /// Builds, unbudgeted, what the lookup of one who stands at `position` in the box of mob `id`'s route asks for.
+    #[cfg(test)]
+    pub(crate) fn answer_for<W: Held>(&mut self, id: usize, position: &MorkPosition, world: &W) {
+        let pursuer = self.pursuers[id];
+        let pool = &mut self.pools[usize::from(pursuer.class)];
+        let area = pool.slots[usize::from(pursuer.route.expect("a route"))].field.area().expect("a field");
+        build_asked(&mut pool.graphs, area, position, world, &mut u32::MAX.clone());
+    }
+
+    /// The chunks of the box a field for the place `goal` of a mob of `kind` covers that are held and have a
+    /// column that is not built.
     #[cfg(test)]
     pub(crate) fn unbuilt_in_box<W: Held>(&self, world: &W, kind: u8, goal: &MorkPosition) -> Vec<ChunkPos> {
         let pool = &self.pools[usize::from(self.class_of_kind[usize::from(kind)].expect("a navigating kind"))];
         let goal = goal_cell(pool.graphs.class(), goal, world).expect("the goal is a cell");
         pool.held_box(&goal, world)
-            .filter(|&(place, chunk)| !pool.graphs.is_built(place, chunk))
+            .filter(|&(place, chunk)| !(0..COLUMNS).all(|column| pool.graphs.ready(place, chunk, column)))
             .map(|(_, chunk)| chunk)
             .collect()
     }
@@ -714,13 +754,28 @@ impl Routes {
         }
     }
 
+    /// Builds on `column` of `chunk`, a held one, for class `class` while `budget` lasts, as a field that asked for
+    /// it would; whether it is built.
+    #[cfg(test)]
+    pub(crate) fn build_column<W: Held>(
+        &mut self,
+        world: &W,
+        class: usize,
+        chunk: ChunkPos,
+        column: usize,
+        budget: &mut u32,
+    ) -> bool {
+        let place = world.slot(chunk).expect("a held chunk");
+        self.pools[class].graphs.ensure(place, chunk, column, world, budget)
+    }
+
     /// Builds the graph of every held place, as other fields might.
     #[cfg(test)]
     pub(crate) fn build_every_graph<W: Held>(&mut self, world: &W) {
         for pool in &mut self.pools {
             for place in 0..world.places() {
                 if let Some(chunk) = world.chunk_at(place) {
-                    assert!(ensure(&mut pool.graphs, place, chunk, world, &mut u32::MAX.clone()), "built");
+                    build_place(&mut pool.graphs, place, chunk, world);
                 }
             }
         }
@@ -732,22 +787,21 @@ impl Routes {
         self.pools[class].graphs.class()
     }
 
-    /// Whether no graph reads a chunk its place no longer holds: the property a place's reuse must keep.
+    /// Whether no graph is of a chunk its place no longer holds: the property a place's reuse must keep.
     #[cfg(test)]
     pub(crate) fn graphs_agree_with<W: Held>(&self, world: &W) -> bool {
         self.pools.iter().all(|pool| {
-            (0..world.places()).all(|place| {
-                pool.graphs.state(place) == SlotState::Empty || pool.graphs.chunk(place) == world.chunk_at(place)
-            })
+            (0..world.places())
+                .all(|place| pool.graphs.chunk(place).is_none_or(|chunk| world.chunk_at(place) == Some(chunk)))
         })
     }
 
-    /// How many graphs the pools hold, built or building.
+    /// How many graphs the pools hold, of any columns.
     #[cfg(test)]
     pub(crate) fn graphs_held<W: Held>(&self, world: &W) -> usize {
         self.pools
             .iter()
-            .map(|pool| (0..world.places()).filter(|&place| pool.graphs.state(place) != SlotState::Empty).count())
+            .map(|pool| (0..world.places()).filter(|&place| pool.graphs.chunk(place).is_some()).count())
             .sum()
     }
 
@@ -919,17 +973,18 @@ pub(crate) enum Looked {
 /// What a follower's lookup answers.
 enum Stands {
     In(Standing),
-    /// A held column without its graph comes first, so there is no answer until the graph is built.
+    /// A held column that is not built comes first, so there is no answer until it is.
     Unbuilt {
         place: usize,
         chunk: ChunkPos,
+        column: usize,
     },
     /// The box holds no cell for it.
     Nowhere,
 }
 
 /// The cell `position` stands in, as `find_cell` finds it among the graphs of the places of `area`. It reads no
-/// place outside the box, and takes no answer past one whose graph is not built: what other fields have built
+/// place outside the box, and takes no answer past a column that is not built: what other fields have built
 /// changes nothing.
 fn stands<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, world: &W) -> Stands {
     let mut unbuilt = None;
@@ -939,8 +994,8 @@ fn stands<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, 
         }
         area.index(chunk)?;
         let place = world.slot(chunk)?;
-        if !graphs.is_built(place, chunk) {
-            unbuilt = Some(Stands::Unbuilt { place, chunk });
+        if !graphs.ready(place, chunk, column) {
+            unbuilt = Some(Stands::Unbuilt { place, chunk, column });
             return None;
         }
         Some(rests_of(graphs.column(place, column)))
@@ -955,22 +1010,21 @@ fn stands<W: Held>(graphs: &GraphPool, area: FieldBox, position: &MorkPosition, 
 }
 
 /// Builds, on the budget, what the lookup of one who stands at `position` in `area` needs and finds not built: the
-/// places it comes to, and then those the edges of its cell lead to.
+/// columns it comes to, and then those the edges of its cell lead to.
 fn build_asked<W: Held>(graphs: &mut GraphPool, area: FieldBox, position: &MorkPosition, world: &W, budget: &mut u32) {
     loop {
         match stands(graphs, area, position, world) {
-            Stands::Unbuilt { place, chunk } => {
-                if !ensure(graphs, place, chunk, world, budget) {
+            Stands::Unbuilt { place, chunk, column } => {
+                if !graphs.ensure(place, chunk, column, world, budget) {
                     return;
                 }
             }
             Stands::In(from) => {
                 for direction in 0..DIRECTIONS.len() {
-                    if let Some((chunk, ..)) = target(graphs, from, direction)
+                    if let Some((chunk, column, _)) = target(graphs, from, direction)
                         && area.index(chunk).is_some()
                         && let Some(place) = world.slot(chunk)
-                        && !graphs.is_built(place, chunk)
-                        && !ensure(graphs, place, chunk, world, budget)
+                        && !graphs.ensure(place, chunk, column, world, budget)
                     {
                         return;
                     }
@@ -982,19 +1036,39 @@ fn build_asked<W: Held>(graphs: &mut GraphPool, area: FieldBox, position: &MorkP
     }
 }
 
-/// The places an edit of `voxel` can change a cell of `class` in, from the lowest to the highest: as far across
-/// as the body reaches round a corner, and in height from the layers whose cells the box's clearance and lift read
-/// it from, to the layers of the cells whose edges' drops end on it as their support. A source of a maximum drop
-/// rests `drop_layers() + 1` over the landing's support, so an edit of that support is read from there, in the chunk
-/// layer over its own.
-pub(crate) fn edit_region(class: &BodyClass, voxel: [i32; 3]) -> (ChunkPos, ChunkPos) {
-    let across = class.reach_columns() + 1;
+/// The voxels, from the lowest to the highest, of the columns a change of the voxels from `low` to `high` can
+/// change a cell or an edge of `class` in: across, those whose box reads one of them, and in height from the
+/// layers whose cells the box's clearance and lift read it from, to the layers of the cells whose edges' drops end
+/// on it as their support. A source of a maximum drop rests `drop_layers() + 1` over the landing's support, so an
+/// edit of that support is read from there, in the chunk layer over its own.
+pub(crate) fn reach_of(class: &BodyClass, low: [i32; 3], high: [i32; 3]) -> ([i32; 3], [i32; 3]) {
+    let [before, after] = class.columns_reading();
     let (below, above) = (class.tall() + class.step_layers() + 1, class.drop_layers() + 2);
-    let chunk_of = |voxel: [i32; 3]| ChunkPos::new(voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4);
-    (
-        chunk_of([voxel[0] - across, voxel[1] - below, voxel[2] - across]),
-        chunk_of([voxel[0] + across, voxel[1] + above, voxel[2] + across]),
-    )
+    ([low[0] - before, low[1] - below, low[2] - before], [high[0] + after, high[1] + above, high[2] + after])
+}
+
+fn chunk_of(voxel: [i32; 3]) -> ChunkPos {
+    ChunkPos::new(voxel[0] >> 4, voxel[1] >> 4, voxel[2] >> 4)
+}
+
+/// The places an edit of `voxel` can change a cell of `class` in, from the lowest to the highest.
+#[cfg(test)]
+pub(crate) fn edit_region(class: &BodyClass, voxel: [i32; 3]) -> (ChunkPos, ChunkPos) {
+    let (low, high) = reach_of(class, voxel, voxel);
+    (chunk_of(low), chunk_of(high))
+}
+
+/// Builds every column of `chunk`, held in `place`, unbudgeted; whether any was not built.
+#[cfg(test)]
+fn build_place<W: Held>(graphs: &mut GraphPool, place: usize, chunk: ChunkPos, world: &W) -> bool {
+    let mut any = false;
+    for column in 0..COLUMNS {
+        if !graphs.ready(place, chunk, column) {
+            assert!(graphs.ensure(place, chunk, column, world, &mut u32::MAX.clone()), "an unbudgeted build finishes");
+            any = true;
+        }
+    }
+    any
 }
 
 /// The chunks a lookup of `place` reads cells of (`find_cell`): those of the columns nearest it, in its own layer
@@ -1104,39 +1178,27 @@ impl Pool {
             .filter_map(move |chunk| world.slot(chunk).map(|place| (place, chunk)))
     }
 
-    /// Whether any complete field, or the build, covers a place in the box from `low` to `high`.
-    fn covers(&self, low: ChunkPos, high: ChunkPos) -> bool {
-        self.slots.iter().any(|slot| slot.field.area().is_some_and(|area| area.meets(low, high)))
-            || self.run.is_some_and(|_| self.build.area().meets(low, high))
-    }
-
-    /// Something changed in the places from `low` to `high`: the graphs there are rebuilt where a field covers
-    /// them and dropped where none does, the fields covering them are dirty, and a build over them starts again.
-    fn invalidate<W: Held>(&mut self, world: &W, low: ChunkPos, high: ChunkPos, tick: u64) {
-        let needed = self.covers(low, high);
-        for x in low.x..=high.x {
-            for y in low.y..=high.y {
-                for z in low.z..=high.z {
+    /// Something changed the columns of the voxels from `low` to `high`: those held are stale, the fields covering
+    /// their places are dirty, and a build over them starts again.
+    fn invalidate<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3], tick: u64) {
+        let (from, to) = (chunk_of(low), chunk_of(high));
+        for x in from.x..=to.x {
+            for y in from.y..=to.y {
+                for z in from.z..=to.z {
                     let chunk = ChunkPos::new(x, y, z);
-                    let Some(place) = world.slot(chunk) else { continue };
-                    if self.graphs.state(place) == SlotState::Empty || self.graphs.chunk(place) != Some(chunk) {
-                        continue;
-                    }
-                    if needed {
-                        self.graphs.assign(place, chunk);
-                    } else {
-                        self.graphs.release(place);
+                    if let Some(place) = world.slot(chunk) {
+                        self.graphs.mark_stale(place, chunk, [low[0], low[2]], [high[0], high[2]]);
                     }
                 }
             }
         }
         for slot in &mut self.slots {
-            if slot.field.area().is_some_and(|area| area.meets(low, high)) {
+            if slot.field.area().is_some_and(|area| area.meets(from, to)) {
                 slot.dirty_since.get_or_insert(tick);
             }
         }
         if let Some(run) = self.run.as_mut()
-            && self.build.area().meets(low, high)
+            && self.build.area().meets(from, to)
         {
             run.dirty = true;
         }
@@ -1197,7 +1259,6 @@ fn step_class<W: Held>(
         search(pool, pursuers, class, area, goal);
         stats.builds_restarted += 1;
     }
-    rebuild_graphs(pool, world, budget, stats);
     answer_asks(pool, pursuers, class, world, budget);
     place_build(pool, pursuers, class, tick, stats);
     resolve(pool, pursuers, class, tick, stats);
@@ -1234,7 +1295,8 @@ fn look<W: Held>(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, world: &W
         units += 1;
         let stood = loop {
             match stands(&pool.graphs, area, &pursuer.at, world) {
-                Stands::Unbuilt { place, chunk } if ensure(&mut pool.graphs, place, chunk, world, budget) => {}
+                Stands::Unbuilt { place, chunk, column } if pool.graphs.ensure(place, chunk, column, world, budget) => {
+                }
                 stood => break stood,
             }
         };
@@ -1320,19 +1382,6 @@ fn release_unfollowed(pool: &mut Pool, pursuers: &[Pursuer], class: u8, stats: &
             slot.field.clear();
             (slot.dirty_since, slot.missed_since) = (None, None);
             stats.slots_released += 1;
-        }
-    }
-}
-
-/// Builds the graphs an edit or an arrival made stale, before any field build takes the budget.
-fn rebuild_graphs<W: Held>(pool: &mut Pool, world: &W, budget: &mut u32, stats: &mut NavStats) {
-    for place in 0..world.places() {
-        if *budget == 0 {
-            break;
-        }
-        if pool.graphs.state(place) == SlotState::Building && pool.graphs.step(place, world, budget) == SlotState::Built
-        {
-            stats.graphs_rebuilt += 1;
         }
     }
 }

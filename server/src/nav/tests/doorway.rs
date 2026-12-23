@@ -7,7 +7,7 @@ use mork_core::world::coords::EDGE;
 use mork_core::world::worldgen::{Building, plot_building, surface_height};
 
 use super::price::{Region, Terrain};
-use super::{COSTS, cell_at};
+use super::{COSTS, build_whole, cell_at};
 use crate::nav::{BodyClass, Field, FieldBox, FieldBuild, GraphPool, Places, Progress};
 
 /// The first seed the search reads, and how many.
@@ -40,9 +40,7 @@ fn from_outside(terrain: &Terrain, building: &Building, class: BodyClass) -> Opt
     let mut pool = GraphPool::new(class, region.places());
     for chunk in region.chunks() {
         let slot = region.slot(chunk).expect("in the region");
-        pool.assign(slot, chunk);
-        let mut budget = u32::MAX;
-        pool.step(slot, terrain, &mut budget);
+        build_whole(&mut pool, slot, chunk, terrain);
     }
     // The room's floor, a few voxels in from the door.
     let goal = [door_z + 2, door_z + 3, door_z + 4].into_iter().find_map(|z| {

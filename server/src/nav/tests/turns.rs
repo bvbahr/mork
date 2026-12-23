@@ -135,6 +135,8 @@ fn a_heading_finds_the_same_cell_whatever_other_fields_have_built() {
     let before: Vec<(Looked, Heading)> = cases
         .iter()
         .map(|(_, stands, _)| {
+            // What the one who stands there asks for is built, and nothing else.
+            chase.routes.answer_for(0, stands, &chase.land);
             (chase.routes.looked(0, stands, &chase.land), chase.routes.heading(0, 0, stands, &chase.land))
         })
         .collect();

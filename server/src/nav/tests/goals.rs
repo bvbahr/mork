@@ -230,7 +230,7 @@ fn a_floor_between_the_place_and_its_answer_is_taken() {
 }
 
 /// Numbers from a seed, the same every run (xorshift).
-struct Draws(u64);
+pub(super) struct Draws(pub(super) u64);
 
 impl Draws {
     fn below(&mut self, bound: u64) -> u64 {
@@ -240,7 +240,7 @@ impl Draws {
         self.0 % bound
     }
 
-    fn within(&mut self, low: i32, high: i32) -> i32 {
+    pub(super) fn within(&mut self, low: i32, high: i32) -> i32 {
         low + i32::try_from(self.below(u64::try_from(high - low + 1).expect("a range"))).expect("small")
     }
 }

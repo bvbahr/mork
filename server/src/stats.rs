@@ -64,8 +64,8 @@ pub struct NavStats {
     pub work_units: u64,
     /// Of those, the units paid for graph column scans and edge tests, which the rest are not.
     pub graph_units: u64,
-    /// Graphs of places an edit or a neighbour's arrival had made stale, rebuilt.
-    pub graphs_rebuilt: u64,
+    /// Graph columns built, first or again after a change of ground.
+    pub columns_built: u64,
     /// Field builds started, finished (taken into a slot), restarted by a change under them, and discarded,
     /// finished or not, with no pursuer left to take them.
     pub builds_started: u64,
@@ -332,12 +332,12 @@ impl ServerStats {
         let nav = &self.nav;
         writeln!(
             f,
-            "nav: work {} graphs rebuilt {} builds started {} completed {} (stopped at followers {}) restarted {} discarded {} no-goal {}; \
+            "nav: work {} columns built {} builds started {} completed {} (stopped at followers {}) restarted {} discarded {} no-goal {}; \
              routes adopted {} shared {} released {}; slots in use {} released {}, wanted {}, oldest route {} ticks; \
              goal lookups {}; headings asked {}, pursuits without a route {} (edge gone {}, field stopped short {}); separation candidates \
              read {} spared {}",
             nav.work_units,
-            nav.graphs_rebuilt,
+            nav.columns_built,
             nav.builds_started,
             nav.builds_completed,
             nav.builds_stopped,

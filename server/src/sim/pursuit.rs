@@ -621,7 +621,7 @@ fn mid_chunk_offset(centre: i32) -> i32 {
 }
 
 #[test]
-fn an_edit_above_a_built_cell_on_the_layer_under_a_chunk_boundary_rebuilds_its_graph_and_its_field() {
+fn an_edit_above_a_built_cell_on_the_layer_under_a_chunk_boundary_rebuilds_its_column_and_its_field() {
     let (mut arena, player) = out_of_sight(|options| options.content.capacity.nav_fields = Some(1));
     // A platform whose top is the last layer under the boundary: the cell on it stands in the chunk below the
     // edited voxel, which is the first layer of the chunk above.
@@ -643,21 +643,33 @@ fn an_edit_above_a_built_cell_on_the_layer_under_a_chunk_boundary_rebuilds_its_g
     let before = arena.stats().nav;
     let routes = arena.sim.navigation.as_ref().expect("navigation");
     assert!(routes.graphs_held(&arena.sim.residency) >= 2, "the layers either side of the boundary have graphs");
+    // The platform's middle cell, in the chunk under the boundary: the last layer of it.
+    let below = ChunkPos::new((cx + dx) >> 4, top >> 4, (cz + dz) >> 4);
+    let column = usize::try_from(((cz + dz) & 15) * 16 + ((cx + dx) & 15)).expect("a column");
+    let rests_on_the_last_layer = |arena: &Arena| {
+        let routes = arena.sim.navigation.as_ref().expect("navigation");
+        let cells = routes.cells_of(&arena.sim.residency, 0, below, column)?;
+        Some(cells.iter().any(|cell| cell.rest == 15))
+    };
+    assert_eq!(rests_on_the_last_layer(&arena), Some(true), "the platform's cell is built");
 
     let _ = arena.sim.edit(VoxelPos::new(cx + dx, top + 2, cz + dz), block("stone"), &arena.shared);
+    // The voxel over the platform takes the cell's clearance, so the column in the chunk under it is not read as it
+    // was: it is stale until something asks for it, and then as the world is.
     for _ in 0..40 {
+        assert_ne!(rests_on_the_last_layer(&arena), Some(true), "the column under the boundary is as the world is");
         arena.step_tick();
         let routes = arena.sim.navigation.as_ref().expect("navigation");
         assert!(routes.graphs_agree_with(&arena.sim.residency));
     }
     let nav = arena.stats().nav;
-    assert_eq!(nav.graphs_rebuilt - before.graphs_rebuilt, 2, "the chunk edited and the one under it: {nav:?}");
+    assert!(nav.columns_built > before.columns_built, "{nav:?}");
     assert_eq!(nav.builds_started - before.builds_started, 1, "the field over them is rebuilt: {nav:?}");
     assert_eq!(nav.builds_completed - before.builds_completed, 1, "{nav:?}");
 }
 
 #[test]
-fn removing_and_restoring_the_landing_of_a_maximum_drop_rebuilds_its_source_s_graph_across_a_chunk_layer() {
+fn removing_and_restoring_the_landing_of_a_maximum_drop_rebuilds_its_source_s_column_across_a_chunk_layer() {
     let (mut arena, player) = out_of_sight(|_| {});
     // A pillar to layer 81 and another beside it to layer 78, three blocks lower and the last under the chunk
     // layer's boundary (layer 80): the source of the drop stands on the one, in the chunk layer over the landing's.
@@ -687,31 +699,28 @@ fn removing_and_restoring_the_landing_of_a_maximum_drop_rebuilds_its_source_s_gr
     let source_column = usize::try_from(((cz + mid_z) & 15) * 16 + ((cx + mid_x) & 15)).expect("a column");
     let drops_to_the_landing = |arena: &Arena| {
         let routes = arena.sim.navigation.as_ref().expect("navigation");
-        let cells = routes.cells_of(&arena.sim.residency, 0, source_chunk, source_column).expect("a graph");
-        cells.iter().any(|cell| cell.rest == 2 && (0..8).any(|direction| cell.target(direction) == Some((-1, 15))))
+        let cells = routes.cells_of(&arena.sim.residency, 0, source_chunk, source_column)?;
+        Some(cells.iter().any(|cell| cell.rest == 2 && (0..8).any(|at| cell.target(at) == Some((-1, 15)))))
     };
-    assert!(drops_to_the_landing(&arena), "the box steps off the high pillar down its full limit");
+    assert_eq!(drops_to_the_landing(&arena), Some(true), "the box steps off the high pillar down its full limit");
 
     // Taking the landing's top layer away leaves a drop of four, past the limit; putting it back restores the
-    // three. Each rebuilds the graph of the source's chunk layer as well as the landing's.
+    // three. Each makes stale the source's column, in the chunk layer over the landing's, which is built again.
     for (with, edge) in [("", false), ("stone", true)] {
         let before = arena.stats().nav;
         for (x, z) in columns(mid_x, mid_x + 2) {
             set(&mut arena, x, 78, z, with);
         }
-        let rebuilt = |arena: &Arena| arena.stats().nav.graphs_rebuilt - before.graphs_rebuilt;
-        step_until(&mut arena, 20, "the graphs are rebuilt", |arena| rebuilt(arena) >= 2);
-        for _ in 0..10 {
-            arena.step_tick();
-        }
-        let nav = arena.stats().nav;
-        assert_eq!(rebuilt(&arena), 2, "the landing's chunk layer and the source's, no more: {nav:?}");
-        assert_eq!(drops_to_the_landing(&arena), edge, "the source's edge follows the landing");
-        step_until(&mut arena, 200, "a field is built over the new graphs", |arena| {
+        arena.step_tick();
+        step_until(&mut arena, 20, "the source's column is built again", |arena| drops_to_the_landing(arena).is_some());
+        assert_eq!(drops_to_the_landing(&arena), Some(edge), "the source's edge follows the landing");
+        step_until(&mut arena, 200, "a field is built over the new columns", |arena| {
             builds_finished(&arena.stats().nav) > builds_finished(&before)
         });
     }
-    assert!(route_of(&arena, mob).is_some(), "the pursuer has a route over the restored landing");
+    step_until(&mut arena, 200, "the pursuer has a route over the restored landing", |arena| {
+        route_of(arena, mob).is_some()
+    });
 }
 
 /// The builds a snapshot of the counters has seen end, whether they found a goal or not.

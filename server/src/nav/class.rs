@@ -3,7 +3,7 @@
 //! admit a move the real one cannot.
 
 use mork_core::content::MorkHabitus;
-use mork_core::movement::reach_columns;
+use mork_core::movement::SKIN;
 use mork_core::world::coords::VOXEL_METRES;
 
 use super::EDGE_I;
@@ -27,6 +27,16 @@ pub(crate) enum Lattice {
     /// At the column's low corner, a voxel corner: a box over a voxel and at most two wide reads two columns an
     /// axis there, wherever it stands, so a two-voxel doorway, whose middle is a voxel boundary, has cells in it.
     Corner,
+}
+
+impl Lattice {
+    /// How far into a voxel, as a fraction of it, the anchors lie.
+    pub(crate) fn offset(self) -> f32 {
+        match self {
+            Self::Centre => 0.5,
+            Self::Corner => 0.0,
+        }
+    }
 }
 
 /// A body a graph is built for: movement's box and step, how far a route may drop, and what its edges cost.
@@ -106,9 +116,18 @@ impl BodyClass {
         self.costs.walk > 0 && self.costs.diagonal > 0
     }
 
-    /// The columns either side of its own that the box reaches into.
-    pub(crate) fn reach_columns(&self) -> i32 {
-        reach_columns(&self.habitus)
+    /// How far the columns whose cells and edges read a voxel lie from its own along a horizontal axis, below it
+    /// and above it: a box anchored in a column reads what it covers there and a column either way, as far as an
+    /// edge sweeps it. Half the skin `Collider` ignores is ignored here: a sweep's samples add up with a rounding far
+    /// smaller than the other half. The two differ where the anchor is off the column's middle.
+    #[allow(clippy::cast_possible_truncation, reason = "content bounds a body's radius to a few metres")]
+    pub(crate) fn columns_reading(&self) -> [i32; 2] {
+        let offset = self.lattice().offset();
+        let radius = (self.habitus.radius - 0.5 * SKIN) / VOXEL_METRES;
+        // The lowest and the highest voxel a box in column 0 covers, standing and swept.
+        let lowest = (offset - radius).floor() as i32 - 1;
+        let highest = (offset + radius).floor() as i32 + 1;
+        [highest, -lowest]
     }
 
     /// What an edge costs from a cell to another `rise` layers higher (negative for a drop), in direction

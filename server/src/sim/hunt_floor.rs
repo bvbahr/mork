@@ -30,6 +30,21 @@ const MORE: [u64; 32] = [
     17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
     46, 47, 48,
 ];
+/// The worlds nobody chose by, which alone judge whether hunters are served in time, and those added, once, to a
+/// run that is left open: the first terrain seeds from 155 on where the code of the tiers' first step keeps the
+/// placement.
+const UNCHOSEN: [u64; 32] = [
+    155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177,
+    178, 179, 181, 182, 183, 184, 185, 186, 187,
+];
+const UNCHOSEN_MORE: [u64; 32] = [
+    188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210,
+    211, 212, 213, 214, 215, 216, 217, 218, 219,
+];
+/// The tick by which a hunter's first heading is served in time: how long one remembers its prey.
+const SERVED_BY: u32 = 150;
+/// The share of a world's hunters, of those served by then or who could have been, that serving in time takes.
+const SERVED_SHARE: f64 = 0.9;
 /// The most seeds tried for each world selected before the layout is at fault.
 const SEEDS_A_WORLD: u64 = 8;
 const HUNT_TICKS: u32 = 1000;
@@ -95,6 +110,9 @@ struct World {
     places: u64,
     /// Sums over the hunters, in ticks, in the order of `FIGURES`.
     ticks: [u64; 4],
+    /// The hunters with a heading by `SERVED_BY`, and those without one whom a whole field would then give one.
+    headed_by_then: usize,
+    could_have_been: usize,
     /// The first tick a player had fewer in its interest than the placement gives it, which player, and how many.
     thinned: Option<(u32, usize, usize)>,
 }
@@ -111,7 +129,16 @@ impl World {
             // A 256th is exact in eight places.
             let _ = write!(line, " {name}={figure:.8}");
         }
+        let _ = write!(line, " served={:.8}", self.served());
         line
+    }
+
+    /// Of the hunters who had a heading by `SERVED_BY` or could have had one, the share who had it.
+    #[allow(clippy::cast_precision_loss, reason = "a few hundred hunters")]
+    fn served(&self) -> f64 {
+        let could = self.headed_by_then + self.could_have_been;
+        assert!(could > 0, "seed {}: no hunter could be served", self.seed);
+        self.headed_by_then as f64 / could as f64
     }
 }
 
@@ -145,8 +172,8 @@ fn earlier_of(lines: &str) -> Vec<Earlier> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Judged {
-    NoWorse,
-    Wrong,
+    Holds,
+    Fails,
     Open,
 }
 
@@ -163,20 +190,32 @@ fn mean_and_error(samples: &[f64]) -> (f64, f64) {
 fn judge_figure(differences: &[f64]) -> Judged {
     let (mean, error) = mean_and_error(differences);
     if mean + 2.0 * error <= WORSE_TICKS {
-        Judged::NoWorse
+        Judged::Holds
     } else if mean - 2.0 * error > WORSE_TICKS {
-        Judged::Wrong
+        Judged::Fails
     } else {
         Judged::Open
     }
 }
 
-/// No worse if every one is, wrong if any is: a figure on both grounds, and a run by every figure.
+/// What the worlds' shares served in time on one ground say of it.
+fn judge_shares(shares: &[f64]) -> Judged {
+    let (mean, error) = mean_and_error(shares);
+    if mean - 2.0 * error >= SERVED_SHARE {
+        Judged::Holds
+    } else if mean + 2.0 * error < SERVED_SHARE {
+        Judged::Fails
+    } else {
+        Judged::Open
+    }
+}
+
+/// Holds if every one does, fails if any does: a figure on both grounds, and a run by every figure.
 fn judge(figures: &[Judged]) -> Judged {
-    if figures.contains(&Judged::Wrong) {
-        Judged::Wrong
-    } else if figures.iter().all(|&figure| figure == Judged::NoWorse) {
-        Judged::NoWorse
+    if figures.contains(&Judged::Fails) {
+        Judged::Fails
+    } else if figures.iter().all(|&figure| figure == Judged::Holds) {
+        Judged::Holds
     } else {
         Judged::Open
     }
@@ -391,6 +430,20 @@ fn stepped(arena: &Arena, kind: u8, position: &MorkPosition) -> bool {
     arena.sim.residency.wants(low, high) && arena.sim.residency.holds(low, high)
 }
 
+/// The hunters who have had a heading, by the tick of each one's `first`, and those who have not whom a whole field
+/// of their goal would give one where they `stood` as this tick's headings were asked for, before it moved them.
+fn served_by_then(arena: &Arena, hunters: &[ActorHandle], first: &[u64], stood: &[MorkPosition]) -> (usize, usize) {
+    let without: Vec<(usize, MorkPosition)> = hunters
+        .iter()
+        .zip(first.iter().zip(stood))
+        .filter(|&(_, (&first, _))| first > u64::from(SERVED_BY))
+        .map(|(&hunter, (_, &stood))| (usize::from(hunter.id), stood))
+        .collect();
+    let routes = arena.sim.navigation.as_ref().expect("navigation");
+    let ways = routes.would_head(&arena.sim.residency, &without);
+    (hunters.len() - without.len(), ways.into_iter().filter(|&way| way == Some(true)).count())
+}
+
 /// The hunt of the world of `seed` on `ground`, its hunters on `places`, or why the world is passed over.
 fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
     let (mut arena, players) = stage(seed, HUNTERS)?;
@@ -419,6 +472,7 @@ fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
     let (mut lost, mut lasting, mut unhunted) = (0u64, 0u64, 0u64);
     let mut spell = vec![0u64; HUNTERS];
     let mut fit = vec![false; HUNTERS];
+    let (mut headed_by_then, mut could_have_been) = (0, 0);
     let mut stood = vec![MorkPosition::default(); HUNTERS];
     let ended = |spell: &mut u64| {
         let ticks = std::mem::take(spell);
@@ -460,12 +514,16 @@ fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
             let missed = fit.iter().filter(|&&fit| !fit).count();
             return Err(format!("{missed} hunters do not see a player and ask for a heading in time"));
         }
+        if tick == SERVED_BY {
+            (headed_by_then, could_have_been) = served_by_then(&arena, &hunters, &first, &stood);
+        }
         if thinned.is_none() {
             thinned = thin_interest(&arena, &mut interest, &players).map(|(player, holds)| (tick, player, holds));
         }
     }
     lasting += spell.iter_mut().map(ended).sum::<u64>();
-    Ok(World { ground, seed, places: name_of(places), ticks: [first.iter().sum(), lost, lasting, unhunted], thinned })
+    let ticks = [first.iter().sum(), lost, lasting, unhunted];
+    Ok(World { ground, seed, places: name_of(places), ticks, headed_by_then, could_have_been, thinned })
 }
 
 /// The hunts of `seed` on both grounds, its hunters on the same places.
@@ -606,6 +664,32 @@ fn print_comparison(earlier: &[Earlier], worlds: &[World]) {
     println!("judged {:?}", judge(&judged));
 }
 
+/// Judges on each ground whether the worlds' hunters are served in time, and prints the worst of them.
+fn print_served(worlds: &[World]) {
+    let mut judged = Vec::new();
+    for ground in GROUNDS {
+        let mut worlds: Vec<&World> = worlds.iter().filter(|world| world.ground == ground).collect();
+        worlds.sort_by(|a, b| a.served().total_cmp(&b.served()));
+        let shares: Vec<f64> = worlds.iter().map(|world| world.served()).collect();
+        let (mean, error) = mean_and_error(&shares);
+        let of_ground = judge_shares(&shares);
+        println!(
+            "served {ground:?} worlds={} mean={mean:.4} twice_error={:.4} {of_ground:?}",
+            shares.len(),
+            2.0 * error
+        );
+        judged.push(of_ground);
+        for world in worlds.into_iter().take(WORST) {
+            let World { seed, headed_by_then, could_have_been, .. } = world;
+            println!(
+                "worst {ground:?} served seed={seed} share={:.4} headed={headed_by_then} could={could_have_been}",
+                world.served()
+            );
+        }
+    }
+    println!("served {:?}", judge(&judged));
+}
+
 /// What the run is asked by `name`.
 #[allow(clippy::disallowed_methods, reason = "a measurement run by hand takes what it is asked from the environment")]
 fn asked(name: &str) -> Option<String> {
@@ -621,7 +705,8 @@ fn number(name: &str, unasked: usize) -> usize {
 #[ignore = "a measurement, run by hand: cargo test --release -p mork-server --lib \
             sim::hunt_floor::how_well_hunters_are_served -- --ignored --nocapture, with MORK_HUNT_EARLIER=<the output of \
             an earlier run> to judge against it, MORK_HUNT_MORE=1 for the added worlds too, MORK_HUNT_SELECT=<count> \
-            to find the fixtures' seeds instead, and MORK_HUNT_THREADS"]
+            to find the fixtures' seeds instead, MORK_HUNT_SERVED=1 to judge serving in time on the worlds nobody chose \
+            by (2 for the added ones too), and MORK_HUNT_THREADS"]
 fn how_well_hunters_are_served() {
     let clock = Stopwatch::start();
     let parallel = thread::available_parallelism().map_or(1, std::num::NonZero::get);
@@ -630,12 +715,18 @@ fn how_well_hunters_are_served() {
     if selected > 0 {
         select(selected, threads);
     } else {
-        let mut seeds = FIXTURES.to_vec();
-        if number("MORK_HUNT_MORE", 0) > 0 {
-            seeds.extend(MORE);
+        let served = number("MORK_HUNT_SERVED", 0);
+        let (mut seeds, more, added) = if served > 0 {
+            (UNCHOSEN.to_vec(), UNCHOSEN_MORE, served > 1)
+        } else {
+            (FIXTURES.to_vec(), MORE, number("MORK_HUNT_MORE", 0) > 0)
+        };
+        if added {
+            seeds.extend(more);
         }
         let worlds = hunted(&seeds, threads);
         print_totals(&worlds);
+        print_served(&worlds);
         if let Some(path) = asked("MORK_HUNT_EARLIER") {
             let lines = std::fs::read_to_string(&path).unwrap_or_else(|why| panic!("{path}: {why}"));
             print_comparison(&earlier_of(&lines), &worlds);
@@ -644,23 +735,32 @@ fn how_well_hunters_are_served() {
     println!("took {} on {threads} threads", clock.wall());
 }
 
+#[test]
+fn the_shares_served_hold_fail_or_leave_open_by_their_mean_and_twice_its_standard_error() {
+    assert_eq!(judge_shares(&[1.0, 1.0]), Judged::Holds);
+    assert_eq!(judge_shares(&[SERVED_SHARE; 16]), Judged::Holds, "the mean less twice the error at the bound");
+    assert_eq!(judge_shares(&[0.92, 0.98]), Judged::Open, "the mean is over it and its error is not small");
+    assert_eq!(judge_shares(&[0.8, 0.88]), Judged::Open, "the mean is under it and twice the error reaches over");
+    assert_eq!(judge_shares(&[0.5, 0.6]), Judged::Fails);
+}
+
 /// Two samples `m - h` and `m + h` have the mean `m` and the standard error `h`.
 #[test]
 fn a_figure_is_no_worse_wrong_or_open_by_its_mean_and_twice_its_standard_error() {
     assert_eq!(mean_and_error(&[0.0, 10.0]), (5.0, 5.0));
-    assert_eq!(judge_figure(&[-40.0, -30.0]), Judged::NoWorse);
-    assert_eq!(judge_figure(&[0.0, 10.0]), Judged::NoWorse, "the mean and twice the error at the bound");
+    assert_eq!(judge_figure(&[-40.0, -30.0]), Judged::Holds);
+    assert_eq!(judge_figure(&[0.0, 10.0]), Judged::Holds, "the mean and twice the error at the bound");
     assert_eq!(judge_figure(&[0.0, 10.5]), Judged::Open, "just past it");
     assert_eq!(judge_figure(&[20.0, 30.0]), Judged::Open, "the mean less twice the error at the bound is not over");
-    assert_eq!(judge_figure(&[20.5, 30.0]), Judged::Wrong);
-    assert_eq!(judge_figure(&[15.0; 16]), Judged::NoWorse);
-    assert_eq!(judge_figure(&[15.5; 16]), Judged::Wrong);
+    assert_eq!(judge_figure(&[20.5, 30.0]), Judged::Fails);
+    assert_eq!(judge_figure(&[15.0; 16]), Judged::Holds);
+    assert_eq!(judge_figure(&[15.5; 16]), Judged::Fails);
     // One world far worse among sixteen leaves it open: the mean is under the bound and its error is not small.
     let mut one_bad = [0.0; 16];
     one_bad[0] = 160.0;
     assert_eq!(judge_figure(&one_bad), Judged::Open);
 
-    assert_eq!(judge(&[Judged::NoWorse; 3]), Judged::NoWorse);
-    assert_eq!(judge(&[Judged::NoWorse, Judged::Open, Judged::NoWorse]), Judged::Open);
-    assert_eq!(judge(&[Judged::Open, Judged::NoWorse, Judged::Wrong]), Judged::Wrong);
+    assert_eq!(judge(&[Judged::Holds; 3]), Judged::Holds);
+    assert_eq!(judge(&[Judged::Holds, Judged::Open, Judged::Holds]), Judged::Open);
+    assert_eq!(judge(&[Judged::Open, Judged::Holds, Judged::Fails]), Judged::Fails);
 }

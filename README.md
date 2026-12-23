@@ -57,10 +57,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **The doorway.** A server of the `demo-doorway` set (`content/sets/demo-doorway.content.ts`) puts you on open ground
   west of a generated building, whose door is a two-voxel opening in its south wall, with one zombie standing on the
   door's line six voxels south of it, facing in. The seed is one on which the zombies' navigation walks from the open
-  ground through that door to the room inside. The first route over a building takes the zombie a dozen seconds to
-  build, longer than the five seconds it remembers, so it must keep you in sight until then: walk in through the door
-  and stand in the room on the door's line, a few voxels in. It sees you and bumps the doorframe, which a straight
-  walk on that line does not clear, for some seconds; then it takes its route through the door. Step out of its sight
+  ground through that door to the room inside. Walk in through the door and stand in the room on the door's line, a few
+  voxels in. It sees you and goes straight for you, which on that line does not clear the doorframe, until its first
+  route over the building is built, a moment later; then it takes the route through the door. Step out of its sight
   and it goes to where it last saw you and gives up after the five seconds it remembers, unless it hears you: once it
   has a route to you, walk away behind the wall and it follows the sound of your steps, landings and building (each
   within its own radius of it, set in the content); stand still and it gives up. On ground zombies have already
