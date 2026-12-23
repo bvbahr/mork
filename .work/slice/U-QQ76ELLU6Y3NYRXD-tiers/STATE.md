@@ -33,10 +33,10 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/tiers-walk (270b4f78), 8c with 8d: far mobs walk, and no edge stops one. Main is merged in and CI is green (51434831173). Left: the world scenario on the reference machine with the spread horde's fault mended, the owner's look at a far crowd (gpc21, :7777, from that commit), the merge.
+1. task/tiers-walk (270b4f78), 8c with 8d: far mobs walk, and no edge stops one. Main is merged in and CI is green (51434831173). The world scenario on the reference machine passes whole. Left: the owner's look at a far crowd (gpc21, :7777, from that commit), the merge.
 2. task/spacing (11f0afab), then task/block-in-near-mob (304bcb9d), both reviewed, both with today's main and 1 merged in, and both waiting on 1.
 3. task/tiers-gates (032fd51e), step 7, whose P256 takes 5311 of 8000 us on the reference machine. It holds task/edit-yield, so it waits on edit-burst's two limits, which are with the owner. Its verification left two points: a client whose datagrams a full outbox dropped counted as told, mended since (032fd51e), and a caller at the desk that outlives the sim, which is main's too and in the backlog.
-4. DESIGN-straight.md's five steps, the first after 3 and the fourth after 1. The fourth, far hunters that slide, is being built on 1 (task/far-slide).
+4. DESIGN-straight.md's five steps, the first after 3 and the fourth after 1. The fourth, far hunters that slide, is built on 1 (task/far-slide, 9d089906) and in review; its cost for a crowd is read with the next world scenario.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
 ## Evidence
@@ -170,6 +170,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 2 of straight walking passed its review: one medium (two statistics read under two locks) and one low (a lint guard lost) mended in 96c29568, and the check of the fixes found nothing. The suite passes (2191). It merges after tiers-walk.
 - Step 8d, L512 on the reference machine on performance (d8da0e07 = task/spacing with task/governor-everywhere, run 20261223T175133Z-scenario-world, others 0.0 %): the reduced tier p99 338 µs and mean 194 µs of the 1 ms the step allows; tick CPU p99 2.21 ms of 8 ms; longest wait 2 ticks; 29,068 turns, 253,122 reads, 5,472 m walked over the hold. R128 concentrated 2.40 ms, R256 in its own figures. The run as a whole failed one check, r128.spread's: its 120 mobs are placed out to the interest's edge on the premise that nothing steps them, and they walk now, 1,577 m together, so some left the interest and each client was told of 125 of 127. The premise is mended on task/tiers-walk before it merges.
 - P256 on the reference machine, performance, task/tiers-gates at b27be4fa (run 20261223T195613Z-scenario-world): p256.burst tick CPU p99 5311 of 8000 µs, 0 missed ticks, 256 of 256 hunting, all 4096 edits changed a voxel, with routes still in use and give_up_s at 5. Every other check of the world scenario held but one budget: r256.edits.desk.spread 637 of 620 kbit/s, which waits for the owner (task/edit-burst).
+- task/tiers-walk at 270b4f78, main merged in, on the reference machine on performance (run 20261223T210557Z-scenario-world, others 0.1 % before it): exit 0, every check held, r128.spread's too. L512: the reduced tier p99 334 µs and mean 199 µs of 1 ms, tick CPU p99 2207 µs of 8 ms, longest wait 1 tick, 0 missed ticks. CI 51434831173 is green.
+- Straight walking, step 4 (task/far-slide 9d089906, on tiers-walk): a far hunter keeps the axis that is free, and one table of 18 courses ends in the same places, within 0.15 m, near a player and far from any; the old far walk fails seven of its rows. check, analysis and the suite pass (2235, unmeasured). One pressed on a wall at a slant reads 26 voxels a turn, was 18. Between turns it faces along the wall, where a near one faces its goal, which the design does not say.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
