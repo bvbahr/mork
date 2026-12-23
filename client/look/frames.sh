@@ -32,6 +32,7 @@ ask_for() {
     [ "$palette" = smooth ] && part=warm-worn,smooth-edges
     [ "$palette" = msaa ] && part=warm-worn,msaa
     [ "$scene" = cave ] && figures=$store/figures-facet-cave.bin
+    [ "$palette" = halfway ] && MORK_LOOK_TUNE=$(cat "$store/halfway.tune")
     echo "parts facets,tufts,torch-facing,shadow,sky,haze,bloom,tone,actor,trees,$part"
     echo "figures $figures"
     [ -n "${MORK_LOOK_TUNE:-}" ] && echo "tune $MORK_LOOK_TUNE"

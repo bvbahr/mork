@@ -2215,6 +2215,7 @@ static struct {
     struct {
         char path[512];
         float eye[3], target[3];
+        float fov_y; /* in radians, or 0 for the view's own */
     } shots[LAB_SHOTS];
     int count, at, frames;
     uint64_t since_ms;
@@ -2262,8 +2263,10 @@ static bool lab_take(bool *quit)
             *quit = true;
         } else if (strncmp(line, "shot ", 5) == 0 && lab.count < LAB_SHOTS) {
             float *e = lab.shots[lab.count].eye, *t = lab.shots[lab.count].target;
-            if (sscanf(line + 5, "%511s %f %f %f %f %f %f", lab.shots[lab.count].path, &e[0], &e[1], &e[2], &t[0],
-                       &t[1], &t[2]) == 7) {
+            float degrees = 0;
+            if (sscanf(line + 5, "%511s %f %f %f %f %f %f %f", lab.shots[lab.count].path, &e[0], &e[1], &e[2], &t[0],
+                       &t[1], &t[2], &degrees) >= 7) {
+                lab.shots[lab.count].fov_y = degrees * 3.14159265f / 180;
                 lab.count++;
             }
         }
@@ -2315,6 +2318,9 @@ void look_lab_place(Camera *camera, bool playable, bool *remade, bool *quit)
     }
     const float *eye = lab.shots[lab.at].eye, *target = lab.shots[lab.at].target;
     float length = 0;
+    static float own_fov_y;
+    own_fov_y = own_fov_y == 0 ? camera->fov_y : own_fov_y;
+    camera->fov_y = lab.shots[lab.at].fov_y > 0 ? lab.shots[lab.at].fov_y : own_fov_y;
     for (int i = 0; i < 3; i++) {
         float chunk = floorf(eye[i] / MORK_CHUNK_EDGE_METRES);
         camera->eye.chunk[i] = (int32_t)chunk;

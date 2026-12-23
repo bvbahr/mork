@@ -1,0 +1,107 @@
+// The scenes round three of the look study is photographed in (task/look-study, never merged): the things of gear,
+// arms, buildings and vehicle stood together on the levelled clearing (MORK_LOOK_GENTLE=yard). Each scene is written
+// about the clearing's middle as who looks at it sees it: metres to their right, metres toward them, and a yaw, 0
+// facing them. By day the light comes over their left shoulder.
+import { STATIC, block, finish, hull, pose, poses, seed, stance, stuff } from './modelling.mjs';
+import { survivorFacet } from './people.mjs';
+import * as clothes from './gear.mjs';
+import { holds, rack } from './arms.mjs';
+import { buildings } from './buildings.mjs';
+import { car } from './vehicle.mjs';
+
+const MIDDLE = [55, 165], YAW = -40;
+
+/** Someone holding one of the arms' holds, as the hold was made: at the library's own height. */
+function holding(build, name) {
+  const { rows, hold } = holds()[name];
+  const at = stance(rows);
+  return [build([rows], { torch: false, hold }), at];
+}
+/** The survivor with a burning torch: whose flame the client's torch light follows, when they are placed first. */
+function torchBearer() {
+  const at = stance(pose('Idle_Torch_Loop', 0.4));
+  return [survivorFacet([poses[at]], { torch: true }), at];
+}
+/** A trestle of three planks, `wide` metres, its top half a metre up. */
+function trestle(wide) {
+  seed('trestle');
+  const plank = stuff(0x7d7462, { shift: 0.12 }), leg = stuff(0x5d4c3c, { shift: 0.12 });
+  for (const z of [-0.21, 0, 0.21]) hull(block([0, 0.475, z], [wide / 2, 0.025, 0.098]), STATIC, plank);
+  for (const s of [-1, 1]) for (const z of [-0.22, 0.22]) hull(block([s * (wide / 2 - 0.3), 0.1, z], [0.04, 0.35, 0.04]), STATIC, leg);
+  return finish({ height: -0.01, reach: 0.4 });
+}
+
+const SCENES = {
+  /** What people wear, from the front; to the right the same from behind; to the left the packs alone. */
+  gear() {
+    const { models, show } = clothes.gear();
+    const at = Object.fromEntries(show.map(([mesh, own]) => [Object.keys(models).find((name) => models[name] === mesh), own]));
+    const people = ['doll', 'scavenger', 'farm hand', 'utility worker', 'soldier', 'traveller'];
+    const packs = Object.keys(models).filter((name) => !people.includes(name));
+    return [
+      ...people.map((name, i) => [models[name], at[name], (i - 2.5) * 1.15, 0, [-6, 14, 10, 4, -6, -16][i]]),
+      ...people.slice(1).map((name, i) => [models[name], at[name], 24 + (i - 2) * 1.25, 0, 180 + [38, 30, 0, -28, -38][i]]),
+      [trestle(packs.length * 0.9 + 0.4), 0, -24, 0, 0],
+      ...packs.map((name, i) => [models[name], 0, -24 + (i - (packs.length - 1) / 2) * 0.9, -0.15, 24, 0.5]),
+    ];
+  },
+  /** The board of tools and weapons, and to its right five people, each with one in their hands. */
+  arms() {
+    const people = [['shotgun, low', clothes.farmHand, -14], ['pistol, aimed', clothes.scavenger, 48], ['fire axe, ready', clothes.traveller, 10], ['rifle, at the shoulder', clothes.soldier, 42], ['torch and crowbar', clothes.utilityWorker, 24]];
+    return [
+      [rack(), 0, 0, 0, 0],
+      ...people.map(([name, build, yaw], i) => [...holding(build, name), 24 + (i - 2) * 1.5, i % 2 ? -0.6 : 0, yaw]),
+    ];
+  },
+  rural({ night = false } = {}) {
+    const { models: m } = buildings({ lit: night, only: ['farmhouse', 'barn', 'plank fence', 'power pole'] });
+    return [
+      [...torchBearer(), 3.4, 6.2, -20],
+      [m.farmhouse, 0, -7.5, -2, 14],
+      [m.barn, 0, 9.5, -9, -24],
+      [car('kept', { lamps: night }), 0, 0.2, 5.4, -38],
+      [m['plank fence'], 0, -14.6, 2.6, 6], [m['plank fence'], 0, -17.7, 2.3, 4],
+      [m['plank fence'], 0, 16.4, -1.2, -10], [m['plank fence'], 0, 19.4, -0.6, -12],
+      [m['power pole'], 0, 1.6, -11, 20],
+    ];
+  },
+  utility() {
+    const { models: m } = buildings({ only: ['garage', 'pump house', 'water tower', 'wire fence', 'power pole'] });
+    return [
+      [...holding(clothes.utilityWorker, 'torch and crowbar'), -1.2, 5.2, -10],
+      [m.garage, 0, -8, -3, 16],
+      [m['pump house'], 0, 9.5, -4.5, -16],
+      [m['water tower'], 0, 1.5, -15, 0],
+      [car('plain'), 0, -9.4, 5.2, -52],
+      [m['wire fence'], 0, 17.4, -3.6, -22], [m['wire fence'], 0, 20.2, -2.4, -24],
+      [m['power pole'], 0, -18, -9, 10],
+    ];
+  },
+  military({ night = false } = {}) {
+    const { models: m } = buildings({ lit: night, only: ['checkpoint', 'command', 'wire fence', 'sandbag wall', 'road barrier'] });
+    return [
+      ...(night ? [[...torchBearer(), 1.5, 9, -160]] : []),
+      [...holding(clothes.soldier, 'rifle, at the shoulder'), 2.6, 4.6, 20],
+      [m.command, 0, -7, -11, 20],
+      [m.checkpoint, 0, 8.5, 0, -10],
+      [car('wreck'), 0, -6.4, 6.2, -34],
+      [m['road barrier'], 0, -2.2, 3.0, 12], [m['road barrier'], 0, -12.4, 1.6, 24],
+      [m['sandbag wall'], 0, -1.4, -2.6, 8],
+      ...[0, 1, 2].map((i) => [m['wire fence'], 0, 16.6 + i * 2.95, -3 + i * 0.6, -12]),
+    ];
+  },
+  /** The car's three states, side by side. */
+  cars() {
+    return [[car('plain'), 0, -5.8, 13.4, -44], [car('kept'), 0, 0, 14, -36], [car('wreck'), 0, 6.2, 13.6, -30], [...holding(clothes.farmHand, 'shotgun, low'), 2.9, 15.4, -8]];
+  },
+};
+
+/** A scene by its name; a name ending in `-night` is the scene with its lamps and windows lit. */
+export function yard(name) {
+  stance(pose('Idle_Loop', 0));
+  const [scene, night] = name.split('-');
+  const c = Math.cos(YAW * Math.PI / 180), s = Math.sin(YAW * Math.PI / 180);
+  const show = SCENES[scene]({ night: night !== undefined })
+    .map(([mesh, at, right, ahead, yaw = 0, lift = 0]) => [mesh, at, MIDDLE[0] + c * right + s * ahead, MIDDLE[1] - s * right + c * ahead, YAW + yaw, lift]);
+  return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show };
+}

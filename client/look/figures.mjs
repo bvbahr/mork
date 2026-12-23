@@ -314,11 +314,13 @@ function figures() {
 }
 
 /** The stages whose models have a module of their own: it exports a function of the stage's name, which gives its
-    `models` by name and `show`, all of them placed as [mesh, stance, x, z, yaw, lift]. */
-const MODULES = ['gear', 'arms', 'buildings', 'vehicle'];
+    `models` by name and `show`, all of them placed as [mesh, stance, x, z, yaw, lift]. The yard has a stage for each of
+    its scenes, `yard:<scene>`. */
+const MODULES = ['gear', 'arms', 'buildings', 'vehicle', 'yard'];
 
 const degrees = Math.PI / 180;
-const own = MODULES.includes(options.stage) ? (await import(`./${options.stage}.mjs`))[options.stage]() : undefined;
+const [module, scene] = options.stage.split(':');
+const own = MODULES.includes(module) ? (await import(`./${module}.mjs`))[module](scene) : undefined;
 const { models, stages } = own === undefined ? figures() : { models: own.models, stages: { [options.stage]: own.show } };
 const placed = stages[options.stage];
 if (placed === undefined) throw new Error(`no stage ${options.stage}`);
