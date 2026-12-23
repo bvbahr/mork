@@ -5,6 +5,9 @@ mod actor_cull;
 #[allow(dead_code)] // checkout.rs checks only the path derivations and wine runner against env.sh.
 #[path = "../src/layout.rs"]
 mod layout;
+#[allow(dead_code)] // The folder is used as its path, never by `path`.
+#[path = "../../../test-support/src/scratch.rs"]
+mod scratch;
 #[allow(dead_code)] // checkout.rs reads only the content root, as the suite's tests do through `compiled`.
 #[path = "../../../test-support/src/content.rs"]
 mod test_support_content;
@@ -13,6 +16,7 @@ mod uniforms;
 #[path = "checkout/view.rs"]
 mod view;
 
+use scratch::Scratch;
 use std::collections::{BTreeMap, BTreeSet};
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -299,11 +303,11 @@ fn the_harness_layout_agrees_with_env_deploy_and_trial() {
         bash.args(["-c", r#". scripts/env.sh; printf '%s %s' "$content_root" "$content_tree""#, "scripts/env.sh"]);
         let shell = selected(selection, bash);
         let mut probe = Command::new(std::env::current_exe().expect("this test binary"));
-        let answer = std::env::temp_dir().join(format!("mork-content-readers-{}-{tree}", std::process::id()));
+        let folder = Scratch::new(&format!("content-readers-{tree}"));
+        let answer = folder.join("answer");
         probe.args(["--exact", "content_readers_probe"]).env(PROBE, &answer);
         selected(selection, probe);
         let probed = std::fs::read_to_string(&answer).expect("the probe wrote its answer");
-        std::fs::remove_file(&answer).expect("the answer goes");
         let root_of_shell =
             shell.strip_suffix(&format!(" {tree}")).unwrap_or_else(|| panic!("{shell} is not of {tree}"));
         let readers: Vec<&str> = probed.lines().collect();

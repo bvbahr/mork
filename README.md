@@ -36,6 +36,7 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
 - **The content cache.** The client keeps the content it plays in a cache under your user cache folder, bounded by
   `content_cache_entries` (`content/local/client.ts`); `--cache` puts it elsewhere. A cache that cannot be
   written stops the start with a message on screen, and the client's output names the folder and the system's error.
+  Old entries that cannot be removed only leave the cache larger than its bound, and the output says so.
 - **Play.** A window started for play stays until you close it, and you see through your player's eyes once you are in
   the world. A click in the world hands the window the pointer, which the mouse then turns you by, and the click does
   nothing else; Escape, or leaving the window, hands it back, as does a screen with buttons. The kit slots' keys and

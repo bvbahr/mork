@@ -3,11 +3,16 @@
 //! not by what a pass over `/proc` happened to see. The driver's cleanup around it is proven in
 //! trial.rs.
 
+#[allow(dead_code)] // The folder is used as its path, never by `path`.
+#[path = "../../../test-support/src/scratch.rs"]
+mod scratch;
+
+use scratch::Scratch;
 use std::fs;
 use std::io::{ErrorKind, Read};
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use std::process::{Child, Command, Output, Stdio};
 use std::time::{Duration, Instant};
 
 /// How long the run may take to say what it must: past it, it is stuck, not slow.
@@ -19,7 +24,7 @@ const HANG: Duration = Duration::from_secs(60);
 /// closes, and the script writes to `told` whether or not the test still reads it. Only an orphan
 /// that reaches `hold` after the test has given up on it, a minute late, waits there for good.
 struct Work {
-    folder: PathBuf,
+    folder: Scratch,
     /// The orphan the run leaves reads this until the test lets go of its end.
     hold: PathBuf,
     /// Where the orphan says its pid and the script says it goes on, which the script and the
@@ -29,9 +34,7 @@ struct Work {
 
 impl Work {
     fn new(name: &str) -> Self {
-        let folder = std::env::temp_dir().join(format!("mork-harness-{}-supervise-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).expect("the work folder is made");
+        let folder = Scratch::new(&format!("harness-supervise-{name}"));
         let work = Self { hold: folder.join("hold"), told: folder.join("told"), folder };
         let made = Command::new("mkfifo").arg(&work.hold).arg(&work.told).status().expect("mkfifo runs");
         assert!(made.success(), "the FIFOs are made");
@@ -50,18 +53,54 @@ impl Work {
     fn leaving(&self, rest: &str) -> String {
         let (hold, told) = (self.hold.display(), self.told.display());
         let orphan = format!(
-            "echo orphan $$ 1<> {told}; read x < {hold}; read pid name state up rest < /proc/$$/stat; echo $up > {}",
+            "echo orphan $$ 1<> \"{told}\"; read x < \"{hold}\"; \
+             read pid name state up rest < /proc/$$/stat; echo $up > \"{}\"",
             self.file("parent").display()
         );
         format!(
-            "(env -i setsid sh -c '{orphan}' >/dev/null 2>&1 </dev/null &); exec 3<> {told}; echo script >&3; {rest}"
+            "(env -i setsid sh -c '{orphan}' >/dev/null 2>&1 </dev/null &); \
+             exec 3<> \"{told}\"; echo script >&3; {rest}"
         )
     }
 }
 
-impl Drop for Work {
+/// How long a failing test leaves a harness it started to end by itself before it asks it to.
+const OWN_END: Duration = Duration::from_secs(5);
+
+/// A harness the test started and has not waited for. A test that fails first still sees it end,
+/// asking it and at last making it, so that nothing writes into the work folder once it has gone:
+/// declare this after the `Work`, and before what the run waits on, which then goes first.
+#[derive(Default)]
+struct Started(Option<Child>);
+
+impl Started {
+    fn child(&mut self) -> &mut Child {
+        self.0.as_mut().expect("the harness was started")
+    }
+
+    fn output(&mut self) -> Output {
+        self.0.take().expect("the harness was started").wait_with_output().expect("the harness ends")
+    }
+}
+
+impl Drop for Started {
     fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.folder);
+        let Some(child) = &mut self.0 else { return };
+        let started = Instant::now(); // wall: guard
+        let mut asked = false;
+        while matches!(child.try_wait(), Ok(None)) {
+            let waited = started.elapsed(); // wall: guard
+            if !asked && waited >= OWN_END {
+                asked = true;
+                let _ = Command::new("kill").args(["-s", "TERM", &child.id().to_string()]).status();
+            }
+            if waited >= HANG {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10)); // wall: pace
+        }
     }
 }
 
@@ -96,27 +135,30 @@ fn told(told: &mut fs::File) -> String {
 fn supervise(work: &Work, ended: &Path, line: &str) -> Output {
     // Opened before the run starts, and read and written, `hold` has the test as a writer until it
     // lets go; `told`, opened to read alone and without waiting, ends once the run's writers have.
+    let mut supervisor = Started::default();
     let hold = fs::File::options().read(true).write(true).open(&work.hold).expect("the hold FIFO opens");
     let mut told_fifo =
         fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(&work.told).expect("the told FIFO opens");
-    let mut supervisor = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
-        .args(["trial", "supervise"])
-        .arg(ended)
-        .args(["sh", "-c", line])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .expect("the harness runs");
+    supervisor.0 = Some(
+        Command::new(env!("CARGO_BIN_EXE_mork-harness"))
+            .args(["trial", "supervise"])
+            .arg(ended)
+            .args(["sh", "-c", line])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the harness runs"),
+    );
     let pid = told(&mut told_fifo);
     let process = PathBuf::from("/proc").join(&pid);
     assert!(process.exists(), "the process the run left, {pid}, is held by the test");
     assert!(
-        supervisor.try_wait().expect("the supervisor can be asked").is_none(),
+        supervisor.child().try_wait().expect("the supervisor can be asked").is_none(),
         "the supervisor lives while what the run left does"
     );
-    let supervisor_pid = supervisor.id().to_string();
+    let supervisor_pid = supervisor.child().id().to_string();
     drop(hold);
-    let output = supervisor.wait_with_output().expect("the supervisor ends");
+    let output = supervisor.output();
     let parent = fs::read_to_string(work.file("parent")).expect("the orphan says its parent");
     assert_eq!(parent.trim(), supervisor_pid, "the orphan was the supervisor's when it was let go");
     assert!(!process.exists(), "the process the run left, {pid}, is gone once the supervisor has ended");
@@ -206,16 +248,16 @@ fn a_signalled_supervised_run_leaves_nothing_running_exits_128_plus_n_and_writes
         let told_path = work.told.display();
         let server_script = format!(
             "#!/bin/sh\n\
-             (env -i setsid sh -c 'echo grandchild $$ 1<> {told_path}; exec sleep 60' >/dev/null 2>&1 </dev/null &)\n\
-             echo server $$ 1<> {told_path}\n\
+             (env -i setsid sh -c 'echo grandchild $$ 1<> \"{told_path}\"; exec sleep 60' >/dev/null 2>&1 </dev/null &)\n\
+             echo server $$ 1<> \"{told_path}\"\n\
              exec sleep 60\n"
         );
         let (out, cargo, run_dir) = standin_client_test_layout(&work, &server_script);
         let mut told_fifo =
             fs::File::options().read(true).custom_flags(libc::O_NONBLOCK).open(&work.told).expect("open told fifo");
-        let harness = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
+        let child = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
             .args(["run", "client-test", "linux"])
-            .env("MORK_ROOT", &work.folder)
+            .env("MORK_ROOT", work.folder.as_os_str())
             .env("MORK_OUT", &out)
             .env_remove("MORK_MEASURED_VIEW")
             .env("CARGO_TARGET_DIR", &cargo)
@@ -224,7 +266,8 @@ fn a_signalled_supervised_run_leaves_nothing_running_exits_128_plus_n_and_writes
             .stderr(Stdio::piped())
             .spawn()
             .expect("harness spawns");
-        let harness_pid = harness.id().to_string();
+        let mut harness = Started(Some(child));
+        let harness_pid = harness.child().id().to_string();
         let (server_pid, grandchild_pid) = read_server_and_grandchild(&mut told_fifo);
         assert!(Path::new(&format!("/proc/{server_pid}")).exists(), "server {server_pid} running before {sig_name}");
         assert!(
@@ -235,7 +278,7 @@ fn a_signalled_supervised_run_leaves_nothing_running_exits_128_plus_n_and_writes
         let sent = Command::new("kill").args(["-s", sig_name, &harness_pid]).status().expect("kill runs");
         assert!(sent.success(), "kill -s {sig_name} {harness_pid}");
 
-        let output = harness.wait_with_output().expect("harness exits");
+        let output = harness.output();
         assert_eq!(
             output.status.code(),
             Some(128 + sig_num),
@@ -272,7 +315,7 @@ fn a_failed_server_start_says_why_with_its_log() {
     );
     let output = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
         .args(["run", "client-test", "linux"])
-        .env("MORK_ROOT", &work.folder)
+        .env("MORK_ROOT", work.folder.as_os_str())
         .env("MORK_OUT", &out)
         .env_remove("MORK_MEASURED_VIEW")
         .env("CARGO_TARGET_DIR", &cargo)
@@ -338,7 +381,7 @@ fn frame_run_command(run: &str, work: &Work, out: &Path, cargo: &Path, run_dir: 
         .env_remove("MORK_DISPLAY")
         .env_remove("MORK_SOFTWARE_RENDER")
         .env_remove("MORK_MEASURE_LOCK")
-        .env("MORK_ROOT", &work.folder)
+        .env("MORK_ROOT", work.folder.as_os_str())
         .env("MORK_OUT", out)
         .env_remove("MORK_MEASURED_VIEW")
         .env("CARGO_TARGET_DIR", cargo)

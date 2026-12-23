@@ -262,13 +262,11 @@ pub fn ticks_f64(count: u64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
-    /// A made-up machine's folder, emptied first.
-    fn machine(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("mork-harness-machine-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).unwrap();
-        folder
+    /// A made-up machine's folder.
+    fn machine(name: &str) -> Scratch {
+        Scratch::new(&format!("harness-machine-{name}"))
     }
 
     /// The governor line of made-up cores: each a governor's name, `none` for a core without

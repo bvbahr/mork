@@ -7,7 +7,7 @@ owner:
 created: 2026-12-04
 success_criteria:
   - With 256 actors of the owner's zombie-only workload (PLAN.md) in a client's view (counted as drawn), the frame scenario on the reference machine holds D-CBCY4M2MH23FPM7A's frame by day and at night with a glowstick and a flashlight carried in view (GPU p99 at most 14 ms with the actors' share at most 4 ms, main-thread CPU p99 at most 8 ms, no system over 3 ms in any frame, actors-pump and actors-script included), drawn as instanced rigid bones (D-BRIC4XEFD4VCJ7SO) with distance LOD in the mesh and in the composer
-  - Scenario tests show pursuers reach a player where a steering-only control fails. A pursuer that has sensed a player routes to where it last sensed them, never to an unperceived player position. It acquires and re-acquires them by sight or by hearing their actions. On the pursuit courses it reaches them within a bounded time across a chunk boundary, around walls, and up and down staircases of whole-block steps. Without renewed perception it gives up when its memory expires. A pursuer whose body cannot climb (zombie_1 climbs neither ladders nor walls, D-5QXBUJ72AO4XZ4JQ) never routes up a ladder that a player climbs. A route through an edit is replanned. With 256 pursuers of eight players and an edit burst, the server tick holds 8 ms CPU p99 on the reference machine.
+  - A horde zombie that senses a player walks straight at them, or at the place it last saw or heard them, and gives up when its memory runs out. It walks up single blocks, goes over edges, slides along what blocks it, and never climbs a ladder. What still blocks it, it bashes through (slice/bashing). With 256 hunters of eight players and a burst of building, the server's tick holds 8 ms for all but the slowest 1 %.
   - Activity tiers keep 512 live actors of the zombie-only workload within the server's 8 ms tick CPU p99 on the reference machine. Actors outside every player's volume live on in abstract regional hordes, 2,048 beside the live ones, seeded at world creation, which keep moving while the server runs, with or without players, and never while it is stopped. When a player's volume reaches a horde, it unfolds under the owner's catch-up policy (PLAN.md, call 5), with every placed member verified on standable ground with room for its body and out of every player's observation, and the count is conserved across pending unfolds and restarts. A scenario test covers no legal ground, two players approaching from opposite sides, and exhausted live capacity.
   - Per-entity snapshot priorities hold the busiest of eight concurrent full-view clients' steady downlink to 500 kbit/s with 256 actors in one player's interest, both concentrated near that player and spread across the interest. The own actor and a bounded set of the highest-priority others are sent every tick, and every other told actor at least every 0.5 s. What does not fit leaves the told set, lowest priority first, as counted departures (the owner's overload policy, PLAN.md, call 4). Under the defined loss trace, a client shows no actor longer than the derived expiry after its last word. The measured world scenario on the reference machine judges this. A decision records, from measurements under rtt-100, whether prediction widens to held items and whether other actors' shown positions need more than easing. Any reversal of clients never predicting other actors (D-ZCXI4AUT53R6AEKI) is the owner's call.
 ---
@@ -25,10 +25,10 @@ In:
   - The client's remote table is sized from the server's announced capacity and laid in the session block.
 - Drawing at horde scale: distance LOD of actor meshes and composer LOD (far actors posed less often), plus cheaper vertices if needed. These are measured on the target workload, keeping the existing crowd bench comparable.
 - Activity tiers on the server (full, reduced and staggered, abstract regional hordes), with catch-up when a player's volume reaches an abstract horde, and the hordes persisted in the save.
-- Navigation (D-ZCXI4AUT53R6AEKI):
-  - local steering with separation;
-  - a walkability graph per chunk and body class, with regions and portals (slice 5, carried from flow: drive-calls/2026-12-17-flow-regions);
-  - bounded, shared flow fields per remembered goal place and body class (a pursuer routes to where it last saw or heard a player; the owner, drive-calls/2026-12-16-flow);
+- How a zombie comes at a player:
+  - the horde's zombie walks straight at what has its attention, with separation, and finds no routes (D-4CAVBY52XNUR55NB);
+  - bashing, with the block damage it needs: a wall in its way breaks block by block (slice/bashing, right after slice/tiers);
+  - the route finding built in slice 3, a walkability graph per chunk and body class with shared flow fields (D-ZCXI4AUT53R6AEKI), stays for a kind that asks for it in content, and costs nothing while none does;
   - ladders as a block climbed by a body with the climbing ability, a player's, with the movement mode it needs; zombie_1 has none (D-5QXBUJ72AO4XZ4JQ).
 - Content that places hordes in a world (seeded regional hordes at world creation, call 11), and demo hordes for the owner's play, the first in slice 1.
 - The steady downlink budget set from the owner's target connection (B-2A7BOWBMRMBGMAOP: 500 kbit/s), measured at full view and held in `world.steady`.
@@ -36,7 +36,7 @@ In:
 
 Out:
 - Contact, attack, damage, death and bodies (survival-loop; D-HQ4LCC5R2F3YULII, B-W4TQ5CVEYA62KRNH), and zombie corpses as ground that zombies climb (B-RMV4ODXLXYLFTNGH). The walkability graph leaves room for ground that corpses make.
-- Bashing: zombies destroying blocks to gain reach, built on survival-loop's block damage (call 8, D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI). The walkability graph leaves room for its costed edge.
+- Regions in the walkability graph and drops in routes: dropped with the routes they were for (D-4CAVBY52XNUR55NB).
 - A second hunting kind and the mix of kinds: the workloads are zombie-only (call 2), and the mix is survival-loop's content.
 - Climbing walls and vaulting them: no zombie climbs (call 7), and some kinds vault later (B-5KNTTHYPVXJ4CNQU). No wall-climbing test kind is built (owner, 2026-12-16, drive-calls/2026-12-16-followups, horde-ladder-slice = drop-test).
 - Hard collision between actors: soft separation only, so actors may brush through each other until survival-loop's contact (call 9).

@@ -153,13 +153,13 @@ pub fn compare(files: &[&str], out: &mut dyn Write) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
 
     /// A void rung run's stamp, and one capped by memory, do not hold a trial's results back; every other
     /// rung run's stamp does, and each counted rung's must be there, however many others verify.
     #[test]
     fn a_trial_holds_on_each_counted_stamp_but_for_those_of_runs_it_did_not_count() {
-        let folder = std::env::temp_dir().join(format!("mork-trial-hold-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
+        let folder = Scratch::new("harness-trial-hold");
         let trial = folder.join("trials/view");
         fs::create_dir_all(&trial).unwrap();
         let stamp = |value: u32| format!("rungs/{value}-1/frame-unsynced.stamp");
@@ -214,6 +214,5 @@ mod tests {
             fs::write(trial.join(REPORT_JSON), malformed.to_string()).unwrap();
             assert!(evidence(&folder).is_err(), "{malformed}");
         }
-        fs::remove_dir_all(&folder).unwrap();
     }
 }

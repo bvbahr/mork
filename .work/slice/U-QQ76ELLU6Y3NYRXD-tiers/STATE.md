@@ -6,9 +6,9 @@ owner:
   - claude
 created: 2026-12-22
 success_criteria:
-  - With L512 (504 zombie_1 and 8 players at four sites), the measured world scenario on the reference machine holds the server's tick CPU p99 at most 8 ms; R128's concentrated tick, moved here from slice 1, holds the same bound; P256's pursuit holds it with its edit burst laying walls across the pursuers' routes, and the run shows route rebuilds
+  - With L512 (504 zombie_1 and 8 players at four sites), the measured world scenario on the reference machine holds the server's tick CPU p99 at most 8 ms; R128's concentrated tick, moved here from slice 1, holds the same bound; P256's pursuit holds it with its edit burst laying walls in the hunters' way; at least 200 of the 256 hunt on average before, during and after the burst, the run says where every one of them stands, and some are stopped by the walls just laid
   - 'A mob beyond the players'' 16 m reach moves instead of freezing, and its promotion to the full tier passes the support and clearance checks against held blocks: a module test covers a top over a cave, a non-solid opaque top and a gap too low for zombie_1, and the scenario counts promotions moved or held back'
-  - Tiers, staggering and the walkability graph's regions follow tick, id and position only and replay identically on the same build; regions are sized at freeze with a saturated fixture, allocate nothing in steady ticks and ship with their first consumer
+  - Tiers and staggering follow tick, id and position only and replay identically on the same build
   - With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s
 ---
 
@@ -18,22 +18,26 @@ success_criteria:
 A horde the size the game needs lives on the server without slowing the tick: 512 live actors, 504 zombies and eight players, the zombies near a player at full care, the others cheaper, and none frozen because nobody stands close (horde PLAN.md, slice 5 and its workload table).
 
 ## Scope
-In: where the server's tick goes with a horde near players, attributed first; the reduced tier and its promotion; staggered or cached perception; the graph's regions with their first consumer; the scale gates L512, P256 and R256, and R128's tick.
-Also in, by the owner's word (2026-12-22, cliffs-and-words): a hunting zombie goes over the edge after its player, and takes a way round where that is short.
-Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), bashing (survival-loop), what a client draws.
+In: where the server's tick goes with a horde near players, attributed first; the reduced tier and its promotion; staggered or cached perception; the horde's zombie walking straight, with no routes (D-4CAVBY52XNUR55NB; DESIGN-straight.md); the scale gates L512, P256 and R256, and R128's tick.
+Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), bashing (slice/bashing, right after this one), the graph's regions and drops in routes (dropped with the routes they were for), what a client draws.
 
 ## Context & constraints
 - The tick is over its 8 ms already with 32 hunters, and 128 cost about the same: what leads it is work done again for every player that moved, light, goal lookups and routes, and not the horde's count (DESIGN.md, Where the tick goes). So the plan cuts those first.
 - The reduced tier is designed (DESIGN.md, 7; the shelf's drive-calls/2026-12-23-reduced-tier). Its 1 ms is in doubt until the reference machine runs L512 with it, in step 8c.
 - A step stays deterministic and the same for every actor (D-276Z5EFVMZJ73CIW, D-PEN2IMC2LDAPWBO2); pools are sized at freeze (D-PSG42SGCEEZ762OS).
 - The sim loads blocks and column tops only for the chunks and columns within 16 m of players. That says what is wanted and not what is held: wanted ground may not have come yet, and ground an earlier visitor left stays until its place is needed. So a read that succeeds never proves a player near, and a mob's tier may not follow from one (D-7ZSMOGYIDFXYGOEJ).
-- Regions carried from flow have two open findings to resolve before they start (horde PLAN.md, section 5). They stay in this slice, as the owner placed them: in the last hunts on new ground, 16 to 27 % of the route budget goes to builds that end having found none of their followers. What real regions cost within the budget is found out before they are built.
+- The route finding stays in the code for a kind that asks for it in content, its tests keep running, and it costs nothing while no kind does (the owner, 2026-12-23, straight-zombies, route-code = keep-off).
+- Until slice/bashing is in, any closed wall, a two-block ledge or a pit stops a zombie for good. The owner chose that order.
 - Raw CPU of two phases does not compare their work: the sim thread's clock moves by a factor of four with its load (DESIGN.md, How it was measured).
 
 
 ## Next
-The owner answered straight-zombies on 2026-12-23: straight-then-bash, keep-off, and yes to the milestone's new wording (D-4CAVBY52XNUR55NB). Held until the workers on tiers-gates and tiers-walk have reported, as it changes this slice's and the milestone's criteria: reword criteria 1 and 3 here and criterion 2 of milestone/horde (the sheet's text, word for word, with bashing right after this slice), and PLAN.md: a step that makes routes a kind's choice in content, off for zombie_1; P256's gate counts hunters that reach a player or stand blocked, not routes; bashing becomes a slice of its own right after this one. The sheet is marked applied when that is done.
-Under way: 8c with 8d (task/tiers-walk: far mobs walk, and no edge stops one) and R256's footing for its builders (task/tiers-gates). Tick times are judged on the performance governor from now on (hunt-gates, U-QXXWBQOAMUIVSB2O).
+agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
+1. task/tiers-walk (270b4f78), 8c with 8d: far mobs walk, and no edge stops one. Main is merged in and CI is green (51434831173). The world scenario on the reference machine passes whole. Left: the owner's look at a far crowd (gpc21, :7777, from that commit), the merge.
+2. task/spacing (11f0afab), then task/block-in-near-mob (304bcb9d), both reviewed, both with today's main and 1 merged in, and both waiting on 1.
+3. task/tiers-gates (032fd51e), step 7, whose P256 takes 5311 of 8000 us on the reference machine. It holds task/edit-yield, so it waits on edit-burst's two limits, which are with the owner. Its verification left two points: a client whose datagrams a full outbox dropped counted as told, mended since (032fd51e), and a caller at the desk that outlives the sim, which is main's too and in the backlog.
+4. DESIGN-straight.md's five steps, the first after 3 and the fourth after 1. The first, the hunter's states, is being built on 3 (task/hunter-states). The fourth, far hunters that slide, is built on 1 and reviewed (task/far-slide, 49da5568); it merges after 2, and its cost for a crowd is read with the next world scenario.
+Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
@@ -166,6 +170,9 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 2 of straight walking passed its review: one medium (two statistics read under two locks) and one low (a lint guard lost) mended in 96c29568, and the check of the fixes found nothing. The suite passes (2191). It merges after tiers-walk.
 - Step 8d, L512 on the reference machine on performance (d8da0e07 = task/spacing with task/governor-everywhere, run 20261223T175133Z-scenario-world, others 0.0 %): the reduced tier p99 338 µs and mean 194 µs of the 1 ms the step allows; tick CPU p99 2.21 ms of 8 ms; longest wait 2 ticks; 29,068 turns, 253,122 reads, 5,472 m walked over the hold. R128 concentrated 2.40 ms, R256 in its own figures. The run as a whole failed one check, r128.spread's: its 120 mobs are placed out to the interest's edge on the premise that nothing steps them, and they walk now, 1,577 m together, so some left the interest and each client was told of 125 of 127. The premise is mended on task/tiers-walk before it merges.
 - P256 on the reference machine, performance, task/tiers-gates at b27be4fa (run 20261223T195613Z-scenario-world): p256.burst tick CPU p99 5311 of 8000 µs, 0 missed ticks, 256 of 256 hunting, all 4096 edits changed a voxel, with routes still in use and give_up_s at 5. Every other check of the world scenario held but one budget: r256.edits.desk.spread 637 of 620 kbit/s, which waits for the owner (task/edit-burst).
+- task/tiers-walk at 270b4f78, main merged in, on the reference machine on performance (run 20261223T210557Z-scenario-world, others 0.1 % before it): exit 0, every check held, r128.spread's too. L512: the reduced tier p99 334 µs and mean 199 µs of 1 ms, tick CPU p99 2207 µs of 8 ms, longest wait 1 tick, 0 missed ticks. CI 51434831173 is green.
+- Straight walking, step 4 (task/far-slide 9d089906, on tiers-walk): a far hunter keeps the axis that is free, and one table of 18 courses ends in the same places, within 0.15 m, near a player and far from any; the old far walk fails seven of its rows. check, analysis and the suite pass (2235, unmeasured). One pressed on a wall at a slant reads 26 voxels a turn, was 18. Between turns it faces along the wall, where a near one faces its goal, which the design does not say.
+- Step 4's review (briefs/far-slide-review-result.md on the shelf) said OPEN 4; the verification of its fix round (09011376) closed one and said OPEN 3: a cutoff of two skins still stranded a hunter just short of a door, a slow kind went to and fro in a corner, and the yaw had two sources. The lead narrowed it in place of a new round, and read that change itself: the cutoff is out, so a way ends only at a piece that moves nothing at all, and `walk_reduced` alone faces a hunter (49da5568). Seen to fail on 09011376: the door course with its goal at z 1.851, and a target forgotten on the tick of a turn. Accepted: a slow kind moves within the collider's two skins, and a faller steers from the place its step took it to. One pressed at a slant reads 27 voxels a turn while it creeps and 26 once it stands. check, analysis and the suite pass (2237, on a loaded host).
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall

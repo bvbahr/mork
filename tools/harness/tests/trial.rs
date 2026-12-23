@@ -3,6 +3,11 @@
 //! server or a client. The players trial is the one whose rung is still a script (world.sh); the crowd's
 //! and the view's rungs are runs of the harness itself, proven by rung.rs's table and the frame runs.
 
+#[allow(dead_code)] // The folder is used as its path, never by `path`.
+#[path = "../../../test-support/src/scratch.rs"]
+mod scratch;
+
+use scratch::Scratch;
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -59,14 +64,13 @@ fn root(work: &Path) {
 
 #[test]
 fn a_trial_reruns_a_void_rung_walks_to_its_limit_and_writes_its_report() {
-    let work = std::env::temp_dir().join(format!("mork-harness-{}-trial", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
+    let work = Scratch::new("harness-trial");
     root(&work);
     let folder = work.join("out/run/trials/players");
     let output = Command::new(env!("CARGO_BIN_EXE_mork-harness"))
         .args(["trial", "run", "players"])
         .arg(&folder)
-        .env("MORK_ROOT", &work)
+        .env("MORK_ROOT", work.as_os_str())
         .env_remove("MORK_MEASURE_LOCK")
         .output()
         .expect("the harness runs");
@@ -94,5 +98,4 @@ fn a_trial_reruns_a_void_rung_walks_to_its_limit_and_writes_its_report() {
     assert_eq!(report["rungs"][2]["outcome"], "void", "{report}");
     assert!(said.contains("- limit server: settled, holds at 2 players, not at 3, bound by world.tick"), "{said}");
     assert!(fs::read_to_string(folder.join("report.md")).unwrap().contains("| 2 | 1 | void |"));
-    let _ = fs::remove_dir_all(&work);
 }

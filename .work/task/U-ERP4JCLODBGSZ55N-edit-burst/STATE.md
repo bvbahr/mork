@@ -7,9 +7,7 @@ owner:
 created: 2026-12-22
 success_criteria:
   - 'The world scenario measures an edit burst denser than the harness dig''s, apart from the steady figures: the server''s own tool at its cap and eight players building, each checked to have done its share.'
-  - The busiest player's rate in that burst is within 500 kbit/s on average over the burst, by both steps of the fix; beside a horde far zombies give way, and only the server's own tool there may reach about 530 (the owner, 2026-12-22).
-awaiting: owner
-awaiting_since: 2026-12-23
+  - The busiest player's rate in that burst is within 500 kbit/s on average over the burst, by both steps of the fix; beside a horde only the server's own tool may go over, to about 530 where its edits are gathered and 650 where they are spread widely (the owner, 2026-12-22 and 2026-12-23).
 ---
 
 # task/edit-burst
@@ -28,9 +26,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Hold: The change is stopped for the owner's word on two points, asked in chat on 2026-12-23: the limit of the desk's spread burst (636 kbit/s read against about 620; 650 recommended), and how many of a burst's builds the test players may leave out in a judged run (1 in 15 now; 1 in 60 recommended, as the measuring host leaves out about 1 in 300).
-
-Once answered: the limit in tools/harness/trials.json and D-CBCY4M2MH23FPM7A, the answered share in check_builds, the refill out of the measured span, one look at just that, then a run on the reference machine on performance, the merge and the close.
+The owner answered (2026-12-23, sheet drive-calls/2026-12-23-edit-burst-limits): the desk's spread burst beside a horde may take up to 650 kbit/s. Being built on task/tiers-gates, which holds task/edit-yield: that limit in tools/harness/trials.json and D-CBCY4M2MH23FPM7A, 1 in 60 in check_builds (the lead's call; the measuring host leaves out about 1 in 300), the refill out of the measured span. Then one look at just that, a run on the reference machine on performance, the merge and the close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

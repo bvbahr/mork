@@ -1,6 +1,11 @@
 //! The identity as a script's caller reaches it: the harness run as a process, under an environment
 //! the unit tests cannot set without `unsafe`.
 
+#[allow(dead_code)] // The folder is used as its path, never by `path`.
+#[path = "../../../test-support/src/scratch.rs"]
+mod scratch;
+
+use scratch::Scratch;
 use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
@@ -24,8 +29,7 @@ fn identity(repo: &Path, env: &[(&str, &Path)]) -> Output {
 /// own: the same as without it, never one read from the index the caller names.
 #[test]
 fn the_identity_reads_the_checkouts_own_index_never_one_a_caller_names() {
-    let work = std::env::temp_dir().join(format!("mork-harness-{}-index", std::process::id()));
-    let _ = fs::remove_dir_all(&work);
+    let work = Scratch::new("harness-index");
     let repo = work.join("repo");
     fs::create_dir_all(&repo).unwrap();
     git(&repo, &["init", "-q"]);
@@ -43,5 +47,4 @@ fn the_identity_reads_the_checkouts_own_index_never_one_a_caller_names() {
         assert!(named.status.success(), "{}", String::from_utf8_lossy(&named.stderr));
         assert_eq!(named.stdout, own.stdout, "the identity read the index at {}", index.display());
     }
-    fs::remove_dir_all(&work).unwrap();
 }

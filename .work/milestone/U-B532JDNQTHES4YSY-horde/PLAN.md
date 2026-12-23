@@ -7,7 +7,7 @@ is a bare `mise run deploy <unit> <run>` on the reference machine, using the sma
 reference machine's lock is one serial queue: slices may be built side by side, but their runs there take turns.
 
 **Order.** The frontier has two slots (owner, 2026-12-18), each with one slice active at a time, taken in this
-order as their dependencies allow: 1 told, 3 flow, 4 ladder, 5 tiers, 6 hordes, 8 horde-night; a blocked one may
+order as their dependencies allow: 1 told, 3 flow, 4 ladder, 5 tiers, 5b bashing, 6 hordes, 8 horde-night; a blocked one may
 be suspended. Ladder runs beside flow: it builds on flow's merged graph and pursuit, not on the pack. The depth slot runs 2 crowd-draw from the start, then 7 widen once
 slice 1 has merged. Depth work runs alongside the frontier.
 
@@ -17,8 +17,9 @@ slice 1 has merged. Depth work runs alongside the frontier.
 | 2 | crowd-draw | depth | none | 1 on the bench | B-H4A3HQP4RZLBSDJG, B-YQYKVBXID4UQALRM, B-Y2USTBOURUFGQ3NX |
 | 3 | flow | frontier | 1's merged wire and tracer | 2 (walls, whole-block stairs), small pack | none (stair blocks moved to B-M2JZ2DIJE4SPQOWB) |
 | 4 | ladder | frontier | 3's merged graph and pursuit (1a to 4a-i, met) | 2 (no pursuer up a ladder) | none |
-| 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale; 2's regions and portals (carried from flow) | B-AKJYSKDQR6PKSYQO (stepping) |
-| 6 | hordes | frontier | 5 | 3 (abstract, catch-up) | none |
+| 5 | tiers | frontier | 4 | 3 (tiers); 2 (the straight walk); 2 and 4 at scale | B-AKJYSKDQR6PKSYQO (stepping) |
+| 5b | bashing | frontier | 5 | 2 (what blocks it) | none |
+| 6 | hordes | frontier | 5b | 3 (abstract, catch-up) | none |
 | 7 | widen | depth | 1 | 4 (verdict) | none |
 | 8 | horde-night | frontier | all | 1 in play, all together | none |
 
@@ -33,9 +34,10 @@ drive-calls/2026-12-16-goal-alignment). The lead updates each rung's state as it
 | 1. Replication: two players follow a horde of more than 31 zombies and see them all | 1 told | frontier | none | done, 2026-12-21: tracer played and passed (8ebe72a6); wire, expiry, consumers and identity merged (steps 1 to 5); step 6b merged (f5190562): the D128 server-told frame holds every budget on the reference machine, all 128 drawn through the measured window; step 6a, R128, merged (a4c0d6e7): the downlink held at 295 kbit/s concentrated and 296 spread (of 500, `world.steady`'s horde figures), the spread horde is load-only (owner, 2026-12-17), and the concentrated tick, 18.9 ms p99, moved to slice 5. On the current defaults (BBR, the tick sent first, the final spread placement) the reference machine's `scenario-world` runs of 2026-12-18 hold it at 296 kbit/s concentrated and 302 spread (told's Evidence; review 69), so the gate is met; on the ladder's 66 B actors header it holds at 303 kbit/s concentrated and 309 spread (2026-12-19). `dp dig U-O6ZRFZEWIYDI3LLB` holds the slice's Evidence |
 | 2. Drawing: 256 actors drawn within the frame (254 zombies, two dolls) | 2 crowd-draw | depth | none | done, 2026-12-22: the bench holds 256 drawn by day and at night (7124927f10; actors 1.28 and 1.30 of 4 ms), the owner judged the distance levels and the held far poses fine, and a base client draws all 48 zombies of a demo-horde server, a server past its most refused at join (D-PAK4L33SHA4XJCYR). That crowd stands far off. With half of it within 20 m of the eye (task/near-crowd, 1643a26c) the actors take 3.67 of the 4 ms by day and 3.61 at night, and every limit holds. The owner made that near density the horde to hold to (D-VP6ESNZQGZGOZOFU). With the player's beam on it at night the actors take 4.95 of the 4 ms, and since task/lit-draw (c7179537) 3.77, on flat ground. `dp dig U-OU57ZJ47QSKW2V25` holds the slice's Evidence |
 | 3. Navigation: a pack finds its way around walls and up stairs, and no zombie follows a player up a ladder | 3 flow, then 4 ladder | frontier | 1's merged wire and tracer (met) | done, 2026-12-22: 1a (the module), 1b (pursuit with the real body and corner anchors) and 1c (the tracer's demo: a zombie follows through a real doorway, content set `demo-doorway`) merged, and the owner played 1c credible on the clean and impaired links (drive-calls/2026-12-17-review-63), as staged; 1d (hearing) merged: a hunter that lost sight follows its target's steps, and a wandering zombie on ground already routed wakes on steps, its radii the owner's to tune in play; whole-block stairs (step 2) merged (9d450b1f); stair blocks left the milestone for B-M2JZ2DIJE4SPQOWB (owner, 2026-12-17, defer); replanning (4a-i) merged at 5103a749, proved in an isolated Arena course; the pack (4b, squeeze) merged at c8e59645 and the owner played `demo-pack` clean and impaired as described (play/demo-pack, 2026-12-18), and flow closed at a91648ee, its courses proving pursuit as the criterion has it; the ladder (slice 4) merged at c006e6b0 and 41299d9e: generated shafts, predicted climbing, and a pursuer that cannot climb staying below; the owner played it on both links and approved its look (ladder-play, 2026-12-21). `dp dig U-XWPI4BZZ2RW5YX6D` holds that slice's Evidence. Named follow-ups: cold-start pursuit (done, 68d6945e: `server/src/sim/doorway.rs` has a zombie that loses its player before its first route reach the place it remembers) and the horde's tick over budget at 32 and 128 hunters (B-IZCKTFB64LTVZQRD, scale gate slice 5's) |
-| 4. Activity tiers: 512 live, mobs moving beyond the players' ground | 5 tiers | frontier | 3 (met) | in execute: the design is on main, and so are its first two cuts, goal lookups and the short flood of light (48ed3df9). Steps on less held ground are on main too (4e27c976): no zombie near a player freezes once the ground its own step reads is there. A mob looks for players every fourth tick (61a20025). Routes stop at their followers (f6035526); graphs are built by the column (68d6945e). The tier for mobs beyond the players' ground is designed, and its first steps, falls and the check at promotion, need no answer. With the owner: drops after a player, regions (priced, and not worth building), and three questions of that tier; carries the R256 downlink gate (500 kbit/s at 256) |
-| 5. Hordes in content: seeded regional hordes that live on unwatched and unfold out of sight | 6 hordes | frontier | 4 | not started (told step 5's 48-zombie `demo-horde` set is a demo, not this rung) |
-| 6. Horde night: two players against a horde at night | 8 horde-night | frontier | all; 7 widen's prediction verdict (depth); 2's lit case on rough ground | not started. Widen is done: no client predicts (D-RCY6ZJRXVPRCO5TQ), and slice/told-close (U-MGERTPVVG3WULZQS) tells close hunters more often and players first |
+| 4. Activity tiers: 512 live, mobs moving beyond the players' ground | 5 tiers | frontier | 3 (met) | in execute: the design is on main, and so are its first two cuts, goal lookups and the short flood of light (48ed3df9). Steps on less held ground are on main too (4e27c976): no zombie near a player freezes once the ground its own step reads is there. A mob looks for players every fourth tick (61a20025). Routes stop at their followers (f6035526); graphs are built by the column (68d6945e). Of the tier for mobs beyond the players' ground, falls and the check at promotion are on main, and far mobs that walk are built on a branch. P256 holds the tick on the reference machine on a branch (5.3 of 8 ms). Then the horde's zombie stops routing and walks straight (D-4CAVBY52XNUR55NB), designed and reviewed; carries the R256 downlink gate (500 kbit/s at 256) |
+| 5. Bashing: a wall between you and the horde breaks block by block | 5b bashing | frontier | 4 | designed and reviewed, the owner's answers in; not started |
+| 6. Hordes in content: seeded regional hordes that live on unwatched and unfold out of sight | 6 hordes | frontier | 5 | not started (told step 5's 48-zombie `demo-horde` set is a demo, not this rung) |
+| 7. Horde night: two players against a horde at night | 8 horde-night | frontier | all; 7 widen's prediction verdict (depth); 2's lit case on rough ground | not started. Widen is done: no client predicts (D-RCY6ZJRXVPRCO5TQ), and slice/told-close (U-MGERTPVVG3WULZQS) tells close hunters more often and players first |
 
 **Workloads.** The owner's call 2 made them zombie-only: every mob is zombie_1, and the players' dolls are counted
 in view.
@@ -49,7 +51,7 @@ in view.
 | D256 in view | 254 | 2 | framed in one client's view | slice 2 (bench), slice 8 (server-told) |
 | R128 replication | 120 | 8 | concentrated: all 120 mobs within 16 m of player A, the seven others within A's interest; spread: the 120 mobs placed cell by cell through A's interest, evenness not judged | slice 1's gate |
 | R256 replication | 248 | 8 | concentrated: all 248 mobs within 16 m of player A, the seven others within A's interest; spread: the 248 mobs placed cell by cell through A's interest and the evenness of that placement proved, which R128's load-only ruling (owner, 2026-12-17) does not relax here without a ruling of its own | slice 5 |
-| P256 pursuit | 256 | 8 | four sites, two players and 64 pursuers at each, 66 in any interest; the edit burst on the pursuers' routes | slice 5 |
+| P256 pursuit | 256 | 8 | four sites, two players and 64 pursuers at each, 66 in any interest; the edit burst lays walls in the hunters' way | slice 5 |
 | L512 live | 504 | 8 | four sites, each with 2 players and 126 mobs, 128 in any interest | slice 5 |
 | A2048 abstract | 2,048 | none | 16 hordes of 128, out of every interest, beside L512 | slice 6 |
 
@@ -205,14 +207,16 @@ Done when:
   - Every promotion to the full tier passes DESIGN.md's verification: support and body clearance against held blocks. A module test covers a top over a cave, a non-solid opaque top, and a gap too low for zombie_1's body. The scenario counts promotions that were moved or held back.
 - **Determinism.** Tiers and staggering follow tick, id and position only, and replay identically on the same build.
 - **Perception.** Perception is staggered or cached, staggered since 61a20025.
+- **The straight walk.** The horde's zombie finds no routes; it walks straight, slides along what blocks it and goes over edges, near players and far from them (criterion 2; D-4CAVBY52XNUR55NB).
 - **Pursuit at scale.** P256 holds the tick (criterion 2's scale).
-  - Its edit burst reuses the roof phase's edit volume and cadence, but lays walls across the pursuers' active routes, not above the followed chunks.
-  - The run shows that route rebuilds occurred.
+  - Its edit burst reuses the roof phase's edit volume and cadence, but lays walls in the hunters' way, not above the followed chunks.
+  - At least 200 of the 256 hunt on average before, during and after the burst, the run says where every one stands, and some are stopped by the walls just laid.
 - **Downlink at scale.** With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s (criterion 4's scale).
 - **Moved gate.** If slice 1 moved its R128 tick gate here, R128 is rerun too.
-- **Regions** (carried from flow, owner, drive-calls/2026-12-17-flow-regions, slice-5). The walkability graph has regions and portals, derived and server-only, sized at freeze from the one sizing description with the worst case stated for them, a saturated legal fixture fitting it, and allocation-free in steady ticks; one navigation budget covers graph builds, field relaxation and region traversal. They ship with their first consumer in this slice, the reduced tier or the hierarchical search, which shapes them; a build's region prepass, if it is that consumer, refuses only a cohort placed unambiguously in regions the goal cannot be reached from.
 
-### Carried from flow: regions in the graph and a build's region prepass
+### Dropped: regions in the graph and a build's region prepass
+Dropped on 2026-12-23 with the routes they were for (D-4CAVBY52XNUR55NB), after a prototype priced them as not worth building (slice/tiers, step 5b). What follows binds nobody; it is the starting design should a kind that routes ever need them.
+
 Flow planned these as its steps 4a-ii and 4a-iii; the owner moved them here (drive-calls/2026-12-17-flow-regions,
 slice-5), so that they ship with their first consumer and are designed for its shape. The text below is flow's plan
 as carried, at 2592b966: "4a-i", "the 4a-i course", "this plan" and `flow/PLAN.md` mean flow's
@@ -387,6 +391,12 @@ about 1.6; 4a-ii does not merge without 4a-iii.
     named up front, reports the region units beside the graph and field units (pull rule: the smallest existing
     run).
 
+## 5b. bashing: a wall between a player and the horde breaks [2]
+
+Goal: a horde breaks through a closed wall to the player behind it. Right after slice 5 (the owner, 2026-12-23,
+straight-zombies), since until then any closed wall stops a zombie for good. Its criteria, design and steps are the
+slice's own (U-X66PFEM7EX3253ZX).
+
 ## 6. hordes: unwatched regions stay alive [3]
 
 Goal: actors outside every player's volume fold into abstract regional hordes that keep moving while the server
@@ -479,7 +489,7 @@ rigid bones, which that decision specifies.
    *Gates:* slice 6's design.
 6. **Stairs.** *Answered: add stair blocks.* Staircases are both whole-block steps (0.5 m blocks under zombie_1's 0.6 m `step_height`) and stair blocks of two quarter-metre steps in one 0.5 m block, which read as stairs (D-4DJW22T654YXHX4K). B-H2OKIPFGUELPROWL's note was slice 3's stair-block work; on 2026-12-17 the owner deferred stair blocks out of horde to B-M2JZ2DIJE4SPQOWB (drive-calls/2026-12-17-stair-blocks), so slice 3's staircases are whole-block steps only. *Gates:* B-M2JZ2DIJE4SPQOWB.
 7. **Who climbs.** *Answered: no zombie climbs* (D-5QXBUJ72AO4XZ4JQ). zombie_1 climbs neither ladders nor walls; some kinds will vault walls later (B-5KNTTHYPVXJ4CNQU). Zombie corpses have collision, so zombies climb mounds of their dead, which makes killing zombies below a player risky; corpses come with death in survival-loop (B-RMV4ODXLXYLFTNGH), and slice 3's walkability graph leaves room for them. Slice 4 keeps the ladder a player climbs and zombie_1 cannot. On 2026-12-16 the owner dropped the wall-climbing test kind (horde-ladder-slice = drop-test), made player corpses solid ground too (corpse-collision = same) and put every corpse on one lifetime (corpse-lifetime = same, D-HQ4LCC5R2F3YULII). *Gates:* slice 4.
-8. **Bashing.** *Answered:* out of horde, to survival-loop with block damage. Bashing is not a path through blocks: a zombie bashes blocks until they are destroyed, which gains it reach (D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI's "measured in horde"). The walkability graph keeps room for its costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design.
+8. **Bashing.** *Answered again on 2026-12-23:* back in horde as slice 5b, right after slice 5, with the block damage it needs (D-4CAVBY52XNUR55NB). *First answered:* out of horde, to survival-loop with block damage. Bashing is not a path through blocks: a zombie bashes blocks until they are destroyed, which gains it reach (D-3SOHCVQ423MB7P2D, amending D-ZCXI4AUT53R6AEKI's "measured in horde"). The walkability graph keeps room for its costed edge. *Why:* bash costs need block damage and tuning that survival-loop owns. *Gates:* slice 3's design.
 9. **Actors against actors.** *Answered:* soft separation in steering and no hard collision between actors, so players and zombies may brush through each other until survival-loop's contact. *Why:* hard collision is a gameplay rule with consequences for feel, and adds a pairwise cost to every step. *Gates:* slice 3.
 10. **Owner play.** *Answered:* the owner's play is slice 1's and slice 8's done-when, not a fifth criterion. *Why:* it keeps the milestone's four intents while still closing on play.
 11. **Where hordes come from.** *Answered:* horde adds seeded regional hordes from content at world creation (density per region, from the secret seed). Night risers and per-player spawning stay in survival-loop. *Why:* abstract hordes need a source in a real world, and this is the smallest spawn rule that serves the criterion. *Gates:* slice 6.
