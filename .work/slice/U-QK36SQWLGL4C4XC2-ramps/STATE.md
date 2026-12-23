@@ -44,6 +44,7 @@ Out:
   - materials: all natural blocks ease; manufactured blocks will be mostly square, road asphalt eased by default
 - Owner's calls, 2026-12-16, on the reach sheet (gpc21:/opt/coding/share/mork/ramps/reach.ask.json): the longest ramp is derived from the loaded content with movement and aim guaranteed, 5 cells today, to start there and revisit after play
 - The owner, 2026-12-21: "Keep voxel terrain, but make it ramps (like deadvox in skelly) so the terrain becomes 'smoothed'". Whether distant ground may still keep plain steps under that look is asked again with the look study's sheet (U-KZHVP37SBDUUYH37)
+- The owner, 2026-12-23 (gpc21:/opt/coding/share/mork/look-ground/look-ground.ask.json): the facets are to be the real ground ("but we should spike vehicles on the ground. Can we use rapier?"), walked up to 50 degrees, cuts rough-hewn; ground left hanging gets a slice of its own. So steps 4 and 5 are not built as planned. Nothing of the ramps on main is removed until a body's box against the facets is shown to work. The decision and the vehicle spike are the look session's (U-KZHVP37SBDUUYH37)
 - The owner, 2026-12-23 (sheet look-study, distant-ground = steps): distant ground keeps its plain steps; anti-aliasing it is tried in task/look-study.
 - Reference: skelly's ramps on origin/main (decision 0013-ramps-over-voxel-steps.md, packages/engine/src/core/ramp*.ts), cited as https://github.com/roobie/skelly, reference not source
 - D-4DJW22T654YXHX4K holds for hard edges: one voxel is stepped, two are a wall
@@ -54,8 +55,6 @@ Out:
 
 
 ## Next
-- Steps 1 to 3 are on main and the gate is closed. Steps 4 (walking and standing) and 5 (rays and sight) wait for the owner's word on the look's ground (U-KZHVP37SBDUUYH37): facets would lie up to about a metre from the blocks, another surface than the one built here. The sheet look-facets asks for colours and light alone; the ground is a question of its own after it, with that session's proposal. Nothing is decided.
-- Then step 4's contract: the query over every view, the rule for edits under an actor, recovery of a saved pose. Reviewed before code.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
