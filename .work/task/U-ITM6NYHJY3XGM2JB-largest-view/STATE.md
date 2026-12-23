@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-GDMOOBYYAQMSTGHX
 owner:
   - BR
@@ -40,7 +40,7 @@ Merged from B-DELP6VLULURXXGPF, B-T6EVE7P5MPFQKW63 and B-QDNYNV6LQGXUH6S6 (owner
 
 
 ## Next
-Ready: main in, CI, counted merge in its turn, then the harvest and close, remote-slide's with it.
+Merged bd5db79b; close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,11 +53,12 @@ Ready: main in, CI, counted merge in its turn, then the harvest and close, remot
 - The owner, 2026-12-22 (sheet view-and-gates): view-words = keep; what-the-server-hears = needs-only: a decline tells the server what the world needs and which limit it passed, nothing of the player's computer.
 - task/view-told c1539be4, 122c88ee, 3e527a9b: the server is told the need and the limit's name, for the view distance and for the content; every text a decline sends was audited; check, analysis and the suite (2008) pass.
 - astra's review of 3e527a9b: MERGE, one low finding let go (the handshake test's digits could turn up in a random fingerprint, about 1 in 300,000).
+- Merged bd5db79b (counted 1 of 3 since the review at 04bb9a2e): branch CI 51247799077 and main's 51250384781 green. With it the text of snap_m says that a teleport is placed too.
 
 ## Harvest
-- [ ] backlog: `client/src/light_check.c` empties the GL error queue without a bound (only under `--check-light`)
-- [ ] backlog: `glow-cave-day` did not settle on main in one run with software rendering
-- [ ] backlog: the commit hook does not type check the UI, so a Luau type error is first seen by the suite
-- [ ] backlog: 160 by 96 and 184 by 96 m were never run on the reference machine, nor what a leave costs a server's tick at 184 by 96
-- [ ] backlog: nothing times how long the session block's init stalls the join (the store's bytes are in the client's join log)
-- [ ] backlog: `window-ui` gained two client visits (a short memory, a refused store) that no counted run has timed, as the measuring host's governor voids one (review 75, finding 3)
+- [x] backlog: `client/src/light_check.c` empties the GL error queue without a bound (only under `--check-light`)
+- [x] backlog: `glow-cave-day` did not settle on main in one run with software rendering
+- [x] backlog: the commit hook does not type check the UI, so a Luau type error is first seen by the suite
+- [x] backlog: 160 by 96 and 184 by 96 m were never run on the reference machine, nor what a leave costs a server's tick at 184 by 96
+- [x] backlog: nothing times how long the session block's init stalls the join (the store's bytes are in the client's join log)
+- [x] backlog: `window-ui` gained two client visits (a short memory, a refused store) that no counted run has timed, as the measuring host's governor voids one (review 75, finding 3)

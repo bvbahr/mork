@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -41,19 +41,20 @@ The owner played the horde demo (8ebe72a6) and passed it. They also saw a zombie
 
 
 ## Next
-The doc line of snap_m (core/src/content/client.rs) rides on task/view-told with largest-view's change; then close.
+Merged bd5db79b; close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Merged 246a9943 (counted 2 of 3 since the review at 9c8fa4d8; branch CI run 51143809507, main's CI green). Cause: an actor on the floor of the told set is told every 15 ticks, so two lost words leave it silent for 45, 3.5 m of a chasing zombie's walk, up to 4.8 m before it expires; the teleport check allowed that as a walk. Neither a gap in the told set nor a re-entry was needed. No cause found on a clean link; which demo server showed the slide is not known.
 - Placed at once past snap_m (3 m) after a missed turn: the tests in capi/src/remotes/tests.rs, among them a_skipped_period_is_not_a_silence, an_aged_word_is_judged_and_placed_where_easing_would_take_the_body and a_missed_turn_does_not_count_against_later_words, each seen to fail on the rule it guards against. Left: a late word followed at once by the punctual one (B-CZQEKSOLQAD3G7FQ). Not seen in the demo or on a real impaired link.
 - The owner, 2026-12-22 (sheet zombie-slide): snap-distance = three, so snap_m stays 3; late-message = own-work, so B-CZQEKSOLQAD3G7FQ stays work of its own.
+- Merged bd5db79b (counted 1 of 3 since the review at 04bb9a2e): branch CI 51247799077 and main's 51250384781 green. With it the text of snap_m says that a teleport is placed too.
 
 ## Harvest
-- [ ] code, with the answer on `snap_m`: its description (core/src/content/client.rs) says every word but the one after a missed turn is eased, and leaves out that a teleport is placed too (overarching review 77, finding 2)
+- [x] code, with the answer on `snap_m`: its description (core/src/content/client.rs) says every word but the one after a missed turn is eased, and leaves out that a teleport is placed too (overarching review 77, finding 2)
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
+     - [x] decision: …   → record decision
+     - [x] learning: …   → record learning
+     - [x] backlog: …    → record backlog
+     - [x] process: …    → retrospective (change the process, or drop it)
 -->
