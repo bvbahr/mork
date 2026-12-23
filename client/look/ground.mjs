@@ -101,7 +101,11 @@ const EYE = '+1.65';
 /** Five people about the hillside; the view from its foot, and from the slope across. */
 const hill = () => [walking(scavenger, 52, 196.4, 70, 0.3), idle(farmHand, 54.4, 192.6, -120), idle(utilityWorker, 57.4, 197.6, -100), idle(soldier, 60.6, 191.4, -80), walking(traveller, 50.4, 190.4, 60, 0.7)];
 const NEAR = [47.2, EYE, 201, 56, '+0.5', 193.6], FAR = [41.5, EYE, 203.6, 56, '+0.6', 193.6];
+/** The calmer fields' cuts by name: how far a node is pushed and how deep the small bumps go (`mixed` is its own). */
+const CALMER = { half: 'push=0.45 bumps=0.1666667', calm: 'push=0.3 bumps=0' };
 export const SCENES = {
+  // The ground alone, from the near and the wide place, for the fields beside each other.
+  bare: () => ({ people: [], shots: [['bare-near', ...NEAR], ['bare-wide', 62, EYE, 205, 50, '+0.5', 189]] }),
   hill: () => ({
     trees: true,
     people: hill(),
@@ -208,7 +212,7 @@ function dressing({ models: m, stages: { day } }) {
 
 export function ground(name, figures) {
   const [scene, cut] = name.split('-');
-  const options = cut ?? 'square';
+  const options = CALMER[cut] ?? cut ?? 'square';
   const { people, shots, trees, one } = scene === 'walk' ? walk() : SCENES[scene]();
   stance(pose('Idle_Loop', 0));
   if (one === undefined) choose(people);

@@ -608,8 +608,9 @@ const STATES = {
 /** Puts what `build` lays down on a hinge of the closed car, turned by degrees. */
 const hinged = (at, turn, build) => carry(() => carry(build, STATIC, scale(at, -1)), STATIC, at, turn);
 
-/** The car in one of its states; with `lamps` its lamps shine (layer -1). */
-export function car(state, { lamps = false } = {}) {
+/** The car in one of its states; with `lamps` its lamps shine (layer -1). `wheels` gives each wheel a bone of its own,
+    by [front left, front right, rear left, rear right], and lets them stand straight. */
+export function car(state, { lamps = false, wheels } = {}) {
   seed(state);
   const { d, glass, rack: loaded = false, steer = 0, plate = false, mended = false, wreck = false } = STATES[state]();
   const shell = () => {
@@ -644,7 +645,8 @@ export function car(state, { lamps = false } = {}) {
       const [x, y, z] = AXLES[which], [at] = moved([[s * x, y, z]], by, turn), front = which === 'front';
       if (wreck && front && s > 0) { carry(() => drum(d), STATIC, [at[0] - 0.05, 0.160, at[2]], [0, 0, -4]); continue; }
       const flat = wreck ? 0.115 : 0;
-      carry(() => wheel(d, { flat }), STATIC, [at[0], 0.385 - flat, at[2]], [0, (s < 0 ? 180 : 0) + (front ? (wreck ? -16 : steer) : 0), 0]);
+      const turned = wheels === undefined && front ? (wreck ? -16 : steer) : 0, to = wheels?.[(front ? 0 : 2) + (s < 0 ? 1 : 0)] ?? STATIC;
+      carry(() => wheel(d, { flat }), to, [at[0], 0.385 - flat, at[2]], [0, (s < 0 ? 180 : 0) + turned, 0]);
     }
   }
   return finish({ height: -0.01, reach: 0.45, dark: 0.55 });

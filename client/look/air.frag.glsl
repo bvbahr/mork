@@ -59,8 +59,12 @@ float look_past_bodies(vec3 seen, vec3 to, bool far, int skipped) {
   for (int i = skipped; i < look_bodies.length(); i++) {
     vec4 body = look_bodies[i];
     if (body.w <= 0.0) { break; }
-    vec3 squash = vec3(1.0, 0.62 / body.w, 1.0);
-    vec3 o = (seen - body.xyz - vec3(0.0, 0.5 * body.w, 0.0)) * squash;
+    /* A height of more than 10 is a third of a car's, 10 less high and as wide as a car. */
+    bool car = body.w > 10.0;
+    float high = car ? body.w - 10.0 : body.w;
+    float thin = car ? 0.32 : 1.0;
+    vec3 squash = vec3(thin, 0.62 / high, thin);
+    vec3 o = (seen - body.xyz - vec3(0.0, 0.5 * high, 0.0)) * squash;
     vec3 d = to * squash;
     float along = -dot(o, d) / dot(d, d);
     along = far ? max(along, 0.0) : clamp(along, 0.0, 1.0);
