@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -38,11 +38,12 @@ Lose version 1 of a chunk, hear 3, then hear 2, which broke the block the player
 
 
 ## Next
-Waits for its turn to merge. At the close D-A3PKFAYI5N7Q5QMI's last sentence and D-LDJ3B6AJMREL5QJO's line on one view change to the coder's wording.
+Merged; closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 95c8c7da: a chunk's loose edits are one list, open or closed; once the aim goes without one, it reads none from the list until a chunk that has it is held. The last verification says MERGE, all three findings closed (briefs/late-edit-4-review-result.md). check, analysis and the suite pass (2171); eight faults put in each fail a test, and a randomised test holds the order of versions over 40 seeds.
+- Merged as 4409c3e6 (branch 0c663aeb, CI 51405892228 green; main's CI 51409560245 green).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
