@@ -41,10 +41,13 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-A design (DESIGN.md, PLAN.md), read by the reviewer, before code.
+DESIGN.md and PLAN.md are written and wait for the reviewer. Then PLAN.md's step 1.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+No criterion is met: nothing of the step is built. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source and results are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
+
+The cost limits were committed (42f7f013) before the prototype first ran.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -53,3 +56,12 @@ A design (DESIGN.md, PLAN.md), read by the reviewer, before code.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: a box meets facets by exact sweeps in whole numbers, one axis at a time, on a grid of 2⁻¹⁴ m, and there is no skin (once PLAN.md's step 1 holds)
+- [ ] decision: a step up on natural ground counts voxels built above or dug below it, not height; changes D-4DJW22T654YXHX4K (once step 4 holds)
+- [ ] decision: a facet past the limit never bears: a wall to who walks, a slide to who falls, and no jump from it (once step 2 holds)
+- [ ] learning: a linear depth in a cell cut into six tetrahedra along its diagonal is greatest, on a box clipped to one of them, at a point made of the box's own bounds, so the overlap is exact in whole numbers
+- [ ] learning: a body that walks downhill has to be put down after each axis' leg; put down once a tick, it hangs a hair above the ground in the second leg and does not know what it stands on
+- [ ] learning: what a sweep returns names the cell it met, which at a cell's border is not the voxel that was dug; ask a floor's level of the voxels under the feet
+- [ ] backlog: a placed block makes the ground under it whole, which can rise into somebody's feet; the judge has to ask of every voxel an act makes whole (slice/faceted-ground)
+- [ ] backlog: prediction's table keeps one voxel for each build, and an act on facets marks up to seven, to be laid over all together or not at all (slice/faceted-ground)
+- [ ] backlog: the easing of a step (D-BWD3ZZNLOFHRNKOO) takes a rise above a step for a teleport; the counted step rises up to two voxels (slice/faceted-ground)
