@@ -548,8 +548,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         .depth = { .pixel_format = WORLD_DEPTH_FORMAT, .compare = SG_COMPAREFUNC_LESS, .write_enabled = true },
         .sample_count = 1,
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
-        /* A facet may turn its back where the ground folds. */
-        .cull_mode = look_has(LOOK_FACETS) ? SG_CULLMODE_NONE : SG_CULLMODE_BACK,
+        .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = ladders ? "terrain ladders pipeline" : "terrain pipeline",
     });

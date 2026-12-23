@@ -8,6 +8,7 @@
    Faked: the whole mesh is welded and moved here, on the client's main thread, once its pages settle; a
    real one would be moved in the core as a chunk is meshed. */
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "look_tune.h"
@@ -23,8 +24,12 @@ typedef struct FacetFace {
     uint8_t face, level, made;
 } FacetFace;
 
-/* Moves the ground of `terrain`, whose blocks are made of what `made` says by kind, and writes the four
-   words of each quad the vertex stage reads into `moved`. False when there is no memory. */
+/* The words of a quad: its corners' moves, with what its two facets are made of in their high bits, and the
+   two facets' normals. */
+constexpr size_t MOVED_WORDS = 5;
+
+/* Moves the ground of `terrain`, whose blocks are made of what `made` says by kind, and writes the words
+   of each quad the vertex stage reads into `moved`. False when there is no memory. */
 bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved);
 void facets_shutdown(void);
 

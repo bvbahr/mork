@@ -63,7 +63,7 @@ constexpr int LOOK_GPU_BUFFERS = 6;
 /* The ground map's bindings: a storage buffer's is its own in each stage. */
 #define LOOK_GROUND_VS 5
 #define LOOK_GROUND_FS 6
-/* How the faceted ground's corners are moved, four words a quad, in the terrain's vertex stage. */
+/* How the faceted ground's corners are moved, MOVED_WORDS (look_facets.h) a quad, in the terrain's vertex stage. */
 #define LOOK_MOVED_VS 7
 
 typedef struct LookUniforms {

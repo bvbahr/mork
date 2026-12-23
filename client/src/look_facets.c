@@ -567,6 +567,22 @@ static uint32_t packed(const Corner *corner)
     return word;
 }
 
+/* A direction in 16 bits: its octahedron's two axes, 8 bits each. */
+static uint32_t packed_normal(const float n[3])
+{
+    float sum = fabsf(n[0]) + fabsf(n[1]) + fabsf(n[2]);
+    if (sum < 1e-5f) {
+        return 127 | 127u << 8;
+    }
+    float a = n[0] / sum, b = n[2] / sum;
+    if (n[1] < 0) {
+        float folded = (1 - fabsf(b)) * (a < 0 ? -1.0f : 1.0f);
+        b = (1 - fabsf(a)) * (b < 0 ? -1.0f : 1.0f);
+        a = folded;
+    }
+    return (uint32_t)lroundf((a + 1) * 127) | (uint32_t)lroundf((b + 1) * 127) << 8;
+}
+
 bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved)
 {
     memcpy(ground.tune, tune, sizeof ground.tune);
@@ -587,12 +603,16 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
     }
     for (uint32_t f = 0; f < ground.face_count; f++) {
         const FacetFace *face = &ground.faces[f];
-        uint32_t *words = &moved[(size_t)face->quad * 4];
+        uint32_t *words = &moved[(size_t)face->quad * MOVED_WORDS];
         for (int k = 0; k < 4; k++) {
             words[k] = packed(&ground.corners[face->corners[k]]);
             if (face->made != FACET_BUILT) {
                 words[k] |= (uint32_t)(ground.facets[face->facets[k / 2]].made >> (k & 1) & 1) << 31;
             }
+        }
+        if (face->made != FACET_BUILT) {
+            words[4] = packed_normal(ground.facets[face->facets[0]].normal)
+                     | packed_normal(ground.facets[face->facets[1]].normal) << 16;
         }
     }
     return true;

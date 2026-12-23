@@ -1197,7 +1197,7 @@ bool look_init(int width, int height, uint32_t pages)
     });
     look.ground_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = look.ground });
     if (look_has(LOOK_FACETS) || look_lab_on()) {
-        look.moved_bytes = (size_t)pages * MORK_PAGE_QUADS * 4 * sizeof *look.moved;
+        look.moved_bytes = (size_t)pages * MORK_PAGE_QUADS * MOVED_WORDS * sizeof *look.moved;
         look.moved = calloc(1, look.moved_bytes);
         if (look.moved == nullptr) {
             return false;
@@ -1510,7 +1510,7 @@ static void map_moved(void)
             const int32_t *at = facets_corner(&faces[f], 0);
             int c = at_column(at[0], at[2]);
             if (look.tops[c] == at[1]) {
-                memcpy(look.columns[c].moved, &look.moved[(size_t)faces[f].quad * 4], sizeof look.columns[c].moved);
+                memcpy(look.columns[c].moved, &look.moved[(size_t)faces[f].quad * MOVED_WORDS], sizeof look.columns[c].moved);
             }
         }
     }
