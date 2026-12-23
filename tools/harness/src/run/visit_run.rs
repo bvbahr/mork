@@ -573,6 +573,7 @@ mod tests {
     use crate::run::gate::Shot;
     use crate::run::guards::{ClientTiming, ServerTiming};
     use crate::runs::{self, How};
+    use crate::scratch::Scratch;
     use crate::server::Sessions;
     use crate::stamp::tests::{begun, work};
     use crate::window::ViewTiming;
@@ -740,6 +741,8 @@ mod tests {
 
     /// The judge's inputs for a run in `dir`: its stamp ended on `status`, its client log `client_text`.
     struct Judged {
+        /// Holds the run's folder, where the stamp and the logs are.
+        _dir: Scratch,
         stamp: PathBuf,
         logs: Vec<VisitLogs>,
     }
@@ -752,7 +755,7 @@ mod tests {
         let stamp = begun(&dir, "ui-screen.stamp", &[]);
         verdict::stamp_end(&stamp, std::process::id(), status, Some((&client, "window on X display :0"))).unwrap();
         let logs = vec![VisitLogs { visit: None, client, server: dir.join("ui-screen-server.log") }];
-        Judged { stamp, logs }
+        Judged { _dir: dir, stamp, logs }
     }
 
     fn judge_in(

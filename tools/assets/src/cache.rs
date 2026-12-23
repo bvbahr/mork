@@ -181,20 +181,22 @@ fn commit_of_tag(listing: &str, tag: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mork_test_support::Scratch;
 
     fn file_with(bytes: &[u8]) -> PinnedFile {
         PinnedFile { file: "f.bin".into(), sha256: sha256_hex(bytes) }
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let root = std::env::temp_dir().join(format!("mork-assets-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        root
+    /// A folder of the test's own, and in it a cache whose root is not there yet.
+    fn scratch(name: &str) -> (Scratch, Cache) {
+        let folder = Scratch::new(&format!("assets-{name}"));
+        let cache = Cache::new(folder.join("cache"));
+        (folder, cache)
     }
 
     #[test]
     fn a_download_is_verified_stored_by_digest_and_not_fetched_twice() {
-        let cache = Cache::new(scratch("hit"));
+        let (_folder, cache) = scratch("hit");
         let file = file_with(b"payload");
         let first = cache.ensure(&file, || Ok(b"payload".to_vec())).expect("downloads");
         assert_eq!(first, b"payload");
@@ -205,7 +207,7 @@ mod tests {
 
     #[test]
     fn a_download_with_the_wrong_digest_is_refused_and_not_stored() {
-        let cache = Cache::new(scratch("bad"));
+        let (_folder, cache) = scratch("bad");
         let file = file_with(b"payload");
         let result = cache.ensure(&file, || Ok(b"tampered".to_vec()));
         assert!(matches!(result, Err(CacheError::Digest { .. })));
@@ -214,7 +216,7 @@ mod tests {
 
     #[test]
     fn a_cached_file_that_changed_on_disk_is_caught_and_fetched_again() {
-        let cache = Cache::new(scratch("rot"));
+        let (_folder, cache) = scratch("rot");
         let file = file_with(b"payload");
         cache.ensure(&file, || Ok(b"payload".to_vec())).expect("downloads");
         std::fs::write(cache.path_of(&file), b"rotten").expect("writes");

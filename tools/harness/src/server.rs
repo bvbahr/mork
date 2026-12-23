@@ -246,12 +246,12 @@ fn temp_data_dir(log: &Path) -> Result<PathBuf, Exit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
     fn temporary_server_data_dir_has_data_suffix_and_is_removed_on_drop() {
-        let work = std::env::temp_dir().join(format!("mork-harness-{}-server-temp", std::process::id()));
-        let _ = fs::remove_dir_all(&work);
+        let work = Scratch::new("harness-server-temp");
         let out = work.join("out");
         let cargo = work.join("cargo");
         let run_dir = work.join("run");
@@ -284,7 +284,6 @@ mod tests {
         assert!(temp_dir.is_dir());
         drop(server);
         assert!(!temp_dir.exists(), "temporary data dir removed on drop");
-        let _ = fs::remove_dir_all(&work);
     }
 
     /// A server that says it listens and then waits on `gate` before it exits, with a spawn-to-exit
@@ -327,9 +326,7 @@ mod tests {
     fn a_server_end_asked_late_is_guarded_from_then() {
         use std::io::Write;
 
-        let work = std::env::temp_dir().join(format!("mork-harness-{}-server-late-end", std::process::id()));
-        let _ = fs::remove_dir_all(&work);
-        fs::create_dir_all(&work).unwrap();
+        let work = Scratch::new("harness-server-late-end");
         let gate = work.join("gate");
         assert!(Command::new("mkfifo").arg(&gate).status().expect("mkfifo").success());
         let mut hold = fs::File::options().read(true).write(true).open(&gate).expect("fifo");
@@ -344,7 +341,6 @@ mod tests {
         let late = start_gated(&layout, &log);
         writeln!(hold, "go").expect("the server is let go");
         late.end_within(Duration::from_secs(30), None).expect("the server ends within the guard from the ask");
-        let _ = fs::remove_dir_all(&work);
     }
 
     #[test]
@@ -391,8 +387,7 @@ mod tests {
     fn player_playing_tracks_whether_a_joined_seat_is_still_running() {
         use std::io::Write;
 
-        let work = std::env::temp_dir().join(format!("mork-harness-{}-player-playing", std::process::id()));
-        let _ = fs::remove_dir_all(&work);
+        let work = Scratch::new("harness-player-playing");
         let out = work.join("out");
         let cargo = work.join("cargo");
         let run_dir = work.join("run");
@@ -433,6 +428,5 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10)); // wall: pace
         }
         assert!(!player.playing(), "seat should no longer be playing after exit");
-        let _ = fs::remove_dir_all(&work);
     }
 }

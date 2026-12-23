@@ -155,7 +155,8 @@ mod tests {
 
     #[test]
     fn the_lock_reads_as_this_process_holds_it() {
-        let lock = work("held").join("measure.lock");
+        let folder = work("held");
+        let lock = folder.join("measure.lock");
         fs::write(&lock, "").unwrap();
         assert_eq!(held(&lock), Held::None);
         let file = fs::File::options().append(true).open(&lock).unwrap();
@@ -167,12 +168,14 @@ mod tests {
         assert_eq!(held(&lock), Held::Exclusive);
         assert!(measured(lock.to_str().unwrap()));
         assert!(!measured(""));
-        assert_eq!(held(&work("held-absent").join("absent.lock")), Held::None);
+        let empty = work("held-absent");
+        assert_eq!(held(&empty.join("absent.lock")), Held::None);
     }
 
     #[test]
     fn a_lock_others_hold_is_waited_for_no_longer_than_the_time_left() {
-        let lock = work("take").join("measure.lock");
+        let folder = work("take");
+        let lock = folder.join("measure.lock");
         fs::write(&lock, "").unwrap();
         let others = fs::File::options().append(true).open(&lock).unwrap();
         others.lock_shared().unwrap();
@@ -215,7 +218,8 @@ mod tests {
             }
         }
 
-        let lock = work("take-exclusive").join("measure.lock");
+        let folder = work("take-exclusive");
+        let lock = folder.join("measure.lock");
         fs::write(&lock, "").unwrap();
         let mine = fs::File::options().append(true).open(&lock).unwrap();
         let mut said = Vec::new();

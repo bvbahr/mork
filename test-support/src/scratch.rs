@@ -1,9 +1,12 @@
 //! Folders a test writes into: a player's key and pins, a server's key. Each is the test's own, so
-//! tests that run at once never share one, and it is removed when the test is done with it.
+//! tests that run at once never share one, and it is removed when the test is done with it, a test
+//! that panics included. The harness, which takes no dependency on the workspace
+//! (tools/harness/Cargo.toml), compiles this file into its tests by path, so it uses std alone.
 
 use std::fs::DirBuilder;
 use std::hash::{BuildHasher, RandomState};
 use std::io::ErrorKind;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering::Relaxed;
@@ -30,6 +33,16 @@ impl Scratch {
 
     #[must_use]
     pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+/// The folder is used as its path, so that the guard stays where its test holds it. A folder made
+/// and used in one expression is removed at that expression's end: bind it first.
+impl Deref for Scratch {
+    type Target = Path;
+
+    fn deref(&self) -> &Path {
         &self.0
     }
 }

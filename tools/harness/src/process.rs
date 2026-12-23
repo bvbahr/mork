@@ -419,16 +419,14 @@ impl Drop for Process {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scratch::Scratch;
     use std::path::PathBuf;
 
-    struct Work(PathBuf);
+    struct Work(Scratch);
 
     impl Work {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("mork-harness-{}-process-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).expect("work dir created");
-            Self(dir)
+            Self(Scratch::new(&format!("harness-process-{name}")))
         }
 
         fn file(&self, name: &str) -> PathBuf {
@@ -441,12 +439,6 @@ mod tests {
             assert!(status.success(), "mkfifo failed for {}", path.display());
             let hold = File::options().read(true).write(true).open(&path).expect("fifo opens");
             (path, hold)
-        }
-    }
-
-    impl Drop for Work {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

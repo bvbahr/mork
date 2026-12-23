@@ -27,6 +27,12 @@ mod profile;
 mod run;
 mod runs;
 mod scenarios;
+/// test-support's scratch folder, compiled in by path, as the harness takes no dependency on the
+/// workspace (Cargo.toml).
+#[cfg(test)]
+#[allow(dead_code)] // The tests here use the folder as its path, never by `path`.
+#[path = "../../../test-support/src/scratch.rs"]
+mod scratch;
 mod server;
 mod sizes;
 mod stamp;

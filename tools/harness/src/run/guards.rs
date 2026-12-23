@@ -158,28 +158,18 @@ fn require_u64(root: &Value, keys: &[&str], path: &Path) -> Result<u64, String> 
 
 #[cfg(test)]
 mod tests {
-    use std::path::PathBuf;
-
     use super::*;
+    use crate::scratch::Scratch;
 
-    struct Work(PathBuf);
+    struct Work(Scratch);
 
     impl Work {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("mork-harness-{}-guards-{name}", std::process::id()));
-            let _ = fs::remove_dir_all(&dir);
-            fs::create_dir_all(&dir).expect("work dir created");
-            Self(dir)
+            Self(Scratch::new(&format!("harness-guards-{name}")))
         }
 
         fn path(&self) -> &Path {
             &self.0
-        }
-    }
-
-    impl Drop for Work {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

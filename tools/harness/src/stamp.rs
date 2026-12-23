@@ -328,14 +328,12 @@ fn unchanged(text: &str, part: &str, now: &str) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+    use crate::scratch::Scratch;
     use std::path::PathBuf;
 
-    /// A folder of the test's own, emptied first.
-    pub fn work(name: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("mork-harness-{}-{name}", std::process::id()));
-        let _ = fs::remove_dir_all(&folder);
-        fs::create_dir_all(&folder).unwrap();
-        folder
+    /// A folder of the test's own, new and empty, removed when the test lets go of it.
+    pub fn work(name: &str) -> Scratch {
+        Scratch::new(&format!("harness-{name}"))
     }
 
     /// A complete stamp, as a headless run on this machine would leave it, with performance for its
