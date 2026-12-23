@@ -1,0 +1,557 @@
+// The look study's tools and weapons (task/look-study, never merged): each laid down round the middle of the right
+// hand's grip, pointing along +z with its top at +y, its edge or striking face at -y and a gun's right side at -x.
+import {
+  STATIC, P, vertices, pose, sub, add, scale, dot, cross, unit, random, mean, seed, stuff, facet, loft, hull, moved, block,
+  finish, stance, carry, on1, bone,
+} from './modelling.mjs';
+import { survivorFacet } from './people.mjs';
+
+// --- What they are made of. ---
+
+const RUST = 0x6b4631, STEEL = 0x74777a, BRIGHT = 0xb9bbb4;
+/** Steel, here and there rusted. */
+const steel = (hex = STEEL, rusted = 0.12) => stuff(hex, { shift: 0.14, dirt: RUST, soiled: () => rusted });
+/** Paint on steel, worn through in places. */
+const painted = (hex, worn = 0.12, under = 0x8b8a84) => stuff(hex, { shift: 0.12, dirt: under, soiled: () => worn });
+const bright = () => stuff(BRIGHT, { shift: 0.10 });
+const timber = (hex) => stuff(hex, { shift: 0.15, dirt: 0x4c3a2a, soiled: () => 0.18 });
+const blued = () => stuff(0x3d4144, { shift: 0.16, dirt: 0x6d6a64, soiled: () => 0.08 });
+const duct = () => stuff(0x9a9b95, { shift: 0.10, dirt: 0x6c6a62, soiled: () => 0.25 });
+const cloth = () => stuff(0x35322f, { shift: 0.14 });
+const hollow = () => stuff(0x141312, { shift: 0.05 });
+
+// --- What they are made with. ---
+
+/** One material for each side of a ring in turn, over and over. */
+const round = (...paints) => (info) => paints[(info.k ?? 0) % paints.length](info);
+/** A ring of `cut`: its planes in `flat`, the cut corners between them in `edge`. */
+const edged = (flat, edge) => round(flat, edge);
+/** A ring across z at `z`: a box, `wide` to each side, from `low` to `high`, its corners cut by `c`. */
+const cut = (z, wide, low, high, c = 0.006, x = 0) => [[wide, low + c], [wide, high - c], [wide - c, high], [c - wide, high], [-wide, high - c], [-wide, low + c], [c - wide, low], [wide - c, low]].map(([a, y]) => [a + x, y, z]);
+/** The same across y at `y`, from `back` to `front`. */
+const level = (y, wide, back, front, c = 0.006) => cut(y, wide, back, front, c).map(([a, b, h]) => [a, h, b]);
+/** A round ring across z. */
+const ring = (z, r, y = 0, sides = 8, x = 0) => Array.from({ length: sides }, (_, k) => {
+  const angle = (k + 0.5) / sides * 2 * Math.PI;
+  return [x + Math.cos(angle) * r, y + Math.sin(angle) * r, z];
+});
+/** A bar bent along `path`, [z, y, half its height, half its width, x] at each of its rings. */
+function bar(path, paint, { sides = 6, turn = 0.5, ...rest } = {}) {
+  loft(path.map(([z, y, high, wide = high, x = 0], i) => {
+    const [a, b] = [path[Math.max(i - 1, 0)], path[Math.min(i + 1, path.length - 1)]];
+    const long = Math.hypot(b[0] - a[0], b[1] - a[1]), along = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+    return Array.from({ length: sides }, (_, k) => {
+      const angle = (k + turn) / sides * 2 * Math.PI, off = Math.sin(angle) * high;
+      return [x + Math.cos(angle) * wide, y + along[0] * off, z - along[1] * off];
+    });
+  }), STATIC, paint, rest);
+}
+/** The triangles of a flat outline, which may turn inward. */
+function ears(line) {
+  const left = line.map((_, i) => i), found = [];
+  const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
+  while (left.length > 3) {
+    const at = left.findIndex((i, k) => {
+      const [a, b, c] = [line[left.at(k - 1)], line[i], line[left[(k + 1) % left.length]]];
+      return side(a, b, c) > 1e-10 && !left.some((j) => ![a, b, c].includes(line[j]) && side(a, b, line[j]) >= 0 && side(b, c, line[j]) >= 0 && side(c, a, line[j]) >= 0);
+    });
+    if (at < 0) break;
+    found.push([left.at(at - 1), left[at], left[(at + 1) % left.length]]);
+    left.splice(at, 1);
+  }
+  return [...found, left];
+}
+/** A plate of the shape `outline`, [z, y] in turn, `thick` to each side of `x`, its edges cut by `bevel`. */
+function slab(outline, thick, paint, { bevel = 0, edge = paint, rim = paint, x = 0 } = {}) {
+  const count = outline.length;
+  const turning = outline.reduce((sum, [z, y], i) => sum + z * outline[(i + 1) % count][1] - outline[(i + 1) % count][0] * y, 0);
+  const line = turning > 0 ? outline : [...outline].reverse();
+  const inward = line.map((p, i) => {
+    const q = line[(i + 1) % count], long = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    return [(p[1] - q[1]) / long, (q[0] - p[0]) / long];
+  });
+  const small = bevel === 0 ? line : line.map(([z, y], i) => {
+    const a = inward.at(i - 1), b = inward[i], k = bevel / Math.max(1 + a[0] * b[0] + a[1] * b[1], 0.5);
+    return [z + (a[0] + b[0]) * k, y + (a[1] + b[1]) * k];
+  });
+  const put = (points, by) => points.map(([z, y]) => [x + by, y, z]);
+  const rings = bevel === 0 ? [put(line, -thick), put(line, thick)]
+    : [put(small, -thick), put(line, bevel - thick), put(line, thick - bevel), put(small, thick)];
+  for (let r = 0; r + 1 < rings.length; r++) {
+    const [from, to] = [rings[r], rings[r + 1]], of = rings.length === 2 || r === 1 ? rim : edge;
+    for (let i = 0; i < count; i++) {
+      const next = (i + 1) % count, quad = [from[i], to[i], to[next], from[next]];
+      facet(quad, STATIC, of({ at: mean(quad), k: i }), 0, false);
+    }
+  }
+  const parts = ears(small);
+  for (const [points, flip] of [[rings[0], false], [rings.at(-1), true]]) {
+    const colour = paint({ at: mean(points), k: 0 });
+    for (const part of parts) {
+      const face = part.map((i) => points[i]);
+      facet(flip ? face.reverse() : face, STATIC, colour, 0, false);
+    }
+  }
+}
+/** A blade along z: at each of `rows` its [z, back, shoulder, edge] heights, `thick` to each side at the back. */
+function blade(rows, thick, side, back = side, x = 0) {
+  const keen = bright();
+  loft(rows.map(([z, top, mid, low]) => [[x + thick, top, z], [x - thick, top, z], [x - thick, mid, z], [x, low, z], [x + thick, mid, z]]), STATIC, round(back, side, keen, keen, side));
+}
+
+// --- Tools. ---
+
+function crowbar() {
+  const paint = painted(0x45606a, 0.16), iron = steel(0x6b6a66, 0.25), tape = cloth();
+  bar([[-0.235, 0.052, 0.005, 0.025], [-0.185, 0.022, 0.013, 0.021], [-0.135, 0.002, 0.0165], [-0.088, 0, 0.0165], [0.255, 0, 0.0165], [0.330, -0.010, 0.0165], [0.374, -0.044, 0.0165], [0.378, -0.092, 0.0165], [0.345, -0.128, 0.0155, 0.020]],
+    [bright(), iron, paint, paint, paint, paint, paint, iron]);
+  bar([[-0.085, 0, 0.0205], [0.080, 0, 0.0205]], tape);
+  // The claw, split in two.
+  for (const s of [-1, 1]) loft([[0.350, -0.124, 0.015, 0.010], [0.300, -0.133, 0.011, 0.0095], [0.250, -0.120, 0.003, 0.007]].map(([z, y, high, wide], i) => [[-wide, -high], [wide, -high], [wide, high], [-wide, high]].map(([a, b]) => [s * (0.0115 + i * 0.0045) + a, y + b, z])), STATIC, [iron, bright()]);
+}
+
+function hammer() {
+  const wood = timber(0x8a6a48), iron = steel(0x66696c, 0.10), face = bright(), tape = cloth();
+  loft([cut(-0.140, 0.014, -0.020, 0.020, 0.007), cut(-0.128, 0.0185, -0.026, 0.026, 0.008), cut(-0.060, 0.0165, -0.022, 0.022, 0.008), cut(0.070, 0.0155, -0.021, 0.021, 0.008), cut(0.105, 0.012, -0.017, 0.017, 0.006), cut(0.236, 0.013, -0.018, 0.018, 0.006)], STATIC, [wood, tape, tape, wood, wood]);
+  // The head, its face down and its claw up and back.
+  loft([level(-0.098, 0.022, 0.186, 0.230, 0.010), level(-0.088, 0.027, 0.181, 0.235, 0.011), level(-0.056, 0.027, 0.181, 0.235, 0.011), level(-0.044, 0.018, 0.190, 0.226, 0.008), level(-0.026, 0.021, 0.186, 0.230, 0.007), level(0.026, 0.021, 0.186, 0.230, 0.007), level(0.040, 0.018, 0.190, 0.224, 0.006)],
+    STATIC, [face, iron, iron, iron, iron, iron], { inside: face });
+  for (const s of [-1, 1]) {
+    loft([[0.030, 0.208, 0.016, 0.0100, 0.0105], [0.070, 0.200, 0.011, 0.0105, 0.0125], [0.103, 0.178, 0.006, 0.0095, 0.0155], [0.122, 0.148, 0.0015, 0.0070, 0.0175]].map(([y, z, thick, wide, x]) => [[-wide, -thick], [wide, -thick], [wide, thick], [-wide, thick]].map(([a, b]) => [s * x + a, y + b * 0.5, z + b])), STATIC, [iron, iron, face]);
+  }
+}
+
+/** A blade seen from its edge: rows of [y, back z, front z, half as thick], the middle of each `bow` lower. */
+const wedge = (rows, paints, at = (points) => points) => loft(rows.map(([y, from, to, thick, bow = 0]) => at([[thick, y, from], [thick, y - bow, (from + to) / 2], [thick, y, to], [-thick, y, to], [-thick, y - bow, (from + to) / 2], [-thick, y, from]])), STATIC, paints);
+
+function fireAxe() {
+  const wood = timber(0x96754e), red = painted(0x83352a, 0.10), face = bright(), iron = steel(0x6b6a66, 0.2), tape = cloth();
+  bar([[-0.335, -0.030, 0.022, 0.015], [-0.322, -0.027, 0.031, 0.019], [-0.285, -0.014, 0.027, 0.018], [-0.200, 0.004, 0.021, 0.0165], [0.020, 0.004, 0.0205, 0.016], [0.250, 0, 0.022, 0.016], [0.512, 0, 0.024, 0.015]], wood, { sides: 8 });
+  bar([[0.330, 0, 0.026, 0.020], [0.395, 0, 0.026, 0.020]], tape, { sides: 8 });
+  wedge([[0.040, 0.412, 0.492, 0.022], [-0.036, 0.412, 0.494, 0.023], [-0.070, 0.402, 0.502, 0.019, 0.002], [-0.160, 0.362, 0.540, 0.0125, 0.013], [-0.204, 0.348, 0.554, 0.001, 0.020]], [red, red, red, face]);
+  // The pick at its back.
+  wedge([[0.036, 0.424, 0.480, 0.018], [0.092, 0.428, 0.468, 0.0145], [0.140, 0.420, 0.446, 0.010], [0.196, 0.398, 0.403, 0.002]], [red, red, iron]);
+}
+
+function shovel() {
+  const wood = timber(0x84664a), grip = stuff(0x38322c), iron = steel(0x64635e, 0.28), worn = bright();
+  bar([[-0.430, 0.004, 0.017], [-0.200, -0.002, 0.0185], [0.100, 0.002, 0.0185], [0.290, 0, 0.0185]], wood);
+  // The handle's fork and its bar.
+  for (const s of [-1, 1]) loft([[-0.410, 0.008, 0.011], [-0.462, 0.036, 0.011], [-0.505, 0.060, 0.010], [-0.560, 0.066, 0.010]].map(([z, x, w]) => [[-w, -0.015], [w, -0.015], [w, 0.015], [-w, 0.015]].map(([a, b]) => [s * x + a, b, z])), STATIC, iron);
+  loft([-0.082, 0.082].map((x) => [0, 1, 2, 3, 4, 5].map((k) => [x, 0.0195 * Math.cos(k * Math.PI / 3), -0.553 + 0.0195 * Math.sin(k * Math.PI / 3)])), STATIC, grip);
+  bar([[0.215, 0, 0.022], [0.300, 0.002, 0.025], [0.365, 0.006, 0.018, 0.032]], iron);
+  // The blade: a ridge down it, its sides up, trodden flat along the shoulders.
+  const row = (z, wide, side, mid, t = 0.0035) => [[-wide, side + t, z], [-wide * 0.42, mid + t, z], [wide * 0.42, mid + t, z], [wide, side + t, z], [wide, side - t, z], [wide * 0.42, mid - t, z], [-wide * 0.42, mid - t, z], [-wide, side - t, z]];
+  loft([row(0.322, 0.106, 0.024, 0.010, 0.007), row(0.338, 0.110, 0.022, 0.004), row(0.470, 0.112, 0.022, -0.006), row(0.560, 0.088, 0.020, -0.004), row(0.618, 0.046, 0.016, 0.004), row(0.642, 0.012, 0.012, 0.008, 0.002)], STATIC, [iron, iron, iron, worn, worn]);
+}
+
+function wrench() {
+  const red = painted(0x7a4434, 0.16), dark = stuff(0x3f2822), iron = steel(0x6f7274, 0.12), face = bright();
+  loft([cut(-0.190, 0.010, -0.015, 0.015, 0.005), cut(-0.178, 0.0155, -0.024, 0.024, 0.007), cut(0.120, 0.0165, -0.022, 0.024, 0.007), cut(0.180, 0.021, -0.034, 0.030, 0.008), cut(0.236, 0.023, -0.040, 0.030, 0.008), cut(0.250, 0.021, -0.040, 0.028, 0.006)], STATIC, red);
+  for (const s of [-1, 1]) hull(block([s * 0.0165, 0, -0.030], [0.001, 0.010, 0.125]), STATIC, dark);
+  // The heel jaw's teeth, and the hook jaw through its housing.
+  slab([[0.246, 0.014], [0.246, -0.044], [0.262, -0.044], [0.272, -0.037], [0.262, -0.031], [0.272, -0.023], [0.262, -0.017], [0.272, -0.009], [0.262, -0.003], [0.268, 0.008]], 0.019, iron, { rim: face });
+  slab([[0.090, 0.030], [0.318, 0.030], [0.318, 0.004], [0.308, -0.004], [0.318, -0.010], [0.308, -0.018], [0.318, -0.025], [0.308, -0.033], [0.318, -0.040], [0.316, -0.056], [0.346, -0.062], [0.382, -0.030], [0.392, 0.026], [0.372, 0.062], [0.340, 0.072], [0.090, 0.066]], 0.018, iron, { bevel: 0.005, edge: face });
+  loft([cut(0.196, 0.026, 0.020, 0.080, 0.008), cut(0.240, 0.026, 0.020, 0.080, 0.008)], STATIC, red);
+  loft([ring(0.138, 0.030, 0.048), ring(0.145, 0.035, 0.048), ring(0.177, 0.035, 0.048), ring(0.184, 0.030, 0.048)], STATIC, round(face, iron));
+}
+
+/** The electric torch, its glass lit or dead. */
+function handTorch(lit = true) {
+  const yellow = painted(0xb0892f, 0.05, 0x6a5a36), black = stuff(0x2b2a28), glass = lit ? undefined : [stuff(0xa9b0a4, { shift: 0.04 }), stuff(0xd3d6c4, { shift: 0.04 })];
+  loft([ring(-0.135, 0.020), ring(-0.128, 0.026), ring(-0.092, 0.026), ring(-0.090, 0.023)], STATIC, black);
+  loft([ring(-0.092, 0.0235), ring(0.098, 0.0235), ring(0.146, 0.046)], STATIC, yellow);
+  loft([ring(0.140, 0.050), ring(0.147, 0.055), ring(0.182, 0.055), ring(0.189, 0.052), ring(0.189, 0.045), ring(0.176, 0.040)], STATIC, black, { ends: [0, false] });
+  const pane = ring(0.177, 0.042);
+  if (lit) facet(pane, STATIC, [1, 0.86, 0.55], -1);
+  else for (const [from, paint] of [[[0, 1, 2, 3, 4], glass[0]], [[4, 5, 6, 7, 0], glass[1]]]) facet(from.map((k) => pane[k]), STATIC, paint({ at: pane[0] }));
+  hull([[0.010, 0.020, 0.030], [-0.010, 0.020, 0.030], [0.010, 0.020, 0.075], [-0.010, 0.020, 0.075], [0.007, 0.030, 0.040], [-0.007, 0.030, 0.040], [0.007, 0.030, 0.062], [-0.007, 0.030, 0.062]], STATIC, black);
+}
+
+function bowSaw() {
+  const paint = painted(0x91633c, 0.12), iron = steel(0x7d7f80, 0.10), face = bright(), tape = cloth(), dark = stuff(0x3a3835);
+  bar([[-0.022, -0.128, 0.015], [-0.010, -0.070, 0.015], [0.000, 0.070, 0.015], [0.026, 0.118, 0.015], [0.082, 0.142, 0.015], [0.400, 0.112, 0.015], [0.505, 0.050, 0.015], [0.548, -0.040, 0.015], [0.560, -0.128, 0.015]], paint);
+  bar([[-0.0085, -0.062, 0.0205], [0.0005, 0.076, 0.0205]], tape);
+  for (const z of [-0.022, 0.560]) hull(block([0, -0.128, z], [0.017, 0.017, 0.017]), STATIC, dark);
+  const teeth = 13, from = -0.026, step = 0.590 / teeth;
+  slab([[from, -0.112], ...Array.from({ length: teeth }, (_, i) => [[from + i * step, -0.139], [from + (i + 0.62) * step, -0.156]]).flat(), [from + teeth * step, -0.139], [from + teeth * step, -0.112]], 0.0035, iron, { rim: face });
+}
+
+// --- To strike and stab with. ---
+
+function machete() {
+  const iron = steel(0x55575a, 0.16), back = steel(0x46484a, 0.1), grip = timber(0x5d4030), cord = stuff(0x9a865f, { shift: 0.18 }), rivet = bright();
+  blade([[0.070, 0.022, -0.012, -0.020], [0.110, 0.022, -0.020, -0.032], [0.225, 0.024, -0.024, -0.038], [0.236, 0.024, -0.023, -0.028], [0.250, 0.024, -0.025, -0.040], [0.352, 0.027, -0.030, -0.047], [0.362, 0.028, -0.030, -0.036], [0.374, 0.028, -0.031, -0.050], [0.470, 0.031, -0.036, -0.057], [0.524, 0.020, -0.034, -0.050], [0.560, -0.006, -0.022, -0.026]], 0.0050, iron, back);
+  loft([cut(-0.108, 0.014, -0.040, 0.012, 0.006), cut(-0.098, 0.0185, -0.043, 0.020, 0.008), cut(-0.070, 0.0170, -0.026, 0.020, 0.008), cut(0.066, 0.0170, -0.022, 0.024, 0.008), cut(0.082, 0.0170, -0.026, 0.026, 0.008)], STATIC, grip);
+  for (const z of [-0.050, -0.018, 0.014]) loft([cut(z - 0.012, 0.0205, -0.028, 0.026, 0.009), cut(z + 0.012, 0.0205, -0.028, 0.026, 0.009)], STATIC, cord);
+  hull(block([0, 0.001, 0.056], [0.020, 0.006, 0.006]), STATIC, rivet);
+}
+
+function nailBat() {
+  const wood = timber(0x9b7b53), end = stuff(0x6d4b38, { shift: 0.2, dirt: 0x3d1a14, soiled: () => 0.6 }), tape = stuff(0x8b8372, { shift: 0.14, dirt: 0x5b5345, soiled: () => 0.4 }), nail = stuff(0x9b9a92, { shift: 0.2, dirt: RUST, soiled: () => 0.3 }), wrap = duct();
+  loft([ring(-0.262, 0.024), ring(-0.254, 0.034), ring(-0.238, 0.034), ring(-0.222, 0.0205), ring(0.075, 0.0215), ring(0.200, 0.026), ring(0.350, 0.036), ring(0.500, 0.044), ring(0.610, 0.045), ring(0.640, 0.038), ring(0.648, 0.024)], STATIC, [wood, wood, wood, tape, wood, wood, wood, end, end, end]);
+  for (const [z, r] of [[0.225, 0.0300], [0.262, 0.0325]]) loft([ring(z - 0.016, r), ring(z + 0.016, r + 0.002)], STATIC, wrap);
+  // Driven through every way, some of them bent.
+  for (const [z, angle, long, lean] of [[0.392, 95, 0.060, 0.010], [0.410, 268, 0.062, -0.012], [0.438, 10, 0.055, 0.016], [0.452, 180, 0.060, 0], [0.478, 70, 0.066, 0.018], [0.496, 285, 0.066, 0.004], [0.520, 130, 0.055, -0.014], [0.540, 225, 0.060, 0.012], [0.556, 88, 0.064, 0.020], [0.572, 340, 0.055, 0], [0.590, 262, 0.062, 0.024], [0.606, 105, 0.045, 0.030]]) {
+    const out = [Math.cos(angle * Math.PI / 180), Math.sin(angle * Math.PI / 180), 0], side = cross([0, 0, 1], out);
+    const foot = add(scale(out, 0.034), [0, 0, z]), tip = add(scale(out, 0.034 + long), [0, 0, z + lean]);
+    hull([add(foot, scale(side, 0.0080)), add(foot, scale(side, -0.0080)), add(foot, [0, 0, 0.0100]), add(foot, [0, 0, -0.0060]), tip], STATIC, nail);
+  }
+}
+
+function spear() {
+  const pole = timber(0x7a6147), wrap = duct(), handle = stuff(0x2b2824), iron = steel(0x9b9d9b, 0.06), rivet = bright();
+  bar([[-0.720, 0.004, 0.015], [-0.480, -0.007, 0.0185], [-0.120, 0.005, 0.0185], [0.200, -0.005, 0.0190], [0.560, 0.002, 0.0175], [0.612, 0.004, 0.011]], pole);
+  // A kitchen knife laid along the pole's end, and the tape round both.
+  loft([cut(0.392, 0.010, 0.014, 0.048, 0.005), cut(0.408, 0.0145, 0.008, 0.054, 0.006), cut(0.566, 0.0145, 0.012, 0.052, 0.006)], STATIC, handle);
+  for (const z of [0.482, 0.546]) hull(block([0, 0.038, z], [0.0165, 0.006, 0.006]), STATIC, rivet);
+  blade([[0.560, 0.050, 0.014, 0.006], [0.576, 0.053, -0.010, -0.030], [0.720, 0.052, 0.002, -0.024], [0.830, 0.042, 0.014, -0.002], [0.890, 0.022, 0.018, 0.015]], 0.0050, iron);
+  for (const [z, long, low, high] of [[0.440, 0.024, -0.022, 0.060], [0.514, 0.017, -0.021, 0.060]]) loft([cut(z - long, 0.022, low, high - 0.003, 0.012), cut(z, 0.024, low - 0.002, high, 0.013), cut(z + long, 0.022, low, high - 0.002, 0.012)], STATIC, wrap);
+  // A strip of it come loose.
+  loft([[0.452, -0.016, 0.004], [0.462, -0.062, 0.003], [0.440, -0.096, 0.002]].map(([z, y, t]) => [[t, y, z - 0.016], [t, y, z + 0.016], [-t, y, z + 0.016], [-t, y, z - 0.016]]), STATIC, wrap);
+  // Cloth where the hands go.
+  const rag = stuff(0x6d5245, { shift: 0.2 });
+  for (const z of [-0.420, 0]) bar([[z - 0.080, 0.000, 0.0225], [z + 0.080, 0.000, 0.0225]], rag);
+}
+
+function sledge() {
+  const wood = timber(0x8d6c47), iron = steel(0x55585b, 0.18), face = bright(), tape = cloth(), ringed = stuff(0xa88a2e);
+  bar([[-0.400, 0, 0.022, 0.019], [-0.388, 0, 0.028, 0.023], [-0.330, 0, 0.024, 0.020], [0.150, 0, 0.0225, 0.0185], [0.525, 0, 0.025, 0.020]], wood, { sides: 8 });
+  bar([[0.330, 0, 0.0285, 0.0235], [0.412, 0, 0.0285, 0.0235]], tape, { sides: 8 });
+  bar([[0.298, 0, 0.0265, 0.0220], [0.330, 0, 0.0265, 0.0220]], ringed, { sides: 8 });
+  const head = (y, r, c) => level(y, r, 0.460 - r, 0.460 + r, c);
+  loft([head(-0.125, 0.036, 0.016), head(-0.112, 0.046, 0.019), head(-0.052, 0.050, 0.020), head(0.052, 0.050, 0.020), head(0.112, 0.046, 0.019), head(0.125, 0.036, 0.016)], STATIC, [face, iron, iron, iron, face], { inside: steel(0x8a8b87, 0.1) });
+}
+
+// --- Firearms. None is any maker's. ---
+
+/** The guard round a trigger, and the trigger: from `back` to `front`, hung from the height `y`. */
+function guard(back, front, y, deep, metal) {
+  bar([[back, y + 0.004, 0.0045, 0.008], [back + 0.006, y - deep, 0.0045, 0.008], [front - 0.012, y - deep, 0.0045, 0.008], [front, y + 0.004, 0.0045, 0.008]], metal, { sides: 4 });
+  const z = back + (front - back) * 0.42;
+  bar([[z + 0.004, y + 0.003, 0.005, 0.0045], [z, y - deep * 0.35, 0.0045, 0.0045], [z + 0.006, y - deep * 0.76, 0.003, 0.0045]], metal, { sides: 4 });
+}
+/** The dark of a muzzle. */
+const bore = (z, r, y) => facet(ring(z + 0.0008, r, y, 6), STATIC, hollow()({ at: [0, 0, 0] }));
+
+function pistol() {
+  const metal = stuff(0x4a4d4f, { shift: 0.12 }), worn = stuff(0x8d8e89, { shift: 0.14 }), frame = blued(), grip = timber(0x68452f), dark = hollow();
+  loft([cut(-0.066, 0.0165, 0.046, 0.084, 0.006), cut(-0.060, 0.0195, 0.044, 0.088, 0.007), cut(0.168, 0.0195, 0.044, 0.088, 0.007), cut(0.184, 0.0165, 0.046, 0.082, 0.007)], STATIC, edged(metal, worn));
+  for (const s of [-1, 1]) for (const z of [-0.050, -0.037, -0.024]) hull(block([s * 0.0195, 0.066, z], [0.0012, 0.014, 0.0034]), STATIC, dark);
+  hull(block([-0.0195, 0.074, 0.060], [0.0012, 0.009, 0.026]), STATIC, dark);
+  bore(0.184, 0.0085, 0.066);
+  loft([cut(-0.052, 0.0165, 0.016, 0.048, 0.005), cut(0.100, 0.0165, 0.024, 0.048, 0.005), cut(0.152, 0.0150, 0.030, 0.048, 0.005)], STATIC, frame);
+  // The grip leans back, a plate of wood on each side, and tape round it.
+  slab([[-0.066, 0.036], [0.028, 0.036], [0.022, -0.010], [0.006, -0.090], [-0.058, -0.082], [-0.040, -0.008], [-0.048, 0.014]], 0.0175, frame, { bevel: 0.005 });
+  slab([[-0.034, 0.018], [0.018, 0.018], [0.013, -0.012], [0.000, -0.074], [-0.046, -0.069], [-0.029, -0.010]], 0.0215, grip, { bevel: 0.004 });
+  slab([[-0.040, -0.018], [0.018, -0.024], [0.012, -0.050], [-0.047, -0.044]], 0.0235, duct());
+  guard(0.022, 0.090, 0.028, 0.038, frame);
+  hull(block([0, 0.092, -0.050], [0.011, 0.006, 0.007]), STATIC, metal);
+  hull([[0.004, 0.086, 0.150], [-0.004, 0.086, 0.150], [0.004, 0.086, 0.170], [-0.004, 0.086, 0.170], [0.003, 0.097, 0.166], [-0.003, 0.097, 0.166]], STATIC, stuff(0xb89b5c));
+  hull([[0.005, 0.070, -0.062], [-0.005, 0.070, -0.062], [0.005, 0.090, -0.080], [-0.005, 0.090, -0.080], [0.005, 0.075, -0.084], [-0.005, 0.075, -0.084]], STATIC, worn);
+}
+
+function revolver() {
+  const metal = stuff(0x85857f, { shift: 0.13, dirt: 0x5c5a52, soiled: () => 0.2 }), worn = bright(), grip = timber(0x6f4b36), dark = stuff(0x4a4945);
+  slab([[-0.052, 0.040], [-0.040, 0.092], [0.072, 0.092], [0.078, 0.030], [0.030, 0.018], [-0.030, 0.010]], 0.0135, metal, { bevel: 0.004, edge: worn });
+  // The cylinder, every other side of it a flute.
+  const drum = (z, r) => Array.from({ length: 12 }, (_, k) => {
+    const angle = (Math.floor(k / 2) + (k % 2 ? 0.74 : 0.26)) / 6 * 2 * Math.PI;
+    return [Math.cos(angle) * r, 0.058 + Math.sin(angle) * r, z];
+  });
+  loft([drum(-0.012, 0.027), drum(-0.006, 0.0315), drum(0.050, 0.0315), drum(0.057, 0.027)], STATIC, [metal, round(metal, dark), metal]);
+  loft([cut(0.070, 0.0135, 0.056, 0.096, 0.006), cut(0.140, 0.0125, 0.058, 0.094, 0.006), cut(0.146, 0.0100, 0.060, 0.090, 0.005)], STATIC, edged(metal, worn));
+  bar([[0.070, 0.046, 0.008], [0.124, 0.047, 0.0075]], dark);
+  bore(0.146, 0.0085, 0.076);
+  hull([[0.0035, 0.092, 0.100], [-0.0035, 0.092, 0.100], [0.0035, 0.092, 0.140], [-0.0035, 0.092, 0.140], [0.0035, 0.108, 0.132], [-0.0035, 0.108, 0.132]], STATIC, dark);
+  // The hammer, and the grip that curls under the hand.
+  hull([[0.005, 0.072, -0.038], [-0.005, 0.072, -0.038], [0.005, 0.100, -0.044], [-0.005, 0.100, -0.044], [0.005, 0.108, -0.066], [-0.005, 0.108, -0.066], [0.005, 0.074, -0.054], [-0.005, 0.074, -0.054]], STATIC, worn);
+  slab([[-0.050, 0.044], [0.022, 0.024], [0.016, -0.012], [0.002, -0.046], [0.004, -0.076], [-0.032, -0.086], [-0.056, -0.066], [-0.046, -0.026], [-0.036, 0.008]], 0.0195, grip, { bevel: 0.007 });
+  guard(0.022, 0.078, 0.026, 0.040, metal);
+}
+
+function shotgun() {
+  const metal = blued(), worn = stuff(0x7e7f7b, { shift: 0.12 }), wood = timber(0x6b4a35), pale = timber(0x9c835e), wrap = duct(), iron = steel(0x7d7e7a, 0.2), rubber = stuff(0x2e2b28);
+  loft([cut(0.044, 0.0225, -0.002, 0.074, 0.008), cut(0.210, 0.0225, -0.002, 0.074, 0.008), cut(0.222, 0.0200, 0.002, 0.070, 0.008)], STATIC, edged(metal, worn));
+  hull(block([-0.0225, 0.048, 0.128], [0.0012, 0.013, 0.036]), STATIC, hollow());
+  bar([[0.216, 0.050, 0.0180], [0.680, 0.050, 0.0170]], metal);
+  bar([[0.216, 0.021, 0.0165], [0.590, 0.021, 0.0165], [0.592, 0.021, 0.0195], [0.618, 0.021, 0.0195]], [metal, worn, worn], { turn: 0 });
+  loft([cut(0.556, 0.0205, 0.004, 0.070, 0.010), cut(0.578, 0.0205, 0.004, 0.070, 0.010)], STATIC, worn);
+  bore(0.680, 0.0120, 0.050);
+  hull(block([0, 0.070, 0.664], [0.004, 0.006, 0.005]), STATIC, stuff(0xb89b5c));
+  // The slide: ribbed wood, worn pale at the ribs.
+  const rib = (z, w) => cut(z, w, 0.014 - w, 0.048, 0.010);
+  loft([rib(0.286, 0.026), rib(0.300, 0.031), rib(0.352, 0.031), rib(0.366, 0.025), rib(0.380, 0.031), rib(0.446, 0.027)], STATIC, [wood, wood, pale, pale, wood]);
+  // The stock: its wrist and heel of two woods, a steel strap down the break and tape round both ends of that.
+  loft([cut(0.050, 0.0175, 0.002, 0.060, 0.008), cut(0.006, 0.0185, -0.020, 0.028, 0.009), cut(-0.050, 0.0190, -0.034, 0.018, 0.009), cut(-0.136, 0.0205, -0.064, 0.014, 0.010)], STATIC, wood);
+  loft([cut(-0.128, 0.0220, -0.064, 0.016, 0.010), cut(-0.298, 0.0235, -0.116, 0.005, 0.011)], STATIC, pale);
+  loft([cut(-0.296, 0.0245, -0.118, 0.007, 0.010), cut(-0.318, 0.0245, -0.122, 0.006, 0.010)], STATIC, rubber);
+  hull(moved(block([0, 0, 0], [0.0240, 0.009, 0.080]), [0, -0.030, -0.146], [-13, 0, 0]), STATIC, iron);
+  for (const [z, high, low] of [[-0.092, 0.020, -0.053], [-0.192, 0.015, -0.086]]) loft([cut(z + 0.018, 0.0255, low + 0.007, high + 0.001, 0.011), cut(z - 0.018, 0.0265, low - 0.007, high, 0.011)], STATIC, wrap);
+  guard(0.046, 0.122, 0.002, 0.038, metal);
+}
+
+function huntingRifle() {
+  const wood = timber(0x6b4a36), scuffed = timber(0x92724f), metal = blued(), worn = stuff(0x85867f, { shift: 0.12 }), scope = stuff(0x33363a, { shift: 0.14 }), rubber = stuff(0x2c2926), wrap = stuff(0x5f6149, { shift: 0.2, dirt: 0x3f4032, soiled: () => 0.3 });
+  loft([cut(-0.336, 0.0225, -0.122, 0.006, 0.010), cut(-0.230, 0.0230, -0.098, 0.026, 0.011), cut(-0.100, 0.0210, -0.056, 0.024, 0.011), cut(-0.006, 0.0190, -0.028, 0.026, 0.010), cut(0.060, 0.0230, -0.022, 0.048, 0.010), cut(0.400, 0.0205, 0.002, 0.046, 0.010), cut(0.428, 0.0140, 0.012, 0.042, 0.008)], STATIC, [wood, wood, scuffed, wood, wood, scuffed]);
+  loft([cut(-0.334, 0.0235, -0.124, 0.008, 0.010), cut(-0.356, 0.0235, -0.128, 0.006, 0.010)], STATIC, rubber);
+  bar([[0.180, 0.052, 0.0175], [0.720, 0.050, 0.0140], [0.722, 0.050, 0.0175], [0.752, 0.050, 0.0175]], [metal, worn, worn]);
+  bore(0.752, 0.0090, 0.050);
+  bar([[0.000, 0.056, 0.0210], [0.196, 0.056, 0.0210]], metal, { sides: 8 });
+  hull(block([-0.0195, 0.062, 0.105], [0.0018, 0.010, 0.034]), STATIC, hollow());
+  // The bolt's arm, down at its right.
+  loft([[-0.016, 0.056, 0.0085], [-0.046, 0.040, 0.0075], [-0.066, 0.016, 0.0075]].map(([x, y, r]) => [[0, r], [-r, 0], [0, -r], [r, 0]].map(([a, b]) => [x + a * 0.6, y + b * 0.8 + a * 0.4, 0.034 + (b - a) * 0.6])), STATIC, worn);
+  hull([[-0.054, 0.016, 0.034], [-0.086, 0.004, 0.034], [-0.070, 0.024, 0.034], [-0.072, -0.006, 0.034], [-0.070, 0.010, 0.017], [-0.070, 0.010, 0.051]], STATIC, worn);
+  bar([[-0.052, 0.114, 0.0285], [-0.004, 0.114, 0.0275], [0.022, 0.114, 0.0175], [0.180, 0.114, 0.0175], [0.212, 0.114, 0.0305], [0.284, 0.114, 0.0325]], scope, { sides: 8 });
+  // Its glasses: dark, with the sky across a part of each.
+  for (const [z, r, back] of [[-0.0530, 0.022, true], [0.2850, 0.026, false]]) {
+    const pane = ring(z, r, 0.114), half = (from) => { const face = from.map((k) => pane[k]); return back ? face.reverse() : face; };
+    facet(half([1, 2, 3, 4]), STATIC, stuff(0x7d93a0)({ at: pane[0] }));
+    facet(half([4, 5, 6, 7, 0, 1]), STATIC, stuff(0x22303a)({ at: pane[0] }));
+  }
+  for (const z of [0.030, 0.165]) hull(block([0, 0.086, z], [0.0120, 0.016, 0.012]), STATIC, worn);
+  hull(block([0, 0.135, 0.100], [0.0100, 0.009, 0.0100]), STATIC, scope);
+  // Rag bound round the fore-end.
+  loft([cut(0.290, 0.0265, -0.015, 0.069, 0.013), cut(0.348, 0.0250, -0.010, 0.068, 0.013)], STATIC, wrap);
+  guard(0.022, 0.098, -0.020, 0.038, metal);
+}
+
+function submachineGun() {
+  const metal = stuff(0x4d5250, { shift: 0.13, dirt: 0x7c7c76, soiled: () => 0.08 }), worn = stuff(0x8b8c86, { shift: 0.12 }), dark = stuff(0x2f3132), grip = stuff(0x553a2d, { shift: 0.14 }), black = hollow();
+  loft([cut(-0.088, 0.0190, 0.044, 0.096, 0.008), cut(-0.078, 0.0235, 0.036, 0.104, 0.010), cut(0.186, 0.0235, 0.036, 0.104, 0.010), cut(0.198, 0.0200, 0.042, 0.098, 0.010)], STATIC, edged(metal, worn));
+  hull(block([-0.0235, 0.078, 0.070], [0.0012, 0.012, 0.032]), STATIC, black);
+  // The barrel in its jacket, pierced, and a stub of it beyond.
+  loft([ring(0.192, 0.0225, 0.072), ring(0.318, 0.0225, 0.072), ring(0.326, 0.0185, 0.072)], STATIC, dark);
+  for (const z of [0.222, 0.254, 0.286]) {
+    hull(block([0, 0.072, z], [0.0218, 0.0055, 0.0095]), STATIC, black);
+    hull(block([0, 0.072, z], [0.0060, 0.0218, 0.0095]), STATIC, black);
+  }
+  loft([ring(0.320, 0.0125, 0.072), ring(0.366, 0.0125, 0.072)], STATIC, worn);
+  bore(0.366, 0.008, 0.072);
+  slab([[-0.040, 0.040], [0.026, 0.040], [0.022, -0.010], [0.006, -0.088], [-0.054, -0.080], [-0.034, -0.010]], 0.0195, grip, { bevel: 0.006 });
+  loft([[0.038, 0.096, 0.148], [-0.010, 0.098, 0.146]].map(([y, a, b]) => level(y, 0.0195, a, b, 0.005)), STATIC, metal);
+  loft([[-0.008, 0.103, 0.141], [-0.182, 0.114, 0.152]].map(([y, a, b]) => level(y, 0.0145, a, b, 0.004)), STATIC, dark, { inside: worn });
+  guard(0.024, 0.094, 0.038, 0.040, metal);
+  // The stock: two rods and a plate, folded out.
+  for (const s of [-1, 1]) bar([[-0.070, 0.080, 0.0075, 0.0075, s * 0.0150], [-0.250, 0.066, 0.0075, 0.0075, s * 0.0150], [-0.262, 0.060, 0.0075, 0.0075, s * 0.0150]], worn, { sides: 4 });
+  slab([[-0.252, 0.088], [-0.274, 0.088], [-0.282, -0.028], [-0.262, -0.034], [-0.256, 0.010]], 0.0225, dark, { bevel: 0.004 });
+  hull(block([0, 0.112, -0.062], [0.010, 0.010, 0.009]), STATIC, dark);
+  hull(block([0, 0.110, 0.180], [0.006, 0.014, 0.008]), STATIC, dark);
+  hull(block([0.032, 0.086, 0.120], [0.012, 0.007, 0.008]), STATIC, worn);
+}
+
+function serviceRifle() {
+  const metal = stuff(0x43474a, { shift: 0.13, dirt: 0x77776f, soiled: () => 0.08 }), worn = stuff(0x84857f, { shift: 0.12 }), dark = stuff(0x2d2f30), olive = stuff(0x5c6147, { shift: 0.13, dirt: 0x84806a, soiled: () => 0.12 }), rag = stuff(0x8d7d5f, { shift: 0.18 }), black = hollow();
+  loft([cut(-0.070, 0.0200, 0.034, 0.100, 0.009), cut(0.190, 0.0230, 0.034, 0.104, 0.009)], STATIC, edged(metal, worn));
+  hull(block([-0.0230, 0.080, 0.080], [0.0012, 0.011, 0.034]), STATIC, black);
+  // The fore-end: six-sided and long, slots down it.
+  bar([[0.188, 0.070, 0.037, 0.033], [0.378, 0.070, 0.032, 0.028], [0.390, 0.070, 0.025, 0.022]], olive, { turn: 0 });
+  for (const z of [0.232, 0.276, 0.320]) hull(block([0, 0.0855, z], [0.0245, 0.0055, 0.013]), STATIC, black);
+  bar([[0.380, 0.072, 0.0150], [0.574, 0.072, 0.0140], [0.576, 0.072, 0.0205], [0.640, 0.072, 0.0205]], [metal, worn, dark], { inside: worn });
+  bore(0.640, 0.010, 0.072);
+  slab([[0.440, 0.066], [0.490, 0.066], [0.482, 0.100], [0.474, 0.134], [0.458, 0.134]], 0.0110, metal);
+  // The rail with its rear sight, the grip and the bent magazine.
+  loft([cut(-0.050, 0.0110, 0.100, 0.114, 0.003), cut(0.170, 0.0110, 0.100, 0.114, 0.003)], STATIC, dark);
+  slab([[-0.044, 0.110], [0.000, 0.110], [-0.006, 0.138], [-0.026, 0.138]], 0.0130, metal);
+  slab([[-0.044, 0.040], [0.026, 0.040], [0.020, -0.010], [0.002, -0.090], [-0.058, -0.080], [-0.036, -0.008]], 0.0190, olive, { bevel: 0.006 });
+  slab([[0.092, 0.040], [0.158, 0.040], [0.164, -0.040], [0.204, -0.144], [0.146, -0.168], [0.102, -0.050]], 0.0155, dark, { bevel: 0.004, edge: worn });
+  guard(0.024, 0.092, 0.038, 0.042, metal);
+  // The stock, cloth bound on it for the cheek.
+  slab([[-0.062, 0.044], [-0.062, 0.096], [-0.150, 0.094], [-0.342, 0.090], [-0.350, -0.036], [-0.310, -0.040], [-0.180, 0.030]], 0.0195, olive, { bevel: 0.007 });
+  slab([[-0.338, 0.094], [-0.362, 0.090], [-0.368, -0.038], [-0.346, -0.044]], 0.0215, dark, { bevel: 0.004 });
+  loft([[-0.190, 0.022, 0.100], [-0.262, -0.018, 0.101]].map(([z, low, high]) => cut(z, 0.0245, low, high, 0.011)), STATIC, rag);
+}
+
+/** Every thing: `build` lays it down, `second` is the left hand's grip where it takes two, `side` turns it so that
+    it shows its best side when it lies along z with its right side to whoever looks. `lean` is how far the right
+    fist stands up from the thing's own line, in degrees (0 round a haft, 78 round a pistol's grip), and `slip`
+    how far along itself the fist is moved. */
+const ARMS = {
+  crowbar: { build: crowbar },
+  hammer: { build: hammer },
+  'fire axe': { build: fireAxe, second: [0, -0.004, -0.255] },
+  shovel: { build: shovel, second: [0, 0, -0.553], side: [0, 0, 90] },
+  wrench: { build: wrench },
+  torch: { build: handTorch },
+  'bow saw': { build: bowSaw, lean: 90 },
+  machete: { build: machete },
+  bat: { build: nailBat, second: [0, 0, -0.150] },
+  spear: { build: spear, second: [0, 0, -0.420] },
+  sledge: { build: sledge, second: [0, 0, -0.300] },
+  pistol: { build: pistol, lean: 78, slip: 0.043 },
+  revolver: { build: revolver, lean: 78, slip: 0.050 },
+  shotgun: { build: shotgun, second: [0, 0.014, 0.366], lean: 52 },
+  'hunting rifle': { build: huntingRifle, second: [0, 0.018, 0.240], lean: 52 },
+  'submachine gun': { build: submachineGun, second: [0, 0.072, 0.262], lean: 78, slip: 0.045 },
+  'service rifle': { build: serviceRifle, second: [0, 0.070, 0.290], lean: 78, slip: 0.045 },
+};
+
+// --- The hold: hands put to things, and the arms bent to follow. ---
+
+// A turn here is its three columns: where it takes the axes x, y and z.
+const by = (m, v) => [0, 1, 2].map((r) => m[0][r] * v[0] + m[1][r] * v[1] + m[2][r] * v[2]);
+const after = (a, b) => b.map((column) => by(a, column));
+const back = (m) => [0, 1, 2].map((r) => m.map((column) => column[r]));
+/** The degrees about x, y and z, in that order, that make the turn `m`. */
+const angles = (m) => [Math.atan2(m[1][2], m[2][2]), Math.asin(-Math.min(Math.max(m[0][2], -1), 1)), Math.atan2(m[0][1], m[0][0])].map((v) => v * 180 / Math.PI);
+const about = (axis, degrees) => {
+  const [c, s] = [Math.cos(degrees * Math.PI / 180), Math.sin(degrees * Math.PI / 180)];
+  return [[[1, 0, 0], [0, c, s], [0, -s, c]], [[c, 0, -s], [0, 1, 0], [s, 0, c]], [[c, s, 0], [-s, c, 0], [0, 0, 1]]][axis];
+};
+/** The turn that takes the arm of `side` (1 left, -1 right) from its rest, straight out with the palm down and the
+    thumb before, to one along `way` with the thumb toward `thumb`. */
+function limb(side, way, thumb) {
+  const f = unit(way), t = unit(sub(thumb, scale(f, dot(thumb, f)))), up = side < 0 ? cross(f, t) : cross(t, f);
+  return [scale(f, side), up, t];
+}
+/** Where in a fist the thing lies: along the fingers, off the palm, along the thumb, from the wrist. */
+const FIST = [0.084, 0.052, 0];
+const inFist = (side, [far, off, along]) => add(P(side < 0 ? 'hand_r' : 'hand_l'), [side * far, -off, along]);
+
+/** How the thing `name` lies in the right hand at rest: `by` and `turn`, as `carry` takes them. */
+function rightHand(name) {
+  const lean = (ARMS[name].lean ?? 0) * Math.PI / 180;
+  // The hand as the thing sees it, turned about: the palm to its left, the thumb up its line.
+  const turn = back(limb(-1, [0, -Math.cos(lean), Math.sin(lean)], [0, Math.sin(lean), Math.cos(lean)]));
+  return { by: inFist(-1, add(FIST, [0, 0, ARMS[name].slip ?? 0])), turn: angles(turn), rows: turn };
+}
+
+/** The rows of `clip` at `seconds` with the arms bent so that the hands are where `hands` says. Each of its
+    `right` and `left`: `turn` of the hand from its rest, `wrist` its place, `elbow` the way that sticks out, and
+    `curl`, how far the two joints of its fingers close. */
+function reach(clip, seconds, bends, hands) {
+  const rows = pose(clip, seconds, bends), all = { ...bends };
+  const turnOf = (b) => [0, 1, 2].map((c) => [0, 1, 2].map((r) => rows[b * 12 + r * 4 + c]));
+  const joint = (name) => add(by(turnOf(bone[name]), P(name)), [3, 7, 11].map((k) => rows[bone[name] * 12 + k]));
+  for (const [suffix, side, hand] of [['r', -1, hands.right], ['l', 1, hands.left]]) {
+    if (hand === undefined) continue;
+    const [shoulder, elbow, wrist] = ['upperarm', 'lowerarm', 'hand'].map((name) => joint(`${name}_${suffix}`));
+    const upper = Math.hypot(...sub(elbow, shoulder)), fore = Math.hypot(...sub(wrist, elbow));
+    const way = sub(hand.wrist, shoulder), far = Math.min(Math.hypot(...way), (upper + fore) * 0.998), to = unit(way);
+    if (Math.hypot(...way) > upper + fore) console.log(`${hand.name}: the ${suffix} hand is ${((Math.hypot(...way) - upper - fore) * 100).toFixed(1)} cm short`);
+    const out = unit(sub(hand.elbow, scale(to, dot(hand.elbow, to))));
+    const near = (upper ** 2 + far ** 2 - fore ** 2) / (2 * far);
+    const bent = add(shoulder, add(scale(to, near), scale(out, Math.sqrt(Math.max(upper ** 2 - near ** 2, 0)))));
+    let done = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+    const set = (name, want) => {
+      const turn = after(want, back(after(done, turnOf(bone[`${name}_${suffix}`]))));
+      all[`${name}_${suffix}`] = angles(turn);
+      done = after(turn, done);
+    };
+    const thumb = hand.turn[2], [first, second] = hand.curl ?? [88, 92];
+    set('upperarm', limb(side, sub(bent, shoulder), scale(out, -1)));
+    set('lowerarm', limb(side, sub(add(shoulder, scale(to, far)), bent), thumb));
+    set('hand', hand.turn);
+    const palm = done;
+    set('middle_01', after(hand.turn, about(2, -side * first)));
+    set('middle_02', after(hand.turn, about(2, -side * (first + second))));
+    done = palm;
+    set('thumb_01', after(hand.turn, about(1, side * (hand.thumb ?? 0))));
+  }
+  return pose(clip, seconds, all);
+}
+
+/** A stance with `name` held: the thing's grip `at` a place, turned there by `aim` (degrees about x, y and z), both
+    in the figure's own metres. `left` is the left hand, `fingers` and `thumb` the ways these point as the thing
+    sees them, `off` how far its middle is from the palm; without it that arm stays as the clip has it, or as
+    `other` (a hand as `reach` takes it) says. */
+function held(name, { clip, seconds = 0, bends = {}, at, aim, elbow, curl, left, other }) {
+  const turn = after(about(2, aim[2]), after(about(1, aim[1]), about(0, aim[0]))), grip = rightHand(name);
+  const right = after(turn, back(grip.rows));
+  const hands = { right: { name, turn: right, wrist: sub(at, by(right, sub(grip.by, P('hand_r')))), elbow, curl }, left: other };
+  if (left !== undefined) {
+    const own = after(turn, limb(1, left.fingers, left.thumb));
+    const place = add(at, by(turn, add(ARMS[name].second ?? [0, 0, 0], left.shift ?? [0, 0, 0])));
+    hands.left = { ...left, name, turn: own, wrist: sub(place, by(own, sub(inFist(1, [left.far ?? FIST[0], left.off ?? FIST[1], 0]), P('hand_l')))) };
+  }
+  return { rows: reach(clip, seconds, bends, hands), hold: () => carry(ARMS[name].build, on1('hand_r'), grip.by, grip.turn) };
+}
+
+/** People with things in their hands: the rows of the stance (for `stance`), and what `survivorFacet` is to `hold`. */
+function holds() {
+  // The chest turned to its right, the left shoulder before, and the face back over the sights.
+  const bladed = { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] };
+  const torchHand = { turn: limb(1, [-0.10, 1, 0.14], [0.16, 0.16, -1]), wrist: [0.265, 1.395, 0.255], elbow: [0.45, -1, 0.1] };
+  const crowbarHeld = held('crowbar', { clip: 'Idle_Torch_Loop', seconds: 0.4, at: [-0.400, 1.020, 0.210], aim: [-50, -24, 0], elbow: [-0.6, -0.4, -1], other: { name: 'torch', ...torchHand } });
+  return {
+    'pistol, aimed': held('pistol', {
+      clip: 'Pistol_Aim_Neutral', at: [-0.075, 1.435, 0.405], aim: [0, 0, 0], elbow: [-0.7, -1, 0],
+      left: { fingers: [-0.80, 0.25, 0.30], thumb: [0.2, 0.7, 0.6], shift: [0.010, -0.050, 0.045], off: 0.070, elbow: [0.5, -1, 0] },
+    }),
+    'shotgun, low': held('shotgun', {
+      clip: 'Idle_Loop', bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] }, at: [-0.170, 1.135, 0.245], aim: [15, 60, 0], elbow: [-1, -0.2, -0.8],
+      left: { fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], shift: [0, 0, -0.030], off: 0.074, far: 0.092, curl: [70, 60], elbow: [0.8, -1, 0] },
+    }),
+    'fire axe, ready': held('fire axe', {
+      clip: 'Sword_Idle', bends: { spine_01: [-8, 6, 0], neck_01: [-6, 0, 0] }, at: [-0.200, 1.100, 0.250], aim: [-60, -32, 0], elbow: [-1, -0.6, -0.3],
+      left: { fingers: [0, -1, 0], thumb: [0, 0, 1], elbow: [0.8, -0.8, -0.2] },
+    }),
+    'torch and crowbar': {
+      rows: crowbarHeld.rows,
+      hold: () => {
+        crowbarHeld.hold();
+        // Its glass out past the little finger, as one holds it by the ear.
+        carry(ARMS.torch.build, on1('hand_l'), inFist(1, FIST), [0, 180, 90]);
+      },
+    },
+    'rifle, at the shoulder': held('hunting rifle', {
+      clip: 'Idle_Loop', bends: bladed, at: [-0.095, 1.435, 0.290], aim: [0, 0, 0], elbow: [-1, -0.55, 0],
+      left: { fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], shift: [0, 0, 0.090], off: 0.074, far: 0.092, curl: [70, 60], elbow: [0.35, -1, 0] },
+    }),
+  };
+}
+
+/** Where each hangs on the board: its grip's place and its turn there. */
+const LEVEL = [0, 90, 0], HEAD_UP = [0, 90, 90], HEAD_DOWN = [0, 90, -90];
+const HUNG = {
+  shovel: [-1.61, 1.42, HEAD_DOWN],
+  'bow saw': [-1.36, 1.93, LEVEL], crowbar: [-1.14, 1.60, LEVEL], wrench: [-1.17, 1.21, LEVEL], hammer: [-1.27, 0.87, LEVEL], torch: [-0.83, 0.83, LEVEL],
+  'hunting rifle': [-0.27, 1.98, LEVEL], 'service rifle': [-0.20, 1.62, LEVEL], shotgun: [-0.23, 1.26, LEVEL], 'submachine gun': [-0.29, 0.87, LEVEL], pistol: [0.25, 0.87, LEVEL], revolver: [0.54, 0.87, LEVEL],
+  sledge: [0.74, 1.57, HEAD_UP], bat: [1.02, 1.49, HEAD_UP], 'fire axe': [1.32, 1.32, HEAD_UP], spear: [1.66, 1.30, HEAD_UP], machete: [0.88, 0.84, LEVEL],
+};
+/** A board of old painted planks on two posts, everything hung on it, its face toward +z. */
+function rack() {
+  seed('rack');
+  const plank = stuff(0x929487, { shift: 0.09, dirt: 0x827b68, soiled: (at) => (at[1] < 0.8 ? 0.8 : 0) }), post = timber(0x5d4c3c), peg = stuff(0x3a332c);
+  const rows = 7, low = 0.54, high = 0.246;
+  for (let i = 0; i < rows; i++) {
+    const y = low + (i + 0.5) * high, end = () => 1.83 + 0.05 * (random() - 0.5), tilt = 0.5 * (random() - 0.5);
+    // Two lengths to a row, butted now here, now there.
+    const at = [0.42, -0.65, 0.88, -0.30, -1.02, 0.60, -0.08][i];
+    for (const [from, to] of [[-end(), at - 0.004], [at + 0.004, end()]]) hull(moved(block([0, 0, 0], [(to - from) / 2, high / 2 - 0.005, 0.018]), [(from + to) / 2, y, -0.020 - 0.004 * random()], [0, 0, tilt]), STATIC, plank);
+  }
+  for (const x of [-1.40, 0, 1.40]) hull(block([x, 1.03, -0.085], [0.055, 1.35, 0.045]), STATIC, post);
+  for (const x of [-1.40, 1.40]) hull(moved(block([0, 0, 0], [0.045, 0.85, 0.040]), [x, 0.45, -0.50], [32, 0, 0]), STATIC, post);
+  for (const [name, [x, y, turn]] of Object.entries(HUNG)) {
+    const { build, side } = ARMS[name];
+    carry(() => carry(build, STATIC, [0, 0, 0], side), STATIC, [x, y, 0.040], turn);
+  }
+  // The pegs: under what lies level, and either side of what stands.
+  const level = { 'bow saw': [[0.10, 0.127], [0.40, 0.097]], crowbar: [[-0.12, -0.021], [0.24, -0.018]], wrench: [[-0.14, -0.024], [0.20, -0.040]], hammer: [[-0.09, -0.026], [0.13, -0.021]], torch: [[-0.10, -0.028], [0.08, -0.025]], 'hunting rifle': [[-0.09, -0.056], [0.36, -0.002]], 'service rifle': [[-0.16, 0.040], [0.34, 0.036]], shotgun: [[-0.08, -0.050], [0.24, 0.004]], 'submachine gun': [[-0.07, 0.036], [0.24, 0.048]], pistol: [[0.125, 0.026]], revolver: [[0.100, 0.036]], machete: [[-0.02, -0.030], [0.32, -0.046]] };
+  for (const [name, pegs] of Object.entries(level)) for (const [z, y] of pegs) hull(block([HUNG[name][0] + z, HUNG[name][1] + y - 0.009, 0.030], [0.009, 0.009, 0.045]), STATIC, peg);
+  for (const [name, up, out] of [['sledge', 0.399, 0.036], ['bat', 0.280, 0.038], ['fire axe', 0.396, 0.034], ['spear', 0.376, 0.030], ['shovel', 0.523, 0.040]]) for (const s of [-1, 1]) hull(block([HUNG[name][0] + s * out, HUNG[name][1] + up, 0.030], [0.009, 0.009, 0.045]), STATIC, peg);
+  return finish({ height: -0.01, reach: 0.16 });
+}
+
+export function arms() {
+  stance(pose('Idle_Loop', 0));
+  const models = {}, show = [];
+  // One after another along x, side on, each with its middle where it stands.
+  let x = 0;
+  for (const [name, { build, side }] of Object.entries(ARMS)) {
+    seed(name);
+    carry(build, STATIC, [0, 0, 0], side);
+    const mesh = models[name] = finish({ height: -0.01, reach: 0.10, floor: false });
+    const along = Array.from({ length: mesh.count }, (_, i) => vertices[(mesh.first + i) * 14 + 2]).sort((a, b) => a - b);
+    show.push([mesh, 0, x - along[0], 0, 90, 1]);
+    x += along.at(-1) - along[0] + 0.30;
+  }
+  Object.entries(holds()).forEach(([name, { rows, hold }], i) => {
+    models[name] = survivorFacet([rows], { torch: false, hold });
+    show.push([models[name], stance(rows), x + 1 + i * 2, 0, 0, 0]);
+  });
+  models.rack = rack();
+  show.push([models.rack, 0, x + 14, 0, 0, 0]);
+  return { models, show };
+}
+export { ARMS, holds, held, rightHand, rack };
