@@ -27,11 +27,12 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-Step 0 brings the burst's measurement over from task/link-budgets, the stop guard first; then step 1, step 2 and the zombies' yielding, by the design on the shelf.
+-
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The owner, 2026-12-22 (sheet edit-bursts): fix-plan = both-steps, beside-horde = zombies-yield, how-judged = average, with peaks and repairs reported beside it.
+- Step 1 (e90e6cd4, gpc21, loaded host): the busiest player's average in the gathered burst 1342 -> 587 kbit/s, in the spread one 1605 -> 591, limit 500; chunk refetches 4188 and 8023 -> 0 and 0. In a second run on a busier host the spread burst read 730 with 1177 refetches, as the clients' workers fell behind and the pool of 512 waiting edits filled 758 times: the run on the reference machine must watch `edit_pool_full`. Of three runs after the change one stopped before the bursts, a player short of the crowd's gathering, cause unknown.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
