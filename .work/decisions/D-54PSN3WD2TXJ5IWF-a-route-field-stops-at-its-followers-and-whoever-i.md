@@ -26,5 +26,5 @@ Fields sized to their followers cost what the pursuit needs and not what the box
 
 ## Consequences
 - A hunter with a long way round can lose its turn while others wait, and nothing bounds that wait. The owner accepted it (2026-12-22, zombie-routes, long-way-round = accept).
-- It merged over its own bound: on cold ground hunters spend 20.8 ± 10.6 more ticks in 1,000 not hunting, where 15 was the most (the owner, 2026-12-22, cliffs-and-words, merge-following = merge). A mob with a route keeps to a cliff's top, where one without walks off the edge. Drops after a player are the slice's next design.
+- It merged over its own bound: on cold ground hunters spend 20.8 ± 10.6 more ticks in 1,000 not hunting, where 15 was the most (the owner, 2026-12-22, cliffs-and-words, merge-following = merge). A mob with a route keeps to a cliff's top, where one without walks off the edge. Drops in routes are not built: the horde's zombie takes no route (D-4CAVBY52XNUR55NB).
 - Where the ground changes on every tick, no route is promised, since a change to a column the build has read restarts it (D-LL4DCYJ4OKNMGWCJ).

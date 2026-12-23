@@ -17,6 +17,8 @@ refs:
 ## Context
 Skelly's zombies did no route-finding: they steered toward a goal and bashed an obstacle only when there was no local way past. mork adds verticality, so local steering alone is not enough.
 
+Amended by D-4CAVBY52XNUR55NB (owner, 2026-12-23): the horde's zombie uses steering alone. The graph and the fields are for kinds whose content chooses routes.
+
 ## Decision
 - Navigation has three layers:
   - local steering, collision, separation and bashing;
@@ -42,4 +44,4 @@ Skelly's zombies did no route-finding: they steered toward a goal and bashed an 
 
 ## Consequences
 - Each body class adds one walkability graph per chunk, so classes are shared across kinds.
-- Breakable terrain means a route can require destroying a blocking solid before traversal. Bash edges must be bounded to keep flow fields surface-sparse; this is measured in survival-loop, where bashing destroys blocks for reach (D-3SOHCVQ423MB7P2D).
+- Breakable terrain means a route can require destroying a blocking solid before traversal. Bash edges must be bounded to keep flow fields surface-sparse; this is measured with a kind that both routes and bashes (D-3SOHCVQ423MB7P2D).

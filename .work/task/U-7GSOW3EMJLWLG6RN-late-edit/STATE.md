@@ -38,10 +38,11 @@ Lose version 1 of a chunk, hear 3, then hear 2, which broke the block the player
 
 
 ## Next
-On task/late-edit, 4951a775: a pool of their own for the edits only the aim reads. Its review found three faults, all in what follows a lost edit (briefs/late-edit-3-review-result.md on the shelf). The one fix round makes the rule simpler: after a loss the chunk keeps no such edits until a chunk that has the lost one is held, so it shows what main shows. Then one verification, and the merge. If a medium or high fault is left after that, the change is dropped and its item goes back to the backlog: main's fault is rare and lasts a refetch. At the close D-A3PKFAYI5N7Q5QMI's last sentence is replaced and D-LDJ3B6AJMREL5QJO's words on one view are amended.
+Waits for its turn to merge. At the close D-A3PKFAYI5N7Q5QMI's last sentence and D-LDJ3B6AJMREL5QJO's line on one view change to the coder's wording.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 95c8c7da: a chunk's loose edits are one list, open or closed; once the aim goes without one, it reads none from the list until a chunk that has it is held. The last verification says MERGE, all three findings closed (briefs/late-edit-4-review-result.md). check, analysis and the suite pass (2171); eight faults put in each fail a test, and a randomised test holds the order of versions over 40 seeds.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -13,4 +13,4 @@ A player who drops off a ledge of about 11 m shakes off a whole horde: zombies l
 
 ## Notes
 From slice/widen, 2026-12-22.
-- The first condition is met: a drop shall not shake a horde off (the owner, 2026-12-22, cliffs-and-words, over-the-edge); slice/tiers' step 4b builds it. The second stays open.
+- The first condition is met: a drop shall not shake a horde off (the owner, 2026-12-22, cliffs-and-words, over-the-edge); it walks straight after them and over the edge, with no route down (D-4CAVBY52XNUR55NB), in slice/tiers. The second stays open.

@@ -19,7 +19,7 @@ refs:
 Before the zombie, only a seat stepped. Every actor plays by the same rules (D-PEN2IMC2LDAPWBO2), and the horde will add many mobs, tiers and flow fields later.
 
 ## Decision
-A mob is an actor in the same table, stepped by the same `movement::step` from a `MoveInput` its brain writes where a pilot writes a player's. Players step first, then each mob of the full tier perceives, thinks and steps in actor-id order. The mobs falling beyond held ground come after them, in the reduced tier's round, which goes on from the last one served and so is not in id order. What a mob has beyond an actor lives in a server mobs table keyed by actor slot.
+A mob is an actor in the same table, stepped by the same `movement::step` from a `MoveInput` its brain writes where a pilot writes a player's. Players step first. Then each mob is given its tier, and the reduced tier's round serves the falls beyond held ground and the checks of mobs due back in full; it goes on from the last one served and so is not in id order. Last, each mob of the full tier perceives, thinks and steps in actor-id order, so one that passed its check in the round takes a full step on that tick. What a mob has beyond an actor lives in a server mobs table keyed by actor slot.
 
 ## Why
 One step for all keeps mobs under the same collision and habitus rules as players. Players first means perception sees this tick's positions, and a fixed order keeps the sim deterministic per build (D-276Z5EFVMZJ73CIW). Extra state in a slot-keyed table is D-JVZKFAZKHJMQBQBJ's plain data, so the horde adds tables and systems rather than rewriting the actor.
