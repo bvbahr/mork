@@ -232,8 +232,8 @@ pub fn measures_command(name: &str) -> Done {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::machine::NOT_POWERSAVE;
     use crate::stamp::tests::work;
+    use crate::verdict::Measurement;
     use crate::verdict::Measures::{Nothing, Yes};
     use crate::wait::{self, Wait};
     use std::collections::BTreeSet;
@@ -360,8 +360,9 @@ mod tests {
         let busy = verdict::tests::judged_stamp(&folder, "busy.stamp", "powersave", 28.16);
 
         let world = *find("world").unwrap();
-        let wait = Wait::for_test(world.name, 7.0, 0, Some((&lock, mine.as_raw_fd())), Duration::ZERO);
-        let mut host = wait::tests::made(&format!("performance{NOT_POWERSAVE}"), &[50.0]);
+        let wait =
+            Wait::for_test(world.name, Measurement::Reference, 7.0, 0, Some((&lock, mine.as_raw_fd())), Duration::ZERO);
+        let mut host = wait::tests::made("performance", &[50.0]);
         let wait_exit = wait::run_wait_for(world, "", false, &wait, &mut host, &mut Vec::new()).unwrap_err();
         assert_eq!(wait_exit.status, verdict::VOID, "world in measurements voids on wait off powersave");
         assert_eq!(crate::lock::held(&lock), crate::lock::Held::None, "void wait did not take the lock");
@@ -371,7 +372,7 @@ mod tests {
         assert_eq!(verdict_exit.status, verdict::VOID, "world in measurements voids on a loaded stamp");
 
         let reclassed = Run { measures: false, ..world };
-        let mut host = wait::tests::made(&format!("performance{NOT_POWERSAVE}"), &[50.0]);
+        let mut host = wait::tests::made("performance", &[50.0]);
         wait::run_wait_for(reclassed, "", false, &wait, &mut host, &mut Vec::new())
             .expect("world taken out of measurements does not wait");
         assert_eq!(

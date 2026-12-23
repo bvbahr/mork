@@ -2,11 +2,13 @@
 # The suite: the steps below, each named where it runs. MORK_WINE=1 adds the Windows build under
 # wine, which needs wine installed. Everything is built first, outside the time budget. Which steps
 # the budget holds depends on where the suite runs:
-# - Off CI, the run carries a stamp, and only a measured run has its time judged against
-#   TEST_BUDGET_SECONDS (D-4DCUEZRCVRYPM5K4). The suite's time is judged on the measuring host, a
-#   quiet machine apart from the build host, whose load would void the run (D-P3OJF4OCK3VFPXCE): at
-#   each overarching review and each milestone measure, the lead runs `mise run test --measured`
-#   there, bare, through `mise run suite-measure` on the build host (suite-measure.sh).
+# - Off CI, the run carries a stamp, and only a measured run's time counts (D-4DCUEZRCVRYPM5K4). It
+#   is taken on the performance governor and judged against TEST_PERFORMANCE_BUDGET_SECONDS, which is
+#   empty while no limit is set, so that the run reports its time and neither passes nor fails for it.
+#   The suite's time is taken on the measuring host, a quiet machine apart from the build host,
+#   whose load would void the run (D-P3OJF4OCK3VFPXCE): at each overarching review and each
+#   milestone measure, the lead runs `mise run test --measured` there, bare, through
+#   `mise run suite-measure` on the build host (suite-measure.sh).
 #   MORK_MEASURE_LOCK names the file every measured run on the host holds exclusively, and every
 #   build shared; it comes from the host's own mise config, which `mise run` provides, so no repo
 #   file names it. A measured run takes that lock itself, as deploy's measurements take the target's, so
@@ -15,19 +17,21 @@
 #   without --measured under a caller's exclusive hold, which would be measured without the wait
 #   for a quiet host, is refused too.
 #   - A run without --measured is not measured: its tests decide its exit, and one that passed says
-#     on one line that its time is not judged and how to have it judged.
+#     on one line that its time is not judged and how to have it counted.
 #   - A measured run holds the lock shared through its builds, as every build does. On a governor
-#     other than powersave it is then void at once. Any other waits, without the lock, until other
+#     other than performance it is then void at once. Any other waits, without the lock, until other
 #     processes use at most TEST_OTHERS_PERCENT of the machine's CPU, then takes the lock
 #     exclusively and judges the load again under it; on load that came back by then it lets go
 #     of the lock and waits again. So builds and deploys, which take the lock shared, go on while it
 #     waits, and it starts only on a quiet host, within TEST_QUIET_WAIT_SECONDS in all
 #     (`harness wait-quiet`). It is judged on any exit but one by a signal, which is not judged: one
-#     whose stamp holds, names powersave and shows other processes at most at TEST_OTHERS_PERCENT
-#     during it fails as its tests did, saying its failure counts, or passes or fails on its time.
-#     One that misses any, or whose host was not quiet within the wait, is void, neither pass nor
-#     fail, a failed one too, whose failure is then not judged: it says so on its own line and
-#     exits with status 3, the harness's for a void run, to be run again (`harness judge`).
+#     whose stamp holds, names performance and shows other processes at most at TEST_OTHERS_PERCENT
+#     during it, and whose Rust tests' stamp, if the run got to end it, holds and names performance
+#     too, fails as its tests did, saying its failure counts, or passes, failing on its time only
+#     over a limit that is set. One that misses any, or whose host was not quiet within the wait, is
+#     void, neither pass nor fail, a failed one too, whose failure is then not judged: it says so on
+#     its own line and exits with status 3, the harness's for a void run, to be run again
+#     (`harness judge`).
 # - On CI (MORK_CI=1, which ci.yml sets), no time budget is held: a shared runner's speed swings the
 #   steps by more than a budget could tell from growth, and one that trips on that blocks merges
 #   without saying anything about the suite. The pinned suite tests are held each to their own
@@ -91,13 +95,16 @@ prepare "build asan" scripts/build.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || prepare "build windows" scripts/build.sh windows
 prepare "build ui analyzer" scripts/ui-analyze.sh build
 
-whole_budget=${TEST_BUDGET_SECONDS:?TEST_BUDGET_SECONDS is set in mise.toml}
+whole_budget=${TEST_PERFORMANCE_BUDGET_SECONDS?TEST_PERFORMANCE_BUDGET_SECONDS is in mise.toml, empty for no limit}
 mkdir -p "$run_dir"
 # Off CI the whole run carries a stamp, which judges whether its time counts.
 suite_stamp=$run_dir/suite.stamp
 # The client log that names the GPU the suite's windows were drawn on, which an earlier run's must
 # not do for this one.
 suite_gpu_log=$run_dir/window-smoke-client.log
+# The Rust tests' stamp, named once this run has ended it: the judgement of a measured run reads it
+# too. A run that stops before then is judged without it, and an earlier run's is never read.
+tests_stamp=
 
 # suite_judge <status>: off CI, on any exit but one by a signal, ends the suite's stamp (`harness
 # stamp-end`) and judges the run (`harness judge`), <status> being the one it would exit with; it
@@ -111,7 +118,7 @@ suite_judge() {
     suite_render_path=$(harness xvfb-render-path) || exit $?
     harness stamp-end "$suite_stamp" $$ "$suite_status" "$suite_gpu_log" "$suite_render_path" || exit $?
     harness judge "the suite" "$whole_budget" "$budget_spent" "$suite_stamp" "$others_percent" "$measure_lock" \
-        "$suite_status" || exit $?
+        "$suite_status" "$tests_stamp" || exit $?
     exit 0
 }
 
@@ -163,8 +170,10 @@ rust_tests() {
     return "$status"
 }
 step "rust tests" rust_tests
-# Ended as the suite's is: a governor or power line that changed is recorded, and fails nothing here.
+# Ended as the suite's is: a governor or power line that changed is recorded, which fails nothing
+# here and voids a measured run when it is judged (suite_judge).
 harness stamp-end "$run_dir/rust-tests.stamp" $$ 0 || exit $?
+tests_stamp=$run_dir/rust-tests.stamp
 # nextest runs no doc tests; these are the code that must not compile (`content::Content`'s).
 step "rust doc tests" cargo test --doc --workspace --quiet
 step "client linux" harness run client-test linux
@@ -182,7 +191,11 @@ step "ui asan" scripts/ui-test.sh asan
 [ "${MORK_WINE:-0}" != 1 ] || step "ui windows" scripts/ui-test.sh windows
 
 if [ "${MORK_CI:-0}" = 1 ]; then
-    echo "the suite took $budget_spent s of the $whole_budget s it is held to on the measuring host"
+    if [ -n "$whole_budget" ]; then
+        echo "the suite took $budget_spent s of the $whole_budget s it is held to on the measuring host"
+    else
+        echo "the suite took $budget_spent s; no limit is set for a run on performance on the measuring host"
+    fi
     # The pinned suite tests, each against its target, which is in seconds of CI's runner.
     harness suite-targets .config/test-targets.txt "$junit"
 fi

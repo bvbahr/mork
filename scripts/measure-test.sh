@@ -481,9 +481,11 @@ rm -f "$work/refusing-harness"
 
 # A measured run takes the lock through the harness on the script's descriptor 9, and starts holding
 # it exclusively, which the harness, asked again, still sees once the call that took it has ended;
-# one whose lock others hold, waited for not at all, or whose governor is not powersave, is void and
-# ends the script with the harness's status.
+# one whose lock others hold, waited for not at all, or whose governor is not the one its kind needs,
+# performance for the suite's and powersave for a run of the reference machine's, is void and ends
+# the script with the harness's status.
 # waited <start|void> <what> <machine folder> <why the run is void> <the caller's hold: shared|none>
+#     [suite|reference]
 waited() {
     verdict=$1 what=$2
     case $verdict in
@@ -491,27 +493,36 @@ waited() {
         void) want=$void ;;
     esac
     waited_sys=$3 waited_why=$4
+    # shellcheck disable=SC2016 # the shell below expands the arguments
+    case ${6:-suite} in
+        suite)waited_call='budget_wait_quiet "the run" 1000 0 "$2"' waited_name="the run" ;;
+        reference) waited_call='budget_run_wait world "$2"' waited_name=world ;;
+    esac
     case $5 in
         shared) set -- flock -s "$lock" ;;
         *) set -- ;;
     esac
     status=0
     # shellcheck disable=SC2016 # that shell expands the arguments
-    MORK_STAMP_SYS=$waited_sys "$@" bash -euc \
-        '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; budget_wait_quiet "the run" 1000 0 "$2"
+    MORK_STAMP_SYS=$waited_sys TEST_OTHERS_PERCENT=1000 TEST_QUIET_WAIT_SECONDS=0 MORK_DISPLAY='' \
+        MORK_SOFTWARE_RENDER='' "$@" bash -euc \
+        '. "$1/scripts/env.sh"; . "$here/scripts/budget.sh"; '"$waited_call"'
         echo "held $(harness lock-held "$2")"' \
         "$here/scripts/waited" "$here" "$lock" > "$work/out" 2>&1 || status=$?
     [ "$status" -eq "$want" ] || { echo "measure-test: $what exited $status, not $want:" >&2; cat "$work/out" >&2; failed=1; }
-    lines=$(grep -c "^the run is void, neither pass nor fail: $waited_why" "$work/out" || true)
+    lines=$(grep -c "^$waited_name is void, neither pass nor fail: $waited_why" "$work/out" || true)
     [ "$lines" -eq "$([ "$verdict" = void ] && echo 1 || echo 0)" ] \
         || { echo "measure-test: $what said it was void $lines times:" >&2; cat "$work/out" >&2; failed=1; }
     [ "$verdict" != start ] || grep -qx "held exclusive" "$work/out" \
         || { echo "measure-test: $what started without holding the lock exclusively:" >&2; cat "$work/out" >&2; failed=1; }
 }
-waited start "a run that takes the lock on a quiet host" "$work/cpus-powersave" "" none
-waited void "a run that takes the lock on a governor other than powersave" "$work/cpus-performance" \
-    "its CPU governor is not powersave, so it did not start: " none
-waited void "a run that takes the lock others hold, for no longer than a sample" "$work/cpus-powersave" \
+waited start "a suite run that takes the lock on performance" "$work/cpus-performance" "" none
+waited void "a suite run on a governor other than performance" "$work/cpus-powersave" \
+    "its CPU governor is not performance, so it did not start: governor powersave" none
+waited start "a reference machine's run that takes the lock on powersave" "$work/cpus-powersave" "" none reference
+waited void "a reference machine's run on a governor other than powersave" "$work/cpus-performance" \
+    "its CPU governor is not powersave, so it did not start: governor performance" none reference
+waited void "a run that takes the lock others hold, for no longer than a sample" "$work/cpus-performance" \
     "$lock was not free within its longest wait to start" shared
 
 # A run that measures apart from the suite waits for a quiet host before its stamp begins
@@ -837,7 +848,7 @@ if [ "\$1" = x ] && [ "\$2" = -- ]; then
     export MORK_MEASURE_LOCK='$measuring/measure.lock'
     export TEST_OTHERS_PERCENT="\${TEST_HARNESS_BUILD_OTHERS:-100}"
     export TEST_QUIET_WAIT_SECONDS=60
-    export MORK_STAMP_SYS='$work/cpus-powersave'
+    export MORK_STAMP_SYS='$work/cpus-performance'
     export TEST_REAL_HARNESS='$real_harness'
     exec "\$@"
 fi
@@ -924,7 +935,7 @@ for label in \
     "release cold (ceiling 15 s):" \
     "commit $base_commit" \
     "changes clean" \
-    "governor powersave" \
+    "governor performance" \
     "the run held $measuring/measure.lock exclusively"; do
     grep -qF -- "$label" "$work/out" \
         || { echo "measure-test: --harness-build output missing '$label':" >&2; cat "$work/out" >&2; failed=1; }
@@ -965,7 +976,7 @@ for sig_pair in HUP:129 INT:130 TERM:143; do
     mkfifo "$sig_ready"
     setsid env --default-signal=HUP --default-signal=INT --default-signal=TERM \
         PATH="$measuring/bin:$PATH" TMPDIR="$measuring/tmp" MORK_MEASURE_LOCK="$measuring/measure.lock" \
-        TEST_OTHERS_PERCENT=100 TEST_QUIET_WAIT_SECONDS=60 MORK_STAMP_SYS="$work/cpus-powersave" \
+        TEST_OTHERS_PERCENT=100 TEST_QUIET_WAIT_SECONDS=60 MORK_STAMP_SYS="$work/cpus-performance" \
         TEST_REAL_HARNESS="$real_harness" TEST_HARNESS_BUILD_READY="$sig_ready" \
         "$target_checkout/scripts/suite-measure.sh" --run-harness-build "$base_commit" > "$work/out" 2>&1 &
     sig_pid=$!

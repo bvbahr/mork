@@ -91,7 +91,7 @@ jobs:
       - name: Analysis
         run: mise run analysis
       # MORK_CI holds the suite to no time budget, which a runner's speed swings too much to
-      # judge (scripts/test.sh); the whole suite's budget is judged on the measuring host
+      # judge (scripts/test.sh); the whole suite's time counts only on the measuring host
       # (AGENTS.md, Drive).
       - name: Test
         id: test
@@ -135,7 +135,7 @@ jobs:
       # strafing, walking, backing, jumping and running as a second client sees them, and two
       # players' dolls striking as they break and place beside one standing by, and a player's own
       # doll seen from its eyes, looking ahead and down, walking, breaking and placing. A failed draw
-      # fails the job. The step is the named run outside the suite and its 151 s (D-4DCUEZRCVRYPM5K4):
+      # fails the job. The step is the named run outside the suite and its time (D-4DCUEZRCVRYPM5K4):
       # the drawn scenarios do not fit the suite's budget, so they stay here; B-ZMJ5UBTQ43G7MLIE adds
       # the frame scenario. Under the software renderer the frame judge checks no refresh, but its check
       # that the GPU timed all but 5% of the frames holds: the tightest case is action, which had 4 of

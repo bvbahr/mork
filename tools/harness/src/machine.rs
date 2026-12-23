@@ -23,13 +23,10 @@ fn read_trimmed(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok().map(|text| text.trim_end_matches('\n').to_owned())
 }
 
-/// The flag a governor line carries when its CPU timings do not compare with the budgets.
-pub const NOT_POWERSAVE: &str = ", not powersave: its CPU timings do not compare with the budgets (L-B4FDU6J4UGHQGRBS)";
-
 /// The CPU frequency governor of the online cores, as a stamp's `governor` line. It roughly doubles
-/// CPU timings between powersave and performance (L-B4FDU6J4UGHQGRBS) and budgets are judged on
-/// powersave (D-CBCY4M2MH23FPM7A), so a line that is not plain powersave says so. When cores differ,
-/// it counts the cores on each. A machine whose kernel scales no core's clock, such as a virtual one,
+/// CPU timings between powersave and performance (L-B4FDU6J4UGHQGRBS), so a run counts only on the
+/// governor its kind needs, which the verdict judges (verdict.rs's `Measurement`), not this line. When
+/// cores differ, it counts the cores on each. A machine whose kernel scales no core's clock, such as a virtual one,
 /// has none; one where some cores name no governor is unknown, and refused.
 pub fn governor(sys: &Path) -> String {
     // Each online core's governor: `-` for a core without frequency scaling, `?` for one that names
@@ -63,16 +60,16 @@ pub fn governor(sys: &Path) -> String {
     let all: u32 = cores.values().sum();
     let nameless = cores.get("-").copied().unwrap_or(0) + cores.get("?").copied().unwrap_or(0);
     if cores.len() == 1 && cores.contains_key("-") {
-        format!("governor none, the kernel scales no core's clock{NOT_POWERSAVE}")
+        "governor none, the kernel scales no core's clock".into()
     } else if all == 0 {
         "governor unknown: no core is described under the kernel's cpu folder".into()
     } else if nameless > 0 {
         format!("governor unknown: {nameless} of {all} cores name none")
     } else if let [(only, _)] = cores.iter().collect::<Vec<_>>().as_slice() {
-        if *only == "powersave" { "governor powersave".into() } else { format!("governor {only}{NOT_POWERSAVE}") }
+        format!("governor {only}")
     } else {
         let named = cores.iter().map(|(name, count)| format!("{count} {name}")).collect::<Vec<_>>().join(", ");
-        format!("governor mixed ({named} cores){NOT_POWERSAVE}")
+        format!("governor mixed ({named} cores)")
     }
 }
 
@@ -306,18 +303,12 @@ mod tests {
     #[test]
     fn each_kind_of_governor_reads_as_the_stamp_says() {
         assert_eq!(governed("powersave", &["powersave", "powersave"]), "governor powersave");
-        assert_eq!(
-            governed("performance", &["performance", "performance"]),
-            format!("governor performance{NOT_POWERSAVE}")
-        );
+        assert_eq!(governed("performance", &["performance", "performance"]), "governor performance");
         assert_eq!(
             governed("mixed", &["powersave", "performance", "performance"]),
-            format!("governor mixed (2 performance, 1 powersave cores){NOT_POWERSAVE}")
+            "governor mixed (2 performance, 1 powersave cores)"
         );
-        assert_eq!(
-            governed("none", &["none", "none"]),
-            format!("governor none, the kernel scales no core's clock{NOT_POWERSAVE}")
-        );
+        assert_eq!(governed("none", &["none", "none"]), "governor none, the kernel scales no core's clock");
         assert_eq!(governed("offline", &["powersave", "offline", "powersave"]), "governor powersave");
         assert_eq!(governed("partly", &["powersave", "none", "powersave"]), "governor unknown: 1 of 3 cores name none");
         assert_eq!(governed("missing", &["powersave", "missing"]), "governor unknown: 1 of 2 cores name none");

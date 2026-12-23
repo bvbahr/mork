@@ -302,13 +302,9 @@ pub fn end(file: &Path, pid: u32, drew: &Drew) -> Done {
          {gpu}\nrender-path {render_path}",
         others.seconds, others.wall, others.threads, others.share, others.own
     );
-    let began = line(&text, "governor").to_owned();
     let text = unchanged(&text, "governor", &machine::governor(&machine::sys_root()));
     let text = unchanged(&text, "power", &machine::power(&machine::sys_root()));
     fs::write(file, text)?;
-    if began != "governor powersave" {
-        eprintln!("stamp: flagged: {began}");
-    }
     verify(file)
 }
 
@@ -390,7 +386,7 @@ pub mod tests {
         assert!(!verifies(&work, "unknown-gpu.stamp", &unknown_gpu));
         let unknown_governor = with(&good, "governor", &["governor unknown: 1 of 8 cores name none"]);
         assert!(!verifies(&work, "unknown-governor.stamp", &unknown_governor));
-        let no_governor = with(&good, "governor", &["governor none, the kernel scales no core's clock, not powersave"]);
+        let no_governor = with(&good, "governor", &["governor none, the kernel scales no core's clock"]);
         assert!(verifies(&work, "no-governor.stamp", &no_governor));
         let unknown_power = with(&good, "power", &["power unknown: a mains supply does not say whether it is online"]);
         assert!(!verifies(&work, "unknown-power.stamp", &unknown_power));
