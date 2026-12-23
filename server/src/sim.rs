@@ -61,8 +61,8 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Fall, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark, Target,
-    Verdicts, WanderParams, WanderState, WanderStream, looked_at, steer_towards,
+    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark,
+    Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
@@ -849,16 +849,25 @@ impl Sim {
             return;
         }
         self.gather_pack();
-        let mut falling = false;
-        for actor_idx in 0..self.actors.capacity() {
-            let id = u16::try_from(actor_idx).expect("actor id fits");
+        // Whose each mob's tick is comes first, and then the reduced tier's round, so that one it passes is stepped
+        // on this tick.
+        let mut due = false;
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
             if let Some((mob, _)) = self.actors.occupant(id).filter(|_| self.mobs.is_mob(id)) {
-                self.step_mob(mob, shared, tick);
-                falling |= self.mobs.get(mob).is_some_and(|mob| mob.fall.is_some());
+                due |= self.assign_tier(mob, shared);
             }
         }
-        if falling {
-            self.fall_mobs(shared);
+        if due {
+            self.serve_reduced(shared);
+        }
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            if let Some((mob, _)) = self.actors.occupant(id)
+                && self.mobs.get(mob).is_some_and(|mob| mob.tier == Tier::Full)
+            {
+                self.step_mob(mob, shared, tick);
+            }
         }
         self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
         shared.stats.publish_hunt(HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights });
@@ -912,32 +921,41 @@ impl Sim {
         }
     }
 
-    /// Whether the full tier steps the mob this tick. One it does not step stands, and is counted by why, unless
-    /// it is in the air or has been since its box was last ready: then it is the reduced tier's until it lands.
-    fn steps(&mut self, handle: ActorHandle, kind: u8, state: &ActorState, shared: &Shared) -> bool {
+    /// Says whose the mob's tick is, and whether the reduced tier's round has it to serve. The full tier gives up
+    /// one whose box is not ready: it stands, and is counted by why, unless it is in the air, when it is the reduced
+    /// tier's until it lands.
+    fn assign_tier(&mut self, handle: ActorHandle, shared: &Shared) -> bool {
+        let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return false };
         let not_stepped = self.not_stepped(kind, &state.position);
+        let ran = self.ran;
         let mob = self.mobs.get_mut(handle).expect("mob exists");
-        // A climber holds its ladder with no input, and a flier hangs: only a walker off the ground falls.
-        if not_stepped.is_some() && state.mode == MorkMovementMode::Walk && !state.grounded {
-            mob.fall.get_or_insert(Fall::Due);
+        if not_stepped.is_some() {
+            // A climber holds its ladder with no input, and a flier hangs: only a walker off the ground falls.
+            let falls = state.mode == MorkMovementMode::Walk && !state.grounded;
+            mob.tier = match mob.tier {
+                Tier::Falling(allowance) => Tier::Falling(allowance),
+                _ if falls => Tier::Falling(Allowance::Turn),
+                Tier::Standing { allowance, .. } => Tier::Standing { ask_at: ran + 1, allowance },
+                Tier::Full => Tier::Standing { ask_at: ran + 1, allowance: Allowance::Turn },
+            };
         }
-        let falling = mob.fall.is_some();
-        let counted = not_stepped.filter(|_| !falling);
+        let counted = not_stepped.filter(|_| !matches!(mob.tier, Tier::Falling(_)));
         mob.idle.count(counted);
         match counted {
             Some(NotStepped::Unwanted) => shared.stats.mob_unwanted(),
             Some(NotStepped::Waiting) => shared.stats.mob_waited(mob.idle.waiting_ticks),
             None => {}
         }
-        not_stepped.is_none() && !falling
+        match mob.tier {
+            Tier::Full => false,
+            Tier::Standing { ask_at, .. } => ask_at <= ran,
+            Tier::Falling(_) => true,
+        }
     }
 
     fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
         let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
         let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return };
-        if !self.steps(handle, kind, &state, shared) {
-            return;
-        }
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
         let Some(eye) = state.position.moved([0.0, habitus.eye_height, 0.0]) else { return };
         let viewer = Viewer {
@@ -1238,7 +1256,7 @@ impl Sim {
             let stream = WanderStream::for_mob(options.secret_seed, options.content.world.terrain_seed, handle);
             WanderState::new(params, state.position, stream)
         });
-        self.mobs.insert(handle, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz, wander));
+        self.mobs.insert(handle, Mob::new(*sight, hunt.give_up_s, options.content.tick_hz, wander, self.ran));
         Ok(handle)
     }
 
@@ -3522,7 +3540,7 @@ mod tests {
             });
             self.sim.mobs.insert(
                 handle,
-                crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander),
+                crate::mobs::Mob::new(sight, hunt.give_up_s, self.shared.options.content.tick_hz, wander, self.sim.ran),
             );
             handle
         }
@@ -4101,6 +4119,7 @@ mod tests {
                 options.hunt_table.of(kind).expect("hunt").give_up_s,
                 options.content.tick_hz,
                 None,
+                sim.ran,
             ),
         );
         // Load just enough ticks that the mob's box is held, while columns are still pending (not settled).
@@ -4363,7 +4382,7 @@ mod tests {
         let m_handle = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
         let sight = *options.sight_table.spec(hunter).expect("sight");
         let hunt = options.hunt_table.of(hunter).expect("hunt");
-        sim.mobs.insert(m_handle, Mob::new(sight, hunt.give_up_s, options.content.tick_hz, None));
+        sim.mobs.insert(m_handle, Mob::new(sight, hunt.give_up_s, options.content.tick_hz, None, sim.ran));
         let nobody = |id| ActorHandle { id, generation: 1 };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.

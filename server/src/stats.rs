@@ -236,6 +236,11 @@ pub struct ServerStats {
     /// Ticks of a fall the reduced tier took, counted over the mobs, and ticks a falling mob stayed where it was.
     pub mob_falls: u64,
     pub mob_fall_waits: u64,
+    /// Checks of a reduced mob's place that gave it back to the full tier, and those that did not.
+    pub mob_promotions: u64,
+    pub mob_promotions_held_back: u64,
+    /// The longest a mob has waited for a check it was due, in ticks.
+    pub mob_check_wait_longest_ticks: u64,
     /// Completed ticks with at least one mob in the table, and successful target light evaluations,
     /// read from one atomic word.
     pub hunt: HuntWord,
@@ -336,6 +341,11 @@ impl ServerStats {
             f,
             "reduced: {} voxels read, {} most in a tick, {} over held ground, {} fall mob-ticks, {} waited",
             self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
+        )?;
+        writeln!(
+            f,
+            "promotions: {} moved, {} held back, longest wait {} ticks",
+            self.mob_promotions, self.mob_promotions_held_back, self.mob_check_wait_longest_ticks,
         )?;
         writeln!(
             f,
@@ -446,6 +456,9 @@ pub(crate) struct Counters {
     reduced_held_reads: AtomicU64,
     mob_falls: AtomicU64,
     mob_fall_waits: AtomicU64,
+    mob_promotions: AtomicU64,
+    mob_promotions_held_back: AtomicU64,
+    mob_check_wait_longest_ticks: AtomicU64,
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
     world_light_reuses: AtomicU64,
@@ -531,6 +544,9 @@ impl Default for Counters {
             reduced_held_reads: AtomicU64::default(),
             mob_falls: AtomicU64::default(),
             mob_fall_waits: AtomicU64::default(),
+            mob_promotions: AtomicU64::default(),
+            mob_promotions_held_back: AtomicU64::default(),
+            mob_check_wait_longest_ticks: AtomicU64::default(),
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
             world_light_reuses: AtomicU64::default(),
@@ -682,6 +698,14 @@ impl Counters {
         self.reduced_reads_most.fetch_max(reads, Relaxed);
         self.mob_falls.fetch_add(falls, Relaxed);
         self.mob_fall_waits.fetch_add(waits, Relaxed);
+    }
+
+    /// The checks of the reduced tier's round of a tick: the mobs it gave back to the full tier, those it did not,
+    /// and the longest any candidate of the round has waited.
+    pub(crate) fn reduced_checked(&self, moved: u64, held_back: u64, longest_wait: u64) {
+        self.mob_promotions.fetch_add(moved, Relaxed);
+        self.mob_promotions_held_back.fetch_add(held_back, Relaxed);
+        self.mob_check_wait_longest_ticks.fetch_max(longest_wait, Relaxed);
     }
 
     pub(crate) fn mob_hunting(&self) {
@@ -936,6 +960,9 @@ impl Counters {
             reduced_held_reads: self.reduced_held_reads.load(Relaxed),
             mob_falls: self.mob_falls.load(Relaxed),
             mob_fall_waits: self.mob_fall_waits.load(Relaxed),
+            mob_promotions: self.mob_promotions.load(Relaxed),
+            mob_promotions_held_back: self.mob_promotions_held_back.load(Relaxed),
+            mob_check_wait_longest_ticks: self.mob_check_wait_longest_ticks.load(Relaxed),
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),
             world_light_reuses: self.world_light_reuses.load(Relaxed),

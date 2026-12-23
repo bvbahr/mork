@@ -1278,7 +1278,7 @@ mod scenario {
         }
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);
-        cuts("run.checkpoint", &stats);
+        lifetime(&stats);
         // The roof's worlds come after the shared one, so that no phase shares the machine with
         // another server.
         for link in roof::Link::ALL {
@@ -1686,6 +1686,13 @@ mod scenario {
         let err = std::panic::catch_unwind(|| no_bytes.assert_all()).expect_err("zero builds bytes must fail");
         let msg = err.downcast_ref::<String>().expect("panic string");
         assert!(msg.contains("no Builds datagram bytes"), "{msg}");
+    }
+
+    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest any mob
+    /// waited for a check, a maximum that no phase has a share of.
+    fn lifetime(stats: &ServerStats) {
+        cuts("run.checkpoint", stats);
+        report("run.mobs.check_wait_longest", stats.mob_check_wait_longest_ticks, "ticks");
     }
 
     /// What the server's running and final cuts cost, as `name`'s figures: how many were published,
