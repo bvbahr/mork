@@ -26,9 +26,12 @@ Out: what the server tells and how often; predicting other actors (D-RCY6ZJRXVPR
 - What the client does not hold reads as solid, so a fall there waits where it was last told until the next word. Accepted: that ground is not drawn either.
 
 ## Next
-In its one fix round on task/landing-dip, with a new design: each frame the drawn box of an actor told falling is moved with the collider against the ground held then, and nobody else's is. Then the verification, the merge, and the owner's second look on the demo.
+Being built on task/landing-dip by the design in briefs/landing-dip-design5.md on the shelf: the place an actor was told in the air falls on by itself against the ground held then, from word to word, and only its height is drawn; x and z are drawn as today. Then one review of the code, the merge, and the owner's second look on the demo.
 
 ## Evidence
 - 6e24ad96: the fault has two causes. The client carries the actor on at its last speed, and the actor table's pump goes on adding that speed after the easing, without end. Three tests fail before the change. Its review (briefs/landing-dip-review-result.md on the shelf) said OPEN 3: a limit kept for each axis alone lets a body just short of clearing a ledge be drawn in its corner (high, the case the owner saw), and a block placed under a falling body is not heeded. Dropped by the lead: a body that rises again after a frame of 250 ms, which main does too.
+- 598fdad5 moved the drawn body with the collider each frame. Its verification (briefs/landing-dip-verify-result.md) said OPEN 2: a place carried over a chunk's border was not rounded as the server rounds it (high), and a jumping body was held sideways by a block its actor had cleared (medium). The lead stopped it there and scoped it again.
+- Two more designs failed a look before any code (designs 3 and 4 with their results in briefs/): both asked the ground about the drawn body, which lags behind the actor and so meets floors, platforms and walls the actor never touched. Design 5 asks it about the actor alone, from where it was told. Its look found two limits, accepted there: a body within a tick's travel of a step may rest on the wrong one of the two floors until its next word, and after a silence it may be eased where today it is put at once.
 
 ## Harvest
+- [ ] learning: ask the ground about an actor from the place it was told, never about the drawn body, which lags and meets ground the actor never touched

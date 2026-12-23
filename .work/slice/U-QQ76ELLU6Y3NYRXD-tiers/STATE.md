@@ -23,7 +23,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Context & constraints
 - The tick is over its 8 ms already with 32 hunters, and 128 cost about the same: what leads it is work done again for every player that moved, light, goal lookups and routes, and not the horde's count (DESIGN.md, Where the tick goes). So the plan cuts those first.
-- The reduced tier is designed (DESIGN.md, 7; the shelf's drive-calls/2026-12-23-reduced-tier). Its 1 ms is in doubt until the reference machine runs L512 with it, in step 8c.
+- The reduced tier (DESIGN.md, 7; the shelf's drive-calls/2026-12-23-reduced-tier) has 1 ms of the tick. L512 took 334 µs p99 of it on the reference machine when it merged; step 9 runs it again, since zombies that walk straight end up elsewhere.
 - A step stays deterministic and the same for every actor (D-276Z5EFVMZJ73CIW, D-PEN2IMC2LDAPWBO2); pools are sized at freeze (D-PSG42SGCEEZ762OS).
 - The sim loads blocks and column tops only for the chunks and columns within 16 m of players. That says what is wanted and not what is held: wanted ground may not have come yet, and ground an earlier visitor left stays until its place is needed. So a read that succeeds never proves a player near, and a mob's tier may not follow from one (D-7ZSMOGYIDFXYGOEJ).
 - The route finding stays in the code for a kind that asks for it in content, its tests keep running, and it costs nothing while no kind does (the owner, 2026-12-23, straight-zombies, route-code = keep-off).
@@ -33,11 +33,12 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/spacing (11f0afab), then task/block-in-near-mob (304bcb9d), both reviewed. The first is merge 3 of 3, so the named suite and the overarching review follow it.
-2. task/far-slide (49da5568), step 4 of DESIGN-straight.md, reviewed; its cost for a crowd is read with the next world scenario.
-3. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed. Its world scenario runs on the reference machine now; P256 took 5311 of 8000 us before.
-4. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on 3, reviewed.
-5. DESIGN-straight.md's step 3: the horde's zombie without routes, which the owner plays before it merges.
+1. task/walk-test-ground: the far walk's tests lay their ground one voxel at a time, some 70 test-seconds, and with them the suite takes 168 s of its 158 on the measuring host. It goes first, and a counted run follows it.
+2. task/block-in-near-mob (304bcb9d), reviewed, its gate green on d5c82170.
+3. task/far-slide (49da5568), step 4 of DESIGN-straight.md, reviewed; its cost for a crowd is read with the next world scenario.
+4. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed, and passed whole on the reference machine.
+5. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on 4, reviewed.
+6. DESIGN-straight.md's step 3: the horde's zombie without routes, which the owner plays before it merges.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Beside them task/landing-dip mends a fault the owner saw on the far crowd's demo: a falling zombie is drawn under the ground before it lands.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
@@ -178,6 +179,9 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 4's review (briefs/far-slide-review-result.md on the shelf) said OPEN 4; the verification of its fix round (09011376) closed one and said OPEN 3: a cutoff of two skins still stranded a hunter just short of a door, a slow kind went to and fro in a corner, and the yaw had two sources. The lead narrowed it in place of a new round, and read that change itself: the cutoff is out, so a way ends only at a piece that moves nothing at all, and `walk_reduced` alone faces a hunter (49da5568). Seen to fail on 09011376: the door course with its goal at z 1.851, and a target forgotten on the tick of a turn. Accepted: a slow kind moves within the collider's two skins, and a faller steers from the place its step took it to. One pressed at a slant reads 27 voxels a turn while it creeps and 26 once it stands. check, analysis and the suite pass (2237, on a loaded host).
 - 8c with 8d merged on 2026-12-24 as 4befeedf: check, analysis and the suite (2230) pass on main's tree, and main's CI is green (51460285187). The owner looked at the far crowd on the demo, 2026-12-23: "it looks pretty good", but for zombies that dip under the ground as they drop off a ledge. That is the client's drawing, on main before this merge, and has a task of its own (task/landing-dip).
 - Straight walking, step 1 (task/hunter-states a52c13c6, on tiers-gates): the state trace is equal at 18 of 18 checkpoints; check, analysis and the suite pass (2266). The review at 77242571 said OPEN 4: two mended, two dropped by the lead (a sample's truncation of 0.3 mm; the slide over the reach, which far-slide's own test holds). The verification said OPEN 1, medium: the rule for a stop read off the speeds before and after missed a hunter turned about into a wall. The rule itself was wrong, so the design has a new one, from the speed the step tried, and its review found nothing (briefs/hunter-stop-rule-review-result.md on the shelf). Not measured: its cost for 256.
+- Step 11 merged on 2026-12-24 as d5c82170: check, analysis and the suite (2234) pass on main's tree.
+- Step 7 on the reference machine, performance (task/tiers-gates 660ebee5, run 20261223T233831Z-scenario-world, others 0.0 %): exit 0, every check held. P256's burst: tick CPU p99 5567 of 8000 µs, 0 missed ticks, 256 of 256 hunting, all 4096 edits changed a voxel. R256 steady 426 of 500 kbit/s. L512: tick p99 2399 µs, the reduced tier 346 µs of 1 ms. P256 read 5311 µs at b27be4fa, before the far walk was in the branch; whether that is the difference is not established.
+- The suite on the measuring host at d5c82170: 168 s of 158, performance, others 2.7 %, so the run counts and fails. The 40 tests this range added take 72.4 of its 488 test-seconds, nearly all of it the far walk's.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
@@ -185,7 +189,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] backlog: a mob on a ladder that is dug out, or one that flies, never comes down with nobody near (step 8a)
 - [ ] backlog: a large crowd falls in slow motion, some 41 served a tick and 12 times slower at 512 (step 8a)
 - [ ] decision: what bears a climber and a flier when the full tier takes a mob back (step 8b)
-- [ ] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped
+- [x] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped → gone with 8c: the reduced tier walks it on and lets a target go unseen for too long
+- [ ] learning: a test arena's ground laid voxel by voxel costs 2 s a test, which no gate of a unit shows and the measured suite does
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning

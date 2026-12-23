@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-15
 read_if:
   - you change idle wander or a mob's randomness

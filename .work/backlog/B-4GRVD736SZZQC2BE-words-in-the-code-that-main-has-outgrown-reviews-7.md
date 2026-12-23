@@ -2,7 +2,7 @@
 created: 2026-12-23
 ---
 
-# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 85)
+# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 88)
 
 ## Why
 Each tells a reader something the code no longer does.
@@ -20,3 +20,7 @@ Each tells a reader something the code no longer does.
 - server/src/stats.rs, the `reduced:` line and `reduced_reads_most`: the most charged to the allowance in a tick, which leaves out the reads over held ground (83.3). `reduced_held_reads` counts those of checks as well as of falls (84.2).
 - tools/harness/src/frame_gates.rs, `none_left_out` as `lit` calls it: the error says the missing lit actors stand on the picture. The count is of the nearest band's actors whose middle a beam lights, wherever their feet are (85.2).
 - core/src/replica/queue.rs and core/src/session.rs, on the edit pools' capacities, with `MAX_RUN_EDITS` in core/src/protocol/edits.rs: they are counted in edits and full jobs, not in the heaviest ticks the rules allow. How many edits a tick can make to a chunk follows from the content's desk and player count, and one tick can fill more than a job (87.1).
+- server/src/stats.rs, `mobs_waiting` and `mobs_unwanted`: ticks a mob lacked a full step, for ground not held yet or for lying outside every player's reach. It may have walked on them (88.1; D-7ZSMOGYIDFXYGOEJ).
+- server/src/mobs.rs, `WAY_TICKS`, and server/src/sim/reduced.rs, `ASK_AGAIN_TICKS`: how long a way is and when the next turn is due, not the most between two turns, since the round may serve it later (88.3).
+- server/src/stats.rs, `mob_check_wait_longest_ticks` and `mob_check_waits`, and the `promotions:` line of the stop report: the longest wait of any mob due a reduced turn, most of which only clear a way. It belongs on the line of the turns; the two promotion counts stay apart (88.4).
+- server/tests/servers.txt, `world::scenario::world`: L512's world is named twice.
