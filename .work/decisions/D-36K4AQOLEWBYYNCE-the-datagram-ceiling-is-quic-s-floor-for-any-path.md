@@ -22,4 +22,4 @@ The ceiling is the smallest datagram every QUIC connection carries: the minimum 
 A floor that holds on every path needs no path MTU discovery to be right, so no datagram is ever cut or refused on a path that is merely small. Deriving the counts keeps one source; pinning the test to quinn turns a dependency's change in overhead into a failing test instead of dropped players.
 
 ## Consequences
-Raising the counts this way may exceed the downlink budget, which is a placeholder until it is set from a target connection (B-2A7BOWBMRMBGMAOP). A quinn upgrade that changes the overhead fails the pinning test.
+Raising the counts this way is judged against the downlink budget the owner set (D-CBCY4M2MH23FPM7A) and the told budget in content. A quinn upgrade that changes the overhead fails the pinning test.

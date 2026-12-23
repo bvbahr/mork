@@ -19,7 +19,7 @@ refs:
 # D-6UTZ2BJ7UOSJJHUM Build outcomes travel in a per-client Builds datagram repeated for a fixed count of ticks, with dropped and refused builds as spans
 
 ## Context
-A predicted build has to be resolved exactly. With two builds in flight, inferring an outcome from the Actors header's one applied and one refused sequence, or from the own actor's last build, is ambiguous. The Actors datagram has no byte to spare at 31 actors (L-LV4XWVD3MPHJB3NI). A stall can drop every build of a whole lead in one tick.
+A predicted build has to be resolved exactly. With two builds in flight, inferring an outcome from the Actors header's one applied and one refused sequence, or from the own actor's last build, is ambiguous. The Actors datagram, one a tick then, had no byte to spare at 31 actors (L-LV4XWVD3MPHJB3NI); the told wire's parts came later (D-PLHL4VJV6T22U665). A stall can drop every build of a whole lead in one tick.
 
 ## Decision
 The server tells each client what became of its builds, as that player's private state, in a datagram of its own. Each outcome is repeated for a fixed number of ticks set in code beside the datagram. A dropped or refused run of builds travels as one span.

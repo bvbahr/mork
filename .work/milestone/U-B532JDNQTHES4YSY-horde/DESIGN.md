@@ -48,8 +48,8 @@ A promise of every tick for every actor within 16 m has no bound: 128 zombies at
 1.1 Mbit/s in records alone. Zombie_1 hunts from 12 m, so a hunt makes exactly that crowd. The guarantee
 is therefore set by class:
 - **Own actor:** every tick.
-- **The K highest-priority others:** every tick. K is 16 by default, in content. Priority weighs nearness, being in front of the eye, and hunting this player.
-- **Every other told actor:** sent at least every 0.5 s, its maximum age.
+- **The K highest-priority others:** every tick. K is 16 by default, in content. Players near the client's player come first (D-PLHL4VJV6T22U665); then priority weighs nearness, being in front of the eye, and hunting this player.
+- **Every other told actor:** sent at least every 0.5 s, its maximum age. A near player or a close hunter may be told between those turns where a tick's bytes are left, which is promised to nobody (D-PLHL4VJV6T22U665).
 - **Overload**, when those deadlines do not fit the byte budget: the owner's call (PLAN.md, call 4) leaves the lowest-priority actors out of the told set, told as departures and counted, so no told actor ever ages past the maximum.
 
 The arithmetic uses records of 36 B and 30 Hz. The own actor plus 16 others every tick is about 18.4 kB/s. Each
