@@ -110,38 +110,38 @@ export const SCENES = {
   pit: () => ({
     trees: true,
     people: [idle(farmHand, 49.8, 187.0, -70, { from: -10.5 }), idle(scavenger, 51.6, 190.6, 200)],
-    shots: [['pit', 44.4, EYE, 189, 49.8, -10.4, 187], ['pit-over', 46.7, '+1.7', 184.9, 49.8, -11.2, 187.6]],
+    shots: [['pit', 46.1, EYE, 189.2, 50, -11, 186.9], ['pit-over', 46.7, '+1.7', 184.9, 49.8, -11.2, 187.6]],
   }),
   steps: () => ({
     trees: true,
     people: [walking(traveller, 38.75, 197.75, 0, 0.3, { still: true }), idle(utilityWorker, 36.6, 192.6, 60)],
-    shots: [['steps', 42.6, EYE, 190.6, 38.4, -6.6, 198.4], ['steps-near', 41.4, EYE, 196.4, 38.6, -7.0, 197.6]],
+    shots: [['steps', 40.6, EYE, 190.4, 38.5, -7.2, 198.4], ['steps-near', 41.4, EYE, 196.4, 38.6, -7.0, 197.6]],
   }),
   tunnel: () => ({
     trees: true,
-    people: [torch(61.9, 189.6, 176, { from: -11.5 }), idle(soldier, 63.8, 179.8, 200)],
+    people: [torch(61.9, 189.6, 176, { from: -11.5 }), idle(soldier, 60.4, 180, 160)],
     shots: [
-      ['tunnel-out', 59.8, EYE, 176.8, 61.9, -11.6, 182.6],
+      ['tunnel-out', 60.8, EYE, 176, 61.9, -11.7, 182.6],
       ['tunnel-in', 61.5, -10.95, 184.4, 61.9, -11.5, 194],
       ['tunnel-mouth', 61.9, -10.9, 193.6, 61.7, -11.4, 183],
     ],
   }),
   build: () => ({
     trees: true,
-    people: [idle(farmHand, 54.6, 209.4, 200), idle(scavenger, 69.4, 202.6, 60), idle(soldier, 72.4, 206.4, 100), idle(traveller, 73.6, 211.6, -30), idle(utilityWorker, 59.2, 212.6, -40)],
+    people: [idle(farmHand, 54.6, 209.4, 200), idle(scavenger, 69.4, 202.6, 60), idle(soldier, 72.4, 206.4, 100), idle(traveller, 74.4, 216.4, -60), idle(utilityWorker, 59.2, 212.6, -40)],
     shots: [
       ['wall-below', 50.8, EYE, 205.6, 56.4, -3.9, 211],
       ['wall-above', 61.8, EYE, 214.4, 55.6, -4.6, 210.6],
       ['floor-above', 62.8, EYE, 204.8, 69.8, -3.4, 202],
       ['floor-below', 76.2, EYE, 207.6, 69.2, -4.6, 202.4],
-      ['upright', 76, EYE, 211.6, 71.2, -8.9, 213.8, 55],
+      ['upright', 76.6, EYE, 211, 71.8, -9, 214.4, 60],
     ],
   }),
   cave: () => ({
     trees: true,
-    people: [torch(33.6, 206.4, 170, { from: -8 }), idle(traveller, 32.6, 194.4, 20), idle(soldier, 75.4, 220.4, -100)],
+    people: [torch(33.6, 206.4, 170, { from: -8 }), idle(traveller, 35.6, 196.4, -60), idle(soldier, 75.4, 220.4, -100)],
     shots: [
-      ['cave-mouth', 34.6, EYE, 188.6, 33.2, -7.2, 199],
+      ['cave-mouth', 35.4, EYE, 190.2, 33, -7.2, 199],
       ['cave-inside', 34.2, -8.2, 211, 33, -8.4, 197],
       ['overhang', 82.4, EYE, 217.6, 73.4, -12, 222],
     ],
@@ -153,7 +153,7 @@ export const SCENES = {
       ['corner-above', 75.7, -4.0, 176.7, 77.75, -4.9, 174.75, 40],
       ['corner-below', 80.2, -4.0, 176.7, 82.25, -5.1, 174.75, 40],
       ['corner-sliver', SLIVER[0] / 2 - 1.3, '+1.65', SLIVER[2] / 2 - 0.9, SLIVER[0] / 2, SLIVER[1] / 2, SLIVER[2] / 2 + 0.25, 40],
-      ['corner-skin', 98.4, EYE, 169.4, 102, -6.9, 171.6, 55],
+      ['corner-skin', 97.2, EYE, 169.6, 101.8, -7.2, 171.7, 45],
     ],
   }),
   walkable: () => ({
@@ -178,12 +178,20 @@ function walk() {
   const people = path.map(({ x, y, z, state }, i) => (state === 'walks'
     ? walking(traveller, x, z, 90, (i * WALK.step / stride % 1) * turn, { from: y + 0.7 })
     : idle(traveller, x - 0.12, z, 90, { from: y + 0.3 })));
-  const eased = (i, k) => { let sum = 0, n = 0; for (let j = Math.max(0, i - 9); j <= Math.min(path.length - 1, i + 9); j++) { sum += path[j][k]; n++; } return sum / n; };
-  const frames = path.slice(0, last + 14).map((_, i) => {
-    const [x, y, z] = ['x', 'y', 'z'].map((k) => eased(i, k));
-    return { only: [i, 1000], shots: [[`walk/${String(i).padStart(3, '0')}`, x - 1.6, y + 1.9, z - 5.2, x + 0.8, y + 0.8, z]] };
+  // The view goes along beside the walk, and swings behind it before the way down; it keeps over the ground.
+  const round = (values, i, by) => { const of = values.slice(Math.max(0, i - by), i + by + 1); return of.reduce((a, b) => a + b, 0) / of.length; };
+  const [xs, ys, zs] = ['x', 'y', 'z'].map((k) => path.map((p, i) => round(path.map((q) => q[k]), i, 9)));
+  const eyes = path.map((_, i) => {
+    const t = Math.min(Math.max((i - 62) / 40, 0), 1), turn = (100 + 95 * t * t * (3 - 2 * t)) / degrees;
+    return [xs[i] + 5 * Math.cos(turn), zs[i] - 5 * Math.sin(turn)];
   });
-  const row = [{ only: [6, 30], shots: [['walk-row', 56, EYE, 197.5, 63.5, '+0.6', 208.25], ['walk-row-down', 85, '+2.2', 199, 74, -8.5, 208.25]] }];
+  const under = floors('square', eyes.map(([x, z]) => [x, z, SKY]));
+  const heights = eyes.map((_, i) => Math.max(ys[i] + 1.9, under[i] + 1.4));
+  const frames = path.slice(0, last + 14).map((_, i) => ({
+    only: [i, 1000],
+    shots: [[`walk/${String(i).padStart(3, '0')}`, eyes[i][0], round(heights, i, 7), eyes[i][1], xs[i] + 0.5, ys[i] + 0.8, zs[i]]],
+  }));
+  const row = [{ only: [6, 30], shots: [['walk-row-up', 50, '+2.2', 203.6, 58, '+0.2', 208.4], ['walk-row-down', 85.6, '+2.6', 200.4, 74.6, -8.4, 208.25]] }];
   return { people, shots: [...frames, ...row], one: true };
 }
 const clipLength = (clip) => (clipLength[clip] ??= (() => {

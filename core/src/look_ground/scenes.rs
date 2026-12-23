@@ -151,7 +151,8 @@ pub fn lone(field: &Field) -> Option<(Place, Place)> {
     best.map(|(_, v, n)| (v, n))
 }
 
-/// The skin of a slope, one voxel thick and three by three wide, and all that is dug from under it and round it.
+/// The skin of a slope, one voxel thick and three by three wide, and all that is dug from under it and round it, out
+/// to the open on the slope's lower side.
 pub fn hanging(field: &Field) -> (Vec<Place>, Vec<Place>) {
     let (x0, z0) = (203, 342);
     let skin: Vec<Place> = (x0..x0 + 3)
@@ -161,7 +162,7 @@ pub fn hanging(field: &Field) -> (Vec<Place>, Vec<Place>) {
     let least = skin.iter().map(|v| v[1]).min().expect("nine voxels") - 3;
     let mut under = Vec::new();
     for y in (least..least + 12).rev() {
-        under.extend((x0 - 1..x0 + 4).flat_map(|x| (z0 - 1..z0 + 4).map(move |z| [x, y, z])));
+        under.extend((x0 - 6..x0 + 4).flat_map(|x| (z0 - 1..z0 + 4).map(move |z| [x, y, z])));
     }
     (skin, under)
 }

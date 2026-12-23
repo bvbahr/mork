@@ -209,6 +209,17 @@ pub fn ramped(world: &World, shape: &Shape) -> Ramped {
                 }
                 continue;
             }
+            // A slope that comes up to the block's whole edge hides its side.
+            let ends = match side {
+                [-1, 0, 0] => [2, 3],
+                [1, 0, 0] => [0, 1],
+                [0, 0, -1] => [1, 3],
+                _ => [0, 2],
+            };
+            let up = slopes.get(&add(beside, [0, -1, 0]));
+            if side[1] == 0 && up.is_some_and(|(r, _)| ends.iter().all(|&i| r[i] == ONE)) {
+                continue;
+            }
             let quad = face(v, side).0.map(|p| p.map(f64::from));
             let stuff = made_of.unwrap_or(1);
             let coat = if stuff > 1 { PLAIN } else { cut_coat(field, v, side) };
