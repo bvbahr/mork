@@ -38,12 +38,12 @@ Prediction then walks on a block the client has been told is gone, until the nex
 
 
 ## Next
-<!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
-     Rewrite it freely. A unit with open children keeps none: its present is its children. -->
+Merge task/late-digest (20ca6483) after task/late-edit: ancestry-in past late-edit's squash, CI, a counted merge; then harvest and close.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The review of 741de080: OPEN 2 (1 high, 1 medium), both real and mended at ab84bb4b and 20ca6483, each with its fault seen: a chunk told to differ by a whole hash stays behind until that hash, at the held version, is the held one, through a repair's install and its failure too; the random test's end asks for the last version. check, analysis and the suite pass (2174). Left as it is: a differing whole hash that folds the same, on a chunk not yet known to differ, is read until the next comparison.
+- The verification at 20ca6483: OPEN 1, rated high, judged by the lead as below medium. The unsafe read is closed; after a failed repair of a chunk whose hash folds like the server's, an older digest lets the client ask again but asks nothing itself, so the chunk waits for the server's next word of it. That is the wait every failed install has by design, and the word comes: the server's digests go round every chunk followed (server/src/sim.rs#next_digests), and a_chunk_known_to_differ_stays_so_through_a_failed_repair_of_a_like_fold asks at the next one. Prediction does not read the chunk meanwhile. Ready to merge after task/late-edit.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
