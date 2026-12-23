@@ -380,8 +380,8 @@ function serviceRifle() {
   const metal = stuff(0x43474a, { shift: 0.13, dirt: 0x77776f, soiled: () => 0.08 }), worn = stuff(0x84857f, { shift: 0.12 }), dark = stuff(0x2d2f30), olive = stuff(0x5c6147, { shift: 0.13, dirt: 0x84806a, soiled: () => 0.12 }), rag = stuff(0x8d7d5f, { shift: 0.18 }), black = hollow();
   // The receiver in two halves: the long upper, and the lower with the magazine's well.
   loft([cut(-0.044, 0.0165, 0.034, 0.070, 0.007), cut(0.218, 0.0195, 0.032, 0.073, 0.008)], STATIC, edged(metal, worn));
-  slab([[-0.042, 0.038], [-0.034, 0.014], [0.086, 0.012], [0.092, -0.002], [0.162, 0.002], [0.176, 0.038]], 0.0170, metal);
-  patch([0.0560, 0.126], [0.0085, 0.0290], 0.0190, black, true);
+  slab([[-0.042, 0.038], [-0.034, 0.014], [0.086, 0.012], [0.091, -0.003], [0.172, 0.002], [0.186, 0.038]], 0.0170, metal);
+  patch([0.0560, 0.131], [0.0085, 0.0310], 0.0190, black, true);
   // The fore-end: six-sided and long, slots down it.
   bar([[0.214, 0.052, 0.0285, 0.0240], [0.446, 0.052, 0.0265, 0.0220], [0.468, 0.052, 0.0195, 0.0170]], olive, { turn: 0 });
   for (const z of [0.256, 0.300, 0.344, 0.388]) patch([0.0640, z], [0.0040, 0.0130], (y) => (1 - (y - 0.052) / (1.732 * 0.0277)) * 0.0234, black);
@@ -393,18 +393,18 @@ function serviceRifle() {
   // The gas block, and the post of the front sight on it.
   slab([[0.490, 0.040], [0.520, 0.040], [0.520, 0.062], [0.512, 0.077], [0.490, 0.077]], 0.0105, metal);
   slab([[0.493, 0.076], [0.511, 0.076], [0.506, 0.098], [0.499, 0.098]], 0.0040, dark);
-  // The rail with its rear sight, the grip and the bent magazine.
+  // The rail with its rear sight, the grip and the bent magazine: 68 mm from front to back, for a round of 57.
   loft([cut(-0.034, 0.0095, 0.070, 0.079, 0.002), cut(0.206, 0.0095, 0.071, 0.080, 0.002)], STATIC, dark);
   slab([[-0.026, 0.078], [0.008, 0.078], [0.002, 0.094], [-0.004, 0.100], [-0.018, 0.100]], 0.0100, metal);
   slab([[-0.024, 0.018], [-0.020, 0.004], [-0.043, -0.066], [-0.040, -0.075], [-0.004, -0.080], [0.002, -0.070], [0.011, -0.030], [0.022, 0.016]], 0.0155, olive, { bevel: 0.005 });
-  const spine = [[0.126, 0.006]];
-  for (const lean of [5, 13, 21]) { const [z, y] = spine.at(-1), a = lean * Math.PI / 180; spine.push([z + Math.sin(a) * 0.053, y - Math.cos(a) * 0.053]); }
+  const spine = [[0.131, 0.006]];
+  for (const lean of [5, 13, 21]) { const [z, y] = spine.at(-1), a = lean * Math.PI / 180; spine.push([z + Math.sin(a) * 0.057, y - Math.cos(a) * 0.057]); }
   const side = (by) => spine.map(([z, y], i) => { const a = (1 + 8 * i) * Math.PI / 180; return [z + Math.cos(a) * by, y + Math.sin(a) * by]; });
-  slab([...side(-0.0285), ...side(0.0285).reverse()], 0.0120, dark, { bevel: 0.003, edge: worn });
+  slab([...side(-0.0340), ...side(0.0340).reverse()], 0.0125, dark, { bevel: 0.003, edge: worn });
   // A rib pressed down its flanks.
-  const [fore, aft] = [side(0.0065), side(-0.0065)], rib = stuff(0x454949, { shift: 0.1 });
+  const [fore, aft] = [side(0.0080), side(-0.0080)], rib = stuff(0x454949, { shift: 0.1 });
   for (let i = 0; i + 1 < spine.length; i++) for (const s of [1, -1]) {
-    const face = [fore[i], aft[i], aft[i + 1], fore[i + 1]].map(([z, y]) => [s * 0.0128, y, z]);
+    const face = [fore[i], aft[i], aft[i + 1], fore[i + 1]].map(([z, y]) => [s * 0.0133, y, z]);
     facet(s < 0 ? face : face.reverse(), STATIC, rib({ at: face[0] }));
   }
   guard([[0.018, 0.012], [0.026, -0.012], [0.037, -0.020], [0.071, -0.019], [0.086, 0.012]], [0.048, 0.012], metal);
