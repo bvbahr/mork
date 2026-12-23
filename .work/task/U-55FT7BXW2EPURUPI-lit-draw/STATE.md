@@ -40,10 +40,11 @@ perf. Before rung 6 judges its frame.
 
 
 ## Next
-PLAN.md: its one experiment on the reference machine first, then culling and, if needed, skipping the walk where the core proves it clear. A coder is on task/lit-draw.
+astra's review of 593f03bb; then main in, CI, counted merge with the named suite, harvest.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- task/lit-draw 593f03bb, on the reference machine (2676164b, the same but for a test): the actors' share with the beam on a near crowd 4.953 -> 3.770 and 3.772 of 4 ms (criterion 2); unlit night 3.608 -> 3.023, day 3.672 -> 3.184, 256 far off unchanged, the own beam 1.892 -> 0.750. The experiment (criterion 1): the beams' walk 0.973, culling 0.779, overdraw 0.464, all shading 1.090. A rig drew the same frame both ways, 691 frames with no differing pixel (criterion 3). The price: the main thread's frame 4.48 -> 5.44 ms at p99 with the beam, of 8. The bench is flat: culling alone leaves 4.12, and the walk is proved clear for 52 % of the zombies on 0.5 m steps and 33 % on 1 m steps, so uneven ground may still pass 4 ms.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
