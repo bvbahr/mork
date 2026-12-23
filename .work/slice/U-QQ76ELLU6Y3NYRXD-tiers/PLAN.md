@@ -2,7 +2,7 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the edge, was tried; what becomes of both is with the owner. Step 8 designed the reduced tier, and 8a to 8d build it: 8a and 8b are on main, and 8c is next. Step 7 is built on task/tiers-gates and under measurement; criterion 2 and the last gates wait for them.
+Steps 1, 2, 3, 3b, 4, 5 and 6 are on main, with 8a and 8b of the reduced tier that step 8 designed. 8c and 8d are built on task/tiers-walk and step 7 on task/tiers-gates. Then the horde's zombie stops routing (the owner, 2026-12-23, D-4CAVBY52XNUR55NB): DESIGN-straight.md is that design, reviewed, and its steps are 10 to 14 here. 4b and 5b, which were for routes, are dropped. Step 9, the last gates, comes after them all.
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
@@ -63,25 +63,19 @@ Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the e
       - its target leaves on the tick another player makes the only noise: it stands and hears nothing, and a noise on the next tick wakes it (a waking on the tick a target is let go);
       - its target makes a noise under a held sight: it stops at its reach from the noise's place, and the noise counts as heard and not as a target found again (the look's distance, a wrong counter);
       - its target makes a noise on the tick of a look that sees them: it hears nothing (ears asked beside a fresh sight).
-- [ ] 4b. **Over the edge** (2.2 in all). DESIGN.md, 8. Its first two parts any time; the rest after step 5.
-  - [counted, on task/tiers-edge] Count why hunters stay above their player, by DESIGN.md's four causes, with the figure of ticks stepped, grounded and over 1.5 m above the player, in the ignored hunt. It can merge.
-  - The throwaway experiment, never merged: drops to 7.5 m with their cost, on the 48 worlds against 3084bbd5. It goes on if cold ticks not hunted fall by 10 or more of 44, by more than twice the error, and nothing is worse by step 3's rule; it dies if they fall by under 5 or time without a heading fails that rule; between the two, the full 15.5 m is tried once.
-  - Lookups find the ground below a place in the air, a leap down. Test: a place 12 m up finds the floor under it.
-  - Leaps in the graph, at a limit of 0 in content. Tests: a field over columns is the field over whole graphs across two layers; an edit of a landing reaches its source; the sizing test counts the longer queue.
-  - Switched on for zombie_1, with the courses of DESIGN.md, 8, and the owner plays it.
+- [x] 4b. **Over the edge**: dropped. A zombie that walks straight goes over the edge by itself. Its count of why hunters stay above their player stays on task/tiers-edge, unmerged.
 - [x] 5. **Graphs by the column, and the budget** (1.5). DESIGN.md, 5. After step 3b, which alone brings most of the gain. `GRAPH_UNIT` is 16 and `nav_work_per_tick` 4,000, and 6,000 if step 7 leaves room (the owner, 2026-12-22, zombie-routes).
   - Done when: a field builds only the columns it asks for, a change marks only those it reaches, and the hunts are no worse and, at the pair the owner takes, served in time, by step 3's rules. The report's first route judges nothing here: it is when a hunter was given a slot, which may not cover it, on a server whose ticks follow the clock.
   - Tests, in the nav module: a whole field over columns built as it asks is the field over whole graphs, cell for cell, at budgets that cut a scan at every point of it, over steps and drops that cross a chunk's layers; after a few hundred edits, some reaching across chunks, a column read is the column built fresh; the sizing test counts the new tables with a saturated fixture, and the allocation test covers them.
   - In the sim's: a navigator that loses its player before it ever had a route, on ground with no graphs and at the shipped budget, reaches the place it remembers within the doorway course's bound, where a steerer does not (B-4OPG7C7TW2V3CIVT). Courses that count whole graphs count what they prove instead.
-- [ ] 5b. **What regions cost and bring** (0.6 for the prototype; what it plans is not sized). DESIGN.md, Regions. After step 5, whose graphs they stand on.
-  - Done when: a prototype has priced labels made and thrown out within the navigation budget, with the graphs they need, drops that go one way, and their memory; step 5's hunts and the burst have judged it; both open findings are resolved; and a review and the owner's word say whether they are built, and by what steps here.
+- [x] 5b. **What regions cost and bring**: priced (proto/tiers-regions, STATE.md's Evidence), not worth building, and dropped with the routes they were for.
 - [x] 6. **A mob steps where its own step's ground is held** (0.7). DESIGN.md, 6. A player sees this one: none freezes at 8 m once the ground has loaded.
   - Done when: wanted is position alone, ready is held ground, and the report counts mobs that wait apart from mobs not wanted, with the longest wait.
 - [ ] 7. **The first gates: R128's tick, and P256 with its burst** (1).
   - P256's placement is asserted as in step 3, and P256 is timed in no other.
-  - The burst is the roof phase's volume at its cadence, 4,096 edits at the tick's cap of the roof's laying desk, twice the content's `desk` cap and read from it (44 a tick now, 48 in the prototype's readings), laid across the routes held at that moment. It goes through the desk as every request does, queued ahead by a few callers that do not wait for one reply before the next request, so that the desk always has a tick's worth. Each tick reports edits attempted, changed and applied, how many crossed a held route, and rebuilds an edit caused apart from the others.
+  - The burst is the roof phase's volume at its cadence, 4,096 edits at the tick's cap of the roof's laying desk, twice the content's `desk` cap and read from it (44 a tick now, 48 in the prototype's readings), laid across the routes held at that moment. It goes through the desk as every request does, queued ahead by a few callers that do not wait for one reply before the next request, so that the desk always has a tick's worth. Each tick reports edits attempted, changed and applied, and the rebuilds an edit caused, while the kind still routes.
   - A control phase asks as today, a thread for each request in flight. A third edits in every tick. Both are reported and not judged.
-  - Done when: both hold 8 ms, and the run shows rebuilds that edits caused on routes in use. If the burst fails, DESIGN.md's kept hash is weighed first, never a budget that misses step 5's bar. If at 4,000 it leaves some 0.6 ms, it is run at 6,000 too.
+  - Done when: both hold 8 ms, every edit of the judged burst changes a voxel, and every tick tells all eight clients. What criterion 1 asks of the hunters (200 of them hunting, where each stands, some stopped by the new walls) comes with step 12, where they stop routing.
 - [x] 8. **The reduced tier's design** (0.5). DESIGN.md, 7. A prototype priced it; the bound of 1 ms is in doubt and goes to the reference machine in 8c.
 - [x] 8a. **A mob in the air comes down, whoever is near** (0.6). DESIGN.md, 7: the reader, the round and its allowance, falls. Needs no answer. The rounding of `slide`, which the prototype found, is mended on its own (U-3JP2J27SIURVISSZ).
   - Done when: a mob in the air whose box is not ready falls over the world's own ground, within the round, and stays the reduced tier's until it lands; a kind whose fall cannot move is refused at load; the report counts reads and falls. Mobs that stand still stand.
@@ -94,7 +88,12 @@ Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the e
   - Tests: on open ground, among edits, in buildings and caves, and across chunk edges, each place overlaps nothing and rests on something by reads that keep nothing; a slit, a cut corner and a wall between two places are not passed; a drop of two voxels ends the way and a ledge of one is climbed, never two in a tick; a kind with a step height of 0 walks; pauses and giving up last the ticks they say in a stretched round; an edit ends a way under it, in the room a climb needs, above a ladder's top, in a column between the box's corners, and under a mob whose last turn was stopped by a wall; falls, turns and touched mobs more than a tick serves wait no longer than a round; thirty times over the reach and back it has one owner each tick; a target that leaves in the middle of a way ends it; a new mob in a slot, and one restored, have no way; a kind too large stands; and `sim.rs#the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do` gets a far wanderer, a faller and an edit across a way.
 - [ ] 8d. **Edges in the reduced tier** (0.3). DESIGN.md, 7. With 8c, whose tests change with it: a drop ends no way. The owner, 2026-12-23: "zombies ain't smart->they should autonomously walk over edges and just beam straight towards their pray". So a hunter goes over any edge, and a wanderer's way may lead over one too.
   - Tests: a hunter and a wanderer that step off land where a full step lands them; one stopped by a parapet stands and forgets.
-- [ ] 9. **The last gates: L512, and R256 concentrated and spread** (0.8). After what step 8 plans, since reduced turns cost the tick and moving mobs cost the downlink.
+- [ ] 10. **Where each hunter stands** (0.4). DESIGN-straight.md, step 1. After 7.
+- [ ] 11. **Spacing on its own** (0.4). DESIGN-straight.md, step 2.
+- [ ] 12. **Routes off for zombie_1** (0.9; 1.2 with the door rule). DESIGN-straight.md, step 3. P256 runs on the candidate on the reference machine before it merges, and the owner plays it.
+- [ ] 13. **Far hunters slide** (0.4). DESIGN-straight.md, step 4. After 8c and 8d.
+- [ ] 14. **The other runs** (0.3). DESIGN-straight.md, step 5.
+- [ ] 9. **The last gates: L512, and R256 concentrated and spread** (0.8). After 8d and 14, since reduced turns cost the tick, moving mobs cost the downlink, and zombies that walk straight end up elsewhere.
   - L512 has 528 actor slots. Each site's bounds and the 128 in any interest are asserted; the run shows that reduced mobs took turns and moved, beside promotions moved and held back.
   - R256 is 248 mobs and eight players: concentrated, all of them within 16 m of A and the seven others in A's interest; spread, cell by cell, with the evenness of the placement judged, which `support/world.rs` leaves out today.
   - The milestone's stress, four close groups, is run at the final budget and recorded, not judged, unless the owner makes it a gate.
@@ -103,13 +102,13 @@ Steps 1, 2, 3, 3b, 4, 5 and 6 are on main. 5b priced regions, and 4b, over the e
 `scenario-world` after steps 2 and 5, and for steps 7 and 9. After 2 and 5 it shows what the prototypes said, by R128 alone; a step that pays less than half of what DESIGN.md's figures promise stops the plan for a look, not a retuning.
 
 ## Children
-None planned. Steps 5 and 4b's graph work both touch navigation and follow each other.
+None planned.
 
 ## Verification
 A gate on the tick's CPU is the standing histogram's p99, which reads the upper bound of its bucket, over 1,000 ticks or more, beside the scenario's standing gates on missed ticks and loads that overrun. The downlink's gate is the one the scenario has: the busiest client's bytes over the phase's wall time, once it has settled.
-- **Criterion 1, the tick:** step 7's run for R128 concentrated and P256 with its burst, step 9's for L512 and both again.
+- **Criterion 1, the tick:** step 7's run for R128 concentrated and P256 with its burst, step 12's for P256 with zombies that walk straight and where they stand, step 9's for L512 and all again.
 - **Criterion 2, the reduced tier:** open until 8a to 8c are built; then 8b's tests for the three grounds, 8c's for walking and the changes of tier, and step 9's counts.
-- **Criterion 3, position, tick and id only:** the tests of steps 4 and 6, and later step 8's; `server/src/sim.rs#the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do`, extended in step 6 with a mob that waits for its ground and one that crosses; `server/tests/allocation.rs#steady_ticks_allocate_nothing_on_the_sim_and_generation_threads`. When a wanted mob's ground arrives is the residency's, as today, and replays with it. Its regions stand as the owner wrote them, and step 5b prices them before any is built.
+- **Criterion 3, position, tick and id only:** the tests of steps 4 and 6, and later step 8's; `server/src/sim.rs#the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do`, extended in step 6 with a mob that waits for its ground and one that crosses; `server/tests/allocation.rs#steady_ticks_allocate_nothing_on_the_sim_and_generation_threads`. When a wanted mob's ground arrives is the residency's, as today, and replays with it.
 - **Criterion 4, the downlink:** step 9's run, R256 both ways, the busiest client at 500 kbit/s or less.
-- **How it plays:** the owner on the demo servers after steps 3b, 4, 6 and 4b.
+- **How it plays:** the owner on the demo servers after steps 3b, 4, 6, 8d and 12.
 - **B-IZCKTFB64LTVZQRD** closes on step 1's report with hunt32 and hunt128 inside the budget after step 5, or what is left of either attributed to a stage.

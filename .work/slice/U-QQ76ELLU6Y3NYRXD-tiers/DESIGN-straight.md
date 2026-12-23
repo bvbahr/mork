@@ -1,0 +1,179 @@
+# The horde's zombie walks straight
+
+A step of slice/tiers. Read against task/tiers-walk e1195fcf and task/tiers-gates 945c2969. Nothing was built or run for it. "Estimate" marks a figure nobody has measured. Sizes are in the slice's own unit (PLAN.md).
+
+The owner's word (D-4CAVBY52XNUR55NB): zombie_1 finds no routes. It walks straight at what has its attention, slides off what blocks it and will bash. Route finding stays in the code for other enemies, and costs nothing while none uses it.
+
+## What is true already
+- A kind finds routes when its content has a `navigation` entry. Without one it walks straight; `Sim::step_mob` also falls back to that whenever it has no route. The walk, giving up and the last place seen or heard need no new code.
+- With no routing kind, `Routes` is not made at all.
+- **The catch:** the pack's spreading lives inside `Routes` and in the same content entry. Taking `navigation` away from zombie_1 would also let a horde collapse into one spot.
+
+## Design
+
+### 1. The choice, in content
+- **`navigation`** on the actor kind, as now. Absent means straight. It needs `hunt`, and a set with a routing kind must state `capacity.nav_fields`, `capacity.nav_field_box` and `world.nav_work_per_tick`, or it is refused at load.
+- **`spacing`**, new, needs `hunt`: `separation_m`, `separation_weight` and `separation_candidates` move here. `squeeze_cells` stays in `navigation`.
+- **`hunt`** gains `stuck_m` and `stuck_s`, required (section 5). zombie_1 starts at 0.15 m and 0.5 s. Refused at load: `stuck_s` under a tick or not under `give_up_s`; `stuck_m` not above zero, or not under what the kind walks in `stuck_s`.
+- zombie_1's `hunt.give_up_s` goes from 5 to 60 in step 3, before P256 runs, for the owner to tune ("i think we might tune the 5 seconds memory to a higher value, like 60 seconds"). The runs report how many hunters stand at an empty place, which grows with it.
+- zombie_1 loses `navigation` and gets `spacing` with today's numbers. The base set drops its three navigation sizes, so a mod that adds a routing enemy is told at load what to state.
+
+With no routing kind loaded the server makes no graphs, fields, queues or follower tables, spends no navigation budget, and an edit marks nothing for rebuilding. Only the spacing table is left: 15,056 B for 264 actors.
+
+### 2. What a hunter does each tick near a player
+
+| It has | It walks to | It stops |
+|---|---|---|
+| a player in sight | the place its last look or noise gave | within its reach of that place, 1.5 m |
+| a player it lost | the place it last saw or heard them | within 0.25 m across, and forgets when its memory runs out |
+| a noise that woke it | where the noise was made | the same |
+
+All as today. Then spacing pushes it, the jump rule is asked, and the shared `movement::step` moves it. The jump rule does not change (D-ZJUQEWFEX5COOMCE); zombie_1 jumps some 0.65 m, so it never gets up two whole blocks.
+
+**What the ground does to it.** Each row is a course. The hunter starts at (0, 0) on level ground and heads for a goal it goes on knowing; the wall's near face is at x = 3 m, and it is one block thick and four high unless said. Its body is 0.7 m wide, so it stands at x = 2.65 when it touches the wall. Places are across, in metres.
+
+| Course | Goal | Clearance | Where it ends |
+|---|---|---|---|
+| Closed wall, at a slant | (6, 4) | none | Slides, slower as it nears; stands at the wall within 0.15 of z = 4 |
+| Closed wall, head on | (6, 0) | none | (2.65, 0), facing the goal: it stands and presses (the owner) |
+| Wall that ends at z = 2.5 | (6, 4) | open beyond | Slides off the corner and arrives |
+| The same wall | (6, 0) | open beyond | (2.65, 0): it does not look for the end |
+| Inner corner, second wall at z = 2 | (6, 4) | none | (2.65, 1.65) |
+| Door, middle at z = 2 | (6, 2.5) | 1 m, so 0.3 for its centre | Slides into it, passes, arrives |
+| The same door from (2.5, 0), goal far to the side | (4.5, 6) | the same | Touches the far jamb, which stops only its sideways walk; passes, arrives |
+| Door, middle at z = −2 | (6, 2) | the same | At the wall within 0.15 of z = 2: the door was not on its way |
+| Slit, 0.5 m, at z = 2 | (6, 2.5) | under its body | At the wall, as if closed |
+| Ladder standing free in its way | (6, 0) | open | Walks through, arrives |
+| Ladder on the closed wall | (6, 0) | none | (2.65, 0), never higher |
+| Off an edge above a ladder's top | below the edge | open | May land on the ladder's top; walks off it and arrives |
+| Ledge of one block | (6, 0) | 2.3 m above the ground | Up on it, arrives. With less room: as a wall |
+| Corner of a one-block ledge, diagonally | (6, 6) | the same | Up on it, arrives |
+| Ledge of two blocks | (6, 0) | open | (2.65, 0) |
+| Edge with a 3 m drop | below, at (6, 0) | open | Falls, walks on, arrives |
+| Pit 2 m wide and 1 m deep | (8, 0) | open | In the pit, against its far side |
+
+### 3. The same mind far away
+The reduced tier already walks straight, forgets by the same count and goes over edges. But a far hunter stops as soon as either axis is blocked, where a near one slides. So a hunter's piece keeps the axis that is free, and its way ends only when neither moves it. A wanderer's leg still ends at a wall.
+
+**Both tiers run section 2's courses and end within 0.15 m of each other,** each heading for the same remembered place of a player it no longer sees, with memory enough to get there. Arriving at a player in sight is a course of its own, held to each tier's own stopping distance. These differences on the way are allowed, and no others:
+- a far hunter is not pushed by its pack, and takes up its pace at once;
+- it walks to within 0.25 m of its place even where a near one stops at its reach;
+- after a climb along x it leaves z to the next tick;
+- it follows ground that drops by up to its step height, where a near one falls;
+- it answers an edit or a new turn only when it is served.
+
+**On a change of tier** the target, its place and its count of unseen ticks stay as they are. Section 5's sample starts anew, in both directions.
+
+### 4. Spreading
+The spacing table moves out of `Routes` to the sim and exists when any kind has `spacing`. The push itself is unchanged.
+
+The owner's spacing criterion stays, and a straight pack is held to it as a routing one is: outside the door's zone no pair is nearer than 0.5 m on more than a tenth of its ticks, nor after both have left the zone, and a push is left out only within the zone.
+
+**The doubt is the door itself.** D-RKBGQLEFAYO4LGIZ found that the push can cancel the walk in a one-lane passage, and relaxes it for a hunter whose route goes there. A straight hunter has no route to say so. A course decides: eight straight hunters, the door on their way. One alone must meet the arrival bound of `sim/pack.rs` first. If any of the eight then misses it, one rule is added: a hunter that is stopped and pushed looks along the wall in front of it, and if a one-lane opening its body fits is within 1 m, it moves by its wish alone. That is inside the agreed zone, which reaches 2 m. Along an unbroken wall the push always stays.
+
+### 5. Where each hunter stands
+One definition, used for counting here and to start bashing in the next slice.
+
+**The sample.** Each hunter keeps a place and a tick. Whenever it is `stuck_m` or more from that place, across, the sample becomes here and now. It is *stuck* once the sample is `stuck_s` old. The sample also starts anew with a new target, on landing, and on a change of tier.
+
+**An obstruction** is read from the held blocks in the tick it is used, never kept:
+- the solid blocks its body would enter within one block along an axis its step was stopped on in this tick; or
+- for a hunter within reach of a player in sight, the first solid block on the line from the middle of its body to the same height over **the remembered place**.
+
+**The states,** asked after its step. The first that fits is the one:
+
+| | State | When |
+|---|---|---|
+| 1 | in the air | not on the ground |
+| 2 | under or over its place | within 0.25 m of it across, and more than its step height above or below it |
+| 3 | at a player | within reach of the remembered place of a player in sight, no obstruction |
+| 4 | at an empty place | within 0.25 m of where it last saw or heard one it no longer sees |
+| 5 | blocked | stuck, with an obstruction |
+| 6 | held by its pack | stuck, with none |
+| 7 | on its way | the rest |
+
+Far hunters and mobs without a target are counted apart. It costs 16 B a mob and, for hunters at reach or stuck, a few block reads a tick (estimate: under 0.05 ms for 256).
+
+## What becomes of the tests and scenarios
+
+| Today | Becomes |
+|---|---|
+| Module courses with `mork.test` kinds in `server/src/sim/` and `server/src/nav/` | Stay, and keep the route code tested. The straight pack gets a kind of its own, `spaced_steerer`, which does not hear; `steerer` stays without spacing, as `sim/pack.rs`'s control |
+| `nav/tests.rs`, `nav/tests/doorway.rs`, which take zombie_1's route numbers | Take them from `mork.test:navigator` |
+| Content tests that pin zombie_1's `navigation` | Pin its absence and its `spacing` |
+| The hunter's lookup, `navigating_kind()` | **Two lookups side by side.** `navigating_kind()` stays for what needs routes, the allocation test's route exercises among them. A new `straight_kind()` finds the one kind that hunts, hears, sees less than all round and has no `navigation`: zombie_1 in the base set, `steerer` in the test set. The scenarios change over in step 3, with the content |
+| The 48 worlds' hunts (`hunt_floor.rs`, run by hand) | Two: the routing hunt on a new content set `routing` (the base set, with today's `navigation` for zombie_1 and the three sizes), and a straight hunt that reports section 5's states. The second says how often our worlds stop a zombie for good, which nobody knows yet |
+| `hunt`, hunt32, hunt128, R128, R256 | Same placement and gates, with `straight_kind()`. Route figures go, states come |
+| P256 | Below |
+
+**The route code stays measured:** a group `routes`, run alone on the `routing` set, runs hunt32 with `navigating_kind()` and today's route figures. Reported, not judged, and only when a change touches `server/src/nav`.
+
+**P256.** Placement, burst volume and cadence stay. The checks on route rebuilds and crossed routes go. Three windows are compared: the 150 ticks before the burst, the ticks with edits (some 93), and the rest of the 1,000.
+- In every tick the states, the far hunters and those without a target add up to 256.
+- In each window at least 200 hunt on average (the owner agreed). If a trial run gives fewer, the workload is mended or the owner asked, before the judged run.
+- After the burst, once the desk is idle, every hunter's state and obstruction is read every 100 ticks. At least 32 different hunters (a proposal) are blocked by a voxel **the burst itself laid**. A wall that stops nobody counts for nothing.
+- Some hunters are at a player (state 3). Those at an empty place are reported apart.
+
+## What the owner will see
+- Zombies no longer walk round a building to its door. They come at the wall nearest you and spread out along it.
+- They come off roofs and cliffs after you.
+- **Until bashing is in, any closed wall, a two-block ledge or a pit stops them for good.**
+
+**How to judge it,** on the demo servers:
+1. `demo-doorway`: stand inside in line with the door, then to one side of it. The zombie comes in the first time and stands at the wall the second.
+2. `demo-pack`: eight at the door. Do they come through, and do they look like a crowd or a clump?
+3. `demo-horde`: walk away over rough ground and off a cliff. Then lay a wall one block high, and another two high.
+4. Hide and keep still. They come to where you were and give up when their memory runs out, tried at 60 s.
+
+## Criteria
+1. zombie_1 has no `navigation`. A server on the base set has no navigation tables, and its navigation figures are zero after a hunt with edits.
+2. Every course of section 2 ends as its row says, in both tiers, with no differences but section 3's.
+3. Eight straight hunters pass a door within the arrival bound and meet the spacing criterion outside the zone and after the door.
+4. P256 with its burst holds the tick's CPU at 8 ms p99 on the reference machine and passes its checks; hunt32, hunt128 and R128 hold 8 ms.
+5. Every routing course passes unchanged.
+6. The owner has played the four demos.
+
+## Steps
+Each one merges and leaves the game playable.
+
+1. **States** (0.4). Section 5, its two content values, `straight_kind()` beside the old lookup, which nothing uses yet. No behaviour changes. Needs task/tiers-gates merged.
+2. **Spacing on its own** (0.4). Content entry, table, validation, sizing, and the separation counters with the assertions on them. zombie_1 still routes.
+3. **Routes off for zombie_1** (0.9; 1.2 if the door rule is needed). Content, the `routing` set, the scenarios' lookup, the courses, P256's checks. **P256 runs on this candidate on the reference machine before it merges;** if it misses 8 ms, the step stops there and goes to the lead with the stages. The owner plays it. `mise run suite-named`.
+4. **Far hunters slide** (0.4). After 8c and 8d, whose code it changes.
+5. **The other runs** (0.3). hunt32, hunt128 and R128 on the reference machine, P256 again with step 4 in, and the straight hunt on 48 worlds. L512 and R256 stay in the slice's step 9.
+
+2.4 in all, 2.7 with the door rule (estimates; the first version said 1.9). With this, 4b (over the edge) and 5b (regions) close as dropped, and step 7's gate is replaced.
+
+## Tests, and the fault each catches
+All are module tests; none starts a server.
+
+| Test | Fault |
+|---|---|
+| A sim on the base set, after a hunt with edits, has no `Routes`, and the sizing gives navigation 0 bytes | Route work paid for by nobody |
+| `spacing` without `hunt`; a routing kind without the sizes; each bound of `stuck_m` and `stuck_s`: refused by name | Content that is silently ignored |
+| Routing packs stand in the same places, tick for tick, before and after step 2 | The move changed the push |
+| Section 2's courses in both tiers, a routing hunter as control at the door that is not on the way | A slide that sticks, climbs or skips; tiers that disagree |
+| A straight pack at the door, with `sim/pack.rs`'s checks; the same pack along an unbroken wall | A pack held in the frame, or one that collapses at a wall or after the door |
+| A far wanderer at a slanted wall ends its leg | The slide leaked into wandering |
+| Over the reach and back while sliding: target, place and unseen count carry on, the sample starts anew | A change of tier shows as a change of mind, or as being stuck |
+| One hunter in each state, and each boundary between two that could both fit: in the air at a wall, moving within reach behind glass, at reach with the glass just removed, a player gone from behind the glass | Double counts, stale blocks, a hunter that knows more than it saw |
+
+## Risks
+- **Whether the tick fits is unknown until step 3's run.** P256's burst takes 9.2 to 9.9 ms today. Route work goes, but packs pressed on one wall read more neighbours, and percentiles of parts do not subtract.
+- **Hunters end up elsewhere.** They gather at walls and below cliffs, so hunt figures from before and after do not compare.
+- **Old saves are refused,** in steps 1 to 3: they change the content types a save is checked against. The demo servers need fresh data folders each time.
+- **Far hunters read more at walls.** The 500 reads a tick still bound the cost; the wait for a turn may grow, and L512 shows it.
+- **Between this and bashing the horde is weak against any house.** The owner chose that order.
+
+## Decisions this amends
+- **D-RKBGQLEFAYO4LGIZ:** spacing gets its own entry. Its rule by routes stays for routing kinds; if the door rule is needed, a straight hunter gets one of its own inside the same zone.
+- **D-T5XZ24HUDQ6WR2KP:** it still says deadvox's enemies "use the shared flow field". D-4CAVBY52XNUR55NB replaced that without naming it.
+- **D-SAINYWY2CZTTDPCV:** `spacing` joins the entries by which a kind selects its mechanisms.
+
+No cornerstone is touched.
+
+## The owner's answers, 2026-12-23 (sheet drive-calls/2026-12-23-walk-and-bash)
+1. A flat wall with the player right opposite: it stands and presses against it.
+2. The slice's goals follow: in goal 1 the part on P256 becomes "P256's pursuit holds it with its edit burst laying walls in the hunters' way; at least 200 of the 256 hunt on average before, during and after the burst, the run says where every one of them stands, and some are stopped by the walls just laid". In goal 3 regions are struck out.
+
+**The lead's to choose:** the entry names, the 32 hunters stopped by the burst, and that the base set drops its navigation sizes.

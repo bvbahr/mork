@@ -44,10 +44,11 @@ suite run on task/tiers-gates that way (PermissionDenied at machine.rs:327).
 
 
 ## Next
-A coder writes it on task/test-folders; then a review, and the merge in turn.
+A review of task/test-folders (ffc629f3), CI, and the merge in turn, which is after overarching review 87. agent2's session ended before the review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Built in ffc629f3: check and analysis pass, and the suite on its second run (2205 passed, 22 skipped, gpc21; /scratch/agent2/mork/test-folders). The run before it stopped as void, other processes having used the build host's CPU. The folder the coder seems to have given a run as its temp folder (U-V2BBG5SVX445GQSD-tmp there) is empty after it; the review checks that this is what it shows.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
