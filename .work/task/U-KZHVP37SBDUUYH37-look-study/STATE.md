@@ -55,6 +55,8 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 ## Next
 The look is chosen: faceted shapes, with warm, halfway and cold as states of one ambience (D-CY5FH4CY3BX7P2ZV, amended). The owner said yes to all four groups of round three's sheet `look-things` (2026-12-23): clothes and packs, tools and weapons, buildings, the 1980s 4x4. The models are modules in `client/look/` on task/look-study (`gear`, `arms`, `buildings`, `vehicle`, stood together by `yard`), drawn by the real client on a clearing made nearly level.
+All of it can be played from a checkout of task/look-ground (f7287379): `mise run build`, then `client/look/play.sh`, which lists what it can show. The owner asked for that on 2026-12-23 and has the commands.
+
 1. The ground has left this task: the facets are the real ground, far hills too (D-BBQJOQ6UQIO44Q34), and the car has been driven over them. What comes next is slice/faceted-ground's (U-4BNMJ2AID7YTGCND), whose first step is a body's box; how maps are laid out, with their roads, is task/map-design's (U-B3DYJFH5EUPAZBQV); ground left hanging has its slice (U-NKRKKR4ZQKDC7326).
 2. A decision on what the models are built from, and how a building's blocks get the finish shown, which the study faked by drawing each building as one model.
 3. The cost of the chosen look with its models on the reference machine: round three's were never timed. Ask mork-lead-2 first; measured runs are on the performance governor.
