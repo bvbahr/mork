@@ -809,8 +809,7 @@ static void sum_runs(const MorkTerrain *terrain, FacetRuns *runs)
         FacetRun *run = &runs->runs[face->slot / MORK_RUN_QUADS];
         int group = group_of(terrain, face);
         run->natural = (!run->known || run->natural) && group != BUILT_FACES;
-        run->even = (!run->known || run->even) && group <= DARK_FACES;
-        run->mixed = run->mixed || (run->known && run->dark != (group == DARK_FACES));
+        run->even = !run->known ? group <= DARK_FACES : run->even && run->dark == (group == DARK_FACES);
         run->dark = (!run->known || run->dark) && group == DARK_FACES;
         run->known = true;
         for (int t = 0; t < 2; t++) {

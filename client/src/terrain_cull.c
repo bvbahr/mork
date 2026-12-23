@@ -145,8 +145,8 @@ static bool run_may_see(const FacetRun *run, const float eye[3])
     return reach + 0.0005f * length + 0.01f > run->depth;
 }
 
-/* Whether a light or a shadow of `stirs` may fall in the box from `low` to `high`. They are those of the frame
-   before, so each reaches a little farther. */
+/* Whether a light or a shadow of `stirs` may fall in the box from `low` to `high`: each reaches a little farther
+   than it lights or darkens, as a shadow has its breadth. */
 static bool stirred(const TerrainStirs *stirs, const float low[3], const float high[3])
 {
     constexpr float MORE = 2;
@@ -230,7 +230,7 @@ static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen,
                     if (facets->even && facets->dark && !stirs) {
                         cull->dark_runs[cull->dark_count++] = number | TERRAIN_RUN_DARK;
                     } else if (facets->even && !stirs) {
-                        cull->even_runs[cull->even_count++] = number | (facets->mixed ? TERRAIN_RUN_MIXED : 0);
+                        cull->even_runs[cull->even_count++] = number;
                     } else if (facets->natural) {
                         cull->natural_runs[cull->natural_count++] = number;
                     } else {

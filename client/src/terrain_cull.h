@@ -11,8 +11,6 @@
 constexpr uint32_t TERRAIN_RUN_AS_MESHED = 1u << 31;
 /* And that no light reaches it. */
 constexpr uint32_t TERRAIN_RUN_DARK = 1u << 30;
-/* And on one whose quads are some in the open and some in the dark. */
-constexpr uint32_t TERRAIN_RUN_MIXED = 1u << 29;
 
 /* The terrain's cull: the client's copy of the live pages by sector and of every page's header, as
    last taken from the core, and the runs of them a camera may see, nearest first. Plain

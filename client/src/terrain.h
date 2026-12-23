@@ -115,8 +115,8 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
    it is tall, which a shot checks: terrain culled for another camera goes missing from the picture. */
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect);
 
-/* Once a frame: what the next frame's cull takes for lit or shaded by more than the sky, from the carried lights
-   and the beams this one lists and the look study's figures. */
+/* Before the frame's cull: what it takes for lit or shaded by more than the sky, from the carried lights and the
+   beams the frame's camera sees and the look study's figures. */
 void terrain_stirred(TerrainRenderer *renderer, const CarriedUniforms *seen, const BeamUniforms *beamed);
 
 /* Inside the world's pass: the pages last culled, under the frame's sky, lit by the carried lights

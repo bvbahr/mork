@@ -727,7 +727,7 @@ static float world_aspect(void)
    carried lights while a session holds them, the terrain seen from this frame's camera, then the
    actors'. The terrain step is timed whole, as its budget holds it, and its pages and its cull
    apart, so a run names which of them a step over its budget spent on. */
-static bool upload_world(MorkCore *core)
+static bool upload_world(MorkCore *core, const MorkView *view)
 {
     gpu_span_begin(GPU_SPAN_UPLOAD);
     bool uploaded = true;
@@ -739,6 +739,14 @@ static bool upload_world(MorkCore *core)
         uploaded = uploaded && carried_upload(&app.carried, &app.beams, core);
     }
     CpuScope cull = cpu_scope_begin();
+    if (look_on()) {
+        /* Before the cull, which sorts the ground by the lights and the shadows this frame's camera sees. */
+        SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
+        look_frame(&app.camera, &sky);
+        CarriedUniforms carried = carried_seen(&app.carried, &app.camera, world_aspect());
+        BeamUniforms beams = beams_seen(&app.beams, &app.camera, world_aspect());
+        terrain_stirred(&app.terrain, &carried, &beams);
+    }
     terrain_cull(&app.terrain, &app.camera, world_aspect());
     cpu_scope_end(core, MorkTiming_TerrainCull, cull);
     cpu_scope_end(core, MorkTiming_TerrainUpload, terrain);
@@ -760,13 +768,11 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
     CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
-    look_frame(&app.camera, &sky);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     look_draw_figures(&app.camera, aspect, &sky, &app.terrain.light.fog, &app.terrain.light.curve);
     if (!look_has(LOOK_ACTOR)) {
         actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     }
-    terrain_stirred(&app.terrain, &carried, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
     terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_end(GPU_SPAN_TERRAIN);
@@ -1460,7 +1466,7 @@ static void frame(void)
         look_shot_due();
     }
     bool draws = app.world && !look_lab_idle();
-    if (draws && !upload_world(core)) {
+    if (draws && !upload_world(core, view)) {
         app.core_failed = true;
         sapp_request_quit();
     }
