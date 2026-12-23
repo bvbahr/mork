@@ -18,7 +18,8 @@ use std::time::Instant;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, judge};
 use mork_core::content::{
-    HuntTable, LightContent, LightShape, MAX_PLAYERS, MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
+    HuntTable, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS, MORK_MAX_ACTOR_KINDS, MorkHabitus,
+    MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds, stepping_mode,
@@ -520,12 +521,15 @@ pub(crate) struct Sim {
     laps: Laps,
 }
 
-/// How many inputs a player's queue holds: one for every tick from now to the end of the lead
-/// window, and the one overdue input that stands for all the others, which are replaced by it as
-/// they come or folded into it while the player is stalled. An overdue input that carries a build
-/// keeps its place instead (`Pilot::receive`), and one that finds the queue full is refused.
-fn input_room(content: &ServerConfig) -> usize {
-    content.players.input_lead_ticks as usize + 2
+/// How many inputs a player's queue holds: what a client can owe at once, when a link that held its inputs lets
+/// them all through. Overdue, an input that carries a build keeps its place (`Pilot::receive`), and there is room
+/// for the `MAX_PREDICTED_BUILDS` a client can predict at once. The walks between two of them fold into the later
+/// one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick from
+/// now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes, so
+/// it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full is
+/// refused.
+pub(crate) fn input_room(lead_ticks: u32) -> usize {
+    MAX_PREDICTED_BUILDS as usize + lead_ticks as usize + 2
 }
 
 const _: () = assert!(MAX_HEIGHTS_BYTES <= MAX_ENCODED_BYTES, "an answer slot's buffer holds a column's heights");
@@ -549,7 +553,7 @@ impl Sim {
         let ServerOptions { content, blocks, habitus_table: habitus, worldgen, spawn_kit, .. } = options;
         let (worldgen, spawn_kit) = (*worldgen, *spawn_kit);
         let most = Follows::of(content);
-        let input_room = input_room(content);
+        let input_room = input_room(content.players.input_lead_ticks);
         let world = &content.world;
         let edited = world.max_edited_chunks as usize;
         let longest_run = blocks.blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
@@ -607,7 +611,8 @@ impl Sim {
     /// The heap a sim made for `content` and kits of `kit_slots` holds, besides the struct itself,
     /// which lives in the block's owner.
     pub(crate) fn heap_bytes(content: &ServerConfig, kit_slots: usize, navigation: Option<&Plan>) -> usize {
-        content.capacity.players as usize * Client::bytes(Follows::of(content), input_room(content))
+        content.capacity.players as usize
+            * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
@@ -1847,8 +1852,9 @@ impl Sim {
         let mut popped = false;
         while let Some(input) = lane.inputs.pop() {
             popped = true;
+            let builds = input.build.is_some();
             match self.clients[seat].pilot.receive(input, tick, lead) {
-                Received::Refused => shared.stats.input_refused(),
+                Received::Refused => shared.stats.input_refused(builds),
                 Received::Late => shared.stats.input_late(),
                 Received::Waiting | Received::Repeat | Received::Superseded => {}
             }
@@ -5125,8 +5131,10 @@ mod tests {
             mode: None,
         };
         let too_far = 1 + u64::from(options.content.players.input_lead_ticks) + 10;
-        // Two due builds (dropped by stall before residency holds) and two past the lead (refused on receipt).
-        for input in [breaking(1, 1), breaking(2, 1), breaking(3, too_far), breaking(4, too_far + 1)] {
+        // Two due builds (dropped by stall before residency holds), and past the lead (refused on receipt) two builds
+        // and a walk.
+        let walking = Input { build: None, ..breaking(5, too_far + 2) };
+        for input in [breaking(1, 1), breaking(2, 1), breaking(3, too_far), breaking(4, too_far + 1), walking] {
             assert!(shared.lanes[0].inputs.push(input));
         }
         sim.run_tick(&shared, 1);
@@ -5135,7 +5143,8 @@ mod tests {
             Some(vec![BuildOutcome::Refused { first: 3, last: 4 }, BuildOutcome::Dropped { first: 1, last: 2 }])
         );
         let counted = sim_stats(&shared);
-        assert_eq!((counted.builds_stalled, counted.inputs_refused), (2, 2));
+        assert_eq!((counted.builds_stalled, counted.builds_refused, counted.inputs_refused), (2, 2, 3));
+        assert_eq!(counted.builds_ignored(), 4, "stalled and refused alike changed nothing");
     }
 
     #[test]

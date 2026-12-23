@@ -192,6 +192,8 @@ pub struct ServerStats {
     pub builds_unstored: u64,
     /// Builds made while their player was stalled, as the sim cannot see what they would build on.
     pub builds_stalled: u64,
+    /// Builds lost with an input that was refused (`inputs_refused`).
+    pub builds_refused: u64,
     /// Ladder actions made while their player was stalled, which acts on nothing.
     pub actions_stalled: u64,
     /// `Builds` outcome datagrams queued to clients' outboxes, and their wire bytes.
@@ -295,7 +297,7 @@ impl ServerStats {
 
     /// Builds of players that changed nothing, for any reason.
     pub fn builds_ignored(&self) -> u64 {
-        self.builds_denied.iter().sum::<u64>() + self.builds_unstored + self.builds_stalled
+        self.builds_denied.iter().sum::<u64>() + self.builds_unstored + self.builds_stalled + self.builds_refused
     }
 
     /// Builds the rules denied for `reason`.
@@ -457,6 +459,7 @@ pub(crate) struct Counters {
     builds_denied: [AtomicU64; DENIALS],
     builds_unstored: AtomicU64,
     builds_stalled: AtomicU64,
+    builds_refused: AtomicU64,
     actions_stalled: AtomicU64,
     builds_datagrams_sent: AtomicU64,
     builds_bytes_sent: AtomicU64,
@@ -534,6 +537,7 @@ impl Default for Counters {
             builds_denied: std::array::from_fn(|_| AtomicU64::default()),
             builds_unstored: AtomicU64::default(),
             builds_stalled: AtomicU64::default(),
+            builds_refused: AtomicU64::default(),
             actions_stalled: AtomicU64::default(),
             builds_datagrams_sent: AtomicU64::default(),
             builds_bytes_sent: AtomicU64::default(),
@@ -751,8 +755,10 @@ impl Counters {
         self.columns_followed.store(columns, Relaxed);
     }
 
-    pub(crate) fn input_refused(&self) {
+    /// Counts a refused input, and the build it `builds` with it.
+    pub(crate) fn input_refused(&self, builds: bool) {
         self.inputs_refused.fetch_add(1, Relaxed);
+        self.builds_refused.fetch_add(u64::from(builds), Relaxed);
     }
 
     pub(crate) fn outbox_dropped(&self) {
@@ -925,6 +931,7 @@ impl Counters {
             builds_denied: std::array::from_fn(|at| self.builds_denied[at].load(Relaxed)),
             builds_unstored: self.builds_unstored.load(Relaxed),
             builds_stalled: self.builds_stalled.load(Relaxed),
+            builds_refused: self.builds_refused.load(Relaxed),
             actions_stalled: self.actions_stalled.load(Relaxed),
             builds_datagrams_sent: self.builds_datagrams_sent.load(Relaxed),
             builds_bytes_sent: self.builds_bytes_sent.load(Relaxed),
@@ -1015,8 +1022,9 @@ impl std::fmt::Display for ServerStats {
         )?;
         write!(
             f,
-            "builds: applied {} breaks {} placings; ignored {} while stalled, {} with the store full, denied",
-            self.breaks_applied, self.placings_applied, self.builds_stalled, self.builds_unstored
+            "builds: applied {} breaks {} placings; ignored {} while stalled, {} with their input refused, \
+             {} with the store full, denied",
+            self.breaks_applied, self.placings_applied, self.builds_stalled, self.builds_refused, self.builds_unstored
         )?;
         for (reason, denied) in self.denials() {
             write!(f, " {reason:?} {denied}")?;

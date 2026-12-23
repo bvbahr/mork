@@ -2564,7 +2564,7 @@ mod dig {
         }
         assert!(total_unstored_heard <= end_stats.builds_unstored - start_stats.builds_unstored);
         assert!(total_dropped_heard <= end_stats.builds_stalled - start_stats.builds_stalled);
-        assert!(total_refused_heard <= end_stats.inputs_refused - start_stats.inputs_refused);
+        assert!(total_refused_heard <= end_stats.builds_refused - start_stats.builds_refused);
         if !clean {
             // At 20 % loss with BUILD_OUTCOME_REPEATS = 4 (p = 0.2^4 = 1.6e-3 per build), n ≈ 10..24 builds
             // has P(missed > 2) < 1e-5, so max(2, sent / 10) never flakes while still catching an absent or

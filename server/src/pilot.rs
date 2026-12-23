@@ -414,9 +414,11 @@ fn folded(inputs: &[Input]) -> Input {
 #[cfg(test)]
 mod tests {
     use mork_core::build::Look;
+    use mork_core::content::MAX_PREDICTED_BUILDS;
     use mork_core::world::VoxelPos;
 
     use super::*;
+    use crate::sim::input_room;
 
     const LEAD: u32 = 4;
 
@@ -746,12 +748,44 @@ mod tests {
     }
 
     #[test]
+    fn every_build_a_client_can_have_pending_survives_a_link_that_held_them_all() {
+        let builds = MAX_PREDICTED_BUILDS;
+        let mut pilot = Pilot::new(input_room(LEAD));
+        // The link held what the client sent, a walk before every build, and lets it all through as tick `now` begins:
+        // overdue but for the last lead's worth, which the client stamped ahead.
+        let now = 1_000;
+        for n in 0..builds {
+            let seq = 2 * n + 1;
+            pilot.receive(forward(seq, 1), now, LEAD);
+            pilot.receive(breaking(seq + 1, 1), now, LEAD);
+        }
+        for ahead in 0..=LEAD {
+            pilot.receive(forward(2 * builds + 1 + ahead, now + u64::from(ahead)), now, LEAD);
+        }
+        assert_eq!(pilot.acknowledgement().refused_seq, 0);
+
+        // They apply one a tick, in order, while the client goes on sending an input a tick behind them.
+        let mut seq = 2 * builds + LEAD + 1;
+        for n in 0..builds {
+            let tick = now + u64::from(n);
+            if n > 0 {
+                seq += 1;
+                pilot.receive(forward(seq, tick + u64::from(LEAD)), tick, LEAD);
+            }
+            assert_eq!(pilot.apply_due(tick, LEAD).build.map(|(at, _)| at), Some(2 * n + 2), "tick {tick}");
+        }
+        assert_eq!(pilot.acknowledgement().refused_seq, 0);
+    }
+
+    #[test]
     fn builds_past_the_room_are_refused() {
-        let mut pilot = Pilot::new(2);
-        assert_eq!(pilot.receive(breaking(1, 5), 5, LEAD), Received::Waiting);
-        assert_eq!(pilot.receive(breaking(2, 5), 5, LEAD), Received::Waiting);
-        assert_eq!(pilot.receive(breaking(3, 5), 5, LEAD), Received::Refused);
-        assert_eq!(pilot.acknowledgement().refused_seq, 3);
+        let room = u32::try_from(input_room(LEAD)).expect("small");
+        let mut pilot = Pilot::new(input_room(LEAD));
+        for seq in 1..=room {
+            assert_eq!(pilot.receive(breaking(seq, 5), 5, LEAD), Received::Waiting);
+        }
+        assert_eq!(pilot.receive(breaking(room + 1, 5), 5, LEAD), Received::Refused);
+        assert_eq!(pilot.acknowledgement().refused_seq, room + 1);
     }
 
     #[test]
