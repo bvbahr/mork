@@ -33,6 +33,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The owner, 2026-12-22 (sheet edit-bursts): fix-plan = both-steps, beside-horde = zombies-yield, how-judged = average, with peaks and repairs reported beside it.
 - Step 1 (e90e6cd4, gpc21, loaded host): the busiest player's average in the gathered burst 1342 -> 587 kbit/s, in the spread one 1605 -> 591, limit 500; chunk refetches 4188 and 8023 -> 0 and 0. In a second run on a busier host the spread burst read 730 with 1177 refetches, as the clients' workers fell behind and the pool of 512 waiting edits filled 758 times: the run on the reference machine must watch `edit_pool_full`. Of three runs after the change one stopped before the bursts, a player short of the crowd's gathering, cause unknown.
+- Step 2 (b8c5147c, gpc21, loaded, the desk at 24): the busiest player's average is 243 kbit/s in the gathered burst and 376 in the spread one, peaks 472 and 753, uplink 28 and 30; chunk refetches 0 and 4, no dropped datagram, 13 edits found the pool full in the spread burst. check, analysis and the suite (2027) pass. Of two world scenarios one stopped before the bursts: a player 8.21 m from the crowd's midpoint did not gather, with every chunk held, no refetch and no differing digest, so it is no fault of the replica.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -41,3 +42,6 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: cbindgen exports a `pub` associated const of an internal type; `pub(super)` keeps it out of the C header
+- [ ] learning: with a tick's edits batched and the outbox's least size holding the worst tick, only a network task that lags fills an outbox, so no test with valid content can provoke it end to end
+- [ ] backlog: the world scenario's crowd now and then does not gather: one player stays 8 m from the midpoint with a whole world about it (2 of 6 runs on a loaded host, e90e6cd4 and b8c5147c)
