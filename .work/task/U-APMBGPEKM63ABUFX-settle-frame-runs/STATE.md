@@ -42,7 +42,7 @@ Moving them changes their baselines, so it is a step of its own, after harness-p
 
 
 ## Next
-Blocked, not on the owner: merges only once a full scenarios run of the change passes every budget and is pinned (settle-merge = hold), and today's world run breaks tick lines on main as well. Then, as support work: bring the branch (af27c20e, 501 commits behind) up to main, move frame-beam-night too, run, pin, merge.
+No longer blocked: a full scenarios run passes every budget and is pinned (20261223T191428Z-scenarios, performance governor). As support work, when that slot is free: bring the branch (origin/task/settle-frame-runs, af27c20e, far behind) up to main, move frame-beam-night too, a full scenarios run, pin, merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

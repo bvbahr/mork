@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -37,7 +37,7 @@ crowd-d256-near, crowd-d256-night-near, and crowd-d256-night-near-lit when task/
 
 
 ## Next
-The fresh pin alone: scripts/scenarios-store.sh pin takes a run within every budget, and none is while hunt128 is over its tick (slice/tiers' step 7). The run is made with the reference machine on the performance governor, once task/governor-everywhere has merged. U-APMBGPEKM63ABUFX waits for the same run.
+Merged, run and pinned; closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -47,6 +47,7 @@ The fresh pin alone: scripts/scenarios-store.sh pin takes a run within every bud
 - Merged as 499d9e39 (merge 2 of 3 since 91db3d58; branch CI 51361817507 and main's CI 51365960383 green). Both criteria hold; the pin is owed.
 
 - The counted suite run that review 85 asked for: 423e2718 on deb15, performance, quiet (others 0.0 % of the CPU), exit 0, 136 s. The C cases of this change and of task/view-settings are in unit linux, 1 s, and unit asan, 3 s, 16746 checks each. The time is not judged: its limit is the owner's to set (sheet suite-limit).
+- The full scenarios run on the reference machine, performance governor, 0c663aeb (the tree of main's 4409c3e6; 20261223T191428Z-scenarios): exit 0, every budget holds. The near parts' worst: gpu p99 11310 us of 14000, the actors' gpu share 3776 of 4000 (lit), frame p99 1839 of 8000. hunt128.tick.cpu.p99 is 2463 us of 8000. Pinned as the anchor, the first on performance.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
