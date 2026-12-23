@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-22
 read_if:
   - you change how often actors are posed, or world.actor_pose

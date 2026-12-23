@@ -2,14 +2,14 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1, 2 and 6 are built. Step 3 comes next, and 3b on top of it, once the owner has accepted the trade it names; each has a code review of its own. Step 4 is settled and waits for its own trade alone. Step 5 follows 3b, with the pair the owner takes, and 5b prices regions on it. Step 7 follows 4 and 5. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
+Steps 1, 2, 3, 3b, 4 and 6 are on main. Step 5 comes next, with the pair the owner took, and 5b prices regions on it. Step 4b, over the edge, counts and tries beside 5, and builds after it. Step 7 follows 4b and 5. Step 8 designs the reduced tier, which criterion 2 and the last gates wait for.
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
   - Done when: many pursuers of one place cost one lookup until ground that can change the answer changes; and the report gives, at hunt32 and hunt128, each stage's part of the slowest ticks beside a fixed spin, and how the hunters are served (B-IZCKTFB64LTVZQRD asks for these).
 - [x] 2. **Light only as far as it can be seen by** (1). DESIGN.md, 2.
   - Done when: the flood stops at the short reach where no phase's sky floor reaches the threshold, and at today's elsewhere.
-- [ ] 3. **One lookup, and whose turn it is** (0.8, its hunts included). DESIGN.md, 3: the lookup, the ground it needs and the order of goals, over whole fields as today. After step 1.
+- [x] 3. **One lookup, and whose turn it is** (0.8, its hunts included). DESIGN.md, 3: the lookup, the ground it needs and the order of goals, over whole fields as today. After step 1.
   - The hunts judge it, 3b and 5: an ignored test of the sim's module that hunts by ticks alone, with no server or clock, so that a commit gives the same counts under any load. It takes the base set's ground, zombies and budget, and asserts P256's own placement (the milestone's PLAN.md, Workloads and Sites): four sites, two players and 64 hunters at each, within 48 m of its centre on each *horizontal* axis, 66 in any interest. The placement bounds no height, though interest does, at 48 m up and down: the 66 are asserted, and a world where a hill breaks them is left out. The players pace about the middle of a chunk as the measured world's do, an input a tick. The hunters stand on its ring, 3 to 11 m from there, each where it sees a player and asks for a heading within four ticks.
     - A world runs 1,000 ticks, on cold ground and again with the graphs of the players' boxes built beforehand, since a cold start hides a loss on routed ground. One whose placement breaks in any run compared is left out of all of them, and named.
     - The placement is held where the hunters spawn (92e60f42), so the seeds turned away by the older rule, which held it on every tick, are taken now: the fixtures and the 32 added are selected again by the rule below, once, before 3b's first run, and every code compared runs on them.
@@ -26,7 +26,7 @@ Steps 1, 2 and 6 are built. Step 3 comes next, and 3b on top of it, once the own
     - two packs of 12 that change on every tick between goals with fields and goals without, beside a lone hunter without a slot, on ground whose graphs are built: its goal is next within 13 ticks, and it has its route as long after as the build takes alone (a wait counted before the slots settle, a lone one passed over for ever);
     - a build that all have left is dropped on that tick, and one whose new goal has no field stays and takes it (a build for nobody);
     - the sizing test counts each actor's wait, and what it has asked for.
-- [ ] 3b. **A field stops at its followers** (1). DESIGN.md, 3, the rest of it. After step 3, and the owner's word on the trade it names.
+- [x] 3b. **A field stops at its followers** (1). DESIGN.md, 3, the rest of it. After step 3, and the owner's word on the trade it names.
   - Done when: builds stop, are drawn and are read as section 3 says, the report counts fields that stopped apart, and followers missed, a code review of its own has passed, and the hunts are no worse than before what merges with it. Being served in time waits for step 5.
   - Tests, in the nav module:
     - at every cell a field answers, its followers near, at the box's edge and on other floors, the heading and the look ahead are the whole field's, and `Field::cost` gives none from the stop on, for cells of that very key too; at the shipped costs, with a diagonal cheaper than a plain step, and with one dearer than two (a tentative cost read, a least walk too high, a queue too short);
@@ -43,7 +43,7 @@ Steps 1, 2 and 6 are built. Step 3 comes next, and 3b on top of it, once the own
     - an uncovered follower who asks every tick restarts nothing, and its slot is built again once though every other follower leaves meanwhile; one uncovered in a slot that many others follow, and that is never evicted, has its turn once every hunter has some route; one whose marked slot is evicted has a heading once its goal's turn comes; one on a slot that is not its goal's marks nothing (a restart at every read, a turn lost, an old place built again);
     - the sizing test counts the stop with its bounds, each actor's mark and pose, and the longer queue (memory the freeze never granted).
   - Twelve courses of the sim stage a slow first route or read the first route anybody has: `doorway.rs`, two in `hearing.rs`, five in `pursuit.rs`, three in `staircase.rs`, one in `replan.rs`. They are staged anew and keep their outcomes and time bounds. `pursuit.rs#an_edit_during_a_build_restarts_it` stays as it is.
-- [ ] 4. **Mobs look by the player's id** (1.2). DESIGN.md, 4. After the owner accepts the trade it names; they judge it at close quarters on the demo servers.
+- [x] 4. **Mobs look by the player's id** (1.2). DESIGN.md, 4. After the owner accepts the trade it names; they judge it at close quarters on the demo servers.
   - Before its code: section 4 as settled has passed a review.
   - Done when: a player is lit at most once in four ticks the sim runs, a sight ends with the handle it was of, and `Sim::perception` says which look it answers; the schedule and the total are each proved as DESIGN.md says; the night's checks go by the look's tick, with five looks or more of each target in a hold; and the named suite passes, since it alone runs the shared world's hunts and the night's.
   - Readers that take a remembered sight for a fresh one: in `server/src/sim`, `hearing.rs` (`After::sees`, and the courses' first unseen tick), `pursuit.rs#wall_course` and `#walks_to_last_seen_stands_and_forgets`, `doorway.rs#course`, `staircase.rs#run`, `replan.rs#in_sight`; `sim.rs`'s own hunt tests; `server/tests/allocation.rs#hide_behind_corner` and `#assert_last_seen_arrival_and_stand`. In all of them a fresh sight is told by the verdict's tick, never by a count of 0, and losing and giving up are measured from the first look that failed. The courses' time bounds stay. Two bounds time the look itself and move: the doorway's `FIRST_UNSEEN_TICKS` from 3 to 6, since the failing look comes up to 3 ticks after the wall hides the player; and in allocation the last look that saw and the first that failed go from 1 completed tick apart to 4.
@@ -63,7 +63,13 @@ Steps 1, 2 and 6 are built. Step 3 comes next, and 3b on top of it, once the own
       - its target leaves on the tick another player makes the only noise: it stands and hears nothing, and a noise on the next tick wakes it (a waking on the tick a target is let go);
       - its target makes a noise under a held sight: it stops at its reach from the noise's place, and the noise counts as heard and not as a target found again (the look's distance, a wrong counter);
       - its target makes a noise on the tick of a look that sees them: it hears nothing (ears asked beside a fresh sight).
-- [ ] 5. **Graphs by the column, and the budget** (1.5). DESIGN.md, 5. After step 3b, which alone brings most of the gain. `GRAPH_UNIT` and `nav_work_per_tick` change only on the owner's word.
+- [ ] 4b. **Over the edge** (2.2 in all). DESIGN.md, 8. Its first two parts any time; the rest after step 5.
+  - Count why hunters stay above their player, by DESIGN.md's four causes, with the figure of ticks stepped, grounded and over 1.5 m above the player, in the ignored hunt. It can merge.
+  - The throwaway experiment, never merged: drops to 7.5 m with their cost, on the 48 worlds against 3084bbd5. It goes on if cold ticks not hunted fall by 10 or more of 44, by more than twice the error, and nothing is worse by step 3's rule; it dies if they fall by under 5 or time without a heading fails that rule; between the two, the full 15.5 m is tried once.
+  - Lookups find the ground below a place in the air, a leap down. Test: a place 12 m up finds the floor under it.
+  - Leaps in the graph, at a limit of 0 in content. Tests: a field over columns is the field over whole graphs across two layers; an edit of a landing reaches its source; the sizing test counts the longer queue.
+  - Switched on for zombie_1, with the courses of DESIGN.md, 8, and the owner plays it.
+- [ ] 5. **Graphs by the column, and the budget** (1.5). DESIGN.md, 5. After step 3b, which alone brings most of the gain. `GRAPH_UNIT` is 16 and `nav_work_per_tick` 4,000, and 6,000 if step 7 leaves room (the owner, 2026-12-22, zombie-routes).
   - Done when: a field builds only the columns it asks for, a change marks only those it reaches, and the hunts are no worse and, at the pair the owner takes, served in time, by step 3's rules. The report's first route judges nothing here: it is when a hunter was given a slot, which may not cover it, on a server whose ticks follow the clock.
   - Tests, in the nav module: a whole field over columns built as it asks is the field over whole graphs, cell for cell, at budgets that cut a scan at every point of it, over steps and drops that cross a chunk's layers; after a few hundred edits, some reaching across chunks, a column read is the column built fresh; the sizing test counts the new tables with a saturated fixture, and the allocation test covers them.
   - In the sim's: a navigator that loses its player before it ever had a route, on ground with no graphs and at the shipped budget, reaches the place it remembers within the doorway course's bound, where a steerer does not (B-4OPG7C7TW2V3CIVT). Courses that count whole graphs count what they prove instead.
@@ -87,7 +93,7 @@ Steps 1, 2 and 6 are built. Step 3 comes next, and 3b on top of it, once the own
 `scenario-world` after steps 2 and 5, and for steps 7 and 9. After 2 and 5 it shows what the prototypes said, by R128 alone; a step that pays less than half of what DESIGN.md's figures promise stops the plan for a look, not a retuning.
 
 ## Children
-None planned. Steps 3, 3b and 5 touch navigation and follow each other; 4 touches perception and can go beside any of them.
+None planned. Steps 5 and 4b's graph work both touch navigation and follow each other.
 
 ## Verification
 A gate on the tick's CPU is the standing histogram's p99, which reads the upper bound of its bucket, over 1,000 ticks or more, beside the scenario's standing gates on missed ticks and loads that overrun. The downlink's gate is the one the scenario has: the busiest client's bytes over the phase's wall time, once it has settled.
@@ -95,5 +101,5 @@ A gate on the tick's CPU is the standing histogram's p99, which reads the upper 
 - **Criterion 2, the reduced tier:** open until step 8's steps are built; then their module tests and step 9's counts.
 - **Criterion 3, position, tick and id only:** the tests of steps 4 and 6, and later step 8's; `server/src/sim.rs#the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do`, extended in step 6 with a mob that waits for its ground and one that crosses; `server/tests/allocation.rs#steady_ticks_allocate_nothing_on_the_sim_and_generation_threads`. When a wanted mob's ground arrives is the residency's, as today, and replays with it. Its regions stand as the owner wrote them, and step 5b prices them before any is built.
 - **Criterion 4, the downlink:** step 9's run, R256 both ways, the busiest client at 500 kbit/s or less.
-- **How it plays:** the owner on the demo servers after steps 3b, 4 and 6.
+- **How it plays:** the owner on the demo servers after steps 3b, 4, 6 and 4b.
 - **B-IZCKTFB64LTVZQRD** closes on step 1's report with hunt32 and hunt128 inside the budget after step 5, or what is left of either attributed to a stage.

@@ -19,6 +19,7 @@ A horde the size the game needs lives on the server without slowing the tick: 51
 
 ## Scope
 In: where the server's tick goes with a horde near players, attributed first; the reduced tier and its promotion; staggered or cached perception; the graph's regions with their first consumer; the scale gates L512, P256 and R256, and R128's tick.
+Also in, by the owner's word (2026-12-22, cliffs-and-words): a hunting zombie goes over the edge after its player, and takes a way round where that is short.
 Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), bashing (survival-loop), what a client draws.
 
 ## Context & constraints
@@ -31,22 +32,14 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-Step 3b is built and reviewed (task/tiers-followers-code, df20d56e) and waits for the owner: cold ground, not hunted, is worse by 20.8 ± 10.6 ticks in 1,000 where +15 with its error is the most. The sheet is drive-calls/2026-12-22-cliffs-and-words of the shelf: `merge-following` (recommended: merge) and `cliff-behaviour` (recommended: over the edge after the player). On a yes, main goes into the branch, then CI, and 3 and 3b merge together with suite-named; the answers of the three older sheets are worked into the documents after that. The default map's shape is not ruled (the owner, 2026-12-22); the hunts on calm ground show that 3b and 5 are needed however steep it is made.
+Steps 1, 2, 3, 3b, 4 and 6 are on main; 3 and 3b are f6035526, over the bound 3b missed, as the owner said.
 
-
-Steps 1, 2 and 6 are on main, and step 2's time is judged (Evidence). Of what is left of the slowest ticks, the builds of fields lead, which steps 3, 3b and 5 cut. Their design is settled, with its prototype on proto/tiers-routes, which never merges. Step 3's code comes next, on task/tiers-lookup, which takes the hunts of task/tiers-floor with it. If its own hunts do not pass, it waits for 3b and the two merge together.
-
-Step 3 is built (task/tiers-lookup, 92e60f42) and its hunts stay open on one measure, routed and not hunted (+9.98 ± 7.87 ticks over 48 worlds, where +15 with its error is the most), so it waits for 3b. Its review closed all but one finding, which 3b's round takes first, with a test: `step_class` releases the slots nobody follows before `follow_goals` has given this tick's goals their routes, and a pursuer that changes target is reset, its route too. So a field whose last follower turns to another player is cleared on the tick another hunter turns to it, and is built again. Main has the same order.
-
-Step 4 is on main (61a20025). The owner has said yes to its looks, to 4,000 units with 6,000 if step 7 leaves room, to a long way round losing its turn, to real ground for the reduced tier and to the 500's spread start (the sheets below, 2026-12-22). The answers are worked into the documents once 3b's worker is done with the unit.
-
-What waits for the owner, and what waits on the answer:
-- **Whether mobs may look at a player every fourth tick**, on zombie-looks/zombie-looks.ask.json of the shelf. Step 4's code.
-- **How much route-finding a tick may do, and whether one with a long way round may lose its turn**, on zombie-routes/zombie-routes.ask.json. Step 3b's code waits for the second, step 5's for the first (B-IZCKTFB64LTVZQRD), and a yes answers the lever of B-4OPG7C7TW2V3CIVT.
-- **The reduced tier's ground** (`far-zombies-ground`, on horde-tick/horde-tick.ask.json) is read from the world itself, where the milestone's PLAN.md says "on column-top candidates" (recommended). A yes covers neither moves that check only the body's centre nor reads without a bound in the sim's thread. Before step 8.
-- **504 mobs all close to players** (`how-the-500-stand`, on the same sheet) are over the budget, 9.1 to 10.6 ms raw, and are recorded as an overload risk and not gated (recommended). With it, how L512 is laid out and for how long it is timed, proposed as: at each of the four sites the 126 mobs start at the centres of the cells of a fixed 14-by-9 grid over the 96 by 96 m about its centre, the two players pace there as P256's do, the mobs hunt as they will, and the gate reads the 1,000 ticks (33 s) after a warm-up of 300. Four close groups, which the row's bounds also allow, are what the overload records. Before step 9.
+1. **Step 5** (PLAN.md): graphs by the column, `GRAPH_UNIT` 16 and `nav_work_per_tick` 4,000. The next code here.
+2. **Step 4b** (PLAN.md), a hunter goes over the edge after its player: its count and its throwaway experiment can run beside step 5; its graph work follows step 5. Three numbers wait on the owner: drive-calls/2026-12-23-over-the-edge of the shelf.
+3. Then 5b, 7, 8 and 9 in PLAN.md's order.
 
 ## Evidence
+- Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
 - Step 3b (df20d56e; check passes, suite 1992 passed and 23 skipped): astra's three findings closed in its verification (MERGE). The 48-world hunts are no worse on all measures but two: cold not hunted +20.8 ± 10.6 against the looks' build, and routed not hunted +7.5 ± 9.9, which the bound of 15 leaves open.
 - Why cold ground is hunted less (seeds 7, 29 and 14 traced): stopping fields is not the cause, since the older whole-field code at a budget of 60,000 gives the same rise (+20.82 ± 10.00), and the long way round is 14 % of it. A mob with a route stays on a cliff's top, since routes drop at most `drop_limit_m` (1.5 m), while the players of the hunt drop up to 48 to 59 m. A mob without a route walks straight at its player and off the edge, and stays near. Past about 21 m of height a hunter is out of the sim's reach and is not stepped, and it holds its target there. Not established: why each routed mob stopped, and why worlds differ so much.
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -149,7 +142,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - The owner (sheet cliffs-and-words, 2026-12-22): merge-following = merge, so step 3b merges over its missed limit; cliff-behaviour = over-the-edge: a hunting zombie goes over the edge after its player, and takes a way round where that is short. It needs a design and its own measurements.
 
 ## Harvest
-- [ ] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
+- [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
 - [ ] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -160,13 +153,13 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] learning: two phases' CPU times do not compare on the reference machine, since a mostly idle thread runs at a quarter of its loaded clock; time a fixed spin beside them. It explains why 32 and 128 hunters both read 16 ms.
 - [ ] learning: a graph step was priced four times over a field's unit, so a budget in units bounded no time; and graphs starve the routes in a pursuit, 98 % of the units and nine fields in 1,000 ticks.
 - [ ] learning: a harness that asks the desk from one thread an edit takes 3 ms from the sim's tick without a single edit; and a stage timed by the wall clock reads up to 1.8 times its CPU while those threads preempt the sim.
-- [ ] learning: a phase that runs first leaves its graphs to the next, so a comparison of route budgets needs a fresh server for each variant.
+- [x] learning: a phase that runs first leaves its graphs to the next, so a comparison of route budgets needs a fresh server for each variant.
 - [ ] learning: raw ticks are kept until the review of what they back is closed; counts deleted at cleanup left a claim with no outcome.
 - [x] decision: light is flooded only as far as the seen threshold reaches, unless a phase's sky floor reaches it (with step 2).
-- [ ] decision: one lookup, inside the field's box, gives a follower's cell, and what it finds unbuilt is ground its build must have; the next goal is the one whose hunters have together waited longest for a route to it, a wait that ends however the route came (with step 3).
-- [ ] decision: a field stops at its followers and answers only below the key it stopped at; a build looks for its followers as it goes, and an uncovered one marks its own goal's slot, never the build (with step 3b).
-- [ ] learning: a cohort that has chosen anything cannot judge it; each choice between arms used up its worlds, so a gate names seeds nobody has run (with step 5)
-- [ ] decision: mobs look at a player every fourth tick by the player's actor id, and act on a sight only while its handle and look are the last; amends D-4OTYUR435IV4DNRU, D-3YO6ARPK7A6DEFIM, D-REOPG6HUGDUPRJMU and D-V7BDVW6K5X63QNOG (with step 4).
+- [x] decision: one lookup, inside the field's box, gives a follower's cell, and what it finds unbuilt is ground its build must have; the next goal is the one whose hunters have together waited longest for a route to it, a wait that ends however the route came (with step 3).
+- [x] decision: a field stops at its followers and answers only below the key it stopped at; a build looks for its followers as it goes, and an uncovered one marks its own goal's slot, never the build (with step 3b).
+- [x] learning: a cohort that has chosen anything cannot judge it; each choice between arms used up its worlds, so a gate names seeds nobody has run (with step 5)
+- [x] decision: mobs look at a player every fourth tick by the player's actor id, and act on a sight only while its handle and look are the last; amends D-4OTYUR435IV4DNRU, D-3YO6ARPK7A6DEFIM, D-REOPG6HUGDUPRJMU and D-V7BDVW6K5X63QNOG (with step 4).
 - [ ] decision: a graph is built by the column where a field asks (with step 5).
 - [x] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held: D-7ZSMOGYIDFXYGOEJ (with step 6).
 - [ ] backlog: when ramps open, count the slope reads in a mob's box and test a mob at the edge of held ground beside a slope (with slice/ramps' step 6).
@@ -174,7 +167,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] backlog: regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
 - [ ] learning: a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
 - [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.
-- [ ] learning: when hunters first get a route, and the share of steps without one, swing widely between runs of the same code on a loaded host (hunt32's median first route 76 ticks and 334, its share 59 to 79 %), because a server's ticks follow the wall clock. Compare such counts on hunts driven by ticks alone, and by headings missed, not by slots held, since a slot's field need not cover its hunter (with step 3)
+- [x] learning: when hunters first get a route, and the share of steps without one, swing widely between runs of the same code on a loaded host (hunt32's median first route 76 ticks and 334, its share 59 to 79 %), because a server's ticks follow the wall clock. Compare such counts on hunts driven by ticks alone, and by headings missed, not by slots held, since a slot's field need not cover its hunter (with step 3)
 - [ ] learning: what is staggered by the tick's number starves some ids for good when the sim skips periods, since a skipped period keeps its number: on a server that misses every other tick, half the phases never come. Stagger by a count of the ticks that ran
 - [ ] decision: a hunt's stage figures are kept tick by tick only while someone has asked for them, and reading them never makes the sim wait (with step 1)
 - [ ] decision: a goal's cell is kept until ground it could have come from changes, and is looked up again after a build that failed (with step 1)
