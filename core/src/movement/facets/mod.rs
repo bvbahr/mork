@@ -1,0 +1,98 @@
+//! A body's box on faceted ground (D-BBQJOQ6UQIO44Q34): what of the ground is solid, whether a box overlaps it and
+//! how far a box gets along an axis before it would. Everything is in whole numbers, so that the order of the
+//! arithmetic cannot matter and no tolerance is needed (D-276Z5EFVMZJ73CIW), and nothing here allocates
+//! (D-PSG42SGCEEZ762OS).
+//!
+//! A voxel marked whole is its cube, one marked empty is nothing, and an unmarked voxel is the part of its cube where
+//! the ground's depth is above zero. The depth is given at the corners of cells and is linear in each of a cell's six
+//! tetrahedra. A depth of zero is open, and touching is not overlapping.
+//!
+//! Lengths and places are in units of 2^-20 m, measured from the low corner of a chunk that the caller names, the
+//! body's own. Depths are in 256ths of a voxel.
+
+use crate::world::ChunkPos;
+use crate::world::coords::{EDGE, VOXELS_PER_METRE};
+
+mod cells;
+mod chunk;
+mod depth;
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod patches;
+mod sweep;
+#[cfg(test)]
+mod tests;
+
+pub use cells::{Cells, Gathered, MOST_CELLS, TooLarge};
+pub use chunk::{ChunkGround, Mark, NODES};
+pub use sweep::{Face, Limit, Sweep};
+
+/// Units to a metre.
+pub const METRE: i32 = 1 << 20;
+/// A voxel's edge.
+#[allow(clippy::cast_possible_wrap, reason = "two voxels to a metre")]
+pub const VOXEL: i32 = METRE / VOXELS_PER_METRE as i32;
+/// The voxels along the edge of a cell of the ground's depths.
+pub const CELL_VOXELS: usize = 4;
+/// A cell's edge.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of voxels")]
+pub const CELL: i32 = VOXEL * CELL_VOXELS as i32;
+/// The cells along a chunk's edge: a cell lies within one chunk.
+pub const CHUNK_CELLS: usize = EDGE / CELL_VOXELS;
+
+const _: () = assert!(EDGE.is_multiple_of(CELL_VOXELS), "a cell lies within one chunk");
+
+/// The ground, as a store of chunks holds it.
+pub trait Ground {
+    /// The chunk's ground, or none where it is not held.
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Axis {
+    X,
+    Y,
+    Z,
+}
+
+/// A box with its sides along the axes. It is open: what it only touches it does not overlap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Aabb {
+    pub low: [i32; 3],
+    pub high: [i32; 3],
+}
+
+impl Aabb {
+    /// The box, moved `by` along `axis`.
+    #[must_use]
+    pub fn moved(mut self, axis: Axis, by: i32) -> Self {
+        self.low[axis as usize] += by;
+        self.high[axis as usize] += by;
+        self
+    }
+}
+
+/// The size of a kind's box, rounded once from what content says, so that everything that asks of the body asks of
+/// the same box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BodyBox {
+    pub radius: i32,
+    pub height: i32,
+}
+
+impl BodyBox {
+    /// Of a radius and a height in metres, each to the nearest unit.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "content holds a body to a few metres")]
+    #[allow(clippy::cast_precision_loss, reason = "2^20 is exact in f32")]
+    pub fn new(radius_m: f32, height_m: f32) -> Self {
+        let units = |m: f32| (m * METRE as f32).round() as i32;
+        Self { radius: units(radius_m), height: units(height_m) }
+    }
+
+    /// The box of a body whose feet are at `feet`.
+    #[must_use]
+    pub fn at(self, [x, y, z]: [i32; 3]) -> Aabb {
+        let Self { radius, height } = self;
+        Aabb { low: [x - radius, y, z - radius], high: [x + radius, y + height, z + radius] }
+    }
+}
