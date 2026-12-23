@@ -32,9 +32,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-- 7, the first gates, is built on task/tiers-gates and has run once on the reference machine: P256 with its burst misses the 8 ms, no edit rebuilt a route in use, and r256's desk phases fail their share of builds. A coder looks into the first and the third; proto/tiers-rebuilds measures what an edit costs a route, and the owner gets a sheet on it.
-- 8c and 8d wait for the owner (sheet far-zombies). 4b stops by its rule; whether routes go down cliffs is with the owner (sheet drive-calls/2026-12-23-over-the-edge-2). The count (task/tiers-edge) does not merge as it is: on after-far or build, one fix round and one verification, then it merges; on never, the branch goes.
-- 5b is measured, not worth building, and with the owner (sheet regions).
+- The owner ruled that the horde's zombie does not route (2026-12-23, sheet over-the-edge-2). Regions (5b) and drops (4b) are dropped, and task/tiers-edge does not merge. The sheet drive-calls/2026-12-23-straight-zombies asks when bashing comes, whether the route code stays, and for the milestone's second goal in new words. This slice's criteria 1 (route rebuilds) and 3 (regions) are reworded with its answers, and PLAN.md after them.
+- 7: R256's builders go to level ground on task/tiers-gates. P256's burst across routes is measured again once zombies walk straight. How tick times are judged is with the owner (sheet drive-calls/2026-12-23-hunt-gates).
+- 8c and 8d wait for the owner (sheet far-zombies).
 
 ## Evidence
 - Steps 3 and 3b are on main (f6035526; branch e791c6d7, CI 51217477999; main's CI 51220296258; the named suite 3 of 3).
