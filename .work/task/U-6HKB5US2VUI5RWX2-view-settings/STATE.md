@@ -60,4 +60,4 @@ The owner tries the pane (criterion 5: its words, its key and how a farther view
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] learning: a scripted press in the window UI that changes nothing hangs until the run's guard ends it
-- [ ] backlog: `net::client::tests::probe_retry_does_not_apply_to_another_address` failed once and passed when run again
+- [x] backlog: `net::client::tests::probe_retry_does_not_apply_to_another_address` failed once and passed when run again (mended in 499d9e39: the refusal is counted before it is sent)

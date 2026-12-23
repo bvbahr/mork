@@ -11,7 +11,7 @@ This inventory is the pre-told baseline (plan drafted 2026-12-15), kept as the e
 - **Server actors.**
   - One table of plain actors keyed by slot and, since slice/told, the generational `ActorHandle` (`server/src/actors.rs#ActorTable`; at the baseline a five-bit wrapping incarnation, which is now only the wire's projection of it), sized by `capacity.actors` (16 in `content/local/server.ts`).
   - Mobs keep their brain in tables beside it (`server/src/mobs.rs#Mobs`: `Mob`, `WanderState`, `LightCache`). `server/src/mobs.rs#Verdicts` is `capacity.actors` squared.
-  - `server/src/sim.rs#Sim::step_mobs` steps every mob each tick in id order. `Sim::perceive_targets` scans the whole actor capacity for players, per mob, and floods a target's light only on a cache miss, which a moved target causes (B-YHZKS4NJBEIHOW4T). Then come steering (`server/src/mobs.rs#steer_towards`), the shared `core/src/movement.rs#step`, and a jump when `jump_clears_step` says a blocked chaser clears a ledge.
+  - `server/src/sim.rs#Sim::step_mobs` steps every mob each tick in id order. `Sim::perceive_targets` scans the whole actor capacity for players, per mob, and floods a target's light only on a cache miss, which a moved target causes. Then come steering (`server/src/mobs.rs#steer_towards`), the shared `core/src/movement.rs#step`, and a jump when `jump_clears_step` says a blocked chaser clears a ledge.
   - A chaser that loses sight walks to the last seen position until it gives up (5 s for zombie_1).
   - A mob stands while the ground its step reads is not wanted or not held (D-7ZSMOGYIDFXYGOEJ). The sim holds ground only within its reach of players: 16 m each way in `content/local/server.ts`.
 - **Replication.**

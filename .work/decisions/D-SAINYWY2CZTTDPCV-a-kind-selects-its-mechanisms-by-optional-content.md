@@ -24,4 +24,4 @@ A kind selects a mechanism by carrying its optional entry (`sight`, `hunt`, `wan
 Worlds and saves must agree on which kinds see, hunt, roam, route and hear, so the selection belongs in the structural identity; values only change feel, so retuning them must not invalidate saves. Players are pilot-driven, so a mechanism by which a kind acts on its own would be a second driver: that is what the player does not select. Its `noise` is no such mechanism but what its own steps and builds sound like to the kinds that hear, so it stays optional on the player (a silent player is valid) and is refused anywhere else, where nothing would read it yet it would change a save's identity. Omitting wander from the test hunters keeps the sight-and-light scenarios isolated from roaming.
 
 ## Consequences
-A kind that wanders without hunting validates but cannot yet be spawned (B-IVCEKS322SZIR4NZ).
+Every combination that validates can be spawned, stepped and saved. A kind with sight and no hunt takes its looks and acts on none.

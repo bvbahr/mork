@@ -17,7 +17,7 @@ slice 1 has merged. Depth work runs alongside the frontier.
 | 2 | crowd-draw | depth | none | 1 on the bench | B-H4A3HQP4RZLBSDJG, B-YQYKVBXID4UQALRM, B-Y2USTBOURUFGQ3NX |
 | 3 | flow | frontier | 1's merged wire and tracer | 2 (walls, whole-block stairs), small pack | none (stair blocks moved to B-M2JZ2DIJE4SPQOWB) |
 | 4 | ladder | frontier | 3's merged graph and pursuit (1a to 4a-i, met) | 2 (no pursuer up a ladder) | none |
-| 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale; 2's regions and portals (carried from flow) | B-AKJYSKDQR6PKSYQO (stepping), B-YHZKS4NJBEIHOW4T |
+| 5 | tiers | frontier | 4 | 3 (tiers); 2 and 4 at scale; 2's regions and portals (carried from flow) | B-AKJYSKDQR6PKSYQO (stepping) |
 | 6 | hordes | frontier | 5 | 3 (abstract, catch-up) | none |
 | 7 | widen | depth | 1 | 4 (verdict) | none |
 | 8 | horde-night | frontier | all | 1 in play, all together | none |
@@ -204,7 +204,7 @@ Done when:
   - A reduced-tier mob moves beyond the 16 m reach instead of freezing, on ground read from the world itself (the owner, 2026-12-22, horde-tick; column tops, planned first, know no interior).
   - Every promotion to the full tier passes DESIGN.md's verification: support and body clearance against held blocks. A module test covers a top over a cave, a non-solid opaque top, and a gap too low for zombie_1's body. The scenario counts promotions that were moved or held back.
 - **Determinism.** Tiers and staggering follow tick, id and position only, and replay identically on the same build.
-- **Perception.** Perception is staggered or cached (B-YHZKS4NJBEIHOW4T).
+- **Perception.** Perception is staggered or cached, staggered since 61a20025.
 - **Pursuit at scale.** P256 holds the tick (criterion 2's scale).
   - Its edit burst reuses the roof phase's edit volume and cadence, but lays walls across the pursuers' active routes, not above the followed chunks.
   - The run shows that route rebuilds occurred.
