@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
@@ -44,7 +44,7 @@ suite run on task/tiers-gates that way (PermissionDenied at machine.rs:327).
 
 
 ## Next
-CI on c0b2e0ca (51435439245), then the merge. The review is done and its one finding fixed.
+Merged as 45a9ab36; to be closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +52,7 @@ CI on c0b2e0ca (51435439245), then the merge. The review is done and its one fin
 - Reviewed: one finding, medium, that the supervise tests' shell lines did not quote the temp folder's path; fixed in c0b2e0ca.
 - Criterion 1, seen with a temp folder made empty for each run: the tests of tools/harness and tools/assets at 07581500 (main merged in; 317 of 318 passed, the one failure for want of this worktree's compiled content) left 0 entries; mork-harness at c0b2e0ca, with a space in the folder's path, 302 of 302 and 0 left; a test broken on purpose to panic with its folder made, 0 left.
 - Criterion 2: a folder's name is drawn from the system's randomness, and one that is there already is passed by, never taken over (test-support/src/scratch.rs).
+- Criterion 3: check, analysis and the suite pass on c4138fa0 with main merged in (2205 passed, 22 skipped), whose tree is 45a9ab36's but for the project log; main's CI is green on 45a9ab36 (51443411693).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
