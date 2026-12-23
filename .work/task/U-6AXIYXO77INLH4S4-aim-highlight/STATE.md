@@ -35,13 +35,14 @@ Owner's taste on the look.
 
 
 ## Next
-The verification of the fixes and a frame-build run on the reference machine at c4ad29fc; then the owner's answer on the look (sheet aim-highlight), and the merge.
+The code is reviewed and its fixes verified (c4ad29fc). It waits for the owner's answer on the look (sheet aim-highlight) and a frame-build run on the reference machine; then main in, CI and the merge.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Built on task/aim-highlight (6e0e47cf): the core's walk names the side it met, one shader-made draw after the terrain lays the mark on the block's edges, the look is content (look.crosshair.block_mark). 18 faults put in, each fails a test; check, analysis and the suite pass, the Windows build builds. 62 frames of the real client by day, night and below ground: light reads in all twelve views, dark nearly goes at night, face hides the block's extent; nothing drawn at the sky or with the crosshair hidden. Not covered by a test: the condition in window_main.c; the far cave views stand under the night sky.
 - frame-build on the reference machine at 6e0e47cf, clean run, 2,583 frames: GPU p99 8.2 ms of the 14 ms budget, terrain 5.5 ms, the frame's CPU 3.3 ms. To be run again after the review's fixes.
 - The fix round (cd5433d1, 6270f591, aefebfe8, c4ad29fc): the aim is taken along the facing the frame is drawn with, and a build goes to the block the frame before showed; an eye inside a block sees its outline; a refused shader is named; window-ui looks for the mark in two shots it took already. check, analysis and the suite pass on the tip. Each fault put in failed a test, the broken shader's by hand only. No picture on a slope, as ramps are closed on main.
+- Verification of the fixes: the order of aim and build and the refused shader are closed. Two findings are left, both small by their cost, and are one backlog item: the mark for an eye inside or on a block, which only flying reaches, and an option a scripted run should refuse. A third asked for evidence that was in this file on main and not on the branch.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
