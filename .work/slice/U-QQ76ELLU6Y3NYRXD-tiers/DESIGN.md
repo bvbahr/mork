@@ -148,20 +148,32 @@ Before this step a mob stepped where all 27 chunks about its own were held, whic
 
 Nothing moves on ground that is not held, so nothing needs checking when a mob is wanted again. Mobs outside the full tier stand still until section 7 is built.
 
-### 7. The reduced tier: a design step of its own
-Decided, and carried into that step:
-- It reads the ground from the world itself, not from the tops of columns (the owner, 2026-12-22, horde-tick, far-zombies-ground = real-ground). That allows neither a move that checks the body's centre alone nor reads without a bound in the sim's thread.
-- Which tier a mob is wanted in is position alone, as in section 6; ready to be promoted is a wanted mob whose ground is held and whose place has passed the checks criterion 2 names. Until then it goes on taking reduced turns, so a player who sees it sees it move.
-- Only a mob that stands on its ground is demoted.
-- It moves only between standing places, its whole body cleared all along the way by the shared collision predicates. That one rule answers slits, cut corners, drops, and walls between two places. The prototype moved a centre alone, which can pass all four.
-- Promotion goes on from the last id served, so none waits longer than a round, and one that fails tries again at its next turn.
-- Pace, pauses, timeouts and giving up count the ticks passed and not the turns. A reduced mob joins neither the routes nor the pack.
+### 7. The reduced tier
+Designed in step 8 from a prototype (proto/tiers-reduced, never merged). Its two reviews and every figure are on the shelf, drive-calls/2026-12-23-reduced-tier/design.md, whose part 0 is the last word there. The owner's questions are on the sheet far-zombies.
 
-Open, and the reason for the split:
-- What a cleared turn and a promotion check cost on generated ground read cold, among edits, in buildings and caves, with places that fail, and in the busiest phase of the ids; then the interval and the reads allowed a turn that hold L512's turns to 1 ms a tick, an eighth of the budget.
-- How a mob in the air comes down when the last player near it leaves. Its ground may never be held again, so waiting for that would hang it there for good; its fall has to end within a bound, with nobody coming back.
-- What a reduced mob does when its support is taken, or a player builds where it stands.
-- What it perceives while a player is in its sight and its ground is not yet held, and what may act on it then.
+**Decided before it:** it reads the ground from the world itself (the owner, 2026-12-22, horde-tick, far-zombies-ground = real-ground). Which tier a mob is wanted in is position alone, as in section 6. It moves only between standing places, its whole body cleared all along. Pace, pauses and giving up count ticks passed and not turns. It joins neither the routes nor the pack.
+
+**What it reads.** The held chunk, else the edited one, else what the generator makes of that voxel; all three say the same. A voxel is read once a turn, and the reader keeps the generator's cells about its last read.
+
+**One round, one allowance.** Falls, turns and promotion checks go through one round over the ids, from the last one served. A tick is allowed 500 reads and a turn or a fall 128, and a mob is served only while 128 are left. Due is a mob that falls, each tick; one whose last turn is 15 ticks ago; one an edit touched; one just demoted or restored; and one whose ground has just come to be held. A mob that is not served stands, or stays in the air where it is with its speed kept.
+- The count of reads is the only bound. A turn that reaches it drops the piece it was at and keeps the way before it. A fall that reaches it is not taken, and is tried again as the only one served in a tick with the whole 500; if that does not do, the mob waits for held ground.
+- So a kind too large for a first piece on flat ground stands while it is reduced. By estimate that starts at a body of some 2 m by 3 m (large-kinds on the sheet).
+
+**In the air.** A mob in the air whose box is not ready falls by the shared step, with no input, over the world's own ground, and is the reduced tier's until it lands. Nobody has to be near. Content is refused at load if a kind's fall cannot leave its place: gravity or a terminal speed too small to move an offset at a chunk's far side in a tick.
+
+**A turn clears a way, and the mob walks it.** The turn clears the 15 ticks to come, a tick's piece at a time: across by `Collider::walk` on x and then z, ledges included, then down by `Collider::fall` by a step height at most, and at least the three skins `rests_on` uses. A piece is taken whole or not at all, and one that climbs along x leaves z to the next. The places are kept, one is taken a tick, and nothing is read between turns. A piece that ends in another chunk passes both checks again in that chunk's frame: nothing solid in the body, and something under it. Moving on turns alone would hop on a client (`capi/src/remotes.rs#teleported`).
+
+**Edits.** Each changed voxel of a tick is noted in `Sim::set_voxel`. A mob is touched if a note lies in the box about the place it stands at, its support and all its kept places, grown by the body, a step height and one voxel. The filter before it takes every chunk column between the box's corners. A touched mob loses its way and is due; its turn first checks the place it stands at, and it falls if nothing bears it.
+
+**One owner a tick.** Full on the ground goes to reduced as soon as its box is no longer wanted and held, with no way. Full in the air goes to falling, with its velocity. Falling goes to reduced only by landing, also when its box is ready again. Reduced goes to full on its turn, if its box is wanted and held and its body overlaps nothing and rests on something; what is left of its way is dropped. One that fails takes the turn and is asked again at the next.
+
+**A mob with a target** goes straight at the place it last knew and stands where that is stopped. Its unseen ticks count and its target is looked up each tick, so it never walks on after a player who has left. While its ground is not yet held it perceives nothing, as today (D-7ZSMOGYIDFXYGOEJ). Which mobs go over an edge, and what becomes of one with a block in its body, are the owner's (over-edges and block-in-body on the sheet).
+
+**The price is open.** On gpc21, 504 mobs with falls, turns, checks and edits at once took 6.9 of the reference machine's 7 spins to 1 ms at p99 in the worst ground, on the fourth run, and not every failure was in it. All chasing at once, a mob waited up to 71 ticks. Only `scenario-world`'s L512 on the reference machine judges it. If its stage is over 1 ms there, the 500 reads are lowered first; if no count holds both 1 ms and a walk, it goes to the owner.
+
+**Accepted:** a faller that waits may be seen to hang, or to run on for up to 250 ms on a client told of its fall. Nobody is near it, and step 9 counts how often it is within a client's interest.
+
+**Turned down:** a step each tick with no way ahead. It would need no kept places, and paid 8.0 to 13.3 spins for wandering alone.
 
 ### 8. Over the edge
 The owner's word (2026-12-22, cliffs-and-words, cliff-behaviour = over-the-edge): a hunting zombie goes over the edge after its player, and takes a way round where that is short. The numbers below are proposals until the owner answers the over-the-edge sheet.
