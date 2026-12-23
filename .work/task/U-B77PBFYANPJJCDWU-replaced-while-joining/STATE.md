@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-GDMOOBYYAQMSTGHX
 owner:
   - BR
@@ -37,15 +37,16 @@ TODO
 
 
 ## Next
-Reviewed: MERGE, no findings (89b057a9). It merges after slow-join (ancestry-in with its squash).
+Merged; harvested and closed.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 622d4210 and 89b057a9: the visit reads a replacement in one place, at every stage and before its time limit, and a replaced visit offers no retry; a server's close ends a join at once. client/src/visit_test.c covers a first view after the welcome that is already Replaced and asserts the replaced screen with no Retry; eight faults put in were each seen to fail a test. check, analysis and the suite pass on 89b057a9. In review.
+- Merged as 18f0f93b (branch 83e26a58, CI 51351279630 green; main's CI 51354790350 green on its second attempt, the first stopped by a race in a test this did not touch, mended on task/near-horde-judged).
 
 ## Harvest
-- [ ] learning: the core can apply several connection events before one step of the visit, so how a connection ended is read whatever the stage, and not only by the stage that expects it
-- [ ] backlog: a replacement that arrives after a join has timed out leaves the failure screen's Retry, which then shows the replaced screen without connecting
+- [x] learning: the core can apply several connection events before one step of the visit, so how a connection ended is read whatever the stage, and not only by the stage that expects it
+- [x] backlog: a replacement that arrives after a join has timed out leaves the failure screen's Retry, which then shows the replaced screen without connecting
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
