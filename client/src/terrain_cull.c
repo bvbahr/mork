@@ -126,34 +126,24 @@ static uint32_t facing_eye(const float low[3], const float high[3])
     return facings;
 }
 
-/* As `facing_eye`, the ways of the facets in the box that may point at the eye: a facet within the way's
-   widest of it does so from any place in the box from which the way itself points no farther off. */
-static uint32_t ways_to_eye(const FacetWays *ways, const float low[3], const float high[3])
+/* Whether a facet of `run` may be seen from `eye`, from the chunk's low corner in metres: as far as the eye lies
+   along what any of them faces, past the least of their planes. */
+static bool run_may_see(const FacetRun *run, const float eye[3])
 {
-    float reach = 0;
-    for (int axis = 0; axis < 3; axis++) {
-        float far = fmaxf(fabsf(low[axis]), fabsf(high[axis]));
-        reach += far * far;
-    }
-    reach = sqrtf(reach);
-    uint32_t seen = 0;
-    for (int w = 0; w < FACET_WAYS; w++) {
-        const float *way = ways->way[w];
-        float toward = 0;
-        for (int axis = 0; axis < 3; axis++) {
-            toward += fmaxf(-way[axis] * low[axis], -way[axis] * high[axis]);
-        }
-        /* A little more than its widest, for what a corner's packing turns a facet by. */
-        seen |= toward > -(way[3] + 0.03f) * reach ? 1u << w : 0;
-    }
-    return seen;
+    float along = run->axis[0] * eye[0] + run->axis[1] * eye[1] + run->axis[2] * eye[2];
+    float squared = eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2];
+    float length = sqrtf(squared);
+    float reach = along >= length * run->leans_cos
+                    ? length : along * run->leans_cos + sqrtf(fmaxf(squared - along * along, 0)) * run->leans_sin;
+    /* A little more, for what a corner's packing turns a facet by. */
+    return reach + 0.01f * length + 0.05f > run->depth;
 }
 
 /* Lists the runs of the seen pages that hold a face that may point at the camera, nearest ring
    first, so that the depth test hides a face behind a nearer one before its fragments are shaded,
    those of the pages of ladders' faces apart. A count of each ring orders them in two passes, which a
    comparison sort of thousands of pages each frame would not. */
-static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_RINGS + 1])
+static void list_runs(TerrainCull *cull, const MorkPosition *eye, uint32_t seen, uint32_t starts[TERRAIN_RINGS + 1])
 {
     for (uint32_t ring = 0; ring < TERRAIN_RINGS; ring++) {
         starts[ring + 1] += starts[ring];
@@ -172,15 +162,23 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
         uint32_t *runs = ladders ? cull->ladder_runs : cull->drawn_runs;
         uint32_t *count = ladders ? &cull->ladder_count : &cull->drawn_count;
         uint32_t facings = word >> MORK_PAGE_COUNT_BITS;
+        float low[3], high[3];
+        if (cull->facets != nullptr) {
+            terrain_chunk_box(eye, &cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS], low, high);
+        }
         for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
             uint32_t of = facings >> (run * MORK_FACES) & TERRAIN_FACINGS_MASK;
-            uint32_t at_eye = cull->ways == nullptr ? of & facing
-                            : of == 0               ? 0
-                                                    : cull->ways->runs[page * TERRAIN_PAGE_RUNS + run] & facing;
-            if (at_eye != 0 && !ladders && cull->ways != nullptr && cull->ways->natural[page * TERRAIN_PAGE_RUNS + run]) {
-                cull->natural_runs[cull->natural_count++] = page * TERRAIN_PAGE_RUNS + run;
-            } else if (at_eye != 0) {
-                runs[(*count)++] = page * TERRAIN_PAGE_RUNS + run;
+            uint32_t number = page * TERRAIN_PAGE_RUNS + run;
+            if (cull->facets != nullptr && !ladders && of != 0) {
+                const FacetRun *facets = &cull->facets->runs[number];
+                if (!facets->known) {
+                    cull->drawn_runs[cull->drawn_count++] = number | TERRAIN_RUN_AS_MESHED;
+                } else if (run_may_see(facets, (float[3]){ -low[0], -low[1], -low[2] })) {
+                    uint32_t **list = facets->natural ? &cull->natural_runs : &cull->drawn_runs;
+                    (*list)[(*(facets->natural ? &cull->natural_count : &cull->drawn_count))++] = number;
+                }
+            } else if ((of & facing) != 0) {
+                runs[(*count)++] = number;
             }
         }
     }
@@ -189,7 +187,7 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
 /* The box as far as faces that stray may lie: the look study's farthest, a coarse one's. */
 static void widen(const TerrainCull *cull, float low[3], float high[3])
 {
-    for (int axis = 0; cull->ways != nullptr && axis < 3; axis++) {
+    for (int axis = 0; cull->facets != nullptr && axis < 3; axis++) {
         low[axis] -= 2;
         high[axis] += 2;
     }
@@ -239,7 +237,11 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
             if (chunk == nullptr || memcmp(header, chunk, 3 * sizeof *header) != 0) {
                 chunk = header;
                 terrain_chunk_box(eye, header, low, high);
-                widen(cull, low, high);
+                facing = facing_eye(low, high);
+                for (int axis = 0; cull->facets != nullptr && axis < 3; axis++) {
+                    high[axis] = low[axis] + cull->facets->boxes[page].high[axis];
+                    low[axis] += cull->facets->boxes[page].low[axis];
+                }
                 chunk_seen = frustum_may_see(&frustum, low, high);
                 uint64_t farthest = 0;
                 for (int axis = 0; axis < 3; axis++) {
@@ -249,7 +251,6 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
                 }
                 /* The last ring catches every page past it (TERRAIN_RINGS). */
                 ring = farthest < TERRAIN_RINGS ? (uint32_t)farthest : TERRAIN_RINGS - 1;
-                facing = cull->ways != nullptr ? ways_to_eye(cull->ways, low, high) : facing_eye(low, high);
             }
             if (chunk_seen) {
                 starts[ring + 1]++;
@@ -259,7 +260,7 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
         }
     }
     cull->examined = examined;
-    list_runs(cull, seen, starts);
+    list_runs(cull, eye, seen, starts);
 }
 
 uint32_t terrain_cull_runs(const TerrainCull *cull)

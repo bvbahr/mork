@@ -633,40 +633,182 @@ static void packed_facet(const Facet *facet, const int32_t base[3], uint32_t out
            | (uint32_t)lroundf(fminf(fmaxf(height, 0), 127) * 32) << 16;
 }
 
-/* Counts a facet along `n` to the way nearest it, for the run of quads it is drawn in. */
-static void face_way(FacetWays *ways, uint32_t run, const float n[3])
+/* A face of a chunk, and what its two facets face, added. */
+typedef struct {
+    float n[3];
+    uint32_t face;
+} Ordered;
+
+static int sorted_axis;
+static int by_axis(const void *a, const void *b)
 {
-    if (n[0] == 0 && n[1] == 0 && n[2] == 0) {
+    const Ordered *x = a, *y = b;
+    float dx = x->n[sorted_axis], dy = y->n[sorted_axis];
+    return dx != dy ? (dx > dy) - (dx < dy) : (x->face > y->face) - (x->face < y->face);
+}
+
+/* Orders `count` faces, the first of them `before` places into a run, so that each run's face alike: halved,
+   and halved again, at the runs' ends, along the axis they differ most by. */
+static void cluster(Ordered *items, uint32_t count, uint32_t before)
+{
+    if (before + count <= MORK_RUN_QUADS) {
         return;
     }
-    int nearest = 0;
-    float most = -2;
-    for (int w = 0; w < FACET_WAYS; w++) {
-        const float *way = ways->way[w];
-        float along = way[0] * n[0] + way[1] * n[1] + way[2] * n[2];
-        nearest = along > most ? w : nearest;
-        most = fmaxf(most, along);
+    float mean[3] = {}, spread[3] = {};
+    for (uint32_t i = 0; i < count; i++) {
+        for (int a = 0; a < 3; a++) {
+            mean[a] += items[i].n[a] / (float)count;
+        }
     }
-    ways->runs[run] |= 1u << nearest;
-    ways->way[nearest][3] = fmaxf(ways->way[nearest][3], sqrtf(fmaxf(1 - most * most, 0)));
+    for (uint32_t i = 0; i < count; i++) {
+        for (int a = 0; a < 3; a++) {
+            spread[a] += (items[i].n[a] - mean[a]) * (items[i].n[a] - mean[a]);
+        }
+    }
+    sorted_axis = spread[0] >= spread[1] && spread[0] >= spread[2] ? 0 : spread[1] >= spread[2] ? 1 : 2;
+    qsort(items, count, sizeof *items, by_axis);
+    uint32_t runs = (before + count + MORK_RUN_QUADS - 1) / MORK_RUN_QUADS;
+    uint32_t half = runs / 2 * MORK_RUN_QUADS - before;
+    cluster(items, half, before);
+    cluster(items + half, count - half, 0);
 }
 
-/* The ways, evenly over the sphere on a spiral, and no run facing any yet. */
-static void begin_ways(FacetWays *ways, uint32_t runs)
+/* What the triangle `t` of a face faces. */
+static void faced(const FacetFace *face, int t, float n[3])
 {
-    memset(ways->runs, 0, runs * sizeof *ways->runs);
-    memset(ways->natural, true, runs * sizeof *ways->natural);
-    for (int w = 0; w < FACET_WAYS; w++) {
-        float y = 1 - (2 * (float)w + 1) / FACET_WAYS, turn = 2.3999632f * (float)w, wide = sqrtf(1 - y * y);
-        ways->way[w][0] = wide * cosf(turn);
-        ways->way[w][1] = y;
-        ways->way[w][2] = wide * sinf(turn);
-        ways->way[w][3] = 0;
+    if (face->made != FACET_BUILT) {
+        memcpy(n, ground.facets[face->facets[t]].normal, 3 * sizeof *n);
+        return;
+    }
+    n[0] = n[1] = n[2] = 0;
+    n[face->face >> 1] = face->face & 1 ? 1 : -1;
+}
+
+/* Gives the faces `first` to `end`, a chunk's, the places they are drawn from: its own quads', the natural
+   ground's faces first. */
+static void order_chunk(uint32_t first, uint32_t end)
+{
+    static Ordered *items;
+    static uint32_t room;
+    if (!room_for((void **)&items, &room, end - first, sizeof *items)) {
+        for (uint32_t f = first; f < end; f++) {
+            ground.faces[f].slot = ground.faces[f].quad;
+        }
+        return;
+    }
+    uint32_t natural = 0, count = 0;
+    for (int built = 0; built < 2; built++) {
+        for (uint32_t f = first; f < end; f++) {
+            if ((ground.faces[f].made == FACET_BUILT) == (built == 1)) {
+                float n[2][3];
+                faced(&ground.faces[f], 0, n[0]);
+                faced(&ground.faces[f], 1, n[1]);
+                items[count++] = (Ordered){ .n = { n[0][0] + n[1][0], n[0][1] + n[1][1], n[0][2] + n[1][2] }, .face = f };
+            }
+        }
+        natural = built == 0 ? count : natural;
+    }
+    cluster(items, natural, 0);
+    cluster(items + natural, count - natural, natural % MORK_RUN_QUADS);
+    for (uint32_t i = 0; i < count; i++) {
+        ground.faces[items[i].face].slot = ground.faces[first + i].quad;
     }
 }
 
-bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved,
-                  FacetWays *ways)
+void facets_forget(FacetRuns *runs, uint32_t page)
+{
+    constexpr uint32_t PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS;
+    memset(&runs->runs[(size_t)page * PAGE_RUNS], 0, PAGE_RUNS * sizeof *runs->runs);
+    /* As far as a coarse chunk's ground may stray. */
+    runs->boxes[page] = (FacetBox){ .low = { -2, -2, -2 }, .high = { MORK_CHUNK_EDGE_METRES + 2, MORK_CHUNK_EDGE_METRES + 2,
+                                                                    MORK_CHUNK_EDGE_METRES + 2 } };
+}
+
+/* A chunk's low corner, in voxels. */
+static void chunk_base(const MorkTerrain *terrain, uint32_t quad, int32_t base[3])
+{
+    for (int i = 0; i < 3; i++) {
+        base[i] = terrain->page_headers[(size_t)(quad / MORK_PAGE_QUADS) * 4 + (size_t)i] * MORK_CHUNK_EDGE_VOXELS;
+    }
+}
+
+/* What the cull reads, from the faces in the places they are drawn from. */
+static void sum_runs(const MorkTerrain *terrain, FacetRuns *runs)
+{
+    constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / MORK_CHUNK_EDGE_VOXELS;
+    for (uint32_t page = 0; page < terrain->page_count; page++) {
+        facets_forget(runs, page);
+    }
+    for (uint32_t f = 0; f < ground.face_count; f++) {
+        const FacetFace *face = &ground.faces[f];
+        FacetRun *run = &runs->runs[face->slot / MORK_RUN_QUADS];
+        run->natural = (!run->known || run->natural) && face->made != FACET_BUILT;
+        run->known = true;
+        for (int t = 0; t < 2; t++) {
+            float n[3];
+            faced(face, t, n);
+            for (int i = 0; i < 3; i++) {
+                run->axis[i] += n[i];
+            }
+        }
+    }
+    for (uint32_t r = 0; r < terrain->page_count * (MORK_PAGE_QUADS / MORK_RUN_QUADS); r++) {
+        FacetRun *run = &runs->runs[r];
+        float length = sqrtf(run->axis[0] * run->axis[0] + run->axis[1] * run->axis[1] + run->axis[2] * run->axis[2]);
+        for (int i = 0; i < 3; i++) {
+            run->axis[i] = length > 0.01f ? run->axis[i] / length : i == 1;
+        }
+        run->leans_cos = 1;
+        run->depth = 1e6f;
+    }
+    for (uint32_t first = 0, end = 0; first < ground.face_count; first = end) {
+        FacetBox box = { .low = { 1e6f, 1e6f, 1e6f }, .high = { -1e6f, -1e6f, -1e6f } };
+        int32_t base[3];
+        chunk_base(terrain, ground.faces[first].quad, base);
+        for (end = first; end < ground.face_count; end++) {
+            const FacetFace *face = &ground.faces[end];
+            int32_t own[3];
+            chunk_base(terrain, face->quad, own);
+            if (memcmp(own, base, sizeof own) != 0) {
+                break;
+            }
+            FacetRun *run = &runs->runs[face->slot / MORK_RUN_QUADS];
+            float at[4][3];
+            for (int k = 0; k < 4; k++) {
+                facets_drawn(face, k, at[k]);
+                for (int i = 0; i < 3; i++) {
+                    at[k][i] = (at[k][i] - (float)base[i]) * VOXEL_METRES;
+                    box.low[i] = fminf(box.low[i], at[k][i]);
+                    box.high[i] = fmaxf(box.high[i], at[k][i]);
+                }
+            }
+            for (int t = 0; t < 2; t++) {
+                float n[3];
+                faced(face, t, n);
+                run->leans_cos = fminf(run->leans_cos, n[0] * run->axis[0] + n[1] * run->axis[1] + n[2] * run->axis[2]);
+                for (int c = 0; c < 3; c++) {
+                    const float *p = at[TRIANGLES[t][c]];
+                    run->depth = fminf(run->depth, n[0] * p[0] + n[1] * p[1] + n[2] * p[2]);
+                }
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            /* A little wider, for what a corner's packing moves it by. */
+            box.low[i] -= 0.05f;
+            box.high[i] += 0.05f;
+        }
+        for (uint32_t f = first; f < end; f++) {
+            runs->boxes[ground.faces[f].quad / MORK_PAGE_QUADS] = box;
+        }
+    }
+    for (uint32_t r = 0; r < terrain->page_count * (MORK_PAGE_QUADS / MORK_RUN_QUADS); r++) {
+        FacetRun *run = &runs->runs[r];
+        run->leans_sin = sqrtf(fmaxf(1 - run->leans_cos * run->leans_cos, 0));
+    }
+}
+
+bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *pages,
+                  uint32_t *moved, FacetRuns *runs)
 {
     memcpy(ground.tune, tune, sizeof ground.tune);
     if (!weld(terrain, made)) {
@@ -684,11 +826,24 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
     for (int round = 0; round < 5; round++) {
         settle_facets();
     }
-    begin_ways(ways, terrain->page_count * (MORK_PAGE_QUADS / MORK_RUN_QUADS));
+    for (uint32_t first = 0, end = 0; first < ground.face_count; first = end) {
+        int32_t base[3], own[3];
+        chunk_base(terrain, ground.faces[first].quad, base);
+        for (end = first + 1; end < ground.face_count; end++) {
+            chunk_base(terrain, ground.faces[end].quad, own);
+            if (memcmp(own, base, sizeof own) != 0) {
+                break;
+            }
+        }
+        order_chunk(first, end);
+    }
+    sum_runs(terrain, runs);
+    memcpy(pages, terrain->pages, (size_t)terrain->page_count * MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof *pages);
     for (uint32_t f = 0; f < ground.face_count; f++) {
         const FacetFace *face = &ground.faces[f];
-        uint32_t *words = &moved[(size_t)face->quad * MOVED_WORDS];
-        uint32_t run = face->quad / MORK_RUN_QUADS;
+        memcpy(&pages[(size_t)face->slot * MORK_QUAD_WORDS], &terrain->pages[(size_t)face->quad * MORK_QUAD_WORDS],
+               MORK_QUAD_WORDS * sizeof *pages);
+        uint32_t *words = &moved[(size_t)face->slot * MOVED_WORDS];
         for (int k = 0; k < 4; k++) {
             words[k] = packed(&ground.corners[face->corners[k]]);
             if (face->made != FACET_BUILT) {
@@ -696,20 +851,10 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
             }
         }
         memset(&words[4], 0, 4 * sizeof *words);
-        if (face->made == FACET_BUILT) {
-            ways->natural[run] = false;
-            float n[3] = {};
-            n[face->face >> 1] = face->face & 1 ? 1 : -1;
-            face_way(ways, run, n);
-            continue;
-        }
-        const int32_t *chunk = &terrain->page_headers[(size_t)(face->quad / MORK_PAGE_QUADS) * 4];
-        const int32_t base[3] = { chunk[0] * MORK_CHUNK_EDGE_VOXELS, chunk[1] * MORK_CHUNK_EDGE_VOXELS,
-                                  chunk[2] * MORK_CHUNK_EDGE_VOXELS };
-        for (int t = 0; t < 2; t++) {
-            const Facet *facet = &ground.facets[face->facets[t]];
-            packed_facet(facet, base, &words[4 + 2 * t]);
-            face_way(ways, run, facet->normal);
+        int32_t base[3];
+        chunk_base(terrain, face->quad, base);
+        for (int t = 0; t < 2 && face->made != FACET_BUILT; t++) {
+            packed_facet(&ground.facets[face->facets[t]], base, &words[4 + 2 * t]);
         }
     }
     return true;

@@ -122,7 +122,10 @@ static struct {
     sg_buffer moved_buffer;
     sg_buffer moved_staging;
     sg_view moved_view;
-    FacetWays ways;
+    FacetRuns runs;
+    /* The pages with each chunk's quads in the order they are drawn in, and whether they were built this frame. */
+    uint32_t *pages;
+    bool pages_new;
     /* The squares a clump may stand in, round the eye's, and those of them the frame draws. */
     float (*clumps)[2];
     int clump_count;
@@ -1277,12 +1280,15 @@ bool look_init(int width, int height, uint32_t pages)
         look.moved_bytes = (size_t)pages * MORK_PAGE_QUADS * MOVED_WORDS * sizeof *look.moved;
         look.moved = calloc(1, look.moved_bytes);
         size_t runs = (size_t)pages * (MORK_PAGE_QUADS / MORK_RUN_QUADS);
-        look.ways.runs = malloc(runs * sizeof *look.ways.runs);
-        look.ways.natural = calloc(runs, sizeof *look.ways.natural);
-        if (look.moved == nullptr || look.ways.runs == nullptr || look.ways.natural == nullptr) {
+        look.runs.runs = malloc(runs * sizeof *look.runs.runs);
+        look.runs.boxes = malloc(pages * sizeof *look.runs.boxes);
+        look.pages = malloc((size_t)pages * MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof *look.pages);
+        if (look.moved == nullptr || look.runs.runs == nullptr || look.runs.boxes == nullptr || look.pages == nullptr) {
             return false;
         }
-        memset(look.ways.runs, 0xff, runs * sizeof *look.ways.runs);
+        for (uint32_t page = 0; page < pages; page++) {
+            facets_forget(&look.runs, page);
+        }
         look.moved_buffer = sg_make_buffer(&(sg_buffer_desc){
             .usage = { .storage_buffer = true, .copy_dst = true }, .size = look.moved_bytes, .label = "look moved",
         });
@@ -1330,8 +1336,9 @@ void look_shutdown(void)
     free(look.placed);
     free(look.stands);
     free(look.moved);
-    free(look.ways.runs);
-    free(look.ways.natural);
+    free(look.runs.runs);
+    free(look.runs.boxes);
+    free(look.pages);
     free(look.clumps);
     facets_shutdown();
 }
@@ -1604,7 +1611,7 @@ static void map_moved(void)
             const int32_t *at = facets_corner(&faces[f], 0);
             int c = at_column(at[0], at[2]);
             if (look.tops[c] == at[1]) {
-                memcpy(look.columns[c].moved, &look.moved[(size_t)faces[f].quad * MOVED_WORDS], sizeof look.columns[c].moved);
+                memcpy(look.columns[c].moved, &look.moved[(size_t)faces[f].slot * MOVED_WORDS], sizeof look.columns[c].moved);
             }
         }
     }
@@ -1614,7 +1621,7 @@ static void map_moved(void)
 static void build_facets(const MorkTerrain *terrain)
 {
     uint64_t began = now_ms();
-    if (!facets_build(terrain, look.made, look.tune, look.moved, &look.ways)) {
+    if (!facets_build(terrain, look.made, look.tune, look.pages, look.moved, &look.runs)) {
         fprintf(stderr, "look: no memory for the faceted ground\n");
         return;
     }
@@ -1654,6 +1661,7 @@ static void map_ground(const MorkTerrain *terrain, const int32_t *chunk)
             int cz = c / SIDE / 16, cx = c % SIDE / 16;
             for (int i = 0; i < 9; i++) {
                 changed[(cz + i / 3 - 1 + CHUNKS) % CHUNKS][(cx + i % 3 - 1 + CHUNKS) % CHUNKS] = true;
+    look.pages_new = true;
             }
         }
     }
@@ -1740,9 +1748,14 @@ bool look_unbuilt(void)
     return look_has(LOOK_FACETS) && (!look.whole || look.facets_ms == 0 || look.stale);
 }
 
-const FacetWays *look_ways(void)
+const uint32_t *look_pages(void)
 {
-    return look_has(LOOK_FACETS) ? &look.ways : nullptr;
+    return look.pages_new ? look.pages : nullptr;
+}
+
+const FacetRuns *look_runs(void)
+{
+    return look_has(LOOK_FACETS) ? &look.runs : nullptr;
 }
 
 /* The squares of 2 by 2 voxels round the eye where a clump or a stone may stand, by the first tests of
@@ -1822,11 +1835,8 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
         look.changed_ms = now_ms();
         look.began_ms = look.began_ms == 0 ? look.changed_ms : look.began_ms;
     }
-    /* Which ways a changed run faces is not known until the ground is built anew. */
-    constexpr size_t PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS;
-    for (uint32_t i = 0; look.ways.runs != nullptr && i < terrain->dirty_count; i++) {
-        memset(&look.ways.runs[terrain->dirty[i] * PAGE_RUNS], 0xff, PAGE_RUNS * sizeof *look.ways.runs);
-        memset(&look.ways.natural[terrain->dirty[i] * PAGE_RUNS], false, PAGE_RUNS * sizeof *look.ways.natural);
+    for (uint32_t i = 0; look.runs.runs != nullptr && i < terrain->dirty_count; i++) {
+        facets_forget(&look.runs, terrain->dirty[i]);
     }
     /* The faceted ground costs far more than a frame: it is built once the view is whole and its pages
        rest, and now and then while they do not. */
@@ -1849,6 +1859,7 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
     });
     sg_copy_buffer_to_buffer(&(sg_copy_buffer_to_buffer_desc){
         .src.buffer = look.ground_staging, .dst.buffer = look.ground, .size = bytes,
+    look.pages_new = false;
     });
 }
 

@@ -132,6 +132,8 @@ void look_shutdown(void);
 void look_view_whole(bool whole, uint32_t held);
 /* After the pages changed, or the eye left its chunk: rebuilds the ground map. */
 void look_ground(const MorkTerrain *terrain, const Camera *camera);
+/* In the frame the faceted ground was built anew, every page as it is to be drawn, or null. */
+const uint32_t *look_pages(void);
 /* Whether the faceted ground stands on the whole view and none of it has changed for a while, so that the
    frames from here on hold no build of it; true with no `facets`. */
 bool look_settled(void);
@@ -144,7 +146,7 @@ bool look_stand(MorkViewSettings *view);
 /* Whether the faceted ground still lacks some of the view, or its build. */
 bool look_unbuilt(void);
 /* What the terrain's cull leaves runs out by, under `facets` (look_facets.h). */
-const FacetWays *look_ways(void);
+const FacetRuns *look_runs(void);
 void look_frame(const Camera *camera, const SkyUniforms *sky);
 const LookUniforms *look_uniforms(void);
 sg_view look_ground_view(void);

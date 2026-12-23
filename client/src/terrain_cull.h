@@ -7,6 +7,9 @@
 #include "look_facets.h"
 #include "mork_core.h"
 
+/* Over a run's number in the lists, that it is drawn as the mesh has it: its facets are not known. */
+constexpr uint32_t TERRAIN_RUN_AS_MESHED = 1u << 31;
+
 /* The terrain's cull: the client's copy of the live pages by sector and of every page's header, as
    last taken from the core, and the runs of them a camera may see, nearest first. Plain
    arithmetic with no GPU, which the renderer (terrain.h) hands to the GPU and the unit tests
@@ -30,7 +33,7 @@ enum {
 enum { TERRAIN_RINGS = MORK_WORLD_HEIGHT_METRES / MORK_CHUNK_EDGE_METRES + 1 };
 
 /* A page the camera may see: its ring, and the facings of the faces in its chunk that may point at
-   the camera; the ways, where the cull has them. */
+   the camera. */
 typedef struct TerrainSeenPage {
     uint32_t page;
     uint32_t ring;
@@ -58,13 +61,12 @@ typedef struct TerrainCull {
     uint32_t drawn_count;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
-    /* Under `ways`, the runs of natural ground alone, apart from the rest. */
+    /* Under `facets`, the runs of natural ground alone, apart from the rest. */
     uint32_t *natural_runs;
     uint32_t natural_count;
-    /* Which ways each run's faces are drawn, where the look study's facets draw them off their own planes
-       and out of their chunks, or null: runs are then left out by these ways in place of the voxels'
-       facings, and boxes are taken wider. */
-    const FacetWays *ways;
+    /* What each run draws, where the look study's facets draw faces off their own planes and out of their
+       chunks, or null: runs are then left out by this in place of the voxels' facings. */
+    const FacetRuns *facets;
     /* How many live pages the last cull examined: those of the sectors it may see. */
     uint32_t examined;
 } TerrainCull;

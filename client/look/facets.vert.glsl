@@ -9,15 +9,15 @@ flat out uvec4 v_ground;
 /* The haze before the corner, laid on, and what is left of the ground's own colour behind it and in its
    corner's shade. */
 SPAN out vec4 v_air;
-void look_facet_vertex(ivec3 chunk, uint look, uint face, uint k, uint vertex, uint quad) {
+void look_facet_vertex(ivec3 chunk, uint look, uint face, uint k, uint vertex, uint quad, bool as_meshed) {
   uint at = quad * MOVED_WORDS;
-  v_seen += look_moved_by(look_moved[at + k], float(1u << (look >> 24))) * VOXEL_METRES;
+  v_seen += look_moved_by(as_meshed ? 0u : look_moved[at + k], float(1u << (look >> 24))) * VOXEL_METRES;
   v_air = look_air(curve, fog, 15.0, v_seen);
   v_air = vec4(v_air.rgb * v_air.a, (1.0 - v_air.a) * pow(look_open(v_light.z), 1.0 / GAMMA));
   /* The triangle: the one with the quad's corner 1, or the one with its corner 3. Flat outputs are the
      last vertex's, corner 0's for the first of the strip and the fourth vertex's for the second. */
   at += (vertex == 3u) != ((face & 1u) == 0u) ? 6u : 4u;
-  uint w = look_moved[at], own = look_moved[at + 1u];
+  uint w = as_meshed ? 0u : look_moved[at], own = as_meshed ? 0u : look_moved[at + 1u];
   vec3 n = look_unfolded(w);
   if (w == 0u) {
     /* Not built yet. */

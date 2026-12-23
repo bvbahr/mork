@@ -18,8 +18,9 @@
 enum { FACET_TURF, FACET_EARTH, FACET_ROCK, FACET_DUST, FACET_BUILT };
 
 typedef struct FacetFace {
-    /* Its quad's place in the pages, times the quads a page. */
-    uint32_t quad;
+    /* Its quad's place in the pages, times the quads a page, and the place it is drawn from, among those of its
+       chunk (`FacetRuns`). */
+    uint32_t quad, slot;
     uint32_t corners[4];
     uint32_t facets[2];
     uint8_t face, level, made;
@@ -29,23 +30,37 @@ typedef struct FacetFace {
    facets are made of in their high bits, then two words for each triangle's facet (`packed_facet`). */
 constexpr size_t MOVED_WORDS = 8;
 
-/* Which ways the drawn facets of each run of quads face, so that the cull can leave out a run that faces
-   away from the eye, as it does by the voxels' six facings without `facets`. A way is a direction and the
-   sine of the farthest any facet counted to it lies from it. */
-enum { FACET_WAYS = 32 };
-typedef struct FacetWays {
-    float way[FACET_WAYS][4];
-    /* A bit a way for each run of each page; every bit where the run's facets are not known. */
-    uint32_t *runs;
-    /* Whether the run holds natural ground alone, which a shorter pixel stage draws. */
-    bool *natural;
-} FacetWays;
+/* What the cull reads of a run of quads, in place of the voxels' six facings: the mesh's order puts a slope's
+   treads in one run and its risers in another, each with facets of every lean, so a chunk's quads are drawn in
+   an order of their own, by what their facets face. */
+typedef struct FacetRun {
+    /* The middle of what its facets face, and the cosine and the sine of the farthest any of them leans from it. */
+    float axis[3], leans_cos, leans_sin;
+    /* The least any of its corners lies along its facet's normal, from the chunk's low corner in metres: the
+       facet is seen only from farther along it. */
+    float depth;
+    /* Whether the rest is known: it is not from when its page changes to when the ground is built anew. */
+    bool known;
+    /* Whether it holds natural ground alone, which a shorter pixel stage draws. */
+    bool natural;
+} FacetRun;
+/* The box round what a chunk draws, from its low corner in metres. */
+typedef struct FacetBox {
+    float low[3], high[3];
+} FacetBox;
+typedef struct FacetRuns {
+    /* By run of each page, and by page: every page of a chunk has the chunk's box. */
+    FacetRun *runs;
+    FacetBox *boxes;
+} FacetRuns;
+/* Forgets the page `page`, which has changed: its runs are drawn as the mesh has them, and never left out. */
+void facets_forget(FacetRuns *runs, uint32_t page);
 
-/* Moves the ground of `terrain`, whose blocks are made of what `made` says by kind, and writes the words
-   of each quad the vertex stage reads into `moved`, and into `ways` where its runs face. False when there
-   is no memory. */
-bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *moved,
-                  FacetWays *ways);
+/* Moves the ground of `terrain`, whose blocks are made of what `made` says by kind. Writes its pages into
+   `pages` with each chunk's quads in the order they are drawn in, the words of each quad the vertex stage reads
+   into `moved` in the same order, and what the cull reads into `runs`. False when there is no memory. */
+bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTuneValues tune, uint32_t *pages,
+                  uint32_t *moved, FacetRuns *runs);
 /* The noise the coats and the tufts lie by, as common.glsl's `look_drift`, and the hash of a voxel. */
 float facets_drift(float x, float y);
 uint32_t facets_hash_at(int x, int y, int z);

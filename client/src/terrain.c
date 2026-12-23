@@ -88,6 +88,10 @@ static const char *const TERRAIN_VS =
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
     "  uint run = drawn[quad / RUN_QUADS];\n"
+    "#ifdef FACETS\n"
+    "  bool as_meshed = (run >> 31) != 0u;\n"
+    "  run &= 0x7fffffffu;\n"
+    "#endif\n"
     "  uint vertex = uint(gl_VertexID);\n"
     "  uint page = run / PAGE_RUNS;\n"
     "  uint slot = run % PAGE_RUNS * RUN_QUADS + quad % RUN_QUADS;\n"
@@ -132,7 +136,7 @@ static const char *const TERRAIN_VS =
     "#endif\n"
     "  v_face = face;\n"
     "#ifdef FACETS\n"
-    "  look_facet_vertex(header.xyz, look, face, k, vertex, page * PAGE_QUADS + slot);\n"
+    "  look_facet_vertex(header.xyz, look, face, k, vertex, page * PAGE_QUADS + slot, as_meshed);\n"
     "#elif defined(LOOK)\n"
     "  v_normal = vec3(0.0);\n"
     "  v_normal[axis] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
@@ -657,7 +661,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     if (!terrain_cull_init(&renderer->cull, page_count, session->resident_chunks)) {
         return false;
     }
-    renderer->cull.ways = look_ways();
+    renderer->cull.facets = look_runs();
     size_t header_bytes = (size_t)page_count * HEADER_BYTES;
     renderer->quads = make_storage(quad_bytes, "terrain quads");
     renderer->headers = make_storage(header_bytes, "terrain page headers");
@@ -674,7 +678,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkSessionSpec *session, con
     ShaderDiscards discards, ladders_discard;
     renderer->pipeline = make_pipeline(check, OTHER_PAGES, &discards);
     renderer->ladder_pipeline = make_pipeline(check, LADDER_PAGES, &ladders_discard);
-    if (look_ways() != nullptr) {
+    if (look_runs() != nullptr) {
         ShaderDiscards natural_discards;
         renderer->natural_drawn = make_storage(drawn_bytes, "terrain drawn natural runs");
         renderer->natural_drawn_staging = make_staging(drawn_bytes, "terrain drawn natural runs staging");
@@ -775,17 +779,27 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core, const Camera *cam
         memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);
         qsort(renderer->changed, count, sizeof *renderer->changed, compare_pages);
     }
+    /* The look study's faceted ground, once built, has every page's quads in an order of its own. */
+    const uint32_t *drawn = look_pages();
+    if (drawn != nullptr) {
+        write_staging(renderer->quads_staging, drawn, 0, renderer->cull.page_count * PAGE_BYTES);
+        copy_staged(renderer->quads_staging, renderer->quads, 0, renderer->cull.page_count * PAGE_BYTES);
+    }
     /* Every write to a staging buffer comes before its first copy in the frame. */
     for (uint32_t first = 0, end = 0; first < count; first = end) {
         end = run_end(renderer->changed, count, first);
         uint32_t page = renderer->changed[first], pages = end - first;
-        write_staging(renderer->quads_staging, terrain.pages, page * PAGE_BYTES, pages * PAGE_BYTES);
+        if (drawn == nullptr) {
+            write_staging(renderer->quads_staging, terrain.pages, page * PAGE_BYTES, pages * PAGE_BYTES);
+        }
         write_staging(renderer->headers_staging, terrain.page_headers, page * HEADER_BYTES, pages * HEADER_BYTES);
     }
     for (uint32_t first = 0, end = 0; first < count; first = end) {
         end = run_end(renderer->changed, count, first);
         uint32_t page = renderer->changed[first], pages = end - first;
-        copy_staged(renderer->quads_staging, renderer->quads, page * PAGE_BYTES, pages * PAGE_BYTES);
+        if (drawn == nullptr) {
+            copy_staged(renderer->quads_staging, renderer->quads, page * PAGE_BYTES, pages * PAGE_BYTES);
+        }
         copy_staged(renderer->headers_staging, renderer->headers, page * HEADER_BYTES, pages * HEADER_BYTES);
     }
     MorkResult taken = mork_core_terrain_taken(core);
