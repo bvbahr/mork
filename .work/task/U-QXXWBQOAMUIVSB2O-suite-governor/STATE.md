@@ -42,6 +42,7 @@ A coder works on task/suite-governor; then its review and merge, three counted r
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Built on task/suite-governor (bda5838b): the suite's timed run and its harness build count on performance alone, the reference machine's runs on powersave alone, checked before the wait, again under the lock, and at the end; a measured suite run is also void when the governor changed during its Rust tests. With no performance limit set a counted run reports its time and is not judged by it. check, analysis and the suite pass (2068 passed). Its review left 2 open (1 high, 1 medium); both fixed and verified closed.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
