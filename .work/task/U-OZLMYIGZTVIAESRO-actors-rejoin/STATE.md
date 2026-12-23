@@ -27,10 +27,12 @@ Out: how actors are drawn, and the renderer's own cost.
 
 
 ## Next
-A coder works on task/actors-rejoin; then its review, and its merge after task/renderer-allowance.
+- In review (shelf briefs/actors-rejoin-review.md). It merges after task/renderer-allowance.
+- Open besides: a first join now makes the renderer before the session opens, which may open it later; not measured.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- task/actors-rejoin 6b7a2fd0 (on task/renderer-allowance de199686): the renderer records the slots and the content identity it was made for, and is made again at the visit's actors hold when either differs. Before: other content of the same slots drew the old meshes and, with a narrower palette, read past the heap's end in actors_cull_box (ASan); another slot count quit the client. actors_scene_test.c runs the real scene and renderer over a fake core and GPU, each test failing with its fault put in. check, analysis and the suite pass, the ASan unit tests too. No window run rejoins with other content or slots, and the time a first join gains by making the renderer before it opens is not measured.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -39,3 +41,4 @@ A coder works on task/actors-rejoin; then its review, and its merge after task/r
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: a renderer can be unit-tested under ASan by linking it against stand-in sg_* functions that track live resources, which reaches GPU leaks and a failure at each make
