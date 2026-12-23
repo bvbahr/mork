@@ -40,6 +40,7 @@ Owner's taste on the look.
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Built on task/aim-highlight (6e0e47cf): the core's walk names the side it met, one shader-made draw after the terrain lays the mark on the block's edges, the look is content (look.crosshair.block_mark). 18 faults put in, each fails a test; check, analysis and the suite pass, the Windows build builds. 62 frames of the real client by day, night and below ground: light reads in all twelve views, dark nearly goes at night, face hides the block's extent; nothing drawn at the sky or with the crosshair hidden. Not covered by a test: the condition in window_main.c; the far cave views stand under the night sky.
+- frame-build on the reference machine at 6e0e47cf, clean run, 2,583 frames: GPU p99 8.2 ms of the 14 ms budget, terrain 5.5 ms, the frame's CPU 3.3 ms. To be run again after the review's fixes.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
