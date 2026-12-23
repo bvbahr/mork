@@ -321,6 +321,7 @@ pub const COARSE_LOOK_32: FrameRun =
 // The look study's frames; its parts are switched by MORK_LOOK in the client's environment.
 pub const LOOK_DAY: FrameRun = FrameRun { set: "look-day", length: Length::Ticks(900), seats: &[IDLE], ..BASE };
 pub const LOOK_NIGHT: FrameRun = FrameRun { set: "look-night", length: Length::Ticks(900), seats: &[IDLE], ..BASE };
+pub const LOOK_CAVE: FrameRun = FrameRun { set: "look-cave", length: Length::Ticks(600), seats: &[IDLE], ..BASE };
 
 /// The visit of the standing frame: enough frames at any refresh rate for the 99th percentile to
 /// rest on more than a handful.

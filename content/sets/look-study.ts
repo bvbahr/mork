@@ -8,6 +8,28 @@ import base from './base.content.ts';
 const hold = 4000;
 const torch = `${ids.chemicalLights}:look_torch`;
 
+type Spot = [number, number, number];
+const viewpoint = (name: string, eye_m: Spot, target_m: Spot) => ({ name, eye_m, target_m, hold_ms: hold });
+
+// The study's cave: the cavern round x 154, z 125 m, whose floor lies some 20 m under the sea's level and
+// 31 m under the player, seen by a camera that flies. Its only daylight comes in at the east end.
+export function lookCave() {
+  return change(base, {
+    'time.json': { day: { start_hour: 12 } },
+    'server.json': { idle_timeout_ms: 2000, players: { spawn_x: 308, spawn_z: 250 } },
+    'client.json': { visit: { centre: [19, -3, 15], timeout_ms: 240_000 }, world: { actors: 0 } },
+    'view.json': {
+      camera: {
+        travel_ms: 500,
+        viewpoints: [
+          viewpoint('cave', [145.4, -18.6, 121.6], [154, -19, 124]),
+          viewpoint('cave-wall', [150, -18.2, 129], [156, -18.4, 118]),
+        ],
+      },
+    },
+  });
+}
+
 export function lookStudy(startHour: number) {
   return change(base, {
     'time.json': { day: { start_hour: startHour } },
@@ -30,12 +52,12 @@ export function lookStudy(startHour: number) {
       camera: {
         travel_ms: 500,
         viewpoints: [
-          { name: 'ground', eye_m: [57, -5.2, 200], target_m: [50.5, -8.4, 180], hold_ms: hold },
-          { name: 'actor', eye_m: [50.6, -6.9, 193.3], target_m: [52, -8, 188.6], hold_ms: hold },
-          { name: 'slope', eye_m: [44, -4, 200], target_m: [70, -7.5, 178], hold_ms: hold },
-          { name: 'far', eye_m: [30, 9, 209], target_m: [85, -8, 145], hold_ms: hold },
+          viewpoint('ground', [47.6, -6.8, 195.8], [52.6, -8, 185]),
+          viewpoint('actor', [50.6, -6.9, 193.3], [52, -8, 188.6]),
+          viewpoint('slope', [44, -4, 200], [70, -7.5, 178]),
+          viewpoint('far', [30, 9, 209], [85, -8, 145]),
           // Where the shipped relief is seen best: over its cliffs, from 72 m on meshed coarse.
-          { name: 'wild', eye_m: [28, 8, 214], target_m: [110, -34, 150], hold_ms: hold },
+          viewpoint('wild', [28, 8, 214], [110, -34, 150]),
         ],
       },
     },
