@@ -104,15 +104,14 @@ int main(int argc, char **argv)
             const MorkView *view = mork_core_view(host.core);
             /* The walk's cost, the core's replay of the player's steps among it, is the actors' script's. */
             CpuScope walking = cpu_scope_begin();
-            if (view->player.tick == 0 || (options.settle && !visit.settled)) {
-                dig_rest(&dig);
-            } else if (builds && !dig_step(&dig, &walk, host.core, view, host.content)) {
-                fprintf(stderr, "the core gave an error for the player's aim\n");
-                walked = false;
-                break;
-            }
             /* No mouse: the keys held are all that turn a scripted player. */
-            bool stepped = walk_step(&walk, host.core, view, host.content, (Turn){}, dt, now_ms());
+            bool stepped;
+            if (builds && view->player.tick != 0 && (!options.settle || visit.settled)) {
+                stepped = dig_step(&dig, &walk, host.core, view, host.content, (Turn){}, dt, now_ms());
+            } else {
+                dig_rest(&dig);
+                stepped = walk_step(&walk, host.core, view, host.content, (Turn){}, dt, now_ms());
+            }
             cpu_scope_end(host.core, MorkTiming_ActorsScript, walking);
             if (!stepped) {
                 walked = false;

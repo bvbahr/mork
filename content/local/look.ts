@@ -19,7 +19,18 @@ export default {
   line_colour: [255, 255, 255],
   visit_complete_colour: [110, 230, 110],
   visit_failed_colour: [240, 90, 90],
-  crosshair: { shown: true, glyph: '+', aimed: [255, 255, 255], unaimed: [150, 150, 150] },
+  crosshair: {
+    shown: true,
+    glyph: '+',
+    aimed: [255, 255, 255],
+    unaimed: [150, 150, 150],
+    block_mark: {
+      shown: true,
+      outline: { colour: [0, 0, 0], opacity_percent: 70 },
+      outline_px: 2,
+      side: { colour: [0, 0, 0], opacity_percent: 10 },
+    },
+  },
   window_colours: {
     text: opaque([255, 255, 255]),
     border: edge,
