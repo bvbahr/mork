@@ -188,6 +188,12 @@ One missed and they come out again, with a row in DESIGN.md's table. Nothing is 
 
 **The six fresh seeds** are run once, last, and only if the twelve meet the marks above. If the twelve do not, the six stay unrun, and how often a player stands goes to the owner beside the cost.
 
+**A body in a dug pit is not held fast** (the parent, 2026-12-24, knowing the result). Asked from where a body ends, the pairs find two that no heading leads away from, one of each step's. I drew the ground round both from the patch's own files. Both stand on the floor of a pit two voxels by two, dug by the strewn acts, a body 0.7 m wide in a hole of 1 m, with solid voxels all round at the floor's level. No walk may leave such a hole before there is a step up, and a zombie that jumps 0.53 m does not leave the deeper one after it. The mark is meant for a body that the step wedges where a way out is open. Before, it was asked from the mark short of the end, where neither of the two had fallen in yet, so it never spoke of pits.
+
+- *Step 3b goes on,* with the review's fixes. This rests on two places that were looked at, not on a rule in the tool, and says nothing of a third.
+- *In step 4 the tool tells the two apart by itself.* From the end, a box a little smaller than the body is led over a fine grid, dropped to the floor at every point and raised by no more than the step up and the limit's slope allow. Where it gets no half metre away, the body is shut in, whatever step it walks by. Where it does and the body does not, the body is held fast, and that stops the step.
+- *That the new step comes to a pit which today's passes by* is no fault. The two part by millimetres before a steep piece and by metres after a fall, both ways round.
+
 **The cost goes to the owner,** with the reference run of the reviewed step and its three stand-ins, as written above. What will be offered, written before that run:
 
 - *A step that may cost more:* 30 µs, and 333 µs for a replay. The 167 µs are 2 % of a frame at 120 Hz, while the game's budgets are written for 60 Hz (D-CBCY4M2MH23FPM7A), where 2 % are 333 µs. Eight players' steps at 30 µs each are 0.24 ms of the tick's 8. Step 4's step up has to fit in as well.
