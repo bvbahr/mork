@@ -17,7 +17,7 @@ const SETTLED: usize = 77;
 /// Three kinds of place, the last one each region's centre, in five countries, with a start.
 fn map() -> Map {
     let mut map = roaded();
-    (map.roads, map.way) = (Vec::new(), None);
+    (map.roads, map.way) = (Few::default(), None);
     let places = map.places.as_mut().expect("places");
     places.kinds.iter_mut().for_each(|kind| kind.asks = None);
     places.crossroads.asks = None;

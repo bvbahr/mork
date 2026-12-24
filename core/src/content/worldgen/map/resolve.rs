@@ -39,7 +39,9 @@ impl MapContent {
                         .ok_or_else(|| format!("road {name}: surface names {surface}, which is no block"))?,
                 })
             })
-            .collect::<Result<Vec<_>, String>>()?;
+            .collect::<Result<Vec<_>, String>>()?
+            .into_iter()
+            .collect();
         let places = self.places.as_ref().map(|places| {
             let kind = |name: &str| index(places.keys(), name);
             let crossroads = self.crossroads.as_ref().expect("validation asks for crossroads beside places");

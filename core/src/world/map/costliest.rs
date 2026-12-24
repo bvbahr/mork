@@ -2,8 +2,8 @@
 //! the caps, and the maps they are of (task/map-squares).
 
 use super::{
-    Centre, Country, Crossroads, LoneKinds, MAX_LONE_DENSITY, MAX_LONE_SIDE, Map, PlaceKind, Places, Road, Spacing,
-    Start, WayCosts,
+    Centre, Country, Crossroads, Few, LoneKinds, MAX_LONE_DENSITY, MAX_LONE_SIDE, Map, PlaceKind, Places, Road,
+    Spacing, Start, WayCosts,
 };
 use super::{Counts, Square};
 
@@ -65,13 +65,12 @@ impl Content {
             .map(|&i| {
                 let mut country = country(COUNTRIES[i]);
                 country.octaves = country.octaves.map(|octave| octave * self.relief / 100);
-                country.lone = vec![1];
+                country.lone = [1].into_iter().collect();
                 country
             })
             .collect();
-        if let [only] = &map.countries[..] {
-            let only = only.clone();
-            map.countries.extend(COPIES.map(|home| Country { home, ..only.clone() }));
+        if let [only] = map.countries[..] {
+            map.countries.extend(COPIES.map(|home| Country { home, ..only }));
         }
         map.blend = self.blend;
         for road in &mut map.roads {
@@ -85,7 +84,7 @@ impl Content {
         map.way = Some(self.way);
         // A start names a country, which a map need not have.
         map.start = map.start.filter(|start| start.country < map.countries.len());
-        map.lone = Some(LoneKinds { density: MAX_LONE_DENSITY, sides: vec![[MAX_LONE_SIDE; 2]] });
+        map.lone = Some(LoneKinds { density: MAX_LONE_DENSITY, sides: [[MAX_LONE_SIDE; 2]].into_iter().collect() });
         map
     }
 }
@@ -352,7 +351,7 @@ pub const CASES: [Case; 32] = [
 ];
 
 fn country((home, base, octaves, push, settled, odds): Land) -> Country {
-    Country { home, base, octaves, push, settled, odds: odds.to_vec(), lone: Vec::new() }
+    Country { home, base, octaves, push, settled, odds: odds.into_iter().collect(), lone: Few::default() }
 }
 
 /// The plain map, without lone buildings.
@@ -364,12 +363,12 @@ pub(super) fn plain() -> Map {
         blend: Content::PLAIN.blend,
         start: Some(Start { country: 0, calm: 1024, fade: 6144 }),
         places: Some(Places {
-            kinds: vec![kind(48, 1, 2), kind(112, 2, 1), kind(256, 3, 1)],
+            kinds: [kind(48, 1, 2), kind(112, 2, 1), kind(256, 3, 1)].into_iter().collect(),
             crossroads: Crossroads { level_radius: 16, asks: Some(2) },
             spacing: Spacing { least: 900, more: 1000, stretch: 12 },
             centre: Some(Centre { kind: 2, joined_by: Some(0) }),
         }),
-        roads: vec![road(7, 9, 1), road(5, 14, 1), road(4, 22, 2)],
+        roads: [road(7, 9, 1), road(5, 14, 1), road(4, 22, 2)].into_iter().collect(),
         way: Some(Content::PLAIN.way),
         lone: None,
     }

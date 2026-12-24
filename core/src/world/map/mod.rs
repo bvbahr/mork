@@ -11,6 +11,7 @@
 mod asked;
 pub mod costliest;
 mod country;
+mod few;
 mod ground;
 mod links;
 mod list;
@@ -24,6 +25,7 @@ mod tunnel;
 
 pub use asked::{Asked, Axis, Rect, Survey, window, windows_holding};
 pub use country::Mix;
+pub use few::Few;
 pub use ground::Foot;
 pub use links::{Links, NearLinks, PARTNERS, meets, octagon, partners, touches};
 pub use list::{Builder, Counts, List};
@@ -131,17 +133,18 @@ pub type Square = [i64; 2];
 pub type Spot = [i64; 2];
 
 /// What content says of the map, resolved: names are gone, and countries and places lie in the order of
-/// their names, so that nothing follows from the order content writes them in.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// their names, so that nothing follows from the order content writes them in. Plain data of fixed room, so
+/// that whoever is handed one holds it whole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Map {
-    pub countries: Vec<Country>,
+    pub countries: Few<Country, MAX_COUNTRIES>,
     /// Countries this much farther than the nearest, in the slow fields' steps, still have a share.
     pub blend: i64,
     pub start: Option<Start>,
     /// A map without places has no links and no square to ask for.
     pub places: Option<Places>,
     /// The better road first: each becomes the next where the land is too steep for it.
-    pub roads: Vec<Road>,
+    pub roads: Few<Road, MAX_ROADS>,
     /// What a road's way costs. A map with roads has it.
     pub way: Option<WayCosts>,
     /// Without it nothing stands alone in the country. Only a map with places has squares to keep them in.
@@ -149,12 +152,12 @@ pub struct Map {
 }
 
 /// The kinds of building that stand alone in the country, and how many of them there are.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LoneKinds {
     /// How many plots ask for one, as buildings on a square kilometre.
     pub density: i64,
     /// Each kind's two sides, in voxels.
-    pub sides: Vec<[i64; 2]>,
+    pub sides: Few<[i64; 2], MAX_LONE_KINDS>,
 }
 
 /// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a
@@ -177,7 +180,7 @@ pub struct WayCosts {
     pub climb: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Country {
     /// Where it lies in the two slow fields, 0..=255 each.
     pub home: [i64; 2],
@@ -191,10 +194,10 @@ pub struct Country {
     pub settled: i64,
     /// The chance in 256, for each kind of place, that a square's place here is of that kind. What is
     /// left of 256 is the chance of a crossroads.
-    pub odds: Vec<u16>,
+    pub odds: Few<u16, MAX_PLACE_KINDS>,
     /// The odds of the kinds of lone building here, as running sums in the kinds' order: a plot's draw
     /// under the last of them falls to the first kind whose sum passes it.
-    pub lone: Vec<u32>,
+    pub lone: Few<u32, MAX_LONE_KINDS>,
 }
 
 /// Near the world's start the country is one that content names.
@@ -207,16 +210,16 @@ pub struct Start {
     pub fade: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Places {
-    pub kinds: Vec<PlaceKind>,
+    pub kinds: Few<PlaceKind, MAX_PLACE_KINDS>,
     /// What a square holds where nothing else does.
     pub crossroads: Crossroads,
     pub spacing: Spacing,
     pub centre: Option<Centre>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PlaceKind {
     /// How far its level ground reaches.
     pub level_radius: i64,
@@ -250,7 +253,7 @@ pub struct Centre {
     pub joined_by: Option<usize>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Road {
     pub half_width: i64,
     /// The steepest it climbs, in percent.

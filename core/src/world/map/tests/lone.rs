@@ -12,10 +12,10 @@ pub(super) fn lonely() -> Map {
     let mut map = roaded();
     map.lone = Some(LoneKinds {
         density: MAX_LONE_DENSITY,
-        sides: vec![[6, 8], [10, 16], [12, 20], [10, 12], [MAX_LONE_SIDE; 2]],
+        sides: [[6, 8], [10, 16], [12, 20], [10, 12], [MAX_LONE_SIDE; 2]].into_iter().collect(),
     });
     for country in &mut map.countries {
-        country.lone = vec![3, 6, 8, 11, 12];
+        country.lone = [3, 6, 8, 11, 12].into_iter().collect();
     }
     map
 }

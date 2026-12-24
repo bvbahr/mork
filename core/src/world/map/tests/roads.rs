@@ -398,7 +398,7 @@ fn a_square_s_work_stays_under_its_caps() {
     let places = crowded.places.as_mut().expect("places");
     places.spacing = Spacing { least: 0, more: 0, stretch: 0 };
     for country in &mut crowded.countries {
-        country.odds = vec![100, 100, 0];
+        country.odds = [100, 100, 0].into_iter().collect();
     }
     // The builder and the list lie in one block, as a client's workers have them.
     let mut block = OwnedBlock::new(size_of::<Builder>() + size_of::<List>() + 8);
