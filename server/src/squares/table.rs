@@ -197,6 +197,12 @@ pub(crate) struct Held {
     pub(crate) there: bool,
     pub(crate) players: u16,
     pub(crate) mobs: u16,
+    pub(crate) building: bool,
+    /// The tick it is due, while it is being built.
+    pub(crate) due: Option<u64>,
+    /// The ticks from which it has been asked, and by a player where one does.
+    pub(crate) since: u64,
+    pub(crate) player_since: Option<u64>,
 }
 
 /// A square that was being built and is due.
@@ -278,6 +284,10 @@ impl Table {
             there: entry.state == State::There,
             players: entry.players,
             mobs: entry.mobs,
+            building: entry.state == State::Building,
+            due: self.flight.iter().flatten().find(|&&(at, _)| usize::from(at) == slot).map(|&(_, due)| due),
+            since: entry.since,
+            player_since: (entry.players > 0).then_some(entry.player_since),
         })
         .collect()
     }
@@ -346,6 +356,9 @@ impl Table {
         }
         for number in 0..self.next.len() {
             let Some(mut new) = self.next[number] else { continue };
+            if self.bodies[number] == Some(new) {
+                continue;
+            }
             for square in new.corners.squares() {
                 let corner = new.corners.corner(square);
                 if new.slots[corner] == NONE {

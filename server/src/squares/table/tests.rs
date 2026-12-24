@@ -4,6 +4,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use mork_core::world::coords::EDGE;
+
 use super::*;
 use crate::block::test_options;
 
@@ -290,29 +292,37 @@ fn content_that_does_not_fit_is_refused_by_name_with_the_numbers() {
 }
 
 /// The sim holds chunks as far as it reaches, however short the view: a player who stands still has asked for
-/// every square the residency would hold a chunk of.
+/// every square the residency would hold a chunk of. The reach is held in whole chunks, and asked from so.
 #[test]
 fn a_reach_wider_than_the_view_is_asked_for_too() {
     let content = test_options(|content| {
         content.world.view_distance.horizontal_m = 8;
-        content.world.sim_reach.horizontal_m = 216;
+        // Twenty-six and a half chunks, so twenty-seven are held.
+        content.world.sim_reach.horizontal_m = 212;
     })
     .content;
+    let asked = |short_of_the_border: i64| -> BTreeSet<At> {
+        let mut table = Table::new(&content);
+        let at = [SIDE - short_of_the_border, SIDE / 2];
+        table.settle(1, std::iter::once(Asker { number: 0, player: true, at }));
+        table.held().iter().map(|held| (held.square[0], held.square[1])).collect()
+    };
     // 200 m short of a border: past what 8 m of view and the margin ask, within what the reach holds.
-    let at = [SIDE - 400, SIDE / 2];
-    let mut table = Table::new(&content);
-    table.settle(1, std::iter::once(Asker { number: 0, player: true, at }));
-    let asked: BTreeSet<At> = table.held().iter().map(|held| (held.square[0], held.square[1])).collect();
+    let (at, edge) = ([SIDE - 400, SIDE / 2], i64::try_from(EDGE).expect("small"));
+    let held = asked(400);
     let reach = i64::from(content.world.sim_reach_chunks().0);
-    // A chunk is 32 voxels a side, and the residency holds those this many chunks from the player's.
-    let square = |chunk: i64| (chunk * 32).div_euclid(SIDE);
+    // The residency holds the chunks this many from the player's, along each axis.
+    let square = |chunk: i64| (chunk * edge).div_euclid(SIDE);
     for x in -reach..=reach {
         for z in -reach..=reach {
-            let chunk = (square(at[0] / 32 + x), square(at[1] / 32 + z));
-            assert!(asked.contains(&chunk), "a chunk of {chunk:?} is held and nobody asked for it");
+            let [x, z] = [at[0].div_euclid(edge) + x, at[1].div_euclid(edge) + z].map(square);
+            assert!(held.contains(&(x, z)), "a chunk of {:?} is held and nobody asked for it", (x, z));
         }
     }
-    assert!(asked.contains(&(1, 0)), "the reach crosses the border");
+    assert!(held.contains(&(1, 0)), "the reach crosses the border");
+    // The whole chunks' 216 m and the 184 m beyond, to the voxel: 800 of them.
+    assert!(asked(800).contains(&(1, 0)), "the reach is not rounded up to whole chunks");
+    assert!(!asked(801).contains(&(1, 0)), "asked from farther than the reach and the margin");
 }
 
 #[test]

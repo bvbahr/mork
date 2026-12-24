@@ -5,6 +5,8 @@
 mod table;
 
 use std::collections::VecDeque;
+#[cfg(test)]
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 #[allow(clippy::disallowed_types, reason = "the clock is read for the counts alone")]
@@ -50,6 +52,30 @@ pub(crate) struct Squares {
     lists: Handover<Listed>,
     queue: Mutex<VecDeque<usize>>,
     handed: Condvar,
+    /// The allocations `take_in`, `ask` and `build` have made, on whichever thread ran them.
+    #[cfg(test)]
+    pub(crate) allocated: AtomicU64,
+}
+
+/// Adds to `into` what its thread allocates while it lives.
+#[cfg(test)]
+struct Counted<'a> {
+    into: &'a AtomicU64,
+    before: u64,
+}
+
+#[cfg(test)]
+impl<'a> Counted<'a> {
+    fn on(into: &'a AtomicU64) -> Self {
+        Self { into, before: mork_test_support::thread_allocations() }
+    }
+}
+
+#[cfg(test)]
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        self.into.fetch_add(mork_test_support::thread_allocations() - self.before, Relaxed);
+    }
 }
 
 /// Whether `map` is one the server makes squares of: one without places has no square to ask for.
@@ -68,6 +94,8 @@ impl Squares {
             lists: Handover::new(table::slots(content.capacity.actors as usize)),
             queue: Mutex::new(VecDeque::with_capacity(IN_FLIGHT)),
             handed: Condvar::new(),
+            #[cfg(test)]
+            allocated: AtomicU64::new(0),
         }
     }
 
@@ -82,6 +110,8 @@ impl Squares {
 
     /// Sim: takes in the squares that are due at `tick`, waiting for the worker where it is not done.
     pub(crate) fn take_in(&self, table: &mut Table, tick: u64, stats: &Counters, record: &mut SquareTick) {
+        #[cfg(test)]
+        let _counted = Counted::on(&self.allocated);
         for taken in &mut record.taken {
             let Some(due) = table.take_due(tick) else { break };
             let before = Instant::now();
@@ -109,6 +139,8 @@ impl Squares {
         stats: &Counters,
         record: &mut SquareTick,
     ) {
+        #[cfg(test)]
+        let _counted = Counted::on(&self.allocated);
         table.settle(tick, askers);
         if let Some((slot, square)) = table.hand_out(tick) {
             let mut listed = self.lists.lock(slot);
@@ -128,6 +160,8 @@ impl Squares {
 
     /// Worker: makes the square of the slot and gives the slot back.
     fn build(&self, slot: usize, builder: &mut Builder, map: &Map, seed: u64) {
+        #[cfg(test)]
+        let _counted = Counted::on(&self.allocated);
         self.lists.work(slot, |listed| {
             listed.began = Some(Instant::now());
             builder.build(map, seed, listed.square, &mut listed.list);
