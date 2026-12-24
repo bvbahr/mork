@@ -105,6 +105,11 @@ impl Loads {
         });
     }
 
+    /// Sim: blocks until the thread has built what is in the slot, and returns whether it had to wait.
+    fn wait_built(&self, slot: usize) -> bool {
+        self.wait(slot)
+    }
+
     /// Runs `run` with loads built by a generator as `building` says (`Handover::with_worker`).
     #[cfg(test)]
     pub(crate) fn with_builder<R>(
@@ -394,7 +399,7 @@ impl Residency {
             if due > tick {
                 continue;
             }
-            overruns += usize::from(loads.wait(slot));
+            overruns += usize::from(loads.wait_built(slot));
             match target {
                 LoadTarget::Chunk(pos) => {
                     // An edit may have come since it was sent, and the store's chunk is the truth. One
