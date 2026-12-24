@@ -41,7 +41,9 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 3: first the three small faults that the check of step 2's fixes left, then the reach, the shared walk of a jump, and the bench. The sweep counts below are weighed there.
+PLAN.md's step 3 is built and not reviewed. Next are its review and the bench's run on the reference machine, whose figures decide the choices in DESIGN.md's table. Not feeling again what stopped the last tick is not built before them.
+
+**A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. To weigh against criterion 1 with step 4's rule for raised moves.
 
 Step 4 begins with a rule for what a raised body meets: a fall can hang and a walk can stop early under something that only the raised body touches (DESIGN.md, section 5). It will likely go back to the owner too, as the prototype met single blocks on gentle ground that hold a body.
 
@@ -68,7 +70,19 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 
 **After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. Timed on the reference machine since, the sweep is 1 to 2 % dearer.
 
-**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 25 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground that is open above; blocks and what hangs low wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not ask for the least speed or for a first fall of one unit (PLAN.md, step 3).
+**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 25 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground that is open above; blocks and what hangs low wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not yet call `walks_on_facets` (slice/faceted-ground).
+
+**Step 3** (`movement/facets/reach.rs`, `reach_tests.rs`, `facet_step::bench`). Every base-game kind at 30 Hz gathers within 3×4×3 cells walking, 4×4×4 falling and 3×3×3 rising, and no test reads past its reach. At 300 times the base count, seeds 6 to 9, all of the core's facet tests pass. The shared walk answered 55 jumps in 5,590 ticks as asking and walking apart did, with 35,246 sweeps to their 53,754.
+
+Sweeps of the bench's cases, mean, p99 and most over 15,360 (a replay is of 12 steps), with the stand-ins for the step up:
+
+| | hunter's turn | replay | player's step |
+|---|---|---|---|
+| patches, four grounds | 9 to 10, 54 to 65, 199 | 229 to 303, 1,255 to 1,407, 2,086 | 19 to 25, 121 to 131, 233 |
+| gully under a roof | 695, 1,026, 1,026 | 9,112, 9,600, 9,600 | 759, 1,024, 1,024 |
+| pressed against a wall | 12, 12, 12 | 107, 108, 109 | 9, 9, 10 |
+
+In the gully most are the question whether the body is borne (554 of a turn's 695), and no raised move met anything. On the patches, 11 to 19 % of the raised moves of hunters' turns met something, and 19 to 44 % of those in replays.
 
 Mended after step 2's review and in the runs since:
 
@@ -115,7 +129,7 @@ On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there
 - [ ] decision: speed turned along a steep face is not cut to the face's line, as each axis gains speed by itself and would never regain the walk's share (step 2)
 - [ ] learning: a long random run finds what the suite's size does not: a rescaled turn took more sideways than the fall had left only after hundreds of walks
 - [ ] learning: a bound read only from what the code reports of itself passes what it does not report; the limit of a climb held over every lift while a turned speed threw a body 2 m up
-- [ ] perf: a turn of 15 pieces on facets is many times the sweeps the hunters' limit was written for; done: a leg stops crawling, the same place is not asked twice; not done: the jump's question answered out of the walk, longer parts; not measured: time
+- [ ] perf: a turn of 15 pieces on facets is many times the sweeps the hunters' limit was written for; done: a leg stops crawling, the same place is not asked twice, the jump is answered out of the walk; not done: longer parts; not measured on the reference machine: time
 - [ ] backlog: prediction's `crowded` goes by a kind's highest speed, which leaves falls out; on facets a fall goes sideways by up to half its speed (slice/faceted-ground)
 - [ ] backlog: a placed block makes the ground under it whole, which can rise into somebody's feet; the judge has to ask of every voxel an act makes whole (slice/faceted-ground)
 - [ ] backlog: prediction's table keeps one voxel for each build, and an act on facets marks up to seven, to be laid over all together or not at all (slice/faceted-ground)
