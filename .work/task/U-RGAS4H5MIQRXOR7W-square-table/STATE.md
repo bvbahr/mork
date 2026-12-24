@@ -37,7 +37,9 @@ Out:
 
 ## Next
 Step 1 is reviewed, mended and checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
-- step 2, the run on the reference machine. Before it: a scene with a map and 248 mobs, a load of eight clients, and a way to read the squares out of the recorded ticks
+- step 2's bench is built (`scripts/world.sh --ignored --exact square_table::bench`, 2a37c943, d6714ee4). Next: its review, then the lead's run of it on the reference machine
+- it runs on the base set, the one content with both a map and a 20 m/s flight; DESIGN.md says "the test's content"
+- the eight's squares are there 68 or 69 ticks after the joins by the pace alone (32 squares, one every 2 ticks, 6 to be there), so one tick skipped or one hand-out left out among them fails limit 6
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +50,10 @@ Step 1, on 2026-12-24, on the build host under load:
 - `mise run check` and `dp check` pass
 - at 256 actors the table is 131 KB, a slot 12.6 KB and the builder 53 KB
 - not shown: the pace, which is step 2's
+
+Step 2's bench, on 2026-12-24, on the build host at a load of 25 to 45, which judges no time:
+- five passes ended by themselves in 350 s, each with 992 squares wanted before the joins and 1024 on their tick, the eight flying at 20.0 m/s
+- each of the six verdicts failed by its own line on a fault of its own: a square left waiting (limit 1, and 3 with it), a slow build (2), a square due a tick late (3), hand-outs left out (4), a tick run long (5), the players' squares given no precedence (6)
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
