@@ -37,7 +37,11 @@ Out:
 - The map walk is with the owner now (task/map-walk). Its branch and what they run from it stay as they are.
 
 ## Next
-A planner writes DESIGN.md (brief `briefs/looks-woods-and-rocks-design.md` on the shelf). Then astra's review, then the trial for the pictures.
+DESIGN.md is written and reviewed. What the last check left open is settled in its text by the lead: the rule to the bit is a program on the shelf, and the points on obstacles are carried whole to a design of their own.
+
+1. The trial for the pictures (brief `briefs/looks-woods-and-rocks-trial.md` on the shelf), on `trial/woods` from `task/map-walk`, never merged.
+2. The owner's sheet with section 7's four questions.
+3. The placement's numbers with what the owner says, then the obstacles' design as work of its own.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
