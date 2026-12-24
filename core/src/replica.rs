@@ -6146,9 +6146,11 @@ pub(crate) mod tests {
             let middle = now.pose.beam.look.map(|look| look * metres);
             MorkBounds { low: middle.map(|at| at - 0.1), high: middle.map(|at| at + 0.1) }
         };
-        let mut masks = [u32::MAX; 2];
-        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks);
+        let (mut masks, mut above) = ([u32::MAX; 2], [0.0; 2]);
+        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks, &mut above);
         assert_eq!(masks, [1 << now.slot, 0]);
+        let feet_up = above[0] - at(2.0).low[1];
+        assert!(feet_up > 0.0 && feet_up < 0.1, "open air holds from the lowest height: {feet_up}");
 
         // A step into the next voxel keeps the eye inside the box until the new box is published.
         let stepped = beam_carrier(3, VoxelPos::new(feet.x + 1, feet.y, feet.z), [0.0; 3], quarter);
@@ -6178,7 +6180,7 @@ pub(crate) mod tests {
         frame(&mut replica, &[LitActor { beam: None, ..stepped }]);
         assert_eq!(beams(&replica), []);
         let mut masks = [u32::MAX; 2];
-        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks);
+        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks, &mut above);
         assert_eq!(masks, [0, 0], "no beam, nothing proved");
         advance_until(&mut replica, "nothing under way", Replica::lights_settled);
         assert!(replica.tables.pins.iter().all(|&pins| pins == 0), "the cone jobs are done with the chunks");

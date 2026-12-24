@@ -35,6 +35,9 @@ impl PointReader {
     pub fn block(&mut self, v: VoxelPos) -> MorkBlockId {
         let Self { worldgen, seed, surface, overhang, caves, plot } = self;
         let (worldgen, seed) = (&*worldgen, *seed);
+        if worldgen.stepped.fills(v) {
+            return worldgen.slab;
+        }
         let at = [v.x >> PLOT_SHIFT, v.z >> PLOT_SHIFT];
         let building = match *plot {
             Some((kept, building)) if kept == at => building,

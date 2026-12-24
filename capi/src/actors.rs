@@ -36,7 +36,7 @@ use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
-use mork_core::world::worldgen::MorkWorldgen;
+use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen};
 
 use crate::crowd::{Crowd, CrowdError};
 use crate::remotes::{Easing, Remotes};
@@ -658,7 +658,16 @@ impl Actors {
                     }
                     first_person = eye.zip(remotes.own()).map(|(eye, actor)| FirstPerson { actor, eye });
                 }
-                table.pump(rigs, dt, camera, first_person).map_or_else(MorkResult::from, |()| MorkResult::Ok)
+                // A bench's crowd walks on its stepped ground; play lays none.
+                let ground = self.content.as_ref().map(|held| held.content.worldgen.stepped);
+                let mut stand = ground
+                    .filter(MorkSteppedGround::is_laid)
+                    .zip(self.crowd.as_ref())
+                    .map(|(ground, crowd)| move |handle, at: &mut MorkPosition| crowd.stand_on(&ground, handle, at));
+                let stand = stand.as_mut().map(|stand| stand as &mut dyn FnMut(_, &mut _));
+                table
+                    .pump_standing(rigs, dt, camera, first_person, stand)
+                    .map_or_else(MorkResult::from, |()| MorkResult::Ok)
             }
             _ => MorkResult::BadState,
         }

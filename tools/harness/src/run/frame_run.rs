@@ -536,6 +536,9 @@ pub const CROWD_D256_NIGHT_NEAR: FrameRun =
 /// `CROWD_D256_NIGHT_NEAR` where the bench's player stands on the crowd's ground, so that its beam falls on the horde.
 pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near-lit", gates: RunGates::Lit, ..CROWD_D256_NIGHT };
+/// `CROWD_D256_NIGHT_NEAR_LIT` with its horde on ground that steps, which a beam's walk is less often proved clear over.
+pub const CROWD_D256_NIGHT_NEAR_LIT_ROUGH: FrameRun =
+    FrameRun { set: "trial-crowd-d256-night-near-lit-rough", ..CROWD_D256_NIGHT_NEAR_LIT };
 
 /// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
 /// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
@@ -1469,6 +1472,7 @@ mod tests {
             ("crowd-d256-near", framed("trial-crowd-d256-near", &[])),
             ("crowd-d256-night-near", framed("trial-crowd-d256-night-near", &[""])),
             ("crowd-d256-night-near-lit", lit("trial-crowd-d256-night-near-lit", &[""])),
+            ("crowd-d256-night-near-lit-rough", lit("trial-crowd-d256-night-near-lit-rough", &[""])),
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },

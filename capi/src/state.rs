@@ -1810,10 +1810,12 @@ impl CoreApi {
 
     /// Which published beams' walks to each of `bounds` are clear (`Replica::beams_clear`); none while no
     /// session's world is held.
-    pub fn beams_clear(&self, camera: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
-        match self.replica.as_ref().filter(|replica| !replica.is_ending()) {
-            Some(replica) => replica.beams_clear(camera, bounds, masks),
-            None => masks.fill(0),
+    pub fn beams_clear(&self, camera: &MorkPosition, standing: &[MorkBounds], masks: &mut [u32], above: &mut [f32]) {
+        if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            replica.beams_clear(camera, standing, masks, above);
+        } else {
+            masks.fill(0);
+            above.fill(0.0);
         }
     }
 

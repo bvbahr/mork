@@ -1,6 +1,5 @@
 #include "actors_render.h"
 
-#include <math.h>
 #include <stdckdint.h>
 #include <stddef.h>
 #include <stdio.h>
@@ -25,9 +24,9 @@ static_assert(MORK_FLOATS_PER_BONE == 3 * 4, "the actor shader's texels per bone
    moonlit, beside a glowstick lit by it. A carried light is the brighter of the grid's voxel the
    fragment is in, one of the eight around it, and their blend; a light whose lit voxels are all
    farther than those eight is passed over unread. A beam lights the fragment's own point, walked to
-   through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off; a fragment a voxel or more over its actor's feet skips the
-   walk of a beam the core has proved clear to all of the actor above that height (mork_core_beams_clear), which
-   finds what the walk would. The sun's and the sky's shares shade that light
+   through its box as the terrain's faces are (BEAMS_GLSL_LIGHT), with no side to nudge it off; a fragment at or over
+   the height the core proved its actor from skips the walk of a beam proved clear to all of the actor from there up
+   (mork_core_beams_clear), which finds what the walk would. The sun's and the sky's shares shade that light
    by the surface's facing, as the terrain's faces and occlusion shade a face; where no light is,
    black, fogged or not, as unlit terrain is. Vertex colours are linear, the target is not; the
    hue, sRGB, is laid on the encoded colour, as terrain lays it, by `lit_hue`, whose light factor
@@ -100,10 +99,6 @@ constexpr int LIGHTING_BLOCK = 1;
 constexpr int SKY_BLOCK = 2;
 constexpr int CARRIED_BLOCK = 3;
 constexpr int BEAM_BLOCK = 4;
-
-/* How far above an actor's feet its fragments must be to skip a beam's walk: over the ground it stands on, whose
-   voxels would otherwise lie between the eye and nearly every actor's bounds. */
-constexpr float PROVEN_ABOVE_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK_EDGE_VOXELS;
 
 static const char *const ACTOR_VS = "#version 430\n"
                                     "uniform mat4 view_proj;\n"
@@ -555,7 +550,6 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
                     .sky = (float)view->lights[row].sky,
                     .block = (float)view->lights[row].block,
                     .row = row,
-                    .above = view->placements[row].offset[1] + PROVEN_ABOVE_METRES,
                 };
                 renderer->store.boxes[row] =
                     actors_cull_box(renderer->store.spheres[kind], renderer->bones[kind],
@@ -601,21 +595,22 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
     if (at == 0) {
         return true;
     }
-    /* What each seen actor lies within above the height its walks are skipped from, which the core judges
-       against the boxes this frame's beams are drawn with. */
+    /* What each seen actor lies within from its feet up, which the core judges against the boxes this frame's
+       beams are drawn with, from the lowest height over the feet that holds. */
     for (uint32_t i = 0; i < at; i++) {
         MorkBounds bounds = renderer->store.boxes[renderer->store.seen_instances[i].row];
-        bounds.low[1] = fmaxf(bounds.low[1], renderer->store.seen_instances[i].above);
+        bounds.low[1] = renderer->store.seen_placements[i].offset[1];
         renderer->store.seen_bounds[i] = bounds;
     }
-    MorkResult judged =
-        mork_core_beams_clear(core, &camera->eye, renderer->store.seen_bounds, at, renderer->store.seen_proven);
+    MorkResult judged = mork_core_beams_clear(core, &camera->eye, renderer->store.seen_bounds, at,
+                                              renderer->store.seen_proven, renderer->store.seen_above);
     if (judged != MorkResult_Ok) {
         fprintf(stderr, "actors: the core gave an error for the beams' clear walks (result %u)\n", (unsigned)judged);
         return false;
     }
     for (uint32_t i = 0; i < at; i++) {
         renderer->store.seen_instances[i].proven = renderer->store.seen_proven[i];
+        renderer->store.seen_instances[i].above = renderer->store.seen_above[i];
         renderer->proven += renderer->store.seen_proven[i] != 0;
     }
     sg_write_buffer_transient(&(sg_write_buffer_desc){

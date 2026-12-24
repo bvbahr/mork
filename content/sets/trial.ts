@@ -109,6 +109,26 @@ export function lit(zombies: number, columns: number) {
   return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), { 'server.json': { players: LEVEL_SPAWN } });
 }
 
+// `lit` with the horde on uneven ground, since beams walked over it are what a night's horde is met on: over the
+// roof's plane, out to past the farthest band, squares of 2 m stand a step of 0.5 m up or not. The ground is flat about
+// the bench's own player, so that its eyes and beam are where `lit` has them.
+export function litRough(zombies: number, columns: number) {
+  const [x, z] = [LEVEL_CORNER_M.x * 2, LEVEL_CORNER_M.z * 2];
+  const stepped = {
+    x,
+    z,
+    reach: 112,
+    floor: LEVEL_CORNER_M.y * 2 - 1,
+    tile: 4,
+    flat_x: x,
+    flat_z: z - 2,
+    flat_reach: 3,
+  };
+  // Not written inline: the base's worldgen has no `stepped`, which a literal's excess check would refuse.
+  const changes = { 'worldgen.json': { stepped: added(stepped) } };
+  return change(lit(zombies, columns), changes);
+}
+
 // The D128 workload told by the server by day (`harness run crowd-d128-told`): the zombies of a horde (horde.ts)
 // standing about the spawn, hunting the two players who join there, a seat and the bench's own player, so the 126
 // zombies and the two dolls are what the server tells and the client draws; the client's crowd is none. The camera
