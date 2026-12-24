@@ -53,7 +53,7 @@ vec3 look_natural(uint made, uint near, uint off, vec2 by, float away) {
   float far = smoothstep(14.0, 55.0, away);
   /* A road of the map walk: asphalt, gravel or dirt, near and far in its one colour. */
   if (near == 3u) {
-    vec3 road = off == 0u ? vec3(0.06, 0.062, 0.07) : off == 1u ? vec3(0.42, 0.37, 0.27) : vec3(0.23, 0.085, 0.028);
+    vec3 road = off == 0u ? vec3(0.06, 0.062, 0.07) : off == 1u ? vec3(0.3, 0.28, 0.23) : vec3(0.2, 0.095, 0.042);
     return look_shifted(road, by, 0.05 * (1.0 - far), 0.01);
   }
   float half_way = made == 0u ? 0.45 : 0.5;

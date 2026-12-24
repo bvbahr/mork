@@ -258,6 +258,17 @@ pub fn write(table: &str, shots: Option<&str>) {
             to[1] += 4.0;
         }
         camera(&mut cameras, &spot.name, [here.at[0], here.at[1], yaw], from, to);
+        if is_place {
+            // A second look from 50 m, and a third from over the road.
+            let short = if spot.ahead { -100.0 } else { 100.0 };
+            let near = spot.road.at(spot.road.points[spot.thing].along + short);
+            let at = [here.at[0], here.at[1], yaw];
+            let name = &spot.name;
+            camera(&mut cameras, &format!("{name}-near"), at, eye(spot.road, near), eye(spot.road, spot.thing));
+            let mut over = eye(spot.road, near);
+            over[1] += 40.0;
+            camera(&mut cameras, &format!("{name}-over"), at, over, eye(spot.road, spot.thing));
+        }
         if spot.name == "tunnel" {
             let dir = if spot.ahead { 1.0 } else { -1.0 };
             let mouth = spot.road.points[spot.thing].along;
