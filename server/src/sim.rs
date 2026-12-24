@@ -3927,6 +3927,10 @@ mod tests {
                     &self.shared.options.blocks,
                 );
             }
+            // A set with a map has squares too, and the sim waits for those that are due.
+            if let (Some(squares), Some(map)) = (&self.shared.squares, &self.shared.options.map) {
+                squares.make_handed(map, self.shared.options.content.world.terrain_seed);
+            }
         }
 
         /// Whether the next tick looks at `player`.

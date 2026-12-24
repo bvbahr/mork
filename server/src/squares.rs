@@ -150,6 +150,15 @@ impl Squares {
         }
     }
 
+    /// Makes what was handed out on the caller's thread, for a rig that runs the sim without the squares'
+    /// thread.
+    #[cfg(test)]
+    pub(crate) fn make_handed(&self, map: &Map, seed: u64) {
+        while let Some(slot) = self.pop() {
+            self.build(slot, &mut Box::new(Builder::new()), map, seed);
+        }
+    }
+
     /// The next slot handed out and not taken up, without waiting. The queue is free again on return.
     #[cfg(test)]
     fn pop(&self) -> Option<usize> {
