@@ -519,23 +519,22 @@ fn touching(cells: &mut Cells, ground: &Store, habitus: &MorkHabitus, state: &Ac
     out
 }
 
-/// What a walk was stopped by: the facets its sweeps met.
+/// What ended the legs of a tick: the facets in the way where the body was, not those met by trying to get on.
 #[derive(Default)]
-struct Contacts(Vec<[i32; 3]>);
+struct Ends(Vec<[i32; 3]>);
 
-impl Watch for Contacts {
-    fn swept(&mut self, _: &Aabb, _: Axis, _: i32, found: Sweep) {
-        if let Some(Face::Facet(grows)) = found.met
-            && !self.0.contains(&grows)
-        {
+impl Watch for Ends {
+    fn ended(&mut self, face: Face) {
+        if let Face::Facet(grows) = face {
             self.0.push(grows);
         }
     }
 }
 
-/// Starts straight walks of 4 s over an untouched patch without a jump, and says of each that stood for 0.7 s what it
-/// touched and what its sweeps met in its last tick. The starts are in the patch's middle, far enough from its sides for the walk.
-fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<(ActorState, Vec<[i32; 3]>)> {
+/// Starts straight walks of 4 s over an untouched patch without a jump, and says of each that stood for 0.7 s, for
+/// every tick of that time, the facets it touched where it stood and those that ended its legs. The starts are in the
+/// patch's middle, far enough from its sides for the walk.
+fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<Vec<(ActorState, Vec<[i32; 3]>)>> {
     let ground = patch.store(false);
     let [x, y, z] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
     let mut world = World::new(&ground, habitus, 30);
@@ -559,18 +558,22 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
         }
         started += 1;
         let yaw = r.to(65_536) as u16;
-        let mut slow = 0;
+        let mut slow = Vec::new();
         for _ in 0..90 {
-            let mut contacts = Contacts::default();
-            let next = world.watched(&state, ahead(yaw), &mut contacts);
+            let mut ends = Ends::default();
+            let next = world.watched(&state, ahead(yaw), &mut ends);
             let [dx, _, dz] = state.position.to(&next.position);
             let [px, _, pz] = metres(&next);
             state = next;
-            slow = if dx.hypot(dz) < habitus.walk_speed / 300.0 { slow + 1 } else { 0 };
-            if slow == 21 {
+            if dx.hypot(dz) < habitus.walk_speed / 300.0 {
                 let mut facets = touching(&mut world.cells, &ground, &habitus, &state);
-                facets.extend(contacts.0);
-                out.push((state, facets));
+                facets.extend(ends.0);
+                slow.push((state, facets));
+            } else {
+                slow.clear();
+            }
+            if slow.len() == 21 {
+                out.push(std::mem::take(&mut slow));
                 break;
             }
             if !(x + 2.0..x + 30.0).contains(&px) || !(z + 2.0..z + 30.0).contains(&pz) {
@@ -589,9 +592,9 @@ fn a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit() {
     for (name, habitus) in [("player", player()), ("zombie_1", kind("zombie_1"))] {
         let held = held_up(&CALM, habitus, walks, &mut r);
         println!("seed {seed}: {name} held up in {} of {walks}", held.len());
-        for (state, facets) in held {
+        for (tick, (state, facets)) in held.iter().flat_map(|walk| walk.iter().enumerate()) {
             let steep = |&g: &[i32; 3]| !LIMIT.holds(g);
-            assert!(facets.iter().any(steep), "{name} stands at {state:?} touching only {facets:?}");
+            assert!(facets.iter().any(steep), "{name} stands at {state:?}, slow tick {tick}, with only {facets:?}");
         }
     }
 }

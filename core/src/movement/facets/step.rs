@@ -34,6 +34,9 @@ pub trait Watch {
     fn swept(&mut self, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
     /// A part of a walk that rose over a slope, by where the feet were and where they came to.
     fn lifted(&mut self, _from: [i32; 3], _to: [i32; 3]) {}
+    /// A leg of a walk that ended short, by the face that stood in its way where the body was, apart from those met
+    /// by trying to get on.
+    fn ended(&mut self, _face: Face) {}
 }
 
 impl Watch for () {}
@@ -397,6 +400,9 @@ impl<W: Watch> Walker<'_, W> {
                     Err(what) => stop = what.or(stop),
                 }
             }
+            if let Some(face) = found.met {
+                self.watch.ended(face);
+            }
             return (left, stop);
         }
         (left, None)
@@ -417,6 +423,9 @@ impl<W: Watch> Walker<'_, W> {
                     self.walk(axis, way[i], &mut loose)
                 } else {
                     let found = self.go(axis, way[i]);
+                    if let Some(face) = found.met {
+                        self.watch.ended(face);
+                    }
                     (way[i] - found.moved, found.met)
                 };
                 left[i] = rest;

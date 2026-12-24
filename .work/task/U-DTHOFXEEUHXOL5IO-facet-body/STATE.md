@@ -41,7 +41,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 2 is built (walking, standing, steep ground, jumps and falls) and waits for its review as code, with the sweep counts below before the parent. Then step 3.
+PLAN.md's step 3, once the parent has decided on the one test that is red: `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit` finds a stop on calm ground that no facet explains where the body stands or ends its leg (Evidence, "Stops on calm ground"). The sweep counts below are before the parent too.
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
@@ -68,7 +68,14 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 
 **After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. Timed on the reference machine since, the sweep is 1 to 2 % dearer.
 
-**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 18 tests, each red with its fault alone, together some 0.2 test-seconds. It covers criterion 3, and criterion 1 on natural ground; blocks wait for step 4. Not tested: two 60-degree pieces with 2 mm of level between them, and a strip lower than 1/16 m, which depths at corners 2 m apart do not make. The least speed content may set is a function the step offers; loading content does not ask it yet.
+**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 22 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground; blocks wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not ask for the least speed or for a first fall of one unit (PLAN.md, step 3).
+
+Mended after step 2's review and in the runs since:
+
+- A turned fall gained height, 0.375 m in one tick (`a_fall_into_a_gully_against_a_wall_never_gains_height`; `a_fall_beside_a_wall_gets_down_along_it`, and every tick of the random runs without footing).
+- A face that leans back turned a walk's speed upward, and a body gained 2 m over 1.5 m of way (`a_fast_walk_into_steep_ground_is_not_thrown_up_it`). Only the bound over all height gained saw it, not the one over lifts.
+
+**Stops on calm ground.** A climb is refused by a steep facet that only the raised attempt meets: it starts a few millionths of a metre beyond what the body touches, and the facet in the way of the level sweep is within the limit. At the suite's seed one zombie_1 stands so (chunk [8, −2, 27], offset [7.961, 1.611, 2.358], yaw 49242, a 37° face before one of 65°). At 50 times the walks, 87 of 326 walks that stood had such a tick, and 181 of 348 with a climb held to the slope of the facet it met.
 
 Random runs at 100 times the suite's size, seeds 11 to 22: no overlap after any tick, no body stuck on untouched ground, both bounds of the climb held. On strewn ground, which has no step up yet, up to 6 of 900 players and 27 of 900 zombie_1 could not get half a metre by walking and jumping.
 
@@ -106,7 +113,7 @@ On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there
 - [ ] learning: a fault put in together with another proves only the test that caught it; the fall onto one voxel stayed green with its own, as the body still overlapped the voxel where it ended
 - [ ] decision: speed turned along a steep face is not cut to the face's line, as each axis gains speed by itself and would never regain the walk's share (step 2)
 - [ ] learning: a long random run finds what the suite's size does not: a rescaled turn took more sideways than the fall had left only after hundreds of walks
-- [ ] backlog: content whose walk, climb or flight moves less than √2 units a tick is to be refused at load (slice/faceted-ground)
+- [ ] learning: a bound read only from what the code reports of itself passes what it does not report; the limit of a climb held over every lift while a turned speed threw a body 2 m up
 - [ ] perf: a turn of 15 pieces on facets is many times the sweeps the hunters' limit was written for; done: a leg stops crawling, the same place is not asked twice; not done: the jump's question answered out of the walk, longer parts; not measured: time
 - [ ] backlog: prediction's `crowded` goes by a kind's highest speed, which leaves falls out; on facets a fall goes sideways by up to half its speed (slice/faceted-ground)
 - [ ] backlog: a placed block makes the ground under it whole, which can rise into somebody's feet; the judge has to ask of every voxel an act makes whole (slice/faceted-ground)
