@@ -151,9 +151,18 @@ fn longest_gap(ticks: &[&TickStages]) -> (u64, u64) {
     longest
 }
 
+/// What a span showed of its load.
+pub(super) struct Load {
+    /// How far the mobs walked, in mm.
+    pub(super) walked: u64,
+    /// The chunks sent to be generated, and those the server may send in the span's ticks.
+    pub(super) sent: u64,
+    pub(super) may_send: u64,
+}
+
 /// The figures of span `n`: of the ticks after its first edge through its last, and the differences between
-/// the two edges, which were read as those ticks ended. Returns how far the mobs walked in it, in mm.
-pub(super) fn span(pass: &Pass, n: usize, name: &str, clients: u64) -> u64 {
+/// the two edges, which were read as those ticks ended.
+pub(super) fn span(pass: &Pass, n: usize, name: &str, clients: u64) -> Load {
     let [start, end] = [&pass.edges[n], &pass.edges[n + 1]];
     let (after, through) = (start.tick, end.tick);
     let ticks: Vec<&TickStages> = pass.ticks.iter().filter(|t| t.tick > after && t.tick <= through).collect();
@@ -197,6 +206,7 @@ pub(super) fn span(pass: &Pass, n: usize, name: &str, clients: u64) -> u64 {
     let many = ticks.len() as u64;
     let content = support::server_content();
     let answers = |edge: &super::log::Edge| edge.answers.iter().sum::<u64>();
+    let (sent, may_send) = (sum(|t| t.chunks_sent), many * u64::from(content.world.chunk_loads_per_tick));
     println!(
         "{PREFIX}: {name}: answers started {} of {} the clients could be given (at most {} out each, {} a tick); \
          answers the clients had {}; chunks sent to be generated {} of {}; far reads {} voxels in {many} ticks; \
@@ -206,8 +216,8 @@ pub(super) fn span(pass: &Pass, n: usize, name: &str, clients: u64) -> u64 {
         content.capacity.answers_in_flight,
         content.world.answers_per_tick,
         answers(end) - answers(start),
-        sum(|t| t.chunks_sent),
-        many * u64::from(content.world.chunk_loads_per_tick),
+        sent,
+        may_send,
         is.reduced_reads - was.reduced_reads,
         is.squares_made - was.squares_made,
         is.squares_unwanted - was.squares_unwanted,
@@ -221,7 +231,7 @@ pub(super) fn span(pass: &Pass, n: usize, name: &str, clients: u64) -> u64 {
         is.reduced_turns - was.reduced_turns,
         groups.join(", ")
     );
-    walked
+    Load { walked, sent, may_send }
 }
 
 /// Prints whether each of the six limits held, and returns whether all did.

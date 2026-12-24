@@ -332,8 +332,16 @@ fn measure(
     };
     short.extend(scene_short(&pass));
     for (n, name, clients) in [(0, "before the joins", 0), (1, "the joins", PLAYERS), (2, "after", PLAYERS)] {
-        if log::span(&pass, n, name, clients as u64) == 0 {
+        let load = log::span(&pass, n, name, clients as u64);
+        if load.walked == 0 {
             short.push(format!("the mobs walked nothing in the span {name}"));
+        }
+        // The flight is there to keep the chunks' threads as busy as the server lets them be.
+        if name == "after" && 10 * load.sent < 9 * load.may_send {
+            short.push(format!(
+                "the server sent {} chunks to be generated after the joins, under nine tenths of the {} it may",
+                load.sent, load.may_send
+            ));
         }
     }
     println!(

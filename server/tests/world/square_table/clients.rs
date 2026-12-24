@@ -17,9 +17,9 @@ use super::{HZ, PLAYERS};
 
 /// What a client has asked for and not had an answer to: twice what the server has out for one.
 const ASKED_AT_ONCE: usize = 512;
-/// The speed each client keeps over the ticks it flies, in metres a second: the flight's 20 less the
-/// design's slack.
-const FLIES_AT_LEAST: f64 = 19.0;
+/// The least each client makes over the ticks of its flight, in metres a second: far under the 20 it asks, as
+/// the server holds back a player whose chunks are not there, and far over what keeps chunks to be generated.
+const FLIES_AT_LEAST: f64 = 5.0;
 
 /// What one client has been told and has been given.
 #[derive(Default)]
@@ -93,7 +93,7 @@ impl Told {
         let mut short = locked(&self.ended).clone();
         for (n, speed) in self.speeds(tick).into_iter().enumerate() {
             if speed < FLIES_AT_LEAST {
-                short.push(format!("client {n} flew at {speed:.1} m/s over its ticks, not at 20"));
+                short.push(format!("client {n} flew at {speed:.1} m/s over its ticks, under {FLIES_AT_LEAST}"));
             }
             for (name, [was, is]) in [("the joins", [0, 1]), ("after", [1, 2])] {
                 if answers[is][n] == answers[was][n] {
