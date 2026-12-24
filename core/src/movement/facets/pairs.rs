@@ -232,12 +232,14 @@ impl Course<'_> {
             row.fast[v] += u32::from(!(back && aside));
             println!(
                 "  for good, {}: {name}: {:?} {:?} grounded {} yaw {}; parted at tick {apart:?}, stopped at {mark}; \
-                 beside a steep facet {beside}, a cube or cut {walled}, away back {back}, aside {aside}",
+                 beside a steep facet {beside}, a cube or cut {walled}, away back {back}, aside {aside} from {:?} {:?}",
                 if by == By::Today { "today's" } else { "the step's" },
                 there.position.chunk,
                 there.position.offset,
                 there.grounded,
                 input.yaw,
+                end.position.chunk,
+                end.position.offset,
             );
         }
     }
