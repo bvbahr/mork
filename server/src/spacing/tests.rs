@@ -1,10 +1,12 @@
 //! Spacing as a module: what a pack's grid reads and what a push is, with no sim.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MIN_SEPARATION_M, SpacingContent};
-use mork_core::movement::{FULL_INPUT, MoveInput};
+use mork_core::content::{MIN_SEPARATION_M, MorkHabitus, SpacingContent};
+use mork_core::movement::{ActorState, FULL_INPUT, MoveInput, Solids};
+use mork_core::world::coords::VOXEL_METRES;
 
-use super::{Crowd, Spacing, joined, moved};
+use super::{Crowd, Spacing, at_a_door, joined, moved};
+use crate::block::test_shared;
 
 /// The minimum a pack keeps, and how far a push is felt: a minimum and a half.
 const MINIMUM_M: f32 = 0.5;
@@ -173,4 +175,61 @@ fn a_push_is_joined_in_the_frame_movement_turns_a_yaw_into_so_that_a_cardinal_fa
     let wish = MoveInput { yaw: 32768, ..MoveInput::default() };
     let pushed = joined(wish, [-0.125, -0.125], 4.0);
     assert_eq!((pushed.forward, pushed.strafe), (64, 64), "{pushed:?}");
+}
+
+/// The voxels of a wall across x at `WALL`, one thick, open over `z` for the rows from 1 to `high`.
+const WALL: i32 = 10;
+
+fn door_in_a_wall(z: std::ops::Range<i32>, high: i32) -> impl Fn([i32; 3]) -> bool {
+    move |[x, y, at]| x == WALL && !(z.contains(&at) && (1..=high).contains(&y))
+}
+
+struct Ground<F>(F);
+
+impl<F: Fn([i32; 3]) -> bool> Solids for Ground<F> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        (self.0)(voxel)
+    }
+}
+
+/// Whether a walker stopped at the wall, its middle `aside` voxels along it and its feet `risen` metres above the
+/// floor of their voxel, gives way among the voxels `solid` names.
+fn gives_way(aside: f32, risen: f32, solid: impl Fn([i32; 3]) -> bool) -> bool {
+    let habitus = MorkHabitus { radius: 0.35, height: 1.8, ..test_shared().actors().player_habitus() };
+    #[allow(clippy::cast_precision_loss)] // a few voxels
+    let x = WALL as f32 * VOXEL_METRES - habitus.radius - 0.001;
+    let position =
+        MorkPosition::at_metres([x, VOXEL_METRES + risen, aside * VOXEL_METRES].map(f64::from)).expect("in the world");
+    let state = ActorState { position, ..ActorState::default() };
+    // A quarter turn faces east, into the wall.
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    at_a_door(&habitus, &state, wish, &Ground(solid))
+}
+
+/// The door the walker of these tests is beside: two voxels wide, one side of it reached.
+const BESIDE: f32 = 2.2;
+
+fn a_door(voxel: [i32; 3]) -> bool {
+    door_in_a_wall(4..6, 4)(voxel)
+}
+
+#[test]
+fn an_opening_through_the_wall_beside_a_stopped_walker_is_a_door() {
+    assert!(gives_way(BESIDE, 0.0, a_door));
+}
+
+#[test]
+fn a_niche_one_voxel_deep_is_no_door() {
+    assert!(!gives_way(BESIDE, 0.0, |voxel| a_door(voxel) || voxel[0] == WALL + 1 && voxel[1] >= 1));
+}
+
+#[test]
+fn a_door_beyond_a_side_wall_is_not_one_the_walker_is_at() {
+    let side = |[x, y, z]: [i32; 3]| (WALL - 2..WALL).contains(&x) && y >= 1 && z == 3;
+    assert!(!gives_way(BESIDE, 0.0, |voxel| a_door(voxel) || side(voxel)));
+}
+
+#[test]
+fn a_walker_off_its_floor_is_given_no_opening_too_low_for_the_rows_it_spans() {
+    assert!(!gives_way(BESIDE, 0.4, a_door));
 }
