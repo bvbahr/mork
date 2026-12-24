@@ -32,10 +32,12 @@ Out: what the server tells and how often (D-PLHL4VJV6T22U665), predicting what a
 
 ## Next
 - The mend is being built on task/steady-walkers (shelf `briefs/steady-walkers-build.md`): the carry lasts until the actor's next turn, what a word corrects is spread over that time, and the ground is asked once a word how far the body can go. Not taken: spreading today's carry over the interval (bodies walk backwards), and an even walk that ends at the last word's goal (everyone is shown 0.9 m behind).
+- Built (ab0bdae3). Before its review two gaps in the evidence are closed (shelf `briefs/steady-walkers-late.md`): how often a word comes a little late in a real client, whose frames are not in step with the ticks, and the cost with the 16 others heard every tick. If the carry runs out in more than 1 % of the walking frames, the first and the second criterion pull against each other, and the owner settles it on the demo.
 - Then a review, the cost on the reference machine, mork-looks-1's check of the clips, and the owner's look.
 
 ## Evidence
 - The fault, 2026-12-24 (ec42742b, its test in `capi/src/remotes/tests/walk.rs`; figures in gpc21:/scratch/agent1/mork-lead-1/steady/U-QFL3DSOTLBVFB7LV-ways.log and -probe.log). At 3 m/s with a word every 15 ticks a body is shown at 0.06 to 3.01 times its speed, 61 % of the frames outside the first criterion's bounds; the legs run up to 0.51 m away from it. With no new word it settles 0.28 m past its carried goal, and it is drawn up to 1 m inside a wall. In a horde of 256 near one player 91 % of the walking time lies between words more than 250 ms apart, 82 to 90 % within 3 m too.
+- Built, 2026-12-24 (ab0bdae3; check, analysis and the suite pass; figures from its rig in gpc21:/scratch/agent1/mork-lead-1/steady/U-QFL3DSOTLBVFB7LV-today.log and -try5.log). With punctual words a steady walker is shown at 1.00 times its speed, none is drawn inside a wall (1.01 m today), and one that stops at 3 m/s is 1.40 m past its place (0.91 m today, bound 1.5) and comes back at 8.2 m/s (10.3 today). Missed: with words 14 and 16 ticks apart by turns, or one lost, a body stands until the late word comes, which the first criterion forbids; after a lost word it is up to 0.38 m deep on a slope down (0.24 today) and 0.27 m at a 4 m ledge (0 today); and 256 words heard in one frame cost 0.7 ms on this host, over the 0.1 ms allowed, where spread words add some 0.06.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
