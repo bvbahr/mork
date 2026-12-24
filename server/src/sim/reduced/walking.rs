@@ -3,14 +3,14 @@
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{KindContent, MorkFlight, WanderContent};
-use mork_core::movement::{ActorState, MorkMovementMode, overlaps_solid, rests_on};
+use mork_core::movement::{ActorState, MorkMovementMode, SKIN, overlaps_solid, rests_on};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 
 use super::checks::{fill, voxels};
 use super::tests::{HUNTER, WIDE, World, fall_from, state, tier_of};
 use super::{ASK_AGAIN_TICKS, TICK_READS};
-use crate::actors::ActorHandle;
+use crate::actors::{Actor, ActorHandle};
 use crate::block::{test_block as block, test_shared};
 use crate::mobs::{Allowance, Target, Tier, WanderPhase, Way};
 use crate::sim::tests::{Arena, customize_kinds};
@@ -837,6 +837,191 @@ fn over_the_reach_and_back_a_mob_has_one_owner_each_tick() {
         }
     }
     assert!(half_walked > 0, "a way was broken off by a promotion");
+}
+
+#[test]
+fn a_mob_that_slides_over_the_reach_and_back_keeps_what_it_remembers() {
+    let mut arena = unseen_with(|options| {
+        options.secret_seed = 7;
+        customize_kinds(
+            options,
+            [(HUNTER, |kind: &mut KindContent| {
+                kind.hunt.as_mut().expect("it hunts").give_up_s = 600.0;
+                // So that the player who keeps it near is never seen.
+                kind.sight.as_mut().expect("it sees").range_m = 0.1;
+            })],
+        );
+    });
+    // Across its way at a slant, and long enough that it is still sliding at the end.
+    fill(&mut arena, [3, 1, -FLOOR], [3, 4, FLOOR], block("stone"));
+    let player = arena.add_player(0, -7.0, -7.0);
+    let near = state(&arena, player);
+    let mut far = near;
+    far.position = far.position.moved([600.0, 0.0, 0.0]).expect("in the world");
+    let mob = arena.add_mob(HUNTER, 0.0, -18.0);
+    hunting(&mut arena, mob, [12.0, 36.0]);
+    let held = |arena: &Arena| arena.sim.mobs.get(mob).expect("mob").target().expect("it still hunts");
+    let made = held(&arena);
+    let from = state(&arena, mob).position;
+    let (mut unseen, mut changes, mut was_full) = (0, 0, false);
+    let mut full = true;
+    for turn in 0..8_u32 {
+        arena.sim.actors.get_mut(player).expect("player").state = if full { near } else { far };
+        let (mut reduced, mut got_on) = (0_u16, 0.0);
+        let mut after = 0;
+        while after < 20 + turn % 5 {
+            let z = moved(&arena, mob, &from)[2];
+            arena.step_tick();
+            unseen += 1;
+            let now = held(&arena);
+            assert_eq!(
+                (now.handle, now.last_seen, now.ticks_unseen),
+                (made.handle, made.last_seen, unseen),
+                "turn {turn}, tick {unseen}"
+            );
+            assert!(!inside(&arena, mob), "turn {turn}");
+            assert!(moved(&arena, mob, &from)[2] >= z, "turn {turn}: back along the wall");
+            let is_full = tier_of(&arena, mob) == Tier::Full;
+            if !is_full {
+                reduced += 1;
+                got_on += moved(&arena, mob, &from)[2] - z;
+            }
+            changes += u32::from(is_full != was_full);
+            was_full = is_full;
+            after += u32::from(is_full == full);
+            assert!(unseen < u64::from(8 * CHANGES_WITHIN), "turn {turn}: the tier did not change");
+        }
+        // Half its pace along the wall on each of those ticks, which leaves it the ticks a change of tier costs.
+        let due = f32::from(reduced) / 30.0;
+        assert!(full || reduced >= 20 && got_on >= due, "turn {turn}: {got_on} m in {reduced} reduced ticks");
+        full = !full;
+    }
+    assert!(changes >= 8, "over the reach and back: {changes}");
+    let [x, _, z] = moved(&arena, mob, &from);
+    assert!(x < 1.75 && z > 5.0 && z < 36.0, "slid along the wall, and is still on its way: {x}, {z}");
+}
+
+#[test]
+fn a_far_wanderer_at_a_slanted_wall_ends_its_leg() {
+    let mut arena = unseen();
+    fill(&mut arena, [4, 1, -10], [4, 4, 10], block("stone"));
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
+    send(&mut arena, mob, [4.0, 3.0]);
+    let from = state(&arena, mob).position;
+    for _ in 0..60 {
+        arena.step_tick();
+        if !matches!(phase(&arena, mob), WanderPhase::Walking { .. }) {
+            break;
+        }
+    }
+    assert!(matches!(phase(&arena, mob), WanderPhase::Paused { .. }), "its leg is over: {:?}", phase(&arena, mob));
+    // The wall is 1.45 m on, met 1.09 m across; a slide would carry it on towards 3.
+    let [x, _, z] = moved(&arena, mob, &from);
+    assert!(x > 1.3 && z < 1.2, "stopped where it met the wall: {x}, {z}");
+}
+
+/// A hunter of `walk_speed` at `start`, sent `by` metres at the wall east of it and, if `cornered`, at one south of
+/// it too, and left there for 600 ticks. Its target and the place it heads for.
+fn pressed(start: [f32; 2], walk_speed: f32, by: [f32; 2], cornered: bool) -> (Arena, ActorHandle, MorkPosition) {
+    let mut arena = unseen_with(|options| {
+        customize_kinds(
+            options,
+            [(HUNTER, |kind: &mut KindContent| {
+                kind.hunt.as_mut().expect("it hunts").give_up_s = 600.0;
+                kind.habitus.walk_speed = walk_speed;
+            })],
+        );
+    });
+    fill(&mut arena, [4, 1, -12], [4, 4, 12], block("stone"));
+    if cornered {
+        fill(&mut arena, [-12, 1, 4], [4, 4, 4], block("stone"));
+    }
+    let mob = arena.add_mob(HUNTER, start[0], start[1]);
+    let goal = from_here(&arena, mob, by);
+    send_after_nobody(&mut arena, mob, goal);
+    for _ in 0..600 {
+        arena.step_tick();
+    }
+    (arena, mob, goal)
+}
+
+/// Gives `mob` a target with no mind that it heads for `goal` after, so that every turn and read counted is the
+/// mob's.
+fn send_after_nobody(arena: &mut Arena, mob: ActorHandle, goal: MorkPosition) -> ActorHandle {
+    let body = Actor::new(arena.shared.options.habitus_table.player_kind(), state(arena, mob));
+    let quarry = arena.sim.actors.spawn(body).expect("actor room");
+    let target = Target { handle: quarry, last_seen: goal, ticks_unseen: 0 };
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target = Some(target);
+    quarry
+}
+
+/// The yaw that faces `goal` from `at`.
+fn facing(at: MorkPosition, goal: MorkPosition) -> u16 {
+    let [dx, _, dz] = at.to(&goal);
+    crate::mobs::yaw_from_radians(dx.atan2(dz))
+}
+
+#[test]
+fn a_hunter_with_nothing_left_to_walk_stands_facing_its_goal_and_asks_no_more_often() {
+    const TICKS: u64 = 10 * ASK_AGAIN_TICKS;
+    // Head on, and at a slant that it has slid to the end of.
+    for by in [[4.0, 0.0], [4.0, 3.0]] {
+        let (mut arena, mob, goal) = pressed([0.0, 0.0], 2.0, by, false);
+        let at = state(&arena, mob).position;
+        let before = arena.stats();
+        for tick in 0..TICKS {
+            arena.step_tick();
+            assert_eq!((state(&arena, mob).position, state(&arena, mob).velocity), (at, [0.0; 3]), "tick {tick}");
+            assert_eq!(way_of(&mut arena, mob).ahead(), [], "tick {tick}");
+        }
+        assert_eq!(state(&arena, mob).yaw, facing(at, goal), "by {by:?}: it faces its goal");
+        let turns = arena.stats().reduced_turns - before.reduced_turns;
+        assert_eq!(turns, TICKS / ASK_AGAIN_TICKS, "by {by:?}: a turn a way's length");
+    }
+}
+
+/// A tick's walk into a wall that stays within the gap its face is kept at is taken, and set back by a later one.
+#[test]
+fn a_slow_hunter_pressed_on_a_wall_or_into_a_corner_stays_within_two_skins_of_one_place() {
+    const TICKS: u64 = 10 * ASK_AGAIN_TICKS;
+    for (start, walk_speed, by, cornered) in
+        [([1.401, 0.0], 0.045, [2.6, 0.0], false), ([1.401, 1.401], 0.063_64, [2.6, 2.6], true)]
+    {
+        let (mut arena, mob, goal) = pressed(start, walk_speed, by, cornered);
+        let first = state(&arena, mob).position;
+        let before = arena.stats();
+        for tick in 0..TICKS {
+            let was = state(&arena, mob).position;
+            arena.step_tick();
+            let off = first.to(&state(&arena, mob).position);
+            assert!(off.iter().all(|off| off.abs() <= 2.0 * SKIN), "by {by:?}, tick {tick}: {off:?} off");
+            assert_eq!(state(&arena, mob).yaw, facing(was, goal), "by {by:?}, tick {tick}: it faces its goal");
+        }
+        let turns = arena.stats().reduced_turns - before.reduced_turns;
+        assert!(turns <= TICKS / ASK_AGAIN_TICKS, "by {by:?}: {turns} turns");
+    }
+}
+
+#[test]
+fn a_hunter_whose_target_is_gone_on_the_tick_of_a_turn_keeps_its_yaw() {
+    let mut arena = unseen();
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
+    arena.step_tick();
+    let goal = from_here(&arena, mob, [4.0, 3.0]);
+    let quarry = send_after_nobody(&mut arena, mob, goal);
+    assert!(arena.sim.actors.despawn(quarry));
+    let ran = arena.sim.ran;
+    let Tier::Standing { ref mut ask_at, .. } = arena.sim.mobs.get_mut(mob).expect("mob").tier else {
+        panic!("reduced")
+    };
+    *ask_at = ran;
+    let yaw = state(&arena, mob).yaw;
+    assert_ne!(yaw, facing(state(&arena, mob).position, goal), "or nothing would turn it");
+    let turns = arena.stats().reduced_turns;
+    arena.step_tick();
+    assert_eq!(arena.stats().reduced_turns, turns + 1, "it has its turn");
+    assert!(arena.sim.mobs.get(mob).expect("mob").target().is_none());
+    assert_eq!(state(&arena, mob).yaw, yaw);
 }
 
 #[test]

@@ -32,7 +32,7 @@ use tokio::time::{Instant, sleep_until};
 
 use crate::actors::ActorHandle;
 use crate::block::{Block, Shared};
-use crate::desk::{DespawnMobError, PerceptionReply, SpawnMobError, SpawnedMob};
+use crate::desk::{DespawnMobError, EditAsked, PerceptionReply, SpawnMobError, SpawnedMob};
 use crate::generation::{self, Workshop};
 use crate::lane::Lane;
 use crate::mobs::MobIdle;
@@ -280,6 +280,13 @@ impl Server {
     /// `edit`, with the voxel's ramp mode given.
     pub fn set_voxel(&self, at: VoxelPos, block: MorkBlockId, mode: RampMode) -> Result<Option<EditEvent>, EditError> {
         self.shared.desk.edit(at, block, mode)
+    }
+
+    /// `edit` without waiting for the tick that takes it, so that a caller has its next requests in before the reply
+    /// to this one. It waits only for a place among `capacity.operator_requests`, which each edit asked holds until
+    /// its reply is taken: callers that together hold more would wait for one another for ever.
+    pub fn ask_edit(&self, at: VoxelPos, block: MorkBlockId) -> EditAsked<'_> {
+        self.shared.desk.ask_edit(at, block, PLAYER_WORK)
     }
 
     /// The state the server holds a chunk in; an unedited chunk costs a generation.

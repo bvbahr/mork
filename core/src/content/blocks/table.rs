@@ -19,7 +19,7 @@ impl BlocksContent {
 impl From<&ExpandedBlock> for MorkBlock {
     fn from(expanded: &ExpandedBlock) -> Self {
         let ExpandedBlock {
-            block: BlockContent { opaque, emission, solid, shape: _, colour: _, ramp_length, slopes_from },
+            block: BlockContent { opaque, emission, solid, shape: _, colour: _, ramp_length, slopes_from, toughness: _ },
             shape,
         } = *expanded;
         Self {

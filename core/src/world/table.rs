@@ -1,7 +1,8 @@
-//! A table from chunk positions to small values, of a capacity fixed when it is made: the server's
-//! per-client subscriptions, its edited chunks and the sim's reach, and the client's chunks and
-//! columns, are looked up by position in tables that must never grow (D-PSG42SGCEEZ762OS). The
-//! server's own their memory; the client's are laid in the block it lends (D-VJ4AJBXXRDPTBKNA).
+//! A table from positions, a chunk's or a voxel's, to small values, of a capacity fixed when it is
+//! made: the server's per-client subscriptions, its edited chunks and the sim's reach, and the
+//! client's chunks and columns, are looked up by position in tables that must never grow
+//! (D-PSG42SGCEEZ762OS). The server's own their memory; the client's are laid in the block it lends
+//! (D-VJ4AJBXXRDPTBKNA).
 //! Open addressing at no more than half full, so a lookup is a probe or two, and a removal that
 //! moves the entries behind it back, so no tombstones. The hash is fixed, so a table behaves the
 //! same in every run (D-276Z5EFVMZJ73CIW).
@@ -9,41 +10,62 @@
 use std::marker::PhantomData;
 use std::ops::DerefMut;
 
-use super::coords::ChunkPos;
+use super::coords::{ChunkPos, VoxelPos};
 use crate::actors::arena::{Arena, Full};
 
 /// The table is full: at its capacity it rejects, never grows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TableFull;
 
-pub type Entry<V> = Option<(ChunkPos, V)>;
+/// A position a table is looked up by.
+pub trait Position: Copy + PartialEq {
+    fn axes(self) -> [i32; 3];
+}
 
-/// `S` is where the entries are: a box of the table's own, unless it says otherwise.
+impl Position for ChunkPos {
+    fn axes(self) -> [i32; 3] {
+        [self.x, self.y, self.z]
+    }
+}
+
+impl Position for VoxelPos {
+    fn axes(self) -> [i32; 3] {
+        [self.x, self.y, self.z]
+    }
+}
+
+pub type Entry<V, K = ChunkPos> = Option<(K, V)>;
+
+/// `S` is where the entries are: a box of the table's own, unless it says otherwise. `K` is the
+/// position it is looked up by: a chunk's, unless it says otherwise.
 /// No part of the C API, and the header's generator is told so, which cannot read the default.
 ///
 /// cbindgen:ignore
-pub struct PosTable<V: Copy, S = Box<[Entry<V>]>> {
+pub struct PosTable<V: Copy, S = Box<[Entry<V>]>, K = ChunkPos> {
     entries: S,
     capacity: usize,
     len: usize,
-    values: PhantomData<V>,
+    values: PhantomData<(K, V)>,
 }
+
+/// A table of the server's own memory, looked up by voxel.
+pub type VoxelTable<V> = PosTable<V, Box<[Entry<V, VoxelPos>]>, VoxelPos>;
 
 /// The slot count that keeps a table of `capacity` entries at most half full.
 const fn slots_for(capacity: usize) -> usize {
     (capacity * 2).next_power_of_two()
 }
 
-fn hash(pos: ChunkPos) -> usize {
+fn hash(pos: impl Position) -> usize {
     let mut h = 0x9e37_79b9_7f4a_7c15_u64;
-    for axis in [pos.x, pos.y, pos.z] {
+    for axis in pos.axes() {
         h = (h ^ u64::from(axis as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         h ^= h >> 29;
     }
     h as usize
 }
 
-impl<V: Copy> PosTable<V> {
+impl<V: Copy, K: Position> PosTable<V, Box<[Entry<V, K>]>, K> {
     /// A table that holds `capacity` entries, allocated now.
     pub fn new(capacity: usize) -> Self {
         let entries = vec![None; slots_for(capacity)].into_boxed_slice();
@@ -52,7 +74,7 @@ impl<V: Copy> PosTable<V> {
 
     /// The bytes a table of `capacity` entries allocates.
     pub const fn bytes(capacity: usize) -> usize {
-        slots_for(capacity) * size_of::<Entry<V>>()
+        slots_for(capacity) * size_of::<Entry<V, K>>()
     }
 }
 
@@ -63,7 +85,7 @@ impl<'a, V: Copy> PosTable<V, &'a mut [Entry<V>]> {
     }
 }
 
-impl<V: Copy, S: DerefMut<Target = [Entry<V>]>> PosTable<V, S> {
+impl<V: Copy, K: Position, S: DerefMut<Target = [Entry<V, K>]>> PosTable<V, S, K> {
     pub fn len(&self) -> usize {
         self.len
     }
@@ -74,7 +96,7 @@ impl<V: Copy, S: DerefMut<Target = [Entry<V>]>> PosTable<V, S> {
 
     /// The slot holding `pos`, or the empty one it would take. Probing ends: the table is never
     /// more than half full.
-    fn find(&self, pos: ChunkPos) -> usize {
+    fn find(&self, pos: K) -> usize {
         let mask = self.entries.len() - 1;
         let mut at = hash(pos) & mask;
         while self.entries[at].is_some_and(|(held, _)| held != pos) {
@@ -83,12 +105,12 @@ impl<V: Copy, S: DerefMut<Target = [Entry<V>]>> PosTable<V, S> {
         at
     }
 
-    pub fn get(&self, pos: ChunkPos) -> Option<V> {
+    pub fn get(&self, pos: K) -> Option<V> {
         self.entries[self.find(pos)].map(|(_, value)| value)
     }
 
     /// Sets the value at `pos`; fails only for a position the table does not hold, when it is full.
-    pub fn insert(&mut self, pos: ChunkPos, value: V) -> Result<(), TableFull> {
+    pub fn insert(&mut self, pos: K, value: V) -> Result<(), TableFull> {
         let at = self.find(pos);
         if self.entries[at].is_none() {
             if self.len == self.capacity {
@@ -102,7 +124,7 @@ impl<V: Copy, S: DerefMut<Target = [Entry<V>]>> PosTable<V, S> {
 
     /// Forgets `pos`. The entries after it that probed past its place move back into the gap, so
     /// that no lookup stops short at it.
-    pub fn remove(&mut self, pos: ChunkPos) {
+    pub fn remove(&mut self, pos: K) {
         let mask = self.entries.len() - 1;
         let mut gap = self.find(pos);
         if self.entries[gap].is_none() {

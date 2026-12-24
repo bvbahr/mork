@@ -2,7 +2,7 @@
 
 ## Steps
 DESIGN.md, Steps, says what each holds. Each merges and leaves the game playable.
-- [ ] 1. Toughness in content and the damage table
+- [x] 1. Toughness in content and the damage table
 - [ ] 2. Zombies bash. B256 runs on the candidate on the reference machine before it merges
 - [ ] 3. Swings. The besieged R256 runs on the candidate before it merges; the owner tunes the numbers
 - [ ] 4. Above and below

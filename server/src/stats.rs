@@ -18,7 +18,7 @@ use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::server::{SessionEnd, Traffic};
 use mork_core::net::trust::Fingerprint;
-use mork_core::protocol::Decline;
+use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
 use crate::stages::{Pursued, StageLog, TickStages};
@@ -27,6 +27,44 @@ use crate::stages::{Pursued, StageLog, TickStages};
 const REASONS: usize = Decline::all().len();
 /// One entry for each reason the rules deny a build, indexed by `Denied::index`.
 const DENIALS: usize = Denied::all().len();
+
+/// What a datagram the sim queued carries.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Carried {
+    /// A tick's actors, every part.
+    Actors,
+    Edits,
+    /// The digests of chunks and of columns.
+    Digests,
+    Builds,
+    /// The tick's number.
+    Tick,
+}
+
+impl Carried {
+    pub const ALL: [Self; 5] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick];
+
+    fn of(datagram: &[u8]) -> Option<Self> {
+        match Tag::from_byte(*datagram.first()?)? {
+            Tag::Actors | Tag::ActorsPart => Some(Self::Actors),
+            Tag::Edits => Some(Self::Edits),
+            Tag::Digests | Tag::ColumnDigests => Some(Self::Digests),
+            Tag::Builds => Some(Self::Builds),
+            Tag::Tick => Some(Self::Tick),
+            _ => None,
+        }
+    }
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Actors => "actors",
+            Self::Edits => "edits",
+            Self::Digests => "digests",
+            Self::Builds => "builds",
+            Self::Tick => "tick",
+        }
+    }
+}
 
 /// `hunt_ticks` (high 32 bits) and `perception_lights` (low 32 bits) published together in one
 /// atomic word, each wrapping independently so a reader takes wrapping differences over a window.
@@ -72,6 +110,12 @@ pub struct NavStats {
     pub builds_completed: u64,
     pub builds_restarted: u64,
     pub builds_discarded: u64,
+    /// Of the restarts, those an edit caused: the rest are a chunk's that came or went.
+    pub restarts_by_edit: u64,
+    /// Builds started to replace a field that routes follow, the world having changed under it or it having stopped
+    /// short of a follower; and of those, the ones an edit made dirty.
+    pub rebuilds: u64,
+    pub rebuilds_by_edit: u64,
     /// Of those completed, the builds that stopped at their followers, short of their boxes.
     pub builds_stopped: u64,
     /// Builds whose goal was no cell of its place's graph when the build started or was restarted.
@@ -112,6 +156,71 @@ pub struct SpacingStats {
     /// Pursuer-ticks a push was left out: the pursuer was bound by its route for a passage one lane wide and the
     /// pack pushed it (D-RKBGQLEFAYO4LGIZ).
     pub spared: u64,
+}
+
+/// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
+/// fits, in the order they are listed; the others are counted apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobState {
+    /// Not on the ground.
+    InAir,
+    /// At its place across, and more than its step height above or below it.
+    UnderOrOver,
+    /// Within reach of the remembered place of a player in sight, with no obstruction.
+    AtPlayer,
+    /// At the place it last saw or heard one it no longer sees.
+    AtEmptyPlace,
+    /// Getting nowhere, with an obstruction.
+    Blocked,
+    /// Getting nowhere, with none.
+    HeldByPack,
+    OnItsWay,
+    /// A hunter of the reduced tier.
+    Far,
+    WithoutTarget,
+}
+
+impl MobState {
+    pub const ALL: [Self; 9] = [
+        Self::InAir,
+        Self::UnderOrOver,
+        Self::AtPlayer,
+        Self::AtEmptyPlace,
+        Self::Blocked,
+        Self::HeldByPack,
+        Self::OnItsWay,
+        Self::Far,
+        Self::WithoutTarget,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InAir => "in_air",
+            Self::UnderOrOver => "under_or_over",
+            Self::AtPlayer => "at_player",
+            Self::AtEmptyPlace => "at_empty_place",
+            Self::Blocked => "blocked",
+            Self::HeldByPack => "held_by_pack",
+            Self::OnItsWay => "on_its_way",
+            Self::Far => "far",
+            Self::WithoutTarget => "without_target",
+        }
+    }
+}
+
+/// Mob-ticks by state, counted since the server started: every mob of a tick is in one, so the states of a span of
+/// ticks add up to the mobs of each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MobStates([u64; MobState::ALL.len()]);
+
+impl MobStates {
+    pub const fn of(&self, state: MobState) -> u64 {
+        self.0[state as usize]
+    }
+
+    pub(crate) fn count(&mut self, state: MobState) {
+        self.0[state as usize] += 1;
+    }
 }
 
 /// What the connections that have ended carried.
@@ -263,6 +372,8 @@ pub struct ServerStats {
     pub nav: NavStats,
     /// What the pack's push did, as of the last tick.
     pub spacing: SpacingStats,
+    /// Where the mobs have stood.
+    pub mob_states: MobStates,
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
@@ -300,6 +411,9 @@ pub struct ServerStats {
     pub inputs_refused: u64,
     /// Datagrams dropped because the client's outbox was full, which the digests make good.
     pub datagrams_dropped: u64,
+    /// The bytes of the datagrams queued to clients' outboxes, each with its envelope as a budget charges it, by
+    /// what they carry in the order of `Carried::ALL`.
+    pub datagram_bytes: [u64; Carried::ALL.len()],
     /// Everything the server's socket has carried, over `uptime`.
     pub link: MorkLinkStats,
     pub uptime: Duration,
@@ -394,6 +508,11 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
+        write!(f, "mob ticks by state:")?;
+        for state in MobState::ALL {
+            write!(f, " {} {}", state.name(), self.mob_states.of(state))?;
+        }
+        writeln!(f)?;
         writeln!(
             f,
             "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {} repeated {}",
@@ -481,8 +600,8 @@ pub(crate) struct Counters {
     noises_heard: AtomicU64,
     targets_reacquired_by_hearing: AtomicU64,
     mobs_woken_by_hearing: AtomicU64,
-    /// Under one lock, so that a snapshot's two are of one tick.
-    pursuit: Mutex<(NavStats, SpacingStats)>,
+    /// Under one lock, so that a snapshot's three are of one tick.
+    pursuit: Mutex<(NavStats, SpacingStats, MobStates)>,
     /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
     /// written only under it.
     recording: AtomicU64,
@@ -495,6 +614,7 @@ pub(crate) struct Counters {
     columns_followed: AtomicU64,
     inputs_refused: AtomicU64,
     datagrams_dropped: AtomicU64,
+    datagram_bytes: [AtomicU64; Carried::ALL.len()],
     seats_taken: AtomicU64,
     sessions_started: AtomicU64,
     sessions_ended_clean: AtomicU64,
@@ -584,6 +704,7 @@ impl Default for Counters {
             columns_followed: AtomicU64::default(),
             inputs_refused: AtomicU64::default(),
             datagrams_dropped: AtomicU64::default(),
+            datagram_bytes: Default::default(),
             seats_taken: AtomicU64::default(),
             sessions_started: AtomicU64::default(),
             sessions_ended_clean: AtomicU64::default(),
@@ -765,10 +886,10 @@ impl Counters {
         self.hunt_word.store(word.pack(), Relaxed);
     }
 
-    /// Publishes what navigation and the pack's push have done as of this tick's end, both at once: a reader bounds
-    /// the one's counts by the other's tick.
-    pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats) {
-        *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing);
+    /// Publishes what navigation and the pack's push have done and where the mobs have stood, as of this tick's end,
+    /// all at once: a reader bounds the one's counts by another's tick.
+    pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats, mob_states: MobStates) {
+        *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing, mob_states);
     }
 
     /// Counters with `log`'s room for the stages of ticks.
@@ -854,6 +975,13 @@ impl Counters {
     pub(crate) fn input_refused(&self, builds: bool) {
         self.inputs_refused.fetch_add(1, Relaxed);
         self.builds_refused.fetch_add(u64::from(builds), Relaxed);
+    }
+
+    pub(crate) fn datagram_queued(&self, datagram: &[u8]) {
+        if let Some(carried) = Carried::of(datagram) {
+            let charged = datagram.len() + DATAGRAM_ENVELOPE_BYTES;
+            self.datagram_bytes[carried as usize].fetch_add(charged as u64, Relaxed);
+        }
     }
 
     pub(crate) fn outbox_dropped(&self) {
@@ -959,7 +1087,7 @@ impl Counters {
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        let (nav, spacing) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let (nav, spacing, mob_states) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
         ServerStats {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
@@ -1005,6 +1133,7 @@ impl Counters {
             mobs_woken_by_hearing: self.mobs_woken_by_hearing.load(Relaxed),
             nav,
             spacing,
+            mob_states,
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,
@@ -1020,6 +1149,7 @@ impl Counters {
             columns_followed: self.columns_followed.load(Relaxed),
             inputs_refused: self.inputs_refused.load(Relaxed),
             datagrams_dropped: self.datagrams_dropped.load(Relaxed),
+            datagram_bytes: std::array::from_fn(|at| self.datagram_bytes[at].load(Relaxed)),
             seats_taken: self.seats_taken.load(Relaxed),
             sessions_started: self.sessions_started.load(Relaxed),
             sessions_ended_clean: self.sessions_ended_clean.load(Relaxed),
@@ -1049,13 +1179,18 @@ impl Counters {
             uptime: self.started.elapsed(),
             connections,
             players,
-            ended: EndedTraffic {
-                connections: self.ended_connections.load(Relaxed),
-                sent_bytes: self.ended_sent_bytes.load(Relaxed),
-                received_bytes: self.ended_received_bytes.load(Relaxed),
-                age: Duration::from_micros(self.ended_age_micros.load(Relaxed)),
-                peak_sent_kbit_per_s: self.ended_peak_sent_kbit_per_s.load(Relaxed),
-            },
+            ended: self.ended_traffic(),
+        }
+    }
+
+    /// What the sessions that have ended carried, summed.
+    fn ended_traffic(&self) -> EndedTraffic {
+        EndedTraffic {
+            connections: self.ended_connections.load(Relaxed),
+            sent_bytes: self.ended_sent_bytes.load(Relaxed),
+            received_bytes: self.ended_received_bytes.load(Relaxed),
+            age: Duration::from_micros(self.ended_age_micros.load(Relaxed)),
+            peak_sent_kbit_per_s: self.ended_peak_sent_kbit_per_s.load(Relaxed),
         }
     }
 }
@@ -1182,6 +1317,8 @@ mod tests {
             cpu,
             routes: RouteAges::default(),
             lit: 0,
+            told: 0,
+            edits: crate::stages::EditCounts::default(),
         };
         counters.keep_stages(recording, figures, [(mob, true)]);
     }

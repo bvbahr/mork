@@ -1,9 +1,13 @@
 //! A reduced mob's walk. A turn clears the places of the ticks to come, a tick's piece at a time: across by the
-//! shared walk on x and then z, ledges included, then down by a step height at most. A piece is taken whole or not at
-//! all, and a piece that climbs along x leaves z to the next, so that no tick climbs two ledges. Between turns the
-//! mob takes a place a tick and reads nothing; its pause, its leg's time and the time its target has been unseen
-//! count the ticks that pass. No edge stops a mob: a piece with no ground within a step ends the way, and the mob
-//! that takes it is past the edge and falls.
+//! shared walk on x and then z, ledges included, then down by a step height at most. A hunter's piece keeps the axis
+//! that is free when the other is stopped, so that being far from every player does not change where its ground takes
+//! it; a wanderer's is taken whole or not at all, its leg over at a wall. A piece that climbs along x leaves z to the
+//! next, so that no tick climbs two ledges. A hunter's way ends only where it can move along neither axis, however
+//! little a piece moves it: the last of a slide can be a sliver a tick. Between turns the mob takes a place a tick
+//! and reads nothing; its pause, its leg's time and the time its target has been unseen count the ticks that pass.
+//! A hunter faces the place it heads for, whichever way it steps, so that neither its sight on promotion nor a
+//! distant client sees it turned by the tier. No edge stops a mob: a piece with no ground within a step ends the way,
+//! and the mob that takes it is past the edge and falls.
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkHabitus, WANDER_ARRIVAL_M};
@@ -11,7 +15,9 @@ use mork_core::movement::{ActorState, Collider, Ladders, SKIN, Solids, overlaps_
 
 use super::{ASK_AGAIN_TICKS, Ground};
 use crate::actors::ActorHandle;
-use crate::mobs::{Allowance, LAST_SEEN_ARRIVAL_M, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, yaw_from_radians};
+use crate::mobs::{
+    Allowance, LAST_SEEN_ARRIVAL_M, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, steer_towards, yaw_from_radians,
+};
 use crate::sim::Sim;
 
 /// Where a mob is walking to and how fast.
@@ -39,16 +45,24 @@ enum Piece {
     Unread,
 }
 
-/// One tick's walk from `from`, of `across` metres along x and z.
-fn piece<S: Solids + Ladders>(habitus: &MorkHabitus, from: &MorkPosition, across: [f32; 2], ground: &S) -> Piece {
+/// One tick's walk from `from`, of `across` metres along x and z. One that `slides` keeps what is free of an axis
+/// when the other is stopped; any other is stopped by either.
+fn piece<S: Solids + Ladders>(
+    habitus: &MorkHabitus,
+    from: &MorkPosition,
+    across: [f32; 2],
+    slides: bool,
+    ground: &S,
+) -> Piece {
     let collider = Collider::of(habitus, from.chunk, ground);
     let step = Some(habitus.step_height);
     let mut offset = from.offset;
-    if collider.walk(&mut offset, 0, across[0], step) {
-        return Piece::Stopped;
-    }
+    let mut stopped = collider.walk(&mut offset, 0, across[0], step);
     // A ledge climbed along x leaves z to the next piece.
-    if offset[1] <= from.offset[1] && collider.walk(&mut offset, 2, across[1], step) {
+    if (slides || !stopped) && offset[1] <= from.offset[1] {
+        stopped |= collider.walk(&mut offset, 2, across[1], step);
+    }
+    if stopped && (!slides || offset.map(f32::to_bits) == from.offset.map(f32::to_bits)) {
         return Piece::Stopped;
     }
     // At least the skins a box standing on a face is above it, so that a kind that climbs nothing finds flat ground.
@@ -83,12 +97,12 @@ fn heading(mob: &mut Mob, habitus: &MorkHabitus, at: &MorkPosition, dt: f32, tic
     Some(Heading { goal, pace: wander.params.pace_m_per_s * dt, arrives: WANDER_ARRIVAL_M, ticks, leg: true })
 }
 
-/// Clears `mob`'s way from where `state` has it, turning it to face where it heads; the ticks to its next turn.
+/// Clears `mob`'s way from where `state` has it; the ticks to its next turn.
 pub(super) fn clear(
     mob: &mut Mob,
     way: &mut Way,
     habitus: &MorkHabitus,
-    state: &mut ActorState,
+    state: &ActorState,
     dt: f32,
     tick_hz: u32,
     ground: &Ground<'_>,
@@ -101,10 +115,6 @@ pub(super) fn clear(
         };
     };
     let mut at = state.position;
-    let [dx, _, dz] = at.to(&heading.goal);
-    if dx * dx + dz * dz > 0.0 {
-        state.yaw = yaw_from_radians(dx.atan2(dz));
-    }
     for _ in 0..heading.ticks.min(WAY_TICKS) {
         let [dx, _, dz] = at.to(&heading.goal);
         let distance = dx.hypot(dz);
@@ -113,7 +123,8 @@ pub(super) fn clear(
         }
         // No farther than the goal.
         let share = (heading.pace / distance).min(1.0);
-        let next = piece(habitus, &at, [dx * share, dz * share], ground);
+        // A hunter slides as one near a player does; a wander's leg is over at a wall.
+        let next = piece(habitus, &at, [dx * share, dz * share], !heading.leg, ground);
         // What was made of a voxel that was not read is not kept.
         let next = if ground.refused() { Piece::Unread } else { next };
         match next {
@@ -182,7 +193,12 @@ impl Sim {
                 }
             }
         }
-        let chasing = mob.target().is_some();
+        let hunted = mob.target().map(|target| target.last_seen);
+        let chasing = hunted.is_some();
+        // From where the tick begins, as the steering of a full step faces it.
+        if let Some(place) = hunted {
+            state.yaw = steer_towards(&state.position, &place, 0.0, false, state.yaw).yaw;
+        }
         if let Some(wander) = mob.wander.as_mut().filter(|_| !chasing)
             && wander.count_tick()
         {
@@ -195,7 +211,7 @@ impl Sim {
         if let Tier::Standing { ref mut ask_at, .. } = mob.tier {
             if let Some((to, last)) = (!due).then(|| way.take()).flatten() {
                 let [dx, dy, dz] = state.position.to(&to);
-                if dx != 0.0 || dz != 0.0 {
+                if !chasing && (dx != 0.0 || dz != 0.0) {
                     state.yaw = yaw_from_radians(dx.atan2(dz));
                 }
                 // Told at the pace it walks: a climb or a drop within its step is no speed to carry on with.

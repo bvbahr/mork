@@ -33,12 +33,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/block-in-near-mob (304bcb9d), reviewed.
-2. task/far-slide (49da5568), step 4 of DESIGN-straight.md, reviewed; its cost for a crowd is read with the next world scenario.
-3. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed, and passed whole on the reference machine.
-4. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on 3, reviewed.
-5. task/straight-walk, DESIGN-straight.md's step 3, in work on the four above: the horde's zombie without routes, which the owner plays before it merges.
-The suite takes 151 s of 158 with the first four in, so the fifth has 7 s for its tests.
+1. task/straight-walk, DESIGN-straight.md's step 3, in work: the horde's zombie without routes, which the owner plays before it merges. Its review said OPEN 6 (briefs/straight-walk-review-result.md on the shelf) and its fix round runs. Eight at a door miss the agreed time, 9.8 s against 5.6, and the owner decides on that before the merge.
+2. DESIGN-straight.md's step 5, then PLAN.md's step 9.
+The suite takes 151 s of 158 without task/straight-walk, so that one has 7 s for its tests. The cost of a crowd that slides far away (step 4) is read with the next world scenario.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
@@ -184,6 +181,10 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Straight walking, step 4 on block-in-near-mob on d5c82170 (tree ce10f92f): check, analysis and the suite (2247) pass.
 - task/walk-test-ground 886e6af6: the 25 walk tests take 5.9 test-seconds on the measuring host where they took 70. Three faults put into the walk fail 3, 2 and 7 of them. check, analysis and the suite (2234) pass, and its review found nothing (briefs/walk-test-ground-review-result.md on the shelf). The counted run: 160 s of 158, performance, others 3.5 %, so it fails the budget by 2 s. Of the 32 test-seconds that the tests older than the range take more than at 9e0cdeeb, 15.5 are one test, `clients_agree_on_every_chunk_after_edits_on_a_lossy_link`, which goes on until its dice have lost an edit: 7 to 22.5 s over four runs there, 6 to 12 on CI. The same code run again as 83b004d9 took 156 s (performance, others 3.4 %), that test 6.8 s of it, so the budget holds and the 4 s between the two runs are the dice's.
 - task/arena-floor 07665de6: the suite takes 146 s of 158 with it (performance, others 2.8 %), its Rust step 76 s where main's took 85, and the user time of `sim::` falls from 57.95 to 27.6 s. A look, a hunt and a wander put wrong fail 5, 10 and 2 tests. check, analysis and the suite (2248) pass on c4b67715 with it, and its review found nothing (briefs/arena-floor-review-result.md on the shelf). A test that saves its arena lays its floor with `edit_floor`, as a save takes no restored chunk.
+- Straight walking, step 4 on main's code with task/block-in-near-mob in (side commit 1c938db6): check, analysis and the suite (2261) pass, and the counted suite takes 147 s of 158 (performance, others 3.3 %).
+- Step 7 on main's code with steps 4 and task/block-in-near-mob in (side commit 760f0c55): check, analysis and the suite (2268) pass.
+- B-IZCKTFB64LTVZQRD is met by the run at 660ebee5 (20261223T233831Z-scenario-world, performance). hunt32 and hunt128 take 1903 and 2591 of 8000 µs at p99, the report gives each stage's part of them and each hunter's first route (median 2 to 4 ticks, 153 at the longest; every hunter that wanted a route got one, and one at hunt128 never wanted one), and it keeps ticks waited for ground apart from ticks steered without a route. Its question of which positions lose residency falls away: a mob is wanted by its position alone since 4e27c976, both hunts count no mob-tick waiting or unwanted, and one that did wait would walk on in the reduced tier.
+- Straight walking, step 1 on main's code with step 7 in (side commit d731ee09): check, analysis and the suite (2287) pass, and the counted suite takes 151 s of 158 (performance).
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
@@ -214,7 +215,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [x] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held: D-7ZSMOGYIDFXYGOEJ (with step 6).
 - [ ] backlog: when ramps open, count the slope reads in a mob's box and test a mob at the edge of held ground beside a slope (with slice/ramps' step 6).
 - [x] backlog: B-YHZKS4NJBEIHOW4T is answered by the short flood and the staggered looks, on main since 61a20025, and dropped.
-- [ ] backlog: B-IZCKTFB64LTVZQRD closes as PLAN.md, Verification says; drop it when that has merged.
+- [x] backlog: B-IZCKTFB64LTVZQRD is met and dropped (Evidence).
 - [ ] backlog: regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
 - [ ] learning: a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
 - [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.

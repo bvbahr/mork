@@ -2,7 +2,7 @@
 created: 2026-12-23
 ---
 
-# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 88)
+# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 90)
 
 ## Why
 Each tells a reader something the code no longer does.
@@ -23,4 +23,5 @@ Each tells a reader something the code no longer does.
 - server/src/stats.rs, `mobs_waiting` and `mobs_unwanted`: ticks a mob lacked a full step, for ground not held yet or for lying outside every player's reach. It may have walked on them (88.1; D-7ZSMOGYIDFXYGOEJ).
 - server/src/mobs.rs, `WAY_TICKS`, and server/src/sim/reduced.rs, `ASK_AGAIN_TICKS`: how long a way is and when the next turn is due, not the most between two turns, since the round may serve it later (88.3).
 - server/src/stats.rs, `mob_check_wait_longest_ticks` and `mob_check_waits`, and the `promotions:` line of the stop report: the longest wait of any mob due a reduced turn, most of which only clear a way. It belongs on the line of the turns; the two promotion counts stay apart (88.4).
-- server/tests/servers.txt, `world::scenario::world`: L512's world is named twice.
+- server/tests/servers.txt, `world::scenario::world`: L512's world is named twice, and two are not named (90.5): P256's, which needs a laying desk with room for the requests queued ahead and four sites, and the one where the players build spread out, which needs ground nobody has dug and the players apart.
+- server/src/desk.rs, on `Inner::replies`, the message in `serve` and `a_callers_next_request_goes_to_the_next_tick`: a place is held by each request until its reply is taken, not one by each caller, and one answer a tick is what a caller that waits for each reply gets (90.1; D-6SOY4R5SXJMLFWWL).

@@ -23,7 +23,7 @@ use mork_core::content::{
 };
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
-    step_seconds, stepping_mode,
+    step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -61,15 +61,15 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark,
-    Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample,
+    SightMark, Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::SpacingTable;
-use crate::stages::{self, Laps, Stage, TickStages};
-use crate::stats::{ActorsTold, HuntWord};
+use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
+use crate::stats::{ActorsTold, HuntWord, MobState, MobStates, NavStats};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -526,6 +526,8 @@ pub(crate) struct Sim {
     noises: Noises,
     hunt_ticks: u32,
     perception_lights: u32,
+    /// Where the mobs have stood, a mob-tick each.
+    states: MobStates,
     completed: TickHistory,
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
@@ -610,6 +612,7 @@ impl Sim {
             tape: SenseTape::default(),
             hunt_ticks: 0,
             perception_lights: 0,
+            states: MobStates::default(),
             completed: TickHistory::new(),
             characters: Characters::new(
                 content.capacity.characters as usize,
@@ -740,6 +743,7 @@ impl Sim {
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             let lit_before = self.perception_lights;
+            let nav_before = self.navigation.as_ref().map(Routes::stats);
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
             let finished = saves.finished();
@@ -752,7 +756,8 @@ impl Sim {
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
-                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit };
+                let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
+                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit, told, edits };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
@@ -866,12 +871,12 @@ impl Sim {
         self.laps.skip();
     }
 
-    /// Publishes what navigation and the pack's push did: one snapshot of both a tick, after the mobs have stepped,
-    /// mobs or none. The one this sim has no table for is all zero.
+    /// Publishes what navigation and the pack's push did and where the mobs have stood: one snapshot of the three a
+    /// tick, after the mobs have stepped, mobs or none. The one this sim has no table for is all zero.
     fn publish_pursuit(&self, shared: &Shared) {
         let nav = self.navigation.as_ref().map(Routes::stats).unwrap_or_default();
         let spacing = self.spacing.as_ref().map(SpacingTable::stats).unwrap_or_default();
-        shared.stats.publish_pursuit(nav, spacing);
+        shared.stats.publish_pursuit(nav, spacing, self.states);
     }
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
@@ -892,9 +897,8 @@ impl Sim {
                 && let Some(mob) = self.mobs.get(handle)
             {
                 looking |= mob.sight.is_some();
-                if mob.tier == Tier::Full {
-                    self.step_mob(handle, shared, tick);
-                }
+                let stepped = (mob.tier == Tier::Full).then(|| self.step_mob(handle, shared, tick)).flatten();
+                self.count_state(handle, stepped);
             }
         }
         if looking {
@@ -913,6 +917,8 @@ impl Sim {
                 && self.mobs.get(mob).is_some_and(|mob| mob.tier != Tier::Full)
             {
                 self.walk_reduced(mob);
+                // A change of tier, either way, starts its sample anew.
+                *self.mobs.sample_mut(mob) = Sample::NONE;
             }
         }
         shared.stats.reduced_walked(self.reduced.take_walked_mm());
@@ -1053,12 +1059,12 @@ impl Sim {
         inside
     }
 
-    fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
-        let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
-        let Some(&Actor { kind, mut state, .. }) = self.actors.get(handle) else { return };
+    /// The full tier's tick of the mob `handle`; its state where it ends the tick holding a target.
+    fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) -> Option<MobState> {
+        let mob_copy = self.mobs.get(handle).copied()?;
+        let &Actor { kind, mut state, .. } = self.actors.get(handle)?;
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
-        let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose();
-        let Ok(viewer) = viewer else { return };
+        let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose().ok()?;
         let held = self.held_by_a_block(handle, habitus, &mut state);
         self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
@@ -1140,26 +1146,58 @@ impl Sim {
         };
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
-        let chasing = hunt.is_some_and(|hunt| hunt.target.is_some());
+        let target = hunt.and_then(|hunt| hunt.target);
+        let chasing = target.is_some();
         if chasing {
             shared.stats.mob_hunting();
-            if let Some(spacing) = self.spacing.as_mut() {
-                let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
-                intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
-            }
-        }
-        if chasing
-            && intent.forward > 0
-            && jump_clears_step(habitus, self.step_seconds, &state, intent, &self.residency)
-        {
-            intent.jump = true;
+            intent = self.pursuing(handle, kind, habitus, &state, intent);
         }
         let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
+        self.keep_step(handle, stepped, chasing);
+        let target = target?;
+        let stepped = Stepped {
+            habitus,
+            hunt: shared.options.hunt_table.of(kind).expect("a mob with a target hunts"),
+            // A hunter walks: nothing asks a mob to fly, and it grabs no ladder.
+            tried: walking(habitus, self.step_seconds, &state, intent),
+            after: stepped,
+            intent,
+            place: target.last_seen,
+            in_sight: senses.seen.is_some(),
+            new_target: mob_copy.target().is_none_or(|held| held.handle != target.handle),
+            held,
+        };
+        Some(self.hunter_state(handle, &stepped, tick_hz))
+    }
+
+    /// What a pursuer's `wish` comes to: with the push of its pack on it where its kind is spaced, and a jump where
+    /// one clears the step ahead.
+    fn pursuing(
+        &mut self,
+        handle: ActorHandle,
+        kind: u8,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        wish: MoveInput,
+    ) -> MoveInput {
+        let mut intent = wish;
+        if let Some(spacing) = self.spacing.as_mut() {
+            let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
+            intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
+        }
+        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, intent, &self.residency) {
+            intent.jump = true;
+        }
+        intent
+    }
+
+    /// Keeps what a step left of the mob `handle`, and tells the wander of one that is not chasing where it got to.
+    fn keep_step(&mut self, handle: ActorHandle, state: ActorState, chasing: bool) {
         if !chasing && let Some(ref mut wander) = self.mobs.get_mut(handle).expect("mob exists").wander {
-            wander.after_step(&stepped.position);
+            wander.after_step(&state.position);
         }
         if let Some(actor) = self.actors.get_mut(handle) {
-            actor.state = stepped;
+            actor.state = state;
             actor.chasing = chasing;
         }
     }
@@ -1298,7 +1336,7 @@ impl Sim {
         let weights = Weights { spawn: world.desk_spawn_weight };
         shared.desk.serve(world.desk_requests_per_tick, weights, |request| match request {
             Request::Ticks { after, through } => Reply::Ticks(self.completed.count(after, through)),
-            Request::Edit { at, block, mode } => Reply::Edit(self.set_voxel(at, block, mode, shared)),
+            Request::Edit { at, block, mode } => Reply::Edit(self.desk_edit(at, block, mode, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
             Request::SpawnMob { kind, x, z, heading_deg } => {
@@ -1309,6 +1347,36 @@ impl Sim {
             Request::MobIdle { handle } => Reply::MobIdle(self.mobs.get(handle).map(|mob| mob.idle)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
         });
+    }
+
+    /// An edit taken from the desk, counted into the tick's `EditCounts`.
+    fn desk_edit(
+        &mut self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, EditError> {
+        let edit = self.set_voxel(at, block, mode, shared);
+        self.laps.edits.attempted += 1;
+        if let Ok(event) = edit {
+            self.laps.edits.applied += 1;
+            self.laps.edits.changed += u32::from(event.is_some());
+        }
+        edit
+    }
+
+    /// The tick's `EditCounts`, `before` being what navigation had counted as it began.
+    fn tick_edit_counts(&self, before: Option<NavStats>) -> EditCounts {
+        let mut counts = self.laps.edits;
+        if let Some((before, after)) = before.zip(self.navigation.as_ref().map(Routes::stats)) {
+            let since = |count: fn(&NavStats) -> u64| u32::try_from(count(&after) - count(&before)).unwrap_or(u32::MAX);
+            counts.rebuilds_by_edit = since(|nav| nav.rebuilds_by_edit);
+            counts.rebuilds_other = since(|nav| nav.rebuilds) - counts.rebuilds_by_edit;
+            counts.restarts_by_edit = since(|nav| nav.restarts_by_edit);
+            counts.restarts_other = since(|nav| nav.builds_restarted) - counts.restarts_by_edit;
+        }
+        counts
     }
 
     /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
@@ -2080,6 +2148,7 @@ impl Sim {
                 };
                 queued |= send(lane, shared, &datagram);
             }
+            self.laps.told += 1;
             shared.stats.actors_told(ActorsTold {
                 in_interest: plan.in_interest,
                 told: plan.told,
@@ -2338,14 +2407,23 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
 /// leaves out, the digests make good.
 fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     let sent = lane.outbox.push(*datagram);
-    if !sent {
+    if sent {
+        shared.stats.datagram_queued(datagram.as_slice());
+    } else {
         shared.stats.outbox_dropped();
     }
     sent
 }
 
+// Nothing hits a block until mobs bash; until then only its tests call it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod damage;
+
 mod reduced;
 use reduced::Reduced;
+
+mod states;
+use states::Stepped;
 
 #[cfg(test)]
 mod doorway;
@@ -4844,6 +4922,22 @@ mod tests {
             assert!(sim.actors.occupant(slot).is_none(), "slot {slot} is free, held back from the respawns");
             assert!(sim.mobs.is_mob(slot + 8));
         }
+    }
+
+    #[test]
+    fn a_ticks_edits_through_the_desk_are_counted_attempted_applied_and_changed() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let stone = crate::block::test_block("stone");
+        let ask = |at, block| Request::Edit { at, block, mode: PLAYER_WORK };
+        // A block laid high in the air, the same block laid again, and one outside the world.
+        let at = VoxelPos::new(0, 100, 0);
+        let outside = VoxelPos::new(0, i32::MAX, 0);
+        let ids = shared.desk.enqueue_batch_for_test(&[ask(at, stone), ask(at, stone), ask(outside, stone)]);
+        sim.run_tick(&shared, 1);
+        let _ = shared.desk.take_replies_for_test(&ids);
+        let counts = sim.laps.edits;
+        assert_eq!((counts.attempted, counts.applied, counts.changed), (3, 2, 1));
     }
 
     /// A spawn that finds only held slots free is refused as held and counted, apart from one

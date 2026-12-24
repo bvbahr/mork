@@ -17,6 +17,7 @@ const CUBE: BlockContent = BlockContent {
     colour: [0; 3],
     ramp_length: 0,
     slopes_from: SlopesFrom::Any,
+    toughness: None,
 };
 const LADDER: BlockContent = BlockContent { opaque: false, solid: false, shape: BlockShape::Ladder, ..CUBE };
 
@@ -139,6 +140,30 @@ fn a_block_states_its_ramp_and_whose_slopes_it_takes() {
     assert!(with_one_more(|block| block["slopes_from"] = "some".into()).is_err());
     let own = with_one_more(|block| block["slopes_from"] = "own".into()).expect("own slopes");
     assert_eq!(own.table().blocks[usize::from(own.id("t:added").expect("the block"))].own_slopes, 1);
+}
+
+#[test]
+fn a_block_states_its_toughness_or_null_and_each_value_is_held_to_its_bounds() {
+    let written = |toughness: serde_json::Value| with_one_more(|block| block["toughness"] = toughness.clone());
+    let of = |threshold: u32, durability: u32| serde_json::json!({ "threshold": threshold, "durability": durability });
+    let unsaid = with_one_more(|block| {
+        block.as_object_mut().expect("an object").remove("toughness");
+    })
+    .expect_err("no default");
+    assert!(unsaid.contains("missing field `toughness`"), "{unsaid}");
+    assert!(written(serde_json::Value::Null).is_ok(), "nothing damages it");
+    assert!(written(serde_json::json!({ "durability": 1 })).is_err(), "no default threshold");
+    assert!(written(serde_json::json!({ "threshold": 0 })).is_err(), "no default durability");
+    assert!(written(of(0, 1)).is_ok());
+    let most = 1_000_000;
+    assert!(written(of(most, most)).is_ok());
+    for (toughness, why) in [
+        (of(0, 0), format!("toughness.durability 0 is outside 1..={most}")),
+        (of(0, most + 1), format!("toughness.durability {} is outside 1..={most}", most + 1)),
+        (of(most + 1, 1), format!("toughness.threshold {} is outside 0..={most}", most + 1)),
+    ] {
+        assert_eq!(written(toughness).map(|_| ()), Err(format!("block t:added: {why}")));
+    }
 }
 
 #[test]

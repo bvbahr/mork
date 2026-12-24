@@ -23,7 +23,7 @@ On 2026-12-23, on the sheet `map-design/map-design.ask.json`:
 - Each road finds the cheapest way inside a narrow corridor, then gets a height that keeps its kind's slope. The land yields to it, and where a cut would be too deep the road goes through in a **tunnel**.
 - **Under the ground** each place owns a reserve and each tunnel a strip. Nothing is built there yet, and nothing laid out now has to move when it is.
 - All of it is whole numbers from the seed and content.
-- **The main open risk** is a square of roads that is not ready when the sim needs it. There is a rule for it that breaks no replay. It can still make a slow host wait. How much work the worst square is has no complete bound yet, and our estimate of it is over the pace.
+- **The main open risk** is a square of roads that is not ready when the sim needs it. There is a rule for it that breaks no replay. It can still make a slow host wait. The work of the worst square is bounded (task/map-squares, DESIGN.md). How long it takes is not measured.
 
 ## Kinds of country
 
@@ -121,11 +121,11 @@ They break the monotony and are worth little. So they are not small places: they
 
 - **Width.** With nodes 2 m apart, 4 m is the narrowest that still has a level tread. The level part reaches 3 m past the tread, so that no facet of the tread has a node off it.
 - **Slope.** The limit is for the road's middle, by each stage's real length. The inner edge of a bend is shorter, so facets there come out steeper, by up to 1 % of slope. 9 % is near what road guides allow at low speed. The figures for gravel and dirt are chosen by us. The car's climbs were measured on rough ground only, so none of the three is tested on a smooth slope.
-- **Bends.** The tightest sampled between places was 119 m in radius, which is 0.34 g sideways at 20 m/s. It is seen, not bounded, and seen with the sketch's costs for bending. Inside a place roads meet at angles.
+- **Bends.** Between places the radius is 116 m at least, which is 0.35 g sideways at 20 m/s. That is proven for the road's line, whatever content asks for bending, and not for its facets. The tightest sampled was 119 m. Inside a place roads meet at angles.
 - **Cuts.** They are tested eight times a stage, under the road's middle and both edges of the widest tread. Between those points the final ground passes the limit here and there, by 1.2 m at most. Places' own ground is left out, since there the place yields.
 
 ### How they find their way
-1. **Which places are joined.** Two places are joined when no third is nearer to both than they are to each other. Both ends work this out alike from places at most two squares away.
+1. **Which places are joined.** Two places are joined when no third is nearer to both than they are to each other. Of links equally long, one counts as the longer by a fixed order (task/map-squares, DESIGN.md, rule 3), so no triangle is left. Both ends work this out alike from places at most two squares away.
 2. **Which links are main roads.** Each region of four by four squares joins its town to the towns east and south of it, by the cheapest way over the links inside a fixed window. If the window holds no way, that pair gets no main road, and its links keep the kinds they have without one.
 3. **The way of one link.** The straight line is cut into stages of about 32 m. At each stage the road may stand on one of 33 lanes, 8 m apart. A search takes the cheapest way from end to end, where steep and bending both cost. A spline smooths it.
 4. **The height.** It is the middle of the lowest line above the land and the highest below it that keep the slope. It is level until it has left each place's ground.
@@ -145,7 +145,7 @@ In this order, each over all that follow:
 
 A place's ground yields to a road, and never the other way: a tread is even right through a town.
 
-A road's bank rises at 2 in 3 for as much height as the road may be cut, and steepens only past that. So a bank within the limits is itself under 50°. A place's bank starts at 1 in 4 and steepens as it goes, until it has met any land.
+A road's bank rises at 2 in 3 for as much height as the road may be cut, and steepens only past that, without bound, so that it has met any land before 127 voxels, 63.5 m, from the road's middle. From there on a road does nothing, neither to the ground's height nor to its depth. A bank within the limits is itself under 50°. A place's bank starts at 1 in 4 and steepens as it goes, until it has met any land.
 
 Over a tunnel the land keeps its own height. Only close behind a mouth does it still give way to the cut before it, as far as the tunnel's cover allows.
 
@@ -155,8 +155,8 @@ A road goes through where its cut would be deeper than 16 m. The rules, and why 
 - **All three kinds may.** Each tries it before it becomes the next kind down. With asphalt alone two more of 96 main roads broke off in the round before, and a dirt track through a hill is a thing to find.
 - **250 m at the longest,** along the road's own curve. In the round before, 500 and 1000 m joined no more main roads and only kept a few more on asphalt. At 20 m/s it is 13 s of dark, on foot 50 s.
 - **Room.** 6 m high over the road, and 3.5 m past the tread on each side: 14 m wide for asphalt. A lorry's 4.5 m stays clear at the walls too. Narrower, the lattice's slanted walls would reach the tread.
-- **Cover.** At least 4 m of unbroken rock over and beside the bore, from 4 m behind each mouth on, in the final field and not in the land before roads. That is two cells, so that one layer of nodes lies whole inside the rock. The rock's own edge lies up to 3 cm outside the room's outline in what we saw ("What the sketch showed").
-- **12 m at the least.** That is the shortest with a middle that has its cover: 4 m behind each mouth, and two cells between, so that a row of nodes has its rock whole whichever way the road runs. Anything shorter is no tunnel, and the road does without.
+- **Cover.** A whole layer of rock cells, 2 m thick, lies round the room from 7 m behind each mouth on, in the final field and not in the land before roads. That is proven at the nodes (task/map-squares, DESIGN.md, "Tunnels"). Beside it the ground at every node over the bore has to lie 4 m over the room. At the room's outline there is a thin film of air, seen up to 0.4 m thick, with some 3.9 m of rock behind it. Nothing rests on it.
+- **18 m at the least.** That is the shortest with a middle that has its cover: 7 m behind each mouth, and two cells between, so that a whole cell of the room has its layer of rock whichever way the road runs. Anything shorter is no tunnel, and the road does without.
 - **Grade and bends are the road's own.** A tunnel is a stretch of its road, with the same line and heights. A straight bore would need a second search, and nothing asked for it.
 - **Mouths** keep off a place's reserve, for what may lie under it. At a crossroads with nothing in it 16 m will do.
 - **Before a mouth the cut may be 24 m deep,** for 64 m along the road at most. This is digging deeper, which was not meant to be mixed in, and it is needed: on a slope one side of the road is over 16 m deep before the other has the land a mouth needs. Without it 7 of 96 and 58 of 480 break off, close to the 8 and 60 of no tunnels at all.
@@ -164,14 +164,14 @@ A road goes through where its cut would be deeper than 16 m. The rules, and why 
 **How one is attempted.** A road tries it when its kind's cut fails, before it becomes the next kind down.
 1. Its heights are drawn again, lower: raised over the land by 12 m at most, and otherwise as deep as they must.
 2. Every 4 m along it the land is known. A test is *deep* where the land over the tread and both walls lies 12 m or more over the road, its room, its cover and 2 m for bumps, and where the next rule lets a tunnel be. It *must* be bored where the cut would pass 16 m, or 24 m before a mouth.
-3. Each run of deep tests that holds one that must gives one bore, and a road has four at most. The bore first reaches as far to both sides as the run and the 250 m allow, since a mouth is best where the cut before it is shallow. If its cover fails, it is tried once more as short as it may be.
-4. The cover is tested on the ground as it will be, at every node over the bore and within 4 m and one facet of it. If one is too low, or a test that must lies in no bore, this kind has no tunnel here.
+3. Each run of deep tests that holds one that must gives one bore, and a road has four at most. The bore first reaches as far to both sides as the run and the 250 m allow, since a mouth is best where the cut before it is shallow. If its cover fails, it is tried once more as short as it may be. A link may try 500 m in all, over its kinds and both tries of each bore. A bore grows no farther than what is left of that, and each try is taken off before its test.
+4. The cover is tested on the ground as it will be, at every node over the bore and within 4 m and one facet of it. It has to lie 10 m over the road, and high enough for the whole layer of rock under "Cover". What counts there is this road and the nine places round the node. If one node is too low, or a test that must lies in no bore, this kind has no tunnel here.
 
 **A tunnel is alone in its rock.** Its footprint is 15 m to each side of its middle: half the widest tread, the side room, the cover and two cells for the lattice. It may lie only where no other link's corridor and the 64 m of its banks reach, and no place's reserve.
 - *All of that follows from the places,* before any road is searched. So every chunk gives the same answer, and nobody has to know a neighbour's finished road.
 - *It holds both ways.* The other road's tunnels keep off this one's corridor by the same rule.
-- *Every link near by is checked,* those that share a place with this one included, as the sketch does. No proof stands in for that. Links of unequal length leave a place at 60° or more, but two of equal length may leave it closer: from (512, −160) to (1536, 160) and to (1536, −480) it is 35°, and the graph keeps both. In the sketch no two corridors overlapped, and no two links came closer than 60.2°.
-- *How far apart.* The middle of a tunnel needs 79 m to another corridor. The sketch asks for 82 at its test points, 4 m apart, and between them 81.9 m was the least seen. That 3 m are enough between the points and for the rounding is the generator's to prove.
+- *Every link near by is checked,* those that share a place with this one included, as the sketch does. No proof stands in for that. Two links leave a place at more than 60°, those of equal length too, since one of them counts as the longer. In the sketch no two corridors overlapped, and no two links came closer than 60.2°.
+- *How far apart.* The middle of a tunnel needs 79 m to another corridor. The sketch asks for 82 at its test points, 4 m apart, and between them 81.9 m was the least seen. That 3 m are enough between the points and for the rounding is proven, if the generator works its test points out in 256ths of a voxel. The sketch rounds them to whole voxels.
 - *It costs four main roads of 576:* 6 and 53 break off, for 6 and 49 without it.
 
 **How many main roads break off:**
@@ -184,7 +184,7 @@ A road goes through where its cut would be deeper than 16 m. The rules, and why 
 
 **So tunnels join few main roads:** 10 of the 82 that would break off on these 24 seeds, and one of 14 on the fresh ones. About one in eleven still breaks off. What tunnels do more often is keep a road's kind: 623 main roads are asphalt all along, for 600 without them.
 
-**How many there are:** 114 on the 18 tuning seeds, each 16.384 km a side, so 1 to 10 on such a map, on 99 of 6768 roads. They are 12 to 232 m long, half of them under some 72 m and one in six under 30 m. The fresh seeds have 33, of 12 to 199 m.
+**How many there are:** 114 on the 18 tuning seeds, each 16.384 km a side, so 1 to 10 on such a map, on 99 of 6768 roads. They are 12 to 232 m long, half of them under some 72 m and one in six under 30 m. The fresh seeds have 33, of 12 to 199 m. That was the sketch with 12 m at the least. By the rules above there are 99 on the tuning seeds, of 20 to 232 m, half of them under some 78 m and 13 under 30 m. On 48 seeds 154 main roads of 1536 then break off, for 150.
 
 **Most roads that still break off want a bridge.** Of 80 links that fail on the tuning seeds, 45 do so because the land falls away under them by more than 16 m, 18 because no mouth comes near enough to a deep cut, and 12 because another road or a place is too near. If a road might also stand 32 m over the land, 5 of 96 and 30 of 480 would break off. Bridges are named for the backlog. A cut of 24 m everywhere and no tunnels would do better than tunnels, at 6 and 29, and leaves wide scars.
 
@@ -198,7 +198,7 @@ bore           = max( h − y,  4 · (a − w − 7),  y − h − 12 )
 
 Here h is the road's height at the point of its line nearest to the node, a the distance to that point from above, and w half the tread. The three are the floor, the walls and the crown. The greatest of them holds, so a node is in the bore only if it is inside all three.
 
-- **Where along the road.** A bore takes part only at nodes whose nearest point on the line lies between its two mouths. Elsewhere the ground alone is the depth. At a mouth the floor and the ground outside are one height by one formula, so no step comes between them.
+- **Where along the road.** A bore takes part only at nodes whose nearest point on the line lies between its two mouths and less than 127 voxels away, since a road does nothing beyond that. Elsewhere the ground alone is the depth. At a mouth the floor and the ground outside are one height by one formula, so no step comes between them.
 - **Several bores** each give their value, and the least holds, as between a bore and the ground. By the rule below no two are near enough to matter.
 - **Why four times for the walls.** Inside a cell the field is a straight line between nodes. The floor under a tread is made by nodes up to 5.66 voxels beyond it, and by those a cell above the floor. There the wall's value must be the lesser of the two, or the floor is lifted at its edge: 4 × (7 − 5.66) = 5.4 voxels is more than a cell of 4 and what the road climbs across it. At twice, as first drafted, it was not, and that was why two points of the floor failed in the round before.
 - **It comes out clean at 2 m.** The floor is as smooth as the road outside. That is because the bore is much wider than the cells: today's caves break up at this grain, and this does not.
@@ -275,7 +275,7 @@ A square's roads take milliseconds to find, and at worst perhaps far longer. The
 
 A model of the queue, with no engine in it, bears this out in nine scenes: eight who join beside 256 waiting mobs, one who joins on the last mob's squares, players who ask and let go and ask again, others who never stop arriving, and so on. It runs the same whatever the builder's speed. The longest a square took a player was 345 ticks. A joiner took 348, but in the model only joiners are sent chunks. The table was never over 1059.
 
-**What stays open, and it is the main risk.** This does not promise that a tick never waits. It promises that one waits only on a host too slow for the pace. The pace allows a third of a second a square. The square with the most work seen took 8.6 ms on the build host. Under its load, some with less work took longer. But **the worst has no complete bound, and our estimate of it is about a second there** ("The bound"). Testing each tunnel's cover on the final ground did that. The reference machine has not run any of this. "What the generator has to do" lists what must hold first.
+**What stays open, and it is the main risk.** This does not promise that a tick never waits. It promises that one waits only on a host too slow for the pace. The pace allows a third of a second a square. The square with the most work seen took 8.6 ms on the build host. Under its load, some with less work took longer. That is no bound. **The worst square's work is bounded now, and its time is not measured** ("The bound"). The reference machine has not run any of this. "What the generator has to do" lists what must hold first.
 
 **Storage is of three kinds,** each sized at load:
 - *Finished squares*: 1059, by the count above.
@@ -294,12 +294,12 @@ The counts come from the sketch. Times are medians on the build host, which is a
 The first draft's rules, run in turns with these on the same 60 squares, take 84 000 noises on average. So the span and the tunnels cost a square some 6 % more. The host was too busy this time for the times of whole squares to say more than that. A tunnel's part in a chunk is not timed.
 
 - **A chunk's own ground costs about an eighth more than today's.** It is a fifth of the noise, but it also blends kinds and measures the distance to each road at every node.
-- **No link reaches 2444 m.** The square that holds the middle of two places farther apart than that has a place nearer to both. Hence at most 77 stages, and under 39 000 steps for a search.
-- **Two squares each way hold every link of a place,** so its search asks 24 squares and not 48. Say B lies three squares off A along one axis, so at least 2368 m, and by the bound above under 605 m along the other. Then the place one square on from A, in B's row, is nearer to both than they are to each other. Four squares are over the bound at once. A place three squares off is never needed to rule a link out either: where it could, one within two squares does too. We checked that over a grid of spots, with 291 m to spare. The sketch still asks 48.
-- **At most 141 roads can shape a square.** Its box, wider by the corridor and a bank (192 m), and the longest link reach no place four squares off. So both ends lie in 7 by 7 squares. The graph has no crossing links, so it has at most 3 × 49 − 6 of them.
+- **No link is longer than 1882 m,** by a branch and bound over where its two ends may lie. Hence at most 59 stages, and under 22 000 steps for a search.
+- **Two squares each way hold every link of a place,** so its search asks 24 squares and not 48. A place three squares off along an axis is at least 2368 m away, and no link is that long. What rules a link out is no farther from either end than the link is long, so it lies within two squares too. Only 16 of the 24 can hold a partner: those one square off, one and one, or two and one. The sketch still asks 48.
+- **At most 25 roads can shape a square.** An octagon round each link holds all that its road may shape, and a square lists the links whose octagon it touches. 44 pairs of squares can hold one. At most 5 of those links start in the square itself, 12 lie between its eight neighbours, and 8 start two squares off along an axis. The most seen is 8, in 13.5 million squares.
 - **The wider span leaves these as they were.** A place is still in its own square, 160 m off the edge. Whether it is a crossroads takes its eight neighbours, since the spacing is never over 950 m and a place two squares off is at least 1344 m away.
-- **The work of the worst square is estimated, not bounded:** some 26 million noises, for 4.9 without tunnels. Which roads there are takes 250 000, and each of 141 roads 18 000 for its way, 15 000 for its cut, 10 000 for the land over a tunnel's walls and up to 137 000 for the cover. The last figure is no bound: it takes the nodes in a strip from the strip's area, where a strip can hold more, and the straight line's length for the road's, which is longer. At the sketch's speed the sum is about a second on the build host. The most roads seen to shape a square are 10, over 12 288 squares of the first draft, so a closer proof than 141 should be there to find.
-- **Memory.** The finished payload is 86 232 bytes at most: 141 roads of 608, with up to four tunnels in each, and nine places of 56. That is without the table's own data and without scratch. A table of 1059 squares is then 91 MB. Most of that would stand empty. One store of roads that squares share would need far less, since the squares one body asks for have at most 186 roads between them.
+- **The work of the worst square is bounded:** 251 000 lands at most. A land is one reading of the ground before places and roads, with seven noises. 115 000 of them are for the cover of tunnels, and every other kind of work has a cap of its own. The costliest square found takes 29 399. The sums and proofs are in DESIGN.md of task/map-squares. No time is measured.
+- **Memory.** A finished list is 19 800 bytes at most: 25 roads of 608, with up to four tunnels in each, nine places of 56 and 256 lone buildings of 16, by the sketch's records. A table of 1059 squares is then 21 MB, without its own data. A worker's scratch is 61 494 bytes. So squares need no store of roads that they share.
 
 These hold for the numbers the generator keeps, and for content inside the ranges below.
 
@@ -308,11 +308,11 @@ It keeps the shape of today's `worldgen` entry: whole numbers, keyed maps, roles
 
 - `countries`, keyed: `home` (two numbers), `base`, `octaves` (four), `push`, `settled` (how readily a place settles here), `sizes` (odds by place, by name).
 - `start`: `country`, by name, with `calm` and `fade`. Without it the start is like anywhere else.
-- `roads`, keyed: `half_width`, `rise`, `cut`, `tunnel` (the longest it may have, and nought for none), its surface's role, and `else`: the road it becomes where the land is too steep. Without `else` there is no road then. Along `else` a road is better than the next, and this is also the order in which they yield.
+- `roads`, keyed: `half_width`, `rise`, `cut`, `tunnel` (the longest it may have, from 18 to 250 m, and nought for none), its surface's role, and `else`: the road it becomes where the land is too steep. Without `else` there is no road then. Along `else` a road is better than the next, and this is also the order in which they yield.
 - `way`: what a road pays for steepness, for leaving the straight line and for turning, against its length; and what a main road pays for wild country and for height between two places. One set for all kinds, since a road's way is sought before its kind is known.
 - `places`, keyed: `level_radius`, `rank` (which of two stays where both are too near), and `asks`: the road it wants to its neighbours. Where two differ, the better road is built.
 - `spacing`: the least distance between places, how much more it may be, and how sharply districts differ.
-- `lone`, keyed: `sides`, `storeys`, roles, `odds` by country, by name, and `worth`: the loot table, which the server keeps to itself. Beside them `lone_density`, on a square kilometre. Without `lone` nothing stands alone.
+- `lone`, keyed, at most 16 of them: `sides` (none over 48 m), `storeys`, roles, `odds` by country, by name, and `worth`: the loot table, which the server keeps to itself. Beside them `lone_density`, on a square kilometre. Without `lone` nothing stands alone.
 - `centre`, may be left out: which place a region has once, and `joined_by`: the road between centres. Without it there are no towns that must be, and no main roads.
 - `blend`.
 
@@ -323,11 +323,11 @@ It keeps the shape of today's `worldgen` entry: whole numbers, keyed maps, roles
 - no country, more than the generator has room for, or two with the same home
 - `blend` under 1, or `fade` not beyond `calm` or past the bound in which the pull is worked out
 - a height, `octaves` or `push` whose sum leaves the world's heights or the numbers' room
-- a road under 4 m wide, wider than the corridor's margin allows, with no `rise`, or with a `cut` whose bank does not end within the 64 m kept for it
+- a road under 4 m wide, or over 7 m, with no `rise`, with a `cut` over 27 m, since its bank needs room to steepen within the 64 m kept for it, or with a `tunnel` over 250 m, or under 18 m and not nought
 - a cost in `way` under nought, or so high that a whole way's sum leaves the numbers' room
 - a `level_radius` over the 160 m that a place keeps from its square's edge
 - a `spacing` that can pass 1344 m, since more than the eight squares around would have to be asked
-- a lone building larger than its plot, or a `lone_density` that needs more than one a plot
+- a lone building with a side over 48 m, more than 16 kinds of them, or a `lone_density` that needs more than one a plot
 
 The exact limits are written with the generator, each beside the proof that needs it. The sketch checks none of this: it picks countries, roads and sizes by position.
 
@@ -373,7 +373,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 | Places not joined, before refusals | 0 | 0 | 0 |
 | Places off the largest net, after refusals | 14 of 144 | at worst 5 | at worst 1 |
 | Two links' corridors overlap away from a shared place | 0 | 0 | 0 |
-| The longest link | 2443 m | 1752 m | 1726 m |
+| The longest link | 2443 m, since proven 1882 m | 1752 m | 1726 m |
 | Every facet of every road: steeper along it than the limit itself | 0 | **0.8 %, by up to 0.96 % of slope: failed** | **0.7 %, by up to 0.94 %: failed** |
 | The same facets: over 1.06 times the limit and 0.5 % | 0 | 0 of 29.0 million | 0 of 9.9 million |
 | The same facets: over 6 % across | 0 | 0, worst 1.00 % | 0, worst 1.09 % |
@@ -390,7 +390,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 
 **Main roads** were expected to fail on the fresh seeds, and we wrote that down before the run. The cause is under "Road tunnels": what is missing is a bridge.
 
-**The cover failed as measured from the outline.** The field is nought there by its own formula, so rounding, a bend drawn straight across a cell, or a road's nearest point found in two steps leaves a thin film of air on the wrong side. Every ray that failed starts in such a film, and behind it none has under 4 m of rock. How thick it can get is seen and not bounded. An earlier run began 0.2 m farther out and counted that as rock, so its figures are withdrawn. The very first one was changed too: it began at any rock, and 32 rays met a thin edge that juts into the room where wall and roof meet.
+**The cover failed as measured from the outline.** The field is nought there by its own formula, so rounding, a bend drawn straight across a cell, or a road's nearest point found in two steps leaves a thin film of air on the wrong side. Every ray that failed starts in such a film, and behind it none has under 4 m of rock. How thick it can get is seen and not bounded: up to 0.4 m in a wider search. Nothing rests on it now, since the cover is asked for as a whole layer of rock cells ("Road tunnels"). An earlier run began 0.2 m farther out and counted that as rock, so its figures are withdrawn. The very first one was changed too: it began at any rock, and 32 rays met a thin edge that juts into the room where wall and roof meet.
 
 **The village that failed** lies in seed 19. Nothing keeps a village from being drawn beside steep ground. Farms have no bound: 16 of 1998 are shut in the same way.
 
@@ -418,7 +418,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
      - **The farthest read.** 16 m from where the turn began, by the rule in "When a square is not ready".
    - *What has to be measured there first, in this order:* on the reference machine, cold squares that take much work, beside normal chunk generation; then whole chunks with a tunnel in them; then 256 mobs far apart that clear whole turns, some of them near an edited tunnel, against what the tier may read in a tick.
 2. **Squares follow the chunks' rule,** as in "When a square is not ready", with the three kinds of storage sized at load. Tests: eight joins at once and far apart through the server's own deadlines, one of them given up while it waits, dispersed hunters after a restart, a body that falls where four squares meet, one that turns back and forth at a border, and a replay with slow workers.
-3. **One thread is left to chunks** while a square is built, since a chunk has two ticks and a square may take many.
+3. **One worker makes squares and nothing else, and at least one other makes chunks,** since a chunk has two ticks and a square may take many. The squares' pace is measured that way.
 4. **What yields to what is one function,** as in "What yields where they meet", and a test walks every facet of every tread, both triangles, where roads merge too.
 5. **Caves and overhangs keep off** roads and places, a tunnel's strip, and a place's reserve at any depth. This is new: today a building only replaces the terrain where it has a block.
 6. **Buildings stand at places, and a few alone,** by kinds that content names. Today they are on half of all plots.
@@ -432,10 +432,10 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 14. **Every tunnel's cover and floor are tested on the final field,** and a bore whose cover fails is refused by the generator itself.
 
 **What must hold before the generator relies on the pace** of a square every 10 ticks, there after 30:
-1. *A complete bound of a square's work:* the nodes a strip can hold and not its area, the road's own curved length, looking up the graph, and a worker's scratch. The worst is then measured on the reference machine. If it does not fit, pace and waits are set anew.
+1. *A complete bound of a square's work* is written in DESIGN.md of task/map-squares, and its tests hold the generator to it. The worst is then measured on the reference machine. If it does not fit, pace and waits are set anew.
 2. *Every link near by is checked* for a tunnel, those that share a place included.
-3. *The allowance between test points* is proven: that 3 m cover what lies between two points 4 m apart, and the rounding.
-4. *The cover is tested from the room's outline.* The film of air there, 3 cm at most in what we saw, gets a proven bound, and never counts as rock.
+3. *The allowance between test points:* 3 m are proven to cover what lies between two points 4 m apart, and the rounding, if the points are worked out in 256ths of a voxel. The generator does that.
+4. *The cover is tested as a whole layer of rock cells,* 2 m thick, from 7 m behind each mouth on. The test at the nodes proves it, so the film of air at the room's outline needs no bound.
 5. *Joiners get the six chunks a tick,* or a share that is set aside, beside players who move. Otherwise the 79 and 390 ticks until one stands do not hold.
 6. *A join outlives its wait.* The seat is given before the square is there, or the wait fits under the 5 s that a request for one may take. A longer patience or another rule for joining goes to the owner first.
 
@@ -449,7 +449,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 - **Sharp corners in places.** Where just two main roads meet and both are asphalt, one place in ten turns them by more than 30 to 53°, by seed, and the worst by 123° (seeds 5 to 22, 16.384 km a side). Places where three or more meet are not measured. It needs a real junction, or streets.
 - **Corridors that never overlap** are seen, not proven. If two did, the better road would hold and the lesser would have a step in it.
 - **Towns crowd the start,** though less than before. Four regions meet there, and each puts its town in its most settled country, which the start's fade makes the country round it.
-- **Short tunnels.** One in six is under 30 m, and two can follow each other with 22 m between them. Whether that is charming or silly is for the eye.
+- **Short tunnels.** One in eight is under 30 m, the shortest may be 18, and two can follow each other with 22 m between them. Whether that is charming or silly is for the eye.
 - **A mouth on a slope across the road** has a wall of up to 24 m on one side.
 - **Digging over a tunnel.** Nothing here says what a hole in its roof does to the road.
 - **Numbers tuned on maps** may not feel right on foot. One sees 184 m, so most of what the maps show is never seen at once.

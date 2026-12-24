@@ -74,6 +74,33 @@ pub struct PerceptionReply {
     pub state: PerceptionState,
 }
 
+/// An edit asked of a desk whose reply is not yet taken (`Server::ask_edit`). It holds one of that desk's places
+/// until `reply` takes it. Dropped instead, it waits for the reply and throws it away, so no place is lost.
+#[must_use = "a drop waits for the sim, as `reply` does, and loses the reply"]
+pub struct EditAsked<'a> {
+    desk: &'a Desk,
+    id: u64,
+}
+
+impl EditAsked<'_> {
+    /// Waits for the sim's reply to the edit.
+    pub fn reply(self) -> Result<Option<EditEvent>, EditError> {
+        let (desk, id) = (self.desk, self.id);
+        // The reply is taken here, so the drop has nothing left to take.
+        std::mem::forget(self);
+        match desk.answer(id) {
+            Reply::Edit(result) => result,
+            _ => unreachable!("the sim answers an edit with an edit's reply"),
+        }
+    }
+}
+
+impl Drop for EditAsked<'_> {
+    fn drop(&mut self) {
+        self.desk.answer(self.id);
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Request {
     Ticks { after: u64, through: u64 },
@@ -154,6 +181,13 @@ impl Desk {
     /// Queues a request for the next tick, waiting while every place is taken, and waits for the
     /// sim's reply.
     fn call(&self, request: Request) -> Reply {
+        let id = self.ask(request);
+        self.answer(id)
+    }
+
+    /// Queues a request for the next tick, waiting while every place is taken. The place is held until `answer`
+    /// takes the reply.
+    fn ask(&self, request: Request) -> u64 {
         let mut inner = self.lock();
         while inner.held == inner.replies.len() {
             inner = self.wait_for_change(inner);
@@ -162,6 +196,12 @@ impl Desk {
         inner.next += 1;
         inner.held += 1;
         inner.requests.push_back((id, request));
+        id
+    }
+
+    /// Waits for the sim's reply to the request `ask` numbered `id`, and gives its place up.
+    fn answer(&self, id: u64) -> Reply {
+        let mut inner = self.lock();
         loop {
             let taken = inner.replies.iter_mut().find(|place| place.is_some_and(|(made, _)| made == id));
             if let Some(place) = taken {
@@ -188,10 +228,12 @@ impl Desk {
         block: MorkBlockId,
         mode: RampMode,
     ) -> Result<Option<EditEvent>, EditError> {
-        match self.call(Request::Edit { at, block, mode }) {
-            Reply::Edit(result) => result,
-            _ => unreachable!("the sim answers an edit with an edit's reply"),
-        }
+        self.ask_edit(at, block, mode).reply()
+    }
+
+    /// `edit`, without waiting for the reply.
+    pub(crate) fn ask_edit(&self, at: VoxelPos, block: MorkBlockId, mode: RampMode) -> EditAsked<'_> {
+        EditAsked { desk: self, id: self.ask(Request::Edit { at, block, mode }) }
     }
 
     /// The state of the chunk when it has been edited, as of the sim's next tick.
@@ -469,6 +511,24 @@ mod tests {
             assert_eq!(tick(&desk, 8), 2, "a tick answers each caller once, though its cap has room for more");
             wait_until_queued(&desk, 2);
             assert_eq!(tick(&desk, 8), 2);
+        });
+    }
+
+    #[test]
+    fn an_edit_asked_and_dropped_gives_its_place_up() {
+        let desk = Desk::new(1);
+        std::thread::scope(|scope| {
+            let caller = scope.spawn(|| {
+                drop(desk.ask_edit(VoxelPos::new(0, 0, 0), 0, RampMode::Default));
+                desk.edited_state(ChunkPos::new(0, 0, 0))
+            });
+            let _drain = DrainOnPanic(&desk);
+            wait_until_queued(&desk, 1);
+            assert_eq!(serve_tick(&desk, 1, |_| Reply::Edit(Ok(None))), 1);
+            // The desk has one place: the next request is queued only once the drop has given it up.
+            wait_until_queued(&desk, 1);
+            assert_eq!(tick(&desk, 1), 1);
+            assert_eq!(caller.join().expect("the caller does not panic"), None);
         });
     }
 

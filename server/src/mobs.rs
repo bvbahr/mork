@@ -7,7 +7,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
 use mork_core::movement::{FULL_INPUT, MoveInput, duration_ticks, step_seconds};
 use mork_core::world::cone::Beam;
-use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 use mork_core::world::light::ActorBox;
 use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -495,6 +495,42 @@ pub(crate) fn steer_towards_at_pace(
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
 
+/// The units a metre is split in where a sample keeps a place: far finer than a `stuck_m` worth stating, in whole
+/// numbers that wrap, so that two places a few metres apart differ by as much anywhere in the world.
+const SAMPLE_UNITS_PER_METRE: i32 = 4096;
+
+/// Where a hunter was, across, when it last got on from a place, and since when: what says it is getting nowhere.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sample {
+    at: [i32; 2],
+    /// The tick of the sim it was taken on; `u64::MAX` where there is none.
+    since: u64,
+}
+
+const _: () = assert!(size_of::<Sample>() == 16);
+
+impl Sample {
+    pub(crate) const NONE: Self = Self { at: [0; 2], since: u64::MAX };
+
+    /// The ticks the hunter at `position` has stayed within `within_m` across of the sample, as of the sim's tick
+    /// `now`. Where it has none, or has got that far from it, the sample becomes here and now.
+    pub(crate) fn stood_for(&mut self, position: &MorkPosition, now: u64, within_m: f32) -> u64 {
+        #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)] // a chunk's edge and the units are small
+        let (chunk_units, per_metre) =
+            (CHUNK_EDGE_METRES as i32 * SAMPLE_UNITS_PER_METRE, SAMPLE_UNITS_PER_METRE as f32);
+        #[allow(clippy::cast_possible_truncation)] // an offset is within its chunk
+        let here = [0, 2].map(|axis| {
+            position.chunk[axis].wrapping_mul(chunk_units).wrapping_add((position.offset[axis] * per_metre) as i32)
+        });
+        #[allow(clippy::cast_precision_loss)] // metres apart, or far past `within_m`
+        let [dx, dz] = [0, 1].map(|axis| here[axis].wrapping_sub(self.at[axis]) as f32 / per_metre);
+        if self.since == u64::MAX || dx * dx + dz * dz >= within_m * within_m {
+            *self = Self { at: here, since: now };
+        }
+        now - self.since
+    }
+}
+
 /// Fixed table of mobs keyed by actor slot, bounded to `capacity.actors - capacity.players`.
 pub(crate) struct Mobs {
     /// Each slot's mob with the generation of the actor it is the brain of, so that a handle kept
@@ -502,6 +538,8 @@ pub(crate) struct Mobs {
     slots: Box<[Option<(u32, Mob)>]>,
     /// Each slot's way, which a mob new to the slot begins without.
     ways: Box<[Way]>,
+    /// Each slot's sample, which a mob new to the slot begins without.
+    samples: Box<[Sample]>,
     count: usize,
     room: usize,
 }
@@ -509,11 +547,17 @@ pub(crate) struct Mobs {
 impl Mobs {
     pub(crate) fn new(actors: usize, room: usize) -> Self {
         let ways = vec![Way::NONE; actors].into_boxed_slice();
-        Self { slots: vec![None; actors].into_boxed_slice(), ways, count: 0, room }
+        let samples = vec![Sample::NONE; actors].into_boxed_slice();
+        Self { slots: vec![None; actors].into_boxed_slice(), ways, samples, count: 0, room }
     }
 
     pub(crate) const fn bytes(actors: usize) -> usize {
-        actors * (size_of::<Option<(u32, Mob)>>() + size_of::<Way>())
+        actors * (size_of::<Option<(u32, Mob)>>() + size_of::<Way>() + size_of::<Sample>())
+    }
+
+    /// The sample of the slot `actor` has.
+    pub(crate) fn sample_mut(&mut self, actor: ActorHandle) -> &mut Sample {
+        &mut self.samples[usize::from(actor.id)]
     }
 
     pub(crate) fn has_room(&self) -> bool {
@@ -531,6 +575,7 @@ impl Mobs {
         assert!(slot.is_none(), "actor slot {} already holds a mob", actor.id);
         *slot = Some((actor.generation, mob));
         self.ways[usize::from(actor.id)] = Way::NONE;
+        self.samples[usize::from(actor.id)] = Sample::NONE;
         self.count += 1;
     }
 

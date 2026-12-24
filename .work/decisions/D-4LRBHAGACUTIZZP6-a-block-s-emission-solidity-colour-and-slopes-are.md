@@ -17,7 +17,7 @@ refs:
 Emission was fed into the structural identity though nothing stored depends on it, and block colours were local to each client in a table naming the code's blocks, so a block added by content had no colour. The owner chose on the 2026-12-07 content sheet.
 
 ## Decision
-Opacity is structural, since stored column heights follow it. So is the shape, since the mesh, the light and collision of a stored voxel follow it. Emission, solidity, colour, the ramp length and the slopes a block takes are tunable values of its shared entry: a voxel's own ramp mode is stored apart from them.
+Opacity is structural, since stored column heights follow it. So is the shape, since the mesh, the light and collision of a stored voxel follow it. Emission, solidity, colour, the ramp length and the slopes a block takes are tunable values of its shared entry: a voxel's own ramp mode is stored apart from them. So is its toughness, as the damage a block has taken is never saved.
 
 ## Why
 D-2SMYAVH65PNJUJ37 makes structural what stored data depends on; light is derived and never stored (D-X64KZJS6PXJEYSZI). A block is complete in one entry and looks the same on every client, as actors already do; a local table with a fallback colour would be a silent default.

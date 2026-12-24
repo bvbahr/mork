@@ -3,10 +3,10 @@ import type { Block } from '../lib/blocks.ts';
 export default {
   blocks: {
     // A window pane.
-    glass: { opaque: false, emission: 0, solid: true, shape: 'cube', colour: [180, 210, 225], ramp_length: 0, slopes_from: 'any' },
+    glass: { opaque: false, emission: 0, solid: true, shape: 'cube', colour: [180, 210, 225], ramp_length: 0, slopes_from: 'any', toughness: { threshold: 0, durability: 20 } },
     // A ceiling lamp.
-    lamp: { opaque: false, emission: 14, solid: true, shape: 'cube', colour: [255, 240, 200], ramp_length: 0, slopes_from: 'any' },
+    lamp: { opaque: false, emission: 14, solid: true, shape: 'cube', colour: [255, 240, 200], ramp_length: 0, slopes_from: 'any', toughness: { threshold: 0, durability: 10 } },
     // A rung ladder on a wall, one block of the four facings.
-    ladder: { opaque: false, emission: 0, solid: false, shape: 'ladder', colour: [150, 110, 60], ramp_length: 0, slopes_from: 'any' },
+    ladder: { opaque: false, emission: 0, solid: false, shape: 'ladder', colour: [150, 110, 60], ramp_length: 0, slopes_from: 'any', toughness: { threshold: 1, durability: 40 } },
   } satisfies Record<string, Block>,
 };
