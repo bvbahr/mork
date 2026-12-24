@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 
+mod lone;
 mod roads;
 mod tunnels;
 
@@ -320,9 +321,10 @@ fn the_same_places_whichever_is_asked_for_first() {
 }
 
 /// A digest of the maps of the squares round `middle`: their near links, places, centres and countries,
-/// their lists, and the ground along their roads and on a grid, with the depth at and over each.
+/// their lists, the ground along their roads and on a grid, with the depth at and over each, and their lone
+/// buildings.
 fn digest(middle: Square) -> u64 {
-    let map = roaded();
+    let map = lone::lonely();
     let mut asked = Asked::new();
     let (mut builder, mut list) = (Box::new(Builder::new()), List::new());
     let mut numbers = Vec::new();
@@ -364,6 +366,10 @@ fn digest(middle: Square) -> u64 {
             let top = foot.ground.div_euclid(NODE * Q) * NODE;
             numbers.extend((1..=24).map(|down| foot.depth(top - down * NODE)));
         }
+        for building in &list.lone[..list.lone_count] {
+            numbers.extend(building.at.map(i64::from).into_iter().chain([building.floor.into()]));
+            numbers.extend([building.kind, building.door, building.turned.into()].map(i64::from));
+        }
     }
     numbers.iter().flat_map(|n| n.to_le_bytes()).fold(OFFSET_BASIS, fnv1a_step)
 }
@@ -373,5 +379,5 @@ fn digest(middle: Square) -> u64 {
 #[test]
 fn the_map_is_pinned_across_builds() {
     let pins = (digest([0, 0]), digest([END[0] - 1, END[1] + 1]), digest([34, 29]));
-    assert_eq!(pins, (0x7ef7_a74e_15ff_0fe0, 0xd43d_12ec_72f7_5077, 0x9e3b_6d1b_c11a_93c9));
+    assert_eq!(pins, (0x92df_a7d8_9404_1db7, 0x2adf_fafb_c710_6dae, 0x4ebe_2ad1_48a6_7839));
 }
