@@ -1,6 +1,6 @@
 # Plan
 
-Each step is one brief and one review, and leaves the branch working with its tests. The base game has no map, so nothing changes for a player. DESIGN.md has the why.
+Each step is one brief and one review, and leaves the branch working with its tests. Nothing changes for a player, as nobody reads a square yet. On this branch the base game has a map, so its server makes squares and holds them, some 13 MB with 264 actors. DESIGN.md has the why.
 
 ## Steps
 - [ ] **1. The table.** States, slots, askers, order, hand-out, taking in; the piece shared with the chunks' load slots, taken out of the residency; the worker thread; the map as plain data of fixed room; sizes and refusals at load; the counts. Tests: the three of DESIGN.md, point 5.
