@@ -1,0 +1,166 @@
+//! A link's road as a square's list holds it, and its curve: an even quadratic spline over the lanes it
+//! stands on and over its heights at the stations. Positions are 256ths of a voxel from the square's own
+//! corner, so they fit 32 bits wherever the square lies, and products take 64.
+
+use super::{LANE, MAX_BORES, Q, SIDE_LANES, STATIONS};
+
+/// The road of one link.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct LinkRoad {
+    /// The squares of its two places, the lower first.
+    pub ends: [[i32; 2]; 2],
+    /// Its first place, from the square's corner.
+    pub start: [i32; 2],
+    /// From its first place to its second, in voxels, and the length of that.
+    pub axis: [i32; 2],
+    pub len: i32,
+    pub stages: u8,
+    /// Its kind, by its index in `Map::roads`.
+    pub kind: u8,
+    pub main: bool,
+    /// The lane at each station, 0 the straight line.
+    pub side: [i8; STATIONS],
+    /// Its height at each station, in 256ths.
+    pub height: [i32; STATIONS],
+    /// Where it runs in tunnels, from and to, as `t`; the first `bored` of them.
+    pub bores: [[i32; 2]; MAX_BORES],
+    pub bored: u8,
+}
+
+/// What one record of a list may take at most, with room for a road's tunnels.
+const _: () = assert!(size_of::<LinkRoad>() <= 608);
+
+/// Where a spot lies beside a road.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Near {
+    /// From the road's middle.
+    pub away: i64,
+    pub height: i64,
+    /// Along the road's straight line from its first place, to the nearest point of its middle.
+    pub along: i64,
+    /// The nearest point's `t`.
+    pub stage: i64,
+}
+
+/// How far a road's lane reaches to each side of its link, and past its ends, before nothing of it can be
+/// near.
+const ACROSS: i64 = (SIDE_LANES * LANE + 128) * Q;
+const PAST: i64 = 128 * Q;
+
+impl LinkRoad {
+    pub const NONE: Self = Self {
+        ends: [[0; 2]; 2],
+        start: [0; 2],
+        axis: [0; 2],
+        len: 0,
+        stages: 0,
+        kind: 0,
+        main: false,
+        side: [0; STATIONS],
+        height: [0; STATIONS],
+        bores: [[0; 2]; MAX_BORES],
+        bored: 0,
+    };
+
+    pub fn clear_bores(&mut self) {
+        (self.bores, self.bored) = ([[0; 2]; MAX_BORES], 0);
+    }
+
+    /// How far inside a tunnel the road is at `t`, along its straight line from the nearer mouth in 256ths
+    /// of a voxel; below 0 where it is in none.
+    pub fn within(&self, t: i64) -> i64 {
+        self.bores[..usize::from(self.bored)].iter().map(|bore| self.inside(bore.map(i64::from), t)).max().unwrap_or(-1)
+    }
+
+    /// `within` for the one bore between `bore`'s two `t`.
+    pub fn inside(&self, [from, to]: [i64; 2], t: i64) -> i64 {
+        ((t - from).min(to - t) * i64::from(self.len)).div_euclid(self.whole())
+    }
+
+    /// The `t` level with `spot` across the road's straight line, or that of the nearer end past one.
+    pub fn abreast(&self, spot: [i64; 2]) -> i64 {
+        let [x, z] = [0, 1].map(|i| (spot[i] - i64::from(self.start[i])) * i64::from(self.axis[i]));
+        let along = ((x + z) * Q).div_euclid(i64::from(self.len));
+        (along * self.whole()).div_euclid(i64::from(self.len)).clamp(0, self.whole())
+    }
+
+    /// Its middle at `t`, in 256ths from its list's square's corner.
+    pub fn point(&self, t: i64) -> [i64; 2] {
+        let [x, z] = self.axis.map(i64::from);
+        let (on, len) = (t * i64::from(self.len) / self.whole(), i64::from(self.len));
+        let (off, _) = self.offset(t);
+        [
+            i64::from(self.start[0]) + ((x * on - z * off) * Q).div_euclid(len),
+            i64::from(self.start[1]) + ((z * on + x * off) * Q).div_euclid(len),
+        ]
+    }
+
+    /// The stages' parameter at the road's far end, `t` in 4096ths of a stage.
+    pub fn whole(&self) -> i64 {
+        i64::from(self.stages) << 12
+    }
+
+    /// How far off its straight line the road's middle lies at `t`, and how much that grows over a stage.
+    pub fn offset(&self, t: i64) -> (i64, i64) {
+        spline(|i| i64::from(self.side[i]) * LANE * Q, usize::from(self.stages), t)
+    }
+
+    pub fn height_at(&self, t: i64) -> i64 {
+        spline(|i| i64::from(self.height[i]), usize::from(self.stages), t).0
+    }
+
+    /// Where `spot` lies beside the road, if it may be near enough to be shaped by it. The nearest point of
+    /// the middle is found in three steps, which leaves it under a tenth of a voxel off along the link for a
+    /// spot within 31 voxels of the middle, the cover's strip and a node's reach. Farther out it is as near
+    /// as three steps come, and every square finds the same.
+    pub fn near(&self, spot: [i64; 2]) -> Option<Near> {
+        let from = [0, 1].map(|i| spot[i] - i64::from(self.start[i]));
+        let axis = self.axis.map(i64::from);
+        let chord = i64::from(self.len);
+        let along = ((from[0] * axis[0] + from[1] * axis[1]) * Q).div_euclid(chord);
+        let across = ((from[1] * axis[0] - from[0] * axis[1]) * Q).div_euclid(chord);
+        if across.abs() > ACROSS || along < -PAST || along > chord + PAST {
+            return None;
+        }
+        let whole = self.whole();
+        let stage = |along: i64| (along * whole).div_euclid(chord).clamp(0, whole);
+        let long = chord / i64::from(self.stages);
+        // Each step starts on the road, so that a spot past an end does not throw the next one off.
+        let mut foot = along;
+        for _ in 0..3 {
+            let from = foot.clamp(0, chord);
+            let (off, slant) = self.offset(stage(from));
+            foot = from
+                + ((along - from) * long * long + (across - off) * slant * long)
+                    .div_euclid(long * long + slant * slant);
+        }
+        let t = stage(foot);
+        let (off, _) = self.offset(t);
+        let on = t * chord / whole;
+        let [da, dc] = [along - on, across - off];
+        Some(Near { away: (da * da + dc * dc).isqrt(), height: self.height_at(t), along: on, stage: t })
+    }
+}
+
+/// The value and the slope over a stage of the even quadratic spline over `at` at `t` stages in 4096ths,
+/// of `stages` stages.
+fn spline(at: impl Fn(usize) -> i64, stages: usize, t: i64) -> (i64, i64) {
+    let last = stages as i64;
+    // One control value past each end, which keeps the end's slope.
+    let control = |i: i64| {
+        if i < 0 {
+            2 * at(0) - at(1)
+        } else if i > last {
+            2 * at(stages) - at(stages - 1)
+        } else {
+            at(i as usize)
+        }
+    };
+    let i = (t + 2048) >> 12;
+    let f = t + 2048 - (i << 12);
+    let (p, q, r) = (control(i - 1), control(i), control(i + 1));
+    let g = 4096 - f;
+    let value = (p * g * g + q * (4096 * 4096 + 2 * f * g) + r * f * f) >> 25;
+    let slope = ((q - p) * g + (r - q) * f) >> 12;
+    (value, slope)
+}

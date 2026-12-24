@@ -4,8 +4,11 @@ use crate::content::{Identified, Structural};
 use crate::identity::IdentityHasher;
 use crate::world::worldgen::MorkShape;
 
+mod map;
 mod resolve;
 mod validate;
+
+pub use map::*;
 
 /// `worldgen.json`: which block fills each of worldgen's roles, and the numbers its shapes are
 /// sized by (D-4E4CXEBLW34HYYGO). Peer-shared and wholly structural: a client generates the
@@ -15,6 +18,7 @@ mod validate;
 pub struct WorldgenContent {
     pub roles: RolesContent,
     pub shape: MorkShape,
+    pub map: Option<MapContent>,
 }
 
 /// Each role names a block by its key; one block may fill several.
@@ -42,7 +46,11 @@ impl RolesContent {
 
 impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { roles, shape } = self;
+        let Self { roles, shape, map } = self;
+        into.u32(u32::from(map.is_some()));
+        if let Some(map) = map {
+            map.feed(into);
+        }
         roles.single().iter().for_each(|(_, name)| into.text(name));
         into.text(&roles.ladder);
         into.texts(roles.walls.iter().map(String::as_str));

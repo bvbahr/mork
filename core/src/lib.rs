@@ -17,6 +17,7 @@ pub mod held;
 pub mod identity;
 mod inbox;
 pub mod look_ground;
+pub mod look_map;
 pub mod machine;
 pub mod metrics;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]

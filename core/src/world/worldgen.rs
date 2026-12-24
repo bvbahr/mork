@@ -258,6 +258,9 @@ pub fn surface_height(seed: u64, x: i32, z: i32) -> i32 {
     if stage_seed(seed) {
         return crate::look_ground::land().surface(x, z);
     }
+    if crate::look_map::map().is_some() {
+        return crate::look_map::surface(seed, x, z);
+    }
     let broad = noise2(seed, SALT_BROAD, x, z, 7) as i32 - 128;
     let hills = noise2(seed, SALT_HILLS, x, z, 5) as i32 - 128;
     let bumps = noise2(seed, SALT_BUMPS, x, z, 3) as i32 - 128;
@@ -319,11 +322,55 @@ pub struct Building {
     pub top: i32,
     wall: MorkBlockId,
     plot_hash: u64,
+    /// The door's side of a map trial's plain shed (`crate::look_map`), which has no windows and no shaft.
+    shed: Option<u8>,
 }
 
 impl Building {
     pub fn contains_column(&self, x: i32, z: i32) -> bool {
         (self.min_x..self.max_x).contains(&x) && (self.min_z..self.max_z).contains(&z)
+    }
+
+    /// The building a map trial stands where `house` says.
+    pub(crate) fn stand_in(worldgen: &MorkWorldgen, house: &crate::look_map::House) -> Self {
+        let &crate::look_map::House { min: [min_x, min_z], size: [width, depth], base, storeys, door, hash } = house;
+        let roof = base + storeys.max(1) * worldgen.shape.storey;
+        Self {
+            min_x,
+            min_z,
+            max_x: min_x + width,
+            max_z: min_z + depth,
+            base,
+            roof,
+            top: if storeys == 0 { roof } else { roof + worldgen.shape.roof_wall_rise },
+            storeys,
+            wall: worldgen.walls[((hash >> 56) % u64::from(worldgen.wall_kinds)) as usize],
+            plot_hash: hash,
+            shed: (storeys == 0).then_some(door),
+        }
+    }
+
+    /// A shed: a slab under and over four walls, and a gap for a door in one of them.
+    fn shed_block(&self, worldgen: &MorkWorldgen, door: u8, v: VoxelPos) -> MorkBlockId {
+        let ry = v.y - self.base;
+        if ry <= 0 || v.y == self.roof {
+            return worldgen.slab;
+        }
+        let west = v.x == self.min_x;
+        let east = v.x == self.max_x - 1;
+        let low = v.z == self.min_z;
+        let high = v.z == self.max_z - 1;
+        if !(west || east || low || high) {
+            return AIR;
+        }
+        let mid = |from: i32, to: i32, at: i32| ((from + to) / 2 - 1..=(from + to) / 2).contains(&at);
+        let in_door = match door {
+            0 => low && mid(self.min_x, self.max_x, v.x),
+            1 => high && mid(self.min_x, self.max_x, v.x),
+            2 => west && mid(self.min_z, self.max_z, v.z),
+            _ => east && mid(self.min_z, self.max_z, v.z),
+        };
+        if in_door && ry <= worldgen.shape.door_height { AIR } else { self.wall }
     }
 
     /// Whether the column is in the shaft's hatch, the corner away from the door.
@@ -350,6 +397,9 @@ impl Building {
         } = worldgen;
         if v.y < self.base - foundation || v.y > self.top {
             return None;
+        }
+        if let Some(door) = self.shed {
+            return Some(self.shed_block(worldgen, door, v));
         }
         if v.y > self.roof {
             return self.in_roof_wall(v.x, v.z).then_some(self.wall);
@@ -417,10 +467,14 @@ pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Op
         storeys,
         wall: walls[((h >> 56) % u64::from(wall_kinds)) as usize],
         plot_hash: h,
+        shed: None,
     })
 }
 
 pub fn building_at(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> Option<Building> {
+    if crate::look_map::map().is_some() {
+        return crate::look_map::building_at(worldgen, seed, x, z);
+    }
     plot_building(worldgen, seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }
 
@@ -473,6 +527,9 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
     }
     if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
+    }
+    if crate::look_map::map().is_some() {
+        return crate::look_map::block(worldgen, seed, v);
     }
     terrain(
         worldgen,
@@ -538,13 +595,18 @@ impl Generator {
         for z in 0..EDGE {
             for x in 0..EDGE {
                 let (wx, wz) = (x0 + x as i32, z0 + z as i32);
-                let plot = (wx >> PLOT_SHIFT, wz >> PLOT_SHIFT);
-                // A chunk is narrower than a plot, so it touches at most four plots.
-                let slot = (((plot.0 - (x0 >> PLOT_SHIFT)) & 1) | ((plot.1 - (z0 >> PLOT_SHIFT)) & 1) << 1) as usize;
-                if (plots[slot].0, plots[slot].1) != plot {
-                    plots[slot] = (plot.0, plot.1, plot_building(worldgen, seed, plot.0, plot.1));
-                }
-                let building = plots[slot].2.filter(|b| b.contains_column(wx, wz));
+                let building = if crate::look_map::map().is_some() {
+                    building_at(worldgen, seed, wx, wz)
+                } else {
+                    let plot = (wx >> PLOT_SHIFT, wz >> PLOT_SHIFT);
+                    // A chunk is narrower than a plot, so it touches at most four plots.
+                    let slot =
+                        (((plot.0 - (x0 >> PLOT_SHIFT)) & 1) | ((plot.1 - (z0 >> PLOT_SHIFT)) & 1) << 1) as usize;
+                    if (plots[slot].0, plots[slot].1) != plot {
+                        plots[slot] = (plot.0, plot.1, plot_building(worldgen, seed, plot.0, plot.1));
+                    }
+                    plots[slot].2.filter(|b| b.contains_column(wx, wz))
+                };
                 let surface = surface_height(seed, wx, wz);
                 let c = column_index(x, z);
                 self.surface[c] = surface;
@@ -565,6 +627,16 @@ impl Generator {
         if stage_seed(seed) {
             for (i, out) in out.iter_mut().enumerate() {
                 *out = crate::look_ground::stage().block(worldgen, pos.voxel(i));
+            }
+            return;
+        }
+        if crate::look_map::map().is_some() {
+            for (i, out) in out.iter_mut().enumerate() {
+                let v = pos.voxel(i);
+                let c = column_index((v.x & (EDGE as i32 - 1)) as usize, (v.z & (EDGE as i32 - 1)) as usize);
+                *out = self.building[c]
+                    .and_then(|b| b.block(worldgen, seed, v))
+                    .unwrap_or_else(|| crate::look_map::block(worldgen, seed, v));
             }
             return;
         }

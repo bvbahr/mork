@@ -117,6 +117,9 @@ impl SharedContent {
         rule(WorldgenContent::FILE, worldgen.resolve(&blocks).map(|_| ()))?;
         rule(ActorsContent::FILE, actors.validate_against_assets(&assets))?;
         rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
+        if let Some(map) = &worldgen.map {
+            crate::look_map::install(map, &blocks).map_err(ContentError::Invalid)?;
+        }
         Ok(Self { blocks, worldgen, actors, assets, dolls, time, items, payload: payload.to_vec() })
     }
 
