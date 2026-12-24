@@ -1,0 +1,168 @@
+//! What is refused of a map, each beside what it would break: the arithmetic, or a proof that bounds a
+//! square's work (task/map-squares).
+
+use std::collections::BTreeMap;
+
+use super::{MapContent, RoadContent};
+use crate::content::{at_least, between, validate_entry_key, within};
+use crate::world::coords::{MAX_Y, MIN_Y};
+use crate::world::map::{
+    MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_FADE, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING, MAX_STRETCH,
+};
+
+/// `level_radius` within what a place keeps from its square's edge, so that its level ground stays in it.
+fn level_radius(radius: i32) -> Result<(), String> {
+    between("level_radius", i64::from(radius), 0, MARGIN)
+}
+
+/// Fails with the reason when `name`, given as `what`, is not among `entries`.
+fn named<T>(entries: &BTreeMap<String, T>, what: &str, name: Option<&String>) -> Result<(), String> {
+    match name {
+        Some(name) if !entries.contains_key(name) => Err(format!("{what} names {name}, which is not there")),
+        _ => Ok(()),
+    }
+}
+
+impl MapContent {
+    /// Fails with the reason, naming the entry, when the map cannot be worked out from this.
+    pub(in crate::content::worldgen) fn validate(&self) -> Result<(), String> {
+        between("countries, their number,", self.countries.len(), 1, MAX_COUNTRIES)?;
+        between("blend", i64::from(self.blend), 1, MAX_BLEND)?;
+        self.validate_countries()?;
+        self.validate_start()?;
+        self.validate_places()?;
+        self.validate_roads()
+    }
+
+    fn validate_countries(&self) -> Result<(), String> {
+        let mut homes = BTreeMap::new();
+        for (name, country) in &self.countries {
+            validate_entry_key("country", name)?;
+            let of = |why: String| format!("country {name}: {why}");
+            for home in country.home {
+                between("home", home, 0, 255).map_err(of)?;
+            }
+            if let Some(other) = homes.insert(country.home, name) {
+                return Err(format!("countries {other} and {name} have the same home"));
+            }
+            between("settled", country.settled, 0, 255).map_err(of)?;
+            at_least("push", country.push, 0).map_err(of)?;
+            for octave in country.octaves {
+                at_least("octaves", octave, 0).map_err(of)?;
+            }
+            // The farthest the land and what lies on it can stand from the base, in voxels.
+            let reach = country.octaves.into_iter().map(i64::from).sum::<i64>() + (i64::from(country.push) + 255) / 256;
+            let (low, high) = (i64::from(country.base) - reach, i64::from(country.base) + reach);
+            if low < i64::from(MIN_Y) || high >= i64::from(MAX_Y) {
+                return Err(of(format!("base, octaves and push span {low}..={high}, past the world's heights")));
+            }
+            let places = self.places.as_ref();
+            for place in country.sizes.keys() {
+                if !places.is_some_and(|places| places.contains_key(place)) {
+                    return Err(of(format!("sizes names {place}, which is no place")));
+                }
+            }
+            let odds = country.sizes.values().map(|&odds| u64::from(odds)).sum::<u64>();
+            if odds > 256 {
+                return Err(of(format!("sizes add to {odds} of 256")));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_start(&self) -> Result<(), String> {
+        let Some(start) = &self.start else {
+            return Ok(());
+        };
+        let of = |why: String| format!("start: {why}");
+        named(&self.countries, "country", Some(&start.country)).map_err(of)?;
+        between("calm", i64::from(start.calm), 0, MAX_FADE - 1).map_err(of)?;
+        between("fade", i64::from(start.fade), i64::from(start.calm) + 1, MAX_FADE).map_err(of)
+    }
+
+    fn validate_places(&self) -> Result<(), String> {
+        let Some(places) = &self.places else {
+            let without = [
+                ("crossroads", self.crossroads.is_some()),
+                ("spacing", self.spacing.is_some()),
+                ("centre", self.centre.is_some()),
+                ("roads", !self.roads.is_empty()),
+            ];
+            return match without.into_iter().find(|&(_, there)| there) {
+                Some((key, _)) => Err(format!("{key} is given without places")),
+                None => Ok(()),
+            };
+        };
+        within("places, their number,", places.len(), MAX_PLACE_KINDS)?;
+        for (name, place) in places {
+            validate_entry_key("place", name)?;
+            let of = |why: String| format!("place {name}: {why}");
+            level_radius(place.level_radius).map_err(of)?;
+            named(&self.roads, "asks", place.asks.as_ref()).map_err(of)?;
+        }
+        let Some(crossroads) = &self.crossroads else {
+            return Err("places are given without crossroads".to_owned());
+        };
+        let of = |why: String| format!("crossroads: {why}");
+        level_radius(crossroads.level_radius).map_err(of)?;
+        named(&self.roads, "asks", crossroads.asks.as_ref()).map_err(of)?;
+
+        let Some(spacing) = self.spacing else {
+            return Err("places are given without spacing".to_owned());
+        };
+        let of = |why: String| format!("spacing: {why}");
+        between("least", i64::from(spacing.least), 0, MAX_SPACING).map_err(of)?;
+        between("more", i64::from(spacing.more), 0, MAX_SPACING).map_err(of)?;
+        between("stretch", i64::from(spacing.stretch), 0, MAX_STRETCH).map_err(of)?;
+        let most = i64::from(spacing.least) + i64::from(spacing.more);
+        between("least and more together", most, 0, MAX_SPACING).map_err(of)?;
+
+        let Some(centre) = &self.centre else {
+            return Ok(());
+        };
+        let of = |why: String| format!("centre: {why}");
+        named(places, "place", Some(&centre.place)).map_err(of)?;
+        named(&self.roads, "joined_by", centre.joined_by.as_ref()).map_err(of)
+    }
+
+    fn validate_roads(&self) -> Result<(), String> {
+        between("roads, their number,", self.roads.len(), 0, MAX_ROADS)?;
+        for (name, road) in &self.roads {
+            validate_entry_key("road", name)?;
+            let of = |why: String| format!("road {name}: {why}");
+            self.validate_road(road).map_err(of)?;
+        }
+        // Following `else` ends, and from the best road it passes every other: then each road is better
+        // than the next, and that settles which yields where two meet.
+        for name in self.roads.keys() {
+            let mut next = Some(name);
+            for _ in 0..self.roads.len() {
+                next = next.and_then(|road| self.roads[road].otherwise.as_ref());
+            }
+            if next.is_some() {
+                return Err(format!("road {name}: else leads back to itself"));
+            }
+        }
+        let mut before = BTreeMap::new();
+        for (name, road) in &self.roads {
+            if let Some(other) = before.insert(road.otherwise.as_ref(), name) {
+                return Err(format!("roads {other} and {name}: else does not settle which is the better"));
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_road(&self, road: &RoadContent) -> Result<(), String> {
+        validate_entry_key("surface", &road.surface)?;
+        // A road of 4 m has a level tread on nodes 2 m apart, and the cover's strip is counted for 7 m.
+        between("half_width", road.half_width, 4, 7)?;
+        between("rise", road.rise, 1, 100)?;
+        // The bank steepens past the cut, and needs 16 m of the 64 m a road keeps for it.
+        between("cut", road.cut, 1, 54)?;
+        // The layer of rock is promised from 7 m behind each mouth, and the strip is counted for 250 m.
+        if road.tunnel != 0 && !(36..=500).contains(&road.tunnel) {
+            return Err(format!("tunnel {} is neither 0 nor inside 36..=500", road.tunnel));
+        }
+        named(&self.roads, "else", road.otherwise.as_ref())
+    }
+}

@@ -15,6 +15,7 @@ use super::{
     TimeContent, WorldgenContent,
 };
 use crate::world::block::MorkBlockTable;
+use crate::world::map::Map;
 use crate::world::worldgen::MorkWorldgen;
 
 /// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
@@ -115,6 +116,7 @@ impl SharedContent {
         let rule =
             |file: &str, held: Result<(), String>| held.map_err(|why| ContentError::Invalid(format!("{file}: {why}")));
         rule(WorldgenContent::FILE, worldgen.resolve(&blocks).map(|_| ()))?;
+        rule(WorldgenContent::FILE, worldgen.map.iter().try_for_each(|map| map.resolve(&blocks).map(|_| ())))?;
         rule(ActorsContent::FILE, actors.validate_against_assets(&assets))?;
         rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
         Ok(Self { blocks, worldgen, actors, assets, dolls, time, items, payload: payload.to_vec() })
@@ -178,6 +180,12 @@ impl SharedContent {
     /// Worldgen's roles as block ids, and its shape: what generating is handed.
     pub fn worldgen(&self) -> MorkWorldgen {
         self.worldgen.resolve(&self.blocks).expect("the one load resolved worldgen's roles")
+    }
+
+    /// The map content asks for, its surfaces as block ids, or `None` where it has none.
+    pub fn map(&self) -> Option<Map> {
+        let map = self.worldgen.map.as_ref()?;
+        Some(map.resolve(&self.blocks).expect("the one load resolved the map's surfaces"))
     }
 
     /// Every block's name by id, air's first.

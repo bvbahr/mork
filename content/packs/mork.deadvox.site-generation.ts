@@ -1,9 +1,79 @@
 import { ids } from '../packs.ts';
+import { keyed } from '../lib/pack.ts';
 
 const natural = (name: string) => `${ids.naturalWorld}:${name}`;
 const building = (name: string) => `${ids.buildingBlocks}:${name}`;
 const manufactured = (name: string) => `${ids.manufacturedBlocks}:${name}`;
 const structures = (name: string) => `${ids.structures}:${name}`;
+const site = (name: string) => `${ids.deadvoxSiteGeneration}:${name}`;
+
+// The map's lengths are voxels, two to a metre.
+const map = {
+  countries: keyed(ids.deadvoxSiteGeneration, {
+    farmland: {
+      home: [96, 104],
+      base: 0,
+      octaves: [10, 10, 2, 0],
+      push: 77,
+      settled: 200,
+      sizes: { [site('farm')]: 166, [site('village')]: 90 },
+    },
+    wooded_hills: {
+      home: [154, 104],
+      base: 24,
+      octaves: [26, 30, 7, 1],
+      push: 115,
+      settled: 120,
+      sizes: { [site('farm')]: 145, [site('village')]: 35 },
+    },
+    gullies: {
+      home: [84, 200],
+      base: -4,
+      octaves: [8, 14, 20, 3],
+      push: 190,
+      settled: 50,
+      sizes: { [site('farm')]: 69, [site('village')]: 6 },
+    },
+    crags: {
+      home: [152, 192],
+      base: 32,
+      octaves: [26, 34, 16, 3],
+      push: 230,
+      settled: 60,
+      sizes: { [site('farm')]: 83, [site('village')]: 7 },
+    },
+    mountains: {
+      home: [212, 128],
+      base: 190,
+      octaves: [150, 96, 24, 3],
+      push: 230,
+      settled: 20,
+      sizes: { [site('farm')]: 30 },
+    },
+  }),
+  blend: 28,
+  start: { country: site('farmland'), calm: 1024, fade: 6144 },
+  places: keyed(ids.deadvoxSiteGeneration, {
+    farm: { level_radius: 48, rank: 1, asks: site('dirt') },
+    village: { level_radius: 112, rank: 2, asks: site('gravel') },
+    town: { level_radius: 256, rank: 3, asks: site('gravel') },
+  }),
+  crossroads: { level_radius: 16, asks: site('dirt') },
+  spacing: { least: 900, more: 1000, stretch: 12 },
+  centre: { place: site('town'), joined_by: site('asphalt') },
+  roads: keyed(ids.deadvoxSiteGeneration, {
+    asphalt: {
+      half_width: 7,
+      rise: 9,
+      cut: 32,
+      tunnel: 500,
+      surface: manufactured('concrete'),
+      else: site('gravel'),
+    },
+    gravel: { half_width: 5, rise: 14, cut: 32, tunnel: 500, surface: natural('stone'), else: site('dirt') },
+    dirt: { half_width: 4, rise: 22, cut: 32, tunnel: 500, surface: natural('dirt') },
+  }),
+};
 
 export default {
   worldgen: {
@@ -27,5 +97,6 @@ export default {
       door_height: 4,
       roof_wall_rise: 2,
     },
+    map,
   },
 };
