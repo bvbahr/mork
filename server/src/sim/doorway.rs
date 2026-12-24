@@ -1,8 +1,8 @@
-//! The tracer's course (slice/flow, step 1c) over the content set that stages it: a zombie outside a generated
-//! building's door sees a player in the room straight in from the door, which its box fits through only on the
-//! doorway's middle line, so that going straight at the player stalls it on the frame; navigation's route is what
-//! takes it through, and it is built from the zombie's first look at the player, in a fraction of what it remembers
-//! them for.
+//! The tracer's course (slice/flow, step 1c) over the content set that stages it, whose zombie is given the test
+//! navigator's routes and memory: outside a generated building's door it sees a player in the room straight in from
+//! the door, which its box fits through only on the doorway's middle line, so that going straight at the player
+//! stalls it on the frame; navigation's route is what takes it through, and it is built from the zombie's first look
+//! at the player, in a fraction of what it remembers them for.
 //!
 //! The course asks of the route what the flow criterion does: the player stays in sight, nothing written into what the
 //! zombie remembers, until the route is adopted, and the zombie holds them as its target on every tick of it. That is
