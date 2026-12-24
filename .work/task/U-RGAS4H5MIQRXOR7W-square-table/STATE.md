@@ -37,7 +37,11 @@ Out:
 - The horde's lead changes the server's tick, the far tier and the joins' neighbours on main meanwhile (milestone/horde). What this unit needs changed there is shown to them before it is built.
 
 ## Next
-A planner designs it on branch task/square-table, from task/map-squares.
+The design and the plan are written (DESIGN.md, PLAN.md) and not yet reviewed. Then:
+- the lead mends DESIGN-map.md by the list in DESIGN.md, "Where DESIGN-map.md has to change"
+- criterion 1's words about the client's prediction go to the owner, with the proposal in DESIGN.md's open questions
+- the horde's lead sees PLAN.md's step 4
+- step 1 is briefed
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -49,3 +53,6 @@ A planner designs it on branch task/square-table, from task/map-squares.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: the seed's ground is read only through a square the table hands out, and a join that waits for squares holds its seat
+- [ ] backlog: six chunks a tick do not feed two players who drive at 20 m/s, nor eight who run far apart, in a model that counts ticks; milestone/vehicles needs another number or another way
+- [ ] perf: designed only. Counted: the askers' work a tick, the slots, the waits. Not measured: anything in the engine; the pace under the server's own load is step 5's run
