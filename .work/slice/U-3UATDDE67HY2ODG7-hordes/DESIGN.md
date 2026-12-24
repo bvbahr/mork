@@ -148,6 +148,8 @@ Everything follows from ticks, whole numbers, the table's order and draws from t
 ## The tick
 After the players have moved and before the far zombies get their turns, the hordes take their step, then a thirtieth of the zombies has its look, then hordes near a player come out. Who comes out stands until its ground has been checked, like any zombie new to the server. The part has its own line in the tick's times.
 
+**Hordes come out after the joins, and that has to stay so.** A freed slot is held back for a while, and a player who joins, or comes back to their character (task/leave-and-rejoin), may have to wait for one. After the joins, hordes can never take the slot such a player waits for, however fast zombies fold and come out.
+
 ### Costs
 Beside L512 (504 zombies and 8 players), whose tick was 2.2 to 2.4 ms at its slowest hundredth, of 8 ms:
 
@@ -201,6 +203,7 @@ Module tests on a small table:
 | No ground near: nothing before 10 s beyond 8 m, nothing ever beyond 32 m | giving up, or a zombie in a block |
 | At every placement, no player within the reach or exactly on its edge, with one on a tower, one in a cellar and one who has just joined | the rule applied to the horde's place, to the nearest player, or before a join |
 | Live table full, then one slot free | a count that goes down though nothing was placed; one horde that takes every slot |
+| A player knocks while zombies of a full table fold and come out on every tick | the player not in on the first tick with a slot free of its hold |
 | A horde with no legal spot beside one with many | a turn that never passes on |
 | Over houses, under overhangs, 15 and 17 m from changed ground | zombies on roofs or in a small base |
 | 59 looks and 60, back and forth at 224 m, and a dash between two looks | folding by a glance; folding and coming out in a circle |
