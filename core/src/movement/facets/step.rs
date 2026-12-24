@@ -25,8 +25,10 @@ const CHUNK: i32 = EDGE as i32 * VOXEL;
 /// Told of what a step does, for tests and counts. Places are in units from the low corner of the chunk the body
 /// began the step in.
 pub trait Watch {
-    /// A sweep the step made, with the box as it was before it.
-    fn swept(&mut self, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
+    /// A sweep the step made and what it was for, with the box as it was before it.
+    fn swept(&mut self, _why: Purpose, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
+    /// A turn of a fall or a part of a climb that moved a body it had raised, and whether that move met something.
+    fn raised(&mut self, _met: bool) {}
     /// A part of a walk that rose over a slope, by where the feet were and where they came to.
     fn lifted(&mut self, _from: [i32; 3], _to: [i32; 3]) {}
     /// A face that ended a leg short: the one in its way where the body stood; where a climb of that one was refused,
@@ -36,6 +38,21 @@ pub trait Watch {
 }
 
 impl Watch for () {}
+
+/// What a step makes a sweep for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    /// A leg of the walk, and the rise before it.
+    Walk,
+    /// Following the ground down after a part.
+    Follow,
+    Climb,
+    /// Asking whether something bears the body where it is.
+    Borne,
+    Fall,
+    /// Feeling whether a jump gets the body past what stops it.
+    Jump,
+}
 
 /// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a chunk is 2^23 units")]
@@ -84,16 +101,19 @@ struct Walker<'a, W> {
     /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the
     /// step asks again there.
     asked: Option<([i32; 3], bool)>,
+    /// What the sweeps being made are for, as the watch is told.
+    why: Purpose,
 }
 
 impl<'a, W: Watch> Walker<'a, W> {
     fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
-        Self { cells, watch, body, rests: false, asked: None }
+        Self { cells, watch, body, rests: false, asked: None, why: Purpose::Walk }
     }
 
     /// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the
     /// walk as it was asked for was stopped.
     fn advance(&mut self, way: [i32; 2], rise: i32, walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+        self.why = Purpose::Walk;
         // A body that rises does so first, or the slope it jumps from would stop it going along.
         if velocity[1] > 0.0 && self.go(Axis::Y, rise).met.is_some() {
             velocity[1] = 0.0;
@@ -107,6 +127,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         let (loose, blocked) = self.advance(aim.way, aim.rise, walks, &mut velocity);
         let grounded = velocity[1] <= 0.0 && {
             (walks && !loose && self.borne()) || {
+                self.why = Purpose::Fall;
                 let fall = self.fall(aim.rise.min(0).saturating_neg());
                 let borne = self.borne();
                 if !borne {
@@ -129,6 +150,7 @@ impl<'a, W: Watch> Walker<'a, W> {
             return false;
         }
         self.back(At { body: from, rests: false });
+        self.why = Purpose::Jump;
         if self.go(Axis::Y, apex).moved == 0 {
             return false;
         }
@@ -141,7 +163,7 @@ impl<'a, W: Watch> Walker<'a, W> {
             return Sweep { moved: 0, met: None };
         }
         let found = self.cells.sweep(&self.body, axis, by);
-        self.watch.swept(&self.body, axis, by, found);
+        self.watch.swept(self.why, &self.body, axis, by, found);
         self.body = self.body.moved(axis, found.moved);
         self.rests &= found.moved == 0;
         self.rests |= axis == Axis::Y && by < 0 && found.met.is_some_and(|face| self.bears(face));
@@ -269,6 +291,9 @@ impl<'a, W: Watch> Walker<'a, W> {
             stopped = Some(part(drop));
             break;
         }
+        if raised > 0 {
+            self.watch.raised(stopped.is_some());
+        }
         // As far down as the face it went along falls in the way it got.
         let due = stopped.unwrap_or(drop);
         let found = self.go(Axis::Y, -(due + raised));
@@ -310,7 +335,9 @@ impl<'a, W: Watch> Walker<'a, W> {
             return borne;
         }
         let at = self.at();
+        let was = std::mem::replace(&mut self.why, Purpose::Borne);
         let fall = self.fall(PROBE);
+        self.why = was;
         self.back(at);
         let squared = self.cells.limit.squared_tangent();
         // A body sinks by the squared sine of the slope it slides down, of the way it falls.
@@ -368,6 +395,7 @@ impl<'a, W: Watch> Walker<'a, W> {
             self.body = self.body.moved(Axis::Y, raise);
             self.rests = false;
             let along = self.go(axis, i32::try_from(part).expect("at most a part") * left.signum());
+            self.watch.raised(along.met.is_some());
             if along.moved == 0 {
                 stop = along.met;
                 break;
@@ -414,7 +442,9 @@ impl<'a, W: Watch> Walker<'a, W> {
                 let mut again = true;
                 if !*loose {
                     let height = self.body.low[1];
+                    self.why = Purpose::Follow;
                     (moved, *loose) = self.follow(axis, before, moved);
+                    self.why = Purpose::Walk;
                     again = moved != found.moved || self.body.low[1] != height;
                 }
                 left -= moved;
@@ -428,7 +458,10 @@ impl<'a, W: Watch> Walker<'a, W> {
                 && grows[1] < 0
                 && !*loose
             {
-                match self.climb(axis, left) {
+                self.why = Purpose::Climb;
+                let climbed = self.climb(axis, left);
+                self.why = Purpose::Walk;
+                match climbed {
                     Ok((along, off, cut)) => {
                         left -= along;
                         *loose = off;

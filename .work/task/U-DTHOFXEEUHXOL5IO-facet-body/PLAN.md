@@ -74,7 +74,14 @@ Content also has to be held, for a kind that walks on facets, to what the step c
 
 The bench gets two cases beside the free walks: the narrow gully under a roof (`h = x + |z − 2|` m, a roof at `y = x + 4`, a box 0.25 m in radius and 1,573 units lower than 3.25 m, walked up and down along `z = 2`), which costs hundreds of sweeps every tick, and hunters pressed against a wall. Each case's sweeps are counted by what they were for: walking, following down, climbing, asking whether the body is borne, falling. The 369 counted so far is no ceiling. The time comes first, then any bound that would change how a body moves.
 
-The bench runs as step 1's does, by a name of its own. Today's step and the new one take turns over the same bodies from the same starts: passes of 256 hunters with the jump each asks for, whole replays of 12, and single steps. What is not built yet is stood in for: for the step up its feeling and both its levels, for the jump the walk again and one feeling up to its apex, the answers thrown away. The sweeps of a turn are counted, the jump's among them.
+The bench is `facet_step::bench` in `server/tests/world.rs`, on the reference machine
+
+`mise run deploy <unit> world --ignored --exact facet_step::bench`
+
+and by hand in a short form with `MORK_FACET_PASSES`. Today's step and the new one take turns over the same bodies from the same starts: passes of 256 hunters with the jump each asks for, whole replays of 12, and single steps. The jump is the step's own answer. The step up is not built and is stood in for where a grounded walk was stopped, its feeling and both its levels, the answers thrown away. The sweeps of a turn are counted in a run of their own.
+
+- *The gully's bodies start on the floor and hold their heading.* Let fall, they came to rest against the roof, where a climb has no room to begin and a tick costs some twenty sweeps.
+- *The gully is past what a kind may be to walk on facets:* by its height a fall at full speed would take more cells than may be gathered, so the bench builds its reach without the refusal.
 
 - *Goes on:* within all three limits: 1.3 ms, 167 µs and 15 µs, each at p99.
 - *Over a limit, under twice:* the next choices from DESIGN.md's table one at a time, each measured. If they are used up and it is still over, step 3 ends as step 7 does: the parent gets the figure, what each choice gave, and what it takes from the horde's headroom, and decides.

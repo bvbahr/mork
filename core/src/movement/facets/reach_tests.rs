@@ -151,7 +151,7 @@ fn a_kind_that_cannot_walk_on_facets_is_refused_by_name() {
 struct Sweeps(u32);
 
 impl Watch for Sweeps {
-    fn swept(&mut self, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+    fn swept(&mut self, _: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
         self.0 += 1;
     }
 }
