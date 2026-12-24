@@ -1,0 +1,147 @@
+//! That a step reads nothing past its kind's declared reach, and what a kind has to be to walk on facets.
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    reason = "made-up starts and speeds"
+)]
+
+use super::patches::{CALM, ROUGH, Store};
+use super::tests::{Rng, ground_of, scale, seed};
+use super::walk_tests::{LIMIT, World, kind, metres, player, position, tan};
+use super::*;
+use crate::content::{MorkClimbing, MorkFlight, MorkHabitus};
+use crate::movement::{ActorState, MoveInput};
+use crate::world::coords::VOXEL_METRES;
+
+const KINDS: [&str; 4] = ["player", "gorehorn", "zombie_1", "bogling"];
+
+/// Starts in the air or said to be on the ground, with a speed that a change of mode or a slide may bring along.
+#[test]
+fn the_step_reads_nothing_past_the_reach_of_a_speed_brought_along() {
+    let mut r = Rng(seed(31));
+    for patch in [&ROUGH, &CALM] {
+        let ground = patch.store(true);
+        let [x, y, z] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
+        for name in KINDS {
+            let habitus = kind(name);
+            walks_on_facets(name, &habitus, 30, LIMIT).expect("a kind of the base set walks on facets");
+            let mut world = World::new(&ground, habitus, 30);
+            let mut tried = 0;
+            while tried < 60 * scale() {
+                // Low over the ground, so that what is thrown meets it.
+                let from = [
+                    x + 8.0 + r.to(160) as f32 / 10.0,
+                    y + r.to(patch.height * 10) as f32 / 10.0 * VOXEL_METRES,
+                    z + 8.0 + r.to(160) as f32 / 10.0,
+                ];
+                let mut state = ActorState { position: position(from), ..ActorState::default() };
+                if overlaps(&mut world.cells, &habitus, &state.position, &ground) {
+                    continue;
+                }
+                tried += 1;
+                // Past every mode's speed: up to 30 m/s along each level axis, and from a full fall to a climb.
+                let across = |r: &mut Rng| (r.to(601) - 300) as f32 / 10.0;
+                state.velocity = [across(&mut r), (r.to(601) - 500) as f32 / 10.0, across(&mut r)];
+                state.grounded = r.to(2) == 0;
+                for _ in 0..4 {
+                    let input = MoveInput {
+                        forward: 127,
+                        yaw: r.to(65_536) as u16,
+                        jump: r.to(4) == 0,
+                        ..MoveInput::neutral()
+                    };
+                    state = world.step(&state, input);
+                }
+            }
+        }
+    }
+}
+
+/// Down a slope of 51 degrees, which bears nobody, across chunk edges, for as long as the ground lasts.
+#[test]
+fn a_fall_at_full_speed_for_many_ticks_reads_nothing_past_the_reach() {
+    // The fastest fall the base player may be given at the base game's rate.
+    let (mut lets, mut refuses) = (player().terminal_speed, 64.0);
+    for _ in 0..20 {
+        let middle = f32::midpoint(lets, refuses);
+        let habitus = MorkHabitus { terminal_speed: middle, ..player() };
+        match walks_on_facets("player", &habitus, 30, LIMIT) {
+            Ok(_) => lets = middle,
+            Err(_) => refuses = middle,
+        }
+    }
+    let ground: Store = ground_of([-2, -2, -2], [4, 16, 4], |[x, y, _]| 200.0 - x * tan(51.0) - y);
+    // And 64 m/s, the most content allows, at a rate that lets it through.
+    for (terminal, hz) in [(lets, 30), (64.0, 60)] {
+        let habitus = MorkHabitus { terminal_speed: terminal, ..player() };
+        walks_on_facets("player", &habitus, hz, LIMIT).expect("let through");
+        let mut world = World::new(&ground, habitus, hz);
+        let start = ActorState {
+            position: position([-12.0, 118.0, 0.0]),
+            velocity: [terminal / 2.0, -terminal, 0.0],
+            ..ActorState::default()
+        };
+        let mut state = start;
+        let mut fast = 0;
+        for _ in 0..hz * 3 / 2 {
+            let next = world.step(&state, MoveInput::neutral());
+            let fell = metres(&state)[1] - metres(&next)[1];
+            fast += u32::from(fell > 0.6 * terminal / hz as f32);
+            state = next;
+        }
+        assert!(fast >= hz / 2, "{terminal} m/s at {hz} Hz: fast for {fast} ticks, to {:?}", metres(&state));
+    }
+}
+
+#[test]
+fn the_ground_counts_what_is_asked_past_what_may_be_read() {
+    let ground: Store = ground_of([-1; 3], [1; 3], |_| -1.0);
+    let mut cells = Cells::new(LIMIT);
+    let body = Aabb { low: [METRE; 3], high: [METRE + VOXEL; 3] };
+    let gathered = Aabb { low: [0; 3], high: [2 * CELL; 3] };
+    cells.gather(&ground, crate::world::ChunkPos::new(0, 0, 0), &gathered).expect("eight cells");
+    cells.confine(Aabb { low: body.low, high: body.high.map(|c| c + VOXEL) });
+    assert_eq!(cells.sweep(&body, Axis::X, VOXEL).met, None);
+    assert_eq!((cells.overlaps(&body), cells.outside()), (false, 0), "within");
+    let past = cells.sweep(&body, Axis::X, VOXEL + 1);
+    assert_eq!(past, Sweep { moved: VOXEL, met: Some(Face::Unread) }, "a sweep past it");
+    assert_eq!(cells.outside(), 1);
+    assert!(cells.overlaps(&body.moved(Axis::Y, -1)), "a box past it");
+    assert_eq!(cells.outside(), 2);
+}
+
+#[test]
+fn every_kind_of_the_base_set_may_walk_on_facets() {
+    for name in KINDS {
+        let reach = walks_on_facets(name, &kind(name), 30, LIMIT).unwrap_or_else(|why| panic!("{why}"));
+        println!("{name}: cells {:?}, {:?}, ray {:?}", reach.cells, reach.most, reach.ray);
+        assert!(reach.most_cells() <= MOST_CELLS);
+        assert_eq!(reach.ray.is_some(), name == "player", "only the player climbs ladders");
+    }
+}
+
+#[test]
+fn a_kind_that_cannot_walk_on_facets_is_refused_by_name() {
+    let base = player();
+    let slow = least_speed(30) / 2.0;
+    let flight = |speed, climb_speed| MorkFlight { speed, climb_speed, ..base.flight };
+    let climbing = |speed, climb_speed| MorkClimbing { speed, climb_speed, ..base.climbing };
+    let cases: [(MorkHabitus, u32, &str); 10] = [
+        (MorkHabitus { walk_speed: slow, ..base }, 30, "walk_speed"),
+        (MorkHabitus { flight: flight(slow, 6.0), ..base }, 30, "flight.speed"),
+        (MorkHabitus { flight: flight(10.0, slow), ..base }, 30, "flight.climb_speed"),
+        (MorkHabitus { fly_through: flight(slow, 12.0), ..base }, 30, "fly_through.speed"),
+        (MorkHabitus { fly_through: flight(20.0, slow), ..base }, 30, "fly_through.climb_speed"),
+        (MorkHabitus { climbing: climbing(slow, 2.0), ..base }, 30, "climbing.speed"),
+        (MorkHabitus { climbing: climbing(1.5, slow), ..base }, 30, "climbing.climb_speed"),
+        (MorkHabitus { gravity: 1e-4, ..base }, 30, "first fall"),
+        (MorkHabitus { terminal_speed: 64.0, ..base }, 30, "cells it may gather"),
+        (MorkHabitus { jump_speed: 20.5, ..base }, 1000, "chunk held around it"),
+    ];
+    for (habitus, hz, says) in cases {
+        let why = walks_on_facets("mork.test:odd", &habitus, hz, LIMIT).expect_err(says);
+        assert!(why.contains("mork.test:odd: ") && why.contains(says), "{says}: {why}");
+    }
+}

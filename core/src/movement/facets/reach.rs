@@ -1,0 +1,266 @@
+//! How far a body's step on facets reads, and what a kind has to be to walk on them. A body may only be stepped where
+//! all it can read is held, so what it can read is bounded before it moves: the step holds a body's speed to what is
+//! bounded here, gathers its cells within the bound, and reads nothing past it.
+
+use super::{Aabb, BodyBox, CELL, Limit, METRE, MOST_CELLS, VOXEL};
+use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
+use crate::movement::{MAX_JUMP_NEIGHBOURHOOD_M, fastest_across, fastest_up, jump_apex_y, step_seconds};
+use crate::world::coords::CHUNK_EDGE_METRES;
+
+/// The most a body rises, or follows the ground down, in one part of a leg.
+pub(super) const PART: i32 = METRE / 16;
+/// How far a body is let down to see whether steep ground under it lets it go.
+pub(super) const PROBE: i32 = METRE / 64;
+/// Room past every bound for what is not counted by speed: the probe under the body, and the unit or two that a
+/// lift and a slide are rounded by.
+const MARGIN: i32 = METRE / 8;
+/// The parts of a tick, two legs walked twice where a wall turns them, can each end in one that is shorter than what
+/// it drops. One part's drop of the four is counted with the slope's.
+const SHORT_PARTS: i32 = 3;
+
+/// The least speed, in metres a second, that moves a body at every heading at `tick_hz`: the larger axis of a
+/// diagonal gets 0.71 of it, and a tick moves whole units.
+#[must_use]
+#[allow(clippy::cast_precision_loss, reason = "a tick rate and 2^20 are exact in f32")]
+pub fn least_speed(tick_hz: u32) -> f32 {
+    // A hair over the root of two, for what the heading's sine and the products lose in f32.
+    std::f32::consts::SQRT_2 * (1.0 + 4.0 * f32::EPSILON) * tick_hz as f32 / METRE as f32
+}
+
+/// A speed's way in one tick, cut off to whole units.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a tick's way of a bounded speed")]
+pub(super) fn units(speed: f32, dt: f32) -> i32 {
+    (speed * dt * METRE as f32) as i32
+}
+
+/// The most speed a body keeps along x and along z off the ground: the fastest it takes itself in any mode, as a
+/// change of mode carries the velocity over, or half its fall, which is the most a slide turns a fall from rest into.
+/// A slide that goes on for longer would turn nearly all of it, and is held here.
+fn level_speed(habitus: &MorkHabitus) -> f32 {
+    fastest_across(habitus).max(habitus.terminal_speed / 2.0)
+}
+
+/// What a tick is about to do, as far as its reads go by it.
+#[derive(Clone, Copy)]
+pub(super) struct Tick {
+    /// The way along x and along z.
+    pub way: [i32; 2],
+    pub rise: i32,
+    pub grounded: bool,
+    /// How high a jump that is asked about is felt for, else 0.
+    pub apex: i32,
+}
+
+/// The room a step reads past a body's box, in units.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Room {
+    /// Past each side along x, and along z.
+    pub side: [i32; 2],
+    /// Under the feet.
+    pub below: i32,
+    /// Over the head.
+    pub above: i32,
+}
+
+/// How far the look for a ladder goes past a climber's feet and head. It is a line, and has no place among the cells
+/// gathered for the box.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Ray {
+    pub sideways: i32,
+    pub below: i32,
+    pub above: i32,
+}
+
+/// A kind's step: its habitus at a tick rate, and how far that lets it read.
+#[derive(Clone, Copy, Debug)]
+pub struct Reach {
+    pub(super) habitus: MorkHabitus,
+    pub(super) dt: f32,
+    pub(super) limit: Limit,
+    /// The most any tick of the kind reads.
+    pub most: Room,
+    /// The cells along x, y and z that a walking tick can take, a falling one and a rising one.
+    pub cells: [[i32; 3]; 3],
+    pub ray: Option<Ray>,
+}
+
+impl Reach {
+    /// Of a kind of `habitus` at `tick_hz`, where ground steeper than `limit` does not bear it. It says how far such a
+    /// kind reads, not whether it may walk on facets (`walks_on_facets`).
+    #[must_use]
+    pub fn of(habitus: &MorkHabitus, tick_hz: u32, limit: Limit) -> Self {
+        let dt = step_seconds(tick_hz);
+        let speed = |metres_a_second: f32| units(metres_a_second, dt);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "capped within a few chunks")]
+        let apex = (jump_apex_y(0.0, MAX_JUMP_NEIGHBOURHOOD_M, habitus, dt).0 * METRE as f32) as i32;
+        let unbounded = Room { side: [i32::MAX; 2], below: i32::MAX, above: i32::MAX };
+        let mut out = Self { habitus: *habitus, dt, limit, most: unbounded, cells: [[0; 3]; 3], ray: None };
+        let walk = [speed(habitus.walk_speed); 2];
+        let level = [speed(level_speed(habitus)); 2];
+        // The fastest down and up of any mode: a fall or a mode's descent, a jump or a mode's climb.
+        let down = speed(habitus.terminal_speed.max(fastest_up(habitus)));
+        let fall_from_ground = speed((habitus.gravity * dt).min(habitus.terminal_speed));
+        let ticks = [
+            Tick { way: walk, rise: -fall_from_ground, grounded: true, apex },
+            Tick { way: level, rise: -down, grounded: false, apex: 0 },
+            Tick { way: level, rise: speed(fastest_up(habitus)), grounded: false, apex: 0 },
+        ];
+        let body = BodyBox::new(habitus.radius, habitus.height);
+        let mut most = Room::default();
+        let rooms = ticks.map(|tick| out.room(tick));
+        for (room, cells) in rooms.into_iter().zip(&mut out.cells) {
+            most.side = std::array::from_fn(|i| most.side[i].max(room.side[i]));
+            (most.below, most.above) = (most.below.max(room.below), most.above.max(room.above));
+            let size = [
+                2 * (body.radius + room.side[0]),
+                body.height + room.below + room.above,
+                2 * (body.radius + room.side[1]),
+            ];
+            // As many as a span of that length can take a part of, wherever it begins.
+            *cells = size.map(|span| (span - 1) / CELL + 2);
+        }
+        out.most = most;
+        out.ray = habitus.climbing().map(|_| {
+            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a reach of metres")]
+            let metres = |m: f32| (m * METRE as f32).ceil() as i32;
+            let MorkHabitus { reach, eye_height, height, .. } = *habitus;
+            Ray {
+                sideways: metres(reach),
+                below: metres((reach - eye_height).max(0.0)),
+                above: metres((eye_height + reach - height).max(0.0)),
+            }
+        });
+        out
+    }
+
+    /// The most cells a tick of the kind gathers.
+    #[must_use]
+    pub fn most_cells(&self) -> usize {
+        let count = |[x, y, z]: [i32; 3]| i64::from(x) * i64::from(y) * i64::from(z);
+        usize::try_from(self.cells.map(count).into_iter().max().unwrap_or(0)).unwrap_or(usize::MAX)
+    }
+
+    /// What a tick reads past the box.
+    fn room(&self, tick: Tick) -> Room {
+        let Tick { way, rise, grounded, apex } = tick;
+        let (up, fall) = (rise.max(0), rise.min(0).saturating_neg());
+        let run = way[0].saturating_abs().saturating_add(way[1].saturating_abs());
+        // What the step up feels for and reads: under two voxels for a kind that steps by the count, and the voxels
+        // about the floors it steps from and to. A kind with no step height reads none of it.
+        let (stepped, level) = match units(self.habitus.step_height, 1.0) {
+            0 => (0, 0),
+            height if height < VOXEL => (height, VOXEL),
+            _ => (2 * VOXEL, VOXEL),
+        };
+        // What goes sideways of a fall: a face at an angle turns sin * cos of the fall sideways, half of it at most.
+        let slid = fall / 2;
+        if grounded && rise <= 0 {
+            // A walk climbs and follows the ground down no faster than the limit.
+            let climb = i32::try_from((i64::from(run) * self.limit.tangent()) >> 16).unwrap_or(i32::MAX / 4);
+            let climb = climb.saturating_add(PART);
+            Room {
+                // What one leg has left can be turned onto the other, so each axis can take both.
+                side: [run.saturating_add(slid + level + MARGIN); 2],
+                // The fall, the way down at the limit, and the voxel under the floor with the floor's own.
+                below: fall.saturating_add(climb).saturating_add(SHORT_PARTS * PART + 2 * level + MARGIN),
+                // The way up at the limit, then the step from there; or the jump's apex, felt for before the walk.
+                above: climb.saturating_add(stepped + level).max(apex).max(fall).saturating_add(MARGIN),
+            }
+        } else {
+            Room {
+                // Off the ground each axis goes its own way and no wall turns one onto the other.
+                side: way.map(|w| w.saturating_abs().saturating_add(slid + MARGIN)),
+                below: fall.saturating_add(MARGIN),
+                // A turned fall goes over what one of its axes would enter, by no more than it has left to fall.
+                above: up.max(fall).saturating_add(MARGIN),
+            }
+        }
+    }
+
+    /// The cells' bounds for a tick of a body with box `body`: what it reads, which for a velocity that `hold` has
+    /// held is never more than the kind's most.
+    pub(super) fn bounds(&self, body: &Aabb, tick: Tick) -> Aabb {
+        let Room { side, below, above } = self.room(tick);
+        debug_assert!(
+            (0..2).all(|i| side[i] <= self.most.side[i]) && below <= self.most.below && above <= self.most.above,
+            "a tick reads past its kind's reach"
+        );
+        Aabb {
+            low: [body.low[0] - side[0], body.low[1] - below, body.low[2] - side[1]],
+            high: [body.high[0] + side[0], body.high[1] + above, body.high[2] + side[1]],
+        }
+    }
+
+    /// Holds a velocity to what the reach is worked out from: a walker on the ground goes at most as fast as it
+    /// walks and falls by one tick's gravity, and off it keeps at most `level_speed` along each axis.
+    pub(super) fn hold(&self, velocity: &mut [f32; 3], grounded: bool) {
+        let habitus = &self.habitus;
+        let across = if grounded { habitus.walk_speed } else { level_speed(habitus) };
+        for axis in [0, 2] {
+            velocity[axis] = velocity[axis].clamp(-across, across);
+        }
+        velocity[1] = velocity[1].min(fastest_up(habitus));
+        if grounded {
+            velocity[1] = velocity[1].max(-(habitus.gravity * self.dt).min(habitus.terminal_speed));
+        }
+    }
+}
+
+/// The reach of `kind`, a kind of `habitus`, at `tick_hz`, where it may walk on facets: its step's cells can be
+/// gathered and lie in the chunks held around it, it moves at every heading, and it comes down when it is in the air.
+///
+/// # Errors
+///
+/// Why not, naming the kind.
+pub fn walks_on_facets(kind: &str, habitus: &MorkHabitus, tick_hz: u32, limit: Limit) -> Result<Reach, String> {
+    let least = least_speed(tick_hz);
+    let speeds = [
+        ("walk_speed", Some(habitus.walk_speed)),
+        ("flight.speed", habitus.flight().map(|part| part.speed)),
+        ("flight.climb_speed", habitus.flight().map(|part| part.climb_speed)),
+        ("fly_through.speed", habitus.fly_through().map(|part| part.speed)),
+        ("fly_through.climb_speed", habitus.fly_through().map(|part| part.climb_speed)),
+        ("climbing.speed", habitus.climbing().map(|part| part.speed)),
+        ("climbing.climb_speed", habitus.climbing().map(|part| part.climb_speed)),
+    ];
+    for (name, speed) in speeds {
+        if let Some(speed) = speed
+            && speed < least
+        {
+            return Err(format!(
+                "{kind}: {name} {speed} is under {least}, the least that moves a body on facets at {tick_hz} Hz"
+            ));
+        }
+    }
+    let dt = step_seconds(tick_hz);
+    if units((habitus.gravity * dt).min(habitus.terminal_speed), dt) < 1 {
+        return Err(format!(
+            "{kind}: a first fall under gravity {} and terminal_speed {} at {tick_hz} Hz is under a unit of the grid, \
+             so it would never come down",
+            habitus.gravity, habitus.terminal_speed
+        ));
+    }
+    let reach = Reach::of(habitus, tick_hz, limit);
+    if reach.most_cells() > MOST_CELLS {
+        let [walking, falling, rising] = reach.cells.map(|[x, y, z]| format!("{x} by {y} by {z}"));
+        return Err(format!(
+            "{kind}: its step reaches more than the {MOST_CELLS} cells it may gather: {walking} walking, {falling} \
+             falling, {rising} rising, by its height {}, radius {}, walk_speed {}, jump_speed {} and terminal_speed {} \
+             at {tick_hz} Hz",
+            habitus.height, habitus.radius, habitus.walk_speed, habitus.jump_speed, habitus.terminal_speed
+        ));
+    }
+    let body = BodyBox::new(habitus.radius, habitus.height);
+    let Room { side, below, above } = reach.most;
+    let past_feet = (side[0].max(side[1]) + body.radius).max(below).max(above + body.height);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a chunk's edge in metres")]
+    let held = STEP_REACH_CHUNKS * CHUNK_EDGE_METRES as i32 * METRE;
+    if past_feet > held {
+        return Err(format!(
+            "{kind}: its step reads {} m from its feet, past the {} m of chunk held around it",
+            f64::from(past_feet) / f64::from(METRE),
+            held / METRE
+        ));
+    }
+    Ok(reach)
+}

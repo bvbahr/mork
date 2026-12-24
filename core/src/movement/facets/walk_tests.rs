@@ -18,23 +18,23 @@ use crate::content::tests_support::base_shared;
 use crate::movement::{ActorState, MoveInput};
 use crate::world::coords::VOXEL_METRES;
 
-const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
+pub(super) const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
 /// The rates the questions that ask no tick are held to.
 const RATES: [u32; 5] = [10, 30, 60, 120, 1000];
 const EAST: u16 = 16_384;
 const WEST: u16 = 49_152;
 
-fn tan(degrees: f64) -> f64 {
+pub(super) fn tan(degrees: f64) -> f64 {
     degrees.to_radians().tan()
 }
 
-fn kind(name: &str) -> MorkHabitus {
+pub(super) fn kind(name: &str) -> MorkHabitus {
     let kinds = &base_shared().actors.kinds;
     let kind = kinds.iter().find(|(id, _)| id.ends_with(name)).expect("a kind of the base set");
     kind.1.habitus
 }
 
-fn player() -> MorkHabitus {
+pub(super) fn player() -> MorkHabitus {
     kind("player")
 }
 
@@ -48,11 +48,11 @@ fn under(height: impl Fn(f64, f64) -> f64) -> Store {
     ground_of([-2; 3], [4; 3], |[x, y, z]| height(x, z) - y)
 }
 
-fn position(metres: [f32; 3]) -> MorkPosition {
+pub(super) fn position(metres: [f32; 3]) -> MorkPosition {
     MorkPosition::default().moved(metres).expect("a place")
 }
 
-fn metres(state: &ActorState) -> [f32; 3] {
+pub(super) fn metres(state: &ActorState) -> [f32; 3] {
     MorkPosition::default().to(&state.position)
 }
 
@@ -86,26 +86,27 @@ fn jumping() -> MoveInput {
     MoveInput { jump: true, ..MoveInput::neutral() }
 }
 
-struct World<'a> {
+pub(super) struct World<'a> {
     ground: &'a Store,
     habitus: MorkHabitus,
     hz: u32,
-    cells: Box<Cells>,
+    pub cells: Box<Cells>,
 }
 
 impl<'a> World<'a> {
-    fn new(ground: &'a Store, habitus: MorkHabitus, hz: u32) -> Self {
+    pub fn new(ground: &'a Store, habitus: MorkHabitus, hz: u32) -> Self {
         Self { ground, habitus, hz, cells: Box::new(Cells::new(LIMIT)) }
     }
 
-    fn step(&mut self, state: &ActorState, input: MoveInput) -> ActorState {
+    pub fn step(&mut self, state: &ActorState, input: MoveInput) -> ActorState {
         self.watched(state, input, &mut ())
     }
 
     /// One tick, after which the box is clear of the ground.
     fn watched(&mut self, state: &ActorState, input: MoveInput, watch: &mut impl Watch) -> ActorState {
-        let dt = crate::movement::step_seconds(self.hz);
-        let next = step(&mut self.cells, &self.habitus, dt, state, input, self.ground, watch);
+        let reach = Reach::of(&self.habitus, self.hz, LIMIT);
+        let next = step(&mut self.cells, &reach, state, input, self.ground, watch);
+        assert_eq!(self.cells.outside(), 0, "read past the reach in a tick from {state:?}");
         assert!(
             !overlaps(&mut self.cells, &self.habitus, &next.position, self.ground),
             "in the ground after a tick from {state:?} to {next:?}"
@@ -131,7 +132,10 @@ impl<'a> World<'a> {
     }
 
     fn promotes(&mut self, state: &ActorState) -> bool {
-        rests_on(&mut self.cells, &self.habitus, &state.position, self.ground)
+        let reach = Reach::of(&self.habitus, self.hz, LIMIT);
+        let borne = rests_on(&mut self.cells, &reach, &state.position, self.ground);
+        assert_eq!(self.cells.outside(), 0, "read past the reach, asked about {state:?}");
+        borne
     }
 }
 

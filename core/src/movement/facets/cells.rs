@@ -69,13 +69,31 @@ pub struct Cells {
     low: [i32; 3],
     size: [i32; 3],
     held: [Cell; MOST_CELLS],
+    /// What may be read of the ground: past it everything is solid to a sweep, gathered or not.
+    pub(super) within: Aabb,
+    /// How often a sweep or an overlap asked past it.
+    pub(super) outside: core::cell::Cell<u32>,
 }
 
 impl Cells {
     /// With nothing gathered. `limit` says which facets a sweep tells of first.
     #[must_use]
     pub fn new(limit: Limit) -> Self {
-        Self { limit, low: [0; 3], size: [0; 3], held: [Cell::default(); MOST_CELLS] }
+        let within = Aabb { low: [0; 3], high: [0; 3] };
+        let outside = core::cell::Cell::new(0);
+        Self { limit, low: [0; 3], size: [0; 3], held: [Cell::default(); MOST_CELLS], within, outside }
+    }
+
+    /// Lets nothing past `bounds`, which lie within what was gathered, be read until the next gathering.
+    pub(super) fn confine(&mut self, bounds: Aabb) {
+        self.within = bounds;
+    }
+
+    /// How many sweeps and overlaps asked past what may be read, ever: a step that does has declared too short a
+    /// reach.
+    #[must_use]
+    pub fn outside(&self) -> u32 {
+        self.outside.get()
     }
 
     /// Gathers the cells that `bounds`, measured from chunk `origin`, takes a part of.
@@ -85,6 +103,7 @@ impl Cells {
     /// `TooLarge` where they are more than `MOST_CELLS`.
     pub fn gather(&mut self, ground: &impl Ground, origin: ChunkPos, bounds: &Aabb) -> Result<Gathered, TooLarge> {
         self.size = [0; 3];
+        self.within = Aabb { low: [0; 3], high: [0; 3] };
         let low = bounds.low.map(|c| c.div_euclid(CELL));
         let high = bounds.high.map(|c| (c - 1).div_euclid(CELL));
         let mut size = [0; 3];
@@ -97,6 +116,7 @@ impl Cells {
             return Err(TooLarge);
         }
         (self.low, self.size) = (low, size);
+        self.within = self.extent();
         let mut whole = Gathered::Whole;
         // A chunk at a time, so that the store is asked for each once.
         let chunks = |i: usize| low[i].div_euclid(CHUNK_SPAN)..=high[i].div_euclid(CHUNK_SPAN);

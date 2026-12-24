@@ -83,11 +83,12 @@ impl Nearest {
 const TANGENTS: usize = 5;
 
 impl Cells {
-    /// Whether the box shares volume with what is solid, or reaches past what was gathered.
+    /// Whether the box shares volume with what is solid, or reaches past what may be read.
     #[must_use]
     pub fn overlaps(&self, body: &Aabb) -> bool {
-        let extent = self.extent();
-        if (0..3).any(|i| body.low[i] < extent.low[i] || body.high[i] > extent.high[i]) {
+        let within = self.within;
+        if (0..3).any(|i| body.low[i] < within.low[i] || body.high[i] > within.high[i]) {
+            self.outside.set(self.outside.get().saturating_add(1));
             return true;
         }
         let mut any = false;
@@ -113,18 +114,19 @@ impl Cells {
         if want == 0 {
             return Sweep { moved: 0, met: None };
         }
-        // How far the box gets before what it enters was not gathered.
-        let extent = self.extent();
+        // How far the box gets before what it enters may not be read.
+        let within = self.within;
         let face = if up { body.high[a] } else { body.low[a] };
-        let across = (0..3).all(|i| i == a || (body.low[i] >= extent.low[i] && body.high[i] <= extent.high[i]));
-        let room = if !across || face < extent.low[a] || face > extent.high[a] {
+        let across = (0..3).all(|i| i == a || (body.low[i] >= within.low[i] && body.high[i] <= within.high[i]));
+        let room = if !across || face < within.low[a] || face > within.high[a] {
             0
         } else if up {
-            extent.high[a] - face
+            within.high[a] - face
         } else {
-            face - extent.low[a]
+            face - within.low[a]
         };
         if room < want {
+            self.outside.set(self.outside.get().saturating_add(1));
             nearest.take(self.limit, room, Face::Unread);
         }
         let length = want.min(room);

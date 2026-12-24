@@ -2,6 +2,7 @@
 //! followed down, the slide down and along a face, a jump and a fall. Every move is a sweep, so the body never
 //! overlaps the ground. Walking only: ladders and flight are not here, and nothing steps up onto a cube.
 
+use super::reach::{PART, PROBE, Reach, Tick, units};
 use super::slide::{Faces, Normal};
 use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, Sweep, VOXEL};
 use crate::actors::position::MorkPosition;
@@ -10,10 +11,6 @@ use crate::movement::{ActorState, MoveInput, walking};
 use crate::world::ChunkPos;
 use crate::world::coords::EDGE;
 
-/// The most a body rises, or follows the ground down, in one part of a leg.
-const PART: i32 = METRE / 16;
-/// How far a body is let down to see whether steep ground under it lets it go.
-const PROBE: i32 = METRE / 64;
 /// The most parts a leg is walked in: past them it ends where it is.
 const PARTS: usize = 64;
 /// A climb that gets less than this of a longer way ends the leg for this tick.
@@ -22,8 +19,6 @@ const CRAWL: i32 = METRE / 1024;
 const TURNS: usize = 8;
 /// The units a slide's rounding may leave between a body and the face it lies on.
 const ROUNDING: i32 = 2;
-/// How far past what a step's speeds reach its cells are gathered.
-const MARGIN: i32 = METRE / 8;
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of voxels")]
 const CHUNK: i32 = EDGE as i32 * VOXEL;
 
@@ -42,15 +37,6 @@ pub trait Watch {
 
 impl Watch for () {}
 
-/// The least speed, in metres a second, that moves a body at every heading at `tick_hz`: the larger axis of a
-/// diagonal gets 0.71 of it, and a tick moves whole units.
-#[must_use]
-#[allow(clippy::cast_precision_loss, reason = "a tick rate and 2^20 are exact in f32")]
-pub fn least_speed(tick_hz: u32) -> f32 {
-    // A hair over the root of two, for what the heading's sine and the products lose in f32.
-    std::f32::consts::SQRT_2 * (1.0 + 4.0 * f32::EPSILON) * tick_hz as f32 / METRE as f32
-}
-
 /// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a chunk is 2^23 units")]
 fn feet_of(position: &MorkPosition) -> [i32; 3] {
@@ -63,12 +49,6 @@ fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> MorkPosition {
         chunk: std::array::from_fn(|i| chunk[i].wrapping_add(feet[i].div_euclid(CHUNK))),
         offset: feet.map(|c| c.rem_euclid(CHUNK) as f32 / METRE as f32),
     }
-}
-
-/// A speed's way in one tick, cut off to whole units.
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a tick's way of a bounded speed")]
-fn units(speed: f32, dt: f32) -> i32 {
-    (speed * dt * METRE as f32) as i32
 }
 
 /// The quotient away from zero.
@@ -147,9 +127,9 @@ impl<W: Watch> Walker<'_, W> {
         // A slide rounds what it goes down to whole units, which may leave a body a unit or two over its face.
         let touched = first.moved >= -ROUNDING && first.met.is_some();
         let mut faces = Faces::default();
-        // The fall that is still to be turned, and how much of it may go sideways.
+        // The fall that is still to be turned, and where the turns have taken the body sideways.
         let mut left = far + first.moved;
-        let mut aside = [far; 2];
+        let mut aside = [0; 2];
         let mut on = match first.met {
             Some(face) if !self.bears(face) => {
                 faces.add(normal(face, Axis::Y, false));
@@ -169,7 +149,7 @@ impl<W: Watch> Walker<'_, W> {
             if drop == 0 && across == [0; 2] {
                 break;
             }
-            (on, left) = self.turned(&mut faces, left, drop, across, &mut aside);
+            (on, left) = self.turned(&mut faces, far, left, drop, across, &mut aside);
         }
         // `borne` reads how far a body sank, and would take a rise for support.
         debug_assert!(self.body.low[1] <= top, "a fall gained {} units", self.body.low[1] - top);
@@ -181,6 +161,7 @@ impl<W: Watch> Walker<'_, W> {
     fn turned(
         &mut self,
         faces: &mut Faces,
+        far: i32,
         left: i32,
         drop: i32,
         across: [i32; 2],
@@ -189,7 +170,8 @@ impl<W: Watch> Walker<'_, W> {
         let begun = self.at();
         let met = *faces;
         // One axis at a time enters a face that the two together run along, so the body goes over it, higher by what
-        // either alone would sink into a face, and comes down again.
+        // either alone would sink into a face, and comes down again. By no more than the fall was: into a face that is
+        // all but a wall it would have to go over its top, and the reach ends there.
         let over = faces.held().iter().filter(|n| n[1] > 0).fold(0, |over, n| {
             let into: i64 = [(n[0], across[0]), (n[2], across[1])]
                 .map(|(n, by)| (-i64::from(n) * i64::from(by)).max(0))
@@ -198,7 +180,7 @@ impl<W: Watch> Walker<'_, W> {
             let need = if into == 0 { 0 } else { into / i64::from(n[1]) + 2 };
             over.max(i32::try_from(need).unwrap_or(i32::MAX / 2))
         });
-        let raised = self.go(Axis::Y, over).moved;
+        let raised = self.go(Axis::Y, over.min(far)).moved;
         let share = |used: i32, of: i32| {
             i32::try_from(i64::from(left) * i64::from(used) / i64::from(of)).expect("no more than what is left")
         };
@@ -206,8 +188,14 @@ impl<W: Watch> Walker<'_, W> {
         // The way along x and z, as far as something stands in it: how much of the turn was gone by then, and of what.
         let mut moved = [0; 2];
         let mut stopped = None;
+        // The turns of one fall take the body no further from where it began than half the fall along each axis, what
+        // a face at 45 degrees turns and what the reach counts on. There and back again takes none of it. The short
+        // look for what bears a body lies within the reach's margin whatever it turns, and a lower bound would stop it
+        // short in a crease and find the body borne.
+        let most = (far / 2).max(PROBE) + ROUNDING;
+        let held = |i: usize, by: i32| by.clamp(-most - aside[i], most - aside[i]);
         for (i, axis) in [Axis::X, Axis::Z].into_iter().enumerate() {
-            let by = across[i].clamp(-aside[i], aside[i]);
+            let by = held(i, across[i]);
             let found = self.go(axis, by);
             moved[i] = found.moved;
             let Some(face) = found.met else { continue };
@@ -227,7 +215,7 @@ impl<W: Watch> Walker<'_, W> {
             }
             let part = |whole: i32| narrow(i128::from(whole) * gone / of);
             self.back(start);
-            let cut = |i: usize| part(across[i]).clamp(-aside[i], aside[i]);
+            let cut = |i: usize| held(i, part(across[i]));
             moved = [self.go(Axis::X, cut(0)).moved, self.go(Axis::Z, cut(1)).moved];
             stopped = Some(part(drop));
             break;
@@ -245,7 +233,7 @@ impl<W: Watch> Walker<'_, W> {
             return (faces.held() != met.held(), left);
         }
         for i in 0..2 {
-            aside[i] -= moved[i].abs();
+            aside[i] += moved[i];
         }
         // What is left is what it has not yet sunk: where the body touched a face already, the turn has cost nothing.
         let left = left - share((-found.moved - raised).clamp(0, drop), drop.max(1));
@@ -502,40 +490,40 @@ fn held_off(velocity: &mut [f32; 3], faces: &Faces) {
     velocity[1] = velocity[1].min(rising);
 }
 
-/// Gathers what a body at `feet` can meet that goes `way` along x and z and `rise` up.
-fn gather(cells: &mut Cells, ground: &impl Ground, chunk: [i32; 3], body: &Aabb, way: [i32; 2], rise: i32) -> bool {
-    let run = way[0].saturating_abs().saturating_add(way[1].saturating_abs());
-    let (up, fall) = (rise.max(0), rise.min(0).saturating_neg());
-    let climb = i32::try_from((i64::from(run) * cells.limit.tangent()) >> 16).unwrap_or(i32::MAX / 4) + PART;
-    let side = run + fall + MARGIN;
-    let bounds = Aabb {
-        low: [body.low[0] - side, body.low[1] - fall - climb - MARGIN, body.low[2] - side],
-        high: [body.high[0] + side, body.high[1] + up + fall + climb + MARGIN, body.high[2] + side],
-    };
+/// Gathers the cells of `bounds`, and lets nothing past them be read.
+fn gather(cells: &mut Cells, ground: &impl Ground, chunk: [i32; 3], bounds: Aabb) -> bool {
     let origin = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
-    cells.gather(ground, origin, &bounds).is_ok()
+    let held = cells.gather(ground, origin, &bounds).is_ok();
+    if held {
+        cells.confine(bounds);
+    }
+    held
 }
 
-/// One tick of a walking actor of `habitus` on `ground`: `movement::step` for faceted ground. `cells` is scratch, and
-/// its limit says what is too steep. An actor whose tick reaches further than cells may be gathered stays.
+/// One tick of a walking actor on `ground`: `movement::step` for faceted ground. `reach` is its kind's, and `cells` is
+/// scratch whose limit, the reach's, says what is too steep. An actor of a kind whose tick reaches further than cells
+/// may be gathered stays; no kind that `walks_on_facets` lets through does.
 #[must_use]
-#[allow(clippy::too_many_arguments, reason = "the step's own, its scratch and who watches it")]
 pub fn step(
     cells: &mut Cells,
-    habitus: &MorkHabitus,
-    dt: f32,
+    reach: &Reach,
     state: &ActorState,
     input: MoveInput,
     ground: &impl Ground,
     watch: &mut impl Watch,
 ) -> ActorState {
+    debug_assert_eq!(cells.limit, reach.limit);
+    let (habitus, dt) = (&reach.habitus, reach.dt);
     let mut velocity = walking(habitus, dt, state, input);
+    //
+    reach.hold(&mut velocity, state.grounded);
     let chunk = state.position.chunk;
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
     let way = [units(velocity[0], dt), units(velocity[2], dt)];
     let rise = units(velocity[1], dt);
     let stays = ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state };
-    if !gather(cells, ground, chunk, &body, way, rise) {
+    let tick = Tick { way, rise, grounded: state.grounded, apex: 0 };
+    if !gather(cells, ground, chunk, reach.bounds(&body, tick)) {
         return stays;
     }
     let mut walker = Walker { cells, watch, body, rests: false, asked: None };
@@ -562,16 +550,18 @@ pub fn step(
     ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state }
 }
 
-/// Whether something bears an actor of `habitus` at `position`, as the step would find it, so that one placed there
-/// stands: the question a mob's promotion asks.
-pub fn rests_on(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
+/// Whether something bears an actor of `reach`'s kind at `position`, as the step would find it, so that one placed
+/// there stands: the question a mob's promotion asks.
+pub fn rests_on(cells: &mut Cells, reach: &Reach, position: &MorkPosition, ground: &impl Ground) -> bool {
+    let habitus = &reach.habitus;
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
-    gather(cells, ground, position.chunk, &body, [0; 2], -PROBE)
+    let looked = Tick { way: [0; 2], rise: -PROBE, grounded: false, apex: 0 };
+    gather(cells, ground, position.chunk, reach.bounds(&body, looked))
         && Walker { cells, watch: &mut (), body, rests: false, asked: None }.borne()
 }
 
 /// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
 pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
-    !gather(cells, ground, position.chunk, &body, [0; 2], 0) || cells.overlaps(&body)
+    !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
 }

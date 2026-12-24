@@ -18,6 +18,9 @@ mod chunk;
 mod depth;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod patches;
+mod reach;
+#[cfg(test)]
+mod reach_tests;
 mod slide;
 mod step;
 mod sweep;
@@ -28,7 +31,8 @@ mod walk_tests;
 
 pub use cells::{Cells, Gathered, MOST_CELLS, TooLarge};
 pub use chunk::{ChunkGround, Mark, NODES};
-pub use step::{Watch, least_speed, overlaps, rests_on, step};
+pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
+pub use step::{Watch, overlaps, rests_on, step};
 pub use sweep::{Face, Limit, Sweep};
 
 /// Units to a metre.

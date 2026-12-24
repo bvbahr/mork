@@ -237,24 +237,29 @@ A tick turns velocity into a whole distance once per axis, by cutting off the fr
 
 ## 7. The reach of a step (settled in step 3)
 
-A body may only be stepped where all it can read is held, so what it can read has to be bounded before it moves. Step 1 gathers its cells within a **provisional** box, big enough for its tests and no claim.
+A body may only be stepped where all it can read is held, so what it can read has to be bounded before it moves. `facets::Reach` works the bound out from a kind's content and the tick rate alone, and the step gathers its cells within what its own tick can read of it.
 
-For a *walking* body the bound follows from speeds alone:
+**The step holds a velocity to what the bound assumes.** A state can hold more than its kind takes itself to: a slide turns a fall into level speed, and a change of mode carries a speed over. Unheld, no base kind would fit the cells that can be gathered.
 
-- *To each side of the box:* the way along both level axes added, as what one axis has left may be turned onto the other; half the fall, as a facet of angle *a* turns sin *a* · cos *a* of it sideways; 1/64 m for section 2; and a voxel for the level.
-- *Below:* the fall, the way down along both axes at the limit, one part, 1/64 m, and two voxels for the level.
-- *Above:* a jump's first tick, the way up along both axes at the limit, one part, the highest step, and a voxel.
+- *On the ground* each level axis keeps at most the walk, and a fall begins with one tick of gravity. **This changes how a body moves:** one that lands fast from a flight or a slide is at walking speed at once, where today it brakes over some ticks.
+- *Off the ground* each level axis keeps at most the fastest speed of any mode, or half the terminal speed where that is more: the most a slide turns a fall from rest into within one face. A longer slide would gain nearly all of its fall, and is held there.
+- *Up* at most the fastest jump or climb of any mode.
 
-At 5 m/s, a fall of 50 m/s and 30 Hz that is at most 3 by 5 by 3 cells. **That is no bound for the callers it has to serve.** Step 3 adds, before it sizes anything:
+What a tick reads past the box:
 
-- *every mode:* the player flies at 10 m/s and flies through at 20;
-- *the speed a body brings along:* a change of mode carries the velocity over, and a slide turns a fall into level speed that lasts into the next tick, up to half the fall's. The bound goes by the velocity the state may hold, or the step holds the velocity to what the bound assumes;
-- *the jump that is asked about,* which lifts to its apex and not by one tick;
-- *the ladder's ray* of 5 m, which gets an extension of its own if the box should not grow for it.
+- *To each side, on the ground:* both level ways added, as what one axis has left may be turned onto the other; half the fall; a voxel; and 1/8 m for section 2's look and the rounding. *Off the ground* each axis goes its own way, plus half the fall and 1/8 m.
+- *Half the fall sideways* is what a face at 45 degrees turns. A crease could turn more over several turns, so the turns of one fall are held to it along each axis. The short look of section 2 is held to its own length instead: it lies within the 1/8 m, and held tighter it found a body borne in a crease that lets it go.
+- *A turned fall* goes over what one axis would enter by at most the fall, or a face that is all but a wall would ask for any height.
+- *Below:* the fall; on the ground also the way down at the limit along both axes, the parts of the legs that end short of what they drop, and two voxels.
+- *Above:* the rise or the fall, whichever is more; on the ground the way up at the limit, then the step or, where it is more, the jump's apex.
 
-**The ground itself counts what is read outside,** for sweeps, levels and flags alike. *Checked* in 10.6 million ticks, but only of what went through the sweeps and the levels: the jump's question ran outside the check, and flags were read past it. Outside the box counts as solid in play and fails a test.
+**Every mode** reaches the walking step through the speed it brings. A flight's and a ladder's own steps are not built on facets. **The ladder's ray** is a line and gets an extension of its own (`Ray`), as cells for a box of 5 m each way would not fit.
 
-The box is what `StepBox` declares, what the server waits for and what the gathered cells can hold. It is worked out from content at load, and content whose box does not fit the chunks held around a body is refused there.
+**The base set, at 30 Hz,** in cells walking, falling and rising: every kind takes 3 by 4 by 3, 4 by 4 by 4 and 3 by 3 by 3. The falling one is the most that fits the 64 cells, and it is the half of the terminal speed that decides it.
+
+**The ground counts what is asked past the bound:** outside is solid in play and fails a test. Only sweeps and overlaps read the ground so far. Step 4's level and flag reads go through the same bound.
+
+**What a kind has to be to walk on facets** is one function, `facets::walks_on_facets`: its step's cells fit, they lie within the chunk held around a body, its walk and every mode's speed move it at every heading (section 6), and its first fall is a whole unit. Each refusal names the entry and what is wrong. No kind walks on facets today, so nothing calls it at load: **slice/faceted-ground does.** `StepBox` and what the server waits for take the same box there.
 
 ## 8. Cost
 
