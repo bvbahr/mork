@@ -41,15 +41,15 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 1: the ground, the exact sweep, and what a sweep costs on the reference machine. **Only that is approved to be built.** Two reviews upheld it, and neither upheld the rules for standing, steep ground and the counted step. Those are hypotheses, each proven or changed in the step that builds it and reviewed there as code. None of them is written before the sweep's figure is in.
+PLAN.md's step 2 is built (walking, standing, steep ground, jumps and falls) and waits for its review as code, with the sweep counts below before the parent. Then step 3.
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
-The ground and the sweep are built, their tests hold, and the choices that make a sweep cheaper are used up. **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38.** So the parent decided, with the figures (PLAN.md, step 1): on to step 2. The code's review upheld the distances and found four faults beside them, which are fixed; the reviewer looks at the fixes before step 2 starts. The bench's second timing, one walk a turn, is under 1.3 ms on every ground, so the count the decision rests on is not disproved.
+**The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
-No criterion is met: nothing of the step is built. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
+No criterion is met whole. What a throwaway prototype showed of the design stands in DESIGN.md beside each claim. Its source, results and the traces of its failures are on gpc21 in `/scratch/agent1/mork/facet-body/`, and go when this task closes.
 
 The cost limits were committed (42f7f013) before the prototype first ran, and the bound for a sweep before any bench.
 
@@ -67,6 +67,21 @@ At 826799f5 a pass of 256 turns of one gathering and one walk of 13 sweeps, p99 
 The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,120 sweeps for each of three seeds agree with a plain reference, and each choice's own fault fails that comparison.
 
 **After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. Timed on the reference machine since, the sweep is 1 to 2 % dearer.
+
+**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 18 tests, each red with its fault alone, together some 0.2 test-seconds. It covers criterion 3, and criterion 1 on natural ground; blocks wait for step 4. Not tested: two 60-degree pieces with 2 mm of level between them, and a strip lower than 1/16 m, which depths at corners 2 m apart do not make. The least speed content may set is a function the step offers; loading content does not ask it yet.
+
+Random runs at 100 times the suite's size, seeds 11 to 22: no overlap after any tick, no body stuck on untouched ground, both bounds of the climb held. On strewn ground, which has no step up yet, up to 6 of 900 players and 27 of 900 zombie_1 could not get half a metre by walking and jumping.
+
+Sweeps, from a throwaway test on both patches at 30 Hz, speed reached at once, 3,000 grounded walks for each kind, patch and ground (each free of acts and strewn). A step is free where it made nine tenths of the walk's way, pressed where at most half. A turn is 15 steps on one heading, standing in for the mob's pieces, and free where all 15 were. Ranges are over the eight kind, patch and ground rows.
+
+| | mean | p99 | most |
+|---|---|---|---|
+| step, free | 9 to 16 | 38 to 82 | 238 |
+| step, pressed | 22 to 68 | 125 to 153 | 369 |
+| turn, free | 140 to 216 | 356 to 631 | 1,413 |
+| turn, not free | 306 to 712 | 1,385 to 1,850 | 2,357 |
+
+On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -89,6 +104,10 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 - [ ] learning: the highest ground under a box rises no faster than the steepest facet under it, so where all of it bears and nothing is cut the limit's own tangent is always lift enough; the converse fails, as a walk within it may have crossed a narrow steep facet
 - [ ] learning: a table of walks counts nothing until success is read from what the feet touch; "at the right height" passed bodies that stood beside the block. Nor does it count approaches until contact is read from the step's own sweep and not from a probe after it
 - [ ] learning: a fault put in together with another proves only the test that caught it; the fall onto one voxel stayed green with its own, as the body still overlapped the voxel where it ended
+- [ ] decision: speed turned along a steep face is not cut to the face's line, as each axis gains speed by itself and would never regain the walk's share (step 2)
+- [ ] learning: a long random run finds what the suite's size does not: a rescaled turn took more sideways than the fall had left only after hundreds of walks
+- [ ] backlog: content whose walk, climb or flight moves less than √2 units a tick is to be refused at load (slice/faceted-ground)
+- [ ] perf: a turn of 15 pieces on facets is many times the sweeps the hunters' limit was written for; done: a leg stops crawling, the same place is not asked twice; not done: the jump's question answered out of the walk, longer parts; not measured: time
 - [ ] backlog: prediction's `crowded` goes by a kind's highest speed, which leaves falls out; on facets a fall goes sideways by up to half its speed (slice/faceted-ground)
 - [ ] backlog: a placed block makes the ground under it whole, which can rise into somebody's feet; the judge has to ask of every voxel an act makes whole (slice/faceted-ground)
 - [ ] backlog: prediction's table keeps one voxel for each build, and an act on facets marks up to seven, to be laid over all together or not at all (slice/faceted-ground)
