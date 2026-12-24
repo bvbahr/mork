@@ -443,6 +443,22 @@ fn a_turn_takes_no_more_sideways_than_the_fall_has_left_to_give() {
 }
 
 #[test]
+fn a_turn_given_up_costs_no_way_sideways() {
+    // A walk off a long random run: it comes off what bears it, and in the ninth tick's fall a turn that would rise
+    // is given up before one that is taken.
+    let ground = rough(600_601_674_173);
+    let habitus = striding(1.0);
+    let mut world = World::new(&ground, habitus, 30);
+    let mut state = lie(&ground, &habitus, [3.1, 9.0, 5.6]);
+    for _ in 0..8 {
+        state = world.watched(&state, ahead(1914), &mut ());
+    }
+    let next = world.watched(&state, ahead(1914), &mut ());
+    let [x, _, z] = [0, 1, 2].map(|i| metres(&next)[i] - metres(&state)[i]);
+    assert!(x.hypot(z) > 0.02, "went {} m, from {state:?} to {next:?}", x.hypot(z));
+}
+
+#[test]
 fn a_fast_walk_into_steep_ground_is_not_thrown_up_it() {
     // A walk off a long random run: it comes off what bears it at speed and against a face that leans back.
     let ground = rough(9_650_409_399_571);

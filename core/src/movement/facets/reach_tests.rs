@@ -84,14 +84,17 @@ fn a_fall_at_full_speed_for_many_ticks_reads_nothing_past_the_reach() {
             ..ActorState::default()
         };
         let mut state = start;
-        let mut fast = 0;
-        for _ in 0..hz * 3 / 2 {
+        // A second, which ends while the ground is still held.
+        for tick in 0..hz {
             let next = world.step(&state, MoveInput::neutral());
             let fell = metres(&state)[1] - metres(&next)[1];
-            fast += u32::from(fell > 0.6 * terminal / hz as f32);
+            assert!(
+                !next.grounded && fell > 0.6 * terminal / hz as f32,
+                "{terminal} m/s at {hz} Hz: tick {tick} fell {fell} m, to {:?}",
+                metres(&next)
+            );
             state = next;
         }
-        assert!(fast >= hz / 2, "{terminal} m/s at {hz} Hz: fast for {fast} ticks, to {:?}", metres(&state));
     }
 }
 
@@ -125,7 +128,8 @@ fn every_kind_of_the_base_set_may_walk_on_facets() {
 #[test]
 fn a_kind_that_cannot_walk_on_facets_is_refused_by_name() {
     let base = player();
-    let slow = least_speed(30) / 2.0;
+    // Over one grid unit a tick, under the root of two that a diagonal asks for.
+    let slow = 1.2 * 30.0 / METRE as f32;
     let flight = |speed, climb_speed| MorkFlight { speed, climb_speed, ..base.flight };
     let climbing = |speed, climb_speed| MorkClimbing { speed, climb_speed, ..base.climbing };
     let cases: [(MorkHabitus, u32, &str); 10] = [
