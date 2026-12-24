@@ -1,0 +1,55 @@
+# Written by `look_roads <content> choose`, before any drive. kind, seed, the squares of its two places, why it was taken, driven length m, steepest facet on the tread %, tightest bend m, tunnel m
+# asphalt: 121 roads in the pool, 2 with a tunnel; the steepest facet of the pool 9.43 %, the tightest bend 122 m
+asphalt	2	0	-2	1	-2	dice	854	9.22	127	0
+asphalt	1	-1	1	0	1	dice	675	8.32	123	0
+asphalt	2	-4	-2	-4	-1	dice	1058	5.62	130	0
+asphalt	1	-2	-3	-1	-2	dice	1119	9.27	127	0
+asphalt	2	-2	4	-1	4	dice	909	9.24	128	0
+asphalt	2	-3	2	-2	2	dice	1287	9.30	126	0
+asphalt	2	0	3	1	3	dice	423	8.95	125	0
+asphalt	2	-2	3	-1	3	dice	900	9.39	131	0
+asphalt	1618033988749	3	3	3	4	dice	988	6.65	125	0
+asphalt	1618033988749	1	0	2	0	dice	1098	9.31	130	0
+asphalt	2	1	-1	1	0	dice	769	8.76	132	0
+asphalt	2	-1	1	-1	2	dice	969	9.10	131	0
+asphalt	1618033988749	1	-3	1	-2	steepest	955	9.43	131	0
+asphalt	2	-3	-4	-3	-3	steepest+tunnel	557	9.43	129	126
+asphalt	1	2	-4	2	-3	steepest	1277	9.40	131	0
+asphalt	1	1	-1	2	-1	bend	506	9.05	122	0
+asphalt	1	-2	-4	-1	-4	bend	625	8.75	122	0
+asphalt	2	0	1	1	1	bend	791	7.46	123	0
+asphalt	1618033988749	-1	1	-1	2	tunnel	1030	9.32	127	28
+# gravel: 57 roads in the pool, 0 with a tunnel; the steepest facet of the pool 14.48 %, the tightest bend 125 m
+gravel	1618033988749	4	-4	4	-3	dice	984	13.57	126	0
+gravel	2	-3	0	-2	0	dice	1408	13.79	126	0
+gravel	1618033988749	2	-4	2	-3	dice+steepest	1229	14.48	130	0
+gravel	2	-2	0	-2	1	dice+bend	574	9.96	125	0
+gravel	1	0	3	0	4	dice	1031	9.66	15808	0
+gravel	1618033988749	-1	0	0	0	dice	815	9.57	23968	0
+gravel	1	0	-3	1	-3	dice+bend	1040	9.00	125	0
+gravel	1	-3	3	-2	3	dice	1267	13.82	129	0
+gravel	1	3	1	3	2	dice	998	9.08	131	0
+gravel	2	1	4	2	4	dice	586	6.11	24389	0
+gravel	2	-1	0	0	0	dice	738	13.88	18433	0
+gravel	1618033988749	-1	-1	-1	0	dice	835	6.54	18194	0
+gravel	2	-4	-3	-3	-3	steepest	697	14.37	127	0
+gravel	1618033988749	-4	1	-3	1	steepest	668	14.33	130	0
+gravel	2	-1	1	0	1	bend	975	14.07	125	0
+# dirt: 125 roads in the pool, 1 with a tunnel; the steepest facet of the pool 22.74 %, the tightest bend 123 m
+dirt	1	-1	3	-1	4	dice	1006	6.96	22424	0
+dirt	1	0	-2	0	-1	dice	1095	8.32	19510	0
+dirt	1	3	-1	3	0	dice	1117	22.10	131	0
+dirt	1	-4	-3	-3	-3	dice	1569	20.46	129	0
+dirt	2	-1	2	0	2	dice	1109	22.19	126	0
+dirt	1	1	1	1	2	dice	840	19.49	124	0
+dirt	2	-3	1	-2	1	dice	1399	11.33	130	0
+dirt	1	-1	-1	0	0	dice	1259	9.40	17768	0
+dirt	1	4	-1	4	0	dice	1407	22.56	130	0
+dirt	2	3	-3	4	-3	dice+bend	683	21.45	123	0
+dirt	1	3	0	4	0	dice	1365	21.82	127	0
+dirt	1618033988749	3	-4	3	-3	dice	1019	12.48	23188	0
+dirt	1618033988749	-4	-4	-4	-3	steepest	1344	22.74	126	0
+dirt	2	3	3	4	3	steepest	842	22.67	133	0
+dirt	2	1	-3	2	-3	steepest+tunnel	1348	22.66	128	58
+dirt	2	-4	3	-3	3	bend	703	22.57	123	0
+dirt	1	2	2	2	3	bend	718	21.26	124	0

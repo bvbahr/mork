@@ -13,6 +13,7 @@ mod look_car;
 
 mod bake;
 mod car;
+mod choose;
 #[path = "../look_drive/course.rs"]
 mod course;
 mod exact;
@@ -71,7 +72,8 @@ fn main() {
             let _shared = load(content);
             match word(1) {
                 "exact" => exact_all(),
-                _ => eprintln!("slopes | climbs | <content> exact"),
+                "choose" => print!("{}", choose::choose()),
+                _ => eprintln!("slopes | climbs | <content> exact|choose"),
             }
         }
     }
