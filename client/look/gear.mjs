@@ -25,6 +25,7 @@ function along(table, x) {
 const TRUNK = [[0.78, 0.146, 0.100, 0.126], [0.88, 0.164, 0.112, 0.146], [0.97, 0.158, 0.112, 0.134], [1.07, 0.146, 0.108, 0.116], [1.18, 0.160, 0.124, 0.132], [1.32, 0.184, 0.146, 0.150], [1.43, 0.190, 0.108, 0.142], [1.51, 0.086, 0.060, 0.092]];
 const UPPER = [[0.105, 0.040, 0.046], [0.185, 0.084, 0.084], [0.280, 0.070, 0.073], [0.400, 0.060, 0.064], [0.466, 0.054, 0.058], [0.505, 0.034, 0.036]];
 const FORE = [[0.424, 0.034, 0.036], [0.466, 0.053, 0.057], [0.555, 0.058, 0.063], [0.660, 0.046, 0.051], [0.725, 0.036, 0.044], [0.760, 0.032, 0.042]];
+const FORE_REFINED = [[0.424, 0.034, 0.036], [0.466, 0.053, 0.057], [0.555, 0.058, 0.063], [0.660, 0.046, 0.051], [0.725, 0.026, 0.036], [0.752, 0.020, 0.030]];
 const THIGH = [[0.475, 0.044, 0.050], [0.532, 0.064, 0.076], [0.660, 0.080, 0.092], [0.840, 0.100, 0.114], [0.965, 0.082, 0.096]];
 const CALF = [[0.090, 0.040, 0.048], [0.230, 0.046, 0.054], [0.420, 0.066, 0.078], [0.532, 0.063, 0.075], [0.590, 0.044, 0.050]];
 
@@ -126,17 +127,19 @@ function pocket(who, [x, y], [w, h], paint, { d = 0.018, way = 1, flap } = {}) {
 
 /** The body: trunk, neck, arms, hands, legs, and the head. What is worn over it hides it; `bare` has elbows and
     knees too, which would come through a sleeve or a trouser leg that bends. */
-function body(who, { bare = false } = {}) {
+function body(who, { bare = false, handStyle = 'default' } = {}) {
   const { skin, trunk } = who, [pelvis, waist, chest, neck] = ['pelvis', 'spine_01', 'spine_03', 'neck_01'].map(on1);
   loft([wrap(trunk, 1.13, -0.012), wrap(trunk, 1.18, 0), wrap(trunk, 1.32, 0), wrap(trunk, 1.43, 0), wrap(trunk, 1.51, 0)], chest, skin);
   loft([wrap(trunk, 0.95, -0.006), wrap(trunk, 1.07, 0), wrap(trunk, 1.20, -0.010)], waist, skin);
   loft([wrap(trunk, 1.00, -0.004), wrap(trunk, 0.88, 0), wrap(trunk, 0.80, -0.010)], pelvis, skin);
   const thin = who.soft ? 0.86 : 1.06;
   loft([band('y', [0, 1.43, -0.024], 0.068 * thin, 0.070 * thin), band('y', [0, 1.54, -0.004], 0.058 * thin, 0.060 * thin), band('y', [0, 1.63, 0.006], 0.050 * thin, 0.052 * thin)], neck, skin);
-  hands(who, skin, 0);
+  hands(who, skin, 0, { handStyle });
+  const fore = handStyle === 'refined' ? FORE_REFINED : FORE;
+  const foreXs = handStyle === 'refined' ? [0.424, 0.466, 0.555, 0.660, 0.725, 0.752] : [0.424, 0.466, 0.555, 0.660, 0.725, 0.760];
   for (const [side, s] of SIDES) {
     loft([0.105, 0.185, 0.280, 0.400, 0.466, 0.505].map((x) => armRing(who, UPPER, x, s, x > 0.45 ? -0.003 : 0)), on1(`upperarm_${side}`), skin);
-    loft([0.424, 0.466, 0.555, 0.660, 0.725, 0.760].map((x) => armRing(who, FORE, x, s, x < 0.47 ? 0.004 : 0)), on1(`lowerarm_${side}`), skin);
+    loft(foreXs.map((x) => armRing(who, fore, x, s, x < 0.47 ? 0.004 : 0)), on1(`lowerarm_${side}`), skin);
     loft([0.965, 0.840, 0.660, 0.532, 0.475].map((y) => legRing(who, THIGH, y, s, 0)), on1(`thigh_${side}`), skin);
     loft([0.590, 0.532, 0.420, 0.230, 0.090].map((y) => legRing(who, CALF, y, s, 0)), on1(`calf_${side}`), skin);
     if (!bare) continue;
@@ -164,9 +167,52 @@ function crest(who, x) {
   const { top, fore, aft } = slope(who, x, who.over), side = 0.3 * Math.sign(x);
   return [{ at: [x, top, fore], n: unit([side, 1, 0.5]) }, { at: [x, top, aft], n: unit([side, 1, -0.5]) }];
 }
-/** Hands: a block, a folded slab for the fingers and the thumb; a glove is the same, `ease` larger. */
-function hands(who, paint, ease, { fingers = paint } = {}) {
+/** Hands: a block, a folded slab for the fingers and the thumb; a glove is the same, `ease` larger.
+    `handStyle: 'refined'` trims the thickness outlier and separates a chunky index finger on `index_01`/`02`. */
+function hands(who, paint, ease, { fingers = paint, handStyle = 'default' } = {}) {
   const g = who.limbs * (who.soft ? 0.92 : 1);
+  if (handStyle === 'refined') {
+    const e = ease;
+    const tA = [0.758, 1.430, -0.034], tB = [0.868, 1.368, 0.020];
+    const tAxis = unit(sub(tB, tA));
+    const tUp = unit(cross([0, 0, 1], tAxis));
+    const tSide = cross(tAxis, tUp);
+    for (const [side, s] of SIDES) {
+      const palm = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
+        (x + dx) * s,
+        1.441 + a * (y * g * (b < 0 ? 0.85 : 1) + e),
+        -0.065 + b * (z * g + e),
+      ]));
+      hull([...palm(0.736, 0.023, 0.036, -e * 2.5), ...palm(0.794, 0.024, 0.052), ...palm(0.862, 0.022, 0.051, e * 0.8)], on1(`hand_${side}`), paint);
+
+      const idx = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
+        (x + dx) * s,
+        1.439 + a * (y * g + e),
+        -0.0285 + b * (z * g + e * 0.65),
+      ]));
+      hull([...idx(0.850, 0.013, 0.0115, -e * 0.8), ...idx(0.905, 0.0125, 0.0112, e * 0.8)], on1(`index_01_${side}`), fingers);
+      hull([...idx(0.896, 0.012, 0.011, -e * 0.8), ...idx(0.935, 0.0105, 0.010), ...idx(0.962, 0.008, 0.0085, e * 0.9)], on1(`index_02_${side}`), fingers);
+
+      const tri = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
+        (x + dx) * s,
+        1.441 + a * (y * g * (b < 0 ? 0.88 : 1) + e),
+        -0.082 + b * (z * g + (b > 0 ? e * 0.70 : e)),
+      ]));
+      hull([...tri(0.850, 0.0165, 0.034, -e * 0.8), ...tri(0.908, 0.0155, 0.034, e * 0.8)], on1(`middle_01_${side}`), fingers);
+      hull([...tri(0.896, 0.0145, 0.034, -e * 0.8), ...tri(0.940, 0.0125, 0.031), ...tri(0.970, 0.009, 0.026, e * 0.9)], on1(`middle_02_${side}`), fingers);
+
+      const thumbRing = (p, u, v) => [1, -1].flatMap((a) => [1, -1].map((b) => {
+        const q = add(p, add(scale(tUp, a * (u * g + e)), scale(tSide, b * (v * g + e))));
+        return [q[0] * s, q[1], q[2]];
+      }));
+      hull([
+        ...thumbRing(add(tA, scale(tAxis, -e * 0.8)), 0.0145, 0.0145),
+        ...thumbRing(blend(tA, tB, 0.52), 0.0135, 0.0140),
+        ...thumbRing(add(tB, scale(tAxis, e * 0.9)), 0.0090, 0.0100),
+      ], on1(`thumb_01_${side}`), fingers);
+    }
+    return;
+  }
   for (const [side, s] of SIDES) {
     const palm = (x, y, z) => [1, -1].flatMap((a) => [1, -1].map((b) => [(x + (x - 0.86) * ease * 5) * s, 1.441 + a * (y * g + ease) * (b < 0 ? 0.8 : 1), -0.062 + b * (z * g + ease)]));
     hull([...palm(0.733, 0.030, 0.042), ...palm(0.790, 0.038, 0.064), ...palm(0.866, 0.033, 0.062)], on1(`hand_${side}`), paint);
@@ -536,8 +582,8 @@ function wellies(who, rubber, sole) {
     loft([at(0.160, 0.082), at(0.300, 0.106), at(0.392, 0.124), at(0.396, 0.108), at(0.360, 0.096)], on1(`calf_${side}`), [rubber, rubber, sole, DARK], { ends: [0, 0], inside: DARK });
   }
 }
-function gloves(who, paint, cuff, { fingers } = {}) {
-  hands(who, paint, 0.007, { fingers });
+function gloves(who, paint, cuff, { fingers, handStyle = 'default' } = {}) {
+  hands(who, paint, handStyle === 'refined' ? 0.0045 : 0.007, { fingers, handStyle });
   if (!cuff) return;
   for (const [side, s] of SIDES) loft([armRing(who, FORE, 0.676, s, 0.012), armRing(who, FORE, 0.680, s, 0.034), armRing(who, FORE, 0.742, s, 0.020), armRing(who, FORE, 0.752, s, 0.006)], on1(`lowerarm_${side}`), cuff);
 }
@@ -673,10 +719,10 @@ const SLACK = {
   satchel: () => satchelStrap(stuff(0x6f6248)),
 };
 
-function doll(stances, { hold } = {}) {
+function doll(stances, { hold, handStyle = 'default' } = {}) {
   seed('doll');
   const who = person({ skin: stuff(0xb08d74, { shift: 0.05 }), hair: stuff(0x40332a), stubble: stuff(0x94745f, { shift: 0.05 }) });
-  body(who, { bare: true });
+  body(who, { bare: true, handStyle });
   cropped(who);
   undershirt(who, stuff(0xb0aea4, { shift: 0.06 }));
   shorts(who, stuff(0x66707a, { shift: 0.10 }), stuff(0x8b8877));
@@ -684,10 +730,10 @@ function doll(stances, { hold } = {}) {
   hold?.(who);
   return finish({ height: 1.86, stances });
 }
-function scavenger(stances, { hold } = {}) {
+function scavenger(stances, { hold, handStyle = 'default' } = {}) {
   seed('scavenger');
   const who = person({ skin: stuff(0xb9947c, { shift: 0.05 }), hair: stuff(0x4a2f22), hips: 1.03, waist: 0.84, chest: 0.88, limbs: 0.88, bust: 0.022, jaw: 0.84, soft: true });
-  body(who);
+  body(who, { handStyle });
   legs(who, stuff(0x474a52, { shift: 0.14, dirt: 0x5a5040, soiled: muddy(0.45, 0.08) }), 0.012, { to: 0.130, wide: 0.004, cuff: stuff(0x6f757c) });
   kneePatch(who, 'r', stuff(0x6e5a48), 0.014, 0.012);
   trainers(who, stuff(0x7c4336, { dirt: 0x54483a, soiled: () => 0.25 }), stuff(0xa09883, { dirt: 0x5d5140, soiled: () => 0.35 }), stuff(0x9c947f));
@@ -695,16 +741,16 @@ function scavenger(stances, { hold } = {}) {
   canvasJacket(who, stuff(0x8a7147, { shift: 0.14, dirt: 0x55452f, soiled: (at) => (Math.abs(at[0]) > 0.3 ? 0.6 * toward(0, 0.5, 0.72)(at) : 0.5 * toward(1, 1.10, 0.98)(at)) }), stuff(0xa69a80, { shift: 0.15 }), stuff(0x6c5636));
   plaited(who);
   beanie(stuff(0x84493a, { shift: 0.14 }), stuff(0x9a5b48, { shift: 0.12 }));
-  gloves(who, stuff(0x3f3a35), undefined, { fingers: who.skin });
+  gloves(who, stuff(0x3f3a35), undefined, { fingers: who.skin, handStyle });
   onBack(who, () => PACKS['small pack'](), 1.085, 0.41, stuff(0x34383f));
   hold?.(who);
   return finish({ height: 1.86, stances });
 }
-function farmHand(stances, { hold } = {}) {
+function farmHand(stances, { hold, handStyle = 'default' } = {}) {
   seed('farm hand');
   const who = person({ skin: stuff(0xb08468, { shift: 0.06 }), hair: stuff(0x8f897c, { shift: 0.12 }), hips: 0.98, waist: 1.02, belly: 0.022, chest: 1.0 });
   who.brow = 0x7d776a;
-  body(who);
+  body(who, { handStyle });
   flannelShirt(who, stuff(0x8a4334, { shift: 0.10 }), stuff(0x50322b, { shift: 0.10 }), stuff(0x9c5c49));
   dungarees(who, stuff(0x5a6c80, { shift: 0.13, dirt: 0x5b4e3b, soiled: muddy(0.70, 0.25) }), stuff(0x495a6d), stuff(0xa8924f, { shift: 0.05 }), stuff(0x7d6a50));
   wellies(who, stuff(0x3e4438, { shift: 0.14, dirt: 0x5f5340, soiled: toward(1, 0.20, 0.0) }), stuff(0x6e6550, { dirt: 0x5d5140, soiled: () => 0.4 }));
@@ -715,11 +761,11 @@ function farmHand(stances, { hold } = {}) {
   hold?.(who);
   return finish({ height: 1.95, stances });
 }
-function utilityWorker(stances, { hold } = {}) {
+function utilityWorker(stances, { hold, handStyle = 'default' } = {}) {
   seed('utility worker');
   const who = person({ skin: stuff(0x72503c, { shift: 0.06 }), hair: stuff(0x26211e), stubble: stuff(0x4c372b, { shift: 0.05 }), hips: 1.05, waist: 1.16, belly: 0.030, chest: 1.08, limbs: 1.08, jaw: 1.06 });
   who.brow = 0x201a17;
-  body(who);
+  body(who, { handStyle });
   boilerSuit(who, stuff(0x3f4d60, { shift: 0.14, dirt: 0x3a352d, soiled: (at) => (Math.abs(at[0]) > 0.35 ? 0.4 : muddy(0.60, 0.20)(at)) }), stuff(0x323d4c));
   boots(who, stuff(0x7b5b38, { shift: 0.12, dirt: 0x544634, soiled: toward(1, 0.17, 0.02) }), SOLE(), stuff(0x8d8a80, { shift: 0.12 }));
   kneePatch(who, 'l', stuff(0x2f2d2b), 0.030, 0.030);
@@ -729,14 +775,14 @@ function utilityWorker(stances, { hold } = {}) {
   cropped(who, false);
   hull(both([0.052, 1.640, 0.112], [0.012, 1.654, 0.132], [0.056, 1.618, 0.110], [0.014, 1.630, 0.138]), on1('Head'), who.hair);
   hardHat(stuff(0xa8925a, { shift: 0.09 }), stuff(0x8a7434), stuff(0x54534e));
-  gloves(who, stuff(0x9a8a66, { dirt: 0x4a3f30, soiled: toward(0, 0.80, 1.0) }), stuff(0x5f6a70));
+  gloves(who, stuff(0x9a8a66, { dirt: 0x4a3f30, soiled: toward(0, 0.80, 1.0) }), stuff(0x5f6a70), { handStyle });
   hold?.(who);
   return finish({ height: 1.96, stances });
 }
-function soldier(stances, { hold } = {}) {
+function soldier(stances, { hold, handStyle = 'default' } = {}) {
   seed('soldier');
   const who = person({ skin: stuff(0xa98a74, { shift: 0.05 }), hair: stuff(0x3a3029), chest: 1.04, limbs: 1.02 });
-  body(who);
+  body(who, { handStyle });
   legs(who, stuff(0x5f5648, { shift: 0.15, dirt: 0x4c4135, soiled: muddy(0.60, 0.25) }), 0.022, { to: 0.355, blouse: 0.034 });
   boots(who, stuff(0x332c27, { shift: 0.14, dirt: 0x5d5140, soiled: toward(1, 0.15, 0.02) }), SOLE(), stuff(0x3a322c, { dirt: 0x5d5140, soiled: () => 0.4 }));
   fieldJacket(who, stuff(0x5f6044, { shift: 0.13, dirt: 0x4c4431, soiled: (at) => (Math.abs(at[0]) > 0.3 ? 0.4 * toward(0, 0.5, 0.72)(at) : 0.6 * toward(1, 0.95, 0.80)(at)) }), stuff(0x54563a));
@@ -746,15 +792,15 @@ function soldier(stances, { hold } = {}) {
   cropped(who, false);
   gasMask(stuff(0x33322f, { shift: 0.12 }), stuff(0x1c2426, { shift: 0.05 }), stuff(0x6a6b60, { shift: 0.10 }));
   helmet(stuff(0x565a3e, { shift: 0.14, dirt: 0x453d2e, soiled: () => 0.18 }), stuff(0x3a3a2c), stuff(0x9a9684));
-  gloves(who, stuff(0x4a4335), undefined);
+  gloves(who, stuff(0x4a4335), undefined, { handStyle });
   onBack(who, () => PACKS['medium pack'](), 0.965, 0.46, stuff(0x45432f));
   hold?.(who);
   return finish({ height: 1.95, stances });
 }
-function traveller(stances, { hold } = {}) {
+function traveller(stances, { hold, handStyle = 'default' } = {}) {
   seed('traveller');
   const who = person({ skin: stuff(0x8d6348, { shift: 0.06 }), hair: stuff(0x2f2722, { shift: 0.16 }), hips: 0.96, waist: 0.94, chest: 0.98, limbs: 0.98 });
-  body(who);
+  body(who, { handStyle });
   bearded(who, 1.15);
   const wool = stuff(0x8a7f68, { shift: 0.14 });
   legs(who, stuff(0x5d5142, { shift: 0.14, dirt: 0x4b4032, soiled: muddy(0.65, 0.30) }), 0.020, { to: 0.370 });
@@ -764,7 +810,7 @@ function traveller(stances, { hold } = {}) {
   shell(who, wool, 0.012, { hem: 0.96, shoulders: false });
   sleeves(who, wool, 0.018, { to: 0.725, cuff: stuff(0x6f6652) });
   poncho(who, stuff(0x3f5a5c, { shift: 0.13, dirt: 0x54503f, soiled: (at) => 0.55 * toward(1, 1.00, 0.72)(at) }), stuff(0x2a3a3b, { shift: 0.08 }), stuff(0x9a907a));
-  gloves(who, stuff(0x4d3b2c), undefined, { fingers: who.skin });
+  gloves(who, stuff(0x4d3b2c), undefined, { fingers: who.skin, handStyle });
   onBack(who, () => PACKS['large pack'](), 0.830, 0.72, stuff(0x4a3f34), { x: 0.128, wide: 0.060, sternum: stuff(0x37302a) });
   hold?.(who);
   return finish({ height: 2.0, stances });

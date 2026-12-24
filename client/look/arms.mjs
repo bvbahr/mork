@@ -465,11 +465,11 @@ const FIST = [0.084, 0.052, 0];
 const inFist = (side, [far, off, along]) => add(P(side < 0 ? 'hand_r' : 'hand_l'), [side * far, -off, along]);
 
 /** How the thing `name` lies in the right hand at rest: `by` and `turn`, as `carry` takes them. */
-function rightHand(name) {
+function rightHand(name, fist = FIST) {
   const lean = (ARMS[name].lean ?? 0) * Math.PI / 180;
   // The hand as the thing sees it, turned about: the palm to its left, the thumb up its line.
   const turn = back(limb(-1, [0, -Math.cos(lean), Math.sin(lean)], [0, Math.sin(lean), Math.cos(lean)]));
-  return { by: inFist(-1, add(FIST, [0, 0, ARMS[name].slip ?? 0])), turn: angles(turn), rows: turn };
+  return { by: inFist(-1, add(fist, [0, 0, ARMS[name].slip ?? 0])), turn: angles(turn), rows: turn };
 }
 
 /** The rows of `clip` at `seconds` with the arms bent so that the hands are where `hands` says. Each of its
@@ -502,7 +502,12 @@ function reach(clip, seconds, bends, hands) {
     set('middle_01', after(hand.turn, about(2, -side * first)));
     set('middle_02', after(hand.turn, about(2, -side * (first + second))));
     done = palm;
-    set('thumb_01', after(hand.turn, about(1, side * (hand.thumb ?? 0))));
+    const [iFirst, iSecond, iLift = 0] = hand.index ?? [first, second];
+    const indexBase = iLift ? after(hand.turn, about(1, side * iLift)) : hand.turn;
+    set('index_01', after(indexBase, about(2, -side * iFirst)));
+    set('index_02', after(indexBase, about(2, -side * (iFirst + iSecond))));
+    done = palm;
+    set('thumb_01', after(hand.turn, about(1, side * (typeof hand.thumb === 'number' ? hand.thumb : 0))));
   }
   return pose(clip, seconds, all);
 }
@@ -511,14 +516,14 @@ function reach(clip, seconds, bends, hands) {
     in the figure's own metres. `left` is the left hand, `fingers` and `thumb` the ways these point as the thing
     sees them, `off` how far its middle is from the palm; without it that arm stays as the clip has it, or as
     `other` (a hand as `reach` takes it) says. */
-function held(name, { clip, seconds = 0, bends = {}, at, aim, elbow, curl, left, other }) {
-  const turn = after(about(2, aim[2]), after(about(1, aim[1]), about(0, aim[0]))), grip = rightHand(name);
+function held(name, { clip, seconds = 0, bends = {}, at, aim, elbow, curl, index, thumb, fist = FIST, left, other }) {
+  const turn = after(about(2, aim[2]), after(about(1, aim[1]), about(0, aim[0]))), grip = rightHand(name, fist);
   const right = after(turn, back(grip.rows));
-  const hands = { right: { name, turn: right, wrist: sub(at, by(right, sub(grip.by, P('hand_r')))), elbow, curl }, left: other };
+  const hands = { right: { name, turn: right, wrist: sub(at, by(right, sub(grip.by, P('hand_r')))), elbow, curl, index, thumb }, left: other };
   if (left !== undefined) {
     const own = after(turn, limb(1, left.fingers, left.thumb));
     const place = add(at, by(turn, add(ARMS[name].second ?? [0, 0, 0], left.shift ?? [0, 0, 0])));
-    hands.left = { ...left, name, turn: own, wrist: sub(place, by(own, sub(inFist(1, [left.far ?? FIST[0], left.off ?? FIST[1], 0]), P('hand_l')))) };
+    hands.left = { ...left, name, turn: own, wrist: sub(place, by(own, sub(inFist(1, [left.far ?? fist[0], left.off ?? fist[1], 0]), P('hand_l')))) };
   }
   return { rows: reach(clip, seconds, bends, hands), hold: () => carry(ARMS[name].build, on1('hand_r'), grip.by, grip.turn) };
 }

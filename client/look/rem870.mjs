@@ -351,6 +351,220 @@ export const REM870_TACTICAL_SPEC = {
   },
 };
 
+/** Parametrically authored stylized-authentic Remington 870: 1:1 longitudinal length (978 mm OAL),
+    coherently ~1.25x enlarged transverse cross-sections, and macro detail frequency matched to the dolls. */
+export const REM870_STYLIZED_SPEC = {
+  name: 'Remington 870 12ga (Stylized-Authentic Walnut)',
+  gripOriginMm: [0, -70, -206],
+  leftHandLocalM: [0, 0.024, 0.344],
+  gripLeanDeg: 54,
+
+  materials: {
+    ...REM870_SPEC.materials,
+    blued: { ...REM870_SPEC.materials.blued, shift: 0.04 },
+    furniture: { ...REM870_SPEC.materials.furniture, shift: 0.04 },
+  },
+
+  barrel: {
+    axisY: 0,
+    sides: 8,
+    stations: [
+      { z: -6, r: 18.0 },                  // tenon & chamber (8-gon compensated, mean OD ~34.6 mm)
+      { z: 52, r: 18.0 },                  // end of chamber straight
+      { z: 106, r: 14.9 },                 // conical forcing-cone taper
+      { z: 464, r: 14.5 },                 // straight-tapered barrel (mean OD ~27.9 mm)
+      { z: 466, r: 13.5, role: 'bevel' },  // outer muzzle crown chamfer
+    ],
+    hollowBore: { rInner: 11.4, depth: 36, crownChamfer: 1.0 },
+  },
+
+  frontSight: {
+    rampOutlineZY: [
+      [442, 11.5],
+      [462, 11.5],
+      [462, 19.0],
+      [454, 19.0],
+      [442, 14.2],
+    ],
+    rampHalfWidth: 3.8,
+    bead: { z: 458.0, y: 21.8, r: 3.5 },
+  },
+
+  rearSight: null,
+
+  magTube: {
+    axisY: -35.0,
+    sides: 8,
+    stations: [
+      { z: -6, r: 16.6 },                  // mean OD ~31.9 mm, crisp daylight gap beneath barrel
+      { z: 304, r: 16.6 },
+    ],
+  },
+
+  guideRing: {
+    stemOutlineZY: [
+      [280, -12.2],
+      [296, -12.2],
+      [296, -19.5],
+      [280, -19.5],
+    ],
+    stemHalfWidth: 6.5,
+    ringAxisY: -35.0,
+    ringSides: 8,
+    ringStations: [
+      { z: 279, r: 20.5, rInner: 15.0 },
+      { z: 297, r: 20.5, rInner: 15.0 },
+    ],
+  },
+
+  magCap: {
+    axisY: -35.0,
+    flutes: { count: 6, depth: 1.6 },
+    stations: [
+      { z: 297, r: 19.8 },
+      { z: 300, r: 20.4, fluted: true },
+      { z: 322, r: 20.4, fluted: true },
+      { z: 325, r: 17.4, role: 'bevel' },
+    ],
+    frontSwivel: null,
+  },
+
+  magClamp: null,
+
+  receiver: {
+    // Milled steel receiver (z = -182..0 mm, width 44.4 mm, height 73.8 mm, +2.6 mm step over chamber)
+    stations: [
+      { zTop: -182, zBot: -180.0, yTop: -6.8, yBot: -14.4, halfWidth: 21.2, straight: false },
+      { zTop: -177, zBot: -173.0, yTop: 4.8,  yBot: -33.2, halfWidth: 21.7, straight: false },
+      { zTop: -170, zBot: -168.5, yTop: 13.6, yBot: -52.5, halfWidth: 22.0, straight: false },
+      { zTop: -162, zBot: -162.0, yTop: 18.8, yBot: -53.2, halfWidth: 22.2, straight: false },
+      { z: -153,  yTop: 20.6, yBot: -53.2, halfWidth: 22.2 },
+      { z: -108,  yTop: 20.6, yBot: -53.2, halfWidth: 22.2 },  // ejection + loading port rear
+      { z: -102.5, yTop: 20.6, yBot: -53.2, halfWidth: 22.2 }, // ejection port rear chamfer
+      { z: -33.5, yTop: 20.6, yBot: -53.2, halfWidth: 22.2 },  // ejection port front chamfer
+      { z: -28,   yTop: 20.6, yBot: -53.2, halfWidth: 22.2 },  // ejection port front
+      { z: -18,   yTop: 20.6, yBot: -53.2, halfWidth: 22.2 },  // loading port front
+      { z: 0,     yTop: 20.6, yBot: -53.2, halfWidth: 22.2 },  // receiver front face
+    ],
+    ejectionPort: {
+      zStart: -108, zEnd: -28,
+      yBot: -16.5, yTop: 11.5,
+      chamfer: 5.5,
+      depth: 6.8,
+      bevelIn: 2.0,
+      inset: 1.0,
+    },
+    loadingPort: {
+      zStart: -108, zEnd: -18,
+      halfWidth: 14.4,
+      depth: 13.0,
+      bevelIn: 2.2,
+      inset: 1.2,
+    },
+  },
+
+  action: {
+    bolt: { x: [-19.4, -14.2], y: [-14.4, 9.4], z: [-106.2, -30.2], bevel: 0.9 },
+    extractor: { x: [-20.0, -16.6], y: [2.0, 7.0], z: [-40.5, -30.6], bevel: 0 },
+    carrierPath: [[-103, -49.0], [-24, -44.6]],
+    carrierWidth: 22.6,
+    carrierThick: 3.4,
+    rearPin: { z: -150, y: -38.8, r: 3.5, x0: -23.6, x1: 23.6 },
+    frontPin: { z: -114, y: -38.8, r: 3.0, x0: -23.6, x1: 23.6 },
+    ejectorRivet: null,
+  },
+
+  triggerGroup: {
+    housing: { x: [-14.8, 14.8], y: [-57.8, -49.5], z: [-170, -104], bevel: 0 },
+    safetyShoulderOutlineZY: [
+      [-155.5, -54.0],
+      [-178.0, -56.0],
+      [-168.5, -71.5],
+      [-158.5, -80.0],
+    ],
+    guardPath: [
+      [-105.5, -53.5],
+      [-108.0, -70.0],
+      [-117.0, -84.5],
+      [-131.0, -91.5],
+      [-147.0, -91.0],
+      [-160.0, -82.0],
+      [-169.5, -70.0],
+      [-178.5, -56.5],
+    ],
+    guardWidth: 14.2,
+    guardThick: 5.6,
+    triggerPath: [
+      [-146.5, -53.5],
+      [-152.0, -66.0],
+      [-153.5, -76.0],
+      [-148.0, -83.5],
+    ],
+    triggerWidth: 7.4,
+    triggerThick: 5.0,
+    actionBarLockOutlineZY: [
+      [-109, -53.5],
+      [-96.5, -56.5],
+      [-100.0, -71.5],
+      [-109.5, -66.5],
+    ],
+    actionBarLockX: [8.0, 15.8],
+    safety: { z: -164.0, y: -66.5, r: 3.9, x0: -9.6, x1: 9.6 },
+    safetyBand: { z: -164.0, y: -66.5, r: 4.1, x0: 7.4, x1: 9.2 },
+  },
+
+  forend: {
+    axisY: -35.0,
+    innerR: 17.8,
+    outerFacets: 7,
+    innerFacets: 4,
+    zStart: 58,
+    zEnd: 252,
+    outerR: 31.2,
+    topY: -16.4,
+    endOuterR: 25.4,
+    endTopY: -21.0,
+    grooveCount: 6,
+    grooveFirstZ: 84,
+    groovePitch: 25.0,
+    grooveHalfWidth: 5.2,
+    grooveDepth: 4.5,
+    tubeNut: { axisY: -35.0, z0: 250, z1: 258, r0: 19.2, r1: 18.2 },
+    actionBars: { xInner: 15.4, xOuter: 19.2, y: [-39.6, -30.4], z: [-4, 66], bevel: 0 },
+  },
+
+  stock: {
+    // Coherently thickened buttstock preserving authentic comb/heel drop & grip angle (~41 mm wrist width)
+    stations: [
+      { z: -177, zBotShift: 10.5, yTop: -1.5,  yBot: -53.2,  topW: 14.2, midW: 21.5, upperW: 21.1, lowerW: 21.5, botW: 17.8 },
+      { z: -187, zBotShift: 8.0,  yTop: -11.5, yBot: -59.0,  topW: 13.6, midW: 21.0, upperW: 20.6, lowerW: 21.1, botW: 18.0 },
+      { z: -205, zBotShift: 2.0,  yTop: -25.0, yBot: -87.0,  topW: 12.2, midW: 20.4, upperW: 19.8, lowerW: 20.4, botW: 18.8, bellyFrac: 0.70 },
+      { z: -224, zBotShift: 0.0,  yTop: -26.0, yBot: -118.0, topW: 12.0, midW: 20.8, upperW: 19.6, lowerW: 20.8, botW: 20.2, bellyFrac: 0.78 },
+      { z: -254, zBotShift: -3.0, yTop: -24.5, yBot: -106.5, topW: 11.8, midW: 21.0, upperW: 19.8, lowerW: 20.6, botW: 19.2, bellyFrac: 0.76 },
+      { z: -274, zBotShift: 0.0,  yTop: -24.5, yBot: -108.5, topW: 11.8, midW: 21.8, upperW: 20.6, lowerW: 20.8, botW: 17.2, bellyFrac: 0.62 },
+      { z: -484, zBotShift: 8.0,  yTop: -54.0, yBot: -194.0, topW: 14.0, midW: 26.2, upperW: 24.5, lowerW: 25.5, botW: 19.0, bellyFrac: 0.58 },
+    ],
+    padAssembly: [
+      { z: -484.0, zBotShift: 8, yTop: -54.0, yBot: -194.0, topW: 14.0, midW: 26.2, upperW: 24.5, lowerW: 25.5, botW: 19.0, matKey: 'spacer' },
+      { z: -487.2, zBotShift: 8, yTop: -54.2, yBot: -194.2, topW: 14.0, midW: 26.3, upperW: 24.6, lowerW: 25.6, botW: 19.1, matKey: 'spacer' },
+      { z: -498.5, zBotShift: 8, yTop: -55.1, yBot: -194.0, topW: 12.8, midW: 24.2, upperW: 22.8, lowerW: 23.5, botW: 17.8, matKey: 'rubber', role: 'groove' },
+      { z: -508.5, zBotShift: 8, yTop: -55.6, yBot: -193.8, topW: 13.2, midW: 25.4, upperW: 23.8, lowerW: 24.6, botW: 18.2, matKey: 'rubber', role: 'bevel' },
+      { z: -512.0, zBotShift: 8, yTop: -59.0, yBot: -190.0, topW: 10.8, midW: 21.8, upperW: 20.2, lowerW: 21.0, botW: 15.8, matKey: 'rubber', role: 'bevel' },
+    ],
+    // Flush-fitted angled oval grip cap aligned strictly to the station 3..4 grip bottom slope (-224,-118) -> (-257,-106.5)
+    gripCap: {
+      center: [0, -112.0, -240.5],
+      tangentZY: [-0.9443, 0.3291],
+      normalZY: [-0.3291, -0.9443],
+      halfLen: 15.6,
+      halfWidth: 16.5,
+      spacerThick: 2.2,
+      capThick: 3.6,
+    },
+    rearSwivel: null,
+  },
+};
+
 /** Builds a multi-station angled oval cap (used for the pistol grip cap & spacer). */
 function buildOvalCap(gun, { center, tangentZY, normalZY, halfLen, halfWidth }, stations, defaultMat, partName) {
   const N = 6;
@@ -528,8 +742,10 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
     for (const p of [act.rearPin, act.frontPin]) {
       gun.cylinderX(p.z, p.y, p.x0, p.x1, p.r, 6, pinMat);
     }
-    const r = act.ejectorRivet;
-    gun.cylinderX(r.z, r.y, r.x0, r.x1, r.r, 6, pinMat);
+    if (act.ejectorRivet) {
+      const r = act.ejectorRivet;
+      gun.cylinderX(r.z, r.y, r.x0, r.x1, r.r, 6, pinMat);
+    }
   });
 
   // 8. Trigger plate housing, rear safety shoulder, teardrop guard, curved trigger, action bar lock & safety.
@@ -617,12 +833,14 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
       spec.stock.padAssembly.map((s) => ({ ...s, mat: padMats[s.matKey] })),
       rubber,
     );
-    const rs = spec.stock.rearSwivel;
-    const postLen = rs.postLen ?? 10.0;
-    const embed = rs.embedDepth ?? 2.0;
-    const pinHalf = rs.pinHalfSpan ?? 4.3;
-    gun.cylinderY(0, rs.z, rs.yAttach - postLen, rs.yAttach + embed, rs.postR ?? 3.0, 4, blued);
-    gun.cylinderX(rs.z, rs.yAttach - (rs.pinDrop ?? 7.5), -pinHalf, pinHalf, rs.pinR ?? 1.4, 4, pinMat);
+    if (spec.stock.rearSwivel) {
+      const rs = spec.stock.rearSwivel;
+      const postLen = rs.postLen ?? 10.0;
+      const embed = rs.embedDepth ?? 2.0;
+      const pinHalf = rs.pinHalfSpan ?? 4.3;
+      gun.cylinderY(0, rs.z, rs.yAttach - postLen, rs.yAttach + embed, rs.postR ?? 3.0, 4, blued);
+      gun.cylinderX(rs.z, rs.yAttach - (rs.pinDrop ?? 7.5), -pinHalf, pinHalf, rs.pinR ?? 1.4, 4, pinMat);
+    }
   });
 
   return gun;
@@ -636,7 +854,7 @@ export function holdRem870(opts, gunScale = 1.15, spec = REM870_SPEC) {
     second: scale(spec.leftHandLocalM, gunScale),
     lean: spec.gripLeanDeg,
   };
-  const grip = rightHand('_rem870');
+  const grip = rightHand('_rem870', opts.fist);
   const { rows } = held('_rem870', opts);
   delete ARMS._rem870;
   return { rows, hold: () => carry(build, on1('hand_r'), grip.by, grip.turn) };
@@ -663,6 +881,83 @@ export function rem870Holds(gunScale = 1.15, spec = REM870_SPEC) {
       left: { fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], shift: [0, 0, -0.010], off: 0.074, far: 0.092, curl: [70, 60], elbow: [0.35, -1, 0] },
     }, gunScale, spec),
   };
+}
+
+/** Controlled 2x2 study holds: matched stance intent across all 4 cells, tuning only palm seating & index pose. */
+export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', gunScale = 1.0 } = {}) {
+  const refined = handStyle === 'refined';
+  const bladed = { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] };
+  return {
+    'rem870, low': holdRem870({
+      clip: 'Idle_Loop',
+      bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] },
+      at: [-0.170, 1.135, 0.245],
+      aim: [15, 60, 0],
+      elbow: [-1, -0.2, -0.8],
+      ...(refined && { fist: [0.084, 0.036, 0], index: [3, 3, -36] }),
+      left: {
+        fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5],
+        shift: [0, 0, 0.015], off: refined ? 0.050 : 0.074, far: 0.092, curl: [70, 60], elbow: [0.8, -1, 0],
+      },
+    }, gunScale, spec),
+    'rem870, aimed': holdRem870({
+      clip: 'Idle_Loop',
+      bends: bladed,
+      at: [-0.116, 1.442, 0.305],
+      aim: [0, 0, 0],
+      elbow: [-0.85, -0.95, -0.20],
+      ...(refined && { fist: [0.084, 0.041, 0], index: [82, 94, -12] }),
+      left: {
+        fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5],
+        shift: [0, 0, -0.010], off: refined ? 0.056 : 0.074, far: 0.092, curl: [70, 60], elbow: [0.35, -1, 0],
+      },
+    }, gunScale, spec),
+  };
+}
+
+/** Compact 2-gun vertical comparison wall: Row 1 (top) 1:1 REM870_SPEC vs Row 2 (bottom) REM870_STYLIZED_SPEC at 1.0x. */
+export function rem870CompareBench() {
+  seed('rem870-compare-bench');
+  const plank = stuff(0x909082, { shift: 0.08, dirt: 0x7c7666, soiled: (at) => (at[1] < 0.72 ? 0.65 : 0) });
+  const post = stuff(0x5a4938, { shift: 0.12 });
+  const benchTop = stuff(0x7c684d, { shift: 0.10 });
+  const peg = stuff(0x36302a, { shift: 0.08 });
+
+  // Timber backboard (6 horizontal planks, 1.64 m wide, y = 0.74..2.12 m)
+  const rows = 6, low = 0.74, high = 0.23;
+  for (let i = 0; i < rows; i++) {
+    const y = low + (i + 0.5) * high;
+    hull(moved(block([0, 0, 0], [0.82, high / 2 - 0.004, 0.018]), [0, y, -0.022], [0, 0, 0.2 * (i % 2 ? 1 : -1)]), STATIC, plank);
+  }
+  for (const x of [-0.66, 0, 0.66]) hull(block([x, 1.06, -0.075], [0.045, 1.06, 0.038]), STATIC, post);
+  hull(block([0, 0.72, 0.16], [0.86, 0.030, 0.22]), STATIC, benchTop);
+  for (const x of [-0.70, 0.70]) for (const z of [0.02, 0.30]) hull(block([x, 0.35, z], [0.038, 0.36, 0.038]), STATIC, post);
+
+  const gunScale = 1.0;
+  // Exact underside pegs (stock belly at z = -360 mm, exposed mag tube bottom flat at z = +268 mm)
+  const [, gy1, gz1] = REM870_SPEC.gripOriginMm;
+  const specPegs = [
+    [(-360 - gz1) * 0.001 * gunScale, (-125.77 - gy1) * 0.001 * gunScale],
+    [(268 - gz1) * 0.001 * gunScale, (-39.38 - gy1) * 0.001 * gunScale],
+  ];
+  const [, gy2, gz2] = REM870_STYLIZED_SPEC.gripOriginMm;
+  const stylizedPegs = [
+    [(-360 - gz2) * 0.001 * gunScale, (-144.90 - gy2) * 0.001 * gunScale],
+    [(268 - gz2) * 0.001 * gunScale, (-50.34 - gy2) * 0.001 * gunScale],
+  ];
+
+  const hang = (build, gx, gy, localPegs) => {
+    carry(build, STATIC, [gx, gy, 0.052], [0, 90, 0]);
+    for (const [lz, ly] of localPegs) {
+      hull(block([gx + lz, gy + ly - 0.009, 0.036], [0.009, 0.009, 0.048]), STATIC, peg);
+    }
+  };
+
+  // Both guns centered horizontally at gx = -0.183 (OAL 978 mm spanning x = [-0.489, +0.489])
+  hang(() => buildRem870({ scale: gunScale, spec: REM870_SPEC }), -0.183, 1.66, specPegs);
+  hang(() => buildRem870({ scale: gunScale, spec: REM870_STYLIZED_SPEC }), -0.183, 1.26, stylizedPegs);
+
+  return finish({ height: -0.01, reach: 0.16 });
 }
 
 /** Wooden gunsmith display wall & bench showing Classic Walnut R/L, Police Tactical +2, and old arms.mjs shotgun. */
@@ -779,6 +1074,13 @@ export function rem870() {
   models['rem870 tactical'] = tacMesh;
   show.push([tacMesh, 0, 11.0, 0, 90, 1.0]);
   logBlueprintTelemetry('rem870-tactical', tacGun, tacMesh);
+
+  // Index 6: Standalone 1:1-length Stylized-Authentic Remington 870
+  const styGun = buildRem870({ scale: 1.0, spec: REM870_STYLIZED_SPEC });
+  const styMesh = finish({ height: -0.01, reach: 0.10, dark: 0.48, floor: false });
+  models['rem870 stylized'] = styMesh;
+  show.push([styMesh, 0, 12.8, 0, 90, 1.0]);
+  logBlueprintTelemetry('rem870-stylized', styGun, styMesh);
 
   return { models, show };
 }

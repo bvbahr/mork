@@ -6,7 +6,9 @@ import { STATIC, block, finish, hull, pose, poses, seed, stance, stuff } from '.
 import { survivorFacet } from './people.mjs';
 import * as clothes from './gear.mjs';
 import { holds, rack } from './arms.mjs';
-import { rem870Bench, rem870Holds } from './rem870.mjs';
+import {
+  REM870_SPEC, REM870_STYLIZED_SPEC, rem870Bench, rem870CompareBench, rem870Holds, rem870MatrixHolds,
+} from './rem870.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -116,14 +118,45 @@ const SCENES = {
       [...holdOne(clothes.soldier, 'rem870, aimed'), 4.0, 13.9, 44],
     ];
   },
+  /** Controlled 2x2 study (default vs refined hands x 1:1 vs stylized Remington 870 at 1.0x length). */
+  'rem870-matrix'() {
+    const cells = [
+      { handStyle: 'default', spec: REM870_SPEC },
+      { handStyle: 'refined', spec: REM870_SPEC },
+      { handStyle: 'default', spec: REM870_STYLIZED_SPEC },
+      { handStyle: 'refined', spec: REM870_STYLIZED_SPEC },
+    ];
+    const soldierX = [-4.5, -1.5, 1.5, 4.5];
+    const farmerX = [10.5, 13.5, 16.5, 19.5];
+    const placed = [
+      unlit(),
+      [rem870CompareBench(), 0, -9.5, 14.0, 0],
+    ];
+    const built = cells.map(({ handStyle, spec }) => ({
+      handStyle,
+      holds: rem870MatrixHolds({ spec, handStyle, gunScale: 1.0 }),
+    }));
+    built.forEach(({ handStyle, holds: h }, i) => {
+      const { rows, hold } = h['rem870, aimed'];
+      const at = stance(rows);
+      placed.push([clothes.soldier([rows], { torch: false, hold, handStyle }), at, soldierX[i], 14.0, 44]);
+    });
+    built.forEach(({ handStyle, holds: h }, i) => {
+      const { rows, hold } = h['rem870, low'];
+      const at = stance(rows);
+      placed.push([clothes.farmHand([rows], { torch: false, hold, handStyle }), at, farmerX[i], 14.0, 34]);
+    });
+    return placed;
+  },
 };
 
 /** A scene by its name; a name ending in `-night` is the scene with its lamps and windows lit. */
 export function yard(name) {
   stance(pose('Idle_Loop', 0));
-  const [scene, night] = name.split('-');
+  const night = name.endsWith('-night');
+  const scene = night ? name.slice(0, -6) : name;
   const c = Math.cos(YAW * Math.PI / 180), s = Math.sin(YAW * Math.PI / 180);
-  const show = SCENES[scene]({ night: night !== undefined })
+  const show = SCENES[scene]({ night })
     .map(([mesh, at, right, ahead, yaw = 0, lift = 0, floor]) => [mesh, at, MIDDLE[0] + c * right + s * ahead, MIDDLE[1] - s * right + c * ahead, YAW + yaw, lift, floor]);
   return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show };
 }
