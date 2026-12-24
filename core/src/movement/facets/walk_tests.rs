@@ -395,7 +395,7 @@ fn holds_the_limit(
         way += by[0].abs() + by[2].abs();
     }
     // A unit for each part that rose, for the rounding of its two ends.
-    let slack = lifts.len() as f64;
+    let slack = lifts.iter().filter(|(from, to)| to[1] > from[1]).count() as f64;
     assert!(gained <= slope * way + slack, "{said} gained {gained} over a way of {way}");
     // The most a stretch that ends here is over the limit, carried on from the parts before.
     let mut over = 0.0_f64;
@@ -531,10 +531,19 @@ impl Watch for Ends {
     }
 }
 
-/// Starts straight walks of 4 s over an untouched patch without a jump, and says of each that stood for 0.7 s, for
-/// every tick of that time, the facets it touched where it stood and those that ended its legs. The starts are in the
-/// patch's middle, far enough from its sides for the walk.
-fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<Vec<(ActorState, Vec<[i32; 3]>)>> {
+/// A tick of a walk that made no way.
+struct Slow {
+    state: ActorState,
+    /// The facets it touched where it stood and those that ended its legs.
+    facets: Vec<[i32; 3]>,
+    /// The tick came down onto what bears it. It has no walk of its own: it goes by what the fall before left of the
+    /// speed, which the faces it fell along may have taken, so nothing need have met it.
+    lands: bool,
+}
+
+/// Starts straight walks of 4 s over an untouched patch without a jump, and says of each that stood for 0.7 s every
+/// tick of that time. The starts are in the patch's middle, far enough from its sides for the walk.
+fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<Vec<Slow>> {
     let ground = patch.store(false);
     let [x, y, z] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
     let mut world = World::new(&ground, habitus, 30);
@@ -564,17 +573,12 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
             let next = world.watched(&state, ahead(yaw), &mut ends);
             let [dx, _, dz] = state.position.to(&next.position);
             let [px, _, pz] = metres(&next);
-            // A tick that lands has no walk of its own: it goes by what the fall before left of the speed, which the
-            // faces it fell along may have taken, so nothing need have met it.
             let lands = !state.grounded && next.grounded;
             state = next;
-            if lands {
-                continue;
-            }
             if dx.hypot(dz) < habitus.walk_speed / 300.0 {
                 let mut facets = touching(&mut world.cells, &ground, &habitus, &state);
                 facets.extend(ends.0);
-                slow.push((state, facets));
+                slow.push(Slow { state, facets, lands });
             } else {
                 slow.clear();
             }
@@ -664,7 +668,10 @@ fn a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit() {
     for (name, habitus) in [("player", player()), ("zombie_1", kind("zombie_1"))] {
         let held = held_up(&CALM, habitus, walks, &mut r);
         println!("seed {seed}: {name} held up in {} of {walks}", held.len());
-        for (tick, (state, facets)) in held.iter().flat_map(|walk| walk.iter().enumerate()) {
+        for (tick, Slow { state, facets, lands }) in held.iter().flat_map(|walk| walk.iter().enumerate()) {
+            if *lands {
+                continue;
+            }
             let steep = |&g: &[i32; 3]| !LIMIT.holds(g);
             assert!(facets.iter().any(steep), "{name} stands at {state:?}, slow tick {tick}, with only {facets:?}");
         }
