@@ -8,8 +8,17 @@
 
 use super::{List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
 
-/// How far past its level ground a place's bank is asked, in 256ths: 256 m.
+/// How far past its level ground a place's bank rises gently and how far it is asked, in 256ths: 176 m
+/// and 256 m.
+const PLACE_GENTLE: i64 = 352 * Q;
 const PLACE_REACH: i64 = 512 * Q;
+
+/// What a bank gains over its last stretch, `room` long, of which `more` lies behind: it grows past any
+/// height before the end, so it has met the land there whatever the land. `None` from the end on, where the
+/// bank's owner does nothing.
+fn steepening(more: i64, room: i64) -> Option<i64> {
+    (more < room).then(|| more * more / (32 * Q) * room / (room - more))
+}
 
 /// What a column of the ground has: the height of the natural ground, in 256ths of a voxel.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -67,13 +76,13 @@ impl List {
         for place in &self.places[..self.place_count] {
             let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
             let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
-            if band > PLACE_REACH {
+            let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
                 continue;
-            }
+            };
             // Level where nothing else says so; a settled place keeps a little of its land's shape.
             let slack = if place.crossroads { 0 } else { Q * 3 / 2 };
             // The bank steepens as it goes.
-            banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q), band);
+            banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q) + steeper, band);
             rough = rough.min(64 + band / 128);
         }
         // Over the roads on whose level part the spot lies: their heights, each weighed by how far inside that
@@ -91,13 +100,10 @@ impl List {
             // without bound toward `ROAD_REACH` from the middle, so that it has met any land there. From
             // there on the road does nothing.
             let gentle = kind.cut * Q * 3 / 2;
-            let more = (band - gentle).max(0);
-            let room = ROAD_REACH * Q - core - gentle;
-            if more >= room {
+            let Some(steeper) = steepening((band - gentle).max(0), ROAD_REACH * Q - core - gentle) else {
                 continue;
-            }
-            let climbs = band * 2 / 3 + more * more / (32 * Q) * room / (room - more);
-            banks.hold(near.height, climbs, band);
+            };
+            banks.hold(near.height, band * 2 / 3 + steeper, band);
             // The bumps come back over the length the bank may have, or bank and push together would be too
             // steep to walk.
             rough = rough.min(band * 256 / gentle);

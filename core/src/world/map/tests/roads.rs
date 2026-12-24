@@ -269,6 +269,27 @@ fn level_parts_that_overlap_blend_their_heights() {
     }
 }
 
+/// A crossroads at the world's floor beside land at its roof: as far as 352 voxels its bank is as it was, and
+/// it has met the land well before it does nothing, so that no step is left at that end.
+#[test]
+fn a_place_s_bank_meets_any_land() {
+    let mut map = roaded();
+    let land = i64::from(MAX_Y) - 1;
+    map.countries.truncate(1);
+    map.countries[0].base = land;
+    (map.countries[0].octaves, map.countries[0].push, map.start) = ([0; 4], 0, None);
+    let mut list = List::new();
+    let height = i64::from(MIN_Y) * Q;
+    list.places[0] = ListPlace { at: [1000 * Q as i32; 2], height: height as i32, level_radius: 0, crossroads: true };
+    list.place_count = 1;
+    let ground = |out: i64| list.foot(&map, 5, 1000 + out, 1000).ground;
+    assert_eq!(ground(352), height + (352 / 4) * Q + 352 * 352 * Q / 256);
+    // The nodes on both sides of 512 voxels, and the last before it that the old bank held far below.
+    for out in [480, 508, 512, 516] {
+        assert_eq!(ground(out), land * Q, "{out} out");
+    }
+}
+
 /// The caps of task/map-squares on the work of one square.
 #[test]
 fn a_square_s_work_stays_under_its_caps() {

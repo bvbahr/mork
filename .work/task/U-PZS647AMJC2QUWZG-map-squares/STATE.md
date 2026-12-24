@@ -40,8 +40,6 @@ Out:
 ## Next
 Step 4 of PLAN.md: tunnels. Step 3 is built and not reviewed.
 
-Open: a place's bank is asked 512 voxels past its level ground, where it has risen about 1150 voxels. Content whose land differs from a place's height by more would leave a step there, against DESIGN-map.md's "until it has met any land".
-
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; no test counts lands yet.
 - Countries, places and links (`core/src/world/map/`): over 1000 places of each of seeds 5, 6 and 7, place, height, size and links equal the sketch's with content's odds and the link's own order.
