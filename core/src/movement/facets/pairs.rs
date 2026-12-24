@@ -18,19 +18,26 @@
 //!   body comes to stand, and a climb that tries nothing shorter may stop that far before what refuses it.
 //! - **Before a cube or a cut:** a sweep of that box by as much along x or z, to the side the heading leads, meets
 //!   one. No body may climb it until the step up is built, so it excuses a stop as a steep facet does.
-//! - **Held fast:** from where it stands after the 900 ticks, and not from the mark short of it, that step does not
-//!   get half a metre away within 30 ticks asked straight back, or does not asked to either side.
+//! - **No heading leads away:** asked of every lasting stop, from where its step stands after the 900 ticks and not
+//!   from the mark short of it: at none of 16 headings does that step get half a metre away
+//!   within 30 ticks.
+//! - **Shut in or held fast:** such a body is held fast where a box led out from it gets half a metre away, and shut
+//!   in where none does. The box is smaller than the body by a grid step on every side, goes over a grid of 1/64 m,
+//!   drops to the floor at every place, rises to the next by no more than the limit's slope allows, and is asked with
+//!   the ground's overlap and not with the step, so that the step's own faults do not hide a way.
 
 #![allow(clippy::cast_precision_loss, reason = "places on a patch a few tens of metres wide")]
 
+use super::Mark;
 use super::patches::{CALM, Patch, ROUGH, Store};
-use super::reach::PART;
+use super::reach::{PART, PROBE};
 use super::tests::Rng;
-use super::walk_tests::{LIMIT, kind, player, position, touching};
+use super::walk_tests::{LIMIT, kind, lie, player, position, touching, under};
 use super::*;
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
 use crate::movement::{ActorState, MoveInput};
+use std::collections::BTreeSet;
 
 const HZ: u32 = 30;
 const WALKS: u32 = 400;
@@ -40,6 +47,10 @@ const STOPPED: usize = 21;
 const CARRIED: usize = 900;
 const ON: f64 = 0.25;
 const AWAY: f64 = 0.5;
+/// The headings a body that stands for good is asked: every 4096th part of a turn's 65536, from the walk's own.
+const HEADINGS: u16 = 16;
+/// How far up and down of a body its box is led.
+const LED: i32 = 3 * METRE;
 /// Into how many of the shortest length a climb tries its first one goes, today's step and the step's.
 const SHORTEST: [i64; 2] = [8, 8];
 
@@ -67,7 +78,8 @@ struct Row {
     for_good: [u32; 2],
     walled: [u32; 2],
     not_beside: [u32; 2],
-    fast: [u32; 2],
+    shut_in: [u32; 2],
+    held_fast: [u32; 2],
 }
 
 impl Row {
@@ -85,14 +97,16 @@ impl Row {
         both(&mut self.for_good, other.for_good);
         both(&mut self.walled, other.walled);
         both(&mut self.not_beside, other.not_beside);
-        both(&mut self.fast, other.fast);
+        both(&mut self.shut_in, other.shut_in);
+        both(&mut self.held_fast, other.held_fast);
     }
 
     fn said(&self) -> String {
         format!(
             "{} walks, {} apart; way {:.0} / {:.0} m, half a metre or more further {}, behind {}; held up {:?}, only \
              in the step's {}; stops {:?}, lasting {:?}; for good where the other gets on {:?}, of those before a cube \
-             or cut alone {:?}, before neither that nor a steep facet {:?}, held fast {:?}",
+             or cut alone {:?}, before neither that nor a steep facet {:?}; of every lasting stop no heading leads away \
+             from, shut in {:?}, held fast {:?}",
             self.walks,
             self.apart,
             self.way[0],
@@ -106,7 +120,8 @@ impl Row {
             self.for_good,
             self.walled,
             self.not_beside,
-            self.fast,
+            self.shut_in,
+            self.held_fast,
         )
     }
 }
@@ -192,6 +207,58 @@ impl Course<'_> {
         })
     }
 
+    /// Whether any of the headings leads away from `from`, straight back asked first.
+    fn led_away(&mut self, by: By, from: &ActorState, input: MoveInput) -> bool {
+        let apart = u16::MAX / HEADINGS + 1;
+        (0..HEADINGS).any(|n| self.gets_away(by, from, input, 32_768_u16.wrapping_add(n * apart)))
+    }
+
+    /// Whether a box a grid step smaller than the body, led out from where the body is, gets half a metre away.
+    #[allow(clippy::cast_possible_truncation, reason = "within a chunk")]
+    fn box_gets_out(&mut self, from: &ActorState) -> bool {
+        let feet = from.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
+        let body = BodyBox::new(self.habitus.radius, self.habitus.height);
+        let small = BodyBox { radius: body.radius - PROBE, height: body.height - 2 * PROBE };
+        let [x, y, z] = from.position.chunk;
+        let away = METRE / 2;
+        let mut bounds = body.at(feet);
+        let side = away + 2 * PROBE;
+        bounds.low = [bounds.low[0] - side, bounds.low[1] - LED, bounds.low[2] - side];
+        bounds.high = [bounds.high[0] + side, bounds.high[1] + LED, bounds.high[2] + side];
+        let origin = crate::world::ChunkPos::new(x, y, z);
+        self.cells.gather(self.ground, origin, &bounds).expect("a few cells");
+        // The floor under the box at `at`, and none where it is below what was gathered.
+        let floor = |cells: &Cells, at: [i32; 3]| {
+            let fallen = cells.sweep(&small.at(at), Axis::Y, bounds.low[1] - at[1]);
+            (at[1] + fallen.moved > bounds.low[1]).then_some(at[1] + fallen.moved)
+        };
+        let rise = i32::try_from((i64::from(PROBE) * LIMIT.tangent()) >> 16).expect("under two steps");
+        let nodes = i64::from(away / PROBE);
+        let Some(start) = floor(&self.cells, feet) else { return true };
+        // Floors within a few units of one another are one place.
+        let mut seen = BTreeSet::from([(0, 0, start >> 4)]);
+        let mut open = vec![(0, 0, start)];
+        while let Some((i, k, y)) = open.pop() {
+            for (i, k) in [(i + 1, k), (i - 1, k), (i, k + 1), (i, k - 1)] {
+                for lift in [rise, rise * 3 / 4, rise / 2, rise / 4, 0] {
+                    let at = [feet[0] + i * PROBE, y + lift, feet[2] + k * PROBE];
+                    if self.cells.overlaps(&small.at(at)) {
+                        continue;
+                    }
+                    if i64::from(i).pow(2) + i64::from(k).pow(2) >= nodes * nodes {
+                        return true;
+                    }
+                    if let Some(down) = floor(&self.cells, at)
+                        && seen.insert((i, k, down >> 4))
+                    {
+                        open.push((i, k, down));
+                    }
+                }
+            }
+        }
+        false
+    }
+
     /// One walk from `from`, which has come to stand, both ways.
     fn pair(&mut self, from: &ActorState, input: MoveInput, row: &mut Row, name: &str) {
         let walks = BOTH.map(|by| self.walk(by, from, input, TICKS));
@@ -214,7 +281,24 @@ impl Course<'_> {
             let Some(end) = self.stays(by, &there, input) else { continue };
             row.lasting[v] += 1;
             let other = BOTH[1 - v];
-            if self.stays(other, &there, input).is_some() {
+            let for_good = self.stays(other, &there, input).is_none();
+            let whose = if by == By::Today { "today's" } else { "the step's" };
+            if !self.led_away(by, &end, input) {
+                let out = self.box_gets_out(&end);
+                row.held_fast[v] += u32::from(out);
+                row.shut_in[v] += u32::from(!out);
+                println!(
+                    "  {}, {whose}: {name}: from {:?} {:?} yaw {} to {:?} {:?}; for good where the other gets on \
+                     {for_good}",
+                    if out { "held fast" } else { "shut in" },
+                    there.position.chunk,
+                    there.position.offset,
+                    input.yaw,
+                    end.position.chunk,
+                    end.position.offset,
+                );
+            }
+            if !for_good {
                 continue;
             }
             row.for_good[v] += 1;
@@ -227,13 +311,9 @@ impl Course<'_> {
             let walled = self.walled(&end, input, near);
             row.walled[v] += u32::from(walled && !beside);
             row.not_beside[v] += u32::from(!(beside || walled));
-            let back = self.gets_away(by, &end, input, 32_768);
-            let aside = [16_384, 49_152].into_iter().any(|turn| self.gets_away(by, &end, input, turn));
-            row.fast[v] += u32::from(!(back && aside));
             println!(
-                "  for good, {}: {name}: {:?} {:?} grounded {} yaw {}; parted at tick {apart:?}, stopped at {mark}; \
-                 beside a steep facet {beside}, a cube or cut {walled}, away back {back}, aside {aside} from {:?} {:?}",
-                if by == By::Today { "today's" } else { "the step's" },
+                "  for good, {whose}: {name}: {:?} {:?} grounded {} yaw {}; parted at tick {apart:?}, stopped at \
+                 {mark}; beside a steep facet {beside}, a cube or cut {walled}, ends {:?} {:?}",
                 there.position.chunk,
                 there.position.offset,
                 there.grounded,
@@ -301,6 +381,62 @@ fn rows(seed: u64) -> Vec<(String, Row)> {
         }
     }
     out
+}
+
+/// The step's answers for a player's body of `radius` let down at `from`: whether a heading leads it away, and
+/// whether its box gets out.
+fn asked(ground: &Store, radius: f32, from: [f32; 3]) -> (bool, bool) {
+    let mut habitus = player();
+    habitus.radius = radius;
+    let mut course = Course {
+        ground,
+        habitus,
+        reach: Reach::of(&habitus, HZ, LIMIT),
+        cells: Box::new(Cells::new(LIMIT)),
+        patch: [0.0; 2],
+    };
+    let state = lie(ground, &habitus, from);
+    let input = MoveInput { forward: 127, ..MoveInput::neutral() };
+    (course.led_away(By::Step, &state, input), course.box_gets_out(&state))
+}
+
+/// Cubes to 4 m, but where `open` says otherwise of a voxel.
+fn cubes(open: impl Fn([i32; 3]) -> bool) -> Store {
+    let mut ground = under(|_, _| -100.0);
+    for y in 4..12 {
+        for z in 0..24 {
+            for x in 0..24 {
+                if !open([x, y, z]) {
+                    ground.set_mark([x, y, z], Some(Mark::Whole));
+                }
+            }
+        }
+    }
+    ground
+}
+
+#[test]
+fn a_body_in_a_pit_is_shut_in() {
+    // A hole two voxels by two and two deep.
+    let ground = cubes(|[x, y, z]| y >= 8 || (y >= 6 && (10..12).contains(&x) && (10..12).contains(&z)));
+    assert_eq!(asked(&ground, player().radius, [5.5, 3.5, 5.5]), (false, false));
+}
+
+#[test]
+fn a_body_beside_a_way_only_a_smaller_box_takes_is_told_from_one_shut_in() {
+    // A walled room three voxels wide with a door two voxels wide, and a body a 64th of a metre wider than the door.
+    let ground = cubes(|[x, y, z]| {
+        let room = (9..12).contains(&x) && (9..12).contains(&z);
+        let door = (9..11).contains(&x) && (12..16).contains(&z);
+        y >= 12 || (y >= 8 && (room || door))
+    });
+    assert_eq!(asked(&ground, 0.5 + 1.0 / 128.0, [5.25, 4.5, 5.25]), (false, true));
+}
+
+#[test]
+fn a_body_on_open_ground_is_led_away_and_so_is_its_box() {
+    let ground = cubes(|[_, y, _]| y >= 8);
+    assert_eq!(asked(&ground, player().radius, [5.5, 4.5, 5.5]), (true, true));
 }
 
 #[test]
