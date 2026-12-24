@@ -135,7 +135,7 @@ fn open_world(folder: &std::path::Path, options: &crate::ServerOptions, spawns: 
     let block = Block::from_world(options, &[], spawns, store, (!file.created).then_some(&file.image)).expect("block");
     let mut arena = Arena::on(options, block);
     if file.created {
-        arena.lay_floor();
+        arena.edit_floor();
     }
     (file, arena)
 }

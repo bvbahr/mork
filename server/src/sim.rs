@@ -2363,7 +2363,8 @@ mod tests {
     use mork_core::protocol::INCARNATIONS;
     use mork_core::world::block::AIR;
     use mork_core::world::block::Facing;
-    use mork_core::world::coords::MAX_Y;
+    use mork_core::world::coords::{MAX_Y, SHIFT};
+    use mork_core::world::store::{SavedChunk, generated_chunk};
     use mork_core::world::worldgen::plot_building;
 
     use super::*;
@@ -3562,14 +3563,83 @@ mod tests {
 
         /// Lays a flat stone floor at `floor_y` and clears the air above it across a 33x33 voxel area.
         pub(super) fn lay_floor(&mut self) {
-            let (cx, cz) = self.centre;
-            for dz in -16..=16 {
-                for dx in -16..=16 {
-                    let _ = self.sim.edit(VoxelPos::new(cx + dx, self.floor_y, cz + dz), block("stone"), &self.shared);
-                    for dy in 1..=8 {
-                        let _ = self.sim.edit(VoxelPos::new(cx + dx, self.floor_y + dy, cz + dz), AIR, &self.shared);
+            self.lay_floor_as(true);
+        }
+
+        /// `lay_floor` by edits alone, for a world that is saved.
+        pub(super) fn edit_floor(&mut self) {
+            self.lay_floor_as(false);
+        }
+
+        fn lay_floor_as(&mut self, restores: bool) {
+            let stone = block("stone");
+            let floor = |height| if height == 0 { stone } else { AIR };
+            self.lay_as([-16, 0, -16], [16, 8, 16], floor, restores);
+        }
+
+        /// Fills the box of voxels from `low` to `high`, each counted from the arena's centre column and its floor,
+        /// with the block `id` chooses for each height over the floor. An edit hashes its whole chunk, too dear for
+        /// a wide floor, so before the first tick, when no one has seen the ground, a column of chunks that neither
+        /// an edit nor the sky has a record of goes into the store as whole chunks, as a load's does. Those are not
+        /// captured by a save.
+        pub(super) fn lay(&mut self, low: [i32; 3], high: [i32; 3], id: impl Fn(i32) -> MorkBlockId) {
+            self.lay_as(low, high, id, true);
+        }
+
+        fn lay_as(&mut self, low: [i32; 3], high: [i32; 3], id: impl Fn(i32) -> MorkBlockId, restores: bool) {
+            let ((x, z), floor) = (self.centre, self.floor_y);
+            let low = VoxelPos::new(x + low[0], floor + low[1], z + low[2]);
+            let high = VoxelPos::new(x + high[0], floor + high[1], z + high[2]);
+            let (first, last) = (low.chunk(), high.chunk());
+            for chunk_x in first.x..=last.x {
+                for chunk_z in first.z..=last.z {
+                    let chunks = (first.y..=last.y).map(|chunk_y| ChunkPos::new(chunk_x, chunk_y, chunk_z));
+                    let column = ColumnPos::new(chunk_x, chunk_z);
+                    let whole = restores
+                        && self.sim.ran == 0
+                        && self.sim.sky.heights(column).is_none()
+                        && chunks.clone().all(|chunk| self.sim.store.edited_state(chunk).is_none());
+                    for chunk in chunks {
+                        self.lay_chunk(chunk, [low, high], &id, whole);
+                    }
+                    if whole {
+                        self.sim.sky.restore_column(column, &self.sim.store);
                     }
                 }
+            }
+        }
+
+        /// The part of `lay`'s box in `chunk`, as a whole chunk or an edit a voxel.
+        fn lay_chunk(
+            &mut self,
+            chunk: ChunkPos,
+            [low, high]: [VoxelPos; 2],
+            id: &impl Fn(i32) -> MorkBlockId,
+            whole: bool,
+        ) {
+            let store = &self.sim.store;
+            let mut saved = whole.then(|| {
+                let blocks = generated_chunk(store.worldgen(), store.terrain_seed(), chunk);
+                (blocks.clone(), SavedChunk { pos: chunk, version: 1, blocks })
+            });
+            let span = |low: i32, high: i32, chunk: i32| low.max(chunk << SHIFT)..=high.min(((chunk + 1) << SHIFT) - 1);
+            for x in span(low.x, high.x, chunk.x) {
+                for y in span(low.y, high.y, chunk.y) {
+                    for z in span(low.z, high.z, chunk.z) {
+                        let (at, block) = (VoxelPos::new(x, y, z), id(y - self.floor_y));
+                        if let Some((_, saved)) = &mut saved {
+                            saved.blocks[at.index()] = Voxel::new(block, PLAYER_WORK).expect("a block of the palette");
+                        } else {
+                            let _ = self.sim.edit(at, block, &self.shared);
+                        }
+                    }
+                }
+            }
+            // As with edits, a chunk that the box leaves as generated takes no room in the store.
+            if let Some((generated, saved)) = saved
+                && saved.blocks != generated
+            {
+                self.sim.store.restore(&saved).expect("room for the arena's ground");
             }
         }
 

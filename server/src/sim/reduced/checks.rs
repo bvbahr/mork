@@ -4,10 +4,7 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkClimbing, SightContent};
 use mork_core::movement::{ActorState, MorkMovementMode};
 use mork_core::world::block::{AIR, MorkBlockId};
-use mork_core::world::coords::{SHIFT, VOXEL_METRES};
-use mork_core::world::store::{SavedChunk, generated_chunk};
-use mork_core::world::voxel::{PLAYER_WORK, Voxel};
-use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_core::world::coords::VOXEL_METRES;
 
 use super::tests::{HUNTER, LANDS_WITHIN, WIDE, crowded, in_the_air, state, tier_of};
 use super::{ASK_AGAIN_TICKS, SERVE_READS, TICK_READS};
@@ -25,66 +22,7 @@ fn visited(mut arena: Arena) -> (Arena, ActorHandle) {
 
 /// Fills the box of voxels from `low` to `high`, each counted from the arena's centre column and its floor.
 pub(super) fn fill(arena: &mut Arena, low: [i32; 3], high: [i32; 3], id: MorkBlockId) {
-    lay(arena, low, high, |_| id);
-}
-
-/// `fill` with the block of each height over the floor chosen by `id`. An edit hashes its whole chunk, too dear for a
-/// wide floor, so before the first tick, when no one has seen the ground, a column of chunks that neither an edit nor
-/// the sky has a record of goes into the store as whole chunks, as a load's does. Those are not captured by a save.
-pub(super) fn lay(arena: &mut Arena, low: [i32; 3], high: [i32; 3], id: impl Fn(i32) -> MorkBlockId) {
-    let ((x, z), floor) = (arena.centre, arena.floor_y);
-    let low = VoxelPos::new(x + low[0], floor + low[1], z + low[2]);
-    let high = VoxelPos::new(x + high[0], floor + high[1], z + high[2]);
-    let (first, last) = (low.chunk(), high.chunk());
-    for chunk_x in first.x..=last.x {
-        for chunk_z in first.z..=last.z {
-            let chunks = (first.y..=last.y).map(|chunk_y| ChunkPos::new(chunk_x, chunk_y, chunk_z));
-            let column = ColumnPos::new(chunk_x, chunk_z);
-            let whole = arena.sim.ran == 0
-                && arena.sim.sky.heights(column).is_none()
-                && chunks.clone().all(|chunk| arena.sim.store.edited_state(chunk).is_none());
-            for chunk in chunks {
-                lay_chunk(arena, chunk, [low, high], &id, whole);
-            }
-            if whole {
-                arena.sim.sky.restore_column(column, &arena.sim.store);
-            }
-        }
-    }
-}
-
-/// The part of `lay`'s box in `chunk`, as a whole chunk or an edit a voxel.
-fn lay_chunk(
-    arena: &mut Arena,
-    chunk: ChunkPos,
-    [low, high]: [VoxelPos; 2],
-    id: &impl Fn(i32) -> MorkBlockId,
-    whole: bool,
-) {
-    let store = &arena.sim.store;
-    let mut saved = whole.then(|| {
-        let blocks = generated_chunk(store.worldgen(), store.terrain_seed(), chunk);
-        (blocks.clone(), SavedChunk { pos: chunk, version: 1, blocks })
-    });
-    let span = |low: i32, high: i32, chunk: i32| low.max(chunk << SHIFT)..=high.min(((chunk + 1) << SHIFT) - 1);
-    for x in span(low.x, high.x, chunk.x) {
-        for y in span(low.y, high.y, chunk.y) {
-            for z in span(low.z, high.z, chunk.z) {
-                let (at, block) = (VoxelPos::new(x, y, z), id(y - arena.floor_y));
-                if let Some((_, saved)) = &mut saved {
-                    saved.blocks[at.index()] = Voxel::new(block, PLAYER_WORK).expect("a block of the palette");
-                } else {
-                    let _ = arena.sim.edit(at, block, &arena.shared);
-                }
-            }
-        }
-    }
-    // As with edits, a chunk that the box leaves as generated takes no room in the store.
-    if let Some((generated, saved)) = saved
-        && saved.blocks != generated
-    {
-        arena.sim.store.restore(&saved).expect("room for the arena's ground");
-    }
+    arena.lay(low, high, |_| id);
 }
 
 pub(super) fn voxels(count: i32) -> f32 {

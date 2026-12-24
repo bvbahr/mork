@@ -7,7 +7,7 @@ use mork_core::movement::{ActorState, overlaps_solid, rests_on};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 
-use super::checks::{fill, lay, voxels};
+use super::checks::{fill, voxels};
 use super::tests::{HUNTER, WIDE, World, fall_from, state, tier_of};
 use super::{ASK_AGAIN_TICKS, TICK_READS};
 use crate::actors::ActorHandle;
@@ -33,7 +33,7 @@ fn ladder() -> mork_core::world::block::MorkBlockId {
 /// Lays stone to `FLOOR` voxels about the centre, with air above it.
 fn floored(arena: &mut Arena) {
     let stone = block("stone");
-    lay(arena, [-FLOOR, 0, -FLOOR], [FLOOR, 10, FLOOR], |height| if height == 0 { stone } else { AIR });
+    arena.lay([-FLOOR, 0, -FLOOR], [FLOOR, 10, FLOOR], |height| if height == 0 { stone } else { AIR });
 }
 
 /// A wide floor and no player, so that every mob is the reduced tier's, and the hunter wanders.
