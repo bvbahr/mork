@@ -123,6 +123,12 @@ blocks in the real client, its models on it, and the garage, which loses most. B
   look was given, all 240 frames were timed, each session's own picture shows its walls as it should, and the five
   runs of a side lie together. The combined build's run has to ask for all of that itself: the walls' runs drawn, the
   view whole in every timed frame, the frame count and valid times.
+  *What it showed* (reference machine, a98f237e5, log `look-study/building-blocks-rob1.txt` on the shelf): the finish
+  adds 0.02 to 0.04 ms to terrain's p99 at all four cameras, and no more than the runs differ among themselves to the
+  frame, which stays under 11 ms. The control without walls gives 0.02 to 0.03 too, so nearly all of it is the shader
+  that every face pays. All four conditions held, and each session's view was whole when its timing ended. Mesh jobs
+  differed by no more than the runs do, but for one slow session with the finish. That is a tenth of the 0.2 to 0.4 ms
+  guessed in section 2, on easy ground, with one building of some 1,300 to 1,600 wall faces, no cracks and no crowd.
 
 **For the budget, on the build that has cracks and the planned light**, the light's own trial, with B in it: all its
 scenes, the wall of cracks and the scattered cracks among them, at the measured view; the shipped view is reported.
