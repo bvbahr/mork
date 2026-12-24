@@ -24,7 +24,7 @@ Written and committed (42f7f013) before any of the new step was run. They are en
 
 At twice a limit counts as over it: 2.6 ms stops.
 
-- *1.3 ms:* the tick's budget is 8 ms p99. The newest recorded P256 with its burst stands at 5.31 ms on the performance governor (run 20261223T195613Z-scenario-world), today's step included. Half of the 2.69 ms left is the most the ground may take: bashing, corpses and the wire of the new ground want the rest.
+- *1.3 ms:* the tick's budget is 8 ms p99. The newest recorded P256 with its burst stands at 5.31 ms on the performance governor (run 20261223T195613Z-scenario-world), today's step included. Half of the 2.69 ms left is the most the ground may take: bashing, corpses and the wire of the new ground want the rest. Since then far mobs walk, and P256 stands at 5.57 ms (run 20261223T233831Z-scenario-world), where half of what is left is 1.22. The limit stays as written; step 3 gives its figure against both, and the parent weighs them.
 - *167 µs:* prediction steps again every input the server has not answered, some 12 at 250 ms and 30 Hz, and all of them together may take 2 % of a frame at 120 Hz. The 12 is a choice: at 250 ms the client asks for a lead of eight ticks, and late frames add to it. Replays of 8 and of the most the content allows are reported and judged by nobody.
 - *15 µs:* neither of these two bounds the other. A replay with one step of 30 µs and eleven of 10 passes the second and fails the third.
 
