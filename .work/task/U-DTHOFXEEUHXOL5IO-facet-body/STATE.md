@@ -45,7 +45,7 @@ PLAN.md's step 1: the ground, the exact sweep, and what a sweep costs on the ref
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
-The ground and the sweep are built, their tests hold, and the choices that make a sweep cheaper are used up. **The worst sweep is 0.279 µs, over the bound of 0.19 and clear of the stop at 0.38.** So the parent decided, with the figures (PLAN.md, step 1): on to step 2, once the code's review has read both the code and that decision.
+The ground and the sweep are built, their tests hold, and the choices that make a sweep cheaper are used up. **The worst sweep is 0.279 µs, over the bound of 0.19 and clear of the stop at 0.38.** So the parent decided, with the figures (PLAN.md, step 1): on to step 2. The code's review upheld the distances and found four faults beside them, which are fixed; the reviewer looks at the fixes before step 2 starts. The bench's second timing, one walk a turn, waits for the reference machine (PLAN.md, step 1, says what would disprove the count).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -62,6 +62,8 @@ The cost limits were committed (42f7f013) before the prototype first ran, and th
 | 0210a6a3, a seventh: a gathered cell keeps its ground's planes | 0.200 | 0.268 | 0.206 | 0.279 |
 
 The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,120 sweeps for each of three seeds agree with a plain reference, and each choice's own fault fails that comparison.
+
+**After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. The figures above are from before it, and the sweep has not been timed on the reference machine since.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
