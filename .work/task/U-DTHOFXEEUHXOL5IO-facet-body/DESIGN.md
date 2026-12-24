@@ -286,7 +286,9 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Keep each mixed cell's gradients, and which of its tetrahedra hold ground, from the gathering on | a twentieth of a sweep, the gathering counted | the gathered cells on the stack grow from 2.6 to 6.7 kB | step 1, kept |
 | Make the same at a cell's first use instead | no more than at the gathering: the cells are asked often enough | 7.7 kB | not kept |
 | Bound a tetrahedron's depth before finding it | under a fiftieth of a sweep: finding it costs hardly more | a second statement of the depth | not kept |
-| Propose the tangent's place with a float quotient | a fiftieth on the build host; the reference machine divides whole numbers more slowly | a test that proposes wrong places | not kept; open for the reference machine |
+| Propose the tangent's place with a float quotient | a fiftieth on the reference machine as on the build host | a test that proposes wrong places | not kept |
+| Do not ask again about a place the last tangent already showed clear | nothing on the reference machine | a flag | not kept |
+| Ask the first unit before the whole way, so that one evaluation says both "filled" and "met at once" | a body at rest one evaluation of two | every other tetrahedron one more: a sweep a tenth to a seventh slower | not kept |
 | Go through cells and voxel layers from the near side and stop at a contact | a cell for under a fiftieth of sweeps, a voxel layer for a sixteenth: a sweep is thin along its way | the order that decides between equal faces would have to be kept by other means | not kept |
 | Answer the jump out of the step's own walk | up to half of a hunter's sweeps | the two become one function | first in step 3; not tried |
 | Skip the feeling where the last tick was stopped by the same thing at the same place | much of the tail, which is bodies pressed against something | what stopped it kept with the body, and dropped on an edit | steps 3 and 7; not tried |
