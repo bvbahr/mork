@@ -62,7 +62,7 @@ fn stands(list: &List, map: &Map, seed: u64, building: &LoneBuilding, [low, high
             }
         }
     }
-    for place in &list.places[..list.place_count] {
+    for place in &list.places {
         let middle = place.at.map(|at| voxels(at.into()));
         assert!(off(low, high, middle) > f64::from(place.level_radius), "on a place's level ground: {at}");
     }
@@ -86,7 +86,7 @@ fn stands(list: &List, map: &Map, seed: u64, building: &LoneBuilding, [low, high
 /// A list that holds `road` and nothing else.
 fn alone(road: &LinkRoad) -> List {
     let mut list = List::new();
-    (list.roads[0], list.road_count) = (*road, 1);
+    list.roads.extend([*road]);
     list
 }
 
@@ -127,7 +127,7 @@ fn a_lone_building_keeps_off_what_others_have_and_stands_on_its_ground() {
     for (seed, square) in set {
         let list = built(&mut builder, &map, seed, square);
         let mut before = None;
-        for building in &list.lone[..list.lone_count] {
+        for building in &list.lone {
             let mut sides = sides[usize::from(building.kind)];
             if building.turned {
                 sides.reverse();

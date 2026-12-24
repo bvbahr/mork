@@ -196,7 +196,7 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
     let map = world.map;
     let mut list = *world.list([0, 0]);
     let mut bare = list;
-    bare.place_count = 0;
+    bare.places.truncate(0);
     let [x, z] = (400..SQUARE - 400)
         .step_by(64)
         .flat_map(|x| (400..SQUARE - 400).step_by(64).map(move |z| [x, z]))
@@ -214,7 +214,8 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
         bored: 1,
         ..LinkRoad::NONE
     };
-    (list.roads[0], list.road_count) = (road, 1);
+    list.roads.truncate(0);
+    list.roads.extend([road]);
     let mut survey = Survey::new(&map, 5, [0, 0], &mut asked).expect("places");
     tunnels.load(&mut survey, [[0, 0], [1, 0]]);
     let mut bent = 0;
@@ -302,7 +303,7 @@ fn the_cover_asks_for_a_whole_layer_of_rock_round_the_room() {
 fn a_bore_does_nothing_from_where_its_road_does_nothing() {
     let map = flat(25);
     let mut list = List::new();
-    list.roads[0] = LinkRoad {
+    list.roads.extend([LinkRoad {
         start: [1000 * Q as i32; 2],
         axis: [1024, 0],
         len: 1024 * Q as i32,
@@ -310,8 +311,7 @@ fn a_bore_does_nothing_from_where_its_road_does_nothing() {
         bores: [[0, 16 * 4096], [0; 2], [0; 2], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
-    };
-    list.road_count = 1;
+    }]);
     let depth = |out: i64| list.foot(&map, 5, 1512, 1000 + out).depth(-600) / Q;
     assert_eq!((depth(126), depth(130)), (600, 625));
 }

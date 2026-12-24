@@ -177,8 +177,7 @@ impl List {
     pub fn foot(&self, map: &Map, seed: u64, x: i64, z: i64) -> Foot {
         let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
         debug_assert!(spot.iter().all(|at| (0..=SQUARE * Q).contains(at)), "{x}, {z} is not of {:?}", self.square);
-        let places = self.places[..self.place_count].iter();
-        foot(map, seed, [x, z], spot, places, &self.roads[..self.road_count])
+        foot(map, seed, [x, z], spot, self.places.iter(), &self.roads)
     }
 }
 

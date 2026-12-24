@@ -346,7 +346,7 @@ fn digest(middle: Square) -> u64 {
         let corner = square.map(|n| n * SQUARE);
         let mut nodes: Vec<[i64; 2]> =
             (0..=4).flat_map(|i| (0..=4).map(move |k| [i * SQUARE / 4, k * SQUARE / 4])).collect();
-        for road in &list.roads[..list.road_count] {
+        for road in &list.roads {
             numbers.extend(road.ends.into_iter().chain([road.start, road.axis]).flatten().map(i64::from));
             numbers.extend([road.len, road.stages.into(), road.kind.into(), road.main.into()].map(i64::from));
             numbers.extend(road.side.map(i64::from));
@@ -355,7 +355,7 @@ fn digest(middle: Square) -> u64 {
             let on_it = (0..=road.whole()).step_by(2048).map(|t| roads::middle(road, t).map(|at| at / Q));
             nodes.extend(on_it.filter(|at| at.iter().all(|at| (0..=SQUARE).contains(at))));
         }
-        for place in &list.places[..list.place_count] {
+        for place in &list.places {
             numbers.extend(place.at.into_iter().chain([place.height]).map(i64::from));
             numbers.extend([i64::from(place.level_radius), place.crossroads.into()]);
         }
@@ -366,7 +366,7 @@ fn digest(middle: Square) -> u64 {
             let top = foot.ground.div_euclid(NODE * Q) * NODE;
             numbers.extend((1..=24).map(|down| foot.depth(top - down * NODE)));
         }
-        for building in &list.lone[..list.lone_count] {
+        for building in &list.lone {
             numbers.extend(building.at.map(i64::from).into_iter().chain([building.floor.into()]));
             numbers.extend([building.kind, building.door, building.turned.into()].map(i64::from));
         }

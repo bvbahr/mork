@@ -7,7 +7,7 @@ use super::lone::{LoneBuilding, MAX_LONE};
 use super::road::LinkRoad;
 use super::route::Routing;
 use super::tunnel::Tunnels;
-use super::{Asked, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Square, Survey};
+use super::{Asked, Few, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Square, Survey};
 
 /// The places round a square, its own among them.
 const PLACES: usize = 9;
@@ -44,15 +44,12 @@ impl ListPlace {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct List {
     pub(super) square: Square,
-    pub(super) places: [ListPlace; PLACES],
-    pub(super) place_count: usize,
+    pub(super) places: Few<ListPlace, PLACES>,
     /// The least kind first, and among equals by their places' squares: an order that is the world's, so that
     /// two squares break a tie between equal banks alike.
-    pub(super) roads: [LinkRoad; MAX_NEAR_LINKS],
-    pub(super) road_count: usize,
+    pub(super) roads: Few<LinkRoad, MAX_NEAR_LINKS>,
     /// In the order of their plots, row after row.
-    pub(super) lone: [LoneBuilding; MAX_LONE],
-    pub(super) lone_count: usize,
+    pub(super) lone: Few<LoneBuilding, MAX_LONE>,
 }
 
 /// The most a list takes (task/map-squares).
@@ -62,12 +59,9 @@ impl List {
     pub const fn new() -> Self {
         Self {
             square: [0; 2],
-            places: [ListPlace::NONE; PLACES],
-            place_count: 0,
-            roads: [LinkRoad::NONE; MAX_NEAR_LINKS],
-            road_count: 0,
-            lone: [LoneBuilding::NONE; MAX_LONE],
-            lone_count: 0,
+            places: Few::new(ListPlace::NONE),
+            roads: Few::new(LinkRoad::NONE),
+            lone: Few::new(LoneBuilding::NONE),
         }
     }
 }
@@ -169,24 +163,25 @@ impl Builder {
     /// Fills `list` with what shapes the ground of `square`, and returns the work done.
     pub fn build(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
         let Self { asked, routing, near, tunnels } = self;
-        (list.square, list.place_count, list.road_count, list.lone_count) = (square, 0, 0, 0);
+        list.square = square;
+        list.places.truncate(0);
+        list.roads.truncate(0);
+        list.lone.truncate(0);
         let Some(mut survey) = Survey::new(map, seed, square, asked) else {
             return Counts::NONE;
         };
         survey.near_links(near);
         for ends in near.as_slice() {
             if let Some(road) = survey.lay(routing, tunnels, *ends) {
-                list.roads[list.road_count] = road;
-                list.road_count += 1;
+                list.roads.extend([road]);
             }
         }
-        list.roads[..list.road_count].sort_unstable_by_key(|road| (Reverse(road.kind), road.ends));
+        list.roads.sort_unstable_by_key(|road| (Reverse(road.kind), road.ends));
         let corner = square.map(|n| n * SQUARE);
         let content = map.places.as_ref().expect("a survey is made of a map with places");
         for near in Rect::neighbours(square).squares() {
             let place = survey.place(near);
-            list.places[list.place_count] = ListPlace::of(&place, content, corner);
-            list.place_count += 1;
+            list.places.extend([ListPlace::of(&place, content, corner)]);
         }
         let mut counts = survey.asked.counts;
         list.add_lone(map, seed, &mut counts);

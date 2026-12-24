@@ -90,8 +90,7 @@ impl List {
         for plot in 0..PLOTS * PLOTS {
             let plot = [first[0] + plot % PLOTS, first[1] + plot / PLOTS];
             if let Some(building) = self.lone_of(map, seed, plot, counts) {
-                self.lone[self.lone_count] = building;
-                self.lone_count += 1;
+                self.lone.extend([building]);
             }
         }
     }
@@ -144,13 +143,13 @@ impl List {
     /// side is `long` is off every place's level ground and every road, and off the edge over a mouth.
     pub(super) fn clear(&self, map: &Map, middle: [i64; 2], long: i64) -> bool {
         let spot = middle.map(|at| at * Q);
-        let off_places = self.places[..self.place_count].iter().all(|place| {
+        let off_places = self.places.iter().all(|place| {
             let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
             let keep = (i64::from(place.level_radius) + long) * Q;
             dx * dx + dz * dz > keep * keep
         });
         off_places
-            && self.roads[..self.road_count].iter().all(|road| {
+            && self.roads.iter().all(|road| {
                 road.near(spot).is_none_or(|near| {
                     let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
                     let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;

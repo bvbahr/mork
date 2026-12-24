@@ -17,6 +17,11 @@ impl<T: Copy + Default, const N: usize> Default for Few<T, N> {
 }
 
 impl<T: Copy, const N: usize> Few<T, N> {
+    /// An empty list, `fill` in the room it does not hold.
+    pub(super) const fn new(fill: T) -> Self {
+        Self { items: [fill; N], len: 0 }
+    }
+
     /// Keeps the first `len`, where it holds more.
     pub fn truncate(&mut self, len: usize) {
         self.len = self.len.min(len);

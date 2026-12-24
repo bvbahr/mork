@@ -37,7 +37,7 @@ pub(super) fn built(builder: &mut Builder, map: &Map, seed: u64, square: Square)
 }
 
 pub(super) fn roads(list: &List) -> &[LinkRoad] {
-    &list.roads[..list.road_count]
+    &list.roads
 }
 
 /// Eight ways out from a spot, 123 voxels each.
@@ -137,7 +137,7 @@ fn a_list_holds_all_that_shapes_its_square() {
                 let at = [0, 1].map(|i| (place.at[i] - corner[i]) * Q);
                 if off_square(at) < (content.level_radius(place.kind) + 512) as f64 {
                     let held = |held: &ListPlace| held.at.map(i64::from) == at;
-                    let has = own.places[..own.place_count].iter().any(held);
+                    let has = own.places.iter().any(held);
                     assert!(has, "{:?} lacks the place of {:?}", own.square, list.square);
                 }
             }
@@ -148,8 +148,8 @@ fn a_list_holds_all_that_shapes_its_square() {
         let corner = square.map(|n| n * SQUARE);
         for (i, road) in roads(&own).iter().enumerate() {
             let mut without = own;
-            without.roads.copy_within(i + 1..own.road_count, i);
-            without.road_count -= 1;
+            without.roads.copy_within(i + 1..own.roads.len(), i);
+            without.roads.truncate(own.roads.len() - 1);
             // Far above and below any land, where the least a bank does shows.
             let lifted = [-4000, 4000].map(|lift| {
                 let mut list = own;
@@ -254,18 +254,17 @@ fn level_parts_that_overlap_blend_their_heights() {
     let map = roaded();
     let mut list = List::new();
     let apart = 10 * Q;
-    for (i, (axis, height)) in [([1000, 0], 0), ([1000, 250], apart)].into_iter().enumerate() {
+    for (axis, height) in [([1000, 0], 0), ([1000, 250], apart)] {
         let [x, z] = axis.map(i64::from);
-        list.roads[i] = LinkRoad {
+        list.roads.extend([LinkRoad {
             start: [1000 * Q as i32; 2],
             axis,
             len: ((x * x + z * z) * Q * Q).isqrt() as i32,
             stages: 16,
             height: [height as i32; STATIONS],
             ..LinkRoad::NONE
-        };
+        }]);
     }
-    list.road_count = 2;
     // Across the two, 64 voxels out: the first alone, then both over 10 voxels or so, then the second alone.
     let across: Vec<i64> = (988..=1028).map(|z| list.foot(&map, 5, 1064, z).ground).collect();
     assert_eq!((across[0], across[across.len() - 1]), (0, apart));
@@ -285,8 +284,12 @@ fn a_place_s_bank_meets_any_land() {
     (map.countries[0].octaves, map.countries[0].push, map.start) = ([0; 4], 0, None);
     let mut list = List::new();
     let height = i64::from(MIN_Y) * Q;
-    list.places[0] = ListPlace { at: [1000 * Q as i32; 2], height: height as i32, level_radius: 0, crossroads: true };
-    list.place_count = 1;
+    list.places.extend([ListPlace {
+        at: [1000 * Q as i32; 2],
+        height: height as i32,
+        level_radius: 0,
+        crossroads: true,
+    }]);
     let ground = |out: i64| list.foot(&map, 5, 1000 + out, 1000).ground;
     assert_eq!(ground(352), height + (352 / 4) * Q + 352 * 352 * Q / 256);
     // The nodes on both sides of 512 voxels, and the last before it that the old bank held far below.
@@ -375,7 +378,7 @@ fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list:
     for ((what, cap), count) in CAPS.into_iter().zip(counts.rows()) {
         assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
     }
-    let bores: u32 = list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum();
+    let bores: u32 = list.roads.iter().map(|road| u32::from(road.bored)).sum();
     let others = [
         ("lands", counts.lands(), 251_000),
         ("origins", counts.origins, ORIGINS),
