@@ -355,10 +355,11 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced(
     let routing = SharedContent::load(&mork_test_support::content::compiled("routing")).expect("the routing set loads");
     let routed = &routing.actors().kinds["mork.bestiary:zombie_1"];
     assert_eq!(routed.navigation, navigator.navigation, "both route by the same values");
+    assert_eq!(routed.hunt, navigator.hunt, "both remember as long");
     assert_eq!(
-        KindContent { navigation: None, ..routed.clone() },
+        KindContent { navigation: None, hunt: zombie.hunt, ..routed.clone() },
         *zombie,
-        "the routing set's zombie is the base set's with routes"
+        "the routing set's zombie is the base set's with routes and a shorter memory"
     );
     assert_eq!(routing.actors().navigating_kind().ok(), routing.actors().kind_number("mork.bestiary:zombie_1"));
     // A set that adds a kind that routes and no sizes for it is refused by name.

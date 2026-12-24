@@ -19,6 +19,9 @@ export default change(base, {
           drop_cost: 2,
           squeeze_cells: 2,
         }),
+        // The memory routing's measurements were made with, 150 ticks, by which they judge a heading served in time
+        // and a pursuit lasting.
+        hunt: { give_up_s: 5.0 },
       },
     },
   },
