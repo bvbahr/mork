@@ -347,7 +347,7 @@ fn the_nearest_point_holds_in_the_cover_s_strip() {
 /// What each of `Case::rows` may come to: DESIGN.md's two tables of work in task/map-squares, the places'
 /// row as places.
 const CAPS: [(&str, usize); ROWS] = [
-    ("places", PLACES as usize),
+    ("places", PLACES),
     ("way lands", MAX_NEAR_LINKS * 1692),
     ("cut lands", MAX_NEAR_LINKS * 473 * 3),
     ("wall lands", MAX_NEAR_LINKS * 473 * 2),
