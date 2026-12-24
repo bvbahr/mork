@@ -36,13 +36,19 @@ Out:
 - The horde's lead changes the server's tick and the residency's neighbours on main meanwhile (milestone/horde). This unit adds two calls to the tick and moves nothing.
 
 ## Next
-The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
+Step 1 is built and not yet reviewed. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
+- step 1 is reviewed
 - the lead copies "The parts that left" of PLAN.md to the slice's plan, and opens the departure as a unit of its own
 - the lead mends DESIGN-map.md by the three corrections that DESIGN.md lists under "Now"
-- step 1 is briefed
+- before step 2: a scene with a map and 248 mobs, a load of eight clients, and a way to read the squares out of the recorded ticks
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+Step 1, on 2026-12-24, on the build host under load:
+- the three tests of DESIGN.md, point 5, pass, and each failed on the fault it is there for. They take some 2.2 s one at a time, over the 1.2 s estimated, most of it the eight in the sim
+- the 1722 tests of core, server and content pass, with `mise run check` and `dp check`
+- at 256 actors the table is 131 KB, a slot 12.6 KB and the builder 53 KB
+- not shown: the pace, which is step 2's
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
