@@ -14,6 +14,7 @@ use mork_core::world::table::PosTable;
 pub(crate) const P: u64 = 2;
 pub(crate) const K: u64 = 6;
 /// The most squares that are being built at once: hand-outs lie `P` ticks apart or more.
+#[allow(clippy::cast_possible_truncation, reason = "a handful of ticks")]
 pub(crate) const IN_FLIGHT: usize = K.div_ceil(P) as usize;
 /// The squares a body asks at once: its box is no wider than a square, so it touches two along each axis.
 const CORNERS: usize = 4;

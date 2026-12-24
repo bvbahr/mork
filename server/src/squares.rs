@@ -6,7 +6,9 @@ mod table;
 
 use std::collections::VecDeque;
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[allow(clippy::disallowed_types, reason = "the clock is read for the counts alone")]
+use std::time::Instant;
 
 use mork_core::content::ServerConfig;
 use mork_core::world::map::{Builder, List, Map, Square};
@@ -23,6 +25,7 @@ pub(crate) use table::Held;
 pub(crate) use table::{Asker, IN_FLIGHT, Table, check};
 
 /// What a square's slot carries.
+#[allow(clippy::disallowed_types, reason = "the clock is read for the counts alone")]
 pub(crate) struct Listed {
     square: Square,
     list: List,
@@ -147,6 +150,12 @@ impl Squares {
         }
     }
 
+    /// The next slot handed out and not taken up, without waiting. The queue is free again on return.
+    #[cfg(test)]
+    fn pop(&self) -> Option<usize> {
+        self.queue().pop_front()
+    }
+
     /// Ends the worker's wait, once the server is stopping.
     pub(crate) fn wake(&self) {
         drop(self.queue());
@@ -176,10 +185,7 @@ impl Squares {
         };
         self.lists.with_worker(building, worker, |work| {
             let mut after_tick = || {
-                while let Some(slot) = {
-                    let next = self.queue().pop_front();
-                    next
-                } {
+                while let Some(slot) = self.pop() {
                     work(slot);
                 }
             };

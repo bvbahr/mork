@@ -252,7 +252,7 @@ fn judged(pace: u32, of: &[Timed], [made, behind, chunk_cpu]: [u64; 3]) -> bool 
 /// What a land costs under maps of eight, five and one country, the three in turns, batch by batch.
 fn lands() {
     let eight = Content { countries: &[4], ..Content::PLAIN }.map();
-    let mut one = eight.clone();
+    let mut one = eight;
     one.countries.truncate(1);
     let maps = [("eight equal countries", eight), ("five countries", Content::PLAIN.map()), ("one country", one)];
     assert_eq!(maps.each_ref().map(|(_, map)| map.countries.len()), [8, 5, 1]);

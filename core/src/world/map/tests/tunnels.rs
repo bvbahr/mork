@@ -45,7 +45,7 @@ impl World {
 
     /// The column at `at`, in voxels of the world, as its square's list has it.
     fn foot(&mut self, at: [i64; 2]) -> Foot {
-        let (map, seed) = (self.map.clone(), self.seed);
+        let (map, seed) = (self.map, self.seed);
         self.list(at.map(|at| at.div_euclid(SQUARE))).foot(&map, seed, at[0], at[1])
     }
 
@@ -174,7 +174,7 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
         for road in world.tunnelled(square) {
             let ends = road.ends.map(|end| end.map(i64::from));
             let wide = world.map.roads[usize::from(road.kind)].half_width + BORE_SIDE + 14;
-            let map = world.map.clone();
+            let map = world.map;
             let mut survey = Survey::new(&map, seed, square, &mut asked).expect("places");
             tunnels.load(&mut survey, ends);
             for &bore in &road.bores[..usize::from(road.bored)] {
@@ -193,7 +193,7 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
     // No place's bank reaches the ground over a tunnel of these seeds, so a road is laid through one that
     // does, high enough that its own cover leaves the land as the places have it.
     let mut world = World::new(5);
-    let map = world.map.clone();
+    let map = world.map;
     let mut list = *world.list([0, 0]);
     let mut bare = list;
     bare.place_count = 0;
@@ -232,7 +232,7 @@ fn a_node_beside_a_bore_is_the_same_from_every_square_that_can_ask() {
     let mut nodes = 0;
     for (seed, square) in SET {
         let mut world = World::new(seed);
-        let map = world.map.clone();
+        let map = world.map;
         let corner = square.map(|n| n * SQUARE);
         for road in world.tunnelled(square) {
             for &bore in &road.bores[..usize::from(road.bored)] {
@@ -471,7 +471,7 @@ fn a_tunnel_has_its_ground_to_itself() {
         let corner = square.map(|n| n * SQUARE);
         for road in world.tunnelled(square) {
             let ends = road.ends.map(|end| end.map(i64::from));
-            let map = world.map.clone();
+            let map = world.map;
             let mut survey = Survey::new(&map, seed, square, &mut asked).expect("places");
             let around = Rect::spanning(ends[0], ends[1], 4);
             let links: Vec<[Square; 2]> = around

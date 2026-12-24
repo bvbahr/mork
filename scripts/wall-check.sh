@@ -4,7 +4,8 @@
 # one (`Instant::now`, `.elapsed()`, `.duration_since(`, `SystemTime`, `clock::now_ns`, a sleep or a
 # timeout of any kind, and in the C tests `now_ms` and `sleep_ms`); a wall statistic is a field the
 # server or the network keeps in wall time (`.busy_wall`, `.lateness`, `.uptime`, `.age`,
-# `.load_overruns`, `.missed_ticks`) or a rate over one (`sent_kbit_per_s…`).
+# `.load_overruns`, `.square_overruns`, `.square_overrun_longest`, `.missed_ticks`) or a rate over one
+# (`sent_kbit_per_s…`).
 #
 # Test code is every tracked file under a `tests/` folder, the client's C test sources, every item
 # of a source file under `#[cfg(test)]` or `#[test]`, and every module test code keeps in a file of
@@ -163,7 +164,7 @@ AWK
 
 windows_file=.config/wall-windows.txt
 reads='Instant::now|\.elapsed\(\)|duration_since\(|SystemTime|now_ns\(|sleep(_until)?\(|timeout\(|(now|sleep)_ms\('
-reads+='|\.(busy_wall|lateness|uptime|age|load_overruns|missed_ticks)([^A-Za-z0-9_]|$)|sent_kbit_per_s'
+reads+='|\.(busy_wall|lateness|uptime|age|load_overruns|square_overruns|square_overrun_longest|missed_ticks)([^A-Za-z0-9_]|$)|sent_kbit_per_s'
 rust_marker='// wall: (guard|pace|synthetic|count|measure)'
 c_marker='/\* wall: (guard|pace|report) \*/'
 

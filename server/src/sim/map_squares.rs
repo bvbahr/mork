@@ -32,8 +32,8 @@ type Left = (Vec<crate::squares::Held>, Vec<ActorState>);
 fn run(building: Building, built: &mut BTreeMap<Square, List>) -> (Vec<Left>, ServerStats) {
     let map = costliest::Content::PLAIN.map();
     let mut options = test_options(|content| {
-        content.capacity.players = PLAYERS as u32;
-        content.capacity.actors = (PLAYERS + MOBS + 8) as u32;
+        content.capacity.players = u32::try_from(PLAYERS).expect("small");
+        content.capacity.actors = u32::try_from(PLAYERS + MOBS + 8).expect("small");
         content.world.chunk_loads_per_tick = 1;
     });
     options.map = Some(map);

@@ -232,7 +232,7 @@ impl Draws {
 
 /// Those who stand in the world, wandering over a few squares: they come, go, turn back and jump.
 fn wander(who: &mut BTreeMap<usize, Who>, ways: &mut [[i64; 2]; BODIES], draws: &mut Draws) {
-    for number in 0..BODIES {
+    for (number, way) in ways.iter_mut().enumerate() {
         let anywhere = |draws: &mut Draws| [draws.signed(3 * SIDE), draws.signed(2 * SIDE)];
         let Some(body) = who.get_mut(&number) else {
             if draws.below(20) == 0 {
@@ -248,12 +248,12 @@ fn wander(who: &mut BTreeMap<usize, Who>, ways: &mut [[i64; 2]; BODIES], draws: 
             // Another takes the number on the tick the last one leaves it.
             1 => body.player = !body.player,
             2 => body.at = anywhere(draws),
-            3..40 => ways[number] = [draws.signed(48), draws.signed(48)],
-            40..80 => ways[number] = ways[number].map(|way| -way),
+            3..40 => *way = [draws.signed(48), draws.signed(48)],
+            40..80 => *way = way.map(|step| -step),
             _ => {}
         }
-        for axis in 0..2 {
-            body.at[axis] = (body.at[axis] + ways[number][axis]).clamp(-3 * SIDE, 3 * SIDE);
+        for (at, step) in body.at.iter_mut().zip(way) {
+            *at = (*at + *step).clamp(-3 * SIDE, 3 * SIDE);
         }
     }
 }
@@ -318,7 +318,7 @@ fn a_reach_wider_than_the_view_is_asked_for_too() {
 #[test]
 fn the_table_keeps_step_with_a_plain_one_over_every_case() {
     let content = test_options(|content| {
-        content.capacity.actors = BODIES as u32;
+        content.capacity.actors = u32::try_from(BODIES).expect("small");
         content.world.view_distance.horizontal_m = 184;
     })
     .content;

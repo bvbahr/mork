@@ -470,6 +470,24 @@ impl ServerStats {
         Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
     }
 
+    /// The waits for ground and the map's squares, as the stop's lines give them.
+    fn fmt_ground(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(
+            f,
+            "residency: steps stalled {} load overruns {} square overruns {} longest {:.1?}",
+            self.steps_stalled, self.load_overruns, self.square_overruns, self.square_overrun_longest
+        )?;
+        writeln!(
+            f,
+            "squares: made {} unwanted {} waiting {} there {}; a player's longest wait {} ticks",
+            self.squares_made,
+            self.squares_unwanted,
+            self.squares_waiting,
+            self.squares_there,
+            self.square_player_wait_longest
+        )
+    }
+
     /// The mobs' stepping and the actors told, as the stop's lines give them.
     fn fmt_actors(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(
@@ -949,7 +967,7 @@ impl Counters {
 
     /// Keeps a tick that began in `recording`, with its pursuits: both, or neither where the log is full, that
     /// recording has ended or another holds the log. It never waits, as the sim calls it.
-    pub(crate) fn keep_stages(&self, recording: u64, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    pub(crate) fn keep_stages(&self, recording: u64, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
         let mut log = match self.stages.try_lock() {
             Ok(log) => log,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -1129,6 +1147,7 @@ impl Counters {
             .sum()
     }
 
+    #[allow(clippy::too_many_lines, reason = "one field a line")]
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1277,20 +1296,7 @@ impl std::fmt::Display for ServerStats {
             "inputs: late {} refused {}; movement modes denied {}",
             self.inputs_late, self.inputs_refused, self.modes_denied
         )?;
-        writeln!(
-            f,
-            "residency: steps stalled {} load overruns {} square overruns {} longest {:.1?}",
-            self.steps_stalled, self.load_overruns, self.square_overruns, self.square_overrun_longest
-        )?;
-        writeln!(
-            f,
-            "squares: made {} unwanted {} waiting {} there {}; a player's longest wait {} ticks",
-            self.squares_made,
-            self.squares_unwanted,
-            self.squares_waiting,
-            self.squares_there,
-            self.square_player_wait_longest
-        )?;
+        self.fmt_ground(f)?;
         self.fmt_actors(f)?;
         writeln!(
             f,
@@ -1388,7 +1394,7 @@ mod tests {
             chunks_sent: 0,
             squares: crate::stages::SquareTick::default(),
         };
-        counters.keep_stages(recording, figures, [(mob, true)]);
+        counters.keep_stages(recording, &figures, [(mob, true)]);
     }
 
     #[test]

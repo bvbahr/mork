@@ -451,9 +451,9 @@ mod tests {
             let parts = Squares::bytes(&plain.content) + Table::bytes(actors as usize) + size_of::<Builder>();
             assert_eq!(declared_by(&mapped, payload), declared_by(&plain, payload) + parts);
             assert_eq!(declared_by(&unplaced, payload), declared_by(&plain, payload));
-            for (options, has) in [(plain, false), (unplaced, false), (mapped, true)] {
-                assert_eq!(allocated(&options, &[]), declared_by(&options, payload), "actors {actors}");
-                let block = Block::allocate(&options, test_shared().payload(), &[]);
+            for (options, has) in [(&plain, false), (&unplaced, false), (&mapped, true)] {
+                assert_eq!(allocated(options, &[]), declared_by(options, payload), "actors {actors}");
+                let block = Block::allocate(options, test_shared().payload(), &[]);
                 assert_eq!((block.shared.squares.is_some(), block.mapmaker.is_some()), (has, has));
             }
         }
