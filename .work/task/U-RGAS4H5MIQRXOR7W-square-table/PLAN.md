@@ -3,7 +3,7 @@
 Each step is one brief and one review, and leaves the branch working with its tests. Nothing changes for a player, as nobody reads a square yet. On this branch the base game has a map, so its server makes squares and holds them, some 13 MB with 264 actors. DESIGN.md has the why.
 
 ## Steps
-- [ ] **1. The table.** States, slots, askers, order, hand-out, taking in; the piece shared with the chunks' load slots, taken out of the residency; the worker thread; the map as plain data of fixed room; sizes and refusals at load; the counts. Tests: the three of DESIGN.md, point 5.
+- [x] **1. The table.** States, slots, askers, order, hand-out, taking in; the piece shared with the chunks' load slots, taken out of the residency; the worker thread; the map as plain data of fixed room; sizes and refusals at load; the counts. Tests: the three of DESIGN.md, point 5.
 - [ ] **2. The run on the reference machine,** as in DESIGN.md, point 6: the scene, its clients, what it writes down, five passes. If the pace fails, P and K are changed here and it is run again. Then the suite's time beside main's, the documents, the harvest.
 
 ## Children

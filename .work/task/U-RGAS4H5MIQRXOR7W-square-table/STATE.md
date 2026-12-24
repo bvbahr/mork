@@ -36,8 +36,7 @@ Out:
 - The horde's lead changes the server's tick and the residency's neighbours on main meanwhile (milestone/horde). This unit adds two calls to the tick and moves nothing.
 
 ## Next
-Step 1 is reviewed and mended once, and the mending is not yet checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
-- the mending of step 1 is checked
+Step 1 is reviewed, mended and checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
 - step 2, the run on the reference machine. Before it: a scene with a map and 248 mobs, a load of eight clients, and a way to read the squares out of the recorded ticks
 
 ## Evidence
