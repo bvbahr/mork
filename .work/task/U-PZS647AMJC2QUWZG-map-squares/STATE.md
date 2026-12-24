@@ -38,7 +38,9 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is reviewed, its fixes checked, and closed. Step 6 is measured, and the pace is P = 2 and K = 6. Next: its review, and then the pace goes to the slice with its waits. `trial/map-squares-pool`, which is never merged, stays until the review is over.
+All six steps of PLAN.md are built, measured and reviewed. The pace is P = 2 and K = 6, and the slice's records have it with its waits. The branch waits for the slice to land, and what builds chunks from the squares goes on top of it.
+
+**Open before this closes, the owner's to say:** the second criterion speaks of the worst square that can be built. What is shown is the worst that a search found, 24 ms. One at the bound might take 185 to 297 ms, worked out from prices, and make the sim wait up to 97 ms once. The words to put to the owner: the slowest square a search finds fits the pace, and one that takes longer makes the sim wait, is counted, and changes nothing in the world.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
@@ -51,6 +53,7 @@ Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, 
 - A list is 12 560 bytes, a lone building 12, the builder 52 912.
 - The costliest square found takes 32 802 lands, and no row comes nearer its cap than places, 396 of 621. The 32 named squares are in the core's `costliest`.
 - On the reference machine (rob1, 2026-12-24, release, other processes 0.0 % of the CPU; `step6-bench-1.txt` and `step6-pool.txt` in the share's `mork/map-squares/`): the first run of the bench, at c4bf426b, holds P = 2 with the slowest alone at 23.89 ms of 66.7 and none late, and every slower pace holds. The pool, 2849 squares of 68 contents, at 03de7256: the slowest takes 23.59 ms of CPU and the 32nd 20.14, and 18 of those 32 were not named. The bench over those 32, at 40972476 (`step6-bench-2.txt`, other processes 0.3 %): P = 2 holds, the slowest alone 24.12 ms and none late. `mise run deploy U-PZS647AMJC2QUWZG world --ignored --exact map_squares::bench` runs it again.
+- Step 6 is reviewed (`step6-review.md` beside those files): the pace holds as a measured target, with no change to the code.
 - A lone building's rule over a tunnel changes none of the 16 867.
 - The nearest point says at most 0.08 voxels too far up to 127 voxels off, on 395 roads of maps and 798 made ones that a way may take (DESIGN.md, "Lone buildings").
 - A difference of 17/256 from the sketch at a spot between nodes comes from the sketch cutting towards nought at negative coordinates where the generator rounds down, and the nodes agree.

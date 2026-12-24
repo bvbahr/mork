@@ -23,7 +23,7 @@ The seconds are estimates of what a step adds to the suite. The sum may not pass
    - By hand: the search itself.
 6. **The costliest squares on the reference machine,** by "Measuring" in DESIGN.md. Closes 3 (the pace). It sets the pace, which goes to the slice with its waits.
    - Each of the 32 is held against its row outside the timed span, and a difference voids the run.
-   - The search's kept results (`pool-recount.tsv`) are all timed once, from a branch that is never merged, and the slowest 32 of them are the named squares, timed by the bench. "Measuring" says what the file leaves out.
+   - The search's kept results are all timed once, from a branch that is never merged, and the slowest 32 of them are the named squares, timed by the bench. "Measuring" says what the file leaves out.
 
 **What the slice owes:** one worker that makes squares and nothing else, beside at least one for chunks. The pace is measured that way and does not hold otherwise.
 
