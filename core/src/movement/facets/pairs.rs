@@ -13,13 +13,16 @@
 //!   0.25 m further along.
 //! - **Stands for good where the other gets on:** a lasting stop of one step from whose state, whole, the other step
 //!   with the same input gets 0.25 m further along within 900 ticks. Asked alike of both.
-//! - **Beside a facet past the limit:** the box there is within a unit of one.
+//! - **Beside a facet past the limit:** asked of the place where the step that stands is after those 900 ticks, with
+//!   the box grown on every side by the shortest length its climb tries. The mark is up to 0.25 m short of where a
+//!   body comes to stand, and a climb that tries nothing shorter may stop that far before what refuses it.
 //! - **Held fast:** from there the step that stands does not get half a metre away within 30 ticks asked straight back,
 //!   or does not asked to either side.
 
 #![allow(clippy::cast_precision_loss, reason = "places on a patch a few tens of metres wide")]
 
 use super::patches::{CALM, Patch, ROUGH, Store};
+use super::reach::PART;
 use super::tests::Rng;
 use super::walk_tests::{LIMIT, kind, player, position, touching};
 use super::*;
@@ -35,6 +38,8 @@ const STOPPED: usize = 21;
 const CARRIED: usize = 900;
 const ON: f64 = 0.25;
 const AWAY: f64 = 0.5;
+/// Into how many of the shortest length a climb tries its first one goes, today's step and the step's.
+const SHORTEST: [i64; 2] = [8, 8];
 
 /// Today's step, or the step as it stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -160,12 +165,16 @@ impl Course<'_> {
         out
     }
 
-    fn gets_on(&mut self, by: By, from: &ActorState, input: MoveInput) -> bool {
+    /// Where the step stands after [`CARRIED`] ticks from `from`, and none where it got on.
+    fn stays(&mut self, by: By, from: &ActorState, input: MoveInput) -> Option<ActorState> {
         let mut state = *from;
-        (0..CARRIED).any(|_| {
+        for _ in 0..CARRIED {
             state = self.step(by, &state, input);
-            along(input, from, &state) >= ON
-        })
+            if along(input, from, &state) >= ON {
+                return None;
+            }
+        }
+        Some(state)
     }
 
     fn gets_away(&mut self, by: By, from: &ActorState, input: MoveInput, turned: u16) -> bool {
@@ -197,16 +206,17 @@ impl Course<'_> {
             // A stop the walk itself got on from does not last: only its last can.
             let Some(&mark) = marks[v].last() else { continue };
             let there = walks[v][mark];
-            if self.gets_on(by, &there, input) {
-                continue;
-            }
+            let Some(end) = self.stays(by, &there, input) else { continue };
             row.lasting[v] += 1;
             let other = BOTH[1 - v];
-            if !self.gets_on(other, &there, input) {
+            if self.stays(other, &there, input).is_some() {
                 continue;
             }
             row.for_good[v] += 1;
-            let beside = touching(&mut self.cells, self.ground, &self.habitus, &there)
+            // A part of 1/16 m rise along the limit's slope, as a climb's first try.
+            let first = (i64::from(PART) << 16) / LIMIT.tangent();
+            let near = i32::try_from(first / SHORTEST[v]).expect("under a part");
+            let beside = touching(&mut self.cells, self.ground, &self.habitus, &end, near)
                 .into_iter()
                 .any(|grows| !LIMIT.holds(grows));
             row.not_beside[v] += u32::from(!beside);

@@ -517,12 +517,18 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
 }
 
 /// The facets of the ground within a unit of the box, by how they grow.
-pub(super) fn touching(cells: &mut Cells, ground: &Store, habitus: &MorkHabitus, state: &ActorState) -> Vec<[i32; 3]> {
+pub(super) fn touching(
+    cells: &mut Cells,
+    ground: &Store,
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    within: i32,
+) -> Vec<[i32; 3]> {
     // In the position's own chunk, as metres from the world's origin lose units.
     let feet = state.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
     let mut body = BodyBox::new(habitus.radius, habitus.height).at(feet);
-    body.low = body.low.map(|c| c - 2);
-    body.high = body.high.map(|c| c + 2);
+    body.low = body.low.map(|c| c - within);
+    body.high = body.high.map(|c| c + within);
     let [x, y, z] = state.position.chunk;
     cells.gather(ground, crate::world::ChunkPos::new(x, y, z), &body).expect("a few cells");
     let mut out = Vec::new();
@@ -596,7 +602,7 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
             let lands = !state.grounded && next.grounded;
             state = next;
             if dx.hypot(dz) < habitus.walk_speed / 300.0 {
-                let mut facets = touching(&mut world.cells, &ground, &habitus, &state);
+                let mut facets = touching(&mut world.cells, &ground, &habitus, &state, 2);
                 facets.extend(ends.0);
                 slow.push(Slow { state, facets, lands });
             } else {
