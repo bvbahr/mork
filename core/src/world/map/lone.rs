@@ -31,7 +31,8 @@ pub(super) const DOOR: i64 = 2;
 /// tread; and what it keeps more beside a road that has a tunnel, so that it stays off the edge over a mouth.
 const CLEAR: i64 = 8;
 const MOUTH_CLEAR: i64 = 16;
-/// How far inside a tunnel, along the road's straight line, a building may stand over it: 32 m.
+/// How far inside a tunnel, along the road's straight line, a building's middle lies at the least to stand
+/// over it: 32 m, and for a larger building as far as it keeps off the road.
 const OVER_TUNNEL: i64 = 64;
 /// How far the ground at a corner or the middle may lie over the floor, and under it.
 pub(super) const OVER_FLOOR: i64 = 2;
@@ -141,7 +142,7 @@ impl List {
 
     /// Whether a building whose middle is at `middle`, in voxels from the square's corner, and whose longer
     /// side is `long` is off every place's level ground and every road, and off the edge over a mouth.
-    fn clear(&self, map: &Map, middle: [i64; 2], long: i64) -> bool {
+    pub(super) fn clear(&self, map: &Map, middle: [i64; 2], long: i64) -> bool {
         let spot = middle.map(|at| at * Q);
         let off_places = self.places[..self.place_count].iter().all(|place| {
             let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
@@ -153,7 +154,9 @@ impl List {
                 road.near(spot).is_none_or(|near| {
                     let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
                     let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
-                    road.within(near.stage) > OVER_TUNNEL * Q || near.away > keep * Q
+                    // Over a tunnel it is the middle itself that is far enough in, so that every mouth and the
+                    // open road past it lie as far off along the link as a road beside the building would have to.
+                    road.within(road.abreast(spot)) > OVER_TUNNEL.max(keep) * Q || near.away > keep * Q
                 })
             })
     }

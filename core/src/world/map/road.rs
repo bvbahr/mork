@@ -77,6 +77,13 @@ impl LinkRoad {
         ((t - from).min(to - t) * i64::from(self.len)).div_euclid(self.whole())
     }
 
+    /// The `t` level with `spot` across the road's straight line, or that of the nearer end past one.
+    pub fn abreast(&self, spot: [i64; 2]) -> i64 {
+        let [x, z] = [0, 1].map(|i| (spot[i] - i64::from(self.start[i])) * i64::from(self.axis[i]));
+        let along = ((x + z) * Q).div_euclid(i64::from(self.len));
+        (along * self.whole()).div_euclid(i64::from(self.len)).clamp(0, self.whole())
+    }
+
     /// Its middle at `t`, in 256ths from its list's square's corner.
     pub fn point(&self, t: i64) -> [i64; 2] {
         let [x, z] = self.axis.map(i64::from);

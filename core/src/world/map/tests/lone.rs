@@ -3,6 +3,7 @@
 #![allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
 
 use super::super::lone::LoneBuilding;
+use super::super::road::LinkRoad;
 use super::roads::{built, middle, roads};
 use super::*;
 
@@ -80,6 +81,39 @@ fn stands(list: &List, map: &Map, seed: u64, building: &LoneBuilding, [low, high
     };
     let step = ground(list, map, seed, door) - floor;
     assert!(step.abs() <= 0.5, "the ground before the door is {step} off the floor: {at}");
+}
+
+/// A list that holds `road` and nothing else.
+fn alone(road: LinkRoad) -> List {
+    let mut list = List::new();
+    (list.roads[0], list.road_count) = (road, 1);
+    list
+}
+
+#[test]
+fn a_building_stands_over_a_tunnel_only_as_far_in_as_it_would_stand_off_the_road() {
+    let map = roaded();
+    let half = map.roads[0].half_width;
+
+    // Straight along a diagonal, its first mouth at about (1286, 1286).
+    let len = (2 * 1448_i64 * 1448 * Q * Q).isqrt();
+    let mut road =
+        LinkRoad { start: [(924 * Q) as i32; 2], axis: [1448; 2], len: len as i32, stages: 32, ..LinkRoad::NONE };
+    (road.bores[0], road.bored) = ([8 << 12, 14 << 12], 1);
+    let list = alone(road);
+    // 82 voxels inside at its middle, which is 14 from the mouth at its corner.
+    assert!(!list.clear(&map, [1344; 2], MAX_LONE_SIDE), "a large building over the mouth");
+    assert!(list.clear(&map, [1396; 2], MAX_LONE_SIDE), "a large building well inside");
+
+    // Two lanes a stage aslant: the point of the road nearest a spot beside it lies farther in than the spot.
+    let mut road = LinkRoad { axis: [640, 0], len: (640 * Q) as i32, stages: 10, ..LinkRoad::NONE };
+    road.side[..11].copy_from_slice(&[0, 0, 0, 0, 2, 4, 6, 8, 10, 12, 14]);
+    (road.bores[0], road.bored) = ([4 << 12, 9 << 12], 1);
+    let (long, middle) = (6, [314, 89]);
+    let near = road.near(middle.map(|at| at * Q)).expect("by the road");
+    let keep = half + long + 8 + 16;
+    assert!(road.within(near.stage) > 64 * Q && near.away <= keep * Q, "no such spot: {near:?}");
+    assert!(!alone(road).clear(&map, middle, long), "a building 58 voxels in");
 }
 
 #[test]

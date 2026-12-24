@@ -21,13 +21,16 @@ const COUNTRIES: [Land; 8] = [
 ];
 /// A country's home, base, octaves, push, how settled it is and its odds of the kinds of place.
 type Land = ([i64; 2], i64, [i64; 4], i64, i64, [u16; 3]);
+/// The homes of the copies of a map's only country.
+const COPIES: [[i64; 2]; 7] = [[40, 40], [220, 40], [40, 220], [220, 220], [128, 40], [128, 220], [40, 128]];
 
 /// What a map here differs by from the plain one: three kinds of place in five countries, the last kind each
 /// region's centre, roads of three kinds with tunnels, and a lone building of the largest size wanted on
 /// every plot that content can ask for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Content {
-    /// Which of the countries it has.
+    /// Which of the countries it has. An only one stands as often as countries load, each time at a home of
+    /// its own: the land is the same, and a spot's country costs what it does at the most.
     pub countries: &'static [usize],
     /// Every octave of every country, in percent.
     pub relief: i64,
@@ -66,6 +69,10 @@ impl Content {
                 country
             })
             .collect();
+        if let [only] = &map.countries[..] {
+            let only = only.clone();
+            map.countries.extend(COPIES.map(|home| Country { home, ..only.clone() }));
+        }
         map.blend = self.blend;
         for road in &mut map.roads {
             road.cut = self.cut.unwrap_or(road.cut);
@@ -158,13 +165,13 @@ pub const CASES: [Case; 32] = [
         CUT_54,
         1,
         [138, 129],
-        [344, 3510, 3327, 778, 10875, 5760, 16380, 12550, 33338, 30057, 24915, 2811, 3443, 35764, 24972],
+        [344, 3510, 3327, 778, 10875, 5712, 16332, 12550, 33338, 30057, 24915, 2811, 3443, 35764, 24972],
     ),
     case(
         CUT_54,
         7,
         [100, 122],
-        [343, 4500, 4089, 638, 8497, 5749, 13990, 9640, 46332, 25793, 21755, 1366, 2538, 35298, 26827],
+        [343, 4500, 4089, 638, 8497, 5689, 13930, 9640, 46332, 25793, 21755, 1366, 2538, 35298, 26827],
     ),
     case(
         TAME,
@@ -182,7 +189,7 @@ pub const CASES: [Case; 32] = [
         CUT_54,
         5,
         [127, 117],
-        [340, 4566, 3741, 586, 8630, 5824, 14198, 9939, 46584, 22639, 18219, 1533, 1708, 36335, 27696],
+        [340, 4566, 3741, 586, 8630, 5770, 14144, 9939, 46584, 22639, 18219, 1533, 1708, 36335, 27696],
     ),
     case(
         CUT_44,
@@ -194,7 +201,7 @@ pub const CASES: [Case; 32] = [
         CUT_36,
         1,
         [113, 123],
-        [373, 3765, 3342, 446, 8666, 5962, 14372, 10175, 38615, 16166, 14113, 930, 2764, 40057, 30313],
+        [373, 3765, 3342, 446, 8666, 5938, 14348, 10175, 38615, 16166, 14113, 930, 2764, 40057, 30313],
     ),
     case(
         CUT_36,
@@ -212,7 +219,7 @@ pub const CASES: [Case; 32] = [
         CUT_44,
         2,
         [111, 133],
-        [346, 2940, 2820, 454, 10023, 6409, 16176, 11509, 28015, 19219, 15746, 853, 2884, 35828, 26599],
+        [346, 2940, 2820, 454, 10023, 6403, 16170, 11509, 28015, 19219, 15746, 853, 2884, 35828, 26599],
     ),
     case(
         HALF_6,
@@ -230,7 +237,7 @@ pub const CASES: [Case; 32] = [
         CUT_44,
         5,
         [127, 117],
-        [340, 4566, 3741, 622, 7723, 5917, 13384, 8887, 46584, 24075, 19342, 1625, 1382, 36335, 27696],
+        [340, 4566, 3741, 622, 7723, 5893, 13360, 8887, 46584, 24075, 19342, 1625, 1382, 36335, 27696],
     ),
     case(
         HALF_6,
@@ -260,13 +267,13 @@ pub const CASES: [Case; 32] = [
         CUT_AND_STEEP,
         5,
         [127, 117],
-        [340, 4566, 3741, 488, 7729, 5881, 13354, 8891, 46584, 18906, 15036, 1276, 1556, 36335, 27696],
+        [340, 4566, 3741, 488, 7729, 5830, 13303, 8891, 46584, 18906, 15036, 1276, 1556, 36335, 27696],
     ),
     case(
         CUT_44,
         4,
         [134, 108],
-        [345, 3303, 3072, 680, 9268, 5911, 14923, 10771, 33466, 24838, 21449, 2040, 2191, 36170, 28282],
+        [345, 3303, 3072, 680, 9268, 5860, 14872, 10771, 33466, 24838, 21449, 2040, 2191, 36170, 28282],
     ),
     case(
         CUT_36,
