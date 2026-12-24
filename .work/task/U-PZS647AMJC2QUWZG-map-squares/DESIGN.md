@@ -55,7 +55,7 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 ### Links
 All of this rests on every square having a place, 160 m clear of its edge.
 
-- **A link joins squares that are 1 apart, 1 and 1, or 2 and 1,** and none is longer than **1882 m**. Proven by a branch and bound over where the two ends may lie, in floating point with a margin. Free placing reaches 1866 m.
+- **A link joins squares that are 1 apart, 1 and 1, or 2 and 1,** and none is longer than **1882 m**. Proven by a branch and bound over where the two ends may lie, which the core's tests run in whole numbers. Divided down to 1 m it gives 1870 m, so 1882 m has some room. Free placing reaches 1866 m.
 - So a place has **16 squares** to look for partners in. What rules a link out is sought in the 24 squares round it.
 - A link has 10 to **59 stages** of 60.9 to 67.2 voxels.
 - **At most 25 links shape a square.** 44 pairs of squares can hold one, by the same program and with the octagon of rule 1, taken one voxel wider for its rounding:
@@ -225,7 +225,14 @@ in voxels, with h the road's height at its nearest point, `rise` the kind's stee
 - **That the bound, or 25 links, can be reached.** Neither has to be.
 - **That a worse square than those found cannot be built.** It would cost a wait of the sim, as above.
 - **How steep a bank gets** in land steeper than the game's own. It would cost a road one cannot walk away from in places.
-- **The branch and bound and the count of squares asked** ran in scratch, in floating point and in a script. Step 2 brings both in as tests, the first in whole numbers.
+
+## What content says, where DESIGN-map.md leaves it open
+- **`crossroads`** states what an empty square's place is, `level_radius` and `asks`, since it is no entry of `places` and the generator has no numbers of its own for it. It is given whenever `places` is.
+- **`sizes`** is each kind of place's chance in 256 on a square of that country. The rest is crossroads, so more than 256 in all is refused. One draw, taken along the places' names, picks among them.
+- **`settled`**, 0 to 255, only says where in a square a place prefers to lie and which square has a region's centre. It does not scale the odds: two keys for one thing would leave neither readable.
+- **The centre** outranks every `rank`, so none is taken away. `sizes` may list its kind too.
+- **A road's `surface`** names a block.
+- **Further limits, each for the arithmetic:** 1 to 8 kinds of place, `blend` at most 1024, `stretch` at most 1024, `fade` at most 2²⁰, `rise` 1 to 100 percent, `cut` at least 1.
 
 ## Where it goes
 - **`core/src/world/map/`**, new: noise and countries, places, links, ways, tunnels, lone buildings, the ground at a node, and the square's list. A list is one value of fixed size. The builder owns its scratch and is made in a `Store`, as `Generator` is, so nothing is allocated after start.

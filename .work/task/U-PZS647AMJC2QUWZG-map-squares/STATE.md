@@ -38,11 +38,13 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-Step 2 of PLAN.md: countries, places and links.
+Step 3 of PLAN.md: roads without tunnels, main roads, and the ground at a node.
 
 ## Evidence
-- Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. No test counts it yet.
-- Rules: run in the sketch only. With all of them 154 of 1536 main roads break, for 150 without, and both ends of every link agree on grids of equal lengths.
+- Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; no test counts lands yet.
+- Countries, places and links (`core/src/world/map/`): over 1000 places of each of seeds 5, 6 and 7, place, height, size and links equal the sketch's with content's odds and the link's own order.
+- Same everywhere: hashes of the map near the start and at the world's end are pinned, and the Windows job runs them.
+- Rules: with all of them 154 of 1536 main roads break, for 150 without, in the sketch. Both ends of every link agree on grids of equal lengths, in the generator's own selection.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
