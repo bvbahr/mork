@@ -58,8 +58,8 @@ The look is chosen: faceted shapes, with warm, halfway and cold as states of one
 All of it can be played from a checkout of task/look-ground (f7287379): `mise run build`, then `client/look/play.sh`, which lists what it can show. The owner asked for that on 2026-12-23 and has the commands.
 
 1. The ground has left this task: the facets are the real ground, far hills too (D-BBQJOQ6UQIO44Q34), and the car has been driven over them. What comes next is slice/faceted-ground's (U-4BNMJ2AID7YTGCND), whose first step is a body's box and whose DESIGN-map.md says how maps are laid out, with their roads; ground left hanging has its slice (U-NKRKKR4ZQKDC7326).
-2. A decision on what the models are built from, and how a building's blocks get the finish shown, which the study faked by drawing each building as one model.
-3. The cost of the chosen look with its models on the reference machine: round three's were never timed. Ask mork-lead-2 first; measured runs are on the performance governor.
+2. How a building's blocks get the finish shown, which the study faked by drawing each building as one model. DESIGN-building-blocks.md is being written. What the models are built from is ruled (D-7DNZCEYDB75XLWS6).
+3. The look with its models is timed (Evidence, 2026-12-24): it fits without a crowd, and a crowd close by at night does not. What the new light saves (task/air-and-sun) and drawing only the models in view are the two places to win that back. No crowd has been timed together with the look.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -75,6 +75,17 @@ All of it can be played from a checkout of task/look-ground (f7287379): `mise ru
 - The owner, 2026-12-23, on the sheet `look-firearms`: `close`, "the assault rifle's mag is too small given the proportions. It looks like a rifle that uses 556x45 ammo, but the mag is too small for that cartridge". It was 57 mm from front to back, as long as that round; it is 68 now, drawn 15 % larger like the rest of the gun (2524388a; picture `look-firearms/rifle-magazine.png` on the shelf).
 - The owner, 2026-12-23, on the sheet `look-ground`: ground = `facets`, "but we should spike vehicles on the ground. Can we use rapier?"; steep = `50`; cuts = `rough`; building = `hanging`, "overall looks good; but we need to fix the ground left hanging in its own slice".
 - The owner, 2026-12-23, on the sheet `rough-ground`: rough = no option picked, terrain of every kind and roads that are pleasant to drive on (quoted whole in D-NX5OKNFBX6N4WQQT); plan = `yes`, far hills in facets too, "let's also measure and see if there are choices we can make to improve performance"; ramps = `stop`.
+- The look with its models, 2026-12-24: `mise run deploy look-study look-models` at 6b80ae44 (`trial/look-models-cost`, never merged), one run, measured view, on the clearing, no zombies and no players. GPU p99 in ms; the bound of 14 for the whole frame was set before the run. Whole log: `look-study/look-models-rob1.txt` on the shelf.
+
+  | View | Whole frame: plain / look / look with models | Terrain with models | Models |
+  |---|---|---|---|
+  | all buildings, a car, four dressed figures, close | 4.0 / 8.1 / **10.5** | 4.0 | 2.4 |
+  | the same from 30 m | 4.5 / 8.6 / **10.0** | 4.9 | 1.4 |
+  | homes at night with a torch, close (the dearest view) | 4.8 / 9.6 / **11.2** | 5.0 | 1.6 |
+  | every other scene | 4.0 to 4.8 / 7.8 to 8.8 / 8.6 to 9.8 | 3.7 to 5.0 | 0.5 to 1.6 |
+
+  So the look with its models is not too dear by itself. **It has no room for the worst crowd:** 3.6 ms for zombies close by at night and 4.95 for lit ones (L-D3L6HAIUY6JI3WGC) make some 15 to 16 with the torch's view, and the cracks come on top. A crowd by day from 38 m, 1.28 ms, fits. These sums are worked out, not measured. The clearing is easy ground too: at the four viewpoints of round two the look took 10.8 to 11.4 without models.
+  The models are the study's, each drawn whole in every frame, also when it is behind the camera.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -88,6 +99,8 @@ All of it can be played from a checkout of task/look-ground (f7287379): `mise ru
 - [ ] learning: in UAL1's free file only the pelvis is moved by any of the 43 clips, every other joint only turns, so its clips fit the core's pose form (one root, a rotation per bone) with nothing lost
 - [ ] learning: the look as prototyped takes 14.3 to 14.5 ms p99 of the frame's 14 at the measured view with no crowd; at the median the sky is 1.2 ms of it, a full-size tone pass 0.9 and the bloom 1.3, together more than all it adds to terrain
 - [ ] learning: a frame run that draws no actor exits 1 for the missing `timing gpu-actors` line, though its shots are whole
+- [ ] learning: some 45,000 triangles of buildings, a car and dressed figures take 1.4 ms of the reference machine's GPU from 30 m and 2.4 close by, drawn whole and without culling
+- [ ] perf: the look timed with its models on the reference machine; not done: with a crowd, on the harder ground of round two, at the shipped view
 - [x] backlog: the world's relief as the owner chooses on the sheet, with trees and rocks in the same change of the generator, since each starts worlds anew
 - [ ] backlog: a player in the sun's shade looks half hidden and is seen as in the open; the sim's light knows no sun
 - [ ] learning: facets worked out in the vertex stage every frame made the look cost 8.3 ms of terrain's GPU time over plain on the reference machine, and 3.7 once a corner's place and a facet's plane were worked out once for the mesh, runs were culled by their facets' own directions and even ground had a shorter pixel stage
