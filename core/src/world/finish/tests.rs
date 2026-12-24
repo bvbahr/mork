@@ -5,7 +5,7 @@ use crate::content::tests_support::{test_block, test_shared};
 use crate::world::ChunkPos;
 use crate::world::block::{MorkBlockId, MorkBlockTable};
 use crate::world::coords::{AREA, VOLUME, local_xyz};
-use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour};
+use crate::world::light::{NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_offset};
 use crate::world::mesh::{MAX_QUADS, Mesher};
 
 /// A block's place in the centre chunk.
@@ -327,4 +327,123 @@ fn a_slide_is_packed_as_it_is_given() {
     assert_eq!([0, 1, 2, 3].map(|k| quad.slide(k)), slides);
     assert_eq!((quad.origin(), quad.face(), quad.tone(), quad.corner(3)), was);
     assert_eq!((quad.block(), quad.size(), quad.level(), quad.is_ladder()), (block, (1, 1), 0, false));
+}
+
+/// A voxel, a corner of the grid or a chunk in the world.
+type Place = [i32; 3];
+
+/// A wall one block thick through the world's origin, the corner block of a chunk, with a lamp behind it, which
+/// the block at the origin, once `gone`, lets through to the front.
+fn crossed([x, y, z]: Place, gone: bool) -> MorkBlockId {
+    if [x, y, z] == [2, 1, -3] {
+        test_block("lamp")
+    } else if z != 0 || !(-6..6).contains(&x) || !(-6..6).contains(&y) || (gone && [x, y] == [0; 2]) {
+        AIR
+    } else if x < 0 {
+        test_block("brick")
+    } else {
+        test_block("dirt")
+    }
+}
+
+/// What a voxel's side is drawn with: its tone and dirt, and at each of its corners the slide and the light.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Drawn {
+    tone: (u8, u8),
+    corners: [(Place, Slide, u8); 4],
+}
+
+type Drawing = BTreeMap<(Place, usize), Drawn>;
+
+/// The eight chunks that meet at the origin, each meshed with those around it, as they come in from the server:
+/// `backwards` has the chunks arrive, and each one's neighbours, in the other order.
+fn around_the_origin(gone: bool, backwards: bool) -> Drawing {
+    let table = table();
+    let (mut volume, mut mesher) = (LightVolume::new(), Mesher::new());
+    let mut chunks: Vec<Place> = (0..8).map(|i| [0, 1, 2].map(|a| (i >> a & 1) - 1)).collect();
+    let mut neighbours: Vec<usize> = (0..NEIGHBOURS).collect();
+    if backwards {
+        chunks.reverse();
+        neighbours.reverse();
+    }
+    let mut drawing = Drawing::new();
+    for chunk in chunks {
+        let first = chunk.map(|c| c * EDGE as i32);
+        volume.begin(ChunkPos::new(chunk[0], chunk[1], chunk[2]), [&[NO_TOP; AREA]; NEIGHBOUR_COLUMNS]);
+        for &n in &neighbours {
+            let offset = neighbour_offset(n);
+            let blocks = (0..VOLUME).map(|i| {
+                let (x, y, z) = local_xyz(i);
+                let local = [x, y, z];
+                crossed(std::array::from_fn(|a| first[a] + offset[a] * EDGE as i32 + local[a] as i32), gone)
+            });
+            volume.lay(n, blocks, &table);
+        }
+        volume.flood(&table);
+        for quad in mesh_with(&mut mesher, &volume) {
+            let (axis, ua, va) = AXES[quad.face() / 2];
+            let (w, h) = quad.size();
+            for (u, v) in (0..w).flat_map(|u| (0..h).map(move |v| (u, v))) {
+                let mut voxel = quad.origin().map(|c| c as i32);
+                voxel[axis] -= (quad.face() % 2) as i32;
+                voxel[ua] += u as i32;
+                voxel[va] += v as i32;
+                let voxel: Place = std::array::from_fn(|a| first[a] + voxel[a]);
+                let corners = std::array::from_fn(|k| {
+                    let mut at = voxel;
+                    at[axis] += (quad.face() % 2) as i32;
+                    at[ua] += i32::from(k == 1 || k == 2);
+                    at[va] += i32::from(k >= 2);
+                    let mut slide = [0; 3];
+                    [slide[ua], slide[va]] = quad.slide(k);
+                    (at, slide, quad.corner(k).light)
+                });
+                drawing.insert((voxel, quad.face()), Drawn { tone: quad.tone(), corners });
+            }
+        }
+    }
+    drawing
+}
+
+/// The faces that meet each corner, each with its light: a corner holds still where one of them is unevenly lit,
+/// for all of them, or they would part.
+fn light_at(drawing: &Drawing) -> BTreeMap<Place, BTreeSet<((Place, usize), [u8; 4])>> {
+    let mut at = BTreeMap::<_, BTreeSet<_>>::new();
+    for (&side, drawn) in drawing {
+        for &(corner, ..) in &drawn.corners {
+            at.entry(corner).or_default().insert((side, drawn.corners.map(|(_, _, light)| light)));
+        }
+    }
+    at
+}
+
+/// The block at a chunk's corner taken out, put back, and everything loaded again in another order: a face that
+/// does not touch it keeps its tone and dirt, and changes a slide only where a face at that corner was relit.
+#[test]
+fn a_block_at_a_chunk_s_corner_out_and_back_changes_no_face_that_does_not_touch_it() {
+    let whole = around_the_origin(false, false);
+    let holed = around_the_origin(true, false);
+    assert_eq!(around_the_origin(false, false), whole, "put back");
+    assert_eq!(around_the_origin(false, true), whole, "loaded again in another order");
+    assert_eq!(around_the_origin(true, true), holed, "loaded without it in another order");
+
+    let (lit_whole, lit_holed) = (light_at(&whole), light_at(&holed));
+    let touches = |at: &Place| at.iter().all(|c| (0..=1).contains(c));
+    let (mut kept, mut slid, mut relit) = (0, 0, 0);
+    for (side, after) in &holed {
+        let Some(before) = whole.get(side).filter(|_| !after.corners.iter().any(|(at, ..)| touches(at))) else {
+            continue;
+        };
+        kept += 1;
+        assert_eq!(after.tone, before.tone, "{side:?}");
+        for (&(at, now, _), &(_, was, _)) in after.corners.iter().zip(&before.corners) {
+            slid += usize::from(was != [0; 3]);
+            if now != was {
+                assert_ne!(lit_holed[&at], lit_whole[&at], "{side:?} moved at {at:?}");
+                relit += 1;
+            }
+        }
+    }
+    assert!(kept > 250 && slid > 100 && relit > 0, "{kept} faces stay, {slid} corners slide, {relit} of them relit");
+    assert!(whole.keys().any(|side| !holed.contains_key(side)), "the block was never there");
 }
