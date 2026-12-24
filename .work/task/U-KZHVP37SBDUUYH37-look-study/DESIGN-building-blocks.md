@@ -101,6 +101,13 @@ The farmhouse is close to the study's at 11 and 25 m, its brick plainly blockier
 slants, or moves: roof, door, frame, railing, pipe, sill. What stops a body, a shot or sight has the same shape on
 the server. Trim goes with the block behind it. What else falls waits for the design of roofs and doors.
 
+**A building whose models hide its blocks stands on whole metres**, its outer faces and its wall tops. Far chunks
+draw a whole metre wherever half of one is filled. So a wall that ends inside a metre grows out through the roof
+above it, from 55 m away at the measured view and 79 m at the shipped one (*measured* in the trial, plain walls as
+much as finished ones). The farmhouse lost its door and most of its windows there too; moved by half a metre it kept
+them, with windows still partly filled. Openings on whole metres would cure that as well. It is a rule for whoever
+lays out a building, not for the mesh, and the farmhouse the generator lays has to follow it.
+
 ## 5. The smallest trial
 
 **For the pictures, on the study's branch** (`trial/look-models-cost`, never merged): the study's farmhouse as real
