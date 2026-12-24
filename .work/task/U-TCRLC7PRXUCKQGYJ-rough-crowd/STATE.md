@@ -36,10 +36,11 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-Being measured (gpc21:/opt/coding/share/mork/briefs/rough-crowd-measure.md): the bench on steps of 0.5 m, five runs beside five on the flat one. The figures decide whether anything has to be made cheaper.
+The cost is the walks to the legs, so the proof is taken from the lowest height that holds, and the nearest actors are drawn first (gpc21:/opt/coding/share/mork/briefs/rough-crowd-lower.md, whose rules were set before measuring). If it passes, the stepped ground becomes the lit bench. If nothing gets under 4 ms, the owner gets the figures and rules.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1, df0966bb6 on the reference machine, five runs a bench in turn, p99: actors 3,552 to 3,583 us flat and 4,736 to 4,799 on 0.5 m steps (the claim is wrong), terrain 6.0 to 6.2 and 6.4 to 6.7 ms, whole GPU 11.0 to 11.2 and 12.5 to 12.8 of 14, main-thread systems under 0.8 ms. 256 drawn, 201 submitted in both. One run each on the steps: every fragment walks 4,928 to 4,991; every zombie proved from 0.5 m up 4,544 to 4,607; no fragment walks 2,848 to 2,866. A laid floor without steps 4,224 to 4,287: the old lit bench has no floor under most of its horde, so its figure was too good.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
