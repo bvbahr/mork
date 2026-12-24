@@ -139,13 +139,13 @@ They break the monotony and are worth little. So they are not small places: they
 
 ### What yields where they meet
 In this order, each over all that follow:
-1. **The level part of a road.** Where two cross it, the better kind's holds, then the order of their places. Roads that share a place have its height there and leave it level, so they agree while they run together.
+1. **The level part of a road.** Roads that share a place have its height there and leave it level. Where two still lie over each other after that, at different heights, the ground takes the mean of both, each weighed by how far inside its own edge the spot lies, so that neither edge leaves a step. No road ranks over another here. In the game's own content that is rare and small: 19 of 403 208 such nodes, a quarter voxel at most. How steep the blend is there is measured. It is proven for no content, and two roads can be built that make it steep.
 2. **Banks and places' ground.** Each gives a lowest and a highest height. The land is held between the highest floor and the lowest roof. Where those leave no height, the ground lies between the two, nearer to the one whose level part is nearer. So two banks meet in a slope and not in a step.
 3. **The land,** then bumps and push. These fade to nothing on a road. They come back over the length its bank may have, or bank and push together would be too steep to walk.
 
 A place's ground yields to a road, and never the other way: a tread is even right through a town.
 
-A road's bank rises at 2 in 3 for as much height as the road may be cut, and steepens only past that, without bound, so that it has met any land before 127 voxels, 63.5 m, from the road's middle. From there on a road does nothing, neither to the ground's height nor to its depth. A bank within the limits is itself under 50°. A place's bank starts at 1 in 4 and steepens as it goes, until it has met any land.
+A road's bank rises at 2 in 3 for as much height as the road may be cut, and steepens only past that, without bound, so that it has met any land before 127 voxels, 63.5 m, from the road's middle. From there on a road does nothing, neither to the ground's height nor to its depth. A bank within the limits is itself under 50°. A place's bank starts at 1 in 4 and steepens as it goes. Past 176 m from its level ground it does so without bound, so that it has met any land before 256 m, where the place does nothing any more.
 
 Over a tunnel the land keeps its own height. Only close behind a mouth does it still give way to the cut before it, as far as the tunnel's cover allows.
 
@@ -308,8 +308,8 @@ It keeps the shape of today's `worldgen` entry: whole numbers, keyed maps, roles
 
 - `countries`, keyed: `home` (two numbers), `base`, `octaves` (four), `push`, `settled` (how readily a place settles here), `sizes` (odds by place, by name).
 - `start`: `country`, by name, with `calm` and `fade`. Without it the start is like anywhere else.
-- `roads`, keyed: `half_width`, `rise`, `cut`, `tunnel` (the longest it may have, from 18 to 250 m, and nought for none), its surface's role, and `else`: the road it becomes where the land is too steep. Without `else` there is no road then. Along `else` a road is better than the next, and this is also the order in which they yield.
-- `way`: what a road pays for steepness, for leaving the straight line and for turning, against its length; and what a main road pays for wild country and for height between two places. One set for all kinds, since a road's way is sought before its kind is known.
+- `roads`, keyed: `half_width`, `rise`, `cut`, `tunnel` (the longest it may have, from 18 to 250 m, and nought for none), its surface's role, and `else`: the road it becomes where the land is too steep. Without `else` there is no road then. Along `else` a road is better than the next.
+- `way`: what a road pays for steepness, for leaving the straight line, for turning, and for arriving at its far place off the straight line or off the bend that main roads share there, against its length; and what a main road pays for wild country and for height between two places. One set for all kinds, since a road's way is sought before its kind is known.
 - `places`, keyed: `level_radius`, `rank` (which of two stays where both are too near), and `asks`: the road it wants to its neighbours. Where two differ, the better road is built.
 - `spacing`: the least distance between places, how much more it may be, and how sharply districts differ.
 - `lone`, keyed, at most 16 of them: `sides` (none over 48 m), `storeys`, roles, `odds` by country, by name, and `worth`: the loot table, which the server keeps to itself. Beside them `lone_density`, on a square kilometre. Without `lone` nothing stands alone.
@@ -322,7 +322,7 @@ It keeps the shape of today's `worldgen` entry: whole numbers, keyed maps, roles
 - a name that is not there; roads without places; an `else` that leads back to itself; roads whose order `else` does not settle
 - no country, more than the generator has room for, or two with the same home
 - `blend` under 1, or `fade` not beyond `calm` or past the bound in which the pull is worked out
-- a height, `octaves` or `push` whose sum leaves the world's heights or the numbers' room
+- heights, `octaves` and `push` with which the ground could leave the world's heights or the numbers' room, taken over all countries at once, since a place may stand at one country's height under another's push
 - a road under 4 m wide, or over 7 m, with no `rise`, with a `cut` over 27 m, since its bank needs room to steepen within the 64 m kept for it, or with a `tunnel` over 250 m, or under 18 m and not nought
 - a cost in `way` under nought, or so high that a whole way's sum leaves the numbers' room
 - a `level_radius` over the 160 m that a place keeps from its square's edge
