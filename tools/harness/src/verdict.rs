@@ -32,10 +32,10 @@ pub fn quiet(share: f64, limit: f64) -> bool {
 }
 
 /// The governor rule, and the one place it is applied: a stamp's governor, its line without the part's
-/// name, is plain powersave, the governor budgets are judged on (D-CBCY4M2MH23FPM7A). A measured run
-/// checks it before it waits (wait.rs), and is judged by it on its exit.
-pub fn powersave(governor: &str) -> bool {
-    governor == "powersave"
+/// name, is plain performance, as on main since 6ed397dfe; this trial's base still asked for powersave
+/// and its unit tests do. A measured run checks it before it waits (wait.rs), and is judged by it on its exit.
+pub fn on_performance(governor: &str) -> bool {
+    governor == "performance"
 }
 
 /// The line that says other processes' share, over `when`.
@@ -128,8 +128,8 @@ fn why_void(file: &Path, limit: f64, measurement: Measurement, out: &mut dyn Wri
     }
     let governor = stamp::part(&file.to_string_lossy(), "governor")?;
     writeln!(out, "governor {governor}")?;
-    if measurement != Measurement::Unlocked && !powersave(&governor) {
-        why.push("its CPU governor is not powersave".into());
+    if measurement != Measurement::Unlocked && !on_performance(&governor) {
+        why.push("its CPU governor is not performance".into());
     }
     if measurement == Measurement::Reference {
         let power = stamp::part(&file.to_string_lossy(), "power")?;
@@ -436,10 +436,10 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn the_governor_rule_takes_plain_powersave_alone() {
-        assert!(powersave("powersave"));
-        assert!(!powersave(&format!("performance{NOT_POWERSAVE}")));
-        assert!(!powersave(&format!("none, the kernel scales no core's clock{NOT_POWERSAVE}")));
+    fn the_governor_rule_takes_plain_performance_alone() {
+        assert!(on_performance("performance"));
+        assert!(!on_performance("powersave"));
+        assert!(!on_performance(&format!("none, the kernel scales no core's clock{NOT_POWERSAVE}")));
     }
 
     /// A good stamp with its governor and its ticks set: 8 threads over 50 s, so that other

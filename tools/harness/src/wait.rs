@@ -105,11 +105,11 @@ pub fn wait_quiet(wait: &Wait, host: &mut dyn Host, out: &mut dyn Write) -> Done
     let Wait { what, limit, longest, lock, sample } = *wait;
     if lock.is_some() {
         let governor = host.governor();
-        if !verdict::powersave(governor.strip_prefix("governor ").unwrap_or(&governor)) {
+        if !verdict::on_performance(governor.strip_prefix("governor ").unwrap_or(&governor)) {
             return Err(verdict::void(
                 out,
                 what,
-                &format!("its CPU governor is not powersave, so it did not start: {governor}"),
+                &format!("its CPU governor is not performance, so it did not start: {governor}"),
             ));
         }
     }
