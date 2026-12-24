@@ -32,6 +32,9 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
         ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
         ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
+        ("threshold", "{ 'blocks.json': { 'mork.test:stone': { toughness: { threshold: 9 } } } }"),
+        ("durability", "{ 'blocks.json': { 'mork.test:stone': { toughness: { durability: 241 } } } }"),
+        ("toughness", "{ 'blocks.json': { 'mork.test:stone': { toughness: null } } }"),
         ("release", "{ 'assets.json': { release: 'v9' } }"),
         // Asset packs are tuning: the server holds none, so nothing a world stores or generates depends on one.
         ("manifest", "{ 'assets.json': { manifest: '0'.repeat(64) } }"),
@@ -79,7 +82,7 @@ fn a_structural_change_moves_the_structural_identity() {
         // A block first by name renumbers every block after it.
         (
             "added block",
-            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [1, 2, 3], ramp_length: 0, slopes_from: 'any' }) } }",
+            "{ 'blocks.json': { 'mork.a:first': overlay.added({ opaque: true, emission: 0, solid: true, shape: 'cube', colour: [1, 2, 3], ramp_length: 0, slopes_from: 'any', toughness: null }) } }",
         ),
         ("shape", "{ 'worldgen.json': { shape: { storey: 9 } } }"),
         ("role", "{ 'worldgen.json': { roles: { surface: 'mork.test:stone' } } }"),

@@ -2415,6 +2415,10 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     sent
 }
 
+// Nothing hits a block until mobs bash; until then only its tests call it.
+#[cfg_attr(not(test), allow(dead_code))]
+mod damage;
+
 mod reduced;
 use reduced::Reduced;
 

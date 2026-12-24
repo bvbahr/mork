@@ -8,6 +8,7 @@ import { keyed } from '../lib/pack.ts';
 const test = (name: string) => `${ids.test}:${name}`;
 const block = (
   colour: number[],
+  toughness: Block['toughness'],
   { opaque = true, emission = 0, solid = true, shape = 'cube' as Block['shape'] } = {},
 ): Block => ({
   opaque,
@@ -17,7 +18,9 @@ const block = (
   colour,
   ramp_length: 0,
   slopes_from: 'any',
+  toughness,
 });
+const tough = (threshold: number, durability: number) => ({ threshold, durability });
 
 
 const habitus = {
@@ -79,15 +82,15 @@ export default {
   // This content pack's actors are mobs, so no dolls.json entry is permitted.
   'dolls.json': { kinds: {} as Record<string, unknown> },
   'blocks.json': keyed(ids.test, {
-    stone: block([128, 128, 128]),
-    dirt: block([120, 90, 60]),
-    brick: block([150, 70, 55]),
-    glass: block([180, 210, 225], { opaque: false }),
-    lamp: block([255, 240, 200], { opaque: false, emission: 14 }),
-    // Neither stops light nor an actor.
-    mist: block([230, 230, 230], { opaque: false, solid: false }),
+    stone: block([128, 128, 128], tough(8, 240)),
+    dirt: block([120, 90, 60], tough(1, 40)),
+    brick: block([150, 70, 55], tough(4, 80)),
+    glass: block([180, 210, 225], tough(0, 20), { opaque: false }),
+    lamp: block([255, 240, 200], tough(0, 10), { opaque: false, emission: 14 }),
+    // Neither stops light nor an actor, and nothing damages it.
+    mist: block([230, 230, 230], null, { opaque: false, solid: false }),
     // Climbed; the four facings are its own blocks.
-    ladder: block([150, 110, 60], { opaque: false, solid: false, shape: 'ladder' }),
+    ladder: block([150, 110, 60], tough(1, 40), { opaque: false, solid: false, shape: 'ladder' }),
   }),
   'worldgen.json': {
     roles: {
