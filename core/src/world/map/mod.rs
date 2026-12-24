@@ -18,6 +18,7 @@ mod lone;
 mod mains;
 mod noise;
 mod places;
+pub mod plants;
 mod road;
 mod route;
 mod tunnel;

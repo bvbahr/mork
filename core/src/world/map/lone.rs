@@ -12,7 +12,7 @@ const PLOTS: i64 = SQUARE / PLOT;
 pub const MAX_LONE: usize = (PLOTS * PLOTS) as usize;
 /// The most kinds of them.
 pub const MAX_LONE_KINDS: usize = 16;
-/// The least and the most a side of one measures, 1 m and 48 m. At 48 m its plot still has 24 places to
+/// The least and the most a side of one measures, 1 m and 48 m. At 48 m its plot still has 10 places to
 /// draw from along a side.
 pub const MIN_LONE_SIDE: i64 = 2;
 pub const MAX_LONE_SIDE: i64 = 96;
@@ -23,8 +23,9 @@ const MILLION: u64 = 1_000_000;
 const PLOT_SQUARE_METRES: i64 = 4096;
 /// The spots drawn for a plot's building.
 const SPOTS: u64 = 4;
-/// How far a building keeps from its plot's edge.
-pub(super) const PLOT_MARGIN: i64 = 4;
+/// How far a building keeps from its plot's edge: a plant of the next square asks no list but its own, so
+/// the walls keep off it by the clearance and the largest radius.
+pub(super) const PLOT_MARGIN: i64 = 11;
 /// How far before the middle of its side the door's ground is read.
 pub(super) const DOOR: i64 = 2;
 /// What a building keeps between itself, taken as far as its longer side from its middle, and a road's
@@ -47,6 +48,7 @@ const _: () = assert!(
 );
 // The nodes under a spot and before its door are those of its own square.
 const _: () = assert!(PLOT_MARGIN >= DOOR && PLOT % NODE == 0 && SQUARE % PLOT == 0);
+const _: () = assert!(PLOT_MARGIN >= super::plants::CLEAR_OF_BUILT + super::plants::LARGE_RADIUS);
 
 /// A lone building as its square's list holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

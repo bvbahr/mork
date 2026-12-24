@@ -1,0 +1,241 @@
+//! Trees and loose rocks on the map (task/woods-and-rocks, a trial never merged): which cells of 4 m hold a
+//! plant, where and of what kind, from the seed, the countries and one square's list, in whole numbers to the bit.
+//! The generator to come has to give the same plants for the same seed.
+
+use super::noise;
+use super::{List, Map, NODE, Q, SQUARE};
+
+/// A cell's side, in voxels.
+pub const CELL: i64 = 8;
+/// What a body keeps off a road's tread, a place's level ground and a lone building's walls, and the radii of the
+/// two sizes of bodies, in voxels.
+pub(super) const CLEAR_OF_BUILT: i64 = 8;
+pub(super) const LARGE_RADIUS: i64 = 3;
+const SMALL_RADIUS: i64 = 1;
+/// Within this far of its mouths a tunnel counts as road, in voxels.
+const MOUTH: i64 = 24;
+/// The salts of the cell's two draws and of the wood's two noises.
+const SPOT: u64 = 900;
+const KIND: u64 = 901;
+const WOOD: [u64; 2] = [902, 903];
+
+/// What grows and lies in one country. `edge` is the wood's threshold of 255, `thick` and `lone` a tree's chance of
+/// 256 inside and outside, `rock` a rock's on level ground and `steep` what steep ground adds, `dead` the share of
+/// trees that are dead, `line` the height in voxels where trees begin to thin out, none standing 60 higher.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Grow {
+    pub edge: i64,
+    pub thick: i64,
+    pub lone: i64,
+    pub rock: i64,
+    pub steep: i64,
+    pub dead: i64,
+    pub line: i64,
+}
+
+/// The countries' numbers, in the order of the countries' names. It stands for content.
+pub const GROW: [Grow; 5] = [
+    /* crags */ Grow { edge: 152, thick: 150, lone: 10, rock: 5, steep: 40, dead: 60, line: 2000 },
+    /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
+    /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
+    /* mountains */ Grow { edge: 146, thick: 170, lone: 6, rock: 6, steep: 55, dead: 50, line: 170 },
+    /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
+];
+const FARMLAND: usize = 1;
+
+/// The trial's kinds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum PlantKind {
+    PineLow,
+    PineMid,
+    PineTall,
+    Leaf,
+    Dead,
+    RockLow,
+    RockMid,
+    RockHigh,
+    Boulder,
+}
+
+pub const PLANT_KINDS: usize = 9;
+
+impl PlantKind {
+    pub fn is_tree(self) -> bool {
+        matches!(self, Self::PineLow | Self::PineMid | Self::PineTall | Self::Leaf | Self::Dead)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Plant {
+    /// The middle's spot, in 256ths of a voxel of the world.
+    pub at: [i64; 2],
+    /// The height of the ground at the spot, on the facet it lies on, in 256ths of a voxel.
+    pub height: i64,
+    pub kind: PlantKind,
+    pub large: bool,
+    /// Bits for the turn and the few hundredths of size a model varies by; they change no body.
+    pub look: u16,
+}
+
+#[derive(Clone, Copy)]
+struct Drawn {
+    at: [i64; 2],
+    large: bool,
+    /// Large before small, then the drawn number, then the cell's x, then its z.
+    rank: (u64, i64, i64),
+    want: i64,
+    kind: i64,
+    look: u16,
+}
+
+fn drawn(seed: u64, cell: [i64; 2]) -> Drawn {
+    let h = noise::draw(seed, SPOT, cell);
+    let k = noise::draw(seed, KIND, cell);
+    let large = (k >> 40) % 8 == 0;
+    Drawn {
+        at: [cell[0] * CELL * Q + (h & 2047) as i64, cell[1] * CELL * Q + (h >> 11 & 2047) as i64],
+        large,
+        rank: ((u64::from(large) << 40) | (h >> 24 & 0xff_ffff_ffff), cell[0], cell[1]),
+        want: (k & 65535) as i64,
+        kind: (k >> 16 & 255) as i64,
+        look: (k >> 48) as u16,
+    }
+}
+
+/// The cell's draw, if no neighbour of higher rank has its spot too near.
+fn stands_free(seed: u64, cell: [i64; 2]) -> Option<Drawn> {
+    let me = drawn(seed, cell);
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            if (dx, dz) == (0, 0) {
+                continue;
+            }
+            let other = drawn(seed, [cell[0] + dx, cell[1] + dz]);
+            let least = if me.large || other.large { 8 * Q } else { 4 * Q };
+            let off = [other.at[0] - me.at[0], other.at[1] - me.at[1]];
+            if other.rank > me.rank && off[0] * off[0] + off[1] * off[1] < least * least {
+                return None;
+            }
+        }
+    }
+    Some(me)
+}
+
+/// The slow noise the woods are cut from, in 0..=65280, at a spot in voxels.
+pub fn wood(seed: u64, x: i64, z: i64) -> i64 {
+    (2 * noise::value(seed, WOOD[0], x, z, 8) + noise::value(seed, WOOD[1], x, z, 6)) / 3
+}
+
+/// The share left of 256 as `v` goes from `from` to `to`: all of it below, none above.
+fn fade(v: i64, from: i64, to: i64) -> i64 {
+    (to - v).clamp(0, to - from) * 256 / (to - from)
+}
+
+impl Map {
+    /// A tree's chance of 256 before slope and height at a spot in voxels, and the numbers there, blended by the
+    /// countries' shares.
+    pub fn grows(&self, seed: u64, numbers: &[Grow; 5], x: i64, z: i64) -> (i64, Grow) {
+        let (shares, whole, _) = self.shares(seed, x, z);
+        let blend = |of: fn(&Grow) -> i64| {
+            shares.iter().zip(numbers).map(|(&share, grow)| share * of(grow)).sum::<i64>() / whole
+        };
+        let g = Grow {
+            edge: blend(|g| g.edge),
+            thick: blend(|g| g.thick),
+            lone: blend(|g| g.lone),
+            rock: blend(|g| g.rock),
+            steep: blend(|g| g.steep),
+            dead: blend(|g| g.dead),
+            line: blend(|g| g.line),
+        };
+        let ramp = ((wood(seed, x, z) - g.edge * Q) * 256 / (8 * Q)).clamp(0, 256);
+        (g.lone + (g.thick - g.lone) * ramp / 256, g)
+    }
+}
+
+/// The height and the steepness, in 256ths of a voxel and 1024ths, of the facet of the ground the spot `at` lies
+/// on: a lattice cell is cut from its lowest corner to its highest.
+pub fn facet(list: &List, map: &Map, seed: u64, at: [i64; 2]) -> (i64, i64) {
+    let [nx, nz] = at.map(|at| at.div_euclid(NODE * Q) * NODE);
+    let [f, g] = at.map(|at| at.rem_euclid(NODE * Q));
+    let node = |dx: i64, dz: i64| list.foot(map, seed, nx + dx * NODE, nz + dz * NODE).ground;
+    let (a, c) = (node(0, 0), node(1, 1));
+    let (b, first, second) = if f >= g { (node(1, 0), f, g) } else { (node(0, 1), g, f) };
+    let (u, v) = (b - a, c - b);
+    (a + (u * first + v * second).div_euclid(NODE * Q), (u * u + v * v).isqrt())
+}
+
+impl List {
+    /// Whether the body of `drawn` yields to a place, a road or a lone building of the list.
+    fn yields(&self, map: &Map, drawn: &Drawn) -> bool {
+        let keep = (CLEAR_OF_BUILT + if drawn.large { LARGE_RADIUS } else { SMALL_RADIUS }) * Q;
+        let spot = [0, 1].map(|i| drawn.at[i] - self.square[i] * SQUARE * Q);
+        let on_place = self.places[..self.place_count].iter().any(|place| {
+            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+            let off = i64::from(place.level_radius) * Q + keep;
+            dx * dx + dz * dz < off * off
+        });
+        let on_road = self.roads[..self.road_count].iter().any(|road| {
+            road.near(spot).is_some_and(|near| {
+                near.away < map.roads[usize::from(road.kind)].half_width * Q + keep
+                    && road.within(road.abreast(spot)) <= MOUTH * Q
+            })
+        });
+        let by_walls = map.lone.as_ref().is_some_and(|kinds| {
+            self.lone[..self.lone_count].iter().any(|lone| {
+                let [w, d] = kinds.sides[usize::from(lone.kind)];
+                let sides = if lone.turned { [d, w] } else { [w, d] };
+                let [dx, dz] = [0, 1].map(|i| {
+                    let low = i64::from(lone.at[i]) * Q;
+                    (low - spot[i]).max(spot[i] - (low + sides[i] * Q)).max(0)
+                });
+                dx * dx + dz * dz < keep * keep
+            })
+        });
+        on_place || on_road || by_walls
+    }
+
+    /// The plant of `cell`, a number along x and along z in the world's cells, which lies in the list's square.
+    pub fn plant(&self, map: &Map, seed: u64, numbers: &[Grow; 5], cell: [i64; 2]) -> Option<Plant> {
+        let me = stands_free(seed, cell)?;
+        let [x, z] = me.at.map(|at| at.div_euclid(Q));
+        let (tree, g) = map.grows(seed, numbers, x, z);
+        let (height, steep) = facet(self, map, seed, me.at);
+        // In 1024ths, 25 and 40 degrees are 477 and 859.
+        let tree = tree * fade(steep, 477, 859) * fade(height, g.line * Q, (g.line + 60) * Q) / 256;
+        // 12, 30 and 50 degrees are 218, 591 and 1220.
+        let rocks = if steep >= 1220 { 0 } else { g.rock * 256 + g.steep * (256 - fade(steep, 218, 591)) };
+        let rocks = rocks * (65536 - tree) / 65536;
+        if me.want >= tree + rocks || self.yields(map, &me) {
+            return None;
+        }
+        let kind = if me.want < tree {
+            if me.kind < g.dead {
+                PlantKind::Dead
+            } else if map.country(seed, x, z).nearest == FARMLAND {
+                PlantKind::Leaf
+            } else if me.large {
+                PlantKind::PineTall
+            } else if me.kind > 200 {
+                PlantKind::PineLow
+            } else {
+                PlantKind::PineMid
+            }
+        } else {
+            match (me.large, me.kind < 128) {
+                (true, true) => PlantKind::Boulder,
+                (true, false) => PlantKind::RockHigh,
+                (false, true) => PlantKind::RockMid,
+                (false, false) => PlantKind::RockLow,
+            }
+        };
+        Some(Plant { at: me.at, height, kind, large: me.large, look: me.look })
+    }
+
+    /// The plants of the column of 16 voxels `column`, which lies in the list's square: one for each of its four
+    /// cells.
+    pub fn column_plants(&self, map: &Map, seed: u64, numbers: &[Grow; 5], column: [i64; 2]) -> [Option<Plant>; 4] {
+        [0, 1, 2, 3].map(|i| self.plant(map, seed, numbers, [column[0] * 2 + i % 2, column[1] * 2 + i / 2]))
+    }
+}

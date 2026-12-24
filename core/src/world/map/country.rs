@@ -45,21 +45,9 @@ impl Map {
 
     /// The country at a spot: each country's share by how much farther than the nearest its home lies.
     pub fn country(&self, seed: u64, x: i64, z: i64) -> Mix {
-        let at = self.climate(seed, x, z);
-        let mut away = [0i64; MAX_COUNTRIES];
-        let mut nearest = 0;
-        for (i, country) in self.countries.iter().enumerate() {
-            let [a, b] = [at[0] - country.home[0] * Q, at[1] - country.home[1] * Q];
-            away[i] = (a * a + b * b).isqrt();
-            if away[i] < away[nearest] {
-                nearest = i;
-            }
-        }
+        let (shares, whole, nearest) = self.shares(seed, x, z);
         let mut mix = Mix { base: 0, octaves: [0; 4], push: 0, settled: 0, nearest };
-        let mut whole = 0;
-        for (i, country) in self.countries.iter().enumerate() {
-            let share = (self.blend * Q - (away[i] - away[nearest])).max(0);
-            whole += share;
+        for (country, share) in self.countries.iter().zip(shares) {
             mix.base += share * country.base * Q;
             for (sum, octave) in mix.octaves.iter_mut().zip(country.octaves) {
                 *sum += share * octave * Q;
@@ -72,6 +60,25 @@ impl Map {
         mix.push /= whole;
         mix.settled /= whole;
         mix
+    }
+
+    /// Each country's share at a spot, by the countries' index, the sum of the shares and the nearest one.
+    pub(super) fn shares(&self, seed: u64, x: i64, z: i64) -> ([i64; MAX_COUNTRIES], i64, usize) {
+        let at = self.climate(seed, x, z);
+        let mut away = [0i64; MAX_COUNTRIES];
+        let mut nearest = 0;
+        for (i, country) in self.countries.iter().enumerate() {
+            let [a, b] = [at[0] - country.home[0] * Q, at[1] - country.home[1] * Q];
+            away[i] = (a * a + b * b).isqrt();
+            if away[i] < away[nearest] {
+                nearest = i;
+            }
+        }
+        let mut shares = [0i64; MAX_COUNTRIES];
+        for (share, &away_i) in shares.iter_mut().zip(&away).take(self.countries.len()) {
+            *share = (self.blend * Q - (away_i - away[nearest])).max(0);
+        }
+        (shares, shares.iter().sum(), nearest)
     }
 
     /// The land's height without its small bumps and the push, in 256ths of a voxel.

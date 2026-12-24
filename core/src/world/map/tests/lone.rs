@@ -136,7 +136,7 @@ fn a_lone_building_keeps_off_what_others_have_and_stands_on_its_ground() {
             let high = [0, 1].map(|i| low[i] + sides[i]);
             let [px, pz] = low.map(|at| at / 128);
             assert!(
-                (0..2).all(|i| low[i] % 128 >= 4 && high[i] - [px, pz][i] * 128 <= 124 && high[i] <= SQUARE),
+                (0..2).all(|i| low[i] % 128 >= 11 && high[i] - [px, pz][i] * 128 <= 117 && high[i] <= SQUARE),
                 "out of its plot: seed {seed} {square:?} {building:?}"
             );
             assert!(before.replace((pz, px)) < Some((pz, px)), "out of the plots' order in {square:?}");
