@@ -27,7 +27,7 @@ Out: the table of map squares, though this comes before the server lives on it; 
 - D-76SZGSFVJWX72H5A (a rejoin after an orderly end is let in) and D-PLHL4VJV6T22U665 (a freed actor's slot is held back) hold on. With the swings, an actor whose last deed is unheard is due at once, and the held-back slot has to go with that.
 
 ## Next
-DESIGN.md is under review, against main and against bashing's branch as it is to land. Then mork-lead-1 reads it. It is built once bashing's steps 2 to 4 are on main.
+DESIGN.md was reviewed against bashing's branch as it is to land (f0135758): both faults are real there, sound with changes, and the changes are in. mork-lead-1 reads it. It is built once bashing's steps 2 to 4 are on main.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
