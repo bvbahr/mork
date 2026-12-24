@@ -41,11 +41,11 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. **Next is an independent review of PLAN.md's step 3b** (a cheaper step, and what a raised body meets) with what DESIGN.md marks expected for it, then its code, then the reference run again. The gully's cap is decided after that run.
+Step 3's run is in, and a player's step is past twice its limit. PLAN.md's step 3b, a cheaper step, was reviewed as not sound and is mended. **Next is the parent's decision on the one mark it misses** (walks that stand for good, PLAN.md, step 3b), then a check of the mends, then the code, then the reference run again. The gully's cap is decided after that run.
 
-**Expect a step on strewn ground to land at or a little over its 15 µs,** and a replay there near its 167, with the bench's stand-in for the step up. The walk alone should be within on all four grounds. What is left for the step up is 2 to 4 µs.
+**Expect the reference run to be over with today's stand-in on all four grounds, and within with none.** A replay on strewn rough ground is then at its limit before any step up is built.
 
-**For the owner to feel, too:** a walk against steep pieces ends some millimetres to centimetres earlier or slides along sooner than before (step 3b). Nobody has felt it, as nothing can be played yet.
+**For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Nobody has felt it, as nothing can be played yet.
 
 **For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
@@ -102,17 +102,27 @@ In the gully most are the question whether the body is borne (554 of a turn's 69
 
 The hunters are within. The step is past twice its limit on all four, the replay on the two strewn ones. A step in the gully takes 388 µs, a hunter pressed on a wall 0.17 ms a pass and its step 4.9 µs.
 
-**The cheaper step, tried in throwaway code** (gpc21, `U-DTHOFXEEUHXOL5IO-cost-*` in `/scratch/agent1/mork/facet-body/`; the old step there gives the reference run's counts again). Sweeps at p99, stand-ins included:
+**The cheaper step, tried in throwaway code** (gpc21, `U-DTHOFXEEUHXOL5IO-cost2-*` in `/scratch/agent1/mork/facet-body/`). By the bench's own percentile today's step gives the reference run's counts exactly. Sweeps at p99, stand-ins included, with the set that was reviewed as not sound between the two:
 
-| | rough | rough strewn | calm | calm strewn | gully |
+| today / reviewed / mended | rough | rough strewn | calm | calm strewn | gully |
 |---|---|---|---|---|---|
-| a player's step, old / new | 131 / 32 | 130 / 30 | 128 / 30 | 121 / 28 | 1,024 / 20 |
-| a replay of 12, old / new | 1,412 / 379 | 1,408 / 351 | 1,301 / 346 | 1,257 / 308 | 9,600 / 240 |
-| a hunter's turn, old / new | 66 / 34 | 58 / 34 | 63 / 29 | 52 / 28 | 1,024 / 10 |
+| a player's step | 131 / 32 / 40 | 130 / 30 / 39 | 128 / 30 / 37 | 121 / 28 / 36 | 1,024 / 20 / 197 |
+| a replay of 12 | 1,407 / 379 / 459 | 1,406 / 351 / 441 | 1,299 / 346 / 441 | 1,255 / 308 / 394 | 9,600 / 240 / 1,860 |
+| a hunter's turn | 66 / 34 / 35 | 58 / 34 / 36 | 62 / 29 / 32 | 52 / 28 / 32 | 1,024 / 10 / 197 |
 
-- *The dear steps,* those of 45 sweeps and more, are 7 to 13 % of a ground's. Nearly all are grounded bodies against a slope they cannot climb: six or seven parts refused as not borne, three to five as too fast, each with its own question whether the body is borne.
-- *All facet tests at 300 times the count, seeds 11 and 12, assertions on:* all pass but the one whose gully no longer uses up a leg's parts (PLAN.md, step 3b). No overlap, no body stuck or hanging, both bounds of the climb held, nothing read past the reach.
-- *How a body moves differently,* over 400 walks for each kind and ground and two seeds. From one state, 8 to 25 % of ticks end elsewhere, 4 to 13 % by more than 1 cm, 0.2 to 1.5 % by more than 5 cm, at most 0.27 m. A whole walk gets between 1.9 % less far and 0.6 % further; 1 to 6 % of walks end half a metre or more short, and as many or a little fewer that much further. On rough ground up to three walks more of 400 are held up, elsewhere fewer than before. Which rule each such walk goes back to was not traced.
+- *The dear steps,* those of 45 sweeps and more, are 7 to 13 % of a ground's with today's step. Nearly all are grounded bodies against a slope they cannot climb: six or seven parts refused as not borne, three to five as too fast, each with its own question whether the body is borne.
+- *The review's cases* as eight tests: today's step passes all, the reviewed set fails seven, the mended one passes all.
+- *All facet tests at 300 times the count, seeds 11 and 12, assertions on:* all pass. No overlap, no body stuck or hanging, both bounds of the climb held, nothing read past the reach.
+- *Whether a body is borne* is answered as by the turned fall but at 54 of 232,731 places of three seeds. At each a body on a steep facet would slide some 10 mm onto ground that bears, within 2 mm of the depth that decides.
+- *Walks in pairs,* 38,400 over twelve seeds, player and zombie_1, 120 ticks: the way made good is 0.1 % less to 0.8 % more in each row, 323 walks end half a metre or more further and 255 behind.
+
+| walks | the six seeds the rules were made on | six fresh ones |
+|---|---|---|
+| held up, today / mended | 5,115 / 5,003 | 5,129 / 5,010 |
+| stand for good where the other gets on, today / mended | 15 / **0** | 25 / **10** |
+
+- *What the walks behind or held up only by the new step go back to,* 433 in all: 220 to raising the feet for several parts at once, 30 to that with the fewer lengths, 15 to the way down in parts, the look or a pair of rules. In the other 168 no rule loses the way alone and leaving out any one of them mends it, so they hang on where a part happens to end; 73 of them end half a metre or more behind. The two on untouched calm ground that the trace marked as without a steep facet have one of 53 degrees.
+- *The ten that stand for good:* a facet of 50.2 to 81 degrees at each, four of them on calm ground. Today's step leaves three of them within 25 to 111 ticks and the others after 10 to 30 s of creeping. All ten go back to raising the feet for several parts.
 
 Mended after step 2's review and in the runs since:
 

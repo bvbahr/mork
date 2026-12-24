@@ -106,7 +106,7 @@ Written before any of the choices was tried or counted. The samples are the benc
 - *The tick before over again:* one answer that differs from a fresh step's by a bit.
 - *What is not worth its code:* a choice that takes nothing off the p99 on any ground once the others are in.
 
-The first set of choices was reviewed as not sound, and six of the review's constructed cases show faults that today's step does not have. Written before that set was mended, and held against the mended one beside all of the above:
+The first set of choices was reviewed as not sound, and seven of the eight tests made of the review's cases show faults that today's step does not have. The eighth, a peak with more faces than are held, came out right all the same. Written before that set was mended, and held against the mended one beside all of the above:
 
 - *Each constructed case* that today's step passes: the mended step passes it too, turned to all four sides. A case that only fails to show its fault is made sharper and not left out.
 - *Bearing:* a body called borne by a face it would not run into if it slid. The rule for what bears does not change, so on the patches' own places the new question and today's differ only where both are within the rounding of the limit; every other place where they differ is looked at and explained.
@@ -119,44 +119,51 @@ The first set of choices was reviewed as not sound, and six of the review's cons
 
 ## 3b. A cheaper step, and what a raised body meets
 
-**What step 3 came to: over, at twice the step's limit** (STATE.md's evidence). Two things make the tail: asking whether a body is borne, and climbs that try part after part in vain. A trial of what DESIGN.md's table marks "step 3b" brings the count of a step to about a quarter.
+**What step 3 came to: over, at twice the step's limit** (STATE.md's evidence). Two things make the tail: asking whether a body is borne, and climbs that try part after part in vain. A trial of what DESIGN.md's table marks "step 3b" brings the count of a step to under a third.
 
 **The rule for raised moves comes with it and not in step 4.** Only the feet are raised (DESIGN.md, section 5). That mends the two open cases and is what makes the climb cheap, so a cheaper climb built without it would be thrown away.
 
-The trial is `U-DTHOFXEEUHXOL5IO-cost-trial.diff` in `/scratch/agent1/mork/facet-body/`, run with `CHOICES=9051`. It is there to compare counts and moves with, and is not to be taken over: it carries every choice that was tried behind a switch.
+The trial is `U-DTHOFXEEUHXOL5IO-cost-trial-2.diff` in `/scratch/agent1/mork/facet-body/`: the mended step is `facets/mend.rs`, the review's cases are `facets/review_tests.rs`. The tests are taken over. The step is there to compare counts and moves with, as it carries its rules behind switches.
+
+**One of the marks above is missed, and the parent decides before anything is built.** A walk that stands for good where today's step gets on: on the six seeds the rules were made on none is left, on six fresh ones ten of 19,200 are, where today's step has 25 such places of its own. Each has a facet past the limit at it. "None may be left" is more than today's step keeps to, and no rule tried brings it to none. Either the mark becomes "no more such places than today's step has, on seeds the rules were not made on, and each beside a facet past the limit", or the set is not built.
 
 Built in this order, each a commit of its own with the bench's counts beside it, so that a wrong one can be told from the others:
 
-1. *The feet alone are raised,* in the turn of a fall and in a climb, with the climb's two refusals and the facet not climbed twice. First, because it mends faults. Tests: section 5's two cases in eight forms, red before it.
-2. *Borne, in one look.* Tests: all of step 2's for bearing, unchanged, and the new ones for borders and for a body just off its ground.
-3. *The way down in parts and the head lowered.* It gives nothing on the patches and is there for the gully alone. Test: the gully's sweeps. `a_leg_that_ran_out_of_parts_is_nothing_to_jump_over` fails with it, as its leg no longer runs out, and gets other ground first.
+1. *The feet alone are raised,* in the turn of a fall and in a climb, with the shorter lengths, the part aimed before a steep piece, and what a turn along a wall may take back. First, because it mends faults. Tests: section 5's two cases in eight forms, red before it, and the review's for the lintel, the strip, the gully and short bodies.
+2. *Borne, by laying out the slide.* Tests: all of step 2's for bearing, unchanged, and the new ones for the ridge, the peak, borders and a body just off its ground.
+3. *The way down in parts.* It gives nothing on the patches and is there for the gully alone. Tests: the gully walked both ways within its sweeps, and the narrowing passage. `a_leg_that_ran_out_of_parts_is_nothing_to_jump_over` gets a longer leg, as its own no longer runs out.
 
-- *How many sweeps there is room for:* on gpc21 beside the old step in one run, a step costs 1 to 1.8 µs before its first sweep and 0.2 to 0.3 for each after it. Set on the reference run, 15 µs are some 57 of the old step's sweeps on rough ground and 40 on strewn, and 167 µs for a replay some 750 and 530.
+- *How many sweeps there is room for:* on gpc21 beside the old step in one run, a step costs 1 to 1.8 µs before its first sweep and 0.2 to 0.3 for each after it. Set on the reference run, 15 µs are some 57 of the old step's sweeps on rough ground and 40 on strewn, and 167 µs for a replay some 750 and 530. On strewn ground nothing is left over.
 - *Expected on the reference machine,* from old and new timed by turns on gpc21, and so no evidence:
 
 | p99, µs | rough | rough strewn | calm | calm strewn | limit |
 |---|---|---|---|---|---|
-| a step, with the bench's stand-in | 13 to 14 | **16 to 18** | 14 | **15 to 16** | 15 |
-| the same, without any step up | 11 | 13 | 11 | 12 | 15 |
-| a replay, with the stand-in | 120 to 140 | **155 to 185** | 125 to 130 | 140 to 155 | 167 |
-| the same, without any step up | 100 | 125 | 100 | 115 | 167 |
+| a step, with today's stand-in | **15 to 16** | **20 to 21** | **15 to 16** | **18 to 20** | 15 |
+| with the leaner one | 11 | 15 | 11 | 13 to 14 | 15 |
+| with none | 10 | 13 to 14 | 9 to 10 | 12 | 15 |
+| a replay, with today's stand-in | 141 to 150 | **209 to 216** | 142 to 150 | **183 to 190** | 167 |
+| with the leaner one | 114 to 120 | **176 to 180** | 112 to 116 | 151 to 155 | 167 |
+| with none | 106 to 110 | 163 to 168 | 100 to 104 | 140 to 145 | 167 |
 
-- *What that leaves for the step up:* 2 to 4 µs, the least on strewn ground. The stand-in takes some 3 to 5, nearly half of it reading levels where nothing can be stepped onto. DESIGN.md's section 3 says how the step up gets by with less.
+- *What that leaves for the step up:* 1 to 5 µs of a step, and of a replay **nothing on strewn rough ground,** where it is at its limit with none. The leaner stand-in takes it over by a tenth. So I expect step 4's first timing to be over there unless the sweep or the walk gets cheaper first, and that the parent has to weigh parts of 1/8 m then.
 
-**The reference run is repeated once all three are in and reviewed,** by the parent, with the same command. The limits are held on the stand-in as it stands today. A run beside it with the leaner stand-in of section 3 and one with none are reported and decide nothing, as a stand-in changed to pass would prove nothing.
+**The reference run is repeated once all three are in and reviewed,** by the parent, with the same command. The bench then runs and keeps three stand-ins for the step up, on all four grounds, for the step and the replay: today's, the leaner one of section 3, and none. The limits are held on today's, as a stand-in changed to pass would prove nothing.
 
 - *Goes on to step 4:* within all three limits.
-- *Over a limit, under twice:* the parent decides, with the two other runs beside it. Expect this on strewn ground. If the step is within without a stand-in, what is over is the step up's to win back, and I would go on to step 4 with what is left as its budget and hold the limit in step 7.
+- *Over a limit only with the stand-in, and within with none:* step 4 goes ahead on the condition that stands there. Expect this on all four grounds.
+- *Over with none, under twice:* the parent decides, with the three runs beside each other.
 - *Parts of 1/8 m* come only after that, and the owner is told.
 - *Stops the task:* at twice a limit, or anything under "What would disprove a cheaper step".
 
-**The gully's cap comes after that run, and may not come at all.** Its trigger stays: over 30 µs at p99 in the gully. By count a step there goes from 1,024 sweeps to 20, so I expect no cap. If one is needed it is proposed and proven as step 3 says. Without it nothing bounds a tick but the parts of a leg, and the most seen on the patches is 71 sweeps.
+**The gully's cap comes after that run.** Its trigger stays: over 30 µs at p99 in the gully. By count a step there goes from 1,024 sweeps to 197, at 0.2 µs each some 40 µs, so I expect that it is needed. It is proposed and proven as step 3 says. The most sweeps seen of a step on the patches is 148, on strewn rough ground, so a cap near that would reach ordinary ground.
 
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
 
 **It takes step 3b's rule for raised moves:** the feet alone go up, and the levels are read only where they found something to stand on. Its cost is counted from the first commit, against what step 3b's run leaves.
+
+**The condition for going ahead over a limit:** the first commit in which the counted step is whole is timed on the reference machine, against the three limits as they stand and with nothing standing in. Over a limit there stops step 4. It is not left to step 7, as by then all of step 4 would rest on it.
 
 A climb up a slope can set the body onto a cube already, so the counted step has to look at every lift, those of a slope too.
 
