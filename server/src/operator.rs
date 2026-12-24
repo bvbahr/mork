@@ -7,6 +7,7 @@
 use std::io::{self, ErrorKind};
 use std::path::Path;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::content::{ServerConfig, SharedContent};
 use mork_core::net::trust::Fingerprint;
 
@@ -94,11 +95,33 @@ pub fn remove_character(
     Ok(removed)
 }
 
+/// Puts the character of `player` in the stopped world in `data` at the voxel `at`, through the
+/// server's own publication: for a measurement whose players stand kilometres apart, which no
+/// session could walk or fly them to in a run's time. No operator's command.
+///
+/// # Errors
+/// When a server holds the world, there is none, it does not load, it has no such character, or
+/// the new save cannot be published.
+#[doc(hidden)]
+pub fn place_character(
+    shared: &SharedContent,
+    content: &ServerConfig,
+    data: &Path,
+    player: Fingerprint,
+    at: [i32; 3],
+) -> io::Result<()> {
+    let mut file = open(shared, content, data)?;
+    let Some(row) = file.image.characters.rows.iter_mut().find(|row| row.player == player) else {
+        return Err(io::Error::new(ErrorKind::NotFound, format!("The world has no character {player}.")));
+    };
+    row.position = MorkPosition::of_voxel_centre(at);
+    file.publish().map(drop)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
 
-    use mork_core::actors::position::MorkPosition;
     use mork_core::movement::ActorState;
     use mork_core::world::block::AIR;
     use mork_core::world::store::generated_chunk;

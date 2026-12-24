@@ -115,15 +115,16 @@ impl Squares {
         for taken in &mut record.taken {
             let Some(due) = table.take_due(tick) else { break };
             let before = Instant::now();
-            if self.lists.wait(due.slot) {
+            let waited = self.lists.wait(due.slot);
+            if waited {
                 stats.square_overrun(before.elapsed());
             }
             let listed = self.lists.lock(due.slot);
             let since = |then: Option<Instant>| {
                 listed.done.zip(then).map_or(Duration::ZERO, |(done, then)| done.saturating_duration_since(then))
             };
-            *taken =
-                Some(TakenSquare { square: due.square, done_after: since(listed.handed), took: since(listed.began) });
+            let (done_after, took) = (since(listed.handed), since(listed.began));
+            *taken = Some(TakenSquare { square: due.square, done_after, took, waited });
             drop(listed);
             self.lists.free(due.slot);
             stats.square_made(due.wanted, due.player_waited);

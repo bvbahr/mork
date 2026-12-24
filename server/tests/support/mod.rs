@@ -1782,6 +1782,27 @@ impl Drop for Server {
     }
 }
 
+/// A server of the scenarios' content on the world in `data`, which it creates where there is
+/// none, with room for the stages of `stage_ticks` ticks.
+pub fn start_server_in_world(
+    data: Arc<Scratch>,
+    stage_ticks: u32,
+    change: impl FnOnce(ServerContent) -> ServerContent,
+) -> Server {
+    let content = change(server_content());
+    serve_under(
+        shared().time().day(),
+        &content,
+        None,
+        shared(),
+        &content_announcement(),
+        &Credential::generate(),
+        ANY_PORT,
+        data,
+        stage_ticks,
+    )
+}
+
 pub fn restartable(tick_hz: u32, key: &Credential, data: Arc<Scratch>) -> Server {
     let content = ServerContent { tick_hz, ..server_content() };
     serve(&content, None, shared(), &content_announcement(), key, ANY_PORT, data)

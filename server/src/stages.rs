@@ -108,6 +108,8 @@ pub struct TakenSquare {
     pub done_after: Duration,
     /// What the thread took over it by itself.
     pub took: Duration,
+    /// Whether the sim waited for it: the thread was not done with it when it was due.
+    pub waited: bool,
 }
 
 /// One tick's figures.
