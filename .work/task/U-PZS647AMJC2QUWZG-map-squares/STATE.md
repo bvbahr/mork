@@ -38,10 +38,10 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-The review of DESIGN.md, and DESIGN-map.md mended where it differs. Then step 2 of PLAN.md. Open and first in step 3: the proof that a bank ends within 64 m of its corridor.
+The reviewer's look at the fixes of DESIGN.md, and DESIGN-map.md and the slice's PLAN.md mended where they differ. Then step 2 of PLAN.md.
 
 ## Evidence
-- Bound: written in DESIGN.md, some 250 000 lands and 19 800 bytes at most. One part of the shape rests on an open proof (a bank's end). No test counts it yet.
+- Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. No test counts it yet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,4 +50,6 @@ The review of DESIGN.md, and DESIGN-map.md mended where it differs. Then step 2 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a square's work is held by three rules (hexagon and 64 m, ties broken, 500 m of tunnel a link), and why no shared store of roads
+- [ ] decision: a square's work is held by an octagon round each link, ties in an order that ends, and 500 m of tunnel a link, and why no shared store of roads
+- [ ] decision: a tunnel's rock is asked for as a whole layer of cells, which is proven at the nodes, and not as a thickness
+- [ ] learning: on a grid without an edge, breaking ties by plain numbers can leave places apart, since a chain of earlier links need not end
