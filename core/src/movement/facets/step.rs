@@ -232,20 +232,20 @@ impl<W: Watch> Walker<'_, W> {
             stopped = Some(part(drop));
             break;
         }
-        for i in 0..2 {
-            aside[i] -= moved[i].abs();
-        }
         // As far down as the face it went along falls in the way it got.
         let due = stopped.unwrap_or(drop);
         let found = self.go(Axis::Y, -(due + raised));
         // A fall gains no height. Cut short, the turn may still have met something that keeps the body up: it is not
-        // taken, and what it met turns the next one.
+        // taken, costs neither fall nor way sideways, and what it met turns the next one.
         if self.body.low[1] > begun.body.low[1] {
             self.back(begun);
             if let Some(face) = found.met {
                 faces.add(normal(face, Axis::Y, false));
             }
             return (faces.held() != met.held(), left);
+        }
+        for i in 0..2 {
+            aside[i] -= moved[i].abs();
         }
         // What is left is what it has not yet sunk: where the body touched a face already, the turn has cost nothing.
         let left = left - share((-found.moved - raised).clamp(0, drop), drop.max(1));
