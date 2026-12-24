@@ -2,12 +2,12 @@
 //!
 //! Two places are joined when no third comes before their link in both of the other sides of the
 //! triangle. Links are ordered by length, then by the farther of their two squares, then by the nearer
-//! one, so no two are equal and no triangle stays. The world is finite, so only finitely many links come
-//! before any link and every place stays joined: whatever rules a link out goes round it by earlier ones.
+//! one, so no two are equal and no triangle stays. Whatever rules a link out goes round it by earlier
+//! ones, and no chain of ever earlier links goes on for ever, so every place stays joined.
 
 use super::{MAX_NEAR_LINKS, Q, SQUARE, Spot, Square};
 
-/// The squares, from a place's own, that a place of can be joined to: one off, one and one, or two and
+/// The squares, from a place's own, whose places it can be joined to: one off, one and one, or two and
 /// one. Farther than that no link is possible, wherever the places lie in their squares.
 pub const PARTNERS: [Square; 16] = [
     [-2, -1],
