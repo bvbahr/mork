@@ -33,6 +33,19 @@ Cells, marks, overlap and sweep in whole numbers; the convention for zero, round
 
 The bound's arithmetic is in DESIGN.md, "What a sweep may cost". It is not touched after the run.
 
+**What came of it: over, at 0.279 µs, with the choices used up. The parent's decision is to go on to step 2.** No limit moves. What the figures say of the limits, with the prototype's counts of sweeps:
+
+| | as counted today | with the jump answered out of the step's own walk | limit / stop |
+|---|---|---|---|
+| 256 hunters' turns, untouched ground, rough / calm | 1.37 / 1.26 ms | 0.69 / 0.63 ms | 1.3 / 2.6 ms |
+| the same, edited | 1.65 / 1.49 ms | 0.82 / 0.74 ms | 1.3 / 2.6 ms |
+| a player's step at its p99, rough, untouched / edited | 14 / 21 µs | the same | 15 / 30 µs |
+| 12 replayed steps, all of them at that p99 | 170 / 248 µs | the same | 167 / 334 µs |
+
+- *Why go on:* a hunter asks for its jump by walking the step a first time, and the bound counts that walk. It is half of what a horde pays, and it goes with step 3's first choice, which cannot be tried before there is a step. The second column is the most that choice can give, as the jump still has to feel its way up to its apex.
+- *What it does not mend:* a player's worst step on rough, much edited ground. That is over by a third at these counts, it is one step in a hundred, and what lowers it is fewer sweeps in the tail: step 3's second choice, not feeling again what stopped the last tick.
+- *What would show the decision wrong:* step 3, with both choices in, still over 1.3 ms for the hunters or 15 µs for a player's step. It then ends as written there.
+
 ## 2. Walking, standing and steep ground
 
 What bears a body, legs in their parts, following the ground, the slide down and along, jumps and falls. No step up yet. DESIGN.md's sections 2 and 4.
@@ -93,7 +106,7 @@ Never left out, whatever step 3 said: step 3 measured no real step up. The finis
 
 ## After this task
 
-slice/faceted-ground takes over the generator's integer nodes, the store and the wire, prediction's overlay, the reduced tier and the callers in DESIGN.md's section 10. P256 and L512 are measured again there, with the real store.
+slice/faceted-ground takes over the generator's integer nodes, the store and the wire, prediction's overlay, the reduced tier and the callers in DESIGN.md's section 10. P256 and L512 are measured again there, with the real store, both tiers stepping on facets, against 8 ms and beside the same build without facets. **The horde's lead asks for that before any of it comes to main.** The reduced tier is where it would show first: a far mob's turn sweeps several times, and its allowance is 1 ms, of which L512 takes 334 µs at p99 today.
 
 When it can be played, two things are judged there that no test here can say:
 

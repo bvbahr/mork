@@ -45,7 +45,7 @@ PLAN.md's step 1: the ground, the exact sweep, and what a sweep costs on the ref
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
-The ground and the sweep are built and their tests hold. **The cost is halved and still over the bound:** the worst is 0.295 µs against 0.19, clear of the stop at 0.38. PLAN.md's table says what follows. The choices left are tried one at a time, each giving the same answers as before it: what a cell's tetrahedra are is kept between the sweeps of a turn, a body at rest is answered with one evaluation, and the two small ones that may pay more on the reference machine. If it is still over when they are used up, the parent decides, with the figures. What weighs then is that the bound counts the jump's walk apart from the step's own, and answering one out of the other is the first choice of step 3.
+The ground and the sweep are built, their tests hold, and the choices that make a sweep cheaper are used up. **The worst sweep is 0.279 µs, over the bound of 0.19 and clear of the stop at 0.38.** So the parent decided, with the figures (PLAN.md, step 1): on to step 2, once the code's review has read both the code and that decision.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -59,8 +59,9 @@ The cost limits were committed (42f7f013) before the prototype first ran, and th
 |---|---|---|---|---|
 | 695561a6, as first built | 0.347 | 0.603 | 0.370 | 0.662 |
 | be9c96e6, six choices kept (DESIGN.md's table) | 0.213 | 0.285 | 0.216 | 0.295 |
+| 0210a6a3, a seventh: a gathered cell keeps its ground's planes | 0.200 | 0.268 | 0.206 | 0.279 |
 
-The gathering alone is some 0.02 µs of each. No choice changed an answer: 645,120 sweeps for each of three seeds agree with a plain reference, and each choice's own fault fails that comparison.
+The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,120 sweeps for each of three seeds agree with a plain reference, and each choice's own fault fails that comparison.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -75,6 +76,7 @@ The gathering alone is some 0.02 µs of each. No choice changed an answer: 645,1
 - [ ] decision: a walk rises no faster than the limit, with at most 1/8 m more over any stretch, and what is steeper is a wall to who walks and a slide to who falls, with no jump from it (once step 2 holds)
 - [ ] decision: natural ground met from outside of it, through what was dug away in front, is told as a cut, and what was not gathered is a face of its own, so that a caller can tell "nothing there" from "not known" (once PLAN.md's step 1 holds)
 - [ ] learning: code for the rare case slows the common one even when it never runs, by where the compiler puts it: a mask for marked cells made untouched ground 7 % slower until the voxels' walk was a function of its own
+- [ ] learning: a test that makes its state anew for every case cannot see what lingers in state that is used again; cells whose kept planes were not remade passed ten tests until the comparison gathered into the same ones again and again
 - [ ] learning: a bench of the server by hand needs MORK_CONTENT, and in a fresh worktree on a loaded host the builds alone can use up a ten-minute limit on the suite
 - [ ] learning: a linear depth in a cell cut into six tetrahedra along its diagonal is greatest, on a box clipped to one of them, at a point made of the box's own bounds, so the overlap is exact in whole numbers
 - [ ] learning: a body that walks downhill has to be put down after each axis' leg; put down once a tick, it hangs a hair above the ground in the second leg and does not know what it stands on
