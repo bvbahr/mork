@@ -24,6 +24,24 @@
 #include "sokol_gfx.h"
 #include "world_target.h"
 
+/* A quad's words as `mesh::Quad` packs them (core/src/world/mesh.rs): the block's number is six bits, and a face with
+   a slid corner, which is one voxel square and of every voxel, holds its slides where size and level stand. */
+static inline uint32_t look_quad_block(const uint32_t *words)
+{
+    return words[1] & 63u;
+}
+
+static inline uint32_t look_quad_level(const uint32_t *words)
+{
+    return words[0] >> 31 ? 0 : words[1] >> 24;
+}
+
+/* Its width (`side` 0) or height (1), in voxels. */
+static inline int32_t look_quad_size(const uint32_t *words, int side)
+{
+    return words[0] >> 31 ? 1 : (int32_t)(words[0] >> (18 + 4 * side) & 15) + 1;
+}
+
 typedef enum LookPart {
     LOOK_RAMPS,
     /* Shading by a warm sun and a cool sky, by the normal. */

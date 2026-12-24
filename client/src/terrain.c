@@ -131,9 +131,14 @@ static const char *const TERRAIN_VS =
     "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
     "    k = 4u - k;\n"
     "  }\n"
+    /* A face with a slid corner is one voxel square and of every voxel: its slides stand where size and level do
+       (core/src/world/mesh.rs). */
+    "  bool slid = (shape >> 31) != 0u;\n"
+    "  uint wide = slid ? 0u : shape >> 18 & 15u, high = slid ? 0u : shape >> 22 & 15u;\n"
+    "  uint level = slid ? 0u : look >> 24;\n"
     "  uvec3 corner = uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
-    "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? (shape >> 18 & 15u) + 1u : 0u;\n"
-    "  corner[(axis + 2u) % 3u] += k >= 2u ? (shape >> 22 & 15u) + 1u : 0u;\n"
+    "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? wide + 1u : 0u;\n"
+    "  corner[(axis + 2u) % 3u] += k >= 2u ? high + 1u : 0u;\n"
     "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + vec3(corner) * VOXEL_METRES - eye_offset.xyz;\n"
     "#ifdef LADDERS\n"
     /* A ladder's face that stands is its panel, on its wall's plane, and is drawn off it toward the
@@ -144,7 +149,7 @@ static const char *const TERRAIN_VS =
     "#endif\n"
     "  uint lit = light >> (8u * k);\n"
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
-    "  v_block = look & 0xffffu | (look >> 24) << 16;\n"
+    "  v_block = look & 0x7ffu | level << 16;\n"
     "#ifdef LADDERS\n"
     "  v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;\n"
     "#endif\n"
@@ -155,7 +160,7 @@ static const char *const TERRAIN_VS =
     "  v_normal = vec3(0.0);\n"
     "  v_normal[axis] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
     "  v_riser = 0u;\n"
-    "  int edge = 1 << int(look >> 24);\n"
+    "  int edge = 1 << int(level);\n"
     "  ivec3 low = header.xyz * 16 + ivec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
     "  bool lit_by_slope = edge > 1 ? look_parts[1].z > 0.0 : look_parts[0].x > 0.0;\n"
     "  if (lit_by_slope && face != 2u) {\n"
@@ -183,6 +188,14 @@ static const char *const TERRAIN_VS =
     "    }\n"
     "  }\n"
     "#endif\n"
+    /* Last, on the corner as placed: a slide lies in the face's plane, in steps of a third of 70 mm
+       (MAX_SLIDE_MM), two's complement, u then v, two corners to twelve bits. */
+    "  if (slid) {\n"
+    "    uint pair = k < 2u ? (shape >> 18 & 255u) | (shape >> 27 & 15u) << 8 : (look >> 11 & 31u) | (look >> 24 & 127u) << 5;\n"
+    "    int code = int(pair >> (6u * (k & 1u)));\n"
+    "    v_seen[(axis + 1u) % 3u] += float(bitfieldExtract(code, 0, 3)) * (0.07 / 3.0);\n"
+    "    v_seen[(axis + 2u) % 3u] += float(bitfieldExtract(code, 3, 3)) * (0.07 / 3.0);\n"
+    "  }\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n"
     "#endif\n";
@@ -271,7 +284,21 @@ static const char *const TERRAIN_FS =
     "uniform vec4 curve;\n"
     "uniform vec4 faces[2];\n"
     "uniform vec4 colours[KINDS];\n"
+    "uniform vec4 dirts[KINDS];\n"
     "layout(location = 0) out vec4 frag;\n"
+    /* The face's panel's share of the finish, on the block's colour before any light: what a soiled panel goes toward,
+       by its step, then its tone. A face with no tone states no finish. */
+    "vec3 finished(vec3 colour, uint block) {\n"
+    "  uint tone = block >> 6 & 7u, dirt = block >> 9 & 3u;\n"
+    "  if (tone == 0u) {\n"
+    "    return colour;\n"
+    "  }\n"
+    "  vec4 soil = dirts[block & 63u];\n"
+    "  if (dirt != 0u) {\n"
+    "    colour = mix(colour, soil.rgb, 0.375 + 0.175 * float(dirt));\n"
+    "  }\n"
+    "  return colour * (1.0 + soil.a * (float(tone) - 4.0) / 3.0);\n"
+    "}\n"
     "#ifdef LOOK\n"
     "LOOK_HERE\n"
     "#ifndef FACETS\n"
@@ -378,14 +405,14 @@ static const char *const TERRAIN_FS =
     "  float bright = brightness(curve, level);\n"
     "  float open = mix(curve.y, 1.0, v_light.z / OPEN);\n"
     "  float face = faces[v_face >> 2][v_face & 3u];\n"
-    "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
+    "  vec3 albedo = finished(colours[v_block & 63u].rgb, v_block);\n"
     "#ifdef FACETS\n"
     "  const vec3 fire = vec3(1.0);\n"
     "#ifdef NATURAL\n"
     "  frag = vec4(look_ground_drawn(curve, fog, v_seen, v_light, carried), 1.0);\n"
     "#else\n"
-    "  vec4 kind = colours[min(v_block & 0xffffu, KINDS - 1u)];\n"
-    "  frag = vec4(look_terrain(curve, fog, v_seen, kind.rgb, kind.a, v_face, v_light, carried), 1.0);\n"
+    "  vec4 kind = colours[v_block & 63u];\n"
+    "  frag = vec4(look_terrain(curve, fog, v_seen, finished(kind.rgb, v_block), kind.a, v_face, v_light, carried), 1.0);\n"
     "#endif\n"
     "  return;\n"
     "#else\n"
@@ -393,7 +420,7 @@ static const char *const TERRAIN_FS =
     "  vec3 place = v_seen / VOXEL_METRES + look_eye.xyz;\n"
     "  vec3 n = normalize(v_normal);\n"
     "  uint axis = v_face >> 1;\n"
-    "  albedo = look_albedo(albedo, colours[min(v_block & 0xffffu, KINDS - 1u)].a, place, axis, n, axis != 1u && v_riser == 0u);\n"
+    "  albedo = look_albedo(albedo, colours[v_block & 63u].a, place, axis, n, axis != 1u && v_riser == 0u);\n"
     "  float sunlit = look_sunlit(v_seen, v_riser == 1u ? vec3(0.0, 1.0, 0.0) : n);\n"
     /* Only where the sky lights the place, and as much as it does. */
     "  float open_sky = smoothstep(9.0, 15.0, v_light.x) * clamp(sky_level / max(level, 0.001), 0.0, 1.0);\n"
@@ -512,6 +539,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPages pages, Sh
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "curve" },
                 [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = 2, .glsl_name = "faces" },
                 [3] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "colours" },
+                [4] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_BLOCK_KINDS, .glsl_name = "dirts" },
             },
         },
         .uniform_blocks[2] = {
@@ -625,6 +653,11 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
             light.colours[kind][channel] = linear(content->block_colours[kind][channel]);
         }
         light.colours[kind][3] = look_on() ? look_layer(content, kind) : content->block_colours[kind][3];
+        const MorkFinish *finish = &content->blocks.finish[kind];
+        for (size_t channel = 0; channel < 3; channel++) {
+            light.dirts[kind][channel] = linear((float)finish->dirt_colour[channel] / 255.0f);
+        }
+        light.dirts[kind][3] = (float)finish->tone_percent / 100.0f;
     }
     look_take_kinds(content);
     return light;

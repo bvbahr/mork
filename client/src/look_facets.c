@@ -1,5 +1,7 @@
 #include "look_facets.h"
 
+#include "look.h"
+
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -246,15 +248,15 @@ static bool weld(const MorkTerrain *terrain, const uint8_t *made)
                 }
                 FacetFace *face = &ground.faces[ground.face_count++];
                 *face = (FacetFace){ .quad = quad, .face = (uint8_t)(words[0] >> 15 & 7),
-                                     .level = (uint8_t)(words[1] >> 24), .made = made[words[1] & 0xffff] };
+                                     .level = (uint8_t)look_quad_level(words), .made = made[look_quad_block(words)] };
                 int axis = face->face >> 1;
                 for (int k = 0; k < 4; k++) {
                     int32_t at[3];
                     for (int i = 0; i < 3; i++) {
                         at[i] = header[i] * MORK_CHUNK_EDGE_VOXELS + (int32_t)(words[0] >> (5 * i) & 31);
                     }
-                    at[(axis + 1) % 3] += k == 1 || k == 2 ? (int32_t)(words[0] >> 18 & 15) + 1 : 0;
-                    at[(axis + 2) % 3] += k >= 2 ? (int32_t)(words[0] >> 22 & 15) + 1 : 0;
+                    at[(axis + 1) % 3] += k == 1 || k == 2 ? look_quad_size(words, 0) : 0;
+                    at[(axis + 2) % 3] += k >= 2 ? look_quad_size(words, 1) : 0;
                     face->corners[k] = corner_of(at, face->level);
                 }
                 for (int k = 0; k < 4; k++) {

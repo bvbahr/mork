@@ -36,6 +36,8 @@ typedef struct TerrainLight {
     float faces[8];
     /* Each block kind's colour, in linear terms. */
     float colours[MORK_BLOCK_KINDS][4];
+    /* What each kind's soiled faces go toward, in linear terms, and how far its panels' tones differ from its colour. */
+    float dirts[MORK_BLOCK_KINDS][4];
 } TerrainLight;
 
 /* The GPU buffers the mirror holds: quads, headers, drawn runs and drawn ladder runs, each with its

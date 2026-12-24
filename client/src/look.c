@@ -1583,7 +1583,7 @@ static void take_tops(const MorkTerrain *terrain, int eye_x, int eye_z)
             const uint32_t *quads = &terrain->pages[(size_t)page * MORK_PAGE_QUADS * MORK_QUAD_WORDS];
             for (uint32_t q = 0; q < count; q++, quads += MORK_QUAD_WORDS) {
                 uint32_t face = quads[0] >> 15 & 7;
-                if (look.panes[quads[1] & 0xffff] && face >> 1 != 1 && quads[1] >> 24 == 0) {
+                if (look.panes[look_quad_block(quads)] && face >> 1 != 1 && look_quad_level(quads) == 0) {
                     /* The pane's own column: a side that looks up its axis lies on the voxel's far plane. */
                     int px = bx + (int)(quads[0] & 31) - (face == 1), pz = bz + (int)(quads[0] >> 10 & 31) - (face == 5);
                     uint32_t *pane = &look.columns[at_column(px, pz)].pane;
@@ -1593,9 +1593,9 @@ static void take_tops(const MorkTerrain *terrain, int eye_x, int eye_z)
                 if (face != 3 || quads[0] >> 26 & 1) {
                     continue;
                 }
-                int level = (int)(quads[1] >> 24), side = 1 << level;
+                int level = (int)look_quad_level(quads), side = 1 << level;
                 int x = bx + (int)(quads[0] & 31), y = by + (int)(quads[0] >> 5 & 31), z = bz + (int)(quads[0] >> 10 & 31);
-                uint8_t what = (uint8_t)level | look.kinds[quads[1] & 0xffff];
+                uint8_t what = (uint8_t)level | look.kinds[look_quad_block(quads)];
                 for (int dz = 0; dz < side; dz++) {
                     for (int dx = 0; dx < side; dx++) {
                         int c = at_column(x + dx, z + dz);
