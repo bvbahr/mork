@@ -17,13 +17,14 @@ From deadvox come the threshold, durability that hits wear down together, and ba
 
 ### 1. When it hits
 All of these must hold in the same tick, after its step:
-- it is *blocked*: stuck for `hunt.stuck_s`, with an obstruction that is there now;
-- this tick's step moved it by no more than a stuck hunter may (`stuck_m` over `stuck_s`, 0.01 m a tick). So one that has just begun to slide past does not hit;
+- it is *blocked*: not `hunt.stuck_m` on from where it stood for `hunt.stuck_s`, with an obstruction that is there now;
 - its last hit is `bash.interval_s` ago.
+
+There is no limit on what a single tick moves it. There was one, the same speed taken tick by tick, so that a zombie that has just begun to slide past would not hit. But the pack's push moves a held zombie one to three centimetres in a tick and back again, and more than half of those at a wall never hit at all. Without it, one that slides off can still hit in its first 0.15 m, once.
 
 **From step 3 on a hit is the end of a swing.** When all of these hold, less `bash.windup_s` of the interval, it begins a swing, and clients are told. The hit is due when the wind-up ends, and all of it is asked again then: if it no longer holds, the swing missed and does nothing. Swings begin at least an interval apart, a missed one too. A swing told only once it has hit would leave the client two bad pictures: an arm that jumps more than a metre to be there with the damage, or one that arrives almost half a second after it (measured on task/moving-zombie's strike). A player also sees what is coming, which the hit on a player will need as well.
 
-The hit is dealt in that tick, but a block it breaks falls only after the tick's last mob has stepped. A player's light is worked out once a tick, so a wall gone between two mobs' looks would have the later one see with the light of one world through the walls of another. A block due to fall is not hit again. There is never a pending hit: a swing under way promises none, and a hit the tick has no room for (section 4) is not remembered; the zombie asks all of this again.
+The hit is dealt in that tick, but a block it breaks falls only after the tick's last mob has stepped. A player's light is worked out once a tick, so a wall gone between two mobs' looks would have the later one see with the light of one world through the walls of another. A block due to fall is not hit again. There is never a pending hit: a swing under way promises none. One whose hit the tick has no room for (section 4) lands in the next tick instead, where all of this is asked once more: were it a miss, zombies that swing in step would stay in step, and the last of them would wait for as long as those before it have walls to break.
 
 **It only knows what it perceived.** Every rule here uses the remembered place, never where the player really is.
 
@@ -106,14 +107,15 @@ Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet
 **Memory:** 2,048 places at 72 B, the index by voxel among them, 144 KiB. **Edited chunks:** every chunk a horde breaks into is stored whole for good, out of 1,024 for the world. The runs count them.
 
 ## The runs
-**B256, the tick.** Four sites with 64 hunters and two players each, as P256.
+**B256, the tick.** Four sites with 64 hunters and two players each, as P256. The hunters are the game's own zombie, with the push of its pack: a kind without it does less work and hits almost three times as often.
 - *Wall:* before any hunter is spawned, a square ring about each pair, inner side 4 m, twelve blocks thick and six high: three layers of brick, and three of glass as tough as brick, which only this run's content set has.
   - Six high, since a wall of three is no wall for long: the first trial's hunters broke it into stairs and were over it in eleven seconds. They break only what their body needs, four layers, so the two on top leave them no room to step up.
   - Glass on top, so that they see the players through it as they saw them over the low wall. Brick below, so that a break still takes a column's top.
-  - Twelve thick, for the time from the first hunter's hit to the last judged tick, some 44 s. Six gave way after 30.
-- *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The hunters' ring reaches 11 m, so they are spawned between the wall and there, a few at each site in turn: site by site, the first wall would be half gone when the last was reached.
+  - Twelve thick, so that it outlasts the run whatever the hunters' push does: without it they were through six in 30 s.
+- *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The run starts at noon, since at dusk, the base world's start, a zombie does not see that far. The hunters' ring reaches 11 m, so they are spawned between the wall and there, a few at each site in turn: site by site, the first wall would be half gone when the last was reached.
 - *Keeping it up:* the hunters see the players through the glass, so the siege does not depend on section 5's rule. The players stand still and each lays and digs a block inside the ring every 2 s, which is heard as well.
 - *Load:* bashing and the players' edits throughout; the desk lays P256's burst away from the ring in the first fifth.
+- *Start:* the judged ticks begin 8 s after the last hunter is raised, the time one zombie takes to break a brick. Before that a fifth would judge hunters that are still arriving.
 - *Checks in each fifth of the 1,000 ticks:* at least 200 hunt; at least 100 are blocked; at least 100 hits a second; a break in at least half of the ticks. If a ring is breached before the end, the run is void and the wall is made thicker. The floors stood before the trial runs, and none was moved for them.
 - *Reported:* the tick's p99 and its light, step, look and edit stages.
 
@@ -143,7 +145,7 @@ All are module tests.
 |---|---|
 | Strength one below, equal to and one above the threshold; a thousand hits at equal; two zombies' hits add up | An off-by-one threshold; a weak kind that grinds through; a crowd that does not help |
 | Damage is gone after its time and not a tick sooner; any edit clears it; a full table forgets the oldest and counts it | Old damage on a new wall, or growth |
-| No hit from: a hunter that slides; one moving within reach behind glass; one in the air; one whose obstruction went this tick | Bashing while passing an opening, or at nothing |
+| No hit from: a hunter that has slid 0.15 m; one moving within reach behind glass; one in the air; one whose obstruction went this tick | Bashing while passing an opening, or at nothing |
 | Through a brick wall, only blocks its body needed are gone; behind glass at reach, the glass goes; two at one wall finish the same block first | Useless breaking, standing at a window, thinly spread damage |
 | The hit lands a wind-up after its swing is told; one no longer blocked by then deals nothing, and its next swing keeps the interval | Damage before the arm, a hit from afar, faster hits after a miss |
 | The player moves on unseen behind the wall: every hit and step still goes to the remembered place | It tracks a hidden player |
@@ -160,7 +162,7 @@ All are module tests.
 
 ## Risks
 - **The tick may not hold 8 ms** with a break in nearly every tick. Step 2 finds out.
-- **Jostling:** neighbours' pushes may keep a zombie moving just enough that it does not count as stuck. B256's floor on hits shows it, and `stuck_m` is content.
+- **Jostling:** neighbours' pushes may keep a zombie moving just enough that it does not hit. It happened, by a limit on each tick's movement that is gone now (section 1). B256's floor on hits shows it, and `stuck_m` is content.
 - **The feel is in the numbers.** Eight blocks for one hole may drag.
 - **A horde that breaks terrain changes the world for good,** above all at hills between it and you: it will tunnel for as long as its hits do damage.
 
