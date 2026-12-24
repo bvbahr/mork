@@ -4407,6 +4407,34 @@ mod facet_step {
         totals
     }
 
+    /// A step's sweeps on the rough patch, each cap about halfway to what it comes to with one saving out. At p99 it
+    /// is 75, and 104 where every question of bearing is turned as a fall is. On average it is 15.1, and 18.8 where
+    /// the raised feet serve one part each, which p99 does not show.
+    #[test]
+    fn a_step_sweeps_no_more_than_counted() {
+        const P99_CAP: u32 = 88;
+        const MEAN_CAP: u32 = 17;
+        let place = patch_place(&ROUGH, false);
+        let player = support::shared().actors().player_habitus();
+        let reach = walks_on_facets("the bench's kind", &player, HZ, LIMIT).expect("its cells are gathered");
+        let mut cells = Cells::new(LIMIT);
+        let samples =
+            walked(&place.starts, |state, input| step(&mut cells, &reach, state, input, &place.store, &mut ()));
+        let mut counts: Vec<u32> = samples
+            .iter()
+            .map(|sample| {
+                let mut count = Count::default();
+                let _ = step(&mut cells, &reach, &sample.state, sample.input, &place.store, &mut count);
+                count.sweeps.iter().sum()
+            })
+            .collect();
+        counts.sort_unstable();
+        let p99 = percentile(&counts, 0.99);
+        assert!(p99 <= P99_CAP, "a step's p99 is {p99} sweeps");
+        let (all, steps) = (counts.iter().sum::<u32>(), u32::try_from(counts.len()).expect("the bench's cases"));
+        assert!(all <= MEAN_CAP * steps, "{steps} steps took {all} sweeps");
+    }
+
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
     fn bench() {

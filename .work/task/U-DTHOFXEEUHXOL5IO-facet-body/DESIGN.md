@@ -451,7 +451,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 3b | a leg of 0.3 m up the narrow gully runs out of its 64 parts, has way left, has met nothing and asks no jump | the parts counted by ways along; way left taken for stopped |
 | 3b | step 2's tests of bearing, unchanged; and slopes of 48° and 51° asked from 0 to 3 units over them, across a chunk's and a cell's border too | the look down two units long, which does not tell of what is two units off |
 | 3b | at every question of every run with assertions the look and the turned fall agree | a second face in the way not heeded |
-| 3b | the sweeps of a step on the bench's own samples are held at what the count gives (not written: the count is over the limit, STATE.md) | the look or the raised feet taken out |
+| 3b | the sweeps of a step over the bench's samples on the rough patch, at p99 and on average, each cap about halfway to what one saving taken out gives | the look taken out; the raised feet serving one part each |
 | 4 | one block, two blocks, in twelve heights over the ground, four sides, both patches, player and all mobs; success is standing on that cube | a step by height |
 | 4 | no lift of any kind goes from the ground or below onto a second block, over every run of the tables | a slope lift that is not asked its levels |
 | 4 | ground 0.65 m over a layer: holes one and two deep, one filled again by half, a floor partly blocks | dug marks counted without asking the field |
