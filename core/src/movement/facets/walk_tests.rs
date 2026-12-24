@@ -665,7 +665,10 @@ fn a_crawl_cut_short_by_a_side_is_ended_by_the_side() {
     let ground = CALM.store(false);
     let mut ends = Ends::default();
     World::new(&ground, habitus, 30).watched(&start, ahead(46_091), &mut ends);
-    assert!(ends.0.iter().any(|&g| !LIMIT.holds(g)), "ended by {:?}", ends.0);
+    // One stop a leg: of x, of z and of what was left along the side. The first is the side that cut x's climb
+    // short, and not the slope it was climbing.
+    assert_eq!(ends.0.len(), 3, "ended by {:?}", ends.0);
+    assert!(!LIMIT.holds(ends.0[0]), "ended by {:?}", ends.0);
 }
 
 #[test]

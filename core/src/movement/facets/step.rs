@@ -36,9 +36,9 @@ pub trait Watch {
     fn raised(&mut self, _met: bool) {}
     /// A part of a walk that rose over a slope, by where the feet were and where they came to.
     fn lifted(&mut self, _from: [i32; 3], _to: [i32; 3]) {}
-    /// A face that ended a leg short: the one in its way where the body stood; where a climb of that one was refused,
-    /// the one that refused the climb's last try; where a climb got on by a crawl, the one that cut it short. Not the
-    /// faces of a climb's other tries.
+    /// The face that ended a leg short and that it is turned along, once a leg: the one in its way where the body
+    /// stood, or, where a climb of that one found another to have cut it short, that other. Not the faces of a climb's
+    /// other tries.
     fn ended(&mut self, _face: Face) {}
 }
 
@@ -722,12 +722,9 @@ impl<'a, W: Watch> Walker<'a, W> {
                     continue;
                 }
                 // What cut its parts short is what stands in its way, and what it is turned along.
-                if let Some(face) = climbed.stop {
-                    self.watch.ended(face);
-                }
                 stop = climbed.stop.or(stop);
             }
-            if let Some(face) = found.met {
+            if let Some(face) = stop {
                 self.watch.ended(face);
             }
             return (left, stop);
