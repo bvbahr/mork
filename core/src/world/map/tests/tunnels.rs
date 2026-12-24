@@ -405,6 +405,30 @@ fn the_strip_s_nodes_are_those_of_the_box_each_once() {
     }
 }
 
+/// A mouth anywhere on a road that runs askew of the lattice: the point there is rounded, and no node
+/// that the road counts as behind it may be left out for that.
+#[test]
+fn no_node_at_a_mouth_is_lost_to_a_rounding() {
+    let road = LinkRoad {
+        start: [200 * Q as i32; 2],
+        axis: [931, 427],
+        len: ((931 * 931 + 427 * 427) * Q * Q).isqrt() as i32,
+        stages: 16,
+        kind: 2,
+        ..LinkRoad::NONE
+    };
+    for from in (4096..20000).step_by(97) {
+        let bore = [from, from + 4096];
+        let mut walked = BTreeSet::new();
+        strip(&road, bore.map(i64::from), 20, |at, _| {
+            walked.insert(at);
+            true
+        });
+        let boxed = round(&road, bore, 20, 0).into_iter().filter(|(_, near)| inside(&road, bore, near) >= 0);
+        assert_eq!(walked, boxed.map(|(at, _)| at).collect(), "from {from}");
+    }
+}
+
 /// How far `point` lies from what the road of the link from `a` to `b` may have for its middle, in voxels:
 /// within 256 of the straight line, opening by 32 a stage from both ends.
 fn off_corridor(point: [f64; 2], a: [i64; 2], b: [i64; 2]) -> f64 {
