@@ -283,6 +283,8 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Pool the greatest depth's three coordinates without a loop | about a tenth of a sweep | one branch for each way the three can pool | step 1, kept |
 | Leave a marked cell at once where no voxel the box touches has anything to say, by the voxels' bits, and keep that walk out of the unmarked cell's code | a tenth of a sweep on strewn ground, a twentieth on untouched | a mask of the touched voxels | step 1, kept |
 | Have the greatest depth compiled into its callers | a twentieth to a twelfth of a sweep | more code | step 1, kept |
+| Keep each mixed cell's gradients, and which of its tetrahedra hold ground, from the gathering on | a twentieth of a sweep, the gathering counted | the gathered cells on the stack grow from 2.6 to 6.7 kB | step 1, kept |
+| Make the same at a cell's first use instead | no more than at the gathering: the cells are asked often enough | 7.7 kB | not kept |
 | Bound a tetrahedron's depth before finding it | under a fiftieth of a sweep: finding it costs hardly more | a second statement of the depth | not kept |
 | Propose the tangent's place with a float quotient | a fiftieth on the build host; the reference machine divides whole numbers more slowly | a test that proposes wrong places | not kept; open for the reference machine |
 | Go through cells and voxel layers from the near side and stop at a contact | a cell for under a fiftieth of sweeps, a voxel layer for a sixteenth: a sweep is thin along its way | the order that decides between equal faces would have to be kept by other means | not kept |

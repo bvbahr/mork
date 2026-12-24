@@ -503,6 +503,8 @@ struct Compared {
 /// Chains of sweeps from random places of the space from `low` to `high`, in the ground or out of it, each answered as
 /// the plain sweep answers. The short ways are those a walk makes.
 fn compare(ground: &Store, body: BodyBox, low: [i32; 3], high: [i32; 3], chains: i32, r: &mut Rng, t: &mut Compared) {
+    // Gathered into again and again, as a body's steps do, so that nothing of an earlier gathering may linger.
+    let mut cells = Cells::new(LIMIT);
     for _ in 0..chains {
         let feet = std::array::from_fn(|i| low[i] + r.to(high[i] - low[i]));
         let mut at = body.at(feet);
@@ -510,7 +512,6 @@ fn compare(ground: &Store, body: BodyBox, low: [i32; 3], high: [i32; 3], chains:
         if r.to(4) != 0 {
             let mut bounds = at;
             bounds.low[1] -= 6 * METRE;
-            let mut cells = Cells::new(LIMIT);
             cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("a fall of a few cells");
             at = at.moved(Axis::Y, cells.sweep(&at, Axis::Y, -6 * METRE).moved);
         }
@@ -541,7 +542,6 @@ fn compare(ground: &Store, body: BodyBox, low: [i32; 3], high: [i32; 3], chains:
                     bounds.high[a] += by.max(0);
                 }
             }
-            let mut cells = Cells::new(LIMIT);
             cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("a box of a few cells");
             let found = cells.sweep(&at, axis, by);
             let (answer, tied) = plain::sweep(ground, &bounds, &at, axis, by);

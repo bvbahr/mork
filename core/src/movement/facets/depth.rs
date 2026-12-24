@@ -55,14 +55,36 @@ pub(super) fn meeting(clip: &Aabb) -> u32 {
     })
 }
 
+/// A mixed cell's ground as every question of it needs it. A step asks the same cells many times, so it is made once,
+/// where they are gathered.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Shape {
+    /// The depth at the cell's low corner.
+    pub low_depth: i32,
+    pub holds: u32,
+    pub grows: [[i32; 3]; 6],
+}
+
+impl Shape {
+    #[inline]
+    pub(super) fn of(nodes: &[i16; 8]) -> Self {
+        let cell = nodes.map(i32::from);
+        let mut out = Self { low_depth: cell[0], holds: 0, grows: [[0; 3]; 6] };
+        for t in 0..TETRAHEDRA {
+            out.holds |= u32::from(corners(&cell, t).iter().any(|&d| d > 0)) << t;
+            out.grows[t] = gradient(&cell, t);
+        }
+        out
+    }
+}
+
 /// The tetrahedra in which the ground shares volume with `clip`, a bit each. In no other does it share any with a part
 /// of `clip`.
-pub(super) fn filled(cell: &[i32; 8], clip: &Aabb) -> u32 {
-    let meets = meeting(clip);
+pub(super) fn filled(shape: &Shape, clip: &Aabb) -> u32 {
+    let asks = meeting(clip) & shape.holds;
     (0..TETRAHEDRA).fold(0, |filled, t| {
-        let fills = meets >> t & 1 != 0
-            && corners(cell, t).iter().any(|&d| d > 0)
-            && greatest(cell[0], gradient(cell, t), t, clip, None).is_some_and(|g| g.depth > 0);
+        let fills =
+            asks >> t & 1 != 0 && greatest(shape.low_depth, shape.grows[t], t, clip, None).is_some_and(|g| g.depth > 0);
         filled | u32::from(fills) << t
     })
 }

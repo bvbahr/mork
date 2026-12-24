@@ -3,7 +3,7 @@
 //! any speed: a box that was clear before a sweep is clear after it, and never ends on the far side of a thing.
 
 use super::cells::Piece;
-use super::depth::{self, TETRAHEDRA, corners, greatest};
+use super::depth::{TETRAHEDRA, greatest};
 use super::{Aabb, Axis, Cells};
 
 /// The face a sweep met.
@@ -76,11 +76,11 @@ impl Cells {
         let mut any = false;
         self.each_piece(body, |piece| match piece {
             Piece::Block { .. } => any = true,
-            Piece::Field { nodes, clip, asks, .. } => {
+            Piece::Field { shape, clip, asks, .. } => {
                 any = any
-                    || (0..TETRAHEDRA).filter(|t| asks >> t & 1 != 0).any(|t| {
-                        Tetrahedron { t, low_depth: nodes[0], grows: depth::gradient(&nodes, t) }.fills(&clip)
-                    });
+                    || (0..TETRAHEDRA)
+                        .filter(|t| asks >> t & 1 != 0)
+                        .any(|t| Tetrahedron { t, low_depth: shape.low_depth, grows: shape.grows[t] }.fills(&clip));
             }
         });
         any
@@ -124,14 +124,14 @@ impl Cells {
                     nearest.take(self.limit, distance, met);
                 }
             }
-            Piece::Field { base, nodes, clip, of, asks } => {
+            Piece::Field { base, shape, clip, of, asks } => {
                 // The face of the box that leads, from the cell's low corner.
                 let way = Way { axis: a, up, leads: face - base[a], length };
                 for t in 0..TETRAHEDRA {
-                    if asks >> t & 1 == 0 || corners(&nodes, t).iter().all(|&d| d <= 0) {
+                    if asks >> t & 1 == 0 {
                         continue;
                     }
-                    let tetrahedron = Tetrahedron { t, low_depth: nodes[0], grows: depth::gradient(&nodes, t) };
+                    let tetrahedron = Tetrahedron { t, low_depth: shape.low_depth, grows: shape.grows[t] };
                     if tetrahedron.fills(&clip) {
                         way.contact(&tetrahedron, &clip, &of, self.limit, &mut nearest);
                     }

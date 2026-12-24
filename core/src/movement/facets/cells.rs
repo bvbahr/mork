@@ -3,7 +3,7 @@
 //! and is told apart from the ground.
 
 use super::chunk::ChunkGround;
-use super::depth::{filled, meeting};
+use super::depth::{Shape, filled, meeting};
 use super::sweep::{Face, Limit};
 use super::{Aabb, CELL, CHUNK_CELLS, Ground, VOXEL};
 use crate::world::ChunkPos;
@@ -49,18 +49,18 @@ enum Kind {
 struct Cell {
     dug: u64,
     whole: u64,
-    nodes: [i16; 8],
+    shape: Shape,
     kind: Kind,
 }
 
 /// A convex piece of what is solid, or for the field, a box in which the depth says what is solid.
-pub(super) enum Piece {
+pub(super) enum Piece<'a> {
     /// A box that is solid throughout.
     Block { low: [i32; 3], high: [i32; 3], face: Face },
     /// Natural ground. `clip` is the part of the asked region within `of`, the voxel or the cell that the ground is
     /// cut to; both are from `base`, the cell's low corner. `asks` has the tetrahedra in which the ground may share
     /// volume with `clip`, a bit each.
-    Field { base: [i32; 3], nodes: [i32; 8], clip: Aabb, of: Aabb, asks: u32 },
+    Field { base: [i32; 3], shape: &'a Shape, clip: Aabb, of: Aabb, asks: u32 },
 }
 
 pub struct Cells {
@@ -136,7 +136,7 @@ impl Cells {
                     } else if chunk.open >> n & 1 != 0 {
                         Kind::Open
                     } else {
-                        cell.nodes = chunk.cell(n);
+                        cell.shape = Shape::of(&chunk.cell(n));
                         Kind::Mixed
                     };
                 }
@@ -159,7 +159,7 @@ impl Cells {
 
     /// Calls `f` with every piece that `region` may share volume with. The region lies within the gathered space.
     #[inline]
-    pub(super) fn each_piece(&self, region: &Aabb, mut f: impl FnMut(Piece)) {
+    pub(super) fn each_piece<'a>(&'a self, region: &Aabb, mut f: impl FnMut(Piece<'a>)) {
         if (0..3).any(|i| region.high[i] <= region.low[i]) {
             return;
         }
@@ -175,7 +175,7 @@ impl Cells {
     }
 
     #[inline]
-    fn cell_pieces(&self, at: [i32; 3], region: &Aabb, f: &mut impl FnMut(Piece)) {
+    fn cell_pieces<'a>(&'a self, at: [i32; 3], region: &Aabb, f: &mut impl FnMut(Piece<'a>)) {
         let cell = &self.held[self.slot(at)];
         let marked = cell.dug | cell.whole != 0;
         if cell.kind == Kind::Open && !marked {
@@ -191,23 +191,23 @@ impl Cells {
             low: std::array::from_fn(|i| (region.low[i] - base[i]).max(0)),
             high: std::array::from_fn(|i| (region.high[i] - base[i]).min(CELL)),
         };
-        let nodes = if cell.kind == Kind::Mixed { cell.nodes.map(i32::from) } else { [0; 8] };
         if !marked {
             if cell.kind == Kind::Solid {
                 // Natural ground met from outside of it: something was dug away in front of it.
                 f(block(base, CELL, Face::Cut));
             } else {
-                f(Piece::Field { base, nodes, clip, of: Aabb { low: [0; 3], high: [CELL; 3] }, asks: meeting(&clip) });
+                let asks = meeting(&clip) & cell.shape.holds;
+                f(Piece::Field { base, shape: &cell.shape, clip, of: Aabb { low: [0; 3], high: [CELL; 3] }, asks });
             }
             return;
         }
-        Self::voxel_pieces(cell, at, nodes, clip, f);
+        Self::voxel_pieces(cell, at, clip, f);
     }
 
     /// The pieces of a cell with voxels marked in it, voxel by voxel. Kept apart, as among the code for the other cells
     /// it slows them.
     #[inline(never)]
-    fn voxel_pieces(cell: &Cell, at: [i32; 3], nodes: [i32; 8], clip: Aabb, f: &mut impl FnMut(Piece)) {
+    fn voxel_pieces<'a>(cell: &'a Cell, at: [i32; 3], clip: Aabb, f: &mut impl FnMut(Piece<'a>)) {
         let base = at.map(|c| c * CELL);
         let block = |low: [i32; 3], edge: i32, face: Face| Piece::Block { low, high: low.map(|c| c + edge), face };
         let first = clip.low.map(|c| c / VOXEL);
@@ -215,7 +215,7 @@ impl Cells {
         let touched = voxels(first, last);
         let natural = if cell.kind == Kind::Open { 0 } else { !(cell.dug | cell.whole) & touched };
         // The natural ground of the voxels is part of the whole cell's, which is asked once, for all of them.
-        let filling = if cell.kind == Kind::Mixed && natural != 0 { filled(&nodes, &clip) } else { 0 };
+        let filling = if cell.kind == Kind::Mixed && natural != 0 { filled(&cell.shape, &clip) } else { 0 };
         let mut left = cell.whole & touched;
         if cell.kind == Kind::Solid || filling != 0 {
             left |= natural;
@@ -245,7 +245,7 @@ impl Cells {
                         };
                         let asks = filling & meeting(&clip);
                         if asks != 0 {
-                            f(Piece::Field { base, nodes, clip, of, asks });
+                            f(Piece::Field { base, shape: &cell.shape, clip, of, asks });
                         }
                     }
                 }
