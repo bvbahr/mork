@@ -94,6 +94,18 @@ and by hand in a short form with `MORK_FACET_PASSES`. Today's step and the new o
 - *Stops the task:* at twice a limit or more (2.6 ms, 334 µs, 30 µs) once those choices are in.
 - *Before the run:* the parent says when the reference machine is free. The limits are not touched after it.
 
+### What would disprove a cheaper step
+
+Written before any of the choices was tried or counted. The samples are the bench's own, and a trial that does not first give the reference run's counts again on them is no evidence.
+
+- *How many sweeps a step may have:* the limit less what a step costs before its first sweep, over what a sweep costs after it, for each ground. 15 µs for a step's p99 and 167 µs for a replay's. A set of choices that is over on any of the four grounds has failed, however much it saves.
+- *Any choice:* a box in the ground after a tick, a rise without footing, a climb past either bound of DESIGN.md's section 4, a read past the reach, a body stuck on untouched ground, or promotion that says otherwise than the step. One case is enough.
+- *Whether a body is borne, in one look:* a slope of 49 degrees that does not bear or one of 51 that does, plain or as a gully's line, at any rate; a body that neither bears nor gets down, tick after tick; a body called borne that touches nothing.
+- *A cheaper climb:* a walk on calm ground that stands with no facet past the limit to explain it; a place the walk of today gets to and the new one does not, unless a rule that is named says why.
+- *One rule for raised moves:* either of the two cases of DESIGN.md's section 5 that still hangs or stops early, turned or mirrored.
+- *The tick before over again:* one answer that differs from a fresh step's by a bit.
+- *What is not worth its code:* a choice that takes nothing off the p99 on any ground once the others are in.
+
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
