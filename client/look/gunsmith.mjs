@@ -73,6 +73,18 @@ export function walnutWood(hex = 0x744426, { grainHex = 0x492915, bevelHex = 0x8
   };
 }
 
+/** Matte synthetic polymer for tactical stocks and ribbed forends (subtle micro-stipple, no wood grain). */
+export function mattePolymer(hex = 0x1e2024, { bevelHex = 0x30343b, grooveHex = 0x121316, shift = 0.016 } = {}) {
+  const base = linear(hex), bevel = linear(bevelHex), groove = linear(grooveHex);
+  return ({ atMm, n, role = 'body' }) => {
+    let c = base;
+    if (role === 'groove') c = blend(base, groove, 0.65);
+    else if (role === 'bevel') c = blend(base, bevel, 0.50);
+    const stipple = 1 + 0.032 * n[1] + shift * hash3(atMm);
+    return scale(c, clamp(stipple, 0.84, 1.18));
+  };
+}
+
 /** Matte textured rubber / ebonite for recoil pads and pistol grip caps. */
 export function matteRubber(hex = 0x252423, { bevelHex = 0x343331, grooveHex = 0x161515, shift = 0.018 } = {}) {
   const base = linear(hex), bevel = linear(bevelHex), groove = linear(grooveHex);
@@ -127,27 +139,30 @@ function signedVolume6(faces) {
   return vol6;
 }
 
-/** Counts unmatched directed edges in a closed polyhedron (0 = strictly watertight edge-manifold). */
-function countOpenEdges(faces) {
+/** Audits edge-manifoldness of a closed polyhedron: every undirected edge must have exactly 1 fwd and 1 rev half-edge. */
+function auditManifold(faces) {
   const key = (p) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)},${Math.round(p[2] * 100)}`;
-  const counts = new Map();
+  const edges = new Map();
   const addEdge = (a, b) => {
     const ka = key(a), kb = key(b);
     if (ka === kb) return;
-    const rev = `${kb}|${ka}`;
-    if ((counts.get(rev) ?? 0) > 0) {
-      counts.set(rev, counts.get(rev) - 1);
-    } else {
-      const fwd = `${ka}|${kb}`;
-      counts.set(fwd, (counts.get(fwd) ?? 0) + 1);
-    }
+    const forward = ka < kb;
+    const eKey = forward ? `${ka}|${kb}` : `${kb}|${ka}`;
+    let rec = edges.get(eKey);
+    if (!rec) { rec = { fwd: 0, rev: 0 }; edges.set(eKey, rec); }
+    if (forward) rec.fwd++;
+    else rec.rev++;
   };
   for (const { points } of faces) {
     for (let i = 0; i < points.length; i++) addEdge(points[i], points[(i + 1) % points.length]);
   }
-  let open = 0;
-  for (const v of counts.values()) open += v;
-  return open;
+  let boundaryEdges = 0, nonManifoldEdges = 0;
+  for (const { fwd, rev } of edges.values()) {
+    const total = fwd + rev;
+    if (total === 1) boundaryEdges++;
+    else if (fwd !== 1 || rev !== 1) nonManifoldEdges++;
+  }
+  return { boundaryEdges, nonManifoldEdges, totalDefects: boundaryEdges + nonManifoldEdges };
 }
 
 function quadIsPlanarAndConvex([a, b, c, d], tolMm = 0.06) {
@@ -193,7 +208,10 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     triangles: 0,
     solids: 0,
     flippedSolids: 0,
-    openEdgeSolids: [],
+    boundaryEdges: 0,
+    nonManifoldEdges: 0,
+    zeroVolumeSolids: 0,
+    defectSolids: [],
   };
   let currentPart = 'root';
 
@@ -228,8 +246,8 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     try { return fn(); } finally { currentPart = prev; }
   }
 
-  /** Verifies outward CCW winding & manifoldness of a closed solid in mm, then emits thin:false facets. */
-  function emitSolid(rawFaces, defaultMat, { partName = currentPart, layer = 0, refCenter = null, allowOpen = false } = {}) {
+  /** Verifies outward CCW winding, positive non-zero volume & strict 2-manifoldness in mm, then emits thin:false facets. */
+  function emitSolid(rawFaces, defaultMat, { partName = currentPart, layer = 0, refCenter = null, allowOpen = false, strict = true } = {}) {
     if (rawFaces.length === 0) return;
 
     // Normalize non-planar / non-convex quads into clean triangles while keeping planar convex quads intact.
@@ -247,15 +265,28 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     }
 
     const vol6 = signedVolume6(faces);
+    const zeroVolume = Math.abs(vol6) < 1e-3;
     const flipped = vol6 < 0;
     if (flipped) {
       overall.flippedSolids++;
       for (const f of faces) f.points = [...f.points].reverse();
     }
 
+    const manifold = auditManifold(faces);
     if (!allowOpen) {
-      const open = countOpenEdges(faces);
-      if (open > 0) overall.openEdgeSolids.push({ partName, open, vol6: vol6 / 6 });
+      overall.boundaryEdges += manifold.boundaryEdges;
+      overall.nonManifoldEdges += manifold.nonManifoldEdges;
+    }
+    if (zeroVolume) overall.zeroVolumeSolids++;
+    if ((!allowOpen && manifold.totalDefects > 0) || zeroVolume) {
+      const defect = { partName, ...manifold, volMm3: vol6 / 6, zeroVolume };
+      overall.defectSolids.push(defect);
+      if (strict) {
+        throw new Error(
+          `gunsmith.emitSolid(${partName}): invalid solid ` +
+          `(boundary=${manifold.boundaryEdges}, nonManifold=${manifold.nonManifoldEdges}, vol=${(vol6 / 6).toFixed(3)} mm^3)`,
+        );
+      }
     }
 
     overall.solids++;
@@ -403,10 +434,11 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
   // --- Primitive 2: Watertight Open-Top U-Channel Revolved Solid (Corncob Forend) ---
 
   function uChannelLathe(stations, mat, {
-    axisY = -27.5, innerR = 11.4, outerFacets = 7, innerFacets = 3, partName = currentPart,
+    axisY = -27.0, innerR = 13.4, outerFacets = 7, innerFacets = 4, partName = currentPart,
   } = {}) {
     // Build outer arc from left-top (+x, topY) down around bottom (-y) to right-top (-x, topY),
-    // and inner trough arc from right-top (-innerR, topY) around bottom semicircle to left-top (+innerR, topY).
+    // and a true vertical-sided semicircular inner U-trough whose chords stay strictly >= innerR from (0, axisY).
+    const rArc = innerR / Math.cos(Math.PI / (2 * innerFacets));
     const buildStation = (s) => {
       const dy = clamp(s.topY - axisY, -s.outerR * 0.92, s.outerR * 0.92);
       const aTop = Math.asin(dy / s.outerR); // radians above horizontal on +x side
@@ -416,35 +448,23 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
         const a = aStart + (aEnd - aStart) * (j / outerFacets);
         return [Math.cos(a) * s.outerR, axisY + Math.sin(a) * s.outerR, s.z];
       });
-      // Inner U-trough: straight side walls from topY down to axisY, then bottom trough.
-      // innerFacets = 3 => 4 points: left-top, left-bot, right-bot, right-top (wait: let's make it 4 or 6 symmetric points!)
-      const inner = [];
-      if (innerFacets === 3) {
-        inner.push(
-          [innerR, s.topY, s.z],
-          [innerR * 0.72, axisY - innerR * 0.72, s.z],
-          [-innerR * 0.72, axisY - innerR * 0.72, s.z],
-          [-innerR, s.topY, s.z],
-        );
-      } else {
-        for (let j = 0; j <= innerFacets; j++) {
-          const frac = j / innerFacets;
-          if (j === 0) inner.push([innerR, s.topY, s.z]);
-          else if (j === innerFacets) inner.push([-innerR, s.topY, s.z]);
-          else {
-            const a = -Math.PI * (frac); // 0 to -PI
-            inner.push([Math.cos(a) * innerR, axisY + Math.sin(a) * innerR, s.z]);
-          }
-        }
+      // Inner U-trough: vertical left wall [+innerR, topY] -> [+innerR, axisY],
+      // circumscribed semicircular bottom arc (0..-PI), vertical right wall [-innerR, axisY] -> [-innerR, topY].
+      const inner = [[innerR, s.topY, s.z]];
+      for (let j = 0; j <= innerFacets; j++) {
+        const a = -Math.PI * (j / innerFacets);
+        const rad = (j === 0 || j === innerFacets) ? innerR : rArc;
+        inner.push([Math.cos(a) * rad, axisY + Math.sin(a) * rad, s.z]);
       }
-      // Closed cross-section loop: outer[0..K] -> inner[M..0]
+      inner.push([-innerR, s.topY, s.z]);
+      // Closed cross-section loop: outer[0..O-1] -> inner[I-1..0]
       const loop = [...outer, ...[...inner].reverse()];
       return { outer, inner, loop };
     };
 
     const rings = stations.map(buildStation);
     const O = outerFacets + 1;
-    const I = innerFacets + 1;
+    const I = innerFacets + 3;
     const L = O + I;
     const faces = [];
 
@@ -1081,7 +1101,16 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       name,
       gripOriginMm,
       scale: gunScale,
-      overall: { ...dim(overall), triangles: overall.triangles, solids: overall.solids, flippedSolids: overall.flippedSolids, openEdgeSolids: overall.openEdgeSolids },
+      overall: {
+        ...dim(overall),
+        triangles: overall.triangles,
+        solids: overall.solids,
+        flippedSolids: overall.flippedSolids,
+        boundaryEdges: overall.boundaryEdges,
+        nonManifoldEdges: overall.nonManifoldEdges,
+        zeroVolumeSolids: overall.zeroVolumeSolids,
+        defectSolids: overall.defectSolids,
+      },
       parts: Object.fromEntries([...parts.entries()].map(([k, v]) => [k, { ...dim(v), triangles: v.triangles, solids: v.solids }])),
     };
   }

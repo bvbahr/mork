@@ -10,7 +10,7 @@ import {
 import { ARMS, held, rightHand } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
 import {
-  createGun, bluedSteel, brushedSteel, walnutWood, matteRubber, brassBead,
+  createGun, bluedSteel, brushedSteel, walnutWood, mattePolymer, matteRubber, brassBead,
   darkCavity, spacerIvory, safetyRed,
 } from './gunsmith.mjs';
 
@@ -28,7 +28,7 @@ export const REM870_SPEC = {
     carrier: { hex: 0xb0b6bc, bevelHex: 0xd4d8dc },
     actionBar: { hex: 0x90979e, bevelHex: 0xbcc2c8 },
     pin: { hex: 0x848c96, bevelHex: 0xb0b8c2 },
-    walnut: { hex: 0x764526, grainHex: 0x482814, bevelHex: 0x8f5935, grooveHex: 0x331b0e },
+    furniture: { kind: 'walnut', hex: 0x764526, grainHex: 0x482814, bevelHex: 0x8f5935, grooveHex: 0x331b0e },
     rubber: { hex: 0x242322, bevelHex: 0x353432, grooveHex: 0x151414 },
     spacer: { hex: 0xbcb6a8 },
     brass: { hex: 0xe2ba50 },
@@ -101,7 +101,7 @@ export const REM870_SPEC = {
       { z: 322, r: 16.0, fluted: true },
       { z: 325, r: 13.6, role: 'bevel' },
     ],
-    frontSwivel: { zBase: 324, zTip: 331.5, y: -27.0 },
+    frontSwivel: { zBase: 324, zTip: 331.5, y: -27.0, rBase: 3.8, rTip: 3.0, pinOffset: 2.2, pinHalfSpan: 4.0, pinR: 1.35 },
   },
 
   magClamp: null,
@@ -178,12 +178,12 @@ export const REM870_SPEC = {
     ],
     guardWidth: 11.4,
     guardThick: 4.5,
-    // Curved trigger blade (front face at z = -151 mm -> exact 356 mm / 14.0" LOP to pad center -507)
+    // Curved trigger blade (front contact face at z ~ -150.5 mm -> exact ~357 mm / 14.0" LOP to pad center -507.5)
     triggerPath: [
-      [-143.0, -43.0],
-      [-147.8, -53.0],
-      [-149.0, -61.0],
-      [-144.5, -67.5],
+      [-147.0, -43.0],
+      [-151.8, -53.0],
+      [-153.0, -61.0],
+      [-148.5, -67.5],
     ],
     triggerWidth: 5.8,
     triggerThick: 4.0,
@@ -202,21 +202,21 @@ export const REM870_SPEC = {
 
   forend: {
     axisY: -27.0,
-    innerR: 10.2,
+    innerR: 13.4,
     outerFacets: 7,
-    innerFacets: 2,
+    innerFacets: 4,
     zStart: 58,
     zEnd: 252, // 194 mm length
-    outerR: 24.6,
-    topY: -10.4,
-    endOuterR: 19.6,
-    endTopY: -14.2,
-    // 9 real 3D carved circumferential corncob grooves (3.2 mm deep)
+    outerR: 24.8,
+    topY: -12.6,
+    endOuterR: 20.2,
+    endTopY: -16.5,
+    // 9 real 3D carved circumferential corncob grooves (3.0 mm deep)
     grooveCount: 9,
     grooveFirstZ: 82,
     groovePitch: 17.5,
     grooveHalfWidth: 3.5,
-    grooveDepth: 3.2,
+    grooveDepth: 3.0,
     tubeNut: { axisY: -27.0, z0: 250, z1: 257, r0: 15.2, r1: 14.5 },
     // Dual twin steel action bars visible along both flanks of the exposed magazine tube
     actionBars: { xInner: 12.0, xOuter: 15.0, y: [-30.9, -23.1], z: [-4, 66], bevel: 0 },
@@ -253,7 +253,7 @@ export const REM870_SPEC = {
       spacerThick: 1.8,
       capThick: 3.0,
     },
-    rearSwivel: { z: -418, yAttach: -148.5 },
+    rearSwivel: { z: -418, yAttach: -148.5, postLen: 10.0, embedDepth: 2.0, postR: 3.0, pinDrop: 7.5, pinHalfSpan: 4.3, pinR: 1.4 },
   },
 };
 
@@ -263,14 +263,14 @@ export const REM870_TACTICAL_SPEC = {
   name: 'Remington 870 Police Tactical 12ga (18.5" +2 Mag Extension)',
   materials: {
     ...REM870_SPEC.materials,
-    blued: { hex: 0x2a2e33, bevelHex: 0x464c54, knurlDark: 0x1a1d20 },
-    triggerHousing: { hex: 0x222529, bevelHex: 0x3b4047 },
+    blued: { hex: 0x343a42, bevelHex: 0x545d68, knurlDark: 0x20242a },
+    triggerHousing: { hex: 0x2b3037, bevelHex: 0x48505a },
     bolt: { hex: 0x585f68, bevelHex: 0x7c848e },
     carrier: { hex: 0x787f88, bevelHex: 0x9aa2ac },
     actionBar: { hex: 0x484e56, bevelHex: 0x6a727c },
     pin: { hex: 0x525860, bevelHex: 0x747c86 },
-    walnut: { hex: 0x26282c, grainHex: 0x1d1f23, bevelHex: 0x3a3e45, grooveHex: 0x141618 },
-    spacer: { hex: 0x26282c },
+    furniture: { kind: 'polymer', hex: 0x1e2024, bevelHex: 0x30343b, grooveHex: 0x121316 },
+    spacer: { hex: 0x1e2024 },
   },
   frontSight: {
     // Low-profile tactical pedestal with protective steel wings & high-visibility front blade post
@@ -338,15 +338,16 @@ export const REM870_TACTICAL_SPEC = {
     ...REM870_SPEC.forend,
     zStart: 64,
     zEnd: 244, // sleeker 180 mm synthetic tactical ribbed forend
-    outerR: 23.6,
-    topY: -10.8,
-    endOuterR: 19.2,
-    endTopY: -14.4,
+    outerR: 23.8,
+    topY: -12.8,
+    endOuterR: 19.6,
+    endTopY: -16.5,
     grooveCount: 11,
     grooveFirstZ: 82,
     groovePitch: 14.2,
     grooveHalfWidth: 2.4,
     grooveDepth: 2.4,
+    tubeNut: { axisY: -27.0, z0: 242, z1: 249, r0: 15.2, r1: 14.5 },
   },
 };
 
@@ -394,7 +395,9 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
   const carrierMat = brushedSteel(m.carrier.hex, m.carrier);
   const barMat = brushedSteel(m.actionBar.hex, m.actionBar);
   const pinMat = brushedSteel(m.pin.hex, m.pin);
-  const wood = walnutWood(m.walnut.hex, m.walnut);
+  const furniture = m.furniture.kind === 'polymer'
+    ? mattePolymer(m.furniture.hex, m.furniture)
+    : walnutWood(m.furniture.hex, m.furniture);
   const rubber = matteRubber(m.rubber.hex, m.rubber);
   const spacer = spacerIvory(m.spacer.hex);
   const brass = brassBead(m.brass.hex);
@@ -480,10 +483,11 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
     if (mc.frontSwivel) {
       const sw = mc.frontSwivel;
       gun.lathe([
-        { z: sw.zBase, r: 3.8 },
-        { z: sw.zTip, r: 3.0, role: 'bevel' },
+        { z: sw.zBase, r: sw.rBase ?? 3.8 },
+        { z: sw.zTip, r: sw.rTip ?? 3.0, role: 'bevel' },
       ], blued, { axisY: sw.y, sides: 4 });
-      gun.cylinderX(sw.zTip - 2.2, sw.y, -4.0, 4.0, 1.35, 4, pinMat);
+      const span = sw.pinHalfSpan ?? 4.0;
+      gun.cylinderX(sw.zTip - (sw.pinOffset ?? 2.2), sw.y, -span, span, sw.pinR ?? 1.35, 4, pinMat);
     }
   });
 
@@ -565,13 +569,16 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
       { z: fe.zEnd - 10, outerR: fe.outerR, topY: fe.topY },
       { z: fe.zEnd, outerR: endR, topY: endTopY, role: 'bevel' },
     );
-    gun.uChannelLathe(stations, wood, {
+    gun.uChannelLathe(stations, furniture, {
       axisY: fe.axisY,
       innerR: fe.innerR,
       outerFacets: fe.outerFacets,
       innerFacets: fe.innerFacets,
     });
-    const nut = fe.tubeNut;
+  });
+
+  gun.part('forend_nut', () => {
+    const nut = spec.forend.tubeNut;
     gun.lathe([
       { z: nut.z0, r: nut.r0 },
       { z: nut.z1, r: nut.r1, role: 'bevel' },
@@ -589,7 +596,7 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
 
   // 10. Sculpted buttstock, grip cap, spacer, contoured recoil pad & rear swivel stud.
   gun.part('buttstock', () => {
-    gun.sculptedStock(spec.stock.stations, wood);
+    gun.sculptedStock(spec.stock.stations, furniture);
   });
 
   if (spec.stock.gripCap) {
@@ -611,8 +618,11 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
       rubber,
     );
     const rs = spec.stock.rearSwivel;
-    gun.cylinderY(0, rs.z, rs.yAttach - 10.0, rs.yAttach + 2.0, 3.0, 4, blued);
-    gun.cylinderX(rs.z, rs.yAttach - 7.5, -4.3, 4.3, 1.4, 4, pinMat);
+    const postLen = rs.postLen ?? 10.0;
+    const embed = rs.embedDepth ?? 2.0;
+    const pinHalf = rs.pinHalfSpan ?? 4.3;
+    gun.cylinderY(0, rs.z, rs.yAttach - postLen, rs.yAttach + embed, rs.postR ?? 3.0, 4, blued);
+    gun.cylinderX(rs.z, rs.yAttach - (rs.pinDrop ?? 7.5), -pinHalf, pinHalf, rs.pinR ?? 1.4, 4, pinMat);
   });
 
   return gun;
@@ -707,15 +717,16 @@ export function rem870Bench() {
 
 function logBlueprintTelemetry(tag, gun, mesh) {
   const st = gun.stats();
-  if (st.overall.openEdgeSolids.length > 0) {
-    console.warn(`WARNING (${tag}): non-manifold solids:`, JSON.stringify(st.overall.openEdgeSolids));
+  if (st.overall.defectSolids.length > 0) {
+    console.warn(`WARNING (${tag}): invalid solids:`, JSON.stringify(st.overall.defectSolids));
   }
   console.log(
     `${tag} blueprint (mm): OAL=${st.overall.length.toFixed(1)} ` +
     `x=[${st.overall.x.map((v) => v.toFixed(1)).join('..')}] ` +
     `y=[${st.overall.y.map((v) => v.toFixed(1)).join('..')}] ` +
     `z=[${st.overall.z.map((v) => v.toFixed(1)).join('..')}] ` +
-    `solids=${st.overall.solids} flipped=${st.overall.flippedSolids} openEdges=${st.overall.openEdgeSolids.length} ` +
+    `solids=${st.overall.solids} flipped=${st.overall.flippedSolids} ` +
+    `boundary=${st.overall.boundaryEdges} nonManifold=${st.overall.nonManifoldEdges} zeroVol=${st.overall.zeroVolumeSolids} ` +
     `rawTris=${st.overall.triangles} finalTris=${mesh.count / 3}`,
   );
   for (const [pName, p] of Object.entries(st.parts)) {
