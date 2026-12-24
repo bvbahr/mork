@@ -263,12 +263,13 @@ in voxels, with h the road's height at its nearest point, `rise` the kind's stee
 
 So the middle itself, by its own place along the link's straight line, lies inside by more than the larger of 64 voxels and what it would keep beside that road. Every mouth, and the open road past it, is then as far off as a road beside the building would have to be. Up to 33 voxels a side the 64 are the larger. With the game's content none of 16 867 buildings differs.
 
-**The nearest point far out** is proven for 30.83 voxels only, and this rule reads it farther out. It can only say too far. A building that is let in has its road's middle farther off, by that reckoning, than half the tread + side + 8. It touches the tread if the true distance is under half the tread + 0.71 × side, its half-diagonal. So a touch takes an excess over 8 + 0.29 × side, at a true distance of 75 voxels at the most:
+**The nearest point far out** is proven for 30.83 voxels only, and this rule reads it farther out. It can only say too far. A building that is let in has its road's middle farther off, by that reckoning, than half the tread + side + 8. Its farthest corner lies √2 × half its side from its middle, the half rounded up, since the middle of an odd side is rounded down. It touches the tread if the true distance is under half the tread and that. So a touch takes an excess over 8 + side − √2 × half the side, at a true distance of 75 voxels at the most:
 
 | Side | Excess it takes | At a true distance up to |
 |---|---|---|
-| 96, the largest | 36 voxels | 75 |
-| 20 | 13.8 voxels | 21 |
+| 96, the largest | 36.1 voxels | 74.9 |
+| 20 | 13.8 voxels | 21.2 |
+| 3, which takes the least | 8.1 voxels | 9.9 |
 
 The most `near` says too far, in voxels, by the true distance:
 
@@ -278,8 +279,8 @@ The most `near` says too far, in voxels, by the true distance:
 | Made: 798 | 0.020 | 0.020 | 0.077 |
 
 - **The made roads** have 16 to 59 stages of 61 to 67 voxels. A stage moves at most two lanes aside, the most a way may, and that move changes by one lane at most from one stage to the next. They stay in the corridor and end on the straight line. 198 swing from one side to the other, turning every 2 to 12 stages; 600 take drawn moves, mostly the steepest, each held for one to six stages.
-- **The 8 voxels written down before the run** were the margin alone. That left out the footprint, so it was the wrong bound: what the rule has to keep is the building off the tread. A first run passed 8, with 22 voxels at 125 off, on made roads that turned from two lanes one way to two the other in one stage, which no way does.
-- **This is measured, not proven,** since the made roads are a sample.
+- **The 8 voxels written down before the run,** the margin alone, are less than any side takes, so they are bound enough. A first run passed them, with 22 voxels at 125 off, on made roads that turned from two lanes one way to two the other in one stage, which no way does.
+- **This is measured, not proven,** since the made roads are a sample. The true distance is the least to points about a voxel apart on the road, which can hide less than 0.01 voxels of the excess from 21 off on.
 
 ## Not proven
 - **That the bound, or 25 links, can be reached.** Neither has to be.
@@ -313,8 +314,8 @@ On the reference machine, in step 6. Written down before the run:
 - **Limit, from the pace:** every one of the 32 is there within K / 30 s of its hand-out, its waiting counted. And the costliest alone takes no more than P / 30 s, or a longer row than 32 would fall behind.
 - **Each of the 32, once timed, is held against its row,** outside the timed span, and a difference voids the run. The suite builds only three, so a change to the generator could otherwise time other work under the same names.
 - **Ranked again by price.** The search ranked squares by lands. Once each kind of work has a price, its kept results are ranked by those prices, and a square that then belongs to the slowest 32 and is not named is timed as well.
-  - They are in the build host's scratch, all named `U-PZS647AMJC2QUWZG-step5-`. `pool-recount.tsv` has 2 850 squares, each with its content, seed, square and all 15 counts as the generator now makes them. `pool.tsv` and the round files (`nine-`, `r1-`, `r2-`) hold the counts from before the tunnel rule above, and `search.rs` is the program that built them.
-  - **Left out:** of the 12 800 squares of each content, all but the 40 with the most lands and the worst in each row. They were cut by the counts from before the tunnel rule, which moved no square of the search's finds by 200 lands or more.
+  - They are in the build host's scratch, all named `U-PZS647AMJC2QUWZG-step5-`. `pool-recount.tsv` has 2 849 squares, each with its content, seed, square and all 15 counts as the generator now makes them. `pool.tsv` and the round files (`nine-`, `r1-`, `r2-`) hold the counts from before the tunnel rule above, and `search.rs` is the program that built them.
+  - **Left out:** of the 12 800 squares of each content, all but the 40 with the most lands and the worst in each row. They were cut by the counts from before the tunnel rule, which moved no square of the search's finds by 200 lands or more. A square that costs the same in every row under two contents is held under one, such as those of a one-country content under another `blend`.
 - **It is disproved** by one square late in a run that the harness does not call void.
 - **The pace is the smallest P of 2, 3, 4, 5 and 10 that holds.** If that is over 3, the slice's joining has to change.
 - **Told beside it, and no limit:** what each kind of work took, for one land, one shaped node, one node looked at, one step and one test of each sort. With these prices, the time of a square at the bound, and by the formula under "The pace" how long the sim would then wait, for one such square and for 32.
