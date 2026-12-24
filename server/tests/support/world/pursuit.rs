@@ -2,7 +2,8 @@
 //! each, on a server of its own, and the edit burst laid as walls in the hunters' way.
 //!
 //! The walls are chosen from what the clients hold: across the line from each hunter to the player of its site nearest
-//! it, then in rings about the players.
+//! it, then in rings about the players. A flat piece is met at an angle by a hunter whose player paces, which slides
+//! along it and round its end, so those come first that can stand whole with a wing at each end.
 
 use std::collections::{HashSet, VecDeque};
 
@@ -40,9 +41,11 @@ const FLY_OVER_VOXELS: i32 = 24;
 const BURST_CALLERS: usize = 4;
 /// The layers over its column's ground a wall stands in.
 const WALL_VOXELS: i32 = 3;
-/// How far along the line from a hunter to its player its walls cross it, and how far to each side they reach.
+/// How far along the line from a hunter to its player its walls cross it, how far to each side they reach, and how
+/// far a whole wall's wings reach back toward the hunter from there.
 const WALL_ALONG: [f32; 3] = [0.5, 0.3, 0.7];
 const WALL_HALF_VOXELS: i32 = 2;
+const WALL_WING_VOXELS: i32 = 2;
 /// The ground a site takes: of the columns within the hunters' ring of its centre, looked at every so many voxels,
 /// the least share, in percent, whose ground is so near the centre's. The world's hills and cliffs are steep, and
 /// below or above them a hunter does not see its players.
@@ -375,8 +378,8 @@ impl<'a> Pursuers<'a> {
     }
 
     /// `volume` voxels of walls in the hunters' way, a site's share at each site and the sites in turn, none
-    /// in or beside a column an actor stands in.
-    pub fn walls(&mut self, volume: usize) -> Vec<VoxelPos> {
+    /// in or beside a column an actor stands in. Reports under `name` how many whole walls each site has.
+    pub fn walls(&mut self, name: &str, volume: usize) -> Vec<VoxelPos> {
         let mut hunters: Vec<Vec<[i32; 3]>> = Vec::with_capacity(SITES);
         let mut players: Vec<[i32; 3]> = Vec::with_capacity(PLAYERS);
         let kind = crate::support::hunting_kind();
@@ -395,10 +398,16 @@ impl<'a> Pursuers<'a> {
             }
         }
         let share = volume.div_ceil(SITES);
+        let reach_m = crate::support::shared().actors().habitus_table().of(kind).expect("the hunter's habitus").reach;
         let sites: Vec<Vec<VoxelPos>> = hunters
             .iter()
             .zip(players.chunks(PLAYERS_A_SITE))
-            .map(|(hunters, prey)| site_walls(hunters, prey, &stood, share))
+            .enumerate()
+            .map(|(site, (hunters, prey))| {
+                let (walls, whole) = site_walls(hunters, prey, &stood, share, reach_m);
+                report(&format!("{name}.walls.whole.site{site}"), whole as u64, "walls");
+                walls
+            })
             .collect();
         (0..share).flat_map(|at| sites.iter().filter_map(move |site| site.get(at).copied())).take(volume).collect()
     }
@@ -622,12 +631,94 @@ fn report_times(name: &str, ticks: &[&TickStages]) {
     report_tail(name, ticks);
 }
 
-/// `share` voxels of one site's walls: across the line from each of its `hunters` to the player of `prey` nearest it,
-/// the hunters in turn, then in rings about the players; none in a column of `stood`, and no column twice.
+/// The columns, `[x, z]` in voxels, from one to the other, both among them, each sharing a face with the next, so
+/// that no body passes between two.
+fn columns_between([mut x, mut z]: [i32; 2], [to_x, to_z]: [i32; 2]) -> Vec<[i32; 2]> {
+    let (across_x, across_z) = ((to_x - x).abs(), (to_z - z).abs());
+    let (step_x, step_z) = ((to_x - x).signum(), (to_z - z).signum());
+    let (mut along_x, mut along_z) = (0, 0);
+    let mut columns = vec![[x, z]];
+    while along_x < across_x || along_z < across_z {
+        // Whichever axis the straight line leaves the column by.
+        if (2 * along_x + 1) * across_z < (2 * along_z + 1) * across_x {
+            (x, along_x) = (x + step_x, along_x + 1);
+        } else {
+            (z, along_z) = (z + step_z, along_z + 1);
+        }
+        columns.push([x, z]);
+    }
+    columns
+}
+
+/// A whole wall across the line from `hunter` to `prey`, `[x, z]` in voxels, `along` of the way: the piece across and
+/// a wing at each end of it back toward the hunter, from one wing's end to the other's. None where the two share a
+/// column.
 #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels of one site
-fn site_walls(hunters: &[[i32; 3]], prey: &[[i32; 3]], stood: &HashSet<(i32, i32)>, share: usize) -> Vec<VoxelPos> {
+pub fn wall_columns([x, z]: [i32; 2], prey: [i32; 2], along: f32) -> Vec<[i32; 2]> {
+    let (dx, dz) = ((prey[0] - x) as f32, (prey[1] - z) as f32);
+    let length = dx.hypot(dz);
+    if length < 1.0 {
+        return Vec::new();
+    }
+    let (ahead, left) = ([dx / length, dz / length], [-dz / length, dx / length]);
+    let corner = |side: i32, back: i32| {
+        let (side, back) = (side as f32, back as f32);
+        let at_x = x as f32 + dx * along + left[0] * side - ahead[0] * back;
+        let at_z = z as f32 + dz * along + left[1] * side - ahead[1] * back;
+        [at_x.round() as i32, at_z.round() as i32]
+    };
+    let corners = [
+        corner(-WALL_HALF_VOXELS, WALL_WING_VOXELS),
+        corner(-WALL_HALF_VOXELS, 0),
+        corner(WALL_HALF_VOXELS, 0),
+        corner(WALL_HALF_VOXELS, WALL_WING_VOXELS),
+    ];
+    let mut columns = vec![corners[0]];
+    for side in corners.windows(2) {
+        // Each side starts where the one before ended.
+        columns.extend(columns_between(side[0], side[1]).into_iter().skip(1));
+    }
+    columns
+}
+
+/// `share` voxels of one site's walls, and how many of them are whole: first a whole wall for each of its `hunters`
+/// out of `reach_m` of the player of `prey` nearest it that can have one, the hunters in turn; then flat pieces
+/// across those lines, and rings about the players. None in a column of `stood`, and no column twice.
+#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels of one site
+fn site_walls(
+    hunters: &[[i32; 3]],
+    prey: &[[i32; 3]],
+    stood: &HashSet<(i32, i32)>,
+    share: usize,
+    reach_m: f32,
+) -> (Vec<VoxelPos>, usize) {
+    let nearest = |[x, _, z]: [i32; 3]| {
+        *prey.iter().min_by_key(|[px, _, pz]| (px - x).pow(2) + (pz - z).pow(2)).expect("a player")
+    };
     let mut walls = Vec::with_capacity(share);
     let mut columns = HashSet::new();
+    let mut whole = 0;
+    for along in WALL_ALONG {
+        for &[x, y, z] in hunters {
+            let [to_x, to_y, to_z] = nearest([x, y, z]);
+            let apart = [to_x - x, to_y - y, to_z - z].map(|voxels| voxels as f32 * VOXEL_METRES);
+            if apart[0].hypot(apart[1]).hypot(apart[2]) <= reach_m {
+                continue;
+            }
+            let wall: Vec<(i32, i32)> =
+                wall_columns([x, z], [to_x, to_z], along).into_iter().map(|[x, z]| (x, z)).collect();
+            if wall.is_empty() || wall.iter().any(|column| stood.contains(column)) {
+                continue;
+            }
+            let posts: Vec<VoxelPos> =
+                wall.iter().filter(|column| !columns.contains(*column)).flat_map(|&(x, z)| post(x, z)).collect();
+            if !posts.is_empty() && walls.len() + posts.len() <= share {
+                columns.extend(wall);
+                walls.extend(posts);
+                whole += 1;
+            }
+        }
+    }
     let mut raise = |x: i32, z: i32, walls: &mut Vec<VoxelPos>| {
         if walls.len() < share && !stood.contains(&(x, z)) && columns.insert((x, z)) {
             walls.extend(post(x, z));
@@ -635,8 +726,7 @@ fn site_walls(hunters: &[[i32; 3]], prey: &[[i32; 3]], stood: &HashSet<(i32, i32
     };
     for along in WALL_ALONG {
         for &[x, _, z] in hunters {
-            let [to_x, _, to_z] =
-                *prey.iter().min_by_key(|[px, _, pz]| (px - x).pow(2) + (pz - z).pow(2)).expect("a player");
+            let [to_x, _, to_z] = nearest([x, 0, z]);
             let (dx, dz) = ((to_x - x) as f32, (to_z - z) as f32);
             let length = dx.hypot(dz);
             if length < 1.0 {
@@ -660,5 +750,5 @@ fn site_walls(hunters: &[[i32; 3]], prey: &[[i32; 3]], stood: &HashSet<(i32, i32
         }
     }
     walls.truncate(share);
-    walls
+    (walls, whole)
 }

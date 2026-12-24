@@ -1144,6 +1144,7 @@ fn viewer() {
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
+    use std::collections::HashSet;
     use std::ops::RangeInclusive;
 
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
@@ -1371,7 +1372,7 @@ mod scenario {
             server.record_stages();
             pursuers.pace(BEFORE_BURST_TICKS);
             let settled = server.take_stages().expect("kept");
-            let voxels = pursuers.walls(volume);
+            let voxels = pursuers.walls(name, volume);
             checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
             server.record_stages();
             let before = server.stats();
@@ -1812,6 +1813,53 @@ mod scenario {
         #[allow(clippy::cast_precision_loss)]
         let bytes_per_tick = builds_bytes as f64 / window_ticks.max(1) as f64;
         report("predict_build.builds_bytes_per_tick", bytes_per_tick, "bytes/tick");
+    }
+
+    /// Whether a way of free columns, side or corner on, leads from just in front of a wall, on the hunter's side,
+    /// to the player, going back no further than the wall's wings reach: out of its open side.
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few voxels
+    fn leads_past(wall: &[[i32; 2]], far: f32, toward: [f32; 2], player: [i32; 2]) -> bool {
+        // Where the piece across stands, and how far in front of it the flood stays: short of the wings' two voxels.
+        let front = [far * 0.5 * toward[0], far * 0.5 * toward[1]];
+        let ahead = |[x, z]: [i32; 2]| (x as f32 - front[0]) * toward[0] + (z as f32 - front[1]) * toward[1];
+        let open = |column: [i32; 2]| ahead(column) >= -1.25 && !wall.contains(&column);
+        let within = [front[0] - 0.75 * toward[0], front[1] - 0.75 * toward[1]];
+        let apart = |[x, z]: [i32; 2]| (x as f32 - within[0]).hypot(z as f32 - within[1]);
+        let start = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dz| [within[0].round() as i32 + dx, within[1].round() as i32 + dz]))
+            .filter(|&column| !wall.contains(&column) && ahead(column) < 0.0)
+            .min_by(|&a, &b| apart(a).total_cmp(&apart(b)))
+            .expect("a free column in front of the wall");
+        let mut seen = HashSet::from([start]);
+        let mut next = vec![start];
+        while let Some([x, z]) = next.pop() {
+            for to in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| [x + dx, z + dz])) {
+                if to.iter().all(|at| at.abs() <= 40) && open(to) && seen.insert(to) {
+                    if to == player {
+                        return true;
+                    }
+                    next.push(to);
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few voxels
+    fn a_whole_pursuit_wall_lets_nothing_past_it_toward_the_player_at_any_angle() {
+        for degrees in (0_u16..360).step_by(3) {
+            let (sin, cos) = f32::from(degrees).to_radians().sin_cos();
+            for far in [12.0_f32, 17.0, 22.0] {
+                let player = [(cos * far).round() as i32, (sin * far).round() as i32];
+                let wall = world::pursuit::wall_columns([0, 0], player, 0.5);
+                // The line the wall was laid across is to the player's column, not to the angle asked.
+                let [x, z] = player.map(|at| at as f32);
+                let length = x.hypot(z);
+                let toward = [x / length, z / length];
+                assert!(!leads_past(&wall, length, toward, player), "{degrees} degrees, {far} voxels: {wall:?}");
+            }
+        }
     }
 
     #[test]
