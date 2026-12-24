@@ -25,7 +25,18 @@
 //! at least ten ticks before either first enters it. Spacing gives way only at the door: each tick, a member whose
 //! push was left out was pushed from a place in the zone (the place the crowd read it at, as the tick's mobs began
 //! to step), and so was every member bound for the passage; the members that gave way sum to the counter's rise.
-use mork_core::content::KindContent;
+//!
+//! The straight pack (DESIGN-straight section 4) finds no routes: two ranks of four abreast, the content's minimum
+//! apart, go at a player on the line of the door's lane, so that the outer ones have to slide along the wall into
+//! it. It is held to the same spacing and door checks. Its L is the straight line from the pack's middle to the
+//! player, less the reach. That bound knows no slide, which a route has no need of: a hunter at the wall wishes
+//! straight at the player and moves along the wall by the sideways part of that, `v · z / D` at `z` beside the
+//! lane's line, so that from `d` beside it to the half width `w` of the lane of centres takes `D / v · ln(d / w)`.
+//! `v` is the walk speed, `D` the distance across the wall from a body's middle at its face to the player, and `d`
+//! how far beside the line the farthest member would stand with the whole pack abreast, the minimum apart. The pack
+//! of eight is given that time on top; one hunter alone is not. The same pack goes at an unbroken wall, where every
+//! push stays.
+use mork_core::content::{KindContent, MorkHabitus};
 use mork_core::world::coords::VOXEL_METRES;
 
 use crate::block::test_shared;
@@ -297,22 +308,32 @@ fn course_ground(kind: &'static str, way: Way) -> (Arena, i32, ActorHandle) {
             customize_kinds(
                 options,
                 [(kind, |kind: &mut KindContent| {
-                    // Longer than the course, as the base set's zombie has it; and no sight of the player, who
-                    // stands only to be remembered.
+                    // Longer than the course, as the base set's zombie has it.
                     kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
-                    kind.sight.as_mut().expect("it sees").range_m = 0.1;
                 })],
             );
         }
     });
     let at = boundary_offset(&arena);
-    let player = arena.add_player(0, voxels(at + EAST_VOXELS) * VOXEL_METRES, 0.0);
+    let player = arena.add_player(0, voxels(at + EAST_VOXELS) * VOXEL_METRES, way.goal_south_m());
     arena.settle();
     wall_with_a_gap(&mut arena, at, way.gap());
     (arena, at, player)
 }
 
-/// The course with the pack's first `members` alone, held to the whole pack's bound.
+/// The seconds the module's docs give a straight pack to slide along the wall at `at` to its lane, on its way to a
+/// place `goal_x` east of the arena's centre, its members `pitch` apart abreast.
+fn slide_s(at: i32, goal_x: f32, pitch: f32, habitus: &MorkHabitus) -> f32 {
+    let west_face = (voxels(at) - 1.5) * VOXEL_METRES;
+    let across = goal_x - (west_face - habitus.radius);
+    let gap_m = voxels(*GAP.end() - *GAP.start() + 1) * VOXEL_METRES;
+    let half_lane = gap_m / 2.0 - habitus.radius;
+    let farthest = f32::from(u8::try_from(PACK - 1).expect("a few")) / 2.0 * pitch;
+    across / habitus.walk_speed * (farthest / half_lane).ln()
+}
+
+/// The course with the pack's first `members` alone, held to the whole pack's bound; fewer than the whole pack are
+/// not given its time to slide.
 fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
     let (mut arena, at, player) = course_ground(kind, way);
     // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
@@ -337,7 +358,10 @@ fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
         Way::Through | Way::Against => (goal[0] - middle[0]).hypot(goal[1] - middle[1]) - habitus.reach,
     };
     let tick_hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
-    let bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
+    let mut bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
+    if way == Way::Through && members == PACK {
+        bound += slide_s(at, goal_x, pitch, &habitus) * tick_hz;
+    }
     let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), way.zone());
     let mut outcome = Outcome {
         arrived: [None; PACK],
@@ -562,6 +586,37 @@ fn an_outer_member_of_the_straight_pack_alone_slides_into_the_door_and_arrives_w
     let arrived = alone.arrived[0].expect("it arrives");
     let ticks = f32::from(u16::try_from(arrived).expect("a few ticks"));
     assert!(ticks <= alone.bound, "arrived at tick {arrived}, bound {:.0}", alone.bound);
+}
+
+#[test]
+fn a_straight_pack_of_eight_passes_a_door_on_its_way_each_within_the_bound_and_keeps_apart_outside_it() {
+    let pack = course(SPACED_STEERER, Way::Through);
+    let ((share, pair), (spread, spread_pair)) = (pack.counted.worst(), pack.spread.worst());
+    println!(
+        "straight pack: arrived {:?}, bound {:.1}; worst pair {pair:?} close on {share:.3}; after the door worst pair \
+         {spread_pair:?} on {spread:.3} of at least {} ticks; before the zone at least {}; give-ways {}, outside the \
+         zone {}; most reads in a tick {} (at most {})",
+        pack.arrived,
+        pack.bound,
+        pack.spread.fewest(),
+        pack.approach.fewest(),
+        pack.gave_way,
+        pack.gave_way_outside.len(),
+        pack.most_reads,
+        pack.reads_bound
+    );
+    for (member, arrived) in pack.arrived.iter().enumerate() {
+        let arrived = arrived.unwrap_or_else(|| panic!("member {member} arrives within {LIMIT_TICKS} ticks"));
+        let ticks = f32::from(u16::try_from(arrived).expect("a few ticks"));
+        assert!(ticks <= pack.bound, "member {member} arrived at tick {arrived}, bound {:.0}", pack.bound);
+    }
+    assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its counted ticks");
+    assert!(pack.approach.fewest() >= LEAST_APPROACH, "a pair was counted before the zone on too few ticks");
+    assert!(pack.spread.fewest() > 0, "every pair left the zone before the window ended");
+    assert!(spread <= MOST_CLOSE, "the pair {spread_pair:?} was close on {spread:.3} of its ticks after the door");
+    assert!(pack.gave_way_outside.is_empty(), "pushes dropped outside the zone: {:?}", pack.gave_way_outside);
+    assert!(pack.unreconciled.is_empty(), "ticks the give-ways did not match the counter: {:?}", pack.unreconciled);
+    assert!(pack.most_reads <= pack.reads_bound, "{} reads in a tick, bound {}", pack.most_reads, pack.reads_bound);
 }
 
 #[test]

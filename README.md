@@ -66,11 +66,11 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   only one, and like the horde it is placed only when the server makes a new world.
 - **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
   spawn with eight zombies in two rows of four, a voxel apart, south of the door. They keep half a metre from one
-  another as they go, so they string out through a doorway one behind another and spread to surround you, instead
-  of arriving as one body. At the door itself they give way: a zombie about to enter a passage one lane wide, and
-  pushed by the others, goes on by its own wish alone, so they queue by place and go through in file, and are
-  spaced again once out. Judge it by eye: stand in the room on the door's line and let them come in. Like the horde,
-  it is placed only when the server makes a new world.
+  another as they go, and spread to surround you instead of arriving as one body. At the door itself they give way:
+  a zombie stopped by the wall close beside an opening one lane wide, and pushed by the others, goes on by its own
+  wish alone. So they can squeeze through two at a time, shoulder to shoulder, while those beside the door creep
+  along the wall to it, and are spaced again once through. Judge it by eye: stand in the room on the door's line and
+  let them come in. Like the horde, it is placed only when the server makes a new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.
