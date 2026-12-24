@@ -36,7 +36,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-astra checks that only the drawing order went, and reviews the owner's sheet drive-calls/2026-12-24-lit-horde/lit-horde.ask.json. five-here: this scene's share becomes 5 ms in trials.json and in D-CBCY4M2MH23FPM7A, the whole frame's 14 stays, the stepped ground becomes the lit bench (litRough, its set, its run and the plan.rs exemption go), L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended, and it merges. rougher-shadows or fewer-zombies: the proof merges all the same, as it is cheaper and exact, and a new step is planned.
+The owner's sheet is handed over (drive-calls/2026-12-24-lit-horde/lit-horde.ask.json, one question, lit-horde-share). The stepped ground (df0966bb6) had no review of its own; astra's found three things (briefs/rough-bench-review-result.md), which the coder mends now by briefs/rough-bench-fix.md, with five runs again. Then one check of the fix by astra, the gates, and the branch merges whatever the owner answers, as the proof is cheaper and exact. After that: five-here: this scene's share becomes 5 ms in trials.json and in D-CBCY4M2MH23FPM7A, the whole frame's 14 stays, the stepped ground becomes the lit bench (litRough, its set, its run and the plan.rs exemption go), L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended. rougher-shadows or fewer-zombies: a new step is planned.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
