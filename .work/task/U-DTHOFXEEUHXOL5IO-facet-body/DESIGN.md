@@ -339,6 +339,7 @@ What changes for them later:
 - `rests_on` in the reduced tier becomes section 2's question.
 - A mob jumps only over what the step refuses, so `jump_clears_step` must ask the step and not the step height.
 - D-BWD3ZZNLOFHRNKOO eases a rise of up to a step and takes a higher one for a teleport. That bound becomes two voxels.
+- task/straight-walk (not on main yet) has `server/src/sim.rs` hand on `tried`, the velocity a step tried before any block was met, taken from `movement::walking`, and `server/src/sim/states.rs` judges by it along which axes the walk was stopped. The facet step holds a body on the ground to its walk speed and lets it bring no rise, so on facets `tried` has to come from the facet step's own rule (what `Aim::of` holds after `hold`), or the two disagree for a body faster than its walk.
 
 ## 11. Proof beside main
 
