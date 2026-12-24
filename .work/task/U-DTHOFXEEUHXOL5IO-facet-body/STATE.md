@@ -41,7 +41,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. **Step 3b's two commits are built and stopped at PLAN.md's counts** (evidence below), before the bench's stand-ins, the sweep cap's test and the six seeds, which nobody has run. The parent has decided what next (PLAN.md, "What step 3b came to"): quartered lengths tried once, the measure for a stop beside steep ground mended, the bench's stand-ins and the cap's test; then the code's review, the reference run, and the cost to the owner.
+Step 3's run is in, and a player's step is past twice its limit. Step 3b's two commits are built, over PLAN.md's counts, and **stopped again for the parent: today's step fails the mended measure** for a stop beside steep ground (evidence below). The bench has its three stand-ins. Not done: the quartered lengths, the sweep cap's test, the climb's faults again, and the six seeds, which nobody has run. Then the code's review, the reference run, and the cost to the owner.
 
 **For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 
@@ -133,8 +133,10 @@ The hunters are within. The step is past twice its limit on all four, the replay
 - *A look is counted as one sweep* and walks the cells once for what were two or three sweeps, so it is dearer than one.
 - *The look and the turned fall agree* wherever asked, in every build with assertions: the facet tests, the bench's samples and the pairs. It hands 91 of 18,920 questions on the patches to the fall, so a look of more faces would save little there.
 - *Pairs on the twelve seeds,* today's step and the new, each held to its own walks of 38,400: half a metre or more further 74, behind 122; stand for good where the other gets on 33 and 58, the player 17 and 49. PLAN.md asks no more than today's step for each kind, so on these seeds the player misses by far. The trial had found it of three halvings (some fifty walks); the quarters it was cut with are what had none. The look changes no walk.
-- *Not every such place is within a unit of a facet past the limit:* 13 of today's 33 and 47 of the new 58 are not. The same words in PLAN.md's condition need a measure that today's step passes.
+- *The measure for "beside a facet past the limit",* asked at the mark and within a unit, failed 28 of today's 33 and 55 of the new 58. PLAN.md's "13 of 33" is the player's figure alone, as this file first had it.
+- *The mended measure* (where the body ends, within an eighth of a climb's first length, 6.6 mm; 4000286d): today's step still fails 15 of its 33, the player 11 and zombie_1 4; the new step none of its 58. **Today's places,** each looked at (`U-DTHOFXEEUHXOL5IO-step3b-pairs-places.txt` in scratch): 11 of the 15 are corners of cubes and cuts on strewn ground, both ways of the walk met at once by a cube or a cut face and no steep facet within 0.5 m, which the words "facet past the limit" do not cover; the other 4 are one place on the rough field, chunk [4,-2,24] near [3.0, 7.9, 7.1], with a steep facet 6.8 to 8.3 mm off.
 - *All facet tests at 300 times,* seeds 27 and 29, assertions on: all pass.
+- *The bench's stand-ins* (0aa7d40a), sweeps at p99 on the four patches with today's, the leaner one and none: a player's step 81/81/81/77, 79/78/78/74 and 75/75/75/71; a replay of 12 952/907/872/850, 926/874/837/814 and 880/837/801/778. The leaner one is without section 3's whole raise of a body too low for its feet, which none of the bench's bodies is. For the reference run: `mise run deploy U-DTHOFXEEUHXOL5IO world --ignored --exact facet_step::bench`.
 
 Mended after step 2's review and in the runs since:
 
