@@ -58,7 +58,7 @@ The look is chosen: faceted shapes, with warm, halfway and cold as states of one
 All of it can be played from a checkout of task/look-ground (f7287379): `mise run build`, then `client/look/play.sh`, which lists what it can show. The owner asked for that on 2026-12-23 and has the commands.
 
 1. The ground has left this task: the facets are the real ground, far hills too (D-BBQJOQ6UQIO44Q34), and the car has been driven over them. What comes next is slice/faceted-ground's (U-4BNMJ2AID7YTGCND), whose first step is a body's box and whose DESIGN-map.md says how maps are laid out, with their roads; ground left hanging has its slice (U-NKRKKR4ZQKDC7326).
-2. How a building's blocks get the finish shown, which the study faked by drawing each building as one model. DESIGN-building-blocks.md is being written. What the models are built from is ruled (D-7DNZCEYDB75XLWS6).
+2. How a building's blocks get the finish shown, which the study faked by drawing each building as one model. DESIGN-building-blocks.md says how, reviewed by astra; the checker's last mends (a corner stays put where a face at it is unevenly lit, the cracks' small pull goes straight inward) went in after the check, so the trial's own review looks at them. Next is its trial for pictures: the farmhouse and the garage as real blocks on `trial/look-building-blocks`, never merged. The owner's three questions go out with its pictures. What the models are built from is ruled (D-7DNZCEYDB75XLWS6).
 3. The look with its models is timed (Evidence, 2026-12-24): it fits without a crowd, and a crowd close by at night does not. What the new light saves (task/air-and-sun) and drawing only the models in view are the two places to win that back. No crowd has been timed together with the look.
 
 ## Evidence

@@ -1,0 +1,134 @@
+# How breakable blocks get the finish of the study's buildings
+
+The owner said yes to pictures in which each building was one fixed model. In the game a building is half-metre
+blocks that players and zombies break. This says how such blocks get that finish, what it costs and what is lost.
+**It can be had, near enough to be judged, without more triangles. Four things are lost: long slanting folds,
+chipped outer corners, brick patches with fine edges, and a wall that knows how high above the ground it stands.**
+
+Each figure is marked: *measured* (reference machine), *mock* (counted or seen in a throwaway drawing of the
+study's own buildings on this host), *worked out* (from code or other figures), *guess*.
+
+## 1. What makes the finish
+
+Looked at: the study's rural (near, warm, cold, night), utility (near, far) and military (near, far, night)
+pictures, round two's brick house, and the dug ground with rough cuts. Most telling first:
+
+1. **Colour from panel to panel.** A wall is flat pieces 1 to 3 m long and one or two blocks high, each a little
+   lighter or darker. It still reads at 30 m. Without it the building is a box.
+2. **What is not wall**: roof, porch, frames, shutters, chimney cap. They give most of the outline; all are models.
+3. **Slanting borders.** Corners slid up to 7 cm along the wall, so no border is quite level. It looks hand-cut,
+   not tiled.
+4. **Soiling**: dirtier panels toward the foot, a dark foot course, streaks under sills, bare brick patches.
+5. **Chipped outer corners**, 5 to 9 cm, seen near by; and **folds**, which stand out on the garage only.
+
+At night outline and lit windows are most of it. Round two's square house read as patchwork: point 3 must be there.
+
+## 2. How blocks get it
+
+| | A. Painted in the pixel stage | B. Told to each block's face by the mesh | C. Real panels over several blocks |
+|---|---|---|---|
+| How | each pixel works out panel, tone and dirt from its place | the mesh job gives each face a tone, a dirt step and four corner slides | the mesh job joins faces into panels, as the study did |
+| Triangles, farmhouse blocks | 3,472, as today (*mock*) | 3,472, as today (*mock*) | about 1,240 (*mock*) |
+| Pages | as today | as today | fewer, but of a new kind of shape |
+| Mesh time | none | +0.07 to 0.13 ms for a chunk of 960 to 1,792 faces (*worked out*: 74 ns a face in a throwaway on this host), on 0.96 ms (*measured*) | more than B (*guess*) |
+| Pixel and vertex time | 0.5 ms or more, for all terrain (*guess*) | 0.2 to 0.4 ms (*guess*, see below) | under today's (*guess*) |
+| Sent to the client | nothing | nothing | nothing |
+| Does badly | square borders, already seen to fall short | no long folds | one broken block cuts its panel anew, so a wall changes metres away; cracks need a face to name one block; slivers of sky show where joined faces meet small ones, which is why the mesh joins none |
+
+**Recommended: B.** The rules:
+
+- **Panels follow from place.** They lie on a pattern fixed in the world: rows by height, joints by a hash of
+  place, side and kind. Tone and dirt are the panel's. No block has to know its panel's other blocks.
+- **Each corner has one slide in the world**, up to 7 cm on each axis, from its place alone. A row's border is set
+  at every fourth block and runs straight between, so it is a long slant. A broken block shifts none of it.
+- **A corner slides along an axis only if the surface goes on flat both ways.** The eight cells round it make four
+  pairs across that axis, and in each pair both must be full or both empty; which kinds they are does not matter.
+  So it slides in the plane of a wall, along an outer or inner edge, and nowhere where three edges meet.
+- **It stays put** where it touches ground, a cell the ground's surface passes through, or a block without a
+  finish (glass, ladder, lamp; air is no block), and on the chunk's border. Where kinds with different slides meet
+  it takes the smallest. It is rounded to its 3 bits once, in the world's axes, before any face reads it.
+- **So every point drawn is still a point of the true surface**; faces only share it out differently. No outline
+  changes, no triangle tilts, facing and culling are as today, and blocks that touch at an edge or a tip agree.
+  A torch, a beam and the never-darker check go by the pixel's own point, and stay right as they are.
+- **The settled light is the exception.** Sky and lamp light are blended between a face's corners and would slide
+  with them, up to 0.28 of a level too dark (*worked out*), where the check allows 0.02. So a corner also stays put
+  if any face at it is unevenly lit. The price: borders are square under eaves and near lamps, and may move when the
+  light does. If that shows in the pictures, look here first. Shade in the corners slides; it is not checked.
+- **The chunk's border is pinned for the trial**, across it and along it. Slides then need the chunk's own blocks
+  only, and the border is as today whichever mesh comes first, and beside one that is coarse or not there. The
+  price: rows run level and joints straight on a line every 8 m.
+- **Room in the face's three words** (*worked out*): two slides a corner of 3 bits each are 24 bits, and a near,
+  ordinary face has 25 free. Slopes, ladders and far, coarse faces get none. Tone (3
+  bits) and dirt (2), which coarse faces keep, go above the block's number. That is then read as six bits, in the
+  core and in all shaders: enough for 64 kinds, air among them, today's limit too. The build must assert it.
+- **Drawing** only unpacks. Nothing new is handed between the stages, since a new vector there cost 0.5 ms
+  (*measured*). Arithmetic that every face pays cost 0.1 to 0.18 ms before (*measured*), hence the guess above.
+- **It is content.** Beside its colour a block may state panel length and height, upright or lying, how far tones
+  differ, dirt colour and share, and slide; only a whole, opaque cube may. A mod's block does the same; one that
+  states nothing is drawn as today. Changing these refuses no save. A new block, as below, is a structural change.
+
+The mesh must not look for the ground under a wall: digging there would recolour the wall above. So a **soiled
+foot is its own block**, "soiled plaster", which the generator lays in the lowest metre or two, like the study's
+stone foot. **Bare brick is brick blocks.** **Streaks are thin pieces** of the sill or parapet model above them.
+
+**Chips are left out**: they tilt faces, open gaps to coarse chunks and put pixels inside the block. Without them
+a wall's outer edges are ruler-straight, most seen near by. They can come later if the owner misses them.
+*Mock:* the study's farmhouse, barn and garage, drawn by these rules but with chips and without pinned borders.
+The farmhouse is close to the study's at 11 and 25 m, its brick plainly blockier. The garage looks like laid blocks.
+
+## 3. What happens in play
+
+- **Walking, aim, shots, sight** keep the cube, and so does what is drawn. Only painted borders are off it.
+  Corners and door or window holes have straight edges, where the rows of both walls meet at one height.
+- **A block broken in a panel**: a square hole opens. Only faces that touch the block change, 9 to 14 in three
+  tries (*mock*): corners at the hole go back to its edge. They keep tone and dirt. Light may change farther off,
+  and with it the slides there.
+- **Placed**: the same backwards. The same kind put back gives the very same wall; so do two players' screens and a
+  reload, once meshes have settled at the same detail. Another kind has its own panels.
+- **Damaged**: cracks are looked up at the pixel's own point, so they lie on the true block, as the aim mark does,
+  and both show the block that will break. The cracks' code gets the corner as drawn, and the finished, unlit colour
+  in `cracked(albedo, footprint)`. One change: it pulls a corner toward its block's middle, which on slid faces must
+  be straight inward only, or two faces disagree on where a crack ends.
+- **The inside just opened**: the block's own finish, the same on both sides. Blocks give no papered rooms.
+
+## 4. What stays a model
+
+**A block** fills whole half-metre cells and is what one breaks a way through. **A model** is thinner than a block,
+slants, or moves: roof, door, frame, railing, pipe, sill. What stops a body, a shot or sight has the same shape on
+the server. Trim goes with the block behind it. What else falls waits for the design of roofs and doors.
+
+## 5. The smallest trial
+
+**For the pictures, on the study's branch** (`trial/look-models-cost`, never merged): the study's farmhouse as real
+blocks in the real client, its models on it, and the garage, which loses most. Beside the study's own pictures
+`rural-near`, `rural-warm`, `rural-night` and `utility-near`, from the same cameras.
+- *For faults:* along a wall at a grazing angle over a chunk's border, near and coarse; a window against the sky;
+  a doorway lit by a torch, with the never-darker check; a close aimed shot at a slid border, then the break.
+- *For edits:* a block at a chunk's corner out, back, and after a reload, chunks arriving in another order. Tone,
+  dirt and slides are compared, not pixels.
+- *A provisional screen:* plain against finish, five runs each in turn, at those cameras and the `place` scene.
+
+**For the budget, on the build that has cracks and the planned light**, the light's own trial, with B in it: all its
+scenes, the wall of cracks and the scattered cracks among them, at the measured view; the shipped view is reported.
+Cracks across a slid border are looked at there, and the mesh job's bench is run.
+
+**Known** (*measured*): with the look and all models the frame is 10.5 ms by day, 11.2 at night, terrain 4 to 5, on
+easy ground. Terrain is 3.7 at the wall of cracks and 4.3 at the scattered ones; faceted ground has reached 7.9.
+
+**The recommendation is wrong if**, settled before the runs:
+1. on the combined build terrain and sky pass 7 ms p99, or the whole frame 14;
+2. a face that does not touch the changed block has another tone or dirt, or another slide with its light unchanged;
+3. sky shows through a wall, or the never-darker check fails;
+4. a player cannot tell at a slid border which block will break;
+5. the owner does not call the farmhouse the same finish, or will not have the garage as it is.
+
+More than 0.7 ms on the provisional screen, or a quarter more mesh time, is a warning (both bounds are mine). If it
+is too dear, dirt goes first; tone and slides stay. If only the folds fail, C is worth a trial.
+
+## 6. Questions for the owner, asked with the trial's pictures
+
+1. **May placed blocks have slid borders too?** Recommended: yes, or every repair shows. It changes "drawn square" in
+   D-BBQJOQ6UQIO44Q34. See the close aimed shot: the painted border is up to 7 cm off the block that breaks.
+2. **Bare brick in half-metre steps?** Recommended: yes, as real brick blocks. Thin patches keep finer edges, but hide
+   cracks and are more models to make.
+3. **Walls the same inside and out?** Recommended: yes for now. Papered rooms would be thin panels made later.
