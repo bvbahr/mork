@@ -125,6 +125,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         content,
         blocks: shared.table(),
         worldgen: shared.worldgen(),
+        map: shared.map(),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
@@ -245,6 +246,7 @@ fn main() -> ExitCode {
             &options.habitus_table,
             &options.hunt_table,
             &options.spawn_kit,
+            options.map.as_ref(),
             shared.payload().len(),
             options.stage_ticks
         )

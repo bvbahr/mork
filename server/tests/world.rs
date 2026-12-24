@@ -2072,6 +2072,7 @@ mod scenario {
             &support::shared().actors().habitus_table(),
             &support::shared().actors().hunt_table(),
             &support::shared().items().spawn_kit(),
+            support::shared().map().as_ref(),
             support::shared().payload().len(),
             // A released server's, which keeps no stages.
             0,

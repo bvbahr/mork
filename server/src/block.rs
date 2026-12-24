@@ -10,6 +10,7 @@ use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
 use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit};
+use mork_core::world::map::{Builder, Map};
 use mork_core::world::perception::sight_reach;
 use tokio::sync::{Notify, Semaphore};
 
@@ -20,6 +21,7 @@ use crate::lane::Lane;
 use crate::residency::Loads;
 use crate::server::ServerOptions;
 use crate::sim::Sim;
+use crate::squares::{self, Squares};
 use crate::stages::StageLog;
 use crate::stats::Counters;
 
@@ -74,6 +76,8 @@ pub(crate) struct Shared {
     pub(crate) jobs: Jobs,
     /// The slots the sim's pool of chunks is generated in.
     pub(crate) loads: Loads,
+    /// The slots the squares of the map are made in, for content whose map has places.
+    pub(crate) squares: Option<Squares>,
     pub(crate) stats: Counters,
     pub(crate) saves: crate::storage::writer::Exchange,
     stopping: AtomicBool,
@@ -98,6 +102,7 @@ impl Shared {
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
             loads: Loads::new(capacity.loads_in_flight as usize),
+            squares: squares::mapped(options.map.as_ref()).then(|| Squares::new(&options.content)),
             stats: Counters::with_stage_room(StageLog::new(options.stage_ticks as usize, capacity.actors as usize)),
             saves: crate::storage::writer::Exchange::default(),
             stopping: AtomicBool::new(false),
@@ -107,7 +112,7 @@ impl Shared {
 
     /// The heap of a `Shared` made for `content` and a payload of `payload_bytes`, and the `Arc`
     /// around it.
-    fn bytes(content: &ServerConfig, payload_bytes: usize, stage_ticks: u32) -> usize {
+    fn bytes(content: &ServerConfig, map: Option<&Map>, payload_bytes: usize, stage_ticks: u32) -> usize {
         let capacity = &content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         2 * size_of::<usize>()
@@ -120,6 +125,7 @@ impl Shared {
             + Desk::bytes(capacity.operator_requests as usize)
             + Jobs::bytes(answers + capacity.loads_in_flight as usize)
             + Loads::bytes(capacity.loads_in_flight as usize)
+            + if squares::mapped(map) { Squares::bytes(content) } else { 0 }
             + StageLog::bytes(stage_ticks as usize, capacity.actors as usize)
     }
 
@@ -137,6 +143,9 @@ impl Shared {
     pub(crate) fn stop(&self) {
         self.signal_stop();
         self.jobs.wake_all();
+        if let Some(squares) = &self.squares {
+            squares.wake();
+        }
     }
 
     /// Resolves once the server has been asked to stop.
@@ -162,6 +171,8 @@ pub(crate) struct Block {
     pub(crate) shared: Arc<Shared>,
     pub(crate) sim: Sim,
     pub(crate) workshops: Vec<Workshop>,
+    /// What the squares' thread makes squares with, where there is one.
+    pub(crate) mapmaker: Option<Box<Builder>>,
 }
 
 impl Block {
@@ -197,7 +208,9 @@ impl Block {
         } else {
             sim.spawn_content_mobs(&shared);
         }
-        Ok(Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() })
+        let workshops = (0..content.world.generation_threads).map(|_| Workshop::new()).collect();
+        let mapmaker = squares::mapped(options.map.as_ref()).then(|| Box::new(Builder::new()));
+        Ok(Self { shared, sim, workshops, mapmaker })
     }
 
     /// The bytes `allocate` takes from the heap for `content`, kits of `spawn_kit`'s slots, a payload of
@@ -209,13 +222,16 @@ impl Block {
         habitus: &MorkHabitusTable,
         hunt: &HuntTable,
         spawn_kit: &SpawnKit,
+        map: Option<&Map>,
         payload_bytes: usize,
         stage_ticks: u32,
     ) -> usize {
         let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
-        Shared::bytes(content, payload_bytes, stage_ticks)
-            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, navigation.as_ref())
+        let mapmaker = if squares::mapped(map) { size_of::<Builder>() } else { 0 };
+        Shared::bytes(content, map, payload_bytes, stage_ticks)
+            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, navigation.as_ref(), map)
             + workshops_bytes(&content.world)
+            + mapmaker
     }
 }
 
@@ -274,6 +290,7 @@ pub(crate) fn options_of(
         content: *content,
         blocks: shared.table(),
         worldgen: shared.worldgen(),
+        map: shared.map(),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
@@ -300,8 +317,11 @@ mod tests {
     use mork_core::world::coords::CHUNK_EDGE_METRES;
     use mork_test_support::{CountingAllocator, thread_live_bytes};
 
+    use mork_core::world::map::costliest;
+
     use super::test_options as options;
     use super::*;
+    use crate::squares::Table;
 
     #[global_allocator]
     static COUNTING: CountingAllocator = CountingAllocator;
@@ -322,6 +342,7 @@ mod tests {
             &options.habitus_table,
             &options.hunt_table,
             &options.spawn_kit,
+            options.map.as_ref(),
             payload_bytes,
             options.stage_ticks,
         )
@@ -414,6 +435,27 @@ mod tests {
             let bytes = declared_by(&changed, payload);
             assert_ne!(bytes, declared_by(&plain, payload), "{name} is not in the bytes");
             assert_eq!(allocated(&changed, &[]), bytes, "{name} is not as declared");
+        }
+    }
+
+    /// The squares of the map (task/square-table): the table, the slots and the thread's builder, counted part
+    /// by part, and none of it, nor the thread that would be started with the builder, without places.
+    #[test]
+    fn a_map_with_places_adds_the_squares_parts_to_the_block_and_no_other_content_adds_anything() {
+        let payload = test_shared().payload().len();
+        for actors in [8, 256] {
+            let plain = options(|content| content.capacity.actors = actors);
+            let map = costliest::Content::PLAIN.map();
+            let mapped = ServerOptions { map: Some(map), ..plain };
+            let unplaced = ServerOptions { map: Some(Map { places: None, ..map }), ..plain };
+            let parts = Squares::bytes(&plain.content) + Table::bytes(actors as usize) + size_of::<Builder>();
+            assert_eq!(declared_by(&mapped, payload), declared_by(&plain, payload) + parts);
+            assert_eq!(declared_by(&unplaced, payload), declared_by(&plain, payload));
+            for (options, has) in [(plain, false), (unplaced, false), (mapped, true)] {
+                assert_eq!(allocated(&options, &[]), declared_by(&options, payload), "actors {actors}");
+                let block = Block::allocate(&options, test_shared().payload(), &[]);
+                assert_eq!((block.shared.squares.is_some(), block.mapmaker.is_some()), (has, has));
+            }
         }
     }
 

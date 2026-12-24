@@ -269,6 +269,53 @@ fn corners(row: i64, players: u64) -> BTreeMap<usize, Who> {
 }
 
 #[test]
+fn content_that_does_not_fit_is_refused_by_name_with_the_numbers() {
+    let content = |view: u32, actors: u32| {
+        test_options(|content| {
+            content.world.view_distance.horizontal_m = view;
+            content.capacity.actors = actors;
+        })
+        .content
+    };
+    let most_actors = (1 << 14) - 1;
+    assert_eq!(check(&content(296, most_actors)), Ok(()));
+    let wide = check(&content(297, 16)).expect_err("a box wider than a square");
+    for said in ["world.view_distance is 297 m", "world.sim_reach", "513 m", "1024 m", "296 m"] {
+        assert!(wide.contains(said), "{said:?} is not in {wide:?}");
+    }
+    let many = check(&content(184, most_actors + 1)).expect_err("a table past its index");
+    for said in ["capacity.actors = 16384", "65539 slots", "65535"] {
+        assert!(many.contains(said), "{said:?} is not in {many:?}");
+    }
+}
+
+/// The sim holds chunks as far as it reaches, however short the view: a player who stands still has asked for
+/// every square the residency would hold a chunk of.
+#[test]
+fn a_reach_wider_than_the_view_is_asked_for_too() {
+    let content = test_options(|content| {
+        content.world.view_distance.horizontal_m = 8;
+        content.world.sim_reach.horizontal_m = 216;
+    })
+    .content;
+    // 200 m short of a border: past what 8 m of view and the margin ask, within what the reach holds.
+    let at = [SIDE - 400, SIDE / 2];
+    let mut table = Table::new(&content);
+    table.settle(1, std::iter::once(Asker { number: 0, player: true, at }));
+    let asked: BTreeSet<At> = table.held().iter().map(|held| (held.square[0], held.square[1])).collect();
+    let reach = i64::from(content.world.sim_reach_chunks().0);
+    // A chunk is 32 voxels a side, and the residency holds those this many chunks from the player's.
+    let square = |chunk: i64| (chunk * 32).div_euclid(SIDE);
+    for x in -reach..=reach {
+        for z in -reach..=reach {
+            let chunk = (square(at[0] / 32 + x), square(at[1] / 32 + z));
+            assert!(asked.contains(&chunk), "a chunk of {chunk:?} is held and nobody asked for it");
+        }
+    }
+    assert!(asked.contains(&(1, 0)), "the reach crosses the border");
+}
+
+#[test]
 fn the_table_keeps_step_with_a_plain_one_over_every_case() {
     let content = test_options(|content| {
         content.capacity.actors = BODIES as u32;

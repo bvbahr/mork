@@ -11,6 +11,7 @@
 use std::time::Duration;
 
 use crate::actors::ActorHandle;
+use crate::squares::IN_FLIGHT;
 
 /// The stages a tick's CPU is split into. What a tick does besides them (the operator's requests, joins, what
 /// clients ask) is in the tick's CPU and in none of these.
@@ -88,6 +89,27 @@ pub struct EditCounts {
     pub restarts_other: u32,
 }
 
+/// What one tick did with the squares of the map.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SquareTick {
+    /// The square handed to the squares' thread on the tick, in squares along x and z.
+    pub handed: Option<[i64; 2]>,
+    /// The squares that waited for a hand-out once the tick's was made.
+    pub waiting: u32,
+    /// The squares that were due and were taken in, in the order they were handed out.
+    pub taken: [Option<TakenSquare>; IN_FLIGHT],
+}
+
+/// A square taken in, with what its thread took over it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TakenSquare {
+    pub square: [i64; 2],
+    /// From its hand-out until the thread was done with it.
+    pub done_after: Duration,
+    /// What the thread took over it by itself.
+    pub took: Duration,
+}
+
 /// One tick's figures.
 #[derive(Clone, Copy, Debug)]
 pub struct TickStages {
@@ -105,6 +127,11 @@ pub struct TickStages {
     /// The clients the tick told of their actors.
     pub told: u32,
     pub edits: EditCounts,
+    /// The answers the tick started for what clients want.
+    pub answers_started: u32,
+    /// The chunks the tick sent to the generation threads for the sim to hold.
+    pub chunks_sent: u32,
+    pub squares: SquareTick,
 }
 
 /// A mob that has wanted a route: since when, and since when it has been given one.
@@ -196,6 +223,9 @@ pub(crate) struct Laps {
     pub(crate) routes: RouteAges,
     pub(crate) edits: EditCounts,
     pub(crate) told: u32,
+    pub(crate) answers_started: u32,
+    pub(crate) chunks_sent: u32,
+    pub(crate) squares: SquareTick,
 }
 
 impl Laps {
@@ -263,6 +293,9 @@ mod tests {
             lit: 0,
             told: 0,
             edits: EditCounts::default(),
+            answers_started: 0,
+            chunks_sent: 0,
+            squares: SquareTick::default(),
         }
     }
 

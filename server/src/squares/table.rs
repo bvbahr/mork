@@ -187,6 +187,17 @@ impl Entry {
     }
 }
 
+/// A square the table holds, as a test sees it.
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Held {
+    pub(crate) slot: usize,
+    pub(crate) square: Square,
+    pub(crate) there: bool,
+    pub(crate) players: u16,
+    pub(crate) mobs: u16,
+}
+
 /// A square that was being built and is due.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Due {
@@ -254,6 +265,20 @@ impl Table {
 
     pub(crate) fn there(&self) -> u32 {
         self.there
+    }
+
+    /// Every square it holds, in the slots' order.
+    #[cfg(test)]
+    pub(crate) fn held(&self) -> Vec<Held> {
+        let held = self.entries.iter().enumerate().filter(|(_, entry)| entry.state != State::Free);
+        held.map(|(slot, entry)| Held {
+            slot,
+            square: entry.square.map(i64::from),
+            there: entry.state == State::There,
+            players: entry.players,
+            mobs: entry.mobs,
+        })
+        .collect()
     }
 
     /// The next square that is due at `tick`, taken in: it is there, or let go where nobody wants it.

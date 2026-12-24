@@ -140,6 +140,8 @@ pub(crate) struct Residency {
     centres: Box<[Option<ChunkPos>]>,
     /// What each load slot is building, while it is the threads'.
     pending: Box<[Option<Pending>]>,
+    /// The chunks the last `keep` sent to be generated.
+    chunks_sent: u32,
     /// A centre has changed since the chunks and columns were last seen to be all held.
     moved: bool,
     /// Every chunk and column that is wanted is held, and none is on its way.
@@ -233,6 +235,7 @@ impl Residency {
             load_ticks,
             centres: vec![None; seats].into_boxed_slice(),
             pending: vec![None; slots].into_boxed_slice(),
+            chunks_sent: 0,
             moved: true,
             settled: false,
             cursor: 0,
@@ -276,6 +279,7 @@ impl Residency {
     /// place no player wants is given up when another is needed. Returns how many chunks the
     /// threads had not finished at the tick they were due, which were waited for.
     pub(crate) fn keep(&mut self, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> usize {
+        self.chunks_sent = 0;
         if self.settled && !self.moved {
             return 0;
         }
@@ -357,6 +361,7 @@ impl Residency {
         self.pending[slot] = Some(Pending { target, due: tick + self.load_ticks });
         loads.hand(slot);
         jobs.push(Job::Load { slot: u32::try_from(slot).expect("slots are far fewer than u32") });
+        self.chunks_sent += 1;
         true
     }
 
@@ -543,6 +548,10 @@ impl Residency {
     /// Copies the chunk `pos` into `out` where it is held, and says whether it was.
     pub(crate) fn copy(&self, pos: ChunkPos, out: &mut Blocks) -> bool {
         self.held_chunk(pos).map(|blocks| out.copy_from_slice(blocks)).is_some()
+    }
+
+    pub(crate) fn chunks_sent(&self) -> u32 {
+        self.chunks_sent
     }
 
     /// Whether every chunk and column wanted around the players is held, with none on its way.

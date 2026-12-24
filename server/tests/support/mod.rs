@@ -2077,6 +2077,7 @@ fn serve_under(
         content: content.config(),
         blocks: served.table(),
         worldgen: served.worldgen(),
+        map: served.map(),
         habitus_table: served.actors().habitus_table(),
         sight_table: served.actors().sight_table(),
         hunt_table: served.actors().hunt_table(),

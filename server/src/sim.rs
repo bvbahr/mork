@@ -37,6 +37,7 @@ use mork_core::world::chunk::Blocks;
 use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
+use mork_core::world::map::Map;
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::slope::reach::StepBox;
@@ -68,6 +69,7 @@ use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::SpacingTable;
+use crate::squares::{self, Asker};
 use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
 use crate::stats::{ActorsTold, HuntWord, MobState, MobStates, NavStats};
 use crate::told::{Outbox, Sender};
@@ -544,6 +546,8 @@ pub(crate) struct Sim {
     outbox: Outbox,
     /// How long one tick lasts, in seconds, which is what an actor's step covers.
     step_seconds: f32,
+    /// The table of the map's squares, for content whose map has places.
+    squares: Option<squares::Table>,
     /// The tick's stages, timed where something keeps them.
     laps: Laps,
     reduced: Reduced,
@@ -636,6 +640,7 @@ impl Sim {
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
             step_seconds: step_seconds(content.tick_hz),
+            squares: squares::mapped(options.map.as_ref()).then(|| squares::Table::new(content)),
             laps: Laps::default(),
         }
     }
@@ -647,7 +652,9 @@ impl Sim {
         kit_slots: usize,
         hunt: &HuntTable,
         navigation: Option<&Plan>,
+        map: Option<&Map>,
     ) -> usize {
+        let squares = if squares::mapped(map) { squares::Table::bytes(content.capacity.actors as usize) } else { 0 };
         content.capacity.players as usize
             * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
@@ -673,6 +680,7 @@ impl Sim {
             )
             + navigation.map_or(0, |plan| plan.bytes(content.capacity.actors as usize))
             + SpacingTable::bytes(hunt, content.capacity.actors as usize)
+            + squares
     }
 
     pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
@@ -757,7 +765,21 @@ impl Sim {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
                 let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
-                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit, told, edits };
+                let (answers_started, chunks_sent, squares) =
+                    (self.laps.answers_started, self.laps.chunks_sent, self.laps.squares);
+                let figures = TickStages {
+                    tick,
+                    busy_cpu,
+                    spin: stages::spin(),
+                    cpu,
+                    routes,
+                    lit,
+                    told,
+                    edits,
+                    answers_started,
+                    chunks_sent,
+                    squares,
+                };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
@@ -783,6 +805,7 @@ impl Sim {
         self.laps.start(shared.stats.recording_stages());
         self.actors.begin_tick(tick);
         self.take_operator_requests(shared);
+        self.take_squares(shared, tick);
         self.admit_joins(shared, tick);
         let tick_first = shared.options.content.sending.tick_first;
         if tick_first {
@@ -794,6 +817,7 @@ impl Sim {
         let first = usize::try_from(tick % seats as u64).expect("a seat count fits");
         let order = |turn: usize| (first + turn) % seats;
         self.take_all_asks(shared, tick, order);
+        self.ask_squares(shared, tick);
         self.laps.skip();
         self.keep_residency(tick, shared);
         self.laps.lap(Stage::Ground);
@@ -1721,6 +1745,27 @@ impl Sim {
                 }
             }
         }
+        self.laps.answers_started = budget - left;
+    }
+
+    /// Takes in the squares of the map that are due, before anyone joins or asks on the tick.
+    fn take_squares(&mut self, shared: &Shared, tick: u64) {
+        if let (Some(table), Some(squares)) = (&mut self.squares, &shared.squares) {
+            squares.take_in(table, tick, &shared.stats, &mut self.laps.squares);
+        }
+    }
+
+    /// Settles who asks for which squares, by where everyone in the world stands, and hands one out
+    /// where the pace allows.
+    fn ask_squares(&mut self, shared: &Shared, tick: u64) {
+        if let (Some(table), Some(squares)) = (&mut self.squares, &shared.squares) {
+            let player_kind = shared.options.habitus_table.player_kind();
+            let askers = self.actors.iter().map(|(handle, actor)| {
+                let [x, _, z] = actor.state.position.voxel();
+                Asker { number: handle.id.into(), player: actor.kind == player_kind, at: [x.into(), z.into()] }
+            });
+            squares.ask(table, tick, askers, &shared.stats, &mut self.laps.squares);
+        }
     }
 
     /// Takes what the client asked since the last tick: the chunks it wants answered, starting at
@@ -1763,6 +1808,7 @@ impl Sim {
         }
         let overruns = self.residency.keep(tick, &self.store, &shared.loads, &shared.jobs);
         shared.stats.load_overruns(overruns);
+        self.laps.chunks_sent = self.residency.chunks_sent();
         shared.stats.residency_settled(self.residency.is_settled());
         let followed = |of: fn(&Client) -> usize| self.clients.iter().map(of).sum::<usize>() as u64;
         shared.stats.followed(followed(|client| client.len), followed(|client| client.column_len));
@@ -2439,6 +2485,9 @@ mod ladder;
 
 #[cfg(test)]
 mod looks;
+
+#[cfg(test)]
+mod map_squares;
 
 #[cfg(test)]
 mod pack;

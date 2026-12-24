@@ -22,6 +22,7 @@ use mork_core::net::trust::Credential;
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
+use mork_core::world::map::{Builder as MapBuilder, Map};
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::voxel::{PLAYER_WORK, RampMode};
@@ -38,6 +39,7 @@ use crate::lane::Lane;
 use crate::mobs::MobIdle;
 use crate::session::serve_session;
 use crate::sim::Sim;
+use crate::squares;
 use crate::stages::StageLog;
 use crate::stats::ServerStats;
 use crate::threads;
@@ -55,6 +57,8 @@ pub struct ServerOptions {
     pub blocks: MorkBlockTable,
     /// What the terrain is generated from, besides its seed.
     pub worldgen: MorkWorldgen,
+    /// The content's map, if it has one. Where it has places, the server makes its squares.
+    pub map: Option<Map>,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
@@ -108,10 +112,11 @@ pub fn block_bytes(
     habitus: &MorkHabitusTable,
     hunt: &HuntTable,
     spawn_kit: &SpawnKit,
+    map: Option<&Map>,
     payload_bytes: usize,
     stage_ticks: u32,
 ) -> usize {
-    Block::bytes(content, habitus, hunt, spawn_kit, payload_bytes, stage_ticks)
+    Block::bytes(content, habitus, hunt, spawn_kit, map, payload_bytes, stage_ticks)
         + Room::new(content, spawn_kit.slots()).bytes()
 }
 
@@ -182,6 +187,9 @@ impl Server {
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         options.check_mob_spawns(spawns).map_err(refused)?;
+        if squares::mapped(options.map.as_ref()) {
+            squares::check(&options.content).map_err(refused)?;
+        }
         let capacity = Room::new(&options.content, options.spawn_kit.slots());
         let (mut file, store) = WorldFile::open(data, content, capacity, || Seeds {
             terrain: options.content.world.terrain_seed,
@@ -189,7 +197,7 @@ impl Server {
         })?;
         (options.log)(format_args!("checkpoint paths {} bytes in addition to the capacity block", file.path_bytes()));
         restoring(&file, &mut options, data);
-        let Block { shared, mut sim, workshops } =
+        let Block { shared, mut sim, workshops, mapmaker } =
             Block::from_world(&options, content.payload(), spawns, store, (!file.created).then_some(&file.image))?;
         if file.created {
             sim.capture(&mut file, 0, Cut { game_ms: options.game_time_at_start_ms, stopped_at: None });
@@ -200,11 +208,11 @@ impl Server {
                 )
             })?;
         }
-        Self::serve(Block { shared, sim, workshops }, file, key)
+        Self::serve(Block { shared, sim, workshops, mapmaker }, file, key)
     }
 
     pub(crate) fn serve(block: Block, file: WorldFile, key: &Credential) -> io::Result<Self> {
-        let Block { shared, sim, workshops } = block;
+        let Block { shared, sim, workshops, mapmaker } = block;
         let options = &shared.options;
         let runtime = Builder::new_multi_thread()
             .worker_threads(options.content.threads as usize)
@@ -218,8 +226,8 @@ impl Server {
         let (address, link) = (listener.local_addr(), listener.link_counters());
         let monitor = shared.clone();
         let supervisor = spawn(threads::SUPERVISOR, move || monitor.saves.supervise(&monitor))?;
-        let mut running = Vec::with_capacity(3 + workshops.len());
-        if let Err(error) = start_threads(&shared, sim, file, workshops, &mut running) {
+        let mut running = Vec::with_capacity(4 + workshops.len());
+        if let Err(error) = start_threads(&shared, sim, file, (workshops, mapmaker), &mut running) {
             shared.stop();
             shared.saves.close();
             shared.saves.finish(|| {});
@@ -396,7 +404,7 @@ fn start_threads(
     shared: &Arc<Shared>,
     sim: Sim,
     mut file: WorldFile,
-    workshops: Vec<Workshop>,
+    (workshops, mapmaker): (Vec<Workshop>, Option<Box<MapBuilder>>),
     running: &mut Vec<JoinHandle<()>>,
 ) -> io::Result<()> {
     let reporter = shared.clone();
@@ -407,6 +415,10 @@ fn start_threads(
     for (at, workshop) in workshops.into_iter().enumerate() {
         let shared = shared.clone();
         running.push(spawn(&format!("{}-{at}", threads::GENERATION), move || generation::work(&shared, workshop))?);
+    }
+    if let Some(mapmaker) = mapmaker {
+        let shared = shared.clone();
+        running.push(spawn(threads::SQUARES, move || squares::work(&shared, mapmaker))?);
     }
     let sim_shared = shared.clone();
     running.push(spawn(threads::SIM, move || sim.run(&sim_shared, file))?);

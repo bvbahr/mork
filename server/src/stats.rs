@@ -402,6 +402,19 @@ pub struct ServerStats {
     pub perception_unavailable: u64,
     /// Loads the generation threads had not finished when the sim needed them, which it waited for.
     pub load_overruns: u64,
+    /// The squares of the map that were being built and fell due, and those of them nobody wanted any
+    /// more by then.
+    pub squares_made: u64,
+    pub squares_unwanted: u64,
+    /// The squares that wait to be handed out, and those that are there, as of the last tick.
+    pub squares_waiting: u64,
+    pub squares_there: u64,
+    /// The most ticks a player had wanted a square for when it came.
+    pub square_player_wait_longest: u64,
+    /// Squares the squares' thread had not finished when they were due, which the sim waited for, and
+    /// the longest it waited.
+    pub square_overruns: u64,
+    pub square_overrun_longest: Duration,
     /// Every chunk around every player that the sim wants held is held, as of the last tick.
     pub residency_settled: bool,
     /// The chunks, and the columns, the clients follow between them, as of the last tick.
@@ -609,6 +622,13 @@ pub(crate) struct Counters {
     told: Mutex<Tally>,
     perception_unavailable: AtomicU64,
     load_overruns: AtomicU64,
+    squares_made: AtomicU64,
+    squares_unwanted: AtomicU64,
+    squares_waiting: AtomicU64,
+    squares_there: AtomicU64,
+    square_player_wait_longest: AtomicU64,
+    square_overruns: AtomicU64,
+    square_overrun_longest_ns: AtomicU64,
     residency_settled: AtomicBool,
     chunks_followed: AtomicU64,
     columns_followed: AtomicU64,
@@ -699,6 +719,13 @@ impl Default for Counters {
             told: Mutex::default(),
             perception_unavailable: AtomicU64::default(),
             load_overruns: AtomicU64::default(),
+            squares_made: AtomicU64::default(),
+            squares_unwanted: AtomicU64::default(),
+            squares_waiting: AtomicU64::default(),
+            squares_there: AtomicU64::default(),
+            square_player_wait_longest: AtomicU64::default(),
+            square_overruns: AtomicU64::default(),
+            square_overrun_longest_ns: AtomicU64::default(),
             residency_settled: AtomicBool::default(),
             chunks_followed: AtomicU64::default(),
             columns_followed: AtomicU64::default(),
@@ -962,6 +989,24 @@ impl Counters {
         self.load_overruns.fetch_add(count as u64, Relaxed);
     }
 
+    /// A square that was due: whether somebody still wanted it, and how long a player had.
+    pub(crate) fn square_made(&self, wanted: bool, player_waited: Option<u64>) {
+        self.squares_made.fetch_add(1, Relaxed);
+        self.squares_unwanted.fetch_add(u64::from(!wanted), Relaxed);
+        self.square_player_wait_longest.fetch_max(player_waited.unwrap_or(0), Relaxed);
+    }
+
+    pub(crate) fn squares_held(&self, waiting: u32, there: u32) {
+        self.squares_waiting.store(waiting.into(), Relaxed);
+        self.squares_there.store(there.into(), Relaxed);
+    }
+
+    /// The sim waited `waited` for a square that was due.
+    pub(crate) fn square_overrun(&self, waited: Duration) {
+        self.square_overruns.fetch_add(1, Relaxed);
+        self.square_overrun_longest_ns.fetch_max(u64::try_from(waited.as_nanos()).unwrap_or(u64::MAX), Relaxed);
+    }
+
     pub(crate) fn residency_settled(&self, settled: bool) {
         self.residency_settled.store(settled, Relaxed);
     }
@@ -1144,6 +1189,13 @@ impl Counters {
             actors_repeated: told.repeated,
             perception_unavailable: self.perception_unavailable.load(Relaxed),
             load_overruns: self.load_overruns.load(Relaxed),
+            squares_made: self.squares_made.load(Relaxed),
+            squares_unwanted: self.squares_unwanted.load(Relaxed),
+            squares_waiting: self.squares_waiting.load(Relaxed),
+            squares_there: self.squares_there.load(Relaxed),
+            square_player_wait_longest: self.square_player_wait_longest.load(Relaxed),
+            square_overruns: self.square_overruns.load(Relaxed),
+            square_overrun_longest: Duration::from_nanos(self.square_overrun_longest_ns.load(Relaxed)),
             residency_settled: self.residency_settled.load(Relaxed),
             chunks_followed: self.chunks_followed.load(Relaxed),
             columns_followed: self.columns_followed.load(Relaxed),
@@ -1225,7 +1277,20 @@ impl std::fmt::Display for ServerStats {
             "inputs: late {} refused {}; movement modes denied {}",
             self.inputs_late, self.inputs_refused, self.modes_denied
         )?;
-        writeln!(f, "residency: steps stalled {} load overruns {}", self.steps_stalled, self.load_overruns)?;
+        writeln!(
+            f,
+            "residency: steps stalled {} load overruns {} square overruns {} longest {:.1?}",
+            self.steps_stalled, self.load_overruns, self.square_overruns, self.square_overrun_longest
+        )?;
+        writeln!(
+            f,
+            "squares: made {} unwanted {} waiting {} there {}; a player's longest wait {} ticks",
+            self.squares_made,
+            self.squares_unwanted,
+            self.squares_waiting,
+            self.squares_there,
+            self.square_player_wait_longest
+        )?;
         self.fmt_actors(f)?;
         writeln!(
             f,
@@ -1319,6 +1384,9 @@ mod tests {
             lit: 0,
             told: 0,
             edits: crate::stages::EditCounts::default(),
+            answers_started: 0,
+            chunks_sent: 0,
+            squares: crate::stages::SquareTick::default(),
         };
         counters.keep_stages(recording, figures, [(mob, true)]);
     }

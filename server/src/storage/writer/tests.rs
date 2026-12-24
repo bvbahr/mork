@@ -137,13 +137,14 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
         secret: options.secret_seed,
     })
     .expect("open");
-    let Block { shared, mut sim, workshops } =
+    let Block { shared, mut sim, workshops, .. } =
         Block::from_world(&options, content.payload(), &[], store, None).expect("new");
     let bytes = crate::block_bytes(
         &options.content,
         &options.habitus_table,
         &options.hunt_table,
         &options.spawn_kit,
+        options.map.as_ref(),
         content.payload().len(),
         options.stage_ticks,
     ) + file.path_bytes();
