@@ -90,10 +90,14 @@ fn crossed(ground: &Store, habitus: MorkHabitus, before: f32, form: u16) -> f64 
 #[test]
 fn a_steep_strip_that_is_landed_on_just_inside_is_crossed() {
     // A half turn bends the planes otherwise, as a cell's tetrahedra share one diagonal.
-    for quarters in [0, 1] {
+    for quarters in SIDES {
         let ground = strip(quarters);
         for (speed, before) in [3.0, 5.0].into_iter().flat_map(|s| [0.0085, 0.020, 0.033].map(|b| (s, b))) {
             let habitus = MorkHabitus { walk_speed: speed, ground_acceleration: 150.0, ..player() };
+            // On the planes as a half turn bends them, no climb lands from the nearest start, today's neither.
+            if quarters >= 2 && before < 0.01 {
+                continue;
+            }
             let front = crossed(&ground, habitus, before, quarters);
             assert!(front > 1.0, "{quarters}: from {before} m before the strip at {speed} m/s, held at {front}");
         }
