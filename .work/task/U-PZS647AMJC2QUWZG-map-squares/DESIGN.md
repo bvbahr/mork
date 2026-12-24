@@ -8,7 +8,7 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 
 ## In short
 - A square costs **at most 251 000 lands**, with every other kind of work capped too. The old estimate, some 3.7 million, was no bound.
-- The costliest square found costs 29 399, so the bound lies eight times over the worst we know.
+- The costliest square found costs 32 850, so the bound lies more than seven times over the worst we know.
 - **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. We aim for every 2, there after 6.
 - **The pace is a target and no guarantee.** A late square makes the sim wait and changes nothing in the world.
 - No time is measured yet.
@@ -114,7 +114,7 @@ The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are pr
   - Farther out nothing is promised. The bank there shapes ground that no rule measures, and every square finds the same, from the same road in the same whole numbers.
 
 ### Memory
-- **A list:** 25 roads × 608 bytes, nine places × 56 and 256 lone buildings × 16 are 19 800 bytes, and 1059 of them 21 MB. The records' sizes are the sketch's. Step 5 fixes them and may not pass these.
+- **A list** is 12 560 bytes, a lone building 12 of them, and 1059 lists 13 MB. A list may not pass 19 800, which the core asserts.
 - **A worker's scratch,** of fixed size:
 
 Its cap is **61 494 bytes**. The table counts the builder and the two stack buffers named in it. **Measured:**
@@ -136,13 +136,13 @@ Its cap is **61 494 bytes**. The table counts the builder and the two stack buff
 | Lines of heights | 2 × 60 × 4 | 480 | by each kind |
 | Links near | 140 × 24 | 3 360 | by each link |
 | Reserves near | 42 × 16 | 672 | by each link |
-| Lengths, counts and padding | | 179 | |
-| **The builder** | | **52 904** | |
+| Lengths, counts and padding | | 187 | |
+| **The builder** | | **52 912** | |
 | On the stack: the places round a square while its partners are sought, as offsets | 24 × 8 | 192 | by each place |
 | On the stack: a place's main roads while its lean is worked out, and which are main | 16 × 8 + 2 and padding | 132 | by each end |
-| **Sum** | | **53 228** | |
+| **Sum** | | **53 236** | |
 
-Left out are the small arrays on the stack: a bore's two mouths (80 bytes), the bores through a column (32) and a land's countries (64), 176 bytes together, and what the compiler puts in a frame.
+Left out are the small arrays on the stack, and what the compiler puts in a frame. The most of them that lie together is 192 bytes, as a square's links are listed: an octagon's eight corners (128) and under them a box's four (64). Under a cover's test a bore's two mouths (80), the bores through a column (32) and a land's countries (64) are 176, and under a lone building's floor its five points (80) with the same two.
 
 The links kept for a road's tunnels are those with both ends within the squares its tunnels can reach, at most 72: a plane graph without triangles, so 2 × 72 − 4 = 140. A test of one point counts only those with both ends within three squares of it, at most 94. A cover has no buffer. Lone buildings read the finished list.
 
@@ -170,15 +170,17 @@ The links kept for a road's tunnels are those with both ends within the squares 
 The squares' size, the stage, the lanes, the octagon, the 500 m, four bores and four spots stay in the generator. Each is a factor of the bound.
 
 ## The costliest square
-12 800 squares under each of nine contents, the 400 with the most metres of links worked out in full, by the rules above. A lone building of 48 m is asked for on every plot, and each spot is read until it fails.
+The generator's own counts over 1600 squares of each of eight seeds, every one worked out in full: under nine contents, then under the costliest of them changed one key at a time, two rounds, within what loads. A lone building of 48 m is asked for on every plot.
 
-| | Lands | of them lone | Links | Tunnel tried |
+| | Lands | of them lone | covers | places |
 |---|---|---|---|---|
-| **The roughest country everywhere, seed 4, square (139, 116)** | **29 399** | 6 745 | 5 | 853 m |
-| The game's own content, seed 4, square (128, 135) | 28 037 | 7 930 | 5 | 473 m |
+| **The roughest country everywhere, no price on a climb's steepness, cut 27 m, seed 1, square (138, 129)** | **32 850** | 5 760 | 10 875 | 8 600 |
+| The roughest country everywhere, seed 1, square (103, 126) | 28 308 | 6 349 | 6 181 | 8 450 |
+| Five countries, places and roads as the game has them, seed 4, square (127, 135) | 25 064 | 6 988 | 1 768 | 8 950 |
 
-- So the worst we can build lies **eight times under the bound**. The bound's parts exclude each other: most links are short, few want a tunnel, and fewer use their 500 m.
-- **For timing,** step 5 repeats the search on the real generator and keeps the 32 costliest as named cases.
+- So the worst we can build lies **more than seven times under the bound**. The bound's parts exclude each other: most links are short, few want a tunnel, and fewer use their 500 m.
+- **No other row comes near its cap either.** The worst found, of the cap: places 396 of 621, lone lands 8274 of 18 688, main road work 33 444 of 84 304, third places 43 139 of 148 992, cut lands 5208 of 35 475, way lands 5895 of 42 300, nodes shaped 16 380 of 134 000, search steps 61 713 of 549 900, cover lands 10 875 of 115 000, nodes looked at 12 550 of 162 500, wall lands 1340 of 23 650, link tests 42 244 of 1 111 550, heights held 4977 of 141 900, links looked through 52 952 of 1 655 500, reserve tests 8360 of 496 650.
+- **For timing,** `costliest` of the core's map holds 32 named squares: the 24 with the most lands, and the worst of each of the eight other rows nearest its cap. A test builds the first of them, and they stay what they were found to be.
 - It is a search, so a worse square may exist. "Measuring" says what one would do.
 
 ## The pace
@@ -261,6 +263,10 @@ in voxels, with h the road's height at its nearest point, `rise` the kind's stee
 - **`settled`**, 0 to 255, only says where in a square a place prefers to lie and which square has a region's centre. It does not scale the odds: two keys for one thing would leave neither readable.
 - **The centre** outranks every `rank`, so none is taken away. `sizes` may list its kind too.
 - **A road's `surface`** names a block.
+- **`lone`** says `sides` and `odds` and no more, what the generator reads: storeys and blocks come with whatever stands a building up, and `worth` with loot tables, on the server's side. A list names a building's kind, so neither changes a list.
+- **`lone` needs `places`,** whose level ground it keeps off. `lone` and `lone_density` are given together or not at all.
+- **`lone_density`** is a whole number per km². A plot is 64 m, so its chance to ask is the number times 4096 in a million, and 245 or more, over one a plot, is refused.
+- **Level enough** holds in 256ths of a voxel: no corner and not the middle lies more than 2 voxels over the floor or 3 under it. The floor is the ground before the door, rounded to a voxel.
 - **`way`** is one set for all roads, since a road's way is sought before its kind is known. It is given whenever `roads` is. Beside DESIGN-map.md's costs it has `lean`, what any road pays for arriving at its far place off the straight line, by the lane and squared, or off the bend that a main road shares there: another game's roads may hold either harder or not at all. Each cost is at most 2²⁴, past which the sum of a whole way may leave the search's numbers.
 - **Further limits, each for the arithmetic:** 1 to 8 kinds of place, `blend` at most 1024, `stretch` at most 1024, `fade` at most 2²⁰, `rise` 1 to 100 percent, `cut` at least 1.
 

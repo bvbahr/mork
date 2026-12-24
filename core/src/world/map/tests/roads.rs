@@ -4,6 +4,8 @@
 
 use std::collections::BTreeSet;
 
+use super::super::MAX_LONE;
+use super::super::costliest::{CASES, Content, ROWS};
 use super::super::links::touches;
 use super::super::list::ListPlace;
 use super::super::road::LinkRoad;
@@ -342,6 +344,50 @@ fn the_nearest_point_holds_in_the_cover_s_strip() {
     assert!(spots > 5000 && worst.0 < 0.1, "{spots} spots, the worst {worst:?}");
 }
 
+/// What each of `Case::rows` may come to: DESIGN.md's two tables of work in task/map-squares, the places'
+/// row as places.
+const CAPS: [(&str, usize); ROWS] = [
+    ("places", PLACES as usize),
+    ("way lands", MAX_NEAR_LINKS * 1692),
+    ("cut lands", MAX_NEAR_LINKS * 473 * 3),
+    ("wall lands", MAX_NEAR_LINKS * 473 * 2),
+    ("cover lands", MAX_NEAR_LINKS * 4600),
+    ("lone lands", MAX_LONE * (1 + 4 * 18)),
+    ("nodes shaped", 134_000),
+    ("nodes looked at", MAX_NEAR_LINKS * 6500),
+    ("search steps", MAX_NEAR_LINKS * 1692 * 13),
+    ("links looked through", MAX_NEAR_LINKS * 473 * 140),
+    ("link tests", MAX_NEAR_LINKS * 473 * 94),
+    ("reserve tests", MAX_NEAR_LINKS * 473 * 42),
+    ("heights held", MAX_NEAR_LINKS * 473 * 3 * 4),
+    ("third places", 388 * 16 * 24),
+    ("main road work", 22 * (60 * 60 + 232)),
+];
+
+/// Builds the list and holds its work to every cap. Nothing is allocated for it.
+fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
+    let allocations = mork_test_support::thread_allocations();
+    let counts = builder.build(map, seed, square, list);
+    assert_eq!(mork_test_support::thread_allocations(), allocations, "{square:?}: allocated");
+    for ((what, cap), count) in CAPS.into_iter().zip(counts.rows()) {
+        assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
+    }
+    let bores: u32 = list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum();
+    let others = [
+        ("lands", counts.lands(), 251_000),
+        ("origins", counts.origins, ORIGINS),
+        ("settled", counts.settled, SETTLED),
+        ("windows", counts.windows, WINDOWS),
+        ("centres", counts.centres, REGIONS),
+        ("plots", counts.plots, MAX_LONE),
+        ("bores", bores, 100),
+    ];
+    for (what, count, cap) in others {
+        assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
+    }
+    counts
+}
+
 /// The caps of task/map-squares on the work of one square.
 #[test]
 fn a_square_s_work_stays_under_its_caps() {
@@ -353,47 +399,28 @@ fn a_square_s_work_stays_under_its_caps() {
     }
     let mut builder = Box::new(Builder::new());
     let mut list = List::new();
-    let mut bored = [0; 8];
-    for (map, seed, middle) in [(roaded(), 5, [3, 3]), (crowded, 9, [3, 3]), (roaded(), 5, [34, 29])] {
+    let mut done = [0; ROWS];
+    // The last with a lone building of the largest size wanted on every plot.
+    let sample =
+        [(roaded(), 5, [3, 3]), (crowded, 9, [3, 3]), (roaded(), 5, [34, 29]), (Content::PLAIN.map(), 5, [3, 3])];
+    for (map, seed, middle) in sample {
         for square in Rect::neighbours(middle).squares() {
-            let c = builder.build(&map, seed, square, &mut list);
-            // The tunnels' kinds of work, which a square without a hill has none of.
-            let tunnelling = [
-                ("wall lands", c.wall_lands, MAX_NEAR_LINKS * 473 * 2),
-                ("cover lands", c.cover_lands, MAX_NEAR_LINKS * 4600),
-                ("nodes shaped", c.nodes_shaped, 134_000),
-                ("nodes looked at", c.nodes_looked, MAX_NEAR_LINKS * 6500),
-                ("links looked through", c.links_looked, MAX_NEAR_LINKS * 473 * 140),
-                ("link tests", c.link_tests, MAX_NEAR_LINKS * 473 * 94),
-                ("reserve tests", c.reserve_tests, MAX_NEAR_LINKS * 473 * 42),
-                ("bores", list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum(), 100),
-            ];
-            for (total, (what, count, cap)) in bored.iter_mut().zip(tunnelling) {
+            let c = under_caps(&mut builder, &map, seed, square, &mut list);
+            for (total, count) in done.iter_mut().zip(c.rows()) {
                 *total += count;
-                assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
             }
-            let done = [
-                ("places", c.places, PLACES),
-                ("origins", c.origins, ORIGINS),
-                ("settled", c.settled, SETTLED),
-                ("windows", c.windows, WINDOWS),
-                ("centres", c.centres, REGIONS),
-                ("way lands", c.way_lands, MAX_NEAR_LINKS * 1692),
-                ("cut lands", c.cut_lands, MAX_NEAR_LINKS * 473 * 3),
-                ("third places", c.third_places, 388 * 16 * 24),
-                ("search steps", c.search_steps, MAX_NEAR_LINKS * 1692 * 13),
-                ("main road work", c.main_road_work, 22 * (60 * 60 + 232)),
-                ("heights held", c.heights_held, MAX_NEAR_LINKS * 473 * 3 * 4),
-            ];
-            for (what, count, cap) in done {
-                assert!(count > 0 && count as usize <= cap, "{square:?}: {what} {count} of {cap}");
-            }
+            // Work that every square has, with a hill or without one.
+            assert!([c.places, c.way_lands, c.cut_lands, c.search_steps].iter().all(|&n| n > 0), "{square:?}: {c:?}");
         }
     }
-    assert!(bored.iter().all(|&count| count > 0), "{bored:?}");
+    assert!(done.iter().all(|&count| count > 0), "{done:?}");
     // Links are looked through that no test of a point is made against.
-    let [.., looked, tests, _, _] = bored;
-    assert!(looked > tests, "{looked} looked through, {tests} tests");
+    assert!(done[9] > done[10], "{} looked through, {} tests", done[9], done[10]);
+    // The costliest squares that a search found, the costliest first, each still what it was found to be.
+    for case in &CASES[..3] {
+        let c = under_caps(&mut builder, &case.content.map(), case.seed, case.square, &mut list);
+        assert_eq!(c.rows(), case.rows, "{:?} {} {:?}", case.content, case.seed, case.square);
+    }
     // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,
     // and once more to find nothing left, and both looks are work.
     let (map, mut asked) = (roaded(), Asked::new());

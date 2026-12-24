@@ -5,6 +5,7 @@ use super::{
     Centre, Country, Crossroads, LoneKinds, MAX_LONE_DENSITY, MAX_LONE_SIDE, Map, PlaceKind, Places, Road, Spacing,
     Start, WayCosts,
 };
+use super::{Counts, Square};
 
 /// The countries the maps here are made of: five as a game has them, then three more, each the fifth's land
 /// at a home of its own, so that a map may have as many as load.
@@ -81,6 +82,262 @@ impl Content {
         map
     }
 }
+
+/// One square the search kept, and what it took: the rows of DESIGN.md's two tables of work, the lands'
+/// first. The places' row counts places, each 25 lands.
+#[derive(Clone, Copy, Debug)]
+pub struct Case {
+    pub content: Content,
+    pub seed: u64,
+    pub square: Square,
+    pub rows: [u32; ROWS],
+}
+
+pub const ROWS: usize = 15;
+
+impl Case {
+    /// The lands the square took.
+    #[must_use]
+    pub const fn lands(&self) -> u32 {
+        let [places, ways, cuts, walls, covers, lone, ..] = self.rows;
+        25 * places + ways + cuts + walls + covers + lone
+    }
+}
+
+impl Counts {
+    /// The counts in the order of `Case::rows`.
+    #[must_use]
+    pub const fn rows(&self) -> [u32; ROWS] {
+        [
+            self.places,
+            self.way_lands,
+            self.cut_lands,
+            self.wall_lands,
+            self.cover_lands,
+            self.lone_lands,
+            self.nodes_shaped,
+            self.nodes_looked,
+            self.search_steps,
+            self.links_looked,
+            self.link_tests,
+            self.reserve_tests,
+            self.heights_held,
+            self.third_places,
+            self.main_road_work,
+        ]
+    }
+}
+
+/// The fifth country everywhere, and then with no price on a climb's steepness, so that ways go straight
+/// at the hills.
+const MOUNTAINS: Content = Content { countries: &[4], ..Content::PLAIN };
+const STRAIGHT: Content = Content { way: WayCosts { steep: 0, ..Content::PLAIN.way }, ..MOUNTAINS };
+const CUT_54: Content = Content { cut: Some(54), ..STRAIGHT };
+const CUT_44: Content = Content { cut: Some(44), ..STRAIGHT };
+const CUT_36: Content = Content { cut: Some(36), ..STRAIGHT };
+const HALF_6: Content = Content { half_width: Some(6), ..STRAIGHT };
+const HALF_4: Content = Content { half_width: Some(4), ..STRAIGHT };
+const TAME: Content = Content { way: WayCosts { wild: 0, ..STRAIGHT.way }, ..STRAIGHT };
+const CLIMBING: Content = Content { way: WayCosts { climb: 200, ..STRAIGHT.way }, ..STRAIGHT };
+const TURNING: Content = Content { way: WayCosts { turn: 500, ..STRAIGHT.way }, ..STRAIGHT };
+const CUT_AND_STEEP: Content = Content { way: WayCosts { steep: 40, ..MOUNTAINS.way }, cut: Some(44), ..MOUNTAINS };
+const CLIMBING_ONLY: Content = Content { way: WayCosts { climb: 200, ..MOUNTAINS.way }, ..MOUNTAINS };
+const HILLS: Content = Content { countries: &[1], ..Content::PLAIN };
+
+const fn case(content: Content, seed: u64, square: Square, rows: [u32; ROWS]) -> Case {
+    Case { content, seed, square, rows }
+}
+
+/// The costliest squares found, over nine maps and then maps made costlier one key at a time, each map with
+/// 1600 squares of each of eight seeds, all worked out in full. First the 24 with the most lands, costliest
+/// first. Then, for each of the eight other rows whose worst came nearest its cap, the worst square in it that
+/// was not yet kept: places, lone lands, main road work, third places, cut lands, way lands, nodes shaped and
+/// search steps.
+pub const CASES: [Case; 32] = [
+    case(
+        CUT_54,
+        1,
+        [138, 129],
+        [344, 3510, 3327, 778, 10875, 5760, 16380, 12550, 33338, 30057, 24915, 2811, 3443, 35764, 24972],
+    ),
+    case(
+        CUT_54,
+        7,
+        [100, 122],
+        [343, 4500, 4089, 638, 8497, 5749, 13990, 9640, 46332, 25793, 21755, 1366, 2538, 35298, 26827],
+    ),
+    case(
+        TAME,
+        5,
+        [127, 117],
+        [341, 4566, 3741, 490, 8648, 5950, 14342, 9918, 46451, 19032, 15239, 1264, 894, 36162, 27454],
+    ),
+    case(
+        CLIMBING,
+        5,
+        [127, 117],
+        [341, 4566, 3741, 456, 8648, 5950, 14342, 9918, 46451, 17791, 14152, 1179, 788, 35665, 27269],
+    ),
+    case(
+        CUT_54,
+        5,
+        [127, 117],
+        [340, 4566, 3741, 586, 8630, 5824, 14198, 9939, 46584, 22639, 18219, 1533, 1708, 36335, 27696],
+    ),
+    case(
+        CUT_44,
+        1,
+        [138, 129],
+        [344, 3510, 3327, 710, 8968, 6465, 15178, 10383, 33338, 27096, 22381, 2575, 2446, 35764, 24972],
+    ),
+    case(
+        CUT_36,
+        1,
+        [113, 123],
+        [373, 3765, 3342, 446, 8666, 5962, 14372, 10175, 38615, 16166, 14113, 930, 2764, 40057, 30313],
+    ),
+    case(
+        CUT_36,
+        4,
+        [116, 128],
+        [318, 4929, 4455, 654, 7257, 6111, 13113, 8466, 51493, 23777, 20779, 973, 3116, 32717, 26227],
+    ),
+    case(
+        HALF_4,
+        4,
+        [115, 128],
+        [318, 4038, 3819, 496, 8582, 6445, 14771, 10102, 40800, 18357, 16078, 840, 2985, 32347, 26227],
+    ),
+    case(
+        CUT_44,
+        2,
+        [111, 133],
+        [346, 2940, 2820, 454, 10023, 6409, 16176, 11509, 28015, 19219, 15746, 853, 2884, 35828, 26599],
+    ),
+    case(
+        HALF_6,
+        5,
+        [127, 117],
+        [340, 4566, 3741, 654, 7731, 5950, 13425, 8858, 46584, 25257, 20343, 1716, 1016, 36335, 27696],
+    ),
+    case(
+        HALF_6,
+        4,
+        [116, 128],
+        [318, 4929, 4455, 596, 7517, 5679, 12941, 8766, 51493, 21725, 19017, 891, 2817, 32717, 26227],
+    ),
+    case(
+        CUT_44,
+        5,
+        [127, 117],
+        [340, 4566, 3741, 622, 7723, 5917, 13384, 8887, 46584, 24075, 19342, 1625, 1382, 36335, 27696],
+    ),
+    case(
+        HALF_6,
+        4,
+        [103, 120],
+        [368, 4368, 4023, 450, 6347, 6655, 12746, 7407, 44744, 17050, 14716, 1133, 1277, 40444, 29794],
+    ),
+    case(
+        CUT_44,
+        1,
+        [109, 125],
+        [335, 3336, 2856, 698, 9677, 6100, 15521, 11104, 33188, 26450, 21684, 1678, 2216, 33799, 24349],
+    ),
+    case(
+        CUT_36,
+        5,
+        [127, 117],
+        [340, 4566, 3741, 638, 7591, 5950, 13285, 8760, 46584, 24678, 19842, 1669, 1140, 36335, 27696],
+    ),
+    case(
+        CUT_36,
+        4,
+        [115, 128],
+        [318, 4038, 3819, 634, 8543, 5965, 14252, 9976, 40800, 23449, 20351, 1060, 3684, 32347, 26227],
+    ),
+    case(
+        CUT_AND_STEEP,
+        5,
+        [127, 117],
+        [340, 4566, 3741, 488, 7729, 5881, 13354, 8891, 46584, 18906, 15036, 1276, 1556, 36335, 27696],
+    ),
+    case(
+        CUT_44,
+        4,
+        [134, 108],
+        [345, 3303, 3072, 680, 9268, 5911, 14923, 10771, 33466, 24838, 21449, 2040, 2191, 36170, 28282],
+    ),
+    case(
+        CUT_36,
+        1,
+        [138, 129],
+        [344, 3510, 3327, 724, 8131, 6465, 14341, 9428, 33338, 27658, 22812, 2629, 2188, 35764, 24972],
+    ),
+    case(
+        TURNING,
+        5,
+        [127, 117],
+        [340, 4566, 3741, 552, 7437, 5950, 13131, 8536, 46584, 21493, 17121, 1423, 842, 36335, 27696],
+    ),
+    case(
+        TAME,
+        8,
+        [128, 110],
+        [351, 3666, 3342, 466, 7942, 6550, 14236, 9253, 36882, 16908, 14803, 867, 1405, 35247, 26518],
+    ),
+    case(
+        HALF_4,
+        4,
+        [103, 120],
+        [368, 4368, 4023, 460, 5989, 6655, 12388, 7075, 44744, 17477, 15088, 1160, 1361, 40444, 29794],
+    ),
+    case(
+        CLIMBING,
+        8,
+        [128, 110],
+        [348, 3666, 3342, 466, 7942, 6550, 14236, 9253, 36882, 16908, 14803, 867, 1405, 34283, 24766],
+    ),
+    // The rows' own.
+    case(
+        CLIMBING,
+        4,
+        [100, 127],
+        [396, 2478, 2502, 124, 1511, 6346, 7601, 1741, 23541, 4866, 3872, 248, 1102, 43139, 30096],
+    ),
+    case(Content::PLAIN, 7, [102, 127], [224, 744, 822, 0, 0, 8274, 8019, 0, 5886, 0, 0, 0, 274, 18519, 12049]),
+    case(
+        Content { countries: &[4, 3], ..Content::PLAIN },
+        4,
+        [131, 135],
+        [386, 1371, 1344, 24, 408, 6601, 6753, 488, 13425, 964, 844, 74, 386, 41778, 33444],
+    ),
+    case(
+        CLIMBING_ONLY,
+        4,
+        [100, 127],
+        [396, 2478, 2502, 30, 364, 6256, 6364, 418, 23541, 1245, 930, 60, 1292, 43139, 30096],
+    ),
+    case(
+        Content { countries: &[4, 1], ..Content::PLAIN },
+        2,
+        [106, 114],
+        [240, 5895, 5208, 0, 0, 5332, 5076, 0, 61713, 0, 0, 0, 1736, 21928, 14543],
+    ),
+    case(HILLS, 4, [128, 127], [329, 5457, 4803, 0, 0, 5641, 5385, 0, 56894, 0, 0, 0, 1601, 34740, 27367]),
+    case(
+        HALF_6,
+        4,
+        [133, 114],
+        [217, 3369, 3054, 542, 9100, 6634, 15478, 10532, 34127, 20295, 17586, 1261, 1197, 19416, 8911],
+    ),
+    case(
+        Content { relief: 200, ..HILLS },
+        4,
+        [128, 127],
+        [329, 5457, 4803, 0, 0, 5185, 4929, 0, 56894, 0, 0, 0, 2259, 34923, 27429],
+    ),
+];
 
 fn country((home, base, octaves, push, settled, odds): Land) -> Country {
     Country { home, base, octaves, push, settled, odds: odds.to_vec(), lone: Vec::new() }
