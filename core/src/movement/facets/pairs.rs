@@ -16,6 +16,8 @@
 //! - **Beside a facet past the limit:** asked of the place where the step that stands is after those 900 ticks, with
 //!   the box grown on every side by the shortest length its climb tries. The mark is up to 0.25 m short of where a
 //!   body comes to stand, and a climb that tries nothing shorter may stop that far before what refuses it.
+//! - **Before a cube or a cut:** a sweep of that box by as much along x or z, to the side the heading leads, meets
+//!   one. No body may climb it until the step up is built, so it excuses a stop as a steep facet does.
 //! - **Held fast:** from there the step that stands does not get half a metre away within 30 ticks asked straight back,
 //!   or does not asked to either side.
 
@@ -63,6 +65,7 @@ struct Row {
     stops: [u32; 2],
     lasting: [u32; 2],
     for_good: [u32; 2],
+    walled: [u32; 2],
     not_beside: [u32; 2],
     fast: [u32; 2],
 }
@@ -80,6 +83,7 @@ impl Row {
         both(&mut self.stops, other.stops);
         both(&mut self.lasting, other.lasting);
         both(&mut self.for_good, other.for_good);
+        both(&mut self.walled, other.walled);
         both(&mut self.not_beside, other.not_beside);
         both(&mut self.fast, other.fast);
     }
@@ -87,8 +91,8 @@ impl Row {
     fn said(&self) -> String {
         format!(
             "{} walks, {} apart; way {:.0} / {:.0} m, half a metre or more further {}, behind {}; held up {:?}, only \
-             in the step's {}; stops {:?}, lasting {:?}; for good where the other gets on {:?}, of those not beside a \
-             steep facet {:?}, held fast {:?}",
+             in the step's {}; stops {:?}, lasting {:?}; for good where the other gets on {:?}, of those before a cube \
+             or cut alone {:?}, before neither that nor a steep facet {:?}, held fast {:?}",
             self.walks,
             self.apart,
             self.way[0],
@@ -100,6 +104,7 @@ impl Row {
             self.stops,
             self.lasting,
             self.for_good,
+            self.walled,
             self.not_beside,
             self.fast,
         )
@@ -219,13 +224,15 @@ impl Course<'_> {
             let beside = touching(&mut self.cells, self.ground, &self.habitus, &end, near)
                 .into_iter()
                 .any(|grows| !LIMIT.holds(grows));
-            row.not_beside[v] += u32::from(!beside);
+            let walled = self.walled(&end, input, near);
+            row.walled[v] += u32::from(walled && !beside);
+            row.not_beside[v] += u32::from(!(beside || walled));
             let back = self.gets_away(by, &there, input, 32_768);
             let aside = [16_384, 49_152].into_iter().any(|turn| self.gets_away(by, &there, input, turn));
             row.fast[v] += u32::from(!(back && aside));
             println!(
                 "  for good, {}: {name}: {:?} {:?} grounded {} yaw {}; parted at tick {apart:?}, stopped at {mark}; \
-                 beside a steep facet {beside}, away back {back}, aside {aside}",
+                 beside a steep facet {beside}, a cube or cut {walled}, away back {back}, aside {aside}",
                 if by == By::Today { "today's" } else { "the step's" },
                 there.position.chunk,
                 there.position.offset,
@@ -233,6 +240,20 @@ impl Course<'_> {
                 input.yaw,
             );
         }
+    }
+}
+
+impl Course<'_> {
+    /// Asked after `touching`, which gathers for it.
+    #[allow(clippy::cast_possible_truncation, reason = "within a chunk")]
+    fn walled(&self, state: &ActorState, input: MoveInput, near: i32) -> bool {
+        let feet = state.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
+        let body = BodyBox::new(self.habitus.radius, self.habitus.height).at(feet);
+        let turn = f64::from(input.yaw) / 65536.0 * std::f64::consts::TAU;
+        [(Axis::X, turn.sin()), (Axis::Z, turn.cos())].into_iter().any(|(axis, way)| {
+            let by = if way < 0.0 { -near } else { near };
+            matches!(self.cells.sweep(&body, axis, by).met, Some(Face::Cube(_) | Face::Cut))
+        })
     }
 }
 
