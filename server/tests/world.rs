@@ -1369,20 +1369,18 @@ mod scenario {
             [("p256.burst", Asking::Queued), ("p256.control", Asking::Together), ("p256.every_tick", Asking::EveryTick)]
         {
             pursuers.check_placement(name, checks);
-            server.record_stages();
-            pursuers.pace(BEFORE_BURST_TICKS);
-            let settled = server.take_stages().expect("kept");
+            let settled = world::pursuit::recorded(&server, name, checks, || pursuers.pace(BEFORE_BURST_TICKS));
             let voxels = pursuers.walls(name, volume);
             checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
-            server.record_stages();
             let before = server.stats();
-            let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
-            if asking == Asking::Queued {
-                measured(&server, name, edit);
-            } else {
-                phase(name, &mut edit);
-            }
-            let log = server.take_stages().expect("kept");
+            let log = world::pursuit::recorded(&server, name, checks, || {
+                let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
+                if asking == Asking::Queued {
+                    measured(&server, name, edit);
+                } else {
+                    phase(name, &mut edit);
+                }
+            });
             pursuers.report(name, asking, &voxels, &before, &log, checks);
             world::pursuit::check_hunt(name, asking, &voxels, &settled, &log, checks);
             pursuers.check_placement(name, checks);

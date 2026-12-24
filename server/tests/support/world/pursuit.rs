@@ -547,11 +547,39 @@ impl<'a> Pursuers<'a> {
     }
 }
 
+/// The server's stage log of `run`, checked under `name` to hold every tick run meanwhile. A tick under way as the
+/// log is started or taken belongs to neither side for sure: it may be counted as run and not be in the log, or be
+/// in the log and not yet counted, which is one tick at each end. The ticks' numbers may skip only the periods the
+/// server missed.
+pub fn recorded(server: &Server, name: &str, checks: &mut Checks, run: impl FnOnce()) -> StageLog {
+    let around = server.stats();
+    server.record_stages();
+    let started = server.stats();
+    run();
+    let ended = server.stats();
+    let log = server.take_stages().expect("kept");
+    let after = server.stats();
+    let kept = log.ticks().len() as u64;
+    let (least, most) = ((ended.ticks - started.ticks).saturating_sub(1), after.ticks - around.ticks + 1);
+    checks.check(name, (least..=most).contains(&kept), || {
+        format!("the log kept {kept} ticks of the {least} to {most} run")
+    });
+    let skipped: u64 = log.ticks().windows(2).map(|pair| pair[1].tick - pair[0].tick - 1).sum();
+    // No bound on the host's speed: each period a slow host misses adds one to both sides.
+    // wall: guard
+    let missed = after.missed_ticks - around.missed_ticks;
+    checks.check(name, skipped <= missed, || {
+        format!("the log's ticks skip {skipped} numbers where the server missed {missed}")
+    });
+    log
+}
+
 /// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `before`, the span of
-/// the ticks of `log` with edits, and the rest of `log`; and how many hunters a voxel of `walls` blocked once the
-/// edits were done. The judged phase is checked for them.
+/// the ticks of `log` with edits, and those of `log` after it; and how many hunters a voxel of `walls` blocked once
+/// the edits were done. The judged phase is checked for them.
 pub fn check_hunt(
     name: &str,
+
     asking: Asking,
     walls: &[VoxelPos],
     before: &StageLog,
@@ -565,7 +593,7 @@ pub fn check_hunt(
     let windows: [(&str, Vec<&TickStages>); 3] = [
         ("before", before.ticks().iter().collect()),
         ("edits", log.ticks()[first..=last].iter().collect()),
-        ("after", log.ticks()[..first].iter().chain(&log.ticks()[last + 1..]).collect()),
+        ("after", log.ticks()[last + 1..].iter().collect()),
     ];
     let judged = asking == Asking::Queued;
     for (window, ticks) in windows {
@@ -598,11 +626,12 @@ pub fn check_hunt(
     let dropped = log.obstructions_dropped();
     checks.check(name, dropped == 0, || format!("the log had no room for {dropped} obstructions"));
     let walls: HashSet<VoxelPos> = walls.iter().copied().collect();
-    let settled = log.ticks()[last].tick;
+    // An obstruction is kept apart from its tick, so it counts only where the log kept both.
+    let settled: HashSet<u64> = log.ticks()[last + 1..].iter().map(|tick| tick.tick).collect();
     let blocked: HashSet<u16> = log
         .obstructions()
         .iter()
-        .filter(|seen| seen.tick > settled && walls.contains(&seen.voxel))
+        .filter(|seen| settled.contains(&seen.tick) && walls.contains(&seen.voxel))
         .map(|seen| seen.mob.id)
         .collect();
     report(&format!("{name}.blocked_by_walls"), blocked.len() as u64, "hunters");
