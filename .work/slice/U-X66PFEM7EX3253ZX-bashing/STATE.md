@@ -34,7 +34,7 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 Step 2 of PLAN.md, once the straight walk is on main (slice/tiers). Step 1 leaves it three things besides its own: the damage table's bytes in the server block (D-PSG42SGCEEZ762OS), the call from `Sim::set_voxel` that forgets a changed voxel's damage, and the content test that zombie_1's strength is over every base block's threshold.
 
 ## Evidence
-- Step 1, 2026-12-24 (task/bash-toughness 819c53ef): every block states its toughness or `null`, and the damage table is a module only its tests call. For criterion 3, a thousand hits at a block's threshold leave it whole. Check, analysis and the suite (2,291) passed. Reviewed by astra (shelf `briefs/bash-toughness-review-result.md`): the table is sound; one point, that `"toughness": [80, 4]` would load by position. The lead leaves it: every content entry reads so, and the content's type check refuses it.
+- Step 1, 2026-12-24 (task/bash-toughness 819c53ef): every block states its toughness or `null`, and the damage table is a module only its tests call. For criterion 3, a thousand hits at a block's threshold leave it whole. Check, analysis and the suite (2,291) passed. Reviewed by astra (shelf `briefs/bash-toughness-review-result.md`): the table is sound; one medium point, that `"toughness": [80, 4]` loads by position. It was merged with that open: the load reads its other entries so too, and the fix belongs there. The type check refuses it in this repo's content only, not in a set nobody type-checks.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
