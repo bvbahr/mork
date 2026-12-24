@@ -457,7 +457,8 @@ impl<'a> Remotes<'a> {
         for actor in told.iter().filter(|actor| actor.wire.id != own) {
             let wire = &actor.wire;
             let tick = newest - actor.silent;
-            let held = self.entries.get(usize::from(wire.id)).copied().flatten();
+            // Borrowed, as every told actor's is looked at every frame and an entry holds its whole way.
+            let held = self.entries.get(usize::from(wire.id)).and_then(Option::as_ref);
             let newer = held.is_none_or(|held| !held.is_the_actor_of(wire) || tick > held.told_tick);
             if newer {
                 // Ticks silent, a few dozen at most.
@@ -491,7 +492,7 @@ impl<'a> Remotes<'a> {
         }
         let round = self.round;
         for slot in &mut self.entries[..self.reach] {
-            if let Some(remote) = slot.filter(|remote| remote.followed != round && !remote.own) {
+            if let Some(remote) = slot.as_ref().filter(|remote| remote.followed != round && !remote.own) {
                 let _ = table.despawn(remote.handle);
                 *slot = None;
             }
