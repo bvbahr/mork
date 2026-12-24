@@ -42,8 +42,41 @@ fn walker(kind: u8, id: u16, tick: u32) -> ActorWire {
     ActorWire { id, incarnation: 1, kind, state, ..ActorWire::default() }
 }
 
-/// Runs the walkers, each told once a floor interval, `spread` over its ticks or all on one, and prints the frames' cost.
-fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, spread: bool) {
+/// The others a player is told of every tick (`world.told.others_every_tick`); the rest are told in turn.
+const EVERY_TICK: u16 = 16;
+
+/// When the walkers are told.
+#[derive(Clone, Copy)]
+enum Mix {
+    /// Each once a floor interval, spread over its ticks.
+    Spread,
+    /// Each once a floor interval, all on one tick, as after a stall.
+    OneTick,
+    /// As a player hears a server: `EVERY_TICK` of them each tick, the rest spread over the interval.
+    Heard,
+}
+
+impl Mix {
+    const fn named(self) -> &'static str {
+        match self {
+            Self::Spread => "spread over the interval",
+            Self::OneTick => "all on one tick",
+            Self::Heard => "16 every tick and the rest spread",
+        }
+    }
+
+    /// Whether the walker `id` is told at `tick`.
+    fn tells(self, id: u16, tick: u32) -> bool {
+        match self {
+            Self::Heard if id < EVERY_TICK => true,
+            Self::Spread | Self::Heard => (tick + u32::from(id) % 15).is_multiple_of(15),
+            Self::OneTick => tick.is_multiple_of(15),
+        }
+    }
+}
+
+/// Runs the walkers, told as `mix` has it, and prints the frames' cost.
+fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, mix: Mix) {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let habitus = shared.actors().habitus_table();
     let slots = usize::from(WALKERS);
@@ -54,7 +87,6 @@ fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, spread: bool) {
     let arena = block.arena();
     let mut remotes = Remotes::new(&arena, slots, slots, easing(), &habitus, HZ).expect("the block is the footprint");
     let ground = Counted { ground: Ground(vec![below(0.0)]), asked: std::cell::Cell::new(0) };
-    let phase = |id: u16| if spread { u32::from(id) % 15 } else { 0 };
     let mut told: Vec<_> = (0..WALKERS).map(|id| ToldActor { wire: walker(kind, id, 0), silent: 0 }).collect();
     let mut heard = vec![0_u32; slots];
     let dt = 1.0 / 60.0;
@@ -66,7 +98,7 @@ fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, spread: bool) {
         if ticked {
             for id in 0..WALKERS {
                 let slot = usize::from(id);
-                if tick > 0 && (tick + phase(id)) % 15 == 0 {
+                if tick > 0 && mix.tells(id, tick) {
                     told[slot].wire = walker(kind, id, tick);
                     heard[slot] = tick;
                     words += 1;
@@ -98,7 +130,7 @@ fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, spread: bool) {
         "easing cost [{}]: {WALKERS} walkers, words {}; a frame p50 {} us, p99 {} us, max {} us; most words {} in a \
          frame, its worst {} us; {} voxels asked a frame",
         thread_cpu::CLOCK,
-        if spread { "spread over the interval" } else { "all on one tick" },
+        mix.named(),
         at(50),
         at(99),
         at(100),
@@ -114,8 +146,8 @@ fn easing_cost() {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
     with_tables_of(u32::from(WALKERS), |rigs, table, _, _| {
-        for spread in [true, false] {
-            run(rigs, table, kind, spread);
+        for mix in [Mix::Spread, Mix::OneTick, Mix::Heard] {
+            run(rigs, table, kind, mix);
         }
     });
 }
