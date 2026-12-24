@@ -1,9 +1,10 @@
 //! The height of the ground at a spot with places and roads in it, in two halves, because height enters
 //! only at the end: `foot` is all that a column has in common, `depth` what one point of it adds.
 //!
-//! The level part of a road holds over all else. The banks of roads and the ground of places each give a
-//! lowest and a highest height that the land is held between, and where they leave none it lies between
-//! the two. The bumps and the push come on top, and fade to nothing on a road.
+//! The level part of a road holds over all else, and where those of several overlap, their heights blend.
+//! The banks of roads and the ground of places each give a lowest and a highest height that the land is
+//! held between, and where they leave none it lies between the two. The bumps and the push come on top,
+//! and fade to nothing on a road.
 
 use super::{List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
 
@@ -75,7 +76,10 @@ impl List {
             banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q), band);
             rough = rough.min(64 + band / 128);
         }
-        let mut tread = None;
+        // Over the roads on whose level part the spot lies: their heights, each weighed by how far inside that
+        // part's edge the spot is, and the sum of those weights. At one road's edge the other's height so
+        // holds, and no step is left there.
+        let (mut level, mut inside) = (0, 0);
         for road in &self.roads[..self.road_count] {
             let Some(near) = road.near(spot) else {
                 continue;
@@ -98,10 +102,13 @@ impl List {
             // steep to walk.
             rough = rough.min(band * 256 / gentle);
             if band == 0 {
-                tread = Some(near.height);
+                // The edge itself weighs one, so that it divides.
+                let weight = core - near.away + 1;
+                level += near.height * weight;
+                inside += weight;
             }
         }
-        let mut ground = tread.unwrap_or_else(|| banks.over(land));
+        let mut ground = if inside > 0 { level.div_euclid(inside) } else { banks.over(land) };
         if rough > 0 {
             ground += (Map::small(&mix, seed, x, z) * rough) >> 8;
         }

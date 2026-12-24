@@ -242,6 +242,33 @@ fn a_tread_is_as_steep_as_its_road_allows() {
     assert!(facets > 10_000 && steepest > 0.9, "{facets} facets, the steepest {steepest} of its limit");
 }
 
+/// Two roads of one place, 10 voxels apart in height where their level parts still overlap: across both the
+/// ground passes from the one's height to the other's with no step at either edge.
+#[test]
+fn level_parts_that_overlap_blend_their_heights() {
+    let map = roaded();
+    let mut list = List::new();
+    let apart = 10 * Q;
+    for (i, (axis, height)) in [([1000, 0], 0), ([1000, 250], apart)].into_iter().enumerate() {
+        let [x, z] = axis.map(i64::from);
+        list.roads[i] = LinkRoad {
+            start: [1000 * Q as i32; 2],
+            axis,
+            len: ((x * x + z * z) * Q * Q).isqrt() as i32,
+            stages: 16,
+            height: [height as i32; STATIONS],
+            ..LinkRoad::NONE
+        };
+    }
+    list.road_count = 2;
+    // Across the two, 64 voxels out: the first alone, then both over 10 voxels or so, then the second alone.
+    let across: Vec<i64> = (988..=1028).map(|z| list.foot(&map, 5, 1064, z).ground).collect();
+    assert_eq!((across[0], across[across.len() - 1]), (0, apart));
+    for step in across.windows(2) {
+        assert!((0..=apart / 4).contains(&(step[1] - step[0])), "{across:?}");
+    }
+}
+
 /// The caps of task/map-squares on the work of one square.
 #[test]
 fn a_square_s_work_stays_under_its_caps() {

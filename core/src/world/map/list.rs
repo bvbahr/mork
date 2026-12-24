@@ -28,8 +28,8 @@ pub struct List {
     pub(super) square: Square,
     pub(super) places: [ListPlace; PLACES],
     pub(super) place_count: usize,
-    /// The least kind first, so that where level parts cross the better has the last word, and among equals
-    /// the later of their places.
+    /// The least kind first, and among equals by their places' squares: an order that is the world's, so that
+    /// two squares break a tie between equal banks alike.
     pub(super) roads: [LinkRoad; MAX_NEAR_LINKS],
     pub(super) road_count: usize,
 }
