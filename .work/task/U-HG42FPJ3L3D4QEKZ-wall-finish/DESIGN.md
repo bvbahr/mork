@@ -4,6 +4,8 @@ The owner said yes to pictures in which each building was one fixed model. In th
 blocks that players and zombies break. This says how such blocks get that finish, what it costs and what is lost.
 **It can be had, near enough to be judged, without more triangles. Four things are lost: long slanting folds,
 chipped outer corners, brick patches with fine edges, and a wall that knows how high above the ground it stands.**
+The owner saw it in the real client and said yes to all of it on 2026-12-25 (section 6). What is still to be shown is
+that it fits the budgets beside the cracks and the new light.
 
 Each figure is marked: *measured* (reference machine), *mock* (counted or seen in a throwaway drawing of the
 study's own buildings on this host), *worked out* (from code or other figures), *guess*.
@@ -56,9 +58,9 @@ At night outline and lit windows are most of it. Round two's square house read a
   with them, up to 0.28 of a level too dark (*worked out*), where the check allows 0.02. So a corner also stays put
   if any face at it is unevenly lit. The price: borders are square under eaves and near lamps, and may move when the
   light does. If that shows in the pictures, look here first. Shade in the corners slides; it is not checked.
-- **The chunk's border is pinned for the trial**, across it and along it. Slides then need the chunk's own blocks
+- **The chunk's border is pinned**, across it and along it. Slides then need the chunk's own blocks
   only, and the border is as today whichever mesh comes first, and beside one that is coarse or not there. The
-  price: rows run level and joints straight on a line every 8 m.
+  price: rows run level and joints straight on a line every 8 m. The owner was told of it and took it.
 - **Room in the face's three words** (*worked out*): two slides a corner of 3 bits each are 24 bits, and a near,
   ordinary face has 25 free. Slopes, ladders and far, coarse faces get none. Tone (3
   bits) and dirt (2), which coarse faces keep, go above the block's number. That is then read as six bits, in the
@@ -74,7 +76,7 @@ foot is its own block**, "soiled plaster", which the generator lays in the lowes
 stone foot. **Bare brick is brick blocks.** **Streaks are thin pieces** of the sill or parapet model above them.
 
 **Chips are left out**: they tilt faces, open gaps to coarse chunks and put pixels inside the block. Without them
-a wall's outer edges are ruler-straight, most seen near by. They can come later if the owner misses them.
+a wall's outer edges are ruler-straight, most seen near by. The owner could ask for them back and did not.
 *Mock:* the study's farmhouse, barn and garage, drawn by these rules but with chips and without pinned borders.
 The farmhouse is close to the study's at 11 and 25 m, its brick plainly blockier. The garage looks like laid blocks.
 
@@ -155,13 +157,14 @@ easy ground. Terrain is 3.7 at the wall of cracks and 4.3 at the scattered ones;
 More than 0.7 ms on the provisional screen, or a quarter more mesh time, is a warning (both bounds are mine). If it
 is too dear, dirt goes first; tone and slides stay. If only the folds fail, C is worth a trial.
 
-## 6. Questions for the owner, asked with the trial's pictures
+## 6. What the owner answered
 
-1. **Is the farmhouse of blocks still the house you said yes to?** Its outer edges are straight, and borders near
-   lamps and under eaves are square.
-2. **Is the garage good enough without its long slanting folds?** Blocks cannot make them.
-3. **May placed blocks have slid borders too?** Recommended: yes, or every repair shows. It changes "drawn square" in
-   D-BBQJOQ6UQIO44Q34. See the close aimed shot: the painted border is up to 7 cm off the block that breaks.
-4. **Bare brick in half-metre steps?** Recommended: yes, as real brick blocks. Thin patches keep finer edges, but hide
-   cracks and are more models to make.
-5. **Walls the same inside and out?** Recommended: yes for now. Papered rooms would be thin panels made later.
+On the sheet `building-blocks` (shelf), with the trial's pictures, 2026-12-25. All five were yes, without a comment:
+
+1. **The farmhouse of blocks is still the house they said yes to**, with its straight outer edges, and borders that
+   are square near lamps and under eaves. So chips are not owed.
+2. **The garage is good enough without its long slanting folds.** So way C needs no trial.
+3. **Placed blocks have slid borders too**, or every repair would show. It amends "drawn square" in
+   D-BBQJOQ6UQIO44Q34 for blocks that have a finish; the painted border is up to 7 cm off the block that breaks.
+4. **Bare brick comes in half-metre steps**, as real brick blocks.
+5. **Walls are the same inside and out, for now.** Papered rooms would be thin panels made later.
