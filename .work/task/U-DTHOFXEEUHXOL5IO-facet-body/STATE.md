@@ -76,7 +76,7 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 
 **Step 3** (`movement/facets/reach.rs`, `reach_tests.rs`, `facet_step::bench`). Every base-game kind at 30 Hz gathers within 3×4×3 cells walking, 4×4×4 falling and 3×3×3 rising, and no test reads past its reach. At 300 times the base count, seeds 6 to 9, all of the core's facet tests pass. The shared walk answered 55 jumps in 5,590 ticks as asking and walking apart did, with 36,176 sweeps to their 54,684.
 
-Nothing in the code bounds what the parts of a leg drop together: `follow` lets each go down by a part. The ground does, as what bears a box falls by no more than the limit's slope but where a cube or a cut ends. Over the core's facet tests at 300 times, seeds 6 to 9, what a tick's parts dropped past that slope came to 1.14 parts at most, where the reach has 4.
+Nothing in the code bounds what the parts of a leg drop together: `follow` lets each go down by a part. The ground does, as what bears a box falls by no more than the limit's slope but where a cube or a cut ends. Over the core's facet tests at 300 times, seeds 6 to 9, what a tick's parts dropped past that slope came to 1.14 parts at most, where the reach has 4. A tick that dropped further than its reach would stop at the edge of what was gathered and count as standing there for that tick, and the next one gathers again, so nobody falls through.
 
 Sweeps of the bench's cases, mean, p99 and most over 15,360 (a replay is of 12 steps), with the stand-ins for the step up:
 

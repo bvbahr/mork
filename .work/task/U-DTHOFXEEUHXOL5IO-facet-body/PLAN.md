@@ -84,7 +84,11 @@ and by hand in a short form with `MORK_FACET_PASSES`. Today's step and the new o
 - *The gully's bodies have a terminal speed of 30 m/s:* at their height a faster fall would take more cells than may be gathered, and a kind that did could not walk on facets.
 
 - *What the limits are held on:* the four patches and the pressed hunters. The gully decides none of the three: they are p99s of a population, and none stands in a crack with a millimetre and a half to spare. By its count it is far past them (759 sweeps a player's step, some 150 µs at 0.2 µs each, where the task stops at 30), so this is no verdict that the run could give.
-- *What the gully decides:* a ceiling on the work of one tick. If a player's step there takes over 30 µs, a tick gets a cap on its sweeps, past which it ends where it last stood borne. The cap is the one that holds a step anywhere to 30 µs. If ordinary ground reaches that cap in the long random runs, it is the smallest that ordinary ground does not reach, and the parent is told what a step then costs at the worst.
+- *What the gully decides:* a ceiling on the work of one tick.
+  - *Trigger:* the p99 of a player's step in the gully. Over 30 µs, a tick gets a cap on its sweeps, past which it ends where it last stood borne.
+  - *The cap proposed:* 30 µs over the p99 of what a sweep costs, over the single steps of 100 sweeps or more, on the patches and in the gully apart; the dearer of the two holds. A sweep of a short step looks dearer, as fewer share the gathering, and that is the side to be wrong on.
+  - *The proof:* that figure only proposes. The cap is proven by the bench's next run with it in: no place's p99 of a player's step over 30 µs. The costliest step of each place is reported beside it and decides nothing, as one interruption of the machine can make it.
+  - *Ordinary ground:* if it reaches that cap in the long random runs, the cap is the smallest that ordinary ground does not reach, and the parent is told what a step then costs at the worst.
 - *Goes on:* within all three limits: 1.3 ms, 167 µs and 15 µs, each at p99.
 - *Over a limit, under twice:* the next choices from DESIGN.md's table one at a time, each measured. If they are used up and it is still over, step 3 ends as step 7 does: the parent gets the figure, what each choice gave, and what it takes from the horde's headroom, and decides.
 - *Stops the task:* at twice a limit or more (2.6 ms, 334 µs, 30 µs) once those choices are in.
