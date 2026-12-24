@@ -624,6 +624,8 @@ pub fn check_hunt(
             .map(of)
             .sum::<u64>();
         report(&format!("{name}.{window}.hunting"), per(hunting, count), "hunters");
+        // The design compares the windows' CPU.
+        report_times(&format!("{name}.window.{window}"), &ticks);
         if !judged {
             continue;
         }
