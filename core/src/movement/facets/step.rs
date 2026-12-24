@@ -29,6 +29,8 @@ const CHUNK: i32 = EDGE as i32 * VOXEL;
 pub trait Watch {
     /// A sweep the step made and what it was for, with the box as it was before it.
     fn swept(&mut self, _why: Purpose, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
+    /// A look of whether a body is borne, which is told of as one sweep too and costs another thing.
+    fn looked(&mut self) {}
     /// A turn of a fall or the way of a climb that moved a body with its feet raised, and whether that move met
     /// something.
     fn raised(&mut self, _met: bool) {}
@@ -460,6 +462,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         let end = first.moved(Axis::Z, z);
         let into = [ahead(self.body, Axis::X, x), ahead(first, Axis::Z, z), ahead(end, Axis::Y, -drop)];
         let filled = self.cells.filled(&into);
+        self.watch.looked();
         self.watch.swept(self.why, &self.body, Axis::Y, -drop, Sweep { moved: -drop, met: None });
         if filled & 0b011 != 0 {
             return None;
