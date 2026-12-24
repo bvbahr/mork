@@ -32,7 +32,7 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 
 ## Next
 - **Step 2** (task/bash-zombies ff2e5e7a, never pushed) is built, reviewed and verified, and waits to merge after the straight walk (slice/tiers), which waits for the owner's answers.
-- **Step 3** (task/bash-swings, stacked on it, never pushed) is built and its fixes are verified. The besieged R256 is being made to say what makes it a siege (DESIGN.md, "The runs"); then it is rebased onto step 2's tip, run again, looked at by its reviewer, guards included, and judged on the reference machine.
+- **Step 3** (task/bash-swings, stacked on it, never pushed) is built, its fixes are verified, and it stands on step 2's tip. The besieged R256 there took 417 and 418 kbit/s, 432 in its worst fifth, on the build host; neither run counts. One began before the horde had reached every player, and in the other one swing of some 2,300 was told only at its hit. Both look like faults of the run and are being mended (DESIGN.md, "The runs"). Then its reviewer looks at it, the changed guards included, and it is judged on the reference machine.
 - **Step 4** (task/bash-above, stacked on step 3, never pushed) is being coded.
 
 With the owner: whether a zombie may hit the wall beside an open door (question wall-beside-a-door on the shelf's drive-calls/2026-12-24-door/door.ask.json, figures in briefs/door-wall-figures.txt and briefs/door-nearing-figures.txt); the answer is built here.
