@@ -8,7 +8,7 @@ created: 2026-12-24
 success_criteria:
   - 'The near crowd of 256 in the player''s beam is measured on the reference machine on ground that steps by 0.5 m, five runs beside five on the flat bench: the actors'' GPU share, terrain''s and the whole frame''s.'
   - On that ground the actors take at most 4 ms of GPU time at p99, their share (D-CBCY4M2MH23FPM7A), or the owner has the figures and has ruled.
-  - What makes it cheaper changes no picture that a player could tell apart, shown by the same frames drawn both ways.
+  - The edge of a wall's shadow on a zombie may be blocky or a little off, and nothing else in the picture changes; the owner has judged it from pictures and in motion beside today's.
 ---
 
 # task/rough-crowd
@@ -22,6 +22,7 @@ Out: the crowd's shading (mork-looks-1's light trial), the zombie's mesh (task/m
 
 ## Context & constraints
 - The claim is wrong if the median of five rough runs has the actors over 4 ms at p99, the whole GPU frame over 14 ms, or a main-thread system over 3 ms (set before measuring).
+- The owner, 2026-12-25 (drive-calls/2026-12-24-lit-horde, `lit-horde-share`: `rougher-shadows`): the 4 ms stay, and rougher shadows on zombies are tried before the budget or the number of zombies is touched. Until then a change had to leave the picture as it was; now a wall's shadow on a zombie may be rougher.
 - mork-looks-1, 2026-12-24: the new zombie will be another mesh, so a gain from a tighter box or less overdraw must not rest on today's proportions. Natural ground will slope once facets come, while what is built keeps its steps, so the shares of 52 and 33 % hold for today's ground only.
 - Its light trial shades by facing in `client/src/actors_render.c` and is judged on the lit runs too: it wants the rough run's name once that is on main, and to see a change before it lands if it alters what a lit actor's pixel is handed.
 
@@ -36,7 +37,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-The owner's sheet is handed over (drive-calls/2026-12-24-lit-horde/lit-horde.ask.json, one question, lit-horde-share). The stepped ground (df0966bb6) had no review of its own; astra's found three things (briefs/rough-bench-review-result.md), which the coder mends now by briefs/rough-bench-fix.md, with five runs again. Then one check of the fix by astra, the gates, and the branch merges whatever the owner answers, as the proof is cheaper and exact. After that: five-here: this scene's share becomes 5 ms in trials.json and in D-CBCY4M2MH23FPM7A, the whole frame's 14 stays, the stepped ground becomes the lit bench (litRough, its set, its run and the plan.rs exemption go), L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended. rougher-shadows or fewer-zombies: a new step is planned.
+The proof and the stepped bench are on main (1fb4441a). The owner chose rougher-shadows on 2026-12-25, so three rougher wall tests are tried on task/rough-crowd-shadows by gpc21:/opt/coding/share/mork/briefs/rough-shadows-trial.md: a height for each zombie, a grid for each, a value for each limb, each worked out in the core with no walk in the fragment. Then mork-looks-1 sees the figures and pictures, and the owner gets a sheet with the ways that keep 4 ms. The chosen one is built properly and reviewed, the stepped ground becomes the judged lit bench (litRough, its set, its run and the plan.rs exemption go), and L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended. If none keeps 4 ms, the owner gets the figures and the two other options again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
