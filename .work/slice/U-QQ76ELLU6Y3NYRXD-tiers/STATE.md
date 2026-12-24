@@ -33,7 +33,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/walk-test-ground: the far walk's tests lay their ground one voxel at a time, some 70 test-seconds, and with them the suite takes 168 s of its 158 on the measuring host. It goes first, and a counted run follows it.
+1. task/walk-test-ground (886e6af6), reviewed: the far walk's tests lay their ground as whole chunks. It takes the suite from 168 s to 160 on the measuring host, still over its 158. So task/arena-floor follows, which does the same for the floor every test arena lays. The branches below, which bring arena tests of their own, wait until a counted run is within the budget.
 2. task/block-in-near-mob (304bcb9d), reviewed, its gate green on d5c82170.
 3. task/far-slide (49da5568), step 4 of DESIGN-straight.md, reviewed; its cost for a crowd is read with the next world scenario.
 4. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed, and passed whole on the reference machine.
@@ -183,6 +183,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Step 7 on the reference machine, performance (task/tiers-gates 660ebee5, run 20261223T233831Z-scenario-world, others 0.0 %): exit 0, every check held. P256's burst: tick CPU p99 5567 of 8000 µs, 0 missed ticks, 256 of 256 hunting, all 4096 edits changed a voxel. R256 steady 426 of 500 kbit/s. L512: tick p99 2399 µs, the reduced tier 346 µs of 1 ms. P256 read 5311 µs at b27be4fa, before the far walk was in the branch; whether that is the difference is not established.
 - The suite on the measuring host at d5c82170: 168 s of 158, twice, performance, others 2.7 and 3.8 %, so the runs count and fail; 9e0cdeeb takes 154 s there the same night. The 40 tests this range added take 72.4 of its 488 test-seconds, nearly all of it the far walk's.
 - Straight walking, step 4 on block-in-near-mob on d5c82170 (tree ce10f92f): check, analysis and the suite (2247) pass.
+- task/walk-test-ground 886e6af6: the 25 walk tests take 5.9 test-seconds on the measuring host where they took 70. Three faults put into the walk fail 3, 2 and 7 of them. check, analysis and the suite (2234) pass, and its review found nothing (briefs/walk-test-ground-review-result.md on the shelf). The counted run: 160 s of 158, performance, others 3.5 %, so it fails the budget by 2 s. Of the 32 test-seconds that the tests older than the range take more than at 9e0cdeeb, 15.5 are one test, `clients_agree_on_every_chunk_after_edits_on_a_lossy_link`, which goes on until its dice have lost an edit: 7 to 22.5 s over four runs there, 6 to 12 on CI.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
