@@ -74,9 +74,10 @@ impl Routing {
         Self { land: [[0; LANES]; STATIONS], from: [[[0; MOVES]; LANES]; STATIONS], under: [UNHELD; HELD] }
     }
 
-    /// The lanes of the cheapest way over `line`'s land, leaving it `first` lanes a stage aside and, where
-    /// that costs no more than `lean` says, arriving `last` lanes a stage aside. Returns the steps looked
-    /// at.
+    /// The lanes of the cheapest way over `line`'s land, leaving it `first` lanes a stage aside. Every road
+    /// pays `lean` for arriving at its far place other than `last` lanes a stage aside, by the lane and
+    /// squared: `last` is the straight line, or the bend that a main road shares there. Returns the steps
+    /// looked at.
     fn way(&mut self, line: &Line, costs: &WayCosts, first: i64, last: i64, side: &mut [i8; STATIONS]) -> u32 {
         let mut steps = 0;
         // What a way has come by is its lane and its last move, so that its bend is known.

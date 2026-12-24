@@ -244,7 +244,7 @@ in voxels, with h the road's height at its nearest point, `rise` the kind's stee
 - **`settled`**, 0 to 255, only says where in a square a place prefers to lie and which square has a region's centre. It does not scale the odds: two keys for one thing would leave neither readable.
 - **The centre** outranks every `rank`, so none is taken away. `sizes` may list its kind too.
 - **A road's `surface`** names a block.
-- **`way`** is one set for all roads, since a road's way is sought before its kind is known. It is given whenever `roads` is. Beside DESIGN-map.md's costs it has `lean`, what a main road pays for arriving off the bend it shares at its far place: another game's roads may hold that bend harder or not at all. Each cost is at most 2²⁴, past which the sum of a whole way may leave the search's numbers.
+- **`way`** is one set for all roads, since a road's way is sought before its kind is known. It is given whenever `roads` is. Beside DESIGN-map.md's costs it has `lean`, what any road pays for arriving at its far place off the straight line, by the lane and squared, or off the bend that a main road shares there: another game's roads may hold either harder or not at all. Each cost is at most 2²⁴, past which the sum of a whole way may leave the search's numbers.
 - **Further limits, each for the arithmetic:** 1 to 8 kinds of place, `blend` at most 1024, `stretch` at most 1024, `fade` at most 2²⁰, `rise` 1 to 100 percent, `cut` at least 1.
 
 ## Where it goes

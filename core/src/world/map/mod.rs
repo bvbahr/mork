@@ -137,7 +137,8 @@ pub struct WayCosts {
     pub across: i64,
     /// For a move that changes by a lane, times the square of the change.
     pub turn: i64,
-    /// For a main road that arrives a lane off the bend it shares at its far place, times the square.
+    /// What any road pays for arriving at its far place off the straight line, by the lane and squared, or off
+    /// the bend that a main road shares there.
     pub lean: i64,
     /// What a main road pays over a link between places in country that nobody settles, in 256ths of
     /// its length; less the more the two are settled.

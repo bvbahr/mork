@@ -40,7 +40,8 @@ pub struct WayContent {
     pub across: i32,
     /// For a move that changes by a lane, times the square of the change.
     pub turn: i32,
-    /// For a main road that arrives a lane off the bend it shares at its far place, times the square.
+    /// What any road pays for arriving at its far place off the straight line, by the lane and squared, or off
+    /// the bend that a main road shares there.
     pub lean: i32,
     /// What a main road pays over a link between places in country nobody settles, in 256ths of its length.
     pub wild: i32,
