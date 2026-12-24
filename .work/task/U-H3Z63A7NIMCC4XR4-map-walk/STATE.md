@@ -10,6 +10,8 @@ success_criteria:
   - One can go from one place to the next along the road between them, through a tunnel on the way, and tell the kinds of road, country and place apart
   - The wider spacing DESIGN-map.md names can be walked beside the one chosen
   - The owner has said from the client what they think of the distances, the cuts, the tunnels and the straight roads, and DESIGN-map.md holds their answers
+awaiting: owner
+awaiting_since: 2026-12-24
 ---
 
 # task/map-walk
@@ -34,10 +36,15 @@ Out:
 - Squares are built where they are asked for, and a chunk may wait for one. How long says nothing of the pace.
 
 ## Next
-A coder builds the trial on branch task/map-walk, from task/look-ground. Then the owner gets the command, pictures and a sheet with one question for each doubt.
+Hold: the owner walks the map and answers the sheet map-walk/map-walk.ask.json on the shelf
+
+Their answers go into DESIGN-map.md, and the one on the rare wait into task/map-squares' second criterion. Then the trial's branch and worktree go.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The trial is branch task/map-walk at 178e0a44, `client/look/play.sh map <where>` and `map-wide <where>`. It was started on this host under software rendering only: not on a real GPU, not with mouse and keyboard, not on the owner's host.
+- The ground is the squares' own: 312 chunks over 81 squares (344 with the wider spacing) differ in no voxel from the field worked out from the squares' code apart from the generator.
+- A body stepped by the core's own step walks every road near the start both ways, 116 walks and 111 km, without a stop and at most 0.9 m off the road's height, at a walk and at 15 m/s. Tunnels and deep cuts rest on one road there, which has both.
+- Nineteen pictures lie beside the sheet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -46,3 +53,6 @@ A coder builds the trial on branch task/map-walk, from task/look-ground. Then th
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: the edge of a road follows the 2 m facets and looks like a saw; a road needs a surface and an edge of its own (milestone/own-art)
+- [ ] backlog: the floor and walls in the middle of a 30 m tunnel are black; what the owner answers on the sheet says how dark it is to be
+- [ ] learning: the wider spacing leaves roads and junctions as they are and only changes which junctions hold a place, so the two look alike on a short walk
