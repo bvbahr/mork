@@ -35,6 +35,9 @@ typedef struct Facet {
     /* The same and the height, averaged over the land around. */
     float land, height;
     uint8_t made;
+    /* As `FacetFace.road`, where most of the facet is road, and how much of it is. */
+    float road_area;
+    uint8_t road;
 } Facet;
 
 static struct {
@@ -247,6 +250,11 @@ static bool weld(const MorkTerrain *terrain, const uint8_t *made)
                 FacetFace *face = &ground.faces[ground.face_count++];
                 *face = (FacetFace){ .quad = quad, .face = (uint8_t)(words[0] >> 15 & 7),
                                      .level = (uint8_t)(words[1] >> 24), .made = made[words[1] & 0xffff] };
+                if (face->made >= FACET_ROAD) {
+                    static const uint8_t COATS[FACET_ROADS] = { FACET_ROCK, FACET_DUST, FACET_EARTH };
+                    face->road = (uint8_t)(face->made - FACET_ROAD + 1);
+                    face->made = COATS[face->road - 1];
+                }
                 int axis = face->face >> 1;
                 for (int k = 0; k < 4; k++) {
                     int32_t at[3];
@@ -349,6 +357,10 @@ static void take_planes(bool as_pushed)
             }
             facet->area += area;
             facet->of[face->made] += area;
+            if (face->road != 0) {
+                facet->road = face->road;
+                facet->road_area += area;
+            }
         }
     }
     for (uint32_t f = 0; f < ground.facet_count; f++) {
@@ -515,6 +527,9 @@ static void make_facets(void)
     take_land((int)ground.tune[TUNE_land][0]);
     for (uint32_t f = 0; f < ground.facet_count; f++) {
         Facet *facet = &ground.facets[f];
+        if (facet->road_area * 2 < facet->area) {
+            facet->road = 0;
+        }
         float own = unit(hashed((uint32_t)facet->key ^ hashed((uint32_t)(facet->key >> 32)))) - 0.5f;
         float x = facet->centre[0], z = facet->centre[2];
         float broad = 0.75f * facets_drift(x / 60 + ground.tune[TUNE_patch_at][0], z / 60 + 4) + 0.25f * facets_drift(x / 21, z / 21 + 31);
@@ -657,8 +672,12 @@ static void packed_facet(const Facet *facet, const int32_t base[3], uint32_t out
                / fmaxf(facet->normal[1], 0.25f);
     float height = facet->rest[1] + fminf(fmaxf(fall, -3), 3) - (float)base[1] + 8;
     out[0] = packed_normal(facet->normal) | (uint32_t)((middle[0] - base[0] + 8) & 31) << 16
-           | (uint32_t)((middle[2] - base[2] + 8) & 31) << 21 | (uint32_t)facet->made << 26
-           | tone_of(facet->made, broad + 0.22f * (own - broad)) << 28 | tone_of(facet->made, broad + 0.08f * (own - broad)) << 30;
+           | (uint32_t)((middle[2] - base[2] + 8) & 31) << 21 | (uint32_t)facet->made << 26;
+    /* A tone of 3, which no coat has, says that the facet is a road's and the other which road's. */
+    out[0] |= facet->road != 0
+                ? 3u << 28 | (uint32_t)(facet->road - 1) << 30
+                : tone_of(facet->made, broad + 0.22f * (own - broad)) << 28
+                      | tone_of(facet->made, broad + 0.08f * (own - broad)) << 30;
     out[1] = (uint32_t)lroundf(unit(h) * 255) | (uint32_t)lroundf(unit(hashed(h + 5)) * 255) << 8
            | (uint32_t)lroundf(fminf(fmaxf(height, 0), 31.96f) * 32) << 16;
 }
@@ -879,6 +898,10 @@ bool facets_build(const MorkTerrain *terrain, const uint8_t *made, const LookTun
                   uint32_t *moved, FacetRuns *runs)
 {
     memcpy(ground.tune, tune, sizeof ground.tune);
+    /* The map walk's ground has its own push, at the nodes, and is drawn as it is walked. */
+    if (getenv("MORK_LOOK_MAP") != nullptr) {
+        ground.tune[TUNE_push_side][0] = ground.tune[TUNE_push_up][0] = 0;
+    }
     if (!weld(terrain, made)) {
         return false;
     }

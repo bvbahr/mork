@@ -16,6 +16,9 @@
 #include "mork_core.h"
 
 enum { FACET_TURF, FACET_EARTH, FACET_ROCK, FACET_DUST, FACET_BUILT };
+/* What a kind of block is made of where it is a road's tread (task/map-walk): FACET_ROAD + its road, asphalt,
+   gravel and dirt in turn. A facet of a road is drawn in the road's one colour. */
+enum { FACET_ROAD = 5, FACET_ROADS = 3 };
 
 typedef struct FacetFace {
     /* Its quad's place in the pages, times the quads a page, and the place it is drawn from, among those of its
@@ -24,6 +27,8 @@ typedef struct FacetFace {
     uint32_t corners[4];
     uint32_t facets[2];
     uint8_t face, level, made;
+    /* 0, or 1 and the road whose tread it is. */
+    uint8_t road;
 } FacetFace;
 
 /* The words of a quad: where its four corners are drawn (`placed`), and two for the facet of each of its two

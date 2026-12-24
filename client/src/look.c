@@ -707,8 +707,29 @@ const char *look_glsl_version(void)
     return look_samples() > 1 ? "#version 430\n#define SPAN centroid\n" : "#version 430\n#define SPAN\n";
 }
 
+/* Which of the map walk's three treads a block of `colour` is, or -1: content's road blocks
+   (mork.deadvox.site-generation.ts). */
+static int road_of(const float colour[4])
+{
+    static const float ROADS[FACET_ROADS][3] = { { 58, 58, 62 }, { 184, 172, 148 }, { 156, 104, 62 } };
+    for (int i = 0; i < FACET_ROADS; i++) {
+        float off = 0;
+        for (int c = 0; c < 3; c++) {
+            off += fabsf(colour[c] * 255.0f - ROADS[i][c]);
+        }
+        if (off < 4.0f) {
+            return i;
+        }
+    }
+    return -1;
+}
+
 float look_layer(const float colour[4])
 {
+    /* A tread is ground. */
+    if (road_of(colour) >= 0) {
+        return 2;
+    }
     static const struct {
         float rgb[3];
         float layer;
@@ -735,6 +756,9 @@ void look_take_kinds(const MorkContent *content)
         float layer = look_layer(content->block_colours[kind]);
         look.kinds[kind] = (uint8_t)((layer < 2.5f ? NATURAL_BIT : 0) | (layer < 0.5f ? GRASS_BIT : 0));
         look.made[kind] = layer < 2.5f ? (uint8_t)layer : FACET_BUILT;
+        if (road_of(content->block_colours[kind]) >= 0) {
+            look.made[kind] = (uint8_t)(FACET_ROAD + road_of(content->block_colours[kind]));
+        }
         look.panes[kind] = layer > 8.5f;
     }
 }
