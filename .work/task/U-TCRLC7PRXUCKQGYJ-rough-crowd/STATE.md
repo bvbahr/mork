@@ -36,11 +36,12 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-The cost is the walks to the legs, so the proof is taken from the lowest height that holds, and the nearest actors are drawn first (gpc21:/opt/coding/share/mork/briefs/rough-crowd-lower.md, whose rules were set before measuring). If it passes, the stepped ground becomes the lit bench. If nothing gets under 4 ms, the owner gets the figures and rules.
+Nothing more is built: step 2 missed the actors' 4 ms by 0.3 ms. mork-looks-1 was asked first (2026-12-24) what its light can give way with; its answer goes, with the figures, on a sheet to the owner, who rules. Ways out so far: a lit crowd may have about 4.5 ms out of the 2 kept free (the whole frame holds, 12.3 of 14); the light gives way; or fewer or nearer-ending lit walks. If the two changes stay (b0072bf8c): the picture comparison on both benches and with two beams, five runs of each, astra's review, and the stepped ground becomes the lit bench.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Criterion 1, df0966bb6 on the reference machine, five runs a bench in turn, p99: actors 3,552 to 3,583 us flat and 4,736 to 4,799 on 0.5 m steps (the claim is wrong), terrain 6.0 to 6.2 and 6.4 to 6.7 ms, whole GPU 11.0 to 11.2 and 12.5 to 12.8 of 14, main-thread systems under 0.8 ms. 256 drawn, 201 submitted in both. One run each on the steps: every fragment walks 4,928 to 4,991; every zombie proved from 0.5 m up 4,544 to 4,607; no fragment walks 2,848 to 2,866. A laid floor without steps 4,224 to 4,287: the old lit bench has no floor under most of its horde, so its figure was too good.
+- Step 2, b0072bf8c on the reference machine, one run each on the steps, checked against the logs (gpc21:/scratch/agent1/mork-lead-1/rough/, folders t0, t1, t2, t12), p99: nearest first alone actors 4,544 to 4,607 us, proof from the lowest height that holds alone 4,480 to 4,543, both 4,288 to 4,351, so the 4,000 is MISSED and the ten paired runs were not made. Both: terrain 6,464 to 6,527, whole GPU 12,160 to 12,287 of 14, actors-upload 616 to 623. No walk 2,848 to 2,862, with it in the shader or compiled out, so its presence costs nothing and two draws would gain nothing. Of 201 submitted 82 to 89 are proved (54 to 72 before). check, analysis and 2,298 tests pass; the suite took 165 s on the loaded build host. No picture comparison has been made of it, and no review.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
