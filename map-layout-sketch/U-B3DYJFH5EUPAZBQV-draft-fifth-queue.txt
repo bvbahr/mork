@@ -1,0 +1,52 @@
+256 mobs far apart, no player: 11000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 30680, 19641]
+  36b 1024 squares at most of 1027, 0 sent twice at once
+  37b of 256 mobs 256 have had ground, the last after 10260 ticks; 1024 squares sent, 0 for players, 0.0 % of the pace
+  body-ticks without ground: players 0, mobs 1320960
+eight join at tick 105, far apart, while 256 mobs far apart wait: 11500 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 31640, 20154]
+  35b a player's square took 345 ticks at most of 350, 0 longer; 8 arrivals on their chunks after 348 at most of 390, 0 later
+  36b 1056 squares at most of 1059, 0 sent twice at once
+  37b of 256 mobs 256 have had ground, the last after 10580 ticks; 1056 squares sent, 32 for players, 2.8 % of the pace
+  body-ticks without ground: players 1640, mobs 1402240
+one joins at tick 105 on the squares of the last mob in the queue: 11000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 30680, 19641]
+  35b a player's square took 65 ticks at most of 70, 0 longer; 1 arrivals on their chunks after 68 at most of 79, 0 later
+  36b 1024 squares at most of 1031, 0 sent twice at once
+  37b of 256 mobs 256 have had ground, the last after 10260 ticks; 1024 squares sent, 4 for players, 0.4 % of the pace
+  body-ticks without ground: players 65, mobs 1320990
+one joins alone: 300 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 80, 0]
+  35b a player's square took 60 ticks at most of 70, 0 longer; 1 arrivals on their chunks after 63 at most of 79, 0 later
+  36b 4 squares at most of 7, 0 sent twice at once
+  body-ticks without ground: players 60, mobs 0
+eight who ask, let go and ask again, 256 mobs beside them: 20000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 59870, 38318]
+  35b a player's square took 226 ticks at most of 350, 0 longer; 342 arrivals on their chunks after 225 at most of 390, 0 later
+  36b 1056 squares at most of 1059, 0 sent twice at once
+  37b of 256 mobs 0 have had ground, the last after 0 ticks; 2000 squares sent, 2000 for players, 100.0 % of the pace
+  body-ticks without ground: players 126819, mobs 5120000
+eight who come, stand and go on without end, 256 mobs beside them: 20000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 59870, 38318]
+  35b a player's square took 306 ticks at most of 350, 0 longer; 499 arrivals on their chunks after 309 at most of 390, 0 later
+  36b 1056 squares at most of 1059, 0 sent twice at once
+  37b of 256 mobs 0 have had ground, the last after 0 ticks; 2000 squares sent, 2000 for players, 100.0 % of the pace
+  body-ticks without ground: players 152818, mobs 5120000
+eight drive at 20 m/s in eight directions, 256 mobs beside them: 30000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 40520, 25412]
+  35b a player's square took 73 ticks at most of 350, 0 longer; 8 arrivals on their chunks after 50 at most of 390, 0 later
+  36b 1052 squares at most of 1059, 0 sent twice at once
+  37b of 256 mobs 256 have had ground, the last after 11460 ticks; 1352 squares sent, 328 for players, 10.9 % of the pace
+  body-ticks without ground: players 320, mobs 1458600
+264 that turn back at their corners at every rhythm: 20000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 59870, 38318]
+  35b a player's square took 340 ticks at most of 350, 0 longer; 8 arrivals on their chunks after 343 at most of 390, 0 later
+  36b 1056 squares at most of 1059, 0 sent twice at once
+  37b of 256 mobs 256 have had ground, the last after 11600 ticks; 2000 squares sent, 209 for players, 10.4 % of the pace
+  body-ticks without ground: players 1600, mobs 3635676
+eight drive apart, a horde of 256 in one place follows one: 30000 ticks
+  34b runs that differ by the builder's speed 0; ticks the sim waited, by builder [0, 0, 10640, 5684]
+  35b a player's square took 180 ticks at most of 350, 0 longer; 8 arrivals on their chunks after 186 at most of 390, 0 later
+  36b 36 squares at most of 1059, 0 sent twice at once
+  37b of 256 mobs 256 have had ground, the last after 40 ticks; 411 squares sent, 400 for players, 13.3 % of the pace
+  body-ticks without ground: players 880, mobs 10240

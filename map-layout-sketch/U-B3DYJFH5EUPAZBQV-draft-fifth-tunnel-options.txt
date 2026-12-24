@@ -1,0 +1,34 @@
+# final-new = the rules as fixed; through=1 no deeper cut before a mouth; alone=0 without 'alone in its rock'; raise=16 may stand 32 m over the land; span = wider span, no tunnels; cut24 = cut 24 m everywhere, no tunnels
+tuned seeds with tunnels: 24-lines
+24 seed 5: of 32 main roads 28 asphalt all along, 2 some road, 2 broken
+24 seed 6: of 32 main roads 27 asphalt all along, 2 some road, 3 broken
+24 seed 7: of 32 main roads 27 asphalt all along, 4 some road, 1 broken
+24 seed 8: of 32 main roads 24 asphalt all along, 4 some road, 4 broken
+24 seed 9: of 32 main roads 28 asphalt all along, 3 some road, 1 broken
+24 seed 10: of 32 main roads 23 asphalt all along, 4 some road, 5 broken
+24 seed 11: of 32 main roads 28 asphalt all along, 2 some road, 2 broken
+24 seed 12: of 32 main roads 24 asphalt all along, 3 some road, 5 broken
+24 seed 13: of 32 main roads 25 asphalt all along, 3 some road, 4 broken
+24 seed 14: of 32 main roads 26 asphalt all along, 3 some road, 3 broken
+24 seed 15: of 32 main roads 24 asphalt all along, 3 some road, 5 broken
+24 seed 16: of 32 main roads 21 asphalt all along, 5 some road, 6 broken
+24 seed 17: of 32 main roads 24 asphalt all along, 4 some road, 4 broken
+24 seed 18: of 32 main roads 26 asphalt all along, 4 some road, 2 broken
+24 seed 19: of 32 main roads 24 asphalt all along, 3 some road, 5 broken
+24 seed 20: of 32 main roads 26 asphalt all along, 4 some road, 2 broken
+24 seed 21: of 32 main roads 26 asphalt all along, 4 some road, 2 broken
+24 seed 22: of 32 main roads 26 asphalt all along, 3 some road, 3 broken
+24 seed 29: of 32 main roads 30 asphalt all along, 0 some road, 2 broken
+24 seed 30: of 32 main roads 27 asphalt all along, 1 some road, 4 broken
+24 seed 31: of 32 main roads 28 asphalt all along, 3 some road, 1 broken
+24 seed 32: of 32 main roads 27 asphalt all along, 4 some road, 1 broken
+24 seed 33: of 32 main roads 29 asphalt all along, 0 some road, 3 broken
+24 seed 34: of 32 main roads 25 asphalt all along, 5 some road, 2 broken
+{}.txt sheet [96, 82, 8, 6] others [480, 375, 52, 53] (asked, asphalt, some, broken); 80 broken links: {'over the land': 45, 'off its places false': 12, 'no mouth near': 18, 'too long': 2, 'too thin or short': 3}
+final-span-{}.txt sheet [96, 76, 12, 8] others [480, 362, 58, 60] (asked, asphalt, some, broken); 98 broken links: {'other: ': 87, 'apart in height': 11}
+final-new,through=1-{}.txt sheet [96, 80, 9, 7] others [480, 366, 56, 58] (asked, asphalt, some, broken); 92 broken links: {'over the land': 44, 'off its places false': 34, 'ground too low for a mouth': 13, 'too thin or short': 1}
+final-new,alone=0-{}.txt sheet [96, 85, 5, 6] others [480, 379, 52, 49] (asked, asphalt, some, broken); 74 broken links: {'over the land': 45, 'off its places false': 9, 'too long': 3, 'too thin or short': 3, 'no mouth near': 14}
+final-new,raise=16-{}.txt sheet [96, 84, 7, 5] others [480, 405, 45, 30] (asked, asphalt, some, broken); 42 broken links: {'off its places false': 13, 'no mouth near': 19, 'over the land': 5, 'too long': 3, 'too thin or short': 2}
+final-span,cut24-{}.txt sheet [96, 85, 5, 6] others [480, 410, 41, 29] (asked, asphalt, some, broken); 39 broken links: {'other: ': 34, 'apart in height': 5}
+{}.txt sheet [0, 0, 0, 0] others [192, 166, 13, 13] (asked, asphalt, some, broken); 14 broken links: {'over the land': 10, 'no mouth near': 2, 'off its places false': 1, 'too thin or short': 1}
+final-span-{}.txt sheet [0, 0, 0, 0] others [192, 162, 16, 14] (asked, asphalt, some, broken); 16 broken links: {'other: ': 14, 'apart in height': 2}

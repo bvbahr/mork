@@ -1,0 +1,42 @@
+30b seed 29: from a tunnel's middle at least 83.6 m to another link's corridor (79 wanted), 141.8 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 3
+   met in it: 3 tunnels and links of one place under 250 m apart, 0 tunnels under 32 m behind another of their road, the nearest 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m, the tightest bend 125 m
+29 tunnels 3 in 3 roads, 0.2 km; long p10 45 median 45 p90 45, least 44.8 most 155.4 m; 0 under 30 m; on one road at most 1 of them, 155 m
+30 seed 29: a road's middle comes within 370 m of a place not its own; metres of tunnel in a place's underground 0, the least left 142 m
+25 seed 29: 3 tunnels, 241 m; 0 of 65702 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 6461, the worst 0.3 %; too steep along 0, the worst by -0.66 %
+27d seed 29: from the outline under 4 m 1276 of 4557, the least 0.00 m; in air there: roof 1241 by up to 0.005 m, walls 35 by up to 0.010 m; from the first rock on the least 6.50 m
+30b seed 30: from a tunnel's middle at least 83.2 m to another link's corridor (79 wanted), 40.1 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 4
+   met in it: 6 tunnels and links of one place under 250 m apart, 1 tunnels under 32 m behind another of their road, the nearest 16.4 m, the tightest bend 124 m
+29 tunnels 5 in 4 roads, 0.3 km; long p10 37 median 56 p90 70, least 37.3 most 85.0 m; 0 under 30 m; on one road at most 2 of them, 155 m
+30 seed 30: a road's middle comes within 353 m of a place not its own; metres of tunnel in a place's underground 0, the least left 40 m
+25 seed 30: 5 tunnels, 289 m; 0 of 54740 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 4913, the worst 0.5 %; too steep along 0, the worst by -1.36 %
+27d seed 30: from the outline under 4 m 1940 of 5229, the least 0.00 m; in air there: roof 1865 by up to 0.010 m, walls 75 by up to 0.010 m; from the first rock on the least 6.65 m
+30b seed 31: from a tunnel's middle at least 85.8 m to another link's corridor (79 wanted), 144.5 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 4
+   met in it: 9 tunnels and links of one place under 250 m apart, 0 tunnels under 32 m behind another of their road, the nearest 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m, the tightest bend 128 m
+29 tunnels 4 in 4 roads, 0.4 km; long p10 54 median 78 p90 129, least 54.2 most 178.5 m; 0 under 30 m; on one road at most 1 of them, 178 m
+30 seed 31: a road's middle comes within 359 m of a place not its own; metres of tunnel in a place's underground 0, the least left 145 m
+25 seed 31: 4 tunnels, 407 m; 0 of 77329 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 8083, the worst 0.3 %; too steep along 0, the worst by -0.82 %
+27d seed 31: from the outline under 4 m 1646 of 7917, the least 0.00 m; in air there: roof 1562 by up to 0.010 m, walls 84 by up to 0.010 m; from the first rock on the least 6.65 m
+30b seed 32: from a tunnel's middle at least 85.1 m to another link's corridor (79 wanted), 22.1 m to a place's reserve (15), 920.7 m to another road's tunnel (30); other when asked again 0 of 9
+   met in it: 13 tunnels and links of one place under 250 m apart, 1 tunnels under 32 m behind another of their road, the nearest 31.8 m, the tightest bend 124 m
+29 tunnels 10 in 9 roads, 0.9 km; long p10 12 median 98 p90 149, least 12.2 most 168.1 m; 2 under 30 m; on one road at most 2 of them, 168 m
+30 seed 32: a road's middle comes within 398 m of a place not its own; metres of tunnel in a place's underground 0, the least left 22 m
+25 seed 32: 10 tunnels, 887 m; 0 of 176127 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 17391, the worst 0.5 %; too steep along 0, the worst by -0.73 %
+27d seed 32: from the outline under 4 m 3423 of 16989, the least 0.00 m; in air there: roof 3177 by up to 0.010 m, walls 246 by up to 0.015 m; from the first rock on the least 6.90 m
+30b seed 33: from a tunnel's middle at least 85.9 m to another link's corridor (79 wanted), 196.4 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 3
+   met in it: 6 tunnels and links of one place under 250 m apart, 0 tunnels under 32 m behind another of their road, the nearest 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m, the tightest bend 124 m
+29 tunnels 3 in 3 roads, 0.2 km; long p10 17 median 36 p90 36, least 16.7 most 174.8 m; 1 under 30 m; on one road at most 1 of them, 175 m
+30 seed 33: a road's middle comes within 351 m of a place not its own; metres of tunnel in a place's underground 0, the least left 196 m
+25 seed 33: 3 tunnels, 225 m; 0 of 63210 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 6105, the worst 0.4 %; too steep along 0, the worst by -0.67 %
+27d seed 33: from the outline under 4 m 1202 of 4221, the least 0.00 m; in air there: roof 1138 by up to 0.010 m, walls 64 by up to 0.010 m; from the first rock on the least 7.50 m
+30b seed 34: from a tunnel's middle at least 82.3 m to another link's corridor (79 wanted), 19.7 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 7
+   met in it: 14 tunnels and links of one place under 250 m apart, 1 tunnels under 32 m behind another of their road, the nearest 24.0 m, the tightest bend 123 m
+29 tunnels 8 in 7 roads, 0.6 km; long p10 22 median 40 p90 177, least 21.9 most 199.1 m; 2 under 30 m; on one road at most 2 of them, 199 m
+30 seed 34: a road's middle comes within 372 m of a place not its own; metres of tunnel in a place's underground 0, the least left 20 m
+25 seed 34: 8 tunnels, 598 m; 0 of 123508 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 11606, the worst 0.4 %; too steep along 0, the worst by -0.67 %
+27d seed 34: from the outline under 4 m 2665 of 11256, the least 0.00 m; in air there: roof 2512 by up to 0.010 m, walls 153 by up to 0.010 m; from the first rock on the least 5.70 m

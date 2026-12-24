@@ -1,0 +1,9 @@
+seed 29: 556 places; 450 to 1350 m off the next 94.8 %; p10 602 median 938 p90 1239 m
+seed 30: 548 places; 450 to 1350 m off the next 92.3 %; p10 635 median 926 p90 1289 m
+seed 31: 539 places; 450 to 1350 m off the next 95.5 %; p10 615 median 930 p90 1231 m
+seed 32: 560 places; 450 to 1350 m off the next 93.4 %; p10 606 median 884 p90 1271 m
+seed 33: 554 places; 450 to 1350 m off the next 93.5 %; p10 609 median 904 p90 1266 m
+seed 34: 544 places; 450 to 1350 m off the next 95.2 %; p10 615 median 919 p90 1209 m
+20 all 3301: inside 94.1 %, under 450 0.0 %, over 1350 5.9 %, over 1800 0.6 %; nearest 453 m
+21 thirds: 25.8 46.2 22.1 %; p10 615 p25 740 median 919 p75 1069 p90 1250 m
+   farms 1941 villages 976 towns 384, crossroads 2843; towns apart at least 1426 m; longest link 1726 m

@@ -1,0 +1,77 @@
+== old
+us, median and p99: today's chunk (69.6, 1200.6), its heights alone (10.9, 13.9), the layout's 25 nodes (12.2, 22.8)
+us, median and p99: a square with nothing known (4499, 21326), the square beside it (1234, 12396)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [129393, 6, 64095, 20364] mean [84064, 3, 28068, 12944]; beside most [77187, 6, 47126, 7250] mean [31965, 2, 20838, 1509]
+== new
+us, median and p99: today's chunk (69.6, 2457.3), its heights alone (10.8, 14.3), the layout's 25 nodes (12.1, 21.6)
+us, median and p99: a square with nothing known (4601, 32764), the square beside it (1289, 34125)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [146373, 6, 63011, 20533] mean [88958, 3, 28110, 14540]; beside most [73329, 6, 47126, 7895] mean [31985, 2, 20893, 1526]
+== old
+us, median and p99: today's chunk (69.0, 6726.3), its heights alone (10.5, 18.8), the layout's 25 nodes (12.1, 22.7)
+us, median and p99: a square with nothing known (7721, 59820), the square beside it (1318, 23700)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [129393, 6, 64095, 20364] mean [84064, 3, 28068, 12944]; beside most [77187, 6, 47126, 7250] mean [31965, 2, 20838, 1509]
+== new
+us, median and p99: today's chunk (69.1, 5815.5), its heights alone (10.6, 16.5), the layout's 25 nodes (12.1, 22.3)
+us, median and p99: a square with nothing known (11814, 61954), the square beside it (1370, 45993)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [146373, 6, 63011, 20533] mean [88958, 3, 28110, 14540]; beside most [73329, 6, 47126, 7895] mean [31985, 2, 20893, 1526]
+== old
+us, median and p99: today's chunk (66.7, 5315.2), its heights alone (10.1, 14.2), the layout's 25 nodes (11.7, 20.6)
+us, median and p99: a square with nothing known (10891, 29346), the square beside it (1369, 20960)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [129393, 6, 64095, 20364] mean [84064, 3, 28068, 12944]; beside most [77187, 6, 47126, 7250] mean [31965, 2, 20838, 1509]
+== new
+us, median and p99: today's chunk (69.1, 4113.6), its heights alone (10.4, 14.6), the layout's 25 nodes (11.7, 22.2)
+us, median and p99: a square with nothing known (7873, 22899), the square beside it (1294, 13133)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [146373, 6, 63011, 20533] mean [88958, 3, 28110, 14540]; beside most [73329, 6, 47126, 7895] mean [31985, 2, 20893, 1526]
+== old
+us, median and p99: today's chunk (68.2, 3899.4), its heights alone (10.4, 16.8), the layout's 25 nodes (11.7, 23.3)
+us, median and p99: a square with nothing known (4349, 14154), the square beside it (1331, 10060)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [129393, 6, 64095, 20364] mean [84064, 3, 28068, 12944]; beside most [77187, 6, 47126, 7250] mean [31965, 2, 20838, 1509]
+== new
+us, median and p99: today's chunk (70.7, 859.0), its heights alone (11.0, 14.9), the layout's 25 nodes (12.3, 21.8)
+us, median and p99: a square with nothing known (4502, 29517), the square beside it (1270, 11878)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [146373, 6, 63011, 20533] mean [88958, 3, 28110, 14540]; beside most [73329, 6, 47126, 7895] mean [31985, 2, 20893, 1526]
+== old
+us, median and p99: today's chunk (72.2, 162.8), its heights alone (11.0, 12.9), the layout's 25 nodes (12.6, 22.5)
+us, median and p99: a square with nothing known (3837, 12483), the square beside it (1280, 4057)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [129393, 6, 64095, 20364] mean [84064, 3, 28068, 12944]; beside most [77187, 6, 47126, 7250] mean [31965, 2, 20838, 1509]
+== new
+us, median and p99: today's chunk (69.6, 477.4), its heights alone (10.6, 13.4), the layout's 25 nodes (12.1, 21.7)
+us, median and p99: a square with nothing known (4919, 17928), the square beside it (1221, 7640)
+roads a square: most 8, mean 3.6; within 80 m of a chunk: most 4
+size of a road 608 bytes, a place 56
+noise a chunk column, most 200; today 1024 for heights
+[noise, routes, route steps, lens tests] cold most [146373, 6, 63011, 20533] mean [88958, 3, 28110, 14540]; beside most [73329, 6, 47126, 7895] mean [31985, 2, 20893, 1526]
+== wide
+noises of 2160 cold squares of seeds 5 to 22: median 90579, p99 136719, most 168901
+  168901 noises, 8.6 ms, seed 22 square [31, 11]
+  167288 noises, 11.4 ms, seed 20 square [-23, -28]
+  158230 noises, 14.5 ms, seed 16 square [-3, 31]
+  152789 noises, 10.3 ms, seed 18 square [-24, 9]
+  150714 noises, 6.3 ms, seed 17 square [29, -37]

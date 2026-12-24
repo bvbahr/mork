@@ -1,0 +1,9 @@
+[package]
+name = "bench"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+mork-core = { path = "../../core" }
+[features]
+counted = []
+[workspace]

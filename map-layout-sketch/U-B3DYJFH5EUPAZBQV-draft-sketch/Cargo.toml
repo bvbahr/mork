@@ -1,0 +1,10 @@
+[package]
+name = "sketch"
+version = "0.0.0"
+edition = "2024"
+[features]
+counted = []
+wide = []
+[profile.release]
+debug-assertions = false
+[workspace]

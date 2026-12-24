@@ -1,0 +1,100 @@
+== w/span-0.txt
+20 all 9786: inside 93.6 %, under 450 0.0 %, over 1350 6.4 %, over 1800 0.4 %; nearest 451 m
+21 thirds: 23.5 46.8 23.4 %; p10 633 p25 761 median 935 p75 1084 p90 1257 m
+   farms 5924 villages 2710 towns 1152, crossroads 8646; towns apart at least 1375 m; longest link 1752 m
+== w/span-128.txt
+20 all 9941: inside 93.4 %, under 450 0.0 %, over 1350 6.6 %, over 1800 0.8 %; nearest 451 m
+21 thirds: 26.5 46.5 20.5 %; p10 617 p25 740 median 902 p75 1068 p90 1247 m
+   farms 6193 villages 2596 towns 1152, crossroads 8491; towns apart at least 1375 m; longest link 1752 m
+== w/span-256.txt
+20 all 9594: inside 93.0 %, under 450 0.0 %, over 1350 7.0 %, over 1800 1.3 %; nearest 451 m
+21 thirds: 29.0 46.3 17.6 %; p10 611 p25 726 median 874 p75 1047 p90 1253 m
+   farms 6061 villages 2381 towns 1152, crossroads 8838; towns apart at least 1375 m; longest link 1752 m
+== w/span-384.txt
+20 all 8630: inside 94.4 %, under 450 0.0 %, over 1350 5.6 %, over 1800 2.1 %; nearest 451 m
+21 thirds: 33.0 48.2 13.2 %; p10 599 p25 703 median 836 p75 993 p90 1184 m
+   farms 5489 villages 1989 towns 1152, crossroads 9802; towns apart at least 1375 m; longest link 1752 m
+== w/span-512.txt
+20 all 8522: inside 94.8 %, under 450 0.0 %, over 1350 5.2 %, over 1800 2.2 %; nearest 451 m
+21 thirds: 34.3 48.2 12.3 %; p10 595 p25 698 median 829 p75 981 p90 1161 m
+   farms 5464 villages 1906 towns 1152, crossroads 9910; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=0,settle=512,spread=1200,stretch=16.txt
+20 all 9740: inside 90.8 %, under 450 0.0 %, over 1350 9.2 %, over 1800 0.8 %; nearest 451 m
+21 thirds: 27.4 36.6 26.7 %; p10 604 p25 733 median 918 p75 1124 p90 1330 m
+   farms 5806 villages 2782 towns 1152, crossroads 8692; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=128,settle=512,spread=1200,stretch=16.txt
+20 all 9851: inside 91.2 %, under 450 0.0 %, over 1350 8.8 %, over 1800 1.0 %; nearest 451 m
+21 thirds: 28.4 37.8 25.0 %; p10 601 p25 728 median 903 p75 1110 p90 1319 m
+   farms 5969 villages 2730 towns 1152, crossroads 8581; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=256,settle=512,spread=1200,stretch=16.txt
+20 all 9809: inside 90.9 %, under 450 0.0 %, over 1350 9.1 %, over 1800 1.4 %; nearest 451 m
+21 thirds: 29.2 39.1 22.6 %; p10 599 p25 722 median 892 p75 1099 p90 1317 m
+   farms 6085 villages 2572 towns 1152, crossroads 8623; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=256,settle=512,spread=1200.txt
+20 all 9861: inside 91.6 %, under 450 0.0 %, over 1350 8.4 %, over 1800 1.3 %; nearest 451 m
+21 thirds: 26.6 42.1 22.8 %; p10 616 p25 739 median 901 p75 1093 p90 1298 m
+   farms 6107 villages 2602 towns 1152, crossroads 8571; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=256,settle=640,spread=1000,stretch=24.txt
+20 all 11064: inside 95.0 %, under 450 0.0 %, over 1350 5.0 %, over 1800 0.3 %; nearest 451 m
+21 thirds: 29.3 44.9 20.7 %; p10 593 p25 719 median 896 p75 1056 p90 1216 m
+   farms 6995 villages 2917 towns 1152, crossroads 7368; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=256,settle=640,spread=1200,stretch=16.txt
+20 all 10210: inside 91.7 %, under 450 0.0 %, over 1350 8.3 %, over 1800 0.9 %; nearest 451 m
+21 thirds: 28.6 38.9 24.2 %; p10 600 p25 727 median 898 p75 1100 p90 1304 m
+   farms 6271 villages 2787 towns 1152, crossroads 8222; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=256,settle=640,spread=1400,stretch=16.txt
+20 all 9435: inside 87.7 %, under 450 0.0 %, over 1350 12.3 %, over 1800 2.2 %; nearest 451 m
+21 thirds: 29.3 38.1 20.4 %; p10 595 p25 721 median 896 p75 1158 p90 1406 m
+   farms 5672 villages 2611 towns 1152, crossroads 8997; towns apart at least 1375 m; longest link 1752 m
+== w/spanb-tilt=384,settle=640,spread=1200,stretch=24.txt
+20 all 10151: inside 91.2 %, under 450 0.0 %, over 1350 8.8 %, over 1800 1.4 %; nearest 451 m
+21 thirds: 31.7 37.8 21.7 %; p10 582 p25 703 median 874 p75 1092 p90 1309 m
+   farms 6397 villages 2602 towns 1152, crossroads 8281; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=0,settle=320.txt
+20 all 9084: inside 92.2 %, under 450 0.0 %, over 1350 7.8 %, over 1800 0.8 %; nearest 451 m
+21 thirds: 22.7 45.9 23.6 %; p10 636 p25 768 median 947 p75 1097 p90 1291 m
+   farms 5361 villages 2571 towns 1152, crossroads 9348; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=128,settle=448.txt
+20 all 10482: inside 94.5 %, under 450 0.0 %, over 1350 5.5 %, over 1800 0.5 %; nearest 451 m
+21 thirds: 26.4 47.5 20.7 %; p10 619 p25 741 median 902 p75 1058 p90 1225 m
+   farms 6508 villages 2822 towns 1152, crossroads 7950; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=192,settle=320.txt
+20 all 9118: inside 91.8 %, under 450 0.0 %, over 1350 8.2 %, over 1800 1.5 %; nearest 451 m
+21 thirds: 28.5 45.2 18.2 %; p10 610 p25 728 median 884 p75 1064 p90 1286 m
+   farms 5700 villages 2266 towns 1152, crossroads 9314; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=192,settle=384,stretch=12.txt
+20 all 9840: inside 93.1 %, under 450 0.0 %, over 1350 6.9 %, over 1800 1.0 %; nearest 451 m
+21 thirds: 27.8 46.1 19.2 %; p10 613 p25 732 median 889 p75 1059 p90 1253 m
+   farms 6178 villages 2510 towns 1152, crossroads 8592; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,settle=320,stretch=12.txt
+20 all 8751: inside 91.7 %, under 450 0.0 %, over 1350 8.3 %, over 1800 2.2 %; nearest 451 m
+21 thirds: 31.0 45.5 15.1 %; p10 604 p25 714 median 857 p75 1035 p90 1283 m
+   farms 5529 villages 2070 towns 1152, crossroads 9681; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,settle=320.txt
+20 all 8751: inside 91.7 %, under 450 0.0 %, over 1350 8.3 %, over 1800 2.2 %; nearest 451 m
+21 thirds: 31.0 45.5 15.1 %; p10 604 p25 714 median 857 p75 1035 p90 1283 m
+   farms 5529 villages 2070 towns 1152, crossroads 9681; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,settle=384,stretch=16.txt
+20 all 9514: inside 92.4 %, under 450 0.0 %, over 1350 7.6 %, over 1800 1.5 %; nearest 451 m
+21 thirds: 30.9 44.4 17.1 %; p10 596 p25 713 median 866 p75 1047 p90 1266 m
+   farms 6044 villages 2318 towns 1152, crossroads 8918; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,settle=384.txt
+20 all 9594: inside 93.0 %, under 450 0.0 %, over 1350 7.0 %, over 1800 1.3 %; nearest 451 m
+21 thirds: 29.0 46.3 17.6 %; p10 611 p25 726 median 874 p75 1047 p90 1253 m
+   farms 6061 villages 2381 towns 1152, crossroads 8838; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,settle=512,stretch=16.txt
+20 all 10535: inside 94.2 %, under 450 0.0 %, over 1350 5.8 %, over 1800 0.7 %; nearest 451 m
+21 thirds: 28.6 45.8 19.8 %; p10 605 p25 726 median 888 p75 1055 p90 1229 m
+   farms 6692 villages 2691 towns 1152, crossroads 7897; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,settle=512.txt
+20 all 10618: inside 94.7 %, under 450 0.0 %, over 1350 5.3 %, over 1800 0.6 %; nearest 451 m
+21 thirds: 26.9 48.0 19.8 %; p10 618 p25 737 median 892 p75 1050 p90 1215 m
+   farms 6735 villages 2731 towns 1152, crossroads 7814; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=256,stretch=12.txt
+20 all 9594: inside 93.0 %, under 450 0.0 %, over 1350 7.0 %, over 1800 1.3 %; nearest 451 m
+21 thirds: 29.0 46.3 17.6 %; p10 611 p25 726 median 874 p75 1047 p90 1253 m
+   farms 6061 villages 2381 towns 1152, crossroads 8838; towns apart at least 1375 m; longest link 1752 m
+== w/span-tilt=384,settle=384.txt
+20 all 8630: inside 94.4 %, under 450 0.0 %, over 1350 5.6 %, over 1800 2.1 %; nearest 451 m
+21 thirds: 33.0 48.2 13.2 %; p10 599 p25 703 median 836 p75 993 p90 1184 m
+   farms 5489 villages 1989 towns 1152, crossroads 9802; towns apart at least 1375 m; longest link 1752 m

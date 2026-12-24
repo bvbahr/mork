@@ -1,0 +1,410 @@
+== seed 29, 16 by 16 squares (16.384 km a side)
+1 agreement: roads other 0 of 55, nodes other 0 of 20, border nodes other 0 of 600
+2 joined: 1 nets, off the largest 0 of 144 places, 0 of 81 settled
+2 joined after refusals: 2 nets, off the largest 1 of 144 places, 0 of 81 settled
+3 corridors: 0 pairs overlap (their roads' middles come within 2e308 m) of 384 roads; 772 pairs share a place, the narrowest angle 60.5 deg
+  asphalt: 154 roads, 145 km, 0.54 km a square km, worst cut or fill median 3.8 p90 9.9 m
+  gravel: 63 roads, 59 km, 0.22 km a square km, worst cut or fill median 4.9 p90 10.4 m
+  dirt: 150 roads, 149 km, 0.56 km a square km, worst cut or fill median 5.0 p90 11.2 m
+  refused 17 of 384; main 161, of them not asphalt 7; longest link 1666 m of at most 2443
+  places by how many links: [0, 2, 48, 151, 55, 0, 0, 0]
+4 slope: 0 of 89211 stretches of 8 m over their road's limit, the worst by 0.0 %
+8 cross-fall: over 6 % at 0 of 80770; median 0.0 %, p99 0.4 %
+  tightest bend 122 m, p99 127 m
+5 ride: asphalt at 20 m/s median 0.06 p90 0.08 worst 0.10 g; a quarter faster 0.09 0.13 0.16
+5 ride: gravel at 15 m/s median 0.04 p90 0.06 worst 0.07 g; a quarter faster 0.06 0.09 0.11
+5 ride: dirt at 10 m/s median 0.03 p90 0.04 worst 0.06 g; a quarter faster 0.04 0.06 0.09
+  a main road's bend left in a place it passes: median 9, p90 32, worst 104 deg, over 71 places
+6 seams: steepest rise between nodes 1.84 at [10058, -3694] m; of the bare land 1.84
+7 farmland: 37 % of the land, lean median 3 p90 7 deg; 6 steepest rise between nodes on squares' borders 0.48, elsewhere 0.68
+7 wooded hills: 30 % of the land, lean median 8 p90 18 deg; 6 steepest rise between nodes on squares' borders 0.68, elsewhere 1.20
+7 gullies: 15 % of the land, lean median 14 p90 27 deg; 6 steepest rise between nodes on squares' borders 0.93, elsewhere 1.44
+7 crags: 14 % of the land, lean median 14 p90 26 deg; 6 steepest rise between nodes on squares' borders 1.00, elsewhere 1.44
+7 mountains: 4 % of the land, lean median 21 p90 37 deg; 6 steepest rise between nodes on squares' borders 1.04, elsewhere 1.89
+7 within 500 m of a village or town: lean median 4.4 p90 14.1 deg
+== second round, seed 29, 16 by 16 squares
+11 grade: 12837 of 1574369 facets of 367 accepted roads over their limit, the worst by 0.92 %; 0 over what is allowed on top
+12 cross-fall: 0 of 1574369 facets over 6 %, the worst 0.82 % at [5456.0, 1670.0, 0.1]; facets two roads share: 34303, bad 0
+26 floor facets: 1211 with a corner in a tunnel, 57 of them across a mouth, all in 11, 12 and 18; 0 not straight in the field
+13 earthworks: 0 of 453321 tread nodes over their road's cut and 2.7 m, 6 over its cut, the deepest 16.5 m, the highest fill 16.5 m; over 18.7 m at most 0.0 m from a mouth; on places' ground 39595, the deepest 1.2 m
+14 treads: 0 nodes on a tread cut by something lesser; 20373 nodes on two roads' level ground, 0 over 0.25 m apart, the worst 0.00 m, 0 m from the place
+18 on treads 0 facets over 50 deg; within 24 m of a tread 205 of 1058196 over 50 deg, 2065 without roads
+15 cut-off: roads 0 of 3605 nodes other, by 0.00 m at most; places 0 of 2048, by 0.00 m
+16 x borders: 0 of 3000 nodes other
+16 z borders: 0 of 3000 nodes other
+16 corners: 0 of 3000 nodes other
+17 town pairs: 32 asked for, 0 with no way in the window, 30 asphalt all along, 0 some road all along, 2 broken
+17 the same pairs one can drive between by some road: 32 of 32, the way 1.30 times the straight line at the median; of 2 without a whole main road 2
+18 towns: 0 of 16 shut on more than half of 16 straight ways in, 0 of 256 ways shut; 0 of 418776 pad facets over 50 deg; pad's deepest cut or fill median 5.8 p90 8.0 most 11.4 m
+18 villages: 0 of 43 shut on more than half of 16 straight ways in, 4 of 688 ways shut; 0 of 219893 pad facets over 50 deg; pad's deepest cut or fill median 4.1 p90 8.1 most 15.7 m
+18 farms: 1 of 88 shut on more than half of 16 straight ways in, 64 of 1408 ways shut; 0 of 86663 pad facets over 50 deg; pad's deepest cut or fill median 2.0 p90 6.4 most 10.9 m
+18 farmland: facets over 50 deg 0.00 %; straight walks of 100 m stopped 0 of 2302
+18 wooded hills: facets over 50 deg 0.02 %; straight walks of 100 m stopped 5 of 1740
+18 gullies: facets over 50 deg 0.59 %; straight walks of 100 m stopped 168 of 912
+18 crags: facets over 50 deg 0.79 %; straight walks of 100 m stopped 167 of 832
+18 mountains: facets over 50 deg 3.33 %; straight walks of 100 m stopped 69 of 214
+18 within 32 m of another kind: facets over 50 deg 0.14 %; straight walks of 100 m stopped 0 of 0
+Q1 places with something: 0.55 a square km; to the next one median 914 p90 1245 m; from anywhere median 581 p90 1014 m
+31 seed 29: 1257 lone buildings, 18.8 on a square km outside places (farmland 19.4, wooded hills 19.2, gullies 16.8, crags 17.0, mountains 8.8); kinds [352, 348, 214, 343]
+32 the ground before the door off the floor by 0.25 m at most; 33 voxels on a road, a place or by a mouth 0
+30b seed 29: from a tunnel's middle at least 83.6 m to another link's corridor (79 wanted), 141.8 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 3
+   met in it: 3 tunnels and links of one place under 250 m apart, 0 tunnels under 32 m behind another of their road, the nearest 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m, the tightest bend 125 m
+29 tunnels 3 in 3 roads, 0.2 km; long p10 45 median 45 p90 45, least 44.8 most 155.4 m; 0 under 30 m; on one road at most 1 of them, 155 m
+30 seed 29: a road's middle comes within 370 m of a place not its own; metres of tunnel in a place's underground 0, the least left 142 m
+25 seed 29: 3 tunnels, 241 m; 0 of 65702 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 6461, the worst 0.3 %; too steep along 0, the worst by -0.66 %
+27 cover: under 4 m 0 of 4557, the least 6.55 m
+24 seed 29: of 32 main roads 30 asphalt all along, 0 some road, 2 broken
+seed 29 -1,-2 to [-1, -1]: link ([-3, -4], [-2, -4]) sizes 1 0
+    asphalt: 17 m over the land, 71 m from its place
+    gravel: 17 m over the land, 71 m from its place
+    dirt: 16 m over the land, 71 m from its place
+seed 29 -1,-2 to [-1, -1]: link ([-2, -4], [-1, -4]) sizes 0 0
+    asphalt: 22 m deep and no mouth within 64 m
+    gravel: 20 m deep and no mouth within 64 m
+    dirt: 17 m deep and no mouth within 64 m
+seed 29 -1,1 to [0, 1]: link ([-1, 5], [0, 5]) sizes 2 1
+    asphalt: 16 m over the land, 60 m from its place
+    gravel: 16 m over the land, 60 m from its place
+    dirt: 16 m over the land, 60 m from its place
+complete
+== seed 30, 16 by 16 squares (16.384 km a side)
+1 agreement: roads other 0 of 57, nodes other 0 of 20, border nodes other 0 of 600
+2 joined: 1 nets, off the largest 0 of 144 places, 0 of 80 settled
+2 joined after refusals: 1 nets, off the largest 0 of 144 places, 0 of 80 settled
+3 corridors: 0 pairs overlap (their roads' middles come within 2e308 m) of 398 roads; 837 pairs share a place, the narrowest angle 61.5 deg
+  asphalt: 151 roads, 143 km, 0.53 km a square km, worst cut or fill median 3.8 p90 9.1 m
+  gravel: 69 roads, 66 km, 0.24 km a square km, worst cut or fill median 4.2 p90 9.5 m
+  dirt: 165 roads, 164 km, 0.61 km a square km, worst cut or fill median 5.6 p90 10.0 m
+  refused 13 of 398; main 157, of them not asphalt 6; longest link 1699 m of at most 2443
+  places by how many links: [0, 1, 47, 137, 70, 1, 0, 0]
+4 slope: 0 of 94355 stretches of 8 m over their road's limit, the worst by 0.0 %
+8 cross-fall: over 6 % at 0 of 85500; median 0.0 %, p99 0.5 %
+  tightest bend 122 m, p99 127 m
+5 ride: asphalt at 20 m/s median 0.06 p90 0.08 worst 0.11 g; a quarter faster 0.09 0.13 0.17
+5 ride: gravel at 15 m/s median 0.04 p90 0.06 worst 0.07 g; a quarter faster 0.06 0.09 0.12
+5 ride: dirt at 10 m/s median 0.03 p90 0.04 worst 0.05 g; a quarter faster 0.04 0.06 0.08
+  a main road's bend left in a place it passes: median 10, p90 42, worst 111 deg, over 64 places
+6 seams: steepest rise between nodes 2.28 at [12596, -5204] m; of the bare land 2.28
+7 farmland: 38 % of the land, lean median 3 p90 8 deg; 6 steepest rise between nodes on squares' borders 0.54, elsewhere 0.65
+7 wooded hills: 29 % of the land, lean median 8 p90 18 deg; 6 steepest rise between nodes on squares' borders 0.70, elsewhere 1.17
+7 gullies: 13 % of the land, lean median 13 p90 26 deg; 6 steepest rise between nodes on squares' borders 0.94, elsewhere 1.57
+7 crags: 15 % of the land, lean median 13 p90 25 deg; 6 steepest rise between nodes on squares' borders 1.03, elsewhere 1.46
+7 mountains: 5 % of the land, lean median 22 p90 38 deg; 6 steepest rise between nodes on squares' borders 0.98, elsewhere 1.77
+7 within 500 m of a village or town: lean median 3.8 p90 13.1 deg
+== second round, seed 30, 16 by 16 squares
+11 grade: 10223 of 1653148 facets of 385 accepted roads over their limit, the worst by 0.86 %; 0 over what is allowed on top
+12 cross-fall: 0 of 1653148 facets over 6 %, the worst 1.03 % at [-3820.0, -4622.0, 0.1]; facets two roads share: 35080, bad 0
+26 floor facets: 1176 with a corner in a tunnel, 91 of them across a mouth, all in 11, 12 and 18; 0 not straight in the field
+13 earthworks: 0 of 475153 tread nodes over their road's cut and 2.7 m, 1 over its cut, the deepest 20.0 m, the highest fill 16.2 m; over 18.7 m at most 6.9 m from a mouth; on places' ground 38916, the deepest 1.2 m
+14 treads: 0 nodes on a tread cut by something lesser; 20952 nodes on two roads' level ground, 0 over 0.25 m apart, the worst 0.00 m, 0 m from the place
+18 on treads 0 facets over 50 deg; within 24 m of a tread 264 of 1118316 over 50 deg, 1993 without roads
+15 cut-off: roads 0 of 3796 nodes other, by 0.00 m at most; places 0 of 2048, by 0.00 m
+16 x borders: 0 of 3000 nodes other
+16 z borders: 0 of 3000 nodes other
+16 corners: 0 of 3000 nodes other
+17 town pairs: 32 asked for, 0 with no way in the window, 27 asphalt all along, 1 some road all along, 4 broken
+17 the same pairs one can drive between by some road: 32 of 32, the way 1.34 times the straight line at the median; of 4 without a whole main road 4
+18 towns: 0 of 16 shut on more than half of 16 straight ways in, 0 of 256 ways shut; 0 of 418597 pad facets over 50 deg; pad's deepest cut or fill median 5.2 p90 7.8 most 11.6 m
+18 villages: 0 of 36 shut on more than half of 16 straight ways in, 4 of 576 ways shut; 0 of 184088 pad facets over 50 deg; pad's deepest cut or fill median 3.3 p90 9.7 most 18.6 m
+18 farms: 2 of 85 shut on more than half of 16 straight ways in, 52 of 1360 ways shut; 0 of 83672 pad facets over 50 deg; pad's deepest cut or fill median 2.3 p90 5.3 most 9.8 m
+18 farmland: facets over 50 deg 0.00 %; straight walks of 100 m stopped 0 of 2303
+18 wooded hills: facets over 50 deg 0.01 %; straight walks of 100 m stopped 14 of 1765
+18 gullies: facets over 50 deg 0.58 %; straight walks of 100 m stopped 115 of 750
+18 crags: facets over 50 deg 0.74 %; straight walks of 100 m stopped 161 of 870
+18 mountains: facets over 50 deg 3.77 %; straight walks of 100 m stopped 122 of 312
+18 within 32 m of another kind: facets over 50 deg 0.13 %; straight walks of 100 m stopped 0 of 0
+Q1 places with something: 0.51 a square km; to the next one median 959 p90 1327 m; from anywhere median 583 p90 1036 m
+31 seed 30: 1272 lone buildings, 19.0 on a square km outside places (farmland 19.6, wooded hills 19.3, gullies 16.3, crags 18.1, mountains 11.3); kinds [376, 329, 145, 422]
+32 the ground before the door off the floor by 0.25 m at most; 33 voxels on a road, a place or by a mouth 0
+30b seed 30: from a tunnel's middle at least 83.2 m to another link's corridor (79 wanted), 40.1 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 4
+   met in it: 6 tunnels and links of one place under 250 m apart, 1 tunnels under 32 m behind another of their road, the nearest 16.4 m, the tightest bend 124 m
+29 tunnels 5 in 4 roads, 0.3 km; long p10 37 median 56 p90 70, least 37.3 most 85.0 m; 0 under 30 m; on one road at most 2 of them, 155 m
+30 seed 30: a road's middle comes within 353 m of a place not its own; metres of tunnel in a place's underground 0, the least left 40 m
+25 seed 30: 5 tunnels, 289 m; 0 of 54740 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 4913, the worst 0.5 %; too steep along 0, the worst by -1.36 %
+27 cover: under 4 m 0 of 5229, the least 6.70 m
+24 seed 30: of 32 main roads 27 asphalt all along, 1 some road, 4 broken
+seed 30 1,-2 to [2, -2]: link ([9, -7], [9, -6]) sizes 0 0
+    asphalt: 41 m deep but no bore: off its places false, over it 39 m, 194 m from its place
+    gravel: 33 m deep but no bore: off its places false, over it 31 m, 194 m from its place
+    dirt: 21 m deep and no mouth within 64 m
+seed 30 -1,0 to [-1, 1]: link ([-2, 1], [-2, 2]) sizes 0 2
+    asphalt: 16 m over the land, 217 m from its place
+    gravel: 16 m over the land, 225 m from its place
+    dirt: 17 m over the land, 190 m from its place
+seed 30 1,0 to [1, 1]: link ([5, 6], [6, 6]) sizes 1 0
+    asphalt: 16 m over the land, 498 m from its place
+    gravel: 120 m are no tunnel, or its rock too thin at 5 nodes
+    dirt: 24 m deep but no bore: off its places false, over it 20 m, 117 m from its place
+seed 30 1,1 to [2, 1]: link ([5, 6], [6, 6]) sizes 1 0
+    asphalt: 16 m over the land, 498 m from its place
+    gravel: 120 m are no tunnel, or its rock too thin at 5 nodes
+    dirt: 24 m deep but no bore: off its places false, over it 20 m, 117 m from its place
+complete
+== seed 31, 16 by 16 squares (16.384 km a side)
+1 agreement: roads other 0 of 56, nodes other 0 of 20, border nodes other 0 of 600
+2 joined: 1 nets, off the largest 0 of 144 places, 0 of 74 settled
+2 joined after refusals: 2 nets, off the largest 1 of 144 places, 0 of 74 settled
+3 corridors: 0 pairs overlap (their roads' middles come within 2e308 m) of 388 roads; 786 pairs share a place, the narrowest angle 61.5 deg
+  asphalt: 150 roads, 138 km, 0.52 km a square km, worst cut or fill median 3.7 p90 9.8 m
+  gravel: 69 roads, 66 km, 0.25 km a square km, worst cut or fill median 4.5 p90 10.1 m
+  dirt: 158 roads, 161 km, 0.60 km a square km, worst cut or fill median 5.0 p90 9.7 m
+  refused 11 of 388; main 156, of them not asphalt 6; longest link 1712 m of at most 2443
+  places by how many links: [0, 0, 46, 152, 57, 1, 0, 0]
+4 slope: 0 of 92612 stretches of 8 m over their road's limit, the worst by 0.0 %
+8 cross-fall: over 6 % at 0 of 83941; median 0.0 %, p99 0.4 %
+  tightest bend 122 m, p99 127 m
+5 ride: asphalt at 20 m/s median 0.06 p90 0.08 worst 0.12 g; a quarter faster 0.09 0.13 0.20
+5 ride: gravel at 15 m/s median 0.04 p90 0.06 worst 0.08 g; a quarter faster 0.07 0.09 0.12
+5 ride: dirt at 10 m/s median 0.03 p90 0.04 worst 0.05 g; a quarter faster 0.04 0.06 0.08
+  a main road's bend left in a place it passes: median 8, p90 28, worst 51 deg, over 75 places
+6 seams: steepest rise between nodes 5.80 at [438, 3784] m; of the bare land 2.52
+7 farmland: 39 % of the land, lean median 3 p90 8 deg; 6 steepest rise between nodes on squares' borders 0.49, elsewhere 0.75
+7 wooded hills: 31 % of the land, lean median 8 p90 18 deg; 6 steepest rise between nodes on squares' borders 0.67, elsewhere 1.36
+7 gullies: 13 % of the land, lean median 13 p90 26 deg; 6 steepest rise between nodes on squares' borders 0.91, elsewhere 1.58
+7 crags: 13 % of the land, lean median 13 p90 25 deg; 6 steepest rise between nodes on squares' borders 1.04, elsewhere 1.51
+7 mountains: 4 % of the land, lean median 22 p90 37 deg; 6 steepest rise between nodes on squares' borders 1.00, elsewhere 1.91
+7 within 500 m of a village or town: lean median 3.7 p90 10.7 deg
+== second round, seed 31, 16 by 16 squares
+11 grade: 8639 of 1620921 facets of 377 accepted roads over their limit, the worst by 0.86 %; 0 over what is allowed on top
+12 cross-fall: 0 of 1620921 facets over 6 %, the worst 0.80 % at [-1586.0, -6346.0, 0.2]; facets two roads share: 35107, bad 0
+26 floor facets: 1800 with a corner in a tunnel, 70 of them across a mouth, all in 11, 12 and 18; 0 not straight in the field
+13 earthworks: 0 of 464636 tread nodes over their road's cut and 2.7 m, 1 over its cut, the deepest 19.2 m, the highest fill 16.1 m; over 18.7 m at most 16.8 m from a mouth; on places' ground 39106, the deepest 1.2 m
+14 treads: 0 nodes on a tread cut by something lesser; 20923 nodes on two roads' level ground, 0 over 0.25 m apart, the worst 0.00 m, 0 m from the place
+18 on treads 0 facets over 50 deg; within 24 m of a tread 249 of 1096572 over 50 deg, 1771 without roads
+15 cut-off: roads 0 of 3733 nodes other, by 0.00 m at most; places 0 of 2048, by 0.00 m
+16 x borders: 0 of 3000 nodes other
+16 z borders: 0 of 3000 nodes other
+16 corners: 0 of 3000 nodes other
+17 town pairs: 32 asked for, 0 with no way in the window, 28 asphalt all along, 3 some road all along, 1 broken
+17 the same pairs one can drive between by some road: 32 of 32, the way 1.31 times the straight line at the median; of 1 without a whole main road 1
+18 towns: 0 of 16 shut on more than half of 16 straight ways in, 0 of 256 ways shut; 0 of 418752 pad facets over 50 deg; pad's deepest cut or fill median 5.2 p90 8.9 most 14.7 m
+18 villages: 0 of 39 shut on more than half of 16 straight ways in, 0 of 624 ways shut; 0 of 199398 pad facets over 50 deg; pad's deepest cut or fill median 2.8 p90 7.2 most 12.1 m
+18 farms: 0 of 70 shut on more than half of 16 straight ways in, 20 of 1120 ways shut; 0 of 68950 pad facets over 50 deg; pad's deepest cut or fill median 2.6 p90 4.9 most 9.5 m
+18 farmland: facets over 50 deg 0.00 %; straight walks of 100 m stopped 0 of 2400
+18 wooded hills: facets over 50 deg 0.01 %; straight walks of 100 m stopped 4 of 1885
+18 gullies: facets over 50 deg 0.58 %; straight walks of 100 m stopped 115 of 707
+18 crags: facets over 50 deg 0.50 %; straight walks of 100 m stopped 133 of 755
+18 mountains: facets over 50 deg 4.11 %; straight walks of 100 m stopped 92 of 253
+18 within 32 m of another kind: facets over 50 deg 0.09 %; straight walks of 100 m stopped 0 of 0
+Q1 places with something: 0.47 a square km; to the next one median 1021 p90 1274 m; from anywhere median 622 p90 1108 m
+31 seed 31: 1259 lone buildings, 18.9 on a square km outside places (farmland 19.7, wooded hills 19.4, gullies 12.8, crags 17.9, mountains 15.5); kinds [377, 273, 119, 490]
+32 the ground before the door off the floor by 0.25 m at most; 33 voxels on a road, a place or by a mouth 0
+30b seed 31: from a tunnel's middle at least 85.8 m to another link's corridor (79 wanted), 144.5 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 4
+   met in it: 9 tunnels and links of one place under 250 m apart, 0 tunnels under 32 m behind another of their road, the nearest 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m, the tightest bend 128 m
+29 tunnels 4 in 4 roads, 0.4 km; long p10 54 median 78 p90 129, least 54.2 most 178.5 m; 0 under 30 m; on one road at most 1 of them, 178 m
+30 seed 31: a road's middle comes within 359 m of a place not its own; metres of tunnel in a place's underground 0, the least left 145 m
+25 seed 31: 4 tunnels, 407 m; 0 of 77329 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 8083, the worst 0.3 %; too steep along 0, the worst by -0.82 %
+27 cover: under 4 m 0 of 7917, the least 6.70 m
+24 seed 31: of 32 main roads 28 asphalt all along, 3 some road, 1 broken
+seed 31 0,1 to [0, 2]: link ([3, 9], [3, 10]) sizes 0 1
+    asphalt: places 109 m apart in height over 1130 m, it may climb 93
+    asphalt: places 109 m apart in height over 1130 m, it may climb 93
+    gravel: 16 m over the land, 32 m from its place
+    dirt: 16 m over the land, 32 m from its place
+seed 31 0,1 to [0, 2]: link ([4, 8], [4, 9]) sizes 0 1
+    asphalt: 16 m over the land, 280 m from its place
+    gravel: 16 m over the land, 180 m from its place
+    dirt: 16 m over the land, 112 m from its place
+complete
+== seed 32, 16 by 16 squares (16.384 km a side)
+1 agreement: roads other 0 of 59, nodes other 0 of 20, border nodes other 0 of 600
+2 joined: 1 nets, off the largest 0 of 144 places, 0 of 91 settled
+2 joined after refusals: 2 nets, off the largest 1 of 144 places, 0 of 91 settled
+3 corridors: 0 pairs overlap (their roads' middles come within 2e308 m) of 408 roads; 884 pairs share a place, the narrowest angle 64.2 deg
+  asphalt: 155 roads, 142 km, 0.53 km a square km, worst cut or fill median 4.4 p90 11.6 m
+  gravel: 78 roads, 79 km, 0.29 km a square km, worst cut or fill median 4.7 p90 10.1 m
+  dirt: 163 roads, 166 km, 0.62 km a square km, worst cut or fill median 5.4 p90 11.8 m
+  refused 12 of 408; main 161, of them not asphalt 6; longest link 1711 m of at most 2443
+  places by how many links: [0, 0, 35, 140, 80, 1, 0, 0]
+4 slope: 0 of 97966 stretches of 8 m over their road's limit, the worst by 0.0 %
+8 cross-fall: over 6 % at 0 of 88858; median 0.0 %, p99 0.5 %
+  tightest bend 119 m, p99 127 m
+5 ride: asphalt at 20 m/s median 0.06 p90 0.08 worst 0.10 g; a quarter faster 0.09 0.13 0.16
+5 ride: gravel at 15 m/s median 0.04 p90 0.06 worst 0.07 g; a quarter faster 0.07 0.09 0.11
+5 ride: dirt at 10 m/s median 0.03 p90 0.04 worst 0.05 g; a quarter faster 0.04 0.06 0.08
+  a main road's bend left in a place it passes: median 8, p90 38, worst 59 deg, over 74 places
+6 seams: steepest rise between nodes 4.45 at [6474, -5204] m; of the bare land 1.98
+7 farmland: 36 % of the land, lean median 3 p90 8 deg; 6 steepest rise between nodes on squares' borders 0.55, elsewhere 0.79
+7 wooded hills: 28 % of the land, lean median 9 p90 18 deg; 6 steepest rise between nodes on squares' borders 0.89, elsewhere 1.44
+7 gullies: 17 % of the land, lean median 13 p90 25 deg; 6 steepest rise between nodes on squares' borders 1.03, elsewhere 1.42
+7 crags: 12 % of the land, lean median 14 p90 25 deg; 6 steepest rise between nodes on squares' borders 1.19, elsewhere 1.36
+7 mountains: 6 % of the land, lean median 23 p90 39 deg; 6 steepest rise between nodes on squares' borders 0.92, elsewhere 1.89
+7 within 500 m of a village or town: lean median 4.4 p90 13.3 deg
+== second round, seed 32, 16 by 16 squares
+11 grade: 14733 of 1713381 facets of 396 accepted roads over their limit, the worst by 0.94 %; 0 over what is allowed on top
+12 cross-fall: 0 of 1713381 facets over 6 %, the worst 1.08 % at [-6962.0, -1332.0, 0.9]; facets two roads share: 36712, bad 0
+26 floor facets: 3986 with a corner in a tunnel, 205 of them across a mouth, all in 11, 12 and 18; 0 not straight in the field
+13 earthworks: 0 of 487567 tread nodes over their road's cut and 2.7 m, 0 over its cut, the deepest 23.9 m, the highest fill 15.1 m; over 18.7 m at most 50.9 m from a mouth; on places' ground 43845, the deepest 1.2 m
+14 treads: 0 nodes on a tread cut by something lesser; 21959 nodes on two roads' level ground, 0 over 0.25 m apart, the worst 0.00 m, 0 m from the place
+18 on treads 0 facets over 50 deg; within 24 m of a tread 430 of 1158468 over 50 deg, 3109 without roads
+15 cut-off: roads 0 of 3902 nodes other, by 0.00 m at most; places 0 of 2048, by 0.00 m
+16 x borders: 0 of 3000 nodes other
+16 z borders: 0 of 3000 nodes other
+16 corners: 0 of 3000 nodes other
+17 town pairs: 32 asked for, 0 with no way in the window, 27 asphalt all along, 4 some road all along, 1 broken
+17 the same pairs one can drive between by some road: 32 of 32, the way 1.22 times the straight line at the median; of 1 without a whole main road 1
+18 towns: 0 of 16 shut on more than half of 16 straight ways in, 0 of 256 ways shut; 0 of 418705 pad facets over 50 deg; pad's deepest cut or fill median 5.3 p90 8.9 most 19.1 m
+18 villages: 0 of 45 shut on more than half of 16 straight ways in, 1 of 720 ways shut; 0 of 230092 pad facets over 50 deg; pad's deepest cut or fill median 4.1 p90 9.0 most 12.1 m
+18 farms: 1 of 93 shut on more than half of 16 straight ways in, 38 of 1488 ways shut; 0 of 91505 pad facets over 50 deg; pad's deepest cut or fill median 1.9 p90 6.0 most 9.8 m
+18 farmland: facets over 50 deg 0.00 %; straight walks of 100 m stopped 0 of 2151
+18 wooded hills: facets over 50 deg 0.03 %; straight walks of 100 m stopped 14 of 1738
+18 gullies: facets over 50 deg 0.51 %; straight walks of 100 m stopped 144 of 1038
+18 crags: facets over 50 deg 1.02 %; straight walks of 100 m stopped 131 of 678
+18 mountains: facets over 50 deg 5.84 %; straight walks of 100 m stopped 162 of 395
+18 within 32 m of another kind: facets over 50 deg 0.19 %; straight walks of 100 m stopped 0 of 0
+Q1 places with something: 0.57 a square km; to the next one median 831 p90 1271 m; from anywhere median 550 p90 1006 m
+31 seed 32: 1277 lone buildings, 19.1 on a square km outside places (farmland 18.7, wooded hills 20.0, gullies 19.8, crags 18.8, mountains 11.5); kinds [388, 298, 153, 438]
+32 the ground before the door off the floor by 0.25 m at most; 33 voxels on a road, a place or by a mouth 0
+30b seed 32: from a tunnel's middle at least 85.1 m to another link's corridor (79 wanted), 22.1 m to a place's reserve (15), 920.7 m to another road's tunnel (30); other when asked again 0 of 9
+   met in it: 13 tunnels and links of one place under 250 m apart, 1 tunnels under 32 m behind another of their road, the nearest 31.8 m, the tightest bend 124 m
+29 tunnels 10 in 9 roads, 0.9 km; long p10 12 median 98 p90 149, least 12.2 most 168.1 m; 2 under 30 m; on one road at most 2 of them, 168 m
+30 seed 32: a road's middle comes within 398 m of a place not its own; metres of tunnel in a place's underground 0, the least left 22 m
+25 seed 32: 10 tunnels, 887 m; 0 of 176127 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 17391, the worst 0.5 %; too steep along 0, the worst by -0.73 %
+27 cover: under 4 m 0 of 16989, the least 6.95 m
+24 seed 32: of 32 main roads 27 asphalt all along, 4 some road, 1 broken
+seed 32 1,0 to [2, 0]: link ([8, 2], [9, 2]) sizes 0 0
+    asphalt: 16 m over the land, 46 m from its place
+    gravel: 18 m over the land, 50 m from its place
+    dirt: 16 m over the land, 50 m from its place
+complete
+== seed 33, 16 by 16 squares (16.384 km a side)
+1 agreement: roads other 0 of 58, nodes other 0 of 20, border nodes other 0 of 600
+2 joined: 1 nets, off the largest 0 of 144 places, 0 of 77 settled
+2 joined after refusals: 1 nets, off the largest 0 of 144 places, 0 of 77 settled
+3 corridors: 0 pairs overlap (their roads' middles come within 2e308 m) of 400 roads; 852 pairs share a place, the narrowest angle 62.1 deg
+  asphalt: 150 roads, 143 km, 0.53 km a square km, worst cut or fill median 3.8 p90 9.7 m
+  gravel: 86 roads, 82 km, 0.30 km a square km, worst cut or fill median 4.0 p90 8.6 m
+  dirt: 154 roads, 156 km, 0.58 km a square km, worst cut or fill median 5.0 p90 10.4 m
+  refused 10 of 400; main 156, of them not asphalt 6; longest link 1666 m of at most 2443
+  places by how many links: [0, 2, 33, 151, 69, 1, 0, 0]
+4 slope: 0 of 96438 stretches of 8 m over their road's limit, the worst by 0.0 %
+8 cross-fall: over 6 % at 0 of 87468; median 0.0 %, p99 0.5 %
+  tightest bend 122 m, p99 126 m
+5 ride: asphalt at 20 m/s median 0.06 p90 0.08 worst 0.11 g; a quarter faster 0.10 0.13 0.18
+5 ride: gravel at 15 m/s median 0.04 p90 0.06 worst 0.07 g; a quarter faster 0.06 0.09 0.11
+5 ride: dirt at 10 m/s median 0.03 p90 0.04 worst 0.04 g; a quarter faster 0.04 0.06 0.07
+  a main road's bend left in a place it passes: median 9, p90 42, worst 86 deg, over 76 places
+6 seams: steepest rise between nodes 2.04 at [-5604, -1300] m; of the bare land 1.94
+7 farmland: 37 % of the land, lean median 3 p90 9 deg; 6 steepest rise between nodes on squares' borders 0.67, elsewhere 0.80
+7 wooded hills: 30 % of the land, lean median 9 p90 19 deg; 6 steepest rise between nodes on squares' borders 0.81, elsewhere 1.18
+7 gullies: 13 % of the land, lean median 13 p90 26 deg; 6 steepest rise between nodes on squares' borders 1.12, elsewhere 1.45
+7 crags: 15 % of the land, lean median 14 p90 25 deg; 6 steepest rise between nodes on squares' borders 1.15, elsewhere 1.46
+7 mountains: 5 % of the land, lean median 22 p90 38 deg; 6 steepest rise between nodes on squares' borders 0.96, elsewhere 1.81
+7 within 500 m of a village or town: lean median 4.3 p90 13.4 deg
+== second round, seed 33, 16 by 16 squares
+11 grade: 12109 of 1693542 facets of 390 accepted roads over their limit, the worst by 0.82 %; 0 over what is allowed on top
+12 cross-fall: 0 of 1693542 facets over 6 %, the worst 0.88 % at [3528.0, -7804.0, 0.1]; facets two roads share: 36074, bad 0
+26 floor facets: 1202 with a corner in a tunnel, 72 of them across a mouth, all in 11, 12 and 18; 0 not straight in the field
+13 earthworks: 0 of 485955 tread nodes over their road's cut and 2.7 m, 2 over its cut, the deepest 19.6 m, the highest fill 16.4 m; over 18.7 m at most 2.7 m from a mouth; on places' ground 42301, the deepest 1.2 m
+14 treads: 0 nodes on a tread cut by something lesser; 21551 nodes on two roads' level ground, 0 over 0.25 m apart, the worst 0.00 m, 0 m from the place
+18 on treads 0 facets over 50 deg; within 24 m of a tread 309 of 1142760 over 50 deg, 2304 without roads
+15 cut-off: roads 0 of 3850 nodes other, by 0.00 m at most; places 0 of 2048, by 0.00 m
+16 x borders: 0 of 3000 nodes other
+16 z borders: 0 of 3000 nodes other
+16 corners: 0 of 3000 nodes other
+17 town pairs: 32 asked for, 0 with no way in the window, 29 asphalt all along, 0 some road all along, 3 broken
+17 the same pairs one can drive between by some road: 32 of 32, the way 1.32 times the straight line at the median; of 3 without a whole main road 3
+18 towns: 0 of 16 shut on more than half of 16 straight ways in, 0 of 256 ways shut; 0 of 418769 pad facets over 50 deg; pad's deepest cut or fill median 4.4 p90 7.3 most 31.0 m
+18 villages: 0 of 48 shut on more than half of 16 straight ways in, 2 of 768 ways shut; 0 of 245482 pad facets over 50 deg; pad's deepest cut or fill median 3.7 p90 9.2 most 19.2 m
+18 farms: 0 of 80 shut on more than half of 16 straight ways in, 25 of 1280 ways shut; 0 of 78799 pad facets over 50 deg; pad's deepest cut or fill median 1.7 p90 5.0 most 9.9 m
+18 farmland: facets over 50 deg 0.00 %; straight walks of 100 m stopped 0 of 2216
+18 wooded hills: facets over 50 deg 0.02 %; straight walks of 100 m stopped 9 of 1837
+18 gullies: facets over 50 deg 0.60 %; straight walks of 100 m stopped 111 of 731
+18 crags: facets over 50 deg 1.07 %; straight walks of 100 m stopped 163 of 932
+18 mountains: facets over 50 deg 4.61 %; straight walks of 100 m stopped 118 of 284
+18 within 32 m of another kind: facets over 50 deg 0.27 %; straight walks of 100 m stopped 0 of 0
+Q1 places with something: 0.54 a square km; to the next one median 927 p90 1224 m; from anywhere median 568 p90 1043 m
+31 seed 33: 1232 lone buildings, 18.5 on a square km outside places (farmland 18.8, wooded hills 20.1, gullies 16.1, crags 18.0, mountains 11.9); kinds [371, 284, 134, 443]
+32 the ground before the door off the floor by 0.25 m at most; 33 voxels on a road, a place or by a mouth 0
+30b seed 33: from a tunnel's middle at least 85.9 m to another link's corridor (79 wanted), 196.4 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 3
+   met in it: 6 tunnels and links of one place under 250 m apart, 0 tunnels under 32 m behind another of their road, the nearest 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m, the tightest bend 124 m
+29 tunnels 3 in 3 roads, 0.2 km; long p10 17 median 36 p90 36, least 16.7 most 174.8 m; 1 under 30 m; on one road at most 1 of them, 175 m
+30 seed 33: a road's middle comes within 351 m of a place not its own; metres of tunnel in a place's underground 0, the least left 196 m
+25 seed 33: 3 tunnels, 225 m; 0 of 63210 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 6105, the worst 0.4 %; too steep along 0, the worst by -0.67 %
+27 cover: under 4 m 0 of 4221, the least 7.55 m
+24 seed 33: of 32 main roads 29 asphalt all along, 0 some road, 3 broken
+seed 33 -2,-2 to [-2, -1]: link ([-7, -4], [-7, -3]) sizes 1 0
+    asphalt: 17 m over the land, 59 m from its place
+    gravel: 17 m over the land, 55 m from its place
+    dirt: 17 m over the land, 51 m from its place
+seed 33 -1,-2 to [-1, -1]: link ([-2, -3], [-2, -2]) sizes 1 1
+    asphalt: 18 m over the land, 59 m from its place
+    gravel: 18 m over the land, 59 m from its place
+    dirt: 17 m over the land, 59 m from its place
+seed 33 0,-2 to [1, -2]: link ([1, -5], [1, -4]) sizes 3 0
+    asphalt: 24 m deep but no bore: off its places false, over it 12 m, 162 m from its place
+    gravel: 24 m deep but no bore: off its places false, over it 17 m, 170 m from its place
+    dirt: 8 m are no tunnel, or its rock too thin at 0 nodes
+complete
+== seed 34, 16 by 16 squares (16.384 km a side)
+1 agreement: roads other 0 of 57, nodes other 0 of 20, border nodes other 0 of 600
+2 joined: 1 nets, off the largest 0 of 144 places, 0 of 74 settled
+2 joined after refusals: 1 nets, off the largest 0 of 144 places, 0 of 74 settled
+3 corridors: 0 pairs overlap (their roads' middles come within 2e308 m) of 397 roads; 834 pairs share a place, the narrowest angle 60.2 deg
+  asphalt: 146 roads, 138 km, 0.52 km a square km, worst cut or fill median 3.6 p90 10.5 m
+  gravel: 84 roads, 79 km, 0.29 km a square km, worst cut or fill median 4.6 p90 11.2 m
+  dirt: 154 roads, 155 km, 0.58 km a square km, worst cut or fill median 5.3 p90 12.6 m
+  refused 13 of 397; main 160, of them not asphalt 14; longest link 1700 m of at most 2443
+  places by how many links: [0, 1, 37, 154, 63, 1, 0, 0]
+4 slope: 0 of 94215 stretches of 8 m over their road's limit, the worst by 0.0 %
+8 cross-fall: over 6 % at 0 of 85383; median 0.0 %, p99 0.5 %
+  tightest bend 122 m, p99 127 m
+5 ride: asphalt at 20 m/s median 0.06 p90 0.08 worst 0.10 g; a quarter faster 0.09 0.13 0.16
+5 ride: gravel at 15 m/s median 0.04 p90 0.05 worst 0.07 g; a quarter faster 0.06 0.09 0.11
+5 ride: dirt at 10 m/s median 0.03 p90 0.04 worst 0.05 g; a quarter faster 0.04 0.06 0.07
+  a main road's bend left in a place it passes: median 9, p90 31, worst 48 deg, over 65 places
+6 seams: steepest rise between nodes 2.32 at [-4780, -1134] m; of the bare land 2.32
+7 farmland: 36 % of the land, lean median 3 p90 8 deg; 6 steepest rise between nodes on squares' borders 0.48, elsewhere 0.77
+7 wooded hills: 29 % of the land, lean median 8 p90 18 deg; 6 steepest rise between nodes on squares' borders 0.93, elsewhere 1.27
+7 gullies: 14 % of the land, lean median 14 p90 26 deg; 6 steepest rise between nodes on squares' borders 1.03, elsewhere 1.47
+7 crags: 12 % of the land, lean median 14 p90 26 deg; 6 steepest rise between nodes on squares' borders 1.07, elsewhere 1.46
+7 mountains: 8 % of the land, lean median 23 p90 40 deg; 6 steepest rise between nodes on squares' borders 0.92, elsewhere 1.96
+7 within 500 m of a village or town: lean median 4.1 p90 12.6 deg
+== second round, seed 34, 16 by 16 squares
+11 grade: 12819 of 1653579 facets of 384 accepted roads over their limit, the worst by 0.91 %; 0 over what is allowed on top
+12 cross-fall: 0 of 1653579 facets over 6 %, the worst 1.09 % at [1926.0, -4816.0, 0.1]; facets two roads share: 35669, bad 0
+26 floor facets: 2642 with a corner in a tunnel, 142 of them across a mouth, all in 11, 12 and 18; 0 not straight in the field
+13 earthworks: 0 of 471987 tread nodes over their road's cut and 2.7 m, 0 over its cut, the deepest 22.3 m, the highest fill 16.0 m; over 18.7 m at most 42.5 m from a mouth; on places' ground 41787, the deepest 1.2 m
+14 treads: 0 nodes on a tread cut by something lesser; 21272 nodes on two roads' level ground, 0 over 0.25 m apart, the worst 0.00 m, 0 m from the place
+18 on treads 0 facets over 50 deg; within 24 m of a tread 485 of 1115076 over 50 deg, 3511 without roads
+15 cut-off: roads 0 of 3799 nodes other, by 0.00 m at most; places 0 of 2048, by 0.00 m
+16 x borders: 0 of 3000 nodes other
+16 z borders: 0 of 3000 nodes other
+16 corners: 0 of 3000 nodes other
+17 town pairs: 32 asked for, 0 with no way in the window, 25 asphalt all along, 5 some road all along, 2 broken
+17 the same pairs one can drive between by some road: 32 of 32, the way 1.31 times the straight line at the median; of 2 without a whole main road 2
+18 towns: 0 of 16 shut on more than half of 16 straight ways in, 0 of 256 ways shut; 0 of 418929 pad facets over 50 deg; pad's deepest cut or fill median 5.6 p90 9.5 most 12.8 m
+18 villages: 0 of 50 shut on more than half of 16 straight ways in, 9 of 800 ways shut; 0 of 255680 pad facets over 50 deg; pad's deepest cut or fill median 3.4 p90 8.3 most 14.7 m
+18 farms: 1 of 67 shut on more than half of 16 straight ways in, 50 of 1072 ways shut; 0 of 65930 pad facets over 50 deg; pad's deepest cut or fill median 2.5 p90 5.4 most 9.1 m
+18 farmland: facets over 50 deg 0.00 %; straight walks of 100 m stopped 0 of 2139
+18 wooded hills: facets over 50 deg 0.06 %; straight walks of 100 m stopped 17 of 1788
+18 gullies: facets over 50 deg 0.74 %; straight walks of 100 m stopped 153 of 827
+18 crags: facets over 50 deg 0.71 %; straight walks of 100 m stopped 149 of 729
+18 mountains: facets over 50 deg 5.24 %; straight walks of 100 m stopped 219 of 517
+18 within 32 m of another kind: facets over 50 deg 0.29 %; straight walks of 100 m stopped 0 of 0
+Q1 places with something: 0.50 a square km; to the next one median 924 p90 1265 m; from anywhere median 610 p90 1110 m
+31 seed 34: 1187 lone buildings, 17.8 on a square km outside places (farmland 18.9, wooded hills 19.4, gullies 16.6, crags 16.9, mountains 10.7); kinds [331, 265, 149, 442]
+32 the ground before the door off the floor by 0.25 m at most; 33 voxels on a road, a place or by a mouth 0
+30b seed 34: from a tunnel's middle at least 82.3 m to another link's corridor (79 wanted), 19.7 m to a place's reserve (15), 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0 m to another road's tunnel (30); other when asked again 0 of 7
+   met in it: 14 tunnels and links of one place under 250 m apart, 1 tunnels under 32 m behind another of their road, the nearest 24.0 m, the tightest bend 123 m
+29 tunnels 8 in 7 roads, 0.6 km; long p10 22 median 40 p90 177, least 21.9 most 199.1 m; 2 under 30 m; on one road at most 2 of them, 199 m
+30 seed 34: a road's middle comes within 372 m of a place not its own; metres of tunnel in a place's underground 0, the least left 20 m
+25 seed 34: 8 tunnels, 598 m; 0 of 123508 points in the way, 0 of them within 4 m of a mouth
+26 floor: over 6 % across 0 of 11606, the worst 0.4 %; too steep along 0, the worst by -0.67 %
+27 cover: under 4 m 0 of 11256, the least 5.75 m
+24 seed 34: of 32 main roads 25 asphalt all along, 5 some road, 2 broken
+seed 34 0,-2 to [0, -1]: link ([1, -3], [1, -2]) sizes 0 1
+    asphalt: places 94 m apart in height over 908 m, it may climb 72
+    asphalt: places 94 m apart in height over 908 m, it may climb 72
+    gravel: 16 m over the land, 101 m from its place
+    dirt: 18 m over the land, 113 m from its place
+seed 34 0,0 to [0, 1]: link ([1, 5], [1, 6]) sizes 0 0
+    asphalt: too long, 779 m, or one too many
+    gravel: 16 m over the land, 248 m from its place
+    dirt: 16 m over the land, 244 m from its place
+complete

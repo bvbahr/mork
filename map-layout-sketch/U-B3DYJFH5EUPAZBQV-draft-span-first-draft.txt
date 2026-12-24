@@ -1,0 +1,4 @@
+seed 22: 554 places; 450 to 1350 m off the next 93.1 %; p10 508 median 787 p90 1125 m
+20 all 9936: inside 93.0 %, under 450 3.5 %, over 1350 3.5 %, over 1800 0.4 %; nearest 341 m
+21 thirds: 38.8 41.1 13.2 %; p10 530 p25 644 median 799 p75 973 p90 1142 m
+   farms 6385 villages 2399 towns 1152, crossroads 8496; towns apart at least 412 m; longest link 1752 m

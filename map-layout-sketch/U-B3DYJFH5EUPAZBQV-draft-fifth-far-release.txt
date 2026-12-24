@@ -1,0 +1,16 @@
+seed 5, up to 1024 voxels out, 3 tunnels: 6e7d0bee1de61ce1
+seed 5, up to 6140 voxels out, 6 tunnels: 76826e0faad4b849
+seed 5, up to 6148 voxels out, 8 tunnels: ef72f8d5156ffe41
+seed 5, up to 1048576 voxels out, 8 tunnels: 5d9a9360551fa596
+seed 5, up to 16777216 voxels out, 14 tunnels: 86147699c03beae4
+seed 5, up to 134217728 voxels out, 14 tunnels: e00cf6b57a4f8380
+seed 5, up to 1073737728 voxels out, 16 tunnels: b21ea39a6abf8a69
+seed 5, up to 1073741824 voxels out, 20 tunnels: 0a74bf37e546308d
+seed 6, up to 1024 voxels out, 0 tunnels: 8e205647087334a8
+seed 6, up to 6140 voxels out, 0 tunnels: d1d1caec402a1d13
+seed 6, up to 6148 voxels out, 0 tunnels: d4ebea2daf61c47c
+seed 6, up to 1048576 voxels out, 1 tunnels: 66053a4cbd7b6aa5
+seed 6, up to 16777216 voxels out, 1 tunnels: 3a758b8c4a0e49d3
+seed 6, up to 134217728 voxels out, 2 tunnels: fac593e64f688bf8
+seed 6, up to 1073737728 voxels out, 4 tunnels: a6d2a16a6bac9ef8
+seed 6, up to 1073741824 voxels out, 6 tunnels: 06b6be3a6c5db2cf
