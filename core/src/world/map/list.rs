@@ -3,6 +3,7 @@
 
 use std::cmp::Reverse;
 
+use super::lone::{LoneBuilding, MAX_LONE};
 use super::road::LinkRoad;
 use super::route::Routing;
 use super::tunnel::Tunnels;
@@ -38,7 +39,8 @@ impl ListPlace {
     }
 }
 
-/// All that shapes the ground of one square: the places round it and the roads near it.
+/// All that shapes the ground of one square, the places round it and the roads near it, and the lone
+/// buildings that stand in it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
     pub(super) square: Square,
@@ -48,7 +50,13 @@ pub struct List {
     /// two squares break a tie between equal banks alike.
     pub(super) roads: [LinkRoad; MAX_NEAR_LINKS],
     pub(super) road_count: usize,
+    /// In the order of their plots, row after row.
+    pub(super) lone: [LoneBuilding; MAX_LONE],
+    pub(super) lone_count: usize,
 }
+
+/// The most a list takes (task/map-squares).
+const _: () = assert!(size_of::<List>() <= 19_800);
 
 impl List {
     pub const fn new() -> Self {
@@ -58,6 +66,8 @@ impl List {
             place_count: 0,
             roads: [LinkRoad::NONE; MAX_NEAR_LINKS],
             road_count: 0,
+            lone: [LoneBuilding::NONE; MAX_LONE],
+            lone_count: 0,
         }
     }
 }
@@ -93,7 +103,12 @@ pub struct Counts {
     /// Lands read over the walls of bores, and under the cover's nodes.
     pub wall_lands: u32,
     pub cover_lands: u32,
-    /// Nodes of covers whose ground was worked out, and nodes looked at to find them.
+    /// Plots that asked for a lone building, and the lands read for them: one for each one's country, and
+    /// one for each node under its spots.
+    pub plots: u32,
+    pub lone_lands: u32,
+    /// Nodes of covers and under lone buildings whose ground was worked out, and nodes looked at to find
+    /// the covers'.
     pub nodes_shaped: u32,
     pub nodes_looked: u32,
     /// Links looked through for those near a tunnel's point, tunnels' points held against them, and against
@@ -118,12 +133,19 @@ impl Counts {
         heights_held: 0,
         wall_lands: 0,
         cover_lands: 0,
+        plots: 0,
+        lone_lands: 0,
         nodes_shaped: 0,
         nodes_looked: 0,
         links_looked: 0,
         link_tests: 0,
         reserve_tests: 0,
     };
+
+    /// All the lands of the list, a drawn place counted as 25 (task/map-squares).
+    pub fn lands(&self) -> u32 {
+        25 * self.places + self.way_lands + self.cut_lands + self.wall_lands + self.cover_lands + self.lone_lands
+    }
 }
 
 /// Works out lists. It holds what one takes, so whoever owns it makes any number with no allocation.
@@ -146,7 +168,7 @@ impl Builder {
     /// Fills `list` with what shapes the ground of `square`, and returns the work done.
     pub fn build(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
         let Self { asked, routing, near, tunnels } = self;
-        (list.square, list.place_count, list.road_count) = (square, 0, 0);
+        (list.square, list.place_count, list.road_count, list.lone_count) = (square, 0, 0, 0);
         let Some(mut survey) = Survey::new(map, seed, square, asked) else {
             return Counts::NONE;
         };
@@ -165,7 +187,9 @@ impl Builder {
             list.places[list.place_count] = ListPlace::of(&place, content, corner);
             list.place_count += 1;
         }
-        survey.asked.counts
+        let mut counts = survey.asked.counts;
+        list.add_lone(map, seed, &mut counts);
+        counts
     }
 }
 

@@ -12,6 +12,10 @@ pub(super) const LAND: u64 = 110;
 pub(super) const SPOT: u64 = 120;
 pub(super) const DRAW: u64 = 130;
 pub(super) const TIE: u64 = 131;
+/// Which plots ask for a lone building, and of which kind.
+pub(super) const LONE: u64 = 140;
+/// The first of four, one a spot a lone building may take.
+pub(super) const LONE_SPOT: u64 = 141;
 
 /// A number drawn for the seed, the salt and a point of whole numbers. The world's end lies 2^30 voxels
 /// out, so every such point fits an `i32`.

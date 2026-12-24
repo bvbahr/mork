@@ -27,6 +27,21 @@ pub struct MapContent {
     pub roads: BTreeMap<String, RoadContent>,
     /// Given whenever roads are.
     pub way: Option<WayContent>,
+    /// The kinds of building that stand alone in the country; without them none does. Given with
+    /// `lone_density`, and only beside places.
+    pub lone: Option<BTreeMap<String, LoneContent>>,
+    /// How many of them there are on a square kilometre.
+    pub lone_density: Option<i32>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct LoneContent {
+    /// In voxels.
+    pub sides: [i32; 2],
+    /// How often this kind is the one in each country, by name, against the other kinds.
+    #[serde(default)]
+    pub odds: BTreeMap<String, u16>,
 }
 
 /// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a
@@ -146,7 +161,15 @@ impl MapContent {
     /// Its part of `worldgen.json`'s structural identity: all of it, as a map that differs anywhere is
     /// another world.
     pub(super) fn feed(&self, into: &mut IdentityHasher) {
-        let Self { countries, blend, start, places, crossroads, spacing, centre, roads, way } = self;
+        let Self { countries, blend, start, places, crossroads, spacing, centre, roads, way, lone, lone_density } =
+            self;
+        optional(into, lone.as_ref(), |into, lone| {
+            entries(into, lone, |into, LoneContent { sides, odds }| {
+                numbers(into, *sides);
+                entries(into, odds, |into, &odds| into.u32(odds.into()));
+            });
+        });
+        optional(into, lone_density.as_ref(), |into, &density| numbers(into, [density]));
         optional(into, way.as_ref(), |into, &WayContent { steep, across, turn, lean, wild, climb }| {
             numbers(into, [steep, across, turn, lean, wild, climb]);
         });

@@ -67,6 +67,8 @@ fn map() -> Value {
         "centre": {"place": "a:big", "joined_by": "a:paved"},
         "roads": {"a:paved": road("a:tar", Some("a:path")), "a:path": road("a:earth", None)},
         "way": {"steep": 160, "across": 6, "turn": 24, "lean": 400, "wild": 1020, "climb": 8},
+        "lone": {"a:shed": {"sides": [6, 8], "odds": {"a:east": 3, "a:west": 1}}},
+        "lone_density": 20,
     })
 }
 
@@ -102,6 +104,9 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         .map(|name| (name.to_owned(), map()["roads"]["a:path"].clone()))
         .into_iter()
         .collect();
+    let kinds: serde_json::Map<String, Value> =
+        (0..17).map(|i| (format!("a:l{i}"), map()["lone"]["a:shed"].clone())).collect();
+    let shed = |key: &str| format!("/lone/a:shed/{key}");
     let east = |key: &str| format!("/countries/a:east/{key}");
     let paved = |key: &str| format!("/roads/a:paved/{key}");
     let refused: Vec<(String, Value, &str)> = vec![
@@ -154,6 +159,16 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         ("/way/lean".into(), json!(-1), "way: lean -1 is outside 0.."),
         ("/way/wild".into(), json!(-1), "way: wild -1 is outside 0.."),
         ("/way/climb".into(), json!(-1), "way: climb -1 is outside 0.."),
+        ("/lone_density".into(), Value::Null, "lone is given without lone_density"),
+        ("/lone".into(), Value::Null, "lone_density is given without lone"),
+        ("/lone_density".into(), json!(-1), "lone_density -1 is outside 0..=244"),
+        ("/lone_density".into(), json!(245), "lone_density 245 is outside 0..=244"),
+        ("/lone".into(), json!({}), "lone, their number, 0 is outside 1..=16"),
+        ("/lone".into(), kinds.into(), "lone, their number, 17 is outside 1..=16"),
+        ("/lone/Shed".into(), map()["lone"]["a:shed"].clone(), "lone \"Shed\""),
+        (shed("sides"), json!([1, 8]), "lone a:shed: sides 1 is outside 2..=96"),
+        (shed("sides"), json!([6, 97]), "lone a:shed: sides 97 is outside 2..=96"),
+        (shed("odds"), json!({"a:north": 1}), "lone a:shed: odds names a:north, which is not there"),
     ];
     for (path, value, why) in refused {
         let said = refusal(&[(&path, value)]);
@@ -191,16 +206,18 @@ fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
         ("/way", Value::Null),
         ("/countries/a:east/sizes", json!({})),
         ("/countries/a:west/sizes", json!({})),
+        ("/lone", Value::Null),
+        ("/lone_density", Value::Null),
     ];
     assert_eq!(refusal(&bare), None);
-    for (at, key) in [(1, "crossroads"), (2, "spacing"), (3, "centre"), (4, "roads"), (5, "way")] {
+    for (at, key) in [(1, "crossroads"), (2, "spacing"), (3, "centre"), (4, "roads"), (5, "way"), (8, "lone")] {
         let mut with = bare.clone();
         with[at].1 = map()[key].clone();
         assert_eq!(refusal(&with), Some(format!("{key} is given without places")));
     }
 
     // The keys that are not there yet, and any other.
-    for key in ["/lone", "/countries/a:east/farms", "/way/bends"] {
+    for key in ["/lone/a:shed/worth", "/countries/a:east/farms", "/way/bends"] {
         let why = changed(&[(key, json!(1))]).expect_err(key).to_string();
         assert!(why.starts_with("unknown field"), "{key}: {why}");
     }

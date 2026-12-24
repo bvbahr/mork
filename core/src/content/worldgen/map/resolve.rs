@@ -1,6 +1,10 @@
+use std::collections::BTreeMap;
+
 use super::MapContent;
 use crate::content::BlocksContent;
-use crate::world::map::{Centre, Country, Crossroads, Map, PlaceKind, Places, Road, Spacing, Start, WayCosts};
+use crate::world::map::{
+    Centre, Country, Crossroads, LoneKinds, Map, PlaceKind, Places, Road, Spacing, Start, WayCosts,
+};
 
 /// The position of `name` among `names`, which validation found it in.
 fn index<'a>(mut names: impl Iterator<Item = &'a String>, name: &str) -> usize {
@@ -64,10 +68,14 @@ impl MapContent {
                     .map(|centre| Centre { kind: kind(&centre.place), joined_by: road(centre.joined_by.as_ref()) }),
             }
         });
+        let lone = self.lone.as_ref().map(|lone| LoneKinds {
+            density: self.lone_density.expect("validation asks for a density beside lone").into(),
+            sides: lone.values().map(|kind| kind.sides.map(i64::from)).collect(),
+        });
         let countries = self
             .countries
-            .values()
-            .map(|country| Country {
+            .iter()
+            .map(|(name, country)| Country {
                 home: country.home.map(i64::from),
                 base: country.base.into(),
                 octaves: country.octaves.map(i64::from),
@@ -79,6 +87,15 @@ impl MapContent {
                     .flat_map(|places| places.keys())
                     .map(|place| {
                         u16::try_from(country.sizes.get(place).copied().unwrap_or(0)).expect("odds are of 256")
+                    })
+                    .collect(),
+                lone: self
+                    .lone
+                    .iter()
+                    .flat_map(BTreeMap::values)
+                    .scan(0, |sum, kind| {
+                        *sum += u32::from(kind.odds.get(name).copied().unwrap_or(0));
+                        Some(*sum)
                     })
                     .collect(),
             })
@@ -96,6 +113,6 @@ impl MapContent {
             wild: way.wild.into(),
             climb: way.climb.into(),
         });
-        Ok(Map { countries, blend: self.blend.into(), start, places, roads, way })
+        Ok(Map { countries, blend: self.blend.into(), start, places, roads, way, lone })
     }
 }

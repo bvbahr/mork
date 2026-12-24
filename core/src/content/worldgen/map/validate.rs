@@ -7,8 +7,8 @@ use super::{MapContent, RoadContent, WayContent};
 use crate::content::{at_least, between, validate_entry_key, within};
 use crate::world::coords::{MAX_Y, MIN_Y};
 use crate::world::map::{
-    MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_CUT, MAX_FADE, MAX_HALF_WIDTH, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING,
-    MAX_STRETCH, MAX_TUNNEL_RISE, MAX_WAY_COST,
+    MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_CUT, MAX_FADE, MAX_HALF_WIDTH, MAX_LONE_DENSITY, MAX_LONE_KINDS,
+    MAX_LONE_SIDE, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING, MAX_STRETCH, MAX_TUNNEL_RISE, MAX_WAY_COST, MIN_LONE_SIDE,
 };
 
 /// `level_radius` within what a place keeps from its square's edge, so that its level ground stays in it.
@@ -33,7 +33,30 @@ impl MapContent {
         self.validate_start()?;
         self.validate_places()?;
         self.validate_roads()?;
-        self.validate_way()
+        self.validate_way()?;
+        self.validate_lone()
+    }
+
+    fn validate_lone(&self) -> Result<(), String> {
+        let (lone, density) = match (&self.lone, self.lone_density) {
+            (None, None) => return Ok(()),
+            (Some(lone), Some(density)) => (lone, density),
+            (Some(_), None) => return Err("lone is given without lone_density".to_owned()),
+            (None, Some(_)) => return Err("lone_density is given without lone".to_owned()),
+        };
+        between("lone_density", i64::from(density), 0, MAX_LONE_DENSITY)?;
+        between("lone, their number,", lone.len(), 1, MAX_LONE_KINDS)?;
+        for (name, kind) in lone {
+            validate_entry_key("lone", name)?;
+            let of = |why: String| format!("lone {name}: {why}");
+            for side in kind.sides {
+                between("sides", i64::from(side), MIN_LONE_SIDE, MAX_LONE_SIDE).map_err(of)?;
+            }
+            for country in kind.odds.keys() {
+                named(&self.countries, "odds", Some(country)).map_err(of)?;
+            }
+        }
+        Ok(())
     }
 
     fn validate_way(&self) -> Result<(), String> {
@@ -123,6 +146,8 @@ impl MapContent {
                 ("centre", self.centre.is_some()),
                 ("roads", !self.roads.is_empty()),
                 ("way", self.way.is_some()),
+                ("lone", self.lone.is_some()),
+                ("lone_density", self.lone_density.is_some()),
             ];
             return match without.into_iter().find(|&(_, there)| there) {
                 Some((key, _)) => Err(format!("{key} is given without places")),

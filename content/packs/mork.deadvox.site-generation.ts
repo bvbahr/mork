@@ -62,6 +62,32 @@ const map = {
   spacing: { least: 900, more: 1000, stretch: 12 },
   centre: { place: site('town'), joined_by: site('asphalt') },
   way: { steep: 160, across: 6, turn: 24, lean: 400, wild: 1020, climb: 8 },
+  lone: keyed(ids.deadvoxSiteGeneration, {
+    shed: {
+      sides: [6, 8],
+      odds: {
+        [site('farmland')]: 3,
+        [site('wooded_hills')]: 3,
+        [site('gullies')]: 2,
+        [site('crags')]: 1,
+        [site('mountains')]: 1,
+      },
+    },
+    cattle_shack: { sides: [10, 16], odds: { [site('farmland')]: 5, [site('wooded_hills')]: 1 } },
+    hay_store: { sides: [12, 20], odds: { [site('farmland')]: 3 } },
+    hut: {
+      sides: [10, 12],
+      odds: {
+        [site('farmland')]: 1,
+        [site('wooded_hills')]: 5,
+        [site('gullies')]: 4,
+        [site('crags')]: 4,
+        [site('mountains')]: 4,
+      },
+    },
+  }),
+  // Eight plots of a hundred ask for one.
+  lone_density: 20,
   roads: keyed(ids.deadvoxSiteGeneration, {
     asphalt: {
       half_width: 7,

@@ -9,10 +9,12 @@
 //! and with them on what a square of the map costs, are proven for these.
 
 mod asked;
+pub mod costliest;
 mod country;
 mod ground;
 mod links;
 mod list;
+mod lone;
 mod mains;
 mod noise;
 mod places;
@@ -25,6 +27,7 @@ pub use country::Mix;
 pub use ground::Foot;
 pub use links::{Links, NearLinks, PARTNERS, meets, octagon, partners, touches};
 pub use list::{Builder, Counts, List};
+pub use lone::{MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_KINDS, MAX_LONE_SIDE, MIN_LONE_SIDE};
 pub use places::Place;
 
 use super::block::MorkBlockId;
@@ -141,6 +144,17 @@ pub struct Map {
     pub roads: Vec<Road>,
     /// What a road's way costs. A map with roads has it.
     pub way: Option<WayCosts>,
+    /// Without it nothing stands alone in the country. Only a map with places has squares to keep them in.
+    pub lone: Option<LoneKinds>,
+}
+
+/// The kinds of building that stand alone in the country, and how many of them there are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LoneKinds {
+    /// How many plots ask for one, as buildings on a square kilometre.
+    pub density: i64,
+    /// Each kind's two sides, in voxels.
+    pub sides: Vec<[i64; 2]>,
 }
 
 /// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a
@@ -178,6 +192,9 @@ pub struct Country {
     /// The chance in 256, for each kind of place, that a square's place here is of that kind. What is
     /// left of 256 is the chance of a crossroads.
     pub odds: Vec<u16>,
+    /// The odds of the kinds of lone building here, as running sums in the kinds' order: a plot's draw
+    /// under the last of them falls to the first kind whose sum passes it.
+    pub lone: Vec<u32>,
 }
 
 /// Near the world's start the country is one that content names.

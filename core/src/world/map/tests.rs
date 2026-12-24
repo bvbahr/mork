@@ -15,49 +15,18 @@ const SETTLED: usize = 77;
 
 /// Three kinds of place, the last one each region's centre, in five countries, with a start.
 fn map() -> Map {
-    let country = |home, base, octaves, push, settled, odds: [u16; 3]| Country {
-        home,
-        base,
-        octaves,
-        push,
-        settled,
-        odds: odds.to_vec(),
-    };
-    let kind = |level_radius, rank| PlaceKind { level_radius, rank, asks: None };
-    Map {
-        countries: vec![
-            country([96, 104], 0, [10, 10, 2, 0], 77, 200, [166, 90, 0]),
-            country([154, 104], 24, [26, 30, 7, 1], 115, 120, [145, 35, 0]),
-            country([84, 200], -4, [8, 14, 20, 3], 190, 50, [69, 6, 0]),
-            country([152, 192], 32, [26, 34, 16, 3], 230, 60, [83, 7, 0]),
-            country([212, 128], 190, [150, 96, 24, 3], 230, 20, [30, 0, 0]),
-        ],
-        blend: 28,
-        start: Some(Start { country: 0, calm: 1024, fade: 6144 }),
-        places: Some(Places {
-            kinds: vec![kind(48, 1), kind(112, 2), kind(256, 3)],
-            crossroads: Crossroads { level_radius: 16, asks: None },
-            spacing: Spacing { least: 900, more: 1000, stretch: 12 },
-            centre: Some(Centre { kind: 2, joined_by: None }),
-        }),
-        roads: Vec::new(),
-        way: None,
-    }
+    let mut map = roaded();
+    (map.roads, map.way) = (Vec::new(), None);
+    let places = map.places.as_mut().expect("places");
+    places.kinds.iter_mut().for_each(|kind| kind.asks = None);
+    places.crossroads.asks = None;
+    places.centre = Some(Centre { kind: 2, joined_by: None });
+    map
 }
 
 /// The same map with roads of three kinds, each place asking for one.
 pub(super) fn roaded() -> Map {
-    let road = |half_width, rise, cut, surface| Road { half_width, rise, cut, tunnel: 500, surface };
-    let mut map = map();
-    map.roads = vec![road(7, 9, 32, 1), road(5, 14, 32, 1), road(4, 22, 32, 2)];
-    let places = map.places.as_mut().expect("places");
-    for (kind, asks) in places.kinds.iter_mut().zip([2, 1, 1]) {
-        kind.asks = Some(asks);
-    }
-    places.crossroads.asks = Some(2);
-    places.centre = Some(Centre { kind: 2, joined_by: Some(0) });
-    map.way = Some(WayCosts { steep: 160, across: 6, turn: 24, lean: 400, wild: 1020, climb: 8 });
-    map
+    costliest::plain()
 }
 
 /// The last square before the world's end, 2^30 voxels out, to the east and to the north.
