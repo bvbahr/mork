@@ -361,41 +361,39 @@ mod plain {
         out
     }
 
-    /// The places of the tetrahedron whose coordinates are all among the bounds of `clip`, from the low corner of the
-    /// cell at `base`: every corner of the part of `clip` that the tetrahedron holds is one of them.
-    fn places(base: [i32; 3], [a, b, c]: [usize; 3], clip: &Aabb) -> impl Iterator<Item = [i32; 3]> {
-        let low: [i32; 3] = std::array::from_fn(|i| clip.low[i] - base[i]);
-        let high: [i32; 3] = std::array::from_fn(|i| clip.high[i] - base[i]);
-        let bounds = [low[0], low[1], low[2], high[0], high[1], high[2]];
-        let along = move |i: usize| bounds.into_iter().filter(move |&c| low[i] <= c && c <= high[i]);
-        along(0)
-            .flat_map(move |x| along(1).flat_map(move |y| along(2).map(move |z| [x, y, z])))
-            .filter(move |p| p[a] >= p[b] && p[b] >= p[c])
-    }
-
-    /// Whether the depth is above zero somewhere on the part of `clip` that the tetrahedron holds: the greatest of a
-    /// plane over such a part is at one of its corners.
+    /// Whether the depth is above zero somewhere on the part of `clip`, in the cell at `base`, that the tetrahedron
+    /// holds: the greatest of a plane over such a part is at a place whose coordinates are all among the box's bounds.
     fn fills(nodes: &[i64; 8], base: [i32; 3], order: [usize; 3], clip: &Aabb) -> bool {
         // A plane is nowhere higher than at its nodes, and open cells are most of what is asked.
         if nodes.iter().all(|&d| d <= 0) {
             return false;
         }
+        let low: [i32; 3] = std::array::from_fn(|i| clip.low[i] - base[i]);
+        let high: [i32; 3] = std::array::from_fn(|i| clip.high[i] - base[i]);
+        let bounds = [low[0], low[1], low[2], high[0], high[1], high[2]];
         let grows = grows(nodes, order);
-        places(base, order, clip)
-            .any(|p| (0..3).fold(nodes[0] * i64::from(CELL), |sum, i| sum + grows[i] * i64::from(p[i])) > 0)
+        let along = |i: usize| bounds.into_iter().filter(move |&c| low[i] <= c && c <= high[i]);
+        along(0).any(|x| {
+            along(1).any(|y| {
+                along(2).any(|z| {
+                    let p = [x, y, z];
+                    let [a, b, c] = order;
+                    let depth = (0..3).fold(nodes[0] * i64::from(CELL), |sum, i| sum + grows[i] * i64::from(p[i]));
+                    p[a] >= p[b] && p[b] >= p[c] && depth > 0
+                })
+            })
+        })
     }
 
-    /// Whether that part has a volume: only then does the mean of places that take in all its corners lie strictly
-    /// inside the box and the tetrahedron.
-    fn roomy(base: [i32; 3], order: [usize; 3], clip: &Aabb) -> bool {
-        let (count, sum) = places(base, order, clip).fold((0_i64, [0_i64; 3]), |(count, sum), p| {
-            (count + 1, std::array::from_fn(|i| sum[i] + i64::from(p[i])))
-        });
-        let [a, b, c] = order;
-        let inside = |i: usize| {
-            count * i64::from(clip.low[i] - base[i]) < sum[i] && sum[i] < count * i64::from(clip.high[i] - base[i])
-        };
-        (0..3).all(inside) && sum[a] > sum[b] && sum[b] > sum[c]
+    /// Whether that part has a volume: only then is there a place a quarter of a unit or more inside every side, with
+    /// its coordinates apart in the tetrahedron's order. The lowest such place is tried.
+    fn roomy(base: [i32; 3], [a, b, c]: [usize; 3], clip: &Aabb) -> bool {
+        let quarters = |of: i32, i: usize| 4 * i64::from(of - base[i]);
+        let mut under = i64::MIN;
+        [c, b, a].into_iter().all(|i| {
+            under = quarters(clip.low[i], i).max(under) + 1;
+            under < quarters(clip.high[i], i)
+        })
     }
 
     fn rank(face: Face) -> u8 {
@@ -479,7 +477,7 @@ mod plain {
                         // Only what shares a volume with the ground's side of the tetrahedron is told its plane.
                         let reaches = |gone: i32| {
                             shared(&of, &entered(gone))
-                                .is_some_and(|part| roomy(base, order, &part) && fills(&nodes, base, order, &part))
+                                .is_some_and(|part| fills(&nodes, base, order, &part) && roomy(base, order, &part))
                         };
                         if !reaches(length) {
                             continue;
