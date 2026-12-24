@@ -38,7 +38,7 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is reviewed, its fixes checked, and closed. Step 6 is next: the costliest squares on the reference machine.
+Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is reviewed, its fixes checked, and closed. Step 6 is ready to run on the reference machine, and no time of it is taken yet: `map_squares::bench` here, and `map_squares::pool` on the unmerged branch `trial/map-squares-pool`, each through `mise run deploy U-PZS647AMJC2QUWZG world --ignored --exact <name>` from its branch's worktree. Then: any square of the pool among the slowest 32 and not in `CASES` goes there for a second run of the bench, and the pace goes to the slice.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
