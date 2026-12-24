@@ -2,8 +2,8 @@
 //!
 //! Two places are joined when no third comes before their link in both of the other sides of the
 //! triangle. Links are ordered by length, then by the farther of their two squares, then by the nearer
-//! one, so no two are equal and no triangle stays. Only finitely many links come before any link, so every
-//! place stays joined: whatever rules a link out goes round it by earlier ones.
+//! one, so no two are equal and no triangle stays. The world is finite, so only finitely many links come
+//! before any link and every place stays joined: whatever rules a link out goes round it by earlier ones.
 
 use super::{MAX_NEAR_LINKS, Q, SQUARE, Spot, Square};
 
@@ -111,8 +111,9 @@ pub fn octagon(a: Spot, b: Spot, origin: Spot) -> [[i64; 2]; 8] {
     ]
 }
 
-/// Whether the octagon and the closed box from `low` to `high` have a point in common, exactly. Both are
-/// convex, so they have none where a side of either has the other wholly beyond it.
+/// Whether the octagon and the closed box from `low` to `high` have a point in common. Both are convex, so
+/// they have none where a side of either has the other wholly beyond it. A side of the octagon shorter than
+/// a voxel is passed over, which can only let a box in and never keeps one out.
 pub fn meets(octagon: &[[i64; 2]; 8], low: [i64; 2], high: [i64; 2]) -> bool {
     let beyond_the_box = (0..2)
         .any(|i| octagon.iter().all(|corner| corner[i] > high[i]) || octagon.iter().all(|corner| corner[i] < low[i]));
@@ -121,9 +122,12 @@ pub fn meets(octagon: &[[i64; 2]; 8], low: [i64; 2], high: [i64; 2]) -> bool {
         && (0..octagon.len()).all(|j| {
             let (a, b) = (octagon[j], octagon[(j + 1) % octagon.len()]);
             let side = [b[0] - a[0], b[1] - a[1]];
-            // The corners run one way round, so the octagon lies on the same hand of every side. A side
-            // of no length, a short link's peak, bounds nothing.
-            side == [0, 0] || corners.iter().any(|c| side[0] * (c[1] - a[1]) - side[1] * (c[0] - a[0]) <= 0)
+            // The corners run one way round, so the octagon lies on the same hand of every side. Rounding
+            // each corner by under a 256th on each axis turns a side of a voxel or more by under a degree,
+            // where the octagon turns by 27 degrees or more at every corner, so such a side keeps its hand.
+            // A shorter one, at a link's peak, may not.
+            side[0] * side[0] + side[1] * side[1] < Q * Q
+                || corners.iter().any(|c| side[0] * (c[1] - a[1]) - side[1] * (c[0] - a[0]) <= 0)
         })
 }
 

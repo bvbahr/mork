@@ -162,13 +162,14 @@ impl Asked {
         }
     }
 
-    fn start(&mut self, square: Square) {
+    pub(super) fn start(&mut self, square: Square) {
         self.corner = region_of(square).map(|n| n * REGION - BEFORE);
         self.slots = [NONE; SPAN * SPAN];
         (self.place_count, self.link_count, self.centre_count) = (0, 0, 0);
     }
 
-    fn cell(&self, square: Square) -> usize {
+    /// Where `square`'s slot is kept. Panics for one outside the box, which no square's map asks.
+    pub(super) fn cell(&self, square: Square) -> usize {
         let [x, z] = [0, 1].map(|i| usize::try_from(square[i] - self.corner[i]).ok().filter(|&n| n < SPAN));
         let (Some(x), Some(z)) = (x, z) else {
             panic!("square {square:?} lies beyond what a square's map asks, from {:?}", self.corner);

@@ -129,11 +129,15 @@ fn shaping_pairs() -> Vec<[Square; 2]> {
 }
 
 /// The most of each thing one square asks: places drawn, places whose links are asked, places settled,
-/// main roads' windows and regions whose centre is chosen.
+/// main roads' windows and regions whose centre is chosen. Each square it counts as drawn has its slot in
+/// the tables, and each pair's lower end is among the squares whose links are looked at.
 fn most_asked(pairs: &[[Square; 2]]) -> [usize; 5] {
     let mut most = [0; 5];
+    let mut asked = Asked::new();
     for square in Rect::around([1, 1], 2).squares().filter(|s| region_of(*s) == [0, 0]) {
         let pairs: Vec<_> = pairs.iter().map(|pair| pair.map(|s| [s[0] + square[0], s[1] + square[1]])).collect();
+        let origin_rect = Rect::link_origins(square);
+        assert!(pairs.iter().all(|pair| origin_rect.holds(pair[0])), "a link of {square:?} is not looked for");
         let ends: BTreeSet<Square> = pairs.iter().flatten().copied().collect();
         let mut origins: BTreeSet<Square> = Rect::link_origins(square).squares().chain(ends.clone()).collect();
         let mut settled: BTreeSet<Square> = Rect::neighbours(square).squares().chain(ends.clone()).collect();
@@ -157,6 +161,11 @@ fn most_asked(pairs: &[[Square; 2]]) -> [usize; 5] {
         let mut drawn: BTreeSet<Square> =
             origins.iter().flat_map(|&s| Rect::around(s, REACH).squares()).chain(near).collect();
         drawn.extend(regions.iter().flat_map(|&region| centre_squares(region).squares()));
+        asked.start(square);
+        for &s in &drawn {
+            // Panics for a square outside the tables.
+            asked.cell(s);
+        }
         let here = [drawn.len(), origins.len(), settled.len(), windows.len(), regions.len()];
         most = std::array::from_fn(|i| most[i].max(here[i]));
     }
@@ -194,6 +203,23 @@ fn links_and_what_a_square_asks_for_keep_their_bounds() {
     assert_eq!(5 + 12 + (pairs.len() - at_home - among_neighbours), MAX_NEAR_LINKS);
 
     assert_eq!(most_asked(&pairs), [PLACES, ORIGINS, 77, 22, REGIONS]);
+}
+
+// --- The octagon. ---
+
+#[test]
+fn the_octagon_holds_all_of_its_link_s_corridor() {
+    // A link so short that its two peaks, rounded one by one, are a few 256ths apart and in the wrong
+    // order. It reaches square (0, 1), past which every other side of it lies.
+    assert!(touches([1679, 1710], [2574, 1717], [0, 1]), "a side of the peak keeps a square out");
+    // A long level link, so near the edge of square (0, 0) that its half width of 384 just reaches the
+    // next square, and one voxel farther off.
+    let (a, b) = ([1000, 1664], [3000, 1664]);
+    let corners =
+        [[872, 1744], [1448, 2048], [2552, 2048], [3128, 1744], [3128, 1584], [2552, 1280], [1448, 1280], [872, 1584]];
+    assert_eq!(octagon(a, b, [0, 0]), corners.map(|corner| corner.map(|n| n * Q)));
+    assert!(touches(a, b, [0, 1]), "384 voxels beside the link");
+    assert!(!touches([1000, 1663], [3000, 1663], [0, 1]), "385 voxels beside the link");
 }
 
 // --- Ties. ---
