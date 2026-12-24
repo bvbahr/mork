@@ -41,7 +41,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. **Step 3b's two commits are built and stopped at PLAN.md's counts** (evidence below), before the bench's stand-ins, the sweep cap's test and the six seeds, which nobody has run. The parent decides what next, with two things settled before those seeds: the count, and what stands for good.
+Step 3's run is in, and a player's step is past twice its limit. **Step 3b's two commits are built and stopped at PLAN.md's counts** (evidence below), before the bench's stand-ins, the sweep cap's test and the six seeds, which nobody has run. The parent has decided what next (PLAN.md, "What step 3b came to"): quartered lengths tried once, the measure for a stop beside steep ground mended, the bench's stand-ins and the cap's test; then the code's review, the reference run, and the cost to the owner.
 
 **For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 

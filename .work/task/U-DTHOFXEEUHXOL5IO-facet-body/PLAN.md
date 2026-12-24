@@ -169,6 +169,31 @@ Built in this order, each a commit of its own with the bench's counts beside it,
 
 **The gully's cap comes after that run.** Its trigger stays: over 30 µs at p99 in the gully. By count a step there goes from 1,024 sweeps to 197, at 0.2 µs each some 40 µs, so I expect that it is needed. It is proposed and proven as step 3 says. The most sweeps seen of a step on the patches is 148, on strewn rough ground, so a cap near that would reach ordinary ground.
 
+### What step 3b came to, and what the parent decides (2026-12-24)
+
+It is built and right, and over by count: less the stand-in some 75 sweeps for a step where there is room for 57 on rough and 40 on strewn ground, and some 880 for a replay where there is room for 750 and 530. The player also stands for good where today's step gets on more often than the other way round, 49 walks against 17 of 19,200. **No more is built to save sweeps, but for one thing tried once.**
+
+**Lengths each a quarter of the last,** three of them, in place of the whole part and three halvings: a sixteenth of a metre, a 64th and a 256th. The trial had almost no walk that stood for good with them, and fewer sweeps. They were cut together with the part aimed before a steep piece, and it was that part, not they, that failed on the strip of 44 mm. Written before they are tried on the step as built; kept only if all of these hold:
+
+- every constructed case passes, the strip of 44 mm among them, turned to all four sides;
+- on the twelve seeds already used, the player and zombie_1 each stand for good no more often than today's step, none held fast;
+- no more than the 122 walks behind that the halvings have;
+- no p99 of a step or a replay goes up on any of the four patches.
+
+One missed and they come out again, with a row in DESIGN.md's table. Nothing is tuned to make them pass.
+
+**What "beside a facet past the limit" means** is mended, as today's step fails it 13 times of 33. The tool asks at the mark, which is up to a quarter of a metre before the place where the body comes to stand, and within a unit, where a climb stops as far off as the shortest length it tried. So it is asked where the body stands at the end, within that shortest length. Today's step has to pass that on the twelve seeds before it is asked of the new one. If it does not, each place is looked at and the parent is told; the distance is not widened.
+
+**The six fresh seeds** are run once, last, and only if the twelve meet the marks above. If the twelve do not, the six stay unrun, and how often a player stands goes to the owner beside the cost.
+
+**The cost goes to the owner,** with the reference run of the reviewed step and its three stand-ins, as written above. What will be offered, written before that run:
+
+- *A step that may cost more:* 30 µs, and 333 µs for a replay. The 167 µs are 2 % of a frame at 120 Hz, while the game's budgets are written for 60 Hz (D-CBCY4M2MH23FPM7A), where 2 % are 333 µs. Eight players' steps at 30 µs each are 0.24 ms of the tick's 8. Step 4's step up has to fit in as well.
+- *Parts of 1/8 m:* by the prototype about a fifth fewer sweeps, and a coarser grain of the slope rule. Not tried on the step.
+- *Smoother ground:* fewer steep pieces to stop at, against the ground the owner chose.
+
+The hunters' limit is met and stays as it is. If the run shows a step over 30 µs or a replay over 334 with nothing standing in, the task stops, as step 3 says.
+
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
