@@ -3,10 +3,13 @@
 //! change to what a field covers, or to whose turn it is, must serve them no worse, which a comparison with an earlier
 //! run's lines judges.
 //!
-//! The `routing` set's ground, zombies and budget:four sites 200 m apart, each with two players pacing about the middle
+//! The `routing` set's ground, zombies and budget (`straight` hunts the base set over the same worlds and places):
+//! four sites 200 m apart, each with two players pacing about the middle
 //! of a chunk as the measured world's do and 64 hunters on its ring. A world is one terrain seed, and one sample,
 //! since its hunters share fields. Each is hunted on cold ground, and again on routed ground, whose graphs about the
 //! players are built beforehand.
+mod straight;
+
 use std::fmt::Write as _;
 use std::thread;
 
@@ -249,12 +252,30 @@ fn ring(site: usize) -> Vec<Place> {
         .collect()
 }
 
-/// A world of seed `seed` with room for `hunters`, its players joined at their sites' middles and their ground
-/// held, and no mob yet.
-fn stage(seed: u64, hunters: usize) -> Result<(Arena, [ActorHandle; PLAYERS]), String> {
-    let mut arena = Arena::generated_with("routing", |options| {
+/// Which zombie a hunt takes, and the set that has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Zombie {
+    Routing,
+    Straight,
+}
+
+impl Zombie {
+    fn set(self) -> &'static str {
+        match self {
+            Self::Routing => "routing",
+            Self::Straight => "base",
+        }
+    }
+}
+
+/// A world of seed `seed` under `zombie`'s set with room for `hunters`, its players joined at their sites' middles
+/// and their ground held, and no mob yet.
+fn stage(zombie: Zombie, seed: u64, hunters: usize) -> Result<(Arena, [ActorHandle; PLAYERS]), String> {
+    let mut arena = Arena::generated_with(zombie.set(), |options| {
         options.content.world.terrain_seed = seed;
         options.content.capacity.actors = u32::try_from(PLAYERS + hunters + SPARE_ACTORS).expect("a few thousand");
+        // For the obstructions a straight hunt reads.
+        options.stage_ticks = if zombie == Zombie::Straight { HUNT_TICKS } else { 0 };
     });
     let shared = Arc::clone(&arena.shared);
     let kind = shared.options.habitus_table.player_kind();
@@ -273,13 +294,15 @@ fn stage(seed: u64, hunters: usize) -> Result<(Arena, [ActorHandle; PLAYERS]), S
     Ok((arena, players))
 }
 
-/// Spawns a zombie on `place`, where the column has room for one.
-fn spawn(arena: &mut Arena, place: Place) -> Option<ActorHandle> {
+/// Spawns `zombie` on `place`, where the column has room for one.
+fn spawn(arena: &mut Arena, zombie: Zombie, place: Place) -> Option<ActorHandle> {
     let shared = Arc::clone(&arena.shared);
-    let zombie = |&kind: &u8| {
-        shared.options.hunt_table.navigation(kind).is_some() && shared.options.hearing_table.of(kind).is_some()
+    let is_it = |&kind: &u8| {
+        shared.options.hunt_table.of(kind).is_some()
+            && shared.options.hunt_table.navigation(kind).is_some() == (zombie == Zombie::Routing)
+            && shared.options.hearing_table.of(kind).is_some()
     };
-    let kind = (0..=u8::MAX).take(MORK_MAX_ACTOR_KINDS).find(zombie).expect("the set has a zombie that routes");
+    let kind = (0..=u8::MAX).take(MORK_MAX_ACTOR_KINDS).find(is_it).expect("the set has the zombie");
     arena.sim.spawn_mob(&shared, kind, place.x, place.z, place.heading_deg).ok().map(|mob| mob.handle)
 }
 
@@ -296,36 +319,35 @@ fn pace(arena: &mut Arena, paced: u64) {
     arena.step_tick();
 }
 
-/// Whether `mob` saw a player this tick and asked for a heading.
+/// Whether `mob` saw a player this tick and, where it routes, asked for a heading.
 fn sought(arena: &Arena, mob: ActorHandle) -> bool {
     let Some(target) = arena.sim.mobs.get(mob).expect("mob").target() else { return false };
-    let routes = arena.sim.navigation.as_ref().expect("navigation");
     matches!(arena.sim.perception(mob, target.handle).state, PerceptionState::Evaluated { verdict: Verdict::Seen, .. })
-        && routes.headed(usize::from(mob.id)).0
+        && arena.sim.navigation.as_ref().is_none_or(|routes| routes.headed(usize::from(mob.id)).0)
 }
 
 /// The places of each site's hunters in the world of `seed`: the first of the ring's from which a hunter sees a
 /// player and asks for a heading in time, judged in worlds of its own so that the hunt's begins unhunted.
-fn places_of(seed: u64) -> Result<Vec<Place>, String> {
+fn places_of(zombie: Zombie, seed: u64, within: u32) -> Result<Vec<Place>, String> {
     let rings: Vec<Vec<Place>> = (0..SITES).map(ring).collect();
     let mut chosen: [Vec<Place>; SITES] = Default::default();
     for from in (0..RING_PLACES).step_by(PLACES_TRIED_AT_ONCE) {
         if chosen.iter().all(|places| places.len() >= HUNTERS_A_SITE) {
             break;
         }
-        let (mut arena, _) = stage(seed, SITES * PLACES_TRIED_AT_ONCE)?;
+        let (mut arena, _) = stage(zombie, seed, SITES * PLACES_TRIED_AT_ONCE)?;
         let mut tried = Vec::new();
         for (site, ring) in rings.iter().enumerate() {
             for &place in ring.iter().skip(from).take(PLACES_TRIED_AT_ONCE) {
                 if chosen[site].len() < HUNTERS_A_SITE
-                    && let Some(mob) = spawn(&mut arena, place)
+                    && let Some(mob) = spawn(&mut arena, zombie, place)
                     && on_ring(&arena, mob, site)
                 {
                     tried.push((site, place, mob, false));
                 }
             }
         }
-        for tick in 0..SIGHT_WITHIN_TICKS {
+        for tick in 0..within {
             pace(&mut arena, u64::from(tick));
             for (_, _, mob, fit) in &mut tried {
                 *fit = *fit || sought(&arena, *mob);
@@ -444,22 +466,31 @@ fn served_by_then(arena: &Arena, hunters: &[ActorHandle], first: &[u64], stood: 
     (hunters.len() - without.len(), ways.into_iter().filter(|&way| way == Some(true)).count())
 }
 
-/// The hunt of the world of `seed` on `ground`, its hunters on `places`, or why the world is passed over.
-fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
-    let (mut arena, players) = stage(seed, HUNTERS)?;
+/// A staged world, its players and its hunters.
+type Placed = (Arena, [ActorHandle; PLAYERS], Vec<ActorHandle>);
+
+/// The world of `seed` with `zombie` on each of `places`, the placement checked.
+fn placed(zombie: Zombie, seed: u64, places: &[Place]) -> Result<Placed, String> {
+    let (mut arena, players) = stage(zombie, seed, HUNTERS)?;
     let hunters: Vec<ActorHandle> = places
         .iter()
-        .map(|&place| spawn(&mut arena, place).ok_or_else(|| "a chosen place has no room".to_owned()))
+        .map(|&place| spawn(&mut arena, zombie, place).ok_or_else(|| "a chosen place has no room".to_owned()))
         .collect::<Result<_, _>>()?;
     let middles: [MorkPosition; SITES] = std::array::from_fn(|site| {
         let [x, z] = site_column(site);
         let y = arena.sim.actors.get(players[site * PLAYERS_A_SITE]).expect("player").state.position.voxel()[1];
         MorkPosition::of_voxel_centre([x, y, z])
     });
+    check_placement(&arena, &mut Interest::new(arena.sim.actors.capacity()), &players, &hunters, &middles)?;
+    Ok((arena, players, hunters))
+}
+
+/// The hunt of the world of `seed` on `ground`, its hunters on `places`, or why the world is passed over.
+fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
+    let (mut arena, players, hunters) = placed(Zombie::Routing, seed, places)?;
     let kind = arena.sim.actors.get(hunters[0]).expect("hunter").kind;
     let reach = arena.shared.options.habitus_table.of(kind).expect("habitus").reach;
     let mut interest = Interest::new(arena.sim.actors.capacity());
-    check_placement(&arena, &mut interest, &players, &hunters, &middles)?;
     let mut thinned = None;
     if ground == Ground::Routed {
         for &player in &players {
@@ -528,7 +559,7 @@ fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
 
 /// The hunts of `seed` on both grounds, its hunters on the same places.
 fn on_both_grounds(seed: u64) -> Result<[World; 2], String> {
-    let places = places_of(seed)?;
+    let places = places_of(Zombie::Routing, seed, SIGHT_WITHIN_TICKS)?;
     let on = |ground| hunt(seed, ground, &places).map_err(|why| format!("{ground:?}: {why}"));
     Ok([on(Ground::Cold)?, on(Ground::Routed)?])
 }
@@ -544,17 +575,23 @@ fn hunted_enough(world: &World) -> Result<(), String> {
     }
 }
 
-/// The hunts of `seeds`, `threads` at a time, in their order.
-fn hunts(seeds: &[u64], threads: usize) -> Vec<Result<[World; 2], String>> {
+/// What `one` gives of each of `seeds`, `threads` at a time, in their order.
+fn each_of<T: Send>(seeds: &[u64], threads: usize, one: impl Fn(u64) -> T + Sync) -> Vec<T> {
+    let one = &one;
     seeds
         .chunks(threads)
         .flat_map(|batch| {
             thread::scope(|scope| {
-                let running: Vec<_> = batch.iter().map(|&seed| scope.spawn(move || on_both_grounds(seed))).collect();
+                let running: Vec<_> = batch.iter().map(|&seed| scope.spawn(move || one(seed))).collect();
                 running.into_iter().map(|one| one.join().expect("a hunt ends")).collect::<Vec<_>>()
             })
         })
         .collect()
+}
+
+/// The hunts of `seeds`, `threads` at a time, in their order.
+fn hunts(seeds: &[u64], threads: usize) -> Vec<Result<[World; 2], String>> {
+    each_of(seeds, threads, on_both_grounds)
 }
 
 /// The hunts of `seeds` that keep the layout, the others named and left out.
