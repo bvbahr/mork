@@ -56,14 +56,14 @@ That is 1.2 s.
 ### 6. The run on the reference machine
 **What it asks:** does one worker keep the pace while the server does all it does today.
 
-**Scene.** A server of the test's content with a map, 8 seats, and 248 mobs or more in the save, dispersed and wandering, each at a corner of four squares of its own. Eight characters stand each at such a corner, far apart. The corners are found by the counts of map-squares' fit: the eight whose squares take the most work together are the players', the next are the mobs'. Five passes, each from a fresh start:
+**Scene.** A server of the base set, the one content with both a map and a flight of 20 m/s, 8 seats, and 248 mobs or more in the save, dispersed and wandering, each at a corner of four squares of its own. Eight characters stand each at such a corner, far apart. The corners are found by the counts of map-squares' fit: the eight whose squares take the most work together are the players', the next are the mobs'. Five passes, each from a fresh start:
 1. *Before the joins,* 10 s: the mobs' squares alone keep the queue full, some 990 of them.
 2. *The joins:* eight come back at one tick, and their squares go ahead of the mobs' that wait.
 3. *After:* all eight move at 20 m/s until the last square that waits is there, a minute or so.
 
 Real seats and mobs do all the asking. Nobody waits for a square to be let in, so a join is answered as today.
 
-**The load is offered and counted, not demanded.** Clients ask for the whole view, hash nothing, and let go and ask again, so that they always have wants waiting. Full budgets cannot be had: before the first is let in there is nobody to answer, and one client has 256 answers out at most, against the 512 that a tick may start. Mobs read when their turn comes, one tick in 15. So the run writes down the counts of point 4 for each span, and says beside them what each span could offer.
+**The load is offered and counted, not demanded.** Clients ask for the whole view that the loaded content gives a player, on the reference machine the one every budget is judged at (D-CBCY4M2MH23FPM7A), round the chunk the server tells them they are in. A wider one would fill the load with cheap air. They hash nothing, and let go and ask again, so that they always have wants waiting. Full budgets cannot be had: before the first is let in there is nobody to answer, and one client has 256 answers out at most, against the 512 that a tick may start. Mobs read when their turn comes, one tick in 15. So the run writes down the counts of point 4 for each span, and says beside them what each span could offer.
 
 **Limits:**
 1. *The worker is done* with every square within 200 ms of its hand-out.
@@ -76,6 +76,10 @@ Real seats and mobs do all the asking. Nobody waits for a square to be let in, s
 The first and the third are apart because six ticks are 200 ms already. A tick that begins a little late, as they do, would fail a square that was long ready.
 
 **Disproved** by one square or one tick past these in any pass. **Void** is a pass only that failed while other processes took more than half a core, which is measured beside it. The server's own four threads fill the machine's four cores, so more than that is taken from them. A pass that holds in spite of others counts.
+
+The harness voids a whole run at 7 % of others' CPU, 0.28 of the four cores (D-V5L3RY3OGNJDL3DT). The passes of such a run are read by the rule above all the same. That is the harder of the two on the pace: a pass that failed beside 0.35 cores of others stays failed.
+
+**A pass in which the load fell short is no pass,** neither held nor failed: a client that stopped asking or flying, eight that came on two ticks, mobs that stand. It is run again, at most five times in a run, and each is printed. A square that never came is not that, but a failure of the third limit.
 
 If 1 or 2 fails, the pace is wrong and not the table: P and K are numbers here. P = 3 and K = 9 is the slowest that lets eight in within the time their requests live. If 3 or 5 fails and 1 holds, something else on the tick is too slow, and the run says so and not that the pace failed.
 
