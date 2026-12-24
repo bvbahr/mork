@@ -96,6 +96,30 @@ const SCENES = {
       ...[0, 1, 2].map((i) => [m['wire fence'], 0, 16.6 + i * 2.95, -3 + i * 0.6, -12]),
     ];
   },
+  /** The buildings of rural, utility and military as one place, with a car and four dressed people: what the cost
+      tour (client/src/look_tour.h) judges the models by. */
+  place() {
+    const { models: m } = buildings({ only: ['farmhouse', 'barn', 'plank fence', 'garage', 'pump house', 'water tower', 'checkpoint', 'command', 'wire fence', 'sandbag wall', 'road barrier', 'power pole'] });
+    return [
+      [...holding(clothes.farmHand, 'shotgun, low'), -3.4, 5.4, 14],
+      [...holding(clothes.utilityWorker, 'torch and crowbar'), -1.2, 4.6, -10],
+      [...holding(clothes.soldier, 'rifle, at the shoulder'), 2.6, 4.8, 20],
+      [...holding(clothes.traveller, 'fire axe, ready'), 4.6, 6.0, -24],
+      [car('kept'), 0, 0.6, 1.2, -38],
+      [m.farmhouse, 0, -9, -5, 16],
+      [m.barn, 0, 10, -8, -24],
+      [m['water tower'], 0, 0, -20, 0],
+      [m.garage, 0, -18, 2, 30],
+      [m['pump house'], 0, 17, 1, -30],
+      [m.command, 0, -21, -11, 24],
+      [m.checkpoint, 0, 22, -10, -20],
+      [m['plank fence'], 0, -13, 6, 6], [m['plank fence'], 0, -16, 5.7, 4],
+      [m['wire fence'], 0, 13, 6, -12], [m['wire fence'], 0, 15.9, 6.6, -12],
+      [m['sandbag wall'], 0, -6, 3.4, 8],
+      [m['road barrier'], 0, 7.4, 4.6, -12],
+      [m['power pole'], 0, -2, -12, 20], [m['power pole'], 0, 7, -17, 10],
+    ];
+  },
   /** The car's three states, side by side. */
   cars() {
     return [[car('plain'), 0, -5.8, 13.4, -44], [car('kept'), 0, 0, 14, -36], [car('wreck'), 0, 6.2, 13.6, -30], [...holding(clothes.farmHand, 'shotgun, low'), 2.9, 15.4, -8]];

@@ -48,6 +48,8 @@ typedef enum {
     GPU_SPAN_TUFTS,
     GPU_SPAN_SKY,
     GPU_SPAN_POST,
+    /* The study's placed figures, inside the world's pass. */
+    GPU_SPAN_FIGURES,
     GPU_SPANS
 } GpuSpan;
 

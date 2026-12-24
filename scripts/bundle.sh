@@ -63,6 +63,9 @@ cp -R "$(content_dir "$content_set")" "$bundle/content"
 assets_unpack >&2
 cp -R "$assets_dir" "$bundle/out/assets"
 cp "$here"/scripts/*.sh "$bundle/scripts/"
+# The look study's figures, which `look-models` places.
+mkdir -p "$bundle/client/look"
+cp -R "$here/client/look/scenes" "$bundle/client/look/"
 # The trials' budgets and rungs, where the harness reads them under the folder it runs in (trial.sh).
 cp "$here/tools/harness/trials.json" "$bundle/tools/harness/"
 # The void rule's limits, whose one home is mise.toml, as this build has them: bundle-run.sh exports

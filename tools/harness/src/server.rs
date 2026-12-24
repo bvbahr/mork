@@ -87,6 +87,11 @@ impl Server {
     /// Starts the server, empties its log first, and waits up to `SERVER_START_TIMEOUT` for its
     /// `listening <addr>` line. On failure, stops the process and returns the log in the error.
     pub fn start(layout: &Layout, options: &ServerOptions<'_>) -> Result<Self, Exit> {
+        Self::start_with(layout, options, &[])
+    }
+
+    /// `start` with `env` set for the server alone (the look study's switches).
+    pub fn start_with(layout: &Layout, options: &ServerOptions<'_>, env: &[(&str, &str)]) -> Result<Self, Exit> {
         let (data_dir, temp_data) = match &options.data {
             DataDir::Temporary => {
                 let dir = temp_data_dir(options.log)?;
@@ -95,6 +100,7 @@ impl Server {
             DataDir::Provided(dir) => (dir.clone(), None),
         };
         let mut command = Self::command(layout, options, &data_dir);
+        command.envs(env.iter().copied());
         let started = Instant::now();
         let mut process = Process::spawn_logged(&mut command, options.log)?;
         let waited = process.wait_for_line(options.log, SERVER_START_TIMEOUT, |line| {

@@ -20,6 +20,8 @@ pub enum How {
     Script,
     Frames(&'static FrameRun),
     Visits(&'static VisitRun),
+    /// The look study's cost tour (task/look-study, never merged; `run/look_models.rs`).
+    LookModels,
 }
 
 /// One named run in the table: its name, whether it is a measurement, whether it opens a window to
@@ -93,6 +95,7 @@ pub const TABLE: &[Run] = &[
     Run::entry("scenarios", true, true, true),
     Run::entry("scenario-world", true, false, true),
     // Frame measurements.
+    Run { name: "look-models", measures: true, drawn: true, recorded: false, how: How::LookModels },
     Run::measured_frames("frame", &frame_run::FRAME),
     Run::measured_frames("frame-unsynced", &frame_run::FRAME_UNSYNCED),
     Run::measured_frames("frame-players", &frame_run::FRAME_PLAYERS),

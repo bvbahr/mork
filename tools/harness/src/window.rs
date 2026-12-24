@@ -462,6 +462,15 @@ impl WindowClient {
     /// Empties `options.log` and its player directory, prepares the display (waking `MORK_DISPLAY`
     /// or launching `Xvfb` on `-displayfd`), and spawns `client-window`.
     pub fn start(layout: &Layout, options: &WindowOptions<'_>) -> Result<Self, Exit> {
+        Self::start_with(layout, options, &[])
+    }
+
+    /// `start` with each of `env` set for the client alone, or removed where it has no value.
+    pub fn start_with(
+        layout: &Layout,
+        options: &WindowOptions<'_>,
+        env: &[(&str, Option<&str>)],
+    ) -> Result<Self, Exit> {
         let log = options.log;
         if let Some(parent) = log.parent() {
             fs::create_dir_all(parent)?;
@@ -493,6 +502,12 @@ impl WindowClient {
         };
 
         command.env("DISPLAY", &display);
+        for &(name, value) in env {
+            match value {
+                Some(value) => command.env(name, value),
+                None => command.env_remove(name),
+            };
+        }
         let process = Process::spawn_logged_with_header(&mut command, log, &header)?;
         Ok(Self { process, xvfb, display, log: log.to_owned(), base_render_path })
     }

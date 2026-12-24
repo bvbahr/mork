@@ -32,6 +32,7 @@
 #include "launch.h"
 #include "light_check.h"
 #include "look.h"
+#include "look_tour.h"
 #include "measure.h"
 #include "mork_core.h"
 #include "mouse.h"
@@ -466,6 +467,10 @@ static void draw_crosshair(void)
 static bool place_camera(const MorkView *view, int32_t *ended)
 {
     *ended = -1;
+    if (look_tour_on() && app.visit.playable && !look_tour_done()) {
+        look_tour_place(&app.camera);
+        return true;
+    }
     if (sees_from_eyes() && view->player.tick > 0) {
         if (!app.in_eyes) {
             app.in_eyes = true;
@@ -723,6 +728,13 @@ static float world_aspect(void)
     return (float)app.target.width / (float)app.target.height;
 }
 
+/* The carried lights the frame's camera may see: none where a tour's sample has no torch. */
+static CarriedUniforms carried_now(float aspect)
+{
+    return look_tour_on() && !look_tour_torch() ? (CarriedUniforms){}
+                                                : carried_seen(&app.carried, &app.camera, aspect);
+}
+
 /* The frame's changes to the world on the GPU, outside any pass: the terrain's pages and the
    carried lights while a session holds them, the terrain seen from this frame's camera, then the
    actors'. The terrain step is timed whole, as its budget holds it, and its pages and its cull
@@ -743,7 +755,7 @@ static bool upload_world(MorkCore *core, const MorkView *view)
         /* Before the cull, which sorts the ground by the lights and the shadows this frame's camera sees. */
         SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
         look_frame(&app.camera, &sky);
-        CarriedUniforms carried = carried_seen(&app.carried, &app.camera, world_aspect());
+        CarriedUniforms carried = carried_now(world_aspect());
         BeamUniforms beams = beams_seen(&app.beams, &app.camera, world_aspect());
         terrain_stirred(&app.terrain, &carried, &beams);
     }
@@ -767,10 +779,13 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
 {
     SkyUniforms sky = sky_uniforms(&view->sky, app.settings.view.max_light);
     float aspect = world_aspect();
-    CarriedUniforms carried = carried_seen(&app.carried, &app.camera, aspect);
+    CarriedUniforms carried = carried_now(aspect);
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
+    gpu_span_begin(GPU_SPAN_FIGURES);
     look_draw_figures(&app.camera, aspect, &sky, &app.terrain.light.fog, &app.terrain.light.curve);
-    if (!look_has(LOOK_ACTOR)) {
+    gpu_span_end(GPU_SPAN_FIGURES);
+    /* A tour draws no actor with the look or without it, so that the two differ by the look alone. */
+    if (!look_has(LOOK_ACTOR) && !look_tour_on()) {
         actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     }
     gpu_span_begin(GPU_SPAN_TERRAIN);
@@ -799,6 +814,9 @@ static void report_gpu(MorkCore *core, const GpuTimes *gpu)
         }
     }
     look_take_times(gpu);
+    if (look_tour_on()) {
+        look_tour_times(gpu);
+    }
 }
 
 /* The world as viewpoint `viewpoint` shows it, saved as that viewpoint's shot. */
@@ -1269,7 +1287,7 @@ static bool look_settle_begin(MorkCore *core)
         look_view_whole(measure_view_whole(&view->world), view->world.view_distance_resident + view->world.view_distance_meshed);
     }
     if (view == nullptr || app.look_settled || !look_settles() || !look_settled()
-        || !(camera_path_done(&app.path) || sees_from_eyes() || look_lab_on())) {
+        || !(camera_path_done(&app.path) || sees_from_eyes() || look_lab_on() || look_tour_on())) {
         return false;
     }
     app.look_settled = true;
@@ -1414,7 +1432,7 @@ static void frame(void)
         return;
     }
     CpuScope visit = cpu_scope_begin();
-    app.visit.stays = look_lab_on() || for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
+    app.visit.stays = (look_tour_on() && !look_tour_done()) || look_lab_on() ||for_play() || measure_holds(&app.measure) || stays_for_path() || stays_for_eyes()
                    || ui_window_steps_left(&app.ui) || stays_for_look(view);
     visit_step(&app.visit);
     cpu_scope_end(core, MorkTiming_Visit, visit);
@@ -1509,6 +1527,15 @@ static void frame(void)
        waits for the GPU, falls in the frame's timing: a check run is no measurement. */
     int32_t shot = app.options.check_light ? check_frame(core, view) : viewpoint_ended;
     take_shots(shot);
+    if (look_tour_on()) {
+        bool ready = !look_unbuilt() && look_settled() && (!look_settles() || app.look_settled);
+        const char *picture = look_tour_step(view, ready, app.visit.stage == VISIT_LISTEN);
+        if (picture != nullptr
+            && !shot_save_image(picture, look_shown(&app.target), app.target.width, app.target.height)) {
+            fprintf(stderr, "look: the tour's shot failed\n");
+            app.shot_failed = true;
+        }
+    }
     const char *lab = look_lab_on() ? look_lab_shot() : nullptr;
     if (lab != nullptr) {
         if (!shot_save_image(lab, look_shown(&app.target), app.target.width, app.target.height)) {

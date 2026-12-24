@@ -165,6 +165,12 @@ static struct {
     float flame[3];
     /* The lab's choice of figures (its shots' `only`). */
     int only[3];
+    /* The tour's choice (look_show_figures): the figures left undrawn, their light put out, and whether they
+       are still to be stood. */
+    bool figures_hidden;
+    bool torch_out;
+    bool restand;
+    LookDrawn drawn;
     /* The height each placed figure stands at on the faceted ground, in metres, or NO_FLOOR. */
     float *stands;
     /* The field's ground, with MORK_LOOK_FIELD: what the core lent, by which options, and whether it is new. */
@@ -1893,6 +1899,24 @@ static void map_ground(const MorkTerrain *terrain, const int32_t *chunk)
     sweep_shadows();
 }
 
+bool look_show_figures(const char *path, bool drawn, bool torch)
+{
+    look.figures_hidden = !drawn;
+    look.torch_out = !torch;
+    look.restand = true;
+    if (!load_figures(path)) {
+        return false;
+    }
+    /* What is not drawn casts no shadow either. */
+    look.cast_count = drawn ? look.cast_count : 0;
+    return true;
+}
+
+LookDrawn look_drawn(void)
+{
+    return look.drawn;
+}
+
 void look_shot_due(void)
 {
     look.due = true;
@@ -2155,6 +2179,12 @@ void look_ground(const MorkTerrain *terrain, const Camera *camera)
         changed = true;
     }
     look.due = false;
+    if (look.restand) {
+        stand_figures();
+        sweep_shadows();
+        look.restand = false;
+        changed = true;
+    }
     if (!changed) {
         return;
     }
@@ -2247,6 +2277,13 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
             u->bodies[bodies++][3] = look.placed[i].height;
         }
     }
+    /* Figures left undrawn have no blob shadow, but the first one's torch burns on. */
+    if (look.figures_hidden) {
+        memset(u->bodies, 0, sizeof u->bodies);
+    }
+    if (look.torch_out) {
+        u->torch[3] = 0;
+    }
     if (look_field_on()) {
         /* A torch lights a tunnel as the study's lit its cave, and nothing by day in the open. */
         bool dark = look.placed_count > 0 && figure_sky(&look.placed[0]) < 8;
@@ -2291,7 +2328,8 @@ static Surroundings surroundings_of(const Fog *fog, const LightCurve *curve)
 void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
                        const LightCurve *curve)
 {
-    if (look.placed_count == 0) {
+    look.drawn = (LookDrawn){};
+    if (look.placed_count == 0 || look.figures_hidden) {
         return;
     }
     Draw draw = {};
@@ -2317,6 +2355,8 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
         draw.pose[1] = look_field_on() ? figure_sky(figure) : look.uniforms.more[3] > 0 ? 0 : 15;
         sg_apply_uniforms(0, &SG_RANGE(draw));
         sg_draw((int)figure->first, (int)figure->count, 1);
+        look.drawn.draws++;
+        look.drawn.vertices += (uint64_t)figure->count;
     }
 }
 
@@ -2461,7 +2501,7 @@ static int compare_times(const void *a, const void *b)
 
 void look_report_times(void)
 {
-    static const char *const SPANS[] = { "tufts", "sky", "post" };
+    static const char *const SPANS[] = { "tufts", "sky", "post", "figures" };
     for (int span = 0; span < OWN_SPANS; span++) {
         int count = times_of.count[span];
         if (count == 0) {

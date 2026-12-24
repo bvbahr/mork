@@ -172,6 +172,17 @@ void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sk
 void look_draw_after(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
                      const LightCurve *curve);
 
+/* For the tour (look_tour.h): the figures of the file at `path` from here on; `drawn` false leaves them and
+   their shadows out of the frame but keeps the light the first one carries, and `torch` false puts that out.
+   False when the file cannot be read. */
+bool look_show_figures(const char *path, bool drawn, bool torch);
+/* What of the figures the last frame submitted. */
+typedef struct LookDrawn {
+    uint32_t draws;
+    uint64_t vertices;
+} LookDrawn;
+LookDrawn look_drawn(void);
+
 /* Outside any pass: the bloom of the world's picture. */
 void look_post(const WorldTarget *target);
 /* In the window's pass: draws the world's picture with the bloom, the tone and the smoothed edges laid on, or

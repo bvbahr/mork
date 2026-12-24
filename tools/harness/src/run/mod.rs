@@ -5,6 +5,7 @@ pub mod common;
 pub mod frame_run;
 pub mod gate;
 pub mod guards;
+pub mod look_models;
 pub mod play;
 pub mod visit_run;
 pub mod window_play;
@@ -33,6 +34,7 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         [name, words @ ..] => match runs::find(name) {
             Some(entry @ Run { how: How::Frames(def), .. }) => frame_run::run(*entry, def, words, out),
             Some(entry @ Run { how: How::Visits(def), .. }) => visit_run::run(*entry, def, words, out),
+            Some(entry @ Run { how: How::LookModels, .. }) if words.is_empty() => look_models::run(*entry, out),
             _ => Err(Exit::usage()),
         },
         _ => Err(Exit::usage()),
