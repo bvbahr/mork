@@ -167,6 +167,8 @@ impl<W: Watch> Walker<'_, W> {
             }
             (on, left) = self.turned(&mut faces, left, drop, across, &mut aside);
         }
+        // `borne` reads how far a body sank, and would take a rise for support.
+        debug_assert!(self.body.low[1] <= top, "a fall gained {} units", self.body.low[1] - top);
         Fall { touched, sank: top - self.body.low[1], faces }
     }
 
@@ -180,6 +182,8 @@ impl<W: Watch> Walker<'_, W> {
         across: [i32; 2],
         aside: &mut [i32; 2],
     ) -> (bool, i32) {
+        let begun = self.at();
+        let met = *faces;
         // One axis at a time enters a face that the two together run along, so the body goes over it, higher by what
         // either alone would sink into a face, and comes down again.
         let over = faces.held().iter().filter(|n| n[1] > 0).fold(0, |over, n| {
@@ -205,7 +209,8 @@ impl<W: Watch> Walker<'_, W> {
             let Some(face) = found.met else { continue };
             let against = normal(face, axis, by > 0);
             faces.add(against);
-            stopped = Some((found.moved.abs(), by.abs()));
+            // Both axes keep the same share of the turn, or the one that was free would take the body off its way.
+            let (mut gone, mut of) = (i128::from(found.moved.abs()), i128::from(across[i].abs().max(1)));
             // Another slope comes nearer as the body goes down, so the turn meets it lower and sooner than the sweep,
             // which went level, found it: where the way down reaches the face's plane.
             if against[1] > 0 {
@@ -213,23 +218,31 @@ impl<W: Watch> Walker<'_, W> {
                 let level = x * i128::from(moved[0]) + z * i128::from(moved[1]);
                 let down = x * i128::from(across[0]) - y * i128::from(drop) + z * i128::from(across[1]);
                 if level < 0 && down < level {
-                    let part = |of: i32| narrow(i128::from(of) * level / down);
-                    self.back(start);
-                    let cut = |i: usize| part(across[i]).clamp(-aside[i], aside[i]);
-                    moved = [self.go(Axis::X, cut(0)).moved, self.go(Axis::Z, cut(1)).moved];
-                    stopped = Some((part(drop), drop));
+                    (gone, of) = (-level, -down);
                 }
             }
+            let part = |whole: i32| narrow(i128::from(whole) * gone / of);
+            self.back(start);
+            let cut = |i: usize| part(across[i]).clamp(-aside[i], aside[i]);
+            moved = [self.go(Axis::X, cut(0)).moved, self.go(Axis::Z, cut(1)).moved];
+            stopped = Some(part(drop));
             break;
         }
         for i in 0..2 {
             aside[i] -= moved[i].abs();
         }
         // As far down as the face it went along falls in the way it got.
-        let due = stopped.map_or(drop, |(gone, of)| {
-            i32::try_from(i64::from(drop) * i64::from(gone) / i64::from(of.max(1))).expect("no more than the drop")
-        });
+        let due = stopped.unwrap_or(drop);
         let found = self.go(Axis::Y, -(due + raised));
+        // A fall gains no height. Cut short, the turn may still have met something that keeps the body up: it is not
+        // taken, and what it met turns the next one.
+        if self.body.low[1] > begun.body.low[1] {
+            self.back(begun);
+            if let Some(face) = found.met {
+                faces.add(normal(face, Axis::Y, false));
+            }
+            return (faces.held() != met.held(), left);
+        }
         // What is left is what it has not yet sunk: where the body touched a face already, the turn has cost nothing.
         let left = left - share((-found.moved - raised).clamp(0, drop), drop.max(1));
         match found.met {

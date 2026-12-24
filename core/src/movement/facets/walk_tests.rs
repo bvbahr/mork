@@ -110,6 +110,12 @@ impl<'a> World<'a> {
             !overlaps(&mut self.cells, &self.habitus, &next.position, self.ground),
             "in the ground after a tick from {state:?} to {next:?}"
         );
+        // Nothing under the body and no speed upward: it goes along or down. In units, as a start put by hand is
+        // rounded to them by the step.
+        if !state.grounded && state.velocity[1] <= 0.0 {
+            let rose = (state.position.to(&next.position)[1] * METRE as f32).round();
+            assert!(rose <= 0.0, "a tick without footing rose {rose} units, from {state:?} to {next:?}");
+        }
         next
     }
 
@@ -604,6 +610,63 @@ fn a_fall_onto_steep_ground_slides_to_its_foot_and_stands() {
     let end = states.last().expect("ticks");
     let [x, y, _] = metres(end);
     assert!(end.grounded && x <= 4.0 + habitus.radius + 0.05 && (y - 4.0).abs() < 0.05, "{end:?}");
+}
+
+#[test]
+fn a_fall_into_a_gully_against_a_wall_never_gains_height() {
+    // Two slopes whose shared line runs down to the far corner, where a wall of cubes stands across one axis: the
+    // fall's two axes are stopped at different times.
+    let habitus = MorkHabitus { radius: 0.25, ..player() };
+    let dt = crate::movement::step_seconds(30);
+    for (mirrored, swapped) in [(false, false), (false, true), (true, false), (true, true)] {
+        // The case in the frame of the first: metres x and z, and back.
+        let turned = move |x: f64, z: f64| {
+            let (x, z) = if swapped { (z, x) } else { (x, z) };
+            if mirrored { (2.5 - x, 2.5 - z) } else { (x, z) }
+        };
+        let mut ground = under(|x, z| {
+            let (x, z) = turned(x / 2.0, z / 2.0);
+            2.0 * (1.5 - x - z + 2.0 * (x - z).abs())
+        });
+        let wall = if mirrored { 1 } else { 3 };
+        for along in -8..24 {
+            for y in 0..16 {
+                let voxel = if swapped { [wall, y, along] } else { [along, y, wall] };
+                ground.set_mark(voxel, Some(Mark::Whole));
+            }
+        }
+        let start = ActorState {
+            position: position([1.25, 0.125, 1.25]),
+            velocity: [0.0, -48.75 + habitus.gravity * dt, 0.0],
+            ..ActorState::default()
+        };
+        let end = World::new(&ground, habitus, 30).step(&start, still());
+        let y = metres(&end)[1];
+        assert!((-0.001..=0.001).contains(&y), "mirrored {mirrored}, swapped {swapped}: ends at {y} m, {end:?}");
+    }
+}
+
+#[test]
+fn a_fall_beside_a_wall_gets_down_along_it() {
+    // Ground at 60 degrees that falls toward x and z alike, and a wall of cubes across z.
+    let each = tan(60.0) / 2.0_f64.sqrt();
+    let mut ground = under(|x, z| 24.0 - (x + z - 12.0) * each);
+    for x in -16..48 {
+        for y in -32..64 {
+            ground.set_mark([x, y, 12], Some(Mark::Whole));
+        }
+    }
+    let habitus = player();
+    let mut world = World::new(&ground, habitus, 30);
+    let start = ActorState { position: position([2.0, 14.0, 6.0 - habitus.radius]), ..ActorState::default() };
+    let states = world.run(start, still(), 1.5);
+    let landed = states.iter().position(|s| s.velocity[0] > 0.5).expect("it reaches the ground and slides");
+    for pair in states[landed..].windows(2) {
+        let [from, to] = [metres(&pair[0]), metres(&pair[1])];
+        assert!(to[0] > from[0] && to[1] < from[1], "along the wall and down: {from:?} to {to:?}");
+    }
+    let end = metres(states.last().expect("ticks"));
+    assert!(end[1] < metres(&states[landed])[1] - 2.0, "{end:?}");
 }
 
 #[test]
