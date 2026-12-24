@@ -13,7 +13,7 @@
 //! Both are lit in an `ActorBox`, the box around one actor, by the flood every box shares (`Flood`),
 //! so a carried light and a lamp of one level light a room alike.
 
-use super::block::{AIR, Facing, MORK_SHAPE_CUBE, MorkBlockId, MorkBlockTable};
+use super::block::{AIR, Facing, MORK_BLOCK_KINDS, MORK_SHAPE_CUBE, MorkBlockId, MorkBlockTable, MorkFinish};
 use super::coords::{
     AREA, ChunkPos, ColumnPos, EDGE, MIN_Y, SHIFT, VOLUME, VOXELS_PER_METRE, VoxelPos, column_index, local_index,
     local_xyz,
@@ -347,6 +347,8 @@ pub struct LightVolume<S: Store = Heap> {
     shapes: S::Buf<u8>,
     /// Column tops by `x + SIDE * z`.
     tops: S::Buf<i32>,
+    /// What each block id states of its faces' finish, which the mesh follows.
+    finishes: S::Buf<MorkFinish>,
     /// The open emitting voxels, which the block flood starts from.
     emitters: Indices<S>,
     flood: Flood<SIDE, S>,
@@ -372,6 +374,7 @@ impl<S: Store> LightVolume<S> {
             ids: store.buf(volume, AIR)?,
             shapes: store.buf(volume, MORK_SHAPE_CUBE)?,
             tops: store.buf(SIDE * SIDE, NO_TOP)?,
+            finishes: store.buf(MORK_BLOCK_KINDS, MorkFinish::default())?,
             emitters: Indices::made_in(store, volume)?,
             flood: Flood::made_in(store)?,
         })
@@ -408,6 +411,7 @@ impl<S: Store> LightVolume<S> {
     /// Lays neighbour `n`'s blocks in, in voxel order.
     pub fn lay(&mut self, n: usize, blocks: impl Iterator<Item = MorkBlockId>, table: &MorkBlockTable) {
         let [dx, dy, dz] = neighbour_offset(n).map(|d| (d + 1) as usize * EDGE);
+        self.finishes.copy_from_slice(&table.finish);
         for (i, id) in blocks.take(VOLUME).enumerate() {
             let (x, y, z) = local_xyz(i);
             let v = volume_index(dx + x, dy + y, dz + z);
@@ -428,6 +432,11 @@ impl<S: Store> LightVolume<S> {
 
     pub fn opaque(&self, v: usize) -> bool {
         self.flood.opaque(v)
+    }
+
+    /// The finish `id` states, or none.
+    pub fn finish(&self, id: MorkBlockId) -> MorkFinish {
+        self.finishes[usize::from(id)]
     }
 
     /// The facing of the ladder at `v`, if one is there.

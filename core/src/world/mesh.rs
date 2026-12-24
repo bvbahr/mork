@@ -13,8 +13,9 @@
 
 use std::ops::Range;
 
-use super::block::{AIR, Facing, MorkBlockId};
+use super::block::{AIR, Facing, MORK_BLOCK_KINDS, MorkBlockId};
 use super::coords::{EDGE, VOLUME, local_xyz};
+use super::finish::{self, Finisher};
 use super::light::{CENTRE, LightVolume, SIDE, volume_index};
 
 /// The most quads a chunk's mesh can have: every block showing all six faces, as in a 3D
@@ -30,10 +31,15 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 /// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
 ///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each; then
 ///   `LADDER_BIT` and `RUNGS_ALONG_Z_BIT`.
-/// - `1`: the block, 16 bits, then each corner's ambient occlusion, 2 bits each (0 darkest, 3 open),
-///   then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every voxel), by
-///   which the shader lights a coarse face from the cells a carried light is pooled at.
+/// - `1`: the block, 6 bits; its panel's tone, 3 bits (0 for none, 1 to 7 from darkest to palest) and
+///   dirt, 2 bits (0 for clean); then each corner's ambient occlusion, 2 bits each from bit 16 (0
+///   darkest, 3 open), then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every
+///   voxel), by which the shader lights a coarse face from the cells a carried light is pooled at.
 /// - `2`: each corner's light, a byte each (`light::Light`).
+///
+/// A face with a slid corner sets `SLID_BIT`: it is one voxel square and of every voxel, so its size's
+/// bits of word 0 with bits 27 to 30, and bits 11 to 15 and the level's of word 1, hold the four
+/// corners' slides instead (`Quad::slide`).
 ///
 /// Corners go round the face counter-clockwise in its (u, v) plane, u × v along the axis: (0, 0),
 /// (w, 0), (w, h), (0, h). The axes are (y, z) for an x face, (z, x) for y and (x, y) for z.
@@ -49,6 +55,13 @@ pub(crate) const LADDER_BIT: u32 = 1 << 26;
 /// Says a ladder face's rungs lie along z, else along x: across the ladder, which a top's own axes
 /// do not tell.
 const RUNGS_ALONG_Z_BIT: u32 = 1 << 27;
+
+/// Says a face's corners slide, so that its size is one voxel and its level 0.
+pub(crate) const SLID_BIT: u32 = 1 << 31;
+
+/// A block's number in word 1, below its face's tone and dirt.
+const BLOCK_MASK: u32 = 0x3f;
+const _: () = assert!(MORK_BLOCK_KINDS <= BLOCK_MASK as usize + 1, "a block's number is read as six bits");
 
 /// Each face's normal axis and the two axes it spans, u × v along the normal.
 pub const AXES: [(usize, usize, usize); 3] = [(0, 1, 2), (1, 2, 0), (2, 0, 1)];
@@ -101,16 +114,65 @@ impl Quad {
     }
 
     pub fn size(self) -> (usize, usize) {
+        if self.is_slid() {
+            return (1, 1);
+        }
         ((self.0[0] >> 18 & 15) as usize + 1, (self.0[0] >> 22 & 15) as usize + 1)
     }
 
     pub fn block(self) -> MorkBlockId {
-        (self.0[1] & 0xffff) as MorkBlockId
+        (self.0[1] & BLOCK_MASK) as MorkBlockId
     }
 
     /// The steps coarser than every voxel its mesh was made at (`Mesher::mesh_coarse`), 0 for every voxel.
     pub fn level(self) -> usize {
+        if self.is_slid() {
+            return 0;
+        }
         (self.0[1] >> 24) as usize
+    }
+
+    /// The face's tone and dirt (`finish`), both 0 where its block states no finish.
+    pub fn tone(self) -> (u8, u8) {
+        ((self.0[1] >> 6 & 7) as u8, (self.0[1] >> 9 & 3) as u8)
+    }
+
+    pub(crate) fn set_tone(&mut self, tone: u8, dirt: u8) {
+        self.0[1] |= u32::from(tone) << 6 | u32::from(dirt) << 9;
+    }
+
+    pub fn is_slid(self) -> bool {
+        self.0[0] & SLID_BIT != 0
+    }
+
+    /// How far corner `k` slides along the face's u and v axes, in steps of a third of `MAX_SLIDE_MM`.
+    pub fn slide(self, k: usize) -> [i8; 2] {
+        if !self.is_slid() {
+            return [0; 2];
+        }
+        let pair = if k < 2 {
+            self.0[0] >> 18 & 0xff | (self.0[0] >> 27 & 0xf) << 8
+        } else {
+            self.0[1] >> 11 & 0x1f | (self.0[1] >> 24 & 0x7f) << 5
+        };
+        let code = pair >> (6 * (k % 2));
+        // Three bits each, two's complement.
+        [code & 7, code >> 3 & 7].map(|bits| ((bits << 5) as u8).cast_signed() >> 5)
+    }
+
+    /// Slides the corners of a face of one voxel, in its corners' order.
+    pub(crate) fn set_slides(&mut self, slides: [[i8; 2]; 4]) {
+        if slides == [[0; 2]; 4] {
+            return;
+        }
+        debug_assert!(self.size() == (1, 1) && self.level() == 0 && !self.is_ladder());
+        let pair = |a: [i8; 2], b: [i8; 2]| {
+            let code = |[u, v]: [i8; 2]| u32::from(u.cast_unsigned() & 7) | u32::from(v.cast_unsigned() & 7) << 3;
+            code(a) | code(b) << 6
+        };
+        let (first, second) = (pair(slides[0], slides[1]), pair(slides[2], slides[3]));
+        self.0[0] |= SLID_BIT | (first & 0xff) << 18 | (first >> 8) << 27;
+        self.0[1] |= (second & 0x1f) << 11 | (second >> 5) << 24;
     }
 
     pub fn corner(self, k: usize) -> Corner {
@@ -122,6 +184,17 @@ impl Quad {
 pub struct Mesher {
     /// A coarse mesh's cells: the chunk's own and those around them.
     cells: Vec<Cell>,
+    finisher: Finisher,
+    /// Leaves the finish off, for the plain side of the look study's comparisons.
+    plain: bool,
+}
+
+/// `MORK_LOOK_PLAIN` in the client's environment: the look study's switch between plain blocks and their finish.
+#[allow(clippy::disallowed_methods, reason = "the look study's switch, on a branch that is never merged")]
+fn plain() -> bool {
+    static PLAIN: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_PLAIN").is_some());
+    *PLAIN
 }
 
 /// How many steps coarser than every voxel a chunk can be meshed, each doubling a cell's edge.
@@ -175,7 +248,7 @@ fn corners(volume: &LightVolume, front: usize, (du, dv): (isize, isize)) -> [Cor
 
 impl Mesher {
     pub fn new() -> Self {
-        Self { cells: Vec::with_capacity(MAX_CELLS) }
+        Self { cells: Vec::with_capacity(MAX_CELLS), finisher: Finisher::new(), plain: plain() }
     }
 
     /// Whether the centre chunk of `volume`, laid, has any face to draw: most chunks of a view
@@ -203,6 +276,9 @@ impl Mesher {
                     Self::slice(volume, (axis, ua, va), positive, layer, out);
                 }
             }
+        }
+        if !self.plain {
+            self.finisher.near(volume, out);
         }
         Self::ladders(volume, out);
     }
@@ -298,6 +374,9 @@ impl Mesher {
                     self.coarse_slice(volume, grid, (axis, ua, va), positive, layer, out);
                 }
             }
+        }
+        if !self.plain {
+            finish::tones(volume, out);
         }
     }
 
@@ -1847,14 +1926,14 @@ mod tests {
             assert!(shader.contains(read), "terrain.c no longer reads `{read}`");
         }
         for level in 0..=COARSE_LEVELS {
-            let quad = Quad::new(Grid::coarse(level), [16, 0, 7], 5, (16, 3), 300, corners);
-            assert_eq!(quad.0, [0x00be_9c10, 0x0063_012c | (level as u32) << 24, 0x007a_01f3]);
+            let quad = Quad::new(Grid::coarse(level), [16, 0, 7], 5, (16, 3), 44, corners);
+            assert_eq!(quad.0, [0x00be_9c10, 0x0063_002c | (level as u32) << 24, 0x007a_01f3]);
             let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
-            assert_eq!(made, ([16, 0, 7], 5, (16, 3), 300, level));
+            assert_eq!(made, ([16, 0, 7], 5, (16, 3), 44, level));
             assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
         }
         // A ladder's face keeps the rest as it was, and says the axis its rungs lie along.
-        let plain = Quad::new(Grid::FINE, [16, 0, 7], 5, (1, 1), 300, corners);
+        let plain = Quad::new(Grid::FINE, [16, 0, 7], 5, (1, 1), 44, corners);
         assert_eq!(plain.rungs_along(), None);
         for (shape, along, bits) in [(MORK_SHAPE_LADDER_FIRST, 0, 1 << 26), (MORK_SHAPE_LADDER_FIRST + 1, 2, 3 << 26)] {
             let ladder = plain.of_ladder(Facing::of_shape(shape).expect("a ladder's shape"));
