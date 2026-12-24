@@ -38,10 +38,11 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-The reviewer's look at the fixes of DESIGN.md, and DESIGN-map.md and the slice's PLAN.md mended where they differ. Then step 2 of PLAN.md.
+Step 2 of PLAN.md: countries, places and links.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. No test counts it yet.
+- Rules: run in the sketch only. With all of them 154 of 1536 main roads break, for 150 without, and both ends of every link agree on grids of equal lengths.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

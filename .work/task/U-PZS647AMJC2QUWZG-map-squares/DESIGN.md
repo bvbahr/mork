@@ -8,7 +8,7 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 
 ## In short
 - A square costs **at most 251 000 lands**, with every other kind of work capped too. The old estimate, some 3.7 million, was no bound.
-- The costliest square found costs 30 134, so the bound lies eight times over the worst we know.
+- The costliest square found costs 29 399, so the bound lies eight times over the worst we know.
 - **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. We aim for every 2, there after 6.
 - **The pace is a target and no guarantee.** A late square makes the sim wait and changes nothing in the world.
 - No time is measured yet.
@@ -16,7 +16,8 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 ## The rules that keep it small
 **1. One octagon says where a road counts.** It lies round the link's straight line. Its corners, along the line and across it in voxels, are (−128, ±80) and (448, ±384), and the same from the other end. A link under 896 long has its peak in the middle, on the same slant. The corners are kept in 256ths.
 - *A square lists a link* if the octagon and the closed square have a point in common. Both are convex, so the test looks for a side of either that has the other wholly beyond it. It is whole numbers only and exact.
-- *A road does nothing at a node 127 voxels or more from its middle*: no bank, no roughness, no bore. The octagon holds every point nearer than that to any road its link may have. So a node that a road shapes always finds the road in its square's list, and two squares agree on their border. **Proven.**
+- **A road does nothing at a node 127 voxels or more from its middle, neither to the height nor to the depth.** That is one rule: no bank, no roughness, no bore. The octagon holds every point nearer than that to any road its link may have. So a node that a road shapes always finds the road in its square's list, and two squares agree on their border, in height and in depth. **Proven.**
+- *A bore needs the rule said,* since its formula has a value however far off the node is, and could lessen a depth far under the ground. Leaving it out takes no room away: at 127 voxels its wall's value is over 450 voxels of rock. In the counts, bores changed the depth at 8206 nodes that far off or farther before the rule, and at none of the same 35 435 with it. On 5954 nodes of squares' borders beside bores, 3807 of them that far off, no two squares differed in either.
 - *The 64 m are fixed.* Only the bank inside them may change.
 
 **2. The bank ends inside them by its own formula.** It rises as DESIGN-map.md has it as far as the road may be cut. Beyond, its steepening is multiplied by R / (R − s), where s is the way since then and R the way left to the 127 voxels. So it grows past any height before the limit, and has met the land there, whatever the land. **Proven by construction.** What it cannot promise is that a bank in very steep land can be walked. In the counts, 144 of 12 360 facets near roads are over 50° in the roughest country, for 142 before and 855 without roads. With the game's own content nothing changed.
@@ -24,20 +25,23 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 **3. Ties are broken by an order that ends.** Links are ordered by length, then by the farther of their two squares, then by the nearer one. "Farther" goes by x² + z² of the square's numbers, then by x, then by z. A link falls if both other sides of some triangle come before it.
 - *Every place stays joined.* Lengths squared are whole and not negative, and only finitely many squares lie before any square. So no chain of ever earlier links goes on for ever. Take any two places. Either their link stands, or two earlier links go round it by a third place, and the same holds for each of those. That ends, so a way is left. **Proven,** with no edge of the world needed.
 - No triangle is left, and two links leave a place at more than 60°.
+- *What may rule a link out has to be found by this same order.* A search that first sorts the places round one by distance and square, and looks only at those before, misses one of equal length. Then one end keeps a link that the other drops. The sketch did that. Now both ends agree: **counted** on five kinds of grid full of equal lengths, near the start and far out, and on 12 seeds of real places.
 - An order by the squares' plain numbers, as first drafted, fails: on a grid of equal lengths it pushes the one link between two columns down without end. That grid is a test.
+- *The way that is left may be long.* On that grid far from the start, columns are joined only by way of the start's own rows. It takes a whole land of equal lengths, which drawn places do not make.
 
 **4. A link may try 500 m of tunnel in all,** over its kinds and both tries of each bore.
 - The length is the curve's own, from above: over each eighth of a stage, the mean of the line's speeds at both ends, rounded up. The slope is linear between, so the true length is never more. **Proven.**
 - *One rule for growth:* a bore grows as far as its run, its 250 m and what is left of the 500 allow. If not even the least it must have fits, the bore fails, and with it the kind.
 - What is tried is kept in 256ths and taken off before the test, whether or not it holds.
 
-**5. Rock is asked for as a whole layer of cells** ("Tunnels").
+**5. Rock is asked for as a whole layer of cells, and a tunnel is 18 m long at the least** ("Tunnels").
 
-| Main roads broken | Seeds 5–22, of 576 | 35–58, of 768 | 29–34, of 192 | Tunnels on 5–22 |
-|---|---|---|---|---|
-| The sketch's rules | 59 | 78 | 13 | 114 |
-| **All rules above** | **59** | **80** | **13** | **109** |
-| With 21 voxels at the nodes for the layer, as first drafted | 60 | 79 | 13 | 104 |
+| Main roads broken | Seeds 5–22, of 576 | 35–58, of 768 | 29–34, of 192 | Of all 1536 | Tunnels on 5–22 |
+|---|---|---|---|---|---|
+| The sketch's rules | 59 | 78 | 13 | 150 | 114 |
+| All rules, but tunnels from 12 m | 59 | 80 | 13 | 152 | 109 |
+| **All rules** | **59** | **82** | **13** | **154** | **99** |
+| From 12 m, with 21 voxels at the nodes for the layer, as first drafted | 60 | 79 | 13 | 152 | 104 |
 
 **Shown wrong if** a count passes its cap, if a node differs between two squares' lists, or if the rules lose more than 1 in 100 main roads on seeds not used here.
 
@@ -93,9 +97,9 @@ For a tunnel, that is the box of its link's ends and one square on, since 210 m 
 | Tests against reserves | 25 × 473 × 42 | 496 650 |
 | Heights held against the land | 25 × 473 × 3 kinds × 4 passes | 141 900 |
 | Third places for links | 388 × 16 × 24 | 148 992 |
-| Main roads | 22 × (60² to pick the next + 232 links looked along) | 84 304 |
+| Main roads | 22 × (60² to pick the next + 232 links looked along, those out of the window masked before) | 84 304 |
 
-The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are products of counts above. All **proven or counted**.
+The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are products of counts above. All **proven or counted**. None hangs on which of two equal links stands: the pairs and the rectangles take every link that some placing allows. On the grids of equal lengths the generator's own links stay under them: 84 of the 94, 208 of the 232 and 8 of the 25.
 
 **The nodes of a cover.** The strip of a bore reaches 28 voxels to each side for the widest road.
 - *How they are gone over.* The road leaves its axis by at most 27.7°, so every column of nodes, taken across the axis's longer part, meets the line once. From there one walks both ways to the first node out of the strip. The distance only grows on that way. The mouths' own normals cut the column first. Only the bore being tried is asked. So **no node is visited twice, and nothing is remembered.** The counts compared it with a search of the whole box, for every bore tried on three seeds: the same nodes.
@@ -131,7 +135,7 @@ A cover has no buffer. Lone buildings read the finished list.
 |---|---|---|
 | `countries` | cost of a land: one distance each | more than 8 |
 | `roads` `half_width` | the cover's strip | over 7 voxels, or under 4 |
-| `roads` `tunnel` | one strip | over 250 m |
+| `roads` `tunnel` | one strip | over 250 m, or under 18 m and not nought |
 | `roads`, their number along `else` | bores tried, passes over the tests | more than 3 |
 | `roads` `cut` | nothing, but the bank needs room to steepen | over 27 m, which leaves it 16 m |
 | `way` | nothing: the corridor holds a road whatever it costs | sums that leave the numbers' room |
@@ -151,8 +155,8 @@ The squares' size, the stage, the lanes, the octagon, the 500 m, four bores and 
 
 | | Lands | of them lone | Links | Tunnel tried |
 |---|---|---|---|---|
-| **The roughest country everywhere, seed 7, square (113, 100)** | **30 134** | 6 802 | 5 | 899 m |
-| The game's own content, seed 4, square (128, 135) | 27 974 | 7 930 | 5 | 464 m |
+| **The roughest country everywhere, seed 4, square (139, 116)** | **29 399** | 6 745 | 5 | 853 m |
+| The game's own content, seed 4, square (128, 135) | 28 037 | 7 930 | 5 | 473 m |
 
 - So the worst we can build lies **eight times under the bound**. The bound's parts exclude each other: most links are short, few want a tunnel, and fewer use their 500 m.
 - **For timing,** step 5 repeats the search on the real generator and keeps the 32 costliest as named cases.
@@ -178,7 +182,7 @@ A square is handed out every P ticks and is there after K = 3P. **One worker mak
 ## The ground at a node
 One function in whole numbers, in two halves, because height enters only at the end:
 
-1. **`foot(list, x, z)`**: the land, then what places and roads make of it, and for each bore over this node its floor's height and the distance to its wall. It does not know y.
+1. **`foot(list, x, z)`**: the land, then what places and roads make of it, and for each bore over this node whose road's middle is nearer than 127 voxels, its floor's height and the distance to its wall. It does not know y.
 2. **`depth(foot, y)`**: the lesser of the ground less y, and each bore's value. A few subtractions.
 
 A single point calls both. A chunk keeps the feet of its columns. The cover's test calls the same two.
@@ -205,9 +209,11 @@ Positions are 256ths of a voxel from the square's own corner, so they fit 32 bit
 in voxels, with h the road's height at its nearest point, `rise` the kind's steepest slope, and floor4 the next node down.
 - Two nodes away is 11.32 voxels at most. The nearest point then moves by 12.6 along the road at most, by the bend and both errors, so 13 covers how much higher the room there may be. Room nodes end at the next node down from h + 12, and two nodes more are 8.
 - It is asked at each node up to 19 voxels past the tread's edge whose nearest point lies a voxel or more behind the mouths. So the layer is whole round all of the room that is **7 m or more behind a mouth**. Out of there one gets only through a mouth or within those 7 m.
+- **So a tunnel is 18 m long at the least.** The old least, 12 m, was 4 m behind each mouth and two cells between. With 7 m nothing is left between, and the promise would be empty. The layer in truth starts 13.6 voxels behind a mouth. A stretch holds a whole cell of the room, wherever the lattice lies, if it is 8.49 voxels long: 6 × √2, for a road at 45° to the lattice. That is **seen**, by a program over angles and places in the narrowest room; bends of 232 voxels' radius need no more. Together 35.7, so 36 voxels are enough. *Counted:* 9 of 109 tunnels had no such cell with 12 m, and none of 99 with 18 m.
+- *What 18 m cost:* two main roads of 1536, where 15 were allowed before the run, and ten tunnels of 109 on seeds 5 to 22.
 - **Beside it stays the 4 m** that DESIGN-map.md asks: ground 20 voxels over the road, over the whole strip. The layer follows from its own rule alone.
-- *What it costs:* five of 114 tunnels on seeds 5 to 22 and no main road there. The 21 voxels first drafted cost ten and one. The layer alone, without the 4 m, would leave 117 tunnels. That is there if 2 m are thought enough.
-- *Counted as well:* on the finished ground of 196 tunnels in three contents, all room nodes had their layer.
+- *What the layer costs,* with tunnels from 12 m: five of 114 on seeds 5 to 22 and no main road there. The 21 voxels first drafted cost ten and one. The layer alone, without the 4 m, would leave 117. That is there if 2 m are thought enough.
+- *Counted as well:* on the finished ground of 170 tunnels in three contents, all room nodes had their layer.
 
 **The film of air** at the room's outline is **seen**, not bounded: up to 0.8 voxel in 1.5 million samples of straight bores, with some 3.9 m of rock behind it. Nothing rests on it now.
 
