@@ -39,6 +39,8 @@ mod session;
 mod sim;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod spacing;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod squares;
 pub mod stages;
 pub mod stats;
 mod storage;
@@ -58,6 +60,8 @@ pub mod threads {
     pub const SUPERVISOR: &str = "mork-watch";
     pub const SIM: &str = "mork-sim";
     pub const GENERATION: &str = "mork-gen";
+    /// There only for content whose map has places.
+    pub const SQUARES: &str = "mork-squares";
     /// Not the client core's runtime's name, so that a process that holds both can tell them apart.
     pub const NETWORK: &str = "mork-server-net";
 }
