@@ -2374,6 +2374,28 @@ mod tests {
         assert_eq!(Message::decode(&long), None);
     }
 
+    /// Which shared payloads load is the protocol's, and this rule is judged outside its sources.
+    #[test]
+    fn a_shared_payload_with_named_fields_as_a_list_is_refused() {
+        let payload = crate::content::tests_support::test_shared().payload();
+        // The blocks come first, after their length.
+        let (length, rest) = payload.split_first_chunk().expect("the blocks' length");
+        let (blocks, others) = rest.split_at(u32::from_le_bytes(*length) as usize);
+        let load = |toughness: serde_json::Value| {
+            let mut blocks: serde_json::Value = serde_json::from_slice(blocks).expect("JSON");
+            blocks["mork.test:brick"]["toughness"] = toughness;
+            let blocks = blocks.to_string();
+            let length = u32::try_from(blocks.len()).expect("a short text").to_le_bytes();
+            let payload = [&length, blocks.as_bytes(), others].concat();
+            let bytes = Message::SharedContent { payload }.encode();
+            crate::content::SharedContent::from_payload(shared_content_in(&bytes).expect("one message"))
+        };
+        load(serde_json::json!({"threshold": 80, "durability": 4})).expect("named fields load");
+        let why = load(serde_json::json!([80, 4])).expect_err("a list for named fields").to_string();
+        let refusal = "blocks.json: blocks.mork.test:brick.toughness: expected named fields, found a list at line ";
+        assert!(why.starts_with(refusal), "{why}");
+    }
+
     #[test]
     fn more_digests_than_a_datagram_carries_are_refused() {
         let mut bytes = Message::Digests(Vec::new()).encode();

@@ -12,7 +12,7 @@ use std::path::Path;
 
 use super::{
     ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, ItemsContent,
-    TimeContent, WorldgenContent,
+    TimeContent, WorldgenContent, named,
 };
 use crate::world::block::MorkBlockTable;
 use crate::world::worldgen::MorkWorldgen;
@@ -79,7 +79,7 @@ fn next<T: Identified>(rest: &mut &[u8]) -> Result<T, ContentError> {
 /// Parses `text` as the shared file `T` and validates it, alone: a step of the one load, private to
 /// it, so no other code parses a shared file (a local file's is `Local::parse`).
 fn parse<T: Identified>(text: &str) -> Result<T, String> {
-    let content: T = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let content: T = named::read(text).map_err(|error| error.to_string())?;
     content.validate()?;
     Ok(content)
 }
