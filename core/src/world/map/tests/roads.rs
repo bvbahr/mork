@@ -374,4 +374,13 @@ fn a_square_s_work_stays_under_its_caps() {
             }
         }
     }
+    // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,
+    // and once more to find nothing left, and both looks are work.
+    let (map, mut asked) = (roaded(), Asked::new());
+    let mut survey = Survey::new(&map, 5, [0, 0], &mut asked).expect("places");
+    let centre = survey.centre_of([0, 0]);
+    survey.links(centre);
+    survey.asked.cut_off(centre);
+    survey.seek([0, 0], Axis::East);
+    assert_eq!(survey.asked.counts.main_road_work, 2 * 60);
 }

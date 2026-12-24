@@ -212,6 +212,13 @@ impl Asked {
         (links != NONE).then(|| &mut self.links[usize::from(links)])
     }
 
+    /// Takes every link from the place of `square`, whose links have been asked, so that a test has a window
+    /// without a way, which no draw can be made to give.
+    #[cfg(test)]
+    pub(super) fn cut_off(&mut self, square: Square) {
+        self.joined(square).expect("its links were asked").links = 0;
+    }
+
     /// Notes that a main road runs over the link from `a`, whose links have been asked, to `b`.
     pub(super) fn mark_main(&mut self, a: Square, b: Square) {
         let bit = partner(a, b);

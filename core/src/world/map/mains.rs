@@ -32,7 +32,7 @@ impl Survey<'_> {
 
     /// Finds the main road from `region`'s centre toward `axis` and marks the links it runs over; nothing
     /// is marked where its window holds no way.
-    fn seek(&mut self, region: Square, axis: Axis) {
+    pub(super) fn seek(&mut self, region: Square, axis: Axis) {
         if self.asked.seek(region, axis == Axis::South) {
             return;
         }
@@ -53,10 +53,12 @@ impl Survey<'_> {
         cost[from] = 0;
         loop {
             let open = (0..size).filter(|&i| !done[i] && cost[i] < i64::MAX);
-            let Some(i) = open.min_by_key(|&i| (cost[i], i)) else {
+            let next = open.min_by_key(|&i| (cost[i], i));
+            // The look that finds nothing left is work too.
+            self.asked.counts.main_road_work += size as u32;
+            let Some(i) = next else {
                 return;
             };
-            self.asked.counts.main_road_work += size as u32;
             done[i] = true;
             if i == goal {
                 break;
