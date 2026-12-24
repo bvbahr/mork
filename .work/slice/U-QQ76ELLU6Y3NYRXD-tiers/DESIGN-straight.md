@@ -53,7 +53,7 @@ All as today. Then spacing pushes it, the jump rule is asked, and the shared `mo
 | Pit 2 m wide and 1 m deep | (8, 0) | open | In the pit, against its far side |
 
 ### 3. The same mind far away
-The reduced tier already walks straight, forgets by the same count and goes over edges. But a far hunter stops as soon as either axis is blocked, where a near one slides. So a hunter's piece keeps the axis that is free, and its way ends only when neither moves it. A wanderer's leg still ends at a wall.
+The reduced tier walks straight, forgets by the same count and goes over edges. A far hunter that stopped as soon as either axis was blocked would end elsewhere than a near one, which slides. So a hunter's piece keeps the axis that is free, and its way ends only when neither moves it (on main since f4c09a35). A wanderer's leg ends at a wall.
 
 **Both tiers run section 2's courses and end within 0.15 m of each other,** each heading for the same remembered place of a player it no longer sees, with memory enough to get there. Arriving at a player in sight is a course of its own, held to each tier's own stopping distance. These differences on the way are allowed, and no others:
 - a far hunter is not pushed by its pack, and takes up its pace at once;

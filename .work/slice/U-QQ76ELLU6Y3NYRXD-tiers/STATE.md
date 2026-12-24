@@ -184,6 +184,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - task/arena-floor 07665de6: the suite takes 146 s of 158 with it (performance, others 2.8 %), its Rust step 76 s where main's took 85, and the user time of `sim::` falls from 57.95 to 27.6 s. A look, a hunt and a wander put wrong fail 5, 10 and 2 tests. check, analysis and the suite (2248) pass on c4b67715 with it, and its review found nothing (briefs/arena-floor-review-result.md on the shelf). A test that saves its arena lays its floor with `edit_floor`, as a save takes no restored chunk.
 - Straight walking, step 4 on main's code with task/block-in-near-mob in (side commit 1c938db6): check, analysis and the suite (2261) pass, and the counted suite takes 147 s of 158 (performance, others 3.3 %).
 - Step 7 on main's code with steps 4 and task/block-in-near-mob in (side commit 760f0c55): check, analysis and the suite (2268) pass.
+- B-IZCKTFB64LTVZQRD is met by the run at 660ebee5 (20261223T233831Z-scenario-world, performance). hunt32 and hunt128 take 1903 and 2591 of 8000 µs at p99, the report gives each stage's part of them and each hunter's first route (median 2 to 4 ticks, 153 at the longest, none without one), and it keeps ticks waited for ground apart from ticks steered without a route. Its question of which positions lose residency falls away: a mob is wanted by its position alone since 4e27c976, both hunts count no mob-tick waiting or unwanted, and one that did wait would walk on in the reduced tier.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
@@ -214,7 +215,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [x] decision: a mob is wanted in the full tier by position, and stepped once the box its step can read is held: D-7ZSMOGYIDFXYGOEJ (with step 6).
 - [ ] backlog: when ramps open, count the slope reads in a mob's box and test a mob at the edge of held ground beside a slope (with slice/ramps' step 6).
 - [x] backlog: B-YHZKS4NJBEIHOW4T is answered by the short flood and the staggered looks, on main since 61a20025, and dropped.
-- [ ] backlog: B-IZCKTFB64LTVZQRD closes as PLAN.md, Verification says; drop it when that has merged.
+- [x] backlog: B-IZCKTFB64LTVZQRD is met and dropped (Evidence).
 - [ ] backlog: regions and the build's region prepass with their two open findings, if the owner moves them out once they are priced.
 - [ ] learning: a scripted horde's own players drift apart as they pace, so a placement that asks for all of them near finds nowhere; ask for some player (with step 6).
 - [ ] perf: done, the tick attributed and the cuts priced on the reference machine: R128 concentrated 16.1 ms raw p99 today and 5.8 with the prototypes, P256 with its burst 19.5 and 6.1 to 8.0, L512 16.7 and 5.9. Not done, any of it in the product. Gaps: 504 mobs close (9.1 to 10.6) and a pursuit edited in every tick (9.9 to 11.3) are over the budget; R256's downlink and the reduced tier's real price are unmeasured.
