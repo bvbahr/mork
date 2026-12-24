@@ -19,6 +19,8 @@ mod gate;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod generation;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod handover;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod hearing;
 mod lane;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
