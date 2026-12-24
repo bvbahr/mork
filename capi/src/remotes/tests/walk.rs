@@ -160,8 +160,6 @@ enum Words {
     Turns(&'static [u32]),
     /// Every 15 ticks, the first after `event` lost.
     LostOne,
-    /// Every 15 ticks, then every tick from `event` on.
-    Promoted,
     /// Every tick up to `event`, then every 15.
     Demoted,
 }
@@ -187,7 +185,6 @@ impl Words {
                 }
                 ticks
             }
-            Self::Promoted => each(0, 15).take_while(|&tick| tick < event).chain(each(event, 1)).collect(),
             Self::Demoted => (0..event).chain(each(event, 15)).collect(),
         }
     }
@@ -218,6 +215,38 @@ struct Shown {
     drawn_idle: u32,
     /// How far across the chunk it is drawn in the last frame.
     last: f32,
+    /// Metres across from where `Before` has it, at most.
+    from_before: f32,
+}
+
+/// The walker as it was shown while a word carried its goal a quarter second and no ground was asked: eased toward
+/// that goal at the content's rate, then taken on by its velocity.
+#[derive(Default)]
+struct Before {
+    told: [f32; 2],
+    velocity: [f32; 2],
+    since: f32,
+    at: [f32; 2],
+}
+
+impl Before {
+    fn hear(&mut self, state: &ActorState, first: bool) {
+        let [x, _, z] = origin().to(&state.position);
+        (self.told, self.velocity, self.since) = ([x, z], [state.velocity[0], state.velocity[2]], 0.0);
+        if first {
+            self.at = self.told;
+        }
+    }
+
+    fn advance(&mut self, dt: f32) {
+        self.since = (self.since + dt).min(0.25);
+        #[allow(clippy::cast_precision_loss)] // a small rate
+        let ease = 1.0 - (-(SHIPPED_EASING.blend_per_s as f32) * dt).exp();
+        self.at = [0, 1].map(|axis| {
+            let goal = self.told[axis] + self.velocity[axis] * self.since;
+            self.at[axis] + (goal - self.at[axis]) * ease + self.velocity[axis] * dt
+        });
+    }
 }
 
 /// A walk heard and drawn.
@@ -265,7 +294,9 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
         drift: 0.0,
         drawn_idle: 0,
         last: 0.0,
+        from_before: 0.0,
     };
+    let mut before = Before::default();
     let (mut told, mut last, mut legs): (_, Option<[f32; 2]>, f32) = ([0.0_f32; 2], None, 0.0);
     for frame in 0..=length * fps / HZ {
         // Whole numbers, so that a word of this frame's own time is not left to the next by rounding.
@@ -275,8 +306,10 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
             let wire = path.word(kind, of);
             remotes.follow(rigs, table, &[ToldActor { wire, silent: 0 }], u64::from(of) + 1, OWN, Some(&ground));
             (told, legs) = ([wire.state.velocity[0], wire.state.velocity[2]], 0.0);
+            before.hear(&wire.state, frame == 0);
         }
         remotes.advance(table, dt, false, Some(&ground));
+        before.advance(dt);
         table.pump(rigs, dt, CAMERA, None).expect("pumps");
         let drawn = origin().to(&table.position_of(entry(&remotes, 1).handle).expect("drawn"));
         let [x, y, z] = drawn;
@@ -292,6 +325,7 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
             out.high = out.high.max(y - under);
             out.air += if y - under > AIR_METRES { dt } else { 0.0 };
             let [true_x, true_y, _] = place(tick as usize);
+            out.from_before = out.from_before.max((x - before.at[0]).hypot(z - before.at[1]));
             out.true_air += if true_y - support(&ground, true_x, radius) > AIR_METRES { dt } else { 0.0 };
             let moved = [drawn[0] - last[0], drawn[1] - last[1]];
             let distance = moved[0].hypot(moved[1]);
@@ -322,22 +356,22 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
     out
 }
 
-/// The carry stops the goal, and the table's pump takes the body on past it until the easing holds it: by its speed
-/// over the rate, and a frame's share more.
+/// The carry stops the goal, and the body stops there too: the table's pump takes it no farther.
 #[test]
-fn a_silent_walker_is_carried_on_past_its_goal_by_its_speed_over_the_rate() {
+fn a_silent_walker_stops_where_its_carry_does() {
     with_zombie(|rigs, table, kind, habitus| {
         let walk = Walk { route: Route::Steady, speed: 3.0, words: Words::Turns(&[1, 600]), fps: 60, event: SETTLED };
-        let goal = 1.0 + walk.speed * (1.0 / HZ as f32 + 0.25);
+        // Told last at tick 1, and carried until its next turn was due.
+        let goal = 1.0 + walk.speed * (1.0 / HZ as f32 + 0.5);
         let past = shown(rigs, table, kind, habitus, walk).last - goal;
-        let ease = 1.0 - (-12.0_f32 / 60.0).exp();
-        assert!((past - walk.speed / 60.0 / ease).abs() < 0.01, "carried {past} m past its goal");
+        assert!(past.abs() < 0.01, "carried {past} m past its goal");
     });
 }
 
-/// What the easing must keep: a walker told every tick or every 4 walks evenly, up a step too.
+/// A walker told every tick or every 4 walks as evenly as it did, up a step too, and stops and turns as it did: away
+/// from walls it is within a frame's walk of where easing toward a goal carried a quarter second had it.
 #[test]
-fn a_walker_told_often_is_shown_at_its_own_pace() {
+fn a_walker_told_often_is_shown_as_before() {
     with_zombie(|rigs, table, kind, habitus| {
         for (route, speed, gap, fps) in [
             (Route::Steady, 0.9, 1, 60),
@@ -345,55 +379,92 @@ fn a_walker_told_often_is_shown_at_its_own_pace() {
             (Route::Steady, 0.9, 4, 144),
             (Route::Steady, 3.0, 4, 60),
             (Route::Step, 3.0, 4, 144),
+            (Route::Stop, 3.0, 4, 60),
+            (Route::Turn, 3.0, 4, 60),
+            (Route::Turn, 3.0, 1, 60),
         ] {
             let walk = Walk { route, speed, words: Words::Every(gap), fps, event: SETTLED + 7 };
             let run = shown(rigs, table, kind, habitus, walk);
-            assert!(run.outside == 0, "{route:?} {speed} m/s every {gap}: shown {} to {}", run.least, run.greatest);
+            let even = run.outside == 0 || !matches!(route, Route::Steady | Route::Step);
+            assert!(even, "{route:?} {speed} m/s every {gap}: shown {} to {}", run.least, run.greatest);
+            let frame = speed / fps as f32 + 0.01;
+            assert!(run.from_before < frame, "{route:?} {speed} m/s every {gap}: {} m from before", run.from_before);
         }
     });
 }
 
-/// The unevenness this unit is about, as it is: what mends it turns this round.
 #[test]
-fn a_walker_told_twice_a_second_stands_and_hurries_between_two_words() {
+fn a_walker_told_twice_a_second_walks_evenly_between_two_words() {
     with_zombie(|rigs, table, kind, habitus| {
-        for words in [Words::Every(15), Words::Turns(&[15, 14, 15, 15]), Words::LostOne, Words::Demoted] {
-            let walk = Walk { route: Route::Steady, speed: 3.0, words, fps: 60, event: SETTLED };
-            let run = shown(rigs, table, kind, habitus, walk);
-            assert!(run.least < 0.5 && run.greatest > 1.5, "{words:?}: shown {} to {}", run.least, run.greatest);
-            // The legs walk at the told speed all the while.
-            assert!(run.drift > 0.4 && run.drawn_idle > 0, "{words:?}: legs {} m off", run.drift);
+        for words in [Words::Every(15), Words::Turns(&[15, 14, 15, 15]), Words::Demoted] {
+            for speed in [0.9, 3.0] {
+                let walk = Walk { route: Route::Steady, speed, words, fps: 60, event: SETTLED };
+                let run = shown(rigs, table, kind, habitus, walk);
+                assert!(run.least >= 0.5 && run.greatest <= 1.5, "{words:?}: shown {} to {}", run.least, run.greatest);
+                // The legs walk at the told speed all the while.
+                assert!(run.drift < 0.1 && run.drawn_idle == 0, "{words:?}: legs {} m off", run.drift);
+            }
         }
     });
 }
 
-/// Today's walk over terrain told twice a second: under the ground up a stair, and out over a ledge at its height.
+/// Over terrain told twice a second: no deeper in the ground than a step of the sim's own, and off a ledge or down a
+/// slope it is in the air no longer than it truly is.
 #[test]
-fn a_walker_is_carried_into_a_stair_and_out_over_a_ledge() {
+fn a_walker_told_twice_a_second_keeps_to_the_ground_over_a_stair_and_a_ledge() {
     with_zombie(|rigs, table, kind, habitus| {
         let walk = Walk { route: Route::Stair, speed: 3.0, words: Words::Every(15), fps: 60, event: SETTLED };
-        let stair = shown(rigs, table, kind, habitus, walk);
-        assert!(stair.deep > 2.0 * VOXEL_METRES, "{} m under the stair", stair.deep);
-        let ledge = shown(rigs, table, kind, habitus, Walk { route: Route::Ledge(4), ..walk });
-        assert!(ledge.high > 3.5 && ledge.air > ledge.true_air, "{} m up, {} s", ledge.high, ledge.air);
-        let up = shown(rigs, table, kind, habitus, Walk { route: Route::SlopeUp, ..walk });
-        let down = shown(rigs, table, kind, habitus, Walk { route: Route::SlopeDown, ..walk });
-        assert!(up.deep > VOXEL_METRES && down.high > VOXEL_METRES, "{} m under, {} m up", up.deep, down.high);
+        for route in [Route::Stair, Route::SlopeUp, Route::SlopeDown, Route::Ledge(2), Route::Ledge(4)] {
+            let run = shown(rigs, table, kind, habitus, Walk { route, ..walk });
+            if matches!(route, Route::Stair | Route::SlopeUp) {
+                // Its box is over the next step before it is up it, as the sim's own is.
+                assert!(run.deep < 2.0 * VOXEL_METRES, "{route:?}: {} m under", run.deep);
+                assert!(run.high < 0.05, "{route:?}: {} m up", run.high);
+            } else {
+                assert!(run.deep < 0.05, "{route:?}: {} m under", run.deep);
+                assert!(run.air < run.true_air + 0.05, "{route:?}: {} s in the air, {} truly", run.air, run.true_air);
+            }
+        }
     });
 }
 
-/// Today's ends of a walk told twice a second: less than a floor interval's walk past its place, and into a wall.
+/// Told twice a second a walker is shown no farther past the place it ends at than it walks in one floor interval,
+/// never inside a wall, and after a stop or a turn no faster than it was carried a quarter second: 10 and 22 m/s.
 #[test]
-fn a_walker_that_stops_or_turns_is_carried_past_its_place_and_into_a_wall() {
+fn a_walker_that_stops_or_turns_is_shown_near_its_place_and_out_of_the_wall() {
     with_zombie(|rigs, table, kind, habitus| {
-        for route in [Route::Stop, Route::Turn, Route::Wall, Route::Slide] {
-            let walk = Walk { route, speed: 3.0, words: Words::Promoted, fps: 60, event: SETTLED + 1 };
-            let often = shown(rigs, table, kind, habitus, walk);
-            let run = shown(rigs, table, kind, habitus, Walk { words: Words::Every(15), ..walk });
-            assert!(often.past < run.past && run.past < 1.5, "{route:?}: {} m, told often {} m", run.past, often.past);
-            let walled = matches!(route, Route::Wall | Route::Slide);
-            assert_eq!(run.inside > 0.5, walled, "{route:?}: {} m into the wall", run.inside);
-            assert!(run.fastest > 5.0, "{route:?}: at most {} m/s", run.fastest);
+        for (route, speed, words, fps, event) in [
+            (Route::Stop, 0.9, Words::Every(15), 60, SETTLED + 1),
+            (Route::Stop, 3.0, Words::Every(15), 60, SETTLED + 1),
+            (Route::Turn, 3.0, Words::Every(15), 60, SETTLED + 1),
+            (Route::Wall, 3.0, Words::Every(15), 60, SETTLED + 1),
+            (Route::Slide, 3.0, Words::Every(15), 60, SETTLED + 1),
+            // A body ahead of its word as the wall is reached.
+            (Route::Wall, 3.0, Words::Every(4), 144, SETTLED),
+        ] {
+            let run = shown(rigs, table, kind, habitus, Walk { route, speed, words, fps, event });
+            assert!(run.past <= speed * 0.5 + 0.001, "{route:?}: {} m past", run.past);
+            assert!(run.inside < 0.005, "{route:?}: {} m into the wall", run.inside);
+            let fastest = if route == Route::Turn { 22.0 } else { 10.0 };
+            assert!(run.fastest <= fastest, "{route:?}: {} m/s", run.fastest);
         }
+    });
+}
+
+/// With a word lost a walker stands where its carry ends, and what the next one corrects is closed so that it stays on
+/// the ground: up a stair its height rises with its way, off a ledge it drops as fast as it did, and falling it comes
+/// across as fast as it falls.
+#[test]
+fn a_walker_that_loses_a_word_closes_on_the_next_along_the_ground() {
+    with_zombie(|rigs, table, kind, habitus| {
+        let walk = Walk { route: Route::Stair, speed: 3.0, words: Words::LostOne, fps: 60, event: SETTLED };
+        let stair = shown(rigs, table, kind, habitus, walk);
+        assert!(stair.high < 0.1, "{} m over the stair", stair.high);
+        let ledge = Walk { route: Route::Ledge(4), ..walk };
+        let off = shown(rigs, table, kind, habitus, ledge);
+        assert!(off.air < 1.25, "{} s in the air", off.air);
+        // Its word told in the fall finds the body still short of the edge.
+        let falling = shown(rigs, table, kind, habitus, Walk { event: SETTLED + 14, ..ledge });
+        assert!(falling.deep < 0.1, "{} m into the ledge", falling.deep);
     });
 }
