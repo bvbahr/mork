@@ -42,6 +42,10 @@ pub struct KindContent {
     /// How the kind hunts what it sees; requires `sight`, `None` for a kind that does not hunt.
     #[serde(default)]
     pub hunt: Option<HuntContent>,
+    /// How the kind's hunters keep from standing on one another; requires `hunt`, `None` for a kind that is not
+    /// spaced: it is not pushed and pushes nobody.
+    #[serde(default)]
+    pub spacing: Option<SpacingContent>,
     /// How the kind routes to where it remembers its target; requires `hunt`, `None` for a kind that steers
     /// straight at it.
     #[serde(default)]
@@ -99,6 +103,24 @@ pub struct HuntContent {
     pub give_up_s: f32,
 }
 
+/// A kind's spacing: how its hunters keep from standing on one another, whether they follow routes or not.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct SpacingContent {
+    /// The distance, in metres, the pack aims to keep between pursuers, in `[MIN_SEPARATION_M,
+    /// MAX_SEPARATION_M]`. It is soft: actors still pass through one another, and a pursuer is pushed from another
+    /// from half as far again as this, the push falling from a whole at no distance to nothing there.
+    pub separation_m: f32,
+    /// How strongly the push weighs against the hunter's own wish, in `[0, MAX_SEPARATION_WEIGHT]`; zero
+    /// is no push. The push at this distance is a third of a whole, so a pursuer wishing to go on at full speed
+    /// against one neighbour dead ahead settles at this distance for a weight of three, nearer for less and
+    /// farther for more.
+    pub separation_weight: f32,
+    /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
+    /// in one bucket to pursuers × candidates reads a tick.
+    pub separation_candidates: u16,
+}
+
 /// A kind's navigation: what its graph admits and what a route through it costs, in the integer units a flow
 /// field adds up. Two kinds of one box, step and these values share one graph and its fields.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
@@ -115,21 +137,10 @@ pub struct NavigationContent {
     pub rise_cost: u16,
     /// What a drop adds to a step, in `0..=MAX_EDGE_COST`.
     pub drop_cost: u16,
-    /// The distance, in metres, the pack aims to keep between pursuers, in `[MIN_SEPARATION_M,
-    /// MAX_SEPARATION_M]`. It is soft: actors still pass through one another, and a pursuer is pushed from another
-    /// from half as far again as this, the push falling from a whole at no distance to nothing there.
-    pub separation_m: f32,
-    /// How strongly the push weighs against the route's own direction, in `[0, MAX_SEPARATION_WEIGHT]`; zero
-    /// is no push. The push at this distance is a third of a whole, so a pursuer wishing to go on at full speed
-    /// against one neighbour dead ahead settles at this distance for a weight of three, nearer for less and
-    /// farther for more.
-    pub separation_weight: f32,
-    /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
-    /// in one bucket to pursuers × candidates reads a tick.
-    pub separation_candidates: u16,
     /// How many route steps ahead of a one-lane passage a pursuer gives way, in `0..=MAX_SQUEEZE_CELLS`: from
-    /// that far, a pursuer the pack pushes moves by its wish alone, so the pack queues at a door and goes through
-    /// it in file instead of holding itself in a force balance. Zero gives way only in the passage's own cells.
+    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone, so the pack queues at a
+    /// door and goes through it in file instead of holding itself in a force balance. Zero gives way only in the
+    /// passage's own cells.
     pub squeeze_cells: u8,
 }
 
@@ -175,10 +186,11 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt, navigation, hearing, noise, wander } = kind;
+            let KindContent { model: _, habitus: _, sight, hunt, spacing, navigation, hearing, noise, wander } = kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
+            into.u32(u32::from(spacing.is_some()));
             into.u32(u32::from(navigation.is_some()));
             into.u32(u32::from(hearing.is_some()));
             into.u32(u32::from(noise.is_some()));
@@ -199,6 +211,7 @@ impl Identified for ActorsContent {
                 habitus,
                 sight,
                 hunt,
+                spacing,
                 navigation,
                 hearing,
                 noise,
@@ -214,24 +227,24 @@ impl Identified for ActorsContent {
             if let Some(HuntContent { give_up_s }) = hunt {
                 into.f32(*give_up_s);
             }
+            if let Some(SpacingContent { separation_m, separation_weight, separation_candidates }) = spacing {
+                into.f32(*separation_m);
+                into.f32(*separation_weight);
+                into.u32(u32::from(*separation_candidates));
+            }
             if let Some(NavigationContent {
                 drop_limit_m,
                 walk_cost,
                 diagonal_cost,
                 rise_cost,
                 drop_cost,
-                separation_m,
-                separation_weight,
-                separation_candidates,
                 squeeze_cells,
             }) = navigation
             {
                 into.f32(*drop_limit_m);
-                for cost in [walk_cost, diagonal_cost, rise_cost, drop_cost, separation_candidates] {
+                for cost in [walk_cost, diagonal_cost, rise_cost, drop_cost] {
                     into.u32(u32::from(*cost));
                 }
-                into.f32(*separation_m);
-                into.f32(*separation_weight);
                 into.u32(u32::from(*squeeze_cells));
             }
             if let Some(HearingContent { range_scale }) = hearing {

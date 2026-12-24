@@ -29,7 +29,7 @@ In:
 Out:
 - pathing for actors (milestone/horde)
 - manufactured blocks
-- where roads run and what they are made of (task/map-design, U-B3DYJFH5EUPAZBQV). The owner's rule that asphalt eases into slopes waits until they are designed
+- where roads run: designed (D-JAL54OMCQ5UU347O) and built with slice/faceted-ground's generator. The car is measured on slopes and at speeds like theirs in B-M7SRXZQKFAE7VOHA
 
 ## Context & constraints
 - The owner, 2026-12-23 (sheet rough-ground, ramps = stop): the ramps stop, and building slopes becomes a goal of this milestone. The first three criteria are the sheet's words. What a player builds stays cubes, and the spike's car got over a single block but almost never crossed ground made of half-metre steps. The new way to build a slope may not offer the settings the ramps' tool was to have

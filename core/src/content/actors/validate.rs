@@ -2,7 +2,7 @@ use super::{
     ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST,
     MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS,
     MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent,
-    SightContent, WANDER_ARRIVAL_M, WanderContent,
+    SightContent, SpacingContent, WANDER_ARRIVAL_M, WanderContent,
 };
 use crate::content::{
     AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
@@ -58,15 +58,8 @@ impl HuntContent {
     }
 }
 
-impl NavigationContent {
+impl SpacingContent {
     pub fn validate(&self) -> Result<(), String> {
-        if !(self.drop_limit_m.is_finite() && (0.0..=MAX_DROP_LIMIT_M).contains(&self.drop_limit_m)) {
-            return Err(format!("drop_limit_m {} is outside [0, {MAX_DROP_LIMIT_M}]", self.drop_limit_m));
-        }
-        between("walk_cost", self.walk_cost, 1, MAX_EDGE_COST)?;
-        between("diagonal_cost", self.diagonal_cost, 1, MAX_EDGE_COST)?;
-        between("rise_cost", self.rise_cost, 0, MAX_EDGE_COST)?;
-        between("drop_cost", self.drop_cost, 0, MAX_EDGE_COST)?;
         if !(self.separation_m.is_finite() && (MIN_SEPARATION_M..=MAX_SEPARATION_M).contains(&self.separation_m)) {
             return Err(format!(
                 "separation_m {} is outside [{MIN_SEPARATION_M}, {MAX_SEPARATION_M}]",
@@ -79,7 +72,19 @@ impl NavigationContent {
                 self.separation_weight
             ));
         }
-        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)?;
+        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)
+    }
+}
+
+impl NavigationContent {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(self.drop_limit_m.is_finite() && (0.0..=MAX_DROP_LIMIT_M).contains(&self.drop_limit_m)) {
+            return Err(format!("drop_limit_m {} is outside [0, {MAX_DROP_LIMIT_M}]", self.drop_limit_m));
+        }
+        between("walk_cost", self.walk_cost, 1, MAX_EDGE_COST)?;
+        between("diagonal_cost", self.diagonal_cost, 1, MAX_EDGE_COST)?;
+        between("rise_cost", self.rise_cost, 0, MAX_EDGE_COST)?;
+        between("drop_cost", self.drop_cost, 0, MAX_EDGE_COST)?;
         between("squeeze_cells", self.squeeze_cells, 0, MAX_SQUEEZE_CELLS)
     }
 }
@@ -175,6 +180,12 @@ impl KindContent {
         }
         if let Some(hunt) = &self.hunt {
             hunt.validate().map_err(|why| format!("hunt.{why}"))?;
+        }
+        if let Some(spacing) = &self.spacing {
+            if self.hunt.is_none() {
+                return Err("spacing requires hunt".to_owned());
+            }
+            spacing.validate().map_err(|why| format!("spacing.{why}"))?;
         }
         if let Some(navigation) = &self.navigation {
             if self.hunt.is_none() {

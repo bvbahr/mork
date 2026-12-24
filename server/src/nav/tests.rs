@@ -9,7 +9,6 @@ mod narrow;
 mod price;
 mod proof;
 mod restarts;
-mod separation;
 mod sizing;
 mod stops;
 mod turns;

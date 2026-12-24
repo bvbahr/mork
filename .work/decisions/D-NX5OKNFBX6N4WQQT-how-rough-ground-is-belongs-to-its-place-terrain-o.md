@@ -25,7 +25,7 @@ Our reading: one amount for the whole world trades the look of the hills against
 
 ## Consequences
 - The roughest kind may exist, so whatever moves over ground has to hold on it. A car may fail there; a body may not stick, sink in or fall through.
-- How a map is laid out is designed first (task/map-design), and the faceted ground's generator is built to that.
+- How a map is laid out is designed first (D-TE7AWNQDQ62GY3AB), and the faceted ground's generator is built to that.
 - The sheet's figures say what each roughness does to a car. They are a scale to choose from, not limits. Only the calmest field rode at about the 0.30 g aimed for, so a road is at least as smooth as that.
 - The default world stays gentle where one lives, with steep regions to find (D-EMEOATUI2UBTABFN).
-- The owner's rule that asphalt eases into slopes (sheet ramps, 2026-12-15) waits until roads are designed.
+- The owner's rule that asphalt eases into slopes (sheet ramps, 2026-12-15) belongs to how roads are shaped (D-JAL54OMCQ5UU347O).

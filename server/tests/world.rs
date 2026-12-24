@@ -1140,7 +1140,7 @@ fn viewer() {
 /// and standing again at the client's own view distance (`full8`), where R128 follows with the
 /// 120 mobs concentrated and spread (`r128.concentrated`, `r128.spread`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
 /// of the shared world is, the told wire's data limit at 256 actors (`r256`, and `r256.without` with slice/told-close's
-/// two changes off), followed by the dearest cut of the save (`checkpoint`) and the
+/// two changes off), and L512 (`l512`), followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
@@ -1250,9 +1250,9 @@ mod scenario {
         let stood_full = measured(&server, "full8", || full.stand_named(world::MEASURED.walk, "full8", &mut checks));
         counted.push(("full8".to_owned(), stood_full));
         // R128, the replication workload of the horde: 120 mobs and the eight at the full view, once
-        // spread through the interest, while the crowd still stands where it gathered, and then
-        // concentrated within the sim's reach, where the crowd paces, each raised through the desk,
-        // held and dispersed as the hordes above are.
+        // spread through the interest, where the mobs stroll, while the crowd still stands where it
+        // gathered, and then concentrated within the sim's reach, where the crowd paces, each raised
+        // through the desk, held and dispersed as the hordes above are.
         for (name, layout) in [("r128.spread", world::Layout::Spread), ("r128.concentrated", world::Layout::Reached)] {
             let mut horde = full.raise_horde(world::R128_MOBS, layout);
             let held = measured(&server, name, || full.hold_horde(&mut horde, world::MEASURED.hunt, name, &mut checks));
@@ -1279,17 +1279,23 @@ mod scenario {
         let stats = server.stop();
         ticks("run", &ServerStats::default(), &stats);
         lifetime(&stats);
+        own_worlds(&mut checks);
+        checks.print();
+    }
+
+    /// The phases on worlds of their own, which come after the shared one.
+    fn own_worlds(checks: &mut Checks) {
         // The roof's worlds come after the shared one, so that no phase shares the machine with
         // another server.
         for link in roof::Link::ALL {
             let roof = roof::World::start(link);
-            measured(&roof.server, roof.link.phase(), || roof.lay_and_lift(&mut checks));
+            measured(&roof.server, roof.link.phase(), || roof.lay_and_lift(checks));
             roof.server.stop();
         }
-        data_limit(&mut checks);
-        checkpoint(&mut checks);
-        predict_build(&mut checks);
-        checks.print();
+        data_limit(checks);
+        l512(checks);
+        checkpoint(checks);
+        predict_build(checks);
     }
 
     /// The mobs of the data limit: with the crowd's eight players, 256 actors in every client's interest.
@@ -1320,6 +1326,30 @@ mod scenario {
             drop(crowd);
             server.stop();
         }
+    }
+
+    /// L512, on a world of its own: 504 mobs and eight players at four sites 200 m apart, of which each client's
+    /// interest holds its own site's 126 mobs and two players (`l512`). The players pace, the mobs hunt as they
+    /// will, and the figures are the 1,000 ticks' after a warm-up of 300: the reduced tier's stage beside the
+    /// others (`l512.reduced.p99`), with its turns, reads, metres and longest wait.
+    fn l512(checks: &mut Checks) {
+        const WARM_UP_TICKS: u64 = 300;
+        const MEASURED_TICKS: u64 = 1000;
+        let server = world::start_world_server_for(4 * world::SITE_HUNTERS, STAGE_TICKS);
+        let mut crowd = Crowd::start(&server, world::CROWD);
+        crowd.seat();
+        crowd.empty_hands();
+        let mut sites = crowd.raise_sites();
+        phase("l512.warm_up", || crowd.hold_sites(&mut sites, WARM_UP_TICKS, "l512.warm_up", &mut Checks::default()));
+        server.record_stages();
+        let (held, over) = measured_over(&server, "l512", || {
+            crowd.hold_sites(&mut sites, MEASURED_TICKS, "l512", checks);
+        });
+        let log = server.take_stages().expect("kept");
+        sites.horde.report_stages("l512", &log, over, held, checks);
+        crowd.leave();
+        drop(crowd);
+        server.stop();
     }
 
     /// The shortest period content allows a periodic cut: the phase waits for its first cut, so the

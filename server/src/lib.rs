@@ -35,6 +35,8 @@ mod server;
 mod session;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 mod sim;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod spacing;
 pub mod stages;
 pub mod stats;
 mod storage;

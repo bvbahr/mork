@@ -290,12 +290,13 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
 }
 
 #[test]
-fn the_test_set_s_two_course_kinds_differ_only_in_that_one_navigates() {
+fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced() {
     let test = test_shared();
     let (navigator, steerer) = (&test.actors().kinds["mork.test:navigator"], &test.actors().kinds["mork.test:steerer"]);
     let base_set = base_shared();
     let (base, zombie) = (base_set.actors(), &base_set.actors().kinds["mork.bestiary:zombie_1"]);
     assert!(navigator.navigation.is_some() && steerer.navigation.is_none());
+    assert!(navigator.spacing.is_some() && steerer.spacing.is_none());
     for kind in [navigator, steerer] {
         assert_eq!(kind.sight, zombie.sight);
         assert_eq!(kind.hunt, zombie.hunt);
@@ -304,6 +305,7 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_navigates() {
         assert_eq!(kind.habitus.step_height, zombie.habitus.step_height);
     }
     assert_eq!(navigator.navigation, zombie.navigation, "both route by the same values");
+    assert_eq!(navigator.spacing, zombie.spacing, "and are spaced by the same");
     assert_eq!(base.navigating_kind(), base.kind_number("mork.bestiary:zombie_1").ok_or(vec![]));
     let navigation = test.actors().hunt_table();
     assert_eq!(
@@ -431,7 +433,6 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
     };
     let fine = serde_json::json!({
         "drop_limit_m": 1.5, "walk_cost": 10, "diagonal_cost": 14, "rise_cost": 6, "drop_cost": 2,
-        "separation_m": 0.5, "separation_weight": 1.0, "separation_candidates": 8,
         "squeeze_cells": 2,
     });
     assert!(kind(fine.clone(), true).is_ok());
@@ -449,13 +450,6 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
         ("walk_cost", serde_json::json!(MAX_EDGE_COST + 1)),
         ("rise_cost", serde_json::json!(MAX_EDGE_COST + 1)),
         ("drop_cost", serde_json::json!(MAX_EDGE_COST + 1)),
-        ("separation_m", serde_json::json!(0.0)),
-        ("separation_m", serde_json::json!(MIN_SEPARATION_M / 2.0)),
-        ("separation_m", serde_json::json!(MAX_SEPARATION_M + 0.5)),
-        ("separation_weight", serde_json::json!(-0.5)),
-        ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT + 0.5)),
-        ("separation_candidates", serde_json::json!(0)),
-        ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES + 1)),
         ("squeeze_cells", serde_json::json!(MAX_SQUEEZE_CELLS + 1)),
     ] {
         assert!(bad(name, value.clone()).is_err_and(|why| why.contains(name)), "{name} {value}");
@@ -468,14 +462,65 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
         "a refusal names the kind"
     );
     assert!(bad("rise_cost", serde_json::json!(0)).is_ok(), "a rise may cost nothing more");
-    assert!(bad("separation_weight", serde_json::json!(0.0)).is_ok(), "a pursuer may be left unpushed");
-    for edge in [MIN_SEPARATION_M, MAX_SEPARATION_M] {
-        assert!(bad("separation_m", serde_json::json!(edge)).is_ok(), "the spacing {edge} m is on the bound");
-    }
     assert!(bad("drop_limit_m", serde_json::json!(0.0)).is_ok(), "a body may be kept from dropping at all");
     let mut unknown = fine;
     unknown["jump_cost"] = serde_json::json!(3);
     assert!(kind(unknown, true).is_err(), "an entry states only what a graph reads");
+}
+
+#[test]
+fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_name() {
+    let kind = |spacing: serde_json::Value, hunting: bool| {
+        let mut mob = serde_json::json!({
+            "model": "p/m",
+            "habitus": habitus(3.0),
+            "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+            "spacing": spacing,
+        });
+        if hunting {
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0 });
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": { "model": "p/m", "habitus": habitus(5.0) }, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine = serde_json::json!({ "separation_m": 0.5, "separation_weight": 1.0, "separation_candidates": 8 });
+    assert!(kind(fine.clone(), true).is_ok(), "a kind without routes may be spaced");
+    assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("spacing requires hunt")));
+    let changed = |name: &str, value: serde_json::Value| {
+        let mut changed = fine.clone();
+        changed[name] = value;
+        kind(changed, true)
+    };
+    for (name, value) in [
+        ("separation_m", serde_json::json!(MIN_SEPARATION_M / 2.0)),
+        ("separation_m", serde_json::json!(MAX_SEPARATION_M + 0.5)),
+        ("separation_weight", serde_json::json!(-0.5)),
+        ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT + 0.5)),
+        ("separation_candidates", serde_json::json!(0)),
+        ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES + 1)),
+    ] {
+        let named = format!("t:mob: spacing.{name} ");
+        assert!(changed(name, value.clone()).is_err_and(|why| why.contains(&named)), "{name} {value}");
+    }
+    for (name, edge) in [
+        ("separation_m", serde_json::json!(MIN_SEPARATION_M)),
+        ("separation_m", serde_json::json!(MAX_SEPARATION_M)),
+        ("separation_weight", serde_json::json!(0.0)),
+        ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT)),
+        ("separation_candidates", serde_json::json!(1)),
+        ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES)),
+    ] {
+        assert!(changed(name, edge.clone()).is_ok(), "{name} {edge} is on its bound");
+    }
+    // The squeeze is a route's, so it is no part of a spacing.
+    assert!(changed("squeeze_cells", serde_json::json!(2)).is_err_and(|why| why.contains("squeeze_cells")));
 }
 
 #[test]

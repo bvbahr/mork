@@ -29,7 +29,7 @@ In:
 - what each part costs, measured as it is built and from the box on, and what could make it cheaper, weighed before the part is settled
 - taking out the slopes that slice/ramps derives, once the box is shown to work
 Out:
-- how maps are laid out, with their kinds of country and roads (task/map-design, U-B3DYJFH5EUPAZBQV), which the generator is built to
+- how maps are laid out, with their kinds of country and roads: designed in task/map-design (U-B3DYJFH5EUPAZBQV), and DESIGN-map.md here is what the generator is built to
 - vehicles and the engine decision (milestone/vehicles)
 - ground left hanging (U-NKRKKR4ZQKDC7326)
 - a way for a player to build a slope: a goal of milestone/vehicles

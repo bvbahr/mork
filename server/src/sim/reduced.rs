@@ -1,12 +1,14 @@
 //! The reduced tier: what the sim does for a mob its full tier does not step. A mob that is in the air when its box
 //! is not ready falls by the shared step, with no input, over the world's own ground, held by the sim or not, and
-//! is this tier's until it lands. One that stands goes on standing.
+//! is this tier's until it lands. One that stands takes turns, on which it clears a way (`walk`) and walks it a
+//! place a tick.
 //!
-//! The full tier takes a mob back only once its place has passed a check against held ground: once its box is
-//! ready, its body is to overlap nothing solid and something is to bear it. So is every mob that is new to the sim
-//! or has landed. One that nothing bears falls; one with a block in its body stands, and is asked again.
+//! The full tier takes a mob back only on a turn that finds its place passes a check against held ground: once its
+//! box is ready, its body is to overlap nothing solid and something is to bear it. So is every mob that is new to
+//! the sim or has landed. One that nothing bears falls; one with a block in its body stands, and is asked again.
 //!
-//! Falls and checks go through one round over the ids, under one allowance.
+//! Falls and turns go through one round over the ids, under one allowance. An edit ends the way of each mob whose box
+//! it is in and makes it due, its place to be checked again.
 //!
 //! The tier reads ground a voxel at a time, and its one bound is how many different voxels it reads, so that what it
 //! does in a tick follows from the state alone. A voxel is the same from a held chunk, from an edited one and from
@@ -31,13 +33,16 @@ use mork_core::world::worldgen::PointReader;
 use super::Sim;
 use crate::actors::{Actor, ActorHandle};
 use crate::block::Shared;
-use crate::mobs::{Allowance, Tier};
+use crate::mobs::{Allowance, Tier, WAY_TICKS, Way};
 use crate::residency::Residency;
 
 #[cfg(test)]
 mod checks;
 #[cfg(test)]
 mod tests;
+mod walk;
+#[cfg(test)]
+mod walking;
 
 /// The most voxels the tier reads in a tick, but for a tick that serves a mob over held ground, which no count
 /// bounds.
@@ -45,8 +50,9 @@ pub(crate) const TICK_READS: u32 = 500;
 /// The most one mob's turn reads, a tick of its fall or a check, and what must be left of the tick's for a mob to
 /// be served.
 pub(crate) const SERVE_READS: u32 = 128;
-/// The ticks the sim runs from a check a mob failed to the next.
-pub(crate) const ASK_AGAIN_TICKS: u64 = 15;
+/// The most ticks the sim runs from one turn of a standing mob to the next, a check it failed among them: those a
+/// way lasts.
+pub(crate) const ASK_AGAIN_TICKS: u64 = WAY_TICKS as u64;
 
 /// The voxels a turn remembers having read are told apart by their place in a span of this many voxels, across and
 /// up; two that share a place are read again, and counted again. A span is wider than the widest box lies on, so
@@ -73,20 +79,49 @@ pub(super) struct Reduced {
     turn: u64,
     reader: PointReader,
     remembered: Box<[Option<Read>]>,
+    /// Metres the tier's mobs have walked since the tick's figures were last taken.
+    walked_m: f64,
+    /// The voxels edited since the last pass over them: one a desk request and a player, which is what a tick has
+    /// before its mobs step.
+    notes: Vec<VoxelPos>,
+    /// Whether an edit found the list full, so that every mob is to be taken as touched.
+    dropped: bool,
 }
 
 impl Reduced {
-    pub(super) fn new(store: &ChunkStore) -> Self {
+    pub(super) fn new(store: &ChunkStore, edits: usize) -> Self {
         Self {
             next: 0,
             turn: 0,
             reader: PointReader::new(*store.worldgen(), store.terrain_seed()),
             remembered: vec![None; REMEMBERED].into_boxed_slice(),
+            walked_m: 0.0,
+            notes: Vec::with_capacity(edits),
+            dropped: false,
         }
     }
 
-    pub(super) const fn bytes() -> usize {
-        REMEMBERED * size_of::<Option<Read>>()
+    pub(super) const fn bytes(edits: usize) -> usize {
+        REMEMBERED * size_of::<Option<Read>>() + edits * size_of::<VoxelPos>()
+    }
+
+    /// The metres its mobs walked since this was last asked, in whole millimetres, the rest kept for the next time.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "a tick's walk, never negative")]
+    pub(super) fn take_walked_mm(&mut self) -> u64 {
+        let whole = (self.walked_m * 1000.0) as u64;
+        #[allow(clippy::cast_precision_loss, reason = "far under 2^52")]
+        let taken = whole as f64 / 1000.0;
+        self.walked_m -= taken;
+        whole
+    }
+
+    /// Notes that the voxel at `at` was edited.
+    pub(super) fn note(&mut self, at: VoxelPos) {
+        if self.notes.len() < self.notes.capacity() {
+            self.notes.push(at);
+        } else {
+            self.dropped = true;
+        }
     }
 
     /// The world as a turn that may read `allowed` voxels sees it; with no allowance, the held chunks alone, as
@@ -167,6 +202,11 @@ impl Ground<'_> {
         Some(voxel)
     }
 
+    /// Whether a voxel has been asked for past what the turn is allowed.
+    fn refused(&self) -> bool {
+        self.turn.borrow().refused
+    }
+
     /// How many voxels the turn read, and whether it asked for more than it was allowed.
     fn end(self) -> (u32, bool) {
         let turn = self.turn.into_inner();
@@ -196,9 +236,45 @@ struct Served {
     moved: u64,
     held_back: u64,
     longest_wait: u64,
+    turns: u64,
 }
 
 impl Sim {
+    /// Ends the way of each standing mob of the tier whose box holds a voxel edited since the last pass, and makes
+    /// it due: its turn checks its place before anything else. A falling one with such a voxel about its body looks
+    /// on its next tick of fall whether it is in it.
+    pub(super) fn touch_reduced(&mut self, shared: &Shared) {
+        if self.reduced.notes.is_empty() && !self.reduced.dropped {
+            return;
+        }
+        for id in 0..self.actors.capacity() {
+            let id = u16::try_from(id).expect("actor id fits");
+            let Some((handle, actor)) = self.actors.occupant(id) else { continue };
+            let Some((mob, way)) = self.mobs.with_way(handle) else { continue };
+            let touched = |about: &Way| {
+                self.reduced.dropped || self.reduced.notes.iter().any(|at| about.bounds([at.x, at.y, at.z]))
+            };
+            match mob.tier {
+                Tier::Full => {}
+                Tier::Standing { ref mut ask_at, .. } => {
+                    if touched(way) {
+                        way.drop_places();
+                        way.checked = false;
+                        *ask_at = (*ask_at).min(self.ran);
+                    }
+                }
+                Tier::Falling(_) => {
+                    let habitus = shared.options.habitus_table.of(actor.kind).expect("a kind the content has");
+                    let mut body = Way::NONE;
+                    body.bound(actor.state.position, habitus.radius, habitus.height, 0.0);
+                    way.look |= touched(&body);
+                }
+            }
+        }
+        self.reduced.notes.clear();
+        self.reduced.dropped = false;
+    }
+
     /// Serves the mobs of the reduced tier that are due, falls and checks alike, in one round over the ids that goes
     /// on where the reads last ran out: a mob is served while the tick has its allowance left, and one that is not
     /// stays as it is, a faller where it is with its speed kept. One that reads past `SERVE_READS` is not taken, and
@@ -219,12 +295,9 @@ impl Sim {
                 Tier::Standing { ask_at, allowance } => (allowance, Some(ask_at)),
                 Tier::Falling(allowance) => (allowance, None),
             };
-            // One whose ground is still to come holds nobody up. A check is due only once its ground is held.
-            if asked.is_none()
-                && allowance == Allowance::Held
-                && self.not_stepped(actor.kind, &actor.state.position).is_some()
-            {
-                served.fall_waits += 1;
+            // One whose ground is still to come holds nobody up.
+            if allowance == Allowance::Held && self.not_stepped(actor.kind, &actor.state.position).is_some() {
+                served.fall_waits += u64::from(asked.is_none());
                 continue;
             }
             let alone = allowance != Allowance::Turn;
@@ -239,7 +312,7 @@ impl Sim {
             }
             any = true;
             let read = match asked {
-                Some(ask_at) => self.check_mob(shared, handle, &actor, ask_at, allowance, &mut served),
+                Some(ask_at) => self.turn_mob(shared, handle, &actor, ask_at, allowance, &mut served),
                 None => self.fall_mob(shared, handle, &actor, allowance, &mut served),
             };
             match allowance {
@@ -256,10 +329,11 @@ impl Sim {
             served.fall_waits,
         );
         shared.stats.reduced_checked(served.moved, served.held_back, served.longest_wait);
+        shared.stats.reduced_turns(served.turns);
     }
 
     /// One tick of a falling mob's fall, within what `allowance` allows it; what it read. A fall that asks for more
-    /// is not taken.
+    /// is not taken. One with a block in its body does not fall: it stands until the block is dug.
     fn fall_mob(
         &mut self,
         shared: &Shared,
@@ -272,28 +346,49 @@ impl Sim {
             shared.options.habitus_table.of(actor.kind).expect("a mob is only spawned of a kind the content has");
         let input = no_input(&actor.state);
         let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, reads_of(allowance));
-        let stepped = step(habitus, self.step_seconds, &actor.state, input, &ground);
+        // A step stops a body at the faces it comes to, not at a block that is already in it, which only an edit
+        // puts there.
+        let look = self.mobs.with_way(handle).expect("mob exists").1.look;
+        let stuck = look && overlaps_solid(habitus, &actor.state.position, &ground);
+        let stepped = if stuck {
+            // Told standing, so that nothing takes it for one in the air while it waits.
+            ActorState { velocity: [0.0; 3], grounded: true, ..actor.state }
+        } else {
+            step(habitus, self.step_seconds, &actor.state, input, &ground)
+        };
         let (read, refused) = ground.end();
         let after = if refused {
             Tier::Falling(more_than(allowance))
+        } else if stuck {
+            Tier::Standing { ask_at: self.ran + ASK_AGAIN_TICKS, allowance: Allowance::Turn }
         } else if stepped.grounded {
             Tier::Standing { ask_at: self.ran + 1, allowance: Allowance::Turn }
         } else {
             // The next tick of a fall that waited for held ground may fit the allowance.
             Tier::Falling(if allowance == Allowance::Held { Allowance::Alone } else { Allowance::Turn })
         };
-        self.mobs.get_mut(handle).expect("mob exists").tier = after;
+        let (mob, way) = self.mobs.with_way(handle).expect("mob exists");
+        mob.tier = after;
+        *way = Way::NONE;
+        // A look that ran out of reads is taken again.
+        way.look = look && refused;
+        if stuck {
+            // So that the edit that digs it out gives it a turn.
+            way.bound(actor.state.position, habitus.radius, habitus.height, habitus.step_height + VOXEL_METRES);
+        }
         if !refused && let Some(actor) = self.actors.get_mut(handle) {
             actor.state = stepped;
-            served.falls += 1;
+            served.falls += u64::from(!stuck);
         }
         read
     }
 
-    /// The check of a mob that has been due it since the tick `ask_at`, within what `allowance` allows; what it read.
-    /// It is the full tier's again where its body overlaps nothing solid and something bears it. One with a block in
-    /// its body is asked again, and one that nothing bears falls. A check that asks for more reads decides nothing.
-    fn check_mob(
+    /// The turn of a standing mob that has been due it since the tick `ask_at`, within what `allowance` allows; what
+    /// it read. Its place is checked where its box is ready or nobody has checked it: it is the full tier's again
+    /// where the box is ready, its body overlaps nothing solid and something bears it, one with a block in its body
+    /// is asked again, and one that nothing bears falls. One that stays clears its way for the ticks to come. A check
+    /// that asks for more reads decides nothing.
+    fn turn_mob(
         &mut self,
         shared: &Shared,
         handle: ActorHandle,
@@ -304,32 +399,52 @@ impl Sim {
     ) -> u32 {
         let habitus =
             shared.options.habitus_table.of(actor.kind).expect("a mob is only spawned of a kind the content has");
-        let state = &actor.state;
+        let ran = self.ran;
+        let (mob, way) = self.mobs.with_way(handle).expect("mob exists");
+        let ready = mob.ready;
+        let verify = ready || !way.checked;
+        way.drop_places();
+        let mut state = actor.state;
         let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, reads_of(allowance));
-        let inside = overlaps_solid(habitus, &state.position, &ground);
-        let borne = !inside && bears(habitus, self.step_seconds, state, &ground);
-        let (read, refused) = ground.end();
-        let mut waited = self.ran - ask_at;
-        let after = if refused {
+        let inside = verify && overlaps_solid(habitus, &state.position, &ground);
+        let borne = !verify || (!inside && bears(habitus, self.step_seconds, &state, &ground));
+        let refused = ground.refused();
+        let mut waited = ran - ask_at;
+        let again = ran + ASK_AGAIN_TICKS;
+        if refused {
             waited += 1;
-            Tier::Standing { ask_at, allowance: more_than(allowance) }
-        } else if borne {
+            mob.tier = Tier::Standing { ask_at, allowance: more_than(allowance) };
+        } else if inside {
+            served.held_back += u64::from(ready);
+            way.checked = false;
+            mob.tier = Tier::Standing { ask_at: again, allowance };
+        } else if !borne {
+            served.held_back += u64::from(ready);
+            *way = Way::NONE;
+            state.grounded = false;
+            mob.tier = Tier::Falling(Allowance::Turn);
+        } else if ready {
             served.moved += 1;
-            Tier::Full
+            *way = Way::NONE;
+            mob.tier = Tier::Full;
         } else {
-            served.held_back += 1;
-            if inside {
-                Tier::Standing { ask_at: self.ran + ASK_AGAIN_TICKS, allowance }
+            way.checked = true;
+            // A turn given more than a turn's reads checks and no more; a piece that does not fit a turn's is not
+            // taken.
+            let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
+            let next = if walks {
+                walk::clear(mob, way, habitus, &mut state, self.step_seconds, shared.options.content.tick_hz, &ground)
             } else {
-                Tier::Falling(Allowance::Turn)
-            }
-        };
+                ASK_AGAIN_TICKS
+            };
+            mob.tier = Tier::Standing { ask_at: ran + next, allowance: Allowance::Turn };
+        }
+        served.turns += 1;
         served.longest_wait = served.longest_wait.max(waited);
-        self.mobs.get_mut(handle).expect("mob exists").tier = after;
-        if matches!(after, Tier::Falling(_))
-            && let Some(actor) = self.actors.get_mut(handle)
-        {
-            actor.state.grounded = false;
+        let (read, _) = ground.end();
+        way.bound(state.position, habitus.radius, habitus.height, habitus.step_height + VOXEL_METRES);
+        if let Some(actor) = self.actors.get_mut(handle) {
+            actor.state = state;
         }
         read
     }

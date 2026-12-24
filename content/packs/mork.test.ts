@@ -70,11 +70,9 @@ const navigation = {
   diagonal_cost: 14,
   rise_cost: 6,
   drop_cost: 2,
-  separation_m: 0.5,
-  separation_weight: 4.0,
-  separation_candidates: 8,
   squeeze_cells: 2,
 };
+const spacing = { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 };
 const hearing = { range_scale: 1.0 };
 
 export default {
@@ -145,15 +143,16 @@ export default {
         hunt: { give_up_s: 2.0 },
       },
       // The navigator with no hearing, the control of the courses that hear.
-      deaf_navigator: { model: 'skelly.bestiary/shambler', ...pursuer, navigation },
+      deaf_navigator: { model: 'skelly.bestiary/shambler', ...pursuer, spacing, navigation },
       // The navigator that is not pushed by its pack, the control of the pack's separation. It hears nothing, so
       // that the one navigator that hears stays the scenarios' only one.
       unseparated_navigator: {
         model: 'skelly.bestiary/shambler',
         ...pursuer,
-        navigation: { ...navigation, separation_weight: 0 },
+        spacing: { ...spacing, separation_weight: 0 },
+        navigation,
       },
-      navigator: { model: 'skelly.bestiary/shambler', ...pursuer, navigation, hearing },
+      navigator: { model: 'skelly.bestiary/shambler', ...pursuer, spacing, navigation, hearing },
       steerer: { model: 'skelly.bestiary/shambler', ...pursuer, hearing },
       // The one kind that climbs, so that the pursuers, which spread the shared habitus, have no part.
       player: {

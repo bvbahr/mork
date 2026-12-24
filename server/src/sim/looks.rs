@@ -279,7 +279,8 @@ fn a_mob_not_stepped_at_a_look_has_no_sight_until_the_next_and_one_stepped_at_it
     not_stepped(&mut arena);
     assert_eq!(verdict(&arena, mob, player), None);
     arena.step_tick();
-    assert_eq!(hunted(&arena, mob).map(|held| (held.handle, held.ticks_unseen)), Some((player, 1)));
+    // The tick it was not stepped on counts too.
+    assert_eq!(hunted(&arena, mob).map(|held| (held.handle, held.ticks_unseen)), Some((player, 2)));
 }
 
 #[test]

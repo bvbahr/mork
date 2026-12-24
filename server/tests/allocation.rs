@@ -682,11 +682,11 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         .actors()
         .kinds
         .values()
-        .filter_map(|kind| kind.navigation.as_ref())
-        .map(|navigation| u64::from(navigation.separation_candidates))
+        .filter_map(|kind| kind.spacing.as_ref())
+        .map(|spacing| u64::from(spacing.separation_candidates))
         .max()
-        .expect("a navigating kind");
-    let read = after.nav.separation_candidates - before.nav.separation_candidates;
+        .expect("a spaced kind");
+    let read = after.spacing.candidates - before.spacing.candidates;
     let bound = crowd.len() as u64 * candidates * elapsed;
     assert!(
         (1..=bound).contains(&read),

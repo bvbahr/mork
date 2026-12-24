@@ -1,19 +1,22 @@
-//! Soft separation (call 9): the pursuers of a pack keep from standing on one another. Each tick the pursuers'
-//! places are bucketed into a fixed table by the grid cell they stand in, and each is pushed away from those
-//! within its kind's distance, read from its own bucket and its neighbours' in a fixed order, and at most the
-//! kind's candidates in all: a pack in one bucket costs pursuers × candidates reads, not pursuers squared. The
-//! push joins a pursuer's own wish into the one `MoveInput`, in its facing's frame, so that it sidesteps and slows
-//! and never turns from what it faces. It is soft: actors still pass through one another and players are not
-//! pushed. At a passage one lane wide the push is left out (`moved`): a pursuer bound for such a passage, pushed by
-//! the pack, goes by its wish alone, for two pursuers pressing into one lane would otherwise hold each other at its
-//! mouth; its push is still read, and counted as spared. Nothing here allocates after `Crowd::new`
-//! (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and
-//! cell (D-276Z5EFVMZJ73CIW).
+//! Spacing, the soft separation of call 9: the hunters of a pack keep from standing on one another. A kind is spaced
+//! by its content's `spacing` entry, whether it follows routes or not, and the sim holds one table for all of them,
+//! where any loaded kind is spaced. Each tick the spaced hunters' places are bucketed into a fixed table by the grid
+//! cell they stand in, and each is pushed away from those within its kind's distance, read from its own bucket and
+//! its neighbours' in a fixed order, and at most the kind's candidates in all: a pack in one bucket costs pursuers ×
+//! candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
+//! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
+//! through one another and players are not pushed. At a passage one lane wide the push is left out (`moved`): a
+//! pursuer bound by its route for such a passage, pushed by the pack, goes by its wish alone, for two pursuers
+//! pressing into one lane would otherwise hold each other at its mouth; its push is still read, and counted as
+//! spared. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id
+//! and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::NavigationContent;
+use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, SpacingContent};
 use mork_core::movement::{FULL_INPUT, MoveInput, heading_sin_cos};
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
+
+use crate::stats::SpacingStats;
 
 /// How far past its minimum a push is felt, in minimums. A push falls linearly from a whole at no distance to
 /// nothing at this reach, so at the minimum it is a third strong (`1 - 1 / PUSH_REACH`), and a pair whose wishes
@@ -21,7 +24,7 @@ use mork_core::world::coords::{EDGE, VOXEL_METRES};
 /// wish: at the minimum for a weight of three, nearer for less, and farther for more, as the shipped weight is.
 const PUSH_REACH: f32 = 1.5;
 
-/// What a kind asks of its pack, from its `navigation` entry.
+/// What a kind asks of its pack, from its `spacing` entry.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Spacing {
     /// How near another pursuer pushes, in metres: `PUSH_REACH` times the minimum the kind keeps.
@@ -30,30 +33,112 @@ pub(crate) struct Spacing {
     weight: f32,
     /// The most others read.
     candidates: usize,
-    /// How many route steps ahead of a one-lane passage a pursuer gives way.
-    squeeze_cells: u8,
 }
 
 impl Spacing {
-    pub(crate) fn of(navigation: &NavigationContent) -> Self {
+    pub(crate) fn of(spacing: &SpacingContent) -> Self {
         Self {
-            distance_m: navigation.separation_m * PUSH_REACH,
-            weight: navigation.separation_weight,
-            candidates: usize::from(navigation.separation_candidates),
-            squeeze_cells: navigation.squeeze_cells,
+            distance_m: spacing.separation_m * PUSH_REACH,
+            weight: spacing.separation_weight,
+            candidates: usize::from(spacing.separation_candidates),
+        }
+    }
+}
+
+/// The sim's spacing: the pack's places of a tick, and what each spaced kind asks of its pack.
+pub(crate) struct SpacingTable {
+    crowd: Crowd,
+    kinds: [Option<Spacing>; MORK_MAX_ACTOR_KINDS],
+    /// The pursuer-ticks a push was left out, since the table was made.
+    spared: u64,
+    /// Who had a push left out since the tick's pack was gathered, which the courses read.
+    #[cfg(test)]
+    spared_ids: Vec<u16>,
+}
+
+impl SpacingTable {
+    /// The table for the kinds of `hunt` over `actors` actor slots, or `None` where no kind is spaced, which
+    /// allocates nothing.
+    pub(crate) fn of(hunt: &HuntTable, actors: usize) -> Option<Self> {
+        if !hunt.spaces() {
+            return None;
+        }
+        let kinds: [Option<Spacing>; MORK_MAX_ACTOR_KINDS] = std::array::from_fn(|kind| {
+            let kind = u8::try_from(kind).expect("a kind number is a byte");
+            hunt.spacing(kind).map(|spacing| Spacing::of(&spacing))
+        });
+        let cell_m = kinds.iter().flatten().map(|spacing| spacing.distance_m).fold(0.0, f32::max);
+        Some(Self {
+            crowd: Crowd::new(actors, cell_m),
+            kinds,
+            spared: 0,
+            #[cfg(test)]
+            spared_ids: Vec::new(),
+        })
+    }
+
+    /// The bytes `of` takes from the heap.
+    pub(crate) fn bytes(hunt: &HuntTable, actors: usize) -> usize {
+        if hunt.spaces() { Crowd::bytes(actors) } else { 0 }
+    }
+
+    /// Starts a tick's pack: the pursuers that join it, from where they stand now, are the ones that push and are
+    /// pushed this tick.
+    pub(crate) fn gather(&mut self) {
+        self.crowd.clear();
+        #[cfg(test)]
+        self.spared_ids.clear();
+    }
+
+    /// Adds mob `id`, of `kind`, standing at `position`, to the pack, if its kind is spaced.
+    pub(crate) fn join(&mut self, kind: u8, id: u16, position: &MorkPosition) {
+        if self.of_kind(kind).is_some() {
+            self.crowd.join(id, *position);
         }
     }
 
-    pub(crate) fn squeeze_cells(&self) -> u8 {
-        self.squeeze_cells
+    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; by
+    /// its wish alone where it is `bound` by its route for a passage one lane wide and the pack pushes it, so that
+    /// the pack queues at the door by place and goes through it in file.
+    pub(crate) fn separated(
+        &mut self,
+        kind: u8,
+        id: u16,
+        position: &MorkPosition,
+        wish: MoveInput,
+        bound: bool,
+    ) -> MoveInput {
+        let Some(spacing) = self.of_kind(kind).filter(|spacing| spacing.weight > 0.0) else {
+            return wish;
+        };
+        let push = self.crowd.push(id, position, &spacing);
+        let (moved, spared) = moved(wish, push, spacing.weight, bound);
+        if spared {
+            self.spared += 1;
+            #[cfg(test)]
+            self.spared_ids.push(id);
+        }
+        moved
     }
 
-    pub(crate) fn distance_m(&self) -> f32 {
-        self.distance_m
+    fn of_kind(&self, kind: u8) -> Option<Spacing> {
+        self.kinds.get(usize::from(kind)).copied().flatten()
     }
 
-    pub(crate) fn weight(&self) -> f32 {
-        self.weight
+    pub(crate) fn stats(&self) -> SpacingStats {
+        SpacingStats { candidates: self.crowd.reads(), spared: self.spared }
+    }
+
+    /// Where the crowd stood mob `id` when the tick's pack was gathered.
+    #[cfg(test)]
+    pub(crate) fn place(&self, id: usize) -> MorkPosition {
+        self.crowd.places[id]
+    }
+
+    /// Whether mob `id`'s push was left out since the tick's pack was gathered.
+    #[cfg(test)]
+    pub(crate) fn spared(&self, id: u16) -> bool {
+        self.spared_ids.contains(&id)
     }
 }
 
@@ -110,12 +195,6 @@ impl Crowd {
         let bucket = self.bucket(self.cell(&place));
         self.places[usize::from(id)] = place;
         self.next[usize::from(id)] = std::mem::replace(&mut self.heads[bucket], id);
-    }
-
-    /// Where pursuer `id` stood when it joined, kept until the next tick's gathering.
-    #[cfg(test)]
-    pub(crate) fn place(&self, id: usize) -> MorkPosition {
-        self.places[id]
     }
 
     /// The candidates read since the crowd was made.
@@ -223,8 +302,7 @@ pub(crate) fn joined(wish: MoveInput, push: [f32; 2], weight: f32) -> MoveInput 
 }
 
 /// What a pursuer moves by, and whether its push was left out: a pursuer bound for a passage one lane wide, pushed
-/// by the pack, moves by its wish alone (DESIGN.md, Squeeze at a narrow passage); any other has the push joined to
-/// its wish.
+/// by the pack, moves by its wish alone (D-RKBGQLEFAYO4LGIZ); any other has the push joined to its wish.
 pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: bool) -> (MoveInput, bool) {
     if bound && push != [0.0, 0.0] { (wish, true) } else { (joined(wish, push, weight), false) }
 }
@@ -233,3 +311,6 @@ pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: bool) -
 fn quantised(strength: f32) -> i8 {
     strength.round() as i8
 }
+
+#[cfg(test)]
+mod tests;

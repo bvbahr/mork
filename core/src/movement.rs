@@ -324,7 +324,8 @@ impl<S: Solids> Collider<'_, S> {
     /// skin from where they would leave those layers, far more than any rounding, and it is in no voxel it was not
     /// in here, on this axis or at a corner. That holds for every size that loads: the one length with no such room,
     /// whole voxels and two skins, content is refused (`content::habitus`).
-    fn carried(&self, mut offset: [f32; 3]) -> [f32; 3] {
+    #[must_use]
+    pub fn carried(&self, mut offset: [f32; 3]) -> [f32; 3] {
         let edge = i32::try_from(EDGE).expect("a chunk's edge is a few voxels");
         if offset.iter().all(|&metres| (0.0..layer_start(edge)).contains(&metres)) {
             return offset;

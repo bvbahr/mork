@@ -93,12 +93,6 @@ pub struct NavStats {
     pub pursuits_off_graph: u64,
     /// Of those without a route, the ticks a field that stopped short of its box gave its goal's pursuer no heading.
     pub followers_missed: u64,
-    /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
-    /// tick.
-    pub separation_candidates: u64,
-    /// Pursuer-ticks a push was left out: the pursuer was bound for a passage one lane wide and the pack pushed it
-    /// (the squeeze, DESIGN.md).
-    pub separation_spared: u64,
     /// Gauges: slots holding a complete field, goals waiting for a build, and the longest a pursuer has
     /// followed its route, in ticks.
     pub slots_in_use: u32,
@@ -107,6 +101,17 @@ pub struct NavStats {
     /// The simulation tick number the gauges are as of, which counts the periods a tick missed, as a route's
     /// age does: two snapshots' ages are compared against it, not against the ticks the server executed.
     pub tick: u64,
+}
+
+/// What the pack's push has done (`spacing`), counted since the server started. All zero where no kind is spaced.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SpacingStats {
+    /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
+    /// tick.
+    pub candidates: u64,
+    /// Pursuer-ticks a push was left out: the pursuer was bound by its route for a passage one lane wide and the
+    /// pack pushed it (D-RKBGQLEFAYO4LGIZ).
+    pub spared: u64,
 }
 
 /// What the connections that have ended carried.
@@ -233,6 +238,9 @@ pub struct ServerStats {
     pub reduced_reads_most: u64,
     /// Voxels it read of held chunks for falls past a tick's allowance, which no allowance counts.
     pub reduced_held_reads: u64,
+    /// Turns the reduced tier served, and the millimetres its mobs walked.
+    pub reduced_turns: u64,
+    pub reduced_walked_mm: u64,
     /// Ticks of a fall the reduced tier took, counted over the mobs, and ticks a falling mob stayed where it was.
     pub mob_falls: u64,
     pub mob_fall_waits: u64,
@@ -241,6 +249,9 @@ pub struct ServerStats {
     pub mob_promotions_held_back: u64,
     /// The longest a mob has waited for a check it was due, in ticks.
     pub mob_check_wait_longest_ticks: u64,
+    /// Each tick's longest such wait, a tick as a microsecond: the `max` of what came between two readings is that
+    /// span's longest, exact below 64 ticks.
+    pub mob_check_waits: Distribution,
     /// Completed ticks with at least one mob that has sight in the table, and successful target light
     /// evaluations, read from one atomic word. A mob without sight takes no look, so it moves neither.
     pub hunt: HuntWord,
@@ -250,6 +261,8 @@ pub struct ServerStats {
     pub world_light_reuses: u64,
     /// What navigation did, as of the last tick.
     pub nav: NavStats,
+    /// What the pack's push did, as of the last tick.
+    pub spacing: SpacingStats,
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
@@ -342,6 +355,7 @@ impl ServerStats {
             "reduced: {} voxels read, {} most in a tick, {} over held ground, {} fall mob-ticks, {} waited",
             self.reduced_reads, self.reduced_reads_most, self.reduced_held_reads, self.mob_falls, self.mob_fall_waits,
         )?;
+        writeln!(f, "reduced: {} turns, {} mm walked", self.reduced_turns, self.reduced_walked_mm)?;
         writeln!(
             f,
             "promotions: {} moved, {} held back, longest wait {} ticks",
@@ -357,8 +371,7 @@ impl ServerStats {
             f,
             "nav: work {} columns built {} builds started {} completed {} (stopped at followers {}) restarted {} discarded {} no-goal {}; \
              routes adopted {} shared {} released {}; slots in use {} released {}, wanted {}, oldest route {} ticks; \
-             goal lookups {}; headings asked {}, pursuits without a route {} (edge gone {}, field stopped short {}); separation candidates \
-             read {} spared {}",
+             goal lookups {}; headings asked {}, pursuits without a route {} (edge gone {}, field stopped short {})",
             nav.work_units,
             nav.columns_built,
             nav.builds_started,
@@ -379,9 +392,8 @@ impl ServerStats {
             nav.pursuits_without_route,
             nav.pursuits_off_graph,
             nav.followers_missed,
-            nav.separation_candidates,
-            nav.separation_spared,
         )?;
+        writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
         writeln!(
             f,
             "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {} repeated {}",
@@ -454,11 +466,14 @@ pub(crate) struct Counters {
     reduced_reads: AtomicU64,
     reduced_reads_most: AtomicU64,
     reduced_held_reads: AtomicU64,
+    reduced_turns: AtomicU64,
+    reduced_walked_mm: AtomicU64,
     mob_falls: AtomicU64,
     mob_fall_waits: AtomicU64,
     mob_promotions: AtomicU64,
     mob_promotions_held_back: AtomicU64,
     mob_check_wait_longest_ticks: AtomicU64,
+    mob_check_waits: Histogram,
     hunt_word: AtomicU64,
     world_light_floods: AtomicU64,
     world_light_reuses: AtomicU64,
@@ -466,7 +481,8 @@ pub(crate) struct Counters {
     noises_heard: AtomicU64,
     targets_reacquired_by_hearing: AtomicU64,
     mobs_woken_by_hearing: AtomicU64,
-    nav: Mutex<NavStats>,
+    /// Under one lock, so that a snapshot's two are of one tick.
+    pursuit: Mutex<(NavStats, SpacingStats)>,
     /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
     /// written only under it.
     recording: AtomicU64,
@@ -542,11 +558,14 @@ impl Default for Counters {
             reduced_reads: AtomicU64::default(),
             reduced_reads_most: AtomicU64::default(),
             reduced_held_reads: AtomicU64::default(),
+            reduced_turns: AtomicU64::default(),
+            reduced_walked_mm: AtomicU64::default(),
             mob_falls: AtomicU64::default(),
             mob_fall_waits: AtomicU64::default(),
             mob_promotions: AtomicU64::default(),
             mob_promotions_held_back: AtomicU64::default(),
             mob_check_wait_longest_ticks: AtomicU64::default(),
+            mob_check_waits: Histogram::default(),
             hunt_word: AtomicU64::default(),
             world_light_floods: AtomicU64::default(),
             world_light_reuses: AtomicU64::default(),
@@ -554,7 +573,7 @@ impl Default for Counters {
             noises_heard: AtomicU64::default(),
             targets_reacquired_by_hearing: AtomicU64::default(),
             mobs_woken_by_hearing: AtomicU64::default(),
-            nav: Mutex::default(),
+            pursuit: Mutex::default(),
             recording: AtomicU64::default(),
             stages: Mutex::default(),
             told: Mutex::default(),
@@ -706,6 +725,15 @@ impl Counters {
         self.mob_promotions.fetch_add(moved, Relaxed);
         self.mob_promotions_held_back.fetch_add(held_back, Relaxed);
         self.mob_check_wait_longest_ticks.fetch_max(longest_wait, Relaxed);
+        self.mob_check_waits.record(Duration::from_micros(longest_wait));
+    }
+
+    pub(crate) fn reduced_turns(&self, turns: u64) {
+        self.reduced_turns.fetch_add(turns, Relaxed);
+    }
+
+    pub(crate) fn reduced_walked(&self, mm: u64) {
+        self.reduced_walked_mm.fetch_add(mm, Relaxed);
     }
 
     pub(crate) fn mob_hunting(&self) {
@@ -737,9 +765,10 @@ impl Counters {
         self.hunt_word.store(word.pack(), Relaxed);
     }
 
-    /// Publishes what navigation has done as of this tick's end.
-    pub(crate) fn publish_nav(&self, stats: NavStats) {
-        *self.nav.lock().unwrap_or_else(PoisonError::into_inner) = stats;
+    /// Publishes what navigation and the pack's push have done as of this tick's end, both at once: a reader bounds
+    /// the one's counts by the other's tick.
+    pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats) {
+        *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing);
     }
 
     /// Counters with `log`'s room for the stages of ticks.
@@ -930,6 +959,7 @@ impl Counters {
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let (nav, spacing) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
         ServerStats {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
@@ -958,11 +988,14 @@ impl Counters {
             reduced_reads: self.reduced_reads.load(Relaxed),
             reduced_reads_most: self.reduced_reads_most.load(Relaxed),
             reduced_held_reads: self.reduced_held_reads.load(Relaxed),
+            reduced_turns: self.reduced_turns.load(Relaxed),
+            reduced_walked_mm: self.reduced_walked_mm.load(Relaxed),
             mob_falls: self.mob_falls.load(Relaxed),
             mob_fall_waits: self.mob_fall_waits.load(Relaxed),
             mob_promotions: self.mob_promotions.load(Relaxed),
             mob_promotions_held_back: self.mob_promotions_held_back.load(Relaxed),
             mob_check_wait_longest_ticks: self.mob_check_wait_longest_ticks.load(Relaxed),
+            mob_check_waits: self.mob_check_waits.snapshot(),
             hunt: HuntWord::unpack(self.hunt_word.load(Relaxed)),
             world_light_floods: self.world_light_floods.load(Relaxed),
             world_light_reuses: self.world_light_reuses.load(Relaxed),
@@ -970,7 +1003,8 @@ impl Counters {
             noises_heard: self.noises_heard.load(Relaxed),
             targets_reacquired_by_hearing: self.targets_reacquired_by_hearing.load(Relaxed),
             mobs_woken_by_hearing: self.mobs_woken_by_hearing.load(Relaxed),
-            nav: *self.nav.lock().unwrap_or_else(PoisonError::into_inner),
+            nav,
+            spacing,
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,

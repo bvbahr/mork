@@ -842,6 +842,29 @@ impl Crowd for Bystanders<'_, '_> {
     }
 }
 
+/// No actor: the world the others are drawn against is read for its blocks alone.
+struct Nobody;
+
+impl Crowd for Nobody {
+    fn others(&self) -> impl Iterator<Item = Other<'_>> {
+        std::iter::empty()
+    }
+
+    fn told_incomplete(&self) -> bool {
+        true
+    }
+}
+
+/// The world held around the others, while one is: what a climber's ladder is read from and a falling body is drawn
+/// against (`Actors::follow`, `Actors::pump`).
+fn drawn_world<'a>(
+    replica: Option<&'a Replica>,
+    content: Option<&'static MorkContent>,
+) -> Option<ReplicaTerrain<'a, Nobody>> {
+    let (replica, content) = replica.filter(|replica| !replica.is_ending()).zip(content)?;
+    Some(ReplicaTerrain::new(replica, &content.blocks, &Nobody))
+}
+
 /// The API thread's side of the core.
 pub struct CoreApi {
     shared: &'static Shared,
@@ -1409,7 +1432,8 @@ impl CoreApi {
         let started = thread_cpu::used();
         let replica = self.replica.as_ref();
         self.actors.light(|id, incarnation| replica.and_then(|replica| replica.actor_light(id, incarnation)));
-        let pumped = self.actors.pump(dt, camera, eye);
+        let terrain = drawn_world(replica, self.actors.content());
+        let pumped = self.actors.pump(dt, camera, eye, terrain.as_ref());
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
             self.timings.record_actors_pump(took);
         }
@@ -2492,12 +2516,7 @@ impl CoreApi {
         self.drawn_times = Some(told.shown_times());
         let own = u16::try_from(self.view.player_actor).expect("the view's actor was set from a u16");
         let (newest, actors) = told.told();
-        // A climber's ladder is read from the world held around it, while one is held.
-        let content = self.actors.content();
-        let bystanders = content.map(|content| Bystanders::of(Some(told), &content.habitus, self.view.player_actor));
-        let terrain = (self.replica.as_ref().filter(|replica| !replica.is_ending()).zip(content))
-            .zip(bystanders.as_ref())
-            .map(|((replica, content), bystanders)| ReplicaTerrain::new(replica, &content.blocks, bystanders));
+        let terrain = drawn_world(self.replica.as_ref(), self.actors.content());
         self.actors.follow(actors, newest, own, terrain.as_ref());
     }
 
