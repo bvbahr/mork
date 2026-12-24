@@ -1,8 +1,8 @@
 # Plan: slice/faceted-ground
 
-1. **The box** (task/facet-body, U-DTHOFXEEUHXOL5IO), on a branch of its own beside slice/tiers. Nothing else of the slice starts before it works, since every other part is wasted if a body cannot move on facets.
+1. **The box** (task/facet-body, U-DTHOFXEEUHXOL5IO), on a branch of its own beside slice/tiers. Nothing else of the slice starts before it works, since every other part is wasted if a body cannot move on facets. The one exception is the map's squares (task/map-squares, U-PZS647AMJC2QUWZG), which do not depend on how a body moves. The owner asked for them on 2026-12-24.
 2. **The rest of the slice** is planned here once the box is shown to work, the generator to point 3. It lands on main after the first version of bashing (the owner, 2026-12-23, sheet rough-ground).
-3. **The generator** is built to DESIGN-map.md beside this file (from task/map-design, U-B3DYJFH5EUPAZBQV): countries, places, roads, tunnels, lone buildings, and squares that are there at a fixed tick. "What the generator has to do" there is its list. The sketch on proto/map-layout says the rules most exactly and is not merged.
+3. **The generator** is built to DESIGN-map.md beside this file (from task/map-design, U-B3DYJFH5EUPAZBQV): countries, places, roads, tunnels, lone buildings, and squares that are there at a fixed tick. "What the generator has to do" there is its list. The sketch on proto/map-layout says the rules most exactly and is not merged. Task/map-squares takes the layout, its bound and the first measurement below. The table of squares, joining and the chunks stay here.
 
    **First, before it relies on the pace** of a square every 10 ticks, there after 30. The worst square is estimated at about a second of work on the build host, and the pace allows a third:
    - The work of a square has a complete bound: the nodes a strip can hold, the road's curved length, looking up the graph, and a worker's scratch. If the worst does not fit, pace and waits are set anew.
