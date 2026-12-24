@@ -44,7 +44,7 @@ A step stops a body only at the faces it newly enters, so one that already overl
 
 
 ## Next
-Reviewed; merges after task/spacing, which waits on task/tiers-walk. Its cost for each tick is read on the reference machine with the next scenario-world.
+Merged on main. Its cost for each tick is read on the reference machine with the next scenario-world, task/straight-walk's P256; then this closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -52,6 +52,7 @@ Reviewed; merges after task/spacing, which waits on task/tiers-walk. Its cost fo
 - The review's two findings are fixed (d04d9432): a mob handed over in the air looks for a block laid on that tick, at 16 to 36 reads and only when edited about; one dug out over nothing falls from the same tick, with no step or jump. A test for each, seen to fail before its fix. check, analysis and the suite pass (2197 passed, 22 skipped). 601cba56 and f2d88c4d do not pass the suite on their own: the squash takes the tip.
 - The fix round's one verification closes both findings with nothing new (briefs/block-in-near-mob-verify-result.md on the shelf).
 - Brought up to today's main through task/spacing (304bcb9d): a kind that neither sees nor hunts is held too, which no test shows. check, analysis and the suite pass (2240 passed, 22 skipped).
+- On main's code of be3339ed (side commit 3ed3e87b, the same tree but for the records): check, analysis and the suite pass (2254 passed, 22 skipped), and with task/far-slide on it the counted suite takes 147 s of 158.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

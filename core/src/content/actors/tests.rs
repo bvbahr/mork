@@ -148,7 +148,7 @@ fn sight_and_hunt_bounds_and_thresholds_are_validated() {
         "model": "p/m",
         "habitus": habitus(3.0),
         "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
-        "hunt": { "give_up_s": 5.0 },
+        "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
     });
     let ok = parse_with(4, 0.4, valid_mob.clone()).expect("valid sighted hunter");
     assert_eq!(ok.validate_against_tick(30), Ok(()));
@@ -185,17 +185,46 @@ fn sight_and_hunt_bounds_and_thresholds_are_validated() {
     let hunt_only = serde_json::json!({
         "model": "p/m",
         "habitus": habitus(3.0),
-        "hunt": { "give_up_s": 5.0 },
+        "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
     });
     assert!(parse_with(4, 0.4, hunt_only).is_err_and(|why| why.contains("hunt requires sight")));
     let mut bad = valid_mob.clone();
     bad["hunt"]["give_up_s"] = serde_json::json!(0.0);
     assert!(parse_with(4, 0.4, bad).is_err_and(|why| why.contains("give_up_s")));
+    // Each bound of `stuck_m` and `stuck_s`, refused by name: the kind walks 3 m/s, so 1.5 m in the 0.5 s stated.
+    for (name, value) in [
+        ("stuck_s", 5.0),
+        ("stuck_s", 6.0),
+        ("stuck_s", -0.5),
+        ("stuck_m", 0.0),
+        ("stuck_m", -0.1),
+        ("stuck_m", 1.5),
+        ("stuck_m", 2.0),
+    ] {
+        let mut bad = valid_mob.clone();
+        bad["hunt"][name] = serde_json::json!(value);
+        assert!(
+            parse_with(4, 0.4, bad).is_err_and(|why| why.contains("t:mob") && why.contains(&format!("hunt.{name} "))),
+            "{name} {value}"
+        );
+    }
+    for name in ["stuck_m", "stuck_s"] {
+        let mut missing = valid_mob.clone();
+        missing["hunt"].as_object_mut().expect("an object").remove(name);
+        assert!(parse_with(4, 0.4, missing).is_err_and(|why| why.contains(name)), "{name} stated");
+    }
+    let mut quick = valid_mob.clone();
+    (quick["hunt"]["stuck_m"], quick["hunt"]["stuck_s"]) = (serde_json::json!(0.01), serde_json::json!(0.02));
+    let quick = parse_with(4, 0.4, quick).expect("positive stuck_s parses alone");
+    let refused = quick.validate_against_tick(30);
+    assert!(refused.is_err_and(|why| why.contains("hunt.stuck_s") && why.contains("below one tick")));
+    assert_eq!(quick.validate_against_tick(50), Ok(()), "0.02 s is exactly one tick at 50 Hz");
     let mut brief = valid_mob;
-    brief["hunt"]["give_up_s"] = serde_json::json!(0.02);
+    brief["hunt"] = serde_json::json!({ "give_up_s": 0.025, "stuck_m": 0.01, "stuck_s": 0.02 });
     let brief = parse_with(4, 0.4, brief).expect("positive give_up_s parses alone");
-    assert!(brief.validate_against_tick(30).is_err_and(|why| why.contains("below one tick")));
-    assert_eq!(brief.validate_against_tick(50), Ok(()), "0.02 s is exactly one tick at 50 Hz");
+    let refused = brief.validate_against_tick(30);
+    assert!(refused.is_err_and(|why| why.contains("hunt.give_up_s") && why.contains("below one tick")));
+    assert_eq!(brief.validate_against_tick(50), Ok(()));
 
     // player kind may have neither sight nor hunt
     let sighted_player = serde_json::json!({
@@ -251,7 +280,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.model.to_string(), "skelly.bestiary/shambler");
     assert_eq!(zombie.habitus.walk_speed, 3.0);
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
-    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0 }));
+    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0, stuck_m: 0.15, stuck_s: 0.5 }));
     assert_eq!(
         zombie.wander,
         Some(WanderContent { pace_m_per_s: 0.9, pause_min_s: 2.5, pause_max_s: 5.5, radius_m: 6.0 })
@@ -272,7 +301,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     let hunter = &test.actors().kinds["mork.test:hunter"];
     assert_eq!(hunter.habitus.walk_speed, 2.0);
     assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
-    assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0 }));
+    assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0, stuck_m: 0.15, stuck_s: 0.5 }));
     assert_eq!(hunter.wander, None);
     assert_eq!(
         test.actors().hunting_kind(),
@@ -287,6 +316,14 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     );
     assert_eq!(test.actors().navigating_kind().ok(), test.actors().kind_number("mork.test:navigator"));
     assert_eq!(test.actors().all_round_hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
+    // The hunter that walks straight: zombie_1 still finds routes, so the base set has none.
+    assert_eq!(test.actors().straight_kind().ok(), test.actors().kind_number("mork.test:steerer"));
+    assert_eq!(base.actors().straight_kind(), Err(vec![]));
+    // A hunter that hears and sees all round is the all-round control, not the straight walker.
+    let mut heard = test.actors().clone();
+    let hearing = heard.kinds["mork.test:steerer"].hearing;
+    heard.kinds.get_mut("mork.test:hunter").expect("a test kind").hearing = hearing;
+    assert_eq!(heard.straight_kind().ok(), heard.kind_number("mork.test:steerer"));
 }
 
 #[test]
@@ -362,7 +399,7 @@ fn hearing_and_noise_values_are_positive_hearing_requires_hunt_and_only_the_play
             "model": "p/m",
             "habitus": habitus(3.0),
             "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
-            "hunt": { "give_up_s": 5.0 },
+            "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
             "hearing": hearing,
         })
     };
@@ -419,7 +456,7 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
             "navigation": navigation,
         });
         if hunting {
-            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0 });
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 });
         }
         parse_alone::<ActorsContent>(
             &serde_json::json!({
@@ -478,7 +515,7 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
             "spacing": spacing,
         });
         if hunting {
-            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0 });
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 });
         }
         parse_alone::<ActorsContent>(
             &serde_json::json!({
@@ -543,7 +580,7 @@ fn wander_bounds_and_player_prohibition_are_validated() {
         "model": "p/m",
         "habitus": habitus(3.0),
         "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
-        "hunt": { "give_up_s": 5.0 },
+        "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
         "wander": { "pace_m_per_s": 0.9, "pause_min_s": 2.5, "pause_max_s": 5.5, "radius_m": 6.0 },
     });
     let ok = parse_with(valid_mob.clone()).expect("valid wandering hunter");

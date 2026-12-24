@@ -1,5 +1,5 @@
-use super::BlocksContent;
-use crate::content::{Content, SharedFile, between, validate_entry_key};
+use super::{BlocksContent, Toughness};
+use crate::content::{Content, SharedFile, between, validate_entry_key, within};
 use crate::world::block::{MORK_BLOCK_KINDS, MorkBlock};
 use crate::world::slope::reach::RampCap;
 
@@ -9,6 +9,17 @@ use crate::world::slope::reach::RampCap;
 /// A player's ramp mode needs no content, so until then a client draws no mark's slope either
 /// (`Replica`). Fixtures that exercise the model build their blocks directly and are not held to it.
 pub(crate) const RAMPS_OPEN: bool = false;
+
+/// The most a block's threshold or durability may be: far past any game's use, and low enough that
+/// damage summed in a `u32` cannot overflow before it breaks the block.
+const MAX_TOUGHNESS: u32 = 1_000_000;
+
+impl Toughness {
+    fn validate(self) -> Result<(), String> {
+        between("toughness.threshold", self.threshold, 0, MAX_TOUGHNESS)?;
+        within("toughness.durability", self.durability, MAX_TOUGHNESS)
+    }
+}
 
 impl BlocksContent {
     /// Fails with the reason when a block's ramp runs further than the loaded actor kinds leave
@@ -45,7 +56,10 @@ impl Content for BlocksContent {
                     "block {name}: ramp_length {ramp_length} is not open yet, as no slope is drawn before every consumer meets it",
                 ));
             }
-            MorkBlock::from(block).validate().map_err(|why| format!("block {name}: {why}"))
+            MorkBlock::from(block)
+                .validate()
+                .and_then(|()| block.block.toughness.map_or(Ok(()), Toughness::validate))
+                .map_err(|why| format!("block {name}: {why}"))
         })
     }
 }

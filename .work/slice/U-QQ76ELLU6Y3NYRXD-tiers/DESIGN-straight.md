@@ -53,7 +53,7 @@ All as today. Then spacing pushes it, the jump rule is asked, and the shared `mo
 | Pit 2 m wide and 1 m deep | (8, 0) | open | In the pit, against its far side |
 
 ### 3. The same mind far away
-The reduced tier already walks straight, forgets by the same count and goes over edges. But a far hunter stops as soon as either axis is blocked, where a near one slides. So a hunter's piece keeps the axis that is free, and its way ends only when neither moves it. A wanderer's leg still ends at a wall.
+The reduced tier walks straight, forgets by the same count and goes over edges. A far hunter that stopped as soon as either axis was blocked would end elsewhere than a near one, which slides. So a hunter's piece keeps the axis that is free, and its way ends only when neither moves it (on main since f4c09a35). A wanderer's leg ends at a wall.
 
 **Both tiers run section 2's courses and end within 0.15 m of each other,** each heading for the same remembered place of a player it no longer sees, with memory enough to get there. Arriving at a player in sight is a course of its own, held to each tier's own stopping distance. These differences on the way are allowed, and no others:
 - a far hunter is not pushed by its pack, and takes up its pace at once;
@@ -69,7 +69,9 @@ The spacing table moves out of `Routes` to the sim and exists when any kind has 
 
 The owner's spacing criterion stays, and a straight pack is held to it as a routing one is: outside the door's zone no pair is nearer than 0.5 m on more than a tenth of its ticks, nor after both have left the zone, and a push is left out only within the zone.
 
-**The doubt is the door itself.** D-RKBGQLEFAYO4LGIZ found that the push can cancel the walk in a one-lane passage, and relaxes it for a hunter whose route goes there. A straight hunter has no route to say so. A course decides: eight straight hunters, the door on their way. One alone must meet the arrival bound of `sim/pack.rs` first. If any of the eight then misses it, one rule is added: a hunter that is stopped and pushed looks along the wall in front of it, and if a one-lane opening its body fits is within 1 m, it moves by its wish alone. That is inside the agreed zone, which reaches 2 m. Along an unbroken wall the push always stays.
+**The doubt is the door itself.** D-RKBGQLEFAYO4LGIZ found that the push can cancel the walk in a one-lane passage, and relaxes it for a hunter whose route goes there. A straight hunter has no route to say so. A course decided it: two ranks of four, at a 1 m door on the line of their goal. One alone passes well within the arrival bound of `sim/pack.rs`; of the eight none had passed after 400 ticks. So the door rule is in: a hunter that is stopped and pushed looks along the wall in front of it, and if a one-lane opening its body fits is within 1 m, it moves by its wish alone. That is inside the agreed zone, which reaches 2 m. Along an unbroken wall the push always stays.
+
+With the rule all eight pass, two at a time, in just under 10 s; a routed pack takes some 6 s. They come creeping along the wall, because a hunter that wishes straight at its goal has less and less sideways wish as it nears the door's line. `sim/pack.rs`'s bound was made for routes, which know no such slide, so a straight pack gets the time of it on top: `D / v · ln(d / w)`, with `D` from the wall to the goal, `v` the walk, `d` how far beside the lane the farthest starts and `w` the half width of the lane its middle fits. Whether a hunter that close to a door should step to it instead is a question of looks, for the owner when they have played it.
 
 ### 5. Where each hunter stands
 One definition, used for counting here and to start bashing in the next slice.
@@ -111,7 +113,7 @@ Far hunters and mobs without a target are counted apart. It costs 16 B a mob and
 **P256.** Placement, burst volume and cadence stay. The checks on route rebuilds and crossed routes go. Three windows are compared: the 150 ticks before the burst, the ticks with edits (some 93), and the rest of the 1,000.
 - In every tick the states, the far hunters and those without a target add up to 256.
 - In each window at least 200 hunt on average (the owner agreed). If a trial run gives fewer, the workload is mended or the owner asked, before the judged run.
-- After the burst, once the desk is idle, every hunter's state and obstruction is read every 100 ticks. At least 32 different hunters (a proposal) are blocked by a voxel **the burst itself laid**. A wall that stops nobody counts for nothing.
+- After the burst, once the desk is idle, every blocked hunter's obstruction is read once each `stuck_s`, the least time in which a hunter comes to be blocked: at the 100 ticks first written here the count hung on which hunters stood blocked at some nine moments. At least 32 different hunters (a proposal) are blocked by a voxel **the burst itself laid**. A wall that stops nobody counts for nothing.
 - Some hunters are at a player (state 3). Those at an empty place are reported apart.
 
 ## What the owner will see
@@ -128,7 +130,7 @@ Far hunters and mobs without a target are counted apart. It costs 16 B a mob and
 ## Criteria
 1. zombie_1 has no `navigation`. A server on the base set has no navigation tables, and its navigation figures are zero after a hunt with edits.
 2. Every course of section 2 ends as its row says, in both tiers, with no differences but section 3's.
-3. Eight straight hunters pass a door within the arrival bound and meet the spacing criterion outside the zone and after the door.
+3. Eight straight hunters pass a door on their way within the arrival bound, the time of their slide in it (section 4), and meet the spacing criterion outside the zone and after the door.
 4. P256 with its burst holds the tick's CPU at 8 ms p99 on the reference machine and passes its checks; hunt32, hunt128 and R128 hold 8 ms.
 5. Every routing course passes unchanged.
 6. The owner has played the four demos.

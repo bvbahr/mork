@@ -181,6 +181,8 @@ struct Slot {
     dirty_since: Option<u64>,
     /// The tick a pursuer of its goal first had no heading from it, its build having stopped short of its box.
     missed_since: Option<u64>,
+    /// An edit is what made it dirty, rather than a chunk that came or went.
+    edit_dirtied: bool,
     followers: u32,
 }
 
@@ -193,6 +195,8 @@ struct Run {
     done: bool,
     /// The world changed under it: it starts again.
     dirty: bool,
+    /// An edit is what made it dirty.
+    edit_dirtied: bool,
 }
 
 /// A goal that pursuers wait for a build of, and since when.
@@ -216,6 +220,14 @@ struct Pool {
     farthest: Option<u32>,
     /// The units looks have cost past a tick's budget, which the ticks after pay before other work.
     debt: u32,
+}
+
+/// What changed the ground under routing.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Edit,
+    /// A chunk that came to a place or went from it.
+    Ground,
 }
 
 /// What routing knows of a mob that has a target.
@@ -337,6 +349,7 @@ impl Routes {
                             field: Field::new(&body, box_places),
                             dirty_since: None,
                             missed_since: None,
+                            edit_dirtied: false,
                             followers: 0,
                         })
                         .collect(),
@@ -439,7 +452,7 @@ impl Routes {
             }
             for chunk in [before, now].into_iter().flatten() {
                 let low = [chunk.x, chunk.y, chunk.z].map(|at| at * EDGE_I);
-                self.changed(world, low, low.map(|at| at + EDGE_I - 1));
+                self.changed(world, low, low.map(|at| at + EDGE_I - 1), Change::Ground);
             }
         }
     }
@@ -448,14 +461,14 @@ impl Routes {
     /// are dirty, and the goals found in them are looked up again. Each class reaches as far as its box does,
     /// around corners and over and under layers.
     pub(crate) fn edited<W: Held>(&mut self, world: &W, voxel: [i32; 3]) {
-        self.changed(world, voxel, voxel);
+        self.changed(world, voxel, voxel, Change::Edit);
     }
 
     /// The voxels from `low` to `high` may be other than they were.
-    fn changed<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3]) {
+    fn changed<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3], change: Change) {
         for (class, pool) in self.pools.iter_mut().enumerate() {
             let (low, high) = reach_of(pool.graphs.class(), low, high);
-            pool.invalidate(world, low, high, self.now);
+            pool.invalidate(world, low, high, self.now, change);
             forget_goals(&mut self.pursuers, class, pool.graphs.class(), chunk_of(low), chunk_of(high));
         }
     }
@@ -1159,7 +1172,7 @@ impl Pool {
 
     /// Something changed the columns of the voxels from `low` to `high`: those held are stale, the fields covering
     /// their places are dirty, and a build that has read any of them starts again.
-    fn invalidate<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3], tick: u64) {
+    fn invalidate<W: Held>(&mut self, world: &W, low: [i32; 3], high: [i32; 3], tick: u64, change: Change) {
         let (from, to) = (chunk_of(low), chunk_of(high));
         for x in from.x..=to.x {
             for y in from.y..=to.y {
@@ -1172,14 +1185,15 @@ impl Pool {
             }
         }
         for slot in &mut self.slots {
-            if slot.field.area().is_some_and(|area| area.meets(from, to)) {
-                slot.dirty_since.get_or_insert(tick);
+            if slot.dirty_since.is_none() && slot.field.area().is_some_and(|area| area.meets(from, to)) {
+                (slot.dirty_since, slot.edit_dirtied) = (Some(tick), change == Change::Edit);
             }
         }
         if let Some(run) = self.run.as_mut()
+            && !run.dirty
             && self.build.has_read(low, high)
         {
-            run.dirty = true;
+            (run.dirty, run.edit_dirtied) = (true, change == Change::Edit);
         }
     }
 
@@ -1235,6 +1249,7 @@ fn step_class<W: Held>(
     {
         (run.dirty, run.done) = (false, false);
         let (area, goal) = (pool.build.area(), run.goal);
+        stats.restarts_by_edit += u64::from(run.edit_dirtied);
         search(pool, pursuers, class, area, goal);
         stats.builds_restarted += 1;
     }
@@ -1572,12 +1587,17 @@ fn start_build(pool: &mut Pool, pursuers: &mut [Pursuer], class: u8, tick: u64, 
         }
         (_, None) => return,
     };
+    if let Some(slot) = replaced {
+        let slot = &pool.slots[usize::from(slot)];
+        stats.rebuilds += 1;
+        stats.rebuilds_by_edit += u64::from(slot.dirty_since.is_some() && slot.edit_dirtied);
+    }
     // The cohort: those who want the goal, and the followers of the slot the build replaces.
     for pursuer in pursuers.iter_mut().filter(|pursuer| ours(pursuer, class)) {
         pursuer.set_cohort(pursuer.goal == Some(goal) || (replaced.is_some() && pursuer.route == replaced));
     }
     search(pool, pursuers, class, pool.box_around(&goal), goal);
-    pool.run = Some(Run { goal, started: tick, done: false, dirty: false });
+    pool.run = Some(Run { goal, started: tick, done: false, dirty: false, edit_dirtied: false });
     stats.builds_started += 1;
 }
 

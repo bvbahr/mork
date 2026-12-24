@@ -9,7 +9,7 @@ On 2026-12-23, on the sheet `map-design/map-design.ask.json`:
 
 | Asked | Answer | What it became |
 |---|---|---|
-| How far apart places are | "a wider span, so e.g. between 450-1350 m" | No two nearer than 450 m, and each district has a spacing of its own ("Places") |
+| How far apart places are | "a wider span, so e.g. between 450-1350 m" | No two places with something in them nearer than 450 m, and each district has a spacing of its own ("Places") |
 | Buildings alone in the country | A few; what counts is what they are, "a simple little cattle shack in the middle of nowhere" | Kinds of lone building with a worth of their own ("Lone buildings") |
 | How much is rough | About a third. "it'd be really cool if we could design for (road)tunnels too - and especially thinking about subterranean POIs" | The kinds stay as they were, with "Road tunnels" and "Places under the ground" |
 | Land too steep for a road | "tunneling would be cool" | A road goes through where a cut would be too deep |
@@ -121,7 +121,7 @@ They break the monotony and are worth little. So they are not small places: they
 
 - **Width.** With nodes 2 m apart, 4 m is the narrowest that still has a level tread. The level part reaches 3 m past the tread, so that no facet of the tread has a node off it.
 - **Slope.** The limit is for the road's middle, by each stage's real length. The inner edge of a bend is shorter, so facets there come out steeper, by up to 1 % of slope. 9 % is near what road guides allow at low speed. The figures for gravel and dirt are chosen by us. The car's climbs were measured on rough ground only, so none of the three is tested on a smooth slope.
-- **Bends.** The tightest sampled between places was 119 m in radius, which is 0.34 g sideways at 20 m/s. It is seen, not bounded. Inside a place roads meet at angles.
+- **Bends.** The tightest sampled between places was 119 m in radius, which is 0.34 g sideways at 20 m/s. It is seen, not bounded, and seen with the sketch's costs for bending. Inside a place roads meet at angles.
 - **Cuts.** They are tested eight times a stage, under the road's middle and both edges of the widest tread. Between those points the final ground passes the limit here and there, by 1.2 m at most. Places' own ground is left out, since there the place yields.
 
 ### How they find their way
@@ -218,7 +218,7 @@ None is designed here. This is what the layout leaves open, so that a mine, a ce
 
 **What they would need:**
 - *Ground*: the same function as the tunnel, with more shapes. Two cells of rock between any two hollows.
-- *Light*: a column's highest solid voxel already darkens what is under it (D-DN5S2O3ILYK6OQWP). Lamps are blocks. Grass that glows in caves is a known fault of the look.
+- *Light*: a column's highest opaque voxel already darkens what is under it (D-DN5S2O3ILYK6OQWP). It goes by what stops light and not by what bears a body, which content sets apart. Lamps are blocks. Grass that glows in caves is a known fault of the look.
 - *The horde*: zombies walk straight at what they notice and know no way round (D-4CAVBY52XNUR55NB). They will crowd over a mine and not come in. Who should live there needs another way of moving.
 - *Hanging ground*: rock over a hollow must not count as cut off because it was made that way.
 
@@ -234,15 +234,17 @@ A square's roads take milliseconds to find, and at worst perhaps far longer. The
 
 **The rule is the chunks' own** (D-EPAZAW7B2F6GAWUE). A square handed to a worker at tick T is there from tick T+K, never sooner and never later. A square asked for may first wait its turn. If a worker is late, the sim waits, and it counts an overrun. The world never differs, so a replay holds on any host.
 
-- **Which squares a body reads.** A chunk lies whole in one square, since 1024 m is 128 chunks. So a body near others, which reads chunks it holds, needs no square beyond theirs. A far mob reads single points, and 16 m from its body is the farthest it may.
+- **Which squares a body reads.** A chunk lies whole in one square, since 1024 m is 128 chunks. So a body near others, which reads chunks it holds, needs no square beyond theirs. A far mob reads single points, and one turn of it clears its way for up to 15 ticks (`WAY_TICKS`), each piece from where the last one ended. So the farthest it reads does not follow from one tick's step. It is a rule here: a way ends before it would read farther than 16 m from where the mob stands on that turn. Today's zombie walks 1.5 m in those ticks at 30 Hz. Only a mob faster than some 25 m/s would have its way cut short.
 - **Who asks** follows from the sim's state alone, and for more than is read, so that the square is there first:
 
   | | Asks within | Lets go beyond | Side of its box | Squares at most |
   |---|---|---|---|---|
-  | Player | 368 m: 112 of chunks, 256 of margin | 400 m | 800 m | 4 |
+  | Player | 368 m: 184 of view, 184 of margin | 400 m | 800 m | 4 |
   | Mob | 48 m: 16 of reads, 32 of margin | 64 m | 128 m | 4 |
 
   A box no wider than a square touches two of them along each axis at most, so four. A body that stands or falls on a corner has asked for all four.
+
+  The 184 m are the farthest view the base game offers (`view_distance`), since the server makes every chunk a client asks for, if only to tell its hash. So a player's distances follow from content. With the same margin and gap a view of up to some 290 m keeps the box within a square, and a farther one is refused or takes more slots.
 - **In what order.** A square is handed out every 10 ticks, and who is next is settled at that moment. First come the squares that a player wants now, the one a player has wanted longest without a break in front. Then come those that only mobs want, by age. Equal ones go by the square's numbers. So a square changes class with its askers: a player who joins where a mob has waited for minutes does not wait with it.
 - **Three states,** and each change follows from the tick and the asks alone:
   1. *Waiting*: asked for, with its slot. If nobody wants it any more, it is forgotten.
@@ -265,7 +267,9 @@ A square's roads take milliseconds to find, and at worst perhaps far longer. The
 
 *Until one stands on chunks:* 79 ticks for one player, 2.6 s, and 390 for eight, 13 s. This holds **only if joiners get all six chunks that are sent a tick**, for their 27 each. The server sends chunks for players who move out of the same six, so the generator has to see to it.
 
-At 20 m/s the margin of 256 m lasts 384 ticks, so the squares are there in time even behind eight who join. The chunks are asked for from 112 m off, as today.
+**Today's join would give up before some of these waits end.** The server allows a request for a seat 5 s, the sim's answer included (`join_patience_ms`), and the sim works out where the player stands before it answers. At 30 Hz that is 150 ticks: two who join at once and far apart fit, three are at the limit, and eight may wait 350 ticks for the square alone, 11.7 s. So either the seat is given before the square is there and the player's place worked out after, or the pace brings the wait under the patience. A longer patience, or another rule for joining, is the owner's to say.
+
+**A player who moves** needs squares for two things. The sim holds chunks for 16 m around them (`sim_reach`), so what they stand on has 352 m of head start: 528 ticks at 20 m/s, more than the 350 that eight who join can take. What they see has the margin alone: 184 m, or 276 ticks. Behind eight who join at once, far land may come late. Nobody stands on it.
 
 **Mobs have no bound while players keep asking.** Eight who drive at 20 m/s in eight directions take 11 % of the pace, and mobs get the rest: the last of 256, each alone on a corner, then has ground after 382 s, and after 342 s with no player at all. Eight players who come, stand and go on to far places without end take the whole pace, and no mob gets anything. That takes players who are moved over and over, so we accept it. After a restart the server builds what the saved mobs ask for before its first tick. In play a mob that outruns its squares stands until they are there. Hunters mostly come in crowds, and a crowd shares its squares.
 
@@ -305,6 +309,7 @@ It keeps the shape of today's `worldgen` entry: whole numbers, keyed maps, roles
 - `countries`, keyed: `home` (two numbers), `base`, `octaves` (four), `push`, `settled` (how readily a place settles here), `sizes` (odds by place, by name).
 - `start`: `country`, by name, with `calm` and `fade`. Without it the start is like anywhere else.
 - `roads`, keyed: `half_width`, `rise`, `cut`, `tunnel` (the longest it may have, and nought for none), its surface's role, and `else`: the road it becomes where the land is too steep. Without `else` there is no road then. Along `else` a road is better than the next, and this is also the order in which they yield.
+- `way`: what a road pays for steepness, for leaving the straight line and for turning, against its length; and what a main road pays for wild country and for height between two places. One set for all kinds, since a road's way is sought before its kind is known.
 - `places`, keyed: `level_radius`, `rank` (which of two stays where both are too near), and `asks`: the road it wants to its neighbours. Where two differ, the better road is built.
 - `spacing`: the least distance between places, how much more it may be, and how sharply districts differ.
 - `lone`, keyed: `sides`, `storeys`, roles, `odds` by country, by name, and `worth`: the loot table, which the server keeps to itself. Beside them `lone_density`, on a square kilometre. Without `lone` nothing stands alone.
@@ -319,13 +324,14 @@ It keeps the shape of today's `worldgen` entry: whole numbers, keyed maps, roles
 - `blend` under 1, or `fade` not beyond `calm` or past the bound in which the pull is worked out
 - a height, `octaves` or `push` whose sum leaves the world's heights or the numbers' room
 - a road under 4 m wide, wider than the corridor's margin allows, with no `rise`, or with a `cut` whose bank does not end within the 64 m kept for it
+- a cost in `way` under nought, or so high that a whole way's sum leaves the numbers' room
 - a `level_radius` over the 160 m that a place keeps from its square's edge
 - a `spacing` that can pass 1344 m, since more than the eight squares around would have to be asked
 - a lone building larger than its plot, or a `lone_density` that needs more than one a plot
 
 The exact limits are written with the generator, each beside the proof that needs it. The sketch checks none of this: it picks countries, roads and sizes by position.
 
-**The generator keeps** the cells' sizes, the square, the region, the stage and the corridor, since the bounds on links and roads are proven for those. It keeps a tunnel's height, side room and cover too, since those are what comes out clean on a 2 m lattice. It also keeps the weights of the search. No bound needs that: a mod has no way to judge them, and they can be opened later.
+**The generator keeps** the cells' sizes, the square, the region, the stage and the corridor, since the bounds on links and roads are proven for those. It keeps a tunnel's height, side room and cover too, since those are what comes out clean on a 2 m lattice. The costs of the search are not among them. No bound on links or roads rests on them, as the corridor holds a road whatever they are, and they decide how the world drives (D-QM2KRIGLVLWDQP7E).
 
 **No game's word enters the core.** It knows countries, places and roads. "Farmland" and "asphalt" are keys in deadvox's content, and a terrarioid would name its own. The layout knows depth only as reserves under places and tunnels, so a terrarioid's layers underground need a design of their own.
 
@@ -406,9 +412,12 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 
 ## What the generator has to do
 1. **One evaluator of the ground, in whole numbers,** gives a node's depth from its place, its height and the square's list of places, roads and tunnels. A height for each column is not enough, since a tunnel has land over it. Over it lies one lookup of marked voxels. Chunks held and the horde's single points go through the same two, or a mob far off would stand on other ground than one near by.
-   - *What a far mob's read touches at most.* A body's box is 4 m a side at most and moves 2.2 m in a tick at the engine's limits. Swept, it meets at most five cells along each axis: 216 nodes, and marked voxels only where the box is. That is one tick's worst, for any mob. The nodes of one column share their road and noise work, so this is 36 columns.
-   - *What has to be measured there first, in this order:* on the reference machine, cold squares that take much work, beside normal chunk generation; then whole chunks with a tunnel in them; then 256 mobs far apart that read points, some of them near an edited tunnel, against today's limit on reads a tick.
-2. **Squares follow the chunks' rule,** as in "When a square is not ready", with the three kinds of storage sized at load. Tests: joins at once, dispersed hunters after a restart, a body that falls where four squares meet, one that turns back and forth at a border, and a replay with slow workers.
+   - *What a far mob reads* has three bounds, and none gives another:
+     - **One piece.** The box of a body and its way in a tick. At 30 Hz and the engine's 64 m/s that is at most five cells along each axis: 216 nodes in 36 columns, whose road and noise work a column's nodes share. The engine allows slower ticks, where a body may go farther in one. It only holds the way, the body and its step to 8 m together (`validate_against_tick`), so at most 294 nodes in 49 columns. A step on facets may read around that box as well, and what it declares is task/facet-body's to settle.
+     - **One turn.** Up to 15 pieces, one after another. What a turn and a tick may read is a count the tier keeps, in voxels today, and needs a measure of its own on this ground (PLAN.md, point 5).
+     - **The farthest read.** 16 m from where the turn began, by the rule in "When a square is not ready".
+   - *What has to be measured there first, in this order:* on the reference machine, cold squares that take much work, beside normal chunk generation; then whole chunks with a tunnel in them; then 256 mobs far apart that clear whole turns, some of them near an edited tunnel, against what the tier may read in a tick.
+2. **Squares follow the chunks' rule,** as in "When a square is not ready", with the three kinds of storage sized at load. Tests: eight joins at once and far apart through the server's own deadlines, one of them given up while it waits, dispersed hunters after a restart, a body that falls where four squares meet, one that turns back and forth at a border, and a replay with slow workers.
 3. **One thread is left to chunks** while a square is built, since a chunk has two ticks and a square may take many.
 4. **What yields to what is one function,** as in "What yields where they meet", and a test walks every facet of every tread, both triangles, where roads merge too.
 5. **Caves and overhangs keep off** roads and places, a tunnel's strip, and a place's reserve at any depth. This is new: today a building only replaces the terrain where it has a block.
@@ -428,6 +437,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 3. *The allowance between test points* is proven: that 3 m cover what lies between two points 4 m apart, and the rounding.
 4. *The cover is tested from the room's outline.* The film of air there, 3 cm at most in what we saw, gets a proven bound, and never counts as rock.
 5. *Joiners get the six chunks a tick,* or a share that is set aside, beside players who move. Otherwise the 79 and 390 ticks until one stands do not hold.
+6. *A join outlives its wait.* The seat is given before the square is there, or the wait fits under the 5 s that a request for one may take. A longer patience or another rule for joining goes to the owner first.
 
 **Of slice/hanging-ground:** its records say nothing of tunnels. It would have to take over that ground over a hollow the generator made counts as held, and say what happens when a player digs away the 4 m over a road.
 

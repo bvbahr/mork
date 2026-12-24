@@ -133,7 +133,14 @@ impl Judged {
         let own: Vec<&Budget> = plan.scenario(Part::World).iter().filter_map(|kpi| plan.budget_of(kpi)).collect();
         for kpi in plan.scenario(Part::World) {
             let budget = plan.budget_of(kpi).expect("trials.json names only KPIs with budgets (plan.rs)");
-            if let Some(missing) = budget.figures.iter().find(|held| !figures.keys().any(|name| names(held, name))) {
+            // A figure named in full is not another's, that of a phase whose name ends with this one's; but in a
+            // budget held in each phase the listed name is the end of each phase's, whoever names that in full.
+            let stands_for = |held: &String, name: &String| {
+                names(held, name)
+                    && (budget.each_phase || name == held || !own.iter().any(|other| in_full(other, name)))
+            };
+            if let Some(missing) = budget.figures.iter().find(|held| !figures.keys().any(|name| stands_for(held, name)))
+            {
                 return Err(format!("the world scenario gives no {missing}, which {kpi} holds"));
             }
             let gives =
@@ -489,6 +496,39 @@ pub mod tests {
             |desk, walk| judge(desk, walk).breaches.iter().map(|breach| breach.kpi.clone()).collect::<Vec<_>>();
         assert_eq!(broken(13_001, 500), ["world.desk_tick"]);
         assert_eq!(broken(900, 8_001), ["world.tick"], "every other phase keeps its limit");
+    }
+
+    #[test]
+    fn a_figure_named_in_full_does_not_stand_for_one_its_name_ends_with() {
+        let mut plan = plan();
+        let steady = plan.budgets.iter_mut().find(|budget| budget.kpi == "world.steady").unwrap();
+        steady.figures = vec!["edits.busiest".into(), "horde.edits.busiest".into()];
+        let both = world_log(500, 0, 80) + "figure edits.busiest 90 kbit/s\nfigure horde.edits.busiest 90 kbit/s\n";
+        let judge = |log: &str| judged(&plan, &[Part::World], |_| Ok(log.to_owned()));
+        assert!(judge(&both).is_ok());
+        for gone in ["edits.busiest", "horde.edits.busiest"] {
+            let log = both.replace(&format!("figure {gone} 90 kbit/s\n"), "");
+            let said = judge(&log).unwrap_err();
+            assert!(said.contains(&format!("gives no {gone}, which world.steady holds")), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_log_without_the_missed_ticks_of_any_burst_beside_the_horde_is_refused() {
+        // Those bursts give no `.ticks`, so they are no phases: the budget names each of their figures.
+        let checkout = Plan::load(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")).unwrap();
+        let mut plan = plan();
+        let budget = plan.budgets.iter_mut().find(|budget| budget.kpi == "world.missed_ticks").unwrap();
+        *budget = checkout.budget_of("world.missed_ticks").unwrap().clone();
+        let bursts = ["edits.gathered", "edits.desk.gathered", "edits.desk.spread", "edits.spread"]
+            .map(|burst| format!("figure r256.{burst}.missed_ticks 0 ticks\n"));
+        let whole = world_log(500, 0, 80) + &bursts.concat();
+        let judge = |log: &str| judged(&plan, &[Part::World], |_| Ok(log.to_owned()));
+        assert_eq!(judge(&whole).unwrap().breaches, []);
+        for gone in &bursts {
+            let said = judge(&whole.replace(gone, "")).unwrap_err();
+            assert!(said.contains("missed_ticks, which world.missed_ticks holds"), "{gone}: {said}");
+        }
     }
 
     #[test]

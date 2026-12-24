@@ -50,7 +50,9 @@ export default {
         reach: 1.5,
       },
       sight: { range_m: 12.0, field_of_view_deg: 120.0 },
-      hunt: { give_up_s: 5.0 },
+      // A hunter that has not got 0.15 m on from where it was for half a second is getting nowhere: a slide along a
+      // wall at that pace is still a way on.
+      hunt: { give_up_s: 5.0, stuck_m: 0.15, stuck_s: 0.5 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
       // the others it reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4
       // is what holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on

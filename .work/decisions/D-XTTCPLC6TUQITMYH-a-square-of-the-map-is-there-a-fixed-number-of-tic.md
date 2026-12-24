@@ -30,5 +30,6 @@ A replay then holds on any host. Settled at the hand-out, a player who joins whe
 ## Consequences
 - A player's wait for squares is bounded. A mob's is not while players keep asking, and we accept that.
 - When a joiner stands on chunks is bounded only if joiners get enough of the chunks sent each tick, which players who move also draw on.
+- A request for a seat has a deadline (`join_patience_ms`) that is shorter than some of these waits. So a seat is given before its square is there, or the pace brings the wait under the deadline. A longer patience is the owner's to say.
 - A slow host waits and counts an overrun. The levers are the pace and the work of a square, and not a cap on the wait.
 - Before the generator relies on a pace, the work has to be bounded and measured on the reference machine (slice/faceted-ground, U-4BNMJ2AID7YTGCND).

@@ -531,7 +531,8 @@ fn key_strength(forward: f32, strafe: f32) -> f32 {
 }
 
 /// The horizontal wish vector of `input` at unit speed, in the same axes as `ActorState::velocity` (`[x, z]`).
-pub(crate) fn wish_direction(input: MoveInput) -> [f32; 2] {
+#[must_use]
+pub fn wish_direction(input: MoveInput) -> [f32; 2] {
     wanted_velocity(1.0, input)
 }
 
@@ -575,8 +576,10 @@ pub fn held_to_speeds(habitus: &MorkHabitus, velocity: [f32; 3]) -> [f32; 3] {
     [x.clamp(-across, across), y.clamp(-down, up), z.clamp(-across, across)]
 }
 
-/// The velocity a walker of `habitus` takes on toward what `input` asks over `dt` seconds, under gravity.
-fn walking(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
+/// The velocity a walker of `habitus` takes on toward what `input` asks over `dt` seconds, under gravity: what
+/// `step` then moves it by, before any block is met.
+#[must_use]
+pub fn walking(habitus: &MorkHabitus, dt: f32, state: &ActorState, input: MoveInput) -> [f32; 3] {
     let mut velocity = state.velocity;
     let wanted = wanted_velocity(habitus.walk_speed, input);
     let acceleration = if state.grounded { habitus.ground_acceleration } else { habitus.air_acceleration };

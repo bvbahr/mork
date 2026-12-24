@@ -46,13 +46,31 @@ impl HuntContent {
         if !(self.give_up_s.is_finite() && self.give_up_s > 0.0) {
             return Err(format!("give_up_s {} is not positive", self.give_up_s));
         }
+        positive("stuck_s", self.stuck_s)?;
+        if self.stuck_s >= self.give_up_s {
+            return Err(format!("stuck_s {} is not under give_up_s {}", self.stuck_s, self.give_up_s));
+        }
+        positive("stuck_m", self.stuck_m)
+    }
+
+    /// Fails for a `stuck_m` the kind cannot walk in `stuck_s`: every hunter would then be stuck.
+    pub fn validate_against_habitus(&self, habitus: &MorkHabitus) -> Result<(), String> {
+        let walked = habitus.walk_speed * self.stuck_s;
+        if self.stuck_m >= walked {
+            return Err(format!(
+                "stuck_m {} is not under the {walked} m the kind walks in stuck_s {}",
+                self.stuck_m, self.stuck_s
+            ));
+        }
         Ok(())
     }
 
     #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)] // tick_hz <= MAX_TICK_HZ (1000) is exact in f32
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
-        if self.give_up_s * (tick_hz as f32) < 1.0 {
-            return Err(format!("hunt.give_up_s {} is below one tick at {tick_hz} Hz", self.give_up_s));
+        for (name, seconds) in [("give_up_s", self.give_up_s), ("stuck_s", self.stuck_s)] {
+            if seconds * (tick_hz as f32) < 1.0 {
+                return Err(format!("hunt.{name} {seconds} is below one tick at {tick_hz} Hz"));
+            }
         }
         Ok(())
     }
@@ -180,6 +198,7 @@ impl KindContent {
         }
         if let Some(hunt) = &self.hunt {
             hunt.validate().map_err(|why| format!("hunt.{why}"))?;
+            hunt.validate_against_habitus(&self.habitus).map_err(|why| format!("hunt.{why}"))?;
         }
         if let Some(spacing) = &self.spacing {
             if self.hunt.is_none() {

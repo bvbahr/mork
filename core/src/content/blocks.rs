@@ -49,6 +49,20 @@ pub struct BlockContent {
     pub ramp_length: u8,
     /// Whose slopes the block takes when it is the ground under one.
     pub slopes_from: SlopesFrom,
+    /// What it takes to damage and break the block, or `null` for one nothing can damage, written either
+    /// way, as a toughness left unsaid is a mistake and not a default. Not tied to `solid`: what does
+    /// not stop a body can still be broken.
+    #[serde(deserialize_with = "Option::deserialize")]
+    pub toughness: Option<Toughness>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Toughness {
+    /// A hit no stronger than this does no damage, however often it lands.
+    pub threshold: u32,
+    /// The damage that breaks the block.
+    pub durability: u32,
 }
 
 /// Which raised blocks' slopes a block takes as ground.
@@ -130,8 +144,16 @@ impl Structural for BlocksContent {
         // light starts and so what a column's heights mean, and its shape, which the mesh, the stored
         // light and collision follow, as a save is to keep them.
         for (name, ExpandedBlock { block, shape }) in self.in_id_order() {
-            let BlockContent { opaque, emission: _, solid: _, shape: _, colour: _, ramp_length: _, slopes_from: _ } =
-                block;
+            let BlockContent {
+                opaque,
+                emission: _,
+                solid: _,
+                shape: _,
+                colour: _,
+                ramp_length: _,
+                slopes_from: _,
+                toughness: _,
+            } = block;
             into.text(name);
             into.u32(u32::from(*opaque));
             into.u32(u32::from(*shape));
@@ -142,7 +164,8 @@ impl Structural for BlocksContent {
 impl Identified for BlocksContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         for (_, ExpandedBlock { block, shape: _ }) in self.in_id_order() {
-            let BlockContent { opaque: _, emission, solid, shape: _, colour, ramp_length, slopes_from } = block;
+            let BlockContent { opaque: _, emission, solid, shape: _, colour, ramp_length, slopes_from, toughness } =
+                block;
             into.u32(u32::from(*emission));
             into.u32(u32::from(*solid));
             for channel in colour {
@@ -153,6 +176,14 @@ impl Identified for BlocksContent {
                 SlopesFrom::Any => 0,
                 SlopesFrom::Own => 1,
             });
+            match toughness {
+                None => into.u32(0),
+                Some(Toughness { threshold, durability }) => {
+                    into.u32(1);
+                    into.u32(*threshold);
+                    into.u32(*durability);
+                }
+            }
         }
     }
 }

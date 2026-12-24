@@ -31,7 +31,9 @@
       "each_phase": true
     },
     {
-      "kpi": "world.missed_ticks", "limit_count": 0, "ref": "D-CBCY4M2MH23FPM7A", "figures": ["missed_ticks"],
+      "kpi": "world.missed_ticks", "limit_count": 0, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["missed_ticks", "r256.edits.gathered.missed_ticks", "r256.edits.desk.gathered.missed_ticks",
+        "r256.edits.desk.spread.missed_ticks", "r256.edits.spread.missed_ticks"],
       "each_phase": true
     },
     {
@@ -58,7 +60,17 @@
     },
     {
       "kpi": "world.edit_burst", "limit_kbit": 500, "ref": "D-CBCY4M2MH23FPM7A",
-      "figures": ["edits.burst.busiest", "edits.spread.busiest"]
+      "figures": [
+        "edits.burst.busiest", "edits.spread.busiest", "r256.edits.gathered.busiest", "r256.edits.spread.busiest"
+      ]
+    },
+    {
+      "kpi": "world.edit_burst_horde_desk", "limit_kbit": 530, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["r256.edits.desk.gathered.busiest"]
+    },
+    {
+      "kpi": "world.edit_burst_horde_desk_spread", "limit_kbit": 650, "ref": "D-CBCY4M2MH23FPM7A",
+      "figures": ["r256.edits.desk.spread.busiest"]
     },
     { "kpi": "world.edit_drawn", "limit_count": 4, "ref": "D-RST3TMLDWCF77PJZ", "figures": ["viewer.edit_drawn.frames"] }
   ],
@@ -71,7 +83,8 @@
   "scenarios": {
     "world": [
       "world.tick", "world.desk_tick", "world.load_overruns", "world.missed_ticks", "world.generation",
-      "world.steady", "world.uplink", "world.burst", "world.edit_burst", "world.edit_drawn", "join", "pump.p99"
+      "world.steady", "world.uplink", "world.burst", "world.edit_burst", "world.edit_burst_horde_desk",
+      "world.edit_burst_horde_desk_spread", "world.edit_drawn", "join", "pump.p99"
     ],
     "frame-unsynced": [
       "gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory", "join", "first-frame"

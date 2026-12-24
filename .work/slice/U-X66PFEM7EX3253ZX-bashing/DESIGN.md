@@ -99,7 +99,7 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 
 Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet. R256 has not been measured, so whether that fits in 500 is unknown.
 
-**Memory:** 2,048 places at about 28 B, 56 KB (estimate). **Edited chunks:** every chunk a horde breaks into is stored whole for good, out of 1,024 for the world. The runs count them.
+**Memory:** 2,048 places at 72 B, the index by voxel among them, 144 KiB. **Edited chunks:** every chunk a horde breaks into is stored whole for good, out of 1,024 for the world. The runs count them.
 
 ## The runs
 **B256, the tick.** Four sites with 64 hunters and two players each, as P256.

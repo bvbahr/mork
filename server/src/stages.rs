@@ -71,6 +71,23 @@ pub struct RouteAges {
     pub age_max: u64,
 }
 
+/// What one tick's edits through the desk came to, and what they cost routing. Players' builds are not among the
+/// edits.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditCounts {
+    /// Edits the tick took from the desk; of them, those the world accepted; and of those, the ones that changed
+    /// their voxel.
+    pub attempted: u32,
+    pub applied: u32,
+    pub changed: u32,
+    /// Builds started on the tick to replace a followed field, apart by whether an edit made it dirty; and builds
+    /// in hand started over, apart likewise.
+    pub rebuilds_by_edit: u32,
+    pub rebuilds_other: u32,
+    pub restarts_by_edit: u32,
+    pub restarts_other: u32,
+}
+
 /// One tick's figures.
 #[derive(Clone, Copy, Debug)]
 pub struct TickStages {
@@ -85,6 +102,9 @@ pub struct TickStages {
     pub routes: RouteAges,
     /// The targets lit on the tick: several where the players whose turn it is are in mobs' sight.
     pub lit: u32,
+    /// The clients the tick told of their actors.
+    pub told: u32,
+    pub edits: EditCounts,
 }
 
 /// A mob that has wanted a route: since when, and since when it has been given one.
@@ -174,6 +194,8 @@ pub(crate) struct Laps {
     at: Option<Duration>,
     pub(crate) cpu: [Duration; Stage::COUNT],
     pub(crate) routes: RouteAges,
+    pub(crate) edits: EditCounts,
+    pub(crate) told: u32,
 }
 
 impl Laps {
@@ -232,7 +254,16 @@ mod tests {
 
     fn figures(tick: u64) -> TickStages {
         let cpu = [Duration::ZERO; Stage::COUNT];
-        TickStages { tick, busy_cpu: Duration::ZERO, spin: Duration::ZERO, cpu, routes: RouteAges::default(), lit: 0 }
+        TickStages {
+            tick,
+            busy_cpu: Duration::ZERO,
+            spin: Duration::ZERO,
+            cpu,
+            routes: RouteAges::default(),
+            lit: 0,
+            told: 0,
+            edits: EditCounts::default(),
+        }
     }
 
     #[test]
