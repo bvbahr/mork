@@ -706,6 +706,33 @@ fn a_walk_does_not_get_onto_a_steep_piece_that_follows_an_easy_one() {
 }
 
 #[test]
+fn a_steep_strip_narrower_than_a_part_is_crossed_within_the_limit() {
+    // Level ground, then from 6 m 2 cm at 60 degrees, less way than a part takes (5 cm), then a gentle rise. In voxels:
+    // the columns of corners up to 12 and from 16 each say their own height, and the one saying it far the more
+    // strongly pushes the strip between them against the other.
+    let (rise, gentle, wide) = (0.04 * tan(60.0), 0.1, 0.04);
+    let (low, top) = (8.0 - rise, 8.0 + gentle);
+    let steeper = gentle * wide / (rise * (4.0 - wide));
+    let ground =
+        ground_of([-2; 3], [4; 3], |[x, y, _]| if x <= 12.0 { 32.0 * steeper * (low - y) } else { 32.0 * (top - y) });
+    let habitus = player();
+    let height = |x: f32| metres(&lie(&ground, &habitus, [x - habitus.radius, 6.0, 4.0]))[1];
+    for (x, expected) in [(5.0, low), (6.0, low), (6.02, 8.0), (8.0, top), (9.0, top)] {
+        // A depth is held in 256ths of a voxel, and so weak a column loses some millimetres by it.
+        assert!((f64::from(height(x)) - expected / 2.0).abs() < 0.005, "the ground at {x} m: {}", height(x));
+    }
+    let mut world = World::new(&ground, habitus, 30);
+    let (mut states, mut lifts) = (vec![lie(&ground, &habitus, [5.0, 5.0, 4.0])], Lifts::default());
+    for _ in 0..30 {
+        let state = world.watched(states.last().expect("the start"), ahead(EAST), &mut lifts);
+        states.push(state);
+    }
+    let end = states.last().expect("ticks");
+    assert!(end.grounded && metres(end)[0] > 8.0, "{end:?}");
+    holds_the_limit(&ground, &habitus, &states, &lifts.0, "the strip");
+}
+
+#[test]
 fn a_walk_off_an_edge_is_on_it_until_the_last_corner_leaves() {
     let habitus = player();
     // Cubes to x = 4 m, their tops at 2 m, over level ground at the origin's height.
