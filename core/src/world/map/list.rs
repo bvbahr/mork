@@ -5,7 +5,8 @@ use std::cmp::Reverse;
 
 use super::road::LinkRoad;
 use super::route::Routing;
-use super::{Asked, MAX_NEAR_LINKS, Map, NearLinks, Q, Rect, SQUARE, Square, Survey};
+use super::tunnel::Tunnels;
+use super::{Asked, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Square, Survey};
 
 /// The places round a square, its own among them.
 const PLACES: usize = 9;
@@ -22,6 +23,21 @@ pub(super) struct ListPlace {
 
 const _: () = assert!(size_of::<ListPlace>() <= 56);
 
+impl ListPlace {
+    pub(super) const NONE: Self = Self { at: [0; 2], height: 0, level_radius: 0, crossroads: false };
+
+    /// `place` as it shapes the ground, counted from `corner`, in voxels.
+    pub(super) fn of(place: &Place, places: &Places, corner: [i64; 2]) -> Self {
+        let narrow = |n: i64| i32::try_from(n).expect("a place beside a square lies near it");
+        Self {
+            at: [0, 1].map(|i| narrow((place.at[i] - corner[i]) * Q)),
+            height: narrow(place.height),
+            level_radius: u16::try_from(places.level_radius(place.kind)).expect("content's radius is small"),
+            crossroads: place.kind.is_none(),
+        }
+    }
+}
+
 /// All that shapes the ground of one square: the places round it and the roads near it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct List {
@@ -36,10 +52,9 @@ pub struct List {
 
 impl List {
     pub const fn new() -> Self {
-        let place = ListPlace { at: [0; 2], height: 0, level_radius: 0, crossroads: false };
         Self {
             square: [0; 2],
-            places: [place; PLACES],
+            places: [ListPlace::NONE; PLACES],
             place_count: 0,
             roads: [LinkRoad::NONE; MAX_NEAR_LINKS],
             road_count: 0,
@@ -75,6 +90,15 @@ pub struct Counts {
     pub main_road_work: u32,
     /// Tests at which a road's height was held against the land.
     pub heights_held: u32,
+    /// Lands read over the walls of bores, and under the cover's nodes.
+    pub wall_lands: u32,
+    pub cover_lands: u32,
+    /// Nodes of covers whose ground was worked out, and nodes looked at to find them.
+    pub nodes_shaped: u32,
+    pub nodes_looked: u32,
+    /// Tunnels' points held against other links, and against places' reserves.
+    pub link_tests: u32,
+    pub reserve_tests: u32,
 }
 
 impl Counts {
@@ -90,6 +114,12 @@ impl Counts {
         search_steps: 0,
         main_road_work: 0,
         heights_held: 0,
+        wall_lands: 0,
+        cover_lands: 0,
+        nodes_shaped: 0,
+        nodes_looked: 0,
+        link_tests: 0,
+        reserve_tests: 0,
     };
 }
 
@@ -98,39 +128,34 @@ pub struct Builder {
     asked: Asked,
     routing: Routing,
     near: NearLinks,
+    tunnels: Tunnels,
 }
 
 impl Builder {
     pub const fn new() -> Self {
-        Self { asked: Asked::new(), routing: Routing::new(), near: NearLinks::NONE }
+        Self { asked: Asked::new(), routing: Routing::new(), near: NearLinks::NONE, tunnels: Tunnels::new() }
     }
 
     /// Fills `list` with what shapes the ground of `square`, and returns the work done.
     pub fn build(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
-        let Self { asked, routing, near } = self;
+        let Self { asked, routing, near, tunnels } = self;
         (list.square, list.place_count, list.road_count) = (square, 0, 0);
         let Some(mut survey) = Survey::new(map, seed, square, asked) else {
             return Counts::NONE;
         };
         survey.near_links(near);
         for ends in near.as_slice() {
-            if let Some(road) = survey.lay(routing, *ends) {
+            if let Some(road) = survey.lay(routing, tunnels, *ends) {
                 list.roads[list.road_count] = road;
                 list.road_count += 1;
             }
         }
         list.roads[..list.road_count].sort_unstable_by_key(|road| (Reverse(road.kind), road.ends));
         let corner = square.map(|n| n * SQUARE);
-        let narrow = |n: i64| i32::try_from(n).expect("a place beside a square lies near it");
         let content = map.places.as_ref().expect("a survey is made of a map with places");
         for near in Rect::neighbours(square).squares() {
             let place = survey.place(near);
-            list.places[list.place_count] = ListPlace {
-                at: [0, 1].map(|i| narrow((place.at[i] - corner[i]) * Q)),
-                height: narrow(place.height),
-                level_radius: u16::try_from(content.level_radius(place.kind)).expect("content's radius is small"),
-                crossroads: place.kind.is_none(),
-            };
+            list.places[list.place_count] = ListPlace::of(&place, content, corner);
             list.place_count += 1;
         }
         survey.asked.counts

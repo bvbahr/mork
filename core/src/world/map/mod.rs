@@ -18,6 +18,7 @@ mod noise;
 mod places;
 mod road;
 mod route;
+mod tunnel;
 
 pub use asked::{Asked, Axis, Rect, Survey, window, windows_holding};
 pub use country::Mix;
@@ -71,6 +72,21 @@ pub const MAX_HALF_WIDTH: i64 = 7;
 pub const MAX_CUT: i64 = 54;
 
 const _: () = assert!(MAX_HALF_WIDTH + TREAD_MARGIN + MAX_CUT * 3 / 2 + 32 <= ROAD_REACH);
+
+/// A tunnel's room: 6 m high over its road, and 3.5 m past the tread on each side, in voxels. The lattice
+/// takes its shape cleanly at these, so content has no say in them.
+pub const BORE_CROWN: i64 = 12;
+pub const BORE_SIDE: i64 = 7;
+/// The most tunnels one road has.
+pub const MAX_BORES: usize = 4;
+/// The steepest a road with a tunnel may climb, in percent: the highest at which the walls leave the floor
+/// as even as the tread outside. A facet's floor is its nodes' heights as long as every node of it, up to
+/// the level that the surface reaches, has the floor's value and not the wall's. Such a node lies up to
+/// 4√2 past the tread's edge and, over another node of its facet, up to 4 voxels and the road's climb
+/// between the two. So `WALL (7 - 4√2) = 5.37` has to hold 4 and that climb. The two nodes are at most
+/// 4√2 apart, and on the inside of the tightest bend (232) the road's way between them is 1.058 of that,
+/// 5.99. Rounding takes under 0.04 of the 1.37, so 22 % fits (1.36 with it) and 23 % does not (1.42).
+pub const MAX_TUNNEL_RISE: i64 = 22;
 
 /// The most a cost of `way` may be. A whole way's sum at it fits the search's numbers, which the
 /// reckoning here proves. Land lies within the world's heights, so a stage rises `R` = `MAX_Y - MIN_Y`

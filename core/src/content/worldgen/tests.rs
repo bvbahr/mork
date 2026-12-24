@@ -143,6 +143,7 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         (paved("cut"), json!(55), "road a:paved: cut 55 is outside 1..=54"),
         (paved("tunnel"), json!(35), "road a:paved: tunnel 35 is neither 0 nor inside 36..=500"),
         (paved("tunnel"), json!(501), "road a:paved: tunnel 501 is neither 0 nor inside 36..=500"),
+        (paved("rise"), json!(23), "road a:paved: rise 23 is over 22, the steepest a road with a tunnel climbs"),
         (paved("else"), json!("a:none"), "road a:paved: else names a:none, which is not there"),
         (paved("else"), json!("a:paved"), "road a:paved: else leads back to itself"),
         (paved("else"), Value::Null, "roads a:path and a:paved: else does not settle which is the better"),

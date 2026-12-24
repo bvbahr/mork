@@ -2,14 +2,15 @@
 //! and heights for the best kind that holds its limits.
 
 use super::road::LinkRoad;
-use super::{LANE, LANES, MOVES, Place, Q, SIDE_LANES, STAGE, STATIONS, Square, Survey, TESTS, WayCosts};
+use super::tunnel::{Sought, Tunnels};
+use super::{LANE, LANES, MOVES, Q, SIDE_LANES, STAGE, STATIONS, Square, Survey, TESTS, WayCosts};
 
 /// The tests of the longest road.
-const HELD: usize = (STATIONS - 1) * TESTS as usize + 1;
+pub(super) const HELD: usize = (STATIONS - 1) * TESTS as usize + 1;
 /// A lane and move no way has come to.
 const FAR: i64 = i64::MAX / 4;
 /// The land under a road where it is on one of its places' level ground, which it need not be held to.
-const UNHELD: [i32; 2] = [i32::MAX, i32::MIN];
+pub(super) const UNHELD: [i32; 2] = [i32::MAX, i32::MIN];
 
 /// What one link's road is worked out in, used again for the next.
 pub(super) struct Routing {
@@ -29,24 +30,24 @@ pub(super) struct Routing {
 }
 
 /// A link's straight line, from its first place to its second.
-struct Line {
-    start: [i64; 2],
-    axis: [i64; 2],
+pub(super) struct Line {
+    pub start: [i64; 2],
+    pub axis: [i64; 2],
     /// In 256ths.
-    len: i64,
-    stages: usize,
+    pub len: i64,
+    pub stages: usize,
 }
 
 impl Line {
-    fn of(a: &Place, b: &Place) -> Self {
-        let axis = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
+    pub(super) fn between(from: [i64; 2], to: [i64; 2]) -> Self {
+        let axis = [to[0] - from[0], to[1] - from[1]];
         let len = ((axis[0] * axis[0] + axis[1] * axis[1]) * Q * Q).isqrt();
         let stages = ((len / Q + STAGE / 2) / STAGE).max(4) as usize;
-        Self { start: a.at, axis, len, stages }
+        Self { start: from, axis, len, stages }
     }
 
     /// The spot `along` and `across` it, in 256ths.
-    fn spot(&self, along: i64, across: i64) -> [i64; 2] {
+    pub(super) fn spot(&self, along: i64, across: i64) -> [i64; 2] {
         let [x, z] = self.axis;
         [
             self.start[0] + (x * along - z * across).div_euclid(self.len),
@@ -144,8 +145,16 @@ impl Routing {
 
     /// Sets the road's heights: the middle of the lowest line over the land and the highest under it that
     /// climb no more than `percent`, level until it has left each place's ground, which reaches `radius`
-    /// from it at `ends`' height. False where the places' heights lie too far apart for its length.
-    fn profile(&mut self, road: &mut LinkRoad, percent: i64, ends: [i64; 2], radius: [i64; 2]) -> bool {
+    /// from it at `ends`' height. With `fill` it lies no more than that over the lower line, and so as deep
+    /// as it may. False where the places' heights lie too far apart for its length.
+    fn profile(
+        &mut self,
+        road: &mut LinkRoad,
+        percent: i64,
+        ends: [i64; 2],
+        radius: [i64; 2],
+        fill: Option<i64>,
+    ) -> bool {
         let n = usize::from(road.stages);
         let len = i64::from(road.len);
         // A stage is only about `STAGE` long, so its rise is by its own length.
@@ -174,6 +183,7 @@ impl Routing {
         for i in 0..=n {
             let (from, to) = ((i as i64 - first).max(0) * rise, (n as i64 - last - i as i64).max(0) * rise);
             let middle = i64::from((up[i] + down[i]) >> 1);
+            let middle = fill.map_or(middle, |fill| middle.min(i64::from(down[i]) + fill));
             road.height[i] = middle.clamp((a - from).max(b - to), (a + from).min(b + to)) as i32;
         }
         true
@@ -198,7 +208,7 @@ impl Routing {
 impl Survey<'_> {
     /// The road of the link between the places of `ends`' squares, the lower first, or `None` where
     /// neither place asks for one or no kind holds its limits.
-    pub(super) fn lay(&mut self, routing: &mut Routing, ends: [Square; 2]) -> Option<LinkRoad> {
+    pub(super) fn lay(&mut self, routing: &mut Routing, tunnels: &mut Tunnels, ends: [Square; 2]) -> Option<LinkRoad> {
         let main = self.is_main(ends[0], ends[1]);
         let places = ends.map(|square| self.place(square));
         let content = self.places;
@@ -209,7 +219,7 @@ impl Survey<'_> {
             places.iter().filter_map(|place| content.asks(place.kind)).min()
         }?;
         let [a, b] = places;
-        let line = Line::of(&a, &b);
+        let line = Line::between(a.at, b.at);
         let (first, last) = if main {
             // At the far end the road is met from the other side, which turns the sign once and the way once
             // more.
@@ -259,16 +269,29 @@ impl Survey<'_> {
             routing.under[j] = [lands.into_iter().fold(i32::MAX, i32::min), lands.into_iter().fold(i32::MIN, i32::max)];
         }
 
-        // From the kind asked for down to the first that holds its limits.
-        for (kind, wish) in self.map.roads.iter().enumerate().skip(wanted) {
-            if !routing.profile(&mut road, wish.rise, [a.height, b.height], radius) {
-                continue;
+        // From the kind asked for down to the first that holds its limits. Each goes through a hill before it
+        // becomes a lesser road.
+        tunnels.start();
+        let heights = [a.height, b.height];
+        let map = self.map;
+        for (kind, wish) in map.roads.iter().enumerate().skip(wanted) {
+            road.kind = kind as u8;
+            road.clear_bores();
+            if routing.profile(&mut road, wish.rise, heights, radius, None) {
+                let (fits, held) = routing.within_cut(&road, tests, wish.cut * Q);
+                self.asked.counts.heights_held += held;
+                if fits {
+                    return Some(road);
+                }
             }
-            let (fits, held) = routing.within_cut(&road, tests, wish.cut * Q);
-            self.asked.counts.heights_held += held;
-            if fits {
-                road.kind = kind as u8;
-                return Some(road);
+            // Lower, so that it is raised no more than three quarters as high as it may be, and lies in the
+            // ground wherever that is deeper than a cut may be.
+            let fill = Some(wish.cut * Q * 3 / 4);
+            if wish.tunnel != 0 && routing.profile(&mut road, wish.rise, heights, radius, fill) {
+                let sought = Sought { line: &line, under: &routing.under[..tests], places, radius, ends };
+                if tunnels.bore(self, &sought, &mut road) {
+                    return Some(road);
+                }
             }
         }
         None

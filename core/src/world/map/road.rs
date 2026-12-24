@@ -2,7 +2,7 @@
 //! stands on and over its heights at the stations. Positions are 256ths of a voxel from the square's own
 //! corner, so they fit 32 bits wherever the square lies, and products take 64.
 
-use super::{LANE, Q, SIDE_LANES, STATIONS};
+use super::{LANE, MAX_BORES, Q, SIDE_LANES, STATIONS};
 
 /// The road of one link.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -22,6 +22,9 @@ pub(super) struct LinkRoad {
     pub side: [i8; STATIONS],
     /// Its height at each station, in 256ths.
     pub height: [i32; STATIONS],
+    /// Where it runs in tunnels, from and to, as `t`; the first `bored` of them.
+    pub bores: [[i32; 2]; MAX_BORES],
+    pub bored: u8,
 }
 
 /// What one record of a list may take at most, with room for a road's tunnels.
@@ -35,6 +38,8 @@ pub(super) struct Near {
     pub height: i64,
     /// Along the road's straight line from its first place, to the nearest point of its middle.
     pub along: i64,
+    /// The nearest point's `t`.
+    pub stage: i64,
 }
 
 /// How far a road's lane reaches to each side of its link, and past its ends, before nothing of it can be
@@ -53,7 +58,37 @@ impl LinkRoad {
         main: false,
         side: [0; STATIONS],
         height: [0; STATIONS],
+        bores: [[0; 2]; MAX_BORES],
+        bored: 0,
     };
+
+    pub fn clear_bores(&mut self) {
+        (self.bores, self.bored) = ([[0; 2]; MAX_BORES], 0);
+    }
+
+    /// How far inside a tunnel the road is at `t`, along its straight line from the nearer mouth in 256ths
+    /// of a voxel; below 0 where it is in none.
+    pub fn within(&self, t: i64) -> i64 {
+        self.bores[..usize::from(self.bored)]
+            .iter()
+            .map(|bore| {
+                let inside = (t - i64::from(bore[0])).min(i64::from(bore[1]) - t);
+                (inside * i64::from(self.len)).div_euclid(self.whole())
+            })
+            .max()
+            .unwrap_or(-1)
+    }
+
+    /// Its middle at `t`, in 256ths from its list's square's corner.
+    pub fn point(&self, t: i64) -> [i64; 2] {
+        let [x, z] = self.axis.map(i64::from);
+        let (on, len) = (t * i64::from(self.len) / self.whole(), i64::from(self.len));
+        let (off, _) = self.offset(t);
+        [
+            i64::from(self.start[0]) + ((x * on - z * off) * Q).div_euclid(len),
+            i64::from(self.start[1]) + ((z * on + x * off) * Q).div_euclid(len),
+        ]
+    }
 
     /// The stages' parameter at the road's far end, `t` in 4096ths of a stage.
     pub fn whole(&self) -> i64 {
@@ -98,7 +133,7 @@ impl LinkRoad {
         let (off, _) = self.offset(t);
         let on = t * chord / whole;
         let [da, dc] = [along - on, across - off];
-        Some(Near { away: (da * da + dc * dc).isqrt(), height: self.height_at(t), along: on })
+        Some(Near { away: (da * da + dc * dc).isqrt(), height: self.height_at(t), along: on, stage: t })
     }
 }
 

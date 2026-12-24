@@ -1,17 +1,29 @@
-//! The height of the ground at a spot with places and roads in it, in two halves, because height enters
+//! The natural ground at a spot with places, roads and tunnels in it, in two halves, because height enters
 //! only at the end: `foot` is all that a column has in common, `depth` what one point of it adds.
 //!
 //! The level part of a road holds over all else, and where those of several overlap, their heights blend.
 //! The banks of roads and the ground of places each give a lowest and a highest height that the land is
 //! held between, and where they leave none it lies between the two. The bumps and the push come on top,
-//! and fade to nothing on a road.
+//! and fade to nothing on a road. A road over its tunnel shapes no ground, but close behind a mouth the
+//! cut before it still gives way, and the bore is cut out of the depth itself.
 
-use super::{List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
+use super::list::ListPlace;
+use super::road::LinkRoad;
+use super::tunnel::COVER;
+use super::{BORE_CROWN, BORE_SIDE, List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
 
 /// How far past its level ground a place's bank rises gently and how far it is asked, in 256ths: 176 m
 /// and 256 m.
 const PLACE_GENTLE: i64 = 352 * Q;
 const PLACE_REACH: i64 = 512 * Q;
+
+/// How many times faster the field falls toward a bore's wall than toward its floor, so that over the
+/// floor's facets the floor has the say and not the wall (`MAX_TUNNEL_RISE`).
+pub const WALL: i64 = 4;
+
+/// The most bores one column can have. Its tunnels' middles lie within `ROAD_REACH` of it, and each 158
+/// voxels or more from the other's road, so seen from the column no two are within 77 degrees.
+const BORES_HERE: usize = 4;
 
 /// What a bank gains over its last stretch, `room` long, of which `more` lies behind: it grows past any
 /// height before the end, so it has met the land there whatever the land. `None` from the end on, where the
@@ -20,17 +32,31 @@ fn steepening(more: i64, room: i64) -> Option<i64> {
     (more < room).then(|| more * more / (32 * Q) * room / (room - more))
 }
 
-/// What a column of the ground has: the height of the natural ground, in 256ths of a voxel.
+/// What a column has of one bore: its floor's height, and the wall's value, which no height changes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Bore {
+    floor: i32,
+    wall: i32,
+}
+
+/// What a column of the ground has: the height of the natural ground, in 256ths of a voxel, and the bores
+/// through it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Foot {
     pub ground: i64,
+    bores: [Bore; BORES_HERE],
+    bored: u8,
 }
 
 impl Foot {
     /// How deep the point of this column at height `y` voxels lies in the ground, in 256ths of a voxel,
     /// above 0 inside it.
     pub fn depth(self, y: i64) -> i64 {
-        self.ground - y * Q
+        let y = y * Q;
+        self.bores[..usize::from(self.bored)].iter().fold(self.ground - y, |depth, bore| {
+            let up = y - i64::from(bore.floor);
+            depth.min((-up).max(bore.wall.into()).max(up - BORE_CROWN * Q))
+        })
     }
 }
 
@@ -46,8 +72,12 @@ impl Banks {
         if height - bank > self.floor.0 {
             self.floor = (height - bank, off);
         }
-        if height + bank < self.roof.0 {
-            self.roof = (height + bank, off);
+        self.cap(height + bank, off);
+    }
+
+    fn cap(&mut self, roof: i64, off: i64) {
+        if roof < self.roof.0 {
+            self.roof = (roof, off);
         }
     }
 
@@ -63,62 +93,92 @@ impl Banks {
     }
 }
 
+/// The column at `world`, in voxels, as `places` and `roads` make it, whose positions count from one
+/// square's corner, as `spot` does in 256ths.
+pub(super) fn foot<'a>(
+    map: &Map,
+    seed: u64,
+    [x, z]: [i64; 2],
+    spot: [i64; 2],
+    places: impl Iterator<Item = &'a ListPlace>,
+    roads: &[LinkRoad],
+) -> Foot {
+    let mix = map.country(seed, x, z);
+    let land = Map::land_in(&mix, seed, x, z);
+    let mut banks = Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) };
+    let (mut bores, mut bored) = ([Bore::default(); BORES_HERE], 0);
+    // How much of the bumps and the push is left, in 256ths.
+    let mut rough = 256;
+    for place in places {
+        let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+        let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
+        let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
+            continue;
+        };
+        // Level where nothing else says so; a settled place keeps a little of its land's shape.
+        let slack = if place.crossroads { 0 } else { Q * 3 / 2 };
+        // The bank steepens as it goes.
+        banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q) + steeper, band);
+        rough = rough.min(64 + band / 128);
+    }
+    // Over the roads on whose level part the spot lies: their heights, each weighed by how far inside that
+    // part's edge the spot is, and the sum of those weights. At one road's edge the other's height so
+    // holds, and no step is left there.
+    let (mut level, mut inside) = (0, 0);
+    for road in roads {
+        let Some(near) = road.near(spot) else {
+            continue;
+        };
+        let kind = &map.roads[usize::from(road.kind)];
+        let core = (kind.half_width + TREAD_MARGIN) * Q;
+        let band = (near.away - core).max(0);
+        // As far as the road may be cut or raised its bank rises 2 in 3, and beyond that it steepens
+        // without bound toward `ROAD_REACH` from the middle, so that it has met any land there. From
+        // there on the road does nothing, its bore neither.
+        let gentle = kind.cut * Q * 3 / 2;
+        let Some(steeper) = steepening((band - gentle).max(0), ROAD_REACH * Q - core - gentle) else {
+            continue;
+        };
+        let bank = band * 2 / 3 + steeper;
+        let within = road.within(near.stage);
+        if within >= 0 {
+            bores[bored] = Bore {
+                floor: near.height as i32,
+                wall: (WALL * (near.away - (kind.half_width + BORE_SIDE) * Q)) as i32,
+            };
+            bored += 1;
+            // Over the tunnel the land is its own. Close behind a mouth it still gives way to the cut
+            // before it, as far as the tunnel's cover allows.
+            let cover = (BORE_CROWN + COVER + 2) * Q;
+            banks.cap(near.height + bank.max(cover) + within * 2 / 3, band);
+            rough = rough.min((band + within) * 256 / gentle);
+            continue;
+        }
+        banks.hold(near.height, bank, band);
+        // The bumps come back over the length the bank may have, or bank and push together would be too
+        // steep to walk.
+        rough = rough.min(band * 256 / gentle);
+        if band == 0 {
+            // The edge itself weighs one, so that it divides.
+            let weight = core - near.away + 1;
+            level += near.height * weight;
+            inside += weight;
+        }
+    }
+    let mut ground = if inside > 0 { level.div_euclid(inside) } else { banks.over(land) };
+    if rough > 0 {
+        ground += (Map::small(&mix, seed, x, z) * rough) >> 8;
+    }
+    Foot { ground, bores, bored: bored as u8 }
+}
+
 impl List {
     /// The column at `x`, `z`, in voxels of the world, which lies in the list's square or on its border.
     pub fn foot(&self, map: &Map, seed: u64, x: i64, z: i64) -> Foot {
         let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
         debug_assert!(spot.iter().all(|at| (0..=SQUARE * Q).contains(at)), "{x}, {z} is not of {:?}", self.square);
-        let mix = map.country(seed, x, z);
-        let land = Map::land_in(&mix, seed, x, z);
-        let mut banks = Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) };
-        // How much of the bumps and the push is left, in 256ths.
-        let mut rough = 256;
-        for place in &self.places[..self.place_count] {
-            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
-            let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
-            let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
-                continue;
-            };
-            // Level where nothing else says so; a settled place keeps a little of its land's shape.
-            let slack = if place.crossroads { 0 } else { Q * 3 / 2 };
-            // The bank steepens as it goes.
-            banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q) + steeper, band);
-            rough = rough.min(64 + band / 128);
-        }
-        // Over the roads on whose level part the spot lies: their heights, each weighed by how far inside that
-        // part's edge the spot is, and the sum of those weights. At one road's edge the other's height so
-        // holds, and no step is left there.
-        let (mut level, mut inside) = (0, 0);
-        for road in &self.roads[..self.road_count] {
-            let Some(near) = road.near(spot) else {
-                continue;
-            };
-            let kind = &map.roads[usize::from(road.kind)];
-            let core = (kind.half_width + TREAD_MARGIN) * Q;
-            let band = (near.away - core).max(0);
-            // As far as the road may be cut or raised its bank rises 2 in 3, and beyond that it steepens
-            // without bound toward `ROAD_REACH` from the middle, so that it has met any land there. From
-            // there on the road does nothing.
-            let gentle = kind.cut * Q * 3 / 2;
-            let Some(steeper) = steepening((band - gentle).max(0), ROAD_REACH * Q - core - gentle) else {
-                continue;
-            };
-            banks.hold(near.height, band * 2 / 3 + steeper, band);
-            // The bumps come back over the length the bank may have, or bank and push together would be too
-            // steep to walk.
-            rough = rough.min(band * 256 / gentle);
-            if band == 0 {
-                // The edge itself weighs one, so that it divides.
-                let weight = core - near.away + 1;
-                level += near.height * weight;
-                inside += weight;
-            }
-        }
-        let mut ground = if inside > 0 { level.div_euclid(inside) } else { banks.over(land) };
-        if rough > 0 {
-            ground += (Map::small(&mix, seed, x, z) * rough) >> 8;
-        }
-        Foot { ground }
+        let places = self.places[..self.place_count].iter();
+        foot(map, seed, [x, z], spot, places, &self.roads[..self.road_count])
     }
 }
 

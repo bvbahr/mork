@@ -8,7 +8,7 @@ use crate::content::{at_least, between, validate_entry_key, within};
 use crate::world::coords::{MAX_Y, MIN_Y};
 use crate::world::map::{
     MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_CUT, MAX_FADE, MAX_HALF_WIDTH, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING,
-    MAX_STRETCH, MAX_WAY_COST,
+    MAX_STRETCH, MAX_TUNNEL_RISE, MAX_WAY_COST,
 };
 
 /// `level_radius` within what a place keeps from its square's edge, so that its level ground stays in it.
@@ -198,6 +198,11 @@ impl MapContent {
         // The layer of rock is promised from 7 m behind each mouth, and the strip is counted for 250 m.
         if road.tunnel != 0 && !(36..=500).contains(&road.tunnel) {
             return Err(format!("tunnel {} is neither 0 nor inside 36..=500", road.tunnel));
+        }
+        // Steeper, and the walls of a tunnel would raise its floor.
+        if road.tunnel != 0 && i64::from(road.rise) > MAX_TUNNEL_RISE {
+            let most = format!("{MAX_TUNNEL_RISE}, the steepest a road with a tunnel climbs");
+            return Err(format!("rise {} is over {most}", road.rise));
         }
         named(&self.roads, "else", road.otherwise.as_ref())
     }
