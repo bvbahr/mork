@@ -21,13 +21,14 @@ All of these must hold in the same tick, after its step:
 - this tick's step moved it by no more than a stuck hunter may (`stuck_m` over `stuck_s`, 0.01 m a tick). So one that has just begun to slide past does not hit;
 - its last hit is `bash.interval_s` ago.
 
-The hit is dealt in that tick. There is never a pending one: the swing is shown from the hit on, and a hit the tick has no room for (section 4) is not remembered; the zombie asks all of this again.
+The hit is dealt in that tick, but a block it breaks falls only after the tick's last mob has stepped. A player's light is worked out once a tick, so a wall gone between two mobs' looks would have the later one see with the light of one world through the walls of another. A block due to fall is not hit again. There is never a pending hit: the swing is shown from the hit on, and a hit the tick has no room for (section 4) is not remembered; the zombie asks all of this again.
 
 **It only knows what it perceived.** Every rule here uses the remembered place, never where the player really is.
 
 ### 2. Which block
-- **Stopped by a block:** the solid blocks its body would enter one block further on, along the stopped axis on which its goal is farther off. That is 2 or 3 wide and 4 high.
-- **Within reach, with a block between:** the obstruction on the line to the remembered place. Without this it would stand still at a window with you behind it.
+- **Stopped by a block:** the solid blocks its body would enter one block further on, along the stopped axis on which its goal is farther off. That is 2 or 3 wide and 4 high. An axis counts only if the remembered place lies that way along it, and either farther off than a hunter walks to or as the farther off of the two axes: the pack's push is in the step, and it alone must not pick a wall.
+- **With a block inside its body:** the solid blocks its body overlaps, and no others. Nothing ahead of it frees it.
+- **Within reach, with a block between:** the obstruction on the line to the remembered place, and nothing else, since only the line has to open for it to be at you. Without this it would stand still at a window with you behind it.
 - **A ladder** lets a body through, so it is a target only where it is in the way: its top, when that is what a zombie stands on above its place (section 3).
 - **Among several:** the one with the least durability left, if any is damaged; then the one nearest the middle of its body; then by position. Neighbours finish one block together, and every run picks the same one.
 
@@ -63,7 +64,7 @@ These are starting numbers for one hit a second, and arithmetic, not play. A cro
 
 **Damage** is one table on the server, sized at freeze: place, damage, tick of the last hit, in the order of the last hit. Nothing is added to the voxels (D-WAOXUGTAMGD2HA2M). A block not hit for `damage_lasts_s` is whole again. A full table forgets sooner: it drops the block hit longest ago, and counts it. Any change of a voxel clears its damage, in `Sim::set_voxel`.
 
-**Breaking** is `set_voxel` to air, so saving, light, far mobs standing there and the word to clients follow as for any edit. At most `breaks_per_tick`, 4 to start; the room for a tick's edits and the smallest outbox grow by it. `set_voxel` is told the cause (player, desk or bash) and each is counted; clients are not told. If the store of edited chunks is full, the block stays and it is counted.
+**Breaking** is `set_voxel` to air, so saving, light, far mobs standing there and the word to clients follow as for any edit. A tick's breaks are made together, once its mobs have stepped (section 1). At most `breaks_per_tick`, 4 to start; the room for a tick's edits and the smallest outbox grow by it. `set_voxel` is told the cause (player, desk or bash) and each is counted; clients are not told. If the store of edited chunks is full, the block stays and it is counted.
 
 ### 5. Keeping at it, and changes of tier
 A zombie forgets a player it neither sees nor hears after 5 s, and a brick takes one zombie 8. So **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The owner wants the 5 s tried much higher, about 60; the rule stays, since stone holds one zombie for three minutes. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count.
