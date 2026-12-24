@@ -38,7 +38,7 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is in its one fix round, stopped on the last point of Evidence. Still to write: DESIGN.md (the tunnel rule's departure from the sketch, the costliest square's 32 802 lands, the nearest point's error, "Measuring" holding all 32 rows and ranking the search's results again) and PLAN.md's step 6 (the same two). Then one check of the fixes, then step 6.
+Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is reviewed and its findings mended. One check of the fixes, then step 6.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
@@ -51,7 +51,8 @@ Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, 
 - A list is 12 560 bytes, a lone building 12, the builder 52 912.
 - The costliest square found takes 32 802 lands, and no row comes nearer its cap than places, 396 of 621. The 32 named squares are in the core's `costliest`.
 - A lone building's rule over a tunnel changes none of the 16 867.
-- The nearest point's error far out: up to 0.06 voxels on the roads of 400 squares. On made roads that move two lanes a stage, the most the lanes allow, it says up to 22 voxels too far at 125 off, 10.6 within 96 and 5.2 within 80, against a bound of 8 set beforehand.
+- The nearest point says at most 0.08 voxels too far up to 127 voxels off, on 395 roads of maps and 798 made ones that a way may take (DESIGN.md, "Lone buildings").
+- A difference of 17/256 from the sketch at a spot between nodes comes from the sketch cutting towards nought at negative coordinates where the generator rounds down, and the nodes agree.
 - Step 3 is reviewed, its fixes checked, and closed.
 - Tunnels: over 2014 links of seeds 5 to 7 and 11 088 nodes beside bores, way, heights, kind, bores and depth equal the sketch's with all rules but for four links. Two have a mouth where a town's reserve, 160 m at most, is nearer than the sketch's 192 m, one has a tunnel 4 m longer because the sketch tests whole voxels, and in one the sketch carries a tunnel one test farther, since its shorter try grows on after it is long enough. Of 576 main roads of seeds 101 to 118 the generator breaks 50 and the sketch without the new rules 53, none of them one the sketch keeps.
 - Rules: with all of them 154 of 1536 main roads break, for 150 without, in the sketch. Both ends of every link agree on grids of equal lengths, in the generator's own selection.

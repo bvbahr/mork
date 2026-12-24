@@ -22,6 +22,8 @@ The seconds are estimates of what a step adds to the suite. The sum may not pass
    - Tests, about 0.5 s: counts of every row against its cap, on the costliest case and a sample (a window's neighbours outside it are masked first, and only what is left counts as links looked along); the list's and the scratch's bytes; nothing allocated after start; hashes in debug and release, on Linux and Windows.
    - By hand: the search itself.
 6. **The costliest squares on the reference machine,** by "Measuring" in DESIGN.md. Closes 3 (the pace). It sets the pace, which goes to the slice with its waits.
+   - Each of the 32 is held against its row outside the timed span, and a difference voids the run.
+   - Once each kind of work has a price, the search's kept results (`pool-recount.tsv`) are ranked by those prices, and a square then among the slowest 32 that is not named is timed as well. "Measuring" says what the file leaves out.
 
 **What the slice owes:** one worker that makes squares and nothing else, beside at least one for chunks. The pace is measured that way and does not hold otherwise.
 

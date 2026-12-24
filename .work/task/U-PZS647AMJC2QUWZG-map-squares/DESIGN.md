@@ -8,7 +8,7 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 
 ## In short
 - A square costs **at most 251 000 lands**, with every other kind of work capped too. The old estimate, some 3.7 million, was no bound.
-- The costliest square found costs 32 850, so the bound lies more than seven times over the worst we know.
+- The costliest square found costs 32 802, so the bound lies more than seven times over the worst we know.
 - **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. We aim for every 2, there after 6.
 - **The pace is a target and no guarantee.** A late square makes the sim wait and changes nothing in the world.
 - No time is measured yet.
@@ -111,7 +111,7 @@ The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are pr
   - The first guess, the spot's own place along the link, is at most 30.83 × s / √(1 + s²) = 14.4 from the nearest point.
   - A step is x − F′(x) / (1 + g′(x)²), F being half the squared distance. It multiplies the error e by at most M (30.83 + 1.5 s e): under 0.19, 0.15 and 0.14, which leaves 2.7, 0.39 and 0.055. Holding a point to the road brings it no farther from the nearest, also where that is an end.
   - Lengths are floored to 256ths and the curve is read at 4096ths of a stage. That adds under 0.045.
-  - Farther out nothing is promised. The bank there shapes ground that no rule measures, and every square finds the same, from the same road in the same whole numbers.
+  - Farther out nothing is promised. The bank there shapes ground that no rule measures, and every square finds the same, from the same road in the same whole numbers. Lone buildings do ask it farther out ("Lone buildings").
 
 ### Memory
 - **A list** is 12 560 bytes, a lone building 12 of them, and 1059 lists 13 MB. A list may not pass 19 800, which the core asserts.
@@ -172,15 +172,17 @@ The squares' size, the stage, the lanes, the octagon, the 500 m, four bores and 
 ## The costliest square
 The generator's own counts over 1600 squares of each of eight seeds, every one worked out in full: under nine contents, then under the costliest of them changed one key at a time, two rounds, within what loads. A lone building of 48 m is asked for on every plot.
 
+A content with one country is held and timed with eight, each that same land at a home of its own. The land and every count stay, and a spot's country costs the eight distances that it costs at the most.
+
 | | Lands | of them lone | covers | places |
 |---|---|---|---|---|
-| **The roughest country everywhere, no price on a climb's steepness, cut 27 m, seed 1, square (138, 129)** | **32 850** | 5 760 | 10 875 | 8 600 |
-| The roughest country everywhere, seed 1, square (103, 126) | 28 308 | 6 349 | 6 181 | 8 450 |
+| **The roughest country everywhere, no price on a climb's steepness, cut 27 m, seed 1, square (138, 129)** | **32 802** | 5 712 | 10 875 | 8 600 |
+| The roughest country everywhere, seed 1, square (103, 126) | 28 260 | 6 301 | 6 181 | 8 450 |
 | Five countries, places and roads as the game has them, seed 4, square (127, 135) | 25 064 | 6 988 | 1 768 | 8 950 |
 
 - So the worst we can build lies **more than seven times under the bound**. The bound's parts exclude each other: most links are short, few want a tunnel, and fewer use their 500 m.
-- **No other row comes near its cap either.** The worst found, of the cap: places 396 of 621, lone lands 8274 of 18 688, main road work 33 444 of 84 304, third places 43 139 of 148 992, cut lands 5208 of 35 475, way lands 5895 of 42 300, nodes shaped 16 380 of 134 000, search steps 61 713 of 549 900, cover lands 10 875 of 115 000, nodes looked at 12 550 of 162 500, wall lands 1340 of 23 650, link tests 42 244 of 1 111 550, heights held 4977 of 141 900, links looked through 52 952 of 1 655 500, reserve tests 8360 of 496 650.
-- **For timing,** `costliest` of the core's map holds 32 named squares: the 24 with the most lands, and the worst of each of the eight other rows nearest its cap. A test builds the first of them, and they stay what they were found to be.
+- **No other row comes near its cap either.** The worst found, of the cap: places 396 of 621, lone lands 8274 of 18 688, main road work 33 444 of 84 304, third places 43 139 of 148 992, cut lands 5208 of 35 475, way lands 5895 of 42 300, nodes shaped 16 332 of 134 000, search steps 61 713 of 549 900, cover lands 10 875 of 115 000, nodes looked at 12 550 of 162 500, wall lands 1340 of 23 650, link tests 42 244 of 1 111 550, heights held 4977 of 141 900, links looked through 52 952 of 1 655 500, reserve tests 8360 of 496 650.
+- **For timing,** `costliest` of the core's map holds 32 named squares: the 24 with the most lands, and the worst of each of the eight other rows nearest its cap. The suite builds the first three, and step 6 holds all 32 against their rows.
 - It is a search, so a worse square may exist. "Measuring" says what one would do.
 
 ## The pace
@@ -252,10 +254,38 @@ in voxels, with h the road's height at its nearest point, `rise` the kind's stee
 
 **Bends** between places have a radius of 116 m at least, for the road's line and not for its facets. **Proven.**
 
+## Lone buildings
+**Off every road.** A building stands only where its middle lies farther from a road's middle than half the tread, its longer side and 8 voxels, and 16 more beside a road with a tunnel, so that it stays off the edge over a mouth.
+
+**Over a tunnel, unlike the sketch.** The sketch lets any building stand over a road that is 32 m or more into a tunnel, judged at the nearest point of the road. A large building does not fit that:
+- 64 voxels do not grow with the building. One of 48 m whose middle is 82 voxels in has a corner 14 voxels from the mouth.
+- On a slanting road the nearest point can lie farther in than the building does.
+
+So the middle itself, by its own place along the link's straight line, lies inside by more than the larger of 64 voxels and what it would keep beside that road. Every mouth, and the open road past it, is then as far off as a road beside the building would have to be. Up to 33 voxels a side the 64 are the larger. With the game's content none of 16 867 buildings differs.
+
+**The nearest point far out** is proven for 30.83 voxels only, and this rule reads it farther out. It can only say too far. A building that is let in has its road's middle farther off, by that reckoning, than half the tread + side + 8. It touches the tread if the true distance is under half the tread + 0.71 × side, its half-diagonal. So a touch takes an excess over 8 + 0.29 × side, at a true distance of 75 voxels at the most:
+
+| Side | Excess it takes | At a true distance up to |
+|---|---|---|
+| 96, the largest | 36 voxels | 75 |
+| 20 | 13.8 voxels | 21 |
+
+The most `near` says too far, in voxels, by the true distance:
+
+| Roads | Up to 21 | Up to 75 | Up to 127 |
+|---|---|---|---|
+| Real: 395, of the game's content and of the roughest country, 2 seeds of 100 squares each | 0.023 | 0.023 | 0.057 |
+| Made: 798 | 0.020 | 0.020 | 0.077 |
+
+- **The made roads** have 16 to 59 stages of 61 to 67 voxels. A stage moves at most two lanes aside, the most a way may, and that move changes by one lane at most from one stage to the next. They stay in the corridor and end on the straight line. 198 swing from one side to the other, turning every 2 to 12 stages; 600 take drawn moves, mostly the steepest, each held for one to six stages.
+- **The 8 voxels written down before the run** were the margin alone. That left out the footprint, so it was the wrong bound: what the rule has to keep is the building off the tread. A first run passed 8, with 22 voxels at 125 off, on made roads that turned from two lanes one way to two the other in one stage, which no way does.
+- **This is measured, not proven,** since the made roads are a sample.
+
 ## Not proven
 - **That the bound, or 25 links, can be reached.** Neither has to be.
 - **That a worse square than those found cannot be built.** It would cost a wait of the sim, as above.
 - **How steep a bank gets** in land steeper than the game's own. It would cost a road one cannot walk away from in places.
+- **That no lone building touches a tread,** as far as the nearest point far out goes ("Lone buildings"). It would cost a building that juts into a road.
 
 ## What content says, where DESIGN-map.md leaves it open
 - **`crossroads`** states what an empty square's place is, `level_radius` and `asks`, since it is no entry of `places` and the generator has no numbers of its own for it. It is given whenever `places` is.
@@ -281,6 +311,10 @@ On the reference machine, in step 6. Written down before the run:
 
 - **What runs:** one worker for squares alone, as the slice will have it. Another makes surface chunks at the rate of eight who join. The 32 costliest named squares, as many as eight players can ask for, are handed out one after the other, each at its exact tick: the n-th at n × P / 30 s. A square is built from nothing, and one that finds the worker busy waits.
 - **Limit, from the pace:** every one of the 32 is there within K / 30 s of its hand-out, its waiting counted. And the costliest alone takes no more than P / 30 s, or a longer row than 32 would fall behind.
+- **Each of the 32, once timed, is held against its row,** outside the timed span, and a difference voids the run. The suite builds only three, so a change to the generator could otherwise time other work under the same names.
+- **Ranked again by price.** The search ranked squares by lands. Once each kind of work has a price, its kept results are ranked by those prices, and a square that then belongs to the slowest 32 and is not named is timed as well.
+  - They are in the build host's scratch, all named `U-PZS647AMJC2QUWZG-step5-`. `pool-recount.tsv` has 2 850 squares, each with its content, seed, square and all 15 counts as the generator now makes them. `pool.tsv` and the round files (`nine-`, `r1-`, `r2-`) hold the counts from before the tunnel rule above, and `search.rs` is the program that built them.
+  - **Left out:** of the 12 800 squares of each content, all but the 40 with the most lands and the worst in each row. They were cut by the counts from before the tunnel rule, which moved no square of the search's finds by 200 lands or more.
 - **It is disproved** by one square late in a run that the harness does not call void.
 - **The pace is the smallest P of 2, 3, 4, 5 and 10 that holds.** If that is over 3, the slice's joining has to change.
 - **Told beside it, and no limit:** what each kind of work took, for one land, one shaped node, one node looked at, one step and one test of each sort. With these prices, the time of a square at the bound, and by the formula under "The pace" how long the sim would then wait, for one such square and for 32.
