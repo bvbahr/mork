@@ -325,9 +325,24 @@ pub(crate) fn spawn_state(
     table: &MorkBlockTable,
 ) -> Option<ActorState> {
     let seat = i32::try_from(seat).expect("content bounds the seats");
-    let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
+    let at = look_at();
+    let (x, z) = at.map_or((players.spawn_x, players.spawn_z), |(x, z, _)| (x, z));
+    let x = x + seat * players.spawn_spacing_voxels;
     let search = search_columns(players.spawn_spacing_voxels, habitus);
-    spawn_state_at(x, z, search, Ground::Seed, habitus, world, table).0
+    let mut state = spawn_state_at(x, z, search, Ground::Seed, habitus, world, table).0?;
+    if let Some((_, _, degrees)) = at {
+        state.yaw = yaw_from_radians(degrees.to_radians());
+    }
+    Some(state)
+}
+
+/// Where the map walk (task/map-walk, never merged) puts one who joins: `MORK_LOOK_AT=<x>,<z>,<degrees>`, in voxels,
+/// looking that many degrees from +z toward +x.
+#[allow(clippy::disallowed_methods, reason = "a trial on a branch that is never merged")]
+fn look_at() -> Option<(i32, i32, f32)> {
+    let text = std::env::var("MORK_LOOK_AT").ok()?;
+    let mut parts = text.split(',');
+    Some((parts.next()?.parse().ok()?, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?))
 }
 
 /// What stops an actor in `world` as it has it now, edits included: a voxel `table` says is solid,
