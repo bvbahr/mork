@@ -37,8 +37,9 @@ Out:
 
 ## Next
 Step 1 is reviewed, mended and checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
-- step 2's bench is built, reviewed and mended (`scripts/world.sh --ignored --exact square_table::bench`, 71a4cded, 409f8b5e, ca86494a). Next: the lead's run of it on the reference machine, under `MORK_MEASURED_VIEW=reference-machine`
-- the eight's squares are there 68 or 69 ticks after the joins by the pace alone (32 squares, one every 2 ticks, 6 to be there), so one tick skipped or one hand-out left out among them fails limit 6
+Step 2's bench is built, reviewed and mended, and its run on the reference machine held every limit, so P = 2 and K = 6 stand.
+- left: the suite's time on the measuring host beside main's (the fourth criterion), then the harvest
+- the branch stays off main until bashing's first version is in, and goes there with task/map-squares below it
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -60,6 +61,14 @@ Step 2's bench, on 2026-12-24, on the build host at a load of 25 to 45, which ju
 - `mise run check` and `dp check` pass; the server ledger and the 1722 tests of core, server and content passed before ca86494a, which touches only the bench
 - the whole flight's speed and the log's last hand-out (ade4df354): a client deaf for most of the flight made the pass none at 2.9 m/s; the last square never taken in failed limit 3 (the poll's tick was the same one that run); nothing taken in gave three verdicts and no panic
 
+**The pace, on the reference machine, 2026-12-24** (`mise run deploy U-RGAS4H5MIQRXOR7W world --ignored --exact square_table::bench` at 75eb082e, with no other process taking CPU; the log is `square-table/step2-rob1.txt` on the shelf). The machine has four cores with eight threads.
+- five passes, five measured, every limit held in each
+- a square was done at most 16.0 ms after its hand-out, of 200, and took the worker at most 16.0 ms alone, of 67; the 99th of a hundred 11.6 ms once the eight were flying
+- 1031 squares a pass, none late and none waited for; a hand-out every second tick while any waited; no tick skipped
+- the eight had their squares 68 or 69 ticks after they joined, of 70. That is the pace itself: 32 squares, one every 2 ticks, 6 to be there. So a limit 6 that fails one day says that a tick or a hand-out was left out, and nothing of the worker's speed
+- the load was there: chunks at their cap of six a tick, all the answers that the clients could be given, the eight at 13.3 to 15.1 m/s, 248 mobs walking; the server and its clients took some 3.1 cores of CPU
+- the worker takes 0.11 to 0.13 of a core meanwhile, and the tick's CPU was 1.73 ms at p99 with the eight in the world
+
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
@@ -70,4 +79,4 @@ Step 2's bench, on 2026-12-24, on the build host at a load of 25 to 45, which ju
 - [ ] decision: who asks for a square is settled once a tick in three passes, and a square that is being built keeps its slot until it is due
 - [ ] backlog: six chunks a tick do not feed two players who drive at 20 m/s, nor eight who run far apart, in a model that counts ticks; milestone/vehicles needs another number or another way
 - [ ] process: a design that covers a mechanism and all its readers was too large to review sound; the part that can prove the whole wrong goes first and alone
-- [ ] perf: designed only. Counted: the askers' work a tick, the slots, the waits. Not measured: anything in the engine. The gap is the pace of the squares under the server's own load, which step 2's run measures
+- [ ] perf: accounted. Measured on the reference machine under the server's own load: a square's time, the worker's share of a core, the tick beside it (Evidence). Counted: the askers' work a tick, the slots, the memory. Not measured: the pace beside the new ground's own chunks and far reads, which is run again when the server lives on the table
