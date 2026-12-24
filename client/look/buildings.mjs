@@ -1120,12 +1120,18 @@ function buildings({ lit = false, only, walled } = {}) {
 function cellsOf(name) {
   stance(pose('Idle_Loop', 0));
   HOUSES[name]({ lit: false });
-  return laid.map(([at, paint]) => {
+  const walls = laid.map(([at, paint]) => {
     const made = NAMES.get(paint) ?? paint.made;
     return [at, at[1] < (FOOT[made] ?? -Infinity) ? `soiled_${made}` : made];
   });
+  return [...walls, ...(CEILINGS[name]?.() ?? [])];
 }
 const FOOT = { plaster: 4, stone: 1 };
+/* The study paints a room dark, so its roof need only be seen. The world lights a room by what is open to the sky, so
+   under a roof that is only a model there has to be a ceiling of blocks: here inside the walls, right under it. */
+const CEILINGS = {
+  garage: () => Array.from({ length: 18 * 12 }, (_, i) => [[i % 18 - 9, 7, Math.floor(i / 18) - 6], 'wash']),
+};
 const NAMES = new Map([[plaster, 'plaster'], [stone, 'stone'], [brick, 'brick'], [timber, 'timber'], [concrete, 'concrete']]);
 
 export { buildings, cellsOf };
