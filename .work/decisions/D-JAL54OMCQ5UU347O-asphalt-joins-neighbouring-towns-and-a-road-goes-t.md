@@ -34,3 +34,4 @@ A tunnel keeps a slope that a deeper cut would also keep, without the scar. It h
 - Every reader of the ground asks it with a height, since there may be air under rock.
 - That links which share a place keep their corridors apart is not proven, so the check may not be left out for them.
 - Tunnels are bare rock at first, with room for a lining of blocks.
+- The owner's rule that asphalt eases into slopes (sheet ramps, 2026-12-15) is held by how a road is shaped, and judged by how it shakes a car. So far only a model of one has been over it.
