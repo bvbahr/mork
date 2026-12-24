@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -31,7 +31,7 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - Block damage comes here from survival-loop.
 
 ## Next
-Waits for slice/tiers. Then step 1 of PLAN.md.
+Step 1 of PLAN.md is being built on task/bash-toughness: toughness in content, and the damage table as a module nothing calls yet. It needs nothing of the straight walk. Step 2 does, and waits for it (slice/tiers).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
