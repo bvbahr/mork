@@ -156,58 +156,112 @@ const STRIDES: usize = 15;
 /// over the time to the next word rather than made at once.
 const LEFT_AFTER_A_TURN: f32 = 0.05;
 
+/// How far into a part the carry comes before the part is walked: what the frames' times are out by in adding up, so
+/// that one that ends on a part's end asks for no more than it.
+const PART_ROUNDING: f32 = 1e-3;
+
 /// The way a word carries its actor until the next turn of the floor is due: metres from where it was told at the end
-/// of each part of that time. The ground is asked for it once, as the word is heard.
+/// of each part of that time. A part is walked through the ground only once the carry comes to it, or the body does
+/// that is ahead of its word, as most words are replaced by the next long before their way's end.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-struct Carry([[f32; 3]; STRIDES]);
+struct Carry {
+    ends: [[f32; 3]; STRIDES],
+    /// How many of `ends` are filled in, from the first.
+    walked: usize,
+    /// Where the last of them leaves the walk, in the told chunk, its rise and whether it stands.
+    offset: [f32; 3],
+    rise: f32,
+    grounded: bool,
+}
 
 impl Carry {
     /// At the velocity told, for `seconds`, where no ground is held to say otherwise.
     fn straight(state: &ActorState, seconds: f32) -> Self {
         #[allow(clippy::cast_precision_loss)] // a handful of parts
         let at = |part: usize| state.velocity.map(|speed| speed * seconds * (part + 1) as f32 / STRIDES as f32);
-        Self(std::array::from_fn(at))
+        Self { ends: std::array::from_fn(at), walked: STRIDES, ..Self::default() }
     }
 
-    /// As far as an actor of `habitus` gets through `terrain` in `seconds` at the velocity told, as the core walks it:
-    /// a wall stops it, a step is walked up, and past an edge it falls. One that is not walking on the ground across
-    /// it, or told in the ground, is carried straight, and the ground is not asked for it.
+    /// The way of an actor of `habitus` through `terrain` at the velocity told, none of it walked yet. One that is not
+    /// walking on the ground across it, or told in the ground, is carried straight, and the ground is not asked for
+    /// it again.
     fn through<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, seconds: f32, terrain: &S) -> Self {
-        let collider = Collider::of(habitus, state.position.chunk, terrain);
-        let from = state.position.offset;
+        let offset = state.position.offset;
         let [x, _, z] = state.velocity;
         let walking = state.mode == MorkMovementMode::Walk && state.grounded && (x != 0.0 || z != 0.0);
-        if !walking || collider.overlaps(from) {
+        if !walking || Collider::of(habitus, state.position.chunk, terrain).overlaps(offset) {
             return Self::straight(state, seconds);
         }
-        #[allow(clippy::cast_precision_loss)] // a handful of parts
-        let dt = seconds / STRIDES as f32;
-        let (mut rise, mut grounded, mut at) = (state.velocity[1], state.grounded, from);
-        Self(std::array::from_fn(|_| {
-            let step = grounded.then_some(habitus.step_height);
-            collider.walk(&mut at, 0, x * dt, step);
-            collider.walk(&mut at, 2, z * dt, step);
-            rise = (rise - habitus.gravity * dt).max(-habitus.terminal_speed);
-            let stopped = collider.fall(&mut at, rise * dt);
-            grounded = stopped && rise <= 0.0;
-            if stopped {
-                rise = 0.0;
-            }
-            [0, 1, 2].map(|axis| at[axis] - from[axis])
-        }))
+        let (rise, grounded) = (state.velocity[1], state.grounded);
+        Self { offset, rise, grounded, ..Self::default() }
     }
 
-    /// Metres from where the actor was told, `part` of the carry's time on, one being its end. A step up is taken at
-    /// the end of its part, so that the way never leads above the ground on either side of it.
-    fn at(&self, part: f32) -> [f32; 3] {
+    /// Walks the next parts of the way of `state` while `wanted` and there are any, as the ground is now and as the
+    /// core walks it: a wall stops it, a step is walked up, and past an edge it falls. With no ground held it goes on
+    /// straight.
+    fn walk<S: Solids + Ladders>(
+        &mut self,
+        ground: Option<(&S, &MorkHabitus)>,
+        state: &ActorState,
+        seconds: f32,
+        wanted: impl Fn(&Self) -> bool,
+    ) {
         #[allow(clippy::cast_precision_loss)] // a handful of parts
-        let parts = part.clamp(0.0, 1.0) * STRIDES as f32;
+        let dt = seconds / STRIDES as f32;
+        let [x, _, z] = state.velocity;
+        let from = state.position.offset;
+        while self.walked < STRIDES && wanted(self) {
+            if let Some((terrain, habitus)) = ground {
+                let collider = Collider::of(habitus, state.position.chunk, terrain);
+                let step = self.grounded.then_some(habitus.step_height);
+                collider.walk(&mut self.offset, 0, x * dt, step);
+                collider.walk(&mut self.offset, 2, z * dt, step);
+                self.rise = (self.rise - habitus.gravity * dt).max(-habitus.terminal_speed);
+                let stopped = collider.fall(&mut self.offset, self.rise * dt);
+                self.grounded = stopped && self.rise <= 0.0;
+                if stopped {
+                    self.rise = 0.0;
+                }
+            } else {
+                self.offset = std::array::from_fn(|axis| self.offset[axis] + state.velocity[axis] * dt);
+            }
+            self.ends[self.walked] = std::array::from_fn(|axis| self.offset[axis] - from[axis]);
+            self.walked += 1;
+        }
+    }
+
+    /// Walks as far as the carry is `part` of its time on.
+    fn walk_to<S: Solids + Ladders>(
+        &mut self,
+        ground: Option<(&S, &MorkHabitus)>,
+        state: &ActorState,
+        seconds: f32,
+        part: f32,
+    ) {
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let parts = part.clamp(0.0, 1.0) * STRIDES as f32 - PART_ROUNDING;
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        self.walk(ground, state, seconds, |carry| (carry.walked as f32) < parts);
+    }
+
+    /// Where the walk has come to, in metres from where the actor was told.
+    fn end(&self) -> [f32; 3] {
+        self.walked.checked_sub(1).map_or([0.0; 3], |last| self.ends[last])
+    }
+
+    /// Metres from where the actor was told, `part` of the carry's time on, one being its end, or where the walk has
+    /// come to, if not so far. A step up is taken at the end of its part, so that the way never leads above the ground
+    /// on either side of it.
+    fn at(&self, part: f32) -> [f32; 3] {
+        let Some(last) = self.walked.checked_sub(1) else { return [0.0; 3] };
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let parts = (part.clamp(0.0, 1.0) * STRIDES as f32).min(self.walked as f32);
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // from 0 to `STRIDES`
-        let done = (parts.floor() as usize).min(STRIDES - 1);
+        let done = (parts.floor() as usize).min(last);
         #[allow(clippy::cast_precision_loss)] // a handful of parts
         let within = parts - done as f32;
-        let from = if done == 0 { [0.0; 3] } else { self.0[done - 1] };
-        let to = self.0[done];
+        let from = if done == 0 { [0.0; 3] } else { self.ends[done - 1] };
+        let to = self.ends[done];
         let mut at = [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * within);
         if to[1] > from[1] && within < 1.0 {
             at[1] = from[1];
@@ -218,10 +272,28 @@ impl Carry {
     /// Where the body of an actor told as `state`, now at `here`, is put: at `next`, but on an axis the ground cut its
     /// way short along, no farther than the way's end or where it is already. A body ahead of its word closes on the
     /// way while following it, and would otherwise be taken on past the end of one that stops at a wall. `ahead` is how
-    /// far the table's pump takes it on after this.
-    fn held(&self, state: &ActorState, seconds: f32, [here, next]: [MorkPosition; 2], ahead: [f32; 3]) -> MorkPosition {
+    /// far the table's pump takes it on after this. The way is walked here as far as the body goes.
+    fn held<S: Solids + Ladders>(
+        &mut self,
+        ground: Option<(&S, &MorkHabitus)>,
+        state: &ActorState,
+        seconds: f32,
+        [here, next]: [MorkPosition; 2],
+        ahead: [f32; 3],
+    ) -> MorkPosition {
         let (now, at) = (state.position.to(&here), state.position.to(&next));
-        let end = self.0[STRIDES - 1];
+        let short = |carry: &Self| {
+            let end = carry.end();
+            // By more than the frames' adding up is out, or a body on its way's end would ask for the next part.
+            [0, 2].iter().any(|&axis| {
+                let velocity = state.velocity[axis];
+                (at[axis] + ahead[axis] - end[axis]) * velocity > MOVE_ROUNDING_METRES * velocity.abs()
+            })
+        };
+        self.walk(ground, state, seconds, short);
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let seconds = seconds * self.walked as f32 / STRIDES as f32;
+        let end = self.end();
         let mut by = [0.0; 3];
         for axis in [0, 2] {
             let (velocity, end, now) = (state.velocity[axis], end[axis], now[axis]);
@@ -297,6 +369,7 @@ struct Remote {
 
 /// Whose word `Remotes::tell` hears.
 #[derive(Clone, Copy)]
+#[allow(clippy::large_enum_variant)] // one at a time, on the stack
 enum Word {
     /// The player's own: its build is not heard, its step lag follows the move, and its ladder is the one shown.
     Own,
@@ -467,10 +540,12 @@ impl<'a> Remotes<'a> {
                 let habitus = self.habitus.of(wire.kind).copied();
                 let seen = terrain.zip(habitus.as_ref());
                 let ladder = seen.and_then(|(terrain, habitus)| ladder_seen(habitus, &wire.state, terrain));
-                let carry = seen.map_or_else(
+                let mut carry = seen.map_or_else(
                     || Carry::straight(&wire.state, seconds),
                     |(terrain, habitus)| Carry::through(habitus, &wire.state, seconds, terrain),
                 );
+                // As far as the word is old, which is where it puts an actor at once.
+                carry.walk_to(seen, &wire.state, seconds, age / seconds);
                 let put = self.tell(rigs, table, wire, tick, Word::Other { age, ladder, carry });
                 let mut fallen = None;
                 if let Some((terrain, habitus)) = seen
@@ -773,6 +848,8 @@ impl<'a> Remotes<'a> {
             remote.step.advance(dt);
             // What is shown is the pose at the horizon already: it is not carried on by its velocity.
             let shown = remote.shown.map(|shown| shown.position);
+            let ground = terrain.zip(self.habitus.of(remote.kind));
+            remote.carry.walk_to(ground, &remote.told, carry_seconds, remote.age / carry_seconds);
             let carried = |age| goal(&remote.told, &remote.carry, age, carry_seconds);
             let Some(goal) = shown.or_else(|| carried(remote.age)) else { continue };
             let Ok(here) = table.position_of(remote.handle) else { continue };
@@ -793,9 +870,9 @@ impl<'a> Remotes<'a> {
             let mut next = here.moved(by).unwrap_or(goal);
             if from.is_some() {
                 let ahead = remote.told.velocity.map(|speed| speed * dt);
-                next = remote.carry.held(&remote.told, carry_seconds, [here, next], ahead);
+                next = remote.carry.held(ground, &remote.told, carry_seconds, [here, next], ahead);
             }
-            let next = match terrain.zip(self.habitus.of(remote.kind)) {
+            let next = match ground {
                 Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
                     let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
                     carry_fallen(remote, habitus, dt, [carry_seconds, tick], terrain);

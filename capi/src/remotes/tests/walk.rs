@@ -393,6 +393,31 @@ fn a_walker_told_often_is_shown_as_before() {
     });
 }
 
+/// The ground is asked for a part of the way as the carry comes to it: a block put before a walker after its word
+/// stops it before the block.
+#[test]
+fn a_block_put_before_a_walker_after_its_word_stops_it() {
+    with_zombie(|rigs, table, kind, habitus| {
+        let position = origin().moved([11.0, 0.001, 4.0]).expect("near");
+        let state = ActorState { position, velocity: [3.0, 0.0, 0.0], grounded: true, ..ActorState::default() };
+        let wire = ActorWire { id: 1, incarnation: 1, kind, state, ..ActorWire::default() };
+        let (open, built) = (ground(Route::Steady), ground(Route::Wall));
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        remotes.follow(rigs, table, &[ToldActor { wire, silent: 0 }], 1, OWN, Some(&open));
+        let (mut farthest, mut last) = (0.0_f32, 0.0);
+        for frame in 0..30 {
+            remotes.advance(table, 1.0 / 60.0, false, Some(if frame < 3 { &open } else { &built }));
+            table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+            last = origin().to(&table.position_of(entry(&remotes, 1).handle).expect("drawn"))[0];
+            farthest = farthest.max(last);
+        }
+        let contact = FACE_X - habitus.radius;
+        assert!(farthest <= contact + SKIN, "{} m into the block", farthest - contact);
+        assert!(contact - last < 0.01, "stands {} m short of it", contact - last);
+        remotes.follow(rigs, table, &[], 2, OWN, Some(&open));
+    });
+}
+
 #[test]
 fn a_walker_told_twice_a_second_walks_evenly_between_two_words() {
     with_zombie(|rigs, table, kind, habitus| {
