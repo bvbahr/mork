@@ -6,6 +6,7 @@ import { STATIC, block, finish, hull, pose, poses, seed, stance, stuff } from '.
 import { survivorFacet } from './people.mjs';
 import * as clothes from './gear.mjs';
 import { holds, rack } from './arms.mjs';
+import { rem870Bench, rem870Holds } from './rem870.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -99,6 +100,21 @@ const SCENES = {
   /** The car's three states, side by side. */
   cars() {
     return [[car('plain'), 0, -5.8, 13.4, -44], [car('kept'), 0, 0, 14, -36], [car('wreck'), 0, 6.2, 13.6, -30], [...holding(clothes.farmHand, 'shotgun, low'), 2.9, 15.4, -8]];
+  },
+  /** Gunsmith display bench comparing the blueprint Remington 870 against the old shotgun, with two survivors holding it. */
+  rem870() {
+    const h = rem870Holds(1.15);
+    const holdOne = (build, key) => {
+      const { rows, hold } = h[key];
+      const at = stance(rows);
+      return [build([rows], { torch: false, hold }), at];
+    };
+    return [
+      unlit(),
+      [rem870Bench(), 0, 0, 14, 0],
+      [...holdOne(clothes.farmHand, 'rem870, low'), 2.3, 14.1, 34],
+      [...holdOne(clothes.soldier, 'rem870, aimed'), 4.0, 13.9, 44],
+    ];
   },
 };
 
