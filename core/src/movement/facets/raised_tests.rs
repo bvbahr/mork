@@ -473,3 +473,116 @@ fn a_body_two_units_over_a_slope_is_asked_as_one_on_it() {
         }
     }
 }
+
+/// A raised turn asks the full height all along where the feet went over more than what the fall slides along: here
+/// two cubes in a gully, under a roof that leaves 1.5 m over each, with 0.5 m between them.
+#[test]
+fn a_turned_fall_does_not_pass_where_the_body_is_too_tall() {
+    let habitus = MorkHabitus { radius: 0.3125, height: 1.75, ..player() };
+    // Where the box first meets both cubes, along x and z.
+    let met = 1.1875;
+    let mut asked = 0;
+    for form in FORMS {
+        for (roofed, cubes) in [(true, true), (false, true), (true, false)] {
+            let mut ground = under(|x, z| {
+                let [x, z] = unturned([x, z], form);
+                2.5 - x - z + 2.0 * (x - z).abs()
+            });
+            for x in -8..16 {
+                for z in -8..16 {
+                    for y in 4..8 {
+                        if roofed {
+                            block(&mut ground, [x, z], y, form);
+                        }
+                    }
+                }
+            }
+            if cubes {
+                block(&mut ground, [3, 1], 0, form);
+                block(&mut ground, [1, 3], 0, form);
+            }
+            let mut world = World::new(&ground, habitus, 10);
+            let fast = 10.0 * 1.125 - habitus.gravity / 10.0;
+            let start = ActorState {
+                position: position(feet([1.125, 1.125], 0.25, form)),
+                velocity: [0.0, -fast, 0.0],
+                ..ActorState::default()
+            };
+            let case = format!("form {form}, roof {roofed}, cubes {cubes}");
+            // The mirrored forms bend the planes otherwise, and some of them leave no room to start in.
+            if overlaps(&mut world.cells, &habitus, &start.position, &ground) {
+                continue;
+            }
+            asked += 1;
+            let states = world.run(start, MoveInput::neutral(), 1.0);
+            let on = |state: &ActorState| {
+                let [x, _, z] = metres(state);
+                let [x, z] = unturned([f64::from(x), f64::from(z)], form);
+                x.midpoint(z)
+            };
+            let first = on(&states[0]);
+            let end = states.last().expect("ticks");
+            if roofed && cubes {
+                assert!(states.iter().all(|state| on(state) <= met + 1e-3), "{case}: passed to {end:?}");
+                // It comes down to what stands there, and there it is borne or still on its way down.
+                assert!(first > met - 0.02, "{case}: held short of the cubes, at {first}");
+                assert!(end.grounded || metres(end)[1] < metres(&states[0])[1], "{case}: hangs at {end:?}");
+            } else {
+                assert!(first > met + 0.25, "{case}: fell to {first} only, {:?}", states[0]);
+            }
+        }
+    }
+    println!("{asked} of 24 starts");
+    assert!(asked >= 12, "{asked}");
+}
+
+/// No limit is too low to walk into a slope at.
+#[test]
+fn a_walk_into_a_slope_at_the_smallest_limits_does_not_climb_it() {
+    let ground = under(|x, _| ((x - 8.0) * tan(30.0)).max(0.0));
+    let habitus = player();
+    for limit in [0, 1, 2] {
+        let limit = Limit::new(limit).expect("a limit");
+        let start = ActorState { position: position([3.0, 0.0, 2.0]), grounded: true, ..ActorState::default() };
+        let mut world = World::limited(&ground, habitus, 30, limit);
+        let end = *world.run(start, ahead(16_384), 1.0).last().expect("ticks");
+        let [x, y, _] = metres(&end);
+        assert!(x > 3.0 && y < 0.05, "{limit:?}: to {end:?}");
+    }
+}
+
+/// Over flat ground a fall of the look's length ends a unit or two down, which is support only where a slope at the
+/// limit sinks a body as far: from a limit of 5 for one unit and of 9 for two.
+#[test]
+fn a_body_over_flat_ground_is_borne_as_far_as_the_limit_sinks() {
+    let ground = under(|_, _| 0.0);
+    let habitus = MorkHabitus { radius: 0.25, ..player() };
+    for (limit, gaps) in [(0, 0), (1, 0), (4, 0), (5, 1), (8, 1), (9, 2), (93_080, 2)] {
+        for units in 0..4 {
+            let y = units as f32 / METRE as f32;
+            let state = ActorState { position: position([1.0, y, 1.0]), ..ActorState::default() };
+            let mut world = World::limited(&ground, habitus, 30, Limit::new(limit).expect("a limit"));
+            assert_eq!(world.promotes(&state), units <= gaps, "limit {limit}, {units} units over");
+        }
+    }
+}
+
+/// A roof that does not come down along the way is not turned along, from the first part on: a leg goes on along the
+/// level line of the floor, out from under it.
+#[test]
+fn a_walk_under_a_level_roof_turns_along_the_floor() {
+    let mut ground = under(|x, z| 0.5 * (x + z));
+    for x in -8..24 {
+        for z in -8..24 {
+            ground.set_mark([x, 12, z], Some(Mark::Whole));
+        }
+    }
+    // The uphill corner is on the floor and the head at the roof.
+    let habitus = MorkHabitus { radius: 0.25, height: 1.75, ..player() };
+    let start = ActorState { position: position([4.0, 4.25, 4.0]), grounded: true, ..ActorState::default() };
+    let mut world = World::new(&ground, habitus, 30);
+    assert!(!overlaps(&mut world.cells, &habitus, &start.position, &ground));
+    let end = *world.run(start, ahead(16_384), 1.0).last().expect("ticks");
+    let [x, _, z] = start.position.to(&end.position);
+    assert!(x > 0.5 && z < -0.5, "went {x} and {z}: {end:?}");
+}

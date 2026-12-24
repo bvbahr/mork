@@ -90,12 +90,17 @@ pub(super) struct World<'a> {
     ground: &'a Store,
     pub habitus: MorkHabitus,
     hz: u32,
+    limit: Limit,
     pub cells: Box<Cells>,
 }
 
 impl<'a> World<'a> {
     pub fn new(ground: &'a Store, habitus: MorkHabitus, hz: u32) -> Self {
-        Self { ground, habitus, hz, cells: Box::new(Cells::new(LIMIT)) }
+        Self::limited(ground, habitus, hz, LIMIT)
+    }
+
+    pub fn limited(ground: &'a Store, habitus: MorkHabitus, hz: u32, limit: Limit) -> Self {
+        Self { ground, habitus, hz, limit, cells: Box::new(Cells::new(limit)) }
     }
 
     pub fn step(&mut self, state: &ActorState, input: MoveInput) -> ActorState {
@@ -104,7 +109,7 @@ impl<'a> World<'a> {
 
     /// One tick, after which the box is clear of the ground.
     fn watched(&mut self, state: &ActorState, input: MoveInput, watch: &mut impl Watch) -> ActorState {
-        let reach = Reach::of(&self.habitus, self.hz, LIMIT);
+        let reach = Reach::of(&self.habitus, self.hz, self.limit);
         let next = step(&mut self.cells, &reach, state, input, self.ground, watch);
         assert_eq!(self.cells.outside(), 0, "read past the reach in a tick from {state:?}");
         assert!(
@@ -132,7 +137,7 @@ impl<'a> World<'a> {
     }
 
     pub fn promotes(&mut self, state: &ActorState) -> bool {
-        let reach = Reach::of(&self.habitus, self.hz, LIMIT);
+        let reach = Reach::of(&self.habitus, self.hz, self.limit);
         let borne = rests_on(&mut self.cells, &reach, &state.position, self.ground);
         assert_eq!(self.cells.outside(), 0, "read past the reach, asked about {state:?}");
         borne
