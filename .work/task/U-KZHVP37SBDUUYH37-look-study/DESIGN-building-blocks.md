@@ -117,7 +117,12 @@ blocks in the real client, its models on it, and the garage, which loses most. B
   a doorway lit by a torch, with the never-darker check; a close aimed shot at a slid border, then the break.
 - *For edits:* a block at a chunk's corner out, back, and after a reload, chunks arriving in another order. Tone,
   dirt and slides are compared, not pixels.
-- *A provisional screen:* plain against finish, five runs each in turn, at those cameras and the `place` scene.
+- *A provisional screen:* plain against finish, five runs each in turn, at those cameras and the `place` scene. **It
+  is an indication and judges nothing.** The check of the trial found that its run could pass with the walls not
+  drawn, or with chunks still arriving while it times. So a figure counts only if, read by hand, no setting of the
+  look was given, all 240 frames were timed, each session's own picture shows its walls as it should, and the five
+  runs of a side lie together. The combined build's run has to ask for all of that itself: the walls' runs drawn, the
+  view whole in every timed frame, the frame count and valid times.
 
 **For the budget, on the build that has cracks and the planned light**, the light's own trial, with B in it: all its
 scenes, the wall of cracks and the scattered cracks among them, at the measured view; the shipped view is reported.
@@ -127,7 +132,8 @@ it only in the client's.
 
 **Tests the real build owes**, since the trial's let these pass: a face's panel is the one its place says, not only
 one of several; each step of dirt; a far face's tone; a row's border between its set places; all 256 ways to fill the
-eight cells, by a count that is not the rule's own; a ramp on a finished block; ground dug from under a wall.
+eight cells, by a count that is not the rule's own; a ramp on a finished block; ground dug from under a wall; and a
+corner that moves after an edit does so because its own light turned even or uneven, not because some light changed.
 
 **Known** (*measured*): with the look and all models the frame is 10.5 ms by day, 11.2 at night, terrain 4 to 5, on
 easy ground. Terrain is 3.7 at the wall of cracks and 4.3 at the scattered ones; faceted ground has reached 7.9.
