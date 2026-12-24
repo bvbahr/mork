@@ -634,6 +634,29 @@ fn a_crawl_cut_short_by_a_side_is_ended_by_the_side() {
 }
 
 #[test]
+fn a_walk_goes_up_a_slope_steeper_than_the_facet_before_it() {
+    // Places off long random runs on calm ground, within the limit all round, where a climb held to the slope of the
+    // facet it met would stand. The suite's random walks come to none.
+    let habitus = player();
+    let ground = CALM.store(false);
+    for (chunk, offset, yaw) in [
+        ([9, -2, 28], [0.183_178_9, 6.881_157, 5.949_278], 50_343),
+        ([8, -1, 27], [3.171_478_3, 4.871_355, 7.998_54], 50_509),
+    ] {
+        let wished = crate::movement::wanted_velocity(habitus.walk_speed, ahead(yaw));
+        let start = ActorState {
+            position: MorkPosition { chunk, offset },
+            velocity: [wished[0], 0.0, wished[1]],
+            grounded: true,
+            ..ActorState::default()
+        };
+        let end = *World::new(&ground, habitus, 30).run(start, ahead(yaw), 0.5).last().expect("ticks");
+        let [dx, _, dz] = start.position.to(&end.position);
+        assert!(dx.hypot(dz) > habitus.walk_speed * 0.5 / 2.0, "{dx} and {dz} in half a second: {end:?}");
+    }
+}
+
+#[test]
 fn a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit() {
     let seed = seed(3);
     let mut r = Rng(seed);

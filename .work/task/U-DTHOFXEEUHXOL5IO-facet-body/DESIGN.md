@@ -372,7 +372,8 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 2 | a stand on two facets, a ridge narrower than the box, facet and cube | bearing judged under the middle of the feet |
 | 2 | 49° is walked up and 51° is not, on eight headings | the limit taken for each axis alone |
 | 2 | section 4's open cases, at 0.17 m and 1 m a leg: the climbed rise over the way, over the whole walk and over its worst stretch | only the part's end asked |
-| 2 | on calm ground with every facet within reach inside the limit, every walk goes on; for a stopped one, in every slow tick a facet past the limit is among those it touches where it stands, those in the way that ended a leg, and those that refused the last try of a climb; not one only an earlier try, a fall or the question of bearing met | a climb held to the slope of the facet it met |
+| 2 | on calm ground with every facet within reach inside the limit, every walk goes on; for a stopped one, in every slow tick but one that lands, a facet past the limit is among those it touches where it stands, those in the way that ended a leg, those that refused the last try of a climb and those that cut a crawl short; not one only another try, a fall or the question of bearing met. Places off long runs are walked by hand, as the random walks of the suite come to none where the fault alone stops a walk | a climb held to the slope of the facet it met |
+| 2 | a walk at a slant from a slope into a steep side goes along the side, whether the crawl before it is given up or kept | the wall taken from the face first met |
 | 2 | a body pressed at 45° on a steep facet turned from the axes moves along it | no turn along the level line; the wrong axis first |
 | 2 | a fall onto steep ground slides to the foot and then stands | a steep facet that bears |
 | 2 | facets of 45° and 55° in turn, walked from below and slid over from above | an average over the leg |
