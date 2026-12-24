@@ -224,143 +224,199 @@ function sledge() {
 }
 
 // --- Firearms. None is any maker's. ---
+// Each is drawn in life's own measure, its bore, trigger, grip and sights where such a gun has them, and then all six
+// are made larger by the one factor `GUN`: enough for these fists, and no part is out of scale with another.
 
-/** The guard round a trigger, and the trigger: from `back` to `front`, hung from the height `y`. */
-function guard(back, front, y, deep, metal) {
-  bar([[back, y + 0.004, 0.0045, 0.008], [back + 0.006, y - deep, 0.0045, 0.008], [front - 0.012, y - deep, 0.0045, 0.008], [front, y + 0.004, 0.0045, 0.008]], metal, { sides: 4 });
-  const z = back + (front - back) * 0.42;
-  bar([[z + 0.004, y + 0.003, 0.005, 0.0045], [z, y - deep * 0.35, 0.0045, 0.0045], [z + 0.006, y - deep * 0.76, 0.003, 0.0045]], metal, { sides: 4 });
+const GUN = 1.15;
+
+/** The guard round a trigger, bent through `path`, [z, y] at each corner, and the trigger, hung from [z, y]. */
+function guard(path, [z, y], metal, lever = metal) {
+  bar(path.map(([a, b]) => [a, b, 0.0036, 0.0055]), metal, { sides: 4 });
+  bar([[z, y + 0.002, 0.0042, 0.0035], [z - 0.0025, y - 0.012, 0.0036, 0.0035], [z + 0.0035, y - 0.026, 0.0022, 0.0035]], lever, { sides: 4 });
 }
 /** The dark of a muzzle. */
 const bore = (z, r, y) => facet(ring(z + 0.0008, r, y, 6), STATIC, hollow()({ at: [0, 0, 0] }));
+/** A box on a gun: its middle [y, z], half its size [x, y, z]. */
+const box = ([y, z], size, paint, x = 0) => hull(block([x, y, z], size), STATIC, paint);
+/** Flat patches on a gun's two flanks (its right one where `right`), for a slot, a port or a groove: the middle [y, z],
+    half the size [y, z] and how far out the flank is, which may go by the height. */
+function patch([y, z], [high, long], out, paint, right = false) {
+  const at = (s, a, b) => [s * ((typeof out === 'number' ? out : out(y + a)) + 0.0009), y + a, z + b];
+  for (const s of right ? [-1] : [1, -1]) {
+    const face = [at(s, -high, long), at(s, -high, -long), at(s, high, -long), at(s, high, long)];
+    facet(s > 0 ? face : face.reverse(), STATIC, paint({ at: [0, y, z] }));
+  }
+}
 
 function pistol() {
-  const metal = stuff(0x4a4d4f, { shift: 0.12 }), worn = stuff(0x8d8e89, { shift: 0.14 }), frame = blued(), grip = timber(0x68452f), dark = hollow();
-  loft([cut(-0.066, 0.0165, 0.046, 0.084, 0.006), cut(-0.060, 0.0195, 0.044, 0.088, 0.007), cut(0.168, 0.0195, 0.044, 0.088, 0.007), cut(0.184, 0.0165, 0.046, 0.082, 0.007)], STATIC, edged(metal, worn));
-  for (const s of [-1, 1]) for (const z of [-0.050, -0.037, -0.024]) hull(block([s * 0.0195, 0.066, z], [0.0012, 0.014, 0.0034]), STATIC, dark);
-  hull(block([-0.0195, 0.074, 0.060], [0.0012, 0.009, 0.026]), STATIC, dark);
-  bore(0.184, 0.0085, 0.066);
-  loft([cut(-0.052, 0.0165, 0.016, 0.048, 0.005), cut(0.100, 0.0165, 0.024, 0.048, 0.005), cut(0.152, 0.0150, 0.030, 0.048, 0.005)], STATIC, frame);
-  // The grip leans back, a plate of wood on each side, and tape round it.
-  slab([[-0.066, 0.036], [0.028, 0.036], [0.022, -0.010], [0.006, -0.090], [-0.058, -0.082], [-0.040, -0.008], [-0.048, 0.014]], 0.0175, frame, { bevel: 0.005 });
-  slab([[-0.034, 0.018], [0.018, 0.018], [0.013, -0.012], [0.000, -0.074], [-0.046, -0.069], [-0.029, -0.010]], 0.0215, grip, { bevel: 0.004 });
-  slab([[-0.040, -0.018], [0.018, -0.024], [0.012, -0.050], [-0.047, -0.044]], 0.0235, duct());
-  guard(0.022, 0.090, 0.028, 0.038, frame);
-  hull(block([0, 0.092, -0.050], [0.011, 0.006, 0.007]), STATIC, metal);
-  hull([[0.004, 0.086, 0.150], [-0.004, 0.086, 0.150], [0.004, 0.086, 0.170], [-0.004, 0.086, 0.170], [0.003, 0.097, 0.166], [-0.003, 0.097, 0.166]], STATIC, stuff(0xb89b5c));
-  hull([[0.005, 0.070, -0.062], [-0.005, 0.070, -0.062], [0.005, 0.090, -0.080], [-0.005, 0.090, -0.080], [0.005, 0.075, -0.084], [-0.005, 0.075, -0.084]], STATIC, worn);
+  const metal = stuff(0x3a3d40, { shift: 0.12 }), worn = stuff(0x8d8e89, { shift: 0.14 }), frame = stuff(0x54575a, { shift: 0.12, dirt: 0x8b8a84, soiled: () => 0.08 }), grip = timber(0x68452f), dark = hollow(), brass = stuff(0xb89b5c);
+  // The slide, its top edges worn bright, and the end of the barrel in it.
+  loft([cut(-0.033, 0.0120, 0.025, 0.049, 0.004), cut(-0.029, 0.0140, 0.024, 0.051, 0.005), cut(0.145, 0.0140, 0.024, 0.051, 0.005), cut(0.152, 0.0115, 0.025, 0.048, 0.005)], STATIC, edged(metal, worn));
+  loft([ring(0.148, 0.0078, 0.0385), ring(0.155, 0.0078, 0.0385)], STATIC, worn);
+  bore(0.155, 0.0055, 0.0385);
+  for (const z of [-0.022, -0.014, -0.006]) patch([0.0375, z], [0.0085, 0.0021], 0.0140, dark);
+  // The port, and the barrel's bright breech in it.
+  box([0.0460, 0.066], [0.0075, 0.0060, 0.0200], dark, -0.0075);
+  box([0.0455, 0.066], [0.0070, 0.0040, 0.0165], worn, -0.0085);
+  loft([cut(-0.044, 0.0095, 0.013, 0.020, 0.003), cut(-0.030, 0.0130, 0.006, 0.025, 0.004), cut(0.080, 0.0130, 0.007, 0.025, 0.004), cut(0.088, 0.0125, 0.012, 0.025, 0.004), cut(0.124, 0.0120, 0.015, 0.025, 0.004)], STATIC, frame);
+  // The grip leans back, a plate of wood on each side, tape round it and the magazine's foot below.
+  slab([[-0.030, 0.012], [-0.0235, 0.000], [-0.0425, -0.068], [0.009, -0.074], [0.018, -0.040], [0.025, -0.010], [0.029, 0.012]], 0.0135, frame, { bevel: 0.004 });
+  slab([[-0.0165, 0.002], [0.0185, 0.002], [0.0130, -0.030], [0.0040, -0.066], [-0.0350, -0.061], [-0.0240, -0.022]], 0.0165, grip, { bevel: 0.003 });
+  slab([[-0.0300, -0.018], [0.0215, -0.024], [0.0165, -0.046], [-0.0365, -0.040]], 0.0174, duct());
+  slab([[-0.0435, -0.068], [-0.0455, -0.076], [0.0100, -0.082], [0.0110, -0.074]], 0.0125, metal);
+  guard([[0.024, -0.004], [0.034, -0.022], [0.068, -0.022], [0.080, -0.012], [0.083, 0.011]], [0.050, 0.008], metal);
+  box([0.0530, -0.021], [0.0095, 0.0032, 0.0045], metal);
+  box([0.0525, 0.139], [0.0020, 0.0032, 0.0050], brass);
+  // The hammer, down.
+  slab([[-0.030, 0.026], [-0.030, 0.040], [-0.038, 0.049], [-0.045, 0.047], [-0.040, 0.037], [-0.037, 0.026]], 0.0042, frame);
 }
 
 function revolver() {
-  const metal = stuff(0x85857f, { shift: 0.13, dirt: 0x5c5a52, soiled: () => 0.2 }), worn = bright(), grip = timber(0x6f4b36), dark = stuff(0x4a4945);
-  slab([[-0.052, 0.040], [-0.040, 0.092], [0.072, 0.092], [0.078, 0.030], [0.030, 0.018], [-0.030, 0.010]], 0.0135, metal, { bevel: 0.004, edge: worn });
-  // The cylinder, every other side of it a flute.
-  const drum = (z, r) => Array.from({ length: 12 }, (_, k) => {
-    const angle = (Math.floor(k / 2) + (k % 2 ? 0.74 : 0.26)) / 6 * 2 * Math.PI;
-    return [Math.cos(angle) * r, 0.058 + Math.sin(angle) * r, z];
+  const metal = stuff(0x3d4144, { shift: 0.12 }), worn = stuff(0x9a9b95, { shift: 0.14 }), iron = stuff(0x64676a, { shift: 0.12 }), flute = stuff(0x2b2e30, { shift: 0.1 }), grip = timber(0x7a4d33), dark = hollow();
+  // The frame: a strap over the cylinder, a straight front, and a back that slopes from the hammer to its hump.
+  slab([[0.083, 0.061], [0.012, 0.061], [0.007, 0.050], [-0.027, 0.030], [-0.029, 0.020], [-0.016, 0.006], [0.022, 0.001], [0.074, 0.007], [0.083, 0.017]], 0.0090, metal, { bevel: 0.0025, edge: worn });
+  loft([ring(0.012, 0.0130, 0.0345), ring(0.0235, 0.0185, 0.0345)], STATIC, metal);
+  // The cylinder, wider than its window: six flutes, deepest before.
+  patch([0.0345, 0.0468], [0.0145, 0.0230], 0.0090, dark);
+  const drum = (z, r, deep) => Array.from({ length: 18 }, (_, k) => {
+    const angle = (Math.floor(k / 3) + [0.27, 0.50, 0.73][k % 3] + 0.5) / 6 * 2 * Math.PI, out = k % 3 === 1 ? r * 0.92 - deep : r;
+    return [Math.cos(angle) * out, 0.0345 + Math.sin(angle) * out, z];
   });
-  loft([drum(-0.012, 0.027), drum(-0.006, 0.0315), drum(0.050, 0.0315), drum(0.057, 0.027)], STATIC, [metal, round(metal, dark), metal]);
-  loft([cut(0.070, 0.0135, 0.056, 0.096, 0.006), cut(0.140, 0.0125, 0.058, 0.094, 0.006), cut(0.146, 0.0100, 0.060, 0.090, 0.005)], STATIC, edged(metal, worn));
-  bar([[0.070, 0.046, 0.008], [0.124, 0.047, 0.0075]], dark);
-  bore(0.146, 0.0085, 0.076);
-  hull([[0.0035, 0.092, 0.100], [-0.0035, 0.092, 0.100], [0.0035, 0.092, 0.140], [-0.0035, 0.092, 0.140], [0.0035, 0.108, 0.132], [-0.0035, 0.108, 0.132]], STATIC, dark);
-  // The hammer, and the grip that curls under the hand.
-  hull([[0.005, 0.072, -0.038], [-0.005, 0.072, -0.038], [0.005, 0.100, -0.044], [-0.005, 0.100, -0.044], [0.005, 0.108, -0.066], [-0.005, 0.108, -0.066], [0.005, 0.074, -0.054], [-0.005, 0.074, -0.054]], STATIC, worn);
-  slab([[-0.050, 0.044], [0.022, 0.024], [0.016, -0.012], [0.002, -0.046], [0.004, -0.076], [-0.032, -0.086], [-0.056, -0.066], [-0.046, -0.026], [-0.036, 0.008]], 0.0195, grip, { bevel: 0.007 });
-  guard(0.022, 0.078, 0.026, 0.040, metal);
+  loft([drum(0.0260, 0.0205, -0.0008), drum(0.0370, 0.0205, -0.0008), drum(0.0640, 0.0205, 0.0040), drum(0.0675, 0.0185, 0.0030)], STATIC, [iron, round(flute, flute, iron), worn], { inside: iron });
+  // The barrel, a rib along its top and the ejector's rod below.
+  loft([ring(0.081, 0.0098, 0.046), ring(0.182, 0.0088, 0.046), ring(0.186, 0.0076, 0.046)], STATIC, [metal, worn], { ends: [false, 0] });
+  box([0.0555, 0.132], [0.0040, 0.0050, 0.0500], metal);
+  bore(0.186, 0.0055, 0.046);
+  bar([[0.081, 0.0330, 0.0044], [0.128, 0.0330, 0.0044]], iron, { sides: 4, ends: [false, false] });
+  box([0.0340, 0.134], [0.0050, 0.0060, 0.0070], metal);
+  hull([[0.146, 0.060], [0.180, 0.060], [0.179, 0.067], [0.172, 0.067]].flatMap(([z, y]) => [[0.0022, y, z], [-0.0022, y, z]]), STATIC, metal);
+  box([0.0620, 0.0165], [0.0060, 0.0030, 0.0045], metal);
+  // The hammer, its spur out behind, and the grip that curls under the hand.
+  slab([[0.011, 0.042], [0.012, 0.057], [0.003, 0.060], [-0.008, 0.065], [-0.019, 0.064], [-0.018, 0.059], [-0.007, 0.054], [-0.004, 0.038]], 0.0036, iron);
+  slab([[-0.0275, 0.025], [-0.0195, 0.006], [-0.0250, -0.016], [-0.0475, -0.066], [-0.0430, -0.074], [-0.0100, -0.077], [-0.0030, -0.066], [0.0035, -0.044], [0.0115, -0.018], [0.0190, 0.003], [0.0150, 0.014]], 0.0155, grip, { bevel: 0.005 });
+  patch([0.0050, -0.0020], [0.0026, 0.0026], 0.0155, worn);
+  guard([[0.021, 0.004], [0.026, -0.015], [0.038, -0.023], [0.057, -0.021], [0.071, 0.010]], [0.045, 0.006], metal, iron);
 }
 
 function shotgun() {
-  const metal = blued(), worn = stuff(0x7e7f7b, { shift: 0.12 }), wood = timber(0x6b4a35), pale = timber(0x9c835e), wrap = duct(), iron = steel(0x7d7e7a, 0.2), rubber = stuff(0x2e2b28);
-  loft([cut(0.044, 0.0225, -0.002, 0.074, 0.008), cut(0.210, 0.0225, -0.002, 0.074, 0.008), cut(0.222, 0.0200, 0.002, 0.070, 0.008)], STATIC, edged(metal, worn));
-  hull(block([-0.0225, 0.048, 0.128], [0.0012, 0.013, 0.036]), STATIC, hollow());
-  bar([[0.216, 0.050, 0.0180], [0.680, 0.050, 0.0170]], metal);
-  bar([[0.216, 0.021, 0.0165], [0.590, 0.021, 0.0165], [0.592, 0.021, 0.0195], [0.618, 0.021, 0.0195]], [metal, worn, worn], { turn: 0 });
-  loft([cut(0.556, 0.0205, 0.004, 0.070, 0.010), cut(0.578, 0.0205, 0.004, 0.070, 0.010)], STATIC, worn);
-  bore(0.680, 0.0120, 0.050);
-  hull(block([0, 0.070, 0.664], [0.004, 0.006, 0.005]), STATIC, stuff(0xb89b5c));
-  // The slide: ribbed wood, worn pale at the ribs.
-  const rib = (z, w) => cut(z, w, 0.014 - w, 0.048, 0.010);
-  loft([rib(0.286, 0.026), rib(0.300, 0.031), rib(0.352, 0.031), rib(0.366, 0.025), rib(0.380, 0.031), rib(0.446, 0.027)], STATIC, [wood, wood, pale, pale, wood]);
+  const metal = blued(), worn = stuff(0x7e7f7b, { shift: 0.12 }), wood = timber(0x6b4a35), pale = timber(0x9c835e), wrap = duct(), iron = steel(0x7d7e7a, 0.2), rubber = stuff(0x2e2b28), dark = hollow(), groove = stuff(0x33241b, { shift: 0.05 });
+  // The receiver, its top in line with the barrel's and rounded down to the stock.
+  loft([cut(0.034, 0.0150, 0.010, 0.049, 0.006), cut(0.064, 0.0170, 0.006, 0.0615, 0.007), cut(0.232, 0.0170, 0.006, 0.0615, 0.007), cut(0.238, 0.0150, 0.008, 0.0600, 0.007)], STATIC, edged(metal, worn));
+  patch([0.0440, 0.158], [0.0095, 0.0330], 0.0170, dark, true);
+  bar([[0.234, 0.048, 0.0140], [0.300, 0.048, 0.0125], [0.732, 0.048, 0.0118]], metal, { sides: 8 });
+  bar([[0.234, 0.0205, 0.0130], [0.628, 0.0205, 0.0130], [0.630, 0.0205, 0.0148], [0.652, 0.0205, 0.0148]], [metal, worn, worn], { turn: 0 });
+  loft([cut(0.600, 0.0150, 0.006, 0.0620, 0.007), cut(0.616, 0.0150, 0.006, 0.0620, 0.007)], STATIC, worn);
+  bore(0.732, 0.0090, 0.048);
+  box([0.0615, 0.722], [0.0026, 0.0034, 0.0032], stuff(0xb89b5c));
+  // The slide: a grooved sleeve of wood round the tube.
+  loft([cut(0.318, 0.0185, 0.001, 0.0390, 0.008), cut(0.330, 0.0225, -0.004, 0.0420, 0.010), cut(0.490, 0.0225, -0.004, 0.0420, 0.010), cut(0.504, 0.0180, 0.002, 0.0380, 0.008)], STATIC, wood);
+  for (const z of [0.354, 0.382, 0.410, 0.438, 0.466]) patch([0.0190, z], [0.0125, 0.0036], 0.0225, groove);
   // The stock: its wrist and heel of two woods, a steel strap down the break and tape round both ends of that.
-  loft([cut(0.050, 0.0175, 0.002, 0.060, 0.008), cut(0.006, 0.0185, -0.020, 0.028, 0.009), cut(-0.050, 0.0190, -0.034, 0.018, 0.009), cut(-0.136, 0.0205, -0.064, 0.014, 0.010)], STATIC, wood);
-  loft([cut(-0.128, 0.0220, -0.064, 0.016, 0.010), cut(-0.298, 0.0235, -0.116, 0.005, 0.011)], STATIC, pale);
-  loft([cut(-0.296, 0.0245, -0.118, 0.007, 0.010), cut(-0.318, 0.0245, -0.122, 0.006, 0.010)], STATIC, rubber);
-  hull(moved(block([0, 0, 0], [0.0240, 0.009, 0.080]), [0, -0.030, -0.146], [-13, 0, 0]), STATIC, iron);
-  for (const [z, high, low] of [[-0.092, 0.020, -0.053], [-0.192, 0.015, -0.086]]) loft([cut(z + 0.018, 0.0255, low + 0.007, high + 0.001, 0.011), cut(z - 0.018, 0.0265, low - 0.007, high, 0.011)], STATIC, wrap);
-  guard(0.046, 0.122, 0.002, 0.038, metal);
+  loft([cut(0.040, 0.0145, 0.008, 0.0470, 0.007), cut(-0.024, 0.0160, -0.036, 0.0240, 0.008), cut(-0.048, 0.0165, -0.045, 0.0200, 0.008), cut(-0.070, 0.0175, -0.041, 0.0260, 0.008), cut(-0.118, 0.0185, -0.054, 0.0240, 0.009)], STATIC, wood);
+  loft([cut(-0.112, 0.0195, -0.053, 0.0250, 0.009), cut(-0.284, 0.0210, -0.110, 0.0080, 0.009)], STATIC, pale);
+  loft([cut(-0.282, 0.0215, -0.111, 0.0090, 0.008), cut(-0.300, 0.0215, -0.115, 0.0070, 0.008)], STATIC, rubber);
+  hull(moved(block([0, 0, 0], [0.0212, 0.0065, 0.060]), [0, -0.020, -0.128], [-9, 0, 0]), STATIC, iron);
+  for (const [z, high, low] of [[-0.086, 0.028, -0.048], [-0.172, 0.022, -0.074]]) loft([cut(z + 0.014, 0.0220, low + 0.002, high + 0.001, 0.010), cut(z - 0.014, 0.0228, low - 0.007, high, 0.010)], STATIC, wrap);
+  guard([[0.044, 0.008], [0.049, -0.018], [0.060, -0.025], [0.094, -0.024], [0.110, 0.008]], [0.074, 0.006], metal);
 }
 
 function huntingRifle() {
   const wood = timber(0x6b4a36), scuffed = timber(0x92724f), metal = blued(), worn = stuff(0x85867f, { shift: 0.12 }), scope = stuff(0x33363a, { shift: 0.14 }), rubber = stuff(0x2c2926), wrap = stuff(0x5f6149, { shift: 0.2, dirt: 0x3f4032, soiled: () => 0.3 });
-  loft([cut(-0.336, 0.0225, -0.122, 0.006, 0.010), cut(-0.230, 0.0230, -0.098, 0.026, 0.011), cut(-0.100, 0.0210, -0.056, 0.024, 0.011), cut(-0.006, 0.0190, -0.028, 0.026, 0.010), cut(0.060, 0.0230, -0.022, 0.048, 0.010), cut(0.400, 0.0205, 0.002, 0.046, 0.010), cut(0.428, 0.0140, 0.012, 0.042, 0.008)], STATIC, [wood, wood, scuffed, wood, wood, scuffed]);
-  loft([cut(-0.334, 0.0235, -0.124, 0.008, 0.010), cut(-0.356, 0.0235, -0.128, 0.006, 0.010)], STATIC, rubber);
-  bar([[0.180, 0.052, 0.0175], [0.720, 0.050, 0.0140], [0.722, 0.050, 0.0175], [0.752, 0.050, 0.0175]], [metal, worn, worn]);
-  bore(0.752, 0.0090, 0.050);
-  bar([[0.000, 0.056, 0.0210], [0.196, 0.056, 0.0210]], metal, { sides: 8 });
-  hull(block([-0.0195, 0.062, 0.105], [0.0018, 0.010, 0.034]), STATIC, hollow());
+  // The stock in one piece: butt, comb, a wrist that curls down behind the trigger, and the long fore-end.
+  loft([cut(-0.282, 0.0200, -0.098, 0.018, 0.009), cut(-0.086, 0.0190, -0.047, 0.028, 0.009), cut(-0.062, 0.0165, -0.046, 0.018, 0.008), cut(-0.036, 0.0160, -0.043, 0.015, 0.008), cut(0.000, 0.0155, -0.018, 0.022, 0.008), cut(0.034, 0.0185, -0.008, 0.035, 0.008), cut(0.190, 0.0205, -0.008, 0.039, 0.009), cut(0.440, 0.0160, 0.012, 0.041, 0.008), cut(0.466, 0.0110, 0.021, 0.039, 0.005)], STATIC,
+    [wood, wood, wood, wood, wood, wood, wood, scuffed]);
+  loft([cut(-0.280, 0.0205, -0.099, 0.019, 0.009), cut(-0.298, 0.0205, -0.103, 0.017, 0.009)], STATIC, rubber);
+  bar([[0.205, 0.046, 0.0150], [0.270, 0.046, 0.0120], [0.746, 0.046, 0.0095], [0.764, 0.046, 0.0102]], [metal, metal, worn]);
+  bore(0.764, 0.0065, 0.046);
+  bar([[-0.024, 0.046, 0.0105], [-0.004, 0.046, 0.0140], [0.006, 0.046, 0.0175], [0.210, 0.046, 0.0175]], [worn, worn, metal], { sides: 8 });
+  box([0.0530, 0.112], [0.0040, 0.0080, 0.0330], hollow(), -0.0132);
   // The bolt's arm, down at its right.
-  loft([[-0.016, 0.056, 0.0085], [-0.046, 0.040, 0.0075], [-0.066, 0.016, 0.0075]].map(([x, y, r]) => [[0, r], [-r, 0], [0, -r], [r, 0]].map(([a, b]) => [x + a * 0.6, y + b * 0.8 + a * 0.4, 0.034 + (b - a) * 0.6])), STATIC, worn);
-  hull([[-0.054, 0.016, 0.034], [-0.086, 0.004, 0.034], [-0.070, 0.024, 0.034], [-0.072, -0.006, 0.034], [-0.070, 0.010, 0.017], [-0.070, 0.010, 0.051]], STATIC, worn);
-  bar([[-0.052, 0.114, 0.0285], [-0.004, 0.114, 0.0275], [0.022, 0.114, 0.0175], [0.180, 0.114, 0.0175], [0.212, 0.114, 0.0305], [0.284, 0.114, 0.0325]], scope, { sides: 8 });
+  loft([[-0.014, 0.046, 0.0062], [-0.034, 0.036, 0.0052], [-0.048, 0.016, 0.0050]].map(([x, y, r]) => [[0, r], [-r, 0], [0, -r], [r, 0]].map(([a, b]) => [x + a * 0.6, y + b * 0.8 + a * 0.4, 0.030 + (b - a) * 0.6])), STATIC, worn);
+  hull([[-0.041, 0.014, 0.028], [-0.061, 0.004, 0.028], [-0.051, 0.018, 0.028], [-0.052, -0.002, 0.028], [-0.051, 0.008, 0.017], [-0.051, 0.008, 0.039]], STATIC, worn);
+  bar([[-0.047, 0.085, 0.0205], [-0.003, 0.085, 0.0205], [0.019, 0.085, 0.0135], [0.161, 0.085, 0.0135], [0.195, 0.085, 0.0225], [0.265, 0.085, 0.0240]], scope, { sides: 8 });
   // Its glasses: dark, with the sky across a part of each.
-  for (const [z, r, back] of [[-0.0530, 0.022, true], [0.2850, 0.026, false]]) {
-    const pane = ring(z, r, 0.114), half = (from) => { const face = from.map((k) => pane[k]); return back ? face.reverse() : face; };
+  for (const [z, r, back] of [[-0.0475, 0.0165, true], [0.2655, 0.0195, false]]) {
+    const pane = ring(z, r, 0.085), half = (from) => { const face = from.map((k) => pane[k]); return back ? face.reverse() : face; };
     facet(half([1, 2, 3, 4]), STATIC, stuff(0x7d93a0)({ at: pane[0] }));
     facet(half([4, 5, 6, 7, 0, 1]), STATIC, stuff(0x22303a)({ at: pane[0] }));
   }
-  for (const z of [0.030, 0.165]) hull(block([0, 0.086, z], [0.0120, 0.016, 0.012]), STATIC, worn);
-  hull(block([0, 0.135, 0.100], [0.0100, 0.009, 0.0100]), STATIC, scope);
+  for (const z of [0.036, 0.142]) box([0.0700, z], [0.0100, 0.0130, 0.0090], worn);
+  box([0.1010, 0.092], [0.0085, 0.0070, 0.0085], scope);
   // Rag bound round the fore-end.
-  loft([cut(0.290, 0.0265, -0.015, 0.069, 0.013), cut(0.348, 0.0250, -0.010, 0.068, 0.013)], STATIC, wrap);
-  guard(0.022, 0.098, -0.020, 0.038, metal);
+  loft([cut(0.316, 0.0215, -0.001, 0.0610, 0.010), cut(0.366, 0.0205, 0.003, 0.0610, 0.010)], STATIC, wrap);
+  box([-0.0085, 0.136], [0.0110, 0.0030, 0.0360], metal);
+  guard([[0.030, -0.006], [0.035, -0.026], [0.046, -0.034], [0.078, -0.033], [0.095, -0.006]], [0.062, -0.008], metal);
 }
 
 function submachineGun() {
-  const metal = stuff(0x4d5250, { shift: 0.13, dirt: 0x7c7c76, soiled: () => 0.08 }), worn = stuff(0x8b8c86, { shift: 0.12 }), dark = stuff(0x2f3132), grip = stuff(0x553a2d, { shift: 0.14 }), black = hollow();
-  loft([cut(-0.088, 0.0190, 0.044, 0.096, 0.008), cut(-0.078, 0.0235, 0.036, 0.104, 0.010), cut(0.186, 0.0235, 0.036, 0.104, 0.010), cut(0.198, 0.0200, 0.042, 0.098, 0.010)], STATIC, edged(metal, worn));
-  hull(block([-0.0235, 0.078, 0.070], [0.0012, 0.012, 0.032]), STATIC, black);
+  const metal = stuff(0x4d5250, { shift: 0.13, dirt: 0x7c7c76, soiled: () => 0.08 }), worn = stuff(0x8b8c86, { shift: 0.12 }), dark = stuff(0x2f3132), grip = stuff(0x553a2d, { shift: 0.14 }), rod = stuff(0x45484a, { shift: 0.12 }), black = hollow();
+  loft([cut(-0.054, 0.0160, 0.032, 0.074, 0.007), cut(-0.046, 0.0195, 0.028, 0.078, 0.009), cut(0.194, 0.0195, 0.028, 0.078, 0.009), cut(0.202, 0.0170, 0.032, 0.074, 0.008)], STATIC, edged(metal, worn));
+  patch([0.0600, 0.132], [0.0085, 0.0270], 0.0195, black, true);
+  // What holds the trigger, under it.
+  slab([[-0.036, 0.034], [-0.030, 0.012], [0.094, 0.012], [0.104, 0.034]], 0.0150, dark, { bevel: 0.003 });
   // The barrel in its jacket, pierced, and a stub of it beyond.
-  loft([ring(0.192, 0.0225, 0.072), ring(0.318, 0.0225, 0.072), ring(0.326, 0.0185, 0.072)], STATIC, dark);
-  for (const z of [0.222, 0.254, 0.286]) {
-    hull(block([0, 0.072, z], [0.0218, 0.0055, 0.0095]), STATIC, black);
-    hull(block([0, 0.072, z], [0.0060, 0.0218, 0.0095]), STATIC, black);
+  loft([ring(0.198, 0.0185, 0.053), ring(0.310, 0.0185, 0.053), ring(0.318, 0.0150, 0.053)], STATIC, dark);
+  for (const z of [0.220, 0.250, 0.280]) {
+    patch([0.0530, z], [0.0046, 0.0085], 0.0171, black);
+    patch([0.0651, z + 0.015], [0.0032, 0.0085], (y) => 0.0242 - (y - 0.053), black);
   }
-  loft([ring(0.320, 0.0125, 0.072), ring(0.366, 0.0125, 0.072)], STATIC, worn);
-  bore(0.366, 0.008, 0.072);
-  slab([[-0.040, 0.040], [0.026, 0.040], [0.022, -0.010], [0.006, -0.088], [-0.054, -0.080], [-0.034, -0.010]], 0.0195, grip, { bevel: 0.006 });
-  loft([[0.038, 0.096, 0.148], [-0.010, 0.098, 0.146]].map(([y, a, b]) => level(y, 0.0195, a, b, 0.005)), STATIC, metal);
-  loft([[-0.008, 0.103, 0.141], [-0.182, 0.114, 0.152]].map(([y, a, b]) => level(y, 0.0145, a, b, 0.004)), STATIC, dark, { inside: worn });
-  guard(0.024, 0.094, 0.038, 0.040, metal);
-  // The stock: two rods and a plate, folded out.
-  for (const s of [-1, 1]) bar([[-0.070, 0.080, 0.0075, 0.0075, s * 0.0150], [-0.250, 0.066, 0.0075, 0.0075, s * 0.0150], [-0.262, 0.060, 0.0075, 0.0075, s * 0.0150]], worn, { sides: 4 });
-  slab([[-0.252, 0.088], [-0.274, 0.088], [-0.282, -0.028], [-0.262, -0.034], [-0.256, 0.010]], 0.0225, dark, { bevel: 0.004 });
-  hull(block([0, 0.112, -0.062], [0.010, 0.010, 0.009]), STATIC, dark);
-  hull(block([0, 0.110, 0.180], [0.006, 0.014, 0.008]), STATIC, dark);
-  hull(block([0.032, 0.086, 0.120], [0.012, 0.007, 0.008]), STATIC, worn);
+  loft([ring(0.312, 0.0095, 0.053), ring(0.346, 0.0095, 0.053)], STATIC, worn);
+  bore(0.346, 0.0060, 0.053);
+  slab([[-0.024, 0.016], [-0.020, 0.002], [-0.042, -0.066], [-0.038, -0.074], [-0.002, -0.078], [0.004, -0.068], [0.013, -0.030], [0.022, 0.016]], 0.0155, grip, { bevel: 0.005 });
+  // The magazine, straight, and its housing.
+  loft([[0.032, 0.100, 0.150], [-0.014, 0.103, 0.150]].map(([y, a, b]) => level(y, 0.0165, a, b, 0.004)), STATIC, metal);
+  loft([[-0.010, 0.108, 0.146], [-0.132, 0.114, 0.152], [-0.142, 0.111, 0.155]].map(([y, a, b]) => level(y, 0.0120, a, b, 0.003)), STATIC, [dark, worn]);
+  guard([[0.018, 0.012], [0.026, -0.010], [0.037, -0.018], [0.069, -0.017], [0.084, 0.014]], [0.048, 0.014], metal);
+  // The stock: a frame of steel rod and a plate, folded out.
+  bar([[-0.044, 0.064, 0.0060], [-0.288, 0.060, 0.0060]], rod, { sides: 4 });
+  bar([[-0.044, 0.038, 0.0060], [-0.120, 0.030, 0.0060], [-0.286, -0.026, 0.0060]], rod, { sides: 4 });
+  slab([[-0.280, 0.070], [-0.292, 0.070], [-0.300, 0.030], [-0.298, -0.036], [-0.284, -0.040], [-0.288, 0.030]], 0.0180, dark);
+  box([0.0850, -0.030], [0.0090, 0.0080, 0.0070], dark);
+  box([0.0840, 0.184], [0.0045, 0.0085, 0.0060], dark);
+  box([0.0660, 0.090], [0.0100, 0.0055, 0.0060], worn, 0.026);
 }
 
 function serviceRifle() {
   const metal = stuff(0x43474a, { shift: 0.13, dirt: 0x77776f, soiled: () => 0.08 }), worn = stuff(0x84857f, { shift: 0.12 }), dark = stuff(0x2d2f30), olive = stuff(0x5c6147, { shift: 0.13, dirt: 0x84806a, soiled: () => 0.12 }), rag = stuff(0x8d7d5f, { shift: 0.18 }), black = hollow();
-  loft([cut(-0.070, 0.0200, 0.034, 0.100, 0.009), cut(0.190, 0.0230, 0.034, 0.104, 0.009)], STATIC, edged(metal, worn));
-  hull(block([-0.0230, 0.080, 0.080], [0.0012, 0.011, 0.034]), STATIC, black);
+  // The receiver in two halves: the long upper, and the lower with the magazine's well.
+  loft([cut(-0.044, 0.0165, 0.034, 0.070, 0.007), cut(0.218, 0.0195, 0.032, 0.073, 0.008)], STATIC, edged(metal, worn));
+  slab([[-0.042, 0.038], [-0.034, 0.014], [0.086, 0.012], [0.091, -0.003], [0.172, 0.002], [0.186, 0.038]], 0.0170, metal);
+  patch([0.0560, 0.131], [0.0085, 0.0310], 0.0190, black, true);
   // The fore-end: six-sided and long, slots down it.
-  bar([[0.188, 0.070, 0.037, 0.033], [0.378, 0.070, 0.032, 0.028], [0.390, 0.070, 0.025, 0.022]], olive, { turn: 0 });
-  for (const z of [0.232, 0.276, 0.320]) hull(block([0, 0.0855, z], [0.0245, 0.0055, 0.013]), STATIC, black);
-  bar([[0.380, 0.072, 0.0150], [0.574, 0.072, 0.0140], [0.576, 0.072, 0.0205], [0.640, 0.072, 0.0205]], [metal, worn, dark], { inside: worn });
-  bore(0.640, 0.010, 0.072);
-  slab([[0.440, 0.066], [0.490, 0.066], [0.482, 0.100], [0.474, 0.134], [0.458, 0.134]], 0.0110, metal);
-  // The rail with its rear sight, the grip and the bent magazine.
-  loft([cut(-0.050, 0.0110, 0.100, 0.114, 0.003), cut(0.170, 0.0110, 0.100, 0.114, 0.003)], STATIC, dark);
-  slab([[-0.044, 0.110], [0.000, 0.110], [-0.006, 0.138], [-0.026, 0.138]], 0.0130, metal);
-  slab([[-0.044, 0.040], [0.026, 0.040], [0.020, -0.010], [0.002, -0.090], [-0.058, -0.080], [-0.036, -0.008]], 0.0190, olive, { bevel: 0.006 });
-  slab([[0.092, 0.040], [0.158, 0.040], [0.164, -0.040], [0.204, -0.144], [0.146, -0.168], [0.102, -0.050]], 0.0155, dark, { bevel: 0.004, edge: worn });
-  guard(0.024, 0.092, 0.038, 0.042, metal);
+  bar([[0.214, 0.052, 0.0285, 0.0240], [0.446, 0.052, 0.0265, 0.0220], [0.468, 0.052, 0.0195, 0.0170]], olive, { turn: 0 });
+  for (const z of [0.256, 0.300, 0.344, 0.388]) patch([0.0640, z], [0.0040, 0.0130], (y) => (1 - (y - 0.052) / (1.732 * 0.0277)) * 0.0234, black);
+  bar([[0.460, 0.052, 0.0098], [0.614, 0.052, 0.0094]], metal);
+  bar([[0.460, 0.0695, 0.0060], [0.496, 0.0695, 0.0060]], metal);
+  loft([ring(0.608, 0.0120, 0.052), ring(0.656, 0.0120, 0.052)], STATIC, dark, { inside: worn });
+  patch([0.052, 0.633], [0.0022, 0.0140], 0.0111, black);
+  bore(0.656, 0.0065, 0.052);
+  // The gas block, and the post of the front sight on it.
+  slab([[0.490, 0.040], [0.520, 0.040], [0.520, 0.062], [0.512, 0.077], [0.490, 0.077]], 0.0105, metal);
+  slab([[0.493, 0.076], [0.511, 0.076], [0.506, 0.098], [0.499, 0.098]], 0.0040, dark);
+  // The rail with its rear sight, the grip and the bent magazine: 68 mm from front to back, for a round of 57.
+  loft([cut(-0.034, 0.0095, 0.070, 0.079, 0.002), cut(0.206, 0.0095, 0.071, 0.080, 0.002)], STATIC, dark);
+  slab([[-0.026, 0.078], [0.008, 0.078], [0.002, 0.094], [-0.004, 0.100], [-0.018, 0.100]], 0.0100, metal);
+  slab([[-0.024, 0.018], [-0.020, 0.004], [-0.043, -0.066], [-0.040, -0.075], [-0.004, -0.080], [0.002, -0.070], [0.011, -0.030], [0.022, 0.016]], 0.0155, olive, { bevel: 0.005 });
+  const spine = [[0.131, 0.006]];
+  for (const lean of [5, 13, 21]) { const [z, y] = spine.at(-1), a = lean * Math.PI / 180; spine.push([z + Math.sin(a) * 0.057, y - Math.cos(a) * 0.057]); }
+  const side = (by) => spine.map(([z, y], i) => { const a = (1 + 8 * i) * Math.PI / 180; return [z + Math.cos(a) * by, y + Math.sin(a) * by]; });
+  slab([...side(-0.0340), ...side(0.0340).reverse()], 0.0125, dark, { bevel: 0.003, edge: worn });
+  // A rib pressed down its flanks.
+  const [fore, aft] = [side(0.0080), side(-0.0080)], rib = stuff(0x454949, { shift: 0.1 });
+  for (let i = 0; i + 1 < spine.length; i++) for (const s of [1, -1]) {
+    const face = [fore[i], aft[i], aft[i + 1], fore[i + 1]].map(([z, y]) => [s * 0.0133, y, z]);
+    facet(s < 0 ? face : face.reverse(), STATIC, rib({ at: face[0] }));
+  }
+  guard([[0.018, 0.012], [0.026, -0.012], [0.037, -0.020], [0.071, -0.019], [0.086, 0.012]], [0.048, 0.012], metal);
+  box([0.0600, 0.186], [0.0060, 0.0050, 0.0060], worn, -0.0240);
   // The stock, cloth bound on it for the cheek.
-  slab([[-0.062, 0.044], [-0.062, 0.096], [-0.150, 0.094], [-0.342, 0.090], [-0.350, -0.036], [-0.310, -0.040], [-0.180, 0.030]], 0.0195, olive, { bevel: 0.007 });
-  slab([[-0.338, 0.094], [-0.362, 0.090], [-0.368, -0.038], [-0.346, -0.044]], 0.0215, dark, { bevel: 0.004 });
-  loft([[-0.190, 0.022, 0.100], [-0.262, -0.018, 0.101]].map(([z, low, high]) => cut(z, 0.0245, low, high, 0.011)), STATIC, rag);
+  loft([cut(-0.040, 0.0150, 0.030, 0.068, 0.007), cut(-0.106, 0.0150, 0.024, 0.068, 0.007), cut(-0.124, 0.0165, 0.010, 0.069, 0.008), cut(-0.274, 0.0185, -0.045, 0.068, 0.008)], STATIC, olive);
+  loft([cut(-0.272, 0.0195, -0.047, 0.070, 0.007), cut(-0.290, 0.0195, -0.051, 0.068, 0.007)], STATIC, dark);
+  loft([cut(-0.136, 0.0195, 0.002, 0.072, 0.009), cut(-0.192, 0.0205, -0.019, 0.072, 0.009)], STATIC, rag);
 }
+
+/** A gun as `ARMS` has a thing, made larger by `GUN`, and its left hand's grip with it. */
+const gun = (build, { second, ...rest }) => ({ build: () => carry(build, STATIC, [0, 0, 0], [0, 0, 0], GUN), ...(second && { second: scale(second, GUN) }), ...rest });
 
 /** Every thing: `build` lays it down, `second` is the left hand's grip where it takes two, `side` turns it so that
     it shows its best side when it lies along z with its right side to whoever looks. `lean` is how far the right
@@ -378,12 +434,12 @@ const ARMS = {
   bat: { build: nailBat, second: [0, 0, -0.150] },
   spear: { build: spear, second: [0, 0, -0.420] },
   sledge: { build: sledge, second: [0, 0, -0.300] },
-  pistol: { build: pistol, lean: 78, slip: 0.043 },
-  revolver: { build: revolver, lean: 78, slip: 0.050 },
-  shotgun: { build: shotgun, second: [0, 0.014, 0.366], lean: 52 },
-  'hunting rifle': { build: huntingRifle, second: [0, 0.018, 0.240], lean: 52 },
-  'submachine gun': { build: submachineGun, second: [0, 0.072, 0.262], lean: 78, slip: 0.045 },
-  'service rifle': { build: serviceRifle, second: [0, 0.070, 0.290], lean: 78, slip: 0.045 },
+  pistol: gun(pistol, { lean: 76, slip: 0.040 }),
+  revolver: gun(revolver, { lean: 72, slip: 0.040 }),
+  shotgun: gun(shotgun, { second: [0, 0.016, 0.410], lean: 52 }),
+  'hunting rifle': gun(huntingRifle, { second: [0, 0.018, 0.235], lean: 52 }),
+  'submachine gun': gun(submachineGun, { second: [0, 0.053, 0.255], lean: 74, slip: 0.042 }),
+  'service rifle': gun(serviceRifle, { second: [0, 0.050, 0.315], lean: 74, slip: 0.042 }),
 };
 
 // --- The hold: hands put to things, and the arms bent to follow. ---
@@ -476,7 +532,7 @@ function holds() {
   return {
     'pistol, aimed': held('pistol', {
       clip: 'Pistol_Aim_Neutral', at: [-0.075, 1.435, 0.405], aim: [0, 0, 0], elbow: [-0.7, -1, 0],
-      left: { fingers: [-0.80, 0.25, 0.30], thumb: [0.2, 0.7, 0.6], shift: [0.010, -0.050, 0.045], off: 0.070, elbow: [0.5, -1, 0] },
+      left: { fingers: [-0.80, 0.25, 0.30], thumb: [0.2, 0.7, 0.6], shift: [0.010, -0.050, 0.035], off: 0.070, elbow: [0.5, -1, 0] },
     }),
     'shotgun, low': held('shotgun', {
       clip: 'Idle_Loop', bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] }, at: [-0.170, 1.135, 0.245], aim: [15, 60, 0], elbow: [-1, -0.2, -0.8],
@@ -495,8 +551,8 @@ function holds() {
       },
     },
     'rifle, at the shoulder': held('hunting rifle', {
-      clip: 'Idle_Loop', bends: bladed, at: [-0.095, 1.435, 0.290], aim: [0, 0, 0], elbow: [-1, -0.55, 0],
-      left: { fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], shift: [0, 0, 0.090], off: 0.074, far: 0.092, curl: [70, 60], elbow: [0.35, -1, 0] },
+      clip: 'Idle_Loop', bends: bladed, at: [-0.095, 1.472, 0.325], aim: [0, 0, 0], elbow: [-1, -0.55, 0],
+      left: { fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], shift: [0, 0, 0.050], off: 0.074, far: 0.092, curl: [70, 60], elbow: [0.35, -1, 0] },
     }),
   };
 }
@@ -506,7 +562,7 @@ const LEVEL = [0, 90, 0], HEAD_UP = [0, 90, 90], HEAD_DOWN = [0, 90, -90];
 const HUNG = {
   shovel: [-1.61, 1.42, HEAD_DOWN],
   'bow saw': [-1.36, 2.03, LEVEL], crowbar: [-1.14, 1.60, LEVEL], wrench: [-1.17, 1.21, LEVEL], hammer: [-1.27, 0.87, LEVEL], torch: [-0.83, 0.83, LEVEL],
-  'hunting rifle': [-0.27, 1.98, LEVEL], 'service rifle': [-0.20, 1.62, LEVEL], shotgun: [-0.23, 1.26, LEVEL], 'submachine gun': [-0.29, 0.87, LEVEL], pistol: [0.25, 0.87, LEVEL], revolver: [0.54, 0.87, LEVEL],
+  'hunting rifle': [-0.33, 1.98, LEVEL], 'service rifle': [-0.225, 1.62, LEVEL], shotgun: [-0.24, 1.26, LEVEL], 'submachine gun': [-0.255, 0.87, LEVEL], pistol: [0.238, 0.87, LEVEL], revolver: [0.514, 0.87, LEVEL],
   sledge: [0.74, 1.57, HEAD_UP], bat: [1.02, 1.49, HEAD_UP], 'fire axe': [1.32, 1.32, HEAD_UP], spear: [1.66, 1.30, HEAD_UP], machete: [0.88, 0.84, LEVEL],
 };
 /** A board of old painted planks on two posts, everything hung on it, its face toward +z. */
@@ -522,12 +578,19 @@ function rack() {
   }
   for (const x of [-1.40, 0, 1.40]) hull(block([x, 1.03, -0.085], [0.055, 1.35, 0.045]), STATIC, post);
   for (const x of [-1.40, 1.40]) hull(moved(block([0, 0, 0], [0.045, 0.85, 0.040]), [x, 0.45, -0.50], [32, 0, 0]), STATIC, post);
+  // Where a gun's pegs are, by its own measure.
+  const guns = { 'hunting rifle': [[-0.150, -0.065], [0.225, -0.004]], 'service rifle': [[-0.075, 0.027], [0.300, 0.028]], shotgun: [[-0.140, -0.062], [0.275, 0.009]], 'submachine gun': [[-0.085, 0.030], [0.265, 0.036]], pistol: [[-0.037, 0.010], [0.106, 0.014]], revolver: [[0.158, 0.038]] };
+  let own = false;
   for (const [name, [x, y, turn]] of Object.entries(HUNG)) {
     const { build, side } = ARMS[name];
+    // From the guns on each thing's shades are its own, so that a change to one leaves the others' alone.
+    own ||= name in guns;
+    if (own) seed(name);
     carry(() => carry(build, STATIC, [0, 0, 0], side), STATIC, [x, y, 0.040], turn);
   }
   // The pegs: under what lies level, and either side of what stands.
-  const level = { 'bow saw': [[0.10, 0.127], [0.40, 0.097]], crowbar: [[-0.12, -0.021], [0.24, -0.018]], wrench: [[-0.14, -0.024], [0.20, -0.040]], hammer: [[-0.09, -0.026], [0.13, -0.021]], torch: [[-0.10, -0.028], [0.08, -0.025]], 'hunting rifle': [[-0.09, -0.056], [0.36, -0.002]], 'service rifle': [[-0.16, 0.040], [0.34, 0.036]], shotgun: [[-0.08, -0.050], [0.24, 0.004]], 'submachine gun': [[-0.07, 0.036], [0.24, 0.048]], pistol: [[0.125, 0.026]], revolver: [[0.100, 0.036]], machete: [[-0.02, -0.030], [0.32, -0.046]] };
+  const level = { 'bow saw': [[0.10, 0.127], [0.40, 0.097]], crowbar: [[-0.12, -0.021], [0.24, -0.018]], wrench: [[-0.14, -0.024], [0.20, -0.040]], hammer: [[-0.09, -0.026], [0.13, -0.021]], torch: [[-0.10, -0.028], [0.08, -0.025]], machete: [[-0.02, -0.030], [0.32, -0.046]] };
+  for (const [name, pegs] of Object.entries(guns)) level[name] = pegs.map((at) => scale(at, GUN));
   for (const [name, pegs] of Object.entries(level)) for (const [z, y] of pegs) hull(block([HUNG[name][0] + z, HUNG[name][1] + y - 0.009, 0.030], [0.009, 0.009, 0.045]), STATIC, peg);
   for (const [name, up, out] of [['sledge', 0.399, 0.036], ['bat', 0.280, 0.038], ['fire axe', 0.396, 0.034], ['spear', 0.376, 0.030], ['shovel', 0.523, 0.040]]) for (const s of [-1, 1]) hull(block([HUNG[name][0] + s * out, HUNG[name][1] + up, 0.030], [0.009, 0.009, 0.045]), STATIC, peg);
   return finish({ height: -0.01, reach: 0.16 });
