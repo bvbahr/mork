@@ -71,7 +71,11 @@ The owner's spacing criterion stays, and a straight pack is held to it as a rout
 
 **The doubt is the door itself.** D-RKBGQLEFAYO4LGIZ found that the push can cancel the walk in a one-lane passage, and relaxes it for a hunter whose route goes there. A straight hunter has no route to say so. A course decided it: two ranks of four, at a 1 m door on the line of their goal. One alone passes well within the arrival bound of `sim/pack.rs`; of the eight none had passed after 400 ticks. So the door rule is in: a hunter that is stopped and pushed looks along the wall in front of it, and if a one-lane opening its body fits is within 1 m, it moves by its wish alone. That is inside the agreed zone, which reaches 2 m. Along an unbroken wall the push always stays.
 
-With the rule all eight pass, two at a time, in just under 10 s; a routed pack takes some 6 s. They come creeping along the wall, because a hunter that wishes straight at its goal has less and less sideways wish as it nears the door's line. `sim/pack.rs`'s bound was made for routes, which know no such slide, so a straight pack gets the time of it on top: `D / v · ln(d / w)`, with `D` from the wall to the goal, `v` the walk, `d` how far beside the lane the farthest starts and `w` the half width of the lane its middle fits. Whether a hunter that close to a door should step to it instead is a question of looks, for the owner when they have played it.
+**With the rule all eight pass, two at a time, but not in time:** the last arrive after 9.8 s, and the bound, which was agreed before the course ran, is 5.6 s. A routed pack takes some 6 s on its own course. They come creeping along the wall, because a hunter that wishes straight at its goal has less and less sideways wish as it nears the door's line.
+
+An allowance for that slide stood here for a while and is taken out. The lead set it after the pack had missed the bound and knowing about how long it took, so it proved nothing; reckoned from where the hunters really start it gives 8.4 s, which they miss as well.
+
+So the owner decides before the step merges: that a pack may take this long, or that a hunter this close to a door steps to it. Until then the test holds only that all eight get through.
 
 ### 5. Where each hunter stands
 One definition, used for counting here and to start bashing in the next slice.
@@ -130,7 +134,7 @@ Far hunters and mobs without a target are counted apart. It costs 16 B a mob and
 ## Criteria
 1. zombie_1 has no `navigation`. A server on the base set has no navigation tables, and its navigation figures are zero after a hunt with edits.
 2. Every course of section 2 ends as its row says, in both tiers, with no differences but section 3's.
-3. Eight straight hunters pass a door on their way within the arrival bound, the time of their slide in it (section 4), and meet the spacing criterion outside the zone and after the door.
+3. Eight straight hunters pass a door on their way within the arrival bound and meet the spacing criterion outside the zone and after the door. The bound is missed, 9.8 s against 5.6 (section 4): open with the owner.
 4. P256 with its burst holds the tick's CPU at 8 ms p99 on the reference machine and passes its checks; hunt32, hunt128 and R128 hold 8 ms.
 5. Every routing course passes unchanged.
 6. The owner has played the four demos.

@@ -33,7 +33,7 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/straight-walk, DESIGN-straight.md's step 3, in work: the horde's zombie without routes, which the owner plays before it merges.
+1. task/straight-walk, DESIGN-straight.md's step 3, in work: the horde's zombie without routes, which the owner plays before it merges. Its review said OPEN 6 (briefs/straight-walk-review-result.md on the shelf) and its fix round runs. Eight at a door miss the agreed time, 9.8 s against 5.6, and the owner decides on that before the merge.
 2. DESIGN-straight.md's step 5, then PLAN.md's step 9.
 The suite takes 151 s of 158 without task/straight-walk, so that one has 7 s for its tests. The cost of a crowd that slides far away (step 4) is read with the next world scenario.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
