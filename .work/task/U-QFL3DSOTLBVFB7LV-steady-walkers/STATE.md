@@ -28,6 +28,7 @@ Out: what the server tells and how often (D-PLHL4VJV6T22U665), predicting what a
 - The first criterion's bounds were set before any measurement: the legs walk at the told speed, so the body's own speed is what slides under them.
 - D-RCY6ZJRXVPRCO5TQ tried carrying the last velocity to the moment judged, eased as today: no better for close pursuers on a slow link, and farther off just after a turn or a stop. It did not look at how evenly a body moves, and since then close pursuers are told more often.
 - An overshoot is a matter of taste, so the owner judges it on the demo.
+- task/moving-zombie (not on main) builds on how a body moves between its words: its walk goes by the distance the body is drawn to have gone, a planted foot may wander 50 mm, under 0.3 m/s the figure blends into its idle, and a swing may start at any age. If what the pump hands the pose changes (place, speed or distance), mork-looks-1 checks the clips against it before this merges.
 
 ## Next
 - The coder measures how uneven a zombie told in turn is shown and how many of a horde that concerns, tries the ways to even it out, and reports before anything is chosen (shelf `briefs/steady-walkers.md`).
