@@ -251,7 +251,8 @@ pub fn write(table: &str, shots: Option<&str>) {
         }
         writeln!(out, "{}\t{:.0}\t{:.0}\t{yaw:.0}\t{text}", spot.name, here.at[0], here.at[1]).unwrap();
 
-        let from = eye(spot.road, spot.at);
+        // A few steps on from where one joins, so that the camera does not look out of one's own body.
+        let from = eye(spot.road, spot.road.at(here.along + if spot.ahead { 8.0 } else { -8.0 }));
         let mut to = eye(spot.road, spot.thing);
         if is_place {
             to[1] += 4.0;

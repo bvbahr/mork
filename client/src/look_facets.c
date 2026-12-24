@@ -365,6 +365,9 @@ static void take_planes(bool as_pushed)
     }
     for (uint32_t f = 0; f < ground.facet_count; f++) {
         Facet *facet = &ground.facets[f];
+        if (facet->road_area * 2 < facet->area) {
+            facet->road = 0;
+        }
         float length = sqrtf(facet->normal[0] * facet->normal[0] + facet->normal[1] * facet->normal[1]
                              + facet->normal[2] * facet->normal[2]);
         for (int i = 0; i < 3; i++) {
@@ -527,9 +530,6 @@ static void make_facets(void)
     take_land((int)ground.tune[TUNE_land][0]);
     for (uint32_t f = 0; f < ground.facet_count; f++) {
         Facet *facet = &ground.facets[f];
-        if (facet->road_area * 2 < facet->area) {
-            facet->road = 0;
-        }
         float own = unit(hashed((uint32_t)facet->key ^ hashed((uint32_t)(facet->key >> 32)))) - 0.5f;
         float x = facet->centre[0], z = facet->centre[2];
         float broad = 0.75f * facets_drift(x / 60 + ground.tune[TUNE_patch_at][0], z / 60 + 4) + 0.25f * facets_drift(x / 21, z / 21 + 31);

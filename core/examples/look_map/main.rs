@@ -149,6 +149,23 @@ fn main() {
         "spots" => spots::write(&rest[0], rest.get(1).map(String::as_str)),
         "ground" => checks::ground(&shared),
         "walk" => checks::walk(&shared),
+        // The top block of each column about a spot, a letter a block's id.
+        "probe" => {
+            let [x, z]: [i32; 2] = [0, 1].map(|i| rest[i].parse().expect("a voxel"));
+            let worldgen = shared.worldgen();
+            println!("{:?}", shared.names());
+            for dz in -10..=10 {
+                let row: String = (-24..=24)
+                    .map(|dx| {
+                        let (px, pz) = (x + dx, z + dz);
+                        let v = mork_core::world::coords::VoxelPos::new(px, look_map::surface(SEED, px, pz), pz);
+                        let id = u16::from(mork_core::world::worldgen::block_at(&worldgen, SEED, v));
+                        char::from_digit(u32::from(id), 36).unwrap_or('?')
+                    })
+                    .collect();
+                println!("{row}");
+            }
+        }
         other => panic!("spots, ground or walk, not {other}"),
     }
 }
