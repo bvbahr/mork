@@ -200,6 +200,67 @@ fn a_kind_let_through_is_promoted_within_its_reach() {
     assert_eq!(cells.outside(), 0, "read past the reach");
 }
 
+/// A riser of 0.5 m with a ceiling over it that begins where it does: the apex of the jump is too high to get in,
+/// and the height of the riser is not.
+#[test]
+fn a_jump_is_asked_from_each_layer_up_to_its_apex() {
+    let mut ground = ground_of([-1; 3], [1; 3], |[_, y, _]| -y);
+    cubes(&mut ground, [4, 0, -8], [8, 1, 8]);
+    cubes(&mut ground, [4, 5, -8], [8, 6, 8]);
+    let habitus = MorkHabitus { height: 1.8, jump_speed: 8.0, gravity: 24.0, ..player() };
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Box::new(Cells::new(LIMIT));
+    let state = ActorState {
+        position: position([2.0 - habitus.radius - 0.01, 0.0, 1.0]),
+        grounded: true,
+        ..ActorState::default()
+    };
+    let input = MoveInput { forward: 127, yaw: 16_384, ..MoveInput::neutral() };
+    assert!(jump_clears(&mut cells, &reach, &state, input, &ground, &mut ()));
+    let jumped = step_jumping(&mut cells, &reach, &state, input, &ground, &mut ());
+    assert!(!jumped.grounded && jumped.velocity[1] > 0.0, "{jumped:?}");
+    assert_eq!(cells.outside(), 0, "read past the reach");
+}
+
+/// The sweeps a jump's question made, and the faces that ended a leg.
+#[derive(Default)]
+struct Asked {
+    jump: u32,
+    ended: u32,
+}
+
+impl Watch for Asked {
+    fn swept(&mut self, why: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+        self.jump += u32::from(why == Purpose::Jump);
+    }
+
+    fn ended(&mut self, _: Face) {
+        self.ended += 1;
+    }
+}
+
+/// Up a gully under a roof with a millimetre and a half to spare, a leg's parts do not make its way.
+#[test]
+fn a_leg_that_ran_out_of_parts_is_nothing_to_jump_over() {
+    // The floor `x + |z − 2|` m and the roof `x + 4` m, in voxels.
+    let ground: Store = ground_of([-1; 3], [2; 3], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
+    let habitus = MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, ..kind("zombie_1") };
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Box::new(Cells::new(LIMIT));
+    let state = ActorState {
+        position: position([1.0, 1.50001, 2.0]),
+        velocity: [habitus.walk_speed, 0.0, 0.0],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let input = MoveInput { forward: 127, yaw: 16_384, ..MoveInput::neutral() };
+    let mut asked = Asked::default();
+    let next = step_jumping(&mut cells, &reach, &state, input, &ground, &mut asked);
+    let gone = metres(&next)[0] - 1.0;
+    assert!(gone > 0.05 && gone < habitus.walk_speed / 30.0 - 0.01, "the parts run out on the way: {gone}");
+    assert_eq!((asked.ended, asked.jump), (0, 0), "nothing stopped it, and no jump is asked about");
+}
+
 /// The sweeps a step made.
 #[derive(Default)]
 struct Sweeps(u32);

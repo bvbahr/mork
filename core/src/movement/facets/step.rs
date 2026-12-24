@@ -143,19 +143,34 @@ impl<'a, W: Watch> Walker<'a, W> {
         (ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state }, blocked)
     }
 
-    /// Whether a body at `from` whose walk was stopped along `blocked` gets further along one of those axes from as
-    /// high as a jump lifts it, or the roof lets it.
+    /// Whether a body at `from` whose walk was stopped along `blocked` gets further along one of those axes from
+    /// higher up. It asks as `jump_clears_step` does, from where each layer of voxels above the feet begins, lowest
+    /// first, and then from the apex of the jump or the roof under it, as a facet may let a body by only there.
     fn clears(&mut self, from: Aabb, way: [i32; 2], apex: i32, blocked: [bool; 2]) -> bool {
         if blocked == [false; 2] {
             return false;
         }
         self.back(At { body: from, rests: false });
         self.why = Purpose::Jump;
-        if self.go(Axis::Y, apex).moved == 0 {
-            return false;
+        let top = from.low[1] + apex;
+        let mut next = (from.low[1].div_euclid(VOXEL) + 1) * VOXEL;
+        loop {
+            let want = next.min(top) - self.body.low[1];
+            let up = self.go(Axis::Y, want).moved;
+            if up == 0 {
+                return false;
+            }
+            let lifted = self.at();
+            let through = [(Axis::X, way[0]), (Axis::Z, way[1])].map(|(axis, by)| self.go(axis, by).moved == by);
+            if (blocked[0] && through[0]) || (blocked[1] && through[1]) {
+                return true;
+            }
+            if up < want || next >= top {
+                return false;
+            }
+            self.back(lifted);
+            next += VOXEL;
         }
-        let through = [(Axis::X, way[0]), (Axis::Z, way[1])].map(|(axis, by)| self.go(axis, by).moved == by);
-        (blocked[0] && through[0]) || (blocked[1] && through[1])
     }
 
     fn go(&mut self, axis: Axis, by: i32) -> Sweep {
@@ -514,7 +529,8 @@ impl<'a, W: Watch> Walker<'a, W> {
                     (way[i] - found.moved, found.met)
                 };
                 left[i] = rest;
-                blocked[i] |= round == 0 && rest != 0;
+                // A leg that ran out of parts has way left that nothing stopped.
+                blocked[i] |= round == 0 && rest != 0 && met.is_some();
                 if rest != 0 {
                     match met {
                         Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => wall = Some(grows),
