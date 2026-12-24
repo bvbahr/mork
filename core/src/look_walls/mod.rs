@@ -12,6 +12,7 @@ pub(crate) const NAMES: [&str; MORK_LOOK_WALL_KINDS] = [
     "mork.look-walls:plaster",
     "mork.look-walls:soiled_plaster",
     "mork.look-walls:stone",
+    "mork.look-walls:soiled_stone",
     "mork.look-walls:brick",
     "mork.look-walls:timber",
     "mork.look-walls:concrete",

@@ -1115,15 +1115,17 @@ function buildings({ lit = false, only, walled } = {}) {
 }
 
 /** The cells the building `name` fills, as [at, the name of what fills it]: at is [i, j, k] in half metres from the
-    building's own origin. The lowest metre of plaster is the soiled foot's own block. */
+    building's own origin. A soiled foot is its own block: the lowest two metres of plaster, and of stone the course at
+    the ground and what lies under it. */
 function cellsOf(name) {
   stance(pose('Idle_Loop', 0));
   HOUSES[name]({ lit: false });
   return laid.map(([at, paint]) => {
     const made = NAMES.get(paint) ?? paint.made;
-    return [at, made === 'plaster' && at[1] < 4 ? 'soiled_plaster' : made];
+    return [at, at[1] < (FOOT[made] ?? -Infinity) ? `soiled_${made}` : made];
   });
 }
+const FOOT = { plaster: 4, stone: 1 };
 const NAMES = new Map([[plaster, 'plaster'], [stone, 'stone'], [brick, 'brick'], [timber, 'timber'], [concrete, 'concrete']]);
 
 export { buildings, cellsOf };
