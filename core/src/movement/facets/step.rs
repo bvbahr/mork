@@ -16,6 +16,8 @@ const PART: i32 = METRE / 16;
 const PROBE: i32 = METRE / 64;
 /// The most parts a leg is walked in: past them it ends where it is.
 const PARTS: usize = 64;
+/// A climb that gets less than this of a longer way ends the leg for this tick.
+const CRAWL: i32 = METRE / 1024;
 /// The most times a fall is turned.
 const TURNS: usize = 8;
 /// The units a slide's rounding may leave between a body and the face it lies on.
@@ -95,6 +97,9 @@ struct Walker<'a, W> {
     body: Aabb,
     /// The box lies against a face under it that bears it by itself, so no sweep has to ask.
     rests: bool,
+    /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the
+    /// step asks again there.
+    asked: Option<([i32; 3], bool)>,
 }
 
 impl<W: Watch> Walker<'_, W> {
@@ -245,12 +250,19 @@ impl<W: Watch> Walker<'_, W> {
         if self.rests {
             return true;
         }
+        if let Some((low, borne)) = self.asked
+            && low == self.body.low
+        {
+            return borne;
+        }
         let at = self.at();
         let fall = self.fall(PROBE);
         self.back(at);
         let squared = self.cells.limit.squared_tangent();
         // A body sinks by the squared sine of the slope it slides down, of the way it falls.
-        fall.touched && i64::from(fall.sank) * (65536 + squared) <= i64::from(PROBE) * squared
+        let borne = fall.touched && i64::from(fall.sank) * (65536 + squared) <= i64::from(PROBE) * squared;
+        self.asked = Some((self.body.low, borne));
+        borne
     }
 
     /// Keeps a walker on the ground after it went `moved` along `axis` from `before`: down by at most a part. Says how
@@ -364,7 +376,10 @@ impl<W: Watch> Walker<'_, W> {
                     Ok((along, off)) => {
                         left -= along;
                         *loose = off;
-                        continue;
+                        // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
+                        if along.abs() >= CRAWL || left == 0 || off {
+                            continue;
+                        }
                     }
                     Err(what) => stop = what.or(stop),
                 }
@@ -485,7 +500,7 @@ pub fn step(
     if !gather(cells, ground, chunk, &body, way, rise) {
         return stays;
     }
-    let mut walker = Walker { cells, watch, body, rests: false };
+    let mut walker = Walker { cells, watch, body, rests: false, asked: None };
     let walks = state.grounded && velocity[1] <= 0.0;
     // A body that rises does so first, or the slope it jumps from would stop it going along.
     if velocity[1] > 0.0 && walker.go(Axis::Y, rise).met.is_some() {
@@ -514,7 +529,7 @@ pub fn step(
 pub fn rests_on(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
     gather(cells, ground, position.chunk, &body, [0; 2], -PROBE)
-        && Walker { cells, watch: &mut (), body, rests: false }.borne()
+        && Walker { cells, watch: &mut (), body, rests: false, asked: None }.borne()
 }
 
 /// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
