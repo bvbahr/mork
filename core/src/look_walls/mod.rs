@@ -45,18 +45,18 @@ fn walls() -> Option<&'static Walls> {
 pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId> {
     let walls = walls()?;
     let [x, y, z] = [v.x - walls.low[0], v.y - walls.low[1], v.z - walls.low[2]];
-    let [w, h, d] = walls.size;
-    if !(0..w).contains(&x) || !(0..h).contains(&y) || !(0..d).contains(&z) {
+    let [width, height, depth] = walls.size;
+    if !(0..width).contains(&x) || !(0..height).contains(&y) || !(0..depth).contains(&z) {
         return None;
     }
-    let code = usize::from(walls.cells[usize::try_from((y * d + z) * w + x).ok()?] - b'0');
+    let code = usize::from(walls.cells[usize::try_from((y * depth + z) * width + x).ok()?] - b'0');
     worldgen.look_walls.get(code.checked_sub(1)?).copied().filter(|&id| id != AIR)
 }
 
 /// The highest y the building may put anything at in the column, if it stands over it.
 pub(crate) fn top(x: i32, z: i32) -> Option<i32> {
     let walls = walls()?;
-    let [w, h, d] = walls.size;
-    let over = (walls.low[0]..walls.low[0] + w).contains(&x) && (walls.low[2]..walls.low[2] + d).contains(&z);
-    over.then_some(walls.low[1] + h - 1)
+    let [width, height, depth] = walls.size;
+    let over = (walls.low[0]..walls.low[0] + width).contains(&x) && (walls.low[2]..walls.low[2] + depth).contains(&z);
+    over.then_some(walls.low[1] + height - 1)
 }

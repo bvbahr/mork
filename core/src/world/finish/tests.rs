@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::content::tests_support::{test_block, test_shared};
@@ -87,7 +87,7 @@ fn shapes([x, y, z]: Cell) -> MorkBlockId {
 #[test]
 fn all_faces_at_a_corner_give_it_one_place() {
     let quads = mesh(&volume(&shapes));
-    let mut places = HashMap::new();
+    let mut places = BTreeMap::new();
     for (quad, at, slide) in slid_corners(&quads) {
         let first = *places.entry(at).or_insert(slide);
         assert_eq!(slide, first, "corner {at:?} of {quad:?}");
@@ -144,7 +144,7 @@ fn no_corner_leaves_the_surface() {
 }
 
 /// Which faces are which: each block's side.
-fn sides(quads: &[Quad]) -> HashMap<(Cell, usize), Quad> {
+fn sides(quads: &[Quad]) -> BTreeMap<(Cell, usize), Quad> {
     quads
         .iter()
         .map(|&quad| {
@@ -256,7 +256,7 @@ fn corners_at_an_unevenly_lit_face_stay_put() {
             AIR
         }
     }));
-    let uneven: std::collections::HashSet<Cell> = quads
+    let uneven: BTreeSet<Cell> = quads
         .iter()
         .filter(|quad| (1..4).any(|k| quad.corner(k).light != quad.corner(0).light))
         .flat_map(|&quad| corners(quad))
@@ -274,7 +274,7 @@ fn corners_at_an_unevenly_lit_face_stay_put() {
 fn where_kinds_meet_a_corner_slides_as_little_as_the_stiffest() {
     let quads = mesh(&volume(&shapes));
     let brick = test_block("brick");
-    let stiff: std::collections::HashSet<Cell> =
+    let stiff: BTreeSet<Cell> =
         quads.iter().filter(|quad| quad.block() == brick).flat_map(|&quad| corners(quad)).collect();
     let most = |at_brick: bool| {
         slid_corners(&quads)
@@ -309,7 +309,7 @@ fn a_face_has_the_tone_and_dirt_of_its_panel_and_a_coarse_one_keeps_them() {
         assert_eq!(tone != 0, finished, "{quad:?}");
         assert!(finished || dirt == 0, "{quad:?}");
     }
-    let tones: std::collections::HashSet<(u8, u8)> = near.iter().map(|quad| quad.tone()).collect();
+    let tones: BTreeSet<(u8, u8)> = near.iter().map(|quad| quad.tone()).collect();
     assert!(tones.len() > 6, "{tones:?}");
     let mut coarse = Vec::with_capacity(MAX_QUADS);
     Mesher::new().mesh_coarse(&volume, 1, &mut coarse);
