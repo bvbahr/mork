@@ -99,8 +99,14 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 - **The swing:** the model has an attack clip, which today only a bench plays. The actor record already carries a player's last build as a kind and an age; a bash becomes a third kind there, so the record does not grow. Its age counts from the swing's start, and the hit's moment and the strike's length are the clip's own, so another model needs no code.
   - *Who sees it from its start:* a client is told of it in the tick it begins if the zombie is among the 16 it hears of every tick, or hunts its player from within `close_hunter_m` and the tick has room (D-PLHL4VJV6T22U665). Any other comes in its turn, up to half a second later, and may be shown from partway in or only as it hits. In a crowd of more than 16 that is so for a zombie which hunts someone else beside you. The warning is for the one it hunts. In the besieged R256 half of the others' swings were told by the middle of the wind-up and 6 to 11 in a hundred only at the hit; an early word on them would take some 2 kbit/s. It is left so while zombies hurt nobody, and asked again with their strike at a player.
 - **Cracks**, right after the first version (the owner's answer 5), three stages:
-  - A client is shown the 64 damaged blocks nearest its player. Every second tick a datagram gives up to 8 of them: at most 4 whose stage is new, the rest in turn. So all 64 come round in at most 1.1 s, however many are new. A client drops a crack it has not been told of for 4 s. Two lost rounds in a row leave 3.2 s between reports, so it outlives them.
-  - Each chunk's cracks come with the chunk's version after that tick's edits. A client takes them only if it holds that very version; otherwise it waits for the next round. An edit of a voxel drops its crack at once. So a late datagram never cracks a new block.
+  - *The stage* goes by thirds of the durability. It is kept from the hit, since the block may later stand where the sim holds no ground while a player still sees it.
+  - *Which:* a client is shown the 64 damaged blocks nearest its player. Every second tick a datagram gives up to 8 of them. Four places are kept for those told before, or a steady flow of new stages would starve them, and what is left over goes to whoever waits. So a crack is told again within 32 ticks, and the last of 64 new ones comes 37 ticks after its hit at the latest.
+  - *How long:* a client drops a crack it has not been told of for 120 ticks, 4 s at the shipped rate. That outlives two lost rounds. It is counted in ticks because the rounds are.
+  - *Never on a new block:* each chunk's cracks come with the chunk's version after that tick's edits, and a client takes them only for a chunk it knows to be whole at that very version. An edit of a voxel drops its crack at once, and so does the repair of its chunk.
+  - *Which budget pays:* the digests. They give up the bytes that a tick's cracks take, so the two together never send more than a full batch of digests. The price is that a lost edit in a chunk where nothing else happens is found some 20 s later, while there are cracks.
+  - *How they are drawn:* a chunk with cracks is drawn by the terrain's own shader built once more with cracks on, in place of the plain one. A second layer over the wall would have to be pulled forward, and would then paint over ladders and over zombies close to it. They are judged inside terrain's 7 ms.
+  - *Accepted:* coarse far faces show none, since one spans several blocks. With 64 or more damaged blocks near, a healed one keeps its place for up to 120 ticks. The picture runs a few frames behind what the client knows, so a crack may go just before its block does, or show for those frames on a block that has just been replaced.
+  - The whole plan, with its tests and runs: the shelf's `briefs/cracks-plan.md`, reviewed twice.
 - **Prediction:** none. A client never guesses a hit, a crack or a break.
 
 ## What it costs
@@ -113,9 +119,9 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 |---|---|---|
 | One break a tick, its column's top changed | 15 + 16 + 14 = 45 B, 10.8 kbit/s | 24.7 kbit/s |
 | Four a tick in four columns, at the cap | 15 + 4 × 30 = 135 B, 32.4 kbit/s | 46.3 kbit/s |
-| Cracks, 8 in 8 chunks, 15 a second | about 15 + 8 × 11 = 103 B, 12.4 kbit/s | 19.3 kbit/s |
+| Cracks, 8 in 8 chunks, 15 a second | at most 93 B, taken from the digests | 0.4 kbit/s more, 7 if it never shares a packet |
 
-Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet. R256 has not been measured, so whether that fits in 500 is unknown.
+Together some 25 to 32 kbit/s at a brick wall and 47 to 53 at the cap, if nothing shares a packet.
 
 **Memory:** 2,048 places at 72 B, the index by voxel among them, 144 KiB. **Edited chunks:** every chunk a horde breaks into is stored whole for good, out of 1,024 for the world. The runs count them.
 
@@ -141,7 +147,7 @@ Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet
 - *Start:* the judged ticks begin once every client has had such swings at that rate over a fifth's length. The horde reaches some players well after others, and two runs were void for a player it had not reached yet. Starting later is the harder judgement: the download was lowest in the first two fifths.
 - *Warned in time:* on no tick does a client's word of a close hunter's swing wait while the tick has room for it. The server keeps, for each client and tick recorded, what was left waiting and whether there was room, by what it ranked the actors by on that tick. Judging it from what the clients heard did not do: a swing never told is not heard of, and whom a hunter hunted, and from where, had to be guessed between two words. Reported: how long the words waited where there was no room.
 - *Not B256's floors.* They were first taken over as they stood, and two runs missed them (about 95 blocked, a break in 0.29 to 0.38 of the ticks) while the download stayed under 431 kbit/s. They are floors on the tick's work. A horde about one place comes together at the middle of each side, so fewer of it reach the wall than at four sites, and that is the game's siege, not a fault of the run. Blocked hunters, hits and breaks are reported.
-- *The worst it could be,* reported for each fifth and not judged: over all clients, the most that anything but actors took, with actors at the whole of their budget in every tick, and with zombies breaking blocks at the server's cap in every tick, whatever the walls are of. It is some 480 by the runs so far, and cracks would add 19. The owner is told how near it is.
+- *The worst it could be,* reported for each fifth and not judged: over all clients, the most that anything but actors took, with actors at the whole of their budget in every tick, and with zombies breaking blocks at the server's cap in every tick, whatever the walls are of. It is some 482 by the runs so far, and cracks should leave it at 482 to 489. The owner is told how near it is.
 
 ## Criteria
 In STATE.md, as the owner gave them. Both runs of the fourth are taken on the reference machine's performance governor.
@@ -154,7 +160,7 @@ Each one merges and leaves the game playable.
 3. **Swings** (0.4). The wire and the client. **The besieged R256 runs on the candidate, with client traffic, before it merges.** The owner tunes the numbers here.
 4. **Above and below** (0.5).
 5. **The gate** (0.4). B256 again and the besieged R256, with steps 1 to 4 in. The first version is whole here.
-6. **Cracks** (0.7), right after. The besieged R256 again, with cracks on, before the merge.
+6. **Cracks** (0.7), right after, in two parts: how they are told and held, then how they are drawn. B256 and the besieged R256 again, with cracks on, before the first part merges; the GPU's runs before the second. The owner judges the look.
 
 3.7 in all, 3.0 to the first version (estimates).
 
