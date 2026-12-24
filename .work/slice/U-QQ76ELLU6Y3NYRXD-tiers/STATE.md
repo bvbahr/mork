@@ -193,6 +193,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] decision: what bears a climber and a flier when the full tier takes a mob back (step 8b)
 - [x] backlog: a hunter far above or below its player leaves the sim's reach and holds its target unstepped → gone with 8c: the reduced tier walks it on and lets a target go unseen for too long
 - [ ] learning: a test arena's ground laid voxel by voxel costs 2 s a test, which no gate of a unit shows and the measured suite does
+- [ ] backlog: no test fails when a far mob's way is not asked for support where a piece of it crosses a chunk's edge (`rests_on` in `server/src/sim/reduced/walk.rs`; found while task/walk-test-ground put faults in)
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
      - [ ] decision: …   → record decision
      - [ ] learning: …   → record learning
