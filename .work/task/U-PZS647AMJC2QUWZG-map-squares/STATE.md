@@ -32,16 +32,16 @@ Out:
 ## Context & constraints
 - The owner asked on 2026-12-24, in session, to drive "the map stuff in addition to the general looks". The slice's plan had nothing start before a body can move on facets. This part does not depend on how a body moves.
 - DESIGN-map.md of slice/faceted-ground is what is built. Its rules came from the owner's answers (sheet map-design) and from a sketch, which is kept on proto/map-layout and never merged. The sketch says the rules most exactly, but it checks no content, picks kinds by their position, and overflowed far out in its first form.
-- What is most likely wrong: the worst square. It is estimated at about a second on the build host, and the pace allows a third.
+- What is most likely wrong: the worst square's time. Its work is bounded in DESIGN.md, and no time is measured. For eight to join within the patience it has to fit into 100 ms on the reference machine, a third of what the pace allowed before.
 - Bit-exact on every platform (D-276Z5EFVMZJ73CIW), nothing allocated after start (D-PSG42SGCEEZ762OS), and no game's word in the core (D-3POLEMZNRYHNLS6C).
 - It stays on a branch of its own until the slice lands, after the first version of bashing. Main's own generator is not touched.
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-A design of the bound and of the two ways to make the worst square smaller (the slice's PLAN.md, point 3), then its review, then code.
+The review of DESIGN.md, and DESIGN-map.md mended where it differs. Then step 2 of PLAN.md. Open and first in step 3: the proof that a bank ends within 64 m of its corridor.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Bound: written in DESIGN.md, some 250 000 lands and 19 800 bytes at most. One part of the shape rests on an open proof (a bank's end). No test counts it yet.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -50,3 +50,4 @@ A design of the bound and of the two ways to make the worst square smaller (the 
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] decision: a square's work is held by three rules (hexagon and 64 m, ties broken, 500 m of tunnel a link), and why no shared store of roads
