@@ -191,7 +191,7 @@ One missed and they come out again, with a row in DESIGN.md's table. Nothing is 
 **The mark "none holds a body fast" is missed as it was written, and is changed knowing the result** (the parent, 2026-12-24). Asked from where a body ends, the pairs find two that no heading leads away from, one of each step's. Drawn from the patches' files, both stand in pits two voxels by two that the strewn acts dug, a body 0.7 m wide in a hole of 1 m. The mark was meant for a body that the step wedges where a way out is open, and its words do not say so. The drawing is of the voxels' middles, which shows a ring and does not prove the body shut in (`/opt/coding/share/mork/facet-body/step3b-fixes-check.md`). So neither the drawing nor my word decides it, but this, written before it is built:
 
 - *The tool leads a box out.* It starts at the body's end, a little smaller than the body on every side by the grid's step, and goes over a grid of 1/64 m. At every point it drops to the floor, and to the next one it may rise by what the limit's slope allows in that way and no more. Every place it reaches is asked with the ground's own overlap test and not with the step.
-- *Shut in* is a body whose box gets nowhere half a metre away. As the box is smaller than the body, no way of the body's is missed. That is the ground's doing and is counted by itself.
+- *Shut in* is a body whose box gets nowhere half a metre away. That is the ground's doing and is counted by itself. The box can miss a way all the same: it may drop into a slot that the body spans, and a body crosses a narrow lip within one part that the box may not rise over. So the other step is asked from each such end too, and an end that it gets away from is told as in doubt and looked at.
 - *Held fast* is a body whose box gets out where the body does not. One of the new step's stops step 3b, these two included.
 - *The tool is shown to tell them apart* on a body in a pit, on one beside an open way that only a box a little smaller finds, and on one on open ground.
 
@@ -204,6 +204,11 @@ That the new step comes to a pit which today's passes by is no fault. The two pa
 - *Until then* criterion 1 is open for falls, and STATE.md says so.
 
 **Two faults that only the long run meets come before the reference run** (the parent, 2026-12-24). On seeds 71 and 73 a body left alone under a low roof never comes to stand, and one on calm ground stands with no facet past the limit told. Both are there before the review's mending too. The seeds of the earlier long runs had met neither. Each is traced first: to the commit it came in with, and to whether the step or the test's question is wrong. One that an existing rule should have covered is mended with a test of its own. One that asks for a new rule comes back to the parent, as a rule added late is what step 3b was cut down for.
+
+*Traced (STATE.md), and decided before the reference run:*
+
+- *The body that never comes to stand* is the step's fault and older than step 3b. Its fall is turned along two steep faces whose line is all but level, while what it lies on falls away at the limit. So each tick begins again from rest, without footing, for up to 5.6 s in the longer of the two. **It goes to step 4** with the low gap. Both are the one question of how a fall is turned, step 4 has to answer it, and two rules made apart for it would be tried against each other. Until then criterion 1 is open for this too, and seeds 71 and 73 stay its test. What the rule costs is not in the reference run, and the owner is told so.
+- *The stop on calm ground* is the test's question. The body stands under 1 mm before a facet of 53 degrees, and the test looks 2 units round it. A climb that tries nothing shorter than an eighth of its first length may stop that far before what refuses it, as the pairs already ask. The test gets the pairs' distance, 6.6 mm, knowing the result. It has to stay red on each of the climb's named faults that it was red on before.
 
 **The cost goes to the owner,** with the reference run of the reviewed step and its three stand-ins, as written above. What will be offered, written before that run:
 
