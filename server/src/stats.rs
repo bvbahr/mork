@@ -158,6 +158,71 @@ pub struct SpacingStats {
     pub spared: u64,
 }
 
+/// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
+/// fits, in the order they are listed; the others are counted apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MobState {
+    /// Not on the ground.
+    InAir,
+    /// At its place across, and more than its step height above or below it.
+    UnderOrOver,
+    /// Within reach of the remembered place of a player in sight, with no obstruction.
+    AtPlayer,
+    /// At the place it last saw or heard one it no longer sees.
+    AtEmptyPlace,
+    /// Getting nowhere, with an obstruction.
+    Blocked,
+    /// Getting nowhere, with none.
+    HeldByPack,
+    OnItsWay,
+    /// A hunter of the reduced tier.
+    Far,
+    WithoutTarget,
+}
+
+impl MobState {
+    pub const ALL: [Self; 9] = [
+        Self::InAir,
+        Self::UnderOrOver,
+        Self::AtPlayer,
+        Self::AtEmptyPlace,
+        Self::Blocked,
+        Self::HeldByPack,
+        Self::OnItsWay,
+        Self::Far,
+        Self::WithoutTarget,
+    ];
+
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::InAir => "in_air",
+            Self::UnderOrOver => "under_or_over",
+            Self::AtPlayer => "at_player",
+            Self::AtEmptyPlace => "at_empty_place",
+            Self::Blocked => "blocked",
+            Self::HeldByPack => "held_by_pack",
+            Self::OnItsWay => "on_its_way",
+            Self::Far => "far",
+            Self::WithoutTarget => "without_target",
+        }
+    }
+}
+
+/// Mob-ticks by state, counted since the server started: every mob of a tick is in one, so the states of a span of
+/// ticks add up to the mobs of each.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MobStates([u64; MobState::ALL.len()]);
+
+impl MobStates {
+    pub const fn of(&self, state: MobState) -> u64 {
+        self.0[state as usize]
+    }
+
+    pub(crate) fn count(&mut self, state: MobState) {
+        self.0[state as usize] += 1;
+    }
+}
+
 /// What the connections that have ended carried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EndedTraffic {
@@ -307,6 +372,8 @@ pub struct ServerStats {
     pub nav: NavStats,
     /// What the pack's push did, as of the last tick.
     pub spacing: SpacingStats,
+    /// Where the mobs have stood.
+    pub mob_states: MobStates,
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
@@ -441,6 +508,11 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
+        write!(f, "mob ticks by state:")?;
+        for state in MobState::ALL {
+            write!(f, " {} {}", state.name(), self.mob_states.of(state))?;
+        }
+        writeln!(f)?;
         writeln!(
             f,
             "told: client ticks {} parts {}; actors in interest {} told {} untold {} (exhausted {}) shed {} repeated {}",
@@ -528,8 +600,8 @@ pub(crate) struct Counters {
     noises_heard: AtomicU64,
     targets_reacquired_by_hearing: AtomicU64,
     mobs_woken_by_hearing: AtomicU64,
-    /// Under one lock, so that a snapshot's two are of one tick.
-    pursuit: Mutex<(NavStats, SpacingStats)>,
+    /// Under one lock, so that a snapshot's three are of one tick.
+    pursuit: Mutex<(NavStats, SpacingStats, MobStates)>,
     /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
     /// written only under it.
     recording: AtomicU64,
@@ -814,10 +886,10 @@ impl Counters {
         self.hunt_word.store(word.pack(), Relaxed);
     }
 
-    /// Publishes what navigation and the pack's push have done as of this tick's end, both at once: a reader bounds
-    /// the one's counts by the other's tick.
-    pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats) {
-        *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing);
+    /// Publishes what navigation and the pack's push have done and where the mobs have stood, as of this tick's end,
+    /// all at once: a reader bounds the one's counts by another's tick.
+    pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats, mob_states: MobStates) {
+        *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing, mob_states);
     }
 
     /// Counters with `log`'s room for the stages of ticks.
@@ -1015,7 +1087,7 @@ impl Counters {
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        let (nav, spacing) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let (nav, spacing, mob_states) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
         ServerStats {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
@@ -1061,6 +1133,7 @@ impl Counters {
             mobs_woken_by_hearing: self.mobs_woken_by_hearing.load(Relaxed),
             nav,
             spacing,
+            mob_states,
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,

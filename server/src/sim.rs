@@ -23,7 +23,7 @@ use mork_core::content::{
 };
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
-    step_seconds, stepping_mode,
+    step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -61,15 +61,15 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, SightMark,
-    Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample,
+    SightMark, Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::SpacingTable;
 use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
-use crate::stats::{ActorsTold, HuntWord, NavStats};
+use crate::stats::{ActorsTold, HuntWord, MobState, MobStates, NavStats};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -526,6 +526,8 @@ pub(crate) struct Sim {
     noises: Noises,
     hunt_ticks: u32,
     perception_lights: u32,
+    /// Where the mobs have stood, a mob-tick each.
+    states: MobStates,
     completed: TickHistory,
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
@@ -610,6 +612,7 @@ impl Sim {
             tape: SenseTape::default(),
             hunt_ticks: 0,
             perception_lights: 0,
+            states: MobStates::default(),
             completed: TickHistory::new(),
             characters: Characters::new(
                 content.capacity.characters as usize,
@@ -868,12 +871,12 @@ impl Sim {
         self.laps.skip();
     }
 
-    /// Publishes what navigation and the pack's push did: one snapshot of both a tick, after the mobs have stepped,
-    /// mobs or none. The one this sim has no table for is all zero.
+    /// Publishes what navigation and the pack's push did and where the mobs have stood: one snapshot of the three a
+    /// tick, after the mobs have stepped, mobs or none. The one this sim has no table for is all zero.
     fn publish_pursuit(&self, shared: &Shared) {
         let nav = self.navigation.as_ref().map(Routes::stats).unwrap_or_default();
         let spacing = self.spacing.as_ref().map(SpacingTable::stats).unwrap_or_default();
-        shared.stats.publish_pursuit(nav, spacing);
+        shared.stats.publish_pursuit(nav, spacing, self.states);
     }
 
     /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
@@ -894,9 +897,8 @@ impl Sim {
                 && let Some(mob) = self.mobs.get(handle)
             {
                 looking |= mob.sight.is_some();
-                if mob.tier == Tier::Full {
-                    self.step_mob(handle, shared, tick);
-                }
+                let stepped = (mob.tier == Tier::Full).then(|| self.step_mob(handle, shared, tick)).flatten();
+                self.count_state(handle, stepped);
             }
         }
         if looking {
@@ -915,6 +917,8 @@ impl Sim {
                 && self.mobs.get(mob).is_some_and(|mob| mob.tier != Tier::Full)
             {
                 self.walk_reduced(mob);
+                // A change of tier, either way, starts its sample anew.
+                *self.mobs.sample_mut(mob) = Sample::NONE;
             }
         }
         shared.stats.reduced_walked(self.reduced.take_walked_mm());
@@ -1055,12 +1059,12 @@ impl Sim {
         inside
     }
 
-    fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
-        let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
-        let Some(&Actor { kind, mut state, .. }) = self.actors.get(handle) else { return };
+    /// The full tier's tick of the mob `handle`; its state where it ends the tick holding a target.
+    fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) -> Option<MobState> {
+        let mob_copy = self.mobs.get(handle).copied()?;
+        let &Actor { kind, mut state, .. } = self.actors.get(handle)?;
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
-        let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose();
-        let Ok(viewer) = viewer else { return };
+        let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose().ok()?;
         let held = self.held_by_a_block(handle, habitus, &mut state);
         self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
@@ -1142,26 +1146,58 @@ impl Sim {
         };
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
-        let chasing = hunt.is_some_and(|hunt| hunt.target.is_some());
+        let target = hunt.and_then(|hunt| hunt.target);
+        let chasing = target.is_some();
         if chasing {
             shared.stats.mob_hunting();
-            if let Some(spacing) = self.spacing.as_mut() {
-                let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
-                intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
-            }
-        }
-        if chasing
-            && intent.forward > 0
-            && jump_clears_step(habitus, self.step_seconds, &state, intent, &self.residency)
-        {
-            intent.jump = true;
+            intent = self.pursuing(handle, kind, habitus, &state, intent);
         }
         let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
+        self.keep_step(handle, stepped, chasing);
+        let target = target?;
+        let stepped = Stepped {
+            habitus,
+            hunt: shared.options.hunt_table.of(kind).expect("a mob with a target hunts"),
+            // A hunter walks: nothing asks a mob to fly, and it grabs no ladder.
+            tried: walking(habitus, self.step_seconds, &state, intent),
+            after: stepped,
+            intent,
+            place: target.last_seen,
+            in_sight: senses.seen.is_some(),
+            new_target: mob_copy.target().is_none_or(|held| held.handle != target.handle),
+            held,
+        };
+        Some(self.hunter_state(handle, &stepped, tick_hz))
+    }
+
+    /// What a pursuer's `wish` comes to: with the push of its pack on it where its kind is spaced, and a jump where
+    /// one clears the step ahead.
+    fn pursuing(
+        &mut self,
+        handle: ActorHandle,
+        kind: u8,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        wish: MoveInput,
+    ) -> MoveInput {
+        let mut intent = wish;
+        if let Some(spacing) = self.spacing.as_mut() {
+            let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
+            intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
+        }
+        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, intent, &self.residency) {
+            intent.jump = true;
+        }
+        intent
+    }
+
+    /// Keeps what a step left of the mob `handle`, and tells the wander of one that is not chasing where it got to.
+    fn keep_step(&mut self, handle: ActorHandle, state: ActorState, chasing: bool) {
         if !chasing && let Some(ref mut wander) = self.mobs.get_mut(handle).expect("mob exists").wander {
-            wander.after_step(&stepped.position);
+            wander.after_step(&state.position);
         }
         if let Some(actor) = self.actors.get_mut(handle) {
-            actor.state = stepped;
+            actor.state = state;
             actor.chasing = chasing;
         }
     }
@@ -2381,6 +2417,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 
 mod reduced;
 use reduced::Reduced;
+
+mod states;
+use states::Stepped;
 
 #[cfg(test)]
 mod doorway;

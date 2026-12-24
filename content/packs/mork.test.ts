@@ -61,7 +61,7 @@ const pursuer = {
     fly_through: null,
   },
   sight: { range_m: 12.0, field_of_view_deg: 120.0 },
-  hunt: { give_up_s: 5.0 },
+  hunt: { give_up_s: 5.0, stuck_m: 0.15, stuck_s: 0.5 },
 };
 
 const navigation = {
@@ -140,7 +140,7 @@ export default {
           fly_through: null,
         },
         sight: { range_m: 12.0, field_of_view_deg: 360.0 },
-        hunt: { give_up_s: 2.0 },
+        hunt: { give_up_s: 2.0, stuck_m: 0.15, stuck_s: 0.5 },
       },
       // The navigator with no hearing, the control of the courses that hear.
       deaf_navigator: { model: 'skelly.bestiary/shambler', ...pursuer, spacing, navigation },

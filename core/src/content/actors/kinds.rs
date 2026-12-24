@@ -321,6 +321,17 @@ impl ActorsContent {
         })
     }
 
+    /// The number of the one kind that has `hunt`, `hearing` and `sight` over less than the whole circle but no
+    /// `navigation`, the scenarios' hunter that walks straight; as `hunting_kind` for a content with none or several.
+    pub fn straight_kind(&self) -> Result<u8, Vec<&str>> {
+        self.the_kind(|kind| {
+            kind.hunt.is_some()
+                && kind.navigation.is_none()
+                && kind.hearing.is_some()
+                && kind.sight.is_some_and(|sight| sight.field_of_view_deg < 360.0)
+        })
+    }
+
     /// The number of the one kind that has `sight` over the whole circle and `hunt` but no `navigation`: the control
     /// whose every tick takes every player in range into its sight, as `hunting_kind` for a content with none or
     /// several.
