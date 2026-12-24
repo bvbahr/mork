@@ -234,17 +234,22 @@ On strewn rough ground both are past the stop with nothing standing in. **Step 4
 - *Parts of 1/8 m* save nothing on the step as built. With the climb's shortest length kept a step's p99 goes from 81, 81, 81 and 77 sweeps to 96, 99, 100 and 95. With that length doubled it is 83, 81, 80 and 74, and the player stands for good 72 times and not 50. So they were not timed.
 - *Smoother ground* saves at most a sixth, by the calm patches beside the rough ones.
 
-*What is recommended instead,* **chosen knowing the result:** 50 µs for a player's step and 500 for a replay, at p99, with step 4's work in it and nothing standing in. They come from what the game has and not from the run:
-- *The client:* its main thread has 8 ms a frame and no system may take more than 3 (D-CBCY4M2MH23FPM7A). It uses at most 1.84 (run 20261223T191428Z-scenarios). 500 µs are a sixteenth of the 8.
+*What is recommended instead,* **chosen knowing the result:** 50 µs for a player's step and 500 for a replay of 12, at p99, with step 4's work in it and nothing standing in. They are shares of what the game has to give, and no budget asks for these and no others:
+- *The client:* its main thread has 8 ms a frame at p99, and no system may take more than 3 in any frame (D-CBCY4M2MH23FPM7A). It uses at most 1.84 at p99 (run 20261223T191428Z-scenarios). 500 µs are a sixteenth of the 8. A pump replays once, however many words it merged.
 - *The server:* eight players at 50 µs are 0.4 ms of the tick's 8.
-- *What is left for step 4* is some 14 µs of a step and 134 of a replay, less what today's stand-in already takes of them. A fall's turn that asks whether the whole body fits has to fit in there too.
+- *What is left for step 4* is 17.5 µs of a step and 165 of a replay over the run with nothing standing in, and 13.6 and 134 beyond today's stand-in. Whether the real step up and a fall's turn that asks for the whole body fit in there is not known.
 - *There is no second margin.* Over either, the task stops and the owner is asked again.
 
-*The siege* stands at 5.06 ms of 8 (slice/bashing). With the hunters' 0.88 and eight players' 0.27 on top it comes to some 6.2, added and not measured. It is measured before any of this comes to main.
-
-*The gully's cap* then keeps a step under 50 µs and not 30.
+*What has to be shown beside these two, and stops as they do:*
+- *A long replay under 3 ms.* Twelve is a sample. The base content lets an input lead by 15 ticks, silence of the server adds to that, and the ring takes 512. At a step's p99 on strewn rough ground, 3 ms are some 83 steps, not three seconds. DESIGN.md promised replays of the most that content allows and the bench has none, so step 4's first run gets them. If they are over, a replay gets a longest length, past which the client shows the server's word.
+- *The gully's cap.* It keeps a step under 50 µs there and not 30. At 0.575 µs a sweep, the dearest of this run's by the rule of step 3, that is some 87 sweeps, and ordinary ground goes to 220. By that rule the cap is then the smallest that ordinary ground does not reach, so a step in the gully stays dearer than 50. What it costs, and that no ordinary walk is cut short, is shown before step 4 ends. In the run as it is, 256 hunters in the gully take 80 ms.
+- *The whole on one machine,* before any of this comes to main (slice/faceted-ground): the siege (5.06 ms today, some 6.2 with the hunters' 0.88 and eight players' 0.27 added), the pursuit beside edits (5.57, some 6.7), and a client that plays on the machine that hosts eight. The sums foretell no p99.
 
 *A replay only where the server disagrees* would take most replays away and leave the dearest as it is. It belongs to the callers and not to this task (slice/faceted-ground).
+
+**The review of the sheet and of the last code** (`/opt/coding/share/mork/facet-body/ground-cost-review.md`) leaves two faults in the tools, both taken:
+- *Shut in* can hide a body held fast where both steps share a fault: a body a little wider than a pit stands on its rim, and the smaller box falls in. So the box is led out in the body's own size too, and either that gets out makes it held fast.
+- *The calm test* takes a steep facet 6.6 mm off on any side as a reason to stand. Only one in the way asked for is a reason. On the other sides it stays at 2 units.
 
 ## 4. The step that counts
 
