@@ -7,7 +7,7 @@ use mork_core::movement::{ActorState, overlaps_solid, rests_on};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 
-use super::checks::{fill, voxels};
+use super::checks::{fill, lay, voxels};
 use super::tests::{HUNTER, WIDE, World, fall_from, state, tier_of};
 use super::{ASK_AGAIN_TICKS, TICK_READS};
 use crate::actors::ActorHandle;
@@ -32,13 +32,13 @@ fn ladder() -> mork_core::world::block::MorkBlockId {
 
 /// Lays stone to `FLOOR` voxels about the centre, with air above it.
 fn floored(arena: &mut Arena) {
-    fill(arena, [-FLOOR, 1, -FLOOR], [FLOOR, 10, FLOOR], AIR);
-    fill(arena, [-FLOOR, 0, -FLOOR], [FLOOR, 0, FLOOR], block("stone"));
+    let stone = block("stone");
+    lay(arena, [-FLOOR, 0, -FLOOR], [FLOOR, 10, FLOOR], |height| if height == 0 { stone } else { AIR });
 }
 
 /// A wide floor and no player, so that every mob is the reduced tier's, and the hunter wanders.
 fn unseen_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Arena {
-    let mut arena = Arena::open_with(|options| {
+    let mut arena = Arena::bare_with(|options| {
         customize_kinds(options, [(HUNTER, wandering)]);
         customize(options);
     });
@@ -334,7 +334,7 @@ fn a_hunter_stopped_by_a_parapet_stands_and_forgets() {
 fn a_far_mob_that_neither_sees_nor_hunts_walks_falls_and_is_promoted() {
     // The test kind with a body and no mechanism, given a wander alone.
     const CRAWLER: &str = "mork.test:crawler";
-    let mut arena = Arena::open_with(|options| customize_kinds(options, [(CRAWLER, wandering)]));
+    let mut arena = Arena::bare_with(|options| customize_kinds(options, [(CRAWLER, wandering)]));
     floored(&mut arena);
     platform(&mut arena, false);
     let mob = arena.add_mob(CRAWLER, -1.0, 0.0);
@@ -593,7 +593,7 @@ fn a_new_mob_in_a_slot_has_no_way() {
 fn a_kind_too_large_for_the_checks_stands_while_it_is_reduced() {
     // Four metres by four and four high: its check does not fit a tick's reads, so it waits for held ground, which
     // nobody wants here.
-    let mut arena = Arena::open_with(|options| {
+    let mut arena = Arena::bare_with(|options| {
         customize_kinds(
             options,
             [(WIDE, |kind: &mut KindContent| {

@@ -3540,11 +3540,16 @@ mod tests {
         }
 
         pub(super) fn open_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
-            let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
-            customize(&mut options);
-            let mut arena = Self::on(&options, Block::allocate(&options, &[], &[]));
+            let mut arena = Self::bare_with(customize);
             arena.lay_floor();
             arena
+        }
+
+        /// `open_with` with no floor laid, for a course that lays its own ground.
+        pub(super) fn bare_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
+            let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
+            customize(&mut options);
+            Self::on(&options, Block::allocate(&options, &[], &[]))
         }
 
         /// The arena of `block`, which was made with `options`, its ground as the block has it.
