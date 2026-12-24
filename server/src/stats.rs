@@ -21,7 +21,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
-use crate::stages::{Pursued, StageLog, TickStages};
+use crate::stages::{Obstruction, Pursued, StageLog, TickStages};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -220,6 +220,12 @@ impl MobStates {
 
     pub(crate) fn count(&mut self, state: MobState) {
         self.0[state as usize] += 1;
+    }
+
+    /// What was counted after `before`.
+    #[must_use]
+    pub fn since(&self, before: &Self) -> Self {
+        Self(std::array::from_fn(|state| self.0[state] - before.0[state]))
     }
 }
 
@@ -933,6 +939,18 @@ impl Counters {
         }
     }
 
+    /// Keeps `obstruction` of a tick that began in `recording`, as `keep_stages` keeps the tick: without waiting.
+    pub(crate) fn keep_obstruction(&self, recording: u64, obstruction: Obstruction) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep_obstruction(obstruction);
+        }
+    }
+
     /// Counts a target's light made: `reused` says its world light was kept, not flooded again.
     pub(crate) fn target_lit(&self, reused: bool) {
         let counter = if reused { &self.world_light_reuses } else { &self.world_light_floods };
@@ -1319,6 +1337,7 @@ mod tests {
             lit: 0,
             told: 0,
             edits: crate::stages::EditCounts::default(),
+            states: MobStates::default(),
         };
         counters.keep_stages(recording, figures, [(mob, true)]);
     }

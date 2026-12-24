@@ -744,6 +744,7 @@ impl Sim {
             let cpu_started = thread_cpu::used();
             let lit_before = self.perception_lights;
             let nav_before = self.navigation.as_ref().map(Routes::stats);
+            let states_before = self.states;
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
             let finished = saves.finished();
@@ -757,7 +758,9 @@ impl Sim {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
                 let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
-                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit, told, edits };
+                let states = self.states.since(&states_before);
+                let spin = stages::spin();
+                let figures = TickStages { tick, busy_cpu, spin, cpu, routes, lit, told, edits, states };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
@@ -1167,7 +1170,9 @@ impl Sim {
             new_target: mob_copy.target().is_none_or(|held| held.handle != target.handle),
             held,
         };
-        Some(self.hunter_state(handle, &stepped, tick_hz))
+        let mob_state = self.hunter_state(handle, &stepped, tick_hz);
+        self.note_obstructions(shared, tick, handle, mob_state, &stepped);
+        Some(mob_state)
     }
 
     /// What a pursuer's `wish` comes to: with the push of its pack on it where its kind is spaced, and a jump where

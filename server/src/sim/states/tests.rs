@@ -7,6 +7,7 @@ use super::super::pursuit::{NAVIGATOR, face, remember_at};
 use super::super::tests::*;
 use super::super::*;
 use crate::block::{test_block as block, test_shared};
+use crate::stages::OBSTRUCTIONS_EVERY;
 use crate::stats::MobState::{
     AtEmptyPlace, AtPlayer, Blocked, Far, HeldByPack, InAir, OnItsWay, UnderOrOver, WithoutTarget,
 };
@@ -192,6 +193,30 @@ fn moving_within_reach_behind_glass_it_is_on_its_way_and_then_blocked_and_at_the
     stays(&mut arena, Blocked, stuck);
     wall(&mut arena, GLASS_X, AIR);
     assert_eq!(state(&mut arena), AtPlayer);
+}
+
+#[test]
+fn the_log_takes_a_blocked_hunter_s_obstruction_from_ahead_and_from_the_line_to_a_player_within_reach() {
+    // Within reach of a player it walks at along the glass, nothing stops its step: the line alone finds the glass.
+    for (player_x, from, stops_it) in [(3.0, -0.5, true), (BEHIND, AT_THE_GLASS, false)] {
+        let mut arena = Arena::open_with(|options| options.stage_ticks = 100);
+        arena.add_player(0, player_x, 0.0);
+        arena.settle();
+        wall(&mut arena, GLASS_X, block("glass"));
+        let mob = arena.add_mob(HUNTER, from, 0.0);
+        assert!(arena.shared.stats.record_stages());
+        step_to(&mut arena, Blocked, &[WithoutTarget, OnItsWay], 90);
+        stays(&mut arena, Blocked, 2 * u32::try_from(OBSTRUCTIONS_EVERY).expect("a few ticks"));
+        let log = arena.shared.stats.take_stages().expect("recording");
+        let kept = log.obstructions();
+        let glass = arena.centre.0 + GLASS_X;
+        assert!(!kept.is_empty(), "from {from} m");
+        assert!(
+            kept.iter().all(|seen| seen.mob == mob && seen.voxel.x == glass && seen.tick % OBSTRUCTIONS_EVERY == 0),
+            "from {from} m: {kept:?}"
+        );
+        assert_eq!(kept.iter().any(|seen| seen.voxel.y == arena.floor_y + 1), stops_it, "from {from} m: {kept:?}");
+    }
 }
 
 #[test]
