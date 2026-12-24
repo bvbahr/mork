@@ -116,28 +116,32 @@ The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are pr
 - **A list:** 25 roads × 608 bytes, nine places × 56 and 256 lone buildings × 16 are 19 800 bytes, and 1059 of them 21 MB. The records' sizes are the sketch's. Step 5 fixes them and may not pass these.
 - **A worker's scratch,** of fixed size:
 
-The builder is the whole of it, and its cap is **61 494 bytes**. As **measured** without tunnels:
+The builder and two arrays on the stack are the whole of it, and its cap is **61 494 bytes**. **Measured:**
 
-| Buffer | Entries | Bytes | Used again | With step 4 |
-|---|---|---|---|---|
-| Places | 621 × 24 | 14 904 | | |
-| Where a square's place is kept | 27 × 27 × 2 | 1 458 | | |
-| Links and which are main | 388 × 4 | 1 552 | | |
-| Towns | 43 × 6 | 258 | | |
-| Windows sought | 22 × 6 | 132 | | |
-| One window's search | 60 × 10 | 600 | by each of 22 | |
-| Links of the square | 25 × 32 and a count | 808 | | |
-| Land on the lanes | 60 × 33 × 4 | 7 920 | by each link | |
-| Costs, this stage and the next | 2 × 33 × 5 × 8 | 2 640 | by each link | |
-| Ways back | 60 × 33 × 5 | 9 900 | by each link | |
-| Tests: low and high; step 4 adds walls, length, height, alone | 473 × 8 | 3 784 | by each link | +7 568 |
-| Lines of heights | 2 × 60 × 4 | 480 | by each kind | |
-| Links near | 94 × 80 | – | by each link | +7 520 |
-| Reserves near | 42 × 16 | – | by each link | +672 |
-| Lengths, counts and padding | | 100 | | |
-| **Sum** | | **44 536** | | **60 296** |
+| Buffer | Entries | Bytes | Used again |
+|---|---|---|---|
+| Places | 621 × 24 | 14 904 | |
+| Where a square's place is kept | 27 × 27 × 2 | 1 458 | |
+| Links and which are main | 388 × 4 | 1 552 | |
+| Towns | 43 × 6 | 258 | |
+| Windows sought | 22 × 6 | 132 | |
+| One window's search | 60 × 10 | 600 | by each of 22 |
+| Links of the square | 25 × 32 and a count | 808 | |
+| Land on the lanes | 60 × 33 × 4 | 7 920 | by each link |
+| Costs, this stage and the next | 2 × 33 × 5 × 8 | 2 640 | by each link |
+| Ways back | 60 × 33 × 5 | 9 900 | by each link |
+| Tests: low and high | 473 × 8 | 3 784 | by each link |
+| Tests: over the walls, length, alone | 473 × (4 + 4 + 1) | 4 257 | by each link |
+| Lines of heights | 2 × 60 × 4 | 480 | by each kind |
+| Links near | 140 × 24 | 3 360 | by each link |
+| Reserves near | 42 × 16 | 672 | by each link |
+| Lengths, counts and padding | | 179 | |
+| **The builder** | | **52 904** | |
+| On the stack: the places round a square while its partners are sought, as offsets | 24 × 8 | 192 | by each place |
+| On the stack: a place's main roads while its lean is worked out | 16 × 8 + 2 | 130 | by each end |
+| **Sum** | | **53 226** | |
 
-The sum leaves out what one call holds on the stack. The largest is the 80 spots round a place while its links are asked, 2560 bytes, beside which the sum would pass the cap: step 4 has to reuse a buffer that is idle then, or take them in. A cover has no buffer. Lone buildings read the finished list.
+The links kept for a road's tunnels are those with both ends within the squares its tunnels can reach, at most 72: a plane graph without triangles, so 2 × 72 − 4 = 140. A test of one point counts only those with both ends within three squares of it, at most 94. A cover has no buffer. Lone buildings read the finished list.
 
 ### What content can raise, and what is refused
 
@@ -148,6 +152,7 @@ The sum leaves out what one call holds on the stack. The largest is the 80 spots
 | `roads` `tunnel` | one strip | over 250 m, or under 18 m and not nought |
 | `roads`, their number along `else` | bores tried, passes over the tests | more than 3 |
 | `roads` `cut` | nothing, but the bank needs room to steepen | over 27 m, which leaves it 16 m |
+| `roads` `rise` | nothing, but a tunnel's floor lies under its walls | over 22 % on a road with a tunnel ("Tunnels") |
 | `way` | nothing: the corridor holds a road whatever it costs | sums that leave the numbers' room |
 | `spacing` | places asked | what can pass 1344 m |
 | `level_radius` | nothing | over 160 m |
@@ -232,9 +237,13 @@ in voxels, with h the road's height at its nearest point, `rise` the kind's stee
 - *What the layer costs,* with tunnels from 12 m: five of 114 on seeds 5 to 22 and no main road there. The 21 voxels first drafted cost ten and one. The layer alone, without the 4 m, would leave 117. That is there if 2 m are thought enough.
 - *Counted as well:* on the finished ground of 170 tunnels in three contents, all room nodes had their layer.
 
+**The floor under the walls.** A bore's field falls four times as fast toward its wall as toward its floor, so the floor beside the tread is the road's own only while the wall's value there stays over the floor's. A facet's floor is its nodes' heights as long as every node of it has `4 × (7 − a)` at least what the floor lies under it, with a node at most a cell's diagonal, 4√2 voxels, past the tread, where `4 × (7 − 4√2)` = 5.37 voxels are left. That has to hold the 4 of a cell and the road's climb across it: at most rise × 5.66 / (1 − (w + 4√2) / 232) voxels on the inside of the tightest bend, w being the half width, and under 0.04 of rounding. **Proven:** 1.36 of 1.37 voxels at 22 % and 1.42 at 23 %, so a road with a tunnel climbs 22 % at the most. The game's steepest, dirt, is exactly that.
+
+**The heights drawn again** lie no more than three quarters of the kind's `cut` over the land, and as deep as they must.
+
 **The film of air** at the room's outline is **seen**, not bounded: up to 0.8 voxel in 1.5 million samples of straight bores, with some 3.9 m of rock behind it. Nothing rests on it now.
 
-**Between test points.** A tunnel keeps 82 m from other corridors at its tests and needs 79. Tests lie under 9.31 voxels apart along the road, so no point is over 4.66 from one, and the distance to a corridor changes no faster than one moves. The 6 voxels are enough. **Proven, if the test's point is worked out in 256ths.** The sketch rounds to whole voxels, which is not covered.
+**Between test points.** A tunnel keeps 82 m from other corridors at its tests and needs 79. Tests lie under 9.31 voxels apart along the road, so no point is over 4.66 from one, and the distance to a corridor changes no faster than one moves. The 6 voxels are enough. **Proven** for test points in 256ths of a voxel, as the generator takes them.
 
 **Bends** between places have a radius of 116 m at least, for the road's line and not for its facets. **Proven.**
 

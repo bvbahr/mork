@@ -131,6 +131,10 @@ pub struct Builder {
     tunnels: Tunnels,
 }
 
+/// The cap of task/map-squares on a worker's scratch: a builder, and on the stack beside it the places round
+/// a square while its partners are sought and a place's main roads while its lean is worked out.
+const _: () = assert!(size_of::<Builder>() + 24 * size_of::<[i32; 2]>() + size_of::<([[i32; 2]; 16], u16)>() <= 61_494);
+
 impl Builder {
     pub const fn new() -> Self {
         Self { asked: Asked::new(), routing: Routing::new(), near: NearLinks::NONE, tunnels: Tunnels::new() }
