@@ -139,7 +139,7 @@ const OVERHANG_SHIFT: u32 = 4;
 const TUNNEL_SHIFT: u32 = 4;
 const CAVERN_SHIFT: u32 = 5;
 
-fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
+pub(super) fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
     let mut h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for v in [x, y, z] {
         h = (h ^ u64::from(v as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

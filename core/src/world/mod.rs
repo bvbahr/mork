@@ -23,6 +23,7 @@ pub mod coords;
 pub mod day;
 pub mod hash;
 pub mod light;
+pub mod map;
 pub mod mesh;
 pub mod perception;
 pub mod sky;
