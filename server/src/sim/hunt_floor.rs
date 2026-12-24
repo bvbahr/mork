@@ -68,8 +68,9 @@ const RING_PLACES: usize = 16 * HUNTERS_A_SITE;
 const RING_STRIDE: usize = 7;
 /// The ring's places tried at once, as many as the hunters' ground can be judged over in one world.
 const PLACES_TRIED_AT_ONCE: usize = 512;
-/// The ticks within which a hunter sees a player and asks for a heading from its place.
-const SIGHT_WITHIN_TICKS: u32 = 4;
+/// The ticks within which a hunter sees a player, and asks for a heading where it routes, from its place. Long, as a
+/// new mob stands until the reduced tier's round of turns reaches it, and the places are tried hundreds at once.
+const SEEN_WITHIN_TICKS: u32 = 150;
 /// The pace's leg, and a half turn of the yaw: the measured world's.
 const PACE_LEG_TICKS: u64 = 30;
 const HALF_TURN: u16 = 1 << 15;
@@ -537,11 +538,11 @@ fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
                 lasting += ended(&mut spell[n]);
             }
             unhunted += u64::from(!hunting);
-            if tick <= SIGHT_WITHIN_TICKS {
+            if tick <= SEEN_WITHIN_TICKS {
                 fit[n] = fit[n] || sought(&arena, hunter);
             }
         }
-        if tick == SIGHT_WITHIN_TICKS && fit.contains(&false) {
+        if tick == SEEN_WITHIN_TICKS && fit.contains(&false) {
             let missed = fit.iter().filter(|&&fit| !fit).count();
             return Err(format!("{missed} hunters do not see a player and ask for a heading in time"));
         }
@@ -559,7 +560,7 @@ fn hunt(seed: u64, ground: Ground, places: &[Place]) -> Result<World, String> {
 
 /// The hunts of `seed` on both grounds, its hunters on the same places.
 fn on_both_grounds(seed: u64) -> Result<[World; 2], String> {
-    let places = places_of(Zombie::Routing, seed, SIGHT_WITHIN_TICKS)?;
+    let places = places_of(Zombie::Routing, seed, SEEN_WITHIN_TICKS)?;
     let on = |ground| hunt(seed, ground, &places).map_err(|why| format!("{ground:?}: {why}"));
     Ok([on(Ground::Cold)?, on(Ground::Routed)?])
 }
