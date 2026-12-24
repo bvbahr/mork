@@ -59,7 +59,7 @@ That is 1.2 s.
 **Scene.** A server of the base set, the one content with both a map and a flight of 20 m/s, 8 seats, and 248 mobs or more in the save, dispersed and wandering, each at a corner of four squares of its own. Eight characters stand each at such a corner, far apart. The corners are found by the counts of map-squares' fit: the eight whose squares take the most work together are the players', the next are the mobs'. Five passes, each from a fresh start:
 1. *Before the joins,* 10 s: the mobs' squares alone keep the queue full, some 990 of them.
 2. *The joins:* eight come back at one tick, and their squares go ahead of the mobs' that wait.
-3. *After:* all eight move at 20 m/s until the last square that waits is there, a minute or so.
+3. *After:* all eight ask to fly at 20 m/s until the last square that waits is there, a minute or so. They get on more slowly, as the server holds a player back whose chunks are not there yet.
 
 Real seats and mobs do all the asking. Nobody waits for a square to be let in, so a join is answered as today.
 
@@ -80,6 +80,10 @@ The first and the third are apart because six ticks are 200 ms already. A tick t
 The harness voids a whole run at 7 % of others' CPU, 0.28 of the four cores (D-V5L3RY3OGNJDL3DT). The passes of such a run are read by the rule above all the same. That is the harder of the two on the pace: a pass that failed beside 0.35 cores of others stays failed.
 
 **A pass in which the load fell short is no pass,** neither held nor failed: a client that stopped asking or flying, eight that came on two ticks, mobs that stand. It is run again, at most five times in a run, and each is printed. A square that never came is not that, but a failure of the third limit.
+
+*What a flight that fell short is* (changed knowing that the eight get on at 13 to 15 m/s on the build host; the bar of 19 came from the speed they are told, not from the way they make). The flight is there to keep the chunks' threads as busy as the server lets them be. So that is asked, in the span after the joins:
+- the server sent at least nine tenths of the chunks that it may send to be generated in that many ticks. Eight views of 33 by 33 by 13 chunks uncover more than those six a tick from 0.5 m/s on, so being held back takes nothing from the load, and a client that stops does.
+- each client made 5 m/s or more over its flight, which is ten times that and a quarter of what it asks.
 
 If 1 or 2 fails, the pace is wrong and not the table: P and K are numbers here. P = 3 and K = 9 is the slowest that lets eight in within the time their requests live. If 3 or 5 fails and 1 holds, something else on the tick is too slow, and the run says so and not that the pace failed.
 
