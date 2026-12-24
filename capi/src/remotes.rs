@@ -5,10 +5,11 @@
 //! server is never seen as a jump. Its last build is anchored alike: each word says how many ticks ago it took effect,
 //! and the table plays it on from there by frame time until the next word.
 //!
-//! The way an actor walks on is asked of the ground the client holds, once as its word is heard (`Carry`): a wall
-//! stops it, a step is walked up and past an edge it falls. One told in the air on foot takes its height from where
-//! its word, falling through that ground, has it (`carry_fallen`), or a word told just above the ground would draw it
-//! under it until the next. The body itself is never moved against the ground: it is where the easing has it.
+//! The way an actor walks on is asked of the ground the client holds, a part at a time as the carry comes to it
+//! (`Carry`): a wall stops it, a step is walked up and past an edge it falls. One told in the air on foot takes its
+//! height from where its word, falling through that ground, has it (`carry_fallen`), or a word told just above the
+//! ground would draw it under it until the next. The body itself is where the easing has it, and is held by the
+//! ground only on its way down onto it (`come_down`).
 //!
 //! The player's own actor is told alike, but for two things. Its build plays from its first
 //! judgement (`start_own_action`), so the server's word on it is not heard, which would play it
@@ -158,11 +159,11 @@ fn come_down<S: Solids + Ladders>(
     [here, next, goal]: [MorkPosition; 3],
     ahead: [f32; 3],
 ) -> MorkPosition {
-    let Some(shown) = next.moved(ahead) else { return next };
-    let drop = here.to(&shown)[1];
+    let drop = here.to(&next)[1] + ahead[1];
     if drop >= 0.0 {
         return next;
     }
+    let Some(shown) = next.moved(ahead) else { return next };
     let collider = Collider::of(habitus, here.chunk, terrain);
     let across = |to: MorkPosition| {
         let [x, _, z] = here.to(&to);
@@ -192,6 +193,10 @@ const LEFT_AFTER_A_TURN: f32 = 0.05;
 /// How far into a part the carry comes before the part is walked: what the frames' times are out by in adding up, so
 /// that one that ends on a part's end asks for no more than it.
 const PART_ROUNDING: f32 = 1e-3;
+
+/// The moments of a tick at which entries ask for the part of their way the carry comes to next, each by its slot: the
+/// words come on ticks, and the walkers would otherwise all ask in the frame that brings them.
+const ASKING_MOMENTS: u16 = 8;
 
 /// The way a word carries its actor until the next turn of the floor is due: metres from where it was told at the end
 /// of each part of that time. A part is walked through the ground only once the carry comes to it, or the body does
@@ -378,6 +383,8 @@ struct Remote {
     age: f32,
     /// The way `told` carries it on.
     carry: Carry,
+    /// Where `carry` had it at `age`, kept for the next frame, which closes the gap to there.
+    carried: MorkPosition,
     /// Whether its words come in turns: farther apart than half a floor interval.
     in_turn: bool,
     /// Where `told` has been carried to through the ground, for one told in the air on foot.
@@ -734,6 +741,7 @@ impl<'a> Remotes<'a> {
             told_tick: tick,
             age: 0.0,
             carry: Carry::default(),
+            carried: wire.state.position,
             in_turn: false,
             fallen: wire.state.position,
             fallen_seconds: 0.0,
@@ -777,6 +785,7 @@ impl<'a> Remotes<'a> {
             }
         };
         let mut put = None;
+        let goal = goal(&wire.state, &carry, age, carry_seconds).unwrap_or(wire.state.position);
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
@@ -789,7 +798,6 @@ impl<'a> Remotes<'a> {
                 // just moved to the floor may have its first turn sooner, and missing that one is not told apart.
                 // Only the word that ends the gap is judged: after a late word, the punctual one is eased.
                 let missed = elapsed >= 2 * self.floor_ticks;
-                let goal = goal(&wire.state, &carry, age, carry_seconds).unwrap_or(wire.state.position);
                 let far = missed
                     && table
                         .position_of(remote.handle)
@@ -806,6 +814,7 @@ impl<'a> Remotes<'a> {
         remote.chasing = wire.chasing;
         remote.age = age;
         remote.carry = carry;
+        remote.carried = goal;
         remote.in_turn = elapsed * 2 > self.floor_ticks;
         remote.fallen = wire.state.position;
         remote.fallen_seconds = 0.0;
@@ -868,7 +877,6 @@ impl<'a> Remotes<'a> {
         let tick = self.tick_length();
         let turn = 1.0 - LEFT_AFTER_A_TURN.powf(dt / carry_seconds);
         for remote in self.entries[..self.reach].iter_mut().flatten() {
-            let before = remote.age;
             remote.age = (remote.age + dt).min(carry_seconds);
             if remote.own && from_its_eyes {
                 // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
@@ -882,12 +890,16 @@ impl<'a> Remotes<'a> {
             // What is shown is the pose at the horizon already: it is not carried on by its velocity.
             let shown = remote.shown.map(|shown| shown.position);
             let ground = terrain.zip(self.habitus.of(remote.kind));
-            remote.carry.walk_to(ground, &remote.told, carry_seconds, remote.age / carry_seconds);
-            let carried = |age| goal(&remote.told, &remote.carry, age, carry_seconds);
-            let Some(goal) = shown.or_else(|| carried(remote.age)) else { continue };
+            // Up to a tick before the carry comes there: none the body needs is missing.
+            let early = (f32::from(remote.id % ASKING_MOMENTS) + 0.5) / f32::from(ASKING_MOMENTS) * tick;
+            remote.carry.walk_to(ground, &remote.told, carry_seconds, (remote.age + early) / carry_seconds);
+            let Some(goal) = shown.or_else(|| goal(&remote.told, &remote.carry, remote.age, carry_seconds)) else {
+                continue;
+            };
+            let was = std::mem::replace(&mut remote.carried, goal);
             let Ok(here) = table.position_of(remote.handle) else { continue };
             // What is closed is the gap from where the carry had the body a frame ago; its move since is followed whole.
-            let from = if remote.own || shown.is_some() { None } else { carried(before) };
+            let from = (!remote.own && shown.is_none()).then_some(was);
             let [x, y, z] = here.to(&from.unwrap_or(goal));
             let across = if remote.in_turn && !remote.own && !airborne(&remote.told) { turn } else { ease };
             let mut by = [x * across, y * if y > 0.0 { across } else { ease }, z * across];

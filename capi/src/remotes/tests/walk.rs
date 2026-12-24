@@ -393,6 +393,36 @@ fn a_walker_told_often_is_shown_as_before() {
     });
 }
 
+/// Walkers told on one tick do not all ask for the next part of their way in the same frame.
+#[test]
+fn walkers_told_on_one_tick_ask_for_their_way_in_both_its_frames() {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
+    with_tables_of(8, |rigs, table, _, _| {
+        let told: Vec<_> = (0..8_u8)
+            .map(|id| {
+                let position = origin().moved([4.0, 0.001, f32::from(id)]).expect("near");
+                let velocity = [3.0, 0.0, 0.0];
+                let state = ActorState { position, velocity, grounded: true, ..ActorState::default() };
+                let wire = ActorWire { id: id.into(), incarnation: 1, kind, state, ..ActorWire::default() };
+                ToldActor { wire, silent: 0 }
+            })
+            .collect();
+        let ground = ground(Route::Steady);
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        remotes.follow(rigs, table, &told, 1, OWN, Some(&ground));
+        let mut walked = 0;
+        let asked: [usize; 6] = std::array::from_fn(|_| {
+            remotes.advance(table, 1.0 / 60.0, false, Some(&ground));
+            let before = std::mem::replace(&mut walked, (0..8).map(|id| entry(&remotes, id).carry.walked).sum());
+            walked - before
+        });
+        // The first frame has each one's first part to walk, and half of them their second.
+        assert_eq!(asked, [12, 4, 4, 4, 4, 4]);
+        remotes.follow(rigs, table, &[], 2, OWN, Some(&ground));
+    });
+}
+
 /// The ground is asked for a part of the way as the carry comes to it: a block put before a walker after its word
 /// stops it before the block.
 #[test]
