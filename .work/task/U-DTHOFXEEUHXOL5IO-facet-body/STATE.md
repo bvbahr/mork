@@ -41,7 +41,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. **Step 3b is built as far as it goes** (evidence below): its two commits, over PLAN.md's counts, the bench's three stand-ins and the sweep cap's test. The quartered lengths were tried and are not kept, so the six seeds stay unrun and nobody has run them. Next are the code's review, the reference run, and the cost to the owner with how often the player stands.
+Step 3's run is in, and a player's step is past twice its limit. **Step 3b is built as far as it goes** (evidence below): its two commits, over PLAN.md's counts, the bench's three stand-ins and the sweep cap's test. The quartered lengths were tried and are not kept, so the six seeds stay unrun and nobody has run them. The code's review is mended, but **step 3b stops: the pairs find a body held fast** (evidence below). That is to be decided before the 300-times run, the reference run and the cost to the owner with how often the player stands.
 
 **For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 
@@ -141,6 +141,10 @@ The hunters are within. The step is past twice its limit on all four, the replay
 - *The climb's named faults,* each alone, all seen red. "A refused facet not climbed again" is red only where the facet is remembered for the whole tick, not for one leg.
 - *All facet tests at 300 times,* seeds 27 and 29, assertions on: all pass.
 - *The bench's stand-ins* (0aa7d40a), sweeps at p99 on the four patches with today's, the leaner one and none: a player's step 81/81/81/77, 79/78/78/74 and 75/75/75/71; a replay of 12 952/907/872/850, 926/874/837/814 and 880/837/801/778. The leaner one is without section 3's whole raise of a body too low for its feet, which none of the bench's bodies is. For the reference run: `mise run deploy U-DTHOFXEEUHXOL5IO world --ignored --exact facet_step::bench`.
+
+**After the code's review of step 3b** (463a858c to 4293173d). The sweeps at p99 are the ones above to within 1 for a player's step and a hunter's turn; a replay of 12 is 930/907/873/850 with today's stand-in and 858/837/802/778 with none. Pairs on the twelve seeds: stand for good where the other gets on 33 and 59, the player 17 and 50, before a cube or cut alone 11 and 0, before neither 4 and 0, half a metre or more further 74, behind 122.
+
+**Held fast, asked from where the body ends: one of the new step's and one of today's.** The new step's: seed 31, zombie_1 on strewn calm ground, from chunk [8, -1, 28] at [0.706, 0.000, 7.472], yaw 42235. It falls some 8 m into a hole and stands at chunk [7, -2, 29], [6.35, 0, 4.35], cut faces below and on all four sides within 0.3 m, where no heading gets 0.5 m away in 30 ticks and a jump rises 0.53 m, not out. Today's step, put there, gets no further either; from the same start it does not come there. The step before the review's mends does the same. Today's one: seed 7, zombie_1 on strewn rough ground, chunk [4, -1, 25] at [5.401, 7.726, 6.825], yaw 48238.
 
 Mended after step 2's review and in the runs since:
 
