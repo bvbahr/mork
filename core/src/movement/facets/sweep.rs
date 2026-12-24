@@ -21,9 +21,16 @@ pub enum Face {
 
 /// The steepest facet that a sweep tells of ahead of steeper ones: the squared tangent of its slope, in 65536ths.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Limit(pub u32);
+pub struct Limit(u32);
 
 impl Limit {
+    /// None above `i32::MAX`: from there on, its product with the steepest gradient's square can be more than an `i64`
+    /// holds.
+    #[must_use]
+    pub const fn new(squared_tangent: u32) -> Option<Self> {
+        if squared_tangent <= i32::MAX.unsigned_abs() { Some(Self(squared_tangent)) } else { None }
+    }
+
     fn holds(self, [x, y, z]: [i32; 3]) -> bool {
         let square = |c: i32| i64::from(c) * i64::from(c);
         y < 0 && (square(x) + square(z)) << 16 <= i64::from(self.0) * square(y)

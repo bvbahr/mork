@@ -3,7 +3,8 @@ use super::*;
 use crate::content::tests_support::base_shared;
 
 /// The squared tangent of 50 degrees in 65536ths.
-const LIMIT: Limit = Limit(93_080);
+const SQUARED_TANGENT: u32 = 93_080;
+const LIMIT: Limit = Limit::new(SQUARED_TANGENT).expect("50 degrees");
 /// Voxels along a chunk's edge: every ground here is laid so that what it tries lies on both sides of 16.
 const CHUNK: i32 = 16;
 const CHUNK_UNITS: i32 = CHUNK * VOXEL;
@@ -403,7 +404,7 @@ mod plain {
             Face::Cut => 4,
             Face::Facet([x, y, z]) => {
                 let square = |c: i32| i64::from(c) * i64::from(c);
-                if y < 0 && (square(x) + square(z)) * 65536 <= i64::from(LIMIT.0) * square(y) {
+                if y < 0 && (square(x) + square(z)) * 65536 <= i64::from(SQUARED_TANGENT) * square(y) {
                     3
                 } else if y < 0 {
                     2
@@ -827,6 +828,23 @@ fn a_way_is_not_told_the_plane_it_touches_at_one_point() {
     let low = [0, 4 * E - 2, 4 * E + 1];
     let met = met_in_one_cell(nodes, low, [2 * E, 8 * E, 8 * E], Axis::X, 4 * E);
     assert_eq!(met, (2 * E, Some(Face::Facet([4, 0, 0]))));
+}
+
+#[test]
+fn the_largest_limit_ranks_the_steepest_change_of_depth() {
+    let most = i32::MAX.unsigned_abs();
+    assert_eq!(Limit::new(most + 1), None);
+    // From all the depth there is to all the open, up a cell.
+    let (solid, open) = (i16::MAX, i16::MIN);
+    let nodes = [solid, solid, open, open, solid, solid, open, open];
+    let ground = ground_of([-1; 3], [2; 3], |p| f64::from(nodes[usize::from(p[1] >= 4.0) << 1]) / 256.0);
+    let at = Aabb { low: [E, 5 * E, E], high: [4 * E, 8 * E, 4 * E] };
+    let mut cells = Cells::new(Limit::new(most).expect("the largest"));
+    let held = cells.gather(&ground, ChunkPos::new(0, 0, 0), &Aabb { low: [E, E, E], ..at });
+    assert_eq!(held, Ok(Gathered::Whole));
+    // Depth 32767 - 65535 y / CELL is not above zero from 1_048_560 on.
+    let met = Some(Face::Facet([0, -65535, 0]));
+    assert_eq!(cells.sweep(&at, Axis::Y, -4 * E), Sweep { moved: 1_048_560 - 5 * E, met });
 }
 
 #[test]

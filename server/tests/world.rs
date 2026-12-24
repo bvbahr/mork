@@ -3356,7 +3356,7 @@ mod facet_sweep {
     const PASSES: usize = 10_000;
     const SEED: u64 = 0x5eed_0fba_11ad;
     /// The squared tangent of 50 degrees in 65536ths.
-    const LIMIT: Limit = Limit(93_080);
+    const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
     const CHUNK: i32 = 16 * VOXEL;
 
     const TENTH: i32 = METRE / 10;
