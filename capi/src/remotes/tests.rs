@@ -18,6 +18,8 @@ use mork_core::movement::{Collider, MAX_PITCH, MorkMovementMode, SKIN, pitch_rad
 use mork_core::protocol::{ActorsHeader, Departure, LastBuild, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
+mod walk;
+
 const OWN: u16 = 99;
 const TICK_HZ: u32 = 20;
 const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
