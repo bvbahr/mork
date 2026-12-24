@@ -363,6 +363,10 @@ mod plain {
     /// Whether the depth is above zero somewhere on the part of `clip`, in the cell at `base`, that the tetrahedron
     /// holds: the greatest of a plane over such a part is at a place whose coordinates are all among the box's bounds.
     fn fills(nodes: &[i64; 8], base: [i32; 3], order: [usize; 3], clip: &Aabb) -> bool {
+        // A plane is nowhere higher than at its nodes, and open cells are most of what is asked.
+        if nodes.iter().all(|&d| d <= 0) {
+            return false;
+        }
         let low: [i32; 3] = std::array::from_fn(|i| clip.low[i] - base[i]);
         let high: [i32; 3] = std::array::from_fn(|i| clip.high[i] - base[i]);
         let bounds = [low[0], low[1], low[2], high[0], high[1], high[2]];
