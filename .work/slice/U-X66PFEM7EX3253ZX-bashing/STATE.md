@@ -31,10 +31,11 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - Block damage comes here from survival-loop.
 
 ## Next
-Step 2 of PLAN.md, in work on task/bash-zombies, stacked on the unmerged straight walk (slice/tiers), after which it merges. First the behaviour, which goes to review by itself, then the run B256. Step 1 leaves it three things besides its own: the damage table's bytes in the server block (D-PSG42SGCEEZ762OS), the call from `Sim::set_voxel` that forgets a changed voxel's damage, and the content test that zombie_1's strength is over every base block's threshold.
+Step 2 of PLAN.md, in work on task/bash-zombies, stacked on the unmerged straight walk (slice/tiers), after which it merges. The behaviour is built (8a1dbe50) and in review by itself (shelf `briefs/bash-zombies-review.md`); the run B256 is in work, and is judged on the reference machine before the merge. Open: a zombie pressed against the wall beside an open door hits that wall. How much of it goes, for one and for a pack of eight, is being measured, and if a player would notice, the owner is asked.
 
 ## Evidence
 - Step 1, 2026-12-24 (task/bash-toughness 819c53ef): every block states its toughness or `null`, and the damage table is a module only its tests call. For criterion 3, a thousand hits at a block's threshold leave it whole. Check, analysis and the suite (2,291) passed. Reviewed by astra (shelf `briefs/bash-toughness-review-result.md`): the table is sound; one medium point, that `"toughness": [80, 4]` loads by position. It was merged with that open: the load reads its other entries so too, and the fix belongs there. The type check refuses it in this repo's content only, not in a set nobody type-checks.
+- Step 2's behaviour, 2026-12-24 (task/bash-zombies 8a1dbe50, not merged): check, analysis and the suite pass (gpc21, time not judged). A zombie hits once an interval, only while blocked and hardly moving; only blocks its body needs go; its hits follow the remembered place and not a hidden player. Each of its tests was seen to fail with its rule broken (gpc21:/scratch/agent1/mork-lead-1/bash/faults.md).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
