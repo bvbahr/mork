@@ -41,13 +41,17 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 3 is built, reviewed and mended. Next are a check of the mends alone and the bench's run on the reference machine, whose figures decide the choices in DESIGN.md's table. Not feeling again what stopped the last tick is not built before them.
+Step 3's run is in, and a player's step is past twice its limit. **Next is an independent review of PLAN.md's step 3b** (a cheaper step, and what a raised body meets) with what DESIGN.md marks expected for it, then its code, then the reference run again. The gully's cap is decided after that run.
+
+**Expect a step on strewn ground to land at or a little over its 15 µs,** and a replay there near its 167, with the bench's stand-in for the step up. The walk alone should be within on all four grounds. What is left for the step up is 2 to 4 µs.
+
+**For the owner to feel, too:** a walk against steep pieces ends some millimetres to centimetres earlier or slides along sooner than before (step 3b). Nobody has felt it, as nothing can be played yet.
 
 **For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
 **A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. To weigh against criterion 1 with step 4's rule for raised moves.
 
-Step 4 begins with a rule for what a raised body meets: a fall can hang and a walk can stop early under something that only the raised body touches (DESIGN.md, section 5). It will likely go back to the owner too, as the prototype met single blocks on gentle ground that hold a body.
+Until step 3b a fall can hang and a walk can stop early under something that only the raised body touches (DESIGN.md, section 5). Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
 **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
 
@@ -87,6 +91,28 @@ Sweeps of the bench's cases, mean, p99 and most over 15,360 (a replay is of 12 s
 | pressed against a wall | 15, 15, 15 | 107, 108, 109 | 9, 9, 10 |
 
 In the gully most are the question whether the body is borne (554 of a turn's 695), and no raised move met anything. On the patches, 10 to 19 % of the raised moves of hunters' turns met something, and 19 to 44 % of those in replays. Against the wall, which no jump clears, a hunter's turn asks from each layer up to its apex.
+
+**What a step costs** on the reference machine (rob1, performance governor, quiet), `facet_step::bench` at f65dbe36, 10,000 of each, p99 (`/opt/coding/share/mork/facet-body/step3-rob1.txt`):
+
+| | rough | rough strewn | calm | calm strewn | limit | stops at |
+|---|---|---|---|---|---|---|
+| 256 hunters' turns over today's, ms | 0.67 | 0.90 | 0.66 | 0.76 | 1.3 | 2.6 |
+| a replay of 12, µs | 289 | 409 | 271 | 347 | 167 | 334 |
+| a player's step, µs | 30.9 | 40.4 | 30.9 | 35.0 | 15 | 30 |
+
+The hunters are within. The step is past twice its limit on all four, the replay on the two strewn ones. A step in the gully takes 388 µs, a hunter pressed on a wall 0.17 ms a pass and its step 4.9 µs.
+
+**The cheaper step, tried in throwaway code** (gpc21, `U-DTHOFXEEUHXOL5IO-cost-*` in `/scratch/agent1/mork/facet-body/`; the old step there gives the reference run's counts again). Sweeps at p99, stand-ins included:
+
+| | rough | rough strewn | calm | calm strewn | gully |
+|---|---|---|---|---|---|
+| a player's step, old / new | 131 / 32 | 130 / 30 | 128 / 30 | 121 / 28 | 1,024 / 20 |
+| a replay of 12, old / new | 1,412 / 379 | 1,408 / 351 | 1,301 / 346 | 1,257 / 308 | 9,600 / 240 |
+| a hunter's turn, old / new | 66 / 34 | 58 / 34 | 63 / 29 | 52 / 28 | 1,024 / 10 |
+
+- *The dear steps,* those of 45 sweeps and more, are 7 to 13 % of a ground's. Nearly all are grounded bodies against a slope they cannot climb: six or seven parts refused as not borne, three to five as too fast, each with its own question whether the body is borne.
+- *All facet tests at 300 times the count, seeds 11 and 12, assertions on:* all pass but the one whose gully no longer uses up a leg's parts (PLAN.md, step 3b). No overlap, no body stuck or hanging, both bounds of the climb held, nothing read past the reach.
+- *How a body moves differently,* over 400 walks for each kind and ground and two seeds. From one state, 8 to 25 % of ticks end elsewhere, 4 to 13 % by more than 1 cm, 0.2 to 1.5 % by more than 5 cm, at most 0.27 m. A whole walk gets between 1.9 % less far and 0.6 % further; 1 to 6 % of walks end half a metre or more short, and as many or a little fewer that much further. On rough ground up to three walks more of 400 are held up, elsewhere fewer than before. Which rule each such walk goes back to was not traced.
 
 Mended after step 2's review and in the runs since:
 

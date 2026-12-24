@@ -106,11 +106,46 @@ Written before any of the choices was tried or counted. The samples are the benc
 - *The tick before over again:* one answer that differs from a fresh step's by a bit.
 - *What is not worth its code:* a choice that takes nothing off the p99 on any ground once the others are in.
 
+## 3b. A cheaper step, and what a raised body meets
+
+**What step 3 came to: over, at twice the step's limit** (STATE.md's evidence). Two things make the tail: asking whether a body is borne, and climbs that try part after part in vain. A trial of what DESIGN.md's table marks "step 3b" brings the count of a step to about a quarter.
+
+**The rule for raised moves comes with it and not in step 4.** Only the feet are raised (DESIGN.md, section 5). That mends the two open cases and is what makes the climb cheap, so a cheaper climb built without it would be thrown away.
+
+The trial is `U-DTHOFXEEUHXOL5IO-cost-trial.diff` in `/scratch/agent1/mork/facet-body/`, run with `CHOICES=9051`. It is there to compare counts and moves with, and is not to be taken over: it carries every choice that was tried behind a switch.
+
+Built in this order, each a commit of its own with the bench's counts beside it, so that a wrong one can be told from the others:
+
+1. *The feet alone are raised,* in the turn of a fall and in a climb, with the climb's two refusals and the facet not climbed twice. First, because it mends faults. Tests: section 5's two cases in eight forms, red before it.
+2. *Borne, in one look.* Tests: all of step 2's for bearing, unchanged, and the new ones for borders and for a body just off its ground.
+3. *The way down in parts and the head lowered.* It gives nothing on the patches and is there for the gully alone. Test: the gully's sweeps. `a_leg_that_ran_out_of_parts_is_nothing_to_jump_over` fails with it, as its leg no longer runs out, and gets other ground first.
+
+- *How many sweeps there is room for:* on gpc21 beside the old step in one run, a step costs 1 to 1.8 µs before its first sweep and 0.2 to 0.3 for each after it. Set on the reference run, 15 µs are some 57 of the old step's sweeps on rough ground and 40 on strewn, and 167 µs for a replay some 750 and 530.
+- *Expected on the reference machine,* from old and new timed by turns on gpc21, and so no evidence:
+
+| p99, µs | rough | rough strewn | calm | calm strewn | limit |
+|---|---|---|---|---|---|
+| a step, with the bench's stand-in | 13 to 14 | **16 to 18** | 14 | **15 to 16** | 15 |
+| the same, without any step up | 11 | 13 | 11 | 12 | 15 |
+| a replay, with the stand-in | 120 to 140 | **155 to 185** | 125 to 130 | 140 to 155 | 167 |
+| the same, without any step up | 100 | 125 | 100 | 115 | 167 |
+
+- *What that leaves for the step up:* 2 to 4 µs, the least on strewn ground. The stand-in takes some 3 to 5, nearly half of it reading levels where nothing can be stepped onto. DESIGN.md's section 3 says how the step up gets by with less.
+
+**The reference run is repeated once all three are in and reviewed,** by the parent, with the same command. The limits are held on the stand-in as it stands today. A run beside it with the leaner stand-in of section 3 and one with none are reported and decide nothing, as a stand-in changed to pass would prove nothing.
+
+- *Goes on to step 4:* within all three limits.
+- *Over a limit, under twice:* the parent decides, with the two other runs beside it. Expect this on strewn ground. If the step is within without a stand-in, what is over is the step up's to win back, and I would go on to step 4 with what is left as its budget and hold the limit in step 7.
+- *Parts of 1/8 m* come only after that, and the owner is told.
+- *Stops the task:* at twice a limit, or anything under "What would disprove a cheaper step".
+
+**The gully's cap comes after that run, and may not come at all.** Its trigger stays: over 30 µs at p99 in the gully. By count a step there goes from 1,024 sweeps to 20, so I expect no cap. If one is needed it is proposed and proven as step 3 says. Without it nothing bounds a tick but the parts of a leg, and the most seen on the patches is 71 sweeps.
+
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
 
-**First, what a raised body meets.** The turn of a fall, a part of a climb and the step up all raise the body, move it and let it down. What stands in the way only up there is no wall to a body whose own way passes under it. One rule for all three, in DESIGN.md before it is written in code, and its own review before the counted step is built on it. Its tests are the two cases under DESIGN.md's section 5, turned and mirrored, and random runs under low roofs and hanging blocks: no body hangs in the air for good, and none stops where a way at its own height is free. What the rule adds in sweeps is counted, on open ground too.
+**It takes step 3b's rule for raised moves:** the feet alone go up, and the levels are read only where they found something to stand on. Its cost is counted from the first commit, against what step 3b's run leaves.
 
 A climb up a slope can set the body onto a cube already, so the counted step has to look at every lift, those of a slope too.
 

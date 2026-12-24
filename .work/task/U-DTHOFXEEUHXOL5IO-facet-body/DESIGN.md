@@ -93,6 +93,14 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 With the projection, 49 and 51 degrees are told apart between sides of 60 and 75 degrees at 10, 30, 60, 120 and 1000 Hz, so more turns are not needed.
 
+**Asked in one look instead (expected; PLAN.md, step 3b).** The rule stays and the way of asking goes: a fall of 1/64 m turned up to eight times is over half of what a dear step costs, and only its direction is wanted. All the faces the body touches are gathered at once, and the same projection says which way it would slide along them.
+
+- *Lying on something comes first:* a look down of two units, or the last way down where it ended here. Without it a body in the air beside a slope would be borne by it.
+- *Touched is within 4 mm,* as a fall of 1/64 m also found what lay a little off. Nearer, a body beside the second side of a gully slides when it should stand; further, it is borne by what it does not lie on. Of 0.25, 1, 4 and 8 mm this one differs least from the turned fall.
+- *A cube or a cut counts only where the body lies right at it.* 4 mm off, a chunk's or a cell's border was told as a wall, and 51 degrees beside it bore. Ground that goes on past a border is told by the cell it goes on in.
+- *A gentle facet bears by itself only under the footprint,* and beside it is one face among the others.
+- The slide of a fall stays as it is. It has to go somewhere, and it is rare.
+
 **A walking body follows the ground down,** by at most 1/16 m at a time, after each part of each leg. Put down only once a tick, it was off the ground in 51 of 60 ticks of a diagonal walk down 40 degrees. Where nothing is found within 1/16 m the leg is cut to the way the steepest bearing slope falls 1/16 m and asked once more, and if nothing is there either the body falls. A rising body moves along y first, as its wish to leave the ground comes before where it goes.
 
 ## 3. The step up (expected; step 4)
@@ -118,6 +126,8 @@ A walking body that is blocked, and that the slope rule does not carry on, steps
 From natural ground onto natural ground over a natural facet there is no step, only a slope.
 
 **What lies ahead is felt for, not guessed.** The body is swept up as far as the roof lets it, at most just under two voxels. Its soles alone, one unit high, go on from there by up to 1/16 m and down onto what is there. Then the whole body is tried at that height. The soles alone, because a roof ahead that leaves room on the rim would stop the body at its highest.
+
+*Section 5's rule for raised moves should replace this (expected; inferred for the step up, as only climbs and falls were run with it).* The feet alone are raised, go along and come down, and the head rises only by what the step gives. That is four sweeps for six. The levels are read last, and only where the feet found something higher that bears: they are up to 36 questions of a voxel, and cost nearly as much as the sweeps.
 
 **When the owner is asked again** (the decision's own stop): a single block on gentle ground that holds a body with no facet past the limit in the way. There is no other exception, and a high share of successes is no licence for the rest. **The prototype met such cases, so expect the stop:** three approaches of 5,400 to 6,200 for each body, all on the rough field at 12 to 28 degrees of lean.
 
@@ -157,6 +167,10 @@ This changes D-4DJW22T654YXHX4K, which goes by the rise.
 The allowance is not carried over to the next part, so it adds up. A tick has at most 256 parts (64 a leg, two legs, walked twice where a wall turns them), which is at most 0.24 mm a tick: 7.3 mm/s at 30 Hz and 244 mm/s at 1,000 Hz. That is a ceiling: a walk has a few parts a tick, as a part that gets less than a millimetre of a longer way ends its leg.
 
 - *Going up:* a climb is done in parts that rise at most 1/16 m. Each is kept only if the body is borne where it ends (section 2) and has risen by no more than tan 50° times the way it went, with one unit for the rounding of both ends. Otherwise half the part is tried, as what rose too fast may lie further along than a shorter part reaches: a walk on the calm patch stood a few centimetres before a steep piece, on ground within the limit. A part that cannot be kept makes the facet a wall. So does a part that gets less than a millimetre of a longer way, for this tick: a body squeezed into a corner got on by less each time, and one step took several hundred sweeps to move it a hair. The wall is then the face that cut the crawl's parts short, not the one the walk first met: that one can be a slope within the limit before a steep side, and what was left was turned along the slope, so the body crept a centimetre a tick instead of sliding along the side.
+- *A climb with the feet raised (expected; PLAN.md, step 3b).* Both bounds and what a part has to prove stay. What changes is how the parts are found:
+  - The body goes along once with its feet raised (section 5), for up to four parts, and down at the end of each. Today each part takes a rise, a way and a way down of its own.
+  - Two refused parts end the climb of a leg, whatever was kept between them, and after a kept part a whole one is next. Today up to four halvings follow each kept part. It gives up what only an eighth of a part finds, some millimetres before a steep piece.
+  - A facet past the limit that refused a climb from the first part on is a wall for the rest of the tick. The walk along the wall met it again and climbed it again, always in vain.
 - *Where a climb begins:* at any facet that faces up. The prototype began one only at a facet within the limit, which would stop a body walking up a gentle gully at the gully's own side, against section 2.
 - *Along a wall:* what is left of the walk is turned along the facet's level line, and the axis that leads away from the facet goes first, so the body slides along instead of stopping dead. What was turned keeps its speed: a walk's speed changes on each axis by itself, so a speed cut to the line never gained the walk's share of it, and a body pressed 20 degrees off head-on all but stood.
 - *Going down, falling, jumping:* a body that is not borne falls, and the facet turns the fall into a slide until something bears it. The part of the fall that goes into the facet is lost, and no speed is turned upward: a face that leans back would otherwise throw a fast walk up it, past the limit. A sliding body cannot jump. A jump from good ground may cross a steep piece, and lands on it as a fall does.
@@ -186,9 +200,18 @@ The last thing that stopped them was a facet past the limit on all of the calm g
 
 A walking body keeps its level speed uphill, as it does on steps today, so at 50 degrees it moves 1.56 times as fast along the ground.
 
-## 5. Tunnels, roofs, edges and gaps (expected; steps 2 and 4)
+## 5. Tunnels, roofs, edges and gaps (expected; steps 2, 3b and 4)
 
 A roof is a facet that faces down, met by the same sweeps: it stops a jump, limits a lift, and is a wall to the head.
+
+**One rule for every raised move (expected; PLAN.md, step 3b, and step 4 for the step up): only the feet are raised, never the head.** The body draws its feet up into its own box, goes along, and lets them down. The head takes only the height the body keeps, and has to have room for that. So nothing is met that the body's own way does not pass, and there is no wall that stands only up there. No part of it is a sweep up beforehand, which is why the same rule makes the climb cheaper.
+
+- *How far:* at most three quarters of the body's height. A turn of a fall that wants more takes the share of it that this allows.
+- *When the head is asked:* once a part rose and is about to be kept, over the whole way at once and only where that is not free at the part's own place. Asking first costs a sweep for each climb that comes to nothing.
+- *A roof that comes down with the ground:* the head is lowered instead, for one part, and has to have room again where the part ends. It is tried once a leg, as on open ground what stopped it once stops it again.
+- *Down a slope:* the body goes along level once and down at the end of each part, where today each part has its own way along.
+- *What it settles:* both cases below, in all eight forms turned and mirrored, and most of the narrow gully's cost.
+- *What it does not:* a body between a floor and a roof with no room for its own height still has no room.
 
 - A climb that meets a roof goes on by as much as the lift it got allows, and then takes its next part. Giving up at the roof holds the body fast in a narrow passage (checked).
 - A step needs room for the body raised by the step on *both* sides of the riser. In a stepped tunnel 2 m high a body of 1.8 m does not get up a voxel. Cubes do the same today.
@@ -197,7 +220,7 @@ A roof is a facet that faces down, met by the same sweeps: it stops a jump, limi
 
 *Checked:* on untouched ground none of 12,000 roaming bodies ended where it could not leave. On ground strewn with pits 1.5 m deep, 14 players and 1,113 mobs did. A probe along the four axes found no side of theirs open or lower than their jump, which does not prove them shut in.
 
-*Open cases:* a stepped tunnel, and the trial's own cave and overhang. And what a body meets only while it is raised, which is taken for a wall today (step 4). Both cases below were worked out from the code. The body's radius is 0.25 m in each:
+*Open cases:* a stepped tunnel, and the trial's own cave and overhang. And, until the rule for raised moves is built, what a body meets only while it is raised, which is taken for a wall. Both cases below were worked out from the code and fail as told on the step of step 3. The body's radius is 0.25 m in each:
 
 - *A fall that hangs.* On `h = 1.5 − x − z + 2|x − z|` m a body 1.96875 m high has its feet at (1.25, 0, 1.25), and a wall hangs at z = 1.5 from 2 m up. At 10 Hz and 18.75 m/s² a tick's fall asks for 62.5 mm of lift, and the head then meets the wall. Both ways are taken back, and the three faces leave no way down. The shorter look for what bears the body passes under the wall, so it is not borne either, and every tick is the same. At 30 Hz and 24 m/s² it takes a gap over the head of 5 to 9 mm.
 - *A walk that stops early.* On `h = 0.5(x + z) − 1` m a body 1.6953125 m high has its leading edges at x = 1.5 − 1/2048 and z = 1, and a block hangs from x = 1.5 with its underside at 2 m. A part of the climb raises it by 62.5 mm, the head meets the block after half a millimetre, and the block is then the wall. The whole leg of 0.1 m rises by 50 mm and has room for 54.
@@ -303,9 +326,20 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Ask the first unit before the whole way, so that one evaluation says both "filled" and "met at once" | a body at rest one evaluation of two | every other tetrahedron one more: a sweep a tenth to a seventh slower | not kept |
 | Go through cells and voxel layers from the near side and stop at a contact | a cell for under a fiftieth of sweeps, a voxel layer for a sixteenth: a sweep is thin along its way | the order that decides between equal faces would have to be kept by other means | not kept |
 | Answer the jump out of the step's own walk | a third of the sweeps of a hunter's step and its question, where few ticks jump | the two become one function, `step_jumping`, which walks a second time only where it jumps | step 3, built |
-| Skip the feeling where the last tick was stopped by the same thing at the same place | much of the tail, which is bodies pressed against something | what stopped it kept with the body, and dropped on an edit | steps 3 and 7; not tried |
+| Ask in one look whether a body is borne (section 2) | alone, a step's p99 from 121–131 sweeps to 76–84 and a replay's from 1,257–1,412 to 806–913 | a second reading of the ground beside the sweep; a look is counted as one sweep and is dearer than one | step 3b |
+| Climb with the feet raised, and stop at two refused parts (sections 4 and 5) | alone, to 49–57 and 547–672 | a walk gives up some way before narrow steep pieces | step 3b |
+| Walk down in parts after one way along, and lower the head under a roof (section 5) | nothing on the patches; the gully's step from 192 sweeps to 20 | two more ways for a leg to go on | step 3b, for the gully |
+| Raise only the feet in a fall's turn (section 5) | nothing: it is there for the fall that hangs | none | step 3b |
+| Ask for room over the head only for a part that is kept | up to 14 of a replay's sweeps at p99 | none | step 3b |
+| Do not climb a facet again that refused a climb this tick | up to 17 of a replay's sweeps at p99, on strewn calm ground | what was refused kept for the tick | step 3b |
+| *All of these together* | **a step's p99 to 28–32, a replay's to 308–379; the most 38–71 and 402–490** | | step 3b |
+| Try no shorter part where the very facet the leg met refused one | at most 3 of a replay's sweeps, no time | one more way to end a climb | not kept |
+| Keep the last four places asked and not only the last | at most 4 of a replay's sweeps; the time within the noise in two runs | an array in the walker | not kept |
+| Climb one or two parts at once, not four | nothing | none | not kept |
+| One refused part ends the climb along a wall | at most 1 of a step's sweeps, 12 to 17 of a replay's | most walks up to 1 % shorter | not kept |
+| Keep the last tick's answer while the place, the way asked and the ground are the same | nearly nothing: of the steps of 45 sweeps and more, 0, 0, 1 and 2 % are the tick before over again. A body pressed on a slope creeps, so its place is another each tick | the answer kept with the body, and dropped on an edit | not kept |
 | A body at rest whose cells did not change is not stepped | nearly all of an idle body's step | a stamp of edits to compare | if a gate needs it: hunters move |
-| Parts of 1/8 m instead of 1/16 | about a fifth of the sweeps | a coarser grain of the slope rule | only if a gate needs it, and the owner is told |
+| Parts of 1/8 m instead of 1/16 | about a fifth of the prototype's sweeps; not tried on the step | a coarser grain of the slope rule | only if a gate needs it, and the owner is told |
 | Step far hunters every other tick | half | jerky mobs, and jumps on promotion | no |
 
 ## 9. The reduced tier
@@ -392,9 +426,15 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 2 | facets of 45° and 55° in turn, walked from below and slid over from above | an average over the leg |
 | 2 | off a cliff: grounded until the last corner leaves; a leg of 1 m off a cube ends in the air | following the ground without a bound |
 | 2 | a gap one unit wider and one narrower than the box | a skin left in |
-| 3 | a grounded state with a speed upward under a roof; a kind that hardly falls, promoted; a low opening under a high apex; a leg out of its parts | the rise kept; the look sized as a tick; the jump asked from the apex alone; way left taken for stopped |
+| 3 | a grounded state with a speed upward under a roof; a kind that hardly falls, promoted; a low opening under a high apex; a leg out of its parts (step 3b needs other ground for it, as the gully's leg gets through in its parts there) | the rise kept; the look sized as a tick; the jump asked from the apex alone; way left taken for stopped |
 | 2 | the full diagonal and one axis at the least speed the step offers, at the fastest tick, walking. `walks_on_facets` holds a kind's content to it; loading does not call it yet | a least speed of one unit a tick and not √2 |
 | 3 | nothing is read outside the declared box, over every mode, a speed brought along, the jump's question, and a fall at 64 m/s onto 51° at a chunk's edge; the ground counts | sideways by walking speed alone; a flag read that is not counted |
+| 3b | section 5's fall that hangs and walk that stops early, each in its eight forms turned and mirrored | the head raised with the feet, in the turn of a fall and in a climb, one at a time |
+| 3b | no body off the ground for good and no overlap, over random runs under low roofs and hanging blocks; and no walk that stops where its way at its own height is free | the head's room not asked for a part that is kept; the head lowered and not raised again |
+| 3b | step 2's 49° and 51°, plain, as a gully's line, in wedges and against a wall, at every rate, asked across a cell's and a chunk's border too | a border taken for a cut; the look down left out, in the air 1 mm over a slope and beside one |
+| 3b | promotion and the step agree at every place a long random run stands or slides | promotion that looks elsewhere than the step |
+| 3b | nothing is read past the reach, the look's 4 mm included | the look left out of `Reach::looked` |
+| 3b | the sweeps of a step on the bench's own samples are at most 40 at p99 on each patch, what 15 µs leave on strewn ground (PLAN.md, step 3b) | four halvings after each kept part |
 | 4 | one block, two blocks, in twelve heights over the ground, four sides, both patches, player and all mobs; success is standing on that cube | a step by height |
 | 4 | no lift of any kind goes from the ground or below onto a second block, over every run of the tables | a slope lift that is not asked its levels |
 | 4 | ground 0.65 m over a layer: holes one and two deep, one filled again by half, a floor partly blocks | dug marks counted without asking the field |
