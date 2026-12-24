@@ -6,8 +6,7 @@
 #define ACTOR_SHADE_GLSL                                                                                               \
     "const uint SHADE_WORDS = 1u;\n"                                                                                   \
     "float beam_shade(uint at) {\n"                                                                                    \
-    /* Way A: the height from which the body is lit. */                                                               \
-    "  return beam_point.y >= uintBitsToFloat(shades[at]) ? 1.0 : 0.0;\n"                                              \
+    "  return float(shades[at] & 0u);\n"                                                                               \
     "}\n"
 
 #endif
