@@ -39,6 +39,8 @@ use crate::residency::Residency;
 #[cfg(test)]
 mod checks;
 #[cfg(test)]
+mod courses;
+#[cfg(test)]
 mod tests;
 mod walk;
 #[cfg(test)]
@@ -435,7 +437,7 @@ impl Sim {
             // taken.
             let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
             let next = if walks {
-                walk::clear(mob, way, habitus, &mut state, self.step_seconds, shared.options.content.tick_hz, &ground)
+                walk::clear(mob, way, habitus, &state, self.step_seconds, shared.options.content.tick_hz, &ground)
             } else {
                 ASK_AGAIN_TICKS
             };
