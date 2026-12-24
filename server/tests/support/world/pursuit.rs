@@ -27,6 +27,10 @@ const IN_INTEREST: usize = PLAYERS_A_SITE + HUNTERS_A_SITE;
 const SITE_BOUND_M: f32 = 48.0;
 /// How far either side of its site's centre a player of a pair lands, along x.
 const PAIR_HALF_VOXELS: i32 = 2;
+/// The fewest hunters a tick, on average over each window of the judged phase, and the fewest different hunters the
+/// burst's walls stop (DESIGN-straight, P256).
+const HUNTING_LEAST: u64 = 200;
+const BLOCKED_LEAST: usize = 32;
 /// The ticks within which a hunter sees a player of its site from its place.
 const SIGHT_WITHIN_TICKS: u64 = 4;
 /// How high over the highest ground on the way the players fly.
@@ -475,26 +479,14 @@ impl<'a> Pursuers<'a> {
             all.applied += edits.applied;
             all.changed += edits.changed;
             println!(
-                "{name}.tick {} attempted {} applied {} changed {} rebuilds {}+{} restarts {}+{} cpu_us {} \
-                 spin_us {}",
+                "{name}.tick {} attempted {} applied {} changed {} cpu_us {} spin_us {}",
                 tick.tick,
                 edits.attempted,
                 edits.applied,
                 edits.changed,
-                edits.rebuilds_by_edit,
-                edits.rebuilds_other,
-                edits.restarts_by_edit,
-                edits.restarts_other,
                 tick.busy_cpu.as_micros(),
                 tick.spin.as_micros(),
             );
-        }
-        // The rebuilds an edit causes go on past the ticks that edit, so they are summed over all of the phase's.
-        for edits in log.ticks().iter().map(|tick| tick.edits) {
-            all.rebuilds_by_edit += edits.rebuilds_by_edit;
-            all.rebuilds_other += edits.rebuilds_other;
-            all.restarts_by_edit += edits.restarts_by_edit;
-            all.restarts_other += edits.restarts_other;
         }
         // Ticks one after another, so that a tick that took none counts as short too.
         let at_edits = |tick: &TickStages| tick.edits.attempted > 0;
@@ -504,15 +496,9 @@ impl<'a> Pursuers<'a> {
             }
             _ => 0,
         };
-        for (figure, count) in [
-            ("edits.attempted", all.attempted),
-            ("edits.applied", all.applied),
-            ("edits.changed", all.changed),
-            ("rebuilds.by_edit", all.rebuilds_by_edit),
-            ("rebuilds.other", all.rebuilds_other),
-            ("restarts.by_edit", all.restarts_by_edit),
-            ("restarts.other", all.restarts_other),
-        ] {
+        for (figure, count) in
+            [("edits.attempted", all.attempted), ("edits.applied", all.applied), ("edits.changed", all.changed)]
+        {
             report(&format!("{name}.{figure}"), count, "count");
         }
         report(&format!("{name}.edits.on"), edited.len() as u64, "ticks");
@@ -526,7 +512,7 @@ impl<'a> Pursuers<'a> {
         let in_interest = after.actors_in_interest - before.actors_in_interest;
         report(&format!("{name}.hunters.active"), per(after.mobs_hunting - before.mobs_hunting, counted), "hunters");
         report(&format!("{name}.interest.within"), per(in_interest, client_ticks), "actors");
-        report_navigation(name, before, &after, counted);
+        report_pursuit(name, before, &after, counted);
         checks.check(name, in_interest == client_ticks * IN_INTEREST as u64, || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, not {IN_INTEREST} each")
         });
@@ -549,6 +535,72 @@ impl<'a> Pursuers<'a> {
             let untold = log.ticks().iter().filter(|tick| tick.told as usize != PLAYERS).count();
             checks.check(name, untold == 0, || format!("{untold} ticks did not tell all {PLAYERS} clients"));
         }
+    }
+}
+
+/// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `before`, the span of
+/// the ticks of `log` with edits, and the rest of `log`; and how many hunters a voxel of `walls` blocked once the
+/// edits were done. The judged phase is checked for them.
+pub fn check_hunt(
+    name: &str,
+    asking: Asking,
+    walls: &[VoxelPos],
+    before: &StageLog,
+    log: &StageLog,
+    checks: &mut Checks,
+) {
+    let edits = |tick: &TickStages| tick.edits.attempted > 0;
+    let (Some(first), Some(last)) = (log.ticks().iter().position(edits), log.ticks().iter().rposition(edits)) else {
+        panic!("{name}: no tick took an edit");
+    };
+    let windows: [(&str, Vec<&TickStages>); 3] = [
+        ("before", before.ticks().iter().collect()),
+        ("edits", log.ticks()[first..=last].iter().collect()),
+        ("after", log.ticks()[..first].iter().chain(&log.ticks()[last + 1..]).collect()),
+    ];
+    let judged = asking == Asking::Queued;
+    for (window, ticks) in windows {
+        let count = ticks.len() as u64;
+        let of = |state| ticks.iter().map(|tick| tick.states.of(state)).sum::<u64>();
+        for state in MobState::ALL {
+            report(&format!("{name}.{window}.state.{}", state.name()), per(of(state), count), "mobs");
+        }
+        // Those of the full tier that hold a target.
+        let hunting = MobState::ALL
+            .into_iter()
+            .filter(|state| !matches!(state, MobState::Far | MobState::WithoutTarget))
+            .map(of)
+            .sum::<u64>();
+        report(&format!("{name}.{window}.hunting"), per(hunting, count), "hunters");
+        if !judged {
+            continue;
+        }
+        checks.check(name, count > 0 && hunting >= HUNTING_LEAST * count, || {
+            format!("{hunting} hunter-ticks in the {count} ticks of `{window}`, under {HUNTING_LEAST} a tick")
+        });
+        let unaccounted = ticks
+            .iter()
+            .filter(|tick| MobState::ALL.into_iter().map(|state| tick.states.of(state)).sum::<u64>() != HUNTERS as u64)
+            .count();
+        checks.check(name, unaccounted == 0, || {
+            format!("{unaccounted} ticks of `{window}` did not account for {HUNTERS} hunters")
+        });
+    }
+    let walls: HashSet<VoxelPos> = walls.iter().copied().collect();
+    let settled = log.ticks()[last].tick;
+    let blocked: HashSet<u16> = log
+        .obstructions()
+        .iter()
+        .filter(|seen| seen.tick > settled && walls.contains(&seen.voxel))
+        .map(|seen| seen.mob.id)
+        .collect();
+    report(&format!("{name}.blocked_by_walls"), blocked.len() as u64, "hunters");
+    if judged {
+        checks.check(name, blocked.len() >= BLOCKED_LEAST, || {
+            format!("the walls blocked {} hunters, fewer than {BLOCKED_LEAST}", blocked.len())
+        });
+        let at_player = log.ticks().iter().any(|tick| tick.states.of(MobState::AtPlayer) > 0);
+        checks.check(name, at_player, || "no hunter was ever at a player".to_owned());
     }
 }
 

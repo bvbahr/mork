@@ -204,14 +204,14 @@ impl StageLog {
     }
 
     /// Keeps `tick` and what its pursuers held, where there is room for the tick.
-    pub(crate) fn keep(&mut self, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    pub(crate) fn keep(&mut self, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
         if self.ticks.len() == self.ticks.capacity() {
             return;
         }
         for (mob, routed) in pursuits {
             self.pursues(mob, tick.tick, routed);
         }
-        self.ticks.push(tick);
+        self.ticks.push(*tick);
     }
 
     /// Notes that `mob` wants a route at `tick`, and has been given one where `routed`.
@@ -314,8 +314,8 @@ mod tests {
     fn a_full_log_takes_no_pursuits_from_the_ticks_it_refuses() {
         let [waiting, late] = [0, 1].map(|id| ActorHandle { id, generation: 1 });
         let mut log = StageLog::new(1, 2);
-        log.keep(figures(1), [(waiting, false)]);
-        log.keep(figures(2), [(waiting, true), (late, true)]);
+        log.keep(&figures(1), [(waiting, false)]);
+        log.keep(&figures(2), [(waiting, true), (late, true)]);
         assert_eq!(log.ticks().len(), 1);
         let waiting = log.pursuit(waiting).expect("wanted on the tick kept");
         assert_eq!((waiting.wanted_at, waiting.routed_at), (1, None));

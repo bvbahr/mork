@@ -32,7 +32,7 @@ use mork_core::world::coords::{EDGE, MAX_Y, VOXEL_METRES};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_server::stages::{Pursuit, Stage, StageLog, TickStages};
-use mork_server::stats::{Carried, HuntWord, ServerStats};
+use mork_server::stats::{Carried, HuntWord, MobState, ServerStats};
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
@@ -1604,7 +1604,7 @@ impl<'a> Crowd<'a> {
         });
         let window = self.hunt_window(super::hunting_kind(), ticks);
         let (before, after) = (&window.before, &window.after);
-        report_navigation("hunt", before, after, after.ticks - before.ticks);
+        report_pursuit("hunt", before, after, after.ticks - before.ticks);
         let hunt = after.hunt.since(before.hunt);
         let every = super::server_content().world.look_every_ticks;
         let fewest_lights = hunt.hunt_ticks / every;
@@ -1877,7 +1877,7 @@ impl<'a> Crowd<'a> {
         report(&format!("{name}.interest.parts"), per(parts, client_ticks), "datagrams");
         let repeated = after.actors_repeated - before.actors_repeated;
         report(&format!("{name}.interest.repeated"), per(repeated, client_ticks), "words");
-        report_navigation(name, &before, &after, counted);
+        report_pursuit(name, &before, &after, counted);
         let (hunters, players) = (horde.hunters.len() as u64, self.players.len() as u64);
         horde.check_layout(name, (hunting, waiting, unwanted, counted), checks);
         checks.check(name, client_ticks > 0, || "no client was told of any actors".to_owned());
@@ -2352,9 +2352,9 @@ impl Horde {
         self.hunters.iter().map(|hunter| (hunter.id, hunter.incarnation())).collect()
     }
 
-    /// Reports under `name` where the CPU of the ticks of `phase` went (`report_tail`) and how the hunters got their
-    /// routes, from `log`, which was kept since before the horde was raised. A hunter's first route is counted in ticks from the first it wanted one, raising included, to the first it
-    /// was given a field's slot (`Pursuit::routed_at`), which is no proof that it had a heading.
+    /// Reports under `name` where the CPU of the ticks of `phase` went (`report_tail`) and, where the hunters
+    /// navigate, how they got their routes (`report_routes`), from `log`, which was kept since before the horde was
+    /// raised.
     pub fn report_stages(
         &self,
         name: &str,
@@ -2374,6 +2374,15 @@ impl Horde {
             return;
         }
         report_tail(name, &ticks);
+        if super::hunts_by_routes() {
+            self.report_routes(name, log, &ticks);
+        }
+    }
+
+    /// The ages of the routes held on `ticks`, and how long each hunter waited for its first: in ticks from the
+    /// first it wanted one, raising included, to the first it was given a field's slot (`Pursuit::routed_at`), which
+    /// is no proof that it had a heading.
+    fn report_routes(&self, name: &str, log: &StageLog, ticks: &[&TickStages]) {
         let (routed, ages) = ticks
             .iter()
             .fold((0, 0), |(routed, ages), tick| (routed + u64::from(tick.routes.routed), ages + tick.routes.age_sum));
@@ -2645,9 +2654,29 @@ fn per(total: u64, over: u64) -> f64 {
     total as f64 / over.max(1) as f64
 }
 
+/// Where the mobs stood over a span of `ticks` and what the pack's push read, reported under `name` beside the
+/// tick's own figures, and what navigation did where the hunters navigate.
+fn report_pursuit(name: &str, before_all: &ServerStats, after_all: &ServerStats, ticks: u64) {
+    let states = after_all.mob_states.since(&before_all.mob_states);
+    for state in MobState::ALL {
+        report(&format!("{name}.state.{}", state.name()), per(states.of(state), ticks), "mobs");
+    }
+    // The pack's push: candidates read a tick, which the content bounds at the hunters times its candidates.
+    let (unpushed, pushed) = (&before_all.spacing, &after_all.spacing);
+    report(
+        &format!("{name}.spacing.candidates_per_tick"),
+        per(pushed.candidates - unpushed.candidates, ticks),
+        "reads",
+    );
+    // Of the pursuer-ticks that read the pack, those the push was left out for, at a passage one lane wide.
+    report(&format!("{name}.spacing.spared_per_tick"), per(pushed.spared - unpushed.spared, ticks), "pushes");
+    if super::hunts_by_routes() {
+        report_navigation(name, before_all, after_all, ticks);
+    }
+}
+
 /// What navigation did over a span of `ticks`, reported under `name`: the work units a tick, the fields built,
-/// the routes taken, the routes a full pool released and the ticks a pursuer steered for want of a route, beside
-/// the tick's own figures, as the pursuit's share of them.
+/// the routes taken, the routes a full pool released and the ticks a pursuer steered for want of a route.
 fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerStats, ticks: u64) {
     let (before, after) = (&before_all.nav, &after_all.nav);
     report(&format!("{name}.nav.work_per_tick"), per(after.work_units - before.work_units, ticks), "units");
@@ -2677,15 +2706,6 @@ fn report_navigation(name: &str, before_all: &ServerStats, after_all: &ServerSta
         after.routes_adopted - before.routes_adopted + after.routes_shared - before.routes_shared,
         "routes",
     );
-    // The pack's push: candidates read a tick, which the content bounds at the hunters times its candidates.
-    let (unpushed, pushed) = (&before_all.spacing, &after_all.spacing);
-    report(
-        &format!("{name}.spacing.candidates_per_tick"),
-        per(pushed.candidates - unpushed.candidates, ticks),
-        "reads",
-    );
-    // Of the pursuer-ticks that read the pack, those the push was left out for, bound for a passage one lane wide.
-    report(&format!("{name}.spacing.spared_per_tick"), per(pushed.spared - unpushed.spared, ticks), "pushes");
     report(
         &format!("{name}.nav.routes_released"),
         after.routes_released_by_saturation - before.routes_released_by_saturation,

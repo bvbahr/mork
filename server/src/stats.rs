@@ -153,8 +153,8 @@ pub struct SpacingStats {
     /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
     /// tick.
     pub candidates: u64,
-    /// Pursuer-ticks a push was left out: the pursuer was bound by its route for a passage one lane wide and the
-    /// pack pushed it (D-RKBGQLEFAYO4LGIZ).
+    /// Pursuer-ticks a push was left out: the pursuer was at a passage one lane wide, bound for it by its route or
+    /// stopped beside it, and the pack pushed it (D-RKBGQLEFAYO4LGIZ).
     pub spared: u64,
 }
 
@@ -928,7 +928,7 @@ impl Counters {
 
     /// Keeps a tick that began in `recording`, with its pursuits: both, or neither where the log is full, that
     /// recording has ended or another holds the log. It never waits, as the sim calls it.
-    pub(crate) fn keep_stages(&self, recording: u64, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    pub(crate) fn keep_stages(&self, recording: u64, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
         let mut log = match self.stages.try_lock() {
             Ok(log) => log,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -1339,7 +1339,7 @@ mod tests {
             edits: crate::stages::EditCounts::default(),
             states: MobStates::default(),
         };
-        counters.keep_stages(recording, figures, [(mob, true)]);
+        counters.keep_stages(recording, &figures, [(mob, true)]);
     }
 
     #[test]

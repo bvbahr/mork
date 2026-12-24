@@ -764,7 +764,7 @@ impl Sim {
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
-                shared.stats.keep_stages(recording, figures, pursuits);
+                shared.stats.keep_stages(recording, &figures, pursuits);
             }
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
             if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {

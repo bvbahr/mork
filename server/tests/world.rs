@@ -1161,8 +1161,9 @@ mod scenario {
     const TICKS_FOR_A_P99: u64 = 1000;
     /// The span of an edit burst, long enough for its busiest player's rate to settle.
     const EDIT_BURST_TICKS: u64 = 300;
-    /// The pace between two phases of the pursuit, for its hunters to find their routes over the ground as it was.
-    const ROUTE_AGAIN_TICKS: u64 = 150;
+    /// The pace before each phase of the pursuit's edits, over the ground as it was: the window its burst's hunt is
+    /// compared with.
+    const BEFORE_BURST_TICKS: u64 = 150;
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
     const STAGE_TICKS: u32 = 10_000;
 
@@ -1175,8 +1176,13 @@ mod scenario {
             network: mork_server::threads::NETWORK,
             client_network: mork_capi::state::NET_THREADS,
         });
+        let alone = std::env::var(ALONE).ok();
+        // Its own content, chosen before anything reads it.
+        if alone.as_deref() == Some("routes") {
+            support::hunt_by_routes();
+        }
         report_block();
-        if let Ok(alone) = std::env::var(ALONE) {
+        if let Some(alone) = alone {
             run_alone(&alone);
             return;
         }
@@ -1233,17 +1239,7 @@ mod scenario {
         // Each horde is spawned through the desk, held while the crowd paces among it (a spread horde's stands), and
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
-            let name = format!("hunt{count}");
-            // Kept from before the raising, where the hunters get their first routes.
-            server.record_stages();
-            let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
-            let (held, over) = measured_over(&server, &name, || {
-                hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks);
-            });
-            let log = server.take_stages().expect("kept");
-            horde.report_stages(&name, &log, over, held, &mut checks);
-            hunters.disperse_horde(horde, &name);
-            counted.push((name, held));
+            counted.push(hunt_horde(&server, &mut hunters, count, &mut checks));
         }
         hunters.leave();
         drop(hunters);
@@ -1297,8 +1293,39 @@ mod scenario {
         predict_build(checks);
     }
 
+    /// The phase `hunt<count>`: a concentrated horde of `count` raised about `hunters`, held and dispersed; its
+    /// name and the ticks its figures are of.
+    fn hunt_horde(server: &Server, hunters: &mut Crowd<'_>, count: usize, checks: &mut Checks) -> (String, u64) {
+        let name = format!("hunt{count}");
+        // Kept from before the raising, where hunters that navigate get their first routes.
+        server.record_stages();
+        let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
+        let (held, over) = measured_over(server, &name, || {
+            hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, checks);
+        });
+        let log = server.take_stages().expect("kept");
+        horde.report_stages(&name, &log, over, held, checks);
+        hunters.disperse_horde(horde, &name);
+        (name, held)
+    }
+
+    /// The routes' figures, reported and not judged: hunt32 on the set `routing`, whose hunter navigates.
+    fn routes(checks: &mut Checks) {
+        let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS);
+        let mut hunters = Crowd::start(&server, world::CROWD);
+        hunters.seat();
+        hunters.gather();
+        hunters.empty_hands();
+        let horde = world::HORDES.into_iter().min().expect("a horde");
+        hunt_horde(&server, &mut hunters, horde, checks);
+        hunters.leave();
+        drop(hunters);
+        server.stop();
+    }
+
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// or `r256` for the data limit's worlds. Such a run is no measurement of the scenario.
+    /// or `r256` for the data limit's worlds; or `routes`, which only such a run takes. Such a run is no
+    /// measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1306,6 +1333,7 @@ mod scenario {
         match group {
             "p256" => phase("p256", || pursuit(&mut checks)),
             "r256" => data_limit(&mut checks),
+            "routes" => routes(&mut checks),
             other => panic!("{ALONE} names no group of phases: {other}"),
         }
         checks.print();
@@ -1339,9 +1367,10 @@ mod scenario {
         for (name, asking) in
             [("p256.burst", Asking::Queued), ("p256.control", Asking::Together), ("p256.every_tick", Asking::EveryTick)]
         {
-            // The hunters find their routes again, over ground as it was.
-            pursuers.pace(ROUTE_AGAIN_TICKS);
             pursuers.check_placement(name, checks);
+            server.record_stages();
+            pursuers.pace(BEFORE_BURST_TICKS);
+            let settled = server.take_stages().expect("kept");
             let voxels = pursuers.walls(volume);
             checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
             server.record_stages();
@@ -1354,6 +1383,7 @@ mod scenario {
             }
             let log = server.take_stages().expect("kept");
             pursuers.report(name, asking, &voxels, &before, &log, checks);
+            world::pursuit::check_hunt(name, asking, &voxels, &settled, &log, checks);
             pursuers.check_placement(name, checks);
             pursuers.lift(&voxels);
         }

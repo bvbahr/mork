@@ -614,7 +614,7 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         support::server_content().world.told.expiry_ticks(TICK_HZ).expect("the content's trace holds at this rate"),
     );
     let [mx, _, mz] = clients[0].player().position.voxel();
-    let (kind, mut retries, mut crowd) = (support::hunting_kind(), 0, Vec::new());
+    let (kind, mut retries, mut crowd) = (support::navigating_kind(), 0, Vec::new());
     let raised_at = server.stats().nav.tick;
     for place in 0..PLACES {
         // A voxel apart, half a metre: within the push of their kind, so that the pack has neighbours to read. They
@@ -712,7 +712,8 @@ fn establish_a_navigator_and_replan_it(
     [px, floor_y, pz]: [i32; 3],
 ) -> (ActorHandle, mork_server::stats::NavStats) {
     let nav_before = server.stats().nav;
-    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
+    let navigator =
+        server.spawn_mob(support::navigating_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
     let mut hold_still = || pump_ticks(clients, 1, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
     wait_for(
         "the navigator's first route",
@@ -954,7 +955,7 @@ fn steady_ticks_that_repeat_the_words_of_close_hunters_allocate_nothing_on_the_s
     let hunters: Vec<_> = [-2, 0, 2]
         .into_iter()
         .map(|aside| {
-            server.spawn_mob(support::hunting_kind(), mx + 4, mz + aside, -90.0).expect("a hunter spawns").handle
+            server.spawn_mob(support::navigating_kind(), mx + 4, mz + aside, -90.0).expect("a hunter spawns").handle
         })
         .collect();
     let mut stand =

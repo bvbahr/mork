@@ -14,6 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -100,15 +101,43 @@ pub fn shared() -> &'static SharedContent {
     SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the content's shared content loads"))
 }
 
-/// The number of the one kind of the content the scenarios run on that hunts by navigating; fails naming the
-/// kinds that do when the content has none or several, as the scenarios' hunter is not a guess.
+/// The scenarios' hunter: one that walks straight, except in a process that measures the routes.
 pub fn hunting_kind() -> u8 {
-    shared().actors().navigating_kind().unwrap_or_else(|hunters| {
+    if hunts_by_routes() { navigating_kind() } else { straight_kind() }
+}
+
+/// The number of the one kind of the content the scenarios run on that hunts walking straight; fails naming the
+/// kinds that do when the content has none or several, as the scenarios' hunter is not a guess.
+pub fn straight_kind() -> u8 {
+    shared().actors().straight_kind().unwrap_or_else(|hunters| {
         panic!(
-            "the scenarios need exactly one actor kind with sight, hunt, navigation and hearing; the content has: {hunters:?}"
+            "the scenarios need exactly one actor kind with sight short of all round, hunt and hearing and without \
+             navigation; the content has: {hunters:?}"
         )
     })
 }
+
+/// `straight_kind` of the kinds that hunt by navigating.
+pub fn navigating_kind() -> u8 {
+    shared().actors().navigating_kind().unwrap_or_else(|hunters| {
+        panic!(
+            "exactly one actor kind with sight, hunt, navigation and hearing is needed; the content has: {hunters:?}"
+        )
+    })
+}
+
+/// Has the process's scenarios measure the routes: on the set `routing`, with a hunter that navigates. Said before
+/// anything reads the content, as `choose_content` is.
+pub fn hunt_by_routes() {
+    choose_content("routing");
+    ROUTED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn hunts_by_routes() -> bool {
+    ROUTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static ROUTED: AtomicBool = AtomicBool::new(false);
 
 /// The habitus of the scenarios' players, from the content they run on.
 pub fn player_habitus() -> MorkHabitus {
