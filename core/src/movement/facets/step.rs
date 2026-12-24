@@ -965,3 +965,23 @@ pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPositio
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
     !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::Limit;
+    use super::*;
+
+    /// A climb that gets nowhere leaves the body as it was, resting on what bears it, so that no sweep asks again.
+    #[test]
+    fn a_refused_climb_gives_back_that_the_body_rests() {
+        let cells = Cells::new(Limit::new(93_080).expect("50 degrees"));
+        let mut watch = ();
+        let body = Aabb { low: [METRE; 3], high: [3 * METRE / 2, 3 * METRE, 3 * METRE / 2] };
+        let mut walker = Walker::new(&cells, &mut watch, body);
+        walker.rests = true;
+        // Nothing was gathered, so the first sweep meets the end of what is read and the climb gets nowhere.
+        let climbed = walker.climb(Axis::X, PART, Face::Facet([1024, -256, 0]), &mut 1);
+        assert_eq!(climbed.along, 0);
+        assert!(walker.rests && walker.body == body);
+    }
+}
