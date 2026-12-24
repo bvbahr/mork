@@ -197,7 +197,10 @@ A roof is a facet that faces down, met by the same sweeps: it stops a jump, limi
 
 *Checked:* on untouched ground none of 12,000 roaming bodies ended where it could not leave. On ground strewn with pits 1.5 m deep, 14 players and 1,113 mobs did. A probe along the four axes found no side of theirs open or lower than their jump, which does not prove them shut in.
 
-*Open cases:* a stepped tunnel, and the trial's own cave and overhang.
+*Open cases:* a stepped tunnel, and the trial's own cave and overhang. And what a body meets only while it is raised, which is taken for a wall today (step 4). Both cases below were worked out from the code. The body's radius is 0.25 m in each:
+
+- *A fall that hangs.* On `h = 1.5 − x − z + 2|x − z|` m a body 1.96875 m high has its feet at (1.25, 0, 1.25), and a wall hangs at z = 1.5 from 2 m up. At 10 Hz and 18.75 m/s² a tick's fall asks for 62.5 mm of lift, and the head then meets the wall. Both ways are taken back, and the three faces leave no way down. The shorter look for what bears the body passes under the wall, so it is not borne either, and every tick is the same. At 30 Hz and 24 m/s² it takes a gap over the head of 5 to 9 mm.
+- *A walk that stops early.* On `h = 0.5(x + z) − 1` m a body 1.6953125 m high has its leading edges at x = 1.5 − 1/2048 and z = 1, and a block hangs from x = 1.5 with its underside at 2 m. A part of the climb raises it by 62.5 mm, the head meets the block after half a millimetre, and the block is then the wall. The whole leg of 0.1 m rises by 50 mm and has room for 54.
 
 ## 6. Numbers
 

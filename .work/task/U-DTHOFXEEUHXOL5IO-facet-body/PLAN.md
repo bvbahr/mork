@@ -62,6 +62,8 @@ What bears a body, legs in their parts, following the ground, the slide down and
 - *Stops the task:* a body that sticks on untouched ground of either patch where a jump cannot free it; or one that makes no way *without a jump* where every facet within its reach is within the limit.
 - *Watch:* content's new check may refuse a kind that loads today. None of the base game's comes near it.
 
+**What came of it: the rules hold on ground that is open above, and step 2 ends there.** Its review and the check of the fixes left one fault open: a body is raised to get over what it runs along, and what it meets only while raised is taken for a wall. That is not mended by one more fix to a turn or to a climb. The step up raises a body by half a metre, where these raise it by centimetres, so one rule for every raised move is made and proven first thing in step 4. Two pieces of 60 degrees with 2 mm between them stay untried, as no depths for them were found.
+
 ## 3. The first look at the cost of a step
 
 First the reach (DESIGN.md, section 7): worked out from content over every mode, the speed a body brings along, the jump's apex and the ladder's ray. Then the cells are gathered within it instead of the provisional box, and the ground counts what is read outside.
@@ -82,6 +84,8 @@ The bench runs as step 1's does, by a name of its own. Today's step and the new 
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
+
+**First, what a raised body meets.** The turn of a fall, a part of a climb and the step up all raise the body, move it and let it down. What stands in the way only up there is no wall to a body whose own way passes under it. One rule for all three, in DESIGN.md before it is written in code, and its own review before the counted step is built on it. Its tests are the two cases under DESIGN.md's section 5, turned and mirrored, and random runs under low roofs and hanging blocks: no body hangs in the air for good, and none stops where a way at its own height is free. What the rule adds in sweeps is counted, on open ground too.
 
 A climb up a slope can set the body onto a cube already, so the counted step has to look at every lift, those of a slope too.
 

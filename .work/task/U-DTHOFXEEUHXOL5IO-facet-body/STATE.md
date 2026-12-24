@@ -41,9 +41,9 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 3. The sweep counts below are before the parent, to be weighed there.
+PLAN.md's step 3: first the three small faults that the check of step 2's fixes left, then the reach, the shared walk of a jump, and the bench. The sweep counts below are weighed there.
 
-Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
+Step 4 begins with a rule for what a raised body meets: a fall can hang and a walk can stop early under something that only the raised body touches (DESIGN.md, section 5). It will likely go back to the owner too, as the prototype met single blocks on gentle ground that hold a body.
 
 **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
 
@@ -68,7 +68,7 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 
 **After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. Timed on the reference machine since, the sweep is 1 to 2 % dearer.
 
-**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 25 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground; blocks wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not ask for the least speed or for a first fall of one unit (PLAN.md, step 3).
+**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 25 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground that is open above; blocks and what hangs low wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not ask for the least speed or for a first fall of one unit (PLAN.md, step 3).
 
 Mended after step 2's review and in the runs since:
 
