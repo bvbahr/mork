@@ -10,6 +10,8 @@ success_criteria:
   - One that stops, turns or is blocked is shown no farther past its place than the way it walks in one floor interval, and never inside a wall it stands before
   - An actor whose words come more often than today's carry lasts is shown as it is today, so the close pursuers of D-PLHL4VJV6T22U665's fight are untouched
   - The owner has seen a horde walk with it and is content
+awaiting: owner
+awaiting_since: 2026-12-24
 ---
 
 # task/steady-walkers
@@ -31,7 +33,9 @@ Out: what the server tells and how often (D-PLHL4VJV6T22U665), predicting what a
 - task/moving-zombie (not on main) builds on how a body moves between its words: its legs go by the told speed, as every actor's do, so a planted foot stays within the 50 mm it may wander only while the drawn place keeps that speed, and a swing may start at any age. mork-looks-1 checks the clips against the new way before this merges.
 
 ## Next
-Stopped for the owner, as a review's second round ends it and the cost missed its rule by 28 us. The sheet drive-calls/2026-12-24-walkers/walkers.ask.json (being written) asks: take it, with (a) mended and checked first and 1 cm more allowed in criterion 2; or keep today's walking and scrap the branch with a decision saying why. They see both on the far-crowd demo, with a client of main and one of task/steady-walkers. Taken: (a) with its test, one check of it, mork-looks-1's look at the feet, a decision record, the merge.
+Hold: The owner answers one question: sheet drive-calls/2026-12-24-walkers/walkers.ask.json on the shelf, handed over 2026-12-24
+
+The cost missed its rule by 28 us and the review's second round left three small faults, so nothing more is built until the answer. They compare both on the far-crowd demo (10.11.1.21:7777, rebuilt from main), with a client of main and one of task/steady-walkers (pushed, 5d5988c50); how-to-compare.md is beside the sheet. take-it: fault (a) mended with its test and checked once, the frame that stands (b) and 46 cm of 45 (c) accepted in criteria 1 and 2, mork-looks-1's look at the feet, a decision record, the merge. wait-for-new-zombie: the branch is kept and tied to task/moving-zombie. keep-today: scrapped, with a decision saying why.
 
 ## Evidence
 - The fault, 2026-12-24 (ec42742b, its test in `capi/src/remotes/tests/walk.rs`; figures in gpc21:/scratch/agent1/mork-lead-1/steady/U-QFL3DSOTLBVFB7LV-ways.log and -probe.log). At 3 m/s with a word every 15 ticks a body is shown at 0.06 to 3.01 times its speed, 61 % of the frames outside the first criterion's bounds; the legs run up to 0.51 m away from it. With no new word it settles 0.28 m past its carried goal, and it is drawn up to 1 m inside a wall. In a horde of 256 near one player 91 % of the walking time lies between words more than 250 ms apart, 82 to 90 % within 3 m too.
