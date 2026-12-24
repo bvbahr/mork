@@ -22,7 +22,8 @@
 //!   from the mark short of it: at none of 16 headings does that step get half a metre away
 //!   within 30 ticks.
 //! - **Shut in or held fast:** such a body is held fast where a box led out from it gets half a metre away, and shut
-//!   in where none does. The box is smaller than the body by a grid step on every side, goes over a grid of 1/64 m,
+//!   in where none does. Two boxes are led, one smaller than the body by a grid step on every side and one of the
+//!   body's own size, which stays on a rim that the smaller falls off. Each goes over a grid of 1/64 m,
 //!   drops to the floor at every place, rises to the next by no more than the limit's slope allows, and is asked with
 //!   the ground's overlap and not with the step, so that the step's own faults do not hide a way.
 //! - **In doubt:** the box can miss a way, as it may drop into a slot that the body spans, and a body crosses a narrow
@@ -72,6 +73,14 @@ enum By {
 }
 
 const BOTH: [By; 2] = [By::Today, By::Step];
+
+/// What a body that no heading leads away from is told as.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Told {
+    ShutIn,
+    InDoubt,
+    HeldFast,
+}
 
 /// What a row of one seed, or of several, came to. Pairs are today's and the step's.
 #[derive(Clone, Copy, Default)]
@@ -146,6 +155,8 @@ struct Course<'a> {
     cells: Box<Cells>,
     /// The low corner of the patch along x and z, in metres.
     patch: [f32; 2],
+    /// Set by a test alone: neither step moves the body, as where both share a fault.
+    refused: bool,
 }
 
 /// The way from `from` to `to` along the heading of `input`.
@@ -172,6 +183,9 @@ fn stops(input: MoveInput, walk: &[ActorState]) -> Vec<usize> {
 
 impl Course<'_> {
     fn step(&mut self, by: By, state: &ActorState, input: MoveInput) -> ActorState {
+        if self.refused {
+            return *state;
+        }
         let step = match by {
             By::Today => today::step,
             By::Step => step,
@@ -226,12 +240,33 @@ impl Course<'_> {
         (0..HEADINGS).any(|n| self.gets_away(by, from, input, 32_768_u16.wrapping_add(n * apart)))
     }
 
-    /// Whether a box a grid step smaller than the body, led out from where the body is, gets half a metre away.
-    #[allow(clippy::cast_possible_truncation, reason = "within a chunk")]
+    /// What a body that no heading leads away from `end` is told as, and none where one does.
+    fn told(&mut self, by: By, end: &ActorState, input: MoveInput) -> Option<Told> {
+        if self.led_away(by, end, input) {
+            return None;
+        }
+        let other = BOTH[usize::from(by == By::Today)];
+        Some(if self.box_gets_out(end) {
+            Told::HeldFast
+        } else if self.led_away(other, end, input) {
+            Told::InDoubt
+        } else {
+            Told::ShutIn
+        })
+    }
+
+    /// Whether a box led out from where the body is gets half a metre away: one a grid step smaller than the body, or
+    /// one of the body's own size.
     fn box_gets_out(&mut self, from: &ActorState) -> bool {
-        let feet = from.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
         let body = BodyBox::new(self.habitus.radius, self.habitus.height);
         let small = BodyBox { radius: body.radius - PROBE, height: body.height - 2 * PROBE };
+        [small, body].into_iter().any(|led| self.leads_out(led, from))
+    }
+
+    #[allow(clippy::cast_possible_truncation, reason = "within a chunk")]
+    fn leads_out(&mut self, led: BodyBox, from: &ActorState) -> bool {
+        let feet = from.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
+        let body = BodyBox::new(self.habitus.radius, self.habitus.height);
         let [x, y, z] = from.position.chunk;
         let away = METRE / 2;
         let mut bounds = body.at(feet);
@@ -242,7 +277,7 @@ impl Course<'_> {
         self.cells.gather(self.ground, origin, &bounds).expect("a few cells");
         // The floor under the box at `at`, and none where it is below what was gathered.
         let floor = |cells: &Cells, at: [i32; 3]| {
-            let fallen = cells.sweep(&small.at(at), Axis::Y, bounds.low[1] - at[1]);
+            let fallen = cells.sweep(&led.at(at), Axis::Y, bounds.low[1] - at[1]);
             (at[1] + fallen.moved > bounds.low[1]).then_some(at[1] + fallen.moved)
         };
         let rise = i32::try_from((i64::from(PROBE) * LIMIT.tangent()) >> 16).expect("under two steps");
@@ -255,7 +290,7 @@ impl Course<'_> {
             for (i, k) in [(i + 1, k), (i - 1, k), (i, k + 1), (i, k - 1)] {
                 for lift in [rise, rise * 3 / 4, rise / 2, rise / 4, 0] {
                     let at = [feet[0] + i * PROBE, y + lift, feet[2] + k * PROBE];
-                    if self.cells.overlaps(&small.at(at)) {
+                    if self.cells.overlaps(&led.at(at)) {
                         continue;
                     }
                     if i64::from(i).pow(2) + i64::from(k).pow(2) >= nodes * nodes {
@@ -296,21 +331,17 @@ impl Course<'_> {
             let other = BOTH[1 - v];
             let for_good = self.stays(other, &there, input).is_none();
             let whose = if by == By::Today { "today's" } else { "the step's" };
-            if !self.led_away(by, &end, input) {
-                let out = self.box_gets_out(&end);
-                let in_doubt = !out && self.led_away(other, &end, input);
-                row.held_fast[v] += u32::from(out);
-                row.in_doubt[v] += u32::from(in_doubt);
-                row.shut_in[v] += u32::from(!(out || in_doubt));
+            if let Some(told) = self.told(by, &end, input) {
+                row.held_fast[v] += u32::from(told == Told::HeldFast);
+                row.in_doubt[v] += u32::from(told == Told::InDoubt);
+                row.shut_in[v] += u32::from(told == Told::ShutIn);
                 println!(
                     "  {}, {whose}: {name}: from {:?} {:?} yaw {} to {:?} {:?}; for good where the other gets on \
                      {for_good}",
-                    if out {
-                        "held fast"
-                    } else if in_doubt {
-                        "in doubt"
-                    } else {
-                        "shut in"
+                    match told {
+                        Told::HeldFast => "held fast",
+                        Told::InDoubt => "in doubt",
+                        Told::ShutIn => "shut in",
                     },
                     there.position.chunk,
                     there.position.offset,
@@ -373,6 +404,7 @@ fn rows(seed: u64) -> Vec<(String, Row)> {
                 reach: Reach::of(&habitus, HZ, LIMIT),
                 cells: Box::new(Cells::new(LIMIT)),
                 patch: [x, z],
+                refused: false,
             };
             let name = format!("{}{} {who}", patch.name, if strewn { " strewn" } else { "" });
             let mut row = Row::default();
@@ -402,20 +434,25 @@ fn rows(seed: u64) -> Vec<(String, Row)> {
     out
 }
 
-/// The step's answers for a player's body of `radius` let down at `from`: whether a heading leads it away, and
-/// whether its box gets out.
-fn asked(ground: &Store, radius: f32, from: [f32; 3]) -> (bool, bool) {
+/// A player's body of `radius` let down at `from`, where it comes to lie, and the walk asked of it.
+fn let_down(ground: &Store, radius: f32, from: [f32; 3]) -> (Course<'_>, ActorState, MoveInput) {
     let mut habitus = player();
     habitus.radius = radius;
-    let mut course = Course {
+    let course = Course {
         ground,
         habitus,
         reach: Reach::of(&habitus, HZ, LIMIT),
         cells: Box::new(Cells::new(LIMIT)),
         patch: [0.0; 2],
+        refused: false,
     };
     let state = lie(ground, &habitus, from);
-    let input = MoveInput { forward: 127, ..MoveInput::neutral() };
+    (course, state, MoveInput { forward: 127, ..MoveInput::neutral() })
+}
+
+/// Whether a heading leads that body away by the step, and whether a box gets out.
+fn asked(ground: &Store, radius: f32, from: [f32; 3]) -> (bool, bool) {
+    let (mut course, state, input) = let_down(ground, radius, from);
     (course.led_away(By::Step, &state, input), course.box_gets_out(&state))
 }
 
@@ -450,6 +487,16 @@ fn a_body_beside_a_way_only_a_smaller_box_takes_is_told_from_one_shut_in() {
         y >= 12 || (y >= 8 && (room || door))
     });
     assert_eq!(asked(&ground, 0.5 + 1.0 / 128.0, [5.25, 4.5, 5.25]), (false, true));
+}
+
+#[test]
+fn a_body_on_the_rim_of_a_pit_it_spans_is_held_fast_where_both_steps_refuse() {
+    // A pit a voxel square, and a body a centimetre wider than it, which only the smaller box falls into.
+    let ground = cubes(|[x, y, z]| y >= 8 || (y >= 6 && x == 10 && z == 10));
+    let (mut course, state, input) = let_down(&ground, 0.255, [5.25, 4.5, 5.25]);
+    assert!((state.position.offset[1] - 4.0).abs() < 0.01, "on the rim: {state:?}");
+    course.refused = true;
+    assert_eq!(course.told(By::Step, &state, input), Some(Told::HeldFast));
 }
 
 #[test]
