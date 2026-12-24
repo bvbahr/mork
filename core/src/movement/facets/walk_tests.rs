@@ -39,12 +39,12 @@ pub(super) fn player() -> MorkHabitus {
 }
 
 /// A player whose walk takes `leg` metres a tick at 30 Hz from the first.
-fn striding(leg: f32) -> MorkHabitus {
+pub(super) fn striding(leg: f32) -> MorkHabitus {
     MorkHabitus { walk_speed: leg * 30.0, ground_acceleration: 1e5, air_acceleration: 1e5, ..player() }
 }
 
 /// Ground under the surface `height`, both in voxels, four chunks each way about the origin's.
-fn under(height: impl Fn(f64, f64) -> f64) -> Store {
+pub(super) fn under(height: impl Fn(f64, f64) -> f64) -> Store {
     ground_of([-2; 3], [4; 3], |[x, y, z]| height(x, z) - y)
 }
 
@@ -57,7 +57,7 @@ pub(super) fn metres(state: &ActorState) -> [f32; 3] {
 }
 
 /// An actor let down from `from`, in metres, onto what is under it, as far as 6 m.
-fn lie(ground: &Store, habitus: &MorkHabitus, from: [f32; 3]) -> ActorState {
+pub(super) fn lie(ground: &Store, habitus: &MorkHabitus, from: [f32; 3]) -> ActorState {
     let mut cells = Cells::new(LIMIT);
     let mut state = ActorState { position: position(from), ..ActorState::default() };
     let body = BodyBox::new(habitus.radius, habitus.height);
@@ -74,7 +74,7 @@ fn lie(ground: &Store, habitus: &MorkHabitus, from: [f32; 3]) -> ActorState {
     state
 }
 
-fn ahead(yaw: u16) -> MoveInput {
+pub(super) fn ahead(yaw: u16) -> MoveInput {
     MoveInput { forward: 127, yaw, ..MoveInput::neutral() }
 }
 
@@ -131,7 +131,7 @@ impl<'a> World<'a> {
             .collect()
     }
 
-    fn promotes(&mut self, state: &ActorState) -> bool {
+    pub fn promotes(&mut self, state: &ActorState) -> bool {
         let reach = Reach::of(&self.habitus, self.hz, LIMIT);
         let borne = rests_on(&mut self.cells, &reach, &state.position, self.ground);
         assert_eq!(self.cells.outside(), 0, "read past the reach, asked about {state:?}");
@@ -517,7 +517,7 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
 }
 
 /// The facets of the ground within a unit of the box, by how they grow.
-fn touching(cells: &mut Cells, ground: &Store, habitus: &MorkHabitus, state: &ActorState) -> Vec<[i32; 3]> {
+pub(super) fn touching(cells: &mut Cells, ground: &Store, habitus: &MorkHabitus, state: &ActorState) -> Vec<[i32; 3]> {
     // In the position's own chunk, as metres from the world's origin lose units.
     let feet = state.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
     let mut body = BodyBox::new(habitus.radius, habitus.height).at(feet);

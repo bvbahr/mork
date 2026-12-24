@@ -16,8 +16,12 @@ use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 mod cells;
 mod chunk;
 mod depth;
+#[cfg(test)]
+mod pairs;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod patches;
+#[cfg(test)]
+mod raised_tests;
 mod reach;
 #[cfg(test)]
 mod reach_tests;
@@ -26,6 +30,8 @@ mod step;
 mod sweep;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod today;
 #[cfg(test)]
 mod walk_tests;
 
