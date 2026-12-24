@@ -91,7 +91,7 @@ Steps 1, 2, 3, 3b, 4, 5 and 6 are on main, with 8a to 8d of the reduced tier tha
 - [ ] 10. **Where each hunter stands** (0.4). DESIGN-straight.md, step 1. After 7.
 - [x] 11. **Spacing on its own** (0.4). DESIGN-straight.md, step 2.
 - [ ] 12. **Routes off for zombie_1** (0.9; 1.2 with the door rule). DESIGN-straight.md, step 3. P256 runs on the candidate on the reference machine before it merges, and the owner plays it.
-- [ ] 13. **Far hunters slide** (0.4). DESIGN-straight.md, step 4. After 8c and 8d.
+- [x] 13. **Far hunters slide** (0.4). DESIGN-straight.md, step 4. After 8c and 8d.
 - [ ] 14. **The other runs** (0.3). DESIGN-straight.md, step 5.
 - [ ] 9. **The last gates: L512, and R256 concentrated and spread** (0.8). After 8d and 14, since reduced turns cost the tick, moving mobs cost the downlink, and zombies that walk straight end up elsewhere.
   - L512 has 528 actor slots. Each site's bounds and the 128 in any interest are asserted; the run shows that reduced mobs took turns and moved, beside promotions moved and held back.
