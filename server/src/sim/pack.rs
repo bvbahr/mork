@@ -25,6 +25,7 @@
 //! at least ten ticks before either first enters it. Spacing gives way only at the door: each tick, a member whose
 //! push was left out was pushed from a place in the zone (the place the crowd read it at, as the tick's mobs began
 //! to step), and so was every member bound for the passage; the members that gave way sum to the counter's rise.
+use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
 use crate::block::test_shared;
@@ -32,6 +33,9 @@ use crate::block::test_shared;
 use super::pursuit::{NAVIGATOR, QUICK, STEERER, boundary_offset, remember_at, standing_voxel, wall_with_a_gap};
 use super::tests::*;
 use super::*;
+
+/// The walker that finds no routes and is kept apart from its pack.
+const SPACED_STEERER: &str = "mork.test:spaced_steerer";
 
 /// The control: the navigator with no push.
 const UNSEPARATED: &str = "mork.test:unseparated_navigator";
@@ -46,6 +50,8 @@ const ROWS_M: [f32; 2] = [-2.0, -1.5];
 const GAP: std::ops::RangeInclusive<i32> = 4..=5;
 const WEST_VOXELS: i32 = 8;
 const EAST_VOXELS: i32 = 8;
+/// The straight pack's rear rank stands this far west of the wall: far enough for `LEAST_APPROACH`.
+const STRAIGHT_WEST_VOXELS: i32 = 10;
 /// The share of a pair's ticks it may be nearer than the minimum.
 const MOST_CLOSE: f32 = 0.10;
 /// The fewest ticks a pair is counted on before either member first enters the door zone: a metre's walk.
@@ -224,33 +230,115 @@ fn route_m(from: [f32; 2], goal: [f32; 2], at: i32, radius: f32, reach: f32) -> 
     between(from, enter) + between(enter, leave) + between(leave, goal) - reach
 }
 
-fn course(kind: &str) -> Outcome {
-    let mut arena = Arena::open_with(|options| options.content.world.nav_work_per_tick = Some(QUICK));
+/// Where a course's pack goes, about the wall.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    /// Off to a door aside from the player's line, which only a route finds.
+    Round,
+    /// Straight through a door on its way: the pack's middle and the place it remembers are on the lane's line.
+    Through,
+    /// Straight at a wall with no door.
+    Against,
+}
+
+impl Way {
+    fn gap(self) -> std::ops::RangeInclusive<i32> {
+        match self {
+            Self::Round | Self::Through => GAP,
+            // Empty: no voxel is left out.
+            Self::Against => std::ops::RangeInclusive::new(1, 0),
+        }
+    }
+
+    fn zone(self) -> Zone {
+        match self {
+            Self::Round | Self::Through => Zone::of(&GAP),
+            Self::Against => Zone { east: [f32::INFINITY; 2], south: [0.0; 2] },
+        }
+    }
+
+    /// Metres south of the arena's centre of the place the pack remembers.
+    fn goal_south_m(self) -> f32 {
+        match self {
+            Self::Round => 0.0,
+            Self::Through | Self::Against => lane_m(&GAP),
+        }
+    }
+
+    /// Where member `n` starts, in metres east and south of the arena's centre, `pitch` from its neighbours.
+    fn start(self, n: usize, at: i32, pitch: f32) -> [f32; 2] {
+        let steps = |count: usize| f32::from(u8::try_from(count).expect("a few")) * pitch;
+        match self {
+            Self::Round => [voxels(at - WEST_VOXELS) * VOXEL_METRES + steps(n % COLUMNS), ROWS_M[n / COLUMNS]],
+            // Two ranks of four abreast, as `demo-pack` has them, so that the outer members' own lines miss the lane
+            // and they must slide into it.
+            Self::Through | Self::Against => [
+                voxels(at - STRAIGHT_WEST_VOXELS) * VOXEL_METRES + steps(n / COLUMNS),
+                self.goal_south_m() + steps(n % COLUMNS) - steps(COLUMNS - 1) / 2.0,
+            ],
+        }
+    }
+}
+
+/// The middle of the lane through `gap`, in metres south of the arena's centre.
+fn lane_m(gap: &std::ops::RangeInclusive<i32>) -> f32 {
+    f32::midpoint(voxels(*gap.start()), voxels(*gap.end())) * VOXEL_METRES
+}
+
+fn course(kind: &'static str, way: Way) -> Outcome {
+    course_of(kind, way, PACK)
+}
+
+/// The wall of a course that goes `way`, at the voxel column returned, and the player east of it.
+fn course_ground(kind: &'static str, way: Way) -> (Arena, i32, ActorHandle) {
+    let mut arena = Arena::open_with(|options| {
+        options.content.world.nav_work_per_tick = Some(QUICK);
+        if way != Way::Round {
+            customize_kinds(
+                options,
+                [(kind, |kind: &mut KindContent| {
+                    // Longer than the course, as the base set's zombie has it; and no sight of the player, who
+                    // stands only to be remembered.
+                    kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
+                    kind.sight.as_mut().expect("it sees").range_m = 0.1;
+                })],
+            );
+        }
+    });
     let at = boundary_offset(&arena);
     let player = arena.add_player(0, voxels(at + EAST_VOXELS) * VOXEL_METRES, 0.0);
     arena.settle();
-    wall_with_a_gap(&mut arena, at, GAP);
+    wall_with_a_gap(&mut arena, at, way.gap());
+    (arena, at, player)
+}
+
+/// The course with the pack's first `members` alone, held to the whole pack's bound.
+fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
+    let (mut arena, at, player) = course_ground(kind, way);
     // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
     let navigator = test_shared().actors().kind_number(NAVIGATOR).expect("the navigator kind");
     let spacing = arena.shared.options.hunt_table.spacing(navigator).expect("a spaced navigator");
     let pitch = spacing.separation_m;
-    let west = voxels(at - WEST_VOXELS) * VOXEL_METRES;
-    let column_x = |column: usize| west + f32::from(u8::try_from(column).expect("a few columns")) * pitch;
-    let mobs: Vec<ActorHandle> =
-        (0..PACK).map(|n| arena.add_mob(kind, column_x(n % COLUMNS), ROWS_M[n / COLUMNS])).collect();
-    let mut place = None;
+    let origins: Vec<[f32; 2]> = (0..PACK).map(|n| way.start(n, at, pitch)).collect();
+    let mobs: Vec<ActorHandle> = origins[..members].iter().map(|&[x, z]| arena.add_mob(kind, x, z)).collect();
+    let goal_x = voxels(at + EAST_VOXELS) * VOXEL_METRES;
+    let goal = [goal_x, way.goal_south_m()];
+    let place = standing_voxel(&arena, [at + EAST_VOXELS, 1, 0]).moved([0.0, 0.0, goal[1]]).expect("in world");
     for &mob in &mobs {
-        place = Some(remember_at(&mut arena, mob, player, [at + EAST_VOXELS, 1, 0]));
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
     }
-    let place = place.expect("a pack");
     let kind_number = arena.sim.actors.get(mobs[0]).expect("mob").kind;
     let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
-    let middle = [f32::midpoint(column_x(0), column_x(COLUMNS - 1)), f32::midpoint(ROWS_M[0], ROWS_M[1])];
-    let goal_x = voxels(at + EAST_VOXELS) * VOXEL_METRES;
-    let route = route_m(middle, [goal_x, 0.0], at, habitus.radius, habitus.reach);
+    let count = f32::from(u8::try_from(PACK).expect("a few"));
+    let middle = [0, 1].map(|axis| origins.iter().map(|origin| origin[axis]).sum::<f32>() / count);
+    let route = match way {
+        Way::Round => route_m(middle, goal, at, habitus.radius, habitus.reach),
+        Way::Through | Way::Against => (goal[0] - middle[0]).hypot(goal[1] - middle[1]) - habitus.reach,
+    };
     let tick_hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
     let bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
-    let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), Zone::of(&GAP));
+    let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), way.zone());
     let mut outcome = Outcome {
         arrived: [None; PACK],
         window: 0,
@@ -293,7 +381,7 @@ fn course(kind: &str) -> Outcome {
             if outcome.arrived[a].is_none() && distance(here, &place) <= habitus.reach {
                 outcome.arrived[a] = Some(tick);
             }
-            for b in a + 1..PACK {
+            for b in a + 1..members {
                 if !(pursuing[a] && pursuing[b]) {
                     continue;
                 }
@@ -319,7 +407,7 @@ fn course(kind: &str) -> Outcome {
             entered[member] |= door;
         }
         outcome.window = tick;
-        if outcome.arrived.iter().all(Option::is_some) {
+        if outcome.arrived[..members].iter().all(Option::is_some) {
             break;
         }
     }
@@ -334,7 +422,7 @@ fn exempted_share(outcome: &Outcome) -> f32 {
 
 #[test]
 fn a_pack_of_eight_goes_round_a_wall_to_one_player_each_within_the_bound_and_spaces_itself_but_at_the_door() {
-    let pack = course(NAVIGATOR);
+    let pack = course(NAVIGATOR, Way::Round);
     let ((share, pair), (spread, spread_pair), (strict, strict_pair)) =
         (pack.counted.worst(), pack.spread.worst(), pack.strict.worst());
     println!(
@@ -373,7 +461,7 @@ fn a_pack_of_eight_goes_round_a_wall_to_one_player_each_within_the_bound_and_spa
     assert!(pack.unreconciled.is_empty(), "ticks the give-ways did not match the counter: {:?}", pack.unreconciled);
     assert!(pack.gave_way > 0, "the squeeze ran: some member gave way");
     assert!(pack.most_reads <= pack.reads_bound, "{} reads in a tick, bound {}", pack.most_reads, pack.reads_bound);
-    assert_eq!(course(NAVIGATOR), pack, "the same ticks and shares on a second run");
+    assert_eq!(course(NAVIGATOR, Way::Round), pack, "the same ticks and shares on a second run");
 }
 
 #[test]
@@ -448,7 +536,7 @@ fn a_pair_flush_to_the_wall_gives_way_where_it_is_bound_and_pushed_and_the_count
 
 #[test]
 fn a_pack_whose_kind_is_not_pushed_is_nearer_than_the_minimum_where_the_zone_does_not_exempt_it_and_reads_nobody() {
-    let pack = course(UNSEPARATED);
+    let pack = course(UNSEPARATED, Way::Round);
     let (share, pair) = pack.counted.worst();
     println!(
         "unseparated pack: arrived {:?}; worst pair {pair:?} nearer than the minimum on {share:.3} of its counted ticks",
@@ -463,6 +551,27 @@ fn a_pack_whose_kind_is_not_pushed_is_nearer_than_the_minimum_where_the_zone_doe
 
 #[test]
 fn a_pack_of_steerers_stalls_at_the_wall() {
-    let pack = course(STEERER);
+    let pack = course(STEERER, Way::Round);
     assert_eq!(pack.arrived, [None; PACK], "no steerer of the pack gets round the wall");
+}
+
+#[test]
+fn an_outer_member_of_the_straight_pack_alone_slides_into_the_door_and_arrives_within_the_bound() {
+    let alone = course_of(SPACED_STEERER, Way::Through, 1);
+    println!("straight hunter alone: arrived {:?}, bound {:.1}", alone.arrived[0], alone.bound);
+    let arrived = alone.arrived[0].expect("it arrives");
+    let ticks = f32::from(u16::try_from(arrived).expect("a few ticks"));
+    assert!(ticks <= alone.bound, "arrived at tick {arrived}, bound {:.0}", alone.bound);
+}
+
+#[test]
+fn a_straight_pack_at_an_unbroken_wall_keeps_apart_and_no_push_is_dropped() {
+    let pack = course(SPACED_STEERER, Way::Against);
+    let (share, pair) = pack.counted.worst();
+    println!("straight pack at a wall: worst pair {pair:?} close on {share:.3} of {} ticks", pack.window);
+    assert_eq!(pack.arrived, [None; PACK], "the wall stops every one");
+    assert_eq!(pack.window, LIMIT_TICKS);
+    assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its counted ticks");
+    assert_eq!(pack.gave_way, 0, "the push always stays");
+    assert!(pack.most_reads > 0, "the pack was pushed");
 }
