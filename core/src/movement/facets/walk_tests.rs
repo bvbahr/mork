@@ -522,7 +522,7 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
     assert!(lifts_seen > 200, "{lifts_seen}");
 }
 
-/// The facets of the ground within a unit of the box, by how they grow.
+/// The facets of the ground within `within` units of the box, by how they grow.
 pub(super) fn touching(
     cells: &mut Cells,
     ground: &Store,
@@ -530,11 +530,25 @@ pub(super) fn touching(
     state: &ActorState,
     within: i32,
 ) -> Vec<[i32; 3]> {
+    within_sides(cells, ground, habitus, state, [[within; 3]; 2])
+}
+
+/// The facets of the ground within reach of the box, by how they grow: so many units past its low and its high side
+/// of each axis.
+fn within_sides(
+    cells: &mut Cells,
+    ground: &Store,
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    [low, high]: [[i32; 3]; 2],
+) -> Vec<[i32; 3]> {
     // In the position's own chunk, as metres from the world's origin lose units.
     let feet = state.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
     let mut body = BodyBox::new(habitus.radius, habitus.height).at(feet);
-    body.low = body.low.map(|c| c - within);
-    body.high = body.high.map(|c| c + within);
+    for i in 0..3 {
+        body.low[i] -= low[i];
+        body.high[i] += high[i];
+    }
     let [x, y, z] = state.position.chunk;
     cells.gather(ground, crate::world::ChunkPos::new(x, y, z), &body).expect("a few cells");
     let mut out = Vec::new();
@@ -549,6 +563,41 @@ pub(super) fn touching(
         }
     });
     out
+}
+
+/// The facets a body that stands where it was asked to walk toward `yaw` may stand for.
+fn standing_at(
+    cells: &mut Cells,
+    ground: &Store,
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    yaw: u16,
+) -> Vec<[i32; 3]> {
+    // Touching on every side. A climb that stops short of what refuses it does so only toward what it was asked into.
+    let turn = f64::from(yaw) / 65_536.0 * std::f64::consts::TAU;
+    let mut sides = [[2; 3]; 2];
+    for (axis, way) in [(0, turn.sin()), (2, turn.cos())] {
+        // A heading along one axis asks for none of the other, though the sine of half a turn is not quite 0.
+        if way.abs() > 1e-9 {
+            sides[usize::from(way > 0.0)][axis] = shortest_try(1);
+        }
+    }
+    within_sides(cells, ground, habitus, state, sides)
+}
+
+#[test]
+fn a_steep_face_behind_a_body_is_no_reason_for_it_to_stand() {
+    // Ground that rises at 20 degrees toward x, and behind x = 4 m at 60 the other way. The body lies on the gentle side
+    // with the steep face 5 mm behind its box.
+    let ground = under(|x, _| 8.0 + if x < 8.0 { (8.0 - x) * tan(60.0) } else { (x - 8.0) * tan(20.0) });
+    let habitus = player();
+    let state = lie(&ground, &habitus, [4.2, 5.0, 8.0]);
+    let mut cells = Cells::new(LIMIT);
+    let steep = |yaw: u16, cells: &mut Cells| {
+        standing_at(cells, &ground, &habitus, &state, yaw).iter().any(|&g| !LIMIT.holds(g))
+    };
+    assert!(steep(49_152, &mut cells), "asked into the steep face: {state:?}");
+    assert!(!steep(16_384, &mut cells), "asked up the gentle rise: {state:?}");
 }
 
 /// What ended the legs of a tick.
@@ -566,7 +615,7 @@ impl Watch for Ends {
 /// A tick of a walk that made no way.
 struct Slow {
     state: ActorState,
-    /// The facets it touched where it stood and those that ended its legs.
+    /// The facets it may stand for where it was, and those that ended its legs.
     facets: Vec<[i32; 3]>,
     /// The tick came down onto what bears it. It has no walk of its own: it goes by what the fall before left of the
     /// speed, which the faces it fell along may have taken, so nothing need have met it.
@@ -608,7 +657,7 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
             let lands = !state.grounded && next.grounded;
             state = next;
             if dx.hypot(dz) < habitus.walk_speed / 300.0 {
-                let mut facets = touching(&mut world.cells, &ground, &habitus, &state, shortest_try(1));
+                let mut facets = standing_at(&mut world.cells, &ground, &habitus, &state, yaw);
                 facets.extend(ends.0);
                 slow.push(Slow { state, facets, lands });
             } else {
