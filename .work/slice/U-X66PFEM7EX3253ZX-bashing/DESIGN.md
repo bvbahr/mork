@@ -21,7 +21,9 @@ All of these must hold in the same tick, after its step:
 - this tick's step moved it by no more than a stuck hunter may (`stuck_m` over `stuck_s`, 0.01 m a tick). So one that has just begun to slide past does not hit;
 - its last hit is `bash.interval_s` ago.
 
-The hit is dealt in that tick, but a block it breaks falls only after the tick's last mob has stepped. A player's light is worked out once a tick, so a wall gone between two mobs' looks would have the later one see with the light of one world through the walls of another. A block due to fall is not hit again. There is never a pending hit: the swing is shown from the hit on, and a hit the tick has no room for (section 4) is not remembered; the zombie asks all of this again.
+**From step 3 on a hit is the end of a swing.** When all of these hold, less `bash.windup_s` of the interval, it begins a swing, and clients are told. The hit is due when the wind-up ends, and all of it is asked again then: if it no longer holds, the swing missed and does nothing. Swings begin at least an interval apart, a missed one too. A swing told only once it has hit would leave the client two bad pictures: an arm that jumps more than a metre to be there with the damage, or one that arrives almost half a second after it (measured on task/moving-zombie's strike). A player also sees what is coming, which the hit on a player will need as well.
+
+The hit is dealt in that tick, but a block it breaks falls only after the tick's last mob has stepped. A player's light is worked out once a tick, so a wall gone between two mobs' looks would have the later one see with the light of one world through the walls of another. A block due to fall is not hit again. There is never a pending hit: a swing under way promises none, and a hit the tick has no room for (section 4) is not remembered; the zombie asks all of this again.
 
 **It only knows what it perceived.** Every rule here uses the remembered place, never where the player really is.
 
@@ -45,7 +47,7 @@ It cannot climb through a hole in a ceiling. What it gains is that the floor goe
 
 ### 4. Strength, damage and breaking
 **Content.** All of it is required where it applies and refused at load if missing or out of bounds; there are no defaults.
-- Actor kind: `bash: { strength, interval_s }`, optional, needs `hunt`. Absent means it never bashes.
+- Actor kind: `bash: { strength, interval_s, windup_s }`, optional, needs `hunt`. Absent means it never bashes. The wind-up is no longer than the interval; it comes with step 3 and is the moment its model's strike hits, so that the arm and the damage arrive together.
 - Every block: `toughness: { threshold, durability }`, or `null` for one nothing can damage, which another game may want. It does not follow from whether the block is solid: a built ladder has a toughness too. In the base set zombie_1 can damage every block there is, and a content test says so.
 - Server, when a kind bashes: `world.bash: { damaged_blocks, breaks_per_tick, damage_lasts_s }`.
 
@@ -74,13 +76,14 @@ A zombie forgets a player it neither sees nor hears after 5 s, and a brick takes
 | Target, place, unseen count | kept, goes on counting | kept | gone: a saved mob has none |
 | Tick from which it may hit again | kept, as a tick | kept, so a crossing never brings a hit forward | gone |
 | Stuck sample | anew | anew, so half a second before its first hit | anew |
+| Swing under way | gone | none | gone |
 | Damage on blocks | kept, wears off | kept | gone. Broken blocks are saved |
 
 A far zombie deals no hits and so renews nothing; it may forget there. "Far" also covers one near a player whose ground is not loaded yet or whose place is still to be checked: it waits, as slice/tiers has it.
 
 ### 6. What a client shows
 - **The broken block:** an ordinary edit.
-- **The swing:** the model has an attack clip, which today only a bench plays. The actor record already carries a player's last build as a kind and an age; a bash becomes a third kind there, so the record does not grow.
+- **The swing:** the model has an attack clip, which today only a bench plays. The actor record already carries a player's last build as a kind and an age; a bash becomes a third kind there, so the record does not grow. Its age counts from the swing's start, and the hit's moment and the strike's length are the clip's own, so another model needs no code.
 - **Cracks**, right after the first version (the owner's answer 5), three stages:
   - A client is shown the 64 damaged blocks nearest its player. Every second tick a datagram gives up to 8 of them: at most 4 whose stage is new, the rest in turn. So all 64 come round in at most 1.1 s, however many are new. A client drops a crack it has not been told of for 4 s. Two lost rounds in a row leave 3.2 s between reports, so it outlives them.
   - Each chunk's cracks come with the chunk's version after that tick's edits. A client takes them only if it holds that very version; otherwise it waits for the next round. An edit of a voxel drops its crack at once. So a late datagram never cracks a new block.
@@ -139,6 +142,7 @@ All are module tests.
 | Damage is gone after its time and not a tick sooner; any edit clears it; a full table forgets the oldest and counts it | Old damage on a new wall, or growth |
 | No hit from: a hunter that slides; one moving within reach behind glass; one in the air; one whose obstruction went this tick | Bashing while passing an opening, or at nothing |
 | Through a brick wall, only blocks its body needed are gone; behind glass at reach, the glass goes; two at one wall finish the same block first | Useless breaking, standing at a window, thinly spread damage |
+| The hit lands a wind-up after its swing is told; one no longer blocked by then deals nothing, and its next swing keeps the interval | Damage before the arm, a hit from afar, faster hits after a miss |
 | The player moves on unseen behind the wall: every hit and step still goes to the remembered place | It tracks a hidden player |
 | Hits with effect keep the target, hits without do not, arrival ends it | Endless sieges |
 | Over the reach and back in mid-siege, both ways; memory running out while far; a restart in mid-siege | Extra or early hits, wrong forgetting, a target from nowhere |
