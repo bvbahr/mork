@@ -37,8 +37,7 @@ Out:
 
 ## Next
 Step 1 is reviewed, mended and checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
-- step 2's bench is built, reviewed and mended (`scripts/world.sh --ignored --exact square_table::bench`, 71a4cded, 409f8b5e)
-- it cannot be run as it stands: the eight fly at 13 to 15 m/s, not at DESIGN.md point 6's 19, so every pass is none. The server holds them back for want of chunks (about 3700 player-ticks stood still in 1700 ticks of eight; chunks are sent to be generated at their cap of 6 a tick). The lead settles what a load that fell short is, then the lead's run on the reference machine
+- step 2's bench is built, reviewed and mended (`scripts/world.sh --ignored --exact square_table::bench`, 71a4cded, 409f8b5e, ca86494a). Next: the lead's run of it on the reference machine, under `MORK_MEASURED_VIEW=reference-machine`
 - the eight's squares are there 68 or 69 ticks after the joins by the pace alone (32 squares, one every 2 ticks, 6 to be there), so one tick skipped or one hand-out left out among them fails limit 6
 
 ## Evidence
@@ -54,9 +53,11 @@ Step 1, on 2026-12-24, on the build host under load:
 Step 2's bench, on 2026-12-24, on the build host at a load of 25 to 45, which judges no time:
 - each of the six verdicts failed by its own line on a fault of its own: a square left waiting (limit 1, and 3 with it), a slow build (2), a square due a tick late (3), hand-outs left out (4), a tick run long (5), the players' squares given no precedence (6)
 - after the review's mending, on the measured set's view, each new check did its work on a fault put in and taken out: a client that stops asking, one told nothing more, one that stops flying and a join a tick late each made the pass none; a square never taken in failed limit 3 and stopped nothing; a skip on the last tick was counted by limit 5 from the server's count alone; a square let go of as it was made failed limit 6
-- two passes in 141 s with the 19 m/s bar lowered to 10 for that run only: 992 and 1024 squares, every limit held in both; longest done after 36.0 and 57.3 ms, the worker alone 31.5 and 57.0 ms; the eight's squares there 68 ticks after the joins
-- not shown: a whole pass under the committed bar, a run through `scripts/world.sh`, the corner search's time on four cores
-- `mise run check`, `dp check`, the server ledger and the 1722 tests of core, server and content pass
+- the flight's rule (ca86494a): with four clients that stop asking and flying a third of the way through the last span the pass was none by the last answer (all four) and the 5 m/s (two of them, 4.7 and 4.8); the chunks sent stayed at their cap, 10128 of 10128. A client that never flies made it none at 0.0 m/s
+- the run as committed, five passes of the world test binary on the measured set in 350 s: every pass held every limit; longest done after 41.1, 26.3, 19.4, 18.9 and 25.6 ms, the worker alone 41.1, 26.3, 19.0, 18.1 and 25.3 ms; chunks sent at their cap in each; the eight at 13.4 to 15.1 m/s; other processes 11.7 to 13.4 cores; the corner search 2.1 s
+- `scripts/world.sh` itself waited 20 minutes for a quiet host and was stopped before it began
+- not shown: a run through `scripts/world.sh`, the corner search's time on four cores
+- `mise run check` and `dp check` pass; the server ledger and the 1722 tests of core, server and content passed before ca86494a, which touches only the bench
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
