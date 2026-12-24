@@ -290,6 +290,58 @@ fn a_place_s_bank_meets_any_land() {
     }
 }
 
+/// Within the cover's strip and a node's reach of a road's middle, 30.83 voxels, the nearest point found lies
+/// within a tenth of a voxel of the true one along the link: at an end the road leaves aslant, and in the
+/// tightest bends it may have. The true one is searched for here, over the curve reckoned apart.
+#[test]
+fn the_nearest_point_holds_in_the_cover_s_strip() {
+    // The shortest stage a link has, so the sharpest slant and bend.
+    let (stage, side) = (61, [0i8, 2, 4, 5, 5, 4, 2, 0, -1, -1, 0]);
+    let stages = side.len() - 1;
+    let long = stage * stages as i64;
+    let mut road = LinkRoad { axis: [long as i32, 0], len: (long * Q) as i32, stages: stages as u8, ..LinkRoad::NONE };
+    road.side[..side.len()].copy_from_slice(&side);
+    let off = |x: f64| {
+        let control = |i: i64| match usize::try_from(i) {
+            Err(_) => f64::from(2 * side[0] - side[1]) * LANE as f64,
+            Ok(i) => f64::from(*side.get(i).unwrap_or(&0)) * LANE as f64,
+        };
+        let t = x / stage as f64 + 0.5;
+        let (i, f) = (t.floor() as i64, t.fract());
+        control(i - 1) * (1.0 - f) * (1.0 - f) / 2.0 + control(i) * (0.5 + f - f * f) + control(i + 1) * f * f / 2.0
+    };
+    let (mut spots, mut worst) = (0, (0.0f64, [0.0; 2]));
+    for a in (-31 * Q..420 * Q).step_by(557) {
+        for c in (-48 * Q..120 * Q).step_by(547) {
+            let [a_, c_] = [a, c].map(|at| at as f64 / Q as f64);
+            let away = |x: f64| (x - a_).hypot(off(x) - c_);
+            let (low, high) = ((a_ - 40.0).max(0.0), (a_ + 40.0).min(long as f64));
+            let samples = (0..).map(|k| low + f64::from(k)).take_while(|&x| x <= high);
+            let Some(best) = samples.min_by(|&p, &q| away(p).total_cmp(&away(q))) else {
+                continue;
+            };
+            let (mut from, mut to) = ((best - 1.0).max(0.0), (best + 1.0).min(long as f64));
+            for _ in 0..40 {
+                let third = (to - from) / 3.0;
+                if away(from + third) < away(to - third) {
+                    to -= third;
+                } else {
+                    from += third;
+                }
+            }
+            if away(from) > 30.83 {
+                continue;
+            }
+            let found = road.near([a, c]).expect("a spot by the road").along as f64 / Q as f64;
+            if (found - from).abs() > worst.0 {
+                worst = ((found - from).abs(), [a_, c_]);
+            }
+            spots += 1;
+        }
+    }
+    assert!(spots > 5000 && worst.0 < 0.1, "{spots} spots, the worst {worst:?}");
+}
+
 /// The caps of task/map-squares on the work of one square.
 #[test]
 fn a_square_s_work_stays_under_its_caps() {

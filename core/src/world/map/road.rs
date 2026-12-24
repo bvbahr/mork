@@ -70,7 +70,9 @@ impl LinkRoad {
     }
 
     /// Where `spot` lies beside the road, if it may be near enough to be shaped by it. The nearest point of
-    /// the middle is found in three steps, which leaves it under a tenth of a voxel off.
+    /// the middle is found in three steps, which leaves it under a tenth of a voxel off along the link for a
+    /// spot within 31 voxels of the middle, the cover's strip and a node's reach. Farther out it is as near
+    /// as three steps come, and every square finds the same.
     pub fn near(&self, spot: [i64; 2]) -> Option<Near> {
         let from = [0, 1].map(|i| spot[i] - i64::from(self.start[i]));
         let axis = self.axis.map(i64::from);
@@ -83,12 +85,14 @@ impl LinkRoad {
         let whole = self.whole();
         let stage = |along: i64| (along * whole).div_euclid(chord).clamp(0, whole);
         let long = chord / i64::from(self.stages);
-        let (off, slant) = self.offset(stage(along));
-        let mut foot = along + ((across - off) * slant * long).div_euclid(long * long + slant * slant);
-        for _ in 0..2 {
-            let (off, slant) = self.offset(stage(foot));
-            foot +=
-                ((along - foot) * long * long + (across - off) * slant * long).div_euclid(long * long + slant * slant);
+        // Each step starts on the road, so that a spot past an end does not throw the next one off.
+        let mut foot = along;
+        for _ in 0..3 {
+            let from = foot.clamp(0, chord);
+            let (off, slant) = self.offset(stage(from));
+            foot = from
+                + ((along - from) * long * long + (across - off) * slant * long)
+                    .div_euclid(long * long + slant * slant);
         }
         let t = stage(foot);
         let (off, _) = self.offset(t);
