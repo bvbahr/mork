@@ -23,7 +23,7 @@ On 2026-12-23, on the sheet `map-design/map-design.ask.json`:
 - Each road finds the cheapest way inside a narrow corridor, then gets a height that keeps its kind's slope. The land yields to it, and where a cut would be too deep the road goes through in a **tunnel**.
 - **Under the ground** each place owns a reserve and each tunnel a strip. Nothing is built there yet, and nothing laid out now has to move when it is.
 - All of it is whole numbers from the seed and content.
-- **The main open risk** is a square of roads that is not ready when the sim needs it. There is a rule for it that breaks no replay. It can still make a slow host wait. The work of the worst square is bounded (task/map-squares, DESIGN.md). How long it takes is not measured.
+- **The main open risk** is a square of roads that is not ready when the sim needs it. There is a rule for it that breaks no replay. It can still make a slow host wait. The slowest squares a search found take a third of the time their pace gives them on the reference machine. One at the bound of a square's work might take longer than it has, and no such square is known (task/map-squares, DESIGN.md).
 
 ## Kinds of country
 
@@ -230,9 +230,9 @@ None is designed here. This is what the layout leaves open, so that a mine, a ce
 **What can wait:** how a square lists other hollows, where their numbers are drawn from, every shape, ways in from a building or a tunnel, what is found there, who lives there, lamps and lining.
 
 ## When a square is not ready
-A square's roads take milliseconds to find, and at worst perhaps far longer. The sim, the client's prediction and the horde's far reads all need them.
+A square's roads take milliseconds to find, 24 for the slowest known. The sim, the client's prediction and the horde's far reads all need them.
 
-**The rule is the chunks' own** (D-EPAZAW7B2F6GAWUE). A square handed to a worker at tick T is there from tick T+K, never sooner and never later. A square asked for may first wait its turn. If a worker is late, the sim waits, and it counts an overrun. The world never differs, so a replay holds on any host.
+**The rule is the chunks' own** (D-EPAZAW7B2F6GAWUE). A square handed to a worker at tick T is there from tick T+K, never sooner and never later. One is handed out every P ticks. **P is 2 and K is 6,** as measured (task/map-squares, DESIGN.md, "The pace"). A square asked for may first wait its turn. If a worker is late, the sim waits, and it counts an overrun. The world never differs, so a replay holds on any host.
 
 - **Which squares a body reads.** A chunk lies whole in one square, since 1024 m is 128 chunks. So a body near others, which reads chunks it holds, needs no square beyond theirs. A far mob reads single points, and one turn of it clears its way for up to 15 ticks (`WAY_TICKS`), each piece from where the last one ended. So the farthest it reads does not follow from one tick's step. It is a rule here: a way ends before it would read farther than 16 m from where the mob stands on that turn. Today's zombie walks 1.5 m in those ticks at 30 Hz. Only a mob faster than some 25 m/s would have its way cut short.
 - **Who asks** follows from the sim's state alone, and for more than is read, so that the square is there first:
@@ -245,12 +245,12 @@ A square's roads take milliseconds to find, and at worst perhaps far longer. The
   A box no wider than a square touches two of them along each axis at most, so four. A body that stands or falls on a corner has asked for all four.
 
   The 184 m are the farthest view the base game offers (`view_distance`), since the server makes every chunk a client asks for, if only to tell its hash. So a player's distances follow from content. With the same margin and gap a view of up to some 290 m keeps the box within a square, and a farther one is refused or takes more slots.
-- **In what order.** A square is handed out every 10 ticks, and who is next is settled at that moment. First come the squares that a player wants now, the one a player has wanted longest without a break in front. Then come those that only mobs want, by age. Equal ones go by the square's numbers. So a square changes class with its askers: a player who joins where a mob has waited for minutes does not wait with it.
+- **In what order.** Who is next is settled at the moment a square is handed out. First come the squares that a player wants now, the one a player has wanted longest without a break in front. Then come those that only mobs want, by age. Equal ones go by the square's numbers. So a square changes class with its askers: a player who joins where a mob has waited for minutes does not wait with it.
 - **Three states,** and each change follows from the tick and the asks alone:
   1. *Waiting*: asked for, with its slot. If nobody wants it any more, it is forgotten.
   2. *Building*: handed out at tick D. It cannot be called back. If all let go it is finished all the same, and dropped at D+K. If someone asks for it again meanwhile, it is simply kept, and not sent twice.
   3. *There*, from D+K, until nobody wants it. Asked for after that, it waits anew.
-- **The slot is held through all three.** So the table needs four for each body, and one for each square still building that nobody wants: 4 × (players + mobs) + K/10. With 8 players and 256 mobs that is 1059.
+- **The slot is held through all three.** So the table needs four for each body, and one for each square still building that nobody wants: 4 × (players + mobs) + K/P. With 8 players and 256 mobs that is 1059.
 - **A square's list outlives its slot** until the last chunk job that was given it has ended. Jobs in flight are bounded, so this adds one list for each at most.
 - **The gap between asking and letting go,** 32 m and 16 m, keeps a body that turns back and forth at a border from asking anew each time.
 - **Until it is there:**
@@ -263,19 +263,19 @@ A square's roads take milliseconds to find, and at worst perhaps far longer. The
 
 **How long a player waits** has two parts, and only the first is proven.
 
-*For squares,* whatever mobs ask for: before a square come only those that a player has wanted longer, and p players want 4p at most. So it is there within 40p + 30 ticks, 70 for one player and 350 for eight.
+*For squares,* whatever mobs ask for: before a square come only those that a player has wanted longer, and p players want 4p at most. So it is there within 4pP + K ticks, 14 for one player and 70 for eight.
 
-*Until one stands on chunks:* 79 ticks for one player, 2.6 s, and 390 for eight, 13 s. This holds **only if joiners get all six chunks that are sent a tick**, for their 27 each. The server sends chunks for players who move out of the same six, so the generator has to see to it.
+*Until one stands on chunks:* 23 ticks for one player, 0.8 s, and 110 for eight, 3.7 s. This holds **only if joiners get all six chunks that are sent a tick**, for their 27 each. The server sends chunks for players who move out of the same six, so the generator has to see to it.
 
-**Today's join would give up before some of these waits end.** The server allows a request for a seat 5 s, the sim's answer included (`join_patience_ms`), and the sim works out where the player stands before it answers. At 30 Hz that is 150 ticks: two who join at once and far apart fit, three are at the limit, and eight may wait 350 ticks for the square alone, 11.7 s. So either the seat is given before the square is there and the player's place worked out after, or the pace brings the wait under the patience. A longer patience, or another rule for joining, is the owner's to say.
+**Today's join outlives these waits, by the pace.** The server allows a request for a seat 5 s, the sim's answer included (`join_patience_ms`), and the sim works out where the player stands before it answers. At 30 Hz that is 150 ticks, so eight who join at once and far apart have 40 to spare. At P = 3 they would have 5, and at 4 they would not fit. A longer patience, or another rule for joining, is the owner's to say.
 
-**A player who moves** needs squares for two things. The sim holds chunks for 16 m around them (`sim_reach`), so what they stand on has 352 m of head start: 528 ticks at 20 m/s, more than the 350 that eight who join can take. What they see has the margin alone: 184 m, or 276 ticks. Behind eight who join at once, far land may come late. Nobody stands on it.
+**A player who moves** needs squares for two things. The sim holds chunks for 16 m around them (`sim_reach`), so what they stand on has 352 m of head start: 528 ticks at 20 m/s, far more than the 70 that eight who join can take. What they see has the margin alone: 184 m, or 276 ticks, and that is enough as well.
 
-**Mobs have no bound while players keep asking.** Eight who drive at 20 m/s in eight directions take 11 % of the pace, and mobs get the rest: the last of 256, each alone on a corner, then has ground after 382 s, and after 342 s with no player at all. Eight players who come, stand and go on to far places without end take the whole pace, and no mob gets anything. That takes players who are moved over and over, so we accept it. After a restart the server builds what the saved mobs ask for before its first tick. In play a mob that outruns its squares stands until they are there. Hunters mostly come in crowds, and a crowd shares its squares.
+**Mobs have no bound while players keep asking.** Eight who drive at 20 m/s in eight directions take 2 % of the pace, and mobs get the rest: the last of 256, each alone on a corner, then has ground after 70 s, and after 68 s with no player at all. Eight players who come, stand and go on to far places without end take the whole pace, and no mob gets anything. That takes players who are moved over and over, so we accept it. After a restart the server builds what the saved mobs ask for before its first tick. In play a mob that outruns its squares stands until they are there. Hunters mostly come in crowds, and a crowd shares its squares.
 
-A model of the queue, with no engine in it, bears this out in nine scenes: eight who join beside 256 waiting mobs, one who joins on the last mob's squares, players who ask and let go and ask again, others who never stop arriving, and so on. It runs the same whatever the builder's speed. The longest a square took a player was 345 ticks. A joiner took 348, but in the model only joiners are sent chunks. The table was never over 1059.
+A model of the queue, with no engine in it, bears this out in nine scenes: eight who join beside 256 waiting mobs, one who joins on the last mob's squares, players who ask and let go and ask again, others who never stop arriving, and so on. It runs the same whatever the builder's speed. It ran at the pace first planned, P = 10 and K = 30, by which a square is there within 350 ticks for eight and one stands after 390. The longest a square took a player was 345. A joiner stood after 348, but in the model only joiners are sent chunks. The table was never over 1059.
 
-**What stays open, and it is the main risk.** This does not promise that a tick never waits. It promises that one waits only on a host too slow for the pace. The pace allows a third of a second a square. The square with the most work seen took 8.6 ms on the build host. Under its load, some with less work took longer. That is no bound. **The worst square's work is bounded now, and its time is not measured** ("The bound"). The reference machine has not run any of this. "What the generator has to do" lists what must hold first.
+**What stays open, and it is the main risk.** This does not promise that a tick never waits. It promises that one waits only for a square, or on a host, too slow for the pace. The pace allows a square 67 ms, and 200 until it is there. On the reference machine the slowest found takes 24, beside a thread that makes chunks and with nothing else running. The server's own load and the players' machines are not in that. A square at the bound of its work might take 185 to 297 ms, worked out and not measured, so the sim might wait 97 ms for one. No such square is known. "What the generator has to do" lists what must hold first.
 
 **Storage is of three kinds,** each sized at load:
 - *Finished squares*: 1059, by the count above.
@@ -298,7 +298,7 @@ The first draft's rules, run in turns with these on the same 60 squares, take 84
 - **Two squares each way hold every link of a place,** so its search asks 24 squares and not 48. A place three squares off along an axis is at least 2368 m away, and no link is that long. What rules a link out is no farther from either end than the link is long, so it lies within two squares too. Only 16 of the 24 can hold a partner: those one square off, one and one, or two and one. The sketch still asks 48.
 - **At most 25 roads can shape a square.** An octagon round each link holds all that its road may shape, and a square lists the links whose octagon it touches. 44 pairs of squares can hold one. At most 5 of those links start in the square itself, 12 lie between its eight neighbours, and 8 start two squares off along an axis. The most seen is 8, in 13.5 million squares.
 - **The wider span leaves these as they were.** A place is still in its own square, 160 m off the edge. Whether it is a crossroads takes its eight neighbours, since the spacing is never over 950 m and a place two squares off is at least 1344 m away.
-- **The work of the worst square is bounded:** 251 000 lands at most. A land is one reading of the ground before places and roads, with seven noises. 115 000 of them are for the cover of tunnels, and every other kind of work has a cap of its own. The costliest square found takes 29 399. The sums and proofs are in DESIGN.md of task/map-squares. No time is measured.
+- **The work of the worst square is bounded:** 251 000 lands at most. A land is one reading of the ground before places and roads, with seven noises. 115 000 of them are for the cover of tunnels, and every other kind of work has a cap of its own. The costliest square found takes 32 802. The sums, proofs and times are in DESIGN.md of task/map-squares.
 - **Memory.** A finished list is 19 800 bytes at most: 25 roads of 608, with up to four tunnels in each, nine places of 56 and 256 lone buildings of 16, by the sketch's records. A table of 1059 squares is then 21 MB, without its own data. A worker's scratch is 61 494 bytes. So squares need no store of roads that they share.
 
 These hold for the numbers the generator keeps, and for content inside the ranges below.
@@ -431,13 +431,13 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 13. **A square's list lives until the last chunk job that uses it has ended,** though its slot is free by then.
 14. **Every tunnel's cover and floor are tested on the final field,** and a bore whose cover fails is refused by the generator itself.
 
-**What must hold before the generator relies on the pace** of a square every 10 ticks, there after 30:
-1. *A complete bound of a square's work* is written in DESIGN.md of task/map-squares, and its tests hold the generator to it. The worst is then measured on the reference machine. If it does not fit, pace and waits are set anew.
+**What must hold before the generator relies on the pace** of a square every 2 ticks, there after 6. The first four hold on task/map-squares:
+1. *A complete bound of a square's work* is written in its DESIGN.md, and its tests hold the generator to it. The slowest squares found fit the pace on the reference machine. The server with eight who join at once has to show it again under its own load: a square that takes more than 67 ms by itself, or is there later than 200 ms after its hand-out, disproves the pace.
 2. *Every link near by is checked* for a tunnel, those that share a place included.
 3. *The allowance between test points:* 3 m are proven to cover what lies between two points 4 m apart, and the rounding, if the points are worked out in 256ths of a voxel. The generator does that.
 4. *The cover is tested as a whole layer of rock cells,* 2 m thick, from 7 m behind each mouth on. The test at the nodes proves it, so the film of air at the room's outline needs no bound.
-5. *Joiners get the six chunks a tick,* or a share that is set aside, beside players who move. Otherwise the 79 and 390 ticks until one stands do not hold.
-6. *A join outlives its wait.* The seat is given before the square is there, or the wait fits under the 5 s that a request for one may take. A longer patience or another rule for joining goes to the owner first.
+5. *Joiners get the six chunks a tick,* or a share that is set aside, beside players who move. Otherwise the 23 and 110 ticks until one stands do not hold.
+6. *A join outlives its wait,* which it does by 40 ticks for eight at this pace and with point 5. A longer patience or another rule for joining goes to the owner first.
 
 **Of slice/hanging-ground:** its records say nothing of tunnels. It would have to take over that ground over a hollow the generator made counts as held, and say what happens when a player digs away the 4 m over a road.
 

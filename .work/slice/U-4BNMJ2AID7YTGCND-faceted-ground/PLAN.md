@@ -4,19 +4,15 @@
 2. **The rest of the slice** is planned here once the box is shown to work, the generator to point 3. It lands on main after the first version of bashing (the owner, 2026-12-23, sheet rough-ground).
 3. **The generator** is built to DESIGN-map.md beside this file (from task/map-design, U-B3DYJFH5EUPAZBQV): countries, places, roads, tunnels, lone buildings, and squares that are there at a fixed tick. "What the generator has to do" there is its list. The sketch on proto/map-layout says the rules most exactly and is not merged. Task/map-squares takes the layout, its bound and the first measurement below. The table of squares, joining and the chunks stay here.
 
-   **First, before it relies on the pace** of a square every 10 ticks, there after 30. The worst square's work is bounded (task/map-squares, DESIGN.md), and its time is not measured. The pace allows a third of a second:
-   - The work of a square has a complete bound, and task/map-squares measures the worst. If it does not fit, pace and waits are set anew.
+   **The pace is a square every 2 ticks, there after 6** (task/map-squares, DESIGN.md, "The pace"). It is a target, measured over the slowest squares a search found. Eight who join at once then stand within 110 of the 150 ticks that a request for a seat lives. The generator still has to bring what it rests on:
    - One worker makes squares and nothing else, beside at least one for chunks. The pace is measured that way and does not hold otherwise.
-   - A tunnel is checked against every link near by, those that share a place included.
-   - A tunnel's test points are worked out in 256ths of a voxel. Then the 3 m allowed are proven to cover what lies between two of them, and the rounding.
-   - Cover is asked for as a whole layer of rock cells round the room, from 7 m behind each mouth on. A tunnel is 18 m long at the least, so that it has such a middle.
    - Joiners get the six chunks a tick, or a share set aside. Otherwise the times until one stands do not hold.
-   - A join outlives its wait: with eight at once a square may take 11.7 s, and a request for a seat is given up after 5 s. The seat comes before the square, or the pace fits under the patience. A longer patience is the owner's to say.
+   - Eight who join a real server show the pace again under its own load.
 
    **What made the worst square smaller** (task/map-squares, DESIGN.md): at most 25 roads can shape a square, by an octagon round each link, and a link tries 500 m of tunnel at most. A store of roads that squares share is left out. It does nothing for a square asked for first, and a table of whole squares is 21 MB.
 
    **Measured on the reference machine, in this order,** each with its bound written before:
-   1. cold squares that take much work, beside normal chunk generation
+   1. cold squares that take much work, beside normal chunk generation (done by task/map-squares)
    2. whole chunks with a tunnel in them
    3. 256 mobs far apart that clear whole turns, some of them near an edited tunnel, against what the tier may read in a tick
 
