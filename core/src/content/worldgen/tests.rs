@@ -66,6 +66,7 @@ fn map() -> Value {
         "spacing": {"least": 900, "more": 1000, "stretch": 12},
         "centre": {"place": "a:big", "joined_by": "a:paved"},
         "roads": {"a:paved": road("a:tar", Some("a:path")), "a:path": road("a:earth", None)},
+        "way": {"steep": 160, "across": 6, "turn": 24, "lean": 400, "wild": 1020, "climb": 8},
     })
 }
 
@@ -145,12 +146,23 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         (paved("else"), json!("a:none"), "road a:paved: else names a:none, which is not there"),
         (paved("else"), json!("a:paved"), "road a:paved: else leads back to itself"),
         (paved("else"), Value::Null, "roads a:path and a:paved: else does not settle which is the better"),
+        ("/way".into(), Value::Null, "roads are given without way"),
+        ("/way/steep".into(), json!(-1), "way: steep -1 is outside 0..=16777216"),
+        ("/way/across".into(), json!((1 << 24) + 1), "way: across 16777217 is outside 0..=16777216"),
+        ("/way/turn".into(), json!(-1), "way: turn -1 is outside 0.."),
+        ("/way/lean".into(), json!(-1), "way: lean -1 is outside 0.."),
+        ("/way/wild".into(), json!(-1), "way: wild -1 is outside 0.."),
+        ("/way/climb".into(), json!(-1), "way: climb -1 is outside 0.."),
     ];
     for (path, value, why) in refused {
         let said = refusal(&[(&path, value)]);
         assert!(said.as_ref().is_some_and(|said| said.starts_with(why)), "{path}: {said:?}, not {why}");
     }
+}
 
+#[test]
+fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
+    let refusal = |changes: &[(&str, Value)]| changed(changes).expect("the keys of a map").validate().err();
     let none = [("/places", json!({})), ("/countries/a:east/sizes", json!({})), ("/countries/a:west/sizes", json!({}))];
     assert_eq!(refusal(&none), Some("places, their number, 0 is outside 1..=8".to_owned()));
 
@@ -161,18 +173,19 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         ("/spacing", Value::Null),
         ("/centre", Value::Null),
         ("/roads", json!({})),
+        ("/way", Value::Null),
         ("/countries/a:east/sizes", json!({})),
         ("/countries/a:west/sizes", json!({})),
     ];
     assert_eq!(refusal(&bare), None);
-    for (at, key) in [(1, "crossroads"), (2, "spacing"), (3, "centre"), (4, "roads")] {
+    for (at, key) in [(1, "crossroads"), (2, "spacing"), (3, "centre"), (4, "roads"), (5, "way")] {
         let mut with = bare.clone();
         with[at].1 = map()[key].clone();
         assert_eq!(refusal(&with), Some(format!("{key} is given without places")));
     }
 
     // The keys that are not there yet, and any other.
-    for key in ["/way", "/lone", "/countries/a:east/farms"] {
+    for key in ["/lone", "/countries/a:east/farms", "/way/bends"] {
         let why = changed(&[(key, json!(1))]).expect_err(key).to_string();
         assert!(why.starts_with("unknown field"), "{key}: {why}");
     }

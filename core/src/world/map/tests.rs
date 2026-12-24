@@ -2,10 +2,13 @@
 
 use std::collections::BTreeSet;
 
-use super::asked::{ORIGINS, PLACES, REGIONS, centre_squares, region_of};
+use super::asked::{ORIGINS, PLACES, REGIONS, WINDOWS, centre_squares, region_of};
 use super::links::REACH;
 use super::*;
 use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
+
+/// The most places whose size one square's map settles.
+const SETTLED: usize = 77;
 
 /// Three kinds of place, the last one each region's centre, in five countries, with a start.
 fn map() -> Map {
@@ -35,6 +38,7 @@ fn map() -> Map {
             centre: Some(Centre { kind: 2, joined_by: None }),
         }),
         roads: Vec::new(),
+        way: None,
     }
 }
 
@@ -202,7 +206,7 @@ fn links_and_what_a_square_asks_for_keep_their_bounds() {
     // At most 5 leave the square's own place, 12 lie between its neighbours, and each of the others counts.
     assert_eq!(5 + 12 + (pairs.len() - at_home - among_neighbours), MAX_NEAR_LINKS);
 
-    assert_eq!(most_asked(&pairs), [PLACES, ORIGINS, 77, 22, REGIONS]);
+    assert_eq!(most_asked(&pairs), [PLACES, ORIGINS, SETTLED, WINDOWS, REGIONS]);
 }
 
 // --- The octagon. ---
@@ -242,10 +246,11 @@ const GRIDS: [(&str, Grid); 5] = [
 ];
 
 fn joined(grid: Grid, square: Square) -> Links {
-    partners(square, |s| {
+    let spot = |s: Square| {
         let at = grid(s);
         [s[0] * SQUARE + at[0], s[1] * SQUARE + at[1]]
-    })
+    };
+    partners(square, spot, &mut 0)
 }
 
 #[test]

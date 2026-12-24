@@ -1,6 +1,6 @@
-//! The world's map, worked out from its seed: countries, places and the links between them. Every value
-//! follows from the seed, the content and a position, in whole numbers, so that every peer has the same
-//! map whichever part it asks for first (D-276Z5EFVMZJ73CIW).
+//! The world's map, worked out from its seed: countries, places, the links between them and their roads,
+//! and the ground those make. Every value follows from the seed, the content and a position, in whole
+//! numbers, so that every peer has the same map whichever part it asks for first (D-276Z5EFVMZJ73CIW).
 //!
 //! Along the ground lengths are voxels; heights and whatever `Q` marks are 256ths of one. A *square* is
 //! the ground one place lies in, by its number along x and along z.
@@ -10,16 +10,24 @@
 
 mod asked;
 mod country;
+mod ground;
 mod links;
+mod list;
+mod mains;
 mod noise;
 mod places;
+mod road;
+mod route;
 
 pub use asked::{Asked, Axis, Rect, Survey, window, windows_holding};
 pub use country::Mix;
+pub use ground::Foot;
 pub use links::{Links, NearLinks, PARTNERS, meets, octagon, partners, touches};
+pub use list::{Builder, Counts, List};
 pub use places::Place;
 
 use super::block::MorkBlockId;
+use super::coords::{MAX_Y, MIN_Y};
 
 /// The parts of a voxel that positions within one are counted in.
 pub const Q: i64 = 256;
@@ -34,6 +42,56 @@ pub const REGION: i64 = 4;
 pub const MAX_SPACING: i64 = SQUARE + 2 * MARGIN;
 /// The most links that shape one square.
 pub const MAX_NEAR_LINKS: usize = 25;
+/// The longest link, 1882 m.
+pub const MAX_LINK: i64 = 3764;
+
+/// A road's way is found in stages of 32 m along its link, each of which stands on one of these lanes,
+/// 8 m apart, the link's straight line in their middle. It moves at most two lanes from stage to stage.
+pub const STAGE: i64 = 64;
+pub const LANE: i64 = 16;
+pub const LANES: usize = 33;
+/// The lanes to one side of the middle.
+pub const SIDE_LANES: i64 = 16;
+/// The moves a stage may be reached by: two lanes to either side, or none.
+pub const MOVES: usize = 5;
+/// The stations of the longest link, one more than its stages.
+pub const STATIONS: usize = ((MAX_LINK + STAGE / 2) / STAGE) as usize + 1;
+/// How often a road's height is held against the land in a stage.
+pub const TESTS: i64 = 8;
+/// A road does nothing at a node this far from its middle or farther, in voxels: 63.5 m.
+pub const ROAD_REACH: i64 = 127;
+/// How far the level part of a road reaches past its tread, in voxels: more than a cell's diagonal of
+/// nodes, so that no facet of the tread has a node off it.
+pub const TREAD_MARGIN: i64 = 6;
+/// The nodes the ground is read at lie this far apart, in voxels.
+pub const NODE: i64 = 4;
+/// The widest half of a road's tread and the deepest cut, in voxels: the level part and the bank as far as
+/// the cut end within `ROAD_REACH`, which leaves the bank 16 m to steepen.
+pub const MAX_HALF_WIDTH: i64 = 7;
+pub const MAX_CUT: i64 = 54;
+
+const _: () = assert!(MAX_HALF_WIDTH + TREAD_MARGIN + MAX_CUT * 3 / 2 + 32 <= ROAD_REACH);
+
+/// The most a cost of `way` may be. A whole way's sum at it fits the search's numbers, which the
+/// reckoning here proves. Land lies within the world's heights, so a stage rises `R` = `MAX_Y - MIN_Y`
+/// voxels at most, in 256ths. A link's way has `STATIONS - 1` stages, each costing at most
+/// `STAGE + 4 across + turn + steep R²/(100 Q²)`, and its end at most 16 `lean`. A way through a window has
+/// fewer than 60 links, each at most `MAX_LINK (256 + wild)/256 + climb (MAX_Y - MIN_Y)`. The product
+/// `steep R²` is the largest of all, and `2²⁴` keeps it under `2⁶³`.
+pub const MAX_WAY_COST: i64 = 1 << 24;
+
+const _: () = {
+    let most = MAX_WAY_COST as i128;
+    let rise = ((MAX_Y - MIN_Y) as i128) * Q as i128;
+    assert!(most * rise * rise <= i64::MAX as i128);
+    let stage = STAGE as i128 + 4 * most + most + most * rise * rise / (100 * (Q * Q) as i128);
+    let way = (STATIONS as i128 - 1) * stage + 16 * most;
+    let link = MAX_LINK as i128 * (256 + most) / 256 + most * (MAX_Y - MIN_Y) as i128;
+    let window = 60 * link;
+    assert!(way < i64::MAX as i128 / 4 && window < i64::MAX as i128 / 4);
+    // What `wild` is multiplied by before it is divided.
+    assert!(most * 510 * (Q as i128) < i64::MAX as i128);
+};
 
 /// The most countries, each of which costs a land one distance.
 pub const MAX_COUNTRIES: usize = 8;
@@ -65,6 +123,27 @@ pub struct Map {
     pub places: Option<Places>,
     /// The better road first: each becomes the next where the land is too steep for it.
     pub roads: Vec<Road>,
+    /// What a road's way costs. A map with roads has it.
+    pub way: Option<WayCosts>,
+}
+
+/// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a
+/// road's way is sought before its kind is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WayCosts {
+    /// For a stage that climbs 5 m, and by the square of the climb for any other.
+    pub steep: i64,
+    /// For a stage that moves a lane aside, times the square of the lanes.
+    pub across: i64,
+    /// For a move that changes by a lane, times the square of the change.
+    pub turn: i64,
+    /// For a main road that arrives a lane off the bend it shares at its far place, times the square.
+    pub lean: i64,
+    /// What a main road pays over a link between places in country that nobody settles, in 256ths of
+    /// its length; less the more the two are settled.
+    pub wild: i64,
+    /// What a main road pays for each voxel of height between two places.
+    pub climb: i64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

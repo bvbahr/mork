@@ -61,6 +61,7 @@ const map = {
   crossroads: { level_radius: 16, asks: site('dirt') },
   spacing: { least: 900, more: 1000, stretch: 12 },
   centre: { place: site('town'), joined_by: site('asphalt') },
+  way: { steep: 160, across: 6, turn: 24, lean: 400, wild: 1020, climb: 8 },
   roads: keyed(ids.deadvoxSiteGeneration, {
     asphalt: {
       half_width: 7,

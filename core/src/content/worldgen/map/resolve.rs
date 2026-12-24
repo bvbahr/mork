@@ -1,6 +1,6 @@
 use super::MapContent;
 use crate::content::BlocksContent;
-use crate::world::map::{Centre, Country, Crossroads, Map, PlaceKind, Places, Road, Spacing, Start};
+use crate::world::map::{Centre, Country, Crossroads, Map, PlaceKind, Places, Road, Spacing, Start, WayCosts};
 
 /// The position of `name` among `names`, which validation found it in.
 fn index<'a>(mut names: impl Iterator<Item = &'a String>, name: &str) -> usize {
@@ -88,6 +88,14 @@ impl MapContent {
             calm: start.calm.into(),
             fade: start.fade.into(),
         });
-        Ok(Map { countries, blend: self.blend.into(), start, places, roads })
+        let way = self.way.map(|way| WayCosts {
+            steep: way.steep.into(),
+            across: way.across.into(),
+            turn: way.turn.into(),
+            lean: way.lean.into(),
+            wild: way.wild.into(),
+            climb: way.climb.into(),
+        });
+        Ok(Map { countries, blend: self.blend.into(), start, places, roads, way })
     }
 }

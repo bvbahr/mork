@@ -4,6 +4,7 @@ use super::super::worldgen::mix;
 
 /// The map's noise fields' salts.
 pub(super) const CLIMATE: [u64; 2] = [100, 102];
+pub(super) const PUSH: u64 = 77;
 pub(super) const DISTRICT: u64 = 104;
 /// The first of three, one an octave of the land.
 pub(super) const LAND: u64 = 110;

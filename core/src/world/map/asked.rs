@@ -7,7 +7,7 @@
 use std::cmp::Reverse;
 
 use super::noise;
-use super::{Links, Map, NearLinks, Place, Places, REGION, Spot, Square, partners, touches};
+use super::{Counts, Links, Map, NearLinks, PARTNERS, Place, Places, REGION, Spot, Square, partners, touches};
 
 /// Squares from `low` to `high`, both among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -105,6 +105,8 @@ pub(super) const PLACES: usize = 621;
 pub(super) const ORIGINS: usize = 388;
 /// The most regions whose centre is asked.
 pub(super) const REGIONS: usize = 43;
+/// The most main roads sought, each in its window.
+pub(super) const WINDOWS: usize = 22;
 /// No slot, or no kind.
 const NONE: u16 = u16::MAX;
 const CROSSROADS: u8 = u8::MAX;
@@ -131,6 +133,21 @@ struct Chosen {
     square: [i8; 2],
 }
 
+/// The links of one place, a bit for each of `PARTNERS`, and which of them a main road found so far runs
+/// over from this end.
+#[derive(Clone, Copy)]
+struct Joined {
+    links: u16,
+    main: u16,
+}
+
+/// A main road that has been sought: its region, counted from the box's first, and its way out of it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Sought {
+    region: [i16; 2],
+    south: bool,
+}
+
 /// The tables of one square's map. Whoever works out maps owns one and hands it to each.
 pub struct Asked {
     /// The first square of the box.
@@ -138,13 +155,16 @@ pub struct Asked {
     slots: [u16; SPAN * SPAN],
     places: [Known; PLACES],
     place_count: usize,
-    links: [u16; ORIGINS],
+    links: [Joined; ORIGINS],
     link_count: usize,
     centres: [Chosen; REGIONS],
     centre_count: usize,
+    windows: [Sought; WINDOWS],
+    window_count: usize,
+    pub(super) counts: Counts,
 }
 
-const _: () = assert!(size_of::<Known>() <= 24 && size_of::<Chosen>() <= 8);
+const _: () = assert!(size_of::<Known>() <= 24 && size_of::<Chosen>() <= 8 && size_of::<Joined>() <= 8);
 const _: () = assert!(size_of::<[u16; SPAN * SPAN]>() == 1458);
 
 impl Asked {
@@ -155,17 +175,55 @@ impl Asked {
             slots: [NONE; SPAN * SPAN],
             places: [place; PLACES],
             place_count: 0,
-            links: [0; ORIGINS],
+            links: [Joined { links: 0, main: 0 }; ORIGINS],
             link_count: 0,
             centres: [Chosen { region: [0; 2], square: [0; 2] }; REGIONS],
             centre_count: 0,
+            windows: [Sought { region: [0; 2], south: false }; WINDOWS],
+            window_count: 0,
+            counts: Counts::NONE,
         }
     }
 
     pub(super) fn start(&mut self, square: Square) {
         self.corner = region_of(square).map(|n| n * REGION - BEFORE);
         self.slots = [NONE; SPAN * SPAN];
-        (self.place_count, self.link_count, self.centre_count) = (0, 0, 0);
+        (self.place_count, self.link_count, self.centre_count, self.window_count) = (0, 0, 0, 0);
+        self.counts = Counts::NONE;
+    }
+
+    /// Notes that the main road from `region` is sought, and says whether it was before.
+    pub(super) fn seek(&mut self, region: Square, south: bool) -> bool {
+        let first = region_of(self.corner);
+        let sought = Sought { region: [0, 1].map(|i| (region[i] - first[i]) as i16), south };
+        if self.windows[..self.window_count].contains(&sought) {
+            return true;
+        }
+        self.windows[self.window_count] = sought;
+        self.window_count += 1;
+        self.counts.windows += 1;
+        false
+    }
+
+    /// Where the links of `square` are kept, if they have been asked.
+    fn joined(&mut self, square: Square) -> Option<&mut Joined> {
+        let slot = self.slots[self.cell(square)];
+        let links = (slot != NONE).then(|| self.places[usize::from(slot)].links)?;
+        (links != NONE).then(|| &mut self.links[usize::from(links)])
+    }
+
+    /// Notes that a main road runs over the link from `a`, whose links have been asked, to `b`.
+    pub(super) fn mark_main(&mut self, a: Square, b: Square) {
+        let bit = partner(a, b);
+        self.joined(a).expect("a way runs over links that were asked").main |= bit;
+    }
+
+    /// Whether a main road found so far runs over the link.
+    pub(super) fn is_marked(&mut self, a: Square, b: Square) -> bool {
+        [[a, b], [b, a]].into_iter().any(|[from, to]| {
+            let bit = partner(from, to);
+            self.joined(from).is_some_and(|joined| joined.main & bit != 0)
+        })
     }
 
     /// Where `square`'s slot is kept. Panics for one outside the box, which no square's map asks.
@@ -184,13 +242,28 @@ impl Default for Asked {
     }
 }
 
+/// The bit of `Links` that stands for `to` among the partners of `from`.
+fn partner(from: Square, to: Square) -> u16 {
+    let off = [to[0] - from[0], to[1] - from[1]];
+    1 << PARTNERS.iter().position(|&partner| partner == off).expect("a link ends at a partner")
+}
+
+/// A place as it is drawn: all a main road's search reads of it.
+#[derive(Clone, Copy)]
+pub(super) struct Drawn {
+    pub at: Spot,
+    /// The land at `at`, and how settled its country is, in 256ths.
+    pub height: i64,
+    pub settled: i64,
+}
+
 /// The working out of one square's map: what it asks for, each answered once.
 pub struct Survey<'a> {
-    map: &'a Map,
-    places: &'a Places,
-    seed: u64,
-    square: Square,
-    asked: &'a mut Asked,
+    pub(super) map: &'a Map,
+    pub(super) places: &'a Places,
+    pub(super) seed: u64,
+    pub(super) square: Square,
+    pub(super) asked: &'a mut Asked,
 }
 
 impl<'a> Survey<'a> {
@@ -220,18 +293,26 @@ impl<'a> Survey<'a> {
             kind: UNSETTLED,
         };
         self.asked.place_count += 1;
+        self.asked.counts.places += 1;
         self.asked.slots[cell] = slot as u16;
         slot
     }
 
-    fn spot(&mut self, square: Square) -> Spot {
+    pub(super) fn spot(&mut self, square: Square) -> Spot {
         let slot = self.known(square);
         self.asked.places[slot].at.map(i64::from)
     }
 
+    /// The place of a square as it is drawn, with nothing settled.
+    pub(super) fn drawn(&mut self, square: Square) -> Drawn {
+        let slot = self.known(square);
+        let known = self.asked.places[slot];
+        Drawn { at: known.at.map(i64::from), height: known.height.into(), settled: known.settled.into() }
+    }
+
     /// The square of `region` that has its centre: the one in the most settled country, then one where
     /// something was drawn.
-    fn centre_of(&mut self, region: Square) -> Square {
+    pub(super) fn centre_of(&mut self, region: Square) -> Square {
         let first = region_of(self.asked.corner);
         let relative = [0, 1].map(|i| (region[i] - first[i]) as i16);
         let squares = centre_squares(region);
@@ -250,6 +331,7 @@ impl<'a> Survey<'a> {
         let square = [0, 1].map(|i| (centre[i] - squares.low[i]) as i8);
         self.asked.centres[self.asked.centre_count] = Chosen { region: relative, square };
         self.asked.centre_count += 1;
+        self.asked.counts.centres += 1;
         centre
     }
 
@@ -302,6 +384,7 @@ impl<'a> Survey<'a> {
         let slot = self.known(square);
         if self.asked.places[slot].kind == UNSETTLED {
             let kind = self.settle(square);
+            self.asked.counts.settled += 1;
             self.asked.places[slot].kind = kind.map_or(CROSSROADS, |kind| kind as u8);
         }
         let known = self.asked.places[slot];
@@ -324,12 +407,15 @@ impl<'a> Survey<'a> {
     pub fn links(&mut self, square: Square) -> Links {
         let slot = self.known(square);
         if self.asked.places[slot].links == NONE {
-            let links = partners(square, |other| self.spot(other));
-            self.asked.links[self.asked.link_count] = links.0;
+            let mut tried = 0;
+            let links = partners(square, |other| self.spot(other), &mut tried);
+            self.asked.links[self.asked.link_count] = Joined { links: links.0, main: 0 };
             self.asked.places[slot].links = self.asked.link_count as u16;
             self.asked.link_count += 1;
+            self.asked.counts.origins += 1;
+            self.asked.counts.third_places += tried;
         }
-        Links(self.asked.links[usize::from(self.asked.places[slot].links)])
+        Links(self.asked.links[usize::from(self.asked.places[slot].links)].links)
     }
 
     /// The links whose road may shape the survey's own square.

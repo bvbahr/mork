@@ -3,11 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use super::{MapContent, RoadContent};
+use super::{MapContent, RoadContent, WayContent};
 use crate::content::{at_least, between, validate_entry_key, within};
 use crate::world::coords::{MAX_Y, MIN_Y};
 use crate::world::map::{
-    MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_FADE, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING, MAX_STRETCH,
+    MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_CUT, MAX_FADE, MAX_HALF_WIDTH, MAX_PLACE_KINDS, MAX_ROADS, MAX_SPACING,
+    MAX_STRETCH, MAX_WAY_COST,
 };
 
 /// `level_radius` within what a place keeps from its square's edge, so that its level ground stays in it.
@@ -31,7 +32,21 @@ impl MapContent {
         self.validate_countries()?;
         self.validate_start()?;
         self.validate_places()?;
-        self.validate_roads()
+        self.validate_roads()?;
+        self.validate_way()
+    }
+
+    fn validate_way(&self) -> Result<(), String> {
+        let Some(way) = self.way else {
+            return if self.roads.is_empty() { Ok(()) } else { Err("roads are given without way".to_owned()) };
+        };
+        let WayContent { steep, across, turn, lean, wild, climb } = way;
+        let costs =
+            [("steep", steep), ("across", across), ("turn", turn), ("lean", lean), ("wild", wild), ("climb", climb)];
+        // Past this a whole way's sum may leave the search's numbers (`MAX_WAY_COST`).
+        costs.into_iter().try_for_each(|(name, cost)| {
+            between(name, i64::from(cost), 0, MAX_WAY_COST).map_err(|why| format!("way: {why}"))
+        })
     }
 
     fn validate_countries(&self) -> Result<(), String> {
@@ -87,6 +102,7 @@ impl MapContent {
                 ("spacing", self.spacing.is_some()),
                 ("centre", self.centre.is_some()),
                 ("roads", !self.roads.is_empty()),
+                ("way", self.way.is_some()),
             ];
             return match without.into_iter().find(|&(_, there)| there) {
                 Some((key, _)) => Err(format!("{key} is given without places")),
@@ -155,10 +171,10 @@ impl MapContent {
     fn validate_road(&self, road: &RoadContent) -> Result<(), String> {
         validate_entry_key("surface", &road.surface)?;
         // A road of 4 m has a level tread on nodes 2 m apart, and the cover's strip is counted for 7 m.
-        between("half_width", road.half_width, 4, 7)?;
+        between("half_width", i64::from(road.half_width), 4, MAX_HALF_WIDTH)?;
         between("rise", road.rise, 1, 100)?;
         // The bank steepens past the cut, and needs 16 m of the 64 m a road keeps for it.
-        between("cut", road.cut, 1, 54)?;
+        between("cut", i64::from(road.cut), 1, MAX_CUT)?;
         // The layer of rock is promised from 7 m behind each mouth, and the strip is counted for 250 m.
         if road.tunnel != 0 && !(36..=500).contains(&road.tunnel) {
             return Err(format!("tunnel {} is neither 0 nor inside 36..=500", road.tunnel));

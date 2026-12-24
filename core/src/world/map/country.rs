@@ -1,7 +1,7 @@
 //! Which country a spot lies in, and the land: the ground's height before places and roads.
 
 use super::noise::{self, MIDDLE};
-use super::{MAX_COUNTRIES, Map, Q};
+use super::{MAX_COUNTRIES, Map, NODE, Q};
 
 /// The numbers of the country at a spot, blended from its countries' shares.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +76,20 @@ impl Map {
 
     /// The land's height without its small bumps and the push, in 256ths of a voxel.
     pub fn land(&self, seed: u64, x: i64, z: i64) -> i64 {
-        let mix = self.country(seed, x, z);
+        Self::land_in(&self.country(seed, x, z), seed, x, z)
+    }
+
+    /// The small bumps and the push at a spot of the country `mix`, in 256ths of a voxel: what the land
+    /// leaves out, and what fades to nothing on a road. The push is drawn at the nodes.
+    pub(super) fn small(mix: &Mix, seed: u64, x: i64, z: i64) -> i64 {
+        let bumps = (mix.octaves[3] * (noise::value(seed, noise::LAND + 3, x, z, 3) - MIDDLE)) >> 15;
+        let node = [x.div_euclid(NODE), z.div_euclid(NODE)];
+        let drawn = (noise::draw(seed, noise::PUSH, node) & 1023) as i64;
+        bumps + mix.push * (drawn * 2 - 1023) / 1023
+    }
+
+    /// `land`, of the country `mix` at the spot.
+    pub(super) fn land_in(mix: &Mix, seed: u64, x: i64, z: i64) -> i64 {
         // The ground is the same noises everywhere, with their strengths blended.
         let octave = |i: usize, shift| {
             (mix.octaves[i] * (noise::value(seed, noise::LAND + i as u64, x, z, shift) - MIDDLE)) >> 15

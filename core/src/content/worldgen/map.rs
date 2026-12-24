@@ -25,6 +25,27 @@ pub struct MapContent {
     pub centre: Option<CentreContent>,
     #[serde(default)]
     pub roads: BTreeMap<String, RoadContent>,
+    /// Given whenever roads are.
+    pub way: Option<WayContent>,
+}
+
+/// What a road pays on its way, in voxels of road beside its length. One set for all kinds, since a
+/// road's way is sought before its kind is known.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WayContent {
+    /// For a stage of 32 m that climbs 5 m, and by the square of the climb for any other.
+    pub steep: i32,
+    /// For a stage that moves 8 m aside, times the square of the number of such lanes.
+    pub across: i32,
+    /// For a move that changes by a lane, times the square of the change.
+    pub turn: i32,
+    /// For a main road that arrives a lane off the bend it shares at its far place, times the square.
+    pub lean: i32,
+    /// What a main road pays over a link between places in country nobody settles, in 256ths of its length.
+    pub wild: i32,
+    /// What a main road pays for each voxel of height between two places.
+    pub climb: i32,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -124,7 +145,10 @@ impl MapContent {
     /// Its part of `worldgen.json`'s structural identity: all of it, as a map that differs anywhere is
     /// another world.
     pub(super) fn feed(&self, into: &mut IdentityHasher) {
-        let Self { countries, blend, start, places, crossroads, spacing, centre, roads } = self;
+        let Self { countries, blend, start, places, crossroads, spacing, centre, roads, way } = self;
+        optional(into, way.as_ref(), |into, &WayContent { steep, across, turn, lean, wild, climb }| {
+            numbers(into, [steep, across, turn, lean, wild, climb]);
+        });
         entries(into, countries, |into, country| {
             let CountryContent { home, base, octaves, push, settled, sizes } = country;
             numbers(into, *home);

@@ -64,8 +64,9 @@ impl Links {
 }
 
 /// The links of the place of `square`, from where the places around it lie. Both ends find the same: what
-/// rules a link out is judged by the link's own order, which does not depend on who asks.
-pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot) -> Links {
+/// rules a link out is judged by the link's own order, which does not depend on who asks. Each third place
+/// held against a link is added to `tried`.
+pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot, tried: &mut u32) -> Links {
     let own = (square, spot(square));
     let mut around = [(square, own.1); (2 * REACH as usize + 1).pow(2) - 1];
     let offsets = (-REACH..=REACH).flat_map(|z| (-REACH..=REACH).map(move |x| [x, z]));
@@ -78,8 +79,10 @@ pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot) -> Links {
         let to = [square[0] + off[0], square[1] + off[1]];
         let &partner = around.iter().find(|(other, _)| *other == to).expect("a partner lies within reach");
         let link = order(own, partner);
-        let ruled_out =
-            around.iter().any(|&third| third.0 != to && order(own, third) < link && order(third, partner) < link);
+        let ruled_out = around.iter().any(|&third| {
+            *tried += 1;
+            third.0 != to && order(own, third) < link && order(third, partner) < link
+        });
         links |= u16::from(!ruled_out) << i;
     }
     Links(links)

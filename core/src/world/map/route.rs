@@ -1,0 +1,258 @@
+//! How one link gets its road: the cheapest way by stages inside the link's corridor, the curve over it,
+//! and heights for the best kind that holds its limits.
+
+use super::road::LinkRoad;
+use super::{LANE, LANES, MOVES, Place, Q, SIDE_LANES, STAGE, STATIONS, Square, Survey, TESTS, WayCosts};
+
+/// The tests of the longest road.
+const HELD: usize = (STATIONS - 1) * TESTS as usize + 1;
+/// A lane and move no way has come to.
+const FAR: i64 = i64::MAX / 4;
+/// The land under a road where it is on one of its places' level ground, which it need not be held to.
+const UNHELD: [i32; 2] = [i32::MAX, i32::MIN];
+
+/// What one link's road is worked out in, used again for the next.
+pub(super) struct Routing {
+    /// The land on the lanes at each station.
+    land: [[i32; LANES]; STATIONS],
+    /// The move before the one a lane was reached by.
+    from: [[[i8; MOVES]; LANES]; STATIONS],
+    /// The lowest and highest land under the road at each test.
+    under: [[i32; 2]; HELD],
+}
+
+/// A link's straight line, from its first place to its second.
+struct Line {
+    start: [i64; 2],
+    axis: [i64; 2],
+    /// In 256ths.
+    len: i64,
+    stages: usize,
+}
+
+impl Line {
+    fn of(a: &Place, b: &Place) -> Self {
+        let axis = [b.at[0] - a.at[0], b.at[1] - a.at[1]];
+        let len = ((axis[0] * axis[0] + axis[1] * axis[1]) * Q * Q).isqrt();
+        let stages = ((len / Q + STAGE / 2) / STAGE).max(4) as usize;
+        Self { start: a.at, axis, len, stages }
+    }
+
+    /// The spot `along` and `across` it, in 256ths.
+    fn spot(&self, along: i64, across: i64) -> [i64; 2] {
+        let [x, z] = self.axis;
+        [
+            self.start[0] + (x * along - z * across).div_euclid(self.len),
+            self.start[1] + (z * along + x * across).div_euclid(self.len),
+        ]
+    }
+
+    /// The spot of a lane at a station.
+    fn station(&self, i: usize, lane: i64) -> [i64; 2] {
+        let off = lane * LANE * Q;
+        let n = self.stages as i64;
+        let [x, z] = self.axis;
+        [
+            self.start[0] + (x * i as i64).div_euclid(n) - (z * off).div_euclid(self.len),
+            self.start[1] + (z * i as i64).div_euclid(n) + (x * off).div_euclid(self.len),
+        ]
+    }
+
+    /// The lanes to each side a station has: the corridor opens by two a stage from both ends.
+    fn most(&self, i: usize) -> i64 {
+        (2 * i.min(self.stages - i) as i64).min(SIDE_LANES)
+    }
+}
+
+/// The index of a lane in a row.
+fn row(lane: i64) -> usize {
+    (lane + SIDE_LANES) as usize
+}
+
+impl Routing {
+    pub const fn new() -> Self {
+        Self { land: [[0; LANES]; STATIONS], from: [[[0; MOVES]; LANES]; STATIONS], under: [UNHELD; HELD] }
+    }
+
+    /// The lanes of the cheapest way over `line`'s land, leaving it `first` lanes a stage aside and, where
+    /// that costs no more than `lean` says, arriving `last` lanes a stage aside. Returns the steps looked
+    /// at.
+    fn way(&mut self, line: &Line, costs: &WayCosts, first: i64, last: i64, side: &mut [i8; STATIONS]) -> u32 {
+        let mut steps = 0;
+        // What a way has come by is its lane and its last move, so that its bend is known.
+        let mut cost = [[FAR; MOVES]; LANES];
+        cost[row(0)][(first + 2) as usize] = 0;
+        for i in 0..line.stages {
+            let mut next = [[FAR; MOVES]; LANES];
+            for lane in -line.most(i)..=line.most(i) {
+                for m in -2..=2_i64 {
+                    let so_far = cost[row(lane)][(m + 2) as usize];
+                    if so_far == FAR {
+                        continue;
+                    }
+                    for turn in -1..=1_i64 {
+                        let to = m + turn;
+                        // The first move is the lean itself.
+                        if to.abs() > 2 || (i == 0 && turn != 0) || (lane + to).abs() > line.most(i + 1) {
+                            continue;
+                        }
+                        steps += 1;
+                        let rise = i64::from(self.land[i + 1][row(lane + to)]) - i64::from(self.land[i][row(lane)]);
+                        let step = so_far
+                            + STAGE
+                            + costs.across * to * to
+                            + costs.turn * turn * turn
+                            + costs.steep * rise * rise / (100 * Q * Q);
+                        let slot = &mut next[row(lane + to)][(to + 2) as usize];
+                        if step < *slot {
+                            *slot = step;
+                            self.from[i + 1][row(lane + to)][(to + 2) as usize] = m as i8;
+                        }
+                    }
+                }
+            }
+            cost = next;
+        }
+        let ends = |m: &i64| cost[row(0)][(m + 2) as usize].saturating_add(costs.lean * (m - last).pow(2));
+        let mut m = (-2..=2_i64).min_by_key(ends).expect("five moves");
+        let mut at = 0;
+        side.fill(0);
+        for i in (1..=line.stages).rev() {
+            side[i] = at as i8;
+            let before = i64::from(self.from[i][row(at)][(m + 2) as usize]);
+            at -= m;
+            m = before;
+        }
+        steps
+    }
+
+    /// Sets the road's heights: the middle of the lowest line over the land and the highest under it that
+    /// climb no more than `percent`, level until it has left each place's ground, which reaches `radius`
+    /// from it at `ends`' height. False where the places' heights lie too far apart for its length.
+    fn profile(&self, road: &mut LinkRoad, percent: i64, ends: [i64; 2], radius: [i64; 2]) -> bool {
+        let n = usize::from(road.stages);
+        let len = i64::from(road.len);
+        // A stage is only about `STAGE` long, so its rise is by its own length.
+        let rise = STAGE * Q * percent / 100 * len / (n as i64 * STAGE * Q);
+        // A point of the curve at `t` stages feels the heights up to `t + 3/2`.
+        let [first, last] = radius.map(|radius| (2 * radius * Q * n as i64 + 3 * len).div_euclid(2 * len));
+        let [a, b] = ends;
+        if (a - b).abs() > rise * (n as i64 - first - last).max(0) {
+            return false;
+        }
+        let mut own = [0i64; STATIONS];
+        for (i, height) in own.iter_mut().enumerate().take(n + 1) {
+            *height = self.land[i][row(road.side[i].into())].into();
+        }
+        let (mut up, mut down) = (own, own);
+        for i in 1..=n {
+            up[i] = up[i].max(up[i - 1] - rise);
+            down[i] = down[i].min(down[i - 1] + rise);
+        }
+        for i in (0..n).rev() {
+            up[i] = up[i].max(up[i + 1] - rise);
+            down[i] = down[i].min(down[i + 1] + rise);
+        }
+        for i in 0..=n {
+            let (from, to) = ((i as i64 - first).max(0) * rise, (n as i64 - last - i as i64).max(0) * rise);
+            let middle = (up[i] + down[i]) >> 1;
+            road.height[i] = middle.clamp((a - from).max(b - to), (a + from).min(b + to)) as i32;
+        }
+        true
+    }
+
+    /// Whether the road is cut into the land and raised over it by no more than `cut` 256ths at any of
+    /// `tests`, and at how many it was held.
+    fn within_cut(&self, road: &LinkRoad, tests: usize, cut: i64) -> (bool, u32) {
+        let mut held = 0;
+        let fits = self.under[..tests].iter().enumerate().all(|(j, &under)| {
+            if under == UNHELD {
+                return true;
+            }
+            held += 1;
+            let height = road.height_at(j as i64 * 4096 / TESTS);
+            (i64::from(under[1]) - height).max(height - i64::from(under[0])) <= cut
+        });
+        (fits, held)
+    }
+}
+
+impl Survey<'_> {
+    /// The road of the link between the places of `ends`' squares, the lower first, or `None` where
+    /// neither place asks for one or no kind holds its limits.
+    pub(super) fn lay(&mut self, routing: &mut Routing, ends: [Square; 2]) -> Option<LinkRoad> {
+        let main = self.is_main(ends[0], ends[1]);
+        let places = ends.map(|square| self.place(square));
+        let content = self.places;
+        let wanted = if main {
+            content.centre.and_then(|centre| centre.joined_by)
+        } else {
+            // The better of what the two ask for.
+            places.iter().filter_map(|place| content.asks(place.kind)).min()
+        }?;
+        let [a, b] = places;
+        let line = Line::of(&a, &b);
+        let (first, last) = if main {
+            // At the far end the road is met from the other side, which turns the sign once and the way once
+            // more.
+            (self.lean(ends[0], ends[1]), self.lean(ends[1], ends[0]))
+        } else {
+            (0, 0)
+        };
+
+        for i in 0..=line.stages {
+            for lane in -line.most(i)..=line.most(i) {
+                let [x, z] = line.station(i, lane);
+                self.asked.counts.way_lands += 1;
+                routing.land[i][row(lane)] = self.map.land(self.seed, x, z) as i32;
+            }
+        }
+        let corner = self.square.map(|n| n * super::SQUARE);
+        let narrow = |n: i64| i32::try_from(n).expect("a road of a square's list lies near it");
+        let mut road = LinkRoad {
+            ends: ends.map(|end| end.map(narrow)),
+            start: [0, 1].map(|i| narrow((a.at[i] - corner[i]) * Q)),
+            axis: line.axis.map(narrow),
+            len: narrow(line.len),
+            stages: line.stages as u8,
+            main,
+            ..LinkRoad::NONE
+        };
+        let costs = self.map.way.expect("a map with roads says what their ways cost");
+        self.asked.counts.search_steps += routing.way(&line, &costs, first, last, &mut road.side);
+
+        let radius = places.map(|place| content.level_radius(place.kind));
+        let tests = line.stages * TESTS as usize + 1;
+        // The land under the road's middle and both edges of the widest tread, off its two places' ground.
+        let half = self.map.roads.iter().map(|road| road.half_width).max().unwrap_or(0) * Q;
+        for j in 0..tests {
+            let t = j as i64 * 4096 / TESTS;
+            let on = t * line.len / road.whole();
+            routing.under[j] = UNHELD;
+            if on < radius[0] * Q || line.len - on < radius[1] * Q {
+                continue;
+            }
+            let (off, _) = road.offset(t);
+            let lands = [-half, 0, half].map(|side| {
+                let [x, z] = line.spot(on, off + side);
+                self.map.land(self.seed, x, z) as i32
+            });
+            self.asked.counts.cut_lands += 3;
+            routing.under[j] = [lands.into_iter().fold(i32::MAX, i32::min), lands.into_iter().fold(i32::MIN, i32::max)];
+        }
+
+        // From the kind asked for down to the first that holds its limits.
+        for (kind, wish) in self.map.roads.iter().enumerate().skip(wanted) {
+            if !routing.profile(&mut road, wish.rise, [a.height, b.height], radius) {
+                continue;
+            }
+            let (fits, held) = routing.within_cut(&road, tests, wish.cut * Q);
+            self.asked.counts.heights_held += held;
+            if fits {
+                road.kind = kind as u8;
+                return Some(road);
+            }
+        }
+        None
+    }
+}

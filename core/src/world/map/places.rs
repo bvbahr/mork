@@ -17,6 +17,16 @@ pub struct Place {
 }
 
 impl Places {
+    /// How far the level ground of a place of `kind` reaches, in voxels; `None` is a crossroads.
+    pub(super) fn level_radius(&self, kind: Option<usize>) -> i64 {
+        kind.map_or(self.crossroads.level_radius, |kind| self.kinds[kind].level_radius)
+    }
+
+    /// The road a place of `kind` wants to its neighbours.
+    pub(super) fn asks(&self, kind: Option<usize>) -> Option<usize> {
+        kind.map_or(self.crossroads.asks, |kind| self.kinds[kind].asks)
+    }
+
     /// How far off the next place is at the least, in voxels, from a place at `at`: a district's own.
     pub(super) fn room(&self, seed: u64, at: Spot) -> i64 {
         let spacing = self.spacing;
