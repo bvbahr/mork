@@ -456,9 +456,11 @@ fn normal(face: Face, axis: Axis, up: bool) -> Normal {
     out
 }
 
-/// Takes from the velocity what goes into the faces.
+/// Takes from the velocity what goes into the faces. It gives no speed upward: a face that leans back would turn a
+/// walk's speed into a throw up it, past the limit of a climb.
 #[allow(clippy::cast_precision_loss, reason = "rounded once, in a fixed order")]
 fn held_off(velocity: &mut [f32; 3], faces: &Faces) {
+    let rising = velocity[1].max(0.0);
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let held = || faces.held().iter().map(|&n| n.map(|c| c as f32));
     for n in held() {
@@ -475,6 +477,7 @@ fn held_off(velocity: &mut [f32; 3], faces: &Faces) {
         let share = if square > 0.0 { (dot(*velocity, way) / square).max(0.0) } else { 0.0 };
         *velocity = way.map(|c| c * share);
     }
+    velocity[1] = velocity[1].min(rising);
 }
 
 /// Gathers what a body at `feet` can meet that goes `way` along x and z and `rise` up.

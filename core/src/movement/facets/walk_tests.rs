@@ -439,6 +439,21 @@ fn a_turn_takes_no_more_sideways_than_the_fall_has_left_to_give() {
 }
 
 #[test]
+fn a_fast_walk_into_steep_ground_is_not_thrown_up_it() {
+    // A walk off a long random run: it comes off what bears it at speed and against a face that leans back.
+    let ground = rough(9_650_409_399_571);
+    let habitus = striding(1.0);
+    let mut world = World::new(&ground, habitus, 30);
+    let (mut states, mut lifts) = (vec![lie(&ground, &habitus, [9.2, 9.0, 9.3])], Lifts::default());
+    for _ in 0..8 {
+        let state = world.watched(states.last().expect("the start"), ahead(23_498), &mut lifts);
+        states.push(state);
+    }
+    holds_the_limit(&ground, &habitus, &states, &lifts.0, "the fast walk");
+    assert!(states.iter().all(|s| s.velocity[1] <= 0.0), "{states:?}");
+}
+
+#[test]
 fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
     let seed = seed(5);
     let mut r = Rng(seed);
