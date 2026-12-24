@@ -20,7 +20,7 @@ All of these must hold in the same tick, after its step:
 - it is *blocked*: not `hunt.stuck_m` on from where it stood for `hunt.stuck_s`, with an obstruction that is there now;
 - its last hit is `bash.interval_s` ago.
 
-There is no limit on what a single tick moves it. There was one, the same speed taken tick by tick, so that a zombie that has just begun to slide past would not hit. But the pack's push moves a held zombie one to three centimetres in a tick and back again, and more than half of those at a wall never hit at all. Without it, one that slides off can still hit in its first 0.15 m, once.
+There is no limit on what a single tick moves it. There was one, the same speed taken tick by tick, so that a zombie that has just begun to slide past would not hit. But the pack's push moves a held zombie one to three centimetres in a tick and back again, and more than half of those at a wall never hit at all. Without it, one that slides off can still hit, once, until it is 0.15 m from the place it is measured from.
 
 **From step 3 on a hit is the end of a swing.** When all of these hold, less `bash.windup_s` of the interval, it begins a swing, and clients are told. The hit is due when the wind-up ends, and all of it is asked again then: if it no longer holds, the swing missed and does nothing. Swings begin at least an interval apart, a missed one too. A swing told only once it has hit would leave the client two bad pictures: an arm that jumps more than a metre to be there with the damage, or one that arrives almost half a second after it (measured on task/moving-zombie's strike). A player also sees what is coming, which the hit on a player will need as well.
 
@@ -117,7 +117,8 @@ Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet
 - *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The run starts at noon, since at dusk, the base world's start, a zombie does not see that far. The hunters' ring reaches 11 m, so they are spawned between the wall and there, a few at each site in turn: site by site, the first wall would be half gone when the last was reached.
 - *Keeping it up:* the hunters see the players through the glass, so the siege does not depend on section 5's rule. The players stand still and each lays and digs a block inside the ring every 2 s, which is heard as well.
 - *Load:* bashing and the players' edits throughout; the desk lays P256's burst away from the ring in the first fifth.
-- *Start:* the judged ticks begin 8 s after the last hunter is raised, the time one zombie takes to break a brick. Before that a fifth would judge hunters that are still arriving.
+- *Start:* the judged ticks begin once the last hunter raised has had the time one zombie takes to break a block of the ring, 6 s at six hits. Before that a fifth would judge hunters that are still arriving.
+- *What it is not:* the worst light. It is a siege by day, and nobody carries a lamp, as in P256.
 - *Checks in each fifth of the 1,000 ticks:* at least 200 hunt; at least 100 are blocked; at least 100 hits a second; a break in at least half of the ticks. If a ring is breached before the end, the run is void and the wall is made thicker. The floors stood before the trial runs, and none was moved for them.
 - *Reported:* the tick's p99 and its light, step, look and edit stages.
 
