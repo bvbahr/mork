@@ -153,7 +153,11 @@ pub struct MorkBlockTable {
 /// Air alone: a palette with nothing in it, which nothing loaded has replaced.
 impl Default for MorkBlockTable {
     fn default() -> Self {
-        Self { kinds: 1, blocks: [MorkBlock::default(); MORK_BLOCK_KINDS], finish: [MorkFinish::default(); MORK_BLOCK_KINDS] }
+        Self {
+            kinds: 1,
+            blocks: [MorkBlock::default(); MORK_BLOCK_KINDS],
+            finish: [MorkFinish::default(); MORK_BLOCK_KINDS],
+        }
     }
 }
 

@@ -111,7 +111,8 @@ impl MorkWorldgen {
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
         // The study's blocks are those content names, or air.
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, look_walls: _, shape } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, look_walls: _, shape } =
+            *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -558,7 +559,8 @@ impl Generator {
                 let c = column_index(x, z);
                 self.surface[c] = surface;
                 self.building[c] = building;
-                self.bound[c] = column_bound(worldgen, surface, building).max(crate::look_walls::top(wx, wz).unwrap_or(MIN_Y));
+                self.bound[c] =
+                    column_bound(worldgen, surface, building).max(crate::look_walls::top(wx, wz).unwrap_or(MIN_Y));
             }
         }
     }
@@ -590,7 +592,8 @@ impl Generator {
                 for x in 0..EDGE {
                     let v = pos.voxel(local_index(x, y, z));
                     let c = column_index(x, z);
-                    let built = || crate::look_walls::block(worldgen, v).or_else(|| self.building[c]?.block(worldgen, seed, v));
+                    let built =
+                        || crate::look_walls::block(worldgen, v).or_else(|| self.building[c]?.block(worldgen, seed, v));
                     let block = built().unwrap_or_else(|| {
                         terrain(
                             worldgen,

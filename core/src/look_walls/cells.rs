@@ -290,7 +290,8 @@ pub(super) const FARMHOUSE: Walls = Walls {
         "000000000000000000",
         "000000000000000000",
         "000000000000000000",
-    ).as_bytes(),
+    )
+    .as_bytes(),
 };
 
 pub(super) const GARAGE: Walls = Walls {
@@ -479,5 +480,6 @@ pub(super) const GARAGE: Walls = Walls {
         "00000000000000000000",
         "00000000000000000000",
         "00077777770000000000",
-    ).as_bytes(),
+    )
+    .as_bytes(),
 };
