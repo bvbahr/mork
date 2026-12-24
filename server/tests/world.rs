@@ -3731,10 +3731,11 @@ mod facet_sweep {
 /// What a step on faceted ground costs beside today's step on cubes (`mork_core::movement::facets`), over the same
 /// bodies from the same starts, the two in turns: passes of a horde's hunters, each with the jump it asks for, replays
 /// of a player's prediction and single steps of a player. The cubes are the same ground, a voxel filled where the
-/// faceted ground has its middle. Both patches, untouched and strewn, and two places that cost a body the most: a
-/// narrow gully under a roof and hunters pressed against a wall. The step up is not built on facets yet, so where a
-/// walk is stopped its feeling and its levels are stood in for. `MORK_FACET_PASSES` shortens a run by hand. One run a
-/// process, by name through `scripts/world.sh`: `--ignored --exact facet_step::bench`.
+/// faceted ground has its middle, under the same marks. Both patches, untouched and strewn, and two places that cost
+/// a body the most: a narrow gully under a roof and hunters pressed against a wall. The step up is not built on facets
+/// yet, so where a walk is stopped its feeling and its levels are stood in for, by an estimate that runs once a turn
+/// and not at every lift. `MORK_FACET_PASSES` shortens a run by hand. One run a process, by name through
+/// `scripts/world.sh`: `--ignored --exact facet_step::bench`.
 mod facet_step {
     use mork_core::actors::position::MorkPosition;
     use mork_core::content::MorkHabitus;
@@ -3757,6 +3758,9 @@ mod facet_step {
     /// Ticks before them, in which a body comes down and gets to what stops it.
     const BEFORE: usize = 45;
     const PASSES: usize = 10_000;
+    /// The gully takes one pass in this many, as one of its passes takes as long as a hundred others. It shares no
+    /// divisor with the counts of bodies and ticks, so that every sample still has its turn.
+    const NARROW_EVERY: usize = 19;
     const REPLAY: usize = 12;
     const HZ: u32 = 30;
     const SEED: u64 = 0x5eed_0fba_11ad;
@@ -3801,19 +3805,19 @@ mod facet_step {
         let span: [i32; 3] = std::array::from_fn(|i| to[i] - from[i]);
         let count = usize::try_from(span.iter().product::<i32>()).expect("a few chunks");
         let mut out = Cubes { index: PosTable::new(count), chunks: Vec::with_capacity(count) };
-        let mut cells = Cells::new(LIMIT);
         for cy in from[1]..to[1] {
             for cz in from[2]..to[2] {
                 for cx in from[0]..to[0] {
                     let at = ChunkPos::new(cx, cy, cz);
-                    assert!(store.chunk(at).is_some(), "{at:?} is held");
+                    let chunk = store.chunk(at).unwrap_or_else(|| panic!("{at:?} is held"));
                     let mut bits = [0_u64; 64];
                     for n in 0..4096_usize {
-                        #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)] // under 16
-                        let voxel = [n % 16, n / 256, n / 16 % 16].map(|c| c as i32);
-                        let asked = middle(voxel);
-                        cells.gather(store, at, &asked).expect("a cell");
-                        bits[n / 64] |= u64::from(cells.overlaps(&asked)) << (n % 64);
+                        let voxel = [n % 16, n / 256, n / 16 % 16];
+                        let solid = match chunk.mark(voxel) {
+                            Some(mark) => mark == Mark::Whole,
+                            None => chunk.filled(voxel),
+                        };
+                        bits[n / 64] |= u64::from(solid) << (n % 64);
                     }
                     out.index.insert(at, u32::try_from(out.chunks.len()).expect("a few")).expect("made for them");
                     out.chunks.push(bits);
@@ -3970,6 +3974,28 @@ mod facet_step {
         out
     }
 
+    fn assert_starts_clear(place: &Place, habitus: &MorkHabitus, cells: &mut Cells) {
+        let size = BodyBox::new(habitus.radius, habitus.height);
+        for start in &place.starts {
+            let position = MorkPosition::default().moved(start.from).expect("a place");
+            assert!(
+                !overlaps(cells, habitus, &position, &place.store),
+                "{}: {:?} in the ground",
+                place.name,
+                start.from
+            );
+            let body = size.at(from_chunk(&position, [0; 3]));
+            let [first, last] = [body.low, body.high.map(|c| c - 1)].map(|corner| corner.map(|c| c.div_euclid(VOXEL)));
+            for x in first[0]..=last[0] {
+                for y in first[1]..=last[1] {
+                    for z in first[2]..=last[2] {
+                        assert!(!place.cubes.solid([x, y, z]), "{}: {:?} in the cubes", place.name, start.from);
+                    }
+                }
+            }
+        }
+    }
+
     /// Today's turn of a hunter: the jump it asks for, then the step.
     fn old_turn(habitus: &MorkHabitus, cubes: &Cubes, sample: &Sample) -> ActorState {
         let dt = step_seconds(HZ);
@@ -4024,7 +4050,8 @@ mod facet_step {
 
     /// What the step up would read where a grounded walk is stopped, over the cells the step left gathered: the body
     /// felt up, its soles on and down, the whole body tried at that height, and the levels under the feet there and
-    /// here. Says how many sweeps that was.
+    /// here. Says how many sweeps that was. An estimate and no upper bound: it runs once a turn, not at every lift,
+    /// so it leaves out what a step up would cost where a walk is stopped more than once.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // a way of a sixteenth of a metre
     fn stand_in(cells: &Cells, habitus: &MorkHabitus, state: &ActorState, next: &ActorState, input: MoveInput) -> u32 {
         let size = BodyBox::new(habitus.radius, habitus.height);
@@ -4076,15 +4103,12 @@ mod facet_step {
             if place.narrow {
                 habitus.radius = 0.25;
                 habitus.height = 3.25 - 1573.0 / 1_048_576.0;
+                // As tall as this, a faster fall would not fit the cells. Its bodies never fall so fast.
+                habitus.terminal_speed = 30.0;
             }
-            // The gully's box is taller than a kind may be to walk on facets: a fall of its own at full speed would
-            // not fit the cells. Its bodies never fall so fast, and a tick that reaches too far fails the count.
-            let reach = if place.narrow {
-                Reach::of(&habitus, HZ, LIMIT)
-            } else {
-                walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered")
-            };
+            let reach = walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered");
             let mut cells = Cells::new(LIMIT);
+            assert_starts_clear(place, &habitus, &mut cells);
             let old = walked(&place.starts, |state, input| {
                 if hunts {
                     old_turn(&habitus, &place.cubes, &Sample { state: *state, input })
@@ -4314,6 +4338,9 @@ mod facet_step {
             }
             for n in 0..passes {
                 for (g, (place, [hunters, player])) in places.iter().zip(&casts).enumerate() {
+                    if place.narrow && matches!(what, What::Pass) && n % NARROW_EVERY != 0 {
+                        continue;
+                    }
                     let old = timed(|| old_timed(what, n, place, hunters, player));
                     let new = timed(|| new_timed(what, n, place, hunters, player, &mut cells));
                     times[g][0].push(old);
@@ -4326,26 +4353,38 @@ mod facet_step {
                 for times in &mut of {
                     times.sort_unstable();
                 }
+                let taken = of[0].len();
                 let [old, new, apart] = of.map(|times| percentile(&times, 0.99));
-                let held = (new - old).max(apart);
                 let us = |ns: i128| {
                     #[allow(clippy::cast_precision_loss)] // under a second
                     let us = ns as f64 / 1000.0;
                     us
                 };
+                // A horde's pass is held to what it costs beyond today's, the others to what they cost.
+                let (held, of_what) = if matches!(what, What::Pass) {
+                    ((new - old).max(apart), "the larger difference")
+                } else {
+                    (new, "the p99 on facets")
+                };
+                let against = if place.narrow {
+                    "a stress case, held to no limit".to_owned()
+                } else {
+                    format!(
+                        "held {:.1} us ({of_what}), limit {} us, twice {} us",
+                        us(held),
+                        limit / 1000,
+                        2 * limit / 1000
+                    )
+                };
                 println!(
-                    "facet-step bench [{}]: {}: {name}, {passes} of each: p99 today {:.1} us, on facets {:.1} us; the \
-                     difference of the two {:.1} us, p99 of the paired differences {:.1} us; held {:.1} us, limit {} \
-                     us, twice {} us",
+                    "facet-step bench [{}]: {}: {name}, {taken} of each: p99 today {:.1} us, on facets {:.1} us; the \
+                     difference of the two {:.1} us, p99 of the paired differences {:.1} us; {against}",
                     thread_cpu::CLOCK,
                     place.name,
                     us(old),
                     us(new),
                     us(new - old),
                     us(apart),
-                    us(held),
-                    limit / 1000,
-                    2 * limit / 1000,
                 );
             }
         }

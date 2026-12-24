@@ -61,6 +61,17 @@ impl ChunkGround {
         }
     }
 
+    /// The voxel's mark, at its place within the chunk.
+    #[must_use]
+    pub fn mark(&self, voxel: [usize; 3]) -> Option<Mark> {
+        let (cell, bit) = places(voxel);
+        if self.dug[cell] >> bit & 1 != 0 {
+            Some(Mark::Nothing)
+        } else {
+            (self.whole[cell] >> bit & 1 != 0).then_some(Mark::Whole)
+        }
+    }
+
     /// Whether the depth fills the voxel's middle, whatever its mark.
     #[must_use]
     pub fn filled(&self, voxel: [usize; 3]) -> bool {
