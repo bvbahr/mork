@@ -21,13 +21,21 @@
 //! give its hunt each tick is replaced, before the hunt decides, by what the navigator's gave, so that the two differ
 //! by the navigation entry alone: the player seen until the navigator's failing look, then the room's place with the
 //! count of unseen ticks and the sight regained as the navigator had them. It goes straight, and stalls.
+use mork_core::content::SharedContent;
 use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::worldgen::{Building, building_at};
 
+use super::pursuit::NAVIGATOR;
 use super::tests::*;
 use super::*;
+use crate::block::{test_options, test_shared};
 
 const SET: &str = "demo-doorway";
+
+const ZOMBIE: &str = "mork.bestiary:zombie_1";
+
+/// The seconds the course's zombie remembers a player it lost.
+const MEMORY_S: f32 = 5.0;
 
 /// A column in the building's footprint, whichever the set's seed has there.
 const INSIDE: [i32; 2] = [165, 20];
@@ -97,6 +105,22 @@ struct Course {
     remembered: Option<[i32; 3]>,
 }
 
+/// Gives the set's zombie, which walks straight, the navigator's routes, the test set's sizes of navigation, and a
+/// memory of `MEMORY_S`.
+fn routed(options: &mut crate::ServerOptions) {
+    let folder = mork_test_support::content::compiled(SET);
+    let mut actors = SharedContent::load(&folder).expect("the set loads").actors().clone();
+    let navigation = test_shared().actors().kinds[NAVIGATOR].navigation;
+    let zombie = actors.kinds.get_mut(ZOMBIE).expect("the set has the zombie");
+    zombie.navigation = navigation;
+    zombie.hunt.as_mut().expect("it hunts").give_up_s = MEMORY_S;
+    options.hunt_table = actors.hunt_table();
+    let sized = test_options(|_| {}).content;
+    options.content.capacity.nav_fields = sized.capacity.nav_fields;
+    options.content.capacity.nav_field_box = sized.capacity.nav_field_box;
+    options.content.world.nav_work_per_tick = sized.world.nav_work_per_tick;
+}
+
 fn building_of(arena: &Arena) -> Building {
     let (options, seed) = (&arena.shared.options, arena.shared.options.content.world.terrain_seed);
     building_at(&options.worldgen, seed, INSIDE[0], INSIDE[1]).expect("the set's seed puts a building there")
@@ -145,7 +169,7 @@ struct Replay<'a> {
 /// knowledge. The player stays in sight for as long as the navigator had them, and steps aside on the same tick.
 #[allow(clippy::too_many_lines)] // one course, told from its start to its end
 fn course(loses: Loses, replay: Option<&Replay>) -> Course {
-    let mut arena = Arena::generated(SET);
+    let mut arena = Arena::generated_with(SET, routed);
     let building = building_of(&arena);
     let mid_x = i32::midpoint(building.min_x, building.max_x);
     let floor = building.base + 1;

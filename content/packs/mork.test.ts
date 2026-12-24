@@ -46,8 +46,8 @@ const habitus = {
   } | null,
 };
 
-// The body, sight and hunt of the base set's zombie, for the kinds a course runs with: they differ only in that the
-// navigator routes round what the steerer stalls at, and that the deaf navigator does not hear.
+// The body, sight and stuck values of the base set's zombie, for the kinds a course runs with: they differ only in
+// which of routes, spacing and hearing they have. A memory of five seconds ends a course soon.
 const pursuer = {
   habitus: {
     ...habitus,
@@ -154,6 +154,9 @@ export default {
       },
       navigator: { model: 'skelly.bestiary/shambler', ...pursuer, spacing, navigation, hearing },
       steerer: { model: 'skelly.bestiary/shambler', ...pursuer, hearing },
+      // The steerer's pack, kept apart. It hears nothing, so that the steerer stays the scenarios' only hunter that
+      // walks straight.
+      spaced_steerer: { model: 'skelly.bestiary/shambler', ...pursuer, spacing },
       // The one kind that climbs, so that the pursuers, which spread the shared habitus, have no part.
       player: {
         model: 'skelly.bestiary/shambler',

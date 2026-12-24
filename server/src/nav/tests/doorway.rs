@@ -7,7 +7,7 @@ use mork_core::world::coords::EDGE;
 use mork_core::world::worldgen::{Building, plot_building, surface_height};
 
 use super::price::{Region, Terrain};
-use super::{COSTS, build_whole, cell_at};
+use super::{build_whole, cell_at};
 use crate::nav::{BodyClass, Field, FieldBox, FieldBuild, GraphPool, Places, Progress};
 
 /// The first seed the search reads, and how many.
@@ -87,7 +87,7 @@ fn search_a_door_the_graph_walks_through() {
     let table = shared.table();
     let worldgen = shared.worldgen();
     let zombie = super::zombie_class();
-    let player = BodyClass { habitus: *shared.actors().habitus_table().player(), drop_limit_m: 1.5, costs: COSTS };
+    let player = BodyClass { habitus: *shared.actors().habitus_table().player(), ..zombie };
     let (mut tested, mut walked) = (0, 0);
     for seed in FIRST_SEED..FIRST_SEED + SEEDS {
         for (px, pz) in [(0, 0), (-1, 0), (0, -1), (-1, -1), (1, 0), (0, 1)] {

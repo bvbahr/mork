@@ -2,6 +2,7 @@ use super::*;
 use crate::content::AssetsContent;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
+use crate::content::{Local, ServerContent, SharedContent};
 use crate::world::light::MAX_LIGHT;
 
 /// A habitus that fits every bound, `walk_speed` aside.
@@ -280,7 +281,10 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.model.to_string(), "skelly.bestiary/shambler");
     assert_eq!(zombie.habitus.walk_speed, 3.0);
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
-    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 5.0, stuck_m: 0.15, stuck_s: 0.5 }));
+    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 }));
+    assert_eq!(zombie.navigation, None, "the horde's zombie walks straight");
+    let spacing = SpacingContent { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 };
+    assert_eq!(zombie.spacing, Some(spacing));
     assert_eq!(
         zombie.wander,
         Some(WanderContent { pace_m_per_s: 0.9, pause_min_s: 2.5, pause_max_s: 5.5, radius_m: 6.0 })
@@ -309,16 +313,18 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
             "mork.test:deaf_navigator",
             "mork.test:hunter",
             "mork.test:navigator",
+            "mork.test:spaced_steerer",
             "mork.test:steerer",
             "mork.test:unseparated_navigator"
         ]),
-        "the test set's courses run on a navigator, a deaf one, an unseparated one and a steerer beside its hunter"
+        "the test set's courses run on a navigator, a deaf one, an unseparated one, a steerer and a spaced one \
+         beside its hunter"
     );
     assert_eq!(test.actors().navigating_kind().ok(), test.actors().kind_number("mork.test:navigator"));
     assert_eq!(test.actors().all_round_hunting_kind().ok(), test.actors().kind_number("mork.test:hunter"));
-    // The hunter that walks straight: zombie_1 still finds routes, so the base set has none.
     assert_eq!(test.actors().straight_kind().ok(), test.actors().kind_number("mork.test:steerer"));
-    assert_eq!(base.actors().straight_kind(), Err(vec![]));
+    assert_eq!(base.actors().straight_kind(), Ok(zombie_id));
+    assert_eq!(base.actors().navigating_kind(), Err(vec![]));
     // A hunter that hears and sees all round is the all-round control, not the straight walker.
     let mut heard = test.actors().clone();
     let hearing = heard.kinds["mork.test:steerer"].hearing;
@@ -334,16 +340,31 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced(
     let (base, zombie) = (base_set.actors(), &base_set.actors().kinds["mork.bestiary:zombie_1"]);
     assert!(navigator.navigation.is_some() && steerer.navigation.is_none());
     assert!(navigator.spacing.is_some() && steerer.spacing.is_none());
+    let stuck = |kind: &KindContent| kind.hunt.map(|hunt| (hunt.stuck_m, hunt.stuck_s));
     for kind in [navigator, steerer] {
         assert_eq!(kind.sight, zombie.sight);
-        assert_eq!(kind.hunt, zombie.hunt);
+        assert_eq!(stuck(kind), stuck(zombie));
         assert_eq!(kind.habitus.walk_speed, zombie.habitus.walk_speed);
         assert_eq!(kind.habitus.radius, zombie.habitus.radius);
         assert_eq!(kind.habitus.step_height, zombie.habitus.step_height);
     }
-    assert_eq!(navigator.navigation, zombie.navigation, "both route by the same values");
-    assert_eq!(navigator.spacing, zombie.spacing, "and are spaced by the same");
-    assert_eq!(base.navigating_kind(), base.kind_number("mork.bestiary:zombie_1").ok_or(vec![]));
+    assert_eq!(navigator.spacing, zombie.spacing, "spaced by the same values");
+    let spaced = &test.actors().kinds["mork.test:spaced_steerer"];
+    assert_eq!(*spaced, KindContent { spacing: zombie.spacing, hearing: None, ..steerer.clone() });
+    assert_eq!(base.kinds["mork.bestiary:zombie_1"].navigation, None);
+    let routing = SharedContent::load(&mork_test_support::content::compiled("routing")).expect("the routing set loads");
+    let routed = &routing.actors().kinds["mork.bestiary:zombie_1"];
+    assert_eq!(routed.navigation, navigator.navigation, "both route by the same values");
+    assert_eq!(
+        KindContent { navigation: None, ..routed.clone() },
+        *zombie,
+        "the routing set's zombie is the base set's with routes"
+    );
+    assert_eq!(routing.actors().navigating_kind().ok(), routing.actors().kind_number("mork.bestiary:zombie_1"));
+    // A set that adds a kind that routes and no sizes for it is refused by name.
+    let server = ServerContent::load(&mork_test_support::content::compiled("base")).expect("the base server content");
+    let refused = server.validate_against_actors(routing.actors());
+    assert!(refused.is_err_and(|why| why.contains("capacity.nav_fields")), "the base set sizes no navigation");
     let navigation = test.actors().hunt_table();
     assert_eq!(
         navigation.navigation(test.actors().kind_number("mork.test:navigator").expect("navigator")),

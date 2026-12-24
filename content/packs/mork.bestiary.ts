@@ -51,23 +51,14 @@ export default {
       },
       sight: { range_m: 12.0, field_of_view_deg: 120.0 },
       // A hunter that has not got 0.15 m on from where it was for half a second is getting nowhere: a slide along a
-      // wall at that pace is still a way on.
-      hunt: { give_up_s: 5.0, stuck_m: 0.15, stuck_s: 0.5 },
+      // wall at that pace is still a way on. It goes on for a minute to where it last saw or heard a player: a
+      // value to tune in play.
+      hunt: { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
       // the others it reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4
       // is what holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on
       // one another.
       spacing: { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 },
-      // Routes round what steering stalls at: a drop of up to three voxels is walked off, a rise or a drop
-      // costs a little more than level ground, and a diagonal what a straight step's diagonal is.
-      navigation: {
-        drop_limit_m: 1.5,
-        walk_cost: 10,
-        diagonal_cost: 14,
-        rise_cost: 6,
-        drop_cost: 2,
-        squeeze_cells: 2,
-      },
       // It takes a noise within the noise's own radius: a scale of one leaves the players' radii the whole of it.
       hearing: { range_scale: 1.0 },
       // Speed and pauses tell wandering from the 3.0 m/s chase (owner, 2026-12-13, speed-tells):

@@ -1,4 +1,4 @@
-// The pack's course (slice/flow, step 4b): the doorway's building and spawn (`demo-doorway`) with a pack of eight
+// A pack at a door:the doorway's building and spawn (`demo-doorway`) with a pack of eight
 // `mork.bestiary:zombie_1` in two rows of four, a voxel apart, on the door's line six voxels south of it. They are
 // pursuers of one kind, so they keep half a metre from one another as they go (separation, `server/src/spacing.rs`)
 // instead of walking as one body. The world's capacity (eight players and eight mobs) holds exactly this pack.

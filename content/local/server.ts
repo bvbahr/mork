@@ -31,11 +31,6 @@ export default {
     operator_requests: 32,
     actors: 16,
     characters: 256,
-    // A player in a pack's sight takes one slot, and so does each place a pack loses sight of one at; past the
-    // slots the pool releases routes rather than grow (`server/src/nav`). The box is 5 chunks a side, as far
-    // as the sim's reach holds ground around a player.
-    nav_fields: 8,
-    nav_field_box: [5, 5, 5],
   },
   world: {
     checkpoint_s: 20,
@@ -72,11 +67,6 @@ export default {
     // one who comes into view, or loses one behind a new wall or a light put out, up to 3 ticks late, may miss a
     // glimpse shorter than 4, and a horde's looks cost a quarter of looking every tick.
     look_every_ticks: 4,
-    // A tuning target for what builds take of a tick, not a bound on it: a predecessor direction
-    // examined while a field settles a cell costs one unit, a graph column scan or edge test sixteen, each paid
-    // for before it runs, across ticks. A build's look for its followers runs whole, one unit for each, and is
-    // repaid from later ticks, so a tick can do more than this.
-    nav_work_per_tick: 4000,
     mobs: {} as Record<string, unknown>,
   },
   players: {

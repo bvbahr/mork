@@ -57,26 +57,20 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   only the client's own file differs, so either set's client joins either server.
 - **The doorway.** A server of the `demo-doorway` set (`content/sets/demo-doorway.content.ts`) puts you on open ground
   west of a generated building, whose door is a two-voxel opening in its south wall, with one zombie standing on the
-  door's line six voxels south of it, facing in. The seed is one on which the zombies' navigation walks from the open
-  ground through that door to the room inside. Walk in through the door and stand in the room on the door's line, a few
-  voxels in. It sees you and goes straight for you, which on that line does not clear the doorframe, until its first
-  route over the building is built, a moment later; then it takes the route through the door. Step out of its sight
-  and it goes to where it last saw you and gives up after the five seconds it remembers, unless it hears you: once it
-  has a route to you, walk away behind the wall and it follows the sound of your steps, landings and building (each
-  within its own radius of it, set in the content); stand still and it gives up. On ground zombies have already
-  routed over, walk near a wandering zombie and it comes to where you last made a noise; landing and building wake
-  it and set where it looks, but a build changes the ground under its route, so it is not promised to arrive; on fresh
-  ground it may stop at a wall and give up. Shut the door with blocks
-  and it stands at the wall. The set is for judging the navigation by eye, so the zombie is the only one. Like the
-  horde, it is placed only when the server makes a new world.
+  door's line six voxels south of it, facing in. A zombie finds no routes: it walks straight at what has its
+  attention and slides off what blocks it. Walk in through the door and stand in the room on the door's line, a few
+  voxels in: it sees you and comes in through the door. Stand well to one side of the door's line instead and it
+  stops at the wall. Step out of its sight and it goes to where it last saw you, and gives up after the minute it
+  remembers, unless it hears your steps, landings or building (each within its own radius of it, set in the content),
+  which turn it toward where you made them. Shut the door with blocks and it stands at the wall. The zombie is the
+  only one, and like the horde it is placed only when the server makes a new world.
 - **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
   spawn with eight zombies in two rows of four, a voxel apart, south of the door. They keep half a metre from one
   another as they go, so they string out through a doorway one behind another and spread to surround you, instead
   of arriving as one body. At the door itself they give way: a zombie about to enter a passage one lane wide, and
   pushed by the others, goes on by its own wish alone, so they queue by place and go through in file, and are
-  spaced again once out. Judge it by eye: stand in the room on the door's line and let them come in. Build a
-  staircase of whole blocks against the wall, wide enough for two, and walk up it: the pack follows up the stair
-  rather than waiting below. Like the horde, it is placed only when the server makes a new world.
+  spaced again once out. Judge it by eye: stand in the room on the door's line and let them come in. Like the horde,
+  it is placed only when the server makes a new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

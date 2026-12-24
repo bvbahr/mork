@@ -3,7 +3,7 @@
 //! change to what a field covers, or to whose turn it is, must serve them no worse, which a comparison with an earlier
 //! run's lines judges.
 //!
-//! The base set's ground, zombies and budget: four sites 200 m apart, each with two players pacing about the middle
+//! The `routing` set's ground, zombies and budget:four sites 200 m apart, each with two players pacing about the middle
 //! of a chunk as the measured world's do and 64 hunters on its ring. A world is one terrain seed, and one sample,
 //! since its hunters share fields. Each is hunted on cold ground, and again on routed ground, whose graphs about the
 //! players are built beforehand.
@@ -252,7 +252,7 @@ fn ring(site: usize) -> Vec<Place> {
 /// A world of seed `seed` with room for `hunters`, its players joined at their sites' middles and their ground
 /// held, and no mob yet.
 fn stage(seed: u64, hunters: usize) -> Result<(Arena, [ActorHandle; PLAYERS]), String> {
-    let mut arena = Arena::generated_with("base", |options| {
+    let mut arena = Arena::generated_with("routing", |options| {
         options.content.world.terrain_seed = seed;
         options.content.capacity.actors = u32::try_from(PLAYERS + hunters + SPARE_ACTORS).expect("a few thousand");
     });
@@ -279,7 +279,7 @@ fn spawn(arena: &mut Arena, place: Place) -> Option<ActorHandle> {
     let zombie = |&kind: &u8| {
         shared.options.hunt_table.navigation(kind).is_some() && shared.options.hearing_table.of(kind).is_some()
     };
-    let kind = (0..=u8::MAX).take(MORK_MAX_ACTOR_KINDS).find(zombie).expect("the base set has a zombie");
+    let kind = (0..=u8::MAX).take(MORK_MAX_ACTOR_KINDS).find(zombie).expect("the set has a zombie that routes");
     arena.sim.spawn_mob(&shared, kind, place.x, place.z, place.heading_deg).ok().map(|mob| mob.handle)
 }
 

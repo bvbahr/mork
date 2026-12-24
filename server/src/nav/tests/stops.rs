@@ -6,15 +6,18 @@ use mork_core::world::ChunkPos;
 
 use super::goals::{Land, at};
 use super::turns::{Chase, narrow, on_a_shelf, on_ground};
-use super::{Grid, Scene, build_whole, built, cell_at, field_for, zombie_class};
+use super::{Grid, Scene, build_whole, built, cell_at, field_for, navigator_route, zombie_class};
 use crate::nav::descent::{Standing, descend, narrow_within};
 use crate::nav::{BodyClass, CellRef, EdgeCosts, Field, FieldBuild, GraphPool, Heading, Near, Progress, UNREACHED};
 
-/// The costs the demo set ships.
-const SHIPPED: EdgeCosts = EdgeCosts { walk: 10, diagonal: 14, rise: 6, drop: 2 };
+fn navigator_costs() -> EdgeCosts {
+    let route = navigator_route();
+    EdgeCosts { walk: route.walk_cost, diagonal: route.diagonal_cost, rise: route.rise_cost, drop: route.drop_cost }
+}
 
-fn shipped() -> BodyClass {
-    BodyClass { costs: SHIPPED, ..zombie_class() }
+/// The zombie's class with the navigator's costs.
+fn navigator_class() -> BodyClass {
+    BodyClass { costs: navigator_costs(), ..zombie_class() }
 }
 
 /// The column of `cell`, in voxels across.
@@ -86,7 +89,8 @@ fn stopped_field(class: &BodyClass, pool: &mut GraphPool, goal: CellRef, stood: 
 fn a_stopped_field_answers_as_the_whole_field_does_and_nowhere_from_its_stop_on() {
     let grid = Grid::of(EXTENT);
     let goal = cell_at(20, 22, 4);
-    for costs in [SHIPPED, EdgeCosts { diagonal: 7, ..SHIPPED }, EdgeCosts { diagonal: 25, ..SHIPPED }] {
+    let route = navigator_costs();
+    for costs in [route, EdgeCosts { diagonal: 7, ..route }, EdgeCosts { diagonal: 25, ..route }] {
         let class = BodyClass { costs, ..zombie_class() };
         let mut pool = built(class, &grid, &scene());
         let whole = field_for(&class, &mut pool, &grid, &scene(), EXTENT, goal);
@@ -130,7 +134,7 @@ fn a_stopped_field_answers_as_the_whole_field_does_and_nowhere_from_its_stop_on(
 fn what_a_build_says_as_it_goes_is_what_the_whole_field_says() {
     let grid = Grid::of(EXTENT);
     let goal = cell_at(20, 22, 4);
-    let class = BodyClass { costs: EdgeCosts { diagonal: 25, ..SHIPPED }, ..zombie_class() };
+    let class = BodyClass { costs: EdgeCosts { diagonal: 25, ..navigator_costs() }, ..zombie_class() };
     let mut pool = built(class, &grid, &scene());
     let whole = field_for(&class, &mut pool, &grid, &scene(), EXTENT, goal);
     let area = Grid::field_box(EXTENT);
@@ -211,11 +215,11 @@ fn a_build_stops_at_the_first_look_six_steps_past_its_farthest_follower_at_every
     let stands: [[f32; 2]; 7] =
         [[37.0, 40.0], [34.0, 43.0], [31.0, 40.0], [37.0, 43.0], [31.0, 37.0], [36.0, 39.0], [34.0, 37.0]];
     let player = on_ground(34.0, 40.0);
-    let mut chase = Chase::new(shipped(), Land::of([5, 2, 5]), stands.len());
+    let mut chase = Chase::new(navigator_class(), Land::of([5, 2, 5]), stands.len());
     chase.routes.build_every_graph(&chase.land);
     let goal = chase.goal(&player);
     let stood: Vec<[i32; 2]> = stands.iter().map(|&[x, z]| across(chase.goal(&on_ground(x, z)))).collect();
-    let goal_key = least(SHIPPED, &stood, across(goal));
+    let goal_key = least(navigator_costs(), &stood, across(goal));
     // Flat ground with nothing on it: straight steps, and diagonal ones for as far as both axes differ.
     let keys: Vec<u32> = stood
         .iter()
@@ -229,7 +233,7 @@ fn a_build_stops_at_the_first_look_six_steps_past_its_farthest_follower_at_every
     assert!(stop > farthest + 60, "the farthest key is off the looks' beat, so that a stop early shows");
     // A follower costs a unit at each look up to the one that finds it: the first past its key.
     let looks: u64 = keys.iter().map(|key| u64::from((key - goal_key) / 10 + 1)).sum();
-    let work = settling_units(&chase, shipped(), goal, &stood, stop) + looks;
+    let work = settling_units(&chase, navigator_class(), goal, &stood, stop) + looks;
 
     for first in 1..=u32::try_from(work).expect("a small build") {
         chase.hunters.iter_mut().for_each(|hunter| *hunter = None);
@@ -252,7 +256,7 @@ fn a_build_stops_at_the_first_look_six_steps_past_its_farthest_follower_at_every
 fn a_look_that_costs_more_than_a_ticks_budget_is_paid_for_before_other_work() {
     const FROZEN: usize = 40;
     let [player, other] = [on_ground(34.0, 40.0), on_ground(20.0, 20.0)];
-    let mut chase = Chase::new(shipped(), Land::of([5, 2, 5]), FROZEN + 2);
+    let mut chase = Chase::new(navigator_class(), Land::of([5, 2, 5]), FROZEN + 2);
     chase.routes.build_every_graph(&chase.land);
     let goal = chase.goal(&player);
     // One who stands in a cell, and many beyond the box, who are looked for at every look and never found.
@@ -264,11 +268,11 @@ fn a_look_that_costs_more_than_a_ticks_budget_is_paid_for_before_other_work() {
         chase.hunters[id] = Some((player, on_ground(70.0, 40.0)));
     }
     chase.tick();
-    let goal_key = least(SHIPPED, &stood, across(goal));
+    let goal_key = least(navigator_costs(), &stood, across(goal));
     let stop = look_at_or_past(goal_key, 40 + 60);
     let looks_made = u64::from((stop - goal_key) / 10);
     let found_by = u64::from((40 - goal_key) / 10 + 1);
-    let work = settling_units(&chase, shipped(), goal, &stood, stop) + looks_made * FROZEN as u64 + found_by;
+    let work = settling_units(&chase, navigator_class(), goal, &stood, stop) + looks_made * FROZEN as u64 + found_by;
 
     chase.hunters[FROZEN + 1] = Some((other, on_ground(24.0, 20.0)));
     let mut indebted = 0;
@@ -637,7 +641,7 @@ fn a_follower_reads_the_build_where_it_has_settled_and_its_old_field_after_a_res
             on_ground(along(id % 12), along(id / 12))
         })
         .collect();
-    let dear = BodyClass { costs: EdgeCosts { diagonal: 25, ..SHIPPED }, ..zombie_class() };
+    let dear = BodyClass { costs: EdgeCosts { diagonal: 25, ..navigator_costs() }, ..zombie_class() };
     let pack = |goal: MorkPosition| {
         let mut chase = Chase::new(dear, Land::of([5, 2, 5]), PACK);
         ridges(&mut chase);

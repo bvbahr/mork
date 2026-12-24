@@ -2452,6 +2452,9 @@ mod replan;
 mod spaced;
 
 #[cfg(test)]
+mod unrouted;
+
+#[cfg(test)]
 mod restart;
 
 #[cfg(test)]
