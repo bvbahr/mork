@@ -271,9 +271,10 @@ pub(super) fn covers(
 }
 
 /// Goes over the nodes of the strip `wide` voxels to each side of the road's middle between `bore`'s two
-/// `t`, its mouths included: `kept` gets each, in voxels from the square's corner, until it says to stop. No node comes twice and nothing is remembered: the road leaves its axis by at
-/// most 27.7 degrees, so every column of nodes across the axis's longer part meets it once, and from
-/// there the distance only grows both ways. Returns the nodes looked at and whether all were kept.
+/// `t`, its mouths included: `kept` gets each, in voxels from the square's corner, until it says to stop.
+/// No node comes twice and nothing is remembered: the road leaves its axis by at most 27.7 degrees, so
+/// every column of nodes across the axis's longer part meets it once, and from there the distance only
+/// grows both ways. Returns the nodes looked at and whether all were kept.
 pub(super) fn strip(
     road: &LinkRoad,
     [from, to]: [i64; 2],
