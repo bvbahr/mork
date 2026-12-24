@@ -103,6 +103,8 @@ The window of 1080 lines is held because the UI is drawn at the screen's own res
 
 **Cracks and this light are in one shader and add up.** Of terrain's 7 ms the wall of cracks takes 3.7 and the cracks far apart 4.3 (*measured*, one to three runs each, slice/bashing). The standing scene takes 4.6 without a crack (*measured*). So the light has about 2.4 ms in the dearest of them, and the cracks are no longer what decides. The build with cracks also holds a texture of 3 MB, on one of the fragment stage's texture units.
 
+**The near, lit crowd is the tightest frame.** On ground of 0.5 m steps it takes 4.74 to 4.80 ms of the actors' 4, and 12.5 to 12.8 of the frame's 14 (*measured*, five runs, task/rough-crowd). Until now most of that scene's crowd hung over a valley without a floor, so its older figures (about 3.6) flatter and are not to be planned with. That leaves this light some 1.2 ms there, less than the 2.4 at the cracks. The horde's task makes that crowd cheaper without changing what a lit pixel is handed; then the scene stands on the stepped ground under its old name. So the old build of a pair must stand on the same ground as the new one: the trial starts from a main that has it.
+
 **The shipped view** takes 6.72 ms for terrain already (*measured*) and will go over 7. What a player there loses is room for cracks, a crowd and lights at once. They can choose a nearer view.
 
 ## Night
