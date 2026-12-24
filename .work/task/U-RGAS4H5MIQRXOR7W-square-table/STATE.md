@@ -37,10 +37,8 @@ Out:
 
 ## Next
 Step 1 is built and not yet reviewed. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
-- step 1 is reviewed
-- the lead copies "The parts that left" of PLAN.md to the slice's plan, and opens the departure as a unit of its own
-- the lead mends DESIGN-map.md by the three corrections that DESIGN.md lists under "Now"
-- before step 2: a scene with a map and 248 mobs, a load of eight clients, and a way to read the squares out of the recorded ticks
+- step 1's code is reviewed, mended once and checked
+- step 2, the run on the reference machine. Before it: a scene with a map and 248 mobs, a load of eight clients, and a way to read the squares out of the recorded ticks
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
