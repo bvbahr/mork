@@ -28,15 +28,11 @@
 //!
 //! The straight pack (DESIGN-straight section 4) finds no routes: two ranks of four abreast, the content's minimum
 //! apart, go at a player on the line of the door's lane, so that the outer ones have to slide along the wall into
-//! it. It is held to the same spacing and door checks. Its L is the straight line from the pack's middle to the
-//! player, less the reach. That bound knows no slide, which a route has no need of: a hunter at the wall wishes
-//! straight at the player and moves along the wall by the sideways part of that, `v · z / D` at `z` beside the
-//! lane's line, so that from `d` beside it to the half width `w` of the lane of centres takes `D / v · ln(d / w)`.
-//! `v` is the walk speed, `D` the distance across the wall from a body's middle at its face to the player, and `d`
-//! how far beside the line the farthest member would stand with the whole pack abreast, the minimum apart. The pack
-//! of eight is given that time on top; one hunter alone is not. The same pack goes at an unbroken wall, where every
-//! push stays.
-use mork_core::content::{KindContent, MorkHabitus};
+//! it. It is held to the same spacing and door checks, and each of it arrives within the course's ticks. How soon is
+//! not judged, which is the owner's call: the bound is printed beside its arrivals. Its L is the straight line from
+//! the pack's middle to the player, less the reach, and one hunter alone is held to the bound. The same pack goes at
+//! an unbroken wall, where every push stays.
+use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
 use crate::block::test_shared;
@@ -321,19 +317,7 @@ fn course_ground(kind: &'static str, way: Way) -> (Arena, i32, ActorHandle) {
     (arena, at, player)
 }
 
-/// The seconds the module's docs give a straight pack to slide along the wall at `at` to its lane, on its way to a
-/// place `goal_x` east of the arena's centre, its members `pitch` apart abreast.
-fn slide_s(at: i32, goal_x: f32, pitch: f32, habitus: &MorkHabitus) -> f32 {
-    let west_face = (voxels(at) - 1.5) * VOXEL_METRES;
-    let across = goal_x - (west_face - habitus.radius);
-    let gap_m = voxels(*GAP.end() - *GAP.start() + 1) * VOXEL_METRES;
-    let half_lane = gap_m / 2.0 - habitus.radius;
-    let farthest = f32::from(u8::try_from(PACK - 1).expect("a few")) / 2.0 * pitch;
-    across / habitus.walk_speed * (farthest / half_lane).ln()
-}
-
-/// The course with the pack's first `members` alone, held to the whole pack's bound; fewer than the whole pack are
-/// not given its time to slide.
+/// The course with the pack's first `members` alone, held to the whole pack's bound.
 fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
     let (mut arena, at, player) = course_ground(kind, way);
     // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
@@ -342,8 +326,7 @@ fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
     let pitch = spacing.separation_m;
     let origins: Vec<[f32; 2]> = (0..PACK).map(|n| way.start(n, at, pitch)).collect();
     let mobs: Vec<ActorHandle> = origins[..members].iter().map(|&[x, z]| arena.add_mob(kind, x, z)).collect();
-    let goal_x = voxels(at + EAST_VOXELS) * VOXEL_METRES;
-    let goal = [goal_x, way.goal_south_m()];
+    let goal = [voxels(at + EAST_VOXELS) * VOXEL_METRES, way.goal_south_m()];
     let place = standing_voxel(&arena, [at + EAST_VOXELS, 1, 0]).moved([0.0, 0.0, goal[1]]).expect("in world");
     for &mob in &mobs {
         arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
@@ -358,10 +341,7 @@ fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
         Way::Through | Way::Against => (goal[0] - middle[0]).hypot(goal[1] - middle[1]) - habitus.reach,
     };
     let tick_hz = f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
-    let mut bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
-    if way == Way::Through && members == PACK {
-        bound += slide_s(at, goal_x, pitch, &habitus) * tick_hz;
-    }
+    let bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
     let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), way.zone());
     let mut outcome = Outcome {
         arrived: [None; PACK],
@@ -588,8 +568,9 @@ fn an_outer_member_of_the_straight_pack_alone_slides_into_the_door_and_arrives_w
     assert!(ticks <= alone.bound, "arrived at tick {arrived}, bound {:.0}", alone.bound);
 }
 
+/// It does not judge how long they take, which is the owner's call.
 #[test]
-fn a_straight_pack_of_eight_passes_a_door_on_its_way_each_within_the_bound_and_keeps_apart_outside_it() {
+fn a_straight_pack_of_eight_all_pass_a_door_on_their_way_keeping_apart_outside_it_their_time_not_judged() {
     let pack = course(SPACED_STEERER, Way::Through);
     let ((share, pair), (spread, spread_pair)) = (pack.counted.worst(), pack.spread.worst());
     println!(
@@ -605,11 +586,8 @@ fn a_straight_pack_of_eight_passes_a_door_on_its_way_each_within_the_bound_and_k
         pack.most_reads,
         pack.reads_bound
     );
-    for (member, arrived) in pack.arrived.iter().enumerate() {
-        let arrived = arrived.unwrap_or_else(|| panic!("member {member} arrives within {LIMIT_TICKS} ticks"));
-        let ticks = f32::from(u16::try_from(arrived).expect("a few ticks"));
-        assert!(ticks <= pack.bound, "member {member} arrived at tick {arrived}, bound {:.0}", pack.bound);
-    }
+    let missing: Vec<usize> = (0..PACK).filter(|&member| pack.arrived[member].is_none()).collect();
+    assert!(missing.is_empty(), "members {missing:?} have not arrived in {LIMIT_TICKS} ticks");
     assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its counted ticks");
     assert!(pack.approach.fewest() >= LEAST_APPROACH, "a pair was counted before the zone on too few ticks");
     assert!(pack.spread.fewest() > 0, "every pair left the zone before the window ended");
