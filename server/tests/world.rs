@@ -1370,7 +1370,7 @@ mod scenario {
         {
             pursuers.check_placement(name, checks);
             let settled = world::pursuit::recorded(&server, name, checks, || pursuers.pace(BEFORE_BURST_TICKS));
-            let voxels = pursuers.walls(name, volume);
+            let voxels = pursuers.walls(volume);
             checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
             let before = server.stats();
             let log = world::pursuit::recorded(&server, name, checks, || {
@@ -1382,7 +1382,7 @@ mod scenario {
                 }
             });
             pursuers.report(name, asking, &voxels, &before, &log, checks);
-            world::pursuit::check_hunt(name, asking, &voxels, &settled, &log, checks);
+            world::pursuit::check_hunt(name, asking, &voxels, &settled, &log, pursuers.centres(), checks);
             pursuers.check_placement(name, checks);
             pursuers.lift(&voxels);
         }
@@ -1813,27 +1813,18 @@ mod scenario {
         report("predict_build.builds_bytes_per_tick", bytes_per_tick, "bytes/tick");
     }
 
-    /// Whether a way of free columns, side or corner on, leads from just in front of a wall, on the hunter's side,
-    /// to the player, going back no further than the wall's wings reach: out of its open side.
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few voxels
-    fn leads_past(wall: &[[i32; 2]], far: f32, toward: [f32; 2], player: [i32; 2]) -> bool {
-        // Where the piece across stands, and how far in front of it the flood stays: short of the wings' two voxels.
-        let front = [far * 0.5 * toward[0], far * 0.5 * toward[1]];
-        let ahead = |[x, z]: [i32; 2]| (x as f32 - front[0]) * toward[0] + (z as f32 - front[1]) * toward[1];
-        let open = |column: [i32; 2]| ahead(column) >= -1.25 && !wall.contains(&column);
-        let within = [front[0] - 0.75 * toward[0], front[1] - 0.75 * toward[1]];
-        let apart = |[x, z]: [i32; 2]| (x as f32 - within[0]).hypot(z as f32 - within[1]);
-        let start = (-1..=1)
-            .flat_map(|dx| (-1..=1).map(move |dz| [within[0].round() as i32 + dx, within[1].round() as i32 + dz]))
-            .filter(|&column| !wall.contains(&column) && ahead(column) < 0.0)
-            .min_by(|&a, &b| apart(a).total_cmp(&apart(b)))
-            .expect("a free column in front of the wall");
-        let mut seen = HashSet::from([start]);
-        let mut next = vec![start];
+    /// Whether a square body of `radius` gets from `middle` to `far` from it on either axis without overlapping a
+    /// column of `walls`, all in tenths of a voxel, which it moves by.
+    fn gets_away(walls: &HashSet<[i32; 2]>, radius: i32, middle: [i32; 2], far: i32) -> bool {
+        let covered = |at: i32| (at - radius).div_euclid(10)..=(at + radius - 1).div_euclid(10);
+        let free = |[x, z]: [i32; 2]| covered(x).all(|x| covered(z).all(|z| !walls.contains(&[x, z])));
+        assert!(free(middle), "the body starts clear of the walls");
+        let mut seen = HashSet::from([middle]);
+        let mut next = vec![middle];
         while let Some([x, z]) = next.pop() {
-            for to in (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| [x + dx, z + dz])) {
-                if to.iter().all(|at| at.abs() <= 40) && open(to) && seen.insert(to) {
-                    if to == player {
+            for to in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+                if free(to) && seen.insert(to) {
+                    if (to[0] - middle[0]).abs().max((to[1] - middle[1]).abs()) >= far {
                         return true;
                     }
                     next.push(to);
@@ -1844,20 +1835,32 @@ mod scenario {
     }
 
     #[test]
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // a few voxels
-    fn a_whole_pursuit_wall_lets_nothing_past_it_toward_the_player_at_any_angle() {
-        for degrees in (0_u16..360).step_by(3) {
-            let (sin, cos) = f32::from(degrees).to_radians().sin_cos();
-            for far in [12.0_f32, 17.0, 22.0] {
-                let player = [(cos * far).round() as i32, (sin * far).round() as i32];
-                let wall = world::pursuit::wall_columns([0, 0], player, 0.5);
-                // The line the wall was laid across is to the player's column, not to the angle asked.
-                let [x, z] = player.map(|at| at as f32);
-                let length = x.hypot(z);
-                let toward = [x / length, z / length];
-                assert!(!leads_past(&wall, length, toward, player), "{degrees} degrees, {far} voxels: {wall:?}");
-            }
+    #[allow(clippy::cast_possible_truncation)] // metres to tenths of a voxel
+    fn a_room_of_the_pursuit_grid_holds_a_hunter_though_a_column_of_its_walls_is_left_out() {
+        // Two players' legs as a site's pair walk them: from two voxels either side of its centre.
+        let legs = [[[-1.5, 0.5], [-1.5, 12.5]], [[2.5, 0.5], [10.5, 8.5]]];
+        let columns = world::pursuit::grid_columns([0, 0], &legs);
+        let grid: HashSet<[i32; 2]> = columns.iter().copied().collect();
+        assert_eq!(grid.len(), columns.len(), "a column comes twice");
+        assert!(!grid.contains(&[0, 8]) && !grid.contains(&[4, 2]), "a leg's ground is taken");
+        let kind = support::hunting_kind();
+        let radius_m = support::shared().actors().habitus_table().of(kind).expect("the hunter's habitus").radius;
+        let radius = (radius_m / VOXEL_METRES * 10.0).round() as i32;
+        // The room between the grid's lines at 16 and 20 either way, clear of both legs. To be 4 voxels from its
+        // middle is to be through a wall.
+        let (middle, away) = ([185, 185], 40);
+        let of_the_room: Vec<[i32; 2]> =
+            columns.iter().copied().filter(|at| at.iter().all(|at| (16..=20).contains(at))).collect();
+        assert_eq!(of_the_room.len(), 16, "the room's walls are whole");
+        assert!(!gets_away(&grid, radius, middle, away), "out of a whole room");
+        for &out in &of_the_room {
+            let mut gapped = grid.clone();
+            gapped.remove(&out);
+            assert!(!gets_away(&gapped, radius, middle, away), "out by the gap at {out:?}");
         }
+        let mut wide = grid.clone();
+        assert!(wide.remove(&[18, 20]) && wide.remove(&[19, 20]));
+        assert!(gets_away(&wide, radius, middle, away), "a gap two columns wide lets it out");
     }
 
     #[test]
