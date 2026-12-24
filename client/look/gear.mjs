@@ -2,7 +2,7 @@
 // piece is a function of who wears it: it takes its size from that body and from what the body already has on
 // (`outer`), so any piece goes on anyone. A pack is made round its own origin and stands on the ground as well.
 import {
-  bone, STATIC, pose, poses, sub, add, scale, dot, cross, unit, random, mean, blend, facing, seed, stuff,
+  bone, STATIC, pose, poses, sub, add, scale, dot, cross, unit, random, mean, blend, facing, seed, isolated, dryRun, stuff,
   toward, facet, loft, hull, moved, both, on1, block, girth, band, finish, stance, carry,
 } from './modelling.mjs';
 import { boot } from './people.mjs';
@@ -135,11 +135,14 @@ function body(who, { bare = false, handStyle = 'default' } = {}) {
   const thin = who.soft ? 0.86 : 1.06;
   loft([band('y', [0, 1.43, -0.024], 0.068 * thin, 0.070 * thin), band('y', [0, 1.54, -0.004], 0.058 * thin, 0.060 * thin), band('y', [0, 1.63, 0.006], 0.050 * thin, 0.052 * thin)], neck, skin);
   hands(who, skin, 0, { handStyle });
-  const fore = handStyle === 'refined' ? FORE_REFINED : FORE;
-  const foreXs = handStyle === 'refined' ? [0.424, 0.466, 0.555, 0.660, 0.725, 0.752] : [0.424, 0.466, 0.555, 0.660, 0.725, 0.760];
   for (const [side, s] of SIDES) {
     loft([0.105, 0.185, 0.280, 0.400, 0.466, 0.505].map((x) => armRing(who, UPPER, x, s, x > 0.45 ? -0.003 : 0)), on1(`upperarm_${side}`), skin);
-    loft(foreXs.map((x) => armRing(who, fore, x, s, x < 0.47 ? 0.004 : 0)), on1(`lowerarm_${side}`), skin);
+    if (handStyle === 'refined') {
+      dryRun(() => loft([0.424, 0.466, 0.555, 0.660, 0.725, 0.760].map((x) => armRing(who, FORE, x, s, x < 0.47 ? 0.004 : 0)), on1(`lowerarm_${side}`), skin));
+      isolated(`fore-refined:${side}:${who.limbs}:${who.soft ? 1 : 0}`, () => loft([0.424, 0.466, 0.555, 0.660, 0.725, 0.752].map((x) => armRing(who, FORE_REFINED, x, s, x < 0.47 ? 0.004 : 0)), on1(`lowerarm_${side}`), skin));
+    } else {
+      loft([0.424, 0.466, 0.555, 0.660, 0.725, 0.760].map((x) => armRing(who, FORE, x, s, x < 0.47 ? 0.004 : 0)), on1(`lowerarm_${side}`), skin);
+    }
     loft([0.965, 0.840, 0.660, 0.532, 0.475].map((y) => legRing(who, THIGH, y, s, 0)), on1(`thigh_${side}`), skin);
     loft([0.590, 0.532, 0.420, 0.230, 0.090].map((y) => legRing(who, CALF, y, s, 0)), on1(`calf_${side}`), skin);
     if (!bare) continue;
@@ -169,48 +172,51 @@ function crest(who, x) {
 }
 /** Hands: a block, a folded slab for the fingers and the thumb; a glove is the same, `ease` larger.
     `handStyle: 'refined'` trims the thickness outlier and separates a chunky index finger on `index_01`/`02`. */
-function hands(who, paint, ease, { fingers = paint, handStyle = 'default' } = {}) {
+function hands(who, paint, ease, { fingers = paint, handStyle = 'default', defaultEase = ease } = {}) {
   const g = who.limbs * (who.soft ? 0.92 : 1);
   if (handStyle === 'refined') {
-    const e = ease;
-    const tA = [0.758, 1.430, -0.034], tB = [0.868, 1.368, 0.020];
-    const tAxis = unit(sub(tB, tA));
-    const tUp = unit(cross([0, 0, 1], tAxis));
-    const tSide = cross(tAxis, tUp);
-    for (const [side, s] of SIDES) {
-      const palm = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
-        (x + dx) * s,
-        1.441 + a * (y * g * (b < 0 ? 0.85 : 1) + e),
-        -0.065 + b * (z * g + e),
-      ]));
-      hull([...palm(0.736, 0.023, 0.036, -e * 2.5), ...palm(0.794, 0.024, 0.052), ...palm(0.862, 0.022, 0.051, e * 0.8)], on1(`hand_${side}`), paint);
+    dryRun(() => hands(who, paint, defaultEase, { fingers, handStyle: 'default' }));
+    isolated(`hands-refined:${ease}:${who.limbs}:${who.soft ? 1 : 0}`, () => {
+      const e = ease;
+      const tA = [0.758, 1.430, -0.034], tB = [0.868, 1.368, 0.020];
+      const tAxis = unit(sub(tB, tA));
+      const tUp = unit(cross([0, 0, 1], tAxis));
+      const tSide = cross(tAxis, tUp);
+      for (const [side, s] of SIDES) {
+        const palm = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
+          (x + dx) * s,
+          1.441 + a * (y * g * (b < 0 ? 0.85 : 1) + e),
+          -0.065 + b * (z * g + e),
+        ]));
+        hull([...palm(0.736, 0.023, 0.036, -e * 2.5), ...palm(0.794, 0.024, 0.052), ...palm(0.862, 0.022, 0.051, e * 0.8)], on1(`hand_${side}`), paint);
 
-      const idx = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
-        (x + dx) * s,
-        1.439 + a * (y * g + e),
-        -0.0285 + b * (z * g + e * 0.65),
-      ]));
-      hull([...idx(0.850, 0.013, 0.0115, -e * 0.8), ...idx(0.905, 0.0125, 0.0112, e * 0.8)], on1(`index_01_${side}`), fingers);
-      hull([...idx(0.896, 0.012, 0.011, -e * 0.8), ...idx(0.935, 0.0105, 0.010), ...idx(0.962, 0.008, 0.0085, e * 0.9)], on1(`index_02_${side}`), fingers);
+        const idx = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
+          (x + dx) * s,
+          1.439 + a * (y * g + e),
+          -0.0285 + b * (z * g + e * 0.65),
+        ]));
+        hull([...idx(0.850, 0.013, 0.0115, -e * 0.8), ...idx(0.905, 0.0125, 0.0112, e * 0.8)], on1(`index_01_${side}`), fingers);
+        hull([...idx(0.896, 0.012, 0.011, -e * 0.8), ...idx(0.935, 0.0105, 0.010), ...idx(0.962, 0.008, 0.0085, e * 0.9)], on1(`index_02_${side}`), fingers);
 
-      const tri = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
-        (x + dx) * s,
-        1.441 + a * (y * g * (b < 0 ? 0.88 : 1) + e),
-        -0.082 + b * (z * g + (b > 0 ? e * 0.70 : e)),
-      ]));
-      hull([...tri(0.850, 0.0165, 0.034, -e * 0.8), ...tri(0.908, 0.0155, 0.034, e * 0.8)], on1(`middle_01_${side}`), fingers);
-      hull([...tri(0.896, 0.0145, 0.034, -e * 0.8), ...tri(0.940, 0.0125, 0.031), ...tri(0.970, 0.009, 0.026, e * 0.9)], on1(`middle_02_${side}`), fingers);
+        const tri = (x, y, z, dx = 0) => [1, -1].flatMap((a) => [1, -1].map((b) => [
+          (x + dx) * s,
+          1.441 + a * (y * g * (b < 0 ? 0.88 : 1) + e),
+          -0.082 + b * (z * g + (b > 0 ? e * 0.70 : e)),
+        ]));
+        hull([...tri(0.850, 0.0165, 0.034, -e * 0.8), ...tri(0.908, 0.0155, 0.034, e * 0.8)], on1(`middle_01_${side}`), fingers);
+        hull([...tri(0.896, 0.0145, 0.034, -e * 0.8), ...tri(0.940, 0.0125, 0.031), ...tri(0.970, 0.009, 0.026, e * 0.9)], on1(`middle_02_${side}`), fingers);
 
-      const thumbRing = (p, u, v) => [1, -1].flatMap((a) => [1, -1].map((b) => {
-        const q = add(p, add(scale(tUp, a * (u * g + e)), scale(tSide, b * (v * g + e))));
-        return [q[0] * s, q[1], q[2]];
-      }));
-      hull([
-        ...thumbRing(add(tA, scale(tAxis, -e * 0.8)), 0.0145, 0.0145),
-        ...thumbRing(blend(tA, tB, 0.52), 0.0135, 0.0140),
-        ...thumbRing(add(tB, scale(tAxis, e * 0.9)), 0.0090, 0.0100),
-      ], on1(`thumb_01_${side}`), fingers);
-    }
+        const thumbRing = (p, u, v) => [1, -1].flatMap((a) => [1, -1].map((b) => {
+          const q = add(p, add(scale(tUp, a * (u * g + e)), scale(tSide, b * (v * g + e))));
+          return [q[0] * s, q[1], q[2]];
+        }));
+        hull([
+          ...thumbRing(add(tA, scale(tAxis, -e * 0.8)), 0.0145, 0.0145),
+          ...thumbRing(blend(tA, tB, 0.52), 0.0135, 0.0140),
+          ...thumbRing(add(tB, scale(tAxis, e * 0.9)), 0.0090, 0.0100),
+        ], on1(`thumb_01_${side}`), fingers);
+      }
+    });
     return;
   }
   for (const [side, s] of SIDES) {
@@ -583,7 +589,7 @@ function wellies(who, rubber, sole) {
   }
 }
 function gloves(who, paint, cuff, { fingers, handStyle = 'default' } = {}) {
-  hands(who, paint, handStyle === 'refined' ? 0.0045 : 0.007, { fingers, handStyle });
+  hands(who, paint, handStyle === 'refined' ? 0.0045 : 0.007, { fingers, handStyle, defaultEase: 0.007 });
   if (!cuff) return;
   for (const [side, s] of SIDES) loft([armRing(who, FORE, 0.676, s, 0.012), armRing(who, FORE, 0.680, s, 0.034), armRing(who, FORE, 0.742, s, 0.020), armRing(who, FORE, 0.752, s, 0.006)], on1(`lowerarm_${side}`), cuff);
 }

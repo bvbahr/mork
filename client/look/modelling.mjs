@@ -132,6 +132,25 @@ const blend = (a, b, k) => a.map((v, i) => v + (b[i] - v) * k);
 /** The face's normal, its length twice its area. */
 const facing = (points) => points.reduce((sum, p, i) => add(sum, cross(sub(p, points[0]), sub(points[(i + 1) % points.length], points[0]))), [0, 0, 0]);
 const seed = (name) => { state = [...name].reduce((sum, c) => Math.imul(sum, 31) + c.charCodeAt(0) | 0, 7); for (let i = 0; i < 4; i++) random(); };
+/** Runs `fn` with its own deterministic PRNG seed, restoring the caller's PRNG state afterward. */
+function isolated(name, fn) {
+  const saved = state;
+  seed(name);
+  try {
+    return fn();
+  } finally {
+    state = saved;
+  }
+}
+/** Runs `fn` for its PRNG progression only, discarding any facets it emits. */
+function dryRun(fn) {
+  const count = facets.length;
+  try {
+    return fn();
+  } finally {
+    facets.length = count;
+  }
+}
 
 /** A material: each face takes `hex` a little lighter or darker, or `dirt` where `soiled` of its middle, 0 to 1,
     is more than chance. */
@@ -346,6 +365,6 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
 
 export {
   bone, STATIC, BONES, rest, P, turned, pose, poses, linear, vertices, sub, add, scale, dot, cross, unit,
-  random, mean, blend, facing, seed, stuff, toward, facet, sheet, loft, hull, carve, moved, both, on1, block,
+  random, mean, blend, facing, seed, isolated, dryRun, stuff, toward, facet, sheet, loft, hull, carve, moved, both, on1, block,
   girth, band, finish, stance, carry,
 };
