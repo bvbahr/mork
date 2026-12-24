@@ -122,6 +122,9 @@ Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet
 - *Reported:* the tick's p99 and its light, step, look and edit stages.
 
 **R256 besieging, the downlink.** The crowd stands gathered in one ring with 248 hunters round it, all in every client's interest, with breaks, swings, cracks and client traffic on. The busiest client is judged at 500 kbit/s, by the same fifths. B256 cannot say this: it puts 66 actors in an interest.
+- *The ring* is 20 m within and eight blocks thick, else as B256's. B256's own ring, with all 248 about it, had room at its face for no more than a hundred, and kept them all more than 6 m from the players, so none was told early: a download without what a siege adds to it.
+- *The players* stand in pairs, one at the middle of each side, a metre from the wall and three from each other. So each has hunters of its own and of the other's within `close_hunter_m`.
+- *The floors* are B256's. Here they say whether the run was a siege: one that misses them says nothing of the download.
 
 ## Criteria
 In STATE.md, as the owner gave them. Both runs of the fourth are taken on the reference machine's performance governor.
