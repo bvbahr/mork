@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -44,7 +44,7 @@ A step stops a body only at the faces it newly enters, so one that already overl
 
 
 ## Next
-Merged on main. Its cost for each tick is read on the reference machine with the next scenario-world, task/straight-walk's P256; then this closes.
+Nothing: both criteria hold, and it closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -53,6 +53,7 @@ Merged on main. Its cost for each tick is read on the reference machine with the
 - The fix round's one verification closes both findings with nothing new (briefs/block-in-near-mob-verify-result.md on the shelf).
 - Brought up to today's main through task/spacing (304bcb9d): a kind that neither sees nor hunts is held too, which no test shows. check, analysis and the suite pass (2240 passed, 22 skipped).
 - On main's code of be3339ed (side commit 3ed3e87b, the same tree but for the records): check, analysis and the suite pass (2254 passed, 22 skipped), and with task/far-slide on it the counted suite takes 147 s of 158.
+- Its cost is read on the reference machine (20261224T070651Z-scenario-world, task/straight-walk 9ec111d5, performance, others 0.0 %): the check cannot be told apart from the steps it is part of, and those take 1184 µs a tick on average for P256's 256 hunters, against 1163 without it at 660ebee5, where they walked routes. The whole tick is at 3.81 of 8 ms at p99.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

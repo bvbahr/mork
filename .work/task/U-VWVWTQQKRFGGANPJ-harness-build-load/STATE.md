@@ -1,12 +1,12 @@
 ---
-phase: execute
+phase: finalize
 parent: U-H5C44NOYC7ZSJ7F6
 owner:
   - BR
   - claude
 created: 2026-12-24
 success_criteria:
-  - "measure-test's --harness-build case that must count passes whatever the load of the host it runs on, and its busy case is still judged void"
+  - measure-test's --harness-build case that must count passes on a loaded host, and its busy case is still judged void
 ---
 
 # task/harness-build-load
@@ -24,8 +24,10 @@ The case runs the real void judge, which reads the CPU of the host the test runs
 From B-Y24TB653ZKTTFV66 (2026-12-15), which also noted, not reproduced: in the merge where it was first seen, main's content folder lost the new playtest set and kept a deleted one, as if a second content compile from the old tree ran at the same time.
 
 ## Next
-The limit is raised on task/harness-build-load; then its check on a loaded host, a review and the gate.
+Its merge is recorded, and then it closes.
 
 ## Evidence
+- task/harness-build-load 90a6854b: check, analysis and the suite (2291) pass on gpc21 at a load of 23 to 54. The failure was not reproduced: the script passed eight times out of eight with the old limit and with the new one. The cause is read off two suite logs that failed: 100.3 % over 0.1 s and 104.3 % over less than 0.05 s, where a thread's clock ticks are 10 ms.
+- Its review (shelf `briefs/harness-build-load-review-result.md`) left one low point, which the lead leaves: a stall of some 200 ms between the two reads of a stamp would still void it, as it would the script's other cases.
 
 ## Harvest
