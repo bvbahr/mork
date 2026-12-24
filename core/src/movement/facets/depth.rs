@@ -55,8 +55,8 @@ pub(super) fn meeting(clip: &Aabb) -> u32 {
     })
 }
 
-/// The tetrahedra in which the ground shares volume with `clip`, a bit each. A part of `clip` shares none with any
-/// other.
+/// The tetrahedra in which the ground shares volume with `clip`, a bit each. In no other does it share any with a part
+/// of `clip`.
 pub(super) fn filled(cell: &[i32; 8], clip: &Aabb) -> u32 {
     let meets = meeting(clip);
     (0..TETRAHEDRA).fold(0, |filled, t| {

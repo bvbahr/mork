@@ -204,7 +204,8 @@ impl Cells {
         Self::voxel_pieces(cell, at, nodes, clip, f);
     }
 
-    /// The pieces of a cell with voxels marked in it, voxel by voxel.
+    /// The pieces of a cell with voxels marked in it, voxel by voxel. Kept apart, as among the code for the other cells
+    /// it slows them.
     #[inline(never)]
     fn voxel_pieces(cell: &Cell, at: [i32; 3], nodes: [i32; 8], clip: Aabb, f: &mut impl FnMut(Piece)) {
         let base = at.map(|c| c * CELL);

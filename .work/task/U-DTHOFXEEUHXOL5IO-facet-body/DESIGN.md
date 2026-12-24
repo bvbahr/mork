@@ -283,6 +283,9 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Pool the greatest depth's three coordinates without a loop | about a tenth of a sweep | one branch for each way the three can pool | step 1, kept |
 | Leave a marked cell at once where no voxel the box touches has anything to say, by the voxels' bits, and keep that walk out of the unmarked cell's code | a tenth of a sweep on strewn ground, a twentieth on untouched | a mask of the touched voxels | step 1, kept |
 | Have the greatest depth compiled into its callers | a twentieth to a twelfth of a sweep | more code | step 1, kept |
+| Bound a tetrahedron's depth before finding it | under a fiftieth of a sweep: finding it costs hardly more | a second statement of the depth | not kept |
+| Propose the tangent's place with a float quotient | a fiftieth on the build host; the reference machine divides whole numbers more slowly | a test that proposes wrong places | not kept; open for the reference machine |
+| Go through cells and voxel layers from the near side and stop at a contact | a cell for under a fiftieth of sweeps, a voxel layer for a sixteenth: a sweep is thin along its way | the order that decides between equal faces would have to be kept by other means | not kept |
 | Answer the jump out of the step's own walk | up to half of a hunter's sweeps | the two become one function | first in step 3; not tried |
 | Skip the feeling where the last tick was stopped by the same thing at the same place | much of the tail, which is bodies pressed against something | what stopped it kept with the body, and dropped on an edit | steps 3 and 7; not tried |
 | A body at rest whose cells did not change is not stepped | nearly all of an idle body's step | a stamp of edits to compare | if a gate needs it: hunters move |
