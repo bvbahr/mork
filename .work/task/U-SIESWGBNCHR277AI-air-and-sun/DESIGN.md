@@ -101,7 +101,7 @@ The window of 1080 lines is held because the UI is drawn at the screen's own res
 
 **When a limit is kept.** Five valid visits of the new build, in turn with the old one's. A limit is kept if every visit is within it, else it is broken. If the old build breaks the same limit in the same round, that goes to the owner with both figures. What a part costs is reported as the median difference of the pairs with its range, and decides nothing.
 
-**The wall is the scene to fear,** since cracks and this light are in one shader and add up. With its cracks it takes 10.2 ms (*measured*, one run, slice/bashing), and they are being changed to cost at most 1.5 over the bare wall. If the bare wall is as dear as the standing scene, 4.6 (*measured*), this light has 0.9 ms there.
+**Cracks and this light are in one shader and add up.** Of terrain's 7 ms the wall of cracks takes 3.7 and the cracks far apart 4.3 (*measured*, one to three runs each, slice/bashing). The standing scene takes 4.6 without a crack (*measured*). So the light has about 2.4 ms in the dearest of them, and the cracks are no longer what decides. The build with cracks also holds a texture of 3 MB, on one of the fragment stage's texture units.
 
 **The shipped view** takes 6.72 ms for terrain already (*measured*) and will go over 7. What a player there loses is room for cracks, a crowd and lights at once. They can choose a nearer view.
 
