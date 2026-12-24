@@ -24,7 +24,10 @@
    2. whole chunks with a tunnel in them
    3. 256 mobs far apart that clear whole turns, some of them near an edited tunnel, against what the tier may read in a tick
 
-   **The owner judges** from the real client: whether the span feels wide, whether the deep cuts, short tunnels and straight roads look right. The spacings are content, and DESIGN-map.md has the figures of a wider range to try. That is done before the generator, on a trial that is thrown away (task/map-walk, U-H3Z63A7NIMCC4XR4), since a rule is cheaper to change while nothing is built on it.
+   **The owner has walked the map** (task/map-walk, 2026-12-24; answers in DESIGN-map.md): distances, cuts and short tunnels stay, the wider spacing is built on, daylight fades into a tunnel. **Three changes to the squares come before anything reads them,** since a rule is cheaper to change while nothing is built on it. They are designed as one, on task/map-squares, because each moves the bound of a square's work:
+   - gentle bends for roads in flat country;
+   - a worst square on paper that fits the pace. The owner does not accept a wait, however unlikely;
+   - lists that also hold what reaches over a square's edge: roads and places whose clearance does, for plants and lone buildings (task/woods-and-rocks).
 
    **The body's trial** (point 1) gets a tunnel as well: 6 m high, on a slope, in a bend, and through both mouths.
 4. **What slice/hanging-ground (U-NKRKKR4ZQKDC7326) has to take over** is in its Context: hollows that the generator makes, and the road under a dug-out roof.
