@@ -88,7 +88,7 @@ fn jumping() -> MoveInput {
 
 pub(super) struct World<'a> {
     ground: &'a Store,
-    habitus: MorkHabitus,
+    pub habitus: MorkHabitus,
     hz: u32,
     pub cells: Box<Cells>,
 }

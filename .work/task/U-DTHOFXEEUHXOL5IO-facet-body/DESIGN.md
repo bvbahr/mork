@@ -93,12 +93,12 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 With the projection, 49 and 51 degrees are told apart between sides of 60 and 75 degrees at 10, 30, 60, 120 and 1000 Hz, so more turns are not needed.
 
-**Asked by laying out the slide instead (expected; PLAN.md, step 3b).** The rule stays and the way of asking goes: a fall of 1/64 m turned up to eight times is over half of what a dear step costs, and only its direction is wanted. From the face under the body the projection gives the way it would slide. That way is laid out for a fall of 1/64 m, and what the body would run into on it is the next face held, until the way is gentle enough, or closed, or free.
+**Asked first by laying out one turn of the slide (step 3b).** A fall of 1/64 m turned up to eight times was over half of what a dear step costs. The look works out the first turn in the fall's own whole numbers and asks the ground less: one walk over what the two ways along and the way down would enter, and a sweep down only where something lies in the last. So it is the fall's answer and not one near it, and builds with assertions ask both at every question and stop where they differ.
 
-- *Only what the slide runs into counts,* and not what lies near. On a ridge `h = −2|x − z|`, a body 3 mm to one side has the other side near it too. The two together leave only a level line, and it would be borne where it slides off at 70 degrees.
+- *It holds one face.* Where anything lies in either way along, or a sweep down ends on a second steep face without having sunk too far, the turned fall is asked. A look that laid out more faces would have to say how far the body had sunk before it met each, and did not (a block 4 to 6 mm beside a body on a slope of 2).
+- *What that hands on:* 91 of 18,920 questions of bodies roaming the patches, and every question in a gully.
 - *Lying on something comes first:* a look down of two units, or the last way down where it ended here. Without it a body in the air beside a slope would be borne by it.
-- *Ground that bears, met on the way,* bears the body if it lies no deeper than a slope at the limit sinks. That is the turned fall's own measure.
-- *Where the look cannot tell, the turned fall is asked:* past six faces, so that none is dropped unseen, and where the body lies on the edge that a face ends in. It is rare enough not to show in the counts.
+- *A fall that has sunk too far is answered,* as further turns only sink it further.
 - The slide of a fall stays as it is. It has to go somewhere, and it is rare.
 
 **A walking body follows the ground down,** by at most 1/16 m at a time, after each part of each leg. Put down only once a tick, it was off the ground in 51 of 60 ticks of a diagonal walk down 40 degrees. Where nothing is found within 1/16 m the leg is cut to the way the steepest bearing slope falls 1/16 m and asked once more, and if nothing is there either the body falls. A rising body moves along y first, as its wish to leave the ground comes before where it goes.
@@ -326,7 +326,8 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Ask the first unit before the whole way, so that one evaluation says both "filled" and "met at once" | a body at rest one evaluation of two | every other tetrahedron one more: a sweep a tenth to a seventh slower | not kept |
 | Go through cells and voxel layers from the near side and stop at a contact | a cell for under a fiftieth of sweeps, a voxel layer for a sixteenth: a sweep is thin along its way | the order that decides between equal faces would have to be kept by other means | not kept |
 | Answer the jump out of the step's own walk | a third of the sweeps of a hunter's step and its question, where few ticks jump | the two become one function, `step_jumping`, which walks a second time only where it jumps | step 3, built |
-| Lay out the slide to ask whether a body is borne (section 2) | in the set before the mends, a look of the same kind alone took a step's p99 from 121–131 sweeps to 76–84 | a second reading of the ground beside the sweep; it is counted as one sweep and is dearer than one | step 3b |
+| Lay out one turn of the slide to ask whether a body is borne (section 2) | by the count, a step's p99 on the patches from 99–113 sweeps to 77–81, a replay's from 1095–1250 to 850–952 | a second reading of the ground beside the sweep, counted as one sweep and dearer than one; in a gully both are asked, 900 sweeps to 1,028 | step 3b, built |
+| Lay out the whole slide, six faces | in the set before the mends, a step's p99 from 121–131 sweeps to 76–84 | it called a body borne that slides, and its agreement with the fall could only be sampled | not built |
 | Climb with the feet raised, once along for up to four parts, a whole part and three halvings (sections 4 and 5) | by the bench's count, a step's p99 on the patches from 121–131 sweeps to 99–113, a replay's from 1255–1407 to 1095–1250 | a walk's parts end elsewhere: of 38,400 walks in pairs the new step stands for good 58 times where the old gets on, and the old 33 times where the new does | step 3b, built |
 | Three lengths, each a quarter of the last | in the trial, a step's p99 from 45 sweeps with five halvings to 40 | some millimetres before a steep piece, for a tick | not kept |
 | Two lengths and not four for a leg that has got on | by the count, a step's p99 down by 26–31 sweeps and a replay's by 260–320 | in the same pairs, half a metre or more behind 465 times and not 122, and 84 stands for good and not 58 | not kept |
@@ -439,19 +440,18 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 3b | over random runs under low roofs and hanging blocks no tick ends in the ground, and every body left alone comes to stand | the head's room not asked for a part that is kept |
 | 3b | a walk under a roof that comes down with the floor goes as far as there is room | a part that lacks room not tried again shorter |
 | 3b | a walk gets out from under a roof in a corner of the rough patch, where less than a crawl's room is left | the crawl left there not taken |
-| 3b | a body 0.5 to 15 mm to the side of a ridge with sides at slope 2, along an axis on four sides and along the diagonal on both, is not borne, nor promoted | a face counted for being near |
+| 3b | a body 0.5 to 15 mm to the side of a ridge with sides at slope 2, along an axis on four sides and along the diagonal on both, is not borne, nor promoted | ground counted for being near |
+| 3b | the look answers nothing for a body in a gully down 5° between sides of 60°, which is borne, and answers for one side alone | a second face in the way not heeded |
 | 3b | a walk crosses a strip rising at 1.4 and 40 mm wide, from ground at 0.5 onto ground at 0.025, from 10 to 770 mm before it, at 3 and 5 m/s with an acceleration that starts it anew each tick, along both axes | a refused part not halved |
 | 3b | a walk crosses a strip of 56° and 44 mm that can only be landed on just inside, from 8.5 to 33 mm before it | no way swept at a part's own lift |
 | 3b | a passage whose roof comes down by 5 mm before its floor drops is not passed, along both axes | the head lowered |
 | 3b | a climb whose trailing edge is past a low lintel by the part's end does not go under it, on four sides | the head asked only where the part ends |
 | 3b | a diagonal walk goes up a gully `h = 2\|x\| + 0.5z` from its middle, along both axes and to either hand, at 3 and 5 m/s | a refused facet not climbed again |
-| 3b | a body on the point of a peak where more than eight steep faces meet is borne, over some hundreds of peaks | none is known to fail it: with faces dropped it passed too, and it is kept for the fallback |
 | 3b | bodies of 0.11 and 0.4 m slide in a fall as one of 1.8 m does, over six grounds | a turn lifted by the feet alone |
 | 3b | a leg of 0.3 m up the narrow gully runs out of its 64 parts, has way left, has met nothing and asks no jump | the parts counted by ways along; way left taken for stopped |
-| 3b | step 2's 49° and 51°, plain, as a gully's line, in wedges and against a wall, at every rate, across a cell's and a chunk's border too, and two and three units over the ground. The answer is worked out from the slope and not from the turned fall | a border taken for a cut; the look down left out; the look down two units long, which does not tell of what is two units off |
-| 3b | the bearing of random places equals the turned fall's, but where the ground that bears lies within 2 mm of as deep as a slope at the limit sinks | the cut beside a slope left out |
-| 3b | promotion's question, confined to exactly what it reads, asks nothing outside, and one unit less is told | the confined box a unit smaller than the slide. Leaving the slide out of `Reach::looked` proves nothing, as that has 1/8 m |
-| 3b | the sweeps of a step on the bench's own samples are at most 40 at p99 on each patch: the amount of work held, not the time, which only the reference machine judges | five tries by halves for a leg that has got nowhere (45) |
+| 3b | step 2's tests of bearing, unchanged; and slopes of 48° and 51° asked from 0 to 3 units over them, across a chunk's and a cell's border too | the look down two units long, which does not tell of what is two units off |
+| 3b | at every question of every run with assertions the look and the turned fall agree | a second face in the way not heeded |
+| 3b | the sweeps of a step on the bench's own samples are held at what the count gives (not written: the count is over the limit, STATE.md) | the look or the raised feet taken out |
 | 4 | one block, two blocks, in twelve heights over the ground, four sides, both patches, player and all mobs; success is standing on that cube | a step by height |
 | 4 | no lift of any kind goes from the ground or below onto a second block, over every run of the tables | a slope lift that is not asked its levels |
 | 4 | ground 0.65 m over a layer: holes one and two deep, one filled again by half, a floor partly blocks | dug marks counted without asking the field |

@@ -80,6 +80,25 @@ fn narrow(value: i128) -> i32 {
     i32::try_from(value).expect("no more than the way it is a share of")
 }
 
+/// What a fall of `left` comes to along `way`, which goes down: how far down, and how far along x and z.
+fn slid(way: [i64; 3], left: i32) -> (i32, [i32; 2]) {
+    let square: i128 = way.iter().map(|&c| i128::from(c) * i128::from(c)).sum();
+    let down = i128::from(-way[1]);
+    let drop = narrow(i128::from(left) * down * down / square);
+    (drop, [0, 2].map(|i| narrow(away(i128::from(left) * down * i128::from(way[i]), square))))
+}
+
+/// What the box enters when it moves `by` along `axis`.
+fn ahead(body: Aabb, axis: Axis, by: i32) -> Aabb {
+    let (a, mut into) = (axis as usize, body);
+    if by > 0 {
+        (into.low[a], into.high[a]) = (body.high[a], body.high[a] + by);
+    } else {
+        (into.low[a], into.high[a]) = (body.low[a] + by, body.low[a]);
+    }
+    into
+}
+
 /// The box and whether it is known to rest on what bears it, to go back to.
 #[derive(Clone, Copy)]
 struct At {
@@ -106,7 +125,7 @@ struct Fall {
     faces: Faces,
 }
 
-struct Walker<'a, W> {
+pub(super) struct Walker<'a, W> {
     cells: &'a Cells,
     watch: &'a mut W,
     body: Aabb,
@@ -115,13 +134,15 @@ struct Walker<'a, W> {
     /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the
     /// step asks again there.
     asked: Option<([i32; 3], bool)>,
+    /// The face a sweep down last came to lie on, and where: what a look there would ask for again.
+    on: Option<(Aabb, Face)>,
     /// What the sweeps being made are for, as the watch is told.
     why: Purpose,
 }
 
 impl<'a, W: Watch> Walker<'a, W> {
-    fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
-        Self { cells, watch, body, rests: false, asked: None, why: Purpose::Walk }
+    pub(super) fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
+        Self { cells, watch, body, rests: false, asked: None, on: None, why: Purpose::Walk }
     }
 
     /// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the
@@ -196,6 +217,12 @@ impl<'a, W: Watch> Walker<'a, W> {
         self.body = self.body.moved(axis, found.moved);
         self.rests &= found.moved == 0;
         self.rests |= axis == Axis::Y && by < 0 && found.met.is_some_and(|face| self.bears(face));
+        if axis == Axis::Y
+            && by < 0
+            && let Some(face) = found.met
+        {
+            self.on = Some((self.body, face));
+        }
         found
     }
 
@@ -242,10 +269,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                 break;
             }
             let Some(way) = faces.way().filter(|way| way[1] != 0) else { break };
-            let square: i128 = way.iter().map(|&c| i128::from(c) * i128::from(c)).sum();
-            let down = i128::from(-way[1]);
-            let drop = narrow(i128::from(left) * down * down / square);
-            let across = [0, 2].map(|i| narrow(away(i128::from(left) * down * i128::from(way[i]), square)));
+            let (drop, across) = slid(way, left);
             if drop == 0 && across == [0; 2] {
                 break;
             }
@@ -375,14 +399,87 @@ impl<'a, W: Watch> Walker<'a, W> {
         }
         let at = self.at();
         let was = std::mem::replace(&mut self.why, Purpose::Borne);
-        let fall = self.fall(PROBE);
+        let looked = self.look();
+        self.back(at);
+        let borne = looked.unwrap_or_else(|| self.slides_little());
         self.why = was;
         self.back(at);
-        let squared = self.cells.limit.squared_tangent();
-        // A body sinks by the squared sine of the slope it slides down, of the way it falls.
-        let borne = fall.touched && i64::from(fall.sank) * (65536 + squared) <= i64::from(PROBE) * squared;
+        // The look is the turned fall's answer and not one near it, which every run with assertions holds it to.
+        debug_assert_eq!(
+            borne,
+            Walker::new(self.cells, &mut (), at.body).slides_little(),
+            "the look and the turned fall differ at {:?}",
+            at.body
+        );
         self.asked = Some((self.body.low, borne));
         borne
+    }
+
+    /// Whether a fall from here, turned along what it meets, sinks no more than a slope at the limit does.
+    fn slides_little(&mut self) -> bool {
+        let fall = self.fall(PROBE);
+        fall.touched && self.little(fall.sank)
+    }
+
+    /// A body sinks by the squared sine of the slope it slides down, of the way it falls.
+    fn little(&self, sank: i32) -> bool {
+        let squared = self.cells.limit.squared_tangent();
+        i64::from(sank) * (65536 + squared) <= i64::from(PROBE) * squared
+    }
+
+    /// What [`Walker::slides_little`] would answer, where its first turn settles it, in that turn's own whole numbers
+    /// and with less asked of the ground. None where it takes more turns or something stands beside the first. It
+    /// leaves the body wherever it came to.
+    pub(super) fn look(&mut self) -> Option<bool> {
+        let (sunk, face) = match self.on {
+            Some((body, face)) if body == self.body => (0, face),
+            // A sweep tells of what it meets short of its length.
+            _ => {
+                let found = self.go(Axis::Y, -ROUNDING - 1);
+                let Some(face) = found.met else { return Some(false) };
+                (-found.moved, face)
+            }
+        };
+        if self.bears(face) {
+            return Some(true);
+        }
+        let out = normal(face, Axis::Y, false);
+        if out[1] <= 0 {
+            return None;
+        }
+        let mut faces = Faces::default();
+        faces.add(out);
+        let Some(way) = faces.way().filter(|way| way[1] != 0) else { return Some(true) };
+        let (drop, across) = slid(way, PROBE - sunk);
+        if drop == 0 && across == [0; 2] {
+            return Some(true);
+        }
+        // What the turn's two ways along and its way down go into. Over a single face it needs no lift.
+        let [x, z] = across;
+        let first = self.body.moved(Axis::X, x);
+        let end = first.moved(Axis::Z, z);
+        let into = [ahead(self.body, Axis::X, x), ahead(first, Axis::Z, z), ahead(end, Axis::Y, -drop)];
+        let filled = self.cells.filled(&into);
+        self.watch.swept(self.why, &self.body, Axis::Y, -drop, Sweep { moved: -drop, met: None });
+        if filled & 0b011 != 0 {
+            return None;
+        }
+        self.body = end;
+        self.rests = false;
+        let (down, met) = if filled == 0 {
+            (drop, None)
+        } else {
+            let found = self.go(Axis::Y, -drop);
+            (-found.moved, found.met)
+        };
+        // Further turns only sink it further.
+        if !self.little(sunk + down) {
+            return Some(false);
+        }
+        match met {
+            Some(face) if !self.bears(face) => None,
+            _ => Some(true),
+        }
     }
 
     /// Keeps a walker on the ground after it went `moved` along `axis` from `before`: down by at most a part. Says how

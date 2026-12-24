@@ -104,6 +104,44 @@ impl Cells {
         any
     }
 
+    /// Which of `regions`, a bit each, the ground shares volume with, told by one walk over the cells they lie in.
+    /// One that reaches past what may be read is told as filled.
+    #[must_use]
+    pub(super) fn filled(&self, regions: &[Aabb; 3]) -> u32 {
+        let around = Aabb {
+            low: std::array::from_fn(|i| regions.iter().map(|r| r.low[i]).min().unwrap_or(0)),
+            high: std::array::from_fn(|i| regions.iter().map(|r| r.high[i]).max().unwrap_or(0)),
+        };
+        if (0..3).any(|i| around.low[i] < self.within.low[i] || around.high[i] > self.within.high[i]) {
+            return 0b111;
+        }
+        let part = |of: &Aabb, region: &Aabb, base: [i32; 3]| {
+            let part = Aabb {
+                low: std::array::from_fn(|i| of.low[i].max(region.low[i] - base[i])),
+                high: std::array::from_fn(|i| of.high[i].min(region.high[i] - base[i])),
+            };
+            (0..3).all(|i| part.low[i] < part.high[i]).then_some(part)
+        };
+        let mut filled = 0;
+        self.each_piece(&around, |piece| {
+            for (bit, region) in regions.iter().enumerate() {
+                if filled >> bit & 1 != 0 {
+                    continue;
+                }
+                let any = match piece {
+                    Piece::Block { low, high, .. } => part(&Aabb { low, high }, region, [0; 3]).is_some(),
+                    Piece::Field { base, shape, clip, asks, .. } => part(&clip, region, base).is_some_and(|part| {
+                        (0..TETRAHEDRA)
+                            .filter(|t| asks >> t & 1 != 0)
+                            .any(|t| Tetrahedron { t, low_depth: shape.low_depth, grows: shape.grows[t] }.fills(&part))
+                    }),
+                };
+                filled |= u32::from(any) << bit;
+            }
+        });
+        filled
+    }
+
     /// How far the box gets along `axis`, at most `by`, and what stops it. Only what the box newly enters counts, so a
     /// box that starts inside the ground can leave it and cannot go deeper.
     #[must_use]

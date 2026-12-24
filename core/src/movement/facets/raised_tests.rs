@@ -10,8 +10,9 @@
 )]
 
 use super::patches::{ROUGH, Store};
+use super::step::Walker;
 use super::tests::{Rng, ground_of, scale, seed};
-use super::walk_tests::{World, ahead, kind, lie, metres, player, position, striding, under};
+use super::walk_tests::{World, ahead, kind, lie, metres, player, position, striding, tan, under};
 use super::*;
 use crate::content::MorkHabitus;
 use crate::movement::{ActorState, MoveInput};
@@ -399,4 +400,72 @@ fn bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs() {
     }
     // Most starts are inside a roof or a block.
     assert!(walked >= 40 * scale(), "{walked}");
+}
+
+/// What the look alone says of a body standing at `state`, over ground that the question has gathered.
+fn looked(world: &mut World, state: &ActorState) -> Option<bool> {
+    world.promotes(state);
+    let feet = state.position.offset.map(|m| (m * METRE as f32) as i32);
+    let body = BodyBox::new(world.habitus.radius, world.habitus.height).at(feet);
+    Walker::new(&world.cells, &mut (), body).look()
+}
+
+/// The look holds one face: in a gully the other side is in the way of the first turn, and the fall is asked.
+#[test]
+fn a_look_into_a_second_side_of_a_gully_asks_the_fall() {
+    let ground = under(|x, z| 4.0 + x * tan(5.0) + (z - 8.0).abs() * tan(60.0));
+    let habitus = MorkHabitus { radius: 0.25, ..player() };
+    let state = lie(&ground, &habitus, [4.0, 6.0, 4.0]);
+    let mut world = World::new(&ground, habitus, 30);
+    assert_eq!(looked(&mut world, &state), None);
+    assert!(world.promotes(&state), "a gully down 5 degrees is ground");
+    // One side of it alone is a slide, which the look says by itself.
+    let side = under(|_, z| (8.0 - z) * tan(60.0));
+    let state = lie(&side, &habitus, [4.0, 6.0, 3.0]);
+    assert_eq!(looked(&mut World::new(&side, habitus, 30), &state), Some(false));
+}
+
+/// Nothing near a body counts, only what it would run into as it slides: beside a ridge it slides off its own side.
+#[test]
+fn a_body_beside_a_ridge_is_not_borne() {
+    for gap in [0.0005, 0.003, 0.007, 0.015] {
+        for form in SIDES {
+            let ground = under(|x, z| 8.0 - 2.0 * (unturned([x, z], form)[0] - 4.0).abs());
+            // The uphill side is at the ridge or short of it by `gap`.
+            let at = feet([2.0 - 0.25 - gap, 1.0], 4.0 - 2.0 * gap + 0.000_001, form);
+            let state = ActorState { position: position(at), ..ActorState::default() };
+            let habitus = MorkHabitus { radius: 0.25, ..player() };
+            let mut world = World::new(&ground, habitus, 30);
+            assert!(!overlaps(&mut world.cells, &habitus, &state.position, &ground), "{form} {gap}");
+            assert!(!world.promotes(&state), "{form}: borne {gap} m beside the ridge");
+        }
+        // Along the diagonal, with a corner of the box toward it.
+        for side in [1.0, -1.0] {
+            let ground = under(|x, z| 8.0 - 2.0 * (x - z).abs());
+            let [x, z] = [3.0 + side * (0.25 + gap), 3.0 - side * 0.25];
+            let at = [x, 4.0 - 4.0 * gap + 0.000_002, z];
+            let state = ActorState { position: position(at), ..ActorState::default() };
+            let mut world = World::new(&ground, MorkHabitus { radius: 0.25, ..player() }, 30);
+            assert!(!world.promotes(&state), "diagonal {side}: borne {gap} m beside the ridge");
+        }
+    }
+}
+
+/// A body bears two units over its ground as on it, at a chunk's border, a cell's and between.
+#[test]
+fn a_body_two_units_over_a_slope_is_asked_as_one_on_it() {
+    // 48 and 51 degrees, as depths hold them exactly.
+    for (slope, holds) in [(1.125, true), (1.25, false)] {
+        for edge in [0.0, 1.0, 2.0] {
+            let ground = under(move |x, _| slope * x);
+            for units in 0..4 {
+                let habitus = MorkHabitus { radius: 0.25, ..player() };
+                let y = slope as f32 * edge + units as f32 / METRE as f32;
+                let state = ActorState { position: position([edge - 0.25, y, 1.0]), ..ActorState::default() };
+                let mut world = World::new(&ground, habitus, 30);
+                assert!(!overlaps(&mut world.cells, &habitus, &state.position, &ground), "{slope} {edge} {units}");
+                assert_eq!(world.promotes(&state), holds && units <= 2, "{slope}, edge at {edge}, {units} units over");
+            }
+        }
+    }
 }
