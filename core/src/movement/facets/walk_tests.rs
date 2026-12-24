@@ -121,7 +121,7 @@ impl<'a> World<'a> {
     }
 
     /// The states of `seconds` of ticks under one input.
-    fn run(&mut self, mut state: ActorState, input: MoveInput, seconds: f32) -> Vec<ActorState> {
+    pub(super) fn run(&mut self, mut state: ActorState, input: MoveInput, seconds: f32) -> Vec<ActorState> {
         let ticks = (seconds * self.hz as f32).round() as usize;
         (0..ticks)
             .map(|_| {

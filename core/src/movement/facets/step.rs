@@ -12,7 +12,9 @@ use crate::world::ChunkPos;
 use crate::world::coords::EDGE;
 
 /// The most parts a leg is walked in: past them it ends where it is.
-const PARTS: usize = 64;
+pub(super) const PARTS: usize = 64;
+/// The whole parts a climb takes in one way along.
+const AT_ONCE: i32 = 4;
 /// A climb that gets less than this of a longer way ends the leg for this tick.
 const CRAWL: i32 = METRE / 1024;
 /// The most times a fall is turned.
@@ -27,7 +29,8 @@ const CHUNK: i32 = EDGE as i32 * VOXEL;
 pub trait Watch {
     /// A sweep the step made and what it was for, with the box as it was before it.
     fn swept(&mut self, _why: Purpose, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
-    /// A turn of a fall or a part of a climb that moved a body it had raised, and whether that move met something.
+    /// A turn of a fall or the way of a climb that moved a body with its feet raised, and whether that move met
+    /// something.
     fn raised(&mut self, _met: bool) {}
     /// A part of a walk that rose over a slope, by where the feet were and where they came to.
     fn lifted(&mut self, _from: [i32; 3], _to: [i32; 3]) {}
@@ -82,6 +85,17 @@ fn narrow(value: i128) -> i32 {
 struct At {
     body: Aabb,
     rests: bool,
+}
+
+/// What a climb came to.
+struct Climbed {
+    along: i32,
+    /// Whether the body came off what bears it.
+    off: bool,
+    /// What stands in the way of the rest.
+    stop: Option<Face>,
+    /// The leg ends here.
+    ended: bool,
 }
 
 /// What a fall did.
@@ -266,7 +280,15 @@ impl<'a, W: Watch> Walker<'a, W> {
             let need = if into == 0 { 0 } else { into / i64::from(n[1]) + 2 };
             over.max(i32::try_from(need).unwrap_or(i32::MAX / 2))
         });
-        let raised = self.go(Axis::Y, over.min(far)).moved;
+        // Only the feet go up, by at most three quarters of the body's height, and the whole body by the rest: what a
+        // head would meet up there is not in the way of the body where it ends.
+        let rise = over.min(far);
+        let tall = self.body.high[1] - self.body.low[1];
+        let feet = rise.min(tall * 3 / 4);
+        let whole = self.go(Axis::Y, rise - feet).moved;
+        self.body.low[1] += feet;
+        self.rests &= feet == 0;
+        let raised = whole + feet;
         let share = |used: i32, of: i32| {
             i32::try_from(i64::from(left) * i64::from(used) / i64::from(of)).expect("no more than what is left")
         };
@@ -321,6 +343,8 @@ impl<'a, W: Watch> Walker<'a, W> {
             }
             return (faces.held() != met.held(), left);
         }
+        // Back at its full height, within what the way down went through.
+        self.body.high[1] = self.body.low[1] + tall;
         for i in 0..2 {
             aside[i] += moved[i];
         }
@@ -384,61 +408,136 @@ impl<'a, W: Watch> Walker<'a, W> {
         }
     }
 
-    /// Climbs the facet that faces up in the way of a leg, one part. The part is kept only if the body is borne where
-    /// it ends and has risen no faster than the limit. Says how far it got, whether it came off the ground and what
-    /// cut a longer part short, or what stops it.
-    fn climb(&mut self, axis: Axis, left: i32) -> Result<(i32, bool, Option<Face>), Option<Face>> {
+    /// Climbs in parts the facet that faces up in the way of a leg. The body goes along once with its feet drawn up
+    /// into its own box, its head where it was, and lets them down at the end of each part. A part is kept if the body
+    /// fits at its full height all along it, is borne where it ends and has risen no faster than the limit. `under` is
+    /// the facet that stopped the leg, and `parts` how many may still rise.
+    fn climb(&mut self, axis: Axis, left: i32, under: Face, parts: &mut usize) -> Climbed {
         let tangent = self.cells.limit.tangent().max(1);
+        let (a, sign) = (axis as usize, left.signum());
         let start = self.at();
-        // The highest ground under a box rises no faster than its steepest facet, so where all of it bears this much
-        // is lift enough for a part.
-        let lift_of = |part: i64| i32::try_from(((part * tangent) >> 16) + 2).expect("about a part");
-        let mut part = i64::from(left.abs()).min((i64::from(PART) << 16) / tangent);
-        let up = self.go(Axis::Y, lift_of(part));
-        let (mut stop, mut cut) = (None, None);
-        for _ in 0..4 {
-            let mut raise = lift_of(part);
-            if raise > up.moved {
-                // Under a roof the climb goes on by as much as the lift it got allows.
-                (part, raise, stop) = (((i64::from(up.moved) - 2).max(0) << 16) / tangent, up.moved, up.met);
+        let from = start.body;
+        let tall = from.high[1] - from.low[1];
+        // The highest ground under a box rises no faster than its steepest facet, so where all of it bears, this much
+        // is lift enough for a way.
+        let lift_of = |way: i32| narrow((i128::from(way) * i128::from(tangent)) >> 16) + 2;
+        let way_of = |lift: i32| narrow((i128::from(lift.max(0)) << 16) / i128::from(tangent));
+        let mut longest = way_of(PART);
+        let most = left.abs().min(AT_ONCE * longest).min(from.high[a] - from.low[a]);
+        let raise = lift_of(most).min(tall * 3 / 4);
+        // Within the box.
+        let mut raised = from;
+        raised.low[1] += raise;
+        (self.body, self.rests) = (raised, false);
+        let along = self.go(axis, most.min(way_of(raise)) * sign);
+        self.watch.raised(along.met.is_some());
+        let far = along.moved.abs();
+        // Room over the head along the whole way, asked once a part rose.
+        let mut room = None;
+        let (mut got, mut floor, mut under) = (0, from.low[1], under);
+        let (mut off, mut ended, mut stop) = (false, far == 0, along.met);
+        'parts: while got < far && *parts > 0 {
+            let (mut part, mut tries) = (longest.min(far - got), 0);
+            loop {
+                let x = got + part;
+                (self.body, self.rests) = (raised.moved(axis, x * sign), false);
+                let down = self.go(Axis::Y, -(raised.low[1] - floor + PART));
+                // Over a crest the body goes on level, past what a walker follows.
+                let here = if down.met.is_some() { self.body.low[1] } else { floor };
+                let rose = here - floor;
+                // One unit of play, as both ends are rounded to the grid.
+                let fast = i64::from(rose - 1) << 16 > i64::from(part) * tangent;
+                if !fast {
+                    let landed = self.at();
+                    let need = here - from.low[1];
+                    if need > 0 {
+                        let all = *room.get_or_insert_with(|| self.headroom(from, axis, (0, far * sign), raise).moved);
+                        if need > all {
+                            let up = self.headroom(from, axis, (got * sign, x * sign), need);
+                            if up.moved < need {
+                                // Under a roof a part is as long as the room of its own way allows, and where that
+                                // tells no length, half as long.
+                                let spare = up.moved - (floor - from.low[1]) - 2;
+                                part = if spare > 0 { way_of(spare).min(part - 1) } else { part / 2 };
+                                longest = part;
+                                // Even a crawl's part is kept, as it may be what gets a body out from under.
+                                if part == 0 {
+                                    // The leg ends, turned along the roof where it comes down along the way, and else
+                                    // along the ground, which leads out from under it.
+                                    let comes_down = matches!(up.met, Some(Face::Facet(grows)) if grows[a] * sign > 0);
+                                    stop = if comes_down || got == 0 { up.met } else { Some(under) };
+                                    ended = true;
+                                    break 'parts;
+                                }
+                                continue;
+                            }
+                        }
+                    }
+                    (self.body, self.rests) = (landed.body, landed.rests);
+                    (self.body.low[1], self.body.high[1]) = (here, here + tall);
+                    let Some(on) = down.met else {
+                        (got, floor, off) = (x, here, true);
+                        break 'parts;
+                    };
+                    if self.bears(on) || self.borne() {
+                        let half = (from.high[0] - from.low[0]) / 2;
+                        let mut was = [from.low[0] + half, floor, from.low[2] + half];
+                        was[a] += got * sign;
+                        self.watch.lifted(was, self.feet());
+                        if rose > 0 {
+                            *parts -= 1;
+                        }
+                        (got, floor, under) = (x, here, on);
+                        // A crawl ends the leg: under a roof that closes in, or in a corner, each would be shorter
+                        // than the last.
+                        if part < CRAWL && got < far {
+                            ended = true;
+                            break 'parts;
+                        }
+                        continue 'parts;
+                    }
+                }
+                // Too much at once, or onto what does not bear it: something further along than a shorter part reaches.
+                // What stopped the way itself short stands before what rose too fast there.
+                stop = if fast && x == far { along.met.or(down.met) } else { down.met };
+                tries += 1;
+                if (tries == 4 || rose > lift_of(part)) && lift_of(part) < raised.low[1] - floor {
+                    // A way at the part's own lift may be stopped where the higher one passed: by what then ends the
+                    // leg, or, where the ground stands higher there than that lift, short of where the next part
+                    // would be half as long.
+                    let mut low = from.moved(axis, got * sign);
+                    low.low[1] = floor + lift_of(part);
+                    self.body = low;
+                    let reached = self.go(axis, part * sign);
+                    part = reached.moved.abs();
+                    stop = reached.met.or(stop);
+                }
+                part /= 2;
+                if tries == 4 || part == 0 {
+                    // A way down that is refused is the walk's to go: it may come off there.
+                    ended = rose > 0 || got == 0;
+                    break 'parts;
+                }
             }
-            if part == 0 {
-                break;
-            }
-            self.back(start);
-            // Within what the sweep up went through.
-            self.body = self.body.moved(Axis::Y, raise);
-            self.rests = false;
-            let along = self.go(axis, i32::try_from(part).expect("at most a part") * left.signum());
-            self.watch.raised(along.met.is_some());
-            if along.moved == 0 {
-                stop = along.met;
-                break;
-            }
-            let down = self.go(Axis::Y, -(raise + PART));
-            let Some(on) = down.met else {
-                // Over a crest, and past what a walker follows.
-                self.body = self.body.moved(Axis::Y, start.body.low[1] - self.body.low[1]);
-                return Ok((along.moved, true, cut));
-            };
-            let rose = i64::from(self.body.low[1] - start.body.low[1]);
-            // One unit of play, as both ends are rounded to the grid.
-            let fast = (rose - 1) << 16 > i64::from(along.moved.abs()) * tangent;
-            if !fast && (self.bears(on) || self.borne()) {
-                let from = [start.body.low[0], start.body.low[2]];
-                let to = self.feet();
-                let half = (start.body.high[0] - start.body.low[0]) / 2;
-                self.watch.lifted([from[0] + half, start.body.low[1], from[1] + half], to);
-                // A face that stopped the part itself short stands before one that cut a longer part.
-                return Ok((along.moved, false, along.met.or(cut)));
-            }
-            // Too much at once, or onto what does not bear it: something further along than a shorter part reaches.
-            cut = if fast { along.met.or(Some(on)) } else { Some(on) };
-            stop = cut;
-            part = i64::from(along.moved.abs() / 2);
         }
-        self.back(start);
-        Err(stop)
+        (self.body, self.rests) = if got == 0 { (from, start.rests) } else { (from.moved(axis, got * sign), false) };
+        (self.body.low[1], self.body.high[1]) = (floor, floor + tall);
+        if got == far {
+            stop = along.met.or(stop);
+        }
+        Climbed { along: got * sign, off, stop, ended }
+    }
+
+    /// How far up to `need` the head of `body` gets along the way from `over.0` to `over.1` on `axis`.
+    fn headroom(&mut self, body: Aabb, axis: Axis, over: (i32, i32), need: i32) -> Sweep {
+        let a = axis as usize;
+        // The head's own layer: what is under it the way along has passed.
+        let mut head = body;
+        head.low[1] = head.high[1] - 1;
+        head.low[a] += over.0.min(over.1);
+        head.high[a] += over.0.max(over.1);
+        self.body = head;
+        self.go(Axis::Y, need)
     }
 
     /// Walks along one axis on the ground. What is left of the way, and what stops it. `loose` is set where the body
@@ -446,6 +545,8 @@ impl<'a, W: Watch> Walker<'a, W> {
     fn walk(&mut self, axis: Axis, by: i32, loose: &mut bool) -> (i32, Option<Face>) {
         let width = self.body.high[0] - self.body.low[0];
         let mut left = by;
+        // The parts that may still rise, as the rounding of each adds to what a walk gains.
+        let mut parts = PARTS;
         for _ in 0..PARTS {
             if left == 0 {
                 return (0, None);
@@ -469,34 +570,27 @@ impl<'a, W: Watch> Walker<'a, W> {
                 }
             }
             let mut stop = found.met;
-            if let Some(Face::Facet(grows)) = stop
+            if let Some(face @ Face::Facet(grows)) = stop
                 && grows[1] < 0
                 && !*loose
             {
                 self.why = Purpose::Climb;
-                let climbed = self.climb(axis, left);
+                let climbed = self.climb(axis, left, face, &mut parts);
                 self.why = Purpose::Walk;
-                match climbed {
-                    Ok((along, off, cut)) => {
-                        left -= along;
-                        *loose = off;
-                        // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
-                        if along.abs() >= CRAWL || left == 0 || off {
-                            continue;
-                        }
-                        // What cut its parts short is what stands in its way, and what it is turned along.
-                        if let Some(face) = cut {
-                            self.watch.ended(face);
-                        }
-                        stop = cut.or(stop);
-                    }
-                    Err(what) => {
-                        if let Some(face) = what {
-                            self.watch.ended(face);
-                        }
-                        stop = what.or(stop);
-                    }
+                left -= climbed.along;
+                *loose = climbed.off;
+                if parts == 0 {
+                    return (left, None);
                 }
+                // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
+                if !climbed.ended && (climbed.along.abs() >= CRAWL || left == 0 || climbed.off) {
+                    continue;
+                }
+                // What cut its parts short is what stands in its way, and what it is turned along.
+                if let Some(face) = climbed.stop {
+                    self.watch.ended(face);
+                }
+                stop = climbed.stop.or(stop);
             }
             if let Some(face) = found.met {
                 self.watch.ended(face);

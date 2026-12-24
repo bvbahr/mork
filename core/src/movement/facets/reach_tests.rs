@@ -8,6 +8,7 @@
 )]
 
 use super::patches::{CALM, ROUGH, Store};
+use super::step::PARTS;
 use super::tests::{Rng, ground_of, scale, seed};
 use super::walk_tests::{LIMIT, World, kind, metres, player, position, tan};
 use super::*;
@@ -231,9 +232,14 @@ fn a_jump_is_asked_from_each_layer_up_to_its_apex() {
 struct Asked {
     jump: u32,
     ended: u32,
+    rose: usize,
 }
 
 impl Watch for Asked {
+    fn lifted(&mut self, from: [i32; 3], to: [i32; 3]) {
+        self.rose += usize::from(to[1] > from[1]);
+    }
+
     fn swept(&mut self, why: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
         self.jump += u32::from(why == Purpose::Jump);
     }
@@ -248,7 +254,8 @@ impl Watch for Asked {
 fn a_leg_that_ran_out_of_parts_is_nothing_to_jump_over() {
     // The floor `x + |z − 2|` m and the roof `x + 4` m, in voxels.
     let ground: Store = ground_of([-1; 3], [2; 3], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
-    let habitus = MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, ..kind("zombie_1") };
+    let height = 3.25 - 1573.0 / METRE as f32;
+    let habitus = MorkHabitus { radius: 0.25, height, walk_speed: 9.0, ground_acceleration: 1e5, ..kind("zombie_1") };
     let reach = Reach::of(&habitus, 30, LIMIT);
     let mut cells = Box::new(Cells::new(LIMIT));
     let state = ActorState {
@@ -261,7 +268,8 @@ fn a_leg_that_ran_out_of_parts_is_nothing_to_jump_over() {
     let mut asked = Asked::default();
     let next = step_jumping(&mut cells, &reach, &state, input, &ground, &mut asked);
     let gone = metres(&next)[0] - 1.0;
-    assert!(gone > 0.05 && gone < habitus.walk_speed / 30.0 - 0.01, "the parts run out on the way: {gone}");
+    assert_eq!(asked.rose, PARTS, "the leg rises in as many parts as it may, counted as they are kept");
+    assert!(gone > 0.05 && gone < habitus.walk_speed / 30.0 - 0.01, "they run out on the way: {gone}");
     assert_eq!((asked.ended, asked.jump), (0, 0), "nothing stopped it, and no jump is asked about");
 }
 

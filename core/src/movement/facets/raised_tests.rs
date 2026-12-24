@@ -4,38 +4,51 @@
 #![allow(
     clippy::cast_possible_truncation,
     clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::manual_midpoint,
     reason = "made-up grounds and starts a few metres wide"
 )]
 
-use super::patches::Store;
-use super::tests::ground_of;
-use super::walk_tests::{World, ahead, lie, metres, player, position, under};
+use super::patches::{ROUGH, Store};
+use super::tests::{Rng, ground_of, scale, seed};
+use super::walk_tests::{World, ahead, kind, lie, metres, player, position, striding, under};
 use super::*;
 use crate::content::MorkHabitus;
-use crate::movement::ActorState;
+use crate::movement::{ActorState, MoveInput};
 
-const EAST: u16 = 16_384;
 const SIDES: [u16; 4] = [0, 1, 2, 3];
+/// The four sides, and each of them mirrored.
+const FORMS: [u16; 8] = [0, 1, 2, 3, 4, 5, 6, 7];
 
-/// A place or a direction along x and z, turned by `quarters`.
-fn turned([x, z]: [f64; 2], quarters: u16) -> [f64; 2] {
-    (0..quarters).fold([x, z], |[x, z], _| [-z, x])
+/// A place or a direction along x and z in the form `form` of eight: turned by its quarters, and from four on
+/// mirrored in x after.
+fn turned([x, z]: [f64; 2], form: u16) -> [f64; 2] {
+    let [x, z] = (0..form % 4).fold([x, z], |[x, z], _| [-z, x]);
+    [if form < 4 { x } else { -x }, z]
 }
 
 /// The place that `turned` takes to `at`.
-fn unturned(at: [f64; 2], quarters: u16) -> [f64; 2] {
-    turned(at, (4 - quarters) % 4)
+fn unturned([x, z]: [f64; 2], form: u16) -> [f64; 2] {
+    let at = [if form < 4 { x } else { -x }, z];
+    (0..(4 - form % 4) % 4).fold(at, |[x, z], _| [-z, x])
 }
 
-/// The yaw that leads where east leads, turned by `quarters`.
-fn east(quarters: u16) -> u16 {
-    EAST.wrapping_sub(quarters.wrapping_mul(EAST))
+/// The yaw that leads where east leads, in `form`.
+fn east(form: u16) -> u16 {
+    let [x, z] = turned([1.0, 0.0], form);
+    (x.atan2(z) / std::f64::consts::TAU * 65536.0).rem_euclid(65536.0).round() as u16
 }
 
-/// Feet at `[x, z]` turned by `quarters`, at the height `y`, in metres.
-fn feet([x, z]: [f32; 2], y: f32, quarters: u16) -> [f32; 3] {
-    let [x, z] = turned([f64::from(x), f64::from(z)], quarters);
+/// Feet at `[x, z]` in `form`, at the height `y`, in metres.
+fn feet([x, z]: [f32; 2], y: f32, form: u16) -> [f32; 3] {
+    let [x, z] = turned([f64::from(x), f64::from(z)], form);
     [x as f32, y, z as f32]
+}
+
+/// Marks whole the voxels of `ground` at the height `y` whose middles are at `[x, z]` in `form`.
+fn block(ground: &mut Store, [x, z]: [i32; 2], y: i32, form: u16) {
+    let [x, z] = turned([f64::from(x) + 0.5, f64::from(z) + 0.5], form);
+    ground.set_mark([x.floor() as i32, y, z.floor() as i32], Some(Mark::Whole));
 }
 
 /// Ground of 27 degrees up to x = 0, then a strip of 56 degrees that rises to level with y = 0 in 44 mm, then gentle.
@@ -55,6 +68,23 @@ fn strip(quarters: u16) -> Store {
     })
 }
 
+/// How far a body that starts `before` m before a strip at x = 0 gets its front, walking at it for two seconds.
+fn crossed(ground: &Store, habitus: MorkHabitus, before: f32, form: u16) -> f64 {
+    let mut state = lie(ground, &habitus, feet([-before - habitus.radius, 1.0], 1.0, form));
+    let mut world = World::new(ground, habitus, 30);
+    let front = |state: &ActorState| {
+        let [x, _, z] = metres(state);
+        unturned([f64::from(x), f64::from(z)], form)[0] + f64::from(habitus.radius)
+    };
+    for _ in 0..60 {
+        state = world.step(&state, ahead(east(form)));
+        if front(&state) > 1.5 {
+            break;
+        }
+    }
+    front(&state)
+}
+
 /// The one landing within both bounds of a climb lies just inside the strip.
 #[test]
 fn a_steep_strip_that_is_landed_on_just_inside_is_crossed() {
@@ -63,19 +93,7 @@ fn a_steep_strip_that_is_landed_on_just_inside_is_crossed() {
         let ground = strip(quarters);
         for (speed, before) in [3.0, 5.0].into_iter().flat_map(|s| [0.0085, 0.020, 0.033].map(|b| (s, b))) {
             let habitus = MorkHabitus { walk_speed: speed, ground_acceleration: 150.0, ..player() };
-            let mut state = lie(&ground, &habitus, feet([-before - habitus.radius, 1.0], 1.0, quarters));
-            let mut world = World::new(&ground, habitus, 30);
-            let front = |state: &ActorState| {
-                let [x, _, z] = metres(state);
-                unturned([f64::from(x), f64::from(z)], quarters)[0] + f64::from(habitus.radius)
-            };
-            for _ in 0..60 {
-                state = world.step(&state, ahead(east(quarters)));
-                if front(&state) > 1.5 {
-                    break;
-                }
-            }
-            let front = front(&state);
+            let front = crossed(&ground, habitus, before, quarters);
             assert!(front > 1.0, "{quarters}: from {before} m before the strip at {speed} m/s, held at {front}");
         }
     }
@@ -104,4 +122,281 @@ fn a_wall_beside_a_body_on_a_steep_slope_bears_it_only_where_it_is_met_at_once()
             assert_eq!(world.promotes(&state), bears, "{case}");
         }
     }
+}
+
+/// The first of DESIGN.md's section 5: a wall that only a raised head meets does not hold a fall in the air.
+#[test]
+fn a_fall_is_not_held_by_what_only_a_raised_head_meets() {
+    let mut fell = 0;
+    for form in FORMS {
+        let mut ground = under(|x, z| {
+            let [x, z] = unturned([x, z], form);
+            3.0 - x - z + 2.0 * (x - z).abs()
+        });
+        for x in -8..16 {
+            for y in 4..12 {
+                for z in 3..5 {
+                    block(&mut ground, [x, z], y, form);
+                }
+            }
+        }
+        for (hz, gravity) in [(10, 18.75), (30, 24.0)] {
+            for gap in [0.03125, 0.005, 0.009] {
+                let habitus = MorkHabitus { radius: 0.25, height: 2.0 - gap, gravity, ..player() };
+                let start = ActorState { position: position(feet([1.25, 1.25], 0.0, form)), ..ActorState::default() };
+                let mut world = World::new(&ground, habitus, hz);
+                // The mirrored forms bend the planes otherwise, and some of them leave no room to start in.
+                if overlaps(&mut world.cells, &habitus, &start.position, &ground) {
+                    continue;
+                }
+                fell += 1;
+                let states = world.run(start, MoveInput::neutral(), 1.0);
+                let end = states.last().expect("ticks");
+                assert!(end.grounded || metres(end)[1] < -0.1, "form {form}, {hz} Hz, gap {gap}: hangs at {end:?}");
+            }
+        }
+    }
+    println!("{fell} of 48 starts fell");
+    assert!(fell >= 24, "{fell}");
+}
+
+/// The second: a block over the way of a climb stops it where the head comes to it, not before.
+#[test]
+fn a_walk_goes_on_under_what_only_a_raised_head_meets() {
+    for form in FORMS {
+        let mut ground = under(|x, z| {
+            let [x, z] = unturned([x, z], form);
+            0.5 * (x + z) - 2.0
+        });
+        for x in 3..5 {
+            for z in -4..8 {
+                block(&mut ground, [x, z], 4, form);
+            }
+        }
+        let habitus = MorkHabitus { height: 1.695_312_5, radius: 0.25, ..striding(0.1) };
+        let edge = 1.5 - 1.0 / 2048.0;
+        let on = 0.5 * (edge + 1.0) - 1.0 + 1e-5;
+        let at = feet([edge - 0.25, 0.75], on, form);
+        let start = ActorState { position: position(at), grounded: true, ..ActorState::default() };
+        let end = World::new(&ground, habitus, 30).step(&start, ahead(east(form)));
+        let went = start.position.to(&end.position);
+        let [x, z] = turned([1.0, 0.0], form);
+        let along = f64::from(went[0]) * x + f64::from(went[2]) * z;
+        assert!(along >= 0.099, "form {form}: {along} of 0.1 m");
+    }
+}
+
+/// A strip of 54 degrees, 4 cm wide, with gentle ground before and after it, is walked over.
+#[test]
+fn a_narrow_steep_strip_is_crossed() {
+    for form in [0, 1] {
+        let ground = ground_of([-2; 3], [2; 3], |[x, y, z]| {
+            let [x, _] = unturned([x, z], form);
+            let (x, y) = ((x / 4.0) as i32, (y / 4.0) as i32);
+            let d = match (x, y) {
+                (0, -1) => 243.0,
+                (0, 0) => -7.0,
+                (1, 0) => 343.0,
+                (1, 1) => -13657.0,
+                (-1, -1) => 118.0,
+                (x, y) if x <= 0 => {
+                    243.0 + 125.0 * f64::from(x) - 250.0 * f64::from(y + 1) - if y > 0 { 5000.0 } else { 0.0 }
+                }
+                (x, y) => 343.0 + 350.0 * f64::from(x - 1) - 14000.0 * f64::from(y),
+            };
+            d / 256.0
+        });
+        for speed in [3.0, 5.0] {
+            for before in [0.0101, 0.020, 0.033, 0.3, 0.5, 0.77] {
+                let habitus = MorkHabitus { walk_speed: speed, ground_acceleration: 150.0, ..player() };
+                let front = crossed(&ground, habitus, before, form);
+                assert!(front > 1.0, "form {form}, from {before} m at {speed} m/s: held at {front}");
+            }
+        }
+    }
+}
+
+/// A roof that comes down before the floor does lets no body through that does not fit between.
+#[test]
+fn a_passage_that_narrows_first_is_not_passed() {
+    for form in [0, 1] {
+        let ground = ground_of([-2; 3], [2; 3], |[x, y, z]| {
+            let [x, _] = unturned([x, z], form);
+            // Corners up to 2 m have the floor's depth and those from 4 m the roof's, so that neither bends the other.
+            if y <= 4.0 { (1.0 - x.max(0.0)) - y } else { y - (9.0 - 0.5 * x) }
+        });
+        let habitus = MorkHabitus { radius: 0.25, height: 3.755 - 4.0 / METRE as f32, ..striding(0.0525) };
+        let at = feet([0.24, 1.0], 0.500_002, form);
+        let state = ActorState { position: position(at), grounded: true, ..ActorState::default() };
+        let mut world = World::new(&ground, habitus, 30);
+        assert!(!overlaps(&mut world.cells, &habitus, &state.position, &ground));
+        let end = *world.run(state, ahead(east(form)), 0.5).last().expect("ticks");
+        let [x, _, z] = metres(&end);
+        let back = unturned([f64::from(x), f64::from(z)], form)[0] - 0.25;
+        assert!(back <= -0.0095, "form {form}: through to {back}");
+    }
+}
+
+/// A block over a body's back holds it until the body has climbed out from under it, not only where a part ends.
+#[test]
+fn a_climb_does_not_pass_under_a_lintel_too_low_for_it() {
+    for form in SIDES {
+        let mut ground = under(|x, z| 0.5 * unturned([x, z], form)[0]);
+        for z in -4..8 {
+            block(&mut ground, [-1, z], 4, form);
+        }
+        let habitus = MorkHabitus { radius: 0.25, height: 2.0 - 0.245 - 0.001, ..striding(0.0525) };
+        let at = feet([0.24, 0.75], 0.245_002, form);
+        let state = ActorState { position: position(at), grounded: true, ..ActorState::default() };
+        let mut world = World::new(&ground, habitus, 30);
+        assert!(!overlaps(&mut world.cells, &habitus, &state.position, &ground));
+        let end = *world.run(state, ahead(east(form)), 0.5).last().expect("ticks");
+        let [x, _, z] = metres(&end);
+        let low = unturned([f64::from(x), f64::from(z)], form)[0] - 0.25;
+        assert!(low <= 0.0, "form {form}: through to {low}");
+    }
+}
+
+/// A leg into the side of a gentle gully does not end the leg along it.
+#[test]
+fn a_diagonal_walk_goes_up_a_gully() {
+    for form in SIDES {
+        let ground = under(|x, z| {
+            let [x, z] = unturned([x, z], form);
+            2.0 * x.abs() + 0.5 * z
+        });
+        for (speed, side) in [(3.0, 1.0), (3.0, -1.0), (5.0, 1.0), (5.0, -1.0)] {
+            let habitus = MorkHabitus { walk_speed: speed, ground_acceleration: 150.0, ..player() };
+            let state = lie(&ground, &habitus, feet([0.0, 1.0], 4.0, form));
+            let mut world = World::new(&ground, habitus, 30);
+            // Half ahead and half into one side.
+            let [x, z] = turned([side, 1.0], form);
+            let yaw = (x.atan2(z) / std::f64::consts::TAU * 65536.0).rem_euclid(65536.0) as u16;
+            let end = *world.run(state, ahead(yaw), 1.0).last().expect("ticks");
+            let [x, _, z] = metres(&end);
+            let went = unturned([f64::from(x), f64::from(z)], form)[1] - 1.0;
+            assert!(went >= f64::from(speed) * 0.5, "form {form}, {side} at {speed} m/s: {went} m up the line");
+        }
+    }
+}
+
+/// A fall's turn needs more lift than a low body can give by drawing up its feet, and the whole body takes the rest.
+#[test]
+fn a_fall_slides_a_low_body_as_it_slides_a_tall_one() {
+    for (k, f) in [
+        (|x: f64, _: f64| 2.0 * x) as fn(f64, f64) -> f64,
+        |x, z| 2.0 * x + (z - 1.0).abs(),
+        |x, z| 2.0 * x + 1.5 * (z - 2.0),
+        |x, z| x + z + 1.5 * (x - z).abs() - 2.0,
+        |x, z| 3.0 * x.abs() + 2.0 * z,
+        |x, z| 1.5 * x + 2.5 * (z - 2.0).abs(),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let ground = under(f);
+        for (hz, x, z) in [(10, 1.0, 1.0), (10, 0.5, 2.7), (30, 1.3, 1.7), (30, 0.5, 1.0)] {
+            let state = ActorState { position: position([x, 6.0, z]), ..ActorState::default() };
+            let slid = |height| {
+                let habitus = MorkHabitus { radius: 0.25, height, ..player() };
+                let mut world = World::new(&ground, habitus, hz);
+                if overlaps(&mut world.cells, &habitus, &state.position, &ground) {
+                    return Vec::new();
+                }
+                world.run(state, MoveInput::neutral(), 0.7)
+            };
+            let tall = slid(1.8);
+            for height in [0.11, 0.4] {
+                let low = slid(height);
+                if low.is_empty() || tall.is_empty() {
+                    continue;
+                }
+                let places =
+                    |states: &[ActorState]| states.iter().map(|s| (s.position, s.grounded)).collect::<Vec<_>>();
+                assert_eq!(places(&low), places(&tall), "ground {k}, {hz} Hz, from {x} {z}: {height} m high");
+            }
+        }
+    }
+}
+
+/// Under a roof that comes down, a walk goes as far as there is room, not only as far as a whole lift allows.
+#[test]
+fn a_walk_under_a_roof_that_comes_down_goes_as_far_as_there_is_room() {
+    for form in SIDES {
+        let ground = ground_of([-2; 3], [2; 3], |[x, y, z]| {
+            let [x, _] = unturned([x, z], form);
+            // Corners up to 2 m have the floor's depth and those from 4 m the roof's, so that neither bends the other.
+            if y <= 4.0 { 0.5 * x - y } else { y - (10.04 - 0.5 * x) }
+        });
+        let habitus = MorkHabitus { radius: 0.25, height: 5.0, ..striding(0.0525) };
+        let at = feet([-0.25, 1.0], 0.000_002, form);
+        let state = ActorState { position: position(at), grounded: true, ..ActorState::default() };
+        let mut world = World::new(&ground, habitus, 30);
+        if overlaps(&mut world.cells, &habitus, &state.position, &ground) {
+            continue;
+        }
+        let end = *world.run(state, ahead(east(form)), 0.5).last().expect("ticks");
+        let [x, _, z] = metres(&end);
+        let gone = unturned([f64::from(x), f64::from(z)], form)[0] + 0.25;
+        // The roof's depths are stored in 256ths, which leaves 21.5 mm.
+        assert!((0.01..=0.0215).contains(&gone), "form {form}: went {gone} of the room there is");
+    }
+}
+
+/// In a corner of the rough patch a roof leaves less than a crawl's room, and the crawl is what gets a body out.
+#[test]
+fn a_walk_gets_out_from_under_a_roof_by_a_crawl() {
+    let ground = ROUGH.store(false);
+    let mut at = position([0.0; 3]);
+    (at.chunk, at.offset) = ([3, -2, 24], [7.032_861_7, 6.729_162, 7.248_062]);
+    let velocity = [-0.703_765_8, 0.0, 4.950_223_4];
+    let state = ActorState { position: at, velocity, yaw: 64_063, grounded: true, ..ActorState::default() };
+    let mut world = World::new(&ground, player(), 30);
+    let end = *world.run(state, ahead(state.yaw), 2.0).last().expect("ticks");
+    let way = state.position.to(&end.position);
+    assert!(f64::from(way[0]).hypot(f64::from(way[2])) > 1.0, "stands after {way:?}");
+}
+
+/// Bodies roam under low roofs and hanging blocks. Every tick is clear of the ground and rises only with footing,
+/// which `World` asks, and left alone every body comes to stand.
+#[test]
+fn bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs() {
+    let mut r = Rng(seed(77));
+    let mut walked = 0;
+    for _ in 0..12 * scale() {
+        let salt = r.next();
+        // In voxels: a floor within a voxel and a half of zero, and over it a roof four to eight voxels up.
+        let at = |x: f64, z: f64, k: u64| {
+            let n = salt ^ (k << 56) ^ ((x as i64 as u64) << 20) ^ (z as i64 as u64);
+            (n.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54) as f64 / 1024.0
+        };
+        let mut ground = ground_of([-2; 3], [2; 3], |[x, y, z]| {
+            let floor = 3.0 * at(x, z, 1) - 1.5;
+            (floor - y).max(y - (floor + 4.0 + 4.0 * at(x, z, 2)))
+        });
+        for _ in 0..120 {
+            let [x, y, z] = [r.to(24), r.to(4), r.to(24)];
+            ground.set_mark([x - 12, y + 3, z - 12], Some(Mark::Whole));
+        }
+        for habitus in [player(), kind("zombie_1")] {
+            let mut world = World::new(&ground, habitus, 30);
+            for _ in 0..12 {
+                let from = [r.to(100) as f32 / 10.0 - 5.0, 0.8, r.to(100) as f32 / 10.0 - 5.0];
+                let mut state = ActorState { position: position(from), ..ActorState::default() };
+                if overlaps(&mut world.cells, &habitus, &state.position, &ground) {
+                    continue;
+                }
+                state = *world.run(state, MoveInput::neutral(), 1.0).last().expect("ticks");
+                for _ in 0..4 {
+                    let yaw = r.to(65_536) as u16;
+                    state = *world.run(state, ahead(yaw), 0.5).last().expect("ticks");
+                }
+                state = *world.run(state, MoveInput::neutral(), 2.0).last().expect("ticks");
+                assert!(state.grounded, "salt {salt}: hangs at {state:?}");
+                walked += 1;
+            }
+        }
+    }
+    // Most starts are inside a roof or a block.
+    assert!(walked >= 40 * scale(), "{walked}");
 }
