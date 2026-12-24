@@ -9,6 +9,8 @@ success_criteria:
   - The owner has chosen a look toward Valheim's feel from frames the real client drew, sloped ground and an actor in one frame, by day and by night.
   - A decision says how mork's models are made and drawn, and whether skelly-assets' rigs, clips and composer outlive its models.
   - The chosen look's cost is judged on the reference machine against the terrain and actor budgets.
+awaiting: owner
+awaiting_since: 2026-12-24
 ---
 
 # task/look-study
@@ -54,6 +56,8 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
+Hold: The owner answers five questions about buildings made of blocks: sheet building-blocks/building-blocks.ask.json on the shelf, handed over 2026-12-24
+
 The look is chosen: faceted shapes, with warm, halfway and cold as states of one ambience (D-CY5FH4CY3BX7P2ZV, amended). The owner said yes to all four groups of round three's sheet `look-things` (2026-12-23): clothes and packs, tools and weapons, buildings, the 1980s 4x4. The models are modules in `client/look/` on task/look-study (`gear`, `arms`, `buildings`, `vehicle`, stood together by `yard`), drawn by the real client on a clearing made nearly level.
 All of it can be played from a checkout of task/look-ground (f7287379): `mise run build`, then `client/look/play.sh`, which lists what it can show. The owner asked for that on 2026-12-23 and has the commands.
 
