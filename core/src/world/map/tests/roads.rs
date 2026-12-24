@@ -147,12 +147,12 @@ fn a_list_holds_all_that_shapes_its_square() {
         let own = built(&mut builder, &map, 5, square);
         let corner = square.map(|n| n * SQUARE);
         for (i, road) in roads(&own).iter().enumerate() {
-            let mut without = own.clone();
+            let mut without = own;
             without.roads.copy_within(i + 1..own.road_count, i);
             without.road_count -= 1;
             // Far above and below any land, where the least a bank does shows.
             let lifted = [-4000, 4000].map(|lift| {
-                let mut list = own.clone();
+                let mut list = own;
                 list.roads[i].height = road.height.map(|height| height + lift * Q as i32);
                 list
             });

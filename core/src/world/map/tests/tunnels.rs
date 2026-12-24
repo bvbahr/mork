@@ -194,8 +194,8 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
     // does, high enough that its own cover leaves the land as the places have it.
     let mut world = World::new(5);
     let map = world.map.clone();
-    let mut list = world.list([0, 0]).clone();
-    let mut bare = list.clone();
+    let mut list = *world.list([0, 0]);
+    let mut bare = list;
     bare.place_count = 0;
     let [x, z] = (400..SQUARE - 400)
         .step_by(64)
