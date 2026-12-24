@@ -8,6 +8,8 @@ use crate::ground::Ground;
 use crate::single::drive::{Driver, start};
 use crate::single::sim::TICKS;
 
+pub const TICK_RATE: f64 = TICKS;
+
 #[derive(Clone, Copy)]
 pub struct Tick {
     /// How far along the course, in metres.

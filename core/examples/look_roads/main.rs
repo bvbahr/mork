@@ -12,6 +12,7 @@
 mod look_car;
 
 mod bake;
+mod bend;
 mod car;
 mod choose;
 #[path = "../look_drive/course.rs"]
@@ -68,6 +69,7 @@ fn main() {
     match word(0) {
         "slopes" => slopes::limits(),
         "climbs" => slopes::climbs(),
+        "bend" => bend::run(word(1).parse().expect("a radius"), word(2).parse().expect("a speed")),
         content => {
             let _shared = load(content);
             match word(1) {
