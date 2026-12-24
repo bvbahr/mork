@@ -218,6 +218,34 @@ That the new step comes to a pit which today's passes by is no fault. The two pa
 
 The hunters' limit is met and stays as it is. If the run shows a step over 30 µs or a replay over 334 with nothing standing in, the task stops, as step 3 says.
 
+### What the run came to: the task stops, and the owner is asked (2026-12-24)
+
+rob1, 14349a2a, unshared (`/opt/coding/share/mork/facet-body/step3b-rob1.txt`), p99:
+
+| | rough | rough strewn | calm | calm strewn | limit | stops at |
+|---|---|---|---|---|---|---|
+| a player's step, µs, with today's stand-in / with none | 25.9 / 22.5 | 36.4 / 32.5 | 25.7 / 22.4 | 30.8 / 27.8 | 15 | 30 |
+| a replay of 12, µs, the same | 243 / 216 | 366 / 335 | 234 / 205 | 324 / 296 | 167 | 334 |
+| 256 hunters over today's, µs | 643 | 876 | 611 | 751 | 1,300 | 2,600 |
+
+On strewn rough ground both are past the stop with nothing standing in. **Step 4 is not begun.** The 30 and 333 that were to be offered are missed as well, so they are no way out.
+
+*What cannot be offered as cheaper:*
+- *Parts of 1/8 m* save nothing on the step as built. With the climb's shortest length kept a step's p99 goes from 81, 81, 81 and 77 sweeps to 96, 99, 100 and 95. With that length doubled it is 83, 81, 80 and 74, and the player stands for good 72 times and not 50. So they were not timed.
+- *Smoother ground* saves at most a sixth, by the calm patches beside the rough ones.
+
+*What is recommended instead,* **chosen knowing the result:** 50 µs for a player's step and 500 for a replay, at p99, with step 4's work in it and nothing standing in. They come from what the game has and not from the run:
+- *The client:* its main thread has 8 ms a frame and no system may take more than 3 (D-CBCY4M2MH23FPM7A). It uses at most 1.84 (run 20261223T191428Z-scenarios). 500 µs are a sixteenth of the 8.
+- *The server:* eight players at 50 µs are 0.4 ms of the tick's 8.
+- *What is left for step 4* is some 14 µs of a step and 134 of a replay, less what today's stand-in already takes of them. A fall's turn that asks whether the whole body fits has to fit in there too.
+- *There is no second margin.* Over either, the task stops and the owner is asked again.
+
+*The siege* stands at 5.06 ms of 8 (slice/bashing). With the hunters' 0.88 and eight players' 0.27 on top it comes to some 6.2, added and not measured. It is measured before any of this comes to main.
+
+*The gully's cap* then keeps a step under 50 µs and not 30.
+
+*A replay only where the server disagrees* would take most replays away and leave the dearest as it is. It belongs to the callers and not to this task (slice/faceted-ground).
+
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.

@@ -348,7 +348,7 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | One refused part ends the climb along a wall | at most 1 of a step's sweeps, 12 to 17 of a replay's | most walks up to 1 % shorter | not kept |
 | Keep the last tick's answer while the place, the way asked and the ground are the same | nearly nothing: of the steps of 45 sweeps and more, 0, 0, 1 and 2 % are the tick before over again. A body pressed on a slope creeps, so its place is another each tick | the answer kept with the body, and dropped on an edit | not kept |
 | A body at rest whose cells did not change is not stepped | nearly all of an idle body's step | a stamp of edits to compare | if a gate needs it: hunters move |
-| Parts of 1/8 m instead of 1/16 | about a fifth of the prototype's sweeps; not tried on the step | a coarser grain of the slope rule | only if a gate needs it, and the owner is told |
+| Parts of 1/8 m instead of 1/16 | about a fifth of the prototype's sweeps, but nothing of a step's p99 as built (PLAN.md, 3b) | a coarser grain of the slope rule; the player stands for good 59 to 72 times where today's step gets on, and not 50 | not kept |
 | Step far hunters every other tick | half | jerky mobs, and jumps on promotion | no |
 
 ## 9. The reduced tier
