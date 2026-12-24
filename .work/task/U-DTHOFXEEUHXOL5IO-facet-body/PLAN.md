@@ -182,7 +182,9 @@ It is built and right, and over by count: less the stand-in some 75 sweeps for a
 
 One missed and they come out again, with a row in DESIGN.md's table. Nothing is tuned to make them pass.
 
-**What "beside a facet past the limit" means** is mended, as today's step fails it 13 times of 33. The tool asks at the mark, which is up to a quarter of a metre before the place where the body comes to stand, and within a unit, where a climb stops as far off as the shortest length it tried. So it is asked where the body stands at the end, within that shortest length. Today's step has to pass that on the twelve seeds before it is asked of the new one. If it does not, each place is looked at and the parent is told; the distance is not widened.
+**What "beside a facet past the limit" means** is mended, as today's step failed it 28 times of 33. The tool asked at the mark, which is up to a quarter of a metre before the place where the body comes to stand, and within a unit, where a climb stops as far off as the shortest length it tried. So it is asked where the body stands at the end, within that shortest length.
+
+*Asked that way, the new step has none of its 58 places without such a facet, and today's has 15 of 33.* Each of the 15 was looked at. Eleven are corners of cubes and cuts on strewn ground, which are walls to both steps until step 4. Four are one place whose steep facet is 6.8 to 8.3 mm off, where the distance is 6.6: today's climb halves the way it got and not the length it asked for, so it has no fixed shortest length. All 15 stand before something no body may climb, so the measure asks the right thing. **The new step is held to it as it stands,** and a cube or a cut face met there counts as well as a facet past the limit, until step 4 gives the way up. The tool tells the two apart. The distance stays.
 
 **The six fresh seeds** are run once, last, and only if the twelve meet the marks above. If the twelve do not, the six stay unrun, and how often a player stands goes to the owner beside the cost.
 
