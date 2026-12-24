@@ -35,7 +35,7 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - **Step 3** (task/bash-swings 47858199, stacked on it, never pushed) is built and reviewed, has passed its runs on the reference machine, and waits to merge after step 2. The merge also brings D-N6QU5CUSP5XM562R (its ref becomes `core/src/protocol.rs#LastDeed`), D-WVI7RZ4E2DOVIKAN and D-PLHL4VJV6T22U665 up to date.
 - **Step 4** (task/bash-above f0135758, stacked on step 3, never pushed) is built and reviewed, and waits to merge after step 3.
 - **Step 5**, the gate, is taken on the merged result: step 4 has not been in a run on the reference machine.
-- **Step 6**, cracks: planned and reviewed (DESIGN.md section 6; the shelf's `briefs/cracks-plan.md`). Its first part, how cracks are told and held, is being built on task/bash-cracks, stacked on step 4 and never pushed; then how they are drawn. That part amends D-ZS43UVPNS5JBWJAV, which allows one draw and a second for ladders.
+- **Step 6**, cracks: planned and reviewed (DESIGN.md section 6; the shelf's `briefs/cracks-plan.md`). Its first part, how cracks are told and held, is built (task/bash-cracks 3bd76af7, stacked on step 4, never pushed) and in review, with the runs of criterion 4 to be taken again; the second, how they are drawn, is being built on task/bash-cracks-drawn, stacked on it. That part amends D-ZS43UVPNS5JBWJAV, which allows one draw and a second for ladders.
 
 With the owner: whether a zombie may hit the wall beside an open door (question wall-beside-a-door on the shelf's drive-calls/2026-12-24-door/door.ask.json, figures in briefs/door-wall-figures.txt and briefs/door-nearing-figures.txt); the answer is built here.
 
