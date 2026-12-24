@@ -9,9 +9,9 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 ## In short
 - A square costs **at most 251 000 lands**, with every other kind of work capped too. The old estimate, some 3.7 million, was no bound.
 - The costliest square found costs 32 802, so the bound lies more than seven times over the worst we know.
-- **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. We aim for every 2, there after 6.
+- **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. It is every 2, there after 6, if the second run over the named squares holds as the first did.
 - **The pace is a target and no guarantee.** A late square makes the sim wait and changes nothing in the world.
-- No time is measured yet.
+- The slowest square found takes 24 ms on the reference machine. One at the bound is priced from those found, not measured: 185 to 297 ms.
 
 ## The rules that keep it small
 **1. One octagon says where a road counts.** It lies round the link's straight line. Its corners, along the line and across it in voxels, are (−128, ±80) and (448, ±384), and the same from the other end. A link under 896 long has its peak in the middle, on the same slant. The corners are kept in 256ths.
@@ -49,7 +49,7 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 - **A store of roads that squares share.** It helps memory and the mean, and nothing for the worst: a square asked for first finds it empty. To be free of build order it would have to be keyed to ticks. Memory no longer needs it.
 - **Fewer or cheaper points for the cover.** Every node over a bore makes facets, so leaving one out needs a bound on how far the land bends between nodes. The 500 m cap the same cost.
 - **Work kept in steps over several hand-outs.** The total and the wait stay. It is the reserve if one square outlasts its ticks.
-- **Remembering noise at the slow cells' corners,** as today's `PointReader` does. It changes no result and may save the most time per land. It is not counted on, and step 6 decides.
+- **Remembering noise at the slow cells' corners,** as today's `PointReader` does. It changes no result and may save the most time per land. It stays out while a pace of 2 holds without it ("The pace").
 
 ## The bound
 ### Links
@@ -182,7 +182,7 @@ A content with one country is held and timed with eight, each that same land at 
 
 - So the worst we can build lies **more than seven times under the bound**. The bound's parts exclude each other: most links are short, few want a tunnel, and fewer use their 500 m.
 - **No other row comes near its cap either.** The worst found, of the cap: places 396 of 621, lone lands 8274 of 18 688, main road work 33 444 of 84 304, third places 43 139 of 148 992, cut lands 5208 of 35 475, way lands 5895 of 42 300, nodes shaped 16 332 of 134 000, search steps 61 713 of 549 900, cover lands 10 875 of 115 000, nodes looked at 12 550 of 162 500, wall lands 1340 of 23 650, link tests 42 244 of 1 111 550, heights held 4977 of 141 900, links looked through 52 952 of 1 655 500, reserve tests 8360 of 496 650.
-- **For timing,** `costliest` of the core's map holds 32 named squares: the 24 with the most lands, and the worst of each of the eight other rows nearest its cap. The suite builds the first three, and step 6 holds all 32 against their rows.
+- **For timing,** `costliest` of the core's map holds 32 named squares: of those the search kept, the ones that take the reference machine longest, the slowest first. Neither lands nor a row near its cap picks them, since every kind of work has its price. The suite builds the first three, and step 6 holds all 32 against their rows.
 - It is a search, so a worse square may exist. "Measuring" says what one would do.
 
 ## The pace
@@ -198,7 +198,9 @@ A square is handed out every P ticks and is there after K = 3P. **One worker mak
 
 - **It has to be 3 and 9 at the slowest.** That leaves 5 ticks for everything else in a join, so 2 and 6 is the aim.
 - **It is a target.** The waits hold while squares are there in time. If n squares that each take S come one after the other, the last is late by n × S − (n − 1) × P − K. One alone is late only past K.
-- **What we expect, a guess:** the costliest found takes 15 to 30 ms on the reference machine, and one at the bound 110 to 220. That is from the sketch on the loaded build host. At P = 2 one such square makes the sim wait 20 ms at the worst, and 32 of them in a row some 5 s. We know of no such square, let alone 32.
+- **Measured** on the reference machine, in the first run, over the 24 squares with the most lands and the worst of eight other rows: at P = 2 the slowest alone took 23.89 ms of 66.7, the latest was there 24.17 ms of 200 after its hand-out, and none of 160 was late. Every slower pace held too, at the same times. A land took 326 ns under a map of eight countries, 233 under five and 125 under one (medians).
+- **Worked out from prices, not measured:** a square at the bound takes 297 ms by the prices, and 185 ms crudely. At P = 2 one such square would make the sim wait 97 ms by the first and not at all by the second, and 32 in a row 7.2 s and 3.6 s. We know of no such square, let alone 32.
+  - The prices are rough. The fit gives nodes shaped, reserve tests and third places a price of nought, which they cannot have, so other kinds carry their time. It is off by 0.8 ms (root mean square) over the kept squares, and by up to 4.8.
 - The table of squares stays at 1059, since K/P stays 3. Mobs' squares come five times sooner than at 10.
 - If neither fits, the seat has to come before the square, or the patience grows. The first is the slice's, the second the owner's.
 
@@ -310,10 +312,10 @@ The most `near` says too far, in voxels, by the true distance:
 ## Measuring
 On the reference machine, in step 6. Written down before the run:
 
-- **What runs:** one worker for squares alone, as the slice will have it. Another makes surface chunks at the rate of eight who join. The 32 costliest named squares, as many as eight players can ask for, are handed out one after the other, each at its exact tick: the n-th at n × P / 30 s. A square is built from nothing, and one that finds the worker busy waits.
+- **What runs:** one worker for squares alone, as the slice will have it. Another makes surface chunks at the rate of eight who join. The 32 named squares, as many as eight players can ask for, are handed out one after the other, each at its exact tick: the n-th at n × P / 30 s. A square is built from nothing, and one that finds the worker busy waits.
 - **Limit, from the pace:** every one of the 32 is there within K / 30 s of its hand-out, its waiting counted. And the costliest alone takes no more than P / 30 s, or a longer row than 32 would fall behind.
 - **Each of the 32, once timed, is held against its row,** outside the timed span, and a difference voids the run. The suite builds only three, so a change to the generator could otherwise time other work under the same names.
-- **The search's kept squares are all timed, once.** The search ranked them by lands, and lands do not say which is slowest, since a shaped node or a step has its price too. So each is timed on the thread's CPU, the least of three passes. A square that is then among the slowest 32 and not named goes into `CASES` for a second run of what is above.
+- **The search's kept squares are all timed, once.** The search ranked them by lands, and lands do not say which is slowest, since a shaped node or a step has its price too. So each is timed on the thread's CPU, the least of three passes, `CASES` is the slowest 32 by those times, and what is above runs over them.
   - They are in the build host's scratch, all named `U-PZS647AMJC2QUWZG-step5-`. `pool-recount.tsv` has 2 849 squares, each with its content, seed, square and all 15 counts as the generator now makes them. `pool.tsv` and the round files (`nine-`, `r1-`, `r2-`) hold the counts from before the tunnel rule above, and `search.rs` is the program that built them.
   - **Left out:** of the 12 800 squares of each content, all but the 40 with the most lands and the worst in each row. They were cut by the counts from before the tunnel rule, which moved no square of the search's finds by 200 lands or more. A square that costs the same in every row under two contents is held under one, such as those of a one-country content under another `blend`.
 - **It is disproved** by one square late in a run that the harness does not call void.

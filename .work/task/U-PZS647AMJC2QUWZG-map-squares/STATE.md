@@ -32,13 +32,13 @@ Out:
 ## Context & constraints
 - The owner asked on 2026-12-24, in session, to drive "the map stuff in addition to the general looks". The slice's plan had nothing start before a body can move on facets. This part does not depend on how a body moves.
 - DESIGN-map.md of slice/faceted-ground is what is built. Its rules came from the owner's answers (sheet map-design) and from a sketch, which is kept on proto/map-layout and never merged. The sketch says the rules most exactly, but it checks no content, picks kinds by their position, and overflowed far out in its first form.
-- What is most likely wrong: the worst square's time. Its work is bounded in DESIGN.md, and no time is measured. For eight to join within the patience it has to fit into 100 ms on the reference machine, a third of what the pace allowed before.
+- What is most likely wrong: the time of a square at the bound. Its work is bounded in DESIGN.md, and its time is only priced, roughly, from squares that do far less. For eight to join within the patience it has to fit into 100 ms on the reference machine, a third of what the pace allowed before.
 - Bit-exact on every platform (D-276Z5EFVMZJ73CIW), nothing allocated after start (D-PSG42SGCEEZ762OS), and no game's word in the core (D-3POLEMZNRYHNLS6C).
 - It stays on a branch of its own until the slice lands, after the first version of bashing. Main's own generator is not touched.
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is reviewed, its fixes checked, and closed. Step 6 is ready to run on the reference machine, and no time of it is taken yet: `map_squares::bench` here, and `map_squares::pool` on the unmerged branch `trial/map-squares-pool`, each through `mise run deploy U-PZS647AMJC2QUWZG world --ignored --exact <name>` from its branch's worktree. Then: any square of the pool among the slowest 32 and not in `CASES` goes there for a second run of the bench, and the pace goes to the slice.
+Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, is reviewed, its fixes checked, and closed. Step 6 has had its first run of `map_squares::bench` and its times of the pool, and `CASES` is the pool's slowest 32. Next: the bench once more over those, on the reference machine, through `mise run deploy U-PZS647AMJC2QUWZG world --ignored --exact map_squares::bench` from this worktree. Its paced figures then replace the first run's in DESIGN.md ("The pace"), step 6 is reviewed, and the pace goes to the slice with its waits: P = 2 and K = 6 if the run holds. `trial/map-squares-pool`, which is never merged, stays until the review is over.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
@@ -50,6 +50,7 @@ Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, 
 - Lone buildings: over seeds 1 to 3, 324 squares each, all 16 867 equal those of a copy of the sketch with the generator's draws and its level ground in 256ths. 63 plots differed until the copy also drew a place's size as content's odds say, steepened a place's bank past 176 m and blended level parts that overlap, which are all rules of DESIGN.md. 16.3 to 17.0 stand on a km² outside places, and no ground before a door lies more than 0.25 m off its floor.
 - A list is 12 560 bytes, a lone building 12, the builder 52 912.
 - The costliest square found takes 32 802 lands, and no row comes nearer its cap than places, 396 of 621. The 32 named squares are in the core's `costliest`.
+- On the reference machine (rob1, 2026-12-24, release, other processes 0.0 % of the CPU; `step6-bench-1.txt` and `step6-pool.txt` in the share's `mork/map-squares/`): the first run of the bench, at c4bf426b, holds P = 2 with the slowest alone at 23.89 ms of 66.7 and none late, and every slower pace holds. The pool, 2849 squares of 68 contents, at 03de7256: the slowest takes 23.59 ms of CPU and the 32nd 20.14, and 18 of those 32 were not named.
 - A lone building's rule over a tunnel changes none of the 16 867.
 - The nearest point says at most 0.08 voxels too far up to 127 voxels off, on 395 roads of maps and 798 made ones that a way may take (DESIGN.md, "Lone buildings").
 - A difference of 17/256 from the sketch at a spot between nodes comes from the sketch cutting towards nought at negative coordinates where the generator rounds down, and the nodes agree.
@@ -67,4 +68,5 @@ Step 5 of PLAN.md, lone buildings, the finished list and the costliest squares, 
 - [ ] decision: a square's work is held by an octagon round each link, ties in an order that ends, and 500 m of tunnel a link, and why no shared store of roads
 - [ ] decision: a tunnel's rock is asked for as a whole layer of cells, which is proven at the nodes, and not as a thickness
 - [ ] learning: on a grid without an edge, breaking ties by plain numbers can leave places apart, since a chain of earlier links need not end
+- [ ] learning: the count of the dearest kind of work does not rank runs by time; to find the slowest inputs, time all that a search kept
 - [ ] backlog: for slice/faceted-ground: the ground is held to a building's floor at five points only, so whoever builds the foundation fills each column down to its own ground
