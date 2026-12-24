@@ -41,7 +41,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. **Step 3b is built as far as it goes** (evidence below): its two commits, over PLAN.md's counts, the bench's three stand-ins and the sweep cap's test. The quartered lengths were tried and are not kept, so the six seeds stay unrun and nobody has run them. Of the code review's six findings five are mended and checked. The first, a fall through a gap too low for the body, is not: its mending comes out and the question goes to step 4, so **criterion 1 is open for falls.** Next, by PLAN.md: the two faults of the long run, the tool that tells a body shut in from one held fast, the long run again, then the reference run, and the cost to the owner with how often the player stands.
+Step 3's run is in, and a player's step is past twice its limit. **Step 3b is built as far as it goes** (evidence below): its two commits, over PLAN.md's counts, the bench's three stand-ins and the sweep cap's test. The quartered lengths were tried and are not kept, so the six seeds stay unrun and nobody has run them. Of the code review's six findings five are mended and checked. The first, a fall through a gap too low for the body, is not: its mending is out and the question is step 4's, so **criterion 1 is open for falls.** The two faults of the long run are traced and wait for the parent: one asks for a rule, one for another question in its test. Next, by PLAN.md: the reference run, and the cost to the owner with how often the player stands.
 
 **For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 
@@ -150,6 +150,17 @@ The hunters are within. The step is past twice its limit on all four, the replay
 
 - `bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs`: salt 43991598109912 (seed 71) and 40754310238348 (seed 73). After two seconds without input the body has no footing and creeps, at 0.003 and 0.05 m/s along x and z.
 - `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit`: one place, chunk [8, -2, 29] near [2.05, 6.91, 0.25], the player with yaw 33153 and zombie_1 with 34359, between two facets of 49.5 degrees.
+
+**Both faults traced, neither mended: none of the design's rules covers them, and the tests stand as they are.** Both fail with today's step (`today.rs`, step 3's) too, so neither came with step 3b.
+
+- *The body that does not come to stand is the step's fault.* It lies in a crease of two steep faces (56 and 64 degrees) whose line as their planes give it is all but level, but what it rests on falls away by some 110 units for every 92 along. Each tick's fall touches, is turned along that line for 0.6 of its 27,962 units of fall, meets nothing there and is given up (`turned`: a turn that meets nothing has left the faces), and the speed is held off the faces, so the next tick falls from rest again. The body gets down 0.1 mm a tick and stands after 167 ticks (seed 71) or 18 (seed 73). It asks for a rule on what is left of a fall that has left its faces. The test fails at 4f6aadd0, where it came in, and on 71f39eb5's step given that test.
+- *The stop on calm ground is the test's question.* The body stands on the edge between facets of 49.6 and 53.3 degrees. Straight toward -z the ground under its box rises by 1.243 a metre along that edge, past the limit, and by 1.171 for the first 3 mm before it. The climb halves a part three times, to 6 mm or so, so it stops short of the 53-degree facet, which lies under 1 mm off and not within the test's 2 units. It then creeps along the other facet. b74d7f27's step does the same from that state, unit for unit; the test first fails at 0b0ace2c, which changed which places the walks come to.
+
+**Shut in or held fast** (`pairs.rs`, eff74394; twelve seeds): of every lasting stop that none of 16 headings leads away from, 610 of each step's are shut in and none is held fast, the two above among the shut in. 609 of each are zombie_1's and 1 the player's. That is the measure's doing as much as the ground's: in a pit of two by two, a body 0.7 m wide has 0.42 m from corner to corner and one 0.6 m wide has 0.57, so a player in such a pit gets "half a metre away" within it and is not asked further.
+
+**The turn of a fall as before the review** (986d2c4f): the pairs' rows and places are the ones after the review, so the first finding's mending moved none of them; the sweeps at p99 differ from those by 1 at most.
+
+**The facet tests at 300 times, at eff74394:** seeds 79 and 83 pass, the two slow tests with them. Seeds 71 and 73 fail in the two tests above and no other.
 
 Mended after step 2's review and in the runs since:
 
