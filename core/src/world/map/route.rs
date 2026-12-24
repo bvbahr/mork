@@ -274,3 +274,30 @@ impl Survey<'_> {
         None
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::map::MAX_WAY_COST;
+
+    /// The one level way over this land climbs to the sixteenth lane, 128 m off the link's line, and comes
+    /// back: a way may stand on every lane its station has.
+    #[test]
+    fn a_way_may_stand_as_far_out_as_its_corridor_reaches() {
+        let line = Line { start: [0; 2], axis: [1920, 0], len: 1920 * Q, stages: 30 };
+        let mut routing = Routing::new();
+        let mut want = [0i8; STATIONS];
+        let moves = [2, 2, 2, 2, 2, 2, 2, 1, 1, 0, -1, -2, -2, -2, -2, -2, -2, -2, -1];
+        for i in 1..=line.stages {
+            want[i] = want[i - 1] + moves.get(i - 1).copied().unwrap_or(0);
+        }
+        routing.land = [[1000 * Q as i32; LANES]; STATIONS];
+        for (i, &lane) in want.iter().enumerate().take(line.stages + 1) {
+            routing.land[i][row(lane.into())] = 0;
+        }
+        let costs = WayCosts { steep: MAX_WAY_COST, across: 0, turn: 0, lean: 0, wild: 0, climb: 0 };
+        let mut side = [0i8; STATIONS];
+        routing.way(&line, &costs, 2, 0, &mut side);
+        assert_eq!((want.iter().max(), side), (Some(&16), want));
+    }
+}
