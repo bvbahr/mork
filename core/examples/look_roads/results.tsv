@@ -103,8 +103,46 @@ dirt	2 -4,3/-3,3	on	finished	703	9.89	9.50@37	0.027	0.038@603	0.029	1.04/2.00@69
 dirt	2 -4,3/-3,3	back	finished	703	10.34	9.82@265	0.032	0.047@598	0.029	1.01/2.00@435	0.00@0	0/0.00@0	0/0.00@0	0.10@146	22.45@142	24ea613a96c583c0	-
 dirt	1 2,2/2,3	on	finished	718	10.08	9.77@472	0.029	0.056@22	0.027	1.04/2.00@504	0.00@0	0/0.00@0	0/0.00@0	0.09@624	21.26@54	6af2406c2f7e95aa	-
 dirt	1 2,2/2,3	back	finished	718	9.97	9.59@629	0.027	0.049@597	0.027	1.04/2.00@119	0.00@0	0/0.00@0	0/0.00@0	0.09@108	21.26@661	a322eab140ff52a1	-
-## Deciding nothing: gravel and dirt at their own speeds, grip 0.5 (sliding 0.406)
+## Deciding nothing: every kind at its own speed, grip 0.5 (sliding 0.406)
 # kind	road	way	end	length m	mean m/s	least m/s@m	g RMS	worst 100 m g@m	one-mass g	wheel edge m/half tread@m	air s@m	hull n/m/s@m	rim n/m/s@m	side g@m	steepest facet %@m	bits	misses
+asphalt	2 0,-2/1,-2	on	finished	854	19.94	19.57@793	0.048	0.075@728	0.048	2.08/3.50@820	0.00@0	0/0.00@0	0/0.00@0	0.37@834	8.91@789	0eda83f8d64b88e6	-
+asphalt	2 0,-2/1,-2	back	finished	854	19.96	19.61@422	0.048	0.079@29	0.048	1.74/3.50@195	0.00@0	0/0.00@0	0/0.00@0	0.39@72	8.91@62	39cfba268349e8b1	-
+asphalt	1 -1,1/0,1	on	finished	675	19.98	19.64@393	0.055	0.079@513	0.054	1.73/3.50@44	0.00@0	0/0.00@0	0/0.00@0	0.36@39	8.32@571	bf9d0a92d46f4aef	-
+asphalt	1 -1,1/0,1	back	finished	675	19.95	19.39@42	0.055	0.077@76	0.054	1.82/3.50@672	0.00@0	0/0.00@0	0/0.00@0	0.35@667	8.32@102	a02e0d802721837a	-
+asphalt	2 -4,-2/-4,-1	on	finished	1058	19.97	19.71@653	0.034	0.063@744	0.033	1.73/3.50@1037	0.00@0	0/0.00@0	0/0.00@0	0.36@1034	5.62@735	2c2e3b3a9fcee622	-
+asphalt	2 -4,-2/-4,-1	back	finished	1058	19.97	19.63@999	0.033	0.061@227	0.033	1.61/3.50@1003	0.00@0	0/0.00@0	0/0.00@0	0.33@996	5.62@320	90658c8108fe1289	-
+asphalt	1 -2,-3/-1,-2	on	finished	1119	19.93	19.30@281	0.081	0.129@48	0.080	2.32/3.50@718	0.00@0	0/0.00@0	0/0.00@0	0.44@713	9.05@1011	9364bcf21604669b	-
+asphalt	1 -2,-3/-1,-2	back	finished	1119	19.91	19.37@65	0.082	0.128@975	0.080	2.23/3.50@448	0.00@0	0/0.00@0	0/0.00@0	0.49@854	9.13@101	a5ba2e8af7be7a3a	-
+asphalt	2 -2,4/-1,4	on	finished	909	19.96	19.40@69	0.056	0.100@34	0.056	1.86/3.50@429	0.00@0	0/0.00@0	0/0.00@0	0.38@748	9.05@708	cdb7ece2cb246169	-
+asphalt	2 -2,4/-1,4	back	finished	909	19.96	19.61@648	0.058	0.111@779	0.056	1.84/3.50@195	0.00@0	0/0.00@0	0/0.00@0	0.35@516	9.05@210	edfecf67acb368f2	-
+asphalt	2 -3,2/-2,2	on	finished	1287	19.92	19.24@568	0.095	0.195@757	0.092	2.26/3.50@794	0.00@0	0/0.00@0	0/0.00@0	0.55@796	9.09@1212	c66aede4e5c969e5	-
+asphalt	2 -3,2/-2,2	back	finished	1287	19.91	19.26@45	0.094	0.186@439	0.092	2.33/3.50@92	0.00@0	0/0.00@0	0/0.00@0	0.56@484	9.09@49	98ea763d7d8a24f3	-
+asphalt	2 0,3/1,3	on	finished	423	19.90	19.57@199	0.067	0.082@86	0.066	1.69/3.50@32	0.00@0	0/0.00@0	0/0.00@0	0.36@25	8.86@372	6584f3fd519c7bfc	-
+asphalt	2 0,3/1,3	back	finished	423	19.92	19.61@366	0.067	0.085@241	0.066	1.61/3.50@422	0.00@0	0/0.00@0	0/0.00@0	0.34@422	8.95@47	3ecbf7aa8854b647	-
+asphalt	2 -2,3/-1,3	on	finished	900	19.91	19.47@840	0.086	0.161@446	0.084	1.92/3.50@482	0.00@0	0/0.00@0	0/0.00@0	0.48@473	9.14@137	ec62116fc0a2c45a	-
+asphalt	2 -2,3/-1,3	back	finished	900	19.89	19.40@396	0.084	0.153@358	0.084	2.62/3.50@679	0.00@0	0/0.00@0	0/0.00@0	0.43@437	9.14@760	3b4314722cb684bd	-
+asphalt	1618033988749 3,3/3,4	on	finished	988	19.96	19.67@402	0.046	0.070@238	0.044	1.68/3.50@300	0.00@0	0/0.00@0	0/0.00@0	0.39@54	6.55@330	d2572ed50967628e	-
+asphalt	1618033988749 3,3/3,4	back	finished	988	19.96	19.55@949	0.045	0.069@26	0.044	1.77/3.50@729	0.00@0	0/0.00@0	0/0.00@0	0.35@723	6.55@656	c35d5aa0ec4fc5bd	-
+asphalt	1618033988749 1,0/2,0	on	finished	1098	19.97	19.36@62	0.052	0.083@88	0.051	2.29/3.50@131	0.00@0	0/0.00@0	0/0.00@0	0.38@125	9.17@63	52b42550f9fafdd9	-
+asphalt	1618033988749 1,0/2,0	back	finished	1098	19.97	19.27@1098	0.052	0.091@970	0.051	3.91/3.50@1081	0.00@0	0/0.00@0	0/0.00@0	0.50@1052	9.09@1027	4a6af0621b9d12a9	off tread
+asphalt	2 1,-1/1,0	on	finished	769	19.96	19.35@56	0.064	0.120@641	0.062	1.87/3.50@189	0.00@0	0/0.00@0	0/0.00@0	0.47@714	8.76@50	e7278319ad7fda86	-
+asphalt	2 1,-1/1,0	back	finished	769	19.97	19.38@68	0.063	0.119@32	0.062	1.91/3.50@101	0.00@0	0/0.00@0	0/0.00@0	0.36@617	8.76@682	81e3fffaea7e7d5f	-
+asphalt	2 -1,1/-1,2	on	finished	969	19.93	19.35@310	0.073	0.142@598	0.071	2.19/3.50@649	0.00@0	0/0.00@0	0/0.00@0	0.42@654	9.10@92	9498fac4dd919fac	-
+asphalt	2 -1,1/-1,2	back	finished	969	19.93	19.34@732	0.071	0.135@294	0.071	2.06/3.50@362	0.00@0	0/0.00@0	0/0.00@0	0.39@365	9.10@592	dd2a47441d228580	-
+asphalt	1618033988749 1,-3/1,-2	on	finished	955	19.98	19.57@800	0.058	0.090@744	0.057	1.51/3.50@39	0.00@0	0/0.00@0	0/0.00@0	0.37@899	9.17@874	4c315e8a9c144708	-
+asphalt	1618033988749 1,-3/1,-2	back	finished	955	19.97	19.33@58	0.058	0.091@114	0.057	1.79/3.50@91	0.00@0	0/0.00@0	0/0.00@0	0.36@927	9.14@83	c214f5b4f13f7ad5	-
+asphalt	2 -3,-4/-3,-3	on	finished	557	19.90	19.26@43	0.057	0.112@10	0.056	2.08/3.50@242	0.00@0	0/0.00@0	0/0.00@0	0.47@464	9.27@433	31245d43d80cf4b9	-
+asphalt	2 -3,-4/-3,-3	back	finished	557	19.88	19.37@64	0.058	0.119@452	0.056	3.09/3.50@219	0.00@0	0/0.00@0	0/0.00@0	0.42@197	9.36@130	e7ac5f34e5e6f1bd	-
+asphalt	1 2,-4/2,-3	on	finished	1277	19.95	19.25@44	0.089	0.162@146	0.086	1.97/3.50@243	0.00@0	0/0.00@0	0/0.00@0	0.44@247	9.13@1208	d5644d1473d54385	-
+asphalt	1 2,-4/2,-3	back	finished	1277	19.95	19.27@50	0.088	0.160@1044	0.086	1.85/3.50@643	0.00@0	0/0.00@0	0/0.00@0	0.41@381	9.10@67	5962c1cf3cf3be67	-
+asphalt	1 1,-1/2,-1	on	finished	506	19.90	19.39@389	0.070	0.097@13	0.071	1.81/3.50@206	0.00@0	0/0.00@0	0/0.00@0	0.42@53	9.05@436	880a8fdb95d11b39	-
+asphalt	1 1,-1/2,-1	back	finished	506	19.92	19.43@469	0.071	0.098@398	0.071	1.85/3.50@341	0.00@0	0/0.00@0	0/0.00@0	0.43@442	9.05@99	e2e5e6dd959d5014	-
+asphalt	1 -2,-4/-1,-4	on	finished	625	19.91	19.27@45	0.091	0.155@498	0.089	2.42/3.50@454	0.00@0	0/0.00@0	0/0.00@0	0.44@436	8.69@335	1611be2082b8f3e2	-
+asphalt	1 -2,-4/-1,-4	back	finished	625	19.94	19.38@291	0.091	0.151@30	0.089	2.15/3.50@300	0.00@0	0/0.00@0	0/0.00@0	0.46@286	8.56@286	3ce624e6d5625eca	-
+asphalt	2 0,1/1,1	on	finished	791	19.95	19.56@739	0.058	0.109@639	0.057	1.76/3.50@699	0.00@0	0/0.00@0	0/0.00@0	0.38@699	7.32@697	38480df44ce121ec	-
+asphalt	2 0,1/1,1	back	finished	791	19.96	19.53@104	0.058	0.108@35	0.057	1.95/3.50@133	0.00@0	0/0.00@0	0/0.00@0	0.43@743	7.31@94	d8ab7d66940dbee4	-
+asphalt	1618033988749 -1,1/-1,2	on	finished	1030	19.94	19.26@326	0.072	0.120@635	0.070	2.52/3.50@849	0.00@0	0/0.00@0	0/0.00@0	0.42@831	9.09@929	e8c88391ff132555	-
+asphalt	1618033988749 -1,1/-1,2	back	finished	1030	19.94	19.25@45	0.072	0.117@299	0.070	1.98/3.50@122	0.00@0	0/0.00@0	0/0.00@0	0.43@266	9.08@114	1c701a0a539e09f6	-
 gravel	1618033988749 4,-4/4,-3	on	finished	984	14.99	14.65@380	0.038	0.066@6	0.038	1.26/2.50@603	0.00@0	0/0.00@0	0/0.00@0	0.22@36	13.57@39	322865957ee8c5c6	-
 gravel	1618033988749 4,-4/4,-3	back	finished	984	14.96	14.61@646	0.038	0.062@884	0.038	1.30/2.50@979	0.00@0	0/0.00@0	0/0.00@0	0.20@696	13.57@942	ee444ddf0840987b	-
 gravel	2 -3,0/-2,0	on	finished	1408	14.99	14.40@56	0.054	0.094@415	0.054	1.34/2.50@479	0.00@0	0/0.00@0	0/0.00@0	0.24@499	13.78@766	00f6dfae247180c7	-
@@ -169,8 +207,46 @@ dirt	2 -4,3/-3,3	on	finished	703	9.89	9.49@37	0.027	0.038@603	0.029	1.05/2.00@69
 dirt	2 -4,3/-3,3	back	finished	703	10.34	9.82@267	0.032	0.047@599	0.029	1.01/2.00@435	0.00@0	0/0.00@0	0/0.00@0	0.10@146	22.45@142	ecec971f8162fe8c	-
 dirt	1 2,2/2,3	on	finished	718	10.08	9.77@472	0.029	0.056@22	0.027	1.04/2.00@504	0.00@0	0/0.00@0	0/0.00@0	0.09@624	21.26@54	cd5370728d5d0be2	-
 dirt	1 2,2/2,3	back	finished	718	9.97	9.59@629	0.027	0.049@597	0.027	1.05/2.00@119	0.00@0	0/0.00@0	0/0.00@0	0.09@108	21.26@661	456c1ec1e5bf6f20	-
-## Deciding nothing: gravel at 20 m/s, dirt at 15 m/s, grip 0.8
+## Deciding nothing: one step up, asphalt 25, gravel 20, dirt 15 m/s, grip 0.8
 # kind	road	way	end	length m	mean m/s	least m/s@m	g RMS	worst 100 m g@m	one-mass g	wheel edge m/half tread@m	air s@m	hull n/m/s@m	rim n/m/s@m	side g@m	steepest facet %@m	bits	misses
+asphalt	2 0,-2/1,-2	on	finished	854	24.87	24.42@796	0.078	0.120@735	0.076	3.55/3.50@834	0.00@0	0/0.00@0	0/0.00@0	0.65@839	8.91@790	c2e4aded91c19723	off tread
+asphalt	2 0,-2/1,-2	back	finished	854	24.92	24.50@32	0.078	0.124@30	0.076	2.70/3.50@66	0.00@0	0/0.00@0	0/0.00@0	0.69@73	8.91@62	5204c92c5f2453a0	-
+asphalt	1 -1,1/0,1	on	finished	675	24.96	24.60@404	0.090	0.130@565	0.086	2.35/3.50@46	0.00@0	0/0.00@0	0/0.00@0	0.57@48	8.32@571	16f01911e5ccc2ac	-
+asphalt	1 -1,1/0,1	back	finished	675	24.92	24.15@46	0.088	0.123@77	0.086	2.47/3.50@674	0.00@0	0/0.00@0	0/0.00@0	0.52@674	8.32@102	1c0fd9f16d7fbf6c	-
+asphalt	2 -4,-2/-4,-1	on	finished	1058	24.94	24.62@33	0.054	0.102@745	0.052	2.51/3.50@1044	0.00@0	0/0.00@0	0/0.00@0	0.59@1042	5.62@735	b4dc52032ef71ea1	-
+asphalt	2 -4,-2/-4,-1	back	finished	1058	24.94	24.46@1003	0.053	0.099@227	0.052	2.24/3.50@55	0.00@0	0/0.00@0	0/0.00@0	0.52@51	5.62@320	c6d4da20b3fdb331	-
+asphalt	1 -2,-3/-1,-2	on	finished	1119	24.86	24.35@292	0.130	0.210@49	0.128	4.21/3.50@734	0.00@0	0/0.00@0	0/0.00@0	0.76@129	9.05@1011	8cf1f8674d1b7533	off tread
+asphalt	1 -2,-3/-1,-2	back	finished	1119	24.80	24.07@66	0.143	0.259@804	0.128	4.28/3.50@456	0.00@0	0/0.00@0	0/0.00@0	0.83@858	9.13@101	78cbd5b8fea28589	off tread
+asphalt	2 -2,4/-1,4	on	finished	909	24.93	24.14@70	0.088	0.156@35	0.089	2.54/3.50@432	0.00@0	0/0.00@0	0/0.00@0	0.54@659	9.05@692	317fcc433e3accb3	-
+asphalt	2 -2,4/-1,4	back	finished	909	24.92	24.44@655	0.093	0.178@780	0.089	2.45/3.50@199	0.00@0	0/0.00@0	0/0.00@0	0.51@521	9.05@202	460752b12d22c0c7	-
+asphalt	2 -3,2/-2,2	on	finished	1287	24.85	24.11@577	0.170	0.405@760	0.147	3.77/3.50@1056	0.00@0	0/0.00@0	0/0.00@0	0.87@800	9.08@351	0f69b934054ad8c4	off tread
+asphalt	2 -3,2/-2,2	back	finished	1287	24.72	23.65@112	0.156	0.340@441	0.147	3.58/3.50@1135	0.10@494	0/0.00@0	0/0.00@0	0.87@488	9.09@49	d15e54afee8e6f59	off tread
+asphalt	2 0,3/1,3	on	finished	423	24.84	24.46@206	0.106	0.134@86	0.106	2.25/3.50@35	0.00@0	0/0.00@0	0/0.00@0	0.53@30	8.95@376	aae6da942645cd19	-
+asphalt	2 0,3/1,3	back	finished	423	24.85	24.50@367	0.107	0.137@242	0.106	1.93/3.50@29	0.00@0	0/0.00@0	0/0.00@0	0.45@422	8.95@47	63ba3be5f5f41cc3	-
+asphalt	2 -2,3/-1,3	on	finished	900	24.82	24.33@379	0.156	0.339@445	0.134	5.19/3.50@512	0.00@0	0/0.00@0	0/0.00@0	0.81@521	9.14@137	6996035d51822a10	off tread
+asphalt	2 -2,3/-1,3	back	finished	900	24.67	24.24@781	0.136	0.254@359	0.134	4.07/3.50@690	0.00@0	0/0.00@0	0/0.00@0	0.75@440	9.03@642	68f80cdfc2c052e1	off tread
+asphalt	1618033988749 3,3/3,4	on	finished	988	24.93	24.50@428	0.076	0.114@1	0.071	2.26/3.50@303	0.00@0	0/0.00@0	0/0.00@0	0.66@57	6.55@330	bcbd36670e46da69	-
+asphalt	1618033988749 3,3/3,4	back	finished	988	24.93	24.39@953	0.072	0.110@27	0.071	2.45/3.50@972	0.00@0	0/0.00@0	0/0.00@0	0.53@948	6.55@656	a14a3e2c5a8e1868	-
+asphalt	1618033988749 1,0/2,0	on	finished	1098	24.96	24.11@68	0.082	0.129@90	0.081	2.85/3.50@139	0.00@0	0/0.00@0	0/0.00@0	0.51@32	9.17@63	1db80c1fc702eb25	-
+asphalt	1618033988749 1,0/2,0	back	finished	1098	24.95	24.19@894	0.089	0.170@986	0.081	3.31/3.50@1052	0.00@0	0/0.00@0	0/0.00@0	0.82@1053	9.12@1019	9a979ad578e43152	-
+asphalt	2 1,-1/1,0	on	finished	769	24.92	24.08@63	0.104	0.199@642	0.099	2.79/3.50@714	0.00@0	0/0.00@0	0/0.00@0	0.80@719	8.76@88	18cfe2f718336e38	-
+asphalt	2 1,-1/1,0	back	finished	769	24.94	24.11@69	0.104	0.199@33	0.099	3.04/3.50@103	0.00@0	0/0.00@0	0/0.00@0	0.60@109	8.76@716	b8283b519f33e5a3	-
+asphalt	2 -1,1/-1,2	on	finished	969	24.84	24.09@320	0.127	0.280@602	0.113	4.20/3.50@654	0.00@0	0/0.00@0	0/0.00@0	0.78@657	9.10@374	e996bb7423ca9418	off tread
+asphalt	2 -1,1/-1,2	back	finished	969	24.86	24.12@745	0.114	0.216@295	0.113	3.08/3.50@365	0.00@0	0/0.00@0	0/0.00@0	0.73@416	9.10@592	7cdf516c6fa0d562	-
+asphalt	1618033988749 1,-3/1,-2	on	finished	955	24.96	24.38@51	0.093	0.144@744	0.090	2.13/3.50@47	0.00@0	0/0.00@0	0/0.00@0	0.56@908	9.25@878	b0c7690c138aee3a	-
+asphalt	1618033988749 1,-3/1,-2	back	finished	955	24.94	24.05@72	0.093	0.143@115	0.090	2.35/3.50@95	0.00@0	0/0.00@0	0/0.00@0	0.56@934	9.10@75	b9afb8215462050a	-
+asphalt	2 -3,-4/-3,-3	on	off the line	557	24.77	24.00@46	0.271	0.557@373	0.088	6.95/3.50@472	0.20@467	0/0.00@0	1/1.12@468	0.78@472	60.44@472	44cfdd1bb5033e65	ended off the line, off tread
+asphalt	2 -3,-4/-3,-3	back	finished	557	24.39	24.05@231	0.090	0.188@453	0.089	4.06/3.50@225	0.00@0	0/0.00@0	0/0.00@0	0.64@213	9.36@130	c275e046bf5118ec	off tread
+asphalt	1 2,-4/2,-3	on	finished	1277	24.89	23.97@50	0.148	0.280@159	0.137	3.07/3.50@679	0.00@0	0/0.00@0	0/0.00@0	0.77@1243	9.30@1201	97a570eda87e4473	-
+asphalt	1 2,-4/2,-3	back	finished	1277	24.91	23.94@63	0.142	0.260@1044	0.138	2.96/3.50@1078	0.00@0	0/0.00@0	0/0.00@0	0.73@1084	9.09@70	322dffed9b2d79f3	-
+asphalt	1 1,-1/2,-1	on	finished	506	24.79	24.17@397	0.114	0.159@13	0.112	2.35/3.50@208	0.00@0	0/0.00@0	0/0.00@0	0.73@56	9.05@404	d477f7945608ace6	-
+asphalt	1 1,-1/2,-1	back	finished	506	24.85	24.30@213	0.115	0.166@396	0.112	2.57/3.50@345	0.00@0	0/0.00@0	0/0.00@0	0.67@447	9.05@72	9ea95698cd45cdc1	-
+asphalt	1 -2,-4/-1,-4	on	finished	625	24.80	24.01@48	0.149	0.253@498	0.144	4.56/3.50@469	0.00@0	0/0.00@0	0/0.00@0	0.68@350	8.56@336	7da0a65c3f6f10f6	off tread
+asphalt	1 -2,-4/-1,-4	back	finished	625	24.79	24.28@303	0.155	0.243@33	0.144	4.87/3.50@324	0.00@0	0/0.00@0	0/0.00@0	0.78@596	8.56@286	6615ddf7eb513c02	off tread
+asphalt	2 0,1/1,1	on	finished	791	24.91	24.26@60	0.097	0.195@658	0.091	2.51/3.50@702	0.00@0	0/0.00@0	0/0.00@0	0.71@706	7.27@693	0df22a784849c418	-
+asphalt	2 0,1/1,1	back	finished	791	24.92	24.45@104	0.093	0.170@36	0.091	2.48/3.50@748	0.00@0	0/0.00@0	0/0.00@0	0.72@747	7.31@95	f49c263bab6d1e8f	-
+asphalt	1618033988749 -1,1/-1,2	on	finished	1030	24.82	24.05@348	0.117	0.193@636	0.112	5.13/3.50@951	0.00@0	0/0.00@0	0/0.00@0	0.81@1006	9.05@339	dc1a66697d21210f	off tread
+asphalt	1618033988749 -1,1/-1,2	back	finished	1030	24.82	23.97@52	0.114	0.188@312	0.112	3.58/3.50@279	0.00@0	0/0.00@0	0/0.00@0	0.76@269	9.02@689	37cfaed4d2bd96d1	off tread
 gravel	1618033988749 4,-4/4,-3	on	finished	984	19.95	19.44@180	0.070	0.122@2	0.068	1.69/2.50@604	0.00@0	0/0.00@0	0/0.00@0	0.50@49	13.38@39	26420eda02f573f8	-
 gravel	1618033988749 4,-4/4,-3	back	finished	984	19.92	19.44@661	0.068	0.109@884	0.068	1.97/2.50@979	0.00@0	0/0.00@0	0/0.00@0	0.37@414	13.38@943	b7b80d1ecdbad0d4	-
 gravel	2 -3,0/-2,0	on	finished	1408	19.96	19.10@58	0.099	0.177@416	0.098	1.94/2.50@480	0.00@0	0/0.00@0	0/0.00@0	0.48@505	13.78@766	03a175abb620cd69	-
@@ -235,3 +311,61 @@ dirt	2 -4,3/-3,3	on	finished	703	14.79	14.02@39	0.061	0.088@602	0.065	1.35/2.00@
 dirt	2 -4,3/-3,3	back	finished	703	15.27	14.61@274	0.070	0.103@599	0.065	1.16/2.00@312	0.00@0	0/0.00@0	0/0.00@0	0.23@35	22.45@142	d4618e5a1b5bfbdf	-
 dirt	1 2,2/2,3	on	finished	718	15.05	14.69@481	0.064	0.120@23	0.061	1.27/2.00@442	0.00@0	0/0.00@0	0/0.00@0	0.24@625	21.26@54	e0e83e90f46cccbf	-
 dirt	1 2,2/2,3	back	finished	718	14.92	14.23@633	0.059	0.106@598	0.061	1.35/2.00@121	0.00@0	0/0.00@0	0/0.00@0	0.21@114	21.26@661	40cca9cbc84c30b2	-
+## Deciding nothing: the asphalt road that left its tread at grip 0.5, at 19.5 m/s
+# kind	road	way	end	length m	mean m/s	least m/s@m	g RMS	worst 100 m g@m	one-mass g	wheel edge m/half tread@m	air s@m	hull n/m/s@m	rim n/m/s@m	side g@m	steepest facet %@m	bits	misses
+asphalt	1618033988749 1,0/2,0	on	finished	1098	19.48	18.88@62	0.049	0.079@88	0.048	2.17/3.50@130	0.00@0	0/0.00@0	0/0.00@0	0.38@124	9.12@61	28805757097a2df3	-
+asphalt	1618033988749 1,0/2,0	back	finished	1098	19.46	18.94@883	0.050	0.087@964	0.048	4.85/3.50@1098	0.00@0	0/0.00@0	0/0.00@0	0.50@1074	9.09@1027	e9eace4ddc39147c	off tread
+## Deciding nothing: the asphalt road that left its tread at grip 0.5, at 19 m/s
+# kind	road	way	end	length m	mean m/s	least m/s@m	g RMS	worst 100 m g@m	one-mass g	wheel edge m/half tread@m	air s@m	hull n/m/s@m	rim n/m/s@m	side g@m	steepest facet %@m	bits	misses
+asphalt	1618033988749 1,0/2,0	on	finished	1098	18.98	18.41@62	0.047	0.076@88	0.046	2.06/3.50@129	0.00@0	0/0.00@0	0/0.00@0	0.37@124	9.17@63	64b41009fa757121	-
+asphalt	1618033988749 1,0/2,0	back	finished	1098	18.97	18.46@883	0.047	0.082@951	0.046	1.80/3.50@1043	0.00@0	0/0.00@0	0/0.00@0	0.45@1039	9.07@1028	8631ae1226df24d6	-
+## What makes the sideways g (look_roads side): grip 0.8, 20 m/s
+# 2 -3,2/-2,2 on, baked from the field: finished, 0.564 g at 793 m; within 40 m of 793 m 0.564 g; wheel edge 1.97 m at 1048 m
+# 2 -3,2/-2,2 on, the road's heights, no cross fall, no facets: finished, 0.565 g at 794 m; within 40 m of 793 m 0.565 g; wheel edge 1.97 m at 1048 m
+# 2 -3,2/-2,2 on, flat: finished, 0.421 g at 1277 m; within 40 m of 793 m 0.385 g; wheel edge 1.77 m at 1283 m
+# 2 -3,2/-2,2 on, the road's heights upside down, crests for dips: finished, 0.439 g at 1283 m; within 40 m of 793 m 0.401 g; wheel edge 2.11 m at 1284 m
+# 2 -3,2/-2,2 on, the road's heights drawn out over 80 m each way: finished, 0.418 g at 1276 m; within 40 m of 793 m 0.397 g; wheel edge 1.75 m at 795 m
+# 2 -3,2/-2,2 on, an even slope at the limit, rising along the line: finished, 0.407 g at 1279 m; within 40 m of 793 m 0.384 g; wheel edge 1.98 m at 1285 m
+# 2 -3,2/-2,2 on, an even slope at the limit, falling along the line: finished, 0.429 g at 1275 m; within 40 m of 793 m 0.384 g; wheel edge 1.56 m at 1281 m
+# 2 -3,2/-2,2 on, flat, the line smoothed over 10 m each way: finished, 0.377 g at 161 m; within 40 m of 793 m 0.376 g; wheel edge 1.62 m at 1283 m
+# 2 -3,2/-2,2 back, baked from the field: finished, 0.595 g at 482 m; within 40 m of 482 m 0.595 g; wheel edge 1.97 m at 478 m
+# 2 -3,2/-2,2 back, the road's heights, no cross fall, no facets: finished, 0.596 g at 482 m; within 40 m of 482 m 0.596 g; wheel edge 1.97 m at 478 m
+# 2 -3,2/-2,2 back, flat: finished, 0.455 g at 77 m; within 40 m of 482 m 0.400 g; wheel edge 1.81 m at 82 m
+# 2 -3,2/-2,2 back, the road's heights upside down, crests for dips: finished, 0.517 g at 774 m; within 40 m of 482 m 0.423 g; wheel edge 2.06 m at 768 m
+# 2 -3,2/-2,2 back, the road's heights drawn out over 80 m each way: finished, 0.434 g at 79 m; within 40 m of 482 m 0.405 g; wheel edge 1.92 m at 86 m
+# 2 -3,2/-2,2 back, an even slope at the limit, rising along the line: finished, 0.472 g at 73 m; within 40 m of 482 m 0.395 g; wheel edge 1.60 m at 74 m
+# 2 -3,2/-2,2 back, an even slope at the limit, falling along the line: finished, 0.441 g at 82 m; within 40 m of 482 m 0.408 g; wheel edge 2.06 m at 88 m
+# 2 -3,2/-2,2 back, flat, the line smoothed over 10 m each way: finished, 0.431 g at 79 m; within 40 m of 482 m 0.384 g; wheel edge 1.60 m at 82 m
+# 1618033988749 1,0/2,0 on, baked from the field: finished, 0.405 g at 123 m; within 40 m of 123 m 0.405 g; wheel edge 2.03 m at 129 m
+# 1618033988749 1,0/2,0 on, the road's heights, no cross fall, no facets: finished, 0.405 g at 124 m; within 40 m of 123 m 0.405 g; wheel edge 2.03 m at 129 m
+# 1618033988749 1,0/2,0 on, flat: finished, 0.426 g at 121 m; within 40 m of 123 m 0.426 g; wheel edge 1.80 m at 126 m
+# 1618033988749 1,0/2,0 on, the road's heights upside down, crests for dips: finished, 0.442 g at 118 m; within 40 m of 123 m 0.442 g; wheel edge 1.60 m at 124 m
+# 1618033988749 1,0/2,0 on, the road's heights drawn out over 80 m each way: finished, 0.423 g at 122 m; within 40 m of 123 m 0.423 g; wheel edge 1.89 m at 128 m
+# 1618033988749 1,0/2,0 on, an even slope at the limit, rising along the line: finished, 0.398 g at 123 m; within 40 m of 123 m 0.398 g; wheel edge 1.96 m at 129 m
+# 1618033988749 1,0/2,0 on, an even slope at the limit, falling along the line: finished, 0.459 g at 118 m; within 40 m of 123 m 0.459 g; wheel edge 1.62 m at 123 m
+# 1618033988749 1,0/2,0 on, flat, the line smoothed over 10 m each way: finished, 0.379 g at 121 m; within 40 m of 123 m 0.379 g; wheel edge 1.63 m at 128 m
+# 1618033988749 1,0/2,0 back, baked from the field: finished, 0.511 g at 1039 m; within 40 m of 1039 m 0.511 g; wheel edge 1.72 m at 1043 m
+# 1618033988749 1,0/2,0 back, the road's heights, no cross fall, no facets: finished, 0.513 g at 1039 m; within 40 m of 1039 m 0.513 g; wheel edge 1.72 m at 1043 m
+# 1618033988749 1,0/2,0 back, flat: finished, 0.424 g at 1040 m; within 40 m of 1039 m 0.424 g; wheel edge 1.79 m at 1046 m
+# 1618033988749 1,0/2,0 back, the road's heights upside down, crests for dips: finished, 0.371 g at 1041 m; within 40 m of 1039 m 0.371 g; wheel edge 1.89 m at 1048 m
+# 1618033988749 1,0/2,0 back, the road's heights drawn out over 80 m each way: finished, 0.458 g at 1040 m; within 40 m of 1039 m 0.458 g; wheel edge 1.77 m at 1045 m
+# 1618033988749 1,0/2,0 back, an even slope at the limit, rising along the line: finished, 0.445 g at 1038 m; within 40 m of 1039 m 0.445 g; wheel edge 1.59 m at 1043 m
+# 1618033988749 1,0/2,0 back, an even slope at the limit, falling along the line: finished, 0.403 g at 1043 m; within 40 m of 1039 m 0.403 g; wheel edge 1.97 m at 1049 m
+# 1618033988749 1,0/2,0 back, flat, the line smoothed over 10 m each way: finished, 0.377 g at 1040 m; within 40 m of 1039 m 0.377 g; wheel edge 1.62 m at 1047 m
+## The same, grip 0.5
+# 1618033988749 1,0/2,0 on, baked from the field: finished, 0.384 g at 125 m; within 40 m of 125 m 0.384 g; wheel edge 2.29 m at 131 m
+# 1618033988749 1,0/2,0 on, the road's heights, no cross fall, no facets: finished, 0.384 g at 125 m; within 40 m of 125 m 0.384 g; wheel edge 2.29 m at 131 m
+# 1618033988749 1,0/2,0 on, flat: finished, 0.421 g at 123 m; within 40 m of 125 m 0.421 g; wheel edge 2.01 m at 128 m
+# 1618033988749 1,0/2,0 on, the road's heights upside down, crests for dips: finished, 0.464 g at 120 m; within 40 m of 125 m 0.464 g; wheel edge 1.85 m at 124 m
+# 1618033988749 1,0/2,0 on, the road's heights drawn out over 80 m each way: finished, 0.412 g at 124 m; within 40 m of 125 m 0.412 g; wheel edge 2.12 m at 129 m
+# 1618033988749 1,0/2,0 on, an even slope at the limit, rising along the line: finished, 0.387 g at 126 m; within 40 m of 125 m 0.387 g; wheel edge 2.17 m at 130 m
+# 1618033988749 1,0/2,0 on, an even slope at the limit, falling along the line: finished, 0.468 g at 121 m; within 40 m of 125 m 0.468 g; wheel edge 1.97 m at 125 m
+# 1618033988749 1,0/2,0 on, flat, the line smoothed over 10 m each way: finished, 0.378 g at 122 m; within 40 m of 125 m 0.378 g; wheel edge 1.78 m at 128 m
+# 1618033988749 1,0/2,0 back, baked from the field: finished, 0.502 g at 1052 m; within 40 m of 1052 m 0.502 g; wheel edge 3.91 m at 1081 m
+# 1618033988749 1,0/2,0 back, the road's heights, no cross fall, no facets: finished, 0.502 g at 1052 m; within 40 m of 1052 m 0.502 g; wheel edge 3.86 m at 1081 m
+# 1618033988749 1,0/2,0 back, flat: finished, 0.419 g at 1042 m; within 40 m of 1052 m 0.419 g; wheel edge 2.00 m at 1047 m
+# 1618033988749 1,0/2,0 back, the road's heights upside down, crests for dips: finished, 0.361 g at 1043 m; within 40 m of 1052 m 0.361 g; wheel edge 2.08 m at 1050 m
+# 1618033988749 1,0/2,0 back, the road's heights drawn out over 80 m each way: finished, 0.455 g at 1042 m; within 40 m of 1052 m 0.455 g; wheel edge 2.03 m at 1046 m
+# 1618033988749 1,0/2,0 back, an even slope at the limit, rising along the line: finished, 0.451 g at 1040 m; within 40 m of 1052 m 0.451 g; wheel edge 1.84 m at 1044 m
+# 1618033988749 1,0/2,0 back, an even slope at the limit, falling along the line: finished, 0.393 g at 1045 m; within 40 m of 1052 m 0.393 g; wheel edge 2.19 m at 1049 m
+# 1618033988749 1,0/2,0 back, flat, the line smoothed over 10 m each way: finished, 0.376 g at 1042 m; within 40 m of 1052 m 0.376 g; wheel edge 1.77 m at 1048 m
