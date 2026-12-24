@@ -31,10 +31,10 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - Block damage comes here from survival-loop.
 
 ## Next
-Step 1 of PLAN.md is being built on task/bash-toughness: toughness in content, and the damage table as a module nothing calls yet. It needs nothing of the straight walk. Step 2 does, and waits for it (slice/tiers).
+Step 2 of PLAN.md, once the straight walk is on main (slice/tiers). Step 1 leaves it three things besides its own: the damage table's bytes in the server block (D-PSG42SGCEEZ762OS), the call from `Sim::set_voxel` that forgets a changed voxel's damage, and the content test that zombie_1's strength is over every base block's threshold.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1, 2026-12-24 (task/bash-toughness 819c53ef): every block states its toughness or `null`, and the damage table is a module only its tests call. For criterion 3, a thousand hits at a block's threshold leave it whole. Check, analysis and the suite (2,291) passed. Reviewed by astra (shelf `briefs/bash-toughness-review-result.md`): the table is sound; one point, that `"toughness": [80, 4]` would load by position. The lead leaves it: every content entry reads so, and the content's type check refuses it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
