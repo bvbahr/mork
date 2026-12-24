@@ -34,7 +34,9 @@ pub fn dispatch(words: &[&str], out: &mut dyn Write) -> Done {
         [name, words @ ..] => match runs::find(name) {
             Some(entry @ Run { how: How::Frames(def), .. }) => frame_run::run(*entry, def, words, out),
             Some(entry @ Run { how: How::Visits(def), .. }) => visit_run::run(*entry, def, words, out),
-            Some(entry @ Run { how: How::LookModels, .. }) if words.is_empty() => look_models::run(*entry, out),
+            Some(entry @ Run { how: How::LookModels | How::LookBlocks, .. }) if words.is_empty() => {
+                look_models::run(*entry, out)
+            }
             _ => Err(Exit::usage()),
         },
         _ => Err(Exit::usage()),

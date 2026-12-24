@@ -16,6 +16,8 @@ typedef struct Sample {
     char figures[1024];
     int drawn, torch;
     float eye[3], target[3];
+    /* In degrees, or 0 for the client's own. */
+    float fov;
 } Sample;
 
 /* The spans a sample reports, of each timed frame. */
@@ -63,9 +65,9 @@ static void read_tour(const char *path)
         if (sscanf(line, "frames %d %d", &tour.frames, &tour.warm) == 2) {
             continue;
         }
-        if (sscanf(line, "sample %63s %1023s %d %d %f %f %f %f %f %f", sample.label, sample.figures, &sample.drawn,
-                   &sample.torch, &e[0], &e[1], &e[2], &t[0], &t[1], &t[2])
-                != 10
+        if (sscanf(line, "sample %63s %1023s %d %d %f %f %f %f %f %f %f", sample.label, sample.figures, &sample.drawn,
+                   &sample.torch, &e[0], &e[1], &e[2], &t[0], &t[1], &t[2], &sample.fov)
+                != 11
             || tour.count == MOST_SAMPLES) {
             give_up("a line it cannot take", line);
             break;
@@ -108,6 +110,9 @@ void look_tour_place(Camera *camera)
     }
     const Sample *sample = &tour.samples[tour.at];
     float length = 0;
+    static float own_fov_y;
+    own_fov_y = own_fov_y == 0 ? camera->fov_y : own_fov_y;
+    camera->fov_y = sample->fov > 0 ? sample->fov * 3.14159265f / 180 : own_fov_y;
     for (int i = 0; i < 3; i++) {
         float chunk = floorf(sample->eye[i] / MORK_CHUNK_EDGE_METRES);
         camera->eye.chunk[i] = (int32_t)chunk;

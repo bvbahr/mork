@@ -76,7 +76,7 @@ no_arguments() { [ "$#" -eq 0 ] || { echo "bundle-run: $run takes no arguments" 
 case "$run" in
     scenarios) no_arguments "$@"; script=scenarios.sh; set -- all ;;
     scenario-world) no_arguments "$@"; script=scenarios.sh; set -- world ;;
-    look-models) no_arguments "$@"; script=""; set -- run "$run" ;;
+    look-models | look-blocks) no_arguments "$@"; script=""; set -- run "$run" ;;
     frame) script=""; set -- run "$run" "$@" ;;
     frame-unsynced) script=""; set -- run "$run" "$@" ;;
     frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=""; set -- run "$run" ;;

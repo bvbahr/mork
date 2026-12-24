@@ -44,19 +44,27 @@ struct Camera {
     name: &'static str,
     ahead: f64,
     centre: f64,
+    /// A picture's own eye, target and field of view in degrees, in place of the two above.
+    fixed: Option<[f64; 7]>,
+}
+
+const fn about(name: &'static str, ahead: f64, centre: f64) -> Camera {
+    Camera { name, ahead, centre, fixed: None }
+}
+
+const fn fixed(name: &'static str, at: [f64; 7]) -> Camera {
+    Camera { name, ahead: 0.0, centre: 0.0, fixed: Some(at) }
 }
 
 /// A few steps in front of the models, and all of them at some 30 m: of the scenes about the clearing's
 /// middle, and of those that stand 14 m toward the viewer.
-const YARD: [Camera; 2] =
-    [Camera { name: "near", ahead: 11.0, centre: 0.0 }, Camera { name: "far", ahead: 30.0, centre: 0.0 }];
-const ITEMS: [Camera; 2] =
-    [Camera { name: "near", ahead: 19.0, centre: 14.0 }, Camera { name: "far", ahead: 37.5, centre: 14.0 }];
+const YARD: [Camera; 2] = [about("near", 11.0, 0.0), about("far", 30.0, 0.0)];
+const ITEMS: [Camera; 2] = [about("near", 19.0, 14.0), about("far", 37.5, 14.0)];
 
 /// A scene, `client/look/scenes/<name>.bin`, and where it is seen from.
 struct Scene {
     name: &'static str,
-    cameras: &'static [Camera; 2],
+    cameras: &'static [Camera],
 }
 
 const DAY: &[Scene] = &[
@@ -110,31 +118,126 @@ impl Sample {
     /// The tour's line (`client/src/look_tour.h`).
     fn line(&self, figures: &Path) -> String {
         let (s, c) = YAW_DEGREES.to_radians().sin_cos();
-        let at = |ahead: f64| (MIDDLE.0 + s * ahead, MIDDLE.1 + c * ahead);
-        let (eye, target) = (at(self.camera.ahead), at(self.camera.centre));
+        let at = |ahead: f64, y: f64| [MIDDLE.0 + s * ahead, y, MIDDLE.1 + c * ahead];
+        let (eye, target, fov) = match self.camera.fixed {
+            Some([ex, ey, ez, tx, ty, tz, fov]) => ([ex, ey, ez], [tx, ty, tz], fov),
+            // 0 leaves the client's own field of view.
+            None => (at(self.camera.ahead, EYE_Y), at(self.camera.centre, TARGET_Y), 0.0),
+        };
         let figures = match self.drawn {
             Drawn::Plain => "-".to_owned(),
             _ => figures.display().to_string(),
         };
         format!(
-            "sample {} {figures} {} {} {:.3} {EYE_Y} {:.3} {:.3} {TARGET_Y} {:.3}",
+            "sample {} {figures} {} {} {:.3} {:.3} {:.3} {:.3} {:.3} {:.3} {fov}",
             self.label(),
             u8::from(self.drawn == Drawn::Full),
             u8::from(self.torch),
-            eye.0,
-            eye.1,
-            target.0,
-            target.1
+            eye[0],
+            eye[1],
+            eye[2],
+            target[0],
+            target[1],
+            target[2]
         )
     }
 }
 
 /// One server and one client: a content set, with the look or without it.
 struct Session {
-    name: &'static str,
+    name: String,
     set: &'static str,
     look: bool,
+    /// The building the world holds as blocks (`core/src/look_walls`), and whether they are drawn plain.
+    walls: Option<(&'static str, bool)>,
     samples: Vec<Sample>,
+}
+
+/// The screen of the blocks' finish (`look-blocks`): the cameras of the study's pictures, turned as their scenes
+/// are (client/look/yard.mjs `squared`), and the place.
+const FARMHOUSE_DAY: &[Scene] = &[
+    Scene {
+        name: "rural-blocks",
+        cameras: &[
+            fixed("near", [55.458, -6.8, 174.577, 53.8, -6.1, 161.384, 46.0]),
+            fixed("warm", [54.398, -6.1, 186.268, 58.989, -4.9, 159.587, 37.0]),
+        ],
+    },
+    Scene { name: "place", cameras: &YARD },
+];
+const FARMHOUSE_NIGHT: &[Scene] = &[Scene {
+    name: "rural-night-blocks",
+    cameras: &[fixed("night", [55.365, -6.5, 182.387, 57.533, -5.5, 159.223, 38.0])],
+}];
+const GARAGE_DAY: &[Scene] = &[Scene {
+    name: "utility-blocks",
+    cameras: &[fixed("near", [53.634, -6.7, 175.524, 54.845, -5.7, 158.603, 46.0])],
+}];
+const ROUNDS: u32 = 5;
+
+/// Plain and finish in turn, `ROUNDS` times over, so that both see the machine's states alike.
+fn blocks_sessions() -> Vec<Session> {
+    let groups = [
+        ("farmhouse-day", "look-day", "farmhouse", FARMHOUSE_DAY),
+        ("garage-day", "look-day", "garage", GARAGE_DAY),
+        ("farmhouse-night", "look-tour-night", "farmhouse", FARMHOUSE_NIGHT),
+    ];
+    let mut all = Vec::new();
+    for round in 1..=ROUNDS {
+        for (group, set, building, scenes) in groups {
+            for plain in [true, false] {
+                let samples = scenes
+                    .iter()
+                    .flat_map(|scene| {
+                        scene.cameras.iter().map(|&camera| Sample {
+                            drawn: Drawn::Full,
+                            scene: scene.name,
+                            camera,
+                            torch: true,
+                            night: set != "look-day",
+                        })
+                    })
+                    .collect();
+                let name = format!("r{round}-{group}-{}", if plain { "plain" } else { "finish" });
+                all.push(Session { name, set, look: true, walls: Some((building, plain)), samples });
+            }
+        }
+    }
+    all
+}
+
+/// Each view's p99 of terrain and of the whole frame, run by run, plain beside finish, and their medians.
+fn blocks_table(sessions: &[Session], logs: &[String]) -> String {
+    let mut text = String::from("look-blocks: GPU p99, ms, run by run, then the median\n");
+    let mut views: Vec<String> = Vec::new();
+    for sample in sessions.iter().flat_map(|session| &session.samples) {
+        let view = sample.view();
+        if !views.contains(&view) {
+            views.push(view);
+        }
+    }
+    for view in views {
+        for (span, frame) in [("terrain", false), ("frame", true)] {
+            for plain in [true, false] {
+                let mut runs: Vec<f64> = sessions
+                    .iter()
+                    .zip(logs)
+                    .filter(|(session, _)| session.walls.is_some_and(|(_, is)| is == plain))
+                    .filter_map(|(_, log)| taken(log, &format!("full-{view}")))
+                    .map(|got| if frame { got.frame.1 } else { got.terrain.1 } / 1000.0)
+                    .collect();
+                let each = runs.iter().fold(String::new(), |mut each, ms| {
+                    let _ = write!(each, " {ms:5.2}");
+                    each
+                });
+                runs.sort_by(f64::total_cmp);
+                let median = runs.get(runs.len() / 2).map_or_else(|| "none".to_owned(), |ms| format!("{ms:.2}"));
+                let drawn = if plain { "plain " } else { "finish" };
+                let _ = writeln!(text, "{view:28} {span:7} {drawn}{each} | {median}");
+            }
+        }
+    }
+    text
 }
 
 fn sessions() -> Vec<Session> {
@@ -157,8 +260,8 @@ fn sessions() -> Vec<Session> {
                 }
             }
         }
-        all.push(Session { name: names[0], set, look: false, samples: plain });
-        all.push(Session { name: names[1], set, look: true, samples: look });
+        all.push(Session { name: names[0].to_owned(), set, look: false, walls: None, samples: plain });
+        all.push(Session { name: names[1].to_owned(), set, look: true, walls: None, samples: look });
     }
     all
 }
@@ -234,7 +337,7 @@ fn taken(log: &str, label: &str) -> Option<Taken> {
 /// What a session's client must have said for its figures to be believed; `draws` are the draws of each
 /// full sample's figures.
 fn gates(session: &Session, log: &str, timed: u32, draws: &dyn Fn(&str) -> u32) -> Result<(), String> {
-    let name = session.name;
+    let name = &session.name;
     let settled = log.lines().any(|line| line == "look: facets settled");
     if session.look != settled {
         return Err(format!("{name}: the look was {} on", if settled { "" } else { "not" }));
@@ -336,8 +439,8 @@ fn preflight(entry: runs::Run, root: &Path, layout: &Layout, sessions: &[Session
         Err(_) => FRAMES,
     };
     let scenes = root.join("client/look/scenes");
-    for scene in DAY.iter().chain(NIGHT) {
-        placed(&scenes.join(format!("{}.bin", scene.name))).map_err(Exit::fail)?;
+    for sample in sessions.iter().flat_map(|session| &session.samples) {
+        placed(&scenes.join(format!("{}.bin", sample.scene))).map_err(Exit::fail)?;
     }
     let contents =
         sessions.iter().map(|session| layout.content_dir(session.set)).collect::<Result<_, _>>().map_err(Exit::fail)?;
@@ -373,6 +476,9 @@ fn run_session(
         return shot;
     }
     let server_log = log.with_extension("server.log");
+    // The world holds the walls as the server generates it; the client meshes them, plain or with their finish.
+    let building = session.walls.map(|(building, _)| ("MORK_LOOK_WALLS", building));
+    let server_env: Vec<(&str, &str)> = [Some(CLEARING), building].into_iter().flatten().collect();
     let server = match Server::start_with(
         layout,
         &ServerOptions {
@@ -385,7 +491,7 @@ fn run_session(
             guard: SERVER_GUARD,
             extra_args: &[],
         },
-        &[CLEARING],
+        &server_env,
     ) {
         Ok(server) => server,
         Err(err) => {
@@ -394,9 +500,18 @@ fn run_session(
         }
     };
     let png = log.with_extension("png").to_string_lossy().into_owned();
-    let (tour, shots) = (tour.to_string_lossy().into_owned(), paths.shots.to_string_lossy().into_owned());
+    // The samples' labels repeat from one session of the blocks to the next, so each keeps its pictures apart.
+    let shots = session.walls.map_or_else(|| paths.shots.clone(), |_| paths.shots.join(&session.name));
+    if let Err(err) = fs::create_dir_all(&shots) {
+        report_err(err.into(), &mut shot.status, failure);
+        server.stop();
+        return shot;
+    }
+    let (tour, shots) = (tour.to_string_lossy().into_owned(), shots.to_string_lossy().into_owned());
     let env = [
         (CLEARING.0, Some(CLEARING.1)),
+        ("MORK_LOOK_WALLS", building.map(|(_, name)| name)),
+        ("MORK_LOOK_PLAIN", session.walls.and_then(|(_, plain)| plain.then_some("1"))),
         ("MORK_LOOK", session.look.then_some(ready.parts.as_str())),
         ("MORK_LOOK_FIGURES", None),
         ("MORK_LOOK_FIELD", None),
@@ -459,7 +574,8 @@ fn run_supervised(entry: runs::Run, out: &mut dyn Write) -> Done {
     let root = crate::root()?;
     let layout = Layout::from_env().map_err(Exit::fail)?;
     let name = entry.name;
-    let sessions = sessions();
+    let blocks = entry.how == runs::How::LookBlocks;
+    let sessions = if blocks { blocks_sessions() } else { sessions() };
     let stamp = layout.run_dir.join(format!("{name}.stamp"));
     let paths = Paths {
         shots: layout.run_dir.join(format!("{name}-shots")),
@@ -502,7 +618,8 @@ fn run_supervised(entry: runs::Run, out: &mut dyn Write) -> Done {
         )?;
         failure.tell();
         let logs: Vec<String> = paths.logs.iter().map(|log| fs::read_to_string(log).unwrap_or_default()).collect();
-        out.write_all(table(&sessions, &logs).as_bytes())?;
+        let tabled = if blocks { blocks_table(&sessions, &logs) } else { table(&sessions, &logs) };
+        out.write_all(tabled.as_bytes())?;
         if shot.status != 0 {
             let said = logs.iter().rfind(|log| !log.is_empty()).map(|log| log.trim_end().to_owned());
             return Err(Exit { status: shot.status, said });
@@ -553,7 +670,8 @@ mod tests {
                 triangles * 3
             )
         };
-        let session = Session { name: "day-look", set: "look-day", look: true, samples: vec![sample] };
+        let session =
+            Session { name: "day-look".to_owned(), set: "look-day", look: true, walls: None, samples: vec![sample] };
         assert_eq!(gates(&session, &line(20, 100), 240, &|_| 20), Ok(()));
         let empty = gates(&session, &line(0, 0), 240, &|_| 20).unwrap_err();
         assert!(empty.contains("0 figures drawn of 20"), "{empty}");
