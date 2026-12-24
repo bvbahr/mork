@@ -9,6 +9,7 @@
     reason = "made-up grounds and starts a few metres wide"
 )]
 
+use super::pairs::shortest_try;
 use super::patches::{CALM, Patch, ROUGH, Store};
 use super::tests::{Rng, ground_of, scale, seed};
 use super::*;
@@ -607,7 +608,7 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
             let lands = !state.grounded && next.grounded;
             state = next;
             if dx.hypot(dz) < habitus.walk_speed / 300.0 {
-                let mut facets = touching(&mut world.cells, &ground, &habitus, &state, 2);
+                let mut facets = touching(&mut world.cells, &ground, &habitus, &state, shortest_try(1));
                 facets.extend(ends.0);
                 slow.push(Slow { state, facets, lands });
             } else {

@@ -25,6 +25,9 @@
 //!   in where none does. The box is smaller than the body by a grid step on every side, goes over a grid of 1/64 m,
 //!   drops to the floor at every place, rises to the next by no more than the limit's slope allows, and is asked with
 //!   the ground's overlap and not with the step, so that the step's own faults do not hide a way.
+//! - **In doubt:** the box can miss a way, as it may drop into a slot that the body spans, and a body crosses a narrow
+//!   lip within one part that the box may not rise over. So the other step is asked at the same 16 headings from where
+//!   a body shut in ends, and an end that it gets away from is told as in doubt, counted by itself and looked at.
 
 #![allow(clippy::cast_precision_loss, reason = "places on a patch a few tens of metres wide")]
 
@@ -54,6 +57,13 @@ const LED: i32 = 3 * METRE;
 /// Into how many of the shortest length a climb tries its first one goes, today's step and the step's.
 const SHORTEST: [i64; 2] = [8, 8];
 
+/// The shortest length a climb tries, today's step's at 0 and the step's at 1: a part of 1/16 m rise along the limit's
+/// slope, as its first try, in as many. A climb may stop that far before what refuses it.
+pub(super) fn shortest_try(step: usize) -> i32 {
+    let first = (i64::from(PART) << 16) / LIMIT.tangent();
+    i32::try_from(first / SHORTEST[step]).expect("under a part")
+}
+
 /// Today's step, or the step as it stands.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum By {
@@ -79,6 +89,7 @@ struct Row {
     walled: [u32; 2],
     not_beside: [u32; 2],
     shut_in: [u32; 2],
+    in_doubt: [u32; 2],
     held_fast: [u32; 2],
 }
 
@@ -98,6 +109,7 @@ impl Row {
         both(&mut self.walled, other.walled);
         both(&mut self.not_beside, other.not_beside);
         both(&mut self.shut_in, other.shut_in);
+        both(&mut self.in_doubt, other.in_doubt);
         both(&mut self.held_fast, other.held_fast);
     }
 
@@ -106,7 +118,7 @@ impl Row {
             "{} walks, {} apart; way {:.0} / {:.0} m, half a metre or more further {}, behind {}; held up {:?}, only \
              in the step's {}; stops {:?}, lasting {:?}; for good where the other gets on {:?}, of those before a cube \
              or cut alone {:?}, before neither that nor a steep facet {:?}; of every lasting stop no heading leads away \
-             from, shut in {:?}, held fast {:?}",
+             from, shut in {:?}, in doubt {:?}, held fast {:?}",
             self.walks,
             self.apart,
             self.way[0],
@@ -121,6 +133,7 @@ impl Row {
             self.walled,
             self.not_beside,
             self.shut_in,
+            self.in_doubt,
             self.held_fast,
         )
     }
@@ -285,12 +298,20 @@ impl Course<'_> {
             let whose = if by == By::Today { "today's" } else { "the step's" };
             if !self.led_away(by, &end, input) {
                 let out = self.box_gets_out(&end);
+                let in_doubt = !out && self.led_away(other, &end, input);
                 row.held_fast[v] += u32::from(out);
-                row.shut_in[v] += u32::from(!out);
+                row.in_doubt[v] += u32::from(in_doubt);
+                row.shut_in[v] += u32::from(!(out || in_doubt));
                 println!(
                     "  {}, {whose}: {name}: from {:?} {:?} yaw {} to {:?} {:?}; for good where the other gets on \
                      {for_good}",
-                    if out { "held fast" } else { "shut in" },
+                    if out {
+                        "held fast"
+                    } else if in_doubt {
+                        "in doubt"
+                    } else {
+                        "shut in"
+                    },
                     there.position.chunk,
                     there.position.offset,
                     input.yaw,
@@ -302,9 +323,7 @@ impl Course<'_> {
                 continue;
             }
             row.for_good[v] += 1;
-            // A part of 1/16 m rise along the limit's slope, as a climb's first try.
-            let first = (i64::from(PART) << 16) / LIMIT.tangent();
-            let near = i32::try_from(first / SHORTEST[v]).expect("under a part");
+            let near = shortest_try(v);
             let beside = touching(&mut self.cells, self.ground, &self.habitus, &end, near)
                 .into_iter()
                 .any(|grows| !LIMIT.holds(grows));
