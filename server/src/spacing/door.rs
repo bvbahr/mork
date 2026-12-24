@@ -11,8 +11,9 @@ const OPENING_REACH_M: f32 = 1.0;
 
 /// Whether the walker in `state` is stopped along an axis it wishes to go, by a wall that has, within reach along it,
 /// an opening one lane wide that the body fits: room for one body and not for two abreast, as deep as the body is
-/// long, and with a free way to it along the wall. At most some 1,100 voxels are read for a body of 0.7 m across and
-/// 1.8 m high, and for a wall with no opening under 100.
+/// long, and with a free way to it along the wall. At most 1,530 voxels are read for a body of 0.7 m across and
+/// 1.8 m high: on each of two axes 30 for the wall's face, and for each of 7 openings 10 for its sides, 20 through
+/// it and 75 for the way to it.
 pub(crate) fn at_a_door(habitus: &MorkHabitus, state: &ActorState, wish: MoveInput, solids: &impl Solids) -> bool {
     let [wish_x, wish_z] = wish_direction(wish);
     [(0, 2, wish_x), (2, 0, wish_z)].into_iter().any(|(axis, along, wish)| {
