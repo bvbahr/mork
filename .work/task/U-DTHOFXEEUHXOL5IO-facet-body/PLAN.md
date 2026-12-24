@@ -110,7 +110,7 @@ The first set of choices was reviewed as not sound, and seven of the eight tests
 
 - *Each constructed case* that today's step passes: the mended step passes it too, turned to all four sides. A case that only fails to show its fault is made sharper and not left out.
 - *Bearing:* a body called borne by a face it would not run into if it slid. The rule for what bears does not change, so on the patches' own places the new question and today's differ only where both are within the rounding of the limit; every other place where they differ is looked at and explained.
-- *A stop for good:* any walk that stands where today's step, from that very place and with the same input, gets on within both bounds of section 4. This is asked of every place where a walk of the trial comes to stand, and none may be left.
+- *A stop for good:* any walk that stands where today's step, from that very place and with the same input, gets on within both bounds of section 4. This is asked of every place where a walk of the trial comes to stand, and none may be left. (Missed, and changed knowing it: step 3b.)
 - *A box that does not fit:* a place on the way between where two parts end at which no box of the body's full height is clear, going up or down.
 - *Shorter walks,* compared in pairs by the way made good along the heading up to one tick: each that is half a metre or more behind and each that only the new step holds up is followed from the first tick in which the two part, with the choices switched on one at a time, and the choice that does it is named. One place lost for good with no rule of the design that says so, or one on calm ground with no steep piece at it, and the set is not recommended.
 - *A short body:* any height content allows whose feet get less high in one move than main's step lifts them.
@@ -125,7 +125,13 @@ The first set of choices was reviewed as not sound, and seven of the eight tests
 
 The trial is `U-DTHOFXEEUHXOL5IO-cost-trial-2.diff` in `/scratch/agent1/mork/facet-body/`: the mended step is `facets/mend.rs`, the review's cases are `facets/review_tests.rs`. The tests are taken over. The step is there to compare counts and moves with, as it carries its rules behind switches.
 
-**One of the marks above is missed, and the parent decides before anything is built.** A walk that stands for good where today's step gets on: on the six seeds the rules were made on none is left, on six fresh ones ten of 19,200 are, where today's step has 25 such places of its own. Each has a facet past the limit at it. "None may be left" is more than today's step keeps to, and no rule tried brings it to none. Either the mark becomes "no more such places than today's step has, on seeds the rules were not made on, and each beside a facet past the limit", or the set is not built.
+**One of the marks above was missed, and it is changed knowing the result** (the parent, 2026-12-24). A walk that stands for good where today's step gets on: on the six seeds the rules were made on none is left, on six fresh ones ten of 19,200 are, where today's step has 25 such places of its own. "None may be left" asked for more than today's step keeps to, and only a memory of earlier ticks in the state, the wire and the save would reach it. That costs more than a body that stands before ground it may not climb. As the new mark was written after those seeds were seen, they prove nothing for it. The built step is held to it on six more, 37, 41, 43, 53, 59 and 61, which nobody runs before all three commits are in:
+
+- *No more such places than today's step has,* on the six together.
+- *Each beside a facet past the limit.* One on ground without such a facet stops step 3b.
+- *None holds a body fast:* from each, a walk straight back and one to at least one side get half a metre away within a second. A body that stands and cannot be turned away is stuck, which criterion 1 forbids. One such place stops step 3b, whoever's step has it.
+
+No rule is tuned on what these seeds show. If they miss, the set goes back to the parent.
 
 Built in this order, each a commit of its own with the bench's counts beside it, so that a wrong one can be told from the others:
 

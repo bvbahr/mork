@@ -41,11 +41,11 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. PLAN.md's step 3b, a cheaper step, was reviewed as not sound and is mended. **Next is the parent's decision on the one mark it misses** (walks that stand for good, PLAN.md, step 3b), then a check of the mends, then the code, then the reference run again. The gully's cap is decided after that run.
+Step 3's run is in, and a player's step is past twice its limit. PLAN.md's step 3b, a cheaper step, was reviewed as not sound and is mended. It misses one mark, walks that stand for good, which the parent changed knowing the result (PLAN.md, step 3b). **Next is an independent check of the mends and of that change,** then the code, then six seeds nobody has run, then the reference run again. The gully's cap is decided after that run.
 
 **Expect the reference run to be over with today's stand-in on all four grounds, and within with none.** A replay on strewn rough ground is then at its limit before any step up is built.
 
-**For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Nobody has felt it, as nothing can be played yet.
+**For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 25 walks of 19,200 with today's step, ten with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 
 **For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
