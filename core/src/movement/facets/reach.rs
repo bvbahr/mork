@@ -193,15 +193,23 @@ impl Reach {
         }
     }
 
+    /// The cells' bounds for asking whether a body with box `body` is borne where it is: the short look and what it
+    /// is turned by lie within the margin, which every tick of every kind has past each face.
+    pub(super) fn looked(body: &Aabb) -> Aabb {
+        Aabb { low: body.low.map(|c| c - MARGIN), high: body.high.map(|c| c + MARGIN) }
+    }
+
     /// Holds a velocity to what the reach is worked out from: a walker on the ground goes at most as fast as it
-    /// walks and falls by one tick's gravity, and off it keeps at most `level_speed` along each axis.
-    pub(super) fn hold(&self, velocity: &mut [f32; 3], grounded: bool) {
+    /// walks, falls by one tick's gravity and rises only by the jump it `jumps`, and off it keeps at most
+    /// `level_speed` along each axis. A rise a state on the ground brings along would take the room of a fall's
+    /// turn in the place of the walk's, which has the apex in it that the jump's question reads.
+    pub(super) fn hold(&self, velocity: &mut [f32; 3], grounded: bool, jumps: bool) {
         let habitus = &self.habitus;
         let across = if grounded { habitus.walk_speed } else { level_speed(habitus) };
         for axis in [0, 2] {
             velocity[axis] = velocity[axis].clamp(-across, across);
         }
-        velocity[1] = velocity[1].min(fastest_up(habitus));
+        velocity[1] = velocity[1].min(if grounded && !jumps { 0.0 } else { fastest_up(habitus) });
         if grounded {
             velocity[1] = velocity[1].max(-(habitus.gravity * self.dt).min(habitus.terminal_speed));
         }

@@ -146,6 +146,60 @@ fn a_kind_that_cannot_walk_on_facets_is_refused_by_name() {
     }
 }
 
+/// Whole cubes from `low` to under `high`, in voxels, set into `ground`.
+fn cubes(ground: &mut Store, low: [i32; 3], high: [i32; 3]) {
+    for x in low[0]..high[0] {
+        for y in low[1]..high[1] {
+            for z in low[2]..high[2] {
+                ground.set_mark([x, y, z], Some(Mark::Whole));
+            }
+        }
+    }
+}
+
+/// A saved mob can be on the ground with a speed upward.
+#[test]
+fn a_state_on_the_ground_brings_no_rise_to_read_past_its_room_with() {
+    // A floor at 0.375 m, a cube ahead that ends at 0.5 m, and a roof at 3 m.
+    let mut ground = ground_of([-1; 3], [1; 3], |[_, y, _]| 0.75 - y);
+    cubes(&mut ground, [4, 0, -8], [8, 1, 8]);
+    cubes(&mut ground, [-8, 6, -8], [8, 7, 8]);
+    let habitus = kind("zombie_1");
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Box::new(Cells::new(LIMIT));
+    let still = ActorState {
+        position: position([2.0 - habitus.radius - 0.01, 0.375, 1.0]),
+        grounded: true,
+        ..ActorState::default()
+    };
+    let saved = ActorState { velocity: [0.0, 1.1, 0.0], ..still };
+    let input = MoveInput { forward: 127, yaw: 16_384, ..MoveInput::neutral() };
+    let asked = jump_clears(&mut cells, &reach, &saved, input, &ground, &mut ());
+    assert!(asked, "the cube is jumped");
+    let jumps = MoveInput { jump: true, ..input };
+    let apart = step(&mut cells, &reach, &saved, jumps, &ground, &mut ());
+    let shared = step_jumping(&mut cells, &reach, &saved, input, &ground, &mut ());
+    assert_eq!(shared, apart);
+    assert_eq!(
+        step(&mut cells, &reach, &saved, input, &ground, &mut ()),
+        step(&mut cells, &reach, &still, input, &ground, &mut ()),
+        "without a jump"
+    );
+    assert_eq!(cells.outside(), 0, "read past the reach");
+}
+
+/// At a fast rate and a slow fall, the look under a promoted body is longer than anything its ticks do.
+#[test]
+fn a_kind_let_through_is_promoted_within_its_reach() {
+    let habitus = MorkHabitus { step_height: 0.0, terminal_speed: 1.0, ..kind("zombie_1") };
+    let reach = walks_on_facets("mork.test:slow_faller", &habitus, 1000, LIMIT).expect("let through");
+    let ground: Store = ground_of([-1; 3], [1; 3], |[_, y, _]| -y);
+    let mut cells = Box::new(Cells::new(LIMIT));
+    assert!(rests_on(&mut cells, &reach, &position([1.0, 0.0, 1.0]), &ground));
+    assert!(!rests_on(&mut cells, &reach, &position([1.0, 0.5, 1.0]), &ground));
+    assert_eq!(cells.outside(), 0, "read past the reach");
+}
+
 /// The sweeps a step made.
 #[derive(Default)]
 struct Sweeps(u32);

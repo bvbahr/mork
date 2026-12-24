@@ -687,7 +687,7 @@ impl Aim {
     fn of(reach: &Reach, state: &ActorState, input: MoveInput) -> Self {
         let (habitus, dt) = (&reach.habitus, reach.dt);
         let mut velocity = walking(habitus, dt, state, input);
-        reach.hold(&mut velocity, state.grounded);
+        reach.hold(&mut velocity, state.grounded, input.jump);
         let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
         let way = [units(velocity[0], dt), units(velocity[2], dt)];
         Self { body, velocity, way, rise: units(velocity[1], dt) }
@@ -712,8 +712,7 @@ fn stays(state: &ActorState, input: MoveInput) -> ActorState {
 pub fn rests_on(cells: &mut Cells, reach: &Reach, position: &MorkPosition, ground: &impl Ground) -> bool {
     let habitus = &reach.habitus;
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
-    let looked = Tick { way: [0; 2], rise: -PROBE, grounded: false, apex: 0 };
-    gather(cells, ground, position.chunk, reach.bounds(&body, looked)) && Walker::new(cells, &mut (), body).borne()
+    gather(cells, ground, position.chunk, Reach::looked(&body)) && Walker::new(cells, &mut (), body).borne()
 }
 
 /// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
