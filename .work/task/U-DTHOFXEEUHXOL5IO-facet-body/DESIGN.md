@@ -387,7 +387,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 2 | facets of 45° and 55° in turn, walked from below and slid over from above | an average over the leg |
 | 2 | off a cliff: grounded until the last corner leaves; a leg of 1 m off a cube ends in the air | following the ground without a bound |
 | 2 | a gap one unit wider and one narrower than the box | a skin left in |
-| 2 | the full diagonal and one axis at the least speed the step offers, at the fastest tick, walking. Content is not held to it yet (PLAN.md, step 3) | a least speed of one unit a tick and not √2 |
+| 2 | the full diagonal and one axis at the least speed the step offers, at the fastest tick, walking. `walks_on_facets` holds a kind's content to it; loading does not call it yet | a least speed of one unit a tick and not √2 |
 | 3 | nothing is read outside the declared box, over every mode, a speed brought along, the jump's question, and a fall at 64 m/s onto 51° at a chunk's edge; the ground counts | sideways by walking speed alone; a flag read that is not counted |
 | 4 | one block, two blocks, in twelve heights over the ground, four sides, both patches, player and all mobs; success is standing on that cube | a step by height |
 | 4 | no lift of any kind goes from the ground or below onto a second block, over every run of the tables | a slope lift that is not asked its levels |
