@@ -706,10 +706,10 @@ impl Actors {
         self.remotes.as_ref().map_or(0.0, Remotes::own_step_lag)
     }
 
-    /// The world held around the others is that of the replica's `ground_epoch` (`Remotes::ground_at`).
-    pub fn ground_at(&mut self, epoch: u64) {
+    /// Blocks have been put down in the world held as often as the replica's `placed_epoch` says (`Remotes::placed_at`).
+    pub fn placed_at(&mut self, epoch: u64) {
         if let Some(remotes) = &mut self.remotes {
-            remotes.ground_at(epoch);
+            remotes.placed_at(epoch);
         }
     }
 

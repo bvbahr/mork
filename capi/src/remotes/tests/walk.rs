@@ -653,7 +653,7 @@ fn built_before(id: u16, dt: f32, told: f32, frames: u32, behind: Option<f32>, b
             remotes.follow(rigs, table, &[wire(behind)], 5, OWN, Some(&open));
             at = frame(&mut remotes, table, &open);
         }
-        remotes.ground_at(1);
+        remotes.placed_at(1);
         out = [at, at, at, at];
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a second of frames
         for _ in 0..(1.0 / dt) as u32 {

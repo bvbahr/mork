@@ -1,16 +1,17 @@
 //! The players as the client draws them, its own among them: the server's last word on each, and
 //! the actor in the table that shows it. The server tells of an actor at tick rate; between its
-//! words the actor carries on at the velocity it was last told until the next turn of the floor is due, and through
-//! the frame that begins before then, as that word comes no sooner than a frame does; there it stops. What a word corrects is closed on the way, over that time for an actor told in turn, so that a step of the
-//! server is never seen as a jump. Its last build is anchored alike: each word says how many ticks ago it took effect,
-//! and the table plays it on from there by frame time until the next word.
+//! words the actor carries on at the velocity it was last told until the next turn of the floor is due, and
+//! through the frame that begins before then, as that word comes no sooner than a frame does; there it stops.
+//! What a word corrects is closed on the way, over that time for an actor told in turn, so that a step of the
+//! server is never seen as a jump. Its last build is anchored alike: each word says how many ticks ago it took
+//! effect, and the table plays it on from there by frame time until the next word.
 //!
 //! The way an actor walks on is asked of the ground the client holds, a part at a time as the carry comes to it
-//! (`Carry`): a wall stops it, a step is walked up and past an edge it falls. Ground is built right before a walker,
-//! so what was walked ahead of its body is looked at again when the ground held changes. One told in the air on foot takes its
-//! height from where its word, falling through that ground, has it (`carry_fallen`), or a word told just above the
-//! ground would draw it under it until the next. The body itself is where the easing has it, and is held by the
-//! ground only on its way down onto it (`come_down`).
+//! (`Carry`): a wall stops it, a step is walked up and past an edge it falls. Ground is built right before a
+//! walker, so what was walked ahead of its body is looked at again when a block is put down. One told in the air
+//! on foot takes its height from where its word, falling through that ground, has it (`carry_fallen`), or a word
+//! told just above the ground would draw it under it until the next. The body itself is where the easing has it,
+//! and is held by the ground only on its way down onto it (`come_down`).
 //!
 //! The player's own actor is told alike, but for two things. Its build plays from its first
 //! judgement (`start_own_action`), so the server's word on it is not heard, which would play it
@@ -517,9 +518,9 @@ pub struct Remotes<'a> {
     heard: ActorsHeader,
     /// Sequence number of the own build currently swinging while awaiting its server outcome.
     own_build: Option<u32>,
-    /// The replica's `ground_epoch` when last told, and whether it has moved since the last `advance`.
-    ground_epoch: u64,
-    ground_changed: bool,
+    /// The replica's `placed_epoch` when last told, and whether it has moved since the last `advance`.
+    placed_epoch: u64,
+    placed: bool,
 }
 
 impl<'a> Remotes<'a> {
@@ -545,8 +546,8 @@ impl<'a> Remotes<'a> {
             expecting: 0,
             heard: ActorsHeader::default(),
             own_build: None,
-            ground_epoch: 0,
-            ground_changed: false,
+            placed_epoch: 0,
+            placed: false,
         })
     }
 
@@ -890,10 +891,10 @@ impl<'a> Remotes<'a> {
         }
     }
 
-    /// The ground held is that of `epoch`. When it has changed, what has been walked ahead of the bodies is looked at
-    /// again in the next frame.
-    pub fn ground_at(&mut self, epoch: u64) {
-        self.ground_changed |= std::mem::replace(&mut self.ground_epoch, epoch) != epoch;
+    /// Blocks have been put down as often as `epoch` says. When that has moved, what has been walked ahead of the bodies
+    /// is looked at again in the next frame. A block that goes leaves at most two ticks of the way out of date.
+    pub fn placed_at(&mut self, epoch: u64) {
+        self.placed |= std::mem::replace(&mut self.placed_epoch, epoch) != epoch;
     }
 
     /// How long a silent actor is carried on at its last velocity: until its next turn of the floor is due. Past that
@@ -925,7 +926,7 @@ impl<'a> Remotes<'a> {
         from_its_eyes: bool,
         terrain: Option<&S>,
     ) {
-        let ground_changed = std::mem::take(&mut self.ground_changed);
+        let placed = std::mem::take(&mut self.placed);
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         let carry_seconds = self.carry_seconds();
         let tick = self.tick_length();
@@ -954,7 +955,7 @@ impl<'a> Remotes<'a> {
             let early = (f32::from(remote.id % ASKING_MOMENTS) + 0.5) / f32::from(ASKING_MOMENTS) * tick;
             // None is asked early past the carry's end, which only a frame across it goes beyond.
             let asked = (remote.age + early).min(carry_seconds.max(remote.age));
-            if ground_changed
+            if placed
                 && let Some(ground) = ground
                 && let Ok(body) = table.position_of(remote.handle)
             {

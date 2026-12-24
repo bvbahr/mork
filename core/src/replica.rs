@@ -63,6 +63,7 @@ use crate::session::{
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
 use crate::workers::Pool;
+use crate::world::block::AIR;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
@@ -913,8 +914,9 @@ pub struct Replica {
     /// frame drawn while `settled` holds is the replica's state for as long as it does not move
     /// (D-XDQ52J3CWCCNGQVL), which the never-darker check judges against.
     settle_epoch: u64,
-    /// Raised when the voxels held change, and only then: a chunk's version or refusal taken, or a chunk let go.
-    ground_epoch: u64,
+    /// Raised as `collision` first reads an edit that fills a voxel of a chunk held, and by nothing else: what may
+    /// now stand where an actor was about to go. A chunk that arrives or is repaired whole raises nothing.
+    placed_epoch: u64,
     stats: MorkWorldStats,
     /// The section being heard.
     staged: Staged,
@@ -980,7 +982,7 @@ impl Replica {
             drawn_observer: shown::DrawnObserver::default(),
             lights: lights::Lights::default(),
             settle_epoch: 0,
-            ground_epoch: 0,
+            placed_epoch: 0,
             stats: MorkWorldStats::default(),
             staged: Staged::Nothing,
             edits_shown,
@@ -1159,7 +1161,6 @@ impl Replica {
         self.stats.chunks_wanted -= 1;
         self.stats.chunks_let_go += 1;
         self.unsettle();
-        self.ground_epoch += 1;
         self.light_chunk_changed(pos);
         Ok(())
     }
@@ -1431,9 +1432,9 @@ impl Replica {
             && self.shown_meshes == 0
     }
 
-    /// Differs when the voxels held may have changed since it was last read.
-    pub fn ground_epoch(&self) -> u64 {
-        self.ground_epoch
+    /// Differs when a block has been put down since it was last read, in what `collision` reads.
+    pub fn placed_epoch(&self) -> u64 {
+        self.placed_epoch
     }
 
     pub fn settle_epoch(&self) -> u64 {
@@ -1838,6 +1839,7 @@ impl Replica {
         let first = section.last - (u32::from(section.count) - 1);
         let head = entry.head();
         let held_version = entry.held_version();
+        let mut filled = false;
         if unseen && known && head.is_none_or(|head| section.last > head) {
             // Ahead of the head by more than one: what is between was missed.
             if head.is_some_and(|head| head + 1 < first) {
@@ -1864,10 +1866,16 @@ impl Replica {
                     self.stats.edit_pool_full += (edits.len() - at) as u64;
                     break;
                 }
+                filled |= voxel.block() != AIR;
             }
         }
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
+        }
+        // A section queued is the server's newest word, so `collision` reads it from here on where the chunk is current:
+        // one that is not waits to be repaired whole.
+        if filled && entry.is_current() {
+            self.placed_epoch += 1;
         }
         if known {
             self.keep_unqueued(index, section, edits);
@@ -2202,7 +2210,6 @@ impl Replica {
     /// The resident chunk or refusal at `index` changed: invalidate actor lights and beam cones
     /// that read `entry.resident`, then mark it and each neighbour held next to it due a new mesh.
     fn touch(&mut self, index: usize) {
-        self.ground_epoch += 1;
         self.light_chunk_changed(self.tables.entries[index].pos);
         self.touch_meshes(index);
     }
@@ -3530,6 +3537,38 @@ pub(crate) mod tests {
         assert_eq!((replica.heard(at), replica.voxel(at)), (None, Some(voxel)), "the chunk held has it");
         assert_eq!(replica.voxel(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn only_a_block_put_down_is_counted_as_one() {
+        use crate::world::block::AIR;
+
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let untouched = ChunkState { version: 0, hash: hash(&blocks) };
+        replica.want(ORIGIN).expect("room");
+        let placed = replica.placed_epoch();
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        assert_eq!(replica.placed_epoch(), placed, "a chunk that arrives");
+
+        let mut edit = |replica: &mut Replica, version, block| {
+            blocks[0] = bare(block);
+            let hash = hash(&blocks);
+            replica.hear_edit(EditEvent { pos: ORIGIN, version, index: 0, voxel: blocks[0], hash });
+        };
+        edit(&mut replica, 1, AIR);
+        assert_eq!(replica.placed_epoch(), placed, "a block that goes");
+        edit(&mut replica, 2, 1);
+        assert_eq!(replica.placed_epoch(), placed + 1, "a block put down, read before its job is done");
+        advance_until(&mut replica, "the edits to be held", |replica| replica.stats().edits_applied == 2);
+        assert_eq!(replica.placed_epoch(), placed + 1, "building it in adds nothing");
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -9084,7 +9123,6 @@ pub(crate) mod tests {
         let z_block = bare(if origin_blocks[z.index()].block() == stone { AIR } else { stone });
         origin_blocks[z.index()] = z_block;
         let v1_hash = hash(&origin_blocks);
-        let ground = replica.ground_epoch();
         replica.hear_edit(EditEvent {
             pos: ORIGIN,
             version: 1,
@@ -9095,7 +9133,6 @@ pub(crate) mod tests {
         advance_until(&mut replica, "resident edit to V=1 applied", |r| {
             r.chunk(ORIGIN).is_some_and(|c| c.state.version == 1)
         });
-        assert_ne!(replica.ground_epoch(), ground, "an edit changes the ground held");
 
         // Next pump's sync_overlays sees resident_version (0) != 1 and rebuilds the shown slot over V=1.
         replica.begin_overlay_sync();
