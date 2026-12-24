@@ -2,7 +2,7 @@
 
 Sizes are relative effort, step 2 as 1. Every step merges on its own, leaves the game playable and the demo servers able to show it, and is judged for time only on the reference machine. A step's exactness is proved in its module, against the whole computation it replaces. No step adds a test that starts a server: the gates are phases of the measured world scenario.
 
-Steps 1 to 7 are on main, with 8a to 8d of the reduced tier that step 8 designed. Then the horde's zombie stops routing (the owner, 2026-12-23, D-4CAVBY52XNUR55NB): DESIGN-straight.md is that design, reviewed, and its steps are 10 to 14 here, of which 11 and 13 are on main and 10 is built on task/hunter-states. 4b and 5b, which were for routes, are dropped. Step 9, the last gates, comes after them all.
+Steps 1 to 7 are on main, with 8a to 8d of the reduced tier that step 8 designed. Then the horde's zombie stops routing (the owner, 2026-12-23, D-4CAVBY52XNUR55NB): DESIGN-straight.md is that design, reviewed, and its steps are 10 to 14 here, of which 10, 11 and 13 are on main. 4b and 5b, which were for routes, are dropped. Step 9, the last gates, comes after them all.
 
 ## Steps
 - [x] 1. **A goal's cell is found once, and the report says where the tick went** (0.9). DESIGN.md, 1.
@@ -88,7 +88,7 @@ Steps 1 to 7 are on main, with 8a to 8d of the reduced tier that step 8 designed
   - Tests: on open ground, among edits, in buildings and caves, and across chunk edges, each place overlaps nothing and rests on something by reads that keep nothing; a slit, a cut corner and a wall between two places are not passed; a drop of two voxels ends the way and a ledge of one is climbed, never two in a tick; a kind with a step height of 0 walks; pauses and giving up last the ticks they say in a stretched round; an edit ends a way under it, in the room a climb needs, above a ladder's top, in a column between the box's corners, and under a mob whose last turn was stopped by a wall; falls, turns and touched mobs more than a tick serves wait no longer than a round; thirty times over the reach and back it has one owner each tick; a target that leaves in the middle of a way ends it; a new mob in a slot, and one restored, have no way; a kind too large stands; and `sim.rs#the_same_inputs_give_the_same_actor_states_whatever_the_generation_threads_do` gets a far wanderer, a faller and an edit across a way.
 - [x] 8d. **Edges in the reduced tier** (0.3). DESIGN.md, 7. With 8c, whose tests change with it: a drop ends the way and starts a fall, and ends neither a wander's leg nor a pursuit. The owner, 2026-12-23: "zombies ain't smart->they should autonomously walk over edges and just beam straight towards their pray". So a hunter goes over any edge, and a wanderer's way may lead over one too.
   - Tests: a hunter and a wanderer that step off land where a full step lands them; one stopped by a parapet stands and forgets.
-- [ ] 10. **Where each hunter stands** (0.4). DESIGN-straight.md, step 1. After 7.
+- [x] 10. **Where each hunter stands** (0.4). DESIGN-straight.md, step 1. After 7.
 - [x] 11. **Spacing on its own** (0.4). DESIGN-straight.md, step 2.
 - [ ] 12. **Routes off for zombie_1** (0.9; 1.2 with the door rule). DESIGN-straight.md, step 3. P256 runs on the candidate on the reference machine before it merges, and the owner plays it.
 - [x] 13. **Far hunters slide** (0.4). DESIGN-straight.md, step 4. After 8c and 8d.

@@ -33,9 +33,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, reviewed: it merges now.
-2. task/straight-walk, DESIGN-straight.md's step 3, in work on the one above: the horde's zombie without routes, which the owner plays before it merges.
-The suite takes 151 s of 158 with task/hunter-states in, so the second has 7 s for its tests. The cost of a crowd that slides far away (step 4) is read with the next world scenario.
+1. task/straight-walk, DESIGN-straight.md's step 3, in work: the horde's zombie without routes, which the owner plays before it merges.
+2. DESIGN-straight.md's step 5, then PLAN.md's step 9.
+The suite takes 151 s of 158 without task/straight-walk, so that one has 7 s for its tests. The cost of a crowd that slides far away (step 4) is read with the next world scenario.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
@@ -184,6 +184,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - Straight walking, step 4 on main's code with task/block-in-near-mob in (side commit 1c938db6): check, analysis and the suite (2261) pass, and the counted suite takes 147 s of 158 (performance, others 3.3 %).
 - Step 7 on main's code with steps 4 and task/block-in-near-mob in (side commit 760f0c55): check, analysis and the suite (2268) pass.
 - B-IZCKTFB64LTVZQRD is met by the run at 660ebee5 (20261223T233831Z-scenario-world, performance). hunt32 and hunt128 take 1903 and 2591 of 8000 µs at p99, the report gives each stage's part of them and each hunter's first route (median 2 to 4 ticks, 153 at the longest; every hunter that wanted a route got one, and one at hunt128 never wanted one), and it keeps ticks waited for ground apart from ticks steered without a route. Its question of which positions lose residency falls away: a mob is wanted by its position alone since 4e27c976, both hunts count no mob-tick waiting or unwanted, and one that did wait would walk on in the reduced tier.
+- Straight walking, step 1 on main's code with step 7 in (side commit d731ee09): check, analysis and the suite (2287) pass, and the counted suite takes 151 s of 158 (performance).
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
