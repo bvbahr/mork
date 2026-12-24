@@ -272,12 +272,22 @@ fn run_pass(
     wait_until(&server, started, "the joins' span", |stats| tick_of(stats) >= first_in + JOINED_WITHIN - 1);
     let after = edge(&server, &told);
     wait_until(&server, started, "the queue to empty", |stats| stats.squares_waiting == 0);
-    let end = tick_of(&server.stats());
-    // Until every square handed out by `end` is due, and past.
-    wait_until(&server, started, "the last squares", |stats| tick_of(stats) > end + DUE_AFTER + 2);
+    // The stats can say so from inside the tick that hands out the last one, before it is counted, so this only
+    // says how long to wait: until every square handed out by then is due, and past.
+    let seen = tick_of(&server.stats());
+    wait_until(&server, started, "the last squares", |stats| tick_of(stats) > seen + DUE_AFTER + 2);
     let last = edge(&server, &told);
     let log = server.take_stages().expect("recording");
-    let ticks = log.ticks().iter().copied().filter(|stages| stages.tick <= last.tick).collect();
+    let ticks: Vec<_> = log.ticks().iter().copied().filter(|stages| stages.tick <= last.tick).collect();
+    let end = ticks
+        .iter()
+        .find(|stages| stages.tick >= after.tick && stages.squares.waiting == 0)
+        .expect("the log holds the tick the queue emptied on")
+        .tick;
+    assert!(
+        ticks.last().is_some_and(|stages| stages.tick >= end + DUE_AFTER),
+        "the log ends before the squares of tick {end} are due"
+    );
     let answers = [at_joins.answers, after.answers, last.answers];
     let short = told.shortfalls(last.tick, answers);
     let refused = told.refused.load(Relaxed);

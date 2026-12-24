@@ -251,7 +251,10 @@ pub(super) fn verdicts(number: usize, pass: &Pass, lives: &[Life], corners: &[Co
         (2, "no square takes the worker more than 67 ms", TOOK_AT_MOST, true),
     ] {
         let figure = |taken: TakenSquare| if alone { taken.took } else { taken.done_after };
-        let (life, worst) = taken().max_by_key(|&(_, taken)| figure(taken)).expect("squares were taken");
+        let Some((life, worst)) = taken().max_by_key(|&(_, taken)| figure(taken)) else {
+            say(limit, what, false, "no square was taken in".into());
+            continue;
+        };
         let over = taken().filter(|&(_, taken)| figure(taken) > most).count();
         let [x, z] = life.square;
         say(

@@ -29,8 +29,8 @@ struct Followed {
     answered_at: AtomicU64,
     /// The newest tick the server told of the client's actor, and where it was.
     at: Mutex<Option<(u64, MorkPosition)>>,
-    /// The same for the first tick the flight is measured from, once the speed has built up.
-    from: Mutex<Option<(u64, MorkPosition)>>,
+    /// Where the server last had it up to the tick the flight is measured from, once the speed has built up.
+    from: Mutex<Option<MorkPosition>>,
 }
 
 fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -73,11 +73,17 @@ impl Told {
         })
     }
 
-    /// Each client's speed over the ticks of its flight through `tick`, in metres a second.
+    /// The tick the flight is measured from: a second past its start, in which the speed builds up.
+    fn measured_from(&self) -> u64 {
+        self.move_from.load(Relaxed).saturating_add(u64::from(HZ))
+    }
+
+    /// Each client's speed over the whole flight from there through `tick`, in metres a second.
     pub(super) fn speeds(&self, tick: u64) -> [f64; PLAYERS] {
+        let since = self.measured_from();
         std::array::from_fn(|n| {
             let (from, at) = (*locked(&self.clients[n].from), *locked(&self.clients[n].at));
-            let Some(((since, from), (_, at))) = from.zip(at).filter(|((since, _), _)| *since < tick) else {
+            let Some((from, (_, at))) = from.zip(at).filter(|_| since < tick) else {
                 return 0.0;
             };
             let [x, _, z] = from.to(&at);
@@ -196,13 +202,11 @@ async fn fly(n: usize, mut inputs: test_peers::Writes, session: test_peers::Told
         }
         last = header.tick;
         *locked(&followed.at) = Some((header.tick, own.position));
-        let move_from = told.move_from.load(Relaxed);
-        if header.tick < move_from {
-            continue;
+        if header.tick <= told.measured_from() {
+            *locked(&followed.from) = Some(own.position);
         }
-        // Past the second the speed builds up in.
-        if header.tick >= move_from + u64::from(HZ) {
-            locked(&followed.from).get_or_insert((header.tick, own.position));
+        if header.tick < told.move_from.load(Relaxed) {
+            continue;
         }
         seq += 1;
         let input = Message::Input {
