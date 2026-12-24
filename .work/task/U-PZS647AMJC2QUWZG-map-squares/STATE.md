@@ -38,9 +38,14 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-All six steps of PLAN.md are built, measured and reviewed. The pace is P = 2 and K = 6, and the slice's records have it with its waits. The branch waits for the slice to land, and what builds chunks from the squares goes on top of it.
+All six steps of PLAN.md are built, measured and reviewed. The pace is P = 2 and K = 6. The owner's walk over the map (2026-12-24, slice/faceted-ground, DESIGN-map.md on main) asks for more before this closes:
 
-**Open before this closes, the owner's to say:** the second criterion speaks of the worst square that can be built. What is shown is the worst that a search found, 24 ms. One at the bound might take 185 to 297 ms, worked out from prices, and make the sim wait up to 97 ms once. The words to put to the owner: the slowest square a search finds fits the pace, and one that takes longer makes the sim wait, is counted, and changes nothing in the world.
+- **gentle bends** on every kind of road in flat country, which changes the rule that lays a road's way;
+- **the wider spacing,** 450 to 1050 m and a third more places, with every figure taken anew on fresh seeds;
+- **a worst square that fits.** The owner wants no wait for a slow square, so the second criterion stays as it is written. What is shown today is the worst that a search found, 24 ms; one at the bound is priced at 185 to 297 ms. The bound has to come down until even that one is there in time;
+- floors on whole metres, and what plants need of a square's list.
+
+One design for all of these comes first (shelf, briefs/looks-map-squares-bends-design.md), then its review and a new PLAN.md. The branch lands with the slice, after the first version of bashing.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
