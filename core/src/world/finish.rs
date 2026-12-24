@@ -166,12 +166,13 @@ fn spread(key: &[i32]) -> i32 {
     (hash(key) % (2 * UNIT as u32 + 1)) as i32 - UNIT
 }
 
-/// `spread` of a kind's slide of `amplitude_mm`, rounded to the face's steps: once, in the world's axes, so that
-/// every face at the corner reads the same.
+/// `spread` of a kind's slide of `amplitude_mm`, rounded to the face's steps, and never to one past the
+/// amplitude: once, in the world's axes, so that every face at the corner reads the same.
 fn step(spread: i32, amplitude_mm: u8) -> i8 {
     let micrometres = spread.abs() * i32::from(amplitude_mm);
     let step = i32::from(MAX_SLIDE_MM) * UNIT;
-    let steps = ((micrometres * 3 + step / 2) / step).min(3);
+    let within = i32::from(amplitude_mm) * 3 / i32::from(MAX_SLIDE_MM);
+    let steps = ((micrometres * 3 + step / 2) / step).min(within);
     (steps * spread.signum()) as i8
 }
 

@@ -126,7 +126,8 @@ pub struct MorkFinish {
     pub dirt_colour: [u8; 3],
     /// The share of panels that are soiled, in percent.
     pub dirt_percent: u8,
-    /// How far a corner of the face may slide along the surface.
+    /// How far a corner of the face may slide along the surface: it slides in whole steps of a third of
+    /// `MAX_SLIDE_MM`, never past this.
     pub slide_mm: u8,
 }
 

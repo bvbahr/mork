@@ -329,6 +329,15 @@ fn a_slide_is_packed_as_it_is_given() {
     assert_eq!((quad.block(), quad.size(), quad.level(), quad.is_ladder()), (block, (1, 1), 0, false));
 }
 
+/// The farthest a corner slides is the largest whole step within what its block states, never the nearest one.
+#[test]
+fn a_slide_never_passes_what_its_block_states() {
+    for (stated_mm, steps) in [(0, 0), (15, 0), (23, 0), (24, 1), (40, 1), (47, 2), (70, 3)] {
+        let farthest = (-UNIT..=UNIT).map(|spread| step(spread, stated_mm).unsigned_abs()).max();
+        assert_eq!(farthest, Some(steps), "{stated_mm} mm");
+    }
+}
+
 /// A voxel, a corner of the grid or a chunk in the world.
 type Place = [i32; 3];
 
