@@ -106,6 +106,17 @@ Written before any of the choices was tried or counted. The samples are the benc
 - *The tick before over again:* one answer that differs from a fresh step's by a bit.
 - *What is not worth its code:* a choice that takes nothing off the p99 on any ground once the others are in.
 
+The first set of choices was reviewed as not sound, and six of the review's constructed cases show faults that today's step does not have. Written before that set was mended, and held against the mended one beside all of the above:
+
+- *Each constructed case* that today's step passes: the mended step passes it too, turned to all four sides. A case that only fails to show its fault is made sharper and not left out.
+- *Bearing:* a body called borne by a face it would not run into if it slid. The rule for what bears does not change, so on the patches' own places the new question and today's differ only where both are within the rounding of the limit; every other place where they differ is looked at and explained.
+- *A stop for good:* any walk that stands where today's step, from that very place and with the same input, gets on within both bounds of section 4. This is asked of every place where a walk of the trial comes to stand, and none may be left.
+- *A box that does not fit:* a place on the way between where two parts end at which no box of the body's full height is clear, going up or down.
+- *Shorter walks,* compared in pairs by the way made good along the heading up to one tick: each that is half a metre or more behind and each that only the new step holds up is followed from the first tick in which the two part, with the choices switched on one at a time, and the choice that does it is named. One place lost for good with no rule of the design that says so, or one on calm ground with no steep piece at it, and the set is not recommended.
+- *A short body:* any height content allows whose feet get less high in one move than main's step lifts them.
+- *What rounding adds up to:* more rising parts in a tick than section 4's bound counts.
+- *The counts,* taken with the bench's own percentile: today's step has to give the reference run's figures exactly, or nothing counted beside it stands. Over 15 or 167 µs by the count with no step up in it, on any of the four grounds, and the set has failed.
+
 ## 3b. A cheaper step, and what a raised body meets
 
 **What step 3 came to: over, at twice the step's limit** (STATE.md's evidence). Two things make the tail: asking whether a body is borne, and climbs that try part after part in vain. A trial of what DESIGN.md's table marks "step 3b" brings the count of a step to about a quarter.
