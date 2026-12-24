@@ -9,7 +9,7 @@ Lengths are in metres, or in voxels of half a metre where said. A *land* is one 
 ## In short
 - A square costs **at most 251 000 lands**, with every other kind of work capped too. The old estimate, some 3.7 million, was no bound.
 - The costliest square found costs 32 802, so the bound lies more than seven times over the worst we know.
-- **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. It is every 2, there after 6, if the second run over the named squares holds as the first did.
+- **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. **It is every 2, there after 6:** the slowest squares found hold that on the reference machine.
 - **The pace is a target and no guarantee.** A late square makes the sim wait and changes nothing in the world.
 - The slowest square found takes 24 ms on the reference machine. One at the bound is priced from those found, not measured: 185 to 297 ms.
 
@@ -198,7 +198,7 @@ A square is handed out every P ticks and is there after K = 3P. **One worker mak
 
 - **It has to be 3 and 9 at the slowest.** That leaves 5 ticks for everything else in a join, so 2 and 6 is the aim.
 - **It is a target.** The waits hold while squares are there in time. If n squares that each take S come one after the other, the last is late by n × S − (n − 1) × P − K. One alone is late only past K.
-- **Measured** on the reference machine, in the first run, over the 24 squares with the most lands and the worst of eight other rows: at P = 2 the slowest alone took 23.89 ms of 66.7, the latest was there 24.17 ms of 200 after its hand-out, and none of 160 was late. Every slower pace held too, at the same times. A land took 326 ns under a map of eight countries, 233 under five and 125 under one (medians).
+- **Measured** on the reference machine, over the slowest 32 squares of all the search kept: at P = 2 the slowest alone took 24.12 ms of 66.7, the latest was there 24.22 ms of 200 after its hand-out, and none of 160 was late. Every slower pace held too, at the same times. A first run, over the 24 squares with the most lands and the worst of eight other rows, gave 23.89 and 24.17 ms. A land took 326 ns under a map of eight countries, 233 under five and 125 under one (medians).
 - **Worked out from prices, not measured:** a square at the bound takes 297 ms by the prices, and 185 ms crudely. At P = 2 one such square would make the sim wait 97 ms by the first and not at all by the second, and 32 in a row 7.2 s and 3.6 s. We know of no such square, let alone 32.
   - The prices are rough. The fit gives nodes shaped, reserve tests and third places a price of nought, which they cannot have, so other kinds carry their time. It is off by 0.8 ms (root mean square) over the kept squares, and by up to 4.8.
 - The table of squares stays at 1059, since K/P stays 3. Mobs' squares come five times sooner than at 10.
