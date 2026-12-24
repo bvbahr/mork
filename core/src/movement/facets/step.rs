@@ -374,7 +374,8 @@ impl<W: Watch> Walker<'_, W> {
     }
 
     /// The two legs of a walk, and where a facet that stands across both stops them, what is left of them along its
-    /// level line. `velocity` loses what was stopped. Says whether the body came off what bears it.
+    /// level line. `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a
+    /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it.
     fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> bool {
         let mut loose = false;
         let mut order = [0, 1];
@@ -399,8 +400,6 @@ impl<W: Watch> Walker<'_, W> {
             }
             let Some(grows) = wall else { break };
             let (x, z) = (i64::from(grows[0]), i64::from(grows[2]));
-            // The speed keeps its part along the level line.
-            along_line(velocity, grows);
             if round == 1 {
                 break;
             }
@@ -426,14 +425,6 @@ fn normal(face: Face, axis: Axis, up: bool) -> Normal {
     let mut out = [0; 3];
     out[axis as usize] = if up { -1 } else { 1 };
     out
-}
-
-/// Holds the level speed to the level line of the facet whose depth grows by `grows`.
-#[allow(clippy::cast_precision_loss, reason = "a gradient is under 2^17")]
-fn along_line(velocity: &mut [f32; 3], grows: [i32; 3]) {
-    let (x, z) = (grows[0] as f32, grows[2] as f32);
-    let along = (velocity[2] * x - velocity[0] * z) / (x * x + z * z);
-    (velocity[0], velocity[2]) = (-z * along, x * along);
 }
 
 /// Takes from the velocity what goes into the faces.

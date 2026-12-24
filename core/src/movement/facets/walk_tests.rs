@@ -407,7 +407,7 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
     // The review's cell, whose corners stand at 0, 3, 1.5 and 3 m, once and after itself; and ground of random heights.
     let patch = |x: f64, z: f64| {
         let (i, j) = ((x / 4.0).floor() as i64 & 1, (z / 4.0).floor() as i64 & 1);
-        [[0.0, 3.0], [6.0, 6.0]][usize::try_from(j).expect("a bit")][usize::try_from(i).expect("a bit")]
+        [[0.0, 6.0], [3.0, 6.0]][usize::try_from(j).expect("a bit")][usize::try_from(i).expect("a bit")]
     };
     let mut grounds = vec![under(|x, z| 8.0 + patch(x, z))];
     for _ in 0..3 * scale() {
@@ -415,7 +415,7 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
         grounds.push(under(move |x, z| {
             let mut own = Rng(salt ^ ((x as i64 as u64) << 32 ^ (z as i64 as u64 & 0xffff_ffff)) | 1);
             own.next();
-            8.0 + f64::from(own.to(40)) / 8.0
+            8.0 + f64::from(own.to(80)) / 8.0
         }));
     }
     for (n, ground) in grounds.iter().enumerate() {
@@ -555,8 +555,8 @@ fn a_body_pressed_on_steep_ground_turned_from_the_axes_goes_along_it() {
             ground.set_mark([x, 7, z], Some(Mark::Whole));
         }
     }
-    // Pressed at 45 degrees to the face, from both sides of the way up.
-    for turn in [45.0_f64, -45.0] {
+    // Pressed into the face, at several angles to it from both sides of the way up.
+    for turn in [45.0_f64, -45.0, 10.0, -10.0, 20.0, -20.0] {
         let heading = (90.0 - 30.0 + turn) / 360.0 * 65_536.0;
         let yaw = heading as u16;
         let start = lie(&ground, &habitus, [4.0, 6.0, 4.0]);
@@ -565,9 +565,9 @@ fn a_body_pressed_on_steep_ground_turned_from_the_axes_goes_along_it() {
         let [from, to] = [states[14], states[29]].map(|s| metres(&s));
         let (dx, dz) = (f64::from(to[0] - from[0]), f64::from(to[2] - from[2]));
         let along = (dz * up.0 - dx * up.1).abs();
-        // Half a second. A body that the face stops dead on one axis keeps the walk's share of the other, of which no
-        // more than 0.56 m leads along the face.
-        assert!(along > 0.9, "turned {turn}: {along} m along, from {from:?} to {to:?}");
+        // Half a second, in which the walk's share along the face is its sine.
+        let share = 2.5 * turn.to_radians().sin().abs();
+        assert!(along > 0.9 * share, "turned {turn}: {along} m along, from {from:?} to {to:?}");
     }
 }
 
@@ -595,10 +595,15 @@ fn a_walk_does_not_get_onto_a_steep_piece_that_follows_an_easy_one() {
     let habitus = player();
     let foot = 2.0;
     let mut world = World::new(&ground, habitus, 30);
-    // From below.
-    let start = lie(&ground, &habitus, [0.5, 3.0, 4.0]);
-    for state in world.run(start, ahead(EAST), 1.0) {
-        assert!(state.grounded && metres(&state)[0] + habitus.radius < foot + 0.01, "{state:?}");
+    // From below, at a walk and in legs of a metre from several places, so that a leg lies on both pieces in every
+    // share. A part may end a part's width up the steep one.
+    for n in 0..8_u8 {
+        let start = lie(&ground, &habitus, [0.4 + 0.15 * f32::from(n), 3.5, 4.0]);
+        let habitus = if n % 2 == 0 { habitus } else { striding(1.0) };
+        let mut world = World::new(&ground, habitus, 30);
+        for state in world.run(start, ahead(EAST), 0.6) {
+            assert!(state.grounded && metres(&state)[0] + habitus.radius < foot + 0.07, "{n}: {state:?}");
+        }
     }
     // Let down onto the steep piece, it slides off it and stands on the easy one under it.
     let from = ActorState { position: position([3.0, 6.0, 4.0]), ..ActorState::default() };
