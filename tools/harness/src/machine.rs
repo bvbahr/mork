@@ -70,7 +70,7 @@ pub fn governor(sys: &Path) -> String {
         format!("governor unknown: {nameless} of {all} cores name none")
     } else if let [(only, _)] = cores.iter().collect::<Vec<_>>().as_slice() {
         // Main's rule since 6ed397dfe: a measured run counts on performance alone.
-        if ["powersave", "performance"].contains(only) {
+        if *only == "powersave" || *only == "performance" {
             format!("governor {only}")
         } else {
             format!("governor {only}{NOT_POWERSAVE}")
