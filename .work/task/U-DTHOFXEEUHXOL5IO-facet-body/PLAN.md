@@ -22,7 +22,7 @@ Cells, marks, overlap and sweep in whole numbers; the convention for zero, round
 
 - *What it times:* passes of 256 turns, on both patches, untouched and with the strewn marks, over a chunk store shaped like the server's. A turn gathers its cells and makes 26 sweeps with the box of zombie_1. Each body has 60 places, 0.1 m apart along a heading of its own, let down onto the ground by a sweep before the clock starts, and pass *n* uses place *n* mod 60.
 - *The 26 sweeps:* 10 along a level axis by 0.1 m, 2 the same from 1/16 m higher, 2 up by 1/16 m, 10 down by 1/16 m and 2 down by one unit. This is the order of the prototype's walk, once for the jump and once for the step. It is read from the code, not counted.
-- *What it says:* the p99 of at least 10,000 passes on each of the four grounds, divided by 256 · 26. The worst of the four is held to the bound. It also says how many sweeps met something, and the time of the gathering alone.
+- *What it says:* the p99 of at least 10,000 passes on each of the four grounds, divided by 256 · 26. The worst of the four is held to the bound. It also says how many sweeps met something, and the time of the gathering alone. Then, for the same bodies, the p99 of a pass in which each turn gathers once and walks once, 13 sweeps.
 - *Before the run:* the parent says when the reference machine is free. The run has to be on the performance governor, which it checks itself.
 
 | The worst p99 of a sweep | What is done |
@@ -35,15 +35,18 @@ The bound's arithmetic is in DESIGN.md, "What a sweep may cost". It is not touch
 
 **What came of it: over, at 0.279 µs, with the choices used up. The parent's decision is to go on to step 2.** No limit moves. What the figures say of the limits, with the prototype's counts of sweeps:
 
-| | as counted today | with the jump answered out of the step's own walk | limit / stop |
+| a cost by count | as counted today | with the jump answered out of the step's own walk | limit / stop |
 |---|---|---|---|
-| 256 hunters' turns, untouched ground, rough / calm | 1.37 / 1.26 ms | 0.69 / 0.63 ms | 1.3 / 2.6 ms |
-| the same, edited | 1.65 / 1.49 ms | 0.82 / 0.74 ms | 1.3 / 2.6 ms |
-| a player's step at its p99, rough, untouched / edited | 14 / 21 µs | the same | 15 / 30 µs |
-| 12 replayed steps, all of them at that p99 | 170 / 248 µs | the same | 167 / 334 µs |
+| 256 hunters' turns, untouched ground, rough / calm | 1.37 / 1.26 ms | 0.71 / 0.73 ms | 1.3 / 2.6 ms |
+| the same, edited | 1.65 / 1.49 ms | 0.92 / 0.95 ms | 1.3 / 2.6 ms |
+| one step of 71 sweeps untouched, 77 edited (a player's p99 count, rough) | 14 / 21 µs | the same | 15 / 30 µs |
+| 12 steps of that count | 170 / 248 µs | the same | 167 / 334 µs |
 
-- *Why go on:* a hunter asks for its jump by walking the step a first time, and the bound counts that walk. It is half of what a horde pays, and it goes with step 3's first choice, which cannot be tried before there is a step. The second column is the most that choice can give, as the jump still has to feel its way up to its apex.
-- *What it does not mend:* a player's worst step on rough, much edited ground. That is over by a third at these counts, it is one step in a hundred, and what lowers it is fewer sweeps in the tail: step 3's second choice, not feeling again what stopped the last tick.
+- *The second column:* one gathering and 12 sweeps a turn, a hunter's counted step, on the figures of `0210a6a3`: 256 × (g + 12 × (s − g / 26)), with s the p99 a sweep with the gathering in it and g the gathering alone a turn, in µs rough 0.200 and 0.729, rough edited 0.268 and 0.672, calm 0.206 and 0.702, calm edited 0.279 and 0.692. It is the most the choice can save by count, not a time that was measured: the jump still has to feel its way up to its apex.
+- *What would disprove it,* written before any run of the bench's second timing, one gathering and one walk of the same bodies: a worst p99 for a pass of 256 such turns over 1.3 ms, the limit in DESIGN.md. The bench's walk has 13 sweeps, one more than the column counts.
+- *The last two rows* set a player's p99 count of sweeps against what a sweep costs at p99 in a hunters' pass. Neither is a percentile of a player's step or of a replay.
+- *Why go on:* a hunter asks for its jump by walking the step a first time, and the bound counts that walk. By count it is nearly half of what a horde pays, and it goes with step 3's first choice, which cannot be tried before there is a step.
+- *What it does not mend:* by these counts a player's step and a replay on rough, edited ground are past their limits, 21 against 15 µs and 248 against 167. How often a real step is over, the counts cannot say; step 3's gates on single steps and replays do. What would lower it is fewer sweeps in the tail: step 3's second choice, not feeling again what stopped the last tick.
 - *What would show the decision wrong:* step 3, with both choices in, still over 1.3 ms for the hunters or 15 µs for a player's step. It then ends as written there.
 
 ## 2. Walking, standing and steep ground

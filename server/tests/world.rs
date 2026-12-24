@@ -3340,8 +3340,8 @@ mod frame_boundary {
 /// What a sweep of a body's box on faceted ground costs (`mork_core::movement::facets`): a pass is a turn of each of as
 /// many bodies as a horde has hunters, and a turn gathers the body's cells and makes the sweeps of a walk that asks for
 /// a jump and then a step. On both patches of ground, untouched and with marks strewn on them, pass by pass in turn so
-/// that a host's drift falls on all. Each pass is timed on the thread's CPU. One run a process, by name through
-/// `scripts/world.sh`: `--ignored --exact facet_sweep::bench`.
+/// that a host's drift falls on all, and then the same bodies with one walk a turn. Each pass is timed on the thread's
+/// CPU. One run a process, by name through `scripts/world.sh`: `--ignored --exact facet_sweep::bench`.
 mod facet_sweep {
     use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store};
     use mork_core::movement::facets::{Aabb, Axis, BodyBox, CELL, Cells, Face, Gathered, Limit, METRE, Sweep, VOXEL};
@@ -3415,19 +3415,24 @@ mod facet_sweep {
         /// The turn's sweeps over the gathered cells, each told to `each`.
         fn sweeps(&self, cells: &Cells, mut each: impl FnMut(Sweep)) {
             for _ in 0..2 {
-                let mut body = self.body;
-                for (axis, by, stays) in WALK {
-                    let by = match axis {
-                        Axis::X => by * self.heading[0],
-                        Axis::Y => by,
-                        Axis::Z => by * self.heading[1],
-                    };
-                    let sweep = cells.sweep(&body, axis, by);
-                    if stays {
-                        body = body.moved(axis, sweep.moved);
-                    }
-                    each(sweep);
+                self.walk(cells, &mut each);
+            }
+        }
+
+        /// One walk from the turn's place.
+        fn walk(&self, cells: &Cells, each: &mut impl FnMut(Sweep)) {
+            let mut body = self.body;
+            for (axis, by, stays) in WALK {
+                let by = match axis {
+                    Axis::X => by * self.heading[0],
+                    Axis::Y => by,
+                    Axis::Z => by * self.heading[1],
+                };
+                let sweep = cells.sweep(&body, axis, by);
+                if stays {
+                    body = body.moved(axis, sweep.moved);
                 }
+                each(sweep);
             }
         }
     }
@@ -3554,10 +3559,26 @@ mod facet_sweep {
             }
         }
 
+        // The same bodies with one walk a gathering, as a turn that answered its jump out of the step's walk would be.
+        let mut walks = vec![Vec::with_capacity(PASSES); grounds.len()];
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                walks[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        turn.walk(&cells, &mut |sweep| {
+                            std::hint::black_box(sweep);
+                        });
+                    }
+                }));
+            }
+        }
+
         let sweeps = (BODIES * PLACES) as u32 * SWEEPS;
         for (g, ground) in grounds.iter().enumerate() {
             passes[g].sort_unstable();
             gathers[g].sort_unstable();
+            walks[g].sort_unstable();
             let a_turn = |sorted: &[Duration]| percentile(sorted, 0.99).as_nanos() as f64 / BODIES as f64;
             println!(
                 "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of {SWEEPS} sweeps; a sweep p99 {:.3} \
@@ -3567,6 +3588,14 @@ mod facet_sweep {
                 a_turn(&passes[g]) / f64::from(SWEEPS) / 1000.0,
                 a_turn(&gathers[g]) / 1000.0,
                 met[g],
+            );
+            println!(
+                "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of one walk of {} sweeps; a pass p99 \
+                 {:.3} ms, the gathering in it",
+                thread_cpu::CLOCK,
+                ground.name,
+                WALK.len(),
+                percentile(&walks[g], 0.99).as_nanos() as f64 / 1e6,
             );
         }
     }
