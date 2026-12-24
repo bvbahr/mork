@@ -175,8 +175,7 @@ function blocks() {
         if (bends === 1) return v * GRID + 0.018 * (2 * random() - 1);
         return v * GRID + (bends === 2 && count === 2 || count === 1 ? Math.sign(toSolid[i]) * chip : 0);
       });
-      // A bare model's walls are not drawn, and what is left on them lies on the blocks' own flat faces.
-      nodes.set(key(at), { at, p: bare ? at.map((v) => v * GRID) : p });
+      nodes.set(key(at), { at, p });
       return nodes.get(key(at));
     };
     for (const { axis, sign, level, of, room, faces } of planes.values()) {
@@ -222,7 +221,10 @@ function blocks() {
       const flat = Math.abs(dot(n, sub(quad[2], quad[0]))) + Math.abs(dot(n, sub(quad[1], quad[0]))) < 0.004;
       // The wall itself is a ghost in a bare model; what water left on it stays, just off it.
       const wall = (points, c) => { const put = () => facet(points, STATIC, c, 0, false); if (bare) ghost(put); else put(); };
-      const mark = (points, c, patch) => { if (bare && patch) return; facet(bare ? points.map((p) => add(p, scale(n, 0.004))) : points, STATIC, c, 0, false); };
+      // A bare model's walls are still cut as the study cuts them, so that everything after them is painted as there;
+      // what is left on them lies just off the blocks' own flat faces.
+      const lifted = (p) => p.map((w, k) => (k === axis ? level * GRID + 0.004 * sign : w));
+      const mark = (points, c, patch) => { if (bare && patch) return; facet(bare ? points.map(lifted) : points, STATIC, c, 0, false); };
       if (flat && over.length === 0) { wall(quad, colour); continue; }
       const cut = random() < 0.5 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 3], [1, 2, 3]];
       cut.forEach((of3, half) => {
