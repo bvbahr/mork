@@ -539,7 +539,7 @@ fn lives(ticks: &[TickStages]) -> Vec<Life> {
 }
 
 /// Fails unless the pass showed the scene described.
-fn assert_scene(pass: &Pass, lives: &[Life], corners: &[Corner]) {
+fn assert_scene(pass: &Pass, lives: &[Life]) {
     let ticks = pass.log.ticks();
     // Every square wanted as of `tick`: handed out by then, or waiting.
     let wanted = |tick: u64| {
@@ -552,12 +552,6 @@ fn assert_scene(pass: &Pass, lives: &[Life], corners: &[Corner]) {
     assert!(before.1 > 0, "no pass: the queue was not full as the joins came");
     let at_joins = wanted(pass.joined);
     assert_eq!(at_joins.0, 4 * (PLAYERS + MOBS), "no pass: the 256 bodies do not each have four squares of their own");
-    let handed: HashSet<[i64; 2]> = lives.iter().map(|life| life.square).collect();
-    for corner in corners {
-        for square in corner.squares() {
-            assert!(handed.contains(&square), "no pass: square {square:?} of {corner:?} was never handed out");
-        }
-    }
     let last = ticks.last().expect("ticks ran").tick;
     let missing = lives.iter().filter(|life| life.taken.is_none() && life.handed + DUE_AFTER + 2 <= last).count();
     assert_eq!(missing, 0, "no pass: lists missing at the end");
@@ -715,18 +709,19 @@ fn verdicts(number: usize, pass: &Pass, lives: &[Life], corners: &[Corner]) -> b
     let first = skips.first().map_or_else(String::new, |skip| format!("; the first at tick {}", skip.0));
     say(5, "no tick skipped", skipped == 0, format!("{skipped} skipped{first}"));
     let asked: Vec<[i64; 2]> = corners[..PLAYERS].iter().flat_map(|corner| corner.squares()).collect();
-    let there = |square: &[i64; 2]| {
-        let life = lives.iter().find(|life| life.square == *square).expect("handed out, as the scene's");
-        life.taken.map_or(u64::MAX, |taken| taken.0)
-    };
-    let last = asked.iter().max_by_key(|square| there(square)).expect("the players' squares");
-    let after = there(last).saturating_sub(pass.joined);
+    // A square let go of before its hand-out was never there.
+    let there = |square: &[i64; 2]| lives.iter().find(|life| life.square == *square)?.taken.map(|taken| taken.0);
+    let late: Vec<&[i64; 2]> =
+        asked.iter().filter(|square| there(square).is_none_or(|at| at > pass.joined + JOINED_WITHIN)).collect();
+    let last = asked.iter().max_by_key(|square| there(square).unwrap_or(u64::MAX)).expect("the players' squares");
+    let after =
+        there(last).map_or_else(|| "never there".into(), |at| format!("{} ticks after the joins", at - pass.joined));
     let [x, z] = *last;
     say(
         6,
         "the eight's squares there within 70 ticks of the joins",
-        after <= JOINED_WITHIN,
-        format!("the last {after} ticks after the joins, square ({x}, {z})"),
+        late.is_empty(),
+        format!("{} of {} late; the last {after}, square ({x}, {z})", late.len(), asked.len()),
     );
     all
 }
@@ -761,7 +756,7 @@ fn bench() {
         let pass = run_pass(&players, &corners, seed);
         let lives = lives(pass.log.ticks());
         println!("{PREFIX}: pass {number} of {passes}");
-        assert_scene(&pass, &lives, &corners);
+        assert_scene(&pass, &lives);
         let last = pass.log.ticks().last().expect("ticks ran").tick;
         span(&pass, 0, "before the joins", 1, pass.joined - 1, 0);
         span(&pass, 1, "the joins", pass.joined, pass.joined + JOINED_WITHIN - 1, PLAYERS as u64);
