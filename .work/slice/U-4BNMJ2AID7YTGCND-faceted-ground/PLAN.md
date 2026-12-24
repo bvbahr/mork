@@ -16,11 +16,11 @@
    2. whole chunks with a tunnel in them
    3. 256 mobs far apart that clear whole turns, some of them near an edited tunnel, against what the tier may read in a tick
 
-   **The owner judges** from the real client: whether the span feels wide, whether the deep cuts, short tunnels and straight roads look right. The spacings are content, and DESIGN-map.md has the figures of a wider range to try.
+   **The owner judges** from the real client: whether the span feels wide, whether the deep cuts, short tunnels and straight roads look right. The spacings are content, and DESIGN-map.md has the figures of a wider range to try. That is done before the generator, on a trial that is thrown away (task/map-walk, U-H3Z63A7NIMCC4XR4), since a rule is cheaper to change while nothing is built on it.
 
    **The body's trial** (point 1) gets a tunnel as well: 6 m high, on a slope, in a bend, and through both mouths.
 4. **What slice/hanging-ground (U-NKRKKR4ZQKDC7326) has to take over** is in its Context: hollows that the generator makes, and the road under a dug-out roof.
 5. **The horde on this ground,** designed before its code and shown to the horde's lead first:
    - *The far mobs need a bound of their own.* Today's counts voxels: 128 for a turn, 500 for a tick. A turn walks up to 15 ticks' way. On facets the prototype's hunter took 12 sweeps a step at the mean, so such a turn takes some 180. With 504 far mobs about 34 have their turn in a tick. At the 0.28 µs a sweep takes at p99 on the reference machine that is 1.7 ms, and the tier may take 1 ms. So one piece covers several ticks' way, which facet-body's design allows up to 1 m, or fewer turns are served; and the bound counts cells or sweeps. A bound within the 1 ms is settled with the horde's lead. One that needs more goes to the owner.
-   - *P256 and L512,* both tiers stepping on facets, against 8 ms and beside the same build without, before any of it comes to main (the horde's lead, 2026-12-24).
+   - *P256, L512 and the siege,* both tiers stepping on facets, against 8 ms and beside the same build without, before any of it comes to main (the horde's lead, 2026-12-24). The siege, 256 zombies at walls, takes the most: 5.18 ms at p99 before swings and cracks, where the pursuit in the open takes 3.81. What a step on facets costs a body pressed against walls and others is not measured; facet-body timed hunters in the open.
 6. **One more reader of the ground,** found after the callers were listed: `carry_fallen` in capi/src/remotes.rs moves a falling actor's drawn box with `Collider` against held ground, in every frame.
