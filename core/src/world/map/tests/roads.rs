@@ -422,7 +422,7 @@ fn a_square_s_work_stays_under_its_caps() {
     assert!(done.iter().all(|&count| count > 0), "{done:?}");
     // Links are looked through that no test of a point is made against.
     assert!(done[9] > done[10], "{} looked through, {} tests", done[9], done[10]);
-    // The costliest squares that a search found, the costliest first, each still what it was found to be.
+    // The costliest squares that a search found, the slowest first, each still what it was found to be.
     for case in &CASES[..3] {
         let c = under_caps(builder, &case.content.map(), case.seed, case.square, list);
         assert_eq!(c.rows(), case.rows, "{:?} {} {:?}", case.content, case.seed, case.square);
