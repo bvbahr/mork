@@ -45,7 +45,7 @@ PLAN.md's step 1: the ground, the exact sweep, and what a sweep costs on the ref
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
-The ground and the sweep are built, their tests hold, and the choices that make a sweep cheaper are used up. **The worst sweep is 0.279 µs, over the bound of 0.19 and clear of the stop at 0.38.** So the parent decided, with the figures (PLAN.md, step 1): on to step 2. The code's review upheld the distances and found four faults beside them, which are fixed; the reviewer looks at the fixes before step 2 starts. The bench's second timing, one walk a turn, waits for the reference machine (PLAN.md, step 1, says what would disprove the count).
+The ground and the sweep are built, their tests hold, and the choices that make a sweep cheaper are used up. **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38.** So the parent decided, with the figures (PLAN.md, step 1): on to step 2. The code's review upheld the distances and found four faults beside them, which are fixed; the reviewer looks at the fixes before step 2 starts. The bench's second timing, one walk a turn, is under 1.3 ms on every ground, so the count the decision rests on is not disproved.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -60,10 +60,13 @@ The cost limits were committed (42f7f013) before the prototype first ran, and th
 | 695561a6, as first built | 0.347 | 0.603 | 0.370 | 0.662 |
 | be9c96e6, six choices kept (DESIGN.md's table) | 0.213 | 0.285 | 0.216 | 0.295 |
 | 0210a6a3, a seventh: a gathered cell keeps its ground's planes | 0.200 | 0.268 | 0.206 | 0.279 |
+| 826799f5, the code review's fixes | 0.204 | 0.270 | 0.211 | 0.283 |
+
+At 826799f5 a pass of 256 turns of one gathering and one walk of 13 sweeps, p99 in ms, against 1.3: rough 0.821, rough edited 1.072, calm 0.837, calm edited 1.108.
 
 The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,120 sweeps for each of three seeds agree with a plain reference, and each choice's own fault fails that comparison.
 
-**After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. The figures above are from before it, and the sweep has not been timed on the reference machine since.
+**After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. Timed on the reference machine since, the sweep is 1 to 2 % dearer.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

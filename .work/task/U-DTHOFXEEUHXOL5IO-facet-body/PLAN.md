@@ -35,12 +35,14 @@ The bound's arithmetic is in DESIGN.md, "What a sweep may cost". It is not touch
 
 **What came of it: over, at 0.279 µs, with the choices used up. The parent's decision is to go on to step 2.** No limit moves. What the figures say of the limits, with the prototype's counts of sweeps:
 
-| a cost by count | as counted today | with the jump answered out of the step's own walk | limit / stop |
-|---|---|---|---|
-| 256 hunters' turns, untouched ground, rough / calm | 1.37 / 1.26 ms | 0.71 / 0.73 ms | 1.3 / 2.6 ms |
-| the same, edited | 1.65 / 1.49 ms | 0.92 / 0.95 ms | 1.3 / 2.6 ms |
-| one step of 71 sweeps untouched, 77 edited (a player's p99 count, rough) | 14 / 21 µs | the same | 15 / 30 µs |
-| 12 steps of that count | 170 / 248 µs | the same | 167 / 334 µs |
+| a cost by count | as counted today | with the jump answered out of the step's own walk | measured: a pass of one walk a turn, p99 | limit / stop |
+|---|---|---|---|---|
+| 256 hunters' turns, untouched ground, rough / calm | 1.37 / 1.26 ms | 0.71 / 0.73 ms | 0.82 / 0.84 ms | 1.3 / 2.6 ms |
+| the same, edited | 1.65 / 1.49 ms | 0.92 / 0.95 ms | 1.07 / 1.11 ms | 1.3 / 2.6 ms |
+| one step of 71 sweeps untouched, 77 edited (a player's p99 count, rough) | 14 / 21 µs | the same | not timed | 15 / 30 µs |
+| 12 steps of that count | 170 / 248 µs | the same | not timed | 167 / 334 µs |
+
+- *The measured passes,* at `826799f5` on the reference machine, are under 1.3 ms. Their walk has 13 sweeps where the second column has 12. By the column's arithmetic 13 would come to 0.76 / 0.78 ms untouched and 0.98 / 1.02 ms edited, so the passes are 8 to 10 % over the count.
 
 - *The second column:* one gathering and 12 sweeps a turn, a hunter's counted step, on the figures of `0210a6a3`: 256 × (g + 12 × (s − g / 26)), with s the p99 a sweep with the gathering in it and g the gathering alone a turn, in µs rough 0.200 and 0.729, rough edited 0.268 and 0.672, calm 0.206 and 0.702, calm edited 0.279 and 0.692. It is the most the choice can save by count, not a time that was measured: the jump still has to feel its way up to its apex.
 - *What would disprove it,* written before any run of the bench's second timing, one gathering and one walk of the same bodies: a worst p99 for a pass of 256 such turns over 1.3 ms, the limit in DESIGN.md. The bench's walk has 13 sweeps, one more than the column counts.
