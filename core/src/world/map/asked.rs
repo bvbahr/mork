@@ -6,6 +6,7 @@
 
 use std::cmp::Reverse;
 
+use super::mains::Search;
 use super::noise;
 use super::{Counts, Links, Map, NearLinks, PARTNERS, Place, Places, REGION, Spot, Square, partners, touches};
 
@@ -161,6 +162,8 @@ pub struct Asked {
     centre_count: usize,
     windows: [Sought; WINDOWS],
     window_count: usize,
+    /// The main road being sought.
+    pub(super) search: Search,
     pub(super) counts: Counts,
 }
 
@@ -181,6 +184,7 @@ impl Asked {
             centre_count: 0,
             windows: [Sought { region: [0; 2], south: false }; WINDOWS],
             window_count: 0,
+            search: Search::NEW,
             counts: Counts::NONE,
         }
     }
@@ -426,16 +430,15 @@ impl<'a> Survey<'a> {
     }
 
     /// The links whose road may shape the survey's own square.
-    pub fn near_links(&mut self) -> NearLinks {
+    pub fn near_links(&mut self, into: &mut NearLinks) {
         let square = self.square;
-        let mut near = NearLinks::NONE;
+        *into = NearLinks::NONE;
         for from in Rect::link_origins(square).squares() {
             for to in self.links(from).of(from).filter(|&to| to > from) {
                 if touches(self.spot(from), self.spot(to), square) {
-                    near.push([from, to]);
+                    into.push([from, to]);
                 }
             }
         }
-        near
     }
 }

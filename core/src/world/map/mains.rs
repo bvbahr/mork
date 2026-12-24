@@ -11,6 +11,18 @@ const NONE: u8 = u8::MAX;
 /// The most links that leave a place are far fewer; this holds every partner.
 const ALL: usize = PARTNERS.len();
 
+/// What a window's search holds of each of its squares: the cheapest way's cost to it, the square before
+/// it on that way, and whether it is settled.
+pub(super) struct Search {
+    cost: [i64; WINDOW],
+    back: [u8; WINDOW],
+    done: [bool; WINDOW],
+}
+
+impl Search {
+    pub const NEW: Self = Self { cost: [i64::MAX; WINDOW], back: [NONE; WINDOW], done: [false; WINDOW] };
+}
+
 impl Survey<'_> {
     /// Whether a main road runs over the link between the places of `a` and `b`.
     pub fn is_main(&mut self, a: Square, b: Square) -> bool {
@@ -47,19 +59,18 @@ impl Survey<'_> {
         let slot = |s: Square| ((s[1] - rect.low[1]) * wide + s[0] - rect.low[0]) as usize;
         let square = |i: usize| [rect.low[0] + i as i64 % wide, rect.low[1] + i as i64 / wide];
         let (from, goal) = (slot(self.centre_of(region)), slot(self.centre_of(other)));
-        let mut cost = [i64::MAX; WINDOW];
-        let mut back = [NONE; WINDOW];
-        let mut done = [false; WINDOW];
-        cost[from] = 0;
+        self.asked.search = Search::NEW;
+        self.asked.search.cost[from] = 0;
         loop {
-            let open = (0..size).filter(|&i| !done[i] && cost[i] < i64::MAX);
-            let next = open.min_by_key(|&i| (cost[i], i));
+            let search = &self.asked.search;
+            let open = (0..size).filter(|&i| !search.done[i] && search.cost[i] < i64::MAX);
+            let next = open.min_by_key(|&i| (search.cost[i], i));
             // The look that finds nothing left is work too.
             self.asked.counts.main_road_work += size as u32;
             let Some(i) = next else {
                 return;
             };
-            done[i] = true;
+            self.asked.search.done[i] = true;
             if i == goal {
                 break;
             }
@@ -71,15 +82,16 @@ impl Survey<'_> {
                 let there = self.drawn(next);
                 let step =
                     main_step(&way, here.at, there.at, [here.settled, there.settled], here.height - there.height);
-                if !done[j] && cost[i] + step < cost[j] {
-                    cost[j] = cost[i] + step;
-                    back[j] = i as u8;
+                let search = &mut self.asked.search;
+                if !search.done[j] && search.cost[i] + step < search.cost[j] {
+                    search.cost[j] = search.cost[i] + step;
+                    search.back[j] = i as u8;
                 }
             }
         }
         let mut i = goal;
-        while back[i] != NONE {
-            let before = usize::from(back[i]);
+        while self.asked.search.back[i] != NONE {
+            let before = usize::from(self.asked.search.back[i]);
             self.asked.mark_main(square(before), square(i));
             i = before;
         }

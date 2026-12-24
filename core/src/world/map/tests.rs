@@ -321,7 +321,8 @@ fn equal_links_are_told_apart_alike_from_both_ends() {
 type Held = (NearLinks, Vec<Place>, Option<Square>);
 
 fn held(survey: &mut Survey, square: Square) -> Held {
-    let near = survey.near_links();
+    let mut near = NearLinks::NONE;
+    survey.near_links(&mut near);
     let places = Rect::neighbours(square).squares().map(|s| survey.place(s)).collect();
     (near, places, survey.centre(region_of(square)))
 }

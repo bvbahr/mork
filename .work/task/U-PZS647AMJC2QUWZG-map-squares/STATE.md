@@ -38,14 +38,14 @@ Out:
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-Step 4 of PLAN.md: tunnels. Step 3 is built and not reviewed.
+Step 4 of PLAN.md: tunnels. Step 3 was reviewed; its fixes are in and not yet checked.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; no test counts lands yet.
 - Countries, places and links (`core/src/world/map/`): over 1000 places of each of seeds 5, 6 and 7, place, height, size and links equal the sketch's with content's odds and the link's own order.
 - Same everywhere: hashes of the map near the start and at the world's end are pinned, and the Windows job runs them.
 - Roads, main roads and ground: over 2873 links of seeds 1 to 3, way, heights, kind and main road equal the sketch's with tunnels off, as do the roads each square holds, and 10 800 nodes beside them equal its ground.
-- Work seen with deadvox's content, over 13 448 squares of seeds 1 to 8, against the cap: places drawn 398 of 621, origins 232 of 388, windows 12 of 22, centres 12 of 43, lands on lanes 5499 of 42 300, under roads 4728 of 35 475, third places 43 613 of 148 992, search steps 56 816 of 549 900, main road work 32 132 of 84 304, heights held 2052 of 141 900, places settled 9 of 77. A list is 8680 bytes and the builder 40 008.
+- Work seen with deadvox's content, over 13 448 squares of seeds 1 to 8, against the cap: places drawn 398 of 621, origins 232 of 388, windows 12 of 22, centres 12 of 43, lands on lanes 5499 of 42 300, under roads 4728 of 35 475, third places 43 613 of 148 992, search steps 56 816 of 549 900, main road work 32 132 of 84 304, heights held 2052 of 141 900, places settled 9 of 77. A list is 8680 bytes and the builder, which holds all the scratch a buffer has, 44 536.
 - Rules: with all of them 154 of 1536 main roads break, for 150 without, in the sketch. Both ends of every link agree on grids of equal lengths, in the generator's own selection.
 
 ## Harvest

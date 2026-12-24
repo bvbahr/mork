@@ -116,23 +116,28 @@ The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are pr
 - **A list:** 25 roads × 608 bytes, nine places × 56 and 256 lone buildings × 16 are 19 800 bytes, and 1059 of them 21 MB. The records' sizes are the sketch's. Step 5 fixes them and may not pass these.
 - **A worker's scratch,** of fixed size:
 
-| Buffer | Entries | Bytes | Used again |
-|---|---|---|---|
-| Places | 621 × 24 | 14 904 | |
-| Where a square's place is kept | 27 × 27 × 2 | 1 458 | |
-| Links and which are main | 388 × 8 | 3 104 | |
-| Towns | 43 × 8 | 344 | |
-| One window's search | 60 × 16 | 960 | by each of 22 |
-| Land on the lanes | 60 × 33 × 4 | 7 920 | by each link |
-| Costs, this stage and the next | 2 × 33 × 5 × 8 | 2 640 | by each link |
-| Ways back | 60 × 33 × 5 | 9 900 | by each link |
-| Tests: low, high, walls, length, height, alone | 473 × 24 | 11 352 | by each link, its first four by each kind |
-| Lines of heights | 3 × 60 × 4 | 720 | by each kind |
-| Links near | 94 × 80 | 7 520 | by each link |
-| Reserves near | 42 × 16 | 672 | by each link |
-| **Sum** | | **61 494** | |
+The builder is the whole of it, and its cap is **61 494 bytes**. As **measured** without tunnels:
 
-A cover has no buffer. Lone buildings read the finished list.
+| Buffer | Entries | Bytes | Used again | With step 4 |
+|---|---|---|---|---|
+| Places | 621 × 24 | 14 904 | | |
+| Where a square's place is kept | 27 × 27 × 2 | 1 458 | | |
+| Links and which are main | 388 × 4 | 1 552 | | |
+| Towns | 43 × 6 | 258 | | |
+| Windows sought | 22 × 6 | 132 | | |
+| One window's search | 60 × 10 | 600 | by each of 22 | |
+| Links of the square | 25 × 32 and a count | 808 | | |
+| Land on the lanes | 60 × 33 × 4 | 7 920 | by each link | |
+| Costs, this stage and the next | 2 × 33 × 5 × 8 | 2 640 | by each link | |
+| Ways back | 60 × 33 × 5 | 9 900 | by each link | |
+| Tests: low and high; step 4 adds walls, length, height, alone | 473 × 8 | 3 784 | by each link | +7 568 |
+| Lines of heights | 2 × 60 × 4 | 480 | by each kind | |
+| Links near | 94 × 80 | – | by each link | +7 520 |
+| Reserves near | 42 × 16 | – | by each link | +672 |
+| Lengths, counts and padding | | 100 | | |
+| **Sum** | | **44 536** | | **60 296** |
+
+The sum leaves out what one call holds on the stack. The largest is the 80 spots round a place while its links are asked, 2560 bytes, beside which the sum would pass the cap: step 4 has to reuse a buffer that is idle then, or take them in. A cover has no buffer. Lone buildings read the finished list.
 
 ### What content can raise, and what is refused
 

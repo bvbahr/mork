@@ -5,7 +5,7 @@ use std::cmp::Reverse;
 
 use super::road::LinkRoad;
 use super::route::Routing;
-use super::{Asked, MAX_NEAR_LINKS, Map, Q, Rect, SQUARE, Square, Survey};
+use super::{Asked, MAX_NEAR_LINKS, Map, NearLinks, Q, Rect, SQUARE, Square, Survey};
 
 /// The places round a square, its own among them.
 const PLACES: usize = 9;
@@ -97,21 +97,23 @@ impl Counts {
 pub struct Builder {
     asked: Asked,
     routing: Routing,
+    near: NearLinks,
 }
 
 impl Builder {
     pub const fn new() -> Self {
-        Self { asked: Asked::new(), routing: Routing::new() }
+        Self { asked: Asked::new(), routing: Routing::new(), near: NearLinks::NONE }
     }
 
     /// Fills `list` with what shapes the ground of `square`, and returns the work done.
     pub fn build(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
-        let Self { asked, routing } = self;
+        let Self { asked, routing, near } = self;
         (list.square, list.place_count, list.road_count) = (square, 0, 0);
         let Some(mut survey) = Survey::new(map, seed, square, asked) else {
             return Counts::NONE;
         };
-        for ends in survey.near_links().as_slice() {
+        survey.near_links(near);
+        for ends in near.as_slice() {
             if let Some(road) = survey.lay(routing, *ends) {
                 list.roads[list.road_count] = road;
                 list.road_count += 1;

@@ -19,6 +19,13 @@ pub(super) struct Routing {
     from: [[[i8; MOVES]; LANES]; STATIONS],
     /// The lowest and highest land under the road at each test.
     under: [[i32; 2]; HELD],
+    /// The cheapest way to each lane and last move at one station, and at the next.
+    cost: [[i64; MOVES]; LANES],
+    next: [[i64; MOVES]; LANES],
+    /// The lowest line of heights over the land that climbs no more than the road may, and the highest
+    /// under it.
+    up: [i32; STATIONS],
+    down: [i32; STATIONS],
 }
 
 /// A link's straight line, from its first place to its second.
@@ -71,7 +78,15 @@ fn row(lane: i64) -> usize {
 
 impl Routing {
     pub const fn new() -> Self {
-        Self { land: [[0; LANES]; STATIONS], from: [[[0; MOVES]; LANES]; STATIONS], under: [UNHELD; HELD] }
+        Self {
+            land: [[0; LANES]; STATIONS],
+            from: [[[0; MOVES]; LANES]; STATIONS],
+            under: [UNHELD; HELD],
+            cost: [[FAR; MOVES]; LANES],
+            next: [[FAR; MOVES]; LANES],
+            up: [0; STATIONS],
+            down: [0; STATIONS],
+        }
     }
 
     /// The lanes of the cheapest way over `line`'s land, leaving it `first` lanes a stage aside. Every road
@@ -81,13 +96,13 @@ impl Routing {
     fn way(&mut self, line: &Line, costs: &WayCosts, first: i64, last: i64, side: &mut [i8; STATIONS]) -> u32 {
         let mut steps = 0;
         // What a way has come by is its lane and its last move, so that its bend is known.
-        let mut cost = [[FAR; MOVES]; LANES];
-        cost[row(0)][(first + 2) as usize] = 0;
+        self.cost.fill([FAR; MOVES]);
+        self.cost[row(0)][(first + 2) as usize] = 0;
         for i in 0..line.stages {
-            let mut next = [[FAR; MOVES]; LANES];
+            self.next.fill([FAR; MOVES]);
             for lane in -line.most(i)..=line.most(i) {
                 for m in -2..=2_i64 {
-                    let so_far = cost[row(lane)][(m + 2) as usize];
+                    let so_far = self.cost[row(lane)][(m + 2) as usize];
                     if so_far == FAR {
                         continue;
                     }
@@ -104,7 +119,7 @@ impl Routing {
                             + costs.across * to * to
                             + costs.turn * turn * turn
                             + costs.steep * rise * rise / (100 * Q * Q);
-                        let slot = &mut next[row(lane + to)][(to + 2) as usize];
+                        let slot = &mut self.next[row(lane + to)][(to + 2) as usize];
                         if step < *slot {
                             *slot = step;
                             self.from[i + 1][row(lane + to)][(to + 2) as usize] = m as i8;
@@ -112,9 +127,9 @@ impl Routing {
                     }
                 }
             }
-            cost = next;
+            std::mem::swap(&mut self.cost, &mut self.next);
         }
-        let ends = |m: &i64| cost[row(0)][(m + 2) as usize].saturating_add(costs.lean * (m - last).pow(2));
+        let ends = |m: &i64| self.cost[row(0)][(m + 2) as usize].saturating_add(costs.lean * (m - last).pow(2));
         let mut m = (-2..=2_i64).min_by_key(ends).expect("five moves");
         let mut at = 0;
         side.fill(0);
@@ -130,7 +145,7 @@ impl Routing {
     /// Sets the road's heights: the middle of the lowest line over the land and the highest under it that
     /// climb no more than `percent`, level until it has left each place's ground, which reaches `radius`
     /// from it at `ends`' height. False where the places' heights lie too far apart for its length.
-    fn profile(&self, road: &mut LinkRoad, percent: i64, ends: [i64; 2], radius: [i64; 2]) -> bool {
+    fn profile(&mut self, road: &mut LinkRoad, percent: i64, ends: [i64; 2], radius: [i64; 2]) -> bool {
         let n = usize::from(road.stages);
         let len = i64::from(road.len);
         // A stage is only about `STAGE` long, so its rise is by its own length.
@@ -141,22 +156,24 @@ impl Routing {
         if (a - b).abs() > rise * (n as i64 - first - last).max(0) {
             return false;
         }
-        let mut own = [0i64; STATIONS];
-        for (i, height) in own.iter_mut().enumerate().take(n + 1) {
-            *height = self.land[i][row(road.side[i].into())].into();
+        // Far under the world's height, so that the lines fit what the land does.
+        let step = rise as i32;
+        let (up, down) = (&mut self.up, &mut self.down);
+        for i in 0..=n {
+            let land = self.land[i][row(road.side[i].into())];
+            (up[i], down[i]) = (land, land);
         }
-        let (mut up, mut down) = (own, own);
         for i in 1..=n {
-            up[i] = up[i].max(up[i - 1] - rise);
-            down[i] = down[i].min(down[i - 1] + rise);
+            up[i] = up[i].max(up[i - 1] - step);
+            down[i] = down[i].min(down[i - 1] + step);
         }
         for i in (0..n).rev() {
-            up[i] = up[i].max(up[i + 1] - rise);
-            down[i] = down[i].min(down[i + 1] + rise);
+            up[i] = up[i].max(up[i + 1] - step);
+            down[i] = down[i].min(down[i + 1] + step);
         }
         for i in 0..=n {
             let (from, to) = ((i as i64 - first).max(0) * rise, (n as i64 - last - i as i64).max(0) * rise);
-            let middle = (up[i] + down[i]) >> 1;
+            let middle = i64::from((up[i] + down[i]) >> 1);
             road.height[i] = middle.clamp((a - from).max(b - to), (a + from).min(b + to)) as i32;
         }
         true
