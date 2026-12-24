@@ -4262,8 +4262,36 @@ mod facet_step {
         format!("{mean:.1}/{}/{}", percentile(&counts, 0.99), counts.last().expect("counts"))
     }
 
-    /// Counts the sweeps of every sample, apart from the timing.
-    fn count(what: What, place: &Place, hunters: &Cast, player: &Cast) {
+    /// A player's single steps in one place, `times` in the order they were taken and `sweeps` by sample: the costliest
+    /// with what it swept, and what a sweep of the longer ones costs.
+    fn steps_by_sweeps(name: &str, times: &[i128], sweeps: &[u32]) {
+        let steps: Vec<(i128, u32)> = times.iter().copied().zip(sweeps.iter().copied().cycle()).collect();
+        let &(most, swept) = steps.iter().max().expect("steps");
+        // In thousandths of a nanosecond, so that the division loses nothing that is printed.
+        let mut each: Vec<i128> =
+            steps.iter().filter(|(_, n)| *n >= 100).map(|&(ns, n)| ns * 1000 / i128::from(n)).collect();
+        each.sort_unstable();
+        #[allow(clippy::cast_precision_loss)] // under a second
+        let thousandth = |of: i128| of as f64 / 1000.0;
+        let longer = if each.is_empty() {
+            "no steps of 100 sweeps or more".to_owned()
+        } else {
+            format!(
+                "p99 of a step's time over its sweeps {:.1} ns, over the {} steps of 100 sweeps or more",
+                thousandth(percentile(&each, 0.99)),
+                each.len()
+            )
+        };
+        println!(
+            "facet-step bench [{}]: {name}: a player's step, the costliest of {}: {:.1} us with {swept} sweeps; {longer}",
+            thread_cpu::CLOCK,
+            steps.len(),
+            thousandth(most),
+        );
+    }
+
+    /// Counts the sweeps of every sample, apart from the timing. Says how many each took in all.
+    fn count(what: What, place: &Place, hunters: &Cast, player: &Cast) -> Vec<u32> {
         let cases = BODIES * STATES;
         let mut counts = Vec::with_capacity(cases);
         for n in 0..cases {
@@ -4289,7 +4317,8 @@ mod facet_step {
             .enumerate()
             .map(|(i, name)| format!("{name} {}", spread(counts.iter().map(|c| c.sweeps[i]).collect())))
             .collect();
-        let total = spread(counts.iter().map(|c| c.sweeps.iter().sum()).collect());
+        let totals: Vec<u32> = counts.iter().map(|c| c.sweeps.iter().sum()).collect();
+        let total = spread(totals.clone());
         let raised: u64 = counts.iter().map(|c| u64::from(c.raised)).sum();
         let met: u64 = counts.iter().map(|c| u64::from(c.met)).sum();
         let one = match what {
@@ -4302,6 +4331,7 @@ mod facet_step {
             place.name,
             by.join(", ")
         );
+        totals
     }
 
     #[test]
@@ -4322,11 +4352,15 @@ mod facet_step {
         ];
         let casts: Vec<[Cast; 2]> =
             places.iter().map(|place| [Cast::new(place, zombie, true), Cast::new(place, player, false)]).collect();
-        for (place, [hunters, player]) in places.iter().zip(&casts) {
-            for what in What::ALL {
-                count(what, place, hunters, player);
-            }
-        }
+        // Of each place, the sweeps of each single step.
+        let singles: Vec<Vec<u32>> = places
+            .iter()
+            .zip(&casts)
+            .map(|(place, [hunters, player])| {
+                let [_, _, single] = What::ALL.map(|what| count(what, place, hunters, player));
+                single
+            })
+            .collect();
 
         let mut cells = Cells::new(LIMIT);
         for what in What::ALL {
@@ -4349,7 +4383,10 @@ mod facet_step {
                 }
             }
             let (name, limit) = what.said();
-            for (place, mut of) in places.iter().zip(times) {
+            for ((place, mut of), sweeps) in places.iter().zip(times).zip(&singles) {
+                if matches!(what, What::Single) {
+                    steps_by_sweeps(&place.name, &of[1], sweeps);
+                }
                 for times in &mut of {
                     times.sort_unstable();
                 }
@@ -4366,11 +4403,24 @@ mod facet_step {
                 } else {
                     (new, "the p99 on facets")
                 };
+                // In words and by the nanosecond, as a tenth of a microsecond can round across a limit.
                 let against = if place.narrow {
-                    "a stress case, held to no limit".to_owned()
+                    let trigger = match what {
+                        What::Single if new > 2 * limit => "; over the 30 us that brings a cap",
+                        What::Single => "; not over the 30 us that brings a cap",
+                        _ => "",
+                    };
+                    format!("a stress case, held to no limit{trigger}")
                 } else {
+                    let verdict = if held <= limit {
+                        "within"
+                    } else if held < 2 * limit {
+                        "over"
+                    } else {
+                        "at twice or more"
+                    };
                     format!(
-                        "held {:.1} us ({of_what}), limit {} us, twice {} us",
+                        "held {:.1} us ({of_what}), limit {} us, twice {} us: {verdict}",
                         us(held),
                         limit / 1000,
                         2 * limit / 1000
