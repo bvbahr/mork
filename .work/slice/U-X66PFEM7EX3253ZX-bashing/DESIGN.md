@@ -107,11 +107,14 @@ Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet
 
 ## The runs
 **B256, the tick.** Four sites with 64 hunters and two players each, as P256.
-- *Wall:* before any hunter is spawned, a square brick ring about each pair, inner side 6 m, three blocks thick and three high (1.5 m). A zombie cannot get up it, and its eye at 1.6 m sees over it.
-- *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The hunters' ring reaches 11 m, so they are spawned between the wall and there.
-- *Keeping it up:* the hunters see the players over the wall, so the siege does not depend on section 5's rule. The players stand still and each lays and digs a block inside the ring every 2 s, which is heard as well. By estimate the wall lasts one zombie 96 s, three abreast 32 s.
-- *Load:* bashing and the players' edits throughout; the desk lays P256's burst away from the ring in the first fifth. The breaks at the wall's upper edge are the removals of a column's top.
-- *Checks in each fifth of the 1,000 ticks:* at least 200 hunt; at least 100 are blocked; at least 100 hits a second; a break in at least half of the ticks. If a ring is breached before the end, the run is void and the wall is made thicker. The floors are proposals, set by a trial run before the judged one.
+- *Wall:* before any hunter is spawned, a square ring about each pair, inner side 4 m, twelve blocks thick and six high: three layers of brick, and three of glass as tough as brick, which only this run's content set has.
+  - Six high, since a wall of three is no wall for long: the first trial's hunters broke it into stairs and were over it in eleven seconds. They break only what their body needs, four layers, so the two on top leave them no room to step up.
+  - Glass on top, so that they see the players through it as they saw them over the low wall. Brick below, so that a break still takes a column's top.
+  - Twelve thick, for the time from the first hunter's hit to the last judged tick, some 44 s. Six gave way after 30.
+- *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The hunters' ring reaches 11 m, so they are spawned between the wall and there, a few at each site in turn: site by site, the first wall would be half gone when the last was reached.
+- *Keeping it up:* the hunters see the players through the glass, so the siege does not depend on section 5's rule. The players stand still and each lays and digs a block inside the ring every 2 s, which is heard as well.
+- *Load:* bashing and the players' edits throughout; the desk lays P256's burst away from the ring in the first fifth.
+- *Checks in each fifth of the 1,000 ticks:* at least 200 hunt; at least 100 are blocked; at least 100 hits a second; a break in at least half of the ticks. If a ring is breached before the end, the run is void and the wall is made thicker. The floors stood before the trial runs, and none was moved for them.
 - *Reported:* the tick's p99 and its light, step, look and edit stages.
 
 **R256 besieging, the downlink.** The crowd stands gathered in one ring with 248 hunters round it, all in every client's interest, with breaks, swings, cracks and client traffic on. The busiest client is judged at 500 kbit/s, by the same fifths. B256 cannot say this: it puts 66 actors in an interest.
