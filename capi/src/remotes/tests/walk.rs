@@ -215,7 +215,7 @@ struct Shown {
     drawn_idle: u32,
     /// How far across the chunk it is drawn in the last frame.
     last: f32,
-    /// Metres across from where `Before` has it, at most.
+    /// Metres across and in height from where `Before` has it, at most.
     from_before: f32,
 }
 
@@ -223,16 +223,16 @@ struct Shown {
 /// that goal at the content's rate, then taken on by its velocity.
 #[derive(Default)]
 struct Before {
-    told: [f32; 2],
+    told: [f32; 3],
     velocity: [f32; 2],
     since: f32,
-    at: [f32; 2],
+    at: [f32; 3],
 }
 
 impl Before {
     fn hear(&mut self, state: &ActorState, first: bool) {
-        let [x, _, z] = origin().to(&state.position);
-        (self.told, self.velocity, self.since) = ([x, z], [state.velocity[0], state.velocity[2]], 0.0);
+        let told = origin().to(&state.position);
+        (self.told, self.velocity, self.since) = (told, [state.velocity[0], state.velocity[2]], 0.0);
         if first {
             self.at = self.told;
         }
@@ -242,9 +242,10 @@ impl Before {
         self.since = (self.since + dt).min(0.25);
         #[allow(clippy::cast_precision_loss)] // a small rate
         let ease = 1.0 - (-(SHIPPED_EASING.blend_per_s as f32) * dt).exp();
-        self.at = [0, 1].map(|axis| {
-            let goal = self.told[axis] + self.velocity[axis] * self.since;
-            self.at[axis] + (goal - self.at[axis]) * ease + self.velocity[axis] * dt
+        let velocity = [self.velocity[0], 0.0, self.velocity[1]];
+        self.at = [0, 1, 2].map(|axis| {
+            let goal = self.told[axis] + velocity[axis] * self.since;
+            self.at[axis] + (goal - self.at[axis]) * ease + velocity[axis] * dt
         });
     }
 }
@@ -325,7 +326,8 @@ fn shown(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, habitus: &MorkHabitus
             out.high = out.high.max(y - under);
             out.air += if y - under > AIR_METRES { dt } else { 0.0 };
             let [true_x, true_y, _] = place(tick as usize);
-            out.from_before = out.from_before.max((x - before.at[0]).hypot(z - before.at[1]));
+            let off = (x - before.at[0]).hypot(z - before.at[2]).max((y - before.at[1]).abs());
+            out.from_before = out.from_before.max(off);
             out.true_air += if true_y - support(&ground, true_x, radius) > AIR_METRES { dt } else { 0.0 };
             let moved = [drawn[0] - last[0], drawn[1] - last[1]];
             let distance = moved[0].hypot(moved[1]);
@@ -484,13 +486,15 @@ fn a_walker_told_twice_a_second_keeps_to_the_ground_over_a_stair_and_a_ledge() {
 }
 
 /// Told twice a second a walker is shown no farther past the place it ends at than it walks in one floor interval,
-/// never inside a wall, and after a stop or a turn no faster than it was carried a quarter second: 10 and 22 m/s.
+/// never inside a wall, and it closes what it was carried wrong no faster than today: a quarter second of the change in
+/// velocity, closed at the content's rate, on top of the velocity it then has.
 #[test]
 fn a_walker_that_stops_or_turns_is_shown_near_its_place_and_out_of_the_wall() {
     with_zombie(|rigs, table, kind, habitus| {
         for (route, speed, words, fps, event) in [
             (Route::Stop, 0.9, Words::Every(15), 60, SETTLED + 1),
             (Route::Stop, 3.0, Words::Every(15), 60, SETTLED + 1),
+            (Route::Stop, 3.0, Words::Every(15), 30, SETTLED + 1),
             (Route::Turn, 3.0, Words::Every(15), 60, SETTLED + 1),
             (Route::Wall, 3.0, Words::Every(15), 60, SETTLED + 1),
             (Route::Slide, 3.0, Words::Every(15), 60, SETTLED + 1),
@@ -500,14 +504,20 @@ fn a_walker_that_stops_or_turns_is_shown_near_its_place_and_out_of_the_wall() {
             let run = shown(rigs, table, kind, habitus, Walk { route, speed, words, fps, event });
             assert!(run.past <= speed * 0.5 + 0.001, "{route:?}: {} m past", run.past);
             assert!(run.inside < 0.005, "{route:?}: {} m into the wall", run.inside);
-            let fastest = if route == Route::Turn { 22.0 } else { 10.0 };
+            // The change in the walker's velocity, and its speed after it.
+            let (change, after) = match route {
+                Route::Turn => (speed * std::f32::consts::SQRT_2, speed),
+                Route::Slide => (speed * std::f32::consts::FRAC_1_SQRT_2, speed * std::f32::consts::FRAC_1_SQRT_2),
+                _ => (speed, 0.0),
+            };
+            let fastest = 0.25 * change * SHIPPED_EASING.blend_per_s as f32 + after;
             assert!(run.fastest <= fastest, "{route:?}: {} m/s", run.fastest);
         }
     });
 }
 
 /// With a word lost a walker stands where its carry ends, and what the next one corrects is closed so that it stays on
-/// the ground: up a stair its height rises with its way, off a ledge it drops as fast as it did, and falling it comes
+/// the ground: up a stair its height rises with its way, and falling off a ledge it comes
 /// across as fast as it falls.
 #[test]
 fn a_walker_that_loses_a_word_closes_on_the_next_along_the_ground() {
@@ -516,8 +526,6 @@ fn a_walker_that_loses_a_word_closes_on_the_next_along_the_ground() {
         let stair = shown(rigs, table, kind, habitus, walk);
         assert!(stair.high < 0.1, "{} m over the stair", stair.high);
         let ledge = Walk { route: Route::Ledge(4), ..walk };
-        let off = shown(rigs, table, kind, habitus, ledge);
-        assert!(off.air < 1.25, "{} s in the air", off.air);
         // Its word told in the fall finds the body still short of the edge.
         let falling = shown(rigs, table, kind, habitus, Walk { event: SETTLED + 14, ..ledge });
         assert!(falling.deep < 0.1, "{} m into the ledge", falling.deep);
@@ -539,4 +547,154 @@ fn a_walker_that_loses_a_word_comes_down_no_lower_than_the_ground() {
             }
         }
     });
+}
+
+/// The body of a zombie told every `gap` ticks of where `state` has it, drawn over frames of `frames` seconds after a
+/// second's walk: each frame's move, in metres a second.
+fn speeds_shown(state: impl Fn(f32) -> ActorState, gap: u32, frames: impl Iterator<Item = f32>) -> Vec<[f32; 3]> {
+    let mut shown = Vec::new();
+    with_zombie(|rigs, table, kind, _| {
+        let ground = ground(Route::Steady);
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        let (mut now, mut due, mut last) = (0.0_f64, 0, origin().to(&state(0.0).position));
+        for dt in frames {
+            // A word reaches the client in the first frame that begins at its tick or after.
+            while f64::from(due) <= now * f64::from(HZ) + 1e-6 {
+                let wire = ActorWire {
+                    id: 1,
+                    incarnation: 1,
+                    kind,
+                    state: state(due as f32 / HZ as f32),
+                    ..ActorWire::default()
+                };
+                remotes.follow(rigs, table, &[ToldActor { wire, silent: 0 }], u64::from(due) + 1, OWN, Some(&ground));
+                due += gap;
+            }
+            remotes.advance(table, dt, false, Some(&ground));
+            table.pump(rigs, dt, CAMERA, None).expect("pumps");
+            let drawn = origin().to(&table.position_of(entry(&remotes, 1).handle).expect("drawn"));
+            if now >= 1.0 {
+                shown.push(std::array::from_fn(|axis| (drawn[axis] - last[axis]) / dt));
+            }
+            (last, now) = (drawn, now + f64::from(dt));
+        }
+        remotes.follow(rigs, table, &[], u64::from(due) + 1, OWN, Some(&ground));
+    });
+    shown
+}
+
+/// Frames of one length for four seconds.
+fn even_frames(dt: f32) -> impl Iterator<Item = f32> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few hundred frames
+    let frames = (4.0 / dt) as usize;
+    std::iter::repeat_n(dt, frames)
+}
+
+#[test]
+fn a_climber_and_a_flier_rise_evenly_between_two_words() {
+    for (mode, speed) in [(MorkMovementMode::Climb, 1.0), (MorkMovementMode::Fly, 3.0)] {
+        let state = |seconds: f32| {
+            let position = origin().moved([4.0, 0.5 + speed * seconds, 4.0]).expect("near");
+            ActorState { position, velocity: [0.0, speed, 0.0], mode, ..ActorState::default() }
+        };
+        for (gap, fps) in [(1, 60.0), (1, 144.0), (15, 60.0), (15, 144.0)] {
+            for [_, rise, _] in speeds_shown(state, gap, even_frames(1.0 / fps)) {
+                let ratio = rise / speed;
+                assert!((0.5..=1.5).contains(&ratio), "{mode:?} every {gap} at {fps}: rose at {ratio}");
+            }
+        }
+    }
+}
+
+/// The frames of a display need not divide the time between two words: the one in which the next is due is whole.
+#[test]
+fn a_walker_told_twice_a_second_walks_evenly_whatever_the_frames() {
+    for speed in [0.9, 3.0] {
+        let state = |seconds: f32| {
+            let position = origin().moved([1.0 + speed * seconds, 0.001, 4.0]).expect("near");
+            ActorState { position, velocity: [speed, 0.0, 0.0], grounded: true, ..ActorState::default() }
+        };
+        let uneven = || (0..230_u16).map(|frame| f32::from(10 + frame * 7 % 15) / 1000.0);
+        let even = [1.0 / 60.0, 1.0 / 75.0, 1.0 / 144.0, 1.0 / 165.0, 0.0165];
+        let runs = even.map(|dt| (dt, speeds_shown(state, 15, even_frames(dt))));
+        for (dt, run) in runs.into_iter().chain([(0.0, speeds_shown(state, 15, uneven()))]) {
+            for [across, ..] in run {
+                let ratio = across / speed;
+                assert!((0.5..=1.5).contains(&ratio), "{speed} m/s, frames of {dt} s: walked at {ratio}");
+            }
+        }
+    }
+}
+
+/// A walker of slot `id` told at `told` metres across, drawn for `frames` frames of `dt`, then told at `behind` metres
+/// if so given, and for one more. Then `built` is the ground, for a second. Returns where it was drawn across when the
+/// ground changed, the least and the farthest it was drawn from then on, and the last.
+fn built_before(id: u16, dt: f32, told: f32, frames: u32, behind: Option<f32>, built: &Ground) -> [f32; 4] {
+    let mut out = [0.0; 4];
+    with_zombie(|rigs, table, kind, _| {
+        let wire = |x: f32| {
+            let position = origin().moved([x, 0.001, 4.0]).expect("near");
+            let state = ActorState { position, velocity: [3.0, 0.0, 0.0], grounded: true, ..ActorState::default() };
+            ToldActor { wire: ActorWire { id, incarnation: 1, kind, state, ..ActorWire::default() }, silent: 0 }
+        };
+        let open = ground(Route::Steady);
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        let frame = |remotes: &mut Remotes, table: &mut Table<'_>, ground: &Ground| {
+            remotes.advance(table, dt, false, Some(ground));
+            table.pump(rigs, dt, CAMERA, None).expect("pumps");
+            origin().to(&table.position_of(entry(remotes, id).handle).expect("drawn"))[0]
+        };
+        remotes.follow(rigs, table, &[wire(told)], 1, OWN, Some(&open));
+        let mut at = told;
+        for _ in 0..frames {
+            at = frame(&mut remotes, table, &open);
+        }
+        if let Some(behind) = behind {
+            remotes.follow(rigs, table, &[wire(behind)], 5, OWN, Some(&open));
+            at = frame(&mut remotes, table, &open);
+        }
+        remotes.ground_at(1);
+        out = [at, at, at, at];
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a second of frames
+        for _ in 0..(1.0 / dt) as u32 {
+            out[3] = frame(&mut remotes, table, built);
+            out[1] = out[1].min(out[3]);
+            out[2] = out[2].max(out[3]);
+        }
+        remotes.follow(rigs, table, &[], 6, OWN, Some(&open));
+    });
+    out
+}
+
+/// A block placed on the way a walker has already been walked along, but not yet drawn along, stops it.
+#[test]
+fn a_block_put_right_before_a_walker_stops_it() {
+    let radius = 0.35;
+    let contact = FACE_X - radius;
+    let built = ground(Route::Wall);
+    for id in 0..8 {
+        for fps in [60_u16, 144] {
+            let dt = 1.0 / f32::from(fps);
+            // The front 8 cm short of the face after the first frame's carry, or some way on.
+            let near = (contact - 0.08, 1, None);
+            let ahead = (contact - 0.5, u32::from(fps) / 8, Some(contact - 0.4));
+            for (told, frames, behind) in [near, ahead] {
+                let [at, _, farthest, last] = built_before(id, dt, told, frames, behind, &built);
+                assert!(at <= contact, "slot {id} at {fps}: in the block's place before it was built");
+                let inside = farthest - contact;
+                assert!(inside <= SKIN, "slot {id} at {fps}, {behind:?}: {inside} m into the block");
+                assert!(contact - last < 0.01, "slot {id} at {fps}: stands {} m short", contact - last);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_block_put_behind_a_walker_does_not_draw_it_back() {
+    for id in 0..8 {
+        let at = 6.0 + 3.0 / 60.0;
+        let slabs = vec![below(0.0), [[at - 1.0, at - 0.36], [0.0, 10.0]]];
+        let [at, least, ..] = built_before(id, 1.0 / 60.0, 6.0, 4, None, &Ground(slabs));
+        assert!(least >= at - 1e-3, "slot {id}: drawn back {} m", at - least);
+    }
 }

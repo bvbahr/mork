@@ -706,6 +706,13 @@ impl Actors {
         self.remotes.as_ref().map_or(0.0, Remotes::own_step_lag)
     }
 
+    /// The world held around the others is that of the replica's `ground_epoch` (`Remotes::ground_at`).
+    pub fn ground_at(&mut self, epoch: u64) {
+        if let Some(remotes) = &mut self.remotes {
+            remotes.ground_at(epoch);
+        }
+    }
+
     /// Draws each actor the server told of by the light its body stands in (`Remotes::light`).
     pub fn light(&mut self, light_of: impl Fn(u16, u8) -> Option<ActorLight>) {
         if let (Some(remotes), Some(table)) = (&self.remotes, &mut self.table) {

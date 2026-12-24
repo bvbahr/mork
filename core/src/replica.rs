@@ -913,6 +913,8 @@ pub struct Replica {
     /// frame drawn while `settled` holds is the replica's state for as long as it does not move
     /// (D-XDQ52J3CWCCNGQVL), which the never-darker check judges against.
     settle_epoch: u64,
+    /// Raised when the voxels held change, and only then: a chunk's version or refusal taken, or a chunk let go.
+    ground_epoch: u64,
     stats: MorkWorldStats,
     /// The section being heard.
     staged: Staged,
@@ -978,6 +980,7 @@ impl Replica {
             drawn_observer: shown::DrawnObserver::default(),
             lights: lights::Lights::default(),
             settle_epoch: 0,
+            ground_epoch: 0,
             stats: MorkWorldStats::default(),
             staged: Staged::Nothing,
             edits_shown,
@@ -1156,6 +1159,7 @@ impl Replica {
         self.stats.chunks_wanted -= 1;
         self.stats.chunks_let_go += 1;
         self.unsettle();
+        self.ground_epoch += 1;
         self.light_chunk_changed(pos);
         Ok(())
     }
@@ -1425,6 +1429,11 @@ impl Replica {
             && self.releasing_entries == 0
             && self.shown_slots_in_use() == 0
             && self.shown_meshes == 0
+    }
+
+    /// Differs when the voxels held may have changed since it was last read.
+    pub fn ground_epoch(&self) -> u64 {
+        self.ground_epoch
     }
 
     pub fn settle_epoch(&self) -> u64 {
@@ -2193,6 +2202,7 @@ impl Replica {
     /// The resident chunk or refusal at `index` changed: invalidate actor lights and beam cones
     /// that read `entry.resident`, then mark it and each neighbour held next to it due a new mesh.
     fn touch(&mut self, index: usize) {
+        self.ground_epoch += 1;
         self.light_chunk_changed(self.tables.entries[index].pos);
         self.touch_meshes(index);
     }
@@ -9074,6 +9084,7 @@ pub(crate) mod tests {
         let z_block = bare(if origin_blocks[z.index()].block() == stone { AIR } else { stone });
         origin_blocks[z.index()] = z_block;
         let v1_hash = hash(&origin_blocks);
+        let ground = replica.ground_epoch();
         replica.hear_edit(EditEvent {
             pos: ORIGIN,
             version: 1,
@@ -9084,6 +9095,7 @@ pub(crate) mod tests {
         advance_until(&mut replica, "resident edit to V=1 applied", |r| {
             r.chunk(ORIGIN).is_some_and(|c| c.state.version == 1)
         });
+        assert_ne!(replica.ground_epoch(), ground, "an edit changes the ground held");
 
         // Next pump's sync_overlays sees resident_version (0) != 1 and rebuilds the shown slot over V=1.
         replica.begin_overlay_sync();
