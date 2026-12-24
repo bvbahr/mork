@@ -65,12 +65,6 @@ impl MapContent {
             for octave in country.octaves {
                 at_least("octaves", octave, 0).map_err(of)?;
             }
-            // The farthest the land and what lies on it can stand from the base, in voxels.
-            let reach = country.octaves.into_iter().map(i64::from).sum::<i64>() + (i64::from(country.push) + 255) / 256;
-            let (low, high) = (i64::from(country.base) - reach, i64::from(country.base) + reach);
-            if low < i64::from(MIN_Y) || high >= i64::from(MAX_Y) {
-                return Err(of(format!("base, octaves and push span {low}..={high}, past the world's heights")));
-            }
             let places = self.places.as_ref();
             for place in country.sizes.keys() {
                 if !places.is_some_and(|places| places.contains_key(place)) {
@@ -81,6 +75,32 @@ impl MapContent {
             if odds > 256 {
                 return Err(of(format!("sizes add to {odds} of 256")));
             }
+        }
+        self.validate_heights()
+    }
+
+    /// The finished ground stays in the world's heights. The land is a blend of the countries' and the banks of
+    /// places and roads only hold it between heights of it, so before its bumps it lies between the lowest
+    /// land of any country and the highest, and there any country's bumps and push may lie on it.
+    fn validate_heights(&self) -> Result<(), String> {
+        let (mut lowest, mut highest, mut rough) = ((i64::MAX, ""), (i64::MIN, ""), (0, ""));
+        for (name, country) in &self.countries {
+            let [land @ .., bumps] = country.octaves.map(i64::from);
+            let (base, land) = (i64::from(country.base), land.into_iter().sum::<i64>());
+            // In voxels, the push rounded up.
+            let on = bumps + (i64::from(country.push) + 255) / 256;
+            lowest = lowest.min((base - land, name));
+            highest = highest.max((base + land, name));
+            rough = rough.max((on, name));
+        }
+        let (low, high) = (lowest.0 - rough.0, highest.0 + rough.0);
+        if low < i64::from(MIN_Y) || high >= i64::from(MAX_Y) {
+            return Err(format!(
+                "countries: base, octaves and push let the ground span {low}..={high}, past the world's heights \
+                 {MIN_Y}..{MAX_Y}: the land of {} goes down to {} and of {} up to {}, and the bumps and push of \
+                 {} reach {} farther",
+                lowest.1, lowest.0, highest.1, highest.0, rough.1, rough.0
+            ));
         }
         Ok(())
     }

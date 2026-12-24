@@ -114,7 +114,7 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
         (east("settled"), json!(256), "country a:east: settled 256 is outside 0..=255"),
         (east("push"), json!(-1), "country a:east: push -1 is outside 0.."),
         (east("octaves"), json!([10, -1, 2, 0]), "country a:east: octaves -1 is outside 0.."),
-        (east("base"), json!(1 << 20), "country a:east: base, octaves and push span"),
+        (east("base"), json!(1 << 20), "countries: base, octaves and push let the ground span"),
         (east("sizes"), json!({"a:none": 1}), "country a:east: sizes names a:none, which is no place"),
         (east("sizes"), json!({"a:big": 100, "a:small": 157}), "country a:east: sizes add to 257 of 256"),
         ("/start/country".into(), json!("a:north"), "start: country names a:north, which is not there"),
@@ -157,6 +157,20 @@ fn a_map_that_cannot_be_worked_out_is_refused_by_entry() {
     for (path, value, why) in refused {
         let said = refusal(&[(&path, value)]);
         assert!(said.as_ref().is_some_and(|said| said.starts_with(why)), "{path}: {said:?}, not {why}");
+    }
+}
+
+/// Each country's own land stays in the world here, and a place of the one under the other's push would not.
+#[test]
+fn a_country_s_push_is_held_against_every_country_s_land() {
+    for (base, span) in [(-1000, "-1122..=122"), (1000, "-122..=1122")] {
+        let both = [("/countries/a:east/base", json!(base)), ("/countries/a:west/push", json!(100 * 256))];
+        for alone in both.clone() {
+            assert_eq!(changed(&[alone]).expect("the keys of a map").validate(), Ok(()), "{base}");
+        }
+        let why = changed(&both).expect("the keys of a map").validate().expect_err(span);
+        let want = format!("countries: base, octaves and push let the ground span {span}, past");
+        assert!(why.starts_with(&want) && why.contains("push of a:west reach 100"), "{why}");
     }
 }
 

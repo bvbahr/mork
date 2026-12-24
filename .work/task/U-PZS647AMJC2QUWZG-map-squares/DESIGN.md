@@ -145,6 +145,7 @@ A cover has no buffer. Lone buildings read the finished list.
 | `lone`, its number | nothing: the odds' running sums are worked out at load, for each country | more than 16 |
 | `lone` `sides` | nothing: a door and five points are read | a side over 48 m |
 
+- **The ground stays in the world,** so no generator clamps it. The land is a blend of the countries', and banks only hold it between heights of it. So the lowest land of any country less the largest bumps and push of any, and the highest land plus the same, are held inside the world's heights: a place may stand at one country's height under another's push.
 - **48 m for a lone building** leaves 24 places to draw from along a side of its plot. It also keeps every road that may be in its way within 127 voxels of its middle, and so in the list.
 - **A country whose odds are all nought** has no lone buildings. That is settled at load, so no draw divides by nought.
 
