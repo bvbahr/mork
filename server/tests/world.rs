@@ -2083,6 +2083,9 @@ mod scenario {
 #[path = "world/predicted_walk.rs"]
 mod predicted_walk;
 
+#[path = "world/map_squares.rs"]
+mod map_squares;
+
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case
 /// for replication and what grows with the count. The terrain stops some walkers short of their

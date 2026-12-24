@@ -31,7 +31,7 @@
 #                       would provide: MORK_DISPLAY=:0 draws a shot on its X display, DRI_PRIME=1
 #                       picks its discrete GPU
 # The run there is told the target's lock as MORK_MEASURE_LOCK, which it takes so (bundle-run.sh,
-# budget.sh), and the target as MORK_DEPLOY_TARGET, and is given a trial's rung variables set here
+# budget.sh), and the target as MORK_DEPLOY_TARGET, and is given a run's own variables set here
 # (forwarded, below).
 set -euo pipefail
 shopt -s inherit_errexit
@@ -92,10 +92,13 @@ case "$remote_lock" in
     *) run_lock="\"\$HOME\"/$lock" ;;
 esac
 # What deploy passes on from here to the run there, when it is set: a trial's rung, MORK_TRIAL_PLAYERS
-# for the players scenario (world.sh). It is the caller's, and changes from one deploy to the next,
-# where MORK_DEPLOY_ENV is the host's standing config for the target, so the two are kept apart.
+# for the players scenario, and MORK_MAP_PASSES, the passes of `map_squares::bench` (world.sh). They are
+# the caller's, and change from one deploy to the next, where MORK_DEPLOY_ENV is the host's standing
+# config for the target, so the two are kept apart.
 forwarded=""
-[ -z "${MORK_TRIAL_PLAYERS:-}" ] || forwarded=" $(quote "MORK_TRIAL_PLAYERS=$MORK_TRIAL_PLAYERS")"
+for name in MORK_TRIAL_PLAYERS MORK_MAP_PASSES; do
+    [ -z "${!name:-}" ] || forwarded+=" $(quote "$name=${!name}")"
+done
 # And what the run is told of where it runs: the target deploy names, the reference machine (AGENTS.md,
 # Drive), which a trial's report records as its machine's provenance (MORK_DEPLOY_TARGET, trial/report.rs).
 target=$(quote "MORK_DEPLOY_TARGET=$host")
