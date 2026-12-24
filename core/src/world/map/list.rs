@@ -41,7 +41,7 @@ impl ListPlace {
 
 /// All that shapes the ground of one square, the places round it and the roads near it, and the lone
 /// buildings that stand in it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct List {
     pub(super) square: Square,
     pub(super) places: [ListPlace; PLACES],
@@ -149,6 +149,7 @@ impl Counts {
 }
 
 /// Works out lists. It holds what one takes, so whoever owns it makes any number with no allocation.
+#[derive(Clone, Copy)]
 pub struct Builder {
     asked: Asked,
     routing: Routing,

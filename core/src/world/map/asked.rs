@@ -150,6 +150,7 @@ struct Sought {
 }
 
 /// The tables of one square's map. Whoever works out maps owns one and hands it to each.
+#[derive(Clone, Copy)]
 pub struct Asked {
     /// The first square of the box.
     corner: Square,

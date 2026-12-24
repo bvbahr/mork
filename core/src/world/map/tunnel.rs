@@ -88,6 +88,7 @@ fn reserve(place: &ListPlace) -> Option<i64> {
 
 /// What one link's tunnels are sought in, used again for the next. What it holds of the land and the
 /// places round the link is asked once, whatever the kind of road.
+#[derive(Clone, Copy)]
 pub(super) struct Tunnels {
     links: [NearLink; NEAR],
     link_count: usize,

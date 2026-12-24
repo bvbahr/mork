@@ -4,6 +4,9 @@
 
 use std::collections::BTreeSet;
 
+use crate::actors::arena::OwnedBlock;
+use crate::world::light::Store;
+
 use super::super::MAX_LONE;
 use super::super::costliest::{CASES, Content, ROWS};
 use super::super::links::touches;
@@ -397,15 +400,18 @@ fn a_square_s_work_stays_under_its_caps() {
     for country in &mut crowded.countries {
         country.odds = vec![100, 100, 0];
     }
-    let mut builder = Box::new(Builder::new());
-    let mut list = List::new();
+    // The builder and the list lie in one block, as a client's workers have them.
+    let mut block = OwnedBlock::new(size_of::<Builder>() + size_of::<List>() + 8);
+    let arena = block.arena();
+    let builder = &mut arena.buf(1, Builder::new()).expect("room")[0];
+    let list = &mut arena.buf(1, List::new()).expect("room")[0];
     let mut done = [0; ROWS];
     // The last with a lone building of the largest size wanted on every plot.
     let sample =
         [(roaded(), 5, [3, 3]), (crowded, 9, [3, 3]), (roaded(), 5, [34, 29]), (Content::PLAIN.map(), 5, [3, 3])];
     for (map, seed, middle) in sample {
         for square in Rect::neighbours(middle).squares() {
-            let c = under_caps(&mut builder, &map, seed, square, &mut list);
+            let c = under_caps(builder, &map, seed, square, list);
             for (total, count) in done.iter_mut().zip(c.rows()) {
                 *total += count;
             }
@@ -418,7 +424,7 @@ fn a_square_s_work_stays_under_its_caps() {
     assert!(done[9] > done[10], "{} looked through, {} tests", done[9], done[10]);
     // The costliest squares that a search found, the costliest first, each still what it was found to be.
     for case in &CASES[..3] {
-        let c = under_caps(&mut builder, &case.content.map(), case.seed, case.square, &mut list);
+        let c = under_caps(builder, &case.content.map(), case.seed, case.square, list);
         assert_eq!(c.rows(), case.rows, "{:?} {} {:?}", case.content, case.seed, case.square);
     }
     // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,

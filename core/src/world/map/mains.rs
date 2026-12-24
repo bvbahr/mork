@@ -13,6 +13,7 @@ const ALL: usize = PARTNERS.len();
 
 /// What a window's search holds of each of its squares: the cheapest way's cost to it, the square before
 /// it on that way, and whether it is settled.
+#[derive(Clone, Copy)]
 pub(super) struct Search {
     cost: [i64; WINDOW],
     back: [u8; WINDOW],

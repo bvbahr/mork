@@ -13,6 +13,7 @@ const FAR: i64 = i64::MAX / 4;
 pub(super) const UNHELD: [i32; 2] = [i32::MAX, i32::MIN];
 
 /// What one link's road is worked out in, used again for the next.
+#[derive(Clone, Copy)]
 pub(super) struct Routing {
     /// The land on the lanes at each station.
     land: [[i32; LANES]; STATIONS],
