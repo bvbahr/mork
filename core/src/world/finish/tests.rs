@@ -405,9 +405,12 @@ fn around_the_origin(gone: bool, backwards: bool) -> Drawing {
     drawing
 }
 
+/// The faces that meet at a corner, each with the light of its four corners.
+type Meeting = BTreeSet<((Place, usize), [u8; 4])>;
+
 /// The faces that meet each corner, each with its light: a corner holds still where one of them is unevenly lit,
 /// for all of them, or they would part.
-fn light_at(drawing: &Drawing) -> BTreeMap<Place, BTreeSet<((Place, usize), [u8; 4])>> {
+fn light_at(drawing: &Drawing) -> BTreeMap<Place, Meeting> {
     let mut at = BTreeMap::<_, BTreeSet<_>>::new();
     for (&side, drawn) in drawing {
         for &(corner, ..) in &drawn.corners {
