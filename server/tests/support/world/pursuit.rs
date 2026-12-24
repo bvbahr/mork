@@ -595,6 +595,8 @@ pub fn check_hunt(
             format!("{unaccounted} ticks of `{window}` did not account for {HUNTERS} hunters")
         });
     }
+    let dropped = log.obstructions_dropped();
+    checks.check(name, dropped == 0, || format!("the log had no room for {dropped} obstructions"));
     let walls: HashSet<VoxelPos> = walls.iter().copied().collect();
     let settled = log.ticks()[last].tick;
     let blocked: HashSet<u16> = log

@@ -41,6 +41,11 @@ fn hunt(seed: u64) -> Result<Stand, String> {
     let of_states = arena.stats().mob_states.since(&before);
     let states = MobState::ALL.map(|state| of_states.of(state) as f64 / f64::from(HUNT_TICKS));
     let log = arena.shared.stats.take_stages().expect("recording");
+    assert_eq!(
+        log.obstructions_dropped(),
+        0,
+        "obstructions the log had no room for, so a stopped hunter may be missed"
+    );
     let readings = ((arena.tick - STILL_BLOCKED_TICKS).next_multiple_of(OBSTRUCTIONS_EVERY)..=arena.tick)
         .step_by(usize::try_from(OBSTRUCTIONS_EVERY).expect("a few ticks"));
     let stopped = hunters

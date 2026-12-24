@@ -137,6 +137,7 @@ pub struct StageLog {
     /// By actor id: a slot taken by another mob starts over.
     pursuits: Box<[Option<Pursuit>]>,
     obstructions: Vec<Obstruction>,
+    obstructions_dropped: u64,
 }
 
 /// A mob that wants a route at a tick, and whether it has been given one.
@@ -150,6 +151,7 @@ impl StageLog {
             ticks: Vec::with_capacity(ticks),
             pursuits: vec![None; actors].into_boxed_slice(),
             obstructions: Vec::with_capacity(Self::obstruction_room(ticks, actors)),
+            obstructions_dropped: 0,
         }
     }
 
@@ -174,6 +176,7 @@ impl StageLog {
         self.ticks.clear();
         self.pursuits.fill(None);
         self.obstructions.clear();
+        self.obstructions_dropped = 0;
     }
 
     /// The obstructions of the hunters blocked on the ticks of `OBSTRUCTIONS_EVERY`, oldest first, as far as the
@@ -182,9 +185,16 @@ impl StageLog {
         &self.obstructions
     }
 
+    /// How many obstructions there was no room for. Who reads what blocked a hunter has to see none.
+    pub fn obstructions_dropped(&self) -> u64 {
+        self.obstructions_dropped
+    }
+
     pub(crate) fn keep_obstruction(&mut self, obstruction: Obstruction) {
         if self.obstructions.len() < self.obstructions.capacity() {
             self.obstructions.push(obstruction);
+        } else {
+            self.obstructions_dropped += 1;
         }
     }
 
@@ -303,6 +313,18 @@ mod tests {
             edits: EditCounts::default(),
             states: MobStates::default(),
         }
+    }
+
+    #[test]
+    fn a_full_log_counts_the_obstructions_it_has_no_room_for_until_it_is_cleared() {
+        let mut log = StageLog::new(1, 1);
+        let seen = Obstruction { tick: 1, mob: ActorHandle { id: 0, generation: 1 }, voxel: VoxelPos::new(0, 0, 0) };
+        for _ in 0..OBSTRUCTIONS_A_MOB + 2 {
+            log.keep_obstruction(seen);
+        }
+        assert_eq!((log.obstructions().len(), log.obstructions_dropped()), (OBSTRUCTIONS_A_MOB, 2));
+        log.clear();
+        assert_eq!((log.obstructions().len(), log.obstructions_dropped()), (0, 0));
     }
 
     #[test]
