@@ -20,8 +20,8 @@ Natural ground's roughness follows from its place (D-NX5OKNFBX6N4WQQT), so somet
 A world is laid out from its seed and its content alone, as kinds of country, places, and roads between the places.
 - Country follows from two slow fields. The ground's numbers are blended by them, so one kind passes into the next without a border.
 - Each square of a fixed grid holds one place. Places are joined by a graph that each of them can work out from its neighbours.
-- Content names the countries, places, roads and lone buildings, with their numbers, how far apart places lie and how long a tunnel may be. Nothing follows from the order in which it names them.
-- The generator keeps the grid, the corridor a road is sought in, the search, and a tunnel's room and cover.
+- Content names the countries, places, roads and lone buildings, with their numbers, how far apart places lie, how long a tunnel may be, and what steepness and bends cost a road that is sought. Nothing follows from the order in which it names them.
+- The generator keeps the grid, the corridor a road is sought in, how it is sought, and a tunnel's room and cover.
 
 The owner, 2026-12-23 (sheet map-design, rough = third): about a third of the land is rough.
 
