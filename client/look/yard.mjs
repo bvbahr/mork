@@ -144,7 +144,7 @@ const SCENES = {
     built.forEach(({ handStyle, holds: h }, i) => {
       const { rows, hold } = h['rem870, low'];
       const at = stance(rows);
-      placed.push([clothes.farmHand([rows], { torch: false, hold, handStyle }), at, farmerX[i], 14.0, 34]);
+      placed.push([clothes.farmHand([rows], { torch: false, hold, handStyle }), at, farmerX[i], 12.0, 34]);
     });
     return placed;
   },

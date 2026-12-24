@@ -897,7 +897,7 @@ export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', g
       ...(refined && { fist: [0.084, 0.036, 0], index: [3, 3, -36] }),
       left: {
         fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5],
-        shift: [0, 0, 0.015], off: refined ? 0.050 : 0.074, far: 0.092, curl: [70, 60], elbow: [0.8, -1, 0],
+        shift: [0, 0, 0.015], off: refined ? 0.032 : 0.074, far: refined ? 0.086 : 0.092, curl: refined ? [82, 72] : [70, 60], elbow: [0.8, -1, 0],
       },
     }, gunScale, spec),
     'rem870, aimed': holdRem870({
