@@ -93,6 +93,7 @@ For a tunnel, that is the box of its link's ends and one square on, since 210 m 
 | Nodes shaped | 115 000 for covers, each by one road and nine places, and 18 432 for lone buildings, each by the whole list | 134 000 |
 | Nodes looked at for covers | 25 × 6500 | 162 500 |
 | Search steps | 25 × 1692 lanes × 13 moves | 549 900 |
+| Links looked through for those near a tunnel | 25 × 473 × 140 | 1 655 500 |
 | Tests against links near a tunnel | 25 × 473 × 94 | 1 111 550 |
 | Tests against reserves | 25 × 473 × 42 | 496 650 |
 | Heights held against the land | 25 × 473 × 3 kinds × 4 passes | 141 900 |
@@ -102,9 +103,9 @@ For a tunnel, that is the box of its link's ends and one square on, since 210 m 
 The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are products of counts above. All **proven or counted**. None hangs on which of two equal links stands: the pairs and the rectangles take every link that some placing allows. On the grids of equal lengths the generator's own links stay under them: 84 of the 94, 208 of the 232 and 8 of the 25.
 
 **The nodes of a cover.** The strip of a bore reaches 28 voxels to each side for the widest road.
-- *How they are gone over.* The road leaves its axis by at most 27.7°, so every column of nodes, taken across the axis's longer part, meets the line once. From there one walks both ways to the first node out of the strip. The distance only grows on that way. The mouths' own normals cut the column first. Only the bore being tried is asked. So **no node is visited twice, and nothing is remembered.** The counts compared it with a search of the whole box, for every bore tried on three seeds: the same nodes.
+- *How they are gone over.* The road leaves its axis by at most 27.7°, so every column of nodes, taken across the axis's longer part, meets the line once. From there one walks both ways to the first node out of the strip. The distance only grows on that way. The mouths' own normals cut the column first, a voxel before the mouth, so that no node at one is lost to a rounding: which nodes are behind it, the road says, as it does for a column's bore. Only the bore being tried is asked. So **no node is visited twice, and nothing is remembered.** The counts compared it with a search of the whole box, for every bore tried on three seeds: the same nodes.
 - *Kept.* Each node owns 4 × 4 voxels, none over 2.83 from it. These squares are disjoint, and lie in the strip grown by that much, which is 62.2 wide with a quarter voxel for error. A strip along a bent line has the area of a straight one, as long as the bend's radius, 232 voxels, is the greater. So a bore of length ℓ keeps at most (ℓ + 6.74) × 62.2 / 16 nodes: **1970** for 500 voxels, and 4517 for the 1000 a link may try in at most 24 bores. The table has 4600. The most found for one bore is 1742.
-- *Looked at.* Two more for each column, some 670 columns, and a voxel's width behind each mouth: 6228. The table has 6500.
+- *Looked at.* Two more for each column, some 670 columns, and a voxel's width before each mouth: 6228. The table has 6500.
 - *The nearest point on the road* is found in **three** steps, not two, each started on the road: from the last one's point, held between the road's ends. It is then under **0.1 voxel** off along the link for a spot no farther than 30.83 voxels from the middle, the strip and a node's own reach. **Proven:**
   - Along the link the middle is g(x). Its slope is at most s = 0.526, and its bend at most M = 16 / 61², since a link's stage is 61 voxels or more and a way turns by a lane a stage at most.
   - The first guess, the spot's own place along the link, is at most 30.83 × s / √(1 + s²) = 14.4 from the nearest point.
@@ -116,7 +117,7 @@ The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are pr
 - **A list:** 25 roads × 608 bytes, nine places × 56 and 256 lone buildings × 16 are 19 800 bytes, and 1059 of them 21 MB. The records' sizes are the sketch's. Step 5 fixes them and may not pass these.
 - **A worker's scratch,** of fixed size:
 
-The builder and two arrays on the stack are the whole of it, and its cap is **61 494 bytes**. **Measured:**
+Its cap is **61 494 bytes**. The table counts the builder and the two stack buffers named in it. **Measured:**
 
 | Buffer | Entries | Bytes | Used again |
 |---|---|---|---|
@@ -138,8 +139,10 @@ The builder and two arrays on the stack are the whole of it, and its cap is **61
 | Lengths, counts and padding | | 179 | |
 | **The builder** | | **52 904** | |
 | On the stack: the places round a square while its partners are sought, as offsets | 24 × 8 | 192 | by each place |
-| On the stack: a place's main roads while its lean is worked out | 16 × 8 + 2 | 130 | by each end |
-| **Sum** | | **53 226** | |
+| On the stack: a place's main roads while its lean is worked out, and which are main | 16 × 8 + 2 and padding | 132 | by each end |
+| **Sum** | | **53 228** | |
+
+Left out are the small arrays on the stack: a bore's two mouths (80 bytes), the bores through a column (32) and a land's countries (64), 176 bytes together, and what the compiler puts in a frame.
 
 The links kept for a road's tunnels are those with both ends within the squares its tunnels can reach, at most 72: a plane graph without triangles, so 2 × 72 − 4 = 140. A test of one point counts only those with both ends within three squares of it, at most 94. A cover has no buffer. Lone buildings read the finished list.
 
@@ -231,15 +234,15 @@ Positions are 256ths of a voxel from the square's own corner, so they fit 32 bit
 in voxels, with h the road's height at its nearest point, `rise` the kind's steepest slope, and floor4 the next node down.
 - Two nodes away is 11.32 voxels at most. The nearest point then moves by 12.6 along the road at most, by the bend and both errors, so 13 covers how much higher the room there may be. Room nodes end at the next node down from h + 12, and two nodes more are 8.
 - It is asked at each node up to 19 voxels past the tread's edge whose nearest point lies a voxel or more behind the mouths. So the layer is whole round all of the room that is **7 m or more behind a mouth**. Out of there one gets only through a mouth or within those 7 m.
-- **So a tunnel is 18 m long at the least.** The old least, 12 m, was 4 m behind each mouth and two cells between. With 7 m nothing is left between, and the promise would be empty. The layer in truth starts 13.6 voxels behind a mouth. A stretch holds a whole cell of the room, wherever the lattice lies, if it is 8.49 voxels long: 6 × √2, for a road at 45° to the lattice. That is **seen**, by a program over angles and places in the narrowest room; bends of 232 voxels' radius need no more. Together 35.7, so 36 voxels are enough. *Counted:* 9 of 109 tunnels had no such cell with 12 m, and none of 99 with 18 m.
+- **So a tunnel is 18 m long at the least.** The old least, 12 m, was 4 m behind each mouth and two cells between. With 7 m nothing is left between, and the promise would be empty. All along the road: the rule starts a voxel behind a mouth along the straight line, which the road leaves by up to 27.7°, so up to 1.13 voxels of road; the layer is whole from 12.6 more, 13.73. A stretch holds a whole cell of the room, wherever the lattice lies, if it is 8.49 voxels long: 6 × √2, for a road at 45° to the lattice. That is **seen**, by a program over angles and places in the narrowest room; bends of 232 voxels' radius need no more. Twice 13.73 and 8.49 are 35.95. The length held to 36 is measured, at most 0.04 over the true one for a road that short, so the true one is 35.96 at least: 36 voxels are enough, with 0.01 to spare. *Counted:* 9 of 109 tunnels had no such cell with 12 m, and none of 99 with 18 m.
 - *What 18 m cost:* two main roads of 1536, where 15 were allowed before the run, and ten tunnels of 109 on seeds 5 to 22.
-- **Beside it stays the 4 m** that DESIGN-map.md asks: ground 20 voxels over the road, over the whole strip. The layer follows from its own rule alone.
+- **Beside it stays the 4 m** that DESIGN-map.md asks: ground 20 voxels over the road, over the whole strip from a voxel behind the mouths. The layer follows from its own rule alone. In that first voxel the floor is already the bore's, so as far out as the room goes the ground may not lie under the road.
 - *What the layer costs,* with tunnels from 12 m: five of 114 on seeds 5 to 22 and no main road there. The 21 voxels first drafted cost ten and one. The layer alone, without the 4 m, would leave 117. That is there if 2 m are thought enough.
 - *Counted as well:* on the finished ground of 170 tunnels in three contents, all room nodes had their layer.
 
 **The floor under the walls.** A bore's field falls four times as fast toward its wall as toward its floor, so the floor beside the tread is the road's own only while the wall's value there stays over the floor's. A facet's floor is its nodes' heights as long as every node of it has `4 × (7 − a)` at least what the floor lies under it, with a node at most a cell's diagonal, 4√2 voxels, past the tread, where `4 × (7 − 4√2)` = 5.37 voxels are left. That has to hold the 4 of a cell and the road's climb across it: at most rise × 5.66 / (1 − (w + 4√2) / 232) voxels on the inside of the tightest bend, w being the half width, and under 0.04 of rounding. **Proven:** 1.36 of 1.37 voxels at 22 % and 1.42 at 23 %, so a road with a tunnel climbs 22 % at the most. The game's steepest, dirt, is exactly that.
 
-**The heights drawn again** lie no more than three quarters of the kind's `cut` over the land, and as deep as they must.
+**The heights drawn again** lie no more than three quarters of the kind's `cut` over the land where the climb from the road's ends lets them, and never more than the whole `cut`, or the kind fails.
 
 **The film of air** at the room's outline is **seen**, not bounded: up to 0.8 voxel in 1.5 million samples of straight bores, with some 3.9 m of rock behind it. Nothing rests on it now.
 
