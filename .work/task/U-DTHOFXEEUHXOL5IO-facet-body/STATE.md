@@ -77,7 +77,7 @@ Mended after step 2's review and in the runs since:
 
 **Stops on calm ground.** A climb is refused by a steep facet that only the raised attempt meets: it starts a few millionths of a metre beyond what the body touches, and the facet in the way of the level sweep is within the limit. At the suite's seed one zombie_1 stands so (chunk [8, −2, 27], offset [7.961, 1.611, 2.358], yaw 49242, a 37° face before one of 65°). At 50 times the walks, 87 of 326 walks that stood had such a tick, and 181 of 348 with a climb held to the slope of the facet it met.
 
-Random runs at 100 times the suite's size, seeds 11 to 22: no overlap after any tick, no body stuck on untouched ground, both bounds of the climb held. On strewn ground, which has no step up yet, up to 6 of 900 players and 27 of 900 zombie_1 could not get half a metre by walking and jumping.
+Random runs at 300 times the base count, seeds 11 to 22, all but the red test: no overlap after any tick, no rise without footing, no body stuck on untouched ground, both bounds of the climb held. On strewn ground, which has no step up yet, up to 7 of 900 players and 30 of 900 zombie_1 could not get half a metre by walking and jumping.
 
 Sweeps, from a throwaway test on both patches at 30 Hz, speed reached at once, 3,000 grounded walks for each kind, patch and ground (each free of acts and strewn). A step is free where it made nine tenths of the walk's way, pressed where at most half. A turn is 15 steps on one heading, standing in for the mob's pieces, and free where all 15 were. Ranges are over the eight kind, patch and ground rows.
 
