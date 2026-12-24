@@ -243,7 +243,11 @@ A body may only be stepped where all it can read is held, so what it can read ha
 
 - *On the ground* each level axis keeps at most the walk, and a fall begins with one tick of gravity. **This changes how a body moves:** one that lands fast from a flight or a slide is at walking speed at once, where today it brakes over some ticks.
 - *Off the ground* each level axis keeps at most the fastest speed of any mode, or half the terminal speed where that is more: the most a slide turns a fall from rest into within one face. A longer slide would gain nearly all of its fall, and is held there.
-- *Up* at most the fastest jump or climb of any mode.
+- *Up* at most the fastest jump or climb of any mode. *On the ground* a state brings none: only the jump the tick makes rises. A saved state can be grounded with a speed upward, and it would rise past the room that has the apex in it.
+
+**Outside a tick** one thing is asked, whether a body is borne where it is (promotion). It reads within 1/8 m of the box, which every tick of every kind has, and not within a tick's bound, which the look is longer than for a kind that hardly falls in one tick.
+
+**The jump is asked as today's is** (`jump_clears_step`): from where each layer of voxels above the feet begins, lowest first, so a low opening under a high apex is found. Facets may let a body by only at a height between layers, so it asks last from the apex or the roof itself. Only what stopped a leg is jumped: a leg that ran out of its parts has met nothing.
 
 What a tick reads past the box:
 
@@ -388,6 +392,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 2 | facets of 45° and 55° in turn, walked from below and slid over from above | an average over the leg |
 | 2 | off a cliff: grounded until the last corner leaves; a leg of 1 m off a cube ends in the air | following the ground without a bound |
 | 2 | a gap one unit wider and one narrower than the box | a skin left in |
+| 3 | a grounded state with a speed upward under a roof; a kind that hardly falls, promoted; a low opening under a high apex; a leg out of its parts | the rise kept; the look sized as a tick; the jump asked from the apex alone; way left taken for stopped |
 | 2 | the full diagonal and one axis at the least speed the step offers, at the fastest tick, walking. `walks_on_facets` holds a kind's content to it; loading does not call it yet | a least speed of one unit a tick and not √2 |
 | 3 | nothing is read outside the declared box, over every mode, a speed brought along, the jump's question, and a fall at 64 m/s onto 51° at a chunk's edge; the ground counts | sideways by walking speed alone; a flag read that is not counted |
 | 4 | one block, two blocks, in twelve heights over the ground, four sides, both patches, player and all mobs; success is standing on that cube | a step by height |

@@ -41,7 +41,9 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 3 is built and not reviewed. Next are its review and the bench's run on the reference machine, whose figures decide the choices in DESIGN.md's table. Not feeling again what stopped the last tick is not built before them.
+PLAN.md's step 3 is built, reviewed and mended. Next are a check of the mends alone and the bench's run on the reference machine, whose figures decide the choices in DESIGN.md's table. Not feeling again what stopped the last tick is not built before them.
+
+**For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
 **A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. To weigh against criterion 1 with step 4's rule for raised moves.
 
@@ -72,17 +74,19 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 
 **Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 25 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground that is open above; blocks and what hangs low wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not yet call `walks_on_facets` (slice/faceted-ground).
 
-**Step 3** (`movement/facets/reach.rs`, `reach_tests.rs`, `facet_step::bench`). Every base-game kind at 30 Hz gathers within 3×4×3 cells walking, 4×4×4 falling and 3×3×3 rising, and no test reads past its reach. At 300 times the base count, seeds 6 to 9, all of the core's facet tests pass. The shared walk answered 55 jumps in 5,590 ticks as asking and walking apart did, with 35,246 sweeps to their 53,754.
+**Step 3** (`movement/facets/reach.rs`, `reach_tests.rs`, `facet_step::bench`). Every base-game kind at 30 Hz gathers within 3×4×3 cells walking, 4×4×4 falling and 3×3×3 rising, and no test reads past its reach. At 300 times the base count, seeds 6 to 9, all of the core's facet tests pass. The shared walk answered 55 jumps in 5,590 ticks as asking and walking apart did, with 36,176 sweeps to their 54,684.
+
+Nothing in the code bounds what the parts of a leg drop together: `follow` lets each go down by a part. The ground does, as what bears a box falls by no more than the limit's slope but where a cube or a cut ends. Over the core's facet tests at 300 times, seeds 6 to 9, what a tick's parts dropped past that slope came to 1.14 parts at most, where the reach has 4.
 
 Sweeps of the bench's cases, mean, p99 and most over 15,360 (a replay is of 12 steps), with the stand-ins for the step up:
 
 | | hunter's turn | replay | player's step |
 |---|---|---|---|
-| patches, four grounds | 9 to 10, 54 to 65, 199 | 229 to 303, 1,255 to 1,407, 2,086 | 19 to 25, 121 to 131, 233 |
-| gully under a roof | 695, 1,026, 1,026 | 9,112, 9,600, 9,600 | 759, 1,024, 1,024 |
-| pressed against a wall | 12, 12, 12 | 107, 108, 109 | 9, 9, 10 |
+| patches, four grounds | 9 to 10, 52 to 66, 199 | 229 to 303, 1,255 to 1,407, 2,086 | 19 to 25, 121 to 131, 233 |
+| gully under a roof | 695, 1,024, 1,024 | 9,112, 9,600, 9,600 | 759, 1,024, 1,024 |
+| pressed against a wall | 15, 15, 15 | 107, 108, 109 | 9, 9, 10 |
 
-In the gully most are the question whether the body is borne (554 of a turn's 695), and no raised move met anything. On the patches, 11 to 19 % of the raised moves of hunters' turns met something, and 19 to 44 % of those in replays.
+In the gully most are the question whether the body is borne (554 of a turn's 695), and no raised move met anything. On the patches, 10 to 19 % of the raised moves of hunters' turns met something, and 19 to 44 % of those in replays. Against the wall, which no jump clears, a hunter's turn asks from each layer up to its apex.
 
 Mended after step 2's review and in the runs since:
 

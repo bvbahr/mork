@@ -81,8 +81,10 @@ The bench is `facet_step::bench` in `server/tests/world.rs`, on the reference ma
 and by hand in a short form with `MORK_FACET_PASSES`. Today's step and the new one take turns over the same bodies from the same starts: passes of 256 hunters with the jump each asks for, whole replays of 12, and single steps. The jump is the step's own answer. The step up is not built and is stood in for where a grounded walk was stopped, its feeling and both its levels, the answers thrown away. The sweeps of a turn are counted in a run of their own.
 
 - *The gully's bodies start on the floor and hold their heading.* Let fall, they came to rest against the roof, where a climb has no room to begin and a tick costs some twenty sweeps.
-- *The gully is past what a kind may be to walk on facets:* by its height a fall at full speed would take more cells than may be gathered, so the bench builds its reach without the refusal.
+- *The gully's bodies have a terminal speed of 30 m/s:* at their height a faster fall would take more cells than may be gathered, and a kind that did could not walk on facets.
 
+- *What the limits are held on:* the four patches and the pressed hunters. The gully decides none of the three: they are p99s of a population, and none stands in a crack with a millimetre and a half to spare. By its count it is far past them (759 sweeps a player's step, some 150 µs at 0.2 µs each, where the task stops at 30), so this is no verdict that the run could give.
+- *What the gully decides:* a ceiling on the work of one tick. If a player's step there takes over 30 µs, a tick gets a cap on its sweeps, past which it ends where it last stood borne. The cap is the one that holds a step anywhere to 30 µs. If ordinary ground reaches that cap in the long random runs, it is the smallest that ordinary ground does not reach, and the parent is told what a step then costs at the worst.
 - *Goes on:* within all three limits: 1.3 ms, 167 µs and 15 µs, each at p99.
 - *Over a limit, under twice:* the next choices from DESIGN.md's table one at a time, each measured. If they are used up and it is still over, step 3 ends as step 7 does: the parent gets the figure, what each choice gave, and what it takes from the horde's headroom, and decides.
 - *Stops the task:* at twice a limit or more (2.6 ms, 334 µs, 30 µs) once those choices are in.
