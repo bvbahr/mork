@@ -1,0 +1,34 @@
+---
+status: accepted
+importance: structural
+date: 2026-12-24
+read_if:
+  - you change when the sim may read ground that is still being worked out
+  - you change what joins, respawns or far mobs wait for
+  - you settle how fast squares of the map are handed out
+refs:
+  - server/src/residency.rs#keep
+  - server/src/residency.rs#take_in
+---
+
+# D-XTTCPLC6TUQITMYH A square of the map is there a fixed number of ticks after its hand-out, and players' squares go first
+
+## Context
+The roads of a square of the layout take far longer to find than a chunk takes to make, and the sim, prediction and the horde's reads of far ground all need them. An answer that comes when a worker happens to be done would let the host's speed into the world.
+
+## Decision
+A square follows the chunks' rule (D-EPAZAW7B2F6GAWUE): it is there a fixed number of ticks after it was handed to a worker, and the sim waits if it is late.
+- Bodies ask for squares from farther off than they read, and hold a slot from the ask until nobody wants it.
+- Squares are handed out at a fixed pace. Who is next is settled at that moment: first what a player wants, the longest wanted in front, and then what only mobs want.
+- Until a square is there its ground is solid and a mob in it stands. Bare land is never shown in its place.
+
+The pace is open. The worst square's work is estimated and not bounded, and the estimate is over the pace that was drafted.
+
+## Why
+A replay then holds on any host. Settled at the hand-out, a player who joins where a mob has long waited does not wait with it.
+
+## Consequences
+- A player's wait for squares is bounded. A mob's is not while players keep asking, and we accept that.
+- When a joiner stands on chunks is bounded only if joiners get enough of the chunks sent each tick, which players who move also draw on.
+- A slow host waits and counts an overrun. The levers are the pace and the work of a square, and not a cap on the wait.
+- Before the generator relies on a pace, the work has to be bounded and measured on the reference machine (slice/faceted-ground, U-4BNMJ2AID7YTGCND).
