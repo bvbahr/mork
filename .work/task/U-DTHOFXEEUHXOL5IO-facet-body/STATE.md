@@ -166,6 +166,11 @@ The hunters are within. The step is past twice its limit on all four, the replay
 
 **In doubt** (e1bf330f, twelve seeds): no end that a body is shut in at is got away from by the other step. Each step's 610 stay shut in, none in doubt, none held fast.
 
+**The review's two faults in the tools, mended** (both shown failing first on a made-up ground):
+
+- *The body's own box is led too* (d64e72d5e). A body 0.51 m wide on the rim of a pit 0.50 m wide, both steps refused by hand, was told as shut in and is held fast. Twelve seeds: each step's 610 stay shut in, none in doubt, none held fast.
+- *The calm test's 6.6 mm is on the sides the walk asks for alone* (203bb5051), and 2 units elsewhere: a steep face 5 mm behind a body on a gentle rise is no longer a reason to stand. Seeds 71 and 73 at 300 times pass it; a climb held to the slope of the facet it met is red in it at the suite's size and on seeds 3 and 11 at 300 times.
+
 Mended after step 2's review and in the runs since:
 
 - A turned fall gained height, 0.375 m in one tick (`a_fall_into_a_gully_against_a_wall_never_gains_height`; `a_fall_beside_a_wall_gets_down_along_it`, and every tick of the random runs without footing).
