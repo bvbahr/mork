@@ -624,7 +624,7 @@ static TerrainLight light_of(const MorkViewSettings *view, const MorkContent *co
         for (size_t channel = 0; channel < 3; channel++) {
             light.colours[kind][channel] = linear(content->block_colours[kind][channel]);
         }
-        light.colours[kind][3] = look_on() ? look_layer(content->block_colours[kind]) : content->block_colours[kind][3];
+        light.colours[kind][3] = look_on() ? look_layer(content, kind) : content->block_colours[kind][3];
     }
     look_take_kinds(content);
     return light;

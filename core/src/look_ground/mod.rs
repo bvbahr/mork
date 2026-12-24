@@ -57,6 +57,7 @@ pub const STAGE: MorkWorldgen = MorkWorldgen {
     lamp: 7,
     walls: [8, 9, 0, 0],
     wall_kinds: 2,
+    look_walls: [0; crate::world::worldgen::MORK_LOOK_WALL_KINDS],
     shape: MorkShape {
         overhang: 32,
         cave_skin: 8,

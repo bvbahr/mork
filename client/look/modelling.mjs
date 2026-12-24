@@ -144,9 +144,17 @@ function stuff(hex, { shift = 0.13, dirt = 0x4a4034, soiled = () => 0 } = {}) {
 /** 0 above `clean` and 1 below `foul`, of the coordinate `axis`. */
 const toward = (axis, clean, foul) => (at) => (Math.abs(at[axis]) - clean) / (foul - clean);
 
+/** A ghost still shades what stands by it, but is not drawn: a wall that the world's blocks stand in for. */
+let ghosting = false;
+function ghost(build) {
+  const before = ghosting;
+  ghosting = true;
+  build();
+  ghosting = before;
+}
 function facet(points, bone, colour, layer = 0, thin = true) {
   const n = facing(points);
-  if (Math.hypot(...n) > 1e-7) facets.push({ points, n: unit(n), colour, bone, layer, thin });
+  if (Math.hypot(...n) > 1e-7) facets.push({ points, n: unit(n), colour, bone, layer, thin, ghost: ghosting });
 }
 /** A sheet seen from both sides. */
 function sheet(points, bone, paint) {
@@ -332,8 +340,8 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
       open[i] = Math.max(open[i], free / from.length / RAYS);
     });
   }
-  facets.forEach(({ points, n, colour, bone: b, layer }, i) => {
-    if (!seen[i]) return;
+  facets.forEach(({ points, n, colour, bone: b, layer, ghost }, i) => {
+    if (!seen[i] || ghost) return;
     const c = layer < 0 ? colour : scale(colour, 1 - dark * (1 - open[i]));
     for (let k = 1; k + 1 < points.length; k++) {
       if (Math.hypot(...facing([points[0], points[k], points[k + 1]])) < 1e-8) continue;
@@ -347,5 +355,5 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
 export {
   bone, STATIC, BONES, rest, P, turned, pose, poses, linear, vertices, sub, add, scale, dot, cross, unit,
   random, mean, blend, facing, seed, stuff, toward, facet, sheet, loft, hull, carve, moved, both, on1, block,
-  girth, band, finish, stance, carry,
+  girth, band, finish, stance, carry, ghost,
 };

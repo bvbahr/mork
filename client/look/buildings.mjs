@@ -4,7 +4,7 @@
 // railings, signs, sandbags) is a model fastened to them. A building's entrance looks toward +z.
 import {
   STATIC, pose, sub, add, scale, dot, cross, unit, random, mean, blend, facing, seed, stuff, toward, facet, sheet,
-  loft, hull, moved, block, finish, stance, carry,
+  loft, hull, moved, block, finish, stance, carry, ghost,
 } from './modelling.mjs';
 
 const lerp = (a, b, k) => a + (b - a) * k;
@@ -45,6 +45,11 @@ const SIDES = { '+z': [2, 1, 0], '+x': [0, 1, 90], '-z': [2, -1, 180], '-x': [0,
 /** A kind of block. Its faces are drawn as panels of `run` cells along a course of `course` cells, or `upright`: one
     cell wide and `run` high. A panel's corners slide along the wall by up to `slide`, the wall's own go in by `chip`. */
 const kind = (paint, { run = [2, 5], course = [1, 2], upright = false, slide = 0.07, chip = 0.09 } = {}) => ({ paint, run, course, upright, slide, chip });
+
+/** Where the world holds a building's walls as real blocks, its model is `bare`: everything but them. */
+let bare = false;
+/** What the last building's `lay` held, for the world's blocks (walls.mjs). */
+let laid;
 
 /** An empty building ground. Ranges are [from, to] in metres and must lie on the grid. */
 function blocks() {
@@ -92,6 +97,7 @@ function blocks() {
   /** Where the plaster is gone: a patch about so wide and high round [along, y], its courses of brick bare and broken
       off in steps. */
   const scar = (side, face, along, y, wide, high, paint) => {
+    const from = marks.length;
     const rows = Math.max(Math.round(high / 0.25), 2), tall = high / rows, lean = wide * between(0.3, 0.6) * (random() < 0.5 ? -1 : 1), at = SIDES[side][0] === 0 ? (u, v) => [face, v, u] : (u, v) => [u, v, face];
     for (let r = 0; r < rows; r++) {
       const up = (r + 0.5) / rows * 2 - 1, y0 = y - high / 2 + r * tall;
@@ -102,7 +108,26 @@ function blocks() {
         mark(side, face, [[cuts[i], y0], [cuts[i + 1], y0], [cuts[i + 1] + slants[1], y0 + tall], [cuts[i] + slants[0], y0 + tall]], () => colour);
       }
     }
+    // A bare patch's cells are blocks of what shows there.
+    for (let i = from; i < marks.length; i++) marks[i].bare = paint;
   };
+  /** What fills each cell, as [at, the kind's paint]: a room's floor under it, and what a scar lays bare. */
+  const filled = () => [...cells].map(([n, of]) => {
+    const at = cell(n), middle = at.map((v) => (v + 0.5) * GRID), above = add(middle, [0, GRID, 0]);
+    let paint = of.paint;
+    if (roomAt(middle) < 0 && roomAt(above) >= 0) paint = rooms[roomAt(above)].floor;
+    for (let axis = 0; axis < 3; axis++) for (const sign of [-1, 1]) {
+      if (cells.has(key(at.map((v, i) => v + (i === axis ? sign : 0))))) continue;
+      const level = at[axis] + (sign > 0 ? 1 : 0), [u, v] = axis === 0 ? [2, 1] : [0, 1];
+      const within = ({ points }) => points.every(([a, b], i) => {
+        const [c, d] = points[(i + 1) % points.length];
+        return (c - a) * (middle[v] - b) - (d - b) * (middle[u] - a) >= 0;
+      });
+      const patch = axis === 1 ? undefined : marks.find((m) => m.bare && m.axis === axis && m.sign === sign && m.level === level && within(m));
+      if (patch) paint = patch.bare;
+    }
+    return [at, paint];
+  });
   /** What water left, running down from `top` in two tongues. */
   const streak = (side, face, along, top, wide, long, paint = stain) => {
     for (const [from, to, share] of [[-0.5, between(-0.1, 0.15), between(0.55, 1)], [between(0.12, 0.2), 0.5, between(0.55, 1)]]) {
@@ -112,6 +137,7 @@ function blocks() {
 
   /** Draws the blocks: each side of the walls in panels of a slightly different tone. */
   const lay = () => {
+    laid = filled();
     const planes = new Map(), courses = new Map();
     for (const [n, of] of cells) {
       const at = cell(n);
@@ -149,7 +175,8 @@ function blocks() {
         if (bends === 1) return v * GRID + 0.018 * (2 * random() - 1);
         return v * GRID + (bends === 2 && count === 2 || count === 1 ? Math.sign(toSolid[i]) * chip : 0);
       });
-      nodes.set(key(at), { at, p });
+      // A bare model's walls are not drawn, and what is left on them lies on the blocks' own flat faces.
+      nodes.set(key(at), { at, p: bare ? at.map((v) => v * GRID) : p });
       return nodes.get(key(at));
     };
     for (const { axis, sign, level, of, room, faces } of planes.values()) {
@@ -193,12 +220,15 @@ function blocks() {
       const over = marks.filter((m) => m.axis === axis && m.sign === sign && m.level === level && room < 0
         && [[u, 0], [v, 1]].every(([k, j]) => Math.max(...m.points.map((q) => q[j])) > Math.min(...quad.map((q) => q[k])) && Math.min(...m.points.map((q) => q[j])) < Math.max(...quad.map((q) => q[k]))));
       const flat = Math.abs(dot(n, sub(quad[2], quad[0]))) + Math.abs(dot(n, sub(quad[1], quad[0]))) < 0.004;
-      if (flat && over.length === 0) { facet(quad, STATIC, colour, 0, false); continue; }
+      // The wall itself is a ghost in a bare model; what water left on it stays, just off it.
+      const wall = (points, c) => { const put = () => facet(points, STATIC, c, 0, false); if (bare) ghost(put); else put(); };
+      const mark = (points, c, patch) => { if (bare && patch) return; facet(bare ? points.map((p) => add(p, scale(n, 0.004))) : points, STATIC, c, 0, false); };
+      if (flat && over.length === 0) { wall(quad, colour); continue; }
       const cut = random() < 0.5 ? [[0, 1, 2], [0, 2, 3]] : [[0, 1, 3], [1, 2, 3]];
       cut.forEach((of3, half) => {
         let left = [of3.map((i) => quad[i])];
         const own = scale(colour, half ? between(0.95, 1.04) : 1);
-        for (const { points, paint: marked } of over) {
+        for (const { points, paint: marked, bare: patch } of over) {
           left = left.flatMap((piece) => {
             let rest = piece;
             const outside = [];
@@ -208,12 +238,12 @@ function blocks() {
               if (gone.length > 2) outside.push(gone);
               rest = kept;
             });
-            if (rest.length > 2) facet(rest, STATIC, marked({ at: mean(rest), n }), 0, false);
+            if (rest.length > 2) mark(rest, marked({ at: mean(rest), n }), patch);
             else return [piece];
             return outside;
           });
         }
-        for (const piece of left) facet(piece, STATIC, own, 0, false);
+        for (const piece of left) wall(piece, own);
       });
     }
   };
@@ -705,6 +735,8 @@ function garage() {
   const ochre = stuff(0xa5814a, { shift: 0.10, dirt: 0x7a6a52, soiled: () => 0.25 }), wash = stuff(0x9b978a, { shift: 0.06, dirt: 0x726a5a, soiled: low(2.0, 0.4, 0.7, 0.10) }), blue = stuff(0x4d6274, { shift: 0.10, dirt: 0x6d6a5e, soiled: low(1.5, 0.2, 0.6, 0.15) });
   const shutter = stuff(0x838a89, { shift: 0.06, dirt: 0x74513e, soiled: () => 0.12 });
   const base = kind(concrete, { run: [3, 6], course: [1, 1] }), band = kind(blue, { run: [3, 6], course: [2, 2] }), wall = kind(wash, { run: [3, 5], course: [1, 2] });
+  Object.assign(wash, { made: 'wash' });
+  Object.assign(blue, { made: 'blue_paint' });
   const b = blocks();
   b.fill(base, [-5, 5], [-1, 0.5], [-3.5, 3.5]);
   b.ring(band, [-5, 5], [0.5, 1.5], [-3.5, 3.5]);
@@ -1065,17 +1097,31 @@ const PIECES = { 'wire fence': wireFence, 'plank fence': plankFence, 'sandbag wa
 
 /** The buildings, 16 m apart in a row, and after them the yard pieces, 5 m apart. `lit` lights three windows from inside, for
     the night: the farmhouse's, the checkpoint's and one of the command block's. `only` names the ones to make. */
-function buildings({ lit = false, only } = {}) {
+function buildings({ lit = false, only, walled } = {}) {
   stance(pose('Idle_Loop', 0));
   const models = {}, show = [];
   let x = 0;
   for (const [set, apart] of [[HOUSES, 16], [PIECES, 5]]) for (const [name, make] of Object.entries(set)) {
     if (only !== undefined && !only.includes(name)) continue;
+    bare = name === walled;
     models[name] = make({ lit });
+    bare = false;
     show.push([models[name], 0, x, 0, 0, 0]);
     x += apart;
   }
   return { models, show };
 }
 
-export { buildings };
+/** The cells the building `name` fills, as [at, the name of what fills it]: at is [i, j, k] in half metres from the
+    building's own origin. The lowest metre of plaster is the soiled foot's own block. */
+function cellsOf(name) {
+  stance(pose('Idle_Loop', 0));
+  HOUSES[name]({ lit: false });
+  return laid.map(([at, paint]) => {
+    const made = NAMES.get(paint) ?? paint.made;
+    return [at, made === 'plaster' && at[1] < 4 ? 'soiled_plaster' : made];
+  });
+}
+const NAMES = new Map([[plaster, 'plaster'], [stone, 'stone'], [brick, 'brick'], [timber, 'timber'], [concrete, 'concrete']]);
+
+export { buildings, cellsOf };

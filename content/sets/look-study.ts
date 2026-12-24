@@ -2,8 +2,12 @@
 // frame, on the base set's terrain seed, whose heights these viewpoints hold for. The plot's one-storey
 // building spans voxels x 92 to 109, z 326 to 361; the player stands south of it on the level ground.
 import { ids } from '../packs.ts';
+import { keyed } from '../lib/pack.ts';
 import { added, change } from '../lib/overlay.ts';
+import lookWalls from '../packs/mork.look-walls.ts';
 import base from './base.content.ts';
+
+const walls = Object.entries(keyed(ids.lookWalls, lookWalls)).map(([name, block]) => [name, added(block)]);
 
 const hold = 4000;
 const torch = `${ids.chemicalLights}:look_torch`;
@@ -42,6 +46,8 @@ export function lookStudy(startHour: number) {
         },
       },
     },
+    // The study's buildings' walls, which the world holds as blocks under MORK_LOOK_WALLS (core/src/look_walls).
+    'blocks.json': Object.fromEntries(walls),
     // The player's light burns as a torch would, where the study's own figure stands with one.
     'items.json': {
       kinds: { [torch]: added({ light: { shape: 'point', level: 13, colour: [255, 189, 107] } }) },

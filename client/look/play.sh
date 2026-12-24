@@ -6,6 +6,9 @@
 #   rural, utility, military, cars, gear, arms, rural-night
 #              the look's models, stood on a clearing to the left of where one starts; nobody bumps into them.
 #              Each is a file scenes/<what>.bin, which figures.mjs wrote as its stage `yard:<what>`.
+#   rural-blocks, rural-night-blocks, utility-blocks
+#              the farmhouse or the garage as real blocks to break and build on, its models on them. The blocks have
+#              their finish; with MORK_LOOK_PLAIN=1 they are drawn plain.
 # The server is this script's own, on a port of the loopback, and ends with the window. Its world and the player are
 # kept from one time to the next in the build's folder, one for each <what>.
 set -euo pipefail
@@ -29,7 +32,11 @@ case "$what" in
         export MORK_LOOK_GENTLE=yard MORK_LOOK_FIGURES=$PWD/client/look/scenes/$what.bin
         MORK_LOOK+=,actor,trees
         [ -s "$MORK_LOOK_FIGURES" ] || { echo "play: no $MORK_LOOK_FIGURES" >&2 && exit 2; }
-        [ "${what%-night}" = "$what" ] || set=look-night
+        [[ $what != *-night* ]] || set=look-night
+        case "$what" in
+            rural*-blocks) export MORK_LOOK_WALLS=farmhouse ;;
+            utility*-blocks) export MORK_LOOK_WALLS=garage ;;
+        esac
         ;;
 esac
 "$out/cargo/release/mork-server" --content "$out/content/$set" --data "$kept/world" --listen 127.0.0.1:0 \

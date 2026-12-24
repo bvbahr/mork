@@ -98,7 +98,10 @@ vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint 
   vec3 p = seen * 2.0 + look_eye.xyz;
   p.xz -= 512.0 * floor(p.xz / 512.0);
   p[axis] = floor(p[axis] + 0.5);
-  vec3 albedo = look_built(base, layer, p, axis, n, length(seen));
+  /* A block that states a finish has its own colour, muted as the study's models of it are (figure.frag.glsl). */
+  float grey = dot(base, vec3(0.30, 0.59, 0.11));
+  vec3 albedo = layer > 9.5 ? mix(vec3(grey), base, T_figure_colour) * T_figure_tint * T_figure_much
+    : look_built(base, layer, p, axis, n, length(seen));
   float open = 1.0 - (1.0 - light.z / 3.0) * T_ao_built;
   float sunlit = look_sunlit(seen + n * 0.3) * look_past_bodies(seen, look_sun.xyz * 4.0, true, 0);
   float fake = look_more.w > 0.0 ? look_torch_level(seen) : 0.0;

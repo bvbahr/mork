@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::content::{Identified, Structural, validate_entry_key};
 use crate::identity::IdentityHasher;
-use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST, MorkBlockId};
+use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkFinish};
 
 mod table;
 mod validate;
@@ -40,6 +40,8 @@ pub struct BlockContent {
     pub shape: BlockShape,
     /// sRGB, what a client draws the block's faces in.
     pub colour: [u8; 3],
+    /// How its faces differ from that colour and from a square grid.
+    pub finish: Option<MorkFinish>,
 }
 
 /// A block that has an id: one of a cube's kind, or one facing of a ladder's.
@@ -111,7 +113,7 @@ impl Structural for BlocksContent {
         // light starts and so what a column's heights mean, and its shape, which the mesh, the stored
         // light and collision follow, as a save is to keep them.
         for (name, ExpandedBlock { block, shape }) in self.in_id_order() {
-            let BlockContent { opaque, emission: _, solid: _, shape: _, colour: _ } = block;
+            let BlockContent { opaque, emission: _, solid: _, shape: _, colour: _, finish: _ } = block;
             into.text(name);
             into.u32(u32::from(*opaque));
             into.u32(u32::from(*shape));
@@ -122,11 +124,17 @@ impl Structural for BlocksContent {
 impl Identified for BlocksContent {
     fn feed_tunable(&self, into: &mut IdentityHasher) {
         for (_, ExpandedBlock { block, shape: _ }) in self.in_id_order() {
-            let BlockContent { opaque: _, emission, solid, shape: _, colour } = block;
+            let BlockContent { opaque: _, emission, solid, shape: _, colour, finish } = block;
             into.u32(u32::from(*emission));
             into.u32(u32::from(*solid));
             for channel in colour {
                 into.u32(u32::from(*channel));
+            }
+            let MorkFinish { panel, rows, upright, tone_percent, dirt_colour, dirt_percent, slide_mm } =
+                finish.unwrap_or_default();
+            let flat = [tone_percent, upright, dirt_percent, slide_mm];
+            for value in panel.into_iter().chain(rows).chain(dirt_colour).chain(flat) {
+                into.u32(u32::from(value));
             }
         }
     }

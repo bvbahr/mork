@@ -2,6 +2,8 @@
 //! is one more than its rank among the loaded names, compared bytewise, and 0 is air, which the
 //! mechanism keeps for empty space. `MorkBlockTable` is the palette by id.
 
+use serde::Deserialize;
+
 use super::light::MAX_LIGHT;
 use crate::content::{between, within};
 
@@ -106,6 +108,37 @@ impl MorkBlock {
     }
 }
 
+/// The finish a whole, opaque cube may state for its faces (`world::finish`). `panel` all zero states none, and
+/// the block is drawn as one that says nothing.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkFinish {
+    /// A panel's shortest and longest length, in blocks, along its course.
+    pub panel: [u8; 2],
+    /// A course's lowest and highest height, in blocks.
+    pub rows: [u8; 2],
+    /// 1 for panels that stand: one block wide and `panel` high.
+    pub upright: u8,
+    /// How far panels' tones differ from the block's colour, in percent either way.
+    pub tone_percent: u8,
+    /// What a soiled panel goes toward, sRGB.
+    pub dirt_colour: [u8; 3],
+    /// The share of panels that are soiled, in percent.
+    pub dirt_percent: u8,
+    /// How far a corner of the face may slide along the surface.
+    pub slide_mm: u8,
+}
+
+impl MorkFinish {
+    pub fn is_stated(&self) -> bool {
+        self.panel[0] != 0
+    }
+}
+
+/// The farthest a corner slides, which a face's codes are steps of.
+pub const MAX_SLIDE_MM: u8 = 70;
+
 /// What every block id is, indexed by id: plain data, so that it crosses the C API from the
 /// client's content to the session that lights its chunks.
 #[repr(C)]
@@ -114,12 +147,13 @@ pub struct MorkBlockTable {
     /// How many ids the palette uses, air included: those past it are no block.
     pub kinds: u32,
     pub blocks: [MorkBlock; MORK_BLOCK_KINDS],
+    pub finish: [MorkFinish; MORK_BLOCK_KINDS],
 }
 
 /// Air alone: a palette with nothing in it, which nothing loaded has replaced.
 impl Default for MorkBlockTable {
     fn default() -> Self {
-        Self { kinds: 1, blocks: [MorkBlock::default(); MORK_BLOCK_KINDS] }
+        Self { kinds: 1, blocks: [MorkBlock::default(); MORK_BLOCK_KINDS], finish: [MorkFinish::default(); MORK_BLOCK_KINDS] }
     }
 }
 

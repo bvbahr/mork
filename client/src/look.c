@@ -713,8 +713,15 @@ const char *look_glsl_version(void)
     return look_samples() > 1 ? "#version 430\n#define SPAN centroid\n" : "#version 430\n#define SPAN\n";
 }
 
-float look_layer(const float colour[4])
+/* The layer of a block that states a finish: its own colour, which `surface.frag.glsl` paints no pattern on. */
+static const float FINISHED_LAYER = 10;
+
+float look_layer(const MorkContent *content, size_t kind)
 {
+    const float *colour = content->block_colours[kind];
+    if (content->blocks.finish[kind].panel[0] != 0) {
+        return FINISHED_LAYER;
+    }
     static const struct {
         float rgb[3];
         float layer;
@@ -738,10 +745,10 @@ float look_layer(const float colour[4])
 void look_take_kinds(const MorkContent *content)
 {
     for (size_t kind = 1; kind < MORK_BLOCK_KINDS; kind++) {
-        float layer = look_layer(content->block_colours[kind]);
+        float layer = look_layer(content, kind);
         look.kinds[kind] = (uint8_t)((layer < 2.5f ? NATURAL_BIT : 0) | (layer < 0.5f ? GRASS_BIT : 0));
         look.made[kind] = layer < 2.5f ? (uint8_t)layer : FACET_BUILT;
-        look.panes[kind] = layer > 8.5f;
+        look.panes[kind] = layer == 9;
     }
 }
 

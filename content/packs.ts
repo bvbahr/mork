@@ -13,4 +13,5 @@ export const ids = {
   lightSources: 'mork.light-sources',
   ui: 'mork.ui',
   test: 'mork.test',
+  lookWalls: 'mork.look-walls',
 } as const;

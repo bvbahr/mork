@@ -124,7 +124,7 @@ int look_samples(void);
 const char *look_glsl_version(void);
 
 /* The layer of the surface texture for a block of `colour`, sRGB. */
-float look_layer(const float colour[4]);
+float look_layer(const MorkContent *content, size_t kind);
 
 /* What each of `content`'s blocks is to the ground. */
 void look_take_kinds(const MorkContent *content);

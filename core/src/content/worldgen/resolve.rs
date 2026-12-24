@@ -29,6 +29,7 @@ impl WorldgenContent {
             lamp: lamp?,
             walls,
             wall_kinds: u32::try_from(self.roles.walls.len()).expect("validation held the walls to MORK_MAX_WALLS"),
+            look_walls: crate::look_walls::NAMES.map(|name| blocks.id(name).unwrap_or(AIR)),
             shape: self.shape,
         })
     }

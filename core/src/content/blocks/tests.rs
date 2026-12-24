@@ -9,7 +9,7 @@ use crate::world::light::MAX_LIGHT;
 type Blocks = serde_json::Map<String, serde_json::Value>;
 
 const CUBE: BlockContent =
-    BlockContent { opaque: true, emission: 0, solid: true, shape: BlockShape::Cube, colour: [0; 3] };
+    BlockContent { opaque: true, emission: 0, solid: true, shape: BlockShape::Cube, colour: [0; 3], finish: None };
 const LADDER: BlockContent = BlockContent { opaque: false, solid: false, shape: BlockShape::Ladder, ..CUBE };
 
 fn expanded(entries: impl IntoIterator<Item = (&'static str, BlockContent)>) -> Result<BlocksContent, String> {

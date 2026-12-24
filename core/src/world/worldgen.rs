@@ -28,6 +28,9 @@ const PLOT_SHIFT: u32 = 7;
 /// The most blocks the walls role lists.
 pub const MORK_MAX_WALLS: usize = 4;
 
+/// How many kinds of block the look study's two buildings are made of (`crate::look_walls`).
+pub const MORK_LOOK_WALL_KINDS: usize = 8;
+
 /// What terrain is made of and how its shapes are sized, resolved from content
 /// (D-4E4CXEBLW34HYYGO): the block that fills each of worldgen's roles, and the shape numbers.
 /// Plain data, so that it crosses the C API from the client's content to the session generating
@@ -53,6 +56,8 @@ pub struct MorkWorldgen {
     pub walls: [MorkBlockId; MORK_MAX_WALLS],
     /// How many of `walls` are blocks, from 1.
     pub wall_kinds: u32,
+    /// The look study's buildings' blocks (`crate::look_walls`), air where the content has none.
+    pub look_walls: [MorkBlockId; MORK_LOOK_WALL_KINDS],
     pub shape: MorkShape,
 }
 
@@ -105,7 +110,8 @@ impl MorkWorldgen {
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape } = *self;
+        // The study's blocks are those content names, or air.
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, look_walls: _, shape } = *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -471,6 +477,9 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
     if stage_seed(seed) {
         return crate::look_ground::stage().block(worldgen, v);
     }
+    if let Some(block) = crate::look_walls::block(worldgen, v) {
+        return block;
+    }
     if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
     }
@@ -549,7 +558,7 @@ impl Generator {
                 let c = column_index(x, z);
                 self.surface[c] = surface;
                 self.building[c] = building;
-                self.bound[c] = column_bound(worldgen, surface, building);
+                self.bound[c] = column_bound(worldgen, surface, building).max(crate::look_walls::top(wx, wz).unwrap_or(MIN_Y));
             }
         }
     }
@@ -581,7 +590,8 @@ impl Generator {
                 for x in 0..EDGE {
                     let v = pos.voxel(local_index(x, y, z));
                     let c = column_index(x, z);
-                    let block = self.building[c].and_then(|b| b.block(worldgen, seed, v)).unwrap_or_else(|| {
+                    let built = || crate::look_walls::block(worldgen, v).or_else(|| self.building[c]?.block(worldgen, seed, v));
+                    let block = built().unwrap_or_else(|| {
                         terrain(
                             worldgen,
                             v,
@@ -631,7 +641,8 @@ impl Generator {
 /// `NO_TOP` where there is none: for the opaque blocks, the definition `column_tops` must agree with.
 pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
     let building = building_at(worldgen, seed, x, z);
-    let highest = column_bound(worldgen, surface_height(seed, x, z), building).min(MAX_Y - 1);
+    let walls = crate::look_walls::top(x, z).unwrap_or(MIN_Y);
+    let highest = column_bound(worldgen, surface_height(seed, x, z), building).max(walls).min(MAX_Y - 1);
     (MIN_Y..=highest).rev().find(|&y| is(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
