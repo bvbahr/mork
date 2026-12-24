@@ -33,12 +33,12 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. The overarching review due at the third merge since the last, over d5c82170 to task/arena-floor's merge.
-2. task/block-in-near-mob (304bcb9d), reviewed.
-3. task/far-slide (49da5568), step 4 of DESIGN-straight.md, reviewed; its cost for a crowd is read with the next world scenario.
-4. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed, and passed whole on the reference machine.
-5. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on 4, reviewed.
-6. DESIGN-straight.md's step 3: the horde's zombie without routes, which the owner plays before it merges.
+1. task/block-in-near-mob (304bcb9d), reviewed.
+2. task/far-slide (49da5568), step 4 of DESIGN-straight.md, reviewed; its cost for a crowd is read with the next world scenario.
+3. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed, and passed whole on the reference machine.
+4. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on 3, reviewed.
+5. task/straight-walk, DESIGN-straight.md's step 3, in work on the four above: the horde's zombie without routes, which the owner plays before it merges.
+The suite takes 151 s of 158 with the first four in, so the fifth has 7 s for its tests.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
