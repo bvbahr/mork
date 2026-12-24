@@ -71,7 +71,7 @@ struct Left {
     held: Vec<Held>,
     handed: Option<[i64; 2]>,
     taken: Vec<[i64; 2]>,
-    actors: Vec<(ActorHandle, ActorState)>,
+    actors: Vec<(ActorHandle, Actor)>,
 }
 
 fn run(building: Building, built: &mut BTreeMap<Square, List>) -> (Vec<Left>, ServerStats) {
@@ -155,7 +155,7 @@ fn run(building: Building, built: &mut BTreeMap<Square, List>) -> (Vec<Left>, Se
                     }
                 }
                 let taken = sim.laps.squares.taken.iter().flatten().map(|taken| taken.square).collect();
-                let actors = sim.actors.iter().map(|(handle, actor)| (handle, actor.state)).collect();
+                let actors = sim.actors.iter().map(|(handle, actor)| (handle, *actor)).collect();
                 left.push(Left { held, handed: sim.laps.squares.handed, taken, actors });
             }
         });
