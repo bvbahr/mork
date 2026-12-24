@@ -131,11 +131,16 @@ static const char *const TERRAIN_VS =
     "  if ((face & 1u) == 0u && (k & 1u) == 1u) {\n"
     "    k = 4u - k;\n"
     "  }\n"
+    "#ifdef FINISH\n"
     /* A face with a slid corner is one voxel square and of every voxel: its slides stand where size and level do
        (core/src/world/mesh.rs). */
     "  bool slid = (shape >> 31) != 0u;\n"
     "  uint wide = slid ? 0u : shape >> 18 & 15u, high = slid ? 0u : shape >> 22 & 15u;\n"
     "  uint level = slid ? 0u : look >> 24;\n"
+    "#else\n"
+    "  uint wide = shape >> 18 & 15u, high = shape >> 22 & 15u;\n"
+    "  uint level = look >> 24;\n"
+    "#endif\n"
     "  uvec3 corner = uvec3(shape & 31u, shape >> 5 & 31u, shape >> 10 & 31u);\n"
     "  corner[(axis + 1u) % 3u] += (k == 1u || k == 2u) ? wide + 1u : 0u;\n"
     "  corner[(axis + 2u) % 3u] += k >= 2u ? high + 1u : 0u;\n"
@@ -149,7 +154,11 @@ static const char *const TERRAIN_VS =
     "#endif\n"
     "  uint lit = light >> (8u * k);\n"
     "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), float(look >> (16u + 2u * k) & 3u));\n"
+    "#ifdef FINISH\n"
     "  v_block = look & 0x7ffu | level << 16;\n"
+    "#else\n"
+    "  v_block = look & 0xffffu | level << 16;\n"
+    "#endif\n"
     "#ifdef LADDERS\n"
     "  v_block |= (shape & RUNGS_ALONG_Z_BIT) >> 3;\n"
     "#endif\n"
@@ -190,12 +199,14 @@ static const char *const TERRAIN_VS =
     "#endif\n"
     /* Last, on the corner as placed: a slide lies in the face's plane, in steps of a third of 70 mm
        (MAX_SLIDE_MM), two's complement, u then v, two corners to twelve bits. */
+    "#ifdef FINISH\n"
     "  if (slid) {\n"
     "    uint pair = k < 2u ? (shape >> 18 & 255u) | (shape >> 27 & 15u) << 8 : (look >> 11 & 31u) | (look >> 24 & 127u) << 5;\n"
     "    int code = int(pair >> (6u * (k & 1u)));\n"
     "    v_seen[(axis + 1u) % 3u] += float(bitfieldExtract(code, 0, 3)) * (0.07 / 3.0);\n"
     "    v_seen[(axis + 2u) % 3u] += float(bitfieldExtract(code, 3, 3)) * (0.07 / 3.0);\n"
     "  }\n"
+    "#endif\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n"
     "#endif\n";
@@ -284,8 +295,9 @@ static const char *const TERRAIN_FS =
     "uniform vec4 curve;\n"
     "uniform vec4 faces[2];\n"
     "uniform vec4 colours[KINDS];\n"
-    "uniform vec4 dirts[KINDS];\n"
     "layout(location = 0) out vec4 frag;\n"
+    "#ifdef FINISH\n"
+    "uniform vec4 dirts[KINDS];\n"
     /* The face's panel's share of the finish, on the block's colour before any light: what a soiled panel goes toward,
        by its step, then its tone. A face with no tone states no finish. */
     "vec3 finished(vec3 colour, uint block) {\n"
@@ -299,6 +311,9 @@ static const char *const TERRAIN_FS =
     "  }\n"
     "  return colour * (1.0 + soil.a * (float(tone) - 4.0) / 3.0);\n"
     "}\n"
+    "#else\n"
+    "#define finished(colour, block) (colour)\n"
+    "#endif\n"
     "#ifdef LOOK\n"
     "LOOK_HERE\n"
     "#ifndef FACETS\n"
@@ -472,7 +487,10 @@ typedef enum TerrainPages { OTHER_PAGES, LADDER_PAGES, NATURAL_PAGES, EVEN_PAGES
    `out`, `capacity` bytes long. Null, after saying why on stderr, when it does not fit. */
 static const char *versioned(char *out, size_t capacity, const char *source, TerrainPages pages)
 {
-    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s", look_glsl_version(), look_on() ? "#define LOOK\n" : "",
+    /* The look study's plain side, as the mesher takes it (core/src/world/mesh.rs): its stages are built without the
+       finish's lines, so that it pays for none of them. */
+    const char *finish = getenv("MORK_LOOK_PLAIN") != nullptr ? "" : "#define FINISH\n";
+    int written = snprintf(out, capacity, "%s%s%s%s%s%s%s%s", look_glsl_version(), finish, look_on() ? "#define LOOK\n" : "",
                            look_has(LOOK_FACETS) ? "#define FACETS\n" : "",
                            look_has(LOOK_BARE_PIXELS) ? "#define BARE_PIXELS\n" : "",
                            pages == LADDER_PAGES ? "#define LADDERS\n" : "",
