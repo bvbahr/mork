@@ -163,8 +163,12 @@ const FARMHOUSE_DAY: &[Scene] = &[
             fixed("warm", [54.898, -6.1, 186.768, 59.489, -4.9, 160.087, 37.0]),
         ],
     },
-    Scene { name: "place", cameras: &YARD },
 ];
+/// `place` draws a farmhouse of its own where the block one would stand a second time, so it is seen with no block
+/// walls: a control, whose two sides differ only in what the finish's lines cost a shader that finds no finish.
+const PLACE_CONTROL: &[Scene] = &[Scene { name: "place", cameras: &YARD }];
+/// The `MORK_LOOK_WALLS` that names no building.
+const NO_WALLS: &str = "none";
 const FARMHOUSE_NIGHT: &[Scene] = &[Scene {
     name: "rural-night-blocks",
     cameras: &[fixed("night", [55.865, -6.5, 182.887, 58.033, -5.5, 159.723, 38.0])],
@@ -181,6 +185,7 @@ fn blocks_sessions() -> Vec<Session> {
         ("farmhouse-day", "look-day", "farmhouse", FARMHOUSE_DAY),
         ("garage-day", "look-day", "garage", GARAGE_DAY),
         ("farmhouse-night", "look-tour-night", "farmhouse", FARMHOUSE_NIGHT),
+        ("place-control", "look-day", NO_WALLS, PLACE_CONTROL),
     ];
     let mut all = Vec::new();
     for round in 1..=ROUNDS {
@@ -217,6 +222,11 @@ fn blocks_table(sessions: &[Session], logs: &[String]) -> String {
         }
     }
     for view in views {
+        let control = sessions.iter().any(|session| {
+            session.walls.is_some_and(|(building, _)| building == NO_WALLS)
+                && session.samples.iter().any(|sample| sample.view() == view)
+        });
+        let named = if control { format!("{view} (control, no walls)") } else { view.clone() };
         for (span, frame) in [("terrain", false), ("frame", true)] {
             for plain in [true, false] {
                 let mut runs: Vec<f64> = sessions
@@ -233,7 +243,7 @@ fn blocks_table(sessions: &[Session], logs: &[String]) -> String {
                 runs.sort_by(f64::total_cmp);
                 let median = runs.get(runs.len() / 2).map_or_else(|| "none".to_owned(), |ms| format!("{ms:.2}"));
                 let drawn = if plain { "plain " } else { "finish" };
-                let _ = writeln!(text, "{view:28} {span:7} {drawn}{each} | {median}");
+                let _ = writeln!(text, "{named:45} {span:7} {drawn}{each} | {median}");
             }
         }
     }
