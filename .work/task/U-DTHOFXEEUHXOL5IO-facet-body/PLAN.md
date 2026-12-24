@@ -66,6 +66,12 @@ What bears a body, legs in their parts, following the ground, the slide down and
 
 First the reach (DESIGN.md, section 7): worked out from content over every mode, the speed a body brings along, the jump's apex and the ladder's ray. Then the cells are gathered within it instead of the provisional box, and the ground counts what is read outside.
 
+A tick that reaches further than cells may be gathered leaves the body where it is, and for good if its next tick reaches as far. So the reach refuses such content at load, and its test is a long fall at full speed, not one refused tick.
+
+Content also has to be held, for a kind that walks on facets, to what the step can move: walk, climb and flight at `least_speed` or more, and a first fall (gravity or the terminal speed, whichever is less, over one tick) of one whole unit of the grid. Today's check lets a first fall of a quarter of a unit through, and such a body never comes down.
+
+The bench gets two cases beside the free walks: the narrow gully under a roof (`h = x + |z − 2|` m, a roof at `y = x + 4`, a box 0.25 m in radius and 1,573 units lower than 3.25 m, walked up and down along `z = 2`), which costs hundreds of sweeps every tick, and hunters pressed against a wall. Each case's sweeps are counted by what they were for: walking, following down, climbing, asking whether the body is borne, falling. The 369 counted so far is no ceiling. The time comes first, then any bound that would change how a body moves.
+
 The bench runs as step 1's does, by a name of its own. Today's step and the new one take turns over the same bodies from the same starts: passes of 256 hunters with the jump each asks for, whole replays of 12, and single steps. What is not built yet is stood in for: for the step up its feeling and both its levels, for the jump the walk again and one feeling up to its apex, the answers thrown away. The sweeps of a turn are counted, the jump's among them.
 
 - *Goes on:* within all three limits: 1.3 ms, 167 µs and 15 µs, each at p99.
@@ -76,6 +82,8 @@ The bench runs as step 1's does, by a name of its own. Today's step and the new 
 ## 4. The step that counts
 
 Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
+
+A climb up a slope can set the body onto a cube already, so the counted step has to look at every lift, those of a slope too.
 
 - *Proves or changes:* criterion 2, for the player and for each mob's box and speed.
 - *Tests:* section 12's for step 4.

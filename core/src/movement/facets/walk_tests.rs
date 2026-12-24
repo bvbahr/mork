@@ -784,7 +784,7 @@ fn a_gap_is_passed_exactly_when_the_box_fits() {
 }
 
 #[test]
-fn the_least_speed_content_may_set_walks_at_the_fastest_tick() {
+fn a_walk_at_the_least_speed_moves_at_the_fastest_tick() {
     let hz = crate::content::MAX_TICK_HZ;
     let habitus = MorkHabitus { walk_speed: least_speed(hz), ..player() };
     let ground = under(|_, _| 8.0);
