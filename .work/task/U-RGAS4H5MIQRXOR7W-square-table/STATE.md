@@ -38,8 +38,9 @@ Out:
 ## Next
 Step 1 is reviewed, mended and checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
 Step 2's bench is built, reviewed and mended, and its run on the reference machine held every limit, so P = 2 and K = 6 stand.
-- left: the suite's time on the measuring host beside main's (the fourth criterion), then the harvest
-- the branch stays off main until bashing's first version is in, and goes there with task/map-squares below it
+The suite with its tests fits its time today (Evidence).
+- the branch stays off main until bashing's first version is in, and goes there with task/map-squares below it. Straight walk and bashing's later steps come first and use up some of the room, so the suite's time is measured once more on the merged result
+- the harvest is done at the merge
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -68,6 +69,8 @@ Step 2's bench, on 2026-12-24, on the build host at a load of 25 to 45, which ju
 - the eight had their squares 68 or 69 ticks after they joined, of 70. That is the pace itself: 32 squares, one every 2 ticks, 6 to be there. So a limit 6 that fails one day says that a tick or a hand-out was left out, and nothing of the worker's speed
 - the load was there: chunks at their cap of six a tick, all the answers that the clients could be given, the eight at 13.3 to 15.1 m/s, 248 mobs walking; the server and its clients took some 3.1 cores of CPU
 - the worker takes 0.11 to 0.13 of a core meanwhile, and the tick's CPU was 1.73 ms at p99 with the eight in the world
+
+**The suite's time, on the measuring host, 2026-12-24** (`mise run suite-measure 37ba563be`, a run that counted, other processes at 3.1 %): 153 s of 158 with this unit's tests and task/map-squares', where main took 151 s the same day at 435b3d79, which has the code this branch stands on. The bound set before the run was 158 s and at most 7 s over main. One run a side tells a few seconds apart, not two
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
