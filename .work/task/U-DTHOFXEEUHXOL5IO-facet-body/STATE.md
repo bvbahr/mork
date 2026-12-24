@@ -41,7 +41,7 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-PLAN.md's step 3, once the parent has decided on the one test that is red: `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit` finds a stop on calm ground that no facet explains where the body stands or ends its leg (Evidence, "Stops on calm ground"). The sweep counts below are before the parent too.
+PLAN.md's step 3. The sweep counts below are before the parent, to be weighed there.
 
 Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
@@ -68,16 +68,17 @@ The gathering alone is some 0.03 µs of each. No choice changed an answer: 645,1
 
 **After the code's review** (8b10b023) a tetrahedron that is only touched is no longer told as the face met. Over 645,120 sweeps for each of the seeds 23, 1, 2 and 3 no distance differs from the old rule's, and 504 faces do. Timed on the reference machine since, the sweep is 1 to 2 % dearer.
 
-**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 22 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground; blocks wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not ask for the least speed or for a first fall of one unit (PLAN.md, step 3).
+**Step 2** (`movement/facets/walk_tests.rs`, `slide.rs`): 25 tests, together well under a test-second. It covers criterion 3, and criterion 1 on natural ground; blocks wait for step 4. Not tested: section 4's two 60-degree pieces with 2 mm of level between them, for which no depths at the corners were found. Loading content does not ask for the least speed or for a first fall of one unit (PLAN.md, step 3).
 
 Mended after step 2's review and in the runs since:
 
 - A turned fall gained height, 0.375 m in one tick (`a_fall_into_a_gully_against_a_wall_never_gains_height`; `a_fall_beside_a_wall_gets_down_along_it`, and every tick of the random runs without footing).
 - A face that leans back turned a walk's speed upward, and a body gained 2 m over 1.5 m of way (`a_fast_walk_into_steep_ground_is_not_thrown_up_it`). Only the bound over all height gained saw it, not the one over lifts.
+- A climb that got on by a crawl left the wall to the face first met, a slope within the limit, so a body at a slant before a steep side crept a centimetre a tick (`a_walk_into_a_steep_side_from_a_slope_goes_along_the_side`, `a_crawl_cut_short_by_a_side_is_ended_by_the_side`).
 
-**Stops on calm ground.** A climb is refused by a steep facet that only the raised attempt meets: it starts a few millionths of a metre beyond what the body touches, and the facet in the way of the level sweep is within the limit. At the suite's seed one zombie_1 stands so (chunk [8, −2, 27], offset [7.961, 1.611, 2.358], yaw 49242, a 37° face before one of 65°). At 50 times the walks, 87 of 326 walks that stood had such a tick, and 181 of 348 with a climb held to the slope of the facet it met.
+**Stops on calm ground.** At 300 times the base count, seeds 3 and 11 to 23, every slow tick of every walk that stood has a facet past the limit that explains it, apart from ticks that land: those go by what the fall before left of the speed, and 3 of 28,451 standing walks have one that nothing met. The named fault, a climb held to the slope of the facet it met, is red at the suite's size in the places walked by hand (`a_walk_goes_up_a_slope_steeper_than_the_facet_before_it`), not in the random calm walks. With the turned fall's earlier code, the random runs at the suite's size stay green: only the gully test fails.
 
-Random runs at 300 times the base count, seeds 11 to 22, all but the red test: no overlap after any tick, no rise without footing, no body stuck on untouched ground, both bounds of the climb held. On strewn ground, which has no step up yet, up to 7 of 900 players and 30 of 900 zombie_1 could not get half a metre by walking and jumping.
+Random runs at 300 times the base count, seeds 11 to 22: no overlap after any tick, no rise without footing, no body stuck on untouched ground, both bounds of the climb held. On strewn ground, which has no step up yet, up to 7 of 900 players and 30 of 900 zombie_1 could not get half a metre by walking and jumping.
 
 Sweeps, from a throwaway test on both patches at 30 Hz, speed reached at once, 3,000 grounded walks for each kind, patch and ground (each free of acts and strewn). A step is free where it made nine tenths of the walk's way, pressed where at most half. A turn is 15 steps on one heading, standing in for the mob's pieces, and free where all 15 were. Ranges are over the eight kind, patch and ground rows.
 
