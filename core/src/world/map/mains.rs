@@ -102,28 +102,34 @@ impl Survey<'_> {
     /// road leaves it straight.
     pub(super) fn lean(&mut self, at: Square, toward: Square) -> i64 {
         let spot = self.spot(at);
-        let mut mains = [([0i64; 2], [0i64; 2]); ALL];
-        let mut count = 0;
+        // The way to each main road's other place, by the link's place in `PARTNERS`, and which of them are.
+        let mut ways = [[0_i32; 2]; ALL];
+        let mut mains = 0_u16;
         for other in self.links(at).of(at) {
             if self.is_main(at, other) {
                 let there = self.spot(other);
-                mains[count] = (other, [there[0] - spot[0], there[1] - spot[1]]);
-                count += 1;
+                let i = PARTNERS.iter().position(|off| [at[0] + off[0], at[1] + off[1]] == other);
+                let i = i.expect("a link joins partners");
+                ways[i] = [0, 1].map(|k| i32::try_from(there[k] - spot[k]).expect("a partner lies near"));
+                mains |= 1 << i;
             }
         }
+        let way = |i: usize| ways[i].map(i64::from);
         let long = |u: [i64; 2]| (u[0] * u[0] + u[1] * u[1]).isqrt();
         let dot = |u: [i64; 2], v: [i64; 2]| u[0] * v[0] + u[1] * v[1];
-        let pairs = (0..count).flat_map(|i| (0..i).map(move |j| (i, j)));
+        let main = move |i: &usize| mains >> i & 1 != 0;
+        let pairs = (0..ALL).filter(main).flat_map(|i| (0..i).filter(main).map(move |j| (i, j)));
         let straightest = pairs.min_by_key(|&(i, j)| {
-            let (u, v) = (mains[i].1, mains[j].1);
+            let (u, v) = (way(i), way(j));
             dot(u, v) * 4096 / (long(u) * long(v))
         });
         let Some((i, j)) = straightest else {
             return 0;
         };
+        let to = |i: usize| [at[0] + PARTNERS[i][0], at[1] + PARTNERS[i][1]];
         let (u, v) = match toward {
-            t if t == mains[i].0 => (mains[i].1, mains[j].1),
-            t if t == mains[j].0 => (mains[j].1, mains[i].1),
+            t if t == to(i) => (way(i), way(j)),
+            t if t == to(j) => (way(j), way(i)),
             _ => return 0,
         };
         // Onward from the other road, turned by half of the bend: the half's tangent is cross / (1 + dot).

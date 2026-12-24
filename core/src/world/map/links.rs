@@ -68,20 +68,27 @@ impl Links {
 /// held against a link is added to `tried`.
 pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot, tried: &mut u32) -> Links {
     let own = (square, spot(square));
-    let mut around = [(square, own.1); (2 * REACH as usize + 1).pow(2) - 1];
-    let offsets = (-REACH..=REACH).flat_map(|z| (-REACH..=REACH).map(move |x| [x, z]));
-    for (slot, off) in around.iter_mut().zip(offsets.filter(|&off| off != [0, 0])) {
-        let other = [square[0] + off[0], square[1] + off[1]];
-        *slot = (other, spot(other));
+    let offsets = || {
+        let along = -REACH..=REACH;
+        along.clone().flat_map(move |z| along.clone().map(move |x| [x, z])).filter(|&off| off != [0, 0])
+    };
+    let at = |off: Square| [square[0] + off[0], square[1] + off[1]];
+    // Where each place around lies from this one; its square follows from its position here.
+    let mut around = [[0_i32; 2]; (2 * REACH as usize + 1).pow(2) - 1];
+    for (slot, off) in around.iter_mut().zip(offsets()) {
+        let there = spot(at(off));
+        *slot = [0, 1].map(|i| i32::try_from(there[i] - own.1[i]).expect("a place around lies near"));
     }
+    let held = |off: Square, by: [i32; 2]| (at(off), [own.1[0] + i64::from(by[0]), own.1[1] + i64::from(by[1])]);
     let mut links = 0;
-    for (i, off) in PARTNERS.iter().enumerate() {
-        let to = [square[0] + off[0], square[1] + off[1]];
-        let &partner = around.iter().find(|(other, _)| *other == to).expect("a partner lies within reach");
+    for (i, &off) in PARTNERS.iter().enumerate() {
+        let (to, there) = offsets().zip(around).find(|&(other, _)| other == off).expect("a partner lies within reach");
+        let partner = held(to, there);
         let link = order(own, partner);
-        let ruled_out = around.iter().any(|&third| {
+        let ruled_out = offsets().zip(around).any(|(other, by)| {
             *tried += 1;
-            third.0 != to && order(own, third) < link && order(third, partner) < link
+            let third = held(other, by);
+            other != off && order(own, third) < link && order(third, partner) < link
         });
         links |= u16::from(!ruled_out) << i;
     }
