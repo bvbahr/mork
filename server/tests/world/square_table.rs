@@ -20,8 +20,8 @@ use mork_core::content::{MobSpawnContent, ServerContent};
 use mork_core::net::test_peers;
 use mork_core::net::trust::Credential;
 use mork_core::replica::MorkViewDistance;
-use mork_core::world::coords::MIN_Y;
 use mork_core::world::map::{Builder, List, Map};
+use mork_core::world::worldgen::surface_height;
 use mork_server::stats::ServerStats;
 use mork_test_support::Scratch;
 
@@ -176,15 +176,18 @@ fn save(data: &Arc<Scratch>, players: &[Credential], corners: &[Corner]) {
     });
     server.stop();
     let content = scene(corners)(support::server_content()).config();
+    let seed = support::server_content().world.terrain_seed;
     for (player, corner) in players.iter().zip(corners) {
         let [x, z] = corner.voxel();
-        // Inside the ground, so that the server stands the character on top of its column as it joins.
+        // Just over the terrain: where that is inside something, the server stands the character on top as it
+        // joins, and where it is over the ground the character falls to it.
+        let y = surface_height(seed, x, z) + 1;
         mork_server::operator::place_character(
             support::shared(),
             &content,
             data.path(),
             player.fingerprint(),
-            [x, MIN_Y, z],
+            [x, y, z],
         )
         .expect("placed");
     }
@@ -279,11 +282,14 @@ fn run_pass(
     let short = told.shortfalls(last.tick, answers);
     let refused = told.refused.load(Relaxed);
     let speeds = told.speeds(last.tick);
+    let heights = told.heights();
     stop(server, thread);
     println!(
-        "{PREFIX}: the eight then flew at {:.1} to {:.1} m/s; {refused} wants refused",
+        "{PREFIX}: the eight then flew at {:.1} to {:.1} m/s, at {:.0} to {:.0} m up; {refused} wants refused",
         speeds.into_iter().fold(f64::INFINITY, f64::min),
         speeds.into_iter().fold(0.0, f64::max),
+        heights.into_iter().fold(f64::INFINITY, f64::min),
+        heights.into_iter().fold(f64::NEG_INFINITY, f64::max),
     );
     let pass = Pass { ticks, edges: [first, at_joins, after, last], joined: first_in, end };
     Ok((pass, short))

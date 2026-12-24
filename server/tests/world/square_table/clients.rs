@@ -65,6 +65,14 @@ impl Told {
         std::array::from_fn(|n| self.clients[n].answers.load(Relaxed))
     }
 
+    /// How high the server last had each client, in metres.
+    pub(super) fn heights(&self) -> [f64; PLAYERS] {
+        std::array::from_fn(|n| {
+            let at = locked(&self.clients[n].at).map(|(_, at)| at);
+            at.map_or(f64::NAN, |at| f64::from(MorkPosition::default().to(&at)[1]))
+        })
+    }
+
     /// Each client's speed over the ticks of its flight through `tick`, in metres a second.
     pub(super) fn speeds(&self, tick: u64) -> [f64; PLAYERS] {
         std::array::from_fn(|n| {
