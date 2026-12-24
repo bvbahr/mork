@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 
 mod roads;
+mod tunnels;
 
 use super::asked::{ORIGINS, PLACES, REGIONS, WINDOWS, centre_squares, region_of};
 use super::links::REACH;
@@ -46,7 +47,7 @@ fn map() -> Map {
 
 /// The same map with roads of three kinds, each place asking for one.
 pub(super) fn roaded() -> Map {
-    let road = |half_width, rise, cut, surface| Road { half_width, rise, cut, tunnel: 0, surface };
+    let road = |half_width, rise, cut, surface| Road { half_width, rise, cut, tunnel: 500, surface };
     let mut map = map();
     map.roads = vec![road(7, 9, 32, 1), road(5, 14, 32, 1), road(4, 22, 32, 2)];
     let places = map.places.as_mut().expect("places");
@@ -350,7 +351,7 @@ fn the_same_places_whichever_is_asked_for_first() {
 }
 
 /// A digest of the maps of the squares round `middle`: their near links, places, centres and countries,
-/// their lists, and the ground along their roads and on a grid.
+/// their lists, and the ground along their roads and on a grid, with the depth at and over each.
 fn digest(middle: Square) -> u64 {
     let map = roaded();
     let mut asked = Asked::new();
@@ -379,6 +380,7 @@ fn digest(middle: Square) -> u64 {
             numbers.extend([road.len, road.stages.into(), road.kind.into(), road.main.into()].map(i64::from));
             numbers.extend(road.side.map(i64::from));
             numbers.extend(road.height.map(i64::from));
+            numbers.extend(road.bores.into_iter().flatten().chain([road.bored.into()]).map(i64::from));
             let on_it = (0..=road.whole()).step_by(2048).map(|t| roads::middle(road, t).map(|at| at / Q));
             nodes.extend(on_it.filter(|at| at.iter().all(|at| (0..=SQUARE).contains(at))));
         }
@@ -387,16 +389,20 @@ fn digest(middle: Square) -> u64 {
             numbers.extend([i64::from(place.level_radius), place.crossroads.into()]);
         }
         for [x, z] in nodes {
-            numbers.push(list.foot(&map, 5, corner[0] + x, corner[1] + z).ground);
+            let foot = list.foot(&map, 5, corner[0] + x, corner[1] + z);
+            numbers.push(foot.ground);
+            // Where a tunnel is, its room lies in the levels just under the ground over it.
+            let top = foot.ground.div_euclid(NODE * Q) * NODE;
+            numbers.extend((1..=24).map(|down| foot.depth(top - down * NODE)));
         }
     }
     numbers.iter().flat_map(|n| n.to_le_bytes()).fold(OFFSET_BASIS, fnv1a_step)
 }
 
-/// On every platform and build (D-276Z5EFVMZJ73CIW), near the start and at the world's end, where a
-/// position squared would not fit.
+/// On every platform and build (D-276Z5EFVMZJ73CIW): near the start, at the world's end, where a
+/// position squared would not fit, and where roads run through hills.
 #[test]
 fn the_map_is_pinned_across_builds() {
-    let pins = (digest([0, 0]), digest([END[0] - 1, END[1] + 1]));
-    assert_eq!(pins, (0xf33b_a95a_ff2e_4560, 0x7fba_1105_5d71_ebf7));
+    let pins = (digest([0, 0]), digest([END[0] - 1, END[1] + 1]), digest([34, 29]));
+    assert_eq!(pins, (0x7ef7_a74e_15ff_0fe0, 0xd43d_12ec_72f7_5077, 0x9e3b_6d1b_c11a_93c9));
 }

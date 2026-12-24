@@ -106,7 +106,7 @@ pub(super) fn foot<'a>(
     let mix = map.country(seed, x, z);
     let land = Map::land_in(&mix, seed, x, z);
     let mut banks = Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) };
-    let (mut bores, mut bored) = ([Bore::default(); BORES_HERE], 0);
+    let (mut through, mut count) = ([Bore::default(); BORES_HERE], 0);
     // How much of the bumps and the push is left, in 256ths.
     let mut rough = 256;
     for place in places {
@@ -139,22 +139,22 @@ pub(super) fn foot<'a>(
         let Some(steeper) = steepening((band - gentle).max(0), ROAD_REACH * Q - core - gentle) else {
             continue;
         };
-        let bank = band * 2 / 3 + steeper;
+        let lift = band * 2 / 3 + steeper;
         let within = road.within(near.stage);
         if within >= 0 {
-            bores[bored] = Bore {
+            through[count] = Bore {
                 floor: near.height as i32,
                 wall: (WALL * (near.away - (kind.half_width + BORE_SIDE) * Q)) as i32,
             };
-            bored += 1;
+            count += 1;
             // Over the tunnel the land is its own. Close behind a mouth it still gives way to the cut
             // before it, as far as the tunnel's cover allows.
             let cover = (BORE_CROWN + COVER + 2) * Q;
-            banks.cap(near.height + bank.max(cover) + within * 2 / 3, band);
+            banks.cap(near.height + lift.max(cover) + within * 2 / 3, band);
             rough = rough.min((band + within) * 256 / gentle);
             continue;
         }
-        banks.hold(near.height, bank, band);
+        banks.hold(near.height, lift, band);
         // The bumps come back over the length the bank may have, or bank and push together would be too
         // steep to walk.
         rough = rough.min(band * 256 / gentle);
@@ -169,7 +169,7 @@ pub(super) fn foot<'a>(
     if rough > 0 {
         ground += (Map::small(&mix, seed, x, z) * rough) >> 8;
     }
-    Foot { ground, bores, bored: bored as u8 }
+    Foot { ground, bores: through, bored: count as u8 }
 }
 
 impl List {

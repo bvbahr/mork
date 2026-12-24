@@ -139,13 +139,13 @@ pub(super) fn bore_of(
     mut holds: impl FnMut([i64; 2]) -> bool,
 ) -> Option<[i64; 2]> {
     let step = 4096 / TESTS;
-    let (least, all) = (LEAST * Q, TRIED * Q);
+    let (shortest, allowed) = (LEAST * Q, TRIED * Q);
     if long(first, last) > most {
         return None;
     }
     let grown = {
         // One rule for growth: as far as the run, the longest and what is left to try allow.
-        let most = most.min(all - *tried);
+        let most = most.min(allowed - *tried);
         let (mut from, mut to) = (first, last);
         loop {
             let before = (from, to);
@@ -162,7 +162,7 @@ pub(super) fn bore_of(
     };
     let short = {
         let (mut from, mut to) = (first, last);
-        while long(from, to) < least && (from > low || to < high) {
+        while long(from, to) < shortest && (from > low || to < high) {
             if from > low {
                 from -= step;
             }
@@ -174,7 +174,7 @@ pub(super) fn bore_of(
     };
     for [from, to] in [grown, short] {
         let length = long(from, to);
-        if length < least || length > most || *tried + length > all {
+        if length < shortest || length > most || *tried + length > allowed {
             continue;
         }
         *tried += length;
@@ -418,7 +418,7 @@ impl Tunnels {
             if height - low > cut {
                 return false;
             }
-            let must = high - height > cut;
+            let needs = high - height > cut;
             let on = t * len / whole;
             let (off, _) = road.offset(t);
             let clear = on >= off_end[0] && len - on >= off_end[1];
@@ -443,7 +443,7 @@ impl Tunnels {
                 over = over.min(self.walls[j].into());
             }
             let deep = clear && over - height >= MOUTH * Q;
-            if must && !deep {
+            if needs && !deep {
                 // Only before a mouth may the cut be half as deep again: the ground on one side has to be
                 // deep enough for one, which the check of the mouths below sees to.
                 if high - height > cut * 3 / 2 {
@@ -457,7 +457,7 @@ impl Tunnels {
             if deep {
                 let run = run.get_or_insert(Run { low: t, high: t, must: None });
                 run.high = t;
-                if must || std::mem::take(&mut before) {
+                if needs || std::mem::take(&mut before) {
                     run.must = Some((run.must.map_or(t, |(first, _)| first), t));
                 }
             } else if !run.take().is_none_or(|run| self.close(survey, road, run, most)) {
@@ -493,7 +493,7 @@ impl Tunnels {
 
     /// Gives a run that has to be bored its bore. False where it may have none.
     fn close(&mut self, survey: &mut Survey, road: &mut LinkRoad, run: Run, most: i64) -> bool {
-        let Some(must) = run.must else {
+        let Some(needs) = run.must else {
             return true;
         };
         let slot = usize::from(road.bored);
@@ -503,7 +503,7 @@ impl Tunnels {
         let mut tried = self.tried;
         let found = bore_of(
             [run.low, run.high],
-            must,
+            needs,
             |a, b| self.long(a, b),
             most,
             &mut tried,

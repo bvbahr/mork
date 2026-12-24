@@ -25,13 +25,13 @@ fn samples(road: &LinkRoad) -> impl Iterator<Item = [i64; 2]> + '_ {
     (0..=road.whole()).step_by(256).map(|t| middle(road, t))
 }
 
-fn built(builder: &mut Builder, map: &Map, seed: u64, square: Square) -> List {
+pub(super) fn built(builder: &mut Builder, map: &Map, seed: u64, square: Square) -> List {
     let mut list = List::new();
     builder.build(map, seed, square, &mut list);
     list
 }
 
-fn roads(list: &List) -> &[LinkRoad] {
+pub(super) fn roads(list: &List) -> &[LinkRoad] {
     &list.roads[..list.road_count]
 }
 
@@ -78,7 +78,7 @@ fn a_node_is_the_same_from_every_square_that_can_ask() {
 fn steepest() -> Map {
     let mut map = roaded();
     for road in &mut map.roads {
-        (road.half_width, road.rise, road.cut) = (MAX_HALF_WIDTH, 100, MAX_CUT);
+        (road.half_width, road.rise, road.cut, road.tunnel) = (MAX_HALF_WIDTH, 100, MAX_CUT, 0);
     }
     map.way = map.way.map(|way| WayCosts { steep: MAX_WAY_COST, across: 0, turn: 0, ..way });
     map
@@ -353,9 +353,24 @@ fn a_square_s_work_stays_under_its_caps() {
     }
     let mut builder = Box::new(Builder::new());
     let mut list = List::new();
-    for (map, seed) in [(roaded(), 5), (crowded, 9)] {
-        for square in Rect::neighbours([3, 3]).squares() {
+    let mut bored = [0; 7];
+    for (map, seed, middle) in [(roaded(), 5, [3, 3]), (crowded, 9, [3, 3]), (roaded(), 5, [34, 29])] {
+        for square in Rect::neighbours(middle).squares() {
             let c = builder.build(&map, seed, square, &mut list);
+            // The tunnels' kinds of work, which a square without a hill has none of.
+            let tunnelling = [
+                ("wall lands", c.wall_lands, MAX_NEAR_LINKS * 473 * 2),
+                ("cover lands", c.cover_lands, MAX_NEAR_LINKS * 4600),
+                ("nodes shaped", c.nodes_shaped, 134_000),
+                ("nodes looked at", c.nodes_looked, MAX_NEAR_LINKS * 6500),
+                ("link tests", c.link_tests, MAX_NEAR_LINKS * 473 * 94),
+                ("reserve tests", c.reserve_tests, MAX_NEAR_LINKS * 473 * 42),
+                ("bores", list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum(), 100),
+            ];
+            for (total, (what, count, cap)) in bored.iter_mut().zip(tunnelling) {
+                *total += count;
+                assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
+            }
             let done = [
                 ("places", c.places, PLACES),
                 ("origins", c.origins, ORIGINS),
@@ -374,6 +389,7 @@ fn a_square_s_work_stays_under_its_caps() {
             }
         }
     }
+    assert!(bored.iter().all(|&count| count > 0), "{bored:?}");
     // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,
     // and once more to find nothing left, and both looks are work.
     let (map, mut asked) = (roaded(), Asked::new());
