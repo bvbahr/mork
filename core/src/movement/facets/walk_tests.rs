@@ -261,6 +261,11 @@ fn a_body_is_borne_where_the_way_it_would_slide_is_no_steeper_than_the_limit() {
         for hz in RATES {
             let mut world = World::new(&ground, habitus, hz);
             let start = ActorState { position: position(from), ..ActorState::default() };
+            // Thrown in as well, from higher up, so that a fall of metres is turned again and again in one tick.
+            for down in [10.0, 50.0] {
+                let high = start.position.moved([0.0, 2.0, 0.0]).expect("a place");
+                world.run(ActorState { position: high, velocity: [3.0, -down, 1.0], ..start }, still(), 0.3);
+            }
             let states = world.run(start, still(), 0.6);
             let end = *states.last().expect("ticks");
             let at = format!("{name} at {hz} Hz: {end:?}");
@@ -399,6 +404,27 @@ fn holds_the_limit(ground: &Store, habitus: &MorkHabitus, lifts: &[([i32; 3], [i
     steepest
 }
 
+/// Ground whose corners stand at heights of their own, up to 10 voxels apart.
+fn rough(salt: u64) -> Store {
+    under(move |x, z| {
+        let mut own = Rng(salt ^ ((x as i64 as u64) << 32 ^ (z as i64 as u64 & 0xffff_ffff)) | 1);
+        own.next();
+        8.0 + f64::from(own.to(80)) / 8.0
+    })
+}
+
+#[test]
+fn a_turn_takes_no_more_sideways_than_the_fall_has_left_to_give() {
+    // A walk off a long random run: it comes down on slopes that turn it further each time than the last.
+    let ground = rough(268_303_237_061_422);
+    let habitus = striding(0.17);
+    let mut world = World::new(&ground, habitus, 30);
+    let mut state = lie(&ground, &habitus, [9.9, 9.0, 7.5]);
+    for _ in 0..8 {
+        state = world.watched(&state, ahead(1795), &mut ());
+    }
+}
+
 #[test]
 fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
     let seed = seed(5);
@@ -411,12 +437,7 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
     };
     let mut grounds = vec![under(|x, z| 8.0 + patch(x, z))];
     for _ in 0..3 * scale() {
-        let salt = r.next();
-        grounds.push(under(move |x, z| {
-            let mut own = Rng(salt ^ ((x as i64 as u64) << 32 ^ (z as i64 as u64 & 0xffff_ffff)) | 1);
-            own.next();
-            8.0 + f64::from(own.to(80)) / 8.0
-        }));
+        grounds.push(rough(r.next()));
     }
     for (n, ground) in grounds.iter().enumerate() {
         for leg in [0.17, 1.0] {
@@ -448,11 +469,13 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
 
 /// The facets of the ground within a unit of the box, by how they grow.
 fn touching(cells: &mut Cells, ground: &Store, habitus: &MorkHabitus, state: &ActorState) -> Vec<[i32; 3]> {
-    let feet = metres(state).map(|m| (f64::from(m) * f64::from(METRE)) as i32);
+    // In the position's own chunk, as metres from the world's origin lose units.
+    let feet = state.position.offset.map(|m| (f64::from(m) * f64::from(METRE)).round() as i32);
     let mut body = BodyBox::new(habitus.radius, habitus.height).at(feet);
     body.low = body.low.map(|c| c - 2);
     body.high = body.high.map(|c| c + 2);
-    cells.gather(ground, crate::world::ChunkPos::new(0, 0, 0), &body).expect("a few cells");
+    let [x, y, z] = state.position.chunk;
+    cells.gather(ground, crate::world::ChunkPos::new(x, y, z), &body).expect("a few cells");
     let mut out = Vec::new();
     cells.each_piece(&body, |piece| {
         if let super::cells::Piece::Field { shape, clip, asks, .. } = piece {

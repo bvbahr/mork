@@ -210,7 +210,8 @@ impl<W: Watch> Walker<'_, W> {
                 if level < 0 && down < level {
                     let part = |of: i32| narrow(i128::from(of) * level / down);
                     self.back(start);
-                    moved = [self.go(Axis::X, part(across[0])).moved, self.go(Axis::Z, part(across[1])).moved];
+                    let cut = |i: usize| part(across[i]).clamp(-aside[i], aside[i]);
+                    moved = [self.go(Axis::X, cut(0)).moved, self.go(Axis::Z, cut(1)).moved];
                     stopped = Some((part(drop), drop));
                 }
             }
