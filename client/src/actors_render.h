@@ -33,7 +33,7 @@ typedef struct ActorLighting {
 
 /* The GPU buffers the renderer holds at most: a vertex and an index buffer for each kind's mesh at each
    level, then the placements and the instances. */
-constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 2;
+constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 3;
 
 /* What draws the actors. The pipeline, its shader, the sampler and the lighting are kept from the first hold to
    the shutdown. All the rest is made from the content and the table's slots and is one session's after another's for as
@@ -59,6 +59,9 @@ typedef struct ActorsRenderer {
     /* The placements and the instances of the actors the view may see, written each frame. */
     sg_buffer placements;
     sg_buffer instances;
+    /* A trial: the frame's shade records. */
+    sg_buffer shades;
+    sg_view shades_view;
     /* The actors' arrays in the client's memory, for `capacity` actors, the rows of the palette, of `row_floats`
        floats each. */
     ActorsStore store;

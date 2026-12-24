@@ -38,7 +38,7 @@ mod collision;
 mod lights;
 mod queue;
 mod shown;
-pub use beams::{BeamBox, BeamLight, BeamView};
+pub use beams::{BeamBox, BeamLight, BeamView, ShadeFigures, ShadeOut};
 pub use check::{
     ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, SLOPE_SAMPLE,
 };

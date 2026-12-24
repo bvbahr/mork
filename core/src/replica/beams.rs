@@ -17,15 +17,41 @@
 #![allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
 
 use crate::actors::position::MorkPosition;
+use crate::actors::table::MorkPlacement;
 use crate::clock;
 use crate::session::{ConeJob, LIGHT_SLOTS, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::{
     BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, BEAM_BOX_WORDS, Beam, MorkBounds,
-    OpacityBox, beam_box_chunk_offset, beam_box_origin,
+    OpacityBox, SHADE_WORDS, ShadeFigure, beam_box_chunk_offset, beam_box_origin,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use super::Replica;
+
+/// How far past its angle, in cosines, a beam's picture still fades out (the client's `BEAM_EDGE_COSINE`).
+const SHADE_EDGE: f32 = 0.06;
+
+/// The figures `Replica::beams_shade` makes records of, one a place, in metres from one position.
+#[derive(Clone, Copy, Debug)]
+pub struct ShadeFigures<'a> {
+    /// What each lies within, from its feet up.
+    pub standing: &'a [MorkBounds],
+    pub feet: &'a [MorkPlacement],
+    /// `stride` bone middles each (`ShadeFigure::bones`).
+    pub bones: &'a [[f32; 3]],
+    pub stride: usize,
+    /// What `beams_clear` said of each.
+    pub proven: &'a [u32],
+    pub above: &'a [f32],
+}
+
+/// What `Replica::beams_shade` writes: a place a figure in `shaded` and `first`.
+#[derive(Debug)]
+pub struct ShadeOut<'a> {
+    pub shaded: &'a mut [u32],
+    pub first: &'a mut [u32],
+    pub words: &'a mut [u32],
+}
 
 /// A cone light an actor wields, posed as the frame told, and its colour, sRGB of full value.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -298,6 +324,39 @@ impl Replica {
             let beam = view.pose.beam;
             self.drawn_box(&view).mark_clear(view.slot, &beam, from, standing, masks, above);
         }
+    }
+
+    /// For each figure, a record (`OpacityBox::shade`) for each published beam that looks into it and was not
+    /// proved clear to all of it from its feet (`beams_clear`): a bit a light slot into `shaded`, the records one
+    /// after another by slot in `words` from the word `first` names. Returns the words written; a record that does
+    /// not fit is left out.
+    pub fn beams_shade(&self, from: &MorkPosition, figures: ShadeFigures<'_>, out: &mut ShadeOut<'_>) -> usize {
+        let size = SHADE_WORDS;
+        let mut used = 0;
+        for (i, bounds) in figures.standing.iter().enumerate() {
+            let (mut shaded, first) = (0_u32, used);
+            let figure = ShadeFigure {
+                feet: figures.feet[i].offset,
+                bones: &figures.bones[i * figures.stride..][..figures.stride],
+            };
+            // `beams` gives the slots in their order, which the records are numbered by.
+            for view in self.beams() {
+                let (beam, slot) = (view.pose.beam, view.slot);
+                let proved = figures.proven[i] >> slot & 1 != 0;
+                if (proved && OpacityBox::proved_from_its_feet(bounds, figures.above[i]))
+                    || !OpacityBox::looks_into(&beam, from, bounds, SHADE_EDGE)
+                    || used + size > out.words.len()
+                {
+                    continue;
+                }
+                self.drawn_box(&view).shade(&beam, from, figure, &mut out.words[used..used + size]);
+                shaded |= 1 << slot;
+                used += size;
+            }
+            out.shaded[i] = shaded;
+            out.first[i] = first as u32;
+        }
+        used
     }
 
     /// The box `view`'s beam is drawn with.

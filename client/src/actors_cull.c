@@ -94,6 +94,29 @@ MorkBounds actors_cull_box(const ActorSphere spheres[], uint32_t bones, const fl
     return box;
 }
 
+void actors_cull_bone_middles(const ActorSphere spheres[], uint32_t bones, const float palette_row[],
+                              const MorkPlacement *placement, float (*out)[3])
+{
+    float c = cosf(placement->yaw), s = sinf(placement->yaw);
+    const float *feet = placement->offset;
+    for (uint32_t bone = 0; bone < ACTOR_MIDDLES; bone++) {
+        if (bone >= bones || spheres[bone].radius < 0.0f) {
+            out[bone][0] = out[bone][1] = out[bone][2] = NAN;
+            continue;
+        }
+        const float *rows = &palette_row[(size_t)bone * MORK_FLOATS_PER_BONE];
+        float moved[3];
+        for (int axis = 0; axis < 3; axis++) {
+            const float *r = &rows[(size_t)axis * 4];
+            moved[axis] = r[0] * spheres[bone].centre[0] + r[1] * spheres[bone].centre[1]
+                          + r[2] * spheres[bone].centre[2] + r[3];
+        }
+        out[bone][0] = c * moved[0] + s * moved[2] + feet[0];
+        out[bone][1] = moved[1] + feet[1];
+        out[bone][2] = -s * moved[0] + c * moved[2] + feet[2];
+    }
+}
+
 uint32_t actors_cull_compact(const Frustum *frustum, const MorkBounds boxes[], const MorkPlacement row_placements[],
                              const ActorInstance row_instances[], uint32_t first, uint32_t rows,
                              MorkPlacement placements[], ActorInstance instances[], uint32_t at)
@@ -171,6 +194,11 @@ static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint
     LAY(store->seen_bounds, slots);
     LAY(store->seen_proven, slots);
     LAY(store->seen_above, slots);
+    LAY(store->row_middles, (size_t)slots * ACTOR_MIDDLES);
+    LAY(store->seen_middles, (size_t)slots * ACTOR_MIDDLES);
+    LAY(store->seen_shaded, slots);
+    LAY(store->seen_first, slots);
+    LAY(store->shade_words, (size_t)slots * MORK_LIGHT_SLOTS * ACTOR_SHADE_WORDS);
     return at;
 }
 

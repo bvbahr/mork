@@ -45,6 +45,7 @@ use mork_core::replica::{
     BadSamples, ChunkView, LightCheck, LitActor, MorkLightCheck, MorkLightFrame, MorkLightSample, MorkViewDistance,
     MorkViewDistanceMetres, MorkWorldStats, Replica, TooWide, WantError, Welcomed,
 };
+use mork_core::replica::{ShadeFigures, ShadeOut};
 use mork_core::session::{
     ApiSide, BLOCK_ALIGNMENT, FACES, InitError, MAX_MESH_PAGES, MorkSessionSpec, NO_PAGE, PAGE_COUNT_BITS,
     PAGE_LADDERS, PAGE_QUADS, RUN_QUADS, SECTOR_CHUNKS, Session,
@@ -1806,6 +1807,18 @@ impl CoreApi {
     pub fn near_crowd_beamed(&self, camera: &MorkPosition, submitted: &[u32]) -> Result<(u32, u32), MorkResult> {
         let replica = self.replica.as_ref().filter(|replica| !replica.is_ending()).ok_or(MorkResult::BadState)?;
         Ok(self.actors.near_crowd_lit(camera, |at| replica.beam_lit(at), submitted))
+    }
+
+    /// The published beams' records for each figure (`Replica::beams_shade`); none while no session's world is
+    /// held.
+    pub fn beams_shade(&self, camera: &MorkPosition, figures: ShadeFigures<'_>, out: &mut ShadeOut<'_>) -> usize {
+        if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            replica.beams_shade(camera, figures, out)
+        } else {
+            out.shaded.fill(0);
+            out.first.fill(0);
+            0
+        }
     }
 
     /// Which published beams' walks to each of `bounds` are clear (`Replica::beams_clear`); none while no

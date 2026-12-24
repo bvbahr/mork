@@ -116,6 +116,10 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     /* The beams its fragments need not walk, and from what height. */
                                     "layout(location = 7) in uint proven;\n"
                                     "layout(location = 8) in float above;\n"
+                                    "layout(location = 9) in uint shaded;\n"
+                                    "layout(location = 10) in uint first;\n"
+                                    "flat out uint v_shaded;\n"
+                                    "flat out uint v_first;\n"
                                     "out vec3 v_normal;\n"
                                     "out vec3 v_color;\n"
                                     "out vec3 v_seen;\n"
@@ -141,6 +145,8 @@ static const char *const ACTOR_VS = "#version 430\n"
                                     "  v_block = light.y;\n"
                                     "  v_proven = proven;\n"
                                     "  v_above = above;\n"
+                                    "  v_shaded = shaded;\n"
+                                    "  v_first = first;\n"
                                     "  gl_Position = view_proj * vec4(seen, 1.0);\n"
                                     "}\n";
 
@@ -153,9 +159,15 @@ static const char *const ACTOR_FS = LIGHTING "in vec3 v_normal;\n"
                                     "flat in float v_block;\n"
                                     "flat in uint v_proven;\n"
                                     "flat in float v_above;\n"
+                                    "flat in uint v_shaded;\n"
+                                    "flat in uint v_first;\n"
                                     "layout(location = 0) out vec4 frag;\n"
                                     "void main() {\n"
                                     "  beam_proven = v_seen.y >= v_above ? v_proven : 0u;\n"
+                                    "  beam_proven_any = v_proven;\n"
+                                    "  beam_shaded = v_shaded;\n"
+                                    "  beam_first = v_first;\n"
+                                    "  beam_point = v_seen;\n"
                                     "  frag = vec4(lit(v_color, normalize(v_normal), v_seen, v_sky, v_block), 1.0);\n"
                                     "}\n";
 
@@ -192,6 +204,8 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
             [6] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "row" },
             [7] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "proven" },
             [8] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "above" },
+            [9] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "shaded" },
+            [10] = { .base_type = SG_SHADERATTRBASETYPE_UINT, .glsl_name = "first" },
         },
         .uniform_blocks[0] = {
             .stage = SG_SHADERSTAGE_VERTEX,
@@ -239,6 +253,9 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
         .views[2].storage_buffer = {
             .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
         },
+        .views[3].storage_buffer = {
+            .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = SHADES_BINDING,
+        },
         .samplers[0] = { .stage = SG_SHADERSTAGE_VERTEX, .sampler_type = SG_SAMPLERTYPE_NONFILTERING },
         .texture_sampler_pairs[0] = {
             .stage = SG_SHADERSTAGE_VERTEX, .view_slot = 0, .sampler_slot = 0, .glsl_name = "palette",
@@ -264,6 +281,8 @@ static sg_pipeline make_actor_pipeline(LightCheckShading check, sg_shader *shade
                 [6] = { .buffer_index = 2, .offset = offsetof(ActorInstance, row), .format = SG_VERTEXFORMAT_UINT },
                 [7] = { .buffer_index = 2, .offset = offsetof(ActorInstance, proven), .format = SG_VERTEXFORMAT_UINT },
                 [8] = { .buffer_index = 2, .offset = offsetof(ActorInstance, above), .format = SG_VERTEXFORMAT_FLOAT },
+                [9] = { .buffer_index = 2, .offset = offsetof(ActorInstance, shaded), .format = SG_VERTEXFORMAT_UINT },
+                [10] = { .buffer_index = 2, .offset = offsetof(ActorInstance, first), .format = SG_VERTEXFORMAT_UINT },
             },
         },
         .index_type = SG_INDEXTYPE_UINT32,
@@ -414,6 +433,17 @@ static bool make_slots(ActorsRenderer *renderer)
         fprintf(stderr, "actors: the GPU refused the instances buffer\n");
         return false;
     }
+    renderer->shades = sg_make_buffer(&(sg_buffer_desc){
+        .usage = { .storage_buffer = true, .write_transient = true },
+        .size = (size_t)renderer->capacity * MORK_LIGHT_SLOTS * ACTOR_SHADE_WORDS * sizeof(uint32_t),
+        .label = "actor shades",
+    });
+    renderer->shades_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->shades });
+    if (sg_query_buffer_state(renderer->shades) != SG_RESOURCESTATE_VALID
+        || sg_query_view_state(renderer->shades_view) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "actors: the GPU refused the shades buffer\n");
+        return false;
+    }
     return true;
 }
 
@@ -504,6 +534,8 @@ void actors_render_let_go(ActorsRenderer *renderer)
     sg_destroy_image(renderer->palette);
     sg_destroy_buffer(renderer->placements);
     sg_destroy_buffer(renderer->instances);
+    sg_destroy_view(renderer->shades_view);
+    sg_destroy_buffer(renderer->shades);
     actors_store_free(&renderer->store);
     ActorsRenderer kept = {
         .actor_shader = renderer->actor_shader,
@@ -554,6 +586,9 @@ void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view)
                 renderer->store.boxes[row] =
                     actors_cull_box(renderer->store.spheres[kind], renderer->bones[kind],
                                     &view->palette[(size_t)row * view->row_floats], &view->placements[row]);
+                actors_cull_bone_middles(renderer->store.spheres[kind], renderer->bones[kind],
+                                         &view->palette[(size_t)row * view->row_floats], &view->placements[row],
+                                         &renderer->store.row_middles[(size_t)row * ACTOR_MIDDLES]);
             }
         }
     }
@@ -609,8 +644,39 @@ bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *
         return false;
     }
     for (uint32_t i = 0; i < at; i++) {
+        memcpy(&renderer->store.seen_middles[(size_t)i * ACTOR_MIDDLES],
+               &renderer->store.row_middles[(size_t)renderer->store.seen_instances[i].row * ACTOR_MIDDLES],
+               ACTOR_MIDDLES * sizeof *renderer->store.seen_middles);
+    }
+    MorkShadeFigures figures = {
+        .standing = renderer->store.seen_bounds,
+        .feet = renderer->store.seen_placements,
+        .bones = (const float (*)[3])renderer->store.seen_middles,
+        .stride = ACTOR_MIDDLES,
+        .proven = renderer->store.seen_proven,
+        .above = renderer->store.seen_above,
+        .shaded = renderer->store.seen_shaded,
+        .first = renderer->store.seen_first,
+        .words = renderer->store.shade_words,
+        .capacity = renderer->capacity * MORK_LIGHT_SLOTS * ACTOR_SHADE_WORDS,
+    };
+    uint32_t used = 0;
+    MorkResult made_of = mork_core_beams_shade(core, &camera->eye, at, &figures, &used);
+    if (made_of != MorkResult_Ok) {
+        fprintf(stderr, "actors: the core gave an error for the beams' shade records (result %u)\n", (unsigned)made_of);
+        return false;
+    }
+    if (used != 0) {
+        sg_write_buffer_transient(&(sg_write_buffer_desc){
+            .src.data = { renderer->store.shade_words, (size_t)used * sizeof *renderer->store.shade_words },
+            .dst.buffer = renderer->shades,
+        });
+    }
+    for (uint32_t i = 0; i < at; i++) {
         renderer->store.seen_instances[i].proven = renderer->store.seen_proven[i];
         renderer->store.seen_instances[i].above = renderer->store.seen_above[i];
+        renderer->store.seen_instances[i].shaded = renderer->store.seen_shaded[i];
+        renderer->store.seen_instances[i].first = renderer->store.seen_first[i];
         renderer->proven += renderer->store.seen_proven[i] != 0;
     }
     sg_write_buffer_transient(&(sg_write_buffer_desc){
@@ -651,7 +717,7 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
                     [2] = (int)(range->first_row * sizeof(ActorInstance)),
                 },
                 .index_buffer = renderer->indices[kind][level],
-                .views = { renderer->palette_view, carried->grids_view, beams->boxes_view },
+                .views = { renderer->palette_view, carried->grids_view, beams->boxes_view, renderer->shades_view },
                 .samplers[0] = renderer->nearest,
             });
             sg_draw(0, (int)renderer->index_counts[kind][level], (int)range->rows);

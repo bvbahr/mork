@@ -282,6 +282,11 @@ static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
             { store.seen_bounds, slots * sizeof(MorkBounds) },
             { store.seen_proven, slots * sizeof(uint32_t) },
             { store.seen_above, slots * sizeof(float) },
+            { store.row_middles, (size_t)slots * ACTOR_MIDDLES * sizeof(float[3]) },
+            { store.seen_middles, (size_t)slots * ACTOR_MIDDLES * sizeof(float[3]) },
+            { store.seen_shaded, slots * sizeof(uint32_t) },
+            { store.seen_first, slots * sizeof(uint32_t) },
+            { store.shade_words, (size_t)slots * MORK_LIGHT_SLOTS * ACTOR_SHADE_WORDS * sizeof(uint32_t) },
         };
         const unsigned char *next = store.block;
         for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {

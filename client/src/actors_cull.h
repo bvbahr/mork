@@ -30,7 +30,19 @@ typedef struct ActorInstance {
     uint32_t row;
     uint32_t proven;
     float above;
+    /* A trial: the beams with a record in the shade buffer, a bit a light slot, and the word they start at. */
+    uint32_t shaded;
+    uint32_t first;
 } ActorInstance;
+
+/* A trial: the bone middles kept a figure, and the most words one beam's record takes. */
+constexpr uint32_t ACTOR_MIDDLES = 64;
+constexpr uint32_t ACTOR_SHADE_WORDS = 4;
+
+/* Writes into `out`, ACTOR_MIDDLES long, the middle of each bone's sphere as `palette_row` and `placement` pose it,
+   relative to the eye; not a number for a bone with no vertex and past the kind's `bones`. */
+void actors_cull_bone_middles(const ActorSphere spheres[], uint32_t bones, const float palette_row[],
+                              const MorkPlacement *placement, float (*out)[3]);
 
 /* Writes into `out` the sphere of each of a kind's `bones`, from the vertices of its `levels` meshes,
    `meshes[level]` holding `counts[level]`. Every vertex's bone is below `bones`. */
@@ -87,6 +99,12 @@ typedef struct ActorsStore {
     MorkBounds *seen_bounds;
     uint32_t *seen_proven;
     float *seen_above;
+    /* A trial: each row's bone middles and the seen ones', what the core says of each, and its records. */
+    float (*row_middles)[3];
+    float (*seen_middles)[3];
+    uint32_t *seen_shaded;
+    uint32_t *seen_first;
+    uint32_t *shade_words;
 } ActorsStore;
 
 /* What each slot of the table adds to a store. */

@@ -577,5 +577,25 @@ impl OpacityBox<'_> {
     }
 }
 
+mod shade;
+pub use shade::{SHADE_WORDS, ShadeFigure};
+
+impl OpacityBox<'_> {
+    /// Whether `beam`, its cone's edge widened by `edge` in cosines, looks into the figure within `bounds`, in
+    /// metres from `at`.
+    pub fn looks_into(beam: &Beam, at: &MorkPosition, bounds: &MorkBounds, edge: f32) -> bool {
+        let Some(from) = proof_from(beam.frame, at) else { return false };
+        let voxels = VOXELS_PER_METRE as f32;
+        let low = std::array::from_fn(|axis| from[axis] + bounds.low[axis] * voxels);
+        let high = std::array::from_fn(|axis| from[axis] + bounds.high[axis] * voxels);
+        Beam { cos_half_angle: beam.cos_half_angle - edge, ..*beam }.looks_into(low, high)
+    }
+
+    /// Whether `above`, in the metres of `bounds`, is the lowest height a figure is proved from.
+    pub fn proved_from_its_feet(bounds: &MorkBounds, above: f32) -> bool {
+        above <= bounds.low[1] + PROOF_FLOORS[0] / VOXELS_PER_METRE as f32 + 1e-4
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests;

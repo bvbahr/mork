@@ -43,14 +43,14 @@ use std::sync::atomic::{AtomicBool, AtomicPtr};
 use std::time::Duration;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
+use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye, MorkPlacement};
 use mork_core::content::{CacheNotes, MorkSessionTuning};
 use mork_core::folders;
 use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{Action, MorkMovementMode, MoveInput, pitch_is_valid};
 use mork_core::panic_hook;
-use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample};
+use mork_core::replica::{MorkLightCheck, MorkLightFrame, MorkLightSample, ShadeFigures, ShadeOut};
 use mork_core::view_choice::{MorkViewSetting, ViewSaid};
 use mork_core::world::ChunkPos;
 use mork_core::world::cone::MorkBounds;
@@ -1719,6 +1719,77 @@ pub unsafe extern "C" fn mork_core_beams_clear(
             }
             let masks = std::slice::from_raw_parts_mut(masks, count as usize);
             api.beams_clear(camera, standing, masks, std::slice::from_raw_parts_mut(above, count as usize));
+            MorkResult::Ok
+        })
+    }
+}
+
+/// A trial: the figures and the records `mork_core_beams_shade` takes and writes, all `count` long but `bones`,
+/// `count * stride`, and `words`, `capacity`.
+#[repr(C)]
+#[derive(Debug)]
+pub struct MorkShadeFigures {
+    /// What each figure lies within from its feet up, and its feet, in metres from the camera.
+    pub standing: *const MorkBounds,
+    pub feet: *const MorkPlacement,
+    /// The middle of each bone's vertices as posed, `stride` a figure, not a number for a bone with none.
+    pub bones: *const [f32; 3],
+    pub stride: u32,
+    /// What `mork_core_beams_clear` said of each.
+    pub proven: *const u32,
+    pub above: *const f32,
+    /// A bit a light slot with a record, and the word its records start at.
+    pub shaded: *mut u32,
+    pub first: *mut u32,
+    pub words: *mut u32,
+    pub capacity: u32,
+}
+
+/// A trial: writes each figure's records for the published beams that were not proved clear to all of it,
+/// and the words written into `used` (`Replica::beams_shade`).
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `figures` null or valid with its
+/// pointers valid for their lengths; `used` null or valid for a write.
+#[must_use = "an error means nothing was written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_beams_shade(
+    core: *mut MorkCore,
+    camera: *const MorkPosition,
+    count: u32,
+    figures: *const MorkShadeFigures,
+    used: *mut u32,
+) -> MorkResult {
+    // SAFETY: the caller guarantees the handle and each pointer null or valid for its length.
+    unsafe {
+        enter(core, |api| {
+            let (Some(camera), Some(figures), Some(used)) =
+                (camera.as_ref().filter(|camera| camera.is_valid()), figures.as_ref(), used.as_mut())
+            else {
+                return MorkResult::BadArgument;
+            };
+            *used = 0;
+            if count == 0 {
+                return MorkResult::Ok;
+            }
+            let (count, stride) = (count as usize, figures.stride as usize);
+            if stride == 0 || figures.standing.is_null() || figures.words.is_null() {
+                return MorkResult::BadArgument;
+            }
+            let held = ShadeFigures {
+                standing: std::slice::from_raw_parts(figures.standing, count),
+                feet: std::slice::from_raw_parts(figures.feet, count),
+                bones: std::slice::from_raw_parts(figures.bones, count * stride),
+                stride,
+                proven: std::slice::from_raw_parts(figures.proven, count),
+                above: std::slice::from_raw_parts(figures.above, count),
+            };
+            let mut out = ShadeOut {
+                shaded: std::slice::from_raw_parts_mut(figures.shaded, count),
+                first: std::slice::from_raw_parts_mut(figures.first, count),
+                words: std::slice::from_raw_parts_mut(figures.words, figures.capacity as usize),
+            };
+            *used = u32::try_from(api.beams_shade(camera, held, &mut out)).unwrap_or(0);
             MorkResult::Ok
         })
     }

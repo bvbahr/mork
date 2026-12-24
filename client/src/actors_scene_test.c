@@ -165,7 +165,11 @@ sg_image sg_make_image(const sg_image_desc *desc)
 
 sg_view sg_make_view(const sg_view_desc *desc)
 {
-    live(desc->texture.image.id, IMAGE, "a view's image");
+    if (desc->storage_buffer.buffer.id != 0) {
+        live(desc->storage_buffer.buffer.id, BUFFER, "a view's buffer");
+    } else {
+        live(desc->texture.image.id, IMAGE, "a view's image");
+    }
     return (sg_view){ make(VIEW, 0, 0, 0) };
 }
 
@@ -469,6 +473,17 @@ MorkResult mork_core_beams_clear(struct MorkCore *handle, const MorkPosition *ca
     (void)standing;
     memset(masks, 0, count * sizeof *masks);
     memset(above, 0, count * sizeof *above);
+    return MorkResult_Ok;
+}
+
+MorkResult mork_core_beams_shade(struct MorkCore *handle, const MorkPosition *camera, uint32_t count,
+                                 const MorkShadeFigures *figures, uint32_t *used)
+{
+    (void)handle;
+    (void)camera;
+    memset(figures->shaded, 0, count * sizeof *figures->shaded);
+    memset(figures->first, 0, count * sizeof *figures->first);
+    *used = 0;
     return MorkResult_Ok;
 }
 

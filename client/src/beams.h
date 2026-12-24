@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 
+#include "actors_shade.h"
 #include "camera.h"
 #include "mork_core.h"
 #include "sokol_gfx.h"
@@ -19,6 +20,8 @@ constexpr int BEAMS_GPU_BUFFERS = 2;
 
 /* The storage buffer's binding in the terrain's fragment stage, past the carried lights'. */
 #define BEAMS_BINDING 4
+/* A trial: the binding of the actors' shade records in their fragment stage. */
+#define SHADES_BINDING 5
 
 /* The frame's beams as the fragment stage takes them: one uniform block, laid out as BEAMS_GLSL_DECLS
    declares it. Each beam is counted in the frame of its eye's chunk, as the sim's is, so that the
@@ -54,12 +57,24 @@ typedef struct BeamUniforms {
    is skipped for the slots set in `beam_proven`, which the stage's main sets. Joined between BEAMS_GLSL_CLEAR
    and BEAMS_GLSL_LIGHT, whose calls of the walk it takes over, so that a stage without it has the walk's source
    unchanged. */
+/* A trial: in place of the walk, `beam_arrives` gives an actor's share of a beam, 0 to 1, from its record. */
 #define BEAMS_GLSL_PROVEN                                                                                              \
     "uint beam_proven = 0u;\n"                                                                                         \
-    "bool beam_clear_unless_proven(int i, vec3 point) {\n"                                                             \
-    "  return ((beam_proven >> uint(beam_frame[i].w)) & 1u) != 0u || beam_clear(i, point);\n"                          \
+    "uint beam_proven_any = 0u;\n"                                                                                     \
+    "uint beam_shaded = 0u;\n"                                                                                         \
+    "uint beam_first = 0u;\n"                                                                                          \
+    "vec3 beam_point = vec3(0.0);\n"                                                                                   \
+    "layout(std430, binding = " BEAMS_VALUE(SHADES_BINDING) ") readonly buffer Shades { uint shades[]; };\n"           \
+    ACTOR_SHADE_GLSL                                                                                                   \
+    "float beam_arrives(int i) {\n"                                                                                    \
+    "  uint slot = uint(beam_frame[i].w);\n"                                                                           \
+    "  if (((beam_proven >> slot) & 1u) != 0u) { return 1.0; }\n"                                                      \
+    /* A beam with no record lights the whole actor where it was proved from its feet, and none of it                  \
+       elsewhere. */                                                                                                   \
+    "  if (((beam_shaded >> slot) & 1u) == 0u) { return float((beam_proven_any >> slot) & 1u); }\n"                    \
+    "  return beam_shade(beam_first + uint(bitCount(beam_shaded & ((1u << slot) - 1u))) * SHADE_WORDS);\n"             \
     "}\n"                                                                                                              \
-    "#define beam_clear beam_clear_unless_proven\n"
+    "#define BEAM_ARRIVES beam_arrives\n"
 
 /* The boxes' storage and the frame's beams, and how a fragment walks them; after CARRIED_GLSL, whose
    `carried_tint` it uses. `beam_clear` is the sim's walk (`OpacityBox::walk`): from the eye's voxel,
@@ -218,7 +233,11 @@ typedef struct BeamUniforms {
     "  }\n"                                                                                                            \
     "  float fade = short_of <= 0.0 ? 1.0 : 1.0 - short_of / (apart * BEAM_EDGE);\n"                                   \
     "  float level = beam_eye[i].w * (1.0 - apart / range) * fade;\n"                                                  \
+    "#ifdef BEAM_ARRIVES\n"                                                                                            \
+    "  return level > 0.0 ? level * BEAM_ARRIVES(i) : 0.0;\n"                                                          \
+    "#else\n"                                                                                                          \
     "  return level > 0.0 && beam_clear(i, point) ? level : 0.0;\n"                                                    \
+    "#endif\n"                                                                                                         \
     "}\n"                                                                                                              \
     /* A coarse face stands for the cells on both sides of it and is as bright as the brightest of     \
        them: each side's point has its own angle, range and walk, and the face the larger. */                          \
