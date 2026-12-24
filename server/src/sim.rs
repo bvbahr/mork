@@ -68,8 +68,8 @@ use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::SpacingTable;
-use crate::stages::{self, Laps, Stage, TickStages};
-use crate::stats::{ActorsTold, HuntWord};
+use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
+use crate::stats::{ActorsTold, HuntWord, NavStats};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -740,6 +740,7 @@ impl Sim {
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             let lit_before = self.perception_lights;
+            let nav_before = self.navigation.as_ref().map(Routes::stats);
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
             let finished = saves.finished();
@@ -752,7 +753,8 @@ impl Sim {
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
-                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit };
+                let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
+                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit, told, edits };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
@@ -1298,7 +1300,7 @@ impl Sim {
         let weights = Weights { spawn: world.desk_spawn_weight };
         shared.desk.serve(world.desk_requests_per_tick, weights, |request| match request {
             Request::Ticks { after, through } => Reply::Ticks(self.completed.count(after, through)),
-            Request::Edit { at, block, mode } => Reply::Edit(self.set_voxel(at, block, mode, shared)),
+            Request::Edit { at, block, mode } => Reply::Edit(self.desk_edit(at, block, mode, shared)),
             Request::EditedState { pos } => Reply::EditedState(self.store.edited_state(pos)),
             Request::ColumnState { column } => Reply::ColumnState(self.sky.state(column)),
             Request::SpawnMob { kind, x, z, heading_deg } => {
@@ -1309,6 +1311,36 @@ impl Sim {
             Request::MobIdle { handle } => Reply::MobIdle(self.mobs.get(handle).map(|mob| mob.idle)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
         });
+    }
+
+    /// An edit taken from the desk, counted into the tick's `EditCounts`.
+    fn desk_edit(
+        &mut self,
+        at: VoxelPos,
+        block: MorkBlockId,
+        mode: RampMode,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, EditError> {
+        let edit = self.set_voxel(at, block, mode, shared);
+        self.laps.edits.attempted += 1;
+        if let Ok(event) = edit {
+            self.laps.edits.applied += 1;
+            self.laps.edits.changed += u32::from(event.is_some());
+        }
+        edit
+    }
+
+    /// The tick's `EditCounts`, `before` being what navigation had counted as it began.
+    fn tick_edit_counts(&self, before: Option<NavStats>) -> EditCounts {
+        let mut counts = self.laps.edits;
+        if let Some((before, after)) = before.zip(self.navigation.as_ref().map(Routes::stats)) {
+            let since = |count: fn(&NavStats) -> u64| u32::try_from(count(&after) - count(&before)).unwrap_or(u32::MAX);
+            counts.rebuilds_by_edit = since(|nav| nav.rebuilds_by_edit);
+            counts.rebuilds_other = since(|nav| nav.rebuilds) - counts.rebuilds_by_edit;
+            counts.restarts_by_edit = since(|nav| nav.restarts_by_edit);
+            counts.restarts_other = since(|nav| nav.builds_restarted) - counts.restarts_by_edit;
+        }
+        counts
     }
 
     /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
@@ -2080,6 +2112,7 @@ impl Sim {
                 };
                 queued |= send(lane, shared, &datagram);
             }
+            self.laps.told += 1;
             shared.stats.actors_told(ActorsTold {
                 in_interest: plan.in_interest,
                 told: plan.told,
@@ -2338,7 +2371,9 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
 /// leaves out, the digests make good.
 fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     let sent = lane.outbox.push(*datagram);
-    if !sent {
+    if sent {
+        shared.stats.datagram_queued(datagram.as_slice());
+    } else {
         shared.stats.outbox_dropped();
     }
     sent
@@ -4844,6 +4879,22 @@ mod tests {
             assert!(sim.actors.occupant(slot).is_none(), "slot {slot} is free, held back from the respawns");
             assert!(sim.mobs.is_mob(slot + 8));
         }
+    }
+
+    #[test]
+    fn a_ticks_edits_through_the_desk_are_counted_attempted_applied_and_changed() {
+        let options = test_options(|_| {});
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let stone = crate::block::test_block("stone");
+        let ask = |at, block| Request::Edit { at, block, mode: PLAYER_WORK };
+        // A block laid high in the air, the same block laid again, and one outside the world.
+        let at = VoxelPos::new(0, 100, 0);
+        let outside = VoxelPos::new(0, i32::MAX, 0);
+        let ids = shared.desk.enqueue_batch_for_test(&[ask(at, stone), ask(at, stone), ask(outside, stone)]);
+        sim.run_tick(&shared, 1);
+        let _ = shared.desk.take_replies_for_test(&ids);
+        let counts = sim.laps.edits;
+        assert_eq!((counts.attempted, counts.applied, counts.changed), (3, 2, 1));
     }
 
     /// A spawn that finds only held slots free is refused as held and counted, apart from one

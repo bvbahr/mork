@@ -1,6 +1,7 @@
 //! Navigation's module tests: no sim, a `Solids` laid out by hand and `movement::step` as the judge.
 
 mod columns;
+mod counts;
 mod doorway;
 mod edits;
 mod fields;
