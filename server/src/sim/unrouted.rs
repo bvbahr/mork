@@ -4,6 +4,7 @@ use mork_core::world::block::AIR;
 
 use super::tests::*;
 use super::*;
+use crate::stats::NavStats;
 
 /// Ticks the hunt goes on after the player joins, and between one edit and the next.
 const TO_HUNT: u32 = 30;

@@ -87,8 +87,7 @@ pub struct RouteAges {
     pub age_max: u64,
 }
 
-/// What one tick's edits through the desk came to, and what they cost routing. Players' builds are not among the
-/// edits.
+/// What one tick's edits through the desk came to. Players' builds are not among them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditCounts {
     /// Edits the tick took from the desk; of them, those the world accepted; and of those, the ones that changed
@@ -96,12 +95,6 @@ pub struct EditCounts {
     pub attempted: u32,
     pub applied: u32,
     pub changed: u32,
-    /// Builds started on the tick to replace a followed field, apart by whether an edit made it dirty; and builds
-    /// in hand started over, apart likewise.
-    pub rebuilds_by_edit: u32,
-    pub rebuilds_other: u32,
-    pub restarts_by_edit: u32,
-    pub restarts_other: u32,
 }
 
 /// One tick's figures.

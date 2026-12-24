@@ -68,8 +68,8 @@ use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::{SpacingTable, at_a_door};
-use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
-use crate::stats::{ActorsTold, HuntWord, MobState, MobStates, NavStats};
+use crate::stages::{self, Laps, Stage, TickStages};
+use crate::stats::{ActorsTold, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -743,7 +743,6 @@ impl Sim {
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             let lit_before = self.perception_lights;
-            let nav_before = self.navigation.as_ref().map(Routes::stats);
             let states_before = self.states;
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
@@ -757,7 +756,7 @@ impl Sim {
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
-                let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
+                let (told, edits) = (self.laps.told, self.laps.edits);
                 let states = self.states.since(&states_before);
                 let spin = stages::spin();
                 let figures = TickStages { tick, busy_cpu, spin, cpu, routes, lit, told, edits, states };
@@ -1375,19 +1374,6 @@ impl Sim {
             self.laps.edits.changed += u32::from(event.is_some());
         }
         edit
-    }
-
-    /// The tick's `EditCounts`, `before` being what navigation had counted as it began.
-    fn tick_edit_counts(&self, before: Option<NavStats>) -> EditCounts {
-        let mut counts = self.laps.edits;
-        if let Some((before, after)) = before.zip(self.navigation.as_ref().map(Routes::stats)) {
-            let since = |count: fn(&NavStats) -> u64| u32::try_from(count(&after) - count(&before)).unwrap_or(u32::MAX);
-            counts.rebuilds_by_edit = since(|nav| nav.rebuilds_by_edit);
-            counts.rebuilds_other = since(|nav| nav.rebuilds) - counts.rebuilds_by_edit;
-            counts.restarts_by_edit = since(|nav| nav.restarts_by_edit);
-            counts.restarts_other = since(|nav| nav.builds_restarted) - counts.restarts_by_edit;
-        }
-        counts
     }
 
     /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
