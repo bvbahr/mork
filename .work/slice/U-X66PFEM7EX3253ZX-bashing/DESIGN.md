@@ -38,8 +38,13 @@ The hit is dealt in that tick, but a block it breaks falls only after the tick's
 It goes on until its body fits. In a tall wall one block thick that is about 8 blocks (2 wide, 4 high), 12 if it stands badly.
 
 ### 3. Above and below
-Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter *under or over its place*: within 0.25 m of it across, and more than its step height above or below it.
-- It stands still, whether it sees you or not.
+Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter *under or over its place*: more than its step height above or below it, and one of
+- *at it:* within 0.25 m of it across. It stands still there, whether it sees you or not.
+- *held near it by its pack:* within its reach (1.5 m) of it across, getting nowhere with no block in its way, and with a solid block over or under the place in the place's own column, between the two heights. It goes on pressing toward the place.
+
+The second is there because the first alone fails with more than one. Only one body fits in 0.25 m, and the pack's push moves it out again: two, three or four zombies under a roof never landed a hit in 60 s, where one alone broke through in 8. The block in the place's own column is what makes it a floor *between*. Without it, a pack crowding on a ledge over a player in the open would dig up the ledge.
+
+What it hits:
 - **Place above:** its target is the lowest solid block above its head, in the columns its body stands in, no higher than the remembered place and no more than its reach (1.5 m) from its head. A ceiling higher than 3.3 m above its floor is out of its reach.
 - **Place below:** the blocks its body rests on, a ladder's top among them, and only those, down to the height of the remembered place. That is 4 blocks a layer, up to 9 if it stands badly, before it drops.
 - Section 1 holds with this state in place of *blocked* and this block as the obstruction. Nothing within reach means no hit, and it forgets as anywhere.
@@ -162,6 +167,7 @@ All are module tests.
 | Hits with effect keep the target, hits without do not, arrival ends it | Endless sieges |
 | Over the reach and back in mid-siege, both ways; memory running out while far; a restart in mid-siege | Extra or early hits, wrong forgetting, a target from nowhere |
 | Above and below: a ceiling in reach, one too high, a floor over a cellar, a ladder's top over a cellar, a player gone from the roof unseen | Section 3 not followed |
+| A pack under a roof and one over a cellar break through in no more than twice the time of one zombie alone; a pack on a ledge over a player in the open leaves the ledge whole | The pack's push keeps each of them from hitting; digging where nothing lies between |
 | More breaks than the cap all happen in the ticks after; a full store changes nothing and is counted | A starved zombie, a hole that is not saved |
 | `a_tick_with_every_datagram_and_the_most_edits_drops_nothing_at_min_outbox`, with desk, players, bashing and cracks at once | The smallest outbox is too small |
 | `sim/restart.rs`, with one block damaged and one broken | A break not saved, or damage that is |
