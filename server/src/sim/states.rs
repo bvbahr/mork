@@ -74,8 +74,9 @@ impl Sim {
             && tick.is_multiple_of(OBSTRUCTIONS_EVERY)
             && let Some(recording) = self.laps.recording()
         {
+            let body = stepped.after.position;
             obstructions(stepped, &self.residency, |voxel| {
-                shared.stats.keep_obstruction(recording, Obstruction { tick, mob: handle, voxel });
+                shared.stats.keep_obstruction(recording, Obstruction { tick, mob: handle, voxel, body });
             });
         }
     }

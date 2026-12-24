@@ -216,6 +216,10 @@ fn the_log_takes_a_blocked_hunter_s_obstruction_from_ahead_and_from_the_line_to_
             "from {from} m: {kept:?}"
         );
         assert_eq!(kept.iter().any(|seen| seen.voxel.y == arena.floor_y + 1), stops_it, "from {from} m: {kept:?}");
+        // Blocked, it stands where it was left.
+        let at = arena.sim.actors.get(mob).expect("mob").state.position;
+        let last = kept.last().expect("one");
+        assert_eq!(last.body, at, "from {from} m");
     }
 }
 

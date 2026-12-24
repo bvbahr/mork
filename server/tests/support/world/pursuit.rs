@@ -7,9 +7,11 @@
 
 use std::collections::{HashSet, VecDeque};
 
+use mork_core::content::MorkHabitus;
+use mork_core::movement::{Solids, overlaps_solid};
 use mork_core::world::perception::Verdict;
 use mork_core::world::worldgen::{block_at, column_top};
-use mork_server::stages::EditCounts;
+use mork_server::stages::{EditCounts, Obstruction};
 use mork_server::{EditAsked, PerceptionState, SpawnedMob};
 
 use super::*;
@@ -496,7 +498,8 @@ impl<'a> Pursuers<'a> {
         let after = self.crowd.server.stats();
         let cap = crate::support::laying_desk_requests_per_tick();
         let mut all = EditCounts::default();
-        let edited: Vec<&TickStages> = log.ticks().iter().filter(|tick| tick.edits.attempted > 0).collect();
+        let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| tick.tick > before.last_tick()).collect();
+        let edited: Vec<&TickStages> = ticks.iter().copied().filter(|tick| tick.edits.attempted > 0).collect();
         for tick in &edited {
             let edits = tick.edits;
             all.attempted += edits.attempted;
@@ -514,9 +517,10 @@ impl<'a> Pursuers<'a> {
         }
         // Ticks one after another, so that a tick that took none counts as short too.
         let at_edits = |tick: &TickStages| tick.edits.attempted > 0;
-        let short = match (log.ticks().iter().position(at_edits), log.ticks().iter().rposition(at_edits)) {
+        let short = match (ticks.iter().position(|tick| at_edits(tick)), ticks.iter().rposition(|tick| at_edits(tick)))
+        {
             (Some(first), Some(last)) if last > first => {
-                log.ticks()[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
+                ticks[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
             }
             _ => 0,
         };
@@ -528,8 +532,8 @@ impl<'a> Pursuers<'a> {
         report(&format!("{name}.edits.on"), edited.len() as u64, "ticks");
         report(&format!("{name}.edits.short"), short as u64, "ticks");
         // `short` looks between the first edit and the last: this takes in the whole phase, its ends too.
-        report(&format!("{name}.edits.off"), (log.ticks().len() - edited.len()) as u64, "ticks");
-        report_times(name, &log.ticks().iter().collect::<Vec<_>>());
+        report(&format!("{name}.edits.off"), (ticks.len() - edited.len()) as u64, "ticks");
+        report_times(name, &ticks);
         report_times(&format!("{name}.edits"), &edited);
         let counted = after.ticks - before.ticks;
         let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
@@ -556,7 +560,7 @@ impl<'a> Pursuers<'a> {
             checks.check(name, dropped == 0, || format!("{dropped} datagrams dropped at a full outbox"));
             // By the ticks' own figures, which the sim takes at its tick boundaries, and not by the server's counts,
             // which are read while a tick runs.
-            let untold = log.ticks().iter().filter(|tick| tick.told as usize != PLAYERS).count();
+            let untold = ticks.iter().filter(|tick| tick.told as usize != PLAYERS).count();
             checks.check(name, untold == 0, || format!("{untold} ticks did not tell all {PLAYERS} clients"));
         }
     }
@@ -589,14 +593,48 @@ pub fn recorded(server: &Server, name: &str, checks: &mut Checks, run: impl FnOn
     log
 }
 
-/// Reports under `name` how many hunted in each of the phase's three windows: the ticks before the edits, those of
-/// `before` and of `log` alike, the span of the ticks of `log` with edits, and those of `log` after it; and how many
-/// hunters of each site a voxel of `walls` blocked once the edits were done. The judged phase is checked for them.
+/// Walls as the only solid ground, to ask what a body overlaps of them.
+struct Walls<'a>(&'a HashSet<VoxelPos>);
+
+impl Solids for Walls<'_> {
+    fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
+        self.0.contains(&VoxelPos::new(x, y, z))
+    }
+}
+
+/// Hunters, each as its site and its actor's id.
+pub type Hunters = HashSet<(usize, u16)>;
+
+/// The hunters that `obstructions` show blocked by a voxel of `walls` on a tick of `settled`: those the walls
+/// stopped, and apart from them those buried, with a wall's voxel inside their body at any of their readings there.
+pub fn held_by_walls(
+    obstructions: &[Obstruction],
+    settled: &HashSet<u64>,
+    walls: &HashSet<VoxelPos>,
+    habitus: &MorkHabitus,
+    centres: [[i32; 2]; SITES],
+) -> [Hunters; 2] {
+    let site_of = |at: VoxelPos| {
+        let apart = |site: usize| (at.x - centres[site][0]).abs() + (at.z - centres[site][1]).abs();
+        (0..SITES).min_by_key(|&site| apart(site)).expect("a site")
+    };
+    let read = || obstructions.iter().filter(|seen| settled.contains(&seen.tick));
+    let buried: HashSet<u16> =
+        read().filter(|seen| overlaps_solid(habitus, &seen.body, &Walls(walls))).map(|seen| seen.mob.id).collect();
+    let (buried, stopped): (Hunters, Hunters) = read()
+        .filter(|seen| walls.contains(&seen.voxel))
+        .map(|seen| (site_of(seen.voxel), seen.mob.id))
+        .partition(|(_, id)| buried.contains(id));
+    [stopped, buried]
+}
+
+/// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `log` before the edits,
+/// the span of those with edits, and those after it; and how many hunters of each site a voxel of `walls` blocked
+/// once the edits were done, and how many more it buried. The judged phase is checked for them.
 pub fn check_hunt(
     name: &str,
     asking: Asking,
     walls: &[VoxelPos],
-    before: &StageLog,
     log: &StageLog,
     centres: [[i32; 2]; SITES],
     checks: &mut Checks,
@@ -606,7 +644,7 @@ pub fn check_hunt(
         panic!("{name}: no tick took an edit");
     };
     let windows: [(&str, Vec<&TickStages>); 3] = [
-        ("before", before.ticks().iter().chain(&log.ticks()[..first]).collect()),
+        ("before", log.ticks()[..first].iter().collect()),
         ("edits", log.ticks()[first..=last].iter().collect()),
         ("after", log.ticks()[last + 1..].iter().collect()),
     ];
@@ -645,20 +683,16 @@ pub fn check_hunt(
     let walls: HashSet<VoxelPos> = walls.iter().copied().collect();
     // An obstruction is kept apart from its tick, so it counts only where the log kept both.
     let settled: HashSet<u64> = log.ticks()[last + 1..].iter().map(|tick| tick.tick).collect();
-    let site_of = |at: VoxelPos| {
-        let apart = |site: usize| (at.x - centres[site][0]).abs() + (at.z - centres[site][1]).abs();
-        (0..SITES).min_by_key(|&site| apart(site)).expect("a site")
-    };
-    let blocked: HashSet<(usize, u16)> = log
-        .obstructions()
-        .iter()
-        .filter(|seen| settled.contains(&seen.tick) && walls.contains(&seen.voxel))
-        .map(|seen| (site_of(seen.voxel), seen.mob.id))
-        .collect();
-    report(&format!("{name}.blocked_by_walls"), blocked.len() as u64, "hunters");
-    for site in 0..SITES {
-        let of_site = blocked.iter().filter(|&&(at, _)| at == site).count();
-        report(&format!("{name}.blocked_by_walls.site{site}"), of_site as u64, "hunters");
+    let shared = crate::support::shared();
+    let habitus_table = shared.actors().habitus_table();
+    let habitus = habitus_table.of(crate::support::hunting_kind()).expect("the hunter's habitus");
+    let [blocked, buried] = held_by_walls(log.obstructions(), &settled, &walls, habitus, centres);
+    for (figure, hunters) in [("blocked_by_walls", &blocked), ("buried_by_walls", &buried)] {
+        report(&format!("{name}.{figure}"), hunters.len() as u64, "hunters");
+        for site in 0..SITES {
+            let of_site = hunters.iter().filter(|&&(at, _)| at == site).count();
+            report(&format!("{name}.{figure}.site{site}"), of_site as u64, "hunters");
+        }
     }
     if judged {
         checks.check(name, blocked.len() >= BLOCKED_LEAST, || {

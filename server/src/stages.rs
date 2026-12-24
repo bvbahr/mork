@@ -10,6 +10,7 @@
 
 use std::time::Duration;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::world::VoxelPos;
 
 use crate::actors::ActorHandle;
@@ -23,11 +24,13 @@ pub(crate) const OBSTRUCTIONS_EVERY: u64 = 15;
 const OBSTRUCTIONS_A_MOB: usize = 3;
 
 /// A solid block in the way of a blocked hunter, as it was read on the tick.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Obstruction {
     pub tick: u64,
     pub mob: ActorHandle,
     pub voxel: VoxelPos,
+    /// Where the tick's step left the hunter.
+    pub body: MorkPosition,
 }
 
 /// The stages a tick's CPU is split into. What a tick does besides them (the operator's requests, joins, what
@@ -318,7 +321,8 @@ mod tests {
     #[test]
     fn a_full_log_counts_the_obstructions_it_has_no_room_for_until_it_is_cleared() {
         let mut log = StageLog::new(1, 1);
-        let seen = Obstruction { tick: 1, mob: ActorHandle { id: 0, generation: 1 }, voxel: VoxelPos::new(0, 0, 0) };
+        let (mob, voxel) = (ActorHandle { id: 0, generation: 1 }, VoxelPos::new(0, 0, 0));
+        let seen = Obstruction { tick: 1, mob, voxel, body: MorkPosition::default() };
         for _ in 0..OBSTRUCTIONS_A_MOB + 2 {
             log.keep_obstruction(seen);
         }

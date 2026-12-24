@@ -1369,20 +1369,24 @@ mod scenario {
             [("p256.burst", Asking::Queued), ("p256.control", Asking::Together), ("p256.every_tick", Asking::EveryTick)]
         {
             pursuers.check_placement(name, checks);
-            let settled = world::pursuit::recorded(&server, name, checks, || pursuers.pace(BEFORE_BURST_TICKS));
-            let voxels = pursuers.walls(volume);
-            checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
-            let before = server.stats();
+            let mut asked = None;
+            // One log from the pace on, so that no tick up to the first edit is in none.
             let log = world::pursuit::recorded(&server, name, checks, || {
+                pursuers.pace(BEFORE_BURST_TICKS);
+                let voxels = pursuers.walls(volume);
+                let before = server.stats();
                 let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
                 if asking == Asking::Queued {
                     measured(&server, name, edit);
                 } else {
                     phase(name, &mut edit);
                 }
+                asked = Some((voxels, before));
             });
+            let (voxels, before) = asked.expect("the run lays the walls");
+            checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
             pursuers.report(name, asking, &voxels, &before, &log, checks);
-            world::pursuit::check_hunt(name, asking, &voxels, &settled, &log, pursuers.centres(), checks);
+            world::pursuit::check_hunt(name, asking, &voxels, &log, pursuers.centres(), checks);
             pursuers.check_placement(name, checks);
             pursuers.lift(&voxels);
         }
@@ -1861,6 +1865,46 @@ mod scenario {
         let mut wide = grid.clone();
         assert!(wide.remove(&[18, 20]) && wide.remove(&[19, 20]));
         assert!(gets_away(&wide, radius, middle, away), "a gap two columns wide lets it out");
+    }
+
+    #[test]
+    fn a_hunter_with_a_wall_inside_its_body_at_any_reading_is_buried_and_not_stopped() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_server::ActorHandle;
+        use mork_server::stages::Obstruction;
+
+        let habitus_table = support::shared().actors().habitus_table();
+        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        let wall = VoxelPos::new(0, 8, 0);
+        let other = VoxelPos::new(9, 8, 9);
+        // A body about the middle of the column `x`: the wall's voxel is inside it in column 0, and not in column 2.
+        let read = |tick, id, x, voxel| Obstruction {
+            tick,
+            mob: ActorHandle { id, generation: 1 },
+            voxel,
+            body: MorkPosition::of_voxel_centre([x, 8, 0]),
+        };
+        let obstructions = [
+            read(30, 1, 2, wall),
+            read(30, 2, 0, wall),
+            // Buried at a later reading, and at one of a voxel that is no wall's.
+            read(30, 3, 2, wall),
+            read(45, 3, 0, wall),
+            read(30, 4, 2, wall),
+            read(45, 4, 0, other),
+            // Before the walls were done.
+            read(15, 1, 0, wall),
+            read(15, 5, 2, wall),
+        ];
+        let [stopped, buried] = world::pursuit::held_by_walls(
+            &obstructions,
+            &HashSet::from([30, 45]),
+            &HashSet::from([wall]),
+            habitus,
+            [[0, 0], [400, 0], [0, 400], [400, 400]],
+        );
+        assert_eq!(stopped, HashSet::from([(0, 1)]));
+        assert_eq!(buried, HashSet::from([(0, 2), (0, 3), (0, 4)]));
     }
 
     #[test]
