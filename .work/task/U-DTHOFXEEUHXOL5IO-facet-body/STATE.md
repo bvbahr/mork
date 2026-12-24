@@ -11,8 +11,6 @@ success_criteria:
   - What a body does on ground past the steepness limit, going up, going down, jumping and falling onto it, follows one stated rule
   - The server's step and prediction's replay of the same input agree, over edits as well
   - What a body's step costs on facets is measured against today's on the same machine, for one player and for 256 hunters, against a limit written down before the first run, and the choices that would make it cheaper are weighed
-awaiting: owner
-awaiting_since: 2026-12-24
 ---
 
 # task/facet-body
@@ -41,9 +39,13 @@ Out:
 
 
 ## Next
-Hold: what walking on the new ground may cost, and whether a player's stops wait until it is playable: gpc21:/opt/coding/share/mork/facet-body/ground-cost.ask.json
+**Step 4, under the owner's new limits: 50 µs a player's step, 500 µs a replay of 12, no second margin** (DESIGN.md, "Cost limits"). Its design comes first, with a throwaway trial, then a review, then the code:
+- how a fall is turned, so that the whole body fits all along the way of the turn and a falling body comes to stand. The code review's first finding, a fall through a gap too low for the body, is open, and so is **criterion 1 for falls**; the long run's other fault goes with it;
+- the step up of DESIGN.md's section 3, by section 5's rule for raised moves;
+- the gully's cap;
+- step 4 split into small steps. The first with the counted step whole is timed on the reference machine before the next.
 
-Step 3's run is in, and a player's step is past twice its limit. **Step 3b is built as far as it goes** (evidence below): its two commits, over PLAN.md's counts, the bench's three stand-ins and the sweep cap's test. The quartered lengths were tried and are not kept, so the six seeds stay unrun and nobody has run them. Of the code review's six findings five are mended and checked. The first, a fall through a gap too low for the body, is not: its mending is out and the question is step 4's, so **criterion 1 is open for falls.** Of the long run's two faults one was the test's question, now asked as the pairs ask, and the other goes to step 4. **The reference run is in: the step is past the point where the task stops** (PLAN.md, "What the run came to"), and parts of 1/8 m save nothing. So the cost goes to the owner with how often the player stands, and step 4 waits for the answer.
+The six seeds 37, 41, 43, 53, 59 and 61 stay unrun until step 4's code is done; nobody has run them.
 
 **For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 

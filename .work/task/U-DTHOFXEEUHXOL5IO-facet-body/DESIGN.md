@@ -14,19 +14,19 @@ Of the disproofs, those for walks held up on calm ground and for bodies that can
 
 ## Cost limits
 
-Written and committed (42f7f013) before any of the new step was run. They are engineering limits, not records of what players notice. **All three stand, each at p99 on the reference machine:**
+They are engineering limits, not records of what players notice. **Each holds at p99 on the reference machine:**
 
 | What | Limit | Stops at |
 |---|---|---|
 | the turns of 256 hunters, over today's step of the same bodies | 1.3 ms | 2.6 ms |
-| a replay of 12 steps | 167 µs | 334 µs |
-| one player's step | 15 µs | 30 µs |
+| a replay of 12 steps | 500 µs | over 500 µs |
+| one player's step | 50 µs | over 50 µs |
 
-At twice a limit counts as over it: 2.6 ms stops.
+The hunters' was written and committed (42f7f013) before any of the new step was run. **The other two are the owner's, of 2026-12-24** (sheet facet-body/ground-cost), chosen knowing what step 3's run came to. They count with step 4's work in and nothing standing in for it, and have no second margin: over either, the task stops and the owner is asked again. The first ones, 167 µs and 15 µs, were missed at more than twice (PLAN.md, "What the run came to"); where the text below reckons with them, it tells how the sweep's bound was found.
 
 - *1.3 ms:* the tick's budget is 8 ms p99. The newest recorded P256 with its burst stands at 5.31 ms on the performance governor (run 20261223T195613Z-scenario-world), today's step included. Half of the 2.69 ms left is the most the ground may take: bashing, corpses and the wire of the new ground want the rest. Since then far mobs walk, and P256 stands at 5.57 ms (run 20261223T233831Z-scenario-world), where half of what is left is 1.22. The limit stays as written; step 3 gives its figure against both, and the parent weighs them.
-- *167 µs:* prediction steps again every input the server has not answered, some 12 at 250 ms and 30 Hz, and all of them together may take 2 % of a frame at 120 Hz. The 12 is a choice: at 250 ms the client asks for a lead of eight ticks, and late frames add to it. Replays of 8 and of the most the content allows are reported and judged by nobody.
-- *15 µs:* neither of these two bounds the other. A replay with one step of 30 µs and eleven of 10 passes the second and fails the third.
+- *500 µs:* prediction steps again every input the server has not answered, some 12 at 250 ms and 30 Hz. That is a sixteenth of the client's 8 ms a frame. The 12 is a choice: at 250 ms the client asks for a lead of eight ticks, and late frames add to it. So a long replay is held as well: under 3 ms, or a replay gets a longest length (PLAN.md).
+- *50 µs:* eight players at that are 0.4 ms of the tick's 8. Neither of these two bounds the other: a replay with one step of 60 µs and eleven of 10 passes the second and fails the third.
 
 A pass is the turn of all 256 hunters, with the jump each asks for. Passes of today's step and of the new one alternate over the same bodies from the same starts. The new passes' p99 less today's, over at least 10,000 of each, and the p99 of the paired differences are both taken, and the larger is held to the limit.
 

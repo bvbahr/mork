@@ -218,7 +218,7 @@ That the new step comes to a pit which today's passes by is no fault. The two pa
 
 The hunters' limit is met and stays as it is. If the run shows a step over 30 µs or a replay over 334 with nothing standing in, the task stops, as step 3 says.
 
-### What the run came to: the task stops, and the owner is asked (2026-12-24)
+### What the run came to, and the owner's new limits (2026-12-24)
 
 rob1, 14349a2a, unshared (`/opt/coding/share/mork/facet-body/step3b-rob1.txt`), p99:
 
@@ -228,13 +228,15 @@ rob1, 14349a2a, unshared (`/opt/coding/share/mork/facet-body/step3b-rob1.txt`), 
 | a replay of 12, µs, the same | 243 / 216 | 366 / 335 | 234 / 205 | 324 / 296 | 167 | 334 |
 | 256 hunters over today's, µs | 643 | 876 | 611 | 751 | 1,300 | 2,600 |
 
-On strewn rough ground both are past the stop with nothing standing in. **Step 4 is not begun.** The 30 and 333 that were to be offered are missed as well, so they are no way out.
+On strewn rough ground both are past the stop with nothing standing in. The 30 and 333 that were to be offered are missed as well, so they were no way out.
+
+**The owner took the two limits recommended below** (sheet facet-body/ground-cost, 2026-12-24), and judges how often a player stands still once one can walk there. Step 4 goes on under them.
 
 *What cannot be offered as cheaper:*
 - *Parts of 1/8 m* save nothing on the step as built. With the climb's shortest length kept a step's p99 goes from 81, 81, 81 and 77 sweeps to 96, 99, 100 and 95. With that length doubled it is 83, 81, 80 and 74, and the player stands for good 72 times and not 50. So they were not timed.
 - *Smoother ground* saves at most a sixth, by the calm patches beside the rough ones.
 
-*What is recommended instead,* **chosen knowing the result:** 50 µs for a player's step and 500 for a replay of 12, at p99, with step 4's work in it and nothing standing in. They are shares of what the game has to give, and no budget asks for these and no others:
+*What holds instead,* **chosen knowing the result:** 50 µs for a player's step and 500 for a replay of 12, at p99, with step 4's work in it and nothing standing in. They are shares of what the game has to give, and no budget asks for these and no others:
 - *The client:* its main thread has 8 ms a frame at p99, and no system may take more than 3 in any frame (D-CBCY4M2MH23FPM7A). It uses at most 1.84 at p99 (run 20261223T191428Z-scenarios). 500 µs are a sixteenth of the 8. A pump replays once, however many words it merged.
 - *The server:* eight players at 50 µs are 0.4 ms of the tick's 8.
 - *What is left for step 4* is 17.5 µs of a step and 165 of a replay over the run with nothing standing in, and 13.6 and 134 beyond today's stand-in. Whether the real step up and a fall's turn that asks for the whole body fit in there is not known.
@@ -257,7 +259,7 @@ Levels by the naturally filled middles, the two ways up, and feeling for what li
 
 **It takes step 3b's rule for raised moves:** the feet alone go up, and the levels are read only where they found something to stand on. Its cost is counted from the first commit, against what step 3b's run leaves.
 
-**The condition for going ahead over a limit:** the first commit in which the counted step is whole is timed on the reference machine, against the three limits as they stand and with nothing standing in. Over a limit there stops step 4. It is not left to step 7, as by then all of step 4 would rest on it.
+**The condition for going ahead over a limit:** the first commit in which the counted step is whole is timed on the reference machine, against 1.3 ms, 500 µs and 50 µs and with nothing standing in. Over a limit there stops step 4. It is not left to step 7, as by then all of step 4 would rest on it.
 
 A climb up a slope can set the body onto a cube already, so the counted step has to look at every lift, those of a slope too.
 
