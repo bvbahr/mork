@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-PCVPSGR2BQ3ZLP6E
 owner:
   - BR
@@ -38,15 +38,14 @@ Out:
 4. *Room:* the hull strikes neither ground nor a tunnel's walls.
 
 ## Next
-A coder drives it on `trial/car-on-roads`, stacked on task/map-walk (brief `briefs/looks-car-on-roads.md` on the shelf).
+Nothing: it closes with this record.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1, branch trial/car-on-roads at 5c8fd5f15 (never merged; `core/examples/look_roads`, its `main.rs` names every command, `results.tsv` has every drive): 102 drives over 51 roads of three seeds, no bound missed. Worst shake 0.095 g of 0.30, no wheel in the air, no strike, the smallest measured wheel clearance 0.91 m, on dirt. Smooth slopes: at each limit and 1 % more the car holds its full speed after 200 m, and from a stand it reaches nine tenths of it within 105 m; nine tenths hold up to 18, 26 and 43 %. The pull agrees with the hand calculation within 0.5 %.
+- The drives can fail: a node raised by 0.5 m gives 0.424 g, 1.33 s in the air and a strike; a bend of 40 m at 20 m/s throws the car off. The ground they ran on is the map's own at 204,000 random points. Every drive repeats bit for bit.
+- Criterion 2: slopes and speeds are kept, in DESIGN-map.md, "Roads" and "Driven by a car".
+- Reviewed by astra (shelf `briefs/looks-car-on-roads-review-result.md`): holds with changes, all taken. 20 m/s is a speed that was tried and no ceiling, the cause of the largest sideways push is a guess, and what was not driven is listed.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [x] backlog: roads that change their slope inside a bend push a car sideways → B-WTM47TFCAMOT3VZK
+- [x] perf: nothing in the product changes; the drives ran on a trial's branch

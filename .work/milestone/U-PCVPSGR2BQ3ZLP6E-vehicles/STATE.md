@@ -29,7 +29,7 @@ In:
 Out:
 - pathing for actors (milestone/horde)
 - manufactured blocks
-- where roads run: designed (D-JAL54OMCQ5UU347O) and built with slice/faceted-ground's generator. The car is measured on slopes and at speeds like theirs in task/car-on-roads (U-GFN24ANKBTKOWIWA)
+- where roads run: designed (D-JAL54OMCQ5UU347O) and built with slice/faceted-ground's generator. The spike's car drove 51 of them at their speeds and kept to the tread (DESIGN-map.md there, "Driven by a car")
 
 ## Context & constraints
 - The owner, 2026-12-23 (sheet rough-ground, ramps = stop): the ramps stop, and building slopes becomes a goal of this milestone. The first three criteria are the sheet's words. What a player builds stays cubes, and the spike's car got over a single block but almost never crossed ground made of half-metre steps. The new way to build a slope may not offer the settings the ramps' tool was to have

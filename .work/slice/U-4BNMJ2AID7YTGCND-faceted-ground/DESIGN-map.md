@@ -120,8 +120,9 @@ They break the monotony and are worth little. So they are not small places: they
 | Dirt | The rest | 4 m | 22 % | 10 m/s | 16 m |
 
 - **Width.** With nodes 2 m apart, 4 m is the narrowest that still has a level tread. The level part reaches 3 m past the tread, so that no facet of the tread has a node off it.
-- **Slope.** The limit is for the road's middle, by each stage's real length. The inner edge of a bend is shorter, so facets there come out steeper, by up to 1 % of slope. 9 % is near what road guides allow at low speed. The figures for gravel and dirt are chosen by us. The car's climbs were measured on rough ground only, so none of the three is tested on a smooth slope.
+- **Slope.** The limit is for the road's middle, by each stage's real length. The inner edge of a bend is shorter, so facets there come out steeper, by up to 1 % of slope. 9 % is near what road guides allow at low speed. The figures for gravel and dirt are chosen by us. The trial's car keeps nine tenths of each road's speed up to twice its limit or nearly so: 18, 26 and 43 % (*measured* on smooth slopes, task/car-on-roads).
 - **Bends.** Between places the radius is 116 m at least, which is 0.35 g sideways at 20 m/s. That is proven for the road's line, whatever content asks for bending, and not for its facets. The tightest sampled was 119 m. Inside a place roads meet at angles.
+- **Speed.** At grip 0.8 the trial's car kept to the tread on every road it drove at the speeds above. They are targets that were tried, and not the most a road bears: "Driven by a car", below.
 - **Cuts.** They are tested eight times a stage, under the road's middle and both edges of the widest tread. Between those points the final ground passes the limit here and there, by 1.2 m at most. Places' own ground is left out, since there the place yields.
 
 ### How they find their way
@@ -400,12 +401,27 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 
 **The first runs failed, and we changed the design.** The log beside the sketch has each run. With 8 m as the deepest cut, 160 of 384 pairs of towns broke off. With 16 m for asphalt alone, banks were too steep on one seed.
 
+**Driven by a car** (*measured*, task/car-on-roads, branch trial/car-on-roads at 5c8fd5f15, `core/examples/look_roads`). The car spike's car and driver drove 51 roads from three seeds both ways, from the edge of one place's ground to the edge of the next. The bounds were set before the first drive, and the roads were chosen by rule: by lot, the steepest, the tightest bends, and all three with a tunnel.
+
+| | Bound | Asphalt, 20 m/s | Gravel, 15 m/s | Dirt, 10 m/s |
+|---|---|---|---|---|
+| Roads | | 19 | 15 | 17 |
+| Shake at the seat over a whole road, the worst | 0.30 g | 0.095 g | 0.067 g | 0.040 g |
+| Widest place of a wheel from the middle, of half the tread | within it | 2.16 of 3.50 m | 1.38 of 2.50 m | 1.09 of 2.00 m |
+| Longest a wheel is in the air | 0.3 s | 0 | 0 | 0 |
+| The hull strikes ground, wall or roof | never | never | never | never |
+| *Beside it, without a bound:* drives off the tread with grip 0.5 for 0.8 | | 1 of 38 | 0 of 30 | 0 of 34 |
+| Drives off the tread one step faster: 25, 20 and 15 m/s | | 14 of 38 | 0 of 30 | 0 of 34 |
+
+- The slopes, speeds, widths and the bends' 116 m stay as they are. This sample supports them, and it is no guarantee for every road.
+- The road that fails with little grip does so one way only, holds at 19 m/s, and holds at 20 where its heights are flat or drawn out. The largest sideways push, on another road, also fell when the road was flattened: from 0.60 g over half a second to 0.40 g nearby on the same line. Whether the two have one cause, and which, was not taken apart (B-WTM47TFCAMOT3VZK).
+
 **What the checks do not show:**
 - *Terraces.* A map once showed fine steps near the start, from fractions too coarse in the slow fields. They have 16 bits now, but the figures from before are not kept, so the cure is not proven.
-- *The ride.* The model is one sprung mass, not a car. It shook about half as much as the measured car on the trial's fields, and doubling it is no bound. The car was never measured at 20 m/s.
+- *The ride.* The driver knows the road's middle and steers toward it by itself, as no player does. A car that comes through a place, where roads meet at angles, was not tried. Neither was the tightest bend a road may have together with its steepest slope or a crest: the tightest driven was 122 m, and 116 m only on flat ground. Where a wheel's edge is was worked out from the hub's place at rest and the tyre's width, and the error of that was not measured.
 - *Other platforms.* None was tried. The argument is that there are only whole numbers.
 - *Zombies.* A straight walk on paper is not a mob that slides along a slope.
-- *A tunnel in the game.* No body, car, light or mesh of the engine has been in one. The pictures are the sketch's own.
+- *A tunnel in the game.* No body, light or mesh of the engine has been in one. The pictures are the sketch's own. The trial's car went through three without touching them, two on asphalt and one on dirt.
 - *The queue in the game.* The model has bodies, squares and one builder, and no engine.
 
 **Where the sketch is:** branch proto/map-layout, commit 415e706fcc6c996cbf65c2d968b7a3990cbd7148, folder `map-layout-sketch`, never to be merged. It has both programs, the bounds with their log, and the outputs behind the tables here. Where this text leaves a rule open, its source says what was measured. Its README names what not to take from it.
@@ -426,7 +442,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 8. **Slow fields keep 16 bits of fraction,** with a test that no node in gentle country lies far off the line between its neighbours.
 9. **Positions out to the world's end are tested,** in debug and release: far out, the sketch's first form overflowed.
 10. **Content is checked at load** against the ranges the proofs need.
-11. **A body fits a tunnel.** The slice's first criterion names low tunnels. The body's trial gets one of these as well: 6 m high, on a slope, in a bend, and through both mouths. With a car it is milestone/vehicles' to try.
+11. **A body fits a tunnel.** The slice's first criterion names low tunnels. The body's trial gets one of these as well: 6 m high, on a slope, in a bend, and through both mouths.
 12. **A tunnel is seen and lit.** Its inside is dark by the columns over it. In a bend the far mouth may be out of sight. Whether the look holds there is not tried.
 13. **A square's list lives until the last chunk job that uses it has ended,** though its slot is free by then.
 14. **Every tunnel's cover and floor are tested on the final field,** and a bore whose cover fails is refused by the generator itself.
