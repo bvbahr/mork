@@ -39,6 +39,8 @@ use crate::residency::Residency;
 #[cfg(test)]
 mod checks;
 #[cfg(test)]
+mod courses;
+#[cfg(test)]
 mod tests;
 mod walk;
 #[cfg(test)]
@@ -242,7 +244,8 @@ struct Served {
 impl Sim {
     /// Ends the way of each standing mob of the tier whose box holds a voxel edited since the last pass, and makes
     /// it due: its turn checks its place before anything else. A falling one with such a voxel about its body looks
-    /// on its next tick of fall whether it is in it.
+    /// on its next tick of fall whether it is in it, and so does a walker of the full tier in the air, which may be a
+    /// faller before this tick ends.
     pub(super) fn touch_reduced(&mut self, shared: &Shared) {
         if self.reduced.notes.is_empty() && !self.reduced.dropped {
             return;
@@ -255,7 +258,7 @@ impl Sim {
                 self.reduced.dropped || self.reduced.notes.iter().any(|at| about.bounds([at.x, at.y, at.z]))
             };
             match mob.tier {
-                Tier::Full => {}
+                Tier::Full if actor.state.mode != MorkMovementMode::Walk || actor.state.grounded => {}
                 Tier::Standing { ref mut ask_at, .. } => {
                     if touched(way) {
                         way.drop_places();
@@ -263,7 +266,7 @@ impl Sim {
                         *ask_at = (*ask_at).min(self.ran);
                     }
                 }
-                Tier::Falling(_) => {
+                Tier::Full | Tier::Falling(_) => {
                     let habitus = shared.options.habitus_table.of(actor.kind).expect("a kind the content has");
                     let mut body = Way::NONE;
                     body.bound(actor.state.position, habitus.radius, habitus.height, 0.0);
@@ -351,8 +354,7 @@ impl Sim {
         let look = self.mobs.with_way(handle).expect("mob exists").1.look;
         let stuck = look && overlaps_solid(habitus, &actor.state.position, &ground);
         let stepped = if stuck {
-            // Told standing, so that nothing takes it for one in the air while it waits.
-            ActorState { velocity: [0.0; 3], grounded: true, ..actor.state }
+            in_a_block(&actor.state)
         } else {
             step(habitus, self.step_seconds, &actor.state, input, &ground)
         };
@@ -416,6 +418,8 @@ impl Sim {
             mob.tier = Tier::Standing { ask_at, allowance: more_than(allowance) };
         } else if inside {
             served.held_back += u64::from(ready);
+            // One that was walking when the block was laid is not told walking while it stands in it.
+            (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
             way.checked = false;
             mob.tier = Tier::Standing { ask_at: again, allowance };
         } else if !borne {
@@ -433,7 +437,7 @@ impl Sim {
             // taken.
             let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
             let next = if walks {
-                walk::clear(mob, way, habitus, &mut state, self.step_seconds, shared.options.content.tick_hz, &ground)
+                walk::clear(mob, way, habitus, &state, self.step_seconds, shared.options.content.tick_hz, &ground)
             } else {
                 ASK_AGAIN_TICKS
             };
@@ -464,6 +468,12 @@ fn more_than(allowance: Allowance) -> Allowance {
     if allowance == Allowance::Turn { Allowance::Alone } else { Allowance::Held }
 }
 
+/// How a body with a block in it is left while it waits for the block to be dug: still, and told standing, so that
+/// nothing takes it for one in the air.
+pub(super) fn in_a_block(state: &ActorState) -> ActorState {
+    ActorState { velocity: [0.0; 3], grounded: true, ..*state }
+}
+
 /// The input of a body nothing steers, which looks on the way it did.
 fn no_input(state: &ActorState) -> MoveInput {
     MoveInput { yaw: state.yaw, pitch: state.pitch, ..MoveInput::default() }
@@ -471,7 +481,7 @@ fn no_input(state: &ActorState) -> MoveInput {
 
 /// Whether something bears a body where `state` has it: ground under it, or for a climber the ladder a step of `dt`
 /// seconds goes on holding it by. A flier hangs.
-fn bears<S: Solids + Ladders>(habitus: &MorkHabitus, dt: f32, state: &ActorState, ground: &S) -> bool {
+pub(super) fn bears<S: Solids + Ladders>(habitus: &MorkHabitus, dt: f32, state: &ActorState, ground: &S) -> bool {
     let held = || step(habitus, dt, state, no_input(state), ground).mode == MorkMovementMode::Climb;
     match state.mode {
         MorkMovementMode::Walk => rests_on(habitus, &state.position, ground),

@@ -95,12 +95,18 @@ pub struct SightContent {
     pub field_of_view_deg: f32,
 }
 
-/// A kind's hunt: how long it keeps pursuing after losing sight of its target.
+/// A kind's hunt: how long it keeps pursuing after losing sight of its target, and when it counts as getting nowhere.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HuntContent {
     /// Seconds to give up on a target lost from sight; at least one server tick.
     pub give_up_s: f32,
+    /// Metres across a hunter is to get from a place to have got on from it; above zero and under what its kind
+    /// walks in `stuck_s`.
+    pub stuck_m: f32,
+    /// Seconds without getting `stuck_m` on before a hunter is stuck; at least one server tick and under `give_up_s`,
+    /// past which it has no target to be stuck on the way to.
+    pub stuck_s: f32,
 }
 
 /// A kind's spacing: how its hunters keep from standing on one another, whether they follow routes or not.
@@ -224,8 +230,10 @@ impl Identified for ActorsContent {
                 into.f32(*range_m);
                 into.f32(*field_of_view_deg);
             }
-            if let Some(HuntContent { give_up_s }) = hunt {
+            if let Some(HuntContent { give_up_s, stuck_m, stuck_s }) = hunt {
                 into.f32(*give_up_s);
+                into.f32(*stuck_m);
+                into.f32(*stuck_s);
             }
             if let Some(SpacingContent { separation_m, separation_weight, separation_candidates }) = spacing {
                 into.f32(*separation_m);

@@ -886,7 +886,7 @@ mod roof {
     /// edge is mostly spent before it reaches them.
     const ROOF_REACH: i32 = 8;
     /// The roof's edge, in voxels.
-    const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
+    pub(super) const ROOF_EDGE: i32 = 2 * (16 * RADIUS + ROOF_REACH) + 16;
     const FRAME: Duration = Duration::from_millis(5);
 
     fn followed() -> impl Iterator<Item = ChunkPos> {
@@ -1149,6 +1149,7 @@ mod scenario {
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
+    use support::world::pursuit::{Asking, Pursuers};
 
     use super::*;
 
@@ -1160,6 +1161,8 @@ mod scenario {
     const TICKS_FOR_A_P99: u64 = 1000;
     /// The span of an edit burst, long enough for its busiest player's rate to settle.
     const EDIT_BURST_TICKS: u64 = 300;
+    /// The pace between two phases of the pursuit, for its hunters to find their routes over the ground as it was.
+    const ROUTE_AGAIN_TICKS: u64 = 150;
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
     const STAGE_TICKS: u32 = 10_000;
 
@@ -1173,6 +1176,10 @@ mod scenario {
             client_network: mork_capi::state::NET_THREADS,
         });
         report_block();
+        if let Ok(alone) = std::env::var(ALONE) {
+            run_alone(&alone);
+            return;
+        }
         // Room for the largest horde beside the players, from the first phase on, so that no
         // phase differs from the others in the table it runs in.
         let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS);
@@ -1261,16 +1268,7 @@ mod scenario {
         }
         full.leave();
         drop(full);
-        // The edit bursts come after the horde's, so that no phase stands in what they edit, and with a crowd of their
-        // own: one that paced among the horde may stand in a hole `build` dug, too deep to jump out of and gather.
-        let mut full = Crowd::start_full_view(&server, world::CROWD);
-        full.seat();
-        full.gather();
-        for (name, burst) in [("edits.burst", world::Burst::Gathered), ("edits.spread", world::Burst::Spread)] {
-            measured(&server, name, || full.edit_burst(burst, EDIT_BURST_TICKS, &mut checks));
-        }
-        full.leave();
-        drop(full);
+        edit_bursts(&server, &mut checks);
         for (phase, ticks) in counted {
             checks.check(&phase, ticks >= TICKS_FOR_A_P99, || {
                 format!("{ticks} ticks, fewer than its tick p99 needs ({TICKS_FOR_A_P99})")
@@ -1292,10 +1290,75 @@ mod scenario {
             measured(&roof.server, roof.link.phase(), || roof.lay_and_lift(checks));
             roof.server.stop();
         }
+        phase("p256", || pursuit(checks));
         data_limit(checks);
         l512(checks);
         checkpoint(checks);
         predict_build(checks);
+    }
+
+    /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
+    /// or `r256` for the data limit's worlds. Such a run is no measurement of the scenario.
+    const ALONE: &str = "MORK_WORLD_ALONE";
+
+    fn run_alone(group: &str) {
+        let mut checks = Checks::of_measured_run();
+        match group {
+            "p256" => phase("p256", || pursuit(&mut checks)),
+            "r256" => data_limit(&mut checks),
+            other => panic!("{ALONE} names no group of phases: {other}"),
+        }
+        checks.print();
+    }
+
+    /// The edit bursts of the eight players and the desk, gathered and then spread. They come after the horde's, so
+    /// that no phase stands in what they edit, and with a crowd of their own: one that paced among the horde may stand
+    /// in a hole `build` dug, too deep to jump out of and gather.
+    fn edit_bursts(server: &Server, checks: &mut Checks) {
+        let mut full = Crowd::start_full_view(server, world::CROWD);
+        full.seat();
+        full.gather();
+        for burst in [world::Burst::Gathered, world::Burst::Spread] {
+            let name = burst.name();
+            let edits = world::EditBurst { name, burst, desk: true, horde: None };
+            let mut holes = None;
+            measured(server, name, || holes = Some(full.edit_burst(&edits, EDIT_BURST_TICKS, checks)));
+            full.refill(holes.expect("the burst ran"));
+        }
+        full.leave();
+    }
+
+    /// P256, the horde milestone's pursuit (`support::world::pursuit`), on a server of its own: `p256.burst`, the
+    /// roof's volume of edits laid as walls in the hunters' way, queued ahead at the laying desk's cap, is judged
+    /// as every phase of the tick is. `p256.control` asks the same as the roof is laid, a thread for each request in
+    /// flight, and `p256.every_tick` edits in every tick: their figures are reported and not judged.
+    fn pursuit(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut pursuers = phase("p256.raise", || Pursuers::raise(&server));
+        let volume = usize::try_from(roof::ROOF_EDGE * roof::ROOF_EDGE).expect("the roof's volume");
+        for (name, asking) in
+            [("p256.burst", Asking::Queued), ("p256.control", Asking::Together), ("p256.every_tick", Asking::EveryTick)]
+        {
+            // The hunters find their routes again, over ground as it was.
+            pursuers.pace(ROUTE_AGAIN_TICKS);
+            pursuers.check_placement(name, checks);
+            let voxels = pursuers.walls(volume);
+            checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
+            server.record_stages();
+            let before = server.stats();
+            let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
+            if asking == Asking::Queued {
+                measured(&server, name, edit);
+            } else {
+                phase(name, &mut edit);
+            }
+            let log = server.take_stages().expect("kept");
+            pursuers.report(name, asking, &voxels, &before, &log, checks);
+            pursuers.check_placement(name, checks);
+            pursuers.lift(&voxels);
+        }
+        drop(pursuers);
+        server.stop();
     }
 
     /// The mobs of the data limit: with the crowd's eight players, 256 actors in every client's interest.
@@ -1308,24 +1371,73 @@ mod scenario {
     /// No tick figure is taken: the tick's budget is set for 128.
     fn data_limit(checks: &mut Checks) {
         for (name, changed) in [("r256", true), ("r256.without", false)] {
-            let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
-                if !changed {
-                    content.world.told.close_hunter_m = 0;
-                    content.world.told.near_player_m = 0;
+            with_gathered_crowd(changed, |crowd| {
+                // Level ground, so that the bursts' builders have some in reach wherever the gathering left them.
+                crowd.level_gathered();
+                let mut horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+                phase(name, || crowd.hold_horde(&mut horde, world::MEASURED.hunt, name, checks));
+                // The edit bursts beside the 256, on the content's told wire: the eight players building, then with
+                // the desk at its cap too, its columns gathered and then spread. No tick figure is taken.
+                if changed {
+                    for (burst_name, burst, desk) in [
+                        ("r256.edits.gathered", world::Burst::Gathered, false),
+                        ("r256.edits.desk.gathered", world::Burst::Gathered, true),
+                        ("r256.edits.desk.spread", world::Burst::Spread, true),
+                    ] {
+                        let edits = world::EditBurst { name: burst_name, burst, desk, horde: Some(&horde) };
+                        if desk {
+                            // The burst before dug out what the players have in reach.
+                            crowd.relay_floors();
+                        }
+                        let holes = phase(burst_name, || crowd.edit_burst(&edits, EDIT_BURST_TICKS, checks));
+                        crowd.refill(holes);
+                    }
                 }
-                content
+                crowd.disperse_horde(horde, name);
             });
-            let mut crowd = Crowd::start_full_view(&server, world::CROWD);
-            crowd.seat();
-            crowd.gather();
-            crowd.empty_hands();
-            let mut horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
-            phase(name, || crowd.hold_horde(&mut horde, world::MEASURED.hunt, name, checks));
-            crowd.disperse_horde(horde, name);
-            crowd.leave();
-            drop(crowd);
-            server.stop();
         }
+        // The players' builds alone spread: the players standing apart, each in a chunk of its own, on ground none
+        // has dug, and the horde raised about them there. It stands there unjudged, for no hunter need see a player
+        // over the ground between.
+        with_gathered_crowd(true, |crowd| {
+            crowd.scatter();
+            crowd.level_apart();
+            let horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+            crowd.stand_named(APART_SETTLE_TICKS, "r256.apart", checks);
+            let edits = world::EditBurst {
+                name: "r256.edits.spread",
+                burst: world::Burst::Spread,
+                desk: false,
+                horde: Some(&horde),
+            };
+            let holes = phase("r256.edits.spread", || crowd.edit_burst(&edits, EDIT_BURST_TICKS, checks));
+            crowd.refill(holes);
+            crowd.disperse_horde(horde, "r256.apart");
+        });
+    }
+
+    /// The ticks a horde raised about players standing apart stands before the burst beside it: every client is then
+    /// told of each of its mobs.
+    const APART_SETTLE_TICKS: u64 = 150;
+
+    /// Runs `run` with the data limit's crowd gathered and empty handed, on a server of its own with room for the
+    /// limit's mobs; without `changed` the told wire ranks no player or close hunter.
+    fn with_gathered_crowd(changed: bool, run: impl FnOnce(&mut Crowd<'_>)) {
+        let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
+            if !changed {
+                content.world.told.close_hunter_m = 0;
+                content.world.told.near_player_m = 0;
+            }
+            content
+        });
+        let mut crowd = Crowd::start_full_view(&server, world::CROWD);
+        crowd.seat();
+        crowd.gather();
+        crowd.empty_hands();
+        run(&mut crowd);
+        crowd.leave();
+        drop(crowd);
+        server.stop();
     }
 
     /// L512, on a world of its own: 504 mobs and eight players at four sites 200 m apart, of which each client's
@@ -1670,6 +1782,21 @@ mod scenario {
         #[allow(clippy::cast_precision_loss)]
         let bytes_per_tick = builds_bytes as f64 / window_ticks.max(1) as f64;
         report("predict_build.builds_bytes_per_tick", bytes_per_tick, "bytes/tick");
+    }
+
+    #[test]
+    fn an_edit_burst_that_leaves_out_more_than_one_build_in_60_is_refused() {
+        let refused = |fewest: u64, applied: u64, ticked: u64| {
+            let mut answered = [ticked; world::CROWD];
+            answered[0] = fewest;
+            let mut checks = Checks::default();
+            world::check_share("burst", &answered, applied, ticked, &mut checks);
+            checks.failed().len()
+        };
+        assert_eq!(refused(295, 2360, 300), 0);
+        assert_eq!(refused(294, 2360, 300), 1, "a player left unanswered 6 builds");
+        assert_eq!(refused(295, 2359, 300), 1, "the crowd changed the world 41 times too few");
+        assert_eq!(refused(284, 2392, 301), 1, "a player short as the build host under load has been");
     }
 
     #[test]

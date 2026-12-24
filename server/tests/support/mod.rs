@@ -1111,6 +1111,20 @@ impl ScriptedClient {
         self.core().told_complete()
     }
 
+    /// Pumps until the told set is complete and as new as `tick`, so that it holds that tick's actors, which the
+    /// server sends after it announces the tick.
+    pub fn pump_until_actors_of(&mut self, tick: u64) {
+        let guard = HangGuard::start();
+        loop {
+            let _ = self.view();
+            if self.core().told_actors().0 >= tick && self.told_complete() {
+                return;
+            }
+            guard.check(format_args!("the actors of tick {tick}"));
+            std::thread::sleep(PUMP_INTERVAL); // wall: pace
+        }
+    }
+
     /// Pumps until the told set is complete as of its newest tick (after pumping), the window after the session's
     /// start in which a build is judged among the actors there rather than conservatively (D-PLHL4VJV6T22U665).
     pub fn pump_until_told_complete(&mut self) -> Wall {
@@ -1287,11 +1301,14 @@ pub fn laying_desk(mut content: ServerContent) -> ServerContent {
     content
 }
 
+/// The requests a tick the desk of a server started on `laying_desk` takes.
+pub fn laying_desk_requests_per_tick() -> u32 {
+    desk_requests_per_tick() * LAYING_DESK_FACTOR
+}
+
 /// `fill` on a server started on `laying_desk`, at the requests a tick its desk takes.
 pub fn lay(server: &Server, voxels: &[VoxelPos], block: MorkBlockId) {
-    ask_together(desk_requests_per_tick() * LAYING_DESK_FACTOR, voxels, |&at| {
-        server.edit(at, block).expect("the edit is allowed")
-    });
+    ask_together(laying_desk_requests_per_tick(), voxels, |&at| server.edit(at, block).expect("the edit is allowed"));
 }
 
 /// What `read` says of each of `items`, in their order, read as `fill` edits: a read of the
@@ -1312,7 +1329,7 @@ pub fn level(
     headroom: i32,
 ) {
     let columns: Vec<(i32, i32)> = xs.flat_map(|x| zs.clone().map(move |z| (x, z))).collect();
-    level_columns_with(server, &columns, floor, headroom, desk_requests_per_tick());
+    level_columns_with(server, &columns, (floor, 1), headroom, desk_requests_per_tick());
 }
 
 /// `level` on a server started on `laying_desk`, at the requests a tick its desk takes.
@@ -1330,17 +1347,50 @@ pub fn lay_level(
 /// `lay_level` over an explicit list of unedited `(x, z)` columns, so a later phase can widen a
 /// levelled area without re-editing columns an earlier phase already touched.
 pub fn lay_level_columns(server: &Server, columns: &[(i32, i32)], floor: i32, headroom: i32) {
-    level_columns_with(server, columns, floor, headroom, desk_requests_per_tick() * LAYING_DESK_FACTOR);
+    level_columns_with(server, columns, (floor, 1), headroom, desk_requests_per_tick() * LAYING_DESK_FACTOR);
 }
 
-fn level_columns_with(server: &Server, columns: &[(i32, i32)], floor: i32, headroom: i32, callers: u32) {
+/// `level` over an explicit list of unedited `(x, z)` columns, with rock `depth` voxels deep from the floor's layer
+/// down, so that whoever digs into it finds ground under each hole.
+pub fn level_deep(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
+    level_columns_with(server, columns, (floor, depth), headroom, desk_requests_per_tick());
+}
+
+/// Makes a floor of `level_deep` whole again where it was dug into or built on, up to `headroom` layers over it:
+/// each voxel goes back to what `level_deep` left there. It asks for every voxel, those that stand as they were
+/// among them, which change nothing.
+pub fn relevel(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
+    let (shared, seed) = (shared(), server_content().world.terrain_seed);
+    let (worldgen, table) = (shared.worldgen(), shared.table());
+    let rock = rock();
+    let edits: Vec<(VoxelPos, MorkBlockId)> = columns
+        .iter()
+        .flat_map(|&(x, z)| (floor - depth + 1..=floor + headroom).map(move |y| VoxelPos::new(x, y, z)))
+        .map(|at| {
+            if at.y > floor {
+                return (at, AIR);
+            }
+            let generated = block_at(&worldgen, seed, at);
+            (at, if table.solid(generated) { generated } else { rock })
+        })
+        .collect();
+    ask_together(desk_requests_per_tick(), &edits, |&(at, block)| server.edit(at, block).expect("the edit is allowed"));
+}
+
+fn level_columns_with(
+    server: &Server,
+    columns: &[(i32, i32)],
+    (floor, depth): (i32, i32),
+    headroom: i32,
+    callers: u32,
+) {
     let (shared, seed) = (shared(), server_content().world.terrain_seed);
     let (worldgen, table) = (shared.worldgen(), shared.table());
     let solid = |at: VoxelPos| table.solid(block_at(&worldgen, seed, at));
     let rock = rock();
     let mut edits: Vec<(VoxelPos, MorkBlockId)> = columns
         .iter()
-        .map(|&(x, z)| VoxelPos::new(x, floor, z))
+        .flat_map(|&(x, z)| (floor - depth + 1..=floor).map(move |y| VoxelPos::new(x, y, z)))
         .filter(|&at| !solid(at))
         .map(|at| (at, rock))
         .collect();

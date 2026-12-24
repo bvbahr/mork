@@ -44,7 +44,7 @@ mod storage;
 mod told;
 
 pub use actors::{ActorHandle, SearchTally};
-pub use desk::{DespawnMobError, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
+pub use desk::{DespawnMobError, EditAsked, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
 pub use mobs::{LAST_SEEN_ARRIVAL_M, MobIdle};
 pub use server::{Server, ServerOptions, block_bytes};
 
