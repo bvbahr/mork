@@ -37,7 +37,7 @@ typedef struct ActorInstance {
 
 /* A trial: the bone middles kept a figure, and the most words one beam's record takes. */
 constexpr uint32_t ACTOR_MIDDLES = 64;
-constexpr uint32_t ACTOR_SHADE_WORDS = 4;
+constexpr uint32_t ACTOR_SHADE_WORDS = 8;
 
 /* Writes into `out`, ACTOR_MIDDLES long, the middle of each bone's sphere as `palette_row` and `placement` pose it,
    relative to the eye; not a number for a bone with no vertex and past the kind's `bones`. */
