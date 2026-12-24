@@ -274,6 +274,13 @@ impl Table {
         self.there
     }
 
+    /// The squares somebody asks for, there or not: those it holds but for the ones being built that nobody
+    /// asks for any more.
+    pub(crate) fn wanted(&self) -> u32 {
+        let abandoned = self.flight.iter().flatten().filter(|(slot, _)| !self.entries[usize::from(*slot)].wanted());
+        u32::try_from(self.entries.len() - self.free_len - abandoned.count()).expect("the index numbers every slot")
+    }
+
     /// Every square it holds, in the slots' order.
     #[cfg(test)]
     pub(crate) fn held(&self) -> Vec<Held> {

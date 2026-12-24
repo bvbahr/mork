@@ -10,6 +10,7 @@ use quinn::{Connection, ConnectionError, Endpoint, RecvStream, SendStream, Trans
 use super::tls::{SERVER_NAME, client_config};
 use super::trust::Credential;
 use super::{Failure, MorkFailure, read_message, socket, write_message};
+use crate::movement::ActorState;
 use crate::protocol::{ActorsHeader, CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, actors_in};
 use crate::world::ChunkPos;
 
@@ -278,6 +279,8 @@ struct Welcomed {
     bytes: Vec<u8>,
     /// The tick the server said the client joins on.
     tick: u64,
+    /// The actor the server said the player is.
+    actor: u16,
 }
 
 /// Connects to the server at `address` as `player`, on a connection with `transport`, and says
@@ -402,16 +405,16 @@ impl Announced {
             asks: Writes { stream: welcomed.send, bytes: welcomed.bytes },
             answers: Reads { stream: welcomed.recv, bytes: Vec::new() },
             inputs: Writes { stream: inputs, bytes: Vec::new() },
-            told: Told { connection: welcomed.connection, _endpoint: welcomed.endpoint },
+            told: Told { connection: welcomed.connection, actor: welcomed.actor, _endpoint: welcomed.endpoint },
         })
     }
 
     async fn welcomed(mut self) -> Result<Welcomed, Failure> {
-        let Message::Welcome { tick, .. } = read_message(&mut self.recv, &mut self.bytes).await? else {
+        let Message::Welcome { tick, actor, .. } = read_message(&mut self.recv, &mut self.bytes).await? else {
             return Err(Failure(MorkFailure::Protocol));
         };
         let Self { connection, send, recv, endpoint, bytes } = self;
-        Ok(Welcomed { connection, send, recv, endpoint, bytes, tick })
+        Ok(Welcomed { connection, send, recv, endpoint, bytes, tick, actor })
     }
 }
 
@@ -454,16 +457,21 @@ impl Reads {
 /// The datagrams the server tells a session by; the session lasts as long as this does.
 pub struct Told {
     connection: Connection,
+    /// The client's own actor.
+    actor: u16,
     _endpoint: Endpoint,
 }
 
 impl Told {
-    /// The header of the next tick's `Actors`, `None` once the connection has ended.
-    pub async fn next_actors(&self) -> Option<ActorsHeader> {
+    /// The header of the next tick's `Actors` with the client's own actor as the server has it, `None` once
+    /// the connection has ended.
+    pub async fn next_actors(&self) -> Option<(ActorsHeader, ActorState)> {
         loop {
             let datagram = self.connection.read_datagram().await.ok()?;
-            if let Some((header, _)) = actors_in(&datagram) {
-                return Some(header);
+            if let Some((header, records)) = actors_in(&datagram)
+                && let Some(own) = records.actors().find(|told| told.id == self.actor)
+            {
+                return Some((header, own.state));
             }
         }
     }

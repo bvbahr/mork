@@ -124,7 +124,7 @@ impl Squares {
                 listed.done.zip(then).map_or(Duration::ZERO, |(done, then)| done.saturating_duration_since(then))
             };
             let (done_after, took) = (since(listed.handed), since(listed.began));
-            *taken = Some(TakenSquare { square: due.square, done_after, took, waited });
+            *taken = Some(TakenSquare { square: due.square, done_after, took, waited, wanted: due.wanted });
             drop(listed);
             self.lists.free(due.slot);
             stats.square_made(due.wanted, due.player_waited);
@@ -156,6 +156,7 @@ impl Squares {
             record.handed = Some(square);
         }
         record.waiting = table.waiting();
+        record.wanted = table.wanted();
         stats.squares_held(table.waiting(), table.there());
     }
 

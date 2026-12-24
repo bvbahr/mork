@@ -96,6 +96,8 @@ pub struct SquareTick {
     pub handed: Option<[i64; 2]>,
     /// The squares that waited for a hand-out once the tick's was made.
     pub waiting: u32,
+    /// The squares somebody asked for on the tick, whether there, being built or waiting.
+    pub wanted: u32,
     /// The squares that were due and were taken in, in the order they were handed out.
     pub taken: [Option<TakenSquare>; IN_FLIGHT],
 }
@@ -110,6 +112,8 @@ pub struct TakenSquare {
     pub took: Duration,
     /// Whether the sim waited for it: the thread was not done with it when it was due.
     pub waited: bool,
+    /// Whether somebody still asked for it: else it was let go as it was taken in.
+    pub wanted: bool,
 }
 
 /// One tick's figures.
