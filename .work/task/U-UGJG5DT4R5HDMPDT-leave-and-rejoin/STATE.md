@@ -27,7 +27,7 @@ Out: the table of map squares, though this comes before the server lives on it; 
 - D-76SZGSFVJWX72H5A (a rejoin after an orderly end is let in) and D-PLHL4VJV6T22U665 (a freed actor's slot is held back) hold on. With the swings, an actor whose last deed is unheard is due at once, and the held-back slot has to go with that.
 
 ## Next
-DESIGN.md was reviewed against bashing's branch as it is to land (f0135758): both faults are real there, sound with changes. The changes are in and are being checked. mork-lead-1 reads it. It is built once bashing's steps 2 to 4 are on main.
+DESIGN.md is ready, and the build waits until bashing's steps 2 to 4 are on main. It was reviewed against bashing's branch as it is to land (f0135758): both faults are real there. A check closed the four findings and found one more, that a hold given up refused the desk a spawn for one tick too long. Its mend is the checker's own, to read the knocks before the desk is served. Nobody has looked at that since, so the code's review does, and the last test in the design's table shows it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
