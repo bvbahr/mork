@@ -145,3 +145,68 @@ fn a_kind_that_cannot_walk_on_facets_is_refused_by_name() {
         assert!(why.contains("mork.test:odd: ") && why.contains(says), "{says}: {why}");
     }
 }
+
+/// The sweeps a step made.
+#[derive(Default)]
+struct Sweeps(u32);
+
+impl Watch for Sweeps {
+    fn swept(&mut self, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+        self.0 += 1;
+    }
+}
+
+/// Hunters roam both patches, asking for a jump as a pursuer does: the step that answers out of its own walk ends
+/// where the question and then the step do, and sweeps less.
+#[test]
+fn the_shared_walk_answers_a_jump_as_asking_and_walking_apart_do() {
+    let mut r = Rng(seed(32));
+    let (mut jumped, mut walked, mut shared, mut apart) = (0, 0, Sweeps::default(), Sweeps::default());
+    for patch in [&ROUGH, &CALM] {
+        let ground = patch.store(true);
+        let [x, y, z] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
+        for name in ["zombie_1", "gorehorn"] {
+            let habitus = kind(name);
+            let reach = Reach::of(&habitus, 30, LIMIT);
+            let mut cells = Box::new(Cells::new(LIMIT));
+            let mut tried = 0;
+            while tried < 12 * scale() {
+                let from = [
+                    x + 8.0 + r.to(160) as f32 / 10.0,
+                    y + patch.height as f32 * VOXEL_METRES,
+                    z + 8.0 + r.to(160) as f32 / 10.0,
+                ];
+                let mut state = ActorState { position: position(from), ..ActorState::default() };
+                if overlaps(&mut cells, &habitus, &state.position, &ground) {
+                    continue;
+                }
+                tried += 1;
+                let mut yaw = 0;
+                for tick in 0..120 {
+                    if tick % 40 == 0 {
+                        yaw = r.to(65_536) as u16;
+                    }
+                    // Turned back at the patch's sides.
+                    let [px, _, pz] = metres(&state);
+                    if !(x + 4.0..x + 28.0).contains(&px) || !(z + 4.0..z + 28.0).contains(&pz) {
+                        break;
+                    }
+                    let input = MoveInput { forward: 127, yaw, ..MoveInput::neutral() };
+                    let asked = jump_clears(&mut cells, &reach, &state, input, &ground, &mut apart);
+                    let jumps = MoveInput { jump: asked, ..input };
+                    let next = step(&mut cells, &reach, &state, jumps, &ground, &mut apart);
+                    let both = step_jumping(&mut cells, &reach, &state, input, &ground, &mut shared);
+                    assert_eq!(both, next, "{name}, tick {tick} from {state:?}, asked {asked}");
+                    assert_eq!(cells.outside(), 0, "{name}: read past the reach from {state:?}");
+                    assert!(!overlaps(&mut cells, &habitus, &next.position, &ground), "{name}: in the ground {next:?}");
+                    jumped += u32::from(asked);
+                    walked += u32::from(!asked);
+                    state = next;
+                }
+            }
+        }
+    }
+    println!("{jumped} jumps in {} ticks; sweeps: shared {}, apart {}", jumped + walked, shared.0, apart.0);
+    assert!(jumped > 0 && walked > 0, "both answers are met");
+    assert!(shared.0 < apart.0, "{} sweeps against {}", shared.0, apart.0);
+}

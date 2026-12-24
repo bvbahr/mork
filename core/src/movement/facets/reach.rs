@@ -77,6 +77,8 @@ pub struct Reach {
     pub(super) habitus: MorkHabitus,
     pub(super) dt: f32,
     pub(super) limit: Limit,
+    /// How high its jump is felt for.
+    pub(super) apex: i32,
     /// The most any tick of the kind reads.
     pub most: Room,
     /// The cells along x, y and z that a walking tick can take, a falling one and a rising one.
@@ -94,7 +96,7 @@ impl Reach {
         #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "capped within a few chunks")]
         let apex = (jump_apex_y(0.0, MAX_JUMP_NEIGHBOURHOOD_M, habitus, dt).0 * METRE as f32) as i32;
         let unbounded = Room { side: [i32::MAX; 2], below: i32::MAX, above: i32::MAX };
-        let mut out = Self { habitus: *habitus, dt, limit, most: unbounded, cells: [[0; 3]; 3], ray: None };
+        let mut out = Self { habitus: *habitus, dt, limit, apex, most: unbounded, cells: [[0; 3]; 3], ray: None };
         let walk = [speed(habitus.walk_speed); 2];
         let level = [speed(level_speed(habitus)); 2];
         // The fastest down and up of any mode: a fall or a mode's descent, a jump or a mode's climb.

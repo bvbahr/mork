@@ -298,7 +298,7 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Do not ask again about a place the last tangent already showed clear | nothing on the reference machine | a flag | not kept |
 | Ask the first unit before the whole way, so that one evaluation says both "filled" and "met at once" | a body at rest one evaluation of two | every other tetrahedron one more: a sweep a tenth to a seventh slower | not kept |
 | Go through cells and voxel layers from the near side and stop at a contact | a cell for under a fiftieth of sweeps, a voxel layer for a sixteenth: a sweep is thin along its way | the order that decides between equal faces would have to be kept by other means | not kept |
-| Answer the jump out of the step's own walk | up to half of a hunter's sweeps | the two become one function | first in step 3; not tried |
+| Answer the jump out of the step's own walk | a third of the sweeps of a hunter's step and its question, where few ticks jump | the two become one function, `step_jumping`, which walks a second time only where it jumps | step 3, built |
 | Skip the feeling where the last tick was stopped by the same thing at the same place | much of the tail, which is bodies pressed against something | what stopped it kept with the body, and dropped on an edit | steps 3 and 7; not tried |
 | A body at rest whose cells did not change is not stepped | nearly all of an idle body's step | a stamp of edits to compare | if a gate needs it: hunters move |
 | Parts of 1/8 m instead of 1/16 | about a fifth of the sweeps | a coarser grain of the slope rule | only if a gate needs it, and the owner is told |

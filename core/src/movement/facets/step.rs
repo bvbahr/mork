@@ -7,7 +7,7 @@ use super::slide::{Faces, Normal};
 use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, Sweep, VOXEL};
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
-use crate::movement::{ActorState, MoveInput, walking};
+use crate::movement::{ActorState, MorkMovementMode, MoveInput, walking};
 use crate::world::ChunkPos;
 use crate::world::coords::EDGE;
 
@@ -86,7 +86,56 @@ struct Walker<'a, W> {
     asked: Option<([i32; 3], bool)>,
 }
 
-impl<W: Watch> Walker<'_, W> {
+impl<'a, W: Watch> Walker<'a, W> {
+    fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
+        Self { cells, watch, body, rests: false, asked: None }
+    }
+
+    /// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the
+    /// walk as it was asked for was stopped.
+    fn advance(&mut self, way: [i32; 2], rise: i32, walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+        // A body that rises does so first, or the slope it jumps from would stop it going along.
+        if velocity[1] > 0.0 && self.go(Axis::Y, rise).met.is_some() {
+            velocity[1] = 0.0;
+        }
+        self.legs(way, walks, velocity)
+    }
+
+    /// The state the tick that sets out as `aim` ends in, and the axes its walk was stopped along.
+    fn tick(&mut self, aim: Aim, state: &ActorState, input: MoveInput) -> (ActorState, [bool; 2]) {
+        let (mut velocity, walks) = (aim.velocity, aim.walks(state));
+        let (loose, blocked) = self.advance(aim.way, aim.rise, walks, &mut velocity);
+        let grounded = velocity[1] <= 0.0 && {
+            (walks && !loose && self.borne()) || {
+                let fall = self.fall(aim.rise.min(0).saturating_neg());
+                let borne = self.borne();
+                if !borne {
+                    held_off(&mut velocity, &fall.faces);
+                }
+                borne
+            }
+        };
+        if grounded {
+            velocity[1] = 0.0;
+        }
+        let position = position_of(state.position.chunk, self.feet());
+        (ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state }, blocked)
+    }
+
+    /// Whether a body at `from` whose walk was stopped along `blocked` gets further along one of those axes from as
+    /// high as a jump lifts it, or the roof lets it.
+    fn clears(&mut self, from: Aabb, way: [i32; 2], apex: i32, blocked: [bool; 2]) -> bool {
+        if blocked == [false; 2] {
+            return false;
+        }
+        self.back(At { body: from, rests: false });
+        if self.go(Axis::Y, apex).moved == 0 {
+            return false;
+        }
+        let through = [(Axis::X, way[0]), (Axis::Z, way[1])].map(|(axis, by)| self.go(axis, by).moved == by);
+        (blocked[0] && through[0]) || (blocked[1] && through[1])
+    }
+
     fn go(&mut self, axis: Axis, by: i32) -> Sweep {
         if by == 0 {
             return Sweep { moved: 0, met: None };
@@ -411,9 +460,11 @@ impl<W: Watch> Walker<'_, W> {
 
     /// The two legs of a walk, and where a facet that stands across both stops them, what is left of them along its
     /// level line. `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a
-    /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it.
-    fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> bool {
+    /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it,
+    /// and along which axes the first walk was stopped.
+    fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
         let mut loose = false;
+        let mut blocked = [false; 2];
         let mut order = [0, 1];
         for round in 0..2 {
             let mut left = [0; 2];
@@ -430,6 +481,7 @@ impl<W: Watch> Walker<'_, W> {
                     (way[i] - found.moved, found.met)
                 };
                 left[i] = rest;
+                blocked[i] |= round == 0 && rest != 0;
                 if rest != 0 {
                     match met {
                         Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => wall = Some(grows),
@@ -450,7 +502,7 @@ impl<W: Watch> Walker<'_, W> {
             order = if i64::from(way[0]) * x < 0 { [0, 1] } else { [1, 0] };
             walks = !loose;
         }
-        loose
+        (loose, blocked)
     }
 }
 
@@ -513,41 +565,113 @@ pub fn step(
     watch: &mut impl Watch,
 ) -> ActorState {
     debug_assert_eq!(cells.limit, reach.limit);
-    let (habitus, dt) = (&reach.habitus, reach.dt);
-    let mut velocity = walking(habitus, dt, state, input);
-    //
-    reach.hold(&mut velocity, state.grounded);
-    let chunk = state.position.chunk;
-    let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
-    let way = [units(velocity[0], dt), units(velocity[2], dt)];
-    let rise = units(velocity[1], dt);
-    let stays = ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state };
-    let tick = Tick { way, rise, grounded: state.grounded, apex: 0 };
-    if !gather(cells, ground, chunk, reach.bounds(&body, tick)) {
-        return stays;
+    let aim = Aim::of(reach, state, input);
+    if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
+        return stays(state, input);
     }
-    let mut walker = Walker { cells, watch, body, rests: false, asked: None };
-    let walks = state.grounded && velocity[1] <= 0.0;
-    // A body that rises does so first, or the slope it jumps from would stop it going along.
-    if velocity[1] > 0.0 && walker.go(Axis::Y, rise).met.is_some() {
-        velocity[1] = 0.0;
+    Walker::new(cells, watch, aim.body).tick(aim, state, input).0
+}
+
+/// Whether a walker of `reach`'s kind at `state`, going as `input` asks, is stopped by something that a jump gets it
+/// past: what a hunter asks before it jumps. `step_jumping` answers it out of the step's own walk.
+#[must_use]
+pub fn jump_clears(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &impl Ground,
+    watch: &mut impl Watch,
+) -> bool {
+    debug_assert_eq!(cells.limit, reach.limit);
+    if !may_jump(reach, state, input) {
+        return false;
     }
-    let loose = walker.legs(way, walks, &mut velocity);
-    let grounded = velocity[1] <= 0.0 && {
-        (walks && !loose && walker.borne()) || {
-            let fall = walker.fall(rise.min(0).saturating_neg());
-            let borne = walker.borne();
-            if !borne {
-                held_off(&mut velocity, &fall.faces);
-            }
-            borne
-        }
-    };
-    if grounded {
-        velocity[1] = 0.0;
+    let aim = Aim::of(reach, state, MoveInput { jump: false, ..input });
+    let bounds = reach.bounds(&aim.body, aim.tick(true, reach.apex));
+    if aim.way == [0; 2] || !gather(cells, ground, state.position.chunk, bounds) {
+        return false;
     }
-    let position = position_of(chunk, walker.feet());
-    ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state }
+    let mut walker = Walker::new(cells, watch, aim.body);
+    let (_, blocked) = walker.advance(aim.way, aim.rise, aim.walks(state), &mut { aim.velocity });
+    walker.clears(aim.body, aim.way, reach.apex, blocked)
+}
+
+/// `step` for a walker that jumps where a jump gets it past what stops it: `jump_clears`, then `step` with what it
+/// answered asked, but walking once where the answer is no.
+#[must_use]
+pub fn step_jumping(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &impl Ground,
+    watch: &mut impl Watch,
+) -> ActorState {
+    debug_assert_eq!(cells.limit, reach.limit);
+    if input.jump || !may_jump(reach, state, input) {
+        return step(cells, reach, state, input, ground, watch);
+    }
+    let aim = Aim::of(reach, state, input);
+    if aim.way == [0; 2] {
+        return step(cells, reach, state, input, ground, watch);
+    }
+    // Room for the jump that may follow: its first tick reads within what the question does.
+    if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(true, reach.apex))) {
+        return stays(state, input);
+    }
+    let mut walker = Walker::new(cells, watch, aim.body);
+    let (afoot, blocked) = walker.tick(aim, state, input);
+    if !walker.clears(aim.body, aim.way, reach.apex, blocked) {
+        return afoot;
+    }
+    let jumps = MoveInput { jump: true, ..input };
+    walker.back(At { body: aim.body, rests: false });
+    walker.asked = None;
+    walker.tick(Aim::of(reach, state, jumps), state, jumps).0
+}
+
+/// Whether a jump is a thing to ask about: on the ground, of a kind that has one and can steer it, on the way
+/// somewhere.
+fn may_jump(reach: &Reach, state: &ActorState, input: MoveInput) -> bool {
+    state.grounded
+        && state.mode == MorkMovementMode::Walk
+        && reach.habitus.jump_speed > 0.0
+        && reach.habitus.air_acceleration > 0.0
+        && (input.forward != 0 || input.strafe != 0)
+}
+
+/// What a tick sets out to do: the body where it is, the velocity it takes on and the way that is in whole units.
+#[derive(Clone, Copy)]
+struct Aim {
+    body: Aabb,
+    velocity: [f32; 3],
+    way: [i32; 2],
+    rise: i32,
+}
+
+impl Aim {
+    fn of(reach: &Reach, state: &ActorState, input: MoveInput) -> Self {
+        let (habitus, dt) = (&reach.habitus, reach.dt);
+        let mut velocity = walking(habitus, dt, state, input);
+        reach.hold(&mut velocity, state.grounded);
+        let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
+        let way = [units(velocity[0], dt), units(velocity[2], dt)];
+        Self { body, velocity, way, rise: units(velocity[1], dt) }
+    }
+
+    fn tick(self, grounded: bool, apex: i32) -> Tick {
+        Tick { way: self.way, rise: self.rise, grounded, apex }
+    }
+
+    fn walks(self, state: &ActorState) -> bool {
+        state.grounded && self.velocity[1] <= 0.0
+    }
+}
+
+/// The state of an actor whose tick cannot be made.
+fn stays(state: &ActorState, input: MoveInput) -> ActorState {
+    ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state }
 }
 
 /// Whether something bears an actor of `reach`'s kind at `position`, as the step would find it, so that one placed
@@ -556,8 +680,7 @@ pub fn rests_on(cells: &mut Cells, reach: &Reach, position: &MorkPosition, groun
     let habitus = &reach.habitus;
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
     let looked = Tick { way: [0; 2], rise: -PROBE, grounded: false, apex: 0 };
-    gather(cells, ground, position.chunk, reach.bounds(&body, looked))
-        && Walker { cells, watch: &mut (), body, rests: false, asked: None }.borne()
+    gather(cells, ground, position.chunk, reach.bounds(&body, looked)) && Walker::new(cells, &mut (), body).borne()
 }
 
 /// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
