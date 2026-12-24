@@ -360,3 +360,18 @@ fn a_landed_build_hands_over_in_the_middle_of_a_run() {
     assert_eq!(told.builds.len(), 0, "the chunk held has passed it");
     told.end();
 }
+
+/// The terrain keeps the chunk it read last, which a voxel of another chunk must not be answered from.
+#[test]
+fn a_terrain_asked_across_two_chunks_answers_each_from_its_own() {
+    let told = Told::held();
+    let table = crate::content::tests_support::test_shared().table();
+    let terrain = ReplicaTerrain::new(&told.replica, &table, &Nobody);
+    let terrain = Overlaid { terrain: &terrain, builds: &told.builds };
+    let (here, unheld) = (position(0), VoxelPos::new(-1, 0, 0));
+    for at in [here, unheld, here, position(1), unheld] {
+        assert_eq!(terrain.collision(at), told.replica.collision(at), "{at:?}");
+    }
+    assert_ne!(terrain.collision(here), terrain.collision(unheld), "the two differ");
+    told.end();
+}

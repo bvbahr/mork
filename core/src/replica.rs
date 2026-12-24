@@ -42,6 +42,7 @@ pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{
     ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, SLOPE_SAMPLE,
 };
+pub(crate) use collision::ChunkCollision;
 pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
 use queue::{EditPool, EditQueue, LOOSE_EDITS, LooseEdits, POOLED_EDITS, Queued};

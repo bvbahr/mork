@@ -5,6 +5,7 @@
 //! pose, never to invented ground.
 
 use super::{Entry, Replica, Word};
+use crate::world::chunk;
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -28,6 +29,14 @@ pub enum ChunkHeld {
     Loading,
     /// Resident at this chunk version.
     Resident(u32),
+}
+
+/// A chunk as `Replica::collision` reads it, borrowed from a replica that does not change meanwhile.
+#[derive(Clone, Copy)]
+pub(crate) struct ChunkCollision<'a> {
+    pub(crate) chunk: ChunkPos,
+    /// Its entry and the bytes of the chunk held, or what every voxel of it answers.
+    found: Result<(&'a Entry, Option<&'a [u8]>), Collision>,
 }
 
 impl Entry {
@@ -105,27 +114,43 @@ impl Replica {
         entry.heard_version()
     }
 
+    /// What `collision` reads of `chunk`, found once for the many voxels asked of one.
+    pub(crate) fn chunk_collision(&self, chunk: ChunkPos) -> ChunkCollision<'_> {
+        let found = if self.ending {
+            Err(Collision::Unready)
+        } else if !chunk.in_world() {
+            Err(Collision::Outside)
+        } else {
+            self.entry_of(chunk)
+                .map(|index| &self.tables.entries[index])
+                .and_then(|entry| {
+                    let held = entry.resident.filter(|_| entry.is_current())?;
+                    Some((entry, self.api.held_chunk(held.slot)))
+                })
+                .ok_or(Collision::Unready)
+        };
+        ChunkCollision { chunk, found }
+    }
+
+    /// `collision` at a voxel of `of`'s chunk.
+    pub(crate) fn collision_in(&self, of: &ChunkCollision<'_>, at: VoxelPos) -> Collision {
+        let (entry, held) = match of.found {
+            Ok(found) => found,
+            Err(nothing) => return nothing,
+        };
+        // The runs alone, which `is_current` holds contiguous from the chunk held: not the loose
+        // edits the aim reads besides them (`heard`), which may have gaps before them.
+        self.of_runs(entry, at)
+            .map(|queued| queued.voxel)
+            .or_else(|| held.map(|bytes| chunk::voxel(bytes, at.index())))
+            .map_or(Collision::Unready, Collision::Voxel)
+    }
+
     /// The voxel a prediction reads at `at`: what the chunk held and the edits heard of it make, where
     /// that is the server's own word (`Entry::is_current`), the world's edge where there is no world,
     /// and `Unready` for anything else, which the prediction treats as a reason to show the server's
     /// pose, not as ground.
     pub fn collision(&self, at: VoxelPos) -> Collision {
-        if self.ending {
-            return Collision::Unready;
-        }
-        let chunk = at.chunk();
-        if !chunk.in_world() {
-            return Collision::Outside;
-        }
-        let Some(entry) = self.entry_of(chunk).map(|index| &self.tables.entries[index]) else {
-            return Collision::Unready;
-        };
-        let Some(held) = entry.resident.filter(|_| entry.is_current()) else { return Collision::Unready };
-        // The runs alone, which `is_current` holds contiguous from the chunk held: not the loose
-        // edits the aim reads besides them (`heard`), which may have gaps before them.
-        self.of_runs(entry, at)
-            .map(|queued| queued.voxel)
-            .or_else(|| self.api.chunk_voxel(held.slot, at.index()))
-            .map_or(Collision::Unready, Collision::Voxel)
+        self.collision_in(&self.chunk_collision(at.chunk()), at)
     }
 }
