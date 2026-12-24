@@ -2,6 +2,8 @@
 
 use std::collections::BTreeSet;
 
+mod roads;
+
 use super::asked::{ORIGINS, PLACES, REGIONS, WINDOWS, centre_squares, region_of};
 use super::links::REACH;
 use super::*;
@@ -42,8 +44,23 @@ fn map() -> Map {
     }
 }
 
+/// The same map with roads of three kinds, each place asking for one.
+pub(super) fn roaded() -> Map {
+    let road = |half_width, rise, cut, surface| Road { half_width, rise, cut, tunnel: 0, surface };
+    let mut map = map();
+    map.roads = vec![road(7, 9, 32, 1), road(5, 14, 32, 1), road(4, 22, 32, 2)];
+    let places = map.places.as_mut().expect("places");
+    for (kind, asks) in places.kinds.iter_mut().zip([2, 1, 1]) {
+        kind.asks = Some(asks);
+    }
+    places.crossroads.asks = Some(2);
+    places.centre = Some(Centre { kind: 2, joined_by: Some(0) });
+    map.way = Some(WayCosts { steep: 160, across: 6, turn: 24, lean: 400, wild: 1020, climb: 8 });
+    map
+}
+
 /// The last square before the world's end, 2^30 voxels out, to the east and to the north.
-const END: Square = [(1 << 30) / SQUARE - 1, 1 - (1 << 30) / SQUARE];
+pub(super) const END: Square = [(1 << 30) / SQUARE - 1, 1 - (1 << 30) / SQUARE];
 
 // --- The bounds on links, by branch and bound over where a link's two ends may lie in their squares. ---
 
@@ -331,10 +348,12 @@ fn the_same_places_whichever_is_asked_for_first() {
     }
 }
 
-/// A digest of the maps of the squares round `middle`: their near links, places, centres and countries.
+/// A digest of the maps of the squares round `middle`: their near links, places, centres and countries,
+/// their lists, and the ground along their roads and on a grid.
 fn digest(middle: Square) -> u64 {
-    let map = map();
+    let map = roaded();
     let mut asked = Asked::new();
+    let (mut builder, mut list) = (Box::new(Builder::new()), List::new());
     let mut numbers = Vec::new();
     for square in Rect::around(middle, 1).squares() {
         let mut survey = Survey::new(&map, 5, square, &mut asked).expect("places");
@@ -349,6 +368,26 @@ fn digest(middle: Square) -> u64 {
             numbers.push(map.land(5, x + 100, z - 100));
         }
         numbers.extend(centre.expect("the map has centres"));
+
+        builder.build(&map, 5, square, &mut list);
+        let corner = square.map(|n| n * SQUARE);
+        let mut nodes: Vec<[i64; 2]> =
+            (0..=4).flat_map(|i| (0..=4).map(move |k| [i * SQUARE / 4, k * SQUARE / 4])).collect();
+        for road in &list.roads[..list.road_count] {
+            numbers.extend(road.ends.into_iter().chain([road.start, road.axis]).flatten().map(i64::from));
+            numbers.extend([road.len, road.stages.into(), road.kind.into(), road.main.into()].map(i64::from));
+            numbers.extend(road.side.map(i64::from));
+            numbers.extend(road.height.map(i64::from));
+            let on_it = (0..=road.whole()).step_by(2048).map(|t| roads::middle(road, t).map(|at| at / Q));
+            nodes.extend(on_it.filter(|at| at.iter().all(|at| (0..=SQUARE).contains(at))));
+        }
+        for place in &list.places[..list.place_count] {
+            numbers.extend(place.at.into_iter().chain([place.height]).map(i64::from));
+            numbers.extend([i64::from(place.level_radius), place.crossroads.into()]);
+        }
+        for [x, z] in nodes {
+            numbers.push(list.foot(&map, 5, corner[0] + x, corner[1] + z).ground);
+        }
     }
     numbers.iter().flat_map(|n| n.to_le_bytes()).fold(OFFSET_BASIS, fnv1a_step)
 }
@@ -358,5 +397,5 @@ fn digest(middle: Square) -> u64 {
 #[test]
 fn the_map_is_pinned_across_builds() {
     let pins = (digest([0, 0]), digest([END[0] - 1, END[1] + 1]));
-    assert_eq!(pins, (0xd865_1ff9_0390_e789, 0x2dc3_1168_45c1_eaa3));
+    assert_eq!(pins, (0xf33b_a95a_ff2e_4560, 0x7fba_1105_5d71_ebf7));
 }

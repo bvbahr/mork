@@ -1,0 +1,277 @@
+//! The rules of a square's roads and of the ground at a node.
+// Distances and slopes are measured here apart from the arithmetic under test.
+#![allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
+
+use std::collections::BTreeSet;
+
+use super::super::links::touches;
+use super::super::list::ListPlace;
+use super::super::road::LinkRoad;
+use super::*;
+
+/// Where the road's middle is at `t`, in 256ths from its list's square's corner.
+pub(super) fn middle(road: &LinkRoad, t: i64) -> [i64; 2] {
+    let [x, z] = road.axis.map(i64::from);
+    let (on, len) = (t * i64::from(road.len) / road.whole(), i64::from(road.len));
+    let (off, _) = road.offset(t);
+    [
+        i64::from(road.start[0]) + ((x * on - z * off) * Q).div_euclid(len),
+        i64::from(road.start[1]) + ((z * on + x * off) * Q).div_euclid(len),
+    ]
+}
+
+/// The middle of the road every 2 voxels or so.
+fn samples(road: &LinkRoad) -> impl Iterator<Item = [i64; 2]> + '_ {
+    (0..=road.whole()).step_by(256).map(|t| middle(road, t))
+}
+
+fn built(builder: &mut Builder, map: &Map, seed: u64, square: Square) -> List {
+    let mut list = List::new();
+    builder.build(map, seed, square, &mut list);
+    list
+}
+
+fn roads(list: &List) -> &[LinkRoad] {
+    &list.roads[..list.road_count]
+}
+
+/// Eight ways out from a spot, 123 voxels each.
+const ROUND: [[i64; 2]; 8] = [[123, 0], [87, 87], [0, 123], [-87, 87], [-123, 0], [-87, -87], [0, -123], [87, -87]];
+
+/// The first squares of blocks of squares near the start, somewhere off it and at the world's end.
+const BLOCKS: [Square; 3] = [[-1, -1], [-7, 12], [END[0] - 1, END[1]]];
+
+#[test]
+fn a_node_is_the_same_from_every_square_that_can_ask() {
+    let map = roaded();
+    let mut builder = Box::new(Builder::new());
+    let mut on_treads = 0;
+    for first in BLOCKS {
+        let lists = [[0, 0], [1, 0], [0, 1], [1, 1]]
+            .map(|off| built(&mut builder, &map, 5, [first[0] + off[0], first[1] + off[1]]));
+        // The two lines the four squares meet on, and the corner where they all do.
+        let cross = [(first[0] + 1) * SQUARE, (first[1] + 1) * SQUARE];
+        for (axis, along) in [0, 1].into_iter().flat_map(|axis| (0..=2 * SQUARE).step_by(4).map(move |n| (axis, n))) {
+            let mut node = cross;
+            node[1 - axis] = first[1 - axis] * SQUARE + along;
+            let [x, z] = node;
+            let mut seen = None;
+            for list in &lists {
+                let low = list.square.map(|n| n * SQUARE);
+                if (0..2).any(|i| node[i] < low[i] || node[i] > low[i] + SQUARE) {
+                    continue;
+                }
+                let foot = list.foot(&map, 5, x, z);
+                let here = [-1024, 0, 190].map(|y| foot.depth(y));
+                assert_eq!(*seen.get_or_insert(here), here, "{node:?} from {:?}", list.square);
+                let spot = [0, 1].map(|i| (node[i] - low[i]) * Q);
+                let on = |road: &LinkRoad| road.near(spot).is_some_and(|near| near.away <= 6 * Q);
+                on_treads += usize::from(roads(list).iter().any(on));
+            }
+        }
+    }
+    assert!(on_treads > 20, "only {on_treads} nodes on a road were asked about");
+}
+
+/// The map with the widest, the most deeply cut and the steepest roads that load, whose ways go as far
+/// out of their way as a way may to save a climb.
+fn steepest() -> Map {
+    let mut map = roaded();
+    for road in &mut map.roads {
+        (road.half_width, road.rise, road.cut) = (MAX_HALF_WIDTH, 100, MAX_CUT);
+    }
+    map.way = map.way.map(|way| WayCosts { steep: MAX_WAY_COST, across: 0, turn: 0, ..way });
+    map
+}
+
+#[test]
+fn a_list_holds_all_that_shapes_its_square() {
+    let map = steepest();
+    let mut builder = Box::new(Builder::new());
+    let content = map.places.as_ref().expect("places");
+    let (mut others, mut beyond) = (0, 0);
+    let mut asked = Asked::new();
+    for square in BLOCKS {
+        // The squares of a patch hold each other to their roads and places.
+        let patch: Vec<List> =
+            Rect::neighbours(square).squares().map(|near| built(&mut builder, &map, 5, near)).collect();
+        for own in &patch {
+            let corner = own.square.map(|n| n * SQUARE);
+            // How far a point, in 256ths from the square's corner, is off the square, in voxels.
+            let off_square = |at: [i64; 2]| {
+                let off = at.map(|at| (-at).max(at - SQUARE * Q).max(0) as f64 / Q as f64);
+                off[0].hypot(off[1])
+            };
+            // Every square that a road comes within 123 voxels of is one that its link is listed for.
+            for road in roads(own) {
+                let start = [0, 1].map(|i| corner[i] + i64::from(road.start[i]) / Q);
+                let end = [0, 1].map(|i| start[i] + i64::from(road.axis[i]));
+                let reached: BTreeSet<Square> = samples(road)
+                    .flat_map(|at| {
+                        ROUND.map(|off| [0, 1].map(|i| (corner[i] * Q + at[i] + off[i] * Q).div_euclid(SQUARE * Q)))
+                    })
+                    .collect();
+                for square in reached {
+                    assert!(touches(start, end, square), "{square:?} is reached by the road {:?}", road.ends);
+                }
+            }
+            for list in &patch {
+                let shift = [0, 1].map(|i| (list.square[i] - own.square[i]) * SQUARE * Q);
+                for road in roads(list) {
+                    if roads(own).iter().any(|held| held.ends == road.ends) {
+                        continue;
+                    }
+                    others += 1;
+                    let closest = samples(road)
+                        .map(|at| off_square([at[0] + shift[0], at[1] + shift[1]]))
+                        .fold(f64::MAX, f64::min);
+                    // A node lies within 3 voxels of the closest point of the square.
+                    assert!(closest >= 124.0, "{:?} lacks the road {:?}, {closest} off it", own.square, road.ends);
+                }
+                let place = Survey::new(&map, 5, list.square, &mut asked).expect("places").place(list.square);
+                let at = [0, 1].map(|i| (place.at[i] - corner[i]) * Q);
+                if off_square(at) < (content.level_radius(place.kind) + 512) as f64 {
+                    let held = |held: &ListPlace| held.at.map(i64::from) == at;
+                    let has = own.places[..own.place_count].iter().any(held);
+                    assert!(has, "{:?} lacks the place of {:?}", own.square, list.square);
+                }
+            }
+        }
+
+        // From 127 voxels on a road does nothing: the ground there is the same without it.
+        let own = built(&mut builder, &map, 5, square);
+        let corner = square.map(|n| n * SQUARE);
+        for (i, road) in roads(&own).iter().enumerate() {
+            let mut without = own.clone();
+            without.roads.copy_within(i + 1..own.road_count, i);
+            without.road_count -= 1;
+            // Far above and below any land, where the least a bank does shows.
+            let lifted = [-4000, 4000].map(|lift| {
+                let mut list = own.clone();
+                list.roads[i].height = road.height.map(|height| height + lift * Q as i32);
+                list
+            });
+            let middle_line: Vec<_> = samples(road).collect();
+            for (at, t) in (0..=road.whole()).step_by(2048).map(|t| (middle(road, t), t)) {
+                let ahead = middle(road, (t + 256).min(road.whole()));
+                let back = middle(road, (t - 256).max(0));
+                let [dx, dz] = [0, 1].map(|i| (ahead[i] - back[i]) as f64);
+                let long = dx.hypot(dz);
+                for out in [-150.0, -135.0, -128.0, 128.0, 135.0, 150.0] {
+                    let spot = [at[0] as f64 - dz / long * out * Q as f64, at[1] as f64 + dx / long * out * Q as f64];
+                    let node = spot.map(|at| (at / (Q * NODE) as f64).round() as i64 * NODE);
+                    if node.iter().any(|n| !(0..=SQUARE).contains(n)) {
+                        continue;
+                    }
+                    let away = |on: &[i64; 2]| ((on[0] - node[0] * Q) as f64).hypot((on[1] - node[1] * Q) as f64);
+                    if middle_line.iter().map(away).fold(f64::MAX, f64::min) < 127.1 * Q as f64 {
+                        continue;
+                    }
+                    beyond += 1;
+                    let [x, z] = [corner[0] + node[0], corner[1] + node[1]];
+                    for list in &lifted {
+                        assert_eq!(
+                            list.foot(&map, 5, x, z),
+                            without.foot(&map, 5, x, z),
+                            "{:?} at {x}, {z}",
+                            road.ends
+                        );
+                    }
+                }
+            }
+        }
+    }
+    assert!(others > 100 && beyond > 1000, "{others} roads elsewhere and {beyond} nodes beyond");
+}
+
+/// The road's direction beside `spot`, as a unit vector.
+fn heading(road: &LinkRoad, along: i64) -> [f64; 2] {
+    let len = i64::from(road.len);
+    let (_, slant) = road.offset((along * road.whole() / len).clamp(0, road.whole()));
+    let [x, z] = road.axis.map(f64::from);
+    let turn = slant as f64 / (len / i64::from(road.stages)) as f64;
+    let [u, v] = [x - z * turn, z + x * turn];
+    let long = u.hypot(v);
+    [u / long, v / long]
+}
+
+/// A tread is flat across and climbs along it no more than its road's `rise`, over every facet with its
+/// corners within a facet's diagonal of the tread. The bounds are task/map-squares' for what would
+/// disprove that: 6 % across, and along 1.06 times the limit and 0.5 %.
+#[test]
+fn a_tread_is_as_steep_as_its_road_allows() {
+    let map = roaded();
+    let mut builder = Box::new(Builder::new());
+    let (mut facets, mut steepest) = (0, 0.0f64);
+    for (seed, square) in [(5, [0, 0]), (6, [-7, 12]), (7, BLOCKS[2])] {
+        let list = built(&mut builder, &map, seed, square);
+        let corner = square.map(|n| n * SQUARE);
+        for road in roads(&list) {
+            let kind = &map.roads[usize::from(road.kind)];
+            let reach = kind.half_width * Q + NODE * Q * 181 / 128;
+            let cells: BTreeSet<[i64; 2]> = samples(road)
+                .step_by(2)
+                .flat_map(|at| {
+                    let cell = at.map(|at| at.div_euclid(NODE * Q));
+                    (-3..=3).flat_map(move |i| (-3..=3).map(move |k| [cell[0] + i, cell[1] + k]))
+                })
+                .filter(|cell| cell.iter().all(|&n| (0..SQUARE / NODE).contains(&n)))
+                .collect();
+            for [i, k] in cells {
+                for half in [[[0, 0], [1, 0], [1, 1]], [[0, 0], [0, 1], [1, 1]]] {
+                    let nodes = half.map(|[di, dk]| [(i + di) * NODE, (k + dk) * NODE]);
+                    let near = nodes.map(|node| road.near(node.map(|n| n * Q)).filter(|near| near.away <= reach));
+                    let [Some(a), Some(_), Some(c)] = near else {
+                        continue;
+                    };
+                    let h = nodes.map(|[x, z]| list.foot(&map, seed, corner[0] + x, corner[1] + z).ground as f64);
+                    let rise = |from: usize, to: usize| (h[to] - h[from]) / (NODE * Q) as f64;
+                    let gradient = if half[1] == [1, 0] { [rise(0, 1), rise(1, 2)] } else { [rise(1, 2), rise(0, 1)] };
+                    let [u, v] = heading(road, (a.along + c.along) / 2);
+                    let along = (gradient[0] * u + gradient[1] * v).abs();
+                    let across = (gradient[1] * u - gradient[0] * v).abs();
+                    let limit = kind.rise as f64 / 100.0;
+                    assert!(along <= 1.06 * limit + 0.005, "{along} along {:?} at {nodes:?}", road.ends);
+                    assert!(across <= 0.06, "{across} across {:?} at {nodes:?}", road.ends);
+                    steepest = steepest.max(along / limit);
+                    facets += 1;
+                }
+            }
+        }
+    }
+    assert!(facets > 10_000 && steepest > 0.9, "{facets} facets, the steepest {steepest} of its limit");
+}
+
+/// The caps of task/map-squares on the work of one square.
+#[test]
+fn a_square_s_work_stays_under_its_caps() {
+    let mut crowded = roaded();
+    let places = crowded.places.as_mut().expect("places");
+    places.spacing = Spacing { least: 0, more: 0, stretch: 0 };
+    for country in &mut crowded.countries {
+        country.odds = vec![100, 100, 0];
+    }
+    let mut builder = Box::new(Builder::new());
+    let mut list = List::new();
+    for (map, seed) in [(roaded(), 5), (crowded, 9)] {
+        for square in Rect::neighbours([3, 3]).squares() {
+            let c = builder.build(&map, seed, square, &mut list);
+            let done = [
+                ("places", c.places, PLACES),
+                ("origins", c.origins, ORIGINS),
+                ("settled", c.settled, SETTLED),
+                ("windows", c.windows, WINDOWS),
+                ("centres", c.centres, REGIONS),
+                ("way lands", c.way_lands, MAX_NEAR_LINKS * 1692),
+                ("cut lands", c.cut_lands, MAX_NEAR_LINKS * 473 * 3),
+                ("third places", c.third_places, 388 * 16 * 24),
+                ("search steps", c.search_steps, MAX_NEAR_LINKS * 1692 * 13),
+                ("main road work", c.main_road_work, 22 * (60 * 60 + 232)),
+                ("heights held", c.heights_held, MAX_NEAR_LINKS * 473 * 3 * 4),
+            ];
+            for (what, count, cap) in done {
+                assert!(count > 0 && count as usize <= cap, "{square:?}: {what} {count} of {cap}");
+            }
+        }
+    }
+}
