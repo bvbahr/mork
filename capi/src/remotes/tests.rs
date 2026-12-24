@@ -18,6 +18,7 @@ use mork_core::movement::{Collider, MAX_PITCH, MorkMovementMode, SKIN, pitch_rad
 use mork_core::protocol::{ActorsHeader, Departure, LastBuild, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
+mod cost;
 mod walk;
 
 const OWN: u16 = 99;
