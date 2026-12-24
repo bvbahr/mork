@@ -155,15 +155,13 @@ struct Session {
 
 /// The screen of the blocks' finish (`look-blocks`): the cameras of the study's pictures, turned as their scenes
 /// are (client/look/yard.mjs `squared`), and the place.
-const FARMHOUSE_DAY: &[Scene] = &[
-    Scene {
-        name: "rural-blocks",
-        cameras: &[
-            fixed("near", [55.958, -6.8, 175.077, 54.3, -6.1, 161.884, 46.0]),
-            fixed("warm", [54.898, -6.1, 186.768, 59.489, -4.9, 160.087, 37.0]),
-        ],
-    },
-];
+const FARMHOUSE_DAY: &[Scene] = &[Scene {
+    name: "rural-blocks",
+    cameras: &[
+        fixed("near", [55.958, -6.8, 175.077, 54.3, -6.1, 161.884, 46.0]),
+        fixed("warm", [54.898, -6.1, 186.768, 59.489, -4.9, 160.087, 37.0]),
+    ],
+}];
 /// `place` draws a farmhouse of its own where the block one would stand a second time, so it is seen with no block
 /// walls: a control, whose two sides differ only in what the finish's lines cost a shader that finds no finish.
 const PLACE_CONTROL: &[Scene] = &[Scene { name: "place", cameras: &YARD }];
@@ -369,10 +367,55 @@ fn gates(session: &Session, log: &str, timed: u32, draws: &dyn Fn(&str) -> u32) 
         if got.draws != expected || (expected > 0) != (got.triangles > 0) {
             return Err(format!("{label}: {} figures drawn of {expected}, {} triangles", got.draws, got.triangles));
         }
+        if let Some((building, plain)) = session.walls {
+            if got.meshed.0 != got.meshed.1 {
+                let (meshed, chunks) = got.meshed;
+                return Err(format!(
+                    "{name}: {label}: the terrain had not settled, {meshed} of {chunks} chunks meshed"
+                ));
+            }
+            let walls = walls(log, &label).ok_or_else(|| format!("{name}: {label}: no count of wall faces"))?;
+            let [faces, toned, slid] = walls;
+            let as_compared = if building == NO_WALLS {
+                faces == 0
+            } else {
+                faces > 0 && if plain { toned == 0 && slid == 0 } else { toned > 0 && slid > 0 }
+            };
+            if !as_compared {
+                return Err(format!("{name}: {label}: {faces} wall faces, {toned} with a tone, {slid} slid"));
+            }
+        }
     }
     let done = format!("look-tour: done {}", session.samples.len());
     if !log.lines().any(|line| line == done) {
         return Err(format!("{name}: the tour did not end ('{done}')"));
+    }
+    Ok(())
+}
+
+/// A sample's wall faces in the client's log: all of them, those with a tone and those slid.
+fn walls(log: &str, label: &str) -> Option<[u64; 3]> {
+    let prefix = format!("look-tour: walls {label} ");
+    let mut words = log.lines().find_map(|line| line.strip_prefix(&prefix))?.split_whitespace().map(str::parse);
+    let counts = [words.next()?.ok()?, words.next()?.ok()?, words.next()?.ok()?];
+    words.next().is_none().then_some(counts)
+}
+
+/// Every session that saw a sample's walls saw as many faces of them, plain or finished.
+fn same_walls(sessions: &[Session], logs: &[String]) -> Result<(), String> {
+    let mut seen: Vec<(String, u64, &str)> = Vec::new();
+    for (session, log) in sessions.iter().zip(logs).filter(|(session, _)| session.walls.is_some()) {
+        for label in session.samples.iter().map(Sample::label) {
+            let [faces, ..] = walls(log, &label).ok_or_else(|| format!("{}: {label}: no count", session.name))?;
+            match seen.iter().find(|(of, ..)| *of == label) {
+                Some(&(_, first, by)) if first != faces => {
+                    let name = &session.name;
+                    return Err(format!("{label}: {faces} wall faces in {name}, {first} in {by}"));
+                }
+                Some(_) => {}
+                None => seen.push((label, faces, &session.name)),
+            }
+        }
     }
     Ok(())
 }
@@ -639,6 +682,7 @@ fn run_supervised(entry: runs::Run, out: &mut dyn Write) -> Done {
             gates(session, log, timed.get(), &draws)
                 .map_err(|why| Exit::fail(format!("look-models: {why}\n{}", log.trim_end())))?;
         }
+        same_walls(&sessions, &logs).map_err(|why| Exit::fail(format!("look-models: {why}")))?;
         Ok(())
     };
 
@@ -668,6 +712,35 @@ mod tests {
         labels.sort();
         labels.dedup();
         assert_eq!(labels.len(), all);
+    }
+
+    #[test]
+    fn blocks_walls_must_be_settled_finished_on_one_side_alone_and_as_many_on_both() {
+        let sample = || Sample { drawn: Drawn::Full, scene: "place", camera: YARD[0], torch: false, night: false };
+        let session = |plain| Session {
+            name: if plain { "plain" } else { "finish" }.to_owned(),
+            set: "look-day",
+            look: true,
+            walls: Some(("farmhouse", plain)),
+            samples: vec![sample()],
+        };
+        let log = |meshed: u32, walls: &str| {
+            format!(
+                "look: facets settled\nlook-tour: walls full-place-near {walls}\nlook-tour: full-place-near frames 240 \
+                 frame 9 9 terrain 5 5 figures 1 1 drawn 20 9 27 chunks {meshed} 2 session held\nlook-tour: done 1\n"
+            )
+        };
+        let gate = |plain, meshed, walls| gates(&session(plain), &log(meshed, walls), 240, &|_| 20);
+        assert_eq!(gate(true, 2, "8 0 0"), Ok(()));
+        assert_eq!(gate(false, 2, "8 8 3"), Ok(()));
+        for (plain, meshed, walls) in
+            [(true, 1, "8 0 0"), (true, 2, "0 0 0"), (true, 2, "8 8 0"), (false, 2, "8 0 3"), (false, 2, "8 8 0")]
+        {
+            assert!(gate(plain, meshed, walls).is_err(), "{plain} {meshed} {walls}");
+        }
+        let sessions = [session(true), session(false)];
+        assert_eq!(same_walls(&sessions, &[log(2, "8 0 0"), log(2, "8 8 3")]), Ok(()));
+        assert!(same_walls(&sessions, &[log(2, "8 0 0"), log(2, "9 9 3")]).is_err());
     }
 
     #[test]

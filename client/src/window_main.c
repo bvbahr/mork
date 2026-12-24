@@ -1541,7 +1541,7 @@ static void frame(void)
     take_shots(shot);
     if (look_tour_on()) {
         bool ready = !look_unbuilt() && look_settled() && (!look_settles() || app.look_settled);
-        const char *picture = look_tour_step(view, ready, app.visit.stage == VISIT_LISTEN);
+        const char *picture = look_tour_step(view, ready, app.visit.stage == VISIT_LISTEN, core, app.host.content);
         if (picture != nullptr
             && !shot_save_image(picture, look_shown(&app.target), app.target.width, app.target.height)) {
             fprintf(stderr, "look: the tour's shot failed\n");

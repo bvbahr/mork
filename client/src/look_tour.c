@@ -179,6 +179,36 @@ static void report(const MorkView *view, bool held)
     fflush(stdout);
 }
 
+/* The wall faces of the terrain held, in voxel sides: those of blocks that state a finish, and among them those with
+   a tone and those with a slid corner, which the harness asks of either side of the study's comparison. */
+static void report_walls(const char *label, MorkCore *core, const MorkContent *content)
+{
+    MorkTerrain terrain = {};
+    if (mork_core_terrain(core, &terrain) != MorkResult_Ok) {
+        give_up("the core gave no terrain", label);
+        return;
+    }
+    uint64_t faces = 0, toned = 0, slid = 0;
+    for (uint32_t s = 0; s < terrain.sector_count; s++) {
+        uint32_t page = terrain.sectors[s].first;
+        for (uint32_t n = 0; n < terrain.sectors[s].pages; n++, page = terrain.next_live[page]) {
+            uint32_t count = (uint32_t)terrain.page_headers[(size_t)page * 4 + 3] & ((1u << MORK_PAGE_COUNT_BITS) - 1);
+            const uint32_t *quads = &terrain.pages[(size_t)page * MORK_PAGE_QUADS * MORK_QUAD_WORDS];
+            for (uint32_t q = 0; q < count; q++, quads += MORK_QUAD_WORDS) {
+                if (content->blocks.finish[look_quad_block(quads)].panel[0] == 0) {
+                    continue;
+                }
+                uint64_t area = (uint64_t)look_quad_size(quads, 0) * (uint64_t)look_quad_size(quads, 1);
+                faces += area;
+                toned += (quads[1] >> 6 & 7) != 0 ? area : 0;
+                slid += quads[0] >> 31 ? area : 0;
+            }
+        }
+    }
+    printf("look-tour: walls %s %llu %llu %llu\n", label, (unsigned long long)faces, (unsigned long long)toned,
+           (unsigned long long)slid);
+}
+
 /* Whether the view has come: whole, or no more of it for a while. */
 static bool view_come(const MorkWorldStats *world, uint64_t now)
 {
@@ -191,7 +221,7 @@ static bool view_come(const MorkWorldStats *world, uint64_t now)
     return measure_view_whole(world) || (held > 0 && now - tour.held_ms > STOPPED_MS);
 }
 
-const char *look_tour_step(const MorkView *view, bool ready, bool held)
+const char *look_tour_step(const MorkView *view, bool ready, bool held, MorkCore *core, const MorkContent *content)
 {
     /* A moved camera takes a while to show what of the view is missing, and a set figure a frame to stand. */
     constexpr uint64_t PLACED_MS = 1500;
@@ -222,6 +252,7 @@ const char *look_tour_step(const MorkView *view, bool ready, bool held)
     if (frame < tour.first + (uint64_t)tour.frames + GPU_TIMER_RING) {
         return nullptr;
     }
+    report_walls(label, core, content);
     report(view, held);
     const char *folder = getenv("MORK_LOOK_TOUR_SHOTS");
     snprintf(tour.shot, sizeof tour.shot, "%s/%s.png", folder != nullptr ? folder : "", label);

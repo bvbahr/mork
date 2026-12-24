@@ -23,6 +23,6 @@ void look_tour_place(Camera *camera);
 void look_tour_times(const GpuTimes *times);
 /* At a frame's end, `ready` when the look holds back nothing: returns the file this frame's picture is to be
    saved as, or null. */
-const char *look_tour_step(const MorkView *view, bool ready, bool held);
+const char *look_tour_step(const MorkView *view, bool ready, bool held, MorkCore *core, const MorkContent *content);
 
 #endif
