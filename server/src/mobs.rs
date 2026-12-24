@@ -295,7 +295,8 @@ pub(crate) struct Way {
     /// Whether the place the mob stands at is known to be a standing one: it passed a check, or is one a turn
     /// cleared, and nothing has been edited about it since.
     pub(crate) checked: bool,
-    /// Whether a falling mob's body has had an edit about it since it last looked whether it is in a block.
+    /// Whether a block in the mob's body is still to be answered for: a falling mob, or one in the air that may become
+    /// one, is to look whether it is in one, or the full tier held it for one on its last tick.
     pub(crate) look: bool,
     /// The box of voxels about the place the last turn found the mob at and the places it cleared: an edit in it
     /// touches the mob. Empty, low above high, before a first turn.

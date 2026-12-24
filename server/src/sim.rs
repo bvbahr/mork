@@ -22,8 +22,8 @@ use mork_core::content::{
     MorkHabitus, MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::{
-    ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, step, step_seconds,
-    stepping_mode,
+    ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
+    step_seconds, stepping_mode,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
@@ -428,6 +428,22 @@ pub(crate) struct Sight {
 fn viewer_of(sight: KindSight, habitus: &MorkHabitus, state: &ActorState) -> Option<Viewer> {
     let eye = state.position.moved([0.0, habitus.eye_height, 0.0])?;
     Some(Viewer { eye, yaw: state.yaw, field_of_view_deg: sight.field_of_view_deg, ranges: sight.ranges })
+}
+
+/// Where this tick takes a mob that means `intent`; one a block holds only turns.
+fn stepped_or_held(
+    held: bool,
+    habitus: &MorkHabitus,
+    dt: f32,
+    state: &ActorState,
+    intent: MoveInput,
+    ground: &Residency,
+) -> ActorState {
+    if held {
+        ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(state) }
+    } else {
+        step(habitus, dt, state, intent, ground)
+    }
 }
 
 /// What a mob's senses gave one tick, which its hunt decides on.
@@ -987,7 +1003,10 @@ impl Sim {
                 Tier::Falling(_) => {}
                 _ if falls => {
                     mob.tier = Tier::Falling(Allowance::Turn);
+                    // An edit about it on this tick has it look on its first tick of fall.
+                    let look = way.look;
                     *way = Way::NONE;
+                    way.look = look;
                 }
                 Tier::Full => {
                     mob.tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
@@ -1018,12 +1037,29 @@ impl Sim {
         }
     }
 
+    /// Whether a block in the body of a mob of the full tier holds it where it is this tick. A step stops a body only
+    /// at the faces it comes to, so it would take one out through a block laid in it: that one keeps its place until
+    /// the block is gone, as in the reduced tier. The voxels about it are all held, or it would not be this tier's.
+    ///
+    /// It is told standing while it is held. As a far mob's release has it, one let out over nothing is in the air in
+    /// `state` from this tick, with neither a step up nor a jump.
+    fn held_by_a_block(&mut self, handle: ActorHandle, habitus: &MorkHabitus, state: &mut ActorState) -> bool {
+        let flies_through = habitus.fly_through().is_some() && state.mode == MorkMovementMode::FlyThrough;
+        let inside = !flies_through && overlaps_solid(habitus, &state.position, &self.residency);
+        let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
+        if was && !inside && !reduced::bears(habitus, self.step_seconds, state, &self.residency) {
+            state.grounded = false;
+        }
+        inside
+    }
+
     fn step_mob(&mut self, handle: ActorHandle, shared: &Shared, tick: u64) {
         let Some(mob_copy) = self.mobs.get(handle).copied() else { return };
-        let Some(&Actor { kind, state, .. }) = self.actors.get(handle) else { return };
+        let Some(&Actor { kind, mut state, .. }) = self.actors.get(handle) else { return };
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
         let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose();
         let Ok(viewer) = viewer else { return };
+        let held = self.held_by_a_block(handle, habitus, &mut state);
         self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
         self.laps.lap(Stage::Sensing);
@@ -1118,7 +1154,7 @@ impl Sim {
         {
             intent.jump = true;
         }
-        let stepped = step(habitus, self.step_seconds, &state, intent, &self.residency);
+        let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
         if !chasing && let Some(ref mut wander) = self.mobs.get_mut(handle).expect("mob exists").wander {
             wander.after_step(&stepped.position);
         }

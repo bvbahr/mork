@@ -2,8 +2,8 @@
 //! looked at with the shared movement over the store's voxels, read without the tier's reader.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{KindContent, WanderContent};
-use mork_core::movement::{ActorState, overlaps_solid, rests_on};
+use mork_core::content::{KindContent, MorkFlight, WanderContent};
+use mork_core::movement::{ActorState, MorkMovementMode, overlaps_solid, rests_on};
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 
@@ -549,13 +549,195 @@ fn a_mob_with_a_block_in_its_body_is_stuck_until_it_is_dug_out() {
     let stuck = state(&arena, mob).position;
     for _ in 0..60 {
         arena.step_tick();
-        assert_eq!(state(&arena, mob).position, stuck);
+        let at = state(&arena, mob);
+        assert_eq!((at.position, at.velocity, at.grounded), (stuck, [0.0; 3], true), "as one near a player");
     }
     fill(&mut arena, at, at, AIR);
     for _ in 0..30 {
         arena.step_tick();
     }
     assert!(moved(&arena, mob, &stuck)[0] > 1.0, "dug out, it walks on");
+}
+
+/// Where a mob faces that looks along x, away from the player `watched` puts behind it.
+const EAST: u16 = 1 << 14;
+
+/// `unseen`, but with a player near enough that the full tier steps the mob at the centre, and behind it, where the
+/// mob does not see them.
+fn watched() -> (Arena, ActorHandle, ActorHandle) {
+    watched_with(|_| {})
+}
+
+fn watched_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> (Arena, ActorHandle, ActorHandle) {
+    let mut arena = unseen_with(customize);
+    let player = arena.add_player(0, -12.0, 0.0);
+    arena.settle();
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
+    arena.sim.actors.get_mut(mob).expect("mob").state.yaw = EAST;
+    send(&mut arena, mob, [4.0, 0.0]);
+    arena.step_tick();
+    assert_eq!(tier_of(&arena, mob), Tier::Full);
+    (arena, player, mob)
+}
+
+/// Puts `mob` `up` metres higher, in the air and falling.
+fn lift(arena: &mut Arena, mob: ActorHandle, up: f32) {
+    let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+    state.position = state.position.moved([0.0, up, 0.0]).expect("in the world");
+    (state.velocity, state.grounded) = ([1.0, -2.0, 0.0], false);
+}
+
+/// Lifts `mob` by `up` metres into the air, falling, and lays a block in its body at the chest; the voxel it is in.
+fn lay_in(arena: &mut Arena, mob: ActorHandle, up: f32) -> [i32; 3] {
+    if up > 0.0 {
+        lift(arena, mob, up);
+    }
+    let chest = state(arena, mob).position.moved([0.0, 1.25, 0.0]).expect("in the world");
+    let [x, y, z] = chest.voxel();
+    let (cx, cz) = arena.centre;
+    let at = [x - cx, y - arena.floor_y, z - cz];
+    fill(arena, at, at, block("stone"));
+    at
+}
+
+/// Runs `ticks` ticks, in each of which `mob` is left at `place`, still and told standing.
+fn stays(arena: &mut Arena, mob: ActorHandle, place: MorkPosition, ticks: u64) {
+    for tick in 0..ticks {
+        arena.step_tick();
+        let at = state(arena, mob);
+        assert_eq!((at.position, at.velocity, at.grounded), (place, [0.0; 3], true), "tick {tick}");
+    }
+}
+
+#[test]
+fn a_mob_of_the_full_tier_with_a_block_in_its_body_keeps_its_place_until_it_is_dug_out() {
+    for up in [0.0, 1.5] {
+        let (mut arena, _, mob) = watched();
+        let floor = state(&arena, mob).position.voxel()[1];
+        let at = lay_in(&mut arena, mob, up);
+        let place = state(&arena, mob).position;
+        stays(&mut arena, mob, place, 60);
+        assert_eq!(tier_of(&arena, mob), Tier::Full);
+        fill(&mut arena, at, at, AIR);
+        for _ in 0..100 {
+            arena.step_tick();
+        }
+        let [x, _, z] = moved(&arena, mob, &place);
+        assert!(x.hypot(z) > 0.5, "dug out, it walks on from {up} up: {x} {z}");
+        assert!(stands(&arena, mob), "on the floor again");
+        assert_eq!(state(&arena, mob).position.voxel()[1], floor);
+    }
+}
+
+#[test]
+fn a_mob_with_a_block_in_its_body_does_not_move_as_it_changes_tier() {
+    for up in [0.0, 1.5] {
+        let (mut arena, player, mob) = watched();
+        let at = lay_in(&mut arena, mob, up);
+        let place = state(&arena, mob).position;
+        stays(&mut arena, mob, place, 3);
+        let near = state(&arena, player);
+        let far = arena.standing_at(400.0, 0.0);
+        arena.sim.actors.get_mut(player).expect("player").state = far;
+        stays(&mut arena, mob, place, ASK_AGAIN_TICKS + 3);
+        assert!(matches!(tier_of(&arena, mob), Tier::Standing { .. }), "the reduced tier's, {up} up");
+        // Its box is ready again, and the check it has to pass holds it where it is.
+        arena.sim.actors.get_mut(player).expect("player").state = near;
+        stays(&mut arena, mob, place, ASK_AGAIN_TICKS + 3);
+        assert!(matches!(tier_of(&arena, mob), Tier::Standing { .. }), "not taken back with a block in it");
+        fill(&mut arena, at, at, AIR);
+        for _ in 0..2 * ASK_AGAIN_TICKS {
+            arena.step_tick();
+        }
+        assert_eq!(tier_of(&arena, mob), Tier::Full, "dug out, {up} up");
+        assert!(stands(&arena, mob));
+    }
+}
+
+#[test]
+fn a_block_laid_in_a_mob_in_the_air_on_the_very_tick_it_is_handed_over_holds_it() {
+    // Laid before the tiers are assigned on the tick of the hand-over, and on the tick after, by when it falls there.
+    for handed_over_first in [false, true] {
+        let (mut arena, player, mob) = watched();
+        lift(&mut arena, mob, 1.5);
+        let far = arena.standing_at(400.0, 0.0);
+        arena.sim.actors.get_mut(player).expect("player").state = far;
+        if handed_over_first {
+            arena.step_tick();
+            assert!(falling(&arena, mob), "one tick hands it over");
+        }
+        lay_in(&mut arena, mob, 0.0);
+        let place = state(&arena, mob).position;
+        stays(&mut arena, mob, place, ASK_AGAIN_TICKS + 3);
+        assert!(matches!(tier_of(&arena, mob), Tier::Standing { .. }), "handed over first: {handed_over_first}");
+    }
+}
+
+#[test]
+fn a_mob_dug_out_over_nothing_falls_at_once_and_takes_no_step_or_jump_from_the_air() {
+    // A ledge against it, one voxel over its feet, which it would step onto, and two, which it would jump.
+    for rise in [1, 2] {
+        let (mut arena, _, mob) = watched();
+        let radius =
+            arena.shared.options.habitus_table.of(arena.sim.actors.get(mob).expect("mob").kind).expect("a kind").radius;
+        let (cx, _) = arena.centre;
+        let at = state(&arena, mob).position;
+        let x = MorkPosition { chunk: [0; 3], offset: [0.0; 3] }.to(&at)[0];
+        let flush = voxels(cx + 2) - radius - 0.01;
+        arena.sim.actors.get_mut(mob).expect("mob").state.position =
+            at.moved([flush - x, 0.0, 0.0]).expect("in the world");
+        // Its feet three voxels over the floor.
+        fill(&mut arena, [2, 1, -2], [5, 3 + rise, 2], block("stone"));
+        let dug = lay_in(&mut arena, mob, voxels(3));
+        hunting(&mut arena, mob, [4.0, 0.0]);
+        let place = state(&arena, mob).position;
+        stays(&mut arena, mob, place, 3);
+        fill(&mut arena, dug, dug, AIR);
+        arena.step_tick();
+        let first = state(&arena, mob);
+        assert!(!first.grounded && first.velocity[1] < 0.0, "rise {rise}: {first:?}");
+        for tick in 0..60 {
+            let [_, up, _] = moved(&arena, mob, &place);
+            assert!(up < 0.0, "rise {rise}, tick {tick}: {up} m over where it was held");
+            arena.step_tick();
+        }
+        assert!(stands(&arena, mob), "on the floor, rise {rise}");
+    }
+}
+
+#[test]
+fn a_hunting_mob_held_by_a_block_turns_remembers_and_forgets_as_before() {
+    let (mut arena, _, mob) = watched();
+    let quarry = hunting(&mut arena, mob, [0.0, 4.0]);
+    let target = arena.sim.mobs.get(mob).expect("mob").target().expect("it was given one");
+    let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
+    lay_in(&mut arena, mob, 0.0);
+    let place = state(&arena, mob).position;
+    for tick in 1..give_up {
+        stays(&mut arena, mob, place, 1);
+        let held = arena.sim.mobs.get(mob).expect("mob").target();
+        assert_eq!(held, Some(Target { handle: quarry, ticks_unseen: tick, ..target }), "tick {tick}");
+        assert!(arena.sim.actors.get(mob).expect("mob").chasing);
+    }
+    assert_ne!(state(&arena, mob).yaw, EAST, "it has turned to where it heads");
+    stays(&mut arena, mob, place, 1);
+    assert_eq!(arena.sim.mobs.get(mob).expect("mob").target(), None, "given up");
+}
+
+#[test]
+fn a_mob_that_flies_through_blocks_is_not_held_by_one() {
+    let through = |kind: &mut KindContent| {
+        wandering(kind);
+        kind.habitus.fly_through = MorkFlight { able: 1, speed: 4.0, climb_speed: 4.0, acceleration: 40.0 };
+    };
+    let (mut arena, _, mob) = watched_with(|options| customize_kinds(options, [(HUNTER, through)]));
+    hunting(&mut arena, mob, [0.0, 4.0]);
+    arena.sim.actors.get_mut(mob).expect("mob").state.mode = MorkMovementMode::FlyThrough;
+    lay_in(&mut arena, mob, 0.0);
+    let place = state(&arena, mob).position;
+    arena.step_tick();
+    assert_eq!(tier_of(&arena, mob), Tier::Full);
+    assert_ne!(state(&arena, mob).position, place);
 }
 
 #[test]
