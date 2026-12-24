@@ -77,7 +77,7 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 *Alternatives.* Sampling points of the box is cheaper but passes thin slivers and edges, and no density of samples is a proof. Sweeping along the slanted path, or a general convex solver, needs divisions and tolerances, and tolerances are what makes a body stick or sink. A capsule or a single foot point changes what fits through a gap and says nothing of the box, which is what this task has to show.
 
-## 2. Standing (expected; step 2)
+## 2. Standing (built in step 2)
 
 **A body is borne where the way it would slide is no steeper than the limit.** One rule for a facet, a wedge, a gully and a groove along a wall. It asks place and ground alone, never speed or the length of a tick. The step sets `grounded` by it, a jump needs it and a mob's promotion asks nothing else, so the three cannot disagree (L-6FAJBNIF3TNMU2FA is what happens when they can).
 
@@ -85,17 +85,13 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 - A closed wedge has no way down, so it bears.
 - It follows that a wall across a steep hillside makes a path along its upper side, wherever the groove between the two is within the limit.
 
-**How it is asked.** A sweep of one unit down that meets a cube, a cut, a ladder's top or a facet within the limit settles it. If it meets only something steep, the body is let down by 1/64 m from there and turned along what it meets. A frictionless slide down a line at angle *a* sinks by sin² *a* of the fall, so the body is borne when it sinks no more than sin² 50° = 0.587 of it.
+**How it is asked.** A sweep down that meets a cube, a cut or a facet within the limit settles it, and a sweep already made that did so is not made again. If what is under the body is only steep, it is let down by 1/64 m and turned along what it meets. A frictionless slide down a line at angle *a* sinks by sin² *a* of the fall, so the body is borne when it lies on something and sinks no more than sin² 50° = 0.587 of it. A rounded slide leaves a unit or two between a body and its face, which counts as lying on it.
 
-**What the trial can part.** Between 49 and 51 degrees the sinking differs by 0.034 of 1/64 m, some 560 units of the grid, and rounding takes a few, so rounding is no obstacle. The number of turns is. The prototype turns the fall along one facet at a time, and each turn leaves a share of it that the other side has stopped. Worked out from its code and not run: its eight turns part 49 from 51 while the sides rise across the line at no more than some 63 degrees. With sides at 75 degrees they would call a line of up to some 58 degrees ground. So once a second face stops the slide, the rest of the fall should go along the line the two planes share, and be borne if a third stops that. This is the first thing step 2 tries. If it fails, more turns are the fallback, at the cost of sweeps.
+**How a fall is turned.** Along the projection of the fall onto what up to three faces leave open: one face, the line two share, or nothing. Turned along one face at a time, each turn leaves a share that the other face has stopped, and between steep sides two slopes a degree apart sink alike. Where the way along x and z meets a second slope, the turn is cut back to where the way down reaches that face's plane, which the sweep, going level, finds too late. Without that a body went from one wall of a gully to the other for ever. Before the two axes, the body is lifted by what either axis alone would sink into a face the two together run along.
 
-*Checked at 10, 30, 60, 120 and 1000 Hz, with the older bound of a quarter:* on 51 degrees a body is never borne and sinks as far as a frictionless slide does; on 49 it is borne in every tick and does not move; in a level wedge of two 60 degree facets it stands, promotion agrees and a jump rises. No gully that runs down and no groove was tried.
+With the projection, 49 and 51 degrees are told apart between sides of 60 and 75 degrees at 10, 30, 60, 120 and 1000 Hz, so more turns are not needed.
 
-**A walking body follows the ground down,** by at most 1/16 m at a time, after each part of each leg. Put down only once a tick, it was off the ground in 51 of 60 ticks of a diagonal walk down 40 degrees. Where nothing is found within 1/16 m it falls.
-
-A slide that is stopped sideways took only half of the room there, as taking all of it sent a body from one wall of a wedge to the other for ever at 10 Hz. Sliding along the shared line may make that needless.
-
-*Open cases:* the closed wedge; gullies running down at 5, 49 and 51 degrees; a steep facet against a cube's wall, level and running down at 51; promotion and a jump in each.
+**A walking body follows the ground down,** by at most 1/16 m at a time, after each part of each leg. Put down only once a tick, it was off the ground in 51 of 60 ticks of a diagonal walk down 40 degrees. Where nothing is found within 1/16 m the leg is cut to the way the steepest bearing slope falls 1/16 m and asked once more, and if nothing is there either the body falls. A rising body moves along y first, as its wish to leave the ground comes before where it goes.
 
 ## 3. The step up (expected; step 4)
 
@@ -152,13 +148,13 @@ What it does not show:
 
 This changes D-4DJW22T654YXHX4K, which goes by the rise.
 
-## 4. Steep ground (expected; step 2)
+## 4. Steep ground (built in step 2)
 
 **The rule: over a whole walk the climbed rise is at most tan 50° times the way, and over any stretch of it at most 1/8 m more than that.** The way is the two legs' lengths added. It does not say that a steep facet is never crossed: a narrow one is, when what lies beside it makes up for it.
 
-- *Going up:* a climb is done in parts that rise at most 1/16 m. Each is kept only if the body is borne where it ends (section 2) and has risen by no more than tan 50° times the way it went. Otherwise the facet is a wall.
+- *Going up:* a climb is done in parts that rise at most 1/16 m. Each is kept only if the body is borne where it ends (section 2) and has risen by no more than tan 50° times the way it went, with one unit for the rounding of both ends. Otherwise half the part is tried, as what rose too fast may lie further along than a shorter part reaches: a walk on the calm patch stood a few centimetres before a steep piece, on ground within the limit. A part that cannot be kept makes the facet a wall.
 - *Where a climb begins:* at any facet that faces up. The prototype began one only at a facet within the limit, which would stop a body walking up a gentle gully at the gully's own side, against section 2.
-- *Along a wall:* what is left of the walk is turned along the facet's level line, and the axis that leads away from the facet goes first, so the body slides along instead of stopping dead.
+- *Along a wall:* what is left of the walk is turned along the facet's level line, and the axis that leads away from the facet goes first, so the body slides along instead of stopping dead. The speed keeps its part along that line. As a walk's speed changes on each axis by itself, a player pressed at 45 degrees on a face turned from the axes goes along it at about 2.4 m/s, not the 3.5 m/s that the walk's projection onto it would be.
 - *Going down, falling, jumping:* a body that is not borne falls, and the facet turns the fall into a slide until something bears it. The part of the fall that goes into the facet is lost. A sliding body cannot jump. A jump from good ground may cross a steep piece, and lands on it as a fall does.
 
 **Why 1/8 m, and not the 1/16 m of a part.** A stretch can begin and end inside a part, and each of the two may be all rise. Take gentle ground, a piece at 60 degrees that rises 0.04 m over 0.023 m, 2 mm of level, a second such piece, and gentle ground again. If one part ends on the 2 mm and the next begins there, both are kept, and the stretch from the foot of the first piece to the top of the second rises 0.08 m over 0.048 m, which is 59 degrees. To hold every 1/16 m of rise to the limit, the step would have to measure across parts and ticks and carry that in the state, the wire and the save, for a difference nobody can see.
@@ -169,7 +165,7 @@ As the crow flies a diagonal can rise 1.41 times as much, up to 59 degrees, thou
 
 *Also checked:* a strip of 55 degrees that is 2 m wide is not climbed, though none narrower was tried. A leg of 0.9 m in one tick gets onto one cube and not onto two. A passage at 45 degrees with 0.02 m to spare is walked up and down as fast as open ground.
 
-*Open cases:* the cell of the review with its narrow patch (corner heights 0, 3, 1.5 and 3 m); one such patch after another; the pair above; a strip lower than 1/16 m and one a little higher.
+Both bounds are tested on the cell of the review (corner heights 0, 3, 1.5 and 3 m), after itself, and on ground of random heights.
 
 The comparison needs neither angle nor root. The depth's gradient is three differences of nodes, and a facet is within the limit when it faces up and `(gx² + gz²) · 65536 ≤ T · gy²`, where `T` is the tangent squared times 65536, rounded: 93,080 for 50 degrees, right to about a ten-thousandth of a degree. Content states degrees. The server turns them into `T` once and sends `T`, so no client computes a tangent.
 

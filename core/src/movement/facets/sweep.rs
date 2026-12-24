@@ -31,9 +31,19 @@ impl Limit {
         if squared_tangent <= i32::MAX.unsigned_abs() { Some(Self(squared_tangent)) } else { None }
     }
 
-    fn holds(self, [x, y, z]: [i32; 3]) -> bool {
+    /// Whether a facet whose depth grows by `[x, y, z]` faces up and is no steeper than the limit.
+    pub(super) fn holds(self, [x, y, z]: [i32; 3]) -> bool {
         let square = |c: i32| i64::from(c) * i64::from(c);
         y < 0 && (square(x) + square(z)) << 16 <= i64::from(self.0) * square(y)
+    }
+
+    /// The limit's tangent in 65536ths, rounded down.
+    pub(super) fn tangent(self) -> i64 {
+        i64::try_from((u64::from(self.0) << 16).isqrt()).expect("the root of 48 bits")
+    }
+
+    pub(super) fn squared_tangent(self) -> i64 {
+        i64::from(self.0)
     }
 }
 

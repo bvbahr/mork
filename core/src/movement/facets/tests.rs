@@ -52,7 +52,7 @@ fn boxes() -> Vec<BodyBox> {
 
 /// A store of the chunks from `from` to under `to`, with the depth at a corner, in voxels, as `depth` says of its place
 /// in voxels.
-fn ground_of(from: [i32; 3], to: [i32; 3], depth: impl Fn([f64; 3]) -> f64) -> Store {
+pub(super) fn ground_of(from: [i32; 3], to: [i32; 3], depth: impl Fn([f64; 3]) -> f64) -> Store {
     let count = (0..3).map(|i| to[i] - from[i]).product::<i32>();
     let mut store = Store::new(usize::try_from(count).expect("a few chunks"));
     let cell = i32::try_from(CELL_VOXELS).expect("a few voxels");
