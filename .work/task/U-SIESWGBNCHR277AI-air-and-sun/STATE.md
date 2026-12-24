@@ -33,7 +33,7 @@ Out:
 
 ## Context & constraints
 - The look is chosen (D-CY5FH4CY3BX7P2ZV): faceted shapes, with warm, halfway and cold as states of one ambience. How each part was drawn and what it cost is in task/look-study's DESIGN.md (U-KZHVP37SBDUUYH37); its code is on `origin/task/look-ground`, a trial that is never merged.
-- The study's light took 1.3 ms of terrain's time and 3.4 ms outside it, at the median. The first two decimals of that are waste named there: tone in a pass of its own, day and night both worked out for every pixel, stars at noon.
+- The study's light took 1.3 ms of terrain's time and 3.4 ms outside it, at the median. With 1.3 ms of the latter being bloom, which is not in this unit. Some of the rest is waste named there: tone in a pass of its own, day and night both worked out for every pixel, stars at noon.
 - Terrain holds 6.72 of its 7 ms at the shipped view already, and mork-lead-1's cracks draw with the same shader. What they add is measured before this unit's figures are judged.
 - Never-darker (D-DN5S2O3ILYK6OQWP), what fog may do (D-UHPLHWSKSBGO7K5L), the night's curve (D-POPK6KKQKG2YHS3Z) and its floor (D-XYRAJCMSOPZD7246) stand. A part of the look that cannot keep one of them goes to the owner and is not built round it.
 
