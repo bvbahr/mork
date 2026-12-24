@@ -36,15 +36,17 @@ Out:
 - The horde's lead changes the server's tick and the residency's neighbours on main meanwhile (milestone/horde). This unit adds two calls to the tick and moves nothing.
 
 ## Next
-Step 1 is built and not yet reviewed. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
-- step 1's code is reviewed, mended once and checked
+Step 1 is reviewed and mended once, and the mending is not yet checked. The design was reviewed, mended once, checked, and then cut to the table alone. Two high faults and what they touch went with the parts that left, the third with the departure.
+- the mending of step 1 is checked
 - step 2, the run on the reference machine. Before it: a scene with a map and 248 mobs, a load of eight clients, and a way to read the squares out of the recorded ticks
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 Step 1, on 2026-12-24, on the build host under load:
-- the three tests of DESIGN.md, point 5, pass, and each failed on the fault it is there for. They take some 2.2 s one at a time, over the 1.2 s estimated, most of it the eight in the sim
-- the 1722 tests of core, server and content pass, with `mise run check` and `dp check`
+- the three tests of DESIGN.md, point 5, pass (d5061565, 14e2c470). Their new and mended checks each failed once on an injected fault: a stale tail in a reused slot, a wrong chunk size, an ask a tick late, a hand-out that differs for a square nobody keeps, an allocation in `settle`
+- one at a time at a load of about 26 they take some 2.2 s, over the 1.2 s estimated: the eight in the sim 1.4 s, the table beside its plain one 0.5 s, the sizes 0.2 s, the reach and the refusal 0.01 s each. The sim test run in turn with its form before the mending, at loads up to 55, was no slower in 6 of 7 pairs
+- of the 1722 tests of core, server and content, 1721 passed in one run at a load of 65. `mork-server::world viewer` gave up after 60 s with its view still opening, and passed alone (32.5 s)
+- `mise run check` and `dp check` pass
 - at 256 actors the table is 131 KB, a slot 12.6 KB and the builder 53 KB
 - not shown: the pace, which is step 2's
 
