@@ -129,7 +129,9 @@ pub fn climbs() {
     );
     for percent in [most, most + 1, 65, 70, 75, 78] {
         let (speed, load, tread) = flat_out(percent);
-        println!("pedal flat, no driver, {percent}%: {speed:.2} m/s after 6 s, loads {load:.0?} N, treads {tread:.1?} m/s");
+        println!(
+            "pedal flat, no driver, {percent}%: {speed:.2} m/s after 6 s, loads {load:.0?} N, treads {tread:.1?} m/s"
+        );
     }
 }
 

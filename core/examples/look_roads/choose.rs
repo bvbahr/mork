@@ -64,7 +64,11 @@ pub fn tightest(road: &Road) -> (f64, f64) {
 }
 
 fn tunnelled(road: &Road) -> f64 {
-    road.stretch().windows(2).filter(|w| w[1].tunnel).map(|w| (w[1].at[0] - w[0].at[0]).hypot(w[1].at[1] - w[0].at[1])).sum()
+    road.stretch()
+        .windows(2)
+        .filter(|w| w[1].tunnel)
+        .map(|w| (w[1].at[0] - w[0].at[0]).hypot(w[1].at[1] - w[0].at[1]))
+        .sum()
 }
 
 fn length(road: &Road) -> f64 {

@@ -50,9 +50,8 @@ pub fn run(radius: f64, speed: f64) {
     let ground = Arc::new(Ground::sheet(-10..60, -10..60, |_, _| 0.0));
     let course = line(radius);
     let trip = trip::drive(&ground, &course, speed, false, 120.0);
-    let edge = |t: &trip::Tick| {
-        t.wheels.iter().map(|w| away(&course, w[0], w[2]) + CAR.width / 2.0).fold(0.0, f64::max)
-    };
+    let edge =
+        |t: &trip::Tick| t.wheels.iter().map(|w| away(&course, w[0], w[2]) + CAR.width / 2.0).fold(0.0, f64::max);
     let most = trip.ticks.iter().map(edge).fold(0.0, f64::max);
     let middle = trip.ticks.iter().map(|t| away(&course, t.at[0], t.at[2])).fold(0.0, f64::max);
     let side = trip.ticks.windows(15).map(|w| (w.iter().map(|t| t.side).sum::<f64>() / 15.0).abs()).fold(0.0, f64::max);
