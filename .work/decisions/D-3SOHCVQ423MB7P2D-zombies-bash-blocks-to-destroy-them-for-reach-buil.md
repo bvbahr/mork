@@ -7,7 +7,7 @@ read_if:
 refs:
 ---
 
-# D-3SOHCVQ423MB7P2D Zombies bash blocks to destroy them for reach, built in survival-loop on its block damage
+# D-3SOHCVQ423MB7P2D Zombies bash blocks to destroy them for reach, built on block damage right after slice/tiers
 
 ## Context
 Amends D-ZCXI4AUT53R6AEKI, which put bashing in navigation's first layer as a costed edge through terrain or buildings, bounded and measured in horde. The owner's answer to horde's call 8 (sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): bashing moves to survival-loop, and "it's not about bashing _through_ blocks - it's about bashing blocks such that they are destroyed, and thus allows for reach".

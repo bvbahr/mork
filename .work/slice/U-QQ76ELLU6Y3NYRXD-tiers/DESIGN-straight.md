@@ -82,7 +82,8 @@ One definition, used for counting here and to start bashing in the next slice.
 
 **The sample.** Each hunter keeps a place and a tick. Whenever it is `stuck_m` or more from that place, across, the sample becomes here and now. It is *stuck* once the sample is `stuck_s` old. The sample is kept only while the hunter is trying to get on (states 5 to 7): it starts anew after a tick in any other state, with a new target, and on a change of tier. Otherwise one that has stood at a player would count as stuck from the tick its player left, and would bash at once.
 
-**An obstruction** is read from the held blocks in the tick it is used, never kept:
+**An obstruction** is read in the tick it is used, never kept. Ground that is not loaded reads as solid, so it can be one too: whoever hits an obstruction asks first that there is a block (D-7ZSMOGYIDFXYGOEJ). It is:
+- for a hunter not at a player (state 3), the solid blocks its body overlaps, laid into it: they hold it whatever lies ahead, also with nothing ahead of it at all. Such a hunter is *buried*, and evidence that a wall stops the hunters' way leaves it out; or
 - the solid blocks its body would enter within one block along an axis its step was stopped on in this tick: one where the speed the step tried, before any block was met, goes along its wish, and it ended with none (the speeds before and after a step do not tell a stop from a body that turns about or slows to nothing); or
 - for a hunter within reach of a player in sight, the first solid block on the line from the middle of its body to the same height over **the remembered place**.
 
@@ -92,10 +93,10 @@ One definition, used for counting here and to start bashing in the next slice.
 |---|---|---|
 | 1 | in the air | not on the ground |
 | 2 | under or over its place | within 0.25 m of it across, and more than its step height above or below it |
-| 3 | at a player | within reach of the remembered place of a player in sight, no obstruction |
+| 3 | at a player | within reach of the remembered place of a player in sight, with no block on the line to it and none ahead. One in its body changes nothing here: it has what it came for |
 | 4 | at an empty place | within 0.25 m of where it last saw or heard one it no longer sees |
 | 5 | blocked | stuck, with an obstruction |
-| 6 | held by its pack | stuck, with none |
+| 6 | stuck unobstructed | stuck, with none. Its pack's push can do it, and so can a speed against its wish that dies out: the count says that no block holds it, not what does |
 | 7 | on its way | the rest |
 
 Far hunters and mobs without a target are counted apart. It costs 16 B a mob and, for hunters at reach or stuck, a few block reads a tick (estimate: under 0.05 ms for 256).
@@ -117,7 +118,7 @@ Far hunters and mobs without a target are counted apart. It costs 16 B a mob and
 **P256.** Placement, burst volume and cadence stay. The checks on route rebuilds and crossed routes go. Three windows are compared: the 150 ticks before the burst, the ticks with edits (some 93), and the rest of the 1,000.
 - In every tick the states, the far hunters and those without a target add up to 256.
 - In each window at least 200 hunt on average (the owner agreed). If a trial run gives fewer, the workload is mended or the owner asked, before the judged run.
-- After the burst, once the desk is idle, every blocked hunter's obstruction is read once each `stuck_s`, the least time in which a hunter comes to be blocked: at the 100 ticks first written here the count hung on which hunters stood blocked at some nine moments. At least 32 different hunters (a proposal) are blocked by a voxel **the burst itself laid**. A wall that stops nobody counts for nothing.
+- After the burst, once the desk is idle, every blocked hunter's obstruction is read once each `stuck_s`, the least time in which a hunter comes to be blocked: at the 100 ticks first written here the count hung on which hunters stood blocked at some nine moments. At least 32 different hunters (a proposal) are blocked on their way into a voxel **the burst itself laid**. The buried, with one laid into their body, are reported apart and do not count. A wall that stops nobody counts for nothing.
 - Some hunters are at a player (state 3). Those at an empty place are reported apart.
 
 ## What the owner will see

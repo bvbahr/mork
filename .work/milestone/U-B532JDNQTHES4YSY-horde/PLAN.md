@@ -173,7 +173,7 @@ Done when:
   - up a staircase of whole-block steps, and down one.
 - **Replanning.** An edit that closes the route is replanned.
 - **Separation.** Soft separation in steering, with no hard collision between actors (call 9). Of a pack of eight, no two pursuers' centres come closer than a content minimum for more than a stated share of ticks, outside a door zone fixed around a one-lane passage, where the one bound for it moves by its own wish (owner, drive-calls/separation-criterion; flow's success criteria state the rule).
-- **Data.** The walkability graph and the flow fields per remembered goal place and body class, shared by the pursuers of one goal from a bounded pool, are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for survival-loop's bash edge (D-3SOHCVQ423MB7P2D) and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
+- **Data.** The walkability graph and the flow fields per remembered goal place and body class, shared by the pursuers of one goal from a bounded pool, are derived and server-only, sized at freeze and allocation-free in steady ticks. The graph leaves room for an edge that weighs a bash, for a kind that routes (D-3SOHCVQ423MB7P2D), and for ground that zombie corpses make (B-RMV4ODXLXYLFTNGH).
 - **Play.** The demo has a walled and stepped course of whole-block steps for the owner's play.
 
 The scaling gate is slice 5's, and so are regions and portals (owner, drive-calls/2026-12-17-flow-regions, slice-5:
