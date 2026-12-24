@@ -166,17 +166,22 @@ fn most_asked(pairs: &[[Square; 2]]) -> [usize; 5] {
 #[test]
 fn links_and_what_a_square_asks_for_keep_their_bounds() {
     // 1882 m is the longest link, and only squares one off, one and one, and two and one have partners.
-    for x in 0..=3 {
+    // One offset of each shape answers for the eight turns and mirrorings of it.
+    let mut joinable = BTreeSet::new();
+    for x in 1..=3 {
         for z in 0..=x {
-            let off = [x, z];
-            if off == [0, 0] {
-                continue;
+            let squares = [[0, 0], [x, z]];
+            if can_pass(squares, 0) {
+                joinable.insert([x, z]);
             }
-            let squares = [[0, 0], off];
-            assert_eq!(can_pass(squares, 0), PARTNERS.contains(&off), "partners {off:?}");
-            assert!(!can_pass(squares, 3764), "a link {off:?} over 1882 m");
+            assert!(!can_pass(squares, 3764), "a link {:?} over 1882 m", [x, z]);
         }
     }
+    let partners: Vec<Square> = Rect::around([0, 0], 3)
+        .squares()
+        .filter(|&[x, z]| joinable.contains(&[x.abs().max(z.abs()), x.abs().min(z.abs())]))
+        .collect();
+    assert_eq!(partners.iter().copied().collect::<BTreeSet<_>>(), BTreeSet::from(PARTNERS));
     // What rules a link out is no farther from either end than the link is long, so it lies within reach.
     const { assert!(3764 < REACH * SQUARE + 2 * MARGIN) };
 
