@@ -3,7 +3,7 @@
 //   node client/look/walls.mjs <UAL1_Standard.glb> core/src/look_walls/cells.rs
 import { writeFileSync } from 'node:fs';
 import { cellsOf } from './buildings.mjs';
-import { GROUND, squared } from './yard.mjs';
+import { squared } from './yard.mjs';
 
 /** The kinds in the order of their codes, from 1: worldgen's `look_walls`. */
 const KINDS = ['plaster', 'soiled_plaster', 'stone', 'soiled_stone', 'brick', 'timber', 'concrete', 'wash', 'blue_paint'];
@@ -13,7 +13,7 @@ const lines = [
   'use super::Walls;',
 ];
 for (const scene of ['rural', 'utility']) {
-  const { building, origin, theta, point } = squared(scene);
+  const { building, origin, floor, theta, point } = squared(scene);
   const cells = cellsOf(building);
   const low = [0, 1, 2].map((i) => Math.min(...cells.map(([at]) => at[i])));
   const size = [0, 1, 2].map((i) => Math.max(...cells.map(([at]) => at[i])) - low[i] + 1);
@@ -24,7 +24,7 @@ for (const scene of ['rural', 'utility']) {
     if (code === 0) throw new Error(`${building}: no block for ${made}`);
     dense[(y * size[2] + z) * size[0] + x] = code;
   }
-  const base = [origin[0] * 2, GROUND * 2, origin[1] * 2];
+  const base = [origin[0] * 2, floor * 2, origin[1] * 2];
   const rows = [];
   for (let at = 0; at < dense.length; at += size[0]) rows.push(dense.slice(at, at + size[0]).join(''));
   lines.push(

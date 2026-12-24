@@ -2,7 +2,7 @@
 use super::Walls;
 
 pub(super) const FARMHOUSE: Walls = Walls {
-    low: [93, -18, 311],
+    low: [94, -19, 312],
     size: [18, 19, 15],
     cells: concat!(
         "444444444444444400",

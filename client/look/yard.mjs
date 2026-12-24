@@ -129,6 +129,10 @@ const SCENES = {
 /** The building of each scene whose walls the world can hold as blocks, and where the scene stands it: metres to
     the right, toward who looks, and its yaw. */
 const WALLED = { rural: ['farmhouse', -7.5, -2, 14], utility: ['garage', -8, -3, 16] };
+/** How far a squared building is moved from there, metres along the world's x, up and z, so that its outer faces and
+    wall tops lie on whole metres, where a far chunk's cells end: what a cell holds anywhere fills it, and a wall
+    ending inside one stands out through the models on it. */
+const ONTO_METRES = { farmhouse: [0.5, -0.5, 0.5], garage: [0, 0, 0] };
 /** The floor of a building's foundation in the world, metres: the clearing's ground. */
 export const GROUND = -8;
 
@@ -141,10 +145,12 @@ export function squared(scene) {
     const c = Math.cos(degrees * Math.PI / 180), s = Math.sin(degrees * Math.PI / 180);
     return [c * x + s * z, -s * x + c * z];
   };
-  const from = turn(YAW, [right, ahead]).map((v, i) => v + MIDDLE[i]), origin = from.map((v) => Math.round(v * 2) / 2);
+  const [east, up, south] = ONTO_METRES[building];
+  const from = turn(YAW, [right, ahead]).map((v, i) => v + MIDDLE[i]);
+  const origin = from.map((v, i) => Math.round(v * 2) / 2 + [east, south][i]);
   const theta = -(YAW + yaw);
   const point = ([x, z]) => turn(theta, [x - from[0], z - from[1]]).map((v, i) => v + origin[i]);
-  return { building, origin, theta, point };
+  return { building, origin, floor: GROUND + up, theta, point };
 }
 
 /** A scene by its name; `-night` in it is the scene with its lamps and windows lit, and `-blocks` the scene squared
@@ -163,7 +169,7 @@ export function yard(name) {
       // The bare model stands where its blocks do, not on what is drawn there: its floor is given far below, so
       // that the client finds no surface near to stand it on, and it is lifted back.
       if (turned === 0 && place[0] === square.origin[0] && place[1] === square.origin[1]) {
-        [floor, lift] = [GROUND - 10, lift + 10];
+        [floor, lift] = [square.floor - 10, lift + 10];
       }
     }
     return [mesh, at, ...place, turned, lift, floor];

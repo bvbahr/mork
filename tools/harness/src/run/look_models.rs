@@ -159,15 +159,15 @@ const FARMHOUSE_DAY: &[Scene] = &[
     Scene {
         name: "rural-blocks",
         cameras: &[
-            fixed("near", [55.458, -6.8, 174.577, 53.8, -6.1, 161.384, 46.0]),
-            fixed("warm", [54.398, -6.1, 186.268, 58.989, -4.9, 159.587, 37.0]),
+            fixed("near", [55.958, -6.8, 175.077, 54.3, -6.1, 161.884, 46.0]),
+            fixed("warm", [54.898, -6.1, 186.768, 59.489, -4.9, 160.087, 37.0]),
         ],
     },
     Scene { name: "place", cameras: &YARD },
 ];
 const FARMHOUSE_NIGHT: &[Scene] = &[Scene {
     name: "rural-night-blocks",
-    cameras: &[fixed("night", [55.365, -6.5, 182.387, 57.533, -5.5, 159.223, 38.0])],
+    cameras: &[fixed("night", [55.865, -6.5, 182.887, 58.033, -5.5, 159.723, 38.0])],
 }];
 const GARAGE_DAY: &[Scene] = &[Scene {
     name: "utility-blocks",
