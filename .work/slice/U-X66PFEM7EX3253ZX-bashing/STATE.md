@@ -63,3 +63,4 @@ With the owner: how strong the cracks look (question crack-look on the shelf's d
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] backlog: when the new zombie's entry lands (task/moving-zombie, body about 1.5 m and eyes about 1.3 m, the owner, 2026-12-25), a passage is three blocks high and not four, so a wall holds about a quarter less long, and the highest floor it opens is 0.3 m lower: B256, R256, the hunts and the door courses run again, and the owner looks at bashing's numbers again
