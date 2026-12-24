@@ -41,17 +41,15 @@ Out:
 ## Next
 <!-- The cursor of the unit being worked: what is about to happen, and for a held unit the reason first.
      Rewrite it freely. A unit with open children keeps none: its present is its children. -->
-Step 3's run is in, and a player's step is past twice its limit. PLAN.md's step 3b, a cheaper step, was reviewed as not sound, mended once, and checked as not closed. So it is cut down: the rules made for the last few sweeps are left out, and what stays is held to today's step (PLAN.md, step 3b). **Next is its code in two commits,** reviewed as code, then six seeds nobody has run, then the reference run again. The gully's cap is decided after that run.
+Step 3's run is in, and a player's step is past twice its limit. **Step 3b's two commits are built and stopped at PLAN.md's counts** (evidence below), before the bench's stand-ins, the sweep cap's test and the six seeds, which nobody has run. The parent decides what next, with two things settled before those seeds: the count, and what stands for good.
 
-**Expect the reference run to be over with today's stand-in on all four grounds, and with none to be within on three.** A replay on strewn rough ground lies at its limit before any step up is built. If it is over, the owner chooses.
-
-**For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 25 walks of 19,200 with today's step, ten with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
+**For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 
 **For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
 **A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. To weigh against criterion 1 with step 4's rule for raised moves.
 
-Until step 3b a fall can hang and a walk can stop early under something that only the raised body touches (DESIGN.md, section 5). Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
+Step 4 will likely go back to the owner, as the prototype met single blocks on gentle ground that hold a body.
 
 **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
 
@@ -123,6 +121,20 @@ The hunters are within. The step is past twice its limit on all four, the replay
 
 - *What the walks behind or held up only by the new step go back to,* 433 in all: 220 to raising the feet for several parts at once, 30 to that with the fewer lengths, 15 to the way down in parts, the look or a pair of rules. In the other 168 no rule loses the way alone and leaving out any one of them mends it, so they hang on where a part happens to end; 73 of them end half a metre or more behind. The two on untouched calm ground that the trace marked as without a steep facet have one of 53 degrees.
 - *The ten that stand for good:* a facet of 50.2 to 81 degrees at each, four of them on calm ground. Today's step leaves three of them within 25 to 111 ticks and the others after 10 to 30 s of creeping. All ten go back to raising the feet for several parts.
+
+**Step 3b as built** (a8a17a79), sweeps at p99 by the bench, stand-ins included (a step's are at most 6, a replay's 72), with the gully under a roof beside:
+
+| rough / rough strewn / calm / calm strewn / gully | today's step | the feet alone raised (4f6aadd0) | and the look (a8a17a79) | stops at, without a stand-in |
+|---|---|---|---|---|
+| a player's step | 131 / 130 / 128 / 121 / 1,024 | 110 / 113 / 104 / 99 / 900 | 81 / 81 / 81 / 77 / 1,028 | 57 / 40 / 57 / 40 |
+| a replay of 12 | 1,407 / 1,406 / 1,299 / 1,255 / 9,600 | 1,228 / 1,250 / 1,138 / 1,095 / 8,624 | 952 / 907 / 872 / 850 / 9,648 | 750 / 530 / 750 / 530 |
+| a hunter's turn | 66 / 58 / 62 / 52 / 1,024 | 55 / 56 / 56 / 49 / 900 | 53 / 55 / 51 / 47 / 1,028 | |
+
+- *A look is counted as one sweep* and walks the cells once for what were two or three sweeps, so it is dearer than one.
+- *The look and the turned fall agree* wherever asked, in every build with assertions: the facet tests, the bench's samples and the pairs. It hands 91 of 18,920 questions on the patches to the fall, so a look of more faces would save little there.
+- *Pairs on the twelve seeds,* today's step and the new, each held to its own walks of 38,400: half a metre or more further 74, behind 122; stand for good where the other gets on 33 and 58, the player 17 and 49. PLAN.md asks no more than today's step for each kind, so on these seeds the player misses by far. The trial had found it of three halvings (some fifty walks); the quarters it was cut with are what had none. The look changes no walk.
+- *Not every such place is within a unit of a facet past the limit:* 13 of today's 33 and 47 of the new 58 are not. The same words in PLAN.md's condition need a measure that today's step passes.
+- *All facet tests at 300 times,* seeds 27 and 29, assertions on: all pass.
 
 Mended after step 2's review and in the runs since:
 
