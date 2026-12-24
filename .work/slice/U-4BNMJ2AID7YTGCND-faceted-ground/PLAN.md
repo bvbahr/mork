@@ -2,7 +2,15 @@
 
 1. **The box** (task/facet-body, U-DTHOFXEEUHXOL5IO), on a branch of its own beside slice/tiers. Nothing else of the slice starts before it works, since every other part is wasted if a body cannot move on facets. The one exception is the map's squares (task/map-squares, U-PZS647AMJC2QUWZG), which do not depend on how a body moves. The owner asked for them on 2026-12-24.
 2. **The rest of the slice** is planned here once the box is shown to work, the generator to point 3. It lands on main after the first version of bashing (the owner, 2026-12-23, sheet rough-ground).
-3. **The generator** is built to DESIGN-map.md beside this file (from task/map-design, U-B3DYJFH5EUPAZBQV): countries, places, roads, tunnels, lone buildings, and squares that are there at a fixed tick. "What the generator has to do" there is its list. The sketch on proto/map-layout says the rules most exactly and is not merged. Task/map-squares takes the layout, its bound and the first measurement below. The table of squares and joining are task/square-table's (U-RGAS4H5MIQRXOR7W), first, since no answer of the owner's about the map changes them. The chunks stay here.
+3. **The generator** is built to DESIGN-map.md beside this file (from task/map-design, U-B3DYJFH5EUPAZBQV): countries, places, roads, tunnels, lone buildings, and squares that are there at a fixed tick. "What the generator has to do" there is its list. The sketch on proto/map-layout says the rules most exactly and is not merged. Task/map-squares takes the layout, its bound and the first measurement below. The table of squares is task/square-table's (U-RGAS4H5MIQRXOR7W), first, since no answer of the owner's about the map changes it.
+
+   **In this order,** each designed and reviewed for itself just before it is built. That unit's PLAN.md on its branch has each part's criteria and open faults, and its CARRIED.md what was thought out for them:
+   1. *The table with nothing reading it* (task/square-table), and its pace on a real server that eight join. If the pace does not hold there, all that follows is built otherwise.
+   2. *A departure that follows from the tick alone.* It is wrong on main today and can land there by itself.
+   3. *The server on the table:* the ground read only through a square, the seat and character held for whoever comes back.
+   4. *Far mobs on it,* shown to the horde's lead first. Then eight who join and stand on ground in time, which settles whether joiners need a share of the six chunks.
+   5. *The client's squares.*
+   6. What a chunk holds, and the pace once more on it; how a body, a ray and a dig read it; buildings, caves, light; how a hunt goes over it.
 
    **The pace is a square every 2 ticks, there after 6** (task/map-squares, DESIGN.md, "The pace"). It is a target, measured over the slowest squares a search found. Eight who join at once then stand within 110 of the 150 ticks that a request for a seat lives. The generator still has to bring what it rests on:
    - One worker makes squares and nothing else, beside at least one for chunks. The pace is measured that way and does not hold otherwise.

@@ -239,12 +239,12 @@ A square's roads take milliseconds to find, 24 for the slowest known. The sim, t
 
   | | Asks within | Lets go beyond | Side of its box | Squares at most |
   |---|---|---|---|---|
-  | Player | 368 m: 184 of view, 184 of margin | 400 m | 800 m | 4 |
+  | Player | 368 m: 184 of view or of the sim's reach, whichever is farther, and 184 of margin | 400 m | 800 m | 4 |
   | Mob | 48 m: 16 of reads, 32 of margin | 64 m | 128 m | 4 |
 
   A box no wider than a square touches two of them along each axis at most, so four. A body that stands or falls on a corner has asked for all four.
 
-  The 184 m are the farthest view the base game offers (`view_distance`), since the server makes every chunk a client asks for, if only to tell its hash. So a player's distances follow from content. With the same margin and gap a view of up to some 290 m keeps the box within a square, and a farther one is refused or takes more slots.
+  The 184 m are the farthest view the base game offers (`view_distance`), since the server makes every chunk a client asks for, if only to tell its hash. So a player's distances follow from content. The sim's reach counts as the residency rounds it, up to whole chunks. A content whose reach is farther than its view would else hold chunks in a square that nobody asks for. With the same margin and gap a view or a reach of up to some 290 m keeps the box within a square, and a farther one is refused or takes more slots.
 - **In what order.** Who is next is settled at the moment a square is handed out. First come the squares that a player wants now, the one a player has wanted longest without a break in front. Then come those that only mobs want, by age. Equal ones go by the square's numbers. So a square changes class with its askers: a player who joins where a mob has waited for minutes does not wait with it.
 - **Three states,** and each change follows from the tick and the asks alone:
   1. *Waiting*: asked for, with its slot. If nobody wants it any more, it is forgotten.
@@ -267,7 +267,7 @@ A square's roads take milliseconds to find, 24 for the slowest known. The sim, t
 
 *Until one stands on chunks:* 23 ticks for one player, 0.8 s, and 110 for eight, 3.7 s. This holds **only if joiners get all six chunks that are sent a tick**, for their 27 each. The server sends chunks for players who move out of the same six, so the generator has to see to it.
 
-**Today's join outlives these waits, by the pace.** The server allows a request for a seat 5 s, the sim's answer included (`join_patience_ms`), and the sim works out where the player stands before it answers. At 30 Hz that is 150 ticks, so eight who join at once and far apart have 40 to spare. At P = 3 they would have 5, and at 4 they would not fit. A longer patience, or another rule for joining, is the owner's to say.
+**Today's join outlives these waits, by the pace.** The server allows a request for a seat 5 s, the sim's answer included (`join_patience_ms`), and the sim works out where the player stands before it answers. At 30 Hz that is 150 ticks at most, since the 5 s are clock time and begin before the join has a gate. They are fewer when ticks are skipped or all gates are taken. So eight who join at once and far apart have 40 to spare. At P = 3 they would have 5, and at 4 they would not fit. A longer patience, or another rule for joining, is the owner's to say.
 
 **A player who moves** needs squares for two things. The sim holds chunks for 16 m around them (`sim_reach`), so what they stand on has 352 m of head start: 528 ticks at 20 m/s, far more than the 70 that eight who join can take. What they see has the margin alone: 184 m, or 276 ticks, and that is enough as well.
 
@@ -432,7 +432,7 @@ Windows are 16.384 km a side, but the span's are 32.768 km and the lone building
 14. **Every tunnel's cover and floor are tested on the final field,** and a bore whose cover fails is refused by the generator itself.
 
 **What must hold before the generator relies on the pace** of a square every 2 ticks, there after 6. The first four hold on task/map-squares:
-1. *A complete bound of a square's work* is written in its DESIGN.md, and its tests hold the generator to it. The slowest squares found fit the pace on the reference machine. The server with eight who join at once has to show it again under its own load: a square that takes more than 67 ms by itself, or is there later than 200 ms after its hand-out, disproves the pace.
+1. *A complete bound of a square's work* is written in its DESIGN.md, and its tests hold the generator to it. The slowest squares found fit the pace on the reference machine. The server with eight who join at once has to show it again under its own load. The pace is disproved by a square that takes its worker more than 67 ms by itself, by a worker that is done later than 200 ms after the hand-out, and by a square that is not there on the first tick that runs at D+K or later, without a wait and with no tick skipped.
 2. *Every link near by is checked* for a tunnel, those that share a place included.
 3. *The allowance between test points:* 3 m are proven to cover what lies between two points 4 m apart, and the rounding, if the points are worked out in 256ths of a voxel. The generator does that.
 4. *The cover is tested as a whole layer of rock cells,* 2 m thick, from 7 m behind each mouth on. The test at the nodes proves it, so the film of air at the room's outline needs no bound.
