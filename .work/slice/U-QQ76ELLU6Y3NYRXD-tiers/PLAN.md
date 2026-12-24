@@ -71,7 +71,7 @@ Steps 1, 2, 3, 3b, 4, 5 and 6 are on main, with 8a to 8d of the reduced tier tha
 - [x] 5b. **What regions cost and bring**: priced (proto/tiers-regions, STATE.md's Evidence), not worth building, and dropped with the routes they were for.
 - [x] 6. **A mob steps where its own step's ground is held** (0.7). DESIGN.md, 6. A player sees this one: none freezes at 8 m once the ground has loaded.
   - Done when: wanted is position alone, ready is held ground, and the report counts mobs that wait apart from mobs not wanted, with the longest wait.
-- [ ] 7. **The first gates: R128's tick, and P256 with its burst** (1).
+- [x] 7. **The first gates: R128's tick, and P256 with its burst** (1).
   - P256's placement is asserted as in step 3, and P256 is timed in no other.
   - The burst is the roof phase's volume at its cadence, 4,096 edits at the tick's cap of the roof's laying desk, twice the content's `desk` cap and read from it (44 a tick now, 48 in the prototype's readings), laid across the routes held at that moment. It goes through the desk as every request does, queued ahead by a few callers that do not wait for one reply before the next request, so that the desk always has a tick's worth. Each tick reports edits attempted, changed and applied, and the rebuilds an edit caused, while the kind still routes.
   - A control phase asks as today, a thread for each request in flight. A third edits in every tick. Both are reported and not judged.

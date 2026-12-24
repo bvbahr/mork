@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -26,7 +26,7 @@ Out: the steady uplink and the joins' rates (task/link-budgets), any change of a
 
 
 ## Next
-The owner answered (2026-12-23, sheet drive-calls/2026-12-23-edit-burst-limits): the desk's spread burst beside a horde may take up to 650 kbit/s. Built and reviewed on task/tiers-gates (660ebee5), which holds task/edit-yield, and passed on the reference machine. It merges with that branch, after task/far-slide, and this task closes.
+The owner answered (2026-12-23, sheet drive-calls/2026-12-23-edit-burst-limits): the desk's spread burst beside a horde may take up to 650 kbit/s. Built and reviewed on task/tiers-gates (660ebee5), which holds task/edit-yield, and passed on the reference machine. This task closes when main's CI is green with that branch in.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

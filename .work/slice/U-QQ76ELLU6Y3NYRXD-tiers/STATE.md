@@ -33,10 +33,10 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 ## Next
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/tiers-gates (660ebee5), step 7, with task/edit-yield and the edit burst's limits in it, reviewed, and passed whole on the reference machine.
-2. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on 1, reviewed.
-3. task/straight-walk, DESIGN-straight.md's step 3, in work on the two above: the horde's zombie without routes, which the owner plays before it merges.
-The suite takes 151 s of 158 with the first two in, so the third has 7 s for its tests. The cost of a crowd that slides far away (step 4) is read with the next world scenario.
+1. The review of main since be3339ed, with the named suite and a counted run of the suite.
+2. task/hunter-states (a52c13c6), step 1 of DESIGN-straight.md, on step 7, reviewed.
+3. task/straight-walk, DESIGN-straight.md's step 3, in work on the one above: the horde's zombie without routes, which the owner plays before it merges.
+The suite takes 151 s of 158 with task/hunter-states in, so the third has 7 s for its tests. The cost of a crowd that slides far away (step 4) is read with the next world scenario.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
@@ -183,6 +183,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - task/walk-test-ground 886e6af6: the 25 walk tests take 5.9 test-seconds on the measuring host where they took 70. Three faults put into the walk fail 3, 2 and 7 of them. check, analysis and the suite (2234) pass, and its review found nothing (briefs/walk-test-ground-review-result.md on the shelf). The counted run: 160 s of 158, performance, others 3.5 %, so it fails the budget by 2 s. Of the 32 test-seconds that the tests older than the range take more than at 9e0cdeeb, 15.5 are one test, `clients_agree_on_every_chunk_after_edits_on_a_lossy_link`, which goes on until its dice have lost an edit: 7 to 22.5 s over four runs there, 6 to 12 on CI. The same code run again as 83b004d9 took 156 s (performance, others 3.4 %), that test 6.8 s of it, so the budget holds and the 4 s between the two runs are the dice's.
 - task/arena-floor 07665de6: the suite takes 146 s of 158 with it (performance, others 2.8 %), its Rust step 76 s where main's took 85, and the user time of `sim::` falls from 57.95 to 27.6 s. A look, a hunt and a wander put wrong fail 5, 10 and 2 tests. check, analysis and the suite (2248) pass on c4b67715 with it, and its review found nothing (briefs/arena-floor-review-result.md on the shelf). A test that saves its arena lays its floor with `edit_floor`, as a save takes no restored chunk.
 - Straight walking, step 4 on main's code with task/block-in-near-mob in (side commit 1c938db6): check, analysis and the suite (2261) pass, and the counted suite takes 147 s of 158 (performance, others 3.3 %).
+- Step 7 on main's code with steps 4 and task/block-in-near-mob in (side commit 760f0c55): check, analysis and the suite (2268) pass.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
