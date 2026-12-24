@@ -79,13 +79,15 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 ## 2. Standing (built in step 2)
 
-**A body is borne where the way it would slide is no steeper than the limit.** One rule for a facet, a wedge, a gully and a groove along a wall. It asks place and ground alone, never speed or the length of a tick. The step sets `grounded` by it, a jump needs it and a mob's promotion asks nothing else, so the three cannot disagree (L-6FAJBNIF3TNMU2FA is what happens when they can).
+**A body is borne where the way it would slide is no steeper than the limit.** One rule for a facet, a wedge, a gully and a groove along a wall. It asks place and ground alone, never speed or the length of a tick. The step sets `grounded` by it, a jump needs it and a mob's promotion asks nothing else, so the three cannot disagree (L-6FAJBNIF3TNMU2FA is what happens when they can). A jump goes by what the tick before found under the body, as in today's game (`walking` in `core/src/movement.rs`), so a block taken away in between gives one jump more.
 
 - A gully whose sides are steep but whose line runs down gently is ground: a body stands, walks and jumps there, and that is meant. One whose line is steeper than 50 degrees is a slide.
 - A closed wedge has no way down, so it bears.
 - It follows that a wall across a steep hillside makes a path along its upper side, wherever the groove between the two is within the limit.
 
 **How it is asked.** A sweep down that meets a cube, a cut or a facet within the limit settles it, and a sweep already made that did so is not made again. If what is under the body is only steep, it is let down by 1/64 m and turned along what it meets. A frictionless slide down a line at angle *a* sinks by sin² *a* of the fall, so the body is borne when it lies on something and sinks no more than sin² 50° = 0.587 of it. A rounded slide leaves a unit or two between a body and its face, which counts as lying on it.
+
+**A fall gains no height.** Where anything stops the way along x or z, both axes keep the same share of the turn, and a turn that would still end higher than it began is not taken: what it met turns the next one. Whether a body is borne is read from how far it sank, which a rise would upset.
 
 **How a fall is turned.** Along the projection of the fall onto what up to three faces leave open: one face, the line two share, or nothing. Turned along one face at a time, each turn leaves a share that the other face has stopped, and between steep sides two slopes a degree apart sink alike. Where the way along x and z meets a second slope, the turn is cut back to where the way down reaches that face's plane, which the sweep, going level, finds too late. Without that a body went from one wall of a gully to the other for ever. Before the two axes, the body is lifted by what either axis alone would sink into a face the two together run along.
 
@@ -150,7 +152,9 @@ This changes D-4DJW22T654YXHX4K, which goes by the rise.
 
 ## 4. Steep ground (built in step 2)
 
-**The rule: over a whole walk the climbed rise is at most tan 50° times the way, and over any stretch of it at most 1/8 m more than that.** The way is the two legs' lengths added. It does not say that a steep facet is never crossed: a narrow one is, when what lies beside it makes up for it.
+**The rule: over a whole walk the height gained is at most tan 50° times the way, and over any stretch of it at most 1/8 m more than that,** each with one unit (a millionth of a metre) more for each part that rises, as both ends of a part are rounded to the grid. The way is the two legs' lengths added. It does not say that a steep facet is never crossed: a narrow one is, when what lies beside it makes up for it.
+
+The allowance is not carried over to the next part, so it adds up. A tick has at most 256 parts (64 a leg, two legs, walked twice where a wall turns them), which is at most 0.24 mm a tick: 7.3 mm/s at 30 Hz and 244 mm/s at 1,000 Hz. That is a ceiling: a walk has a few parts a tick, as a part that gets less than a millimetre of a longer way ends its leg.
 
 - *Going up:* a climb is done in parts that rise at most 1/16 m. Each is kept only if the body is borne where it ends (section 2) and has risen by no more than tan 50° times the way it went, with one unit for the rounding of both ends. Otherwise half the part is tried, as what rose too fast may lie further along than a shorter part reaches: a walk on the calm patch stood a few centimetres before a steep piece, on ground within the limit. A part that cannot be kept makes the facet a wall. So does a part that gets less than a millimetre of a longer way, for this tick: a body squeezed into a corner got on by less each time, and one step took several hundred sweeps to move it a hair.
 - *Where a climb begins:* at any facet that faces up. The prototype began one only at a facet within the limit, which would stop a body walking up a gentle gully at the gully's own side, against section 2.

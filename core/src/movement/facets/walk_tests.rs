@@ -375,22 +375,33 @@ fn rest_height(cells: &mut Cells, ground: &Store, body: BodyBox, [x, from, z]: [
     from + cells.sweep(&at, Axis::Y, -2 * METRE).moved
 }
 
-/// Holds a walk to both bounds of the limit: the whole climbs no faster than it, and no stretch of what was climbed by
-/// more than an eighth of a metre over it. Stretches are of the ground itself, read along every part that rose. The
-/// largest rise over way of a part, in the limit's tangent.
-fn holds_the_limit(ground: &Store, habitus: &MorkHabitus, lifts: &[([i32; 3], [i32; 3])], said: &str) -> f64 {
+/// Holds a walk, by its states, to both bounds of the limit: the height gained over the whole of it, whatever gained
+/// it, and no stretch of what was climbed by more than an eighth of a metre over it. Stretches are of the ground
+/// itself, read along every part that rose.
+fn holds_the_limit(
+    ground: &Store,
+    habitus: &MorkHabitus,
+    states: &[ActorState],
+    lifts: &[([i32; 3], [i32; 3])],
+    said: &str,
+) {
     let body = BodyBox::new(habitus.radius, habitus.height);
     let mut cells = Cells::new(LIMIT);
     let slope = tan(50.0);
-    let (mut climbed, mut way, mut steepest) = (0.0, 0.0, 0.0_f64);
+    let (mut gained, mut way) = (0.0, 0.0);
+    for pair in states.windows(2) {
+        let by = pair[0].position.to(&pair[1].position).map(|m| (f64::from(m) * f64::from(METRE)).round());
+        gained += by[1].max(0.0);
+        way += by[0].abs() + by[2].abs();
+    }
+    // A unit for each part that rose, for the rounding of its two ends.
+    let slack = lifts.len() as f64;
+    assert!(gained <= slope * way + slack, "{said} gained {gained} over a way of {way}");
     // The most a stretch that ends here is over the limit, carried on from the parts before.
     let mut over = 0.0_f64;
     for &(from, to) in lifts {
         let along = [to[0] - from[0], to[2] - from[2]];
         let length = f64::from(along[0].abs() + along[1].abs());
-        climbed += f64::from(to[1] - from[1]);
-        way += length;
-        steepest = steepest.max(f64::from(to[1] - from[1]) / length / slope);
         // As high as the part was lifted, where the way along it was clear.
         let top = from[1] + (length * slope) as i32 + 2;
         let mut last = from[1];
@@ -404,10 +415,6 @@ fn holds_the_limit(ground: &Store, habitus: &MorkHabitus, lifts: &[([i32; 3], [i
             last = height;
         }
     }
-    // A unit a part for the rounding of its two ends.
-    let slack = lifts.len() as f64;
-    assert!(climbed <= slope * way + slack, "{said} climbed {climbed} over a way of {way}");
-    steepest
 }
 
 /// Ground whose corners stand at heights of their own, up to 10 voxels apart.
@@ -456,15 +463,16 @@ fn a_walk_over_steep_broken_ground_climbs_no_faster_than_the_limit() {
                 }
                 let start = lie(ground, &habitus, from);
                 let yaw = r.to(65_536) as u16;
-                let (mut state, mut lifts) = (start, Lifts::default());
+                let (mut states, mut lifts) = (vec![start], Lifts::default());
                 for _ in 0..8 {
-                    state = world.watched(&state, ahead(yaw), &mut lifts);
+                    let state = world.watched(states.last().expect("the start"), ahead(yaw), &mut lifts);
+                    states.push(state);
                     let [x, _, z] = metres(&state);
                     if !(0.0..16.0).contains(&x) || !(0.0..16.0).contains(&z) {
                         break;
                     }
                 }
-                holds_the_limit(ground, &habitus, &lifts.0, &format!("walk {walk} of {leg} m on ground {n}"));
+                holds_the_limit(ground, &habitus, &states, &lifts.0, &format!("walk {walk} of {leg} m on ground {n}"));
                 lifts_seen += lifts.0.len();
             }
         }
