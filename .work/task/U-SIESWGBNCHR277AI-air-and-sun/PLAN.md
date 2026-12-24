@@ -8,7 +8,7 @@ The trial is designed in DESIGN.md. What is thought out for the steps after it i
 - **The scenes** of the pictures and of the night are written on the pinned build and committed before the first shot. The trial changes only the values this unit moves.
 
 ## 1. Timers
-They may land by themselves, before the trial: the span around terrain and sky, the sky's own, and the window's pass. Terrain's limit is written down today, but no ordinary scene is held to it, so DESIGN.md's scenes are entered with their limits.
+The span around terrain and sky, the sky's own, and the window's pass. They come after the cracks, whose drawing changes the same files, and are the first commit of the trial's branch, so that they can be laid on the old build as well. The sky is a clear colour today, so its timer has nothing to time before the trial draws one. Terrain's limit is written down today, but no ordinary scene is held to it, so DESIGN.md's scenes are entered with their limits.
 - *Files:* `client/src/gpu.h` and its source, `window_main.c`, `figures.c`, `capi/src/timings.rs`, the harness's lists of timings, `tools/harness/trials.json`.
 - *Proof:* the harness's tests find the new timings in a log, and a log over a limit fails.
 

@@ -52,7 +52,7 @@ A look for high sun counts wholly from 35° up, one for low sun at 10° and the 
 | Proposed, halfway, fog from 96 m | 1 | .98 | .94 | .85 | .79 | .73 | .68 | .31 |
 | Proposed, cold, fog from 96 m | 1 | .97 | .91 | .80 | .72 | .65 | .59 | .26 |
 
-These hold by day and by night. They hold in the measured and the shipped view alike, because the trial begins the fog at three quarters of the view in both. A zombie is about 10 pixels tall at 96 m. The hordes' design counts on it being seen there with a third in fog.
+These hold by day and by night. They hold in the measured and the shipped view alike, because the trial begins the fog at three quarters of the view in both. A zombie is about 10 pixels tall at 96 m, and what is left there cuts both ways. In slice/hordes' design a new zombie turns up from one frame to the next just past 96 m, and the fog softens that. More haze hides it better, and hides a horde that is there from a player who looks for one.
 
 ## Tone curve
 It is arithmetic in the draw that scales the world to the window. The HUD is drawn after it and does not change. The mark on the aimed block does. Contrast works on a pixel's brightness, and the colour is scaled with it; saturation and tint come after.
@@ -112,16 +112,16 @@ The window of 1080 lines is held because the UI is drawn at the screen's own res
 - The mask is the pixels each zombie covers. It is taken once, from the pinned build at noon with the fog's beginning moved to the view's edge, and used for both builds. A place whose mask is empty is replaced before any figure is taken.
 - Each scene is shot with and without its zombies. The contrast is the mean, over the whole mask, of the absolute difference in brightness on the screen. A pixel without a difference counts as nothing.
 - Each distance is compared with its own on the pinned build, by the median of the eight places.
-- At 96 m it must be at least the pinned build's. At the nearer distances it must be at least the pinned build's times the share that the haze's table leaves there. What is lost is then the haze the owner is shown, and nothing beside it.
+- It must be at least the pinned build's times the state's share in the haze's table, divided by today's share there. What is lost is then the haze the owner is shown, and nothing beside it.
 
-A state that misses the bound is shown to the owner with its figures. The cold one leaves less at 96 m than today and may well miss it.
+A state that misses the bound is shown to the owner with its figures.
 
 ## What can be cut
 In this order, where something is too dear: clouds in the haze of far hills, with the clouds' lower limit raised instead; the clouds' second layer; saturation and tint; the glow in the haze. Clouds as a whole or the curve go only on the owner's word. If sun, shade and haze do not fit, the unit goes back to the owner.
 
 ## For the owner
 All but the third are asked with the trial's pictures and a build they can play.
-1. **Haze against seeing a horde.** *Recommended:* the thinner haze, with the fog beginning at three quarters of the view. The cold state still hides more at 96 m than today.
+1. **Haze against seeing a horde.** *Recommended:* the thinner haze, with the fog beginning at three quarters of the view. The cold state still hides more at 96 m than today. They also see zombies turn up just past 96 m in each state, since thin haze shows that more plainly.
 2. **How deep shade may be.** *Recommended:* it takes at most a quarter of the brightness, with and without sky. The warm state loses some contrast, and zombies in caves get flatter and easier to see, as the table shows.
 3. **No darkened corners of the picture.** They hide a thing by where it is on the screen. *Recommended:* leave them out.
 4. **The shipped view goes over terrain's 7 ms.** *Recommended:* accept it if its whole frame, measured with the crowd by night, stays within 14 ms.
