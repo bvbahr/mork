@@ -106,10 +106,9 @@ impl Cells {
     }
 
     /// Which of `regions`, a bit each, the ground shares volume with, told by one walk over the cells they lie in.
-    /// One that reaches past what may be read is told as filled. A facet counts where `counts` says so of how its
-    /// depth grows; a cube or cut always does.
+    /// One that reaches past what may be read is told as filled.
     #[must_use]
-    pub(super) fn filled(&self, regions: &[Aabb; 3], counts: impl Fn([i32; 3]) -> bool) -> u32 {
+    pub(super) fn filled(&self, regions: &[Aabb; 3]) -> u32 {
         let around = Aabb {
             low: std::array::from_fn(|i| regions.iter().map(|r| r.low[i]).min().unwrap_or(0)),
             high: std::array::from_fn(|i| regions.iter().map(|r| r.high[i]).max().unwrap_or(0)),
@@ -134,7 +133,7 @@ impl Cells {
                     Piece::Block { low, high, .. } => part(&Aabb { low, high }, region, [0; 3]).is_some(),
                     Piece::Field { base, shape, clip, asks, .. } => part(&clip, region, base).is_some_and(|part| {
                         (0..TETRAHEDRA)
-                            .filter(|&t| asks >> t & 1 != 0 && counts(shape.grows[t]))
+                            .filter(|t| asks >> t & 1 != 0)
                             .any(|t| Tetrahedron { t, low_depth: shape.low_depth, grows: shape.grows[t] }.fills(&part))
                     }),
                 };

@@ -477,6 +477,7 @@ fn a_body_two_units_over_a_slope_is_asked_as_one_on_it() {
 /// A raised turn asks the full height all along where the feet went over more than what the fall slides along: here
 /// two cubes in a gully, under a roof that leaves 1.5 m over each, with 0.5 m between them.
 #[test]
+#[ignore = "a fall's turn asks for room only where it ends: asking it all along the way is step 4's (PLAN.md)"]
 fn a_turned_fall_does_not_pass_where_the_body_is_too_tall() {
     let habitus = MorkHabitus { radius: 0.3125, height: 1.75, ..player() };
     // Where the box first meets both cubes, along x and z.

@@ -266,40 +266,33 @@ impl<'a, W: Watch> Walker<'a, W> {
             }
             _ => false,
         };
-        // The most of what is left that the next turn takes on, less than all of it after one the body did not fit.
-        let mut most = i32::MAX;
         for _ in 0..TURNS {
             if !on || left <= 0 {
                 break;
             }
             let Some(way) = faces.way().filter(|way| way[1] != 0) else { break };
-            let part = left.min(most);
-            let (drop, across) = slid(way, part);
+            let (drop, across) = slid(way, left);
             if drop == 0 && across == [0; 2] {
                 break;
             }
-            match self.turned(&mut faces, far, (left, part), drop, across, &mut aside) {
-                Some(next) => ((on, left), most) = (next, i32::MAX),
-                None => most = part / 2,
-            }
+            (on, left) = self.turned(&mut faces, far, left, drop, across, &mut aside);
         }
         // `borne` reads how far a body sank, and would take a rise for support.
         debug_assert!(self.body.low[1] <= top, "a fall gained {} units", self.body.low[1] - top);
         Fall { touched, sank: top - self.body.low[1], faces }
     }
 
-    /// Takes the body `across` along x and z and `drop` down, as far as it goes, for the `part` of the `left` of its
-    /// fall, and adds to `faces` what it comes against. Whether the fall goes on, and what is left of it; none where
-    /// the body does not fit the way, and then nothing has changed.
+    /// Takes the body `across` along x and z and `drop` down, as far as it goes, and adds to `faces` what it comes
+    /// against. Whether the fall goes on, and what is left of it.
     fn turned(
         &mut self,
         faces: &mut Faces,
         far: i32,
-        (left, part): (i32, i32),
+        left: i32,
         drop: i32,
         across: [i32; 2],
         aside: &mut [i32; 2],
-    ) -> Option<(bool, i32)> {
+    ) -> (bool, i32) {
         let begun = self.at();
         let met = *faces;
         // One axis at a time enters a face that the two together run along, so the body goes over it, higher by what
@@ -323,7 +316,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         self.rests &= feet == 0;
         let raised = whole + feet;
         let share = |used: i32, of: i32| {
-            i32::try_from(i64::from(part) * i64::from(used) / i64::from(of)).expect("no more than what is left")
+            i32::try_from(i64::from(left) * i64::from(used) / i64::from(of)).expect("no more than what is left")
         };
         let start = self.at();
         // The way along x and z, as far as something stands in it: how much of the turn was gone by then, and of what.
@@ -364,11 +357,6 @@ impl<'a, W: Watch> Walker<'a, W> {
         if raised > 0 {
             self.watch.raised(stopped.is_some());
         }
-        if feet > 0 && self.squeezed(start.body, feet, moved, faces) {
-            self.back(begun);
-            *faces = met;
-            return None;
-        }
         // As far down as the face it went along falls in the way it got.
         let due = stopped.unwrap_or(drop);
         let found = self.go(Axis::Y, -(due + raised));
@@ -379,7 +367,7 @@ impl<'a, W: Watch> Walker<'a, W> {
             if let Some(face) = found.met {
                 faces.add(normal(face, Axis::Y, false));
             }
-            return Some((faces.held() != met.held(), left));
+            return (faces.held() != met.held(), left);
         }
         // Back at its full height, within what the way down went through.
         self.body.high[1] = self.body.low[1] + tall;
@@ -388,36 +376,15 @@ impl<'a, W: Watch> Walker<'a, W> {
         }
         // What is left is what it has not yet sunk: where the body touched a face already, the turn has cost nothing.
         let left = left - share((-found.moved - raised).clamp(0, drop), drop.max(1));
-        Some(match found.met {
+        match found.met {
             Some(face) if self.bears(face) => (false, left),
             Some(face) => {
                 faces.add(normal(face, Axis::Y, false));
                 (true, left)
             }
-            // It has left what it slid along, unless something stood in its way sideways or the turn was not all of
-            // what was left.
-            None => (stopped.is_some() || part < left, left),
-        })
-    }
-
-    /// Whether a body, `whole` with its feet where they are, that went `moved` with them drawn up by `feet`, is more
-    /// than fits there: something is over its head along the way, and its feet went over more than the faces it
-    /// slides along. Over those alone the way down leads under what a raised head meets.
-    fn squeezed(&mut self, whole: Aabb, feet: i32, moved: [i32; 2], faces: &Faces) -> bool {
-        let mut over = whole;
-        (over.low[1], over.high[1]) = (whole.high[1], whole.high[1] + feet);
-        let mut under = whole;
-        (under.low[1], under.high[1]) = (whole.low[1] - feet, whole.low[1]);
-        let slid = |grows: [i32; 3]| faces.held().contains(&grows.map(|c| -c));
-        self.meets(over, moved, |_| true) && self.meets(under, moved, |grows| !slid(grows))
-    }
-
-    /// Whether anything that `counts` lies in `layer` or along its way `moved`, along x and then z.
-    fn meets(&mut self, layer: Aabb, [x, z]: [i32; 2], counts: impl Fn([i32; 3]) -> bool) -> bool {
-        let first = layer.moved(Axis::X, x);
-        let regions = [layer, ahead(layer, Axis::X, x), ahead(first, Axis::Z, z)];
-        self.watch.swept(self.why, &layer, Axis::Y, 0, Sweep { moved: 0, met: None });
-        self.cells.filled(&regions, counts) != 0
+            // It has left what it slid along, unless something stood in its way sideways.
+            None => (stopped.is_some(), left),
+        }
     }
 
     /// Whether something bears the body where it is: what is right under it, or, where that alone is too steep, that it
@@ -495,7 +462,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         let first = self.body.moved(Axis::X, x);
         let end = first.moved(Axis::Z, z);
         let into = [ahead(self.body, Axis::X, x), ahead(first, Axis::Z, z), ahead(end, Axis::Y, -drop)];
-        let filled = self.cells.filled(&into, |_| true);
+        let filled = self.cells.filled(&into);
         self.watch.looked();
         self.watch.swept(self.why, &self.body, Axis::Y, -drop, Sweep { moved: -drop, met: None });
         if filled & 0b011 != 0 {

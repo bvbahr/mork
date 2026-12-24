@@ -211,7 +211,7 @@ A roof is a facet that faces down, met by the same sweeps: it stops a jump, limi
 
 - *How far:* the feet alone by at most three quarters of the body's height, and the whole body by the rest. Content's bodies may be as low as 0.1 m. A block one level up can be 0.8125 m over the feet, and a body of a metre does not reach that with its feet alone.
 - *The box at its full height has to fit all along a part, and not only where it ends.* Its topmost layer is swept up from the whole of the part's way. Under a lintel the trailing edge can be past it by the part's end, and the head went through it on the way.
-- *So does a fall's turn, where it has to.* It goes axis by axis with its feet raised over the faces it slides along, and over those alone the way down leads under what a raised head would meet, so the head needs no room. Where the feet went over anything else, a cube or another plane, the whole body has to fit all along, or the turn is tried shorter: the body then comes up to what stands there, and its side turns the rest.
+- *A fall's turn asks for room only where it ends* (expected to change in step 4). It goes axis by axis with its feet raised, and nothing asks whether the whole body fits all along the way, so a fall can pass a gap too low for it.
 - *When the head is asked:* once a part rose and is about to be kept, first over the whole way and only then part by part. Asking before costs a sweep for each climb that comes to nothing.
 - *Under a roof* a part is as long as the room of its own way allows. Giving up at the roof holds the body fast in a narrow passage. Where no part is left the leg ends, turned along the roof if it comes down along the way, and else along the ground. Turned along the ground before an overhang, a body stood for good.
 - *The head is never lowered.* A roof that comes down with the ground would let it through a place 5 mm too low for it, as there is room again where the part ends.
@@ -340,7 +340,7 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 | Lower the head under a roof that comes down with the ground | the gully's step from 197 sweeps to 20 | a body goes through where it does not fit; to ask of every place between costs what it saves | not kept |
 | Do not climb a facet again that refused a climb this tick | up to 17 of a replay's sweeps at p99, on strewn calm ground | a diagonal walk stands in a gully | not kept |
 | Fewer lengths for what a wall turned | nothing at p99 | | not kept |
-| Ask room over the head of every turn of a fall, whatever the feet went over | not timed | the gully's fall stops short of what stands in it | not kept |
+| Ask a turn of a fall for the body's full height all along it, by the box over its head and under its feet | not timed | forgives a second plane that leans like the one slid along, refuses a gap that fits and gives up half a fall | step 4 |
 | In the look, ask only the cells the slide newly enters | slower than the whole box: three walks of the cells for one | | not kept |
 | Try no shorter part where the very facet the leg met refused one | at most 3 of a replay's sweeps, no time | one more way to end a climb | not kept |
 | Keep the last four places asked and not only the last | at most 4 of a replay's sweeps; the time within the noise in two runs | an array in the walker | not kept |
@@ -440,7 +440,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 3 | nothing is read outside the declared box, over every mode, a speed brought along, the jump's question, and a fall at 64 m/s onto 51° at a chunk's edge; the ground counts | sideways by walking speed alone; a flag read that is not counted |
 | 3b | section 5's fall that hangs and walk that stops early, each in its eight forms turned and mirrored | the head raised with the feet, in the turn of a fall and in a climb, one at a time |
 | 3b | over random runs under low roofs and hanging blocks no tick ends in the ground, and every body left alone comes to stand | the head's room not asked for a part that is kept |
-| 3b | a gully with two cubes under a roof too low to pass them: the body falls to them and stays on its side; without the roof or the cubes it falls on | a turn's room asked only where it lands; a refused turn not tried shorter; room asked whatever the feet went over |
+| 4 | a gully with two cubes under a roof too low to pass them: the body falls to them and stays on its side; without the roof or the cubes it falls on (written, ignored until then) | a turn's room asked only where it lands |
 | 3b | a walk into a slope at limits 0, 1 and 2 | a way not bounded before it is narrowed |
 | 3b | a body 0 to 3 units over flat ground at the limits about where a fall sinks as far | a look that calls borne what the fall does not |
 | 3b | a walk under a level roof on ground rising along both axes goes on along the floor's level line | a roof turned along that does not come down |
