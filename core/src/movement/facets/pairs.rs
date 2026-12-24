@@ -18,8 +18,8 @@
 //!   body comes to stand, and a climb that tries nothing shorter may stop that far before what refuses it.
 //! - **Before a cube or a cut:** a sweep of that box by as much along x or z, to the side the heading leads, meets
 //!   one. No body may climb it until the step up is built, so it excuses a stop as a steep facet does.
-//! - **Held fast:** from there the step that stands does not get half a metre away within 30 ticks asked straight back,
-//!   or does not asked to either side.
+//! - **Held fast:** from where it stands after the 900 ticks, and not from the mark short of it, that step does not
+//!   get half a metre away within 30 ticks asked straight back, or does not asked to either side.
 
 #![allow(clippy::cast_precision_loss, reason = "places on a patch a few tens of metres wide")]
 
@@ -227,8 +227,8 @@ impl Course<'_> {
             let walled = self.walled(&end, input, near);
             row.walled[v] += u32::from(walled && !beside);
             row.not_beside[v] += u32::from(!(beside || walled));
-            let back = self.gets_away(by, &there, input, 32_768);
-            let aside = [16_384, 49_152].into_iter().any(|turn| self.gets_away(by, &there, input, turn));
+            let back = self.gets_away(by, &end, input, 32_768);
+            let aside = [16_384, 49_152].into_iter().any(|turn| self.gets_away(by, &end, input, turn));
             row.fast[v] += u32::from(!(back && aside));
             println!(
                 "  for good, {}: {name}: {:?} {:?} grounded {} yaw {}; parted at tick {apart:?}, stopped at {mark}; \
