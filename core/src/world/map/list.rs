@@ -295,7 +295,7 @@ pub mod trial {
             self.roads[..self.road_count]
                 .iter()
                 .map(|road| {
-                    let steps = (i64::from(road.len) / 2).max(1);
+                    let steps = (i64::from(road.len) / (2 * Q)).max(1);
                     let points = (0..=steps)
                         .map(|i| {
                             let t = road.whole() * i / steps;

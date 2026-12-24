@@ -391,7 +391,7 @@ impl Building {
 
     /// The block this building puts at `v`, or `None` where it leaves the terrain alone. Assumes
     /// `v` is inside the footprint.
-    pub(crate) fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
+    pub fn block(&self, worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> Option<MorkBlockId> {
         let &MorkWorldgen {
             slab, ladder, window, lamp, shape: MorkShape { storey, foundation, door_height, .. }, ..
         } = worldgen;

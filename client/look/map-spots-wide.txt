@@ -1,0 +1,16 @@
+# Written by `cargo run --example look_map -- <content> spots` for play.sh: where, x, z (voxels),
+# heading (degrees from +z toward +x), and what one finds.
+start	-577	-144	-14	the gravel road nearest to the world's start, in calm farmland. The next place ahead: a village, 390 m by road, 390 m straight.
+town	-1837	2568	118	a town 150 m ahead on the asphalt road, 2 road(s) meeting at it. The next place the other way: a crossroads, 350 m by road, 340 m straight.
+village	-692	316	-14	a village 150 m ahead on the gravel road, 3 road(s) meeting at it. The next place the other way: a crossroads, 770 m by road, 770 m straight.
+farm	1908	-1083	-56	a farm 150 m ahead on the asphalt road, 3 road(s) meeting at it. The next place the other way: a farm, 830 m by road, 820 m straight.
+crossroads	-394	-878	166	a crossroads 150 m ahead on the gravel road, 3 road(s) meeting at it. The next place the other way: a village, 760 m by road, 760 m straight.
+tunnel	-477	4204	46	the mouth of a tunnel about 30 m long, 40 m ahead on the asphalt road. The next place ahead: a crossroads, 150 m by road, 150 m straight.
+cut	-2532	-2785	-38	the deepest cut near the start, about 9 m, 60 m ahead on the asphalt road. The next place ahead: a village, 1.2 km by road, 1.2 km straight.
+asphalt	1748	-721	37	asphalt road through farmland. The next place ahead: a farm, 1.0 km by road, 1.0 km straight.
+gravel	-577	-144	-14	gravel road through farmland. The next place ahead: a village, 390 m by road, 390 m straight.
+dirt	147	-1106	82	dirt road through farmland. The next place ahead: a farm, 770 m by road, 770 m straight.
+crags	-4586	-6929	126	crags, on the dirt road. The next place ahead: a crossroads, 600 m by road, 590 m straight.
+gullies	-799	-9269	32	gullies, on the asphalt road. The next place ahead: a town, 240 m by road, 230 m straight.
+mountains	-5237	-5118	-44	mountains, on the dirt road. The next place ahead: a farm, 240 m by road, 230 m straight.
+hills	-1299	2805	32	hills, on the asphalt road. The next place ahead: a crossroads, 1.0 km by road, 1.0 km straight.
