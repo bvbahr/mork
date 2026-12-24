@@ -9,6 +9,7 @@ export function lookMap(walk_speed: number) {
     'time.json': { day: { start_hour: 10 } },
     'actors.json': { kinds: { [`${ids.body}:player`]: { habitus: { walk_speed } } } },
     'server.json': { idle_timeout_ms: 20_000 },
-    'client.json': { world: { actors: 0 } },
+    // Meshing the surroundings of a map world outlasts the usual join's limit on a slow host.
+    'client.json': { visit: { timeout_ms: 240_000 }, world: { actors: 0 } },
   });
 }
