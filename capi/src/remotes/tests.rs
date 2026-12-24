@@ -14,7 +14,7 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
-use mork_core::movement::{MAX_PITCH, MorkMovementMode, pitch_radians};
+use mork_core::movement::{Collider, MAX_PITCH, MorkMovementMode, SKIN, pitch_radians};
 use mork_core::protocol::{ActorsHeader, Departure, LastBuild, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -111,16 +111,16 @@ impl Ladders for Voxels {
 /// A snapshot as the client takes it: the own actor of its frame, and the others as a told set of it alone, every one
 /// told at its tick.
 fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes: &[u8]) -> Option<ActorState> {
-    receive_in(remotes, rigs, table, bytes, None)
+    receive_in(remotes, rigs, table, bytes, None::<&Voxels>)
 }
 
-/// As `receive`, a climber's ladder read from `voxels` where they are given.
-fn receive_in(
+/// As `receive`, the world about the actors read from `voxels` where they are given.
+fn receive_in<S: Solids + Ladders>(
     remotes: &mut Remotes,
     rigs: &Rigs<'_>,
     table: &mut Table<'_>,
     bytes: &[u8],
-    voxels: Option<&Voxels>,
+    voxels: Option<&S>,
 ) -> Option<ActorState> {
     let (header, records) = actors_in(bytes).expect("valid snapshot");
     let actors = records.actors();
@@ -138,7 +138,19 @@ fn receive_in(
 
 fn advance(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f32) {
     // Match Actors::pump with no first-person eye, including its order.
-    remotes.advance(table, dt, false);
+    remotes.advance(table, dt, false, None::<&Voxels>);
+    table.pump(rigs, dt, CAMERA, None).expect("pump");
+}
+
+/// As `advance`, the world of `ground` held.
+fn advance_over<S: Solids + Ladders>(
+    remotes: &mut Remotes,
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    dt: f32,
+    ground: &S,
+) {
+    remotes.advance(table, dt, false, Some(ground));
     table.pump(rigs, dt, CAMERA, None).expect("pump");
 }
 
@@ -383,7 +395,7 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         let eye =
             MorkFirstPersonEye { position: CAMERA.moved([0.0, 1.708, 0.0]).expect("a step"), yaw: 0.3, pitch: -0.4 };
         let from_its_eyes = |remotes: &mut Remotes, table: &mut Table<'_>, dt: f32| {
-            remotes.advance(table, dt, true);
+            remotes.advance(table, dt, true, None::<&Voxels>);
             let first_person = remotes.own().map(|actor| FirstPerson { actor, eye });
             table.pump(rigs, dt, CAMERA, first_person).expect("pump");
         };
@@ -826,7 +838,8 @@ impl<'a> Trace<'a> {
         let remotes = &mut self.remotes;
         self.told.drain_retired(|id| remotes.retire(table, id));
         let (newest, told) = self.told.told();
-        remotes.follow(rigs, table, told, newest, OWN, None::<&Voxels>);
+        // A world of air is held, so that the reads of it are under the allocation test too.
+        remotes.follow(rigs, table, told, newest, OWN, Some(&Voxels { ladders: Vec::new(), held: true }));
     }
 
     fn drawn(&self) -> Vec<u16> {
@@ -1086,18 +1099,27 @@ fn drawing_the_told_set_through_arrivals_expiries_retirements_and_departures_all
 
     with_trace(|rigs, table, trace, kind| {
         let own = at(OWN, 0, kind, 0.0);
+        // Falling, so that `fallen` is carried through the ground each frame and as a word is heard.
+        let hunter = |x| {
+            let mut actor = at(5, 7, kind, x);
+            actor.state.velocity = [0.0, -6.0, 0.0];
+            actor
+        };
+        let air = Voxels { ladders: Vec::new(), held: true };
         let (allocations, live) = (thread_allocations(), thread_live_bytes());
         for round in 0..4u8 {
             let base = u64::from(round) * 200;
             // A hunter arrives, is silent to its expiry, comes round again past its horizon with the same incarnation,
-            // and a departure takes it.
-            trace.part(rigs, table, base + 1, (0, 0), &[own, at(5, 7, kind, 1.0)], &[]);
+            // is put far off, and a departure takes it.
+            trace.part(rigs, table, base + 1, (0, 0), &[own, hunter(1.0)], &[]);
             for tick in base + 2..base + 60 {
                 trace.part(rigs, table, tick, (0, 0), &[own], &[]);
             }
-            trace.part(rigs, table, base + 100, (0, 0), &[own, at(5, 7, kind, 2.0)], &[]);
-            trace.part(rigs, table, base + 101, (0, 0), &[own], &[Departure { slot: 5, tick: base + 101 }]);
-            advance(&mut trace.remotes, rigs, table, 0.05);
+            trace.part(rigs, table, base + 100, (0, 0), &[own, hunter(2.0)], &[]);
+            advance_over(&mut trace.remotes, rigs, table, 0.25, &air);
+            trace.part(rigs, table, base + 101, (0, 0), &[own, hunter(40.0)], &[]);
+            trace.part(rigs, table, base + 102, (0, 0), &[own], &[Departure { slot: 5, tick: base + 102 }]);
+            advance_over(&mut trace.remotes, rigs, table, 0.05, &air);
         }
         assert_eq!(thread_allocations(), allocations, "no word, expiry, retirement or departure allocates");
         assert_eq!(thread_live_bytes(), live, "and none grows the heap");
@@ -1194,7 +1216,7 @@ fn the_own_body_turns_to_a_predicted_capture_before_the_server_tells_of_it() {
             let mut remotes = eased(TICK_HZ);
             let frame = |remotes: &mut Remotes, table: &mut Table<'_>| {
                 let dt = 0.05;
-                remotes.advance(table, dt, seen_from_its_eyes);
+                remotes.advance(table, dt, seen_from_its_eyes, None::<&Voxels>);
                 let first_person = remotes.own().filter(|_| seen_from_its_eyes).map(|actor| FirstPerson { actor, eye });
                 table.pump(rigs, dt, CAMERA, first_person).expect("pump");
             };
@@ -1244,7 +1266,7 @@ fn a_relocated_climber_faces_as_it_is_put_not_turning_from_its_old_wall() {
             |ladder| ActorState { mode: MorkMovementMode::Climb, ladder: Some(ladder), grounded: false, ..state };
         let mut remotes = eased(TICK_HZ);
         let frame = |remotes: &mut Remotes, table: &mut Table<'_>| {
-            remotes.advance(table, 0.05, false);
+            remotes.advance(table, 0.05, false, None::<&Voxels>);
             table.pump(rigs, 0.05, CAMERA, None).expect("pump");
         };
         receive(&mut remotes, rigs, table, &snapshot(1, &[own]));
@@ -1477,4 +1499,383 @@ fn an_aged_word_is_judged_and_placed_where_easing_would_take_the_body() {
         let goal = flying.state.position.moved([2.0, 0.0, 0.0]).expect("near");
         assert_eq!(table.position_of(handle), Ok(goal), "placed where easing would take it");
     });
+}
+
+/// Boxes of solid ground in `CAMERA`'s chunk, each the metres it spans across and up, the same all along z. No
+/// ladders.
+struct Ground(Vec<[[f32; 2]; 2]>);
+
+impl Solids for Ground {
+    fn solid(&self, [x, y, _]: [i32; 3]) -> bool {
+        let base = MorkPosition { offset: [0.0; 3], ..CAMERA }.voxel();
+        #[allow(clippy::cast_precision_loss)] // voxels a few chunks off
+        let middle = |voxel: i32, base: i32| (voxel - base) as f32 * VOXEL_METRES + VOXEL_METRES / 2.0;
+        let (x, y) = (middle(x, base[0]), middle(y, base[1]));
+        self.0.iter().any(|[across, up]| (across[0]..across[1]).contains(&x) && (up[0]..up[1]).contains(&y))
+    }
+}
+
+impl Ladders for Ground {
+    fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+        None
+    }
+}
+
+const ALL_ALONG: [f32; 2] = [f32::MIN, f32::MAX];
+
+/// Everything under `top`.
+const fn below(top: f32) -> [[f32; 2]; 2] {
+    [ALL_ALONG, [f32::MIN, top]]
+}
+
+/// The height of the floor most falls are over, and how far across the chunk the ground changes.
+const NEAR_TOP: f32 = 10.0 * VOXEL_METRES;
+const EDGE_X: f32 = 6.0;
+
+/// A floor at `NEAR_TOP` short of `EDGE_X`, and one `step` voxels above it from there on.
+fn floors(step: i32) -> Ground {
+    let far = NEAR_TOP + metres_up(step);
+    Ground(vec![[[f32::MIN, EDGE_X], [f32::MIN, NEAR_TOP]], [[EDGE_X, f32::MAX], [f32::MIN, far]]])
+}
+
+/// Ground that is all `layers` high.
+fn flat(layers: i32) -> Ground {
+    Ground(vec![below(metres_up(layers))])
+}
+
+/// The layers of voxels whose tops lie at or under `height`.
+fn layers_under(height: f32) -> i32 {
+    #[allow(clippy::cast_possible_truncation)] // a few metres
+    let layers = (height / VOXEL_METRES).floor() as i32;
+    layers
+}
+
+fn metres_up(layers: i32) -> f32 {
+    #[allow(clippy::cast_precision_loss)] // a few layers
+    let layers = layers as f32;
+    layers * VOXEL_METRES
+}
+
+/// An actor on nothing, `x` metres across `CAMERA`'s chunk and `y` up from its floor, moving at `velocity`.
+fn falling(kind: u8, x: f32, y: f32, velocity: [f32; 3]) -> ActorWire {
+    let corner = MorkPosition { offset: [0.0, 0.0, CAMERA.offset[2]], ..CAMERA };
+    let position = corner.moved([x, y, 0.0]).expect("near");
+    let state = ActorState { position, velocity, ..ActorState::default() };
+    ActorWire { id: 1, incarnation: 1, kind, state, ..ActorWire::default() }
+}
+
+/// As `falling`, standing there.
+fn standing(kind: u8, x: f32, y: f32) -> ActorWire {
+    let mut actor = falling(kind, x, y, [0.0; 3]);
+    actor.state.grounded = true;
+    actor
+}
+
+/// How high over the floor of `CAMERA`'s chunk `position` is.
+fn height(position: MorkPosition) -> f32 {
+    CAMERA.to(&position)[1]
+}
+
+/// One actor heard alike by a client that holds the ground and by one that holds none, and drawn frame by frame by
+/// both: the ground moves the height drawn and nothing else, which `drawn` checks.
+struct Pair<'p, 'r, 'a, 'b> {
+    rigs: &'p Rigs<'r>,
+    held: &'p mut Table<'a>,
+    none: &'p mut Table<'b>,
+    over: Remotes<'static>,
+    free: Remotes<'static>,
+}
+
+impl Pair<'_, '_, '_, '_> {
+    fn hear(&mut self, ground: &Ground, tick: u64, actor: ActorWire) {
+        receive_in(&mut self.over, self.rigs, self.held, &snapshot(tick, &[actor]), Some(ground));
+        receive(&mut self.free, self.rigs, self.none, &snapshot(tick, &[actor]));
+    }
+
+    /// The told set following `wire`, `silent` ticks old at `newest`.
+    fn follow(&mut self, ground: &Ground, wire: ActorWire, silent: u64, newest: u64) {
+        let told = [ToldActor { wire, silent }];
+        self.over.follow(self.rigs, self.held, &told, newest, OWN, Some(ground));
+        self.free.follow(self.rigs, self.none, &told, newest, OWN, None::<&Ground>);
+    }
+
+    fn frame(&mut self, ground: &Ground, dt: f32) -> MorkPosition {
+        advance_over(&mut self.over, self.rigs, self.held, dt, ground);
+        advance(&mut self.free, self.rigs, self.none, dt);
+        self.drawn()
+    }
+
+    /// Where the client without the ground draws it.
+    fn as_free(&self) -> MorkPosition {
+        self.none.position_of(entry(&self.free, 1).handle).expect("drawn")
+    }
+
+    #[track_caller]
+    fn drawn(&self) -> MorkPosition {
+        let drawn = self.held.position_of(entry(&self.over, 1).handle).expect("drawn");
+        let flat = |p: MorkPosition| (p.chunk[0], p.chunk[2], p.offset[0].to_bits(), p.offset[2].to_bits());
+        assert_eq!(flat(drawn), flat(self.as_free()), "the ground moved it sideways");
+        drawn
+    }
+}
+
+/// The easing and the tick rate the game ships.
+const SHIPPED_EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200, snap_m: 3 };
+const SHIPPED_TICK_HZ: u32 = 30;
+
+fn with_pair(easing: MorkRemoteEasing, tick_hz: u32, run: impl FnOnce(&mut Pair<'_, '_, '_, '_>, &MorkHabitus, u8)) {
+    with_tables(|rigs, held, none, kind| {
+        let (over, free) = (eased_with(easing, tick_hz), eased_with(easing, tick_hz));
+        let habitus = *over.habitus.of(kind).expect("the player's habitus");
+        run(&mut Pair { rigs, held, none, over, free }, &habitus, kind);
+    });
+}
+
+/// Whether the box of an actor of `habitus` at `drawn` is in the ground of `ground`.
+#[track_caller]
+fn assert_clear(habitus: &MorkHabitus, drawn: MorkPosition, ground: &Ground, frame: u32) {
+    let inside = Collider::of(habitus, drawn.chunk, ground).overlaps(drawn.offset);
+    assert!(!inside, "frame {frame}: drawn in the ground, at {} up", height(drawn));
+}
+
+#[track_caller]
+fn assert_rests_at(drawn: MorkPosition, top: f32) {
+    let rest = height(drawn);
+    assert!((rest - top).abs() < 0.01, "at rest at {rest}, not at {top}");
+}
+
+/// Tells a fall of a player from `from` of its radius at `velocity`, then nothing for the frames `frames` long: its body
+/// is never drawn in the ground nor rises, and ends at rest on a floor whose top is `top`.
+#[track_caller]
+fn comes_to_rest(
+    (easing, tick_hz): (MorkRemoteEasing, u32),
+    ground: &Ground,
+    from: impl Fn(f32) -> [f32; 2],
+    velocity: [f32; 3],
+    frames: impl IntoIterator<Item = f32>,
+    top: f32,
+) {
+    with_pair(easing, tick_hz, |pair, habitus, kind| {
+        let [x, y] = from(habitus.radius);
+        pair.hear(ground, 1, falling(kind, x, y, velocity));
+        let mut last = pair.drawn();
+        for (frame, dt) in (1..).zip(frames) {
+            let drawn = pair.frame(ground, dt);
+            assert_clear(habitus, drawn, ground, frame);
+            // The core puts a box nearer a face than a skin back a skin from it: no more of a rise than that.
+            assert!(height(drawn) <= height(last) + SKIN + 1e-4, "frame {frame}: rose to {}", height(drawn));
+            last = drawn;
+        }
+        assert_rests_at(last, top);
+    });
+}
+
+const SECOND: [f32; 60] = [1.0 / 60.0; 60];
+
+#[test]
+fn a_fall_told_just_above_a_floor_comes_to_rest_on_it() {
+    let from = |_| [5.0, NEAR_TOP + 0.1];
+    comes_to_rest((EASING, TICK_HZ), &floors(0), from, [0.0, -6.0, 0.0], SECOND, NEAR_TOP);
+}
+
+/// The carry ends half a metre above the floor, and the table's pump takes the body on past it.
+#[test]
+fn a_fall_told_higher_than_its_carry_reaches_still_comes_to_rest_on_the_floor() {
+    let from = |_| [5.0, NEAR_TOP + 1.7];
+    comes_to_rest((EASING, TICK_HZ), &floors(0), from, [0.0, -6.0, 0.0], SECOND, NEAR_TOP);
+}
+
+/// A chunk is 8 m: its floor is where a height rounds into another chunk's numbers.
+#[test]
+fn a_fall_onto_a_floor_at_a_chunk_s_border_comes_to_rest_on_it() {
+    let ground = flat(16);
+    comes_to_rest((EASING, TICK_HZ), &ground, |_| [5.0, 8.1], [0.0, -6.0, 0.0], SECOND, 8.0);
+    comes_to_rest((EASING, TICK_HZ), &flat(0), |_| [5.0, 8.5], [0.0, -30.0, 0.0], SECOND, 0.0);
+}
+
+/// A fall told below the top of a higher floor is on its way under it: the floor's face holds it off.
+#[test]
+fn a_fall_told_below_a_higher_floor_s_top_comes_to_rest_on_the_lower_one() {
+    with_pair(EASING, TICK_HZ, |pair, habitus, kind| {
+        let ground = floors(1);
+        pair.hear(&ground, 1, falling(kind, EDGE_X - habitus.radius - 0.1, NEAR_TOP + 0.3, [4.0, -4.0, 0.0]));
+        for _ in SECOND {
+            pair.frame(&ground, 1.0 / 60.0);
+        }
+        assert_rests_at(pair.drawn(), NEAR_TOP);
+    });
+}
+
+/// Four centimetres above a ledge and ten short of clearing it, a body falls while it has not come far enough
+/// across: it lands on the ledge, and goes on from there to the floor below.
+#[test]
+fn a_fall_a_hair_short_of_clearing_a_ledge_does_not_cut_its_corner() {
+    let from = |radius| [EDGE_X + radius - 0.1, NEAR_TOP + 0.04];
+    let below = NEAR_TOP - 2.0 * VOXEL_METRES;
+    comes_to_rest((SHIPPED_EASING, SHIPPED_TICK_HZ), &floors(-2), from, [4.0, -6.0, 0.0], SECOND, below);
+}
+
+/// A body drawn on a platform its actor has already fallen past goes down through it.
+#[test]
+fn a_platform_the_actor_has_passed_does_not_keep_its_body() {
+    with_pair(SHIPPED_EASING, SHIPPED_TICK_HZ, |pair, _, kind| {
+        let ground = Ground(vec![below(0.0), [[f32::MIN, 4.0], [9.5, 10.0]]]);
+        pair.hear(&ground, 1, standing(kind, 4.29, 10.001));
+        for _ in 0..42 {
+            pair.frame(&ground, 1.0 / 60.0);
+        }
+        pair.hear(&ground, 22, falling(kind, 4.281, 3.841, [0.0, -16.8, 0.0]));
+        for _ in SECOND {
+            pair.frame(&ground, 1.0 / 60.0);
+        }
+        assert_rests_at(pair.drawn(), 0.0);
+    });
+}
+
+/// A jump onto a block, told before it and then over it.
+#[test]
+fn a_jump_onto_a_block_rises_onto_it_and_rests_there() {
+    with_pair(SHIPPED_EASING, SHIPPED_TICK_HZ, |pair, _, kind| {
+        let ground = Ground(vec![below(0.0), [[6.0, f32::MAX], [0.0, 0.5]]]);
+        pair.hear(&ground, 1, standing(kind, 5.0, 0.001));
+        for _ in 0..30 {
+            pair.frame(&ground, 1.0 / 60.0);
+        }
+        pair.hear(&ground, 16, falling(kind, 6.4, 0.801, [5.0, -4.0, 0.0]));
+        let mut last = pair.drawn();
+        for _ in SECOND {
+            let drawn = pair.frame(&ground, 1.0 / 60.0);
+            assert!(height(drawn) >= height(last) - 1e-4, "dropped to {}", height(drawn));
+            last = drawn;
+        }
+        assert_rests_at(last, 0.5);
+    });
+}
+
+/// The easing takes the body into a wall its actor falls beside: it goes down at the actor's pace, not held by it.
+#[test]
+fn a_body_eased_into_a_thick_wall_goes_on_down_with_its_actor() {
+    with_pair(SHIPPED_EASING, SHIPPED_TICK_HZ, |pair, habitus, kind| {
+        let ground = Ground(vec![below(0.0), [[4.0, 6.0], [0.0, 10.0]]]);
+        pair.hear(&ground, 1, falling(kind, 4.0 - habitus.radius - 0.01, 5.1, [5.0, -6.0, 0.0]));
+        let mut last = pair.drawn();
+        for _ in SECOND {
+            let drawn = pair.frame(&ground, 1.0 / 60.0);
+            assert!(height(drawn) <= height(last) + SKIN + 1e-4, "rose to {}", height(drawn));
+            last = drawn;
+        }
+        // The carry of 250 ms and the pump's run of a twelfth of a second after it, at 6 m/s.
+        assert!((height(last) - 3.1).abs() < 0.05, "at {}", height(last));
+    });
+}
+
+/// One frame of a quarter second, then short ones: the body is in the ground at the end of none, and does not rise
+/// back to the floor it came down to.
+#[test]
+fn a_long_frame_draws_no_falling_body_in_the_ground() {
+    let shipped = (SHIPPED_EASING, SHIPPED_TICK_HZ);
+    let frames = || std::iter::once(0.25).chain(SECOND);
+    let from = |radius| [EDGE_X + radius - 1.0, NEAR_TOP + 0.1];
+    comes_to_rest(shipped, &floors(0), from, [0.0, -6.0, 0.0], frames(), NEAR_TOP);
+    let from = |radius| [EDGE_X + radius - 0.1, NEAR_TOP + 0.04];
+    comes_to_rest(shipped, &floors(-2), from, [4.0, -6.0, 0.0], frames(), NEAR_TOP - 2.0 * VOXEL_METRES);
+}
+
+/// A jumper still drawn on the floor when its next word has it on the way down: its body waits for the fall to come to
+/// it, and is not taken down through the floor meanwhile.
+#[test]
+fn a_body_below_its_falling_word_is_not_taken_through_the_floor() {
+    with_pair(SHIPPED_EASING, SHIPPED_TICK_HZ, |pair, habitus, kind| {
+        let ground = flat(0);
+        pair.hear(&ground, 1, standing(kind, 5.0, 0.001));
+        for _ in 0..36 {
+            pair.frame(&ground, 1.0 / 60.0);
+        }
+        pair.hear(&ground, 19, falling(kind, 5.0, 0.241, [0.0, -6.4, 0.0]));
+        let mut last = pair.drawn();
+        for (frame, dt) in (1..).zip(SECOND) {
+            let drawn = pair.frame(&ground, dt);
+            assert_clear(habitus, drawn, &ground, frame);
+            assert!(height(drawn) >= height(last) - 1e-4, "frame {frame}: dropped to {}", height(drawn));
+            last = drawn;
+        }
+        assert_rests_at(last, 0.0);
+    });
+}
+
+/// A block placed under a body already falling bears it, with no further word.
+#[test]
+fn a_block_placed_under_a_falling_body_bears_it() {
+    with_pair(EASING, TICK_HZ, |pair, habitus, kind| {
+        let deep = flat(0);
+        pair.hear(&deep, 1, falling(kind, 5.0, NEAR_TOP + 3.0, [0.0, -6.0, 0.0]));
+        for _ in 0..3 {
+            pair.frame(&deep, 1.0 / 60.0);
+        }
+        let under = layers_under(height(pair.drawn()) - 0.3);
+        let placed = flat(under);
+        for frame in 1..=60 {
+            let drawn = pair.frame(&placed, 1.0 / 60.0);
+            assert_clear(habitus, drawn, &placed, frame);
+        }
+        assert_rests_at(pair.drawn(), metres_up(under));
+    });
+}
+
+/// A block placed into a falling body lets it no deeper than the voxel layer its feet are in, and the next word of
+/// it standing on the block draws it there.
+#[test]
+fn a_body_a_block_is_placed_into_sinks_no_deeper_and_a_grounded_word_frees_it() {
+    with_pair(EASING, TICK_HZ, |pair, habitus, kind| {
+        let deep = flat(0);
+        pair.hear(&deep, 1, falling(kind, 5.0, NEAR_TOP + 3.0, [0.0, -6.0, 0.0]));
+        for _ in 0..3 {
+            pair.frame(&deep, 1.0 / 60.0);
+        }
+        let feet = layers_under(height(pair.drawn()));
+        let placed = flat(feet + 1);
+        for frame in 1..=30 {
+            let y = height(pair.frame(&placed, 1.0 / 60.0));
+            assert!(y >= metres_up(feet), "frame {frame}: at {y}, in a layer it was not in");
+        }
+        let top = metres_up(feet + 1);
+        pair.hear(&placed, 30, standing(kind, 5.0, top + 0.001));
+        for _ in SECOND {
+            pair.frame(&placed, 1.0 / 60.0);
+        }
+        assert_clear(habitus, pair.drawn(), &placed, 0);
+        assert_rests_at(pair.drawn(), top);
+    });
+}
+
+/// A word that ends a silence puts a falling body far off at once, where its age carries it, and not in the ground
+/// there.
+#[test]
+fn a_falling_body_put_far_off_at_once_is_not_put_in_the_ground() {
+    with_pair(EASING, TICK_HZ, |pair, habitus, kind| {
+        let ground = floors(0);
+        pair.hear(&ground, 1, standing(kind, 1.0, NEAR_TOP + 0.001));
+        pair.follow(&ground, falling(kind, 5.0, NEAR_TOP + 0.1, [0.0, -6.0, 0.0]), 5, 65);
+        let put = pair.drawn();
+        assert!((put.offset[0] - 5.0).abs() < 0.01, "put at once: {}", put.offset[0]);
+        assert_clear(habitus, put, &ground, 0);
+        assert_rests_at(put, NEAR_TOP);
+    });
+}
+
+#[test]
+fn a_walker_a_climber_and_a_flier_are_drawn_as_with_no_world() {
+    for mode in [MorkMovementMode::Walk, MorkMovementMode::Climb, MorkMovementMode::Fly] {
+        with_pair(EASING, TICK_HZ, |pair, _, kind| {
+            let ground = floors(-1);
+            let mut actor = falling(kind, EDGE_X - 0.1, NEAR_TOP + 0.1, [4.0, -6.0, 0.0]);
+            actor.state.mode = mode;
+            actor.state.grounded = mode == MorkMovementMode::Walk;
+            pair.hear(&ground, 1, actor);
+            for _ in 0..30 {
+                let drawn = pair.frame(&ground, 1.0 / 60.0);
+                assert_eq!(drawn, pair.as_free(), "{mode:?}");
+            }
+        });
+    }
 }

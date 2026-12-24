@@ -3,7 +3,10 @@
 //! words the actor carries on at the velocity it was last told, and every frame it is eased toward
 //! where that puts it, so that a step of the server is never seen as a jump. Its last build is
 //! anchored alike: each word says how many ticks ago it took effect, and the table plays it on from
-//! there by frame time until the next word.
+//! there by frame time until the next word. One told in the air on foot takes its height from where its word, carried
+//! through the ground the client holds, has it (`carry_fallen`), or a word told just above the ground would draw it
+//! under it until the next. Only that place is moved against the ground, and never the body: the body is where the
+//! easing has it, which says nothing about where the actor could go.
 //!
 //! The player's own actor is told alike, but for two things. Its build plays from its first
 //! judgement (`start_own_action`), so the server's word on it is not heard, which would play it
@@ -40,7 +43,7 @@ use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
-use mork_core::movement::{ActorState, Ladders, Solids, heading_radians, ladder_seen};
+use mork_core::movement::{ActorState, Collider, Ladders, MorkMovementMode, Solids, heading_radians, ladder_seen};
 use mork_core::protocol::{ActorWire, ActorsHeader, LastBuild};
 use mork_core::told::floor_interval;
 use mork_core::world::block::Facing;
@@ -109,6 +112,35 @@ impl StepLag {
 /// fraction of a millimetre (`protocol::OFFSET_STEPS_PER_METRE`), not a distance of the game's.
 const MOVE_ROUNDING_METRES: f32 = 1e-3;
 
+/// Whether an actor told as `state` is in the air on foot, whose height alone the ground has a say in.
+fn airborne(state: &ActorState) -> bool {
+    state.mode == MorkMovementMode::Walk && !state.grounded
+}
+
+/// Carries `remote.fallen` on by `dt` seconds at the velocity last told, through the world `terrain` holds as the core
+/// moves a step, for no longer than `limit` seconds from the word.
+fn carry_fallen<S: Solids + Ladders>(remote: &mut Remote, habitus: &MorkHabitus, dt: f32, limit: f32, terrain: &S) {
+    let step = dt.min(limit - remote.fallen_seconds).max(0.0);
+    remote.fallen_seconds += step;
+    let [x, y, z] = remote.told.velocity.map(|speed| speed * step);
+    let from = remote.fallen;
+    let collider = Collider::of(habitus, from.chunk, terrain);
+    let mut offset = from.offset;
+    collider.slide(&mut offset, 0, x);
+    collider.slide(&mut offset, 2, z);
+    collider.fall(&mut offset, y);
+    let to = MorkPosition { chunk: from.chunk, offset: collider.carried(offset) };
+    remote.fallen = to.moved([0.0; 3]).unwrap_or(from);
+}
+
+/// `body`, at `above` metres over the height of `of`: its place across is kept to the bit.
+fn at_height(body: MorkPosition, of: MorkPosition, above: f32) -> MorkPosition {
+    let Some(MorkPosition { chunk: [_, chunk, _], offset: [_, offset, _] }) = of.moved([0.0, above, 0.0]) else {
+        return body;
+    };
+    MorkPosition { chunk: [body.chunk[0], chunk, body.chunk[2]], offset: [body.offset[0], offset, body.offset[2]] }
+}
+
 /// Where easing takes the body of an actor last told as `state`, `age` seconds ago: there, carried on at its velocity
 /// for no longer than `carry_seconds`. `None` past the world's numbers.
 fn goal(state: &ActorState, age: f32, carry_seconds: f32) -> Option<MorkPosition> {
@@ -146,6 +178,10 @@ struct Remote {
     told_tick: u64,
     /// Seconds since `told`.
     age: f32,
+    /// Where `told` has been carried to through the ground, for one told in the air on foot.
+    fallen: MorkPosition,
+    /// Seconds of `told` that `fallen` has been carried.
+    fallen_seconds: f32,
     /// The round of `follow` that last found it in the told set.
     followed: u64,
     /// Whether it is the player's own.
@@ -307,7 +343,8 @@ impl<'a> Remotes<'a> {
     /// Draws the others as the told set `told` says, as of its `newest` tick: each actor in it, by the word of its
     /// tick; none that is not, which the server's silence or its departure has let go. The player's own is the frame's,
     /// and stays. An actor's word that is no newer than the one it is drawn by changes nothing. A climber's ladder is
-    /// read from `terrain` as its word is heard, where a world is held.
+    /// read from `terrain` as its word is heard, where a world is held, a falling actor's word is carried through it by
+    /// the word's age, and a falling body put somewhere at once is put at the height that has it.
     pub fn follow<S: Solids + Ladders>(
         &mut self,
         rigs: &Rigs<'_>,
@@ -319,6 +356,7 @@ impl<'a> Remotes<'a> {
     ) {
         self.round += 1;
         let tick_seconds = self.tick_seconds;
+        let limit = self.fall_limit();
         for actor in told.iter().filter(|actor| actor.wire.id != own) {
             let wire = &actor.wire;
             let tick = newest - actor.silent;
@@ -328,10 +366,23 @@ impl<'a> Remotes<'a> {
                 // Ticks silent, a few dozen at most.
                 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
                 let age = (actor.silent as f64 * tick_seconds) as f32;
-                let habitus = self.habitus.of(wire.kind);
-                let ladder =
-                    terrain.zip(habitus).and_then(|(terrain, habitus)| ladder_seen(habitus, &wire.state, terrain));
-                self.tell(rigs, table, wire, tick, Word::Other { age, ladder });
+                let habitus = self.habitus.of(wire.kind).copied();
+                let seen = terrain.zip(habitus.as_ref());
+                let ladder = seen.and_then(|(terrain, habitus)| ladder_seen(habitus, &wire.state, terrain));
+                let put = self.tell(rigs, table, wire, tick, Word::Other { age, ladder });
+                let mut fallen = None;
+                if let Some((terrain, habitus)) = seen
+                    && airborne(&wire.state)
+                    && let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id))
+                {
+                    carry_fallen(remote, habitus, age, limit, terrain);
+                    fallen = Some(remote.fallen);
+                }
+                if let Some((handle, goal)) = put {
+                    let goal = fallen.map_or(goal, |fallen| at_height(goal, fallen, 0.0));
+                    // The handle is the table's own, and the position comes of the wire's finite numbers.
+                    let _ = table.place(handle, goal);
+                }
             }
             if let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id)) {
                 remote.followed = self.round;
@@ -472,6 +523,8 @@ impl<'a> Remotes<'a> {
             told,
             told_tick: tick,
             age: 0.0,
+            fallen: wire.state.position,
+            fallen_seconds: 0.0,
             followed: 0,
             own: false,
             step,
@@ -483,9 +536,17 @@ impl<'a> Remotes<'a> {
         Some(at)
     }
 
-    /// What `wire` tells of its actor, as of `tick`, in the `word` of whose it is.
-    fn tell(&mut self, rigs: &Rigs<'_>, table: &mut Table<'_>, wire: &ActorWire, tick: u64, word: Word) {
-        let Some(at) = self.entry_for(rigs, table, wire, tick) else { return };
+    /// What `wire` tells of its actor, as of `tick`, in the `word` of whose it is. Returns the body of another's
+    /// actor and where the word puts it at once, if it does, for the caller to put there.
+    fn tell(
+        &mut self,
+        rigs: &Rigs<'_>,
+        table: &mut Table<'_>,
+        wire: &ActorWire,
+        tick: u64,
+        word: Word,
+    ) -> Option<(MorkActorHandle, MorkPosition)> {
+        let at = self.entry_for(rigs, table, wire, tick)?;
         let (tick_seconds, step_seconds) = (self.tick_seconds, self.easing.step_seconds);
         let remote = self.entries[at].as_mut().expect("`entry_for` made the entry");
         // Server ticks between this actor's own last word and this one, not the age of either's arrival: an actor
@@ -502,6 +563,7 @@ impl<'a> Remotes<'a> {
                 age
             }
         };
+        let mut put = None;
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
@@ -520,8 +582,7 @@ impl<'a> Remotes<'a> {
                         .position_of(remote.handle)
                         .is_ok_and(|drawn| metres_between(&drawn, &goal) > self.easing.snap_metres);
                 if far || teleported(habitus, &from, &wire.state, seconds, elapsed.max(1)) {
-                    // The handle is the table's own, and the position comes of the wire's finite numbers.
-                    let _ = table.place(remote.handle, goal);
+                    put = Some((remote.handle, goal));
                 }
             }
             (None, _) => remote.step = StepLag::default(),
@@ -531,10 +592,12 @@ impl<'a> Remotes<'a> {
         remote.own = own;
         remote.chasing = wire.chasing;
         remote.age = age;
+        remote.fallen = wire.state.position;
+        remote.fallen_seconds = 0.0;
         // The handle is the table's own and the numbers are finite: the wire decoded them.
         let _ = table.set_motion(remote.handle, remote.motion());
         if own {
-            return;
+            return put;
         }
         // A build whose age saturated is long past, and plays nothing; the word's own age is on it.
         let action = wire.last_build.and_then(|last: LastBuild| {
@@ -542,6 +605,7 @@ impl<'a> Remotes<'a> {
         });
         let _ = table.set_action(remote.handle, action);
         let _ = table.set_wielded(remote.handle, wire.wielded);
+        put
     }
 
     /// Each actor drawn is drawn by the light its body stands in, as `light_of` gives it for an actor's id and
@@ -555,13 +619,27 @@ impl<'a> Remotes<'a> {
         }
     }
 
+    /// How long after its word a falling actor is carried through the ground: as far as the drawing of one in no
+    /// world ends up, its carry and then the run of the table's pump while the easing holds it back.
+    fn fall_limit(&self) -> f32 {
+        self.easing.carry_seconds + 1.0 / self.easing.blend_per_second
+    }
+
     /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds; the player's
     /// own, when it is seen `from_its_eyes`, goes where the server last said, lagging below it by its step lag, as the
-    /// eye does over it this frame, and the lag then falls by `dt`.
-    pub fn advance(&mut self, table: &mut Table<'_>, dt: f32, from_its_eyes: bool) {
+    /// eye does over it this frame, and the lag then falls by `dt`. Where the world `terrain` is held, the height of
+    /// another falling closes on where its word has it through that world, as that moves this frame.
+    pub fn advance<S: Solids + Ladders>(
+        &mut self,
+        table: &mut Table<'_>,
+        dt: f32,
+        from_its_eyes: bool,
+        terrain: Option<&S>,
+    ) {
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         let carry_seconds = self.easing.carry_seconds;
-        for remote in self.made_mut() {
+        let limit = self.fall_limit();
+        for remote in self.entries[..self.reach].iter_mut().flatten() {
             remote.age = (remote.age + dt).min(carry_seconds);
             if remote.own && from_its_eyes {
                 // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
@@ -579,6 +657,20 @@ impl<'a> Remotes<'a> {
             let gap = here.to(&goal);
             // A gap past the world's numbers cannot be eased: the actor goes there. A teleport was placed when heard.
             let next = here.moved(gap.map(|metres| metres * ease)).unwrap_or(goal);
+            let next = match terrain.zip(self.habitus.of(remote.kind)) {
+                Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
+                    let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
+                    carry_fallen(remote, habitus, dt, limit, terrain);
+                    let mut over = gap * (1.0 - ease);
+                    if gap < 0.0 {
+                        // Under `fallen` it never goes down, or what is left of the gap takes it through the floor.
+                        over = over.max((gap - before.to(&remote.fallen)[1]).min(0.0));
+                    }
+                    // The table's pump carries the body on by its velocity after this, so it is put that far short.
+                    at_height(next, remote.fallen, over - remote.told.velocity[1] * dt)
+                }
+                _ => next,
+            };
             let _ = table.place(remote.handle, next);
         }
     }

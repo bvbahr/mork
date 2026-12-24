@@ -636,8 +636,15 @@ impl Actors {
         }
     }
 
-    /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given.
-    pub fn pump(&mut self, dt: f32, camera: MorkPosition, eye: Option<MorkFirstPersonEye>) -> MorkResult {
+    /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given,
+    /// the others' falling bodies against the world `terrain` holds (`Remotes::advance`).
+    pub fn pump<S: Solids + Ladders>(
+        &mut self,
+        dt: f32,
+        camera: MorkPosition,
+        eye: Option<MorkFirstPersonEye>,
+        terrain: Option<&S>,
+    ) -> MorkResult {
         if eye.is_some_and(|eye| !eye.is_valid()) {
             return MorkResult::BadArgument;
         }
@@ -647,7 +654,7 @@ impl Actors {
                 let mut first_person = None;
                 if let Some(remotes) = self.remotes.as_mut() {
                     if dt.is_finite() && dt >= 0.0 {
-                        remotes.advance(table, dt, eye.is_some());
+                        remotes.advance(table, dt, eye.is_some(), terrain);
                     }
                     first_person = eye.zip(remotes.own()).map(|(eye, actor)| FirstPerson { actor, eye });
                 }
