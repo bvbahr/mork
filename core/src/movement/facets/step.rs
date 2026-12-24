@@ -34,8 +34,9 @@ pub trait Watch {
     fn swept(&mut self, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
     /// A part of a walk that rose over a slope, by where the feet were and where they came to.
     fn lifted(&mut self, _from: [i32; 3], _to: [i32; 3]) {}
-    /// A leg of a walk that ended short, by the face that stood in its way where the body was, apart from those met
-    /// by trying to get on.
+    /// A face that ended a leg short: the one in its way where the body stood; where a climb of that one was refused,
+    /// the one that refused the climb's last try; where a climb got on by a crawl, the one that cut it short. Not the
+    /// faces of a climb's other tries.
     fn ended(&mut self, _face: Face) {}
 }
 
@@ -305,9 +306,9 @@ impl<W: Watch> Walker<'_, W> {
     }
 
     /// Climbs the facet that faces up in the way of a leg, one part. The part is kept only if the body is borne where
-    /// it ends and has risen no faster than the limit. Says how far it got and whether it came off the ground, or what
-    /// stops it.
-    fn climb(&mut self, axis: Axis, left: i32) -> Result<(i32, bool), Option<Face>> {
+    /// it ends and has risen no faster than the limit. Says how far it got, whether it came off the ground and what
+    /// cut a longer part short, or what stops it.
+    fn climb(&mut self, axis: Axis, left: i32) -> Result<(i32, bool, Option<Face>), Option<Face>> {
         let tangent = self.cells.limit.tangent().max(1);
         let start = self.at();
         // The highest ground under a box rises no faster than its steepest facet, so where all of it bears this much
@@ -315,7 +316,7 @@ impl<W: Watch> Walker<'_, W> {
         let lift_of = |part: i64| i32::try_from(((part * tangent) >> 16) + 2).expect("about a part");
         let mut part = i64::from(left.abs()).min((i64::from(PART) << 16) / tangent);
         let up = self.go(Axis::Y, lift_of(part));
-        let mut stop = None;
+        let (mut stop, mut cut) = (None, None);
         for _ in 0..4 {
             let mut raise = lift_of(part);
             if raise > up.moved {
@@ -338,7 +339,7 @@ impl<W: Watch> Walker<'_, W> {
             let Some(on) = down.met else {
                 // Over a crest, and past what a walker follows.
                 self.body = self.body.moved(Axis::Y, start.body.low[1] - self.body.low[1]);
-                return Ok((along.moved, true));
+                return Ok((along.moved, true, cut));
             };
             let rose = i64::from(self.body.low[1] - start.body.low[1]);
             // One unit of play, as both ends are rounded to the grid.
@@ -348,10 +349,12 @@ impl<W: Watch> Walker<'_, W> {
                 let to = self.feet();
                 let half = (start.body.high[0] - start.body.low[0]) / 2;
                 self.watch.lifted([from[0] + half, start.body.low[1], from[1] + half], to);
-                return Ok((along.moved, false));
+                // A face that stopped the part itself short stands before one that cut a longer part.
+                return Ok((along.moved, false, along.met.or(cut)));
             }
             // Too much at once, or onto what does not bear it: something further along than a shorter part reaches.
-            stop = if fast { along.met.or(Some(on)) } else { Some(on) };
+            cut = if fast { along.met.or(Some(on)) } else { Some(on) };
+            stop = cut;
             part = i64::from(along.moved.abs() / 2);
         }
         self.back(start);
@@ -389,15 +392,25 @@ impl<W: Watch> Walker<'_, W> {
                 && !*loose
             {
                 match self.climb(axis, left) {
-                    Ok((along, off)) => {
+                    Ok((along, off, cut)) => {
                         left -= along;
                         *loose = off;
                         // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
                         if along.abs() >= CRAWL || left == 0 || off {
                             continue;
                         }
+                        // What cut its parts short is what stands in its way, and what it is turned along.
+                        if let Some(face) = cut {
+                            self.watch.ended(face);
+                        }
+                        stop = cut.or(stop);
                     }
-                    Err(what) => stop = what.or(stop),
+                    Err(what) => {
+                        if let Some(face) = what {
+                            self.watch.ended(face);
+                        }
+                        stop = what.or(stop);
+                    }
                 }
             }
             if let Some(face) = found.met {

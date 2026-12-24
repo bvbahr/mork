@@ -519,7 +519,7 @@ fn touching(cells: &mut Cells, ground: &Store, habitus: &MorkHabitus, state: &Ac
     out
 }
 
-/// What ended the legs of a tick: the facets in the way where the body was, not those met by trying to get on.
+/// What ended the legs of a tick.
 #[derive(Default)]
 struct Ends(Vec<[i32; 3]>);
 
@@ -564,7 +564,13 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
             let next = world.watched(&state, ahead(yaw), &mut ends);
             let [dx, _, dz] = state.position.to(&next.position);
             let [px, _, pz] = metres(&next);
+            // A tick that lands has no walk of its own: it goes by what the fall before left of the speed, which the
+            // faces it fell along may have taken, so nothing need have met it.
+            let lands = !state.grounded && next.grounded;
             state = next;
+            if lands {
+                continue;
+            }
             if dx.hypot(dz) < habitus.walk_speed / 300.0 {
                 let mut facets = touching(&mut world.cells, &ground, &habitus, &state);
                 facets.extend(ends.0);
@@ -582,6 +588,49 @@ fn held_up(patch: &Patch, habitus: MorkHabitus, walks: i32, r: &mut Rng) -> Vec<
         }
     }
     out
+}
+
+#[test]
+fn a_walk_into_a_steep_side_from_a_slope_goes_along_the_side() {
+    // Places off long random runs: on a slope within the limit, walking at a slant into a side past it. The parts of
+    // a climb get shorter before the side until one is a crawl, cut short by the side itself or given up for it, and
+    // the side is then what stands there. Each place: its chunk, the feet, the heading and the side as it grows.
+    let ground = CALM.store(false);
+    let places = [
+        (player(), [9, -2, 28], [3.952_028_3, 3.640_879_6, 4.542_688_4], 65_451, [-895.0, 1199.0]),
+        (kind("zombie_1"), [9, -2, 28], [2.407_135, 2.045_192_7, 2.606_329], 64_796, [-895.0, 865.0]),
+    ];
+    for (habitus, chunk, offset, yaw, [x, z]) in places {
+        let wished = crate::movement::wanted_velocity(habitus.walk_speed, ahead(yaw));
+        let start = ActorState {
+            position: MorkPosition { chunk, offset },
+            velocity: [wished[0], 0.0, wished[1]],
+            grounded: true,
+            ..ActorState::default()
+        };
+        let end = *World::new(&ground, habitus, 30).run(start, ahead(yaw), 0.5).last().expect("ticks");
+        let [dx, _, dz] = start.position.to(&end.position);
+        // The walk's share along the side, of which half is asked.
+        let along = (wished[0] * z - wished[1] * x).abs() / f32::hypot(x, z);
+        assert!(dx.hypot(dz) > along * 0.5 / 2.0, "{dx} and {dz} of {along} m a second: {end:?}");
+    }
+}
+
+#[test]
+fn a_crawl_cut_short_by_a_side_is_ended_by_the_side() {
+    // Off a long random run: into the corner of two sides, up a slope within the limit, where a part of the climb is a
+    // crawl because a side stops it short, and the part is kept.
+    let habitus = player();
+    let start = ActorState {
+        position: MorkPosition { chunk: [8, -2, 27], offset: [7.971_292_5, 1.636_515_6, 1.947_487_8] },
+        velocity: [-4.786_229_6, 0.0, -1.446_376_6],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let ground = CALM.store(false);
+    let mut ends = Ends::default();
+    World::new(&ground, habitus, 30).watched(&start, ahead(46_091), &mut ends);
+    assert!(ends.0.iter().any(|&g| !LIMIT.holds(g)), "ended by {:?}", ends.0);
 }
 
 #[test]
