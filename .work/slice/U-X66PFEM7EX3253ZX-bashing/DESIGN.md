@@ -48,7 +48,7 @@ It hits what lies *between*: the blocks that its own body, set at the place acro
 - Ground the server does not hold is nothing to hit.
 - Section 1 holds with this state in place of *blocked* and these blocks as the obstruction. Where its body would pass, or nothing is within reach, it does not hit, and it forgets as anywhere.
 
-One at its place stands still while the place is above, or while something lies between. Over an open way down it walks on to the place itself, seen or not, until it drops: standing within 0.25 m, it could be left on the rim of the pit you are in.
+One at its place stands still while the place is above, or while something lies between. Over an open way down it has not arrived: it walks on to the place itself, seen or not, until it drops, and a block that stops it on the way is hit as anywhere. Standing within 0.25 m, it could be left on the rim of the pit you are in.
 
 Why so:
 - The second case is there because the first alone fails with more than one. Only one body fits in 0.25 m, and the pack's push moves it out again: two, three or four zombies under a roof never landed a hit in 60 s, where one alone broke through in 8.
