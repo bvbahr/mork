@@ -15,10 +15,12 @@ use mork_core::world::VoxelPos;
 use crate::actors::ActorHandle;
 use crate::stats::MobStates;
 
-/// The ticks, by the sim's numbers, on which the obstructions of blocked hunters are kept.
-pub(crate) const OBSTRUCTIONS_EVERY: u64 = 100;
-/// The room for obstructions on each of those ticks, a mob: a wall stops a body with some voxels at once.
-const OBSTRUCTIONS_A_MOB: usize = 16;
+/// The ticks, by the sim's numbers, on which the obstructions of blocked hunters are kept: as far apart as a hunter
+/// stands before it counts as stuck (`stuck_s`, 0.5 s at 30 Hz), as rarer readings miss hunters between two.
+pub(crate) const OBSTRUCTIONS_EVERY: u64 = 15;
+/// The room for obstructions on each of those ticks, a mob of all there is room for: a wall stops a body with some
+/// voxels at once, and few of the mobs are stopped on one tick.
+const OBSTRUCTIONS_A_MOB: usize = 3;
 
 /// A solid block in the way of a blocked hunter, as it was read on the tick.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +161,7 @@ impl StageLog {
             + Self::obstruction_room(ticks, actors) * size_of::<Obstruction>()
     }
 
-    #[allow(clippy::cast_possible_truncation)] // a constant of a hundred
+    #[allow(clippy::cast_possible_truncation)] // a small constant
     fn obstruction_room(ticks: usize, actors: usize) -> usize {
         ticks.div_ceil(OBSTRUCTIONS_EVERY as usize) * actors * OBSTRUCTIONS_A_MOB
     }

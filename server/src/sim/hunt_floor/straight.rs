@@ -5,12 +5,8 @@ use super::*;
 use crate::stages::OBSTRUCTIONS_EVERY;
 use crate::stats::MobState;
 
-/// The ticks within which a place's hunter must see a player. A new mob stands until the reduced tier's round of
-/// turns reaches it, and the places are tried hundreds at once. The hunt itself asks none of its hunters to see:
-/// one that takes no target is counted so.
-const SEEN_WITHIN_TICKS: u32 = 150;
-/// The readings of obstructions, the last of a hunt, a hunter is blocked at to count as stopped for good.
-const STILL_BLOCKED: u64 = 3;
+/// The last ticks of a hunt, at every reading of whose obstructions a hunter is blocked to count as stopped for good.
+const STILL_BLOCKED_TICKS: u64 = 200;
 
 /// What one world gave.
 struct Stand {
@@ -45,14 +41,12 @@ fn hunt(seed: u64) -> Result<Stand, String> {
     let of_states = arena.stats().mob_states.since(&before);
     let states = MobState::ALL.map(|state| of_states.of(state) as f64 / f64::from(HUNT_TICKS));
     let log = arena.shared.stats.take_stages().expect("recording");
-    let last = arena.tick / OBSTRUCTIONS_EVERY * OBSTRUCTIONS_EVERY;
+    let readings = ((arena.tick - STILL_BLOCKED_TICKS).next_multiple_of(OBSTRUCTIONS_EVERY)..=arena.tick)
+        .step_by(usize::try_from(OBSTRUCTIONS_EVERY).expect("a few ticks"));
     let stopped = hunters
         .iter()
         .filter(|&&hunter| {
-            (0..STILL_BLOCKED).all(|back| {
-                let tick = last - back * OBSTRUCTIONS_EVERY;
-                log.obstructions().iter().any(|seen| seen.tick == tick && seen.mob == hunter)
-            })
+            readings.clone().all(|tick| log.obstructions().iter().any(|seen| seen.tick == tick && seen.mob == hunter))
         })
         .count();
     Ok(Stand { seed, places: name_of(&places), states, stopped })
