@@ -55,4 +55,4 @@ The design was reviewed and mended once (DESIGN.md, PLAN.md). One check of the m
 - [ ] decision: the seed's ground is read only through a square the table hands out, and a join that waits for squares holds its seat and its character
 - [ ] decision: a departure follows from the tick alone, and only the lane's buffers wait for the threads
 - [ ] backlog: six chunks a tick do not feed two players who drive at 20 m/s, nor eight who run far apart, in a model that counts ticks; milestone/vehicles needs another number or another way
-- [ ] backlog: performance, if step 6's run leaves it open: the pace of the squares under the server's own load. So far only counted: the askers' work a tick, the slots, the waits
+- [ ] perf: designed only. Counted: the askers' work a tick, the slots, the waits. Not measured: anything in the engine. The gap is the pace of the squares under the server's own load, which step 6's run measures
