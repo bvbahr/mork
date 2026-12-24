@@ -360,28 +360,41 @@ mod plain {
         out
     }
 
-    /// Whether the depth is above zero somewhere on the part of `clip`, in the cell at `base`, that the tetrahedron
-    /// holds: the greatest of a plane over such a part is at a place whose coordinates are all among the box's bounds.
+    /// The places of the tetrahedron whose coordinates are all among the bounds of `clip`, from the low corner of the
+    /// cell at `base`: every corner of the part of `clip` that the tetrahedron holds is one of them.
+    fn places(base: [i32; 3], [a, b, c]: [usize; 3], clip: &Aabb) -> impl Iterator<Item = [i32; 3]> {
+        let low: [i32; 3] = std::array::from_fn(|i| clip.low[i] - base[i]);
+        let high: [i32; 3] = std::array::from_fn(|i| clip.high[i] - base[i]);
+        let bounds = [low[0], low[1], low[2], high[0], high[1], high[2]];
+        let along = move |i: usize| bounds.into_iter().filter(move |&c| low[i] <= c && c <= high[i]);
+        along(0)
+            .flat_map(move |x| along(1).flat_map(move |y| along(2).map(move |z| [x, y, z])))
+            .filter(move |p| p[a] >= p[b] && p[b] >= p[c])
+    }
+
+    /// Whether the depth is above zero somewhere on the part of `clip` that the tetrahedron holds: the greatest of a
+    /// plane over such a part is at one of its corners.
     fn fills(nodes: &[i64; 8], base: [i32; 3], order: [usize; 3], clip: &Aabb) -> bool {
         // A plane is nowhere higher than at its nodes, and open cells are most of what is asked.
         if nodes.iter().all(|&d| d <= 0) {
             return false;
         }
-        let low: [i32; 3] = std::array::from_fn(|i| clip.low[i] - base[i]);
-        let high: [i32; 3] = std::array::from_fn(|i| clip.high[i] - base[i]);
-        let bounds = [low[0], low[1], low[2], high[0], high[1], high[2]];
         let grows = grows(nodes, order);
-        let along = |i: usize| bounds.into_iter().filter(move |&c| low[i] <= c && c <= high[i]);
-        along(0).any(|x| {
-            along(1).any(|y| {
-                along(2).any(|z| {
-                    let p = [x, y, z];
-                    let [a, b, c] = order;
-                    let depth = (0..3).fold(nodes[0] * i64::from(CELL), |sum, i| sum + grows[i] * i64::from(p[i]));
-                    p[a] >= p[b] && p[b] >= p[c] && depth > 0
-                })
-            })
-        })
+        places(base, order, clip)
+            .any(|p| (0..3).fold(nodes[0] * i64::from(CELL), |sum, i| sum + grows[i] * i64::from(p[i])) > 0)
+    }
+
+    /// Whether that part has a volume: only then does the mean of places that take in all its corners lie strictly
+    /// inside the box and the tetrahedron.
+    fn roomy(base: [i32; 3], order: [usize; 3], clip: &Aabb) -> bool {
+        let (count, sum) = places(base, order, clip).fold((0_i64, [0_i64; 3]), |(count, sum), p| {
+            (count + 1, std::array::from_fn(|i| sum[i] + i64::from(p[i])))
+        });
+        let [a, b, c] = order;
+        let inside = |i: usize| {
+            count * i64::from(clip.low[i] - base[i]) < sum[i] && sum[i] < count * i64::from(clip.high[i] - base[i])
+        };
+        (0..3).all(inside) && sum[a] > sum[b] && sum[b] > sum[c]
     }
 
     fn rank(face: Face) -> u8 {
@@ -462,8 +475,10 @@ mod plain {
                 }
                 Piece::Ground { base, nodes } => {
                     for order in ORDERS {
+                        // Only what shares a volume with the ground's side of the tetrahedron is told its plane.
                         let reaches = |gone: i32| {
-                            shared(&of, &entered(gone)).is_some_and(|part| fills(&nodes, base, order, &part))
+                            shared(&of, &entered(gone))
+                                .is_some_and(|part| roomy(base, order, &part) && fills(&nodes, base, order, &part))
                         };
                         if !reaches(length) {
                             continue;
@@ -758,6 +773,60 @@ fn of_faces_met_at_one_distance_the_one_that_bears_best_is_told() {
     with_cube.set_mark([8, 15, 8], Some(Mark::Whole));
     let (on, sweep) = swept(&with_cube, &at, Axis::Y, -METRE);
     assert_eq!((on.low[1], sweep.met), (top, Some(Face::Cube([8, 15, 8]))));
+}
+
+/// Sweeps in one cell whose depths at the corners are `nodes`, in the order of `ChunkGround::cell`, a box whose sides
+/// are given in eighths of the cell and units, and says how far it got and against what.
+fn met_in_one_cell(nodes: [i16; 8], low: [i32; 3], high: [i32; 3], axis: Axis, by: i32) -> (i32, Option<Face>) {
+    let ground = ground_of([-1; 3], [2; 3], |p| {
+        let corner = (0..3).map(|i| usize::from(p[i] >= 4.0) << i).sum::<usize>();
+        f64::from(nodes[corner]) / 256.0
+    });
+    let at = Aabb { low, high };
+    let (_, sweep) = swept(&ground, &at, axis, by);
+    (sweep.moved, sweep.met)
+}
+
+/// An eighth of a cell.
+const E: i32 = CELL / 8;
+
+// In the four below, tetrahedra are only touched where the box meets the ground, along an edge or at a point, and
+// their plane would be told ahead of the plane of those it enters.
+
+#[test]
+fn a_fall_is_not_told_the_floor_it_only_touches_beside_a_steep_slope() {
+    // 1 - 4y - 10 max(z - x, 0), and the box on the side where z is over x.
+    let nodes = [1, 1, -3, -3, -9, 1, -13, -3];
+    let met = met_in_one_cell(nodes, [E, 4 * E, 4 * E], [4 * E, 8 * E, 7 * E], Axis::Y, -4 * E);
+    assert_eq!(met, (-2 * E, Some(Face::Facet([10, -4, -10]))));
+}
+
+#[test]
+fn a_level_way_is_not_told_the_plane_it_only_passes_along() {
+    // -2 + 4x + 4 max(z - y, 0): a wall, and the box on the side where y is over z.
+    let nodes = [-2, 2, -2, 2, 2, 6, -2, 2];
+    let met = met_in_one_cell(nodes, [0, 4 * E, 0], [2 * E, 8 * E, 4 * E], Axis::X, 4 * E);
+    assert_eq!(met, (2 * E, Some(Face::Facet([4, 0, 0]))));
+}
+
+#[test]
+fn a_way_that_goes_on_into_a_tetrahedron_is_not_told_it_from_where_it_only_touched() {
+    // 4x - 4y - 8 max(z - x, 0). The box meets the ground half way into the cell, and a unit further on is where it
+    // starts to share volume with the side where x is over z.
+    let nodes = [0, 4, -4, 0, -8, 4, -12, 0];
+    let low = [0, 4 * E - 2, 4 * E + 1];
+    let met = met_in_one_cell(nodes, low, [2 * E, 8 * E, 8 * E], Axis::X, 4 * E);
+    assert_eq!(met, (2 * E, Some(Face::Facet([12, -4, -8]))));
+}
+
+#[test]
+fn a_way_is_not_told_the_plane_it_touches_at_one_point() {
+    // -2 + 4x on the side where z is over x, and a slope over the tetrahedron whose places fall from x to y to z, which
+    // the box meets only at its corner on the cell's diagonal.
+    let nodes = [-2, 6, -2, 2, -2, 2, -2, 2];
+    let low = [0, 4 * E - 2, 4 * E + 1];
+    let met = met_in_one_cell(nodes, low, [2 * E, 8 * E, 8 * E], Axis::X, 4 * E);
+    assert_eq!(met, (2 * E, Some(Face::Facet([4, 0, 0]))));
 }
 
 #[test]

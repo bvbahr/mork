@@ -3,7 +3,7 @@
 //! any speed: a box that was clear before a sweep is clear after it, and never ends on the far side of a thing.
 
 use super::cells::Piece;
-use super::depth::{TETRAHEDRA, greatest};
+use super::depth::{TETRAHEDRA, greatest, shares};
 use super::{Aabb, Axis, Cells};
 
 /// The face a sweep met.
@@ -168,8 +168,8 @@ struct Way {
 }
 
 impl Way {
-    /// Where the box, going this way, first enters what the tetrahedron fills of `clip`, the part of the whole way's
-    /// slab within `of`, which it does fill.
+    /// Where the box, going this way, first meets what the tetrahedron fills of `clip`, the part of the whole way's
+    /// slab within `of`, which it does fill. Nothing is taken of a tetrahedron that is only touched there.
     #[inline]
     fn contact(&self, ground: &Tetrahedron, clip: &Aabb, of: &Aabb, limit: Limit, nearest: &mut Nearest) {
         let Self { axis: a, up, leads, length } = *self;
@@ -229,6 +229,11 @@ impl Way {
             } else {
                 clear = middle;
             }
+        }
+        // A tetrahedron that what the box has entered only touches has no say in the face: the depth is one across what
+        // two share, so another, which the box does enter, meets at the same distance.
+        if !shares(ground.t, &entered(hit)) {
+            return;
         }
         // Met in the side that the voxel or the cell ends in, with ground right behind it, it is a cut face, whatever
         // plane lies further in.

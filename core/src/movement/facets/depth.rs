@@ -55,6 +55,15 @@ pub(super) fn meeting(clip: &Aabb) -> u32 {
     })
 }
 
+/// Whether tetrahedron `t` shares a volume with `clip`, and does not only touch it: its sides are not empty, and in each
+/// pair of axes the one further on in the order can be over the other, which together leaves room for all three.
+#[inline]
+pub(super) fn shares(t: usize, clip: &Aabb) -> bool {
+    let [a, b, c] = axes(t);
+    let over = |from: usize, to: usize| clip.high[from] > clip.low[to];
+    (0..3).all(|i| over(i, i)) && over(a, b) && over(a, c) && over(b, c)
+}
+
 /// A mixed cell's ground as every question of it needs it. A step asks the same cells many times, so it is made once,
 /// where they are gathered.
 #[derive(Clone, Copy, Default)]
