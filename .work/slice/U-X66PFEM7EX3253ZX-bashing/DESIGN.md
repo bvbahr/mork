@@ -38,11 +38,16 @@ The hit is dealt in that tick, but a block it breaks falls only after the tick's
 It goes on until its body fits. In a tall wall one block thick that is about 8 blocks (2 wide, 4 high), 12 if it stands badly.
 
 ### 3. Above and below
-Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter *under or over its place*: more than its step height above or below it, and one of
-- *at it:* within 0.25 m of it across. It stands still there, whether it sees you or not.
-- *held near it by its pack:* within its reach (1.5 m) of it across, getting nowhere with no block in its way, and with a solid block over or under the place in the place's own column, between the two heights. It goes on pressing toward the place.
+Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter more than its step height above or below its place that is one of
+- *at it:* within 0.25 m of it across. It stands still there, whether it sees you or not and whether it has something to hit or not.
+- *held near it by its pack:* within its reach (1.5 m) of it across, and getting nowhere with no block in its way. It goes on pressing toward the place.
 
-The second is there because the first alone fails with more than one. Only one body fits in 0.25 m, and the pack's push moves it out again: two, three or four zombies under a roof never landed a hit in 60 s, where one alone broke through in 8. The block in the place's own column is what makes it a floor *between*. Without it, a pack crowding on the rim of a trench over a player in the open would dig the rim up. On a straight ledge none is held; they walk off it. The rim can still be hit by one that stands at the place itself with part of its body on the rim, or whose line to you crosses the lip: there a block does lie between.
+It hits only where a floor or a ceiling lies *between*: where its own body, set at the place across, would not pass the layers it has to pass there. Those are the layer it rests on for a place below, a ladder's top counted as a block; and for a place above, the layers from its head up to its reach, no higher than the place. Ground the server does not hold is no floor.
+
+- The second case is there because the first alone fails with more than one. Only one body fits in 0.25 m, and the pack's push moves it out again: two, three or four zombies under a roof never landed a hit in 60 s, where one alone broke through in 8.
+- *Between* is asked at the place, so that a pack on the rim of a trench or a ledge over you in the open leaves it whole: the way down is open. You are as wide as the game's zombie, so where you stand in the open its body fits too.
+- It is asked for a whole body, not for one block, so that the pack goes on until the hole lets one through.
+- An awning over its head is hit while a ceiling within its reach carries you, even with a gap between the two. It is over its head on the way to you. Telling the two apart would leave sloping roofs whole as well.
 
 What it hits:
 - **Place above:** its target is the lowest solid block above its head, in the columns its body stands in, no higher than the remembered place and no more than its reach (1.5 m) from its head. A ceiling higher than 3.3 m above its floor is out of its reach.
@@ -167,7 +172,7 @@ All are module tests.
 | Hits with effect keep the target, hits without do not, arrival ends it | Endless sieges |
 | Over the reach and back in mid-siege, both ways; memory running out while far; a restart in mid-siege | Extra or early hits, wrong forgetting, a target from nowhere |
 | Above and below: a ceiling in reach, one too high, a floor over a cellar, a ladder's top over a cellar, a player gone from the roof unseen | Section 3 not followed |
-| A pack under a roof and one over a cellar break through in no more than twice the time of one zombie alone; a pack held on the rim of a trench over a player in the open leaves the ground whole | The pack's push keeps each of them from hitting; digging where nothing lies between |
+| A pack under a roof and one over a cellar make a hole a body fits through in no more than twice the time of one zombie alone; a pack held on the rim of a trench over a player in the open, and one zombie at the place with part of its body on the rim, leave the ground whole; so do both where the ground at the place is not held | The pack's push keeps each of them from hitting; digging where nothing lies between |
 | More breaks than the cap all happen in the ticks after; a full store changes nothing and is counted | A starved zombie, a hole that is not saved |
 | `a_tick_with_every_datagram_and_the_most_edits_drops_nothing_at_min_outbox`, with desk, players, bashing and cracks at once | The smallest outbox is too small |
 | `sim/restart.rs`, with one block damaged and one broken | A break not saved, or damage that is |
