@@ -218,9 +218,9 @@ jobs:
         shell: bash
         run: |
           export MORK_OUT="$GITHUB_WORKSPACE"
-          ./core-test.exe worldgen_is_pinned_across_builds the_step_is_pinned_across_builds folders::tests:: | tee tests.log
+          ./core-test.exe worldgen_is_pinned_across_builds the_map_is_pinned_across_builds the_step_is_pinned_across_builds folders::tests:: | tee tests.log
           # libtest succeeds when a filter matches nothing.
-          for test in worldgen_is_pinned_across_builds the_step_is_pinned_across_builds the_player_folder_is_under_appdata the_cache_folder_is_under_localappdata; do
+          for test in worldgen_is_pinned_across_builds the_map_is_pinned_across_builds the_step_is_pinned_across_builds the_player_folder_is_under_appdata the_cache_folder_is_under_localappdata; do
             grep -F "::$test ... ok" tests.log
           done
       - name: Headless visit over Quinn with non-ASCII APPDATA
