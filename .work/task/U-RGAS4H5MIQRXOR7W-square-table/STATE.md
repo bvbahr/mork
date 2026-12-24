@@ -58,6 +58,7 @@ Step 2's bench, on 2026-12-24, on the build host at a load of 25 to 45, which ju
 - `scripts/world.sh` itself waited 20 minutes for a quiet host and was stopped before it began
 - not shown: a run through `scripts/world.sh`, the corner search's time on four cores
 - `mise run check` and `dp check` pass; the server ledger and the 1722 tests of core, server and content passed before ca86494a, which touches only the bench
+- the whole flight's speed and the log's last hand-out (ade4df354): a client deaf for most of the flight made the pass none at 2.9 m/s; the last square never taken in failed limit 3 (the poll's tick was the same one that run); nothing taken in gave three verdicts and no panic
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
