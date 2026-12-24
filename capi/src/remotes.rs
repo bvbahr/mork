@@ -49,6 +49,7 @@ use mork_core::movement::{ActorState, Collider, Ladders, MorkMovementMode, Solid
 use mork_core::protocol::{ActorWire, ActorsHeader, LastBuild};
 use mork_core::told::floor_interval;
 use mork_core::world::block::Facing;
+use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::light::ActorLight;
 
 use crate::told::ToldActor;
@@ -146,6 +147,38 @@ fn at_height(body: MorkPosition, of: MorkPosition, above: f32) -> MorkPosition {
         return body;
     };
     MorkPosition { chunk: [body.chunk[0], chunk, body.chunk[2]], offset: [body.offset[0], offset, body.offset[2]] }
+}
+
+/// `next`, for a body of `habitus` on its way down from `here` to `goal`, no lower than a ledge or slope it has yet to
+/// leave lets it come where the table's pump has it, `ahead` on: it closes its gap on a straight line, which leads into
+/// them. Ground its goal is over as well, or that it is in already, does not hold it: its actor has passed that.
+fn come_down<S: Solids + Ladders>(
+    habitus: &MorkHabitus,
+    terrain: &S,
+    [here, next, goal]: [MorkPosition; 3],
+    ahead: [f32; 3],
+) -> MorkPosition {
+    let Some(shown) = next.moved(ahead) else { return next };
+    let drop = here.to(&shown)[1];
+    if drop >= 0.0 {
+        return next;
+    }
+    let collider = Collider::of(habitus, here.chunk, terrain);
+    let across = |to: MorkPosition| {
+        let [x, _, z] = here.to(&to);
+        [here.offset[0] + x, here.offset[1], here.offset[2] + z]
+    };
+    // A drop that reaches no other layer of voxels asks the ground nothing, so a walker on the flat costs nothing.
+    let mut held = across(shown);
+    if !collider.fall(&mut held, drop) || collider.overlaps(across(shown)) {
+        return next;
+    }
+    let mut free = across(goal);
+    let under = here.to(&goal)[1] < held[1] - here.offset[1] - VOXEL_METRES;
+    if under && collider.fall(&mut free, drop) && free[1] >= held[1] - MOVE_ROUNDING_METRES {
+        return next;
+    }
+    at_height(next, here, held[1] - here.offset[1] - ahead[1])
 }
 
 /// The parts of equal time a word's carry is taken through the ground in: the ticks of a floor interval at the tick rate
@@ -868,11 +901,11 @@ impl<'a> Remotes<'a> {
             }
             // A gap past the world's numbers cannot be eased: the actor goes there. A teleport was placed when heard.
             let mut next = here.moved(by).unwrap_or(goal);
+            let ahead = remote.told.velocity.map(|speed| speed * dt);
             if from.is_some() {
-                let ahead = remote.told.velocity.map(|speed| speed * dt);
                 next = remote.carry.held(ground, &remote.told, carry_seconds, [here, next], ahead);
             }
-            let next = match ground {
+            let mut next = match ground {
                 Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
                     let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
                     carry_fallen(remote, habitus, dt, [carry_seconds, tick], terrain);
@@ -886,6 +919,12 @@ impl<'a> Remotes<'a> {
                 }
                 _ => next,
             };
+            if from.is_some()
+                && remote.told.mode == MorkMovementMode::Walk
+                && let Some((terrain, habitus)) = ground
+            {
+                next = come_down(habitus, terrain, [here, next, goal], ahead);
+            }
             let _ = table.place(remote.handle, next);
         }
     }

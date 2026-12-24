@@ -493,3 +493,20 @@ fn a_walker_that_loses_a_word_closes_on_the_next_along_the_ground() {
         assert!(falling.deep < 0.1, "{} m into the ledge", falling.deep);
     });
 }
+
+/// The word after a lost one is below and ahead of the body: closing on it takes the body into neither a slope nor a
+/// ledge it is still over, whichever of the ticks between two words the ground drops at.
+#[test]
+fn a_walker_that_loses_a_word_comes_down_no_lower_than_the_ground() {
+    with_zombie(|rigs, table, kind, habitus| {
+        for (route, speed, fps) in
+            [(Route::SlopeDown, 3.0, 144), (Route::Ledge(4), 3.0, 144), (Route::Ledge(2), 0.9, 144)]
+        {
+            for event in SETTLED..SETTLED + 15 {
+                let walk = Walk { route, speed, words: Words::LostOne, fps, event };
+                let deep = shown(rigs, table, kind, habitus, walk).deep;
+                assert!(deep < 0.02, "{route:?} at {event}: {deep} m into the ground");
+            }
+        }
+    });
+}
