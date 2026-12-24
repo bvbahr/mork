@@ -96,7 +96,9 @@ pub struct Counts {
     /// Nodes of covers whose ground was worked out, and nodes looked at to find them.
     pub nodes_shaped: u32,
     pub nodes_looked: u32,
-    /// Tunnels' points held against other links, and against places' reserves.
+    /// Links looked through for those near a tunnel's point, tunnels' points held against them, and against
+    /// places' reserves.
+    pub links_looked: u32,
     pub link_tests: u32,
     pub reserve_tests: u32,
 }
@@ -118,6 +120,7 @@ impl Counts {
         cover_lands: 0,
         nodes_shaped: 0,
         nodes_looked: 0,
+        links_looked: 0,
         link_tests: 0,
         reserve_tests: 0,
     };

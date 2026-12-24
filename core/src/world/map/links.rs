@@ -82,10 +82,11 @@ pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot, tried: &mu
     let held = |off: Square, by: [i32; 2]| (at(off), [own.1[0] + i64::from(by[0]), own.1[1] + i64::from(by[1])]);
     let mut links = 0;
     for (i, &off) in PARTNERS.iter().enumerate() {
-        let (to, there) = offsets().zip(around).find(|&(other, _)| other == off).expect("a partner lies within reach");
+        let mut held_round = offsets().zip(around.iter().copied());
+        let (to, there) = held_round.find(|&(other, _)| other == off).expect("a partner lies within reach");
         let partner = held(to, there);
         let link = order(own, partner);
-        let ruled_out = offsets().zip(around).any(|(other, by)| {
+        let ruled_out = offsets().zip(around.iter().copied()).any(|(other, by)| {
             *tried += 1;
             let third = held(other, by);
             other != off && order(own, third) < link && order(third, partner) < link

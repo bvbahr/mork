@@ -69,14 +69,12 @@ impl LinkRoad {
     /// How far inside a tunnel the road is at `t`, along its straight line from the nearer mouth in 256ths
     /// of a voxel; below 0 where it is in none.
     pub fn within(&self, t: i64) -> i64 {
-        self.bores[..usize::from(self.bored)]
-            .iter()
-            .map(|bore| {
-                let inside = (t - i64::from(bore[0])).min(i64::from(bore[1]) - t);
-                (inside * i64::from(self.len)).div_euclid(self.whole())
-            })
-            .max()
-            .unwrap_or(-1)
+        self.bores[..usize::from(self.bored)].iter().map(|bore| self.inside(bore.map(i64::from), t)).max().unwrap_or(-1)
+    }
+
+    /// `within` for the one bore between `bore`'s two `t`.
+    pub fn inside(&self, [from, to]: [i64; 2], t: i64) -> i64 {
+        ((t - from).min(to - t) * i64::from(self.len)).div_euclid(self.whole())
     }
 
     /// Its middle at `t`, in 256ths from its list's square's corner.

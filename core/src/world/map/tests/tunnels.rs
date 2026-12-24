@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::road::{LinkRoad, Near};
-use super::super::tunnel::{Tunnels, bore_of, strip};
+use super::super::tunnel::{BEFORE, TRIED, Tunnels, Walk, bore_of, covers, strip};
 use super::roads::{built, roads};
 use super::*;
 
@@ -95,6 +95,8 @@ fn a_tunnel_is_closed_round_its_room_and_floored_as_the_tread_is() {
         for road in world.tunnelled(square) {
             let half = world.map.roads[usize::from(road.kind)].half_width;
             for &bore in &road.bores[..usize::from(road.bored)] {
+                // The room's columns from 7 m behind both mouths on, each with its lowest and highest node.
+                let mut middle: BTreeMap<[i64; 2], (i64, i64)> = BTreeMap::new();
                 for (at, near) in round(&road, bore, half + BORE_SIDE, 0) {
                     let within = inside(&road, bore, &near);
                     if within < 0 {
@@ -109,6 +111,7 @@ fn a_tunnel_is_closed_round_its_room_and_floored_as_the_tread_is() {
                     if within < 14 * Q {
                         continue;
                     }
+                    middle.insert(at, (floor, top));
                     rooms += 1;
                     for (dx, dz) in (-2..=2).flat_map(|x| (-2..=2).map(move |z| (x * NODE, z * NODE))) {
                         let beside = global([at[0] + dx, at[1] + dz]);
@@ -116,6 +119,16 @@ fn a_tunnel_is_closed_round_its_room_and_floored_as_the_tread_is() {
                         assert!(ground > (top + 2 * NODE) * Q, "open by the room at {at:?}, seed {seed} {square:?}");
                     }
                 }
+                let cell = middle.keys().any(|&[x, z]| {
+                    let corners =
+                        [[0, 0], [NODE, 0], [0, NODE], [NODE, NODE]].map(|[i, k]| middle.get(&[x + i, z + k]));
+                    let Some(levels) = corners.into_iter().collect::<Option<Vec<_>>>() else {
+                        return false;
+                    };
+                    let floor = levels.iter().map(|levels| levels.0).max().unwrap_or(0);
+                    levels.iter().all(|levels| floor + NODE <= levels.1)
+                });
+                assert!(cell, "no cell of room in the bore {bore:?}, seed {seed} {square:?} {:?}", road.ends);
                 // Every facet within a diagonal of the tread, in the bore, before it and across its mouths: at
                 // each level its surface may pass, the field is the road's height over the node alone.
                 let reach = half * Q + NODE * Q * 181 / 128;
@@ -303,6 +316,69 @@ fn a_bore_does_nothing_from_where_its_road_does_nothing() {
     assert_eq!((depth(126), depth(130)), (600, 625));
 }
 
+/// The floor in the first voxel behind a mouth is the bore's, so the ground there may not lie under the
+/// road, though it need not yet cover anything.
+#[test]
+fn a_mouth_s_floor_is_not_under_the_road() {
+    let road = LinkRoad {
+        start: [200 * Q as i32, 1000 * Q as i32],
+        axis: [1024, 0],
+        len: 1024 * Q as i32,
+        stages: 16,
+        kind: 2,
+        bores: [[2 * 4096, 14 * 4096], [0; 2], [0; 2], [0; 2]],
+        bored: 1,
+        ..LinkRoad::NONE
+    };
+    let map = roaded();
+    // The mouth is at x 328, and so are its nodes.
+    let holds = |node: i64| {
+        let ground = |at: [i64; 2]| if at == [328, 1004] { node } else { 100 * Q };
+        covers(&road, &map.roads[2], [2 * 4096, 14 * 4096], ground).2
+    };
+    assert_eq!((holds(-Q), holds(0)), (false, true));
+}
+
+/// Tests 9 voxels apart, gone over with a bore for each run that has to have one. Each of `deep` is a
+/// stretch that may be bored, with the test in it that has to be, and `cuts` are tests deeper than a cut.
+fn bores_of(deep: &[([i64; 2], Option<i64>)], cuts: &[i64]) -> Option<Vec<[i64; 2]>> {
+    let step = 4096 / TESTS;
+    let long = |from: i64, to: i64| (to - from) / step * 9 * Q;
+    let mut walk = Walk::default();
+    let mut bores: Vec<[i64; 2]> = Vec::new();
+    let close = |run: Option<super::super::tunnel::Run>, bores: &mut Vec<[i64; 2]>| {
+        let Some((run, needs)) = run.and_then(|run| run.must.map(|needs| (run, needs))) else {
+            return Some(());
+        };
+        let bore = bore_of([run.low, run.high], needs, long, 500 * Q, &mut 0, |_| true)?;
+        bores.push(bore.map(|t| t / step));
+        Some(())
+    };
+    for j in 0..100 {
+        let here = deep.iter().find(|([low, high], _)| (*low..=*high).contains(&j));
+        let needs = cuts.contains(&j) || here.is_some_and(|&(_, needs)| needs == Some(j));
+        let served = || bores.iter().flatten().any(|&mouth| long(mouth * step, j * step).abs() <= BEFORE * Q);
+        let ended = walk.test(j * step, needs, here.is_some(), long, served).ok()?;
+        close(ended, &mut bores)?;
+    }
+    close(walk.end(), &mut bores)?;
+    Some(bores)
+}
+
+#[test]
+fn a_deep_cut_asks_for_one_mouth_near_it_and_only_that() {
+    let first = ([5, 20], Some(10));
+    let second = ([40, 50], None);
+    // The run just before the cut reaches its end for it, and a stretch far on is left alone.
+    assert_eq!(bores_of(&[first, ([50, 50], None)], &[21]), Some(vec![[5, 20]]));
+    // Near the first bore's mouth and far from the second run: nothing is asked of that one.
+    assert_eq!(bores_of(&[first, second], &[22]), Some(vec![[5, 20]]));
+    // 17 tests past the mouth is farther than it serves, and the second run is near.
+    assert_eq!(bores_of(&[first, second], &[37]), Some(vec![[5, 20], [40, 50]]));
+    // Far from both.
+    assert_eq!(bores_of(&[first, ([60, 70], None)], &[37]), None);
+}
+
 #[test]
 fn the_strip_s_nodes_are_those_of_the_box_each_once() {
     for (seed, square) in SET {
@@ -319,7 +395,7 @@ fn the_strip_s_nodes_are_those_of_the_box_each_once() {
                 assert_eq!(held.len(), walked.len(), "a node twice, seed {seed} {square:?}");
                 let boxed: BTreeSet<[i64; 2]> = round(&road, bore, wide, 0)
                     .into_iter()
-                    .filter(|(_, near)| inside(&road, bore, near) >= Q)
+                    .filter(|(_, near)| inside(&road, bore, near) >= 0)
                     .map(|(at, _)| at)
                     .collect();
                 assert_eq!(held, boxed, "seed {seed} {square:?} {:?}", road.ends);
@@ -330,19 +406,19 @@ fn the_strip_s_nodes_are_those_of_the_box_each_once() {
 }
 
 /// How far `point` lies from what the road of the link from `a` to `b` may have for its middle, in voxels:
-/// within 128 of the straight line, opening by 16 a stage from both ends.
+/// within 256 of the straight line, opening by 32 a stage from both ends.
 fn off_corridor(point: [f64; 2], a: [i64; 2], b: [i64; 2]) -> f64 {
     let d = [(b[0] - a[0]) as f64, (b[1] - a[1]) as f64];
     let len = d[0].hypot(d[1]);
     let stages = ((len + 32.0) / 64.0).floor().max(4.0);
-    let slope = 16.0 * stages / len;
+    let slope = 32.0 * stages / len;
     let from = [point[0] - a[0] as f64, point[1] - a[1] as f64];
     let along = (from[0] * d[0] + from[1] * d[1]) / len;
     let across = (from[1] * d[0] - from[0] * d[1]) / len;
-    let peak = (128.0 / slope).min(len / 2.0);
+    let peak = (256.0 / slope).min(len / 2.0);
     let wide = peak * slope;
     let corners = [[0.0, 0.0], [peak, wide], [len - peak, wide], [len, 0.0], [len - peak, -wide], [peak, -wide]];
-    if (0.0..=len).contains(&along) && across.abs() <= (along.min(len - along) * slope).min(128.0) {
+    if (0.0..=len).contains(&along) && across.abs() <= (along.min(len - along) * slope).min(256.0) {
         return 0.0;
     }
     (0..corners.len())
@@ -361,6 +437,9 @@ fn off_corridor(point: [f64; 2], a: [i64; 2], b: [i64; 2]) -> f64 {
 /// and of every place's reserve, and is 18 m long at the least.
 #[test]
 fn a_tunnel_has_its_ground_to_itself() {
+    // 300 voxels off the middle of a long link is 44 clear of its corridor.
+    let off = off_corridor([1000.0, 300.0], [0, 0], [2000, 0]);
+    assert!((off - 44.0).abs() < 1e-9, "{off}");
     let (mut tunnels, mut sharing) = (0, 0);
     let mut asked = Asked::new();
     for (seed, square) in SET {
@@ -415,4 +494,11 @@ fn a_tunnel_of_just_18_m_stands() {
     let bore = |high: i64| bore_of([0, high * step], (step, step), long, 500 * Q, &mut 0, |_| true);
     assert_eq!(bore(4), Some([0, 4 * step]));
     assert_eq!(bore(3), None);
+    // With tests 8 voxels apart the shortest has five, 40 voxels. The first try reaches over all six and
+    // fails, and leaves 45 of what may be tried.
+    let long = |from: i64, to: i64| (to - from) / step * 8 * Q;
+    let mut tried = (TRIED - 93) * Q;
+    let holds = |bore| bore != [0, 6 * step];
+    let shorter = bore_of([0, 6 * step], (3 * step, 3 * step), long, 500 * Q, &mut tried, holds);
+    assert_eq!(shorter, Some([0, 5 * step]));
 }

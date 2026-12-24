@@ -145,15 +145,16 @@ impl Routing {
 
     /// Sets the road's heights: the middle of the lowest line over the land and the highest under it that
     /// climb no more than `percent`, level until it has left each place's ground, which reaches `radius`
-    /// from it at `ends`' height. With `fill` it lies no more than that over the lower line, and so as deep
-    /// as it may. False where the places' heights lie too far apart for its length.
+    /// from it at `ends`' height. Where it is `lowered` from a `cut` in 256ths, it lies no more than three
+    /// quarters of that over the lower line where the climb from its ends lets it, and so as deep as it may.
+    /// False where the places' heights lie too far apart for its length.
     fn profile(
         &mut self,
         road: &mut LinkRoad,
         percent: i64,
         ends: [i64; 2],
         radius: [i64; 2],
-        fill: Option<i64>,
+        lowered: Option<i64>,
     ) -> bool {
         let n = usize::from(road.stages);
         let len = i64::from(road.len);
@@ -183,7 +184,7 @@ impl Routing {
         for i in 0..=n {
             let (from, to) = ((i as i64 - first).max(0) * rise, (n as i64 - last - i as i64).max(0) * rise);
             let middle = i64::from((up[i] + down[i]) >> 1);
-            let middle = fill.map_or(middle, |fill| middle.min(i64::from(down[i]) + fill));
+            let middle = lowered.map_or(middle, |cut| middle.min(i64::from(down[i]) + cut * 3 / 4));
             road.height[i] = middle.clamp((a - from).max(b - to), (a + from).min(b + to)) as i32;
         }
         true
@@ -284,10 +285,8 @@ impl Survey<'_> {
                     return Some(road);
                 }
             }
-            // Lower, so that it is raised no more than three quarters as high as it may be, and lies in the
-            // ground wherever that is deeper than a cut may be.
-            let fill = Some(wish.cut * Q * 3 / 4);
-            if wish.tunnel != 0 && routing.profile(&mut road, wish.rise, heights, radius, fill) {
+            // Lower, so that it lies in the ground wherever that is deeper than a cut may be.
+            if wish.tunnel != 0 && routing.profile(&mut road, wish.rise, heights, radius, Some(wish.cut * Q)) {
                 let sought = Sought { line: &line, under: &routing.under[..tests], places, radius, ends };
                 if tunnels.bore(self, &sought, &mut road) {
                     return Some(road);
@@ -322,5 +321,17 @@ mod tests {
         let mut side = [0i8; STATIONS];
         routing.way(&line, &costs, 2, 0, &mut side);
         assert_eq!((want.iter().max(), side), (Some(&16), want));
+    }
+
+    /// Over a dip of 100 voxels at one station, far from both ends, the lowered road stands three quarters
+    /// of a cut of 32 over the line under the land.
+    #[test]
+    fn a_lowered_road_stands_three_quarters_of_its_cut_over_the_land_under_it() {
+        let mut routing = Routing::new();
+        routing.land = [[0; LANES]; STATIONS];
+        routing.land[15][row(0)] = -100 * Q as i32;
+        let mut road = LinkRoad { len: 1920 * Q as i32, stages: 30, ..LinkRoad::NONE };
+        assert!(routing.profile(&mut road, 22, [0, 0], [0, 0], Some(32 * Q)));
+        assert_eq!(i64::from(road.height[15]), -76 * Q);
     }
 }

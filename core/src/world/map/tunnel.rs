@@ -8,8 +8,8 @@ use super::list::ListPlace;
 use super::road::{LinkRoad, Near};
 use super::route::{HELD, Line, UNHELD};
 use super::{
-    BORE_CROWN, BORE_SIDE, LANE, MARGIN, MAX_BORES, MAX_HALF_WIDTH, NODE, Place, Q, Rect, SIDE_LANES, SQUARE, Square,
-    Survey, TESTS,
+    BORE_CROWN, BORE_SIDE, LANE, MARGIN, MAX_BORES, MAX_HALF_WIDTH, NODE, Place, Q, Rect, Road, SIDE_LANES, SQUARE,
+    Square, Survey, TESTS,
 };
 
 /// The rock over the crown from a mouth's middle on, and beside the bore, in voxels.
@@ -120,10 +120,62 @@ pub(super) struct Sought<'a> {
 /// Tests that lie deep enough for a bore, one after the other, and the first and last of them that have to
 /// be in one; all `t` of the road.
 #[derive(Clone, Copy)]
-struct Run {
-    low: i64,
-    high: i64,
-    must: Option<(i64, i64)>,
+pub(super) struct Run {
+    pub low: i64,
+    pub high: i64,
+    pub must: Option<(i64, i64)>,
+}
+
+/// What a road's tests leave open as they are gone over in order: the run of deep ones at hand, and a deep
+/// cut that waits for a mouth after it.
+#[derive(Default)]
+pub(super) struct Walk {
+    run: Option<Run>,
+    /// The `t` of the first test whose cut asks the next deep one for a bore.
+    asked: Option<i64>,
+}
+
+impl Walk {
+    /// Takes the test at `t`: whether its cut is deeper than a road may have, so that it `needs` a bore or a
+    /// mouth near it, and whether it is `deep` enough to be bored. `long` is the road's own length between
+    /// two `t`, and `served` whether a mouth already made lies within `BEFORE` of this test. Returns the run
+    /// that the test ends, or `Err` where the road's kind cannot be.
+    pub(super) fn test(
+        &mut self,
+        t: i64,
+        needs: bool,
+        deep: bool,
+        long: impl Fn(i64, i64) -> i64,
+        served: impl Fn() -> bool,
+    ) -> Result<Option<Run>, ()> {
+        if deep {
+            let asked = self.asked.take();
+            if asked.is_some_and(|from| long(from, t) > BEFORE * Q) {
+                return Err(());
+            }
+            let run = self.run.get_or_insert(Run { low: t, high: t, must: None });
+            run.high = t;
+            if needs || asked.is_some() {
+                run.must = Some((run.must.map_or(t, |(first, _)| first), t));
+            }
+            return Ok(None);
+        }
+        if needs {
+            // The run just before serves it from its end. Without one, a mouth already made does, or the
+            // next deep test has to.
+            if let Some(run) = &mut self.run {
+                run.must = Some((run.must.map_or(run.high, |(first, _)| first), run.high));
+            } else if !served() {
+                self.asked.get_or_insert(t);
+            }
+        }
+        Ok(self.run.take())
+    }
+
+    /// The run that is open when the tests end.
+    pub(super) fn end(self) -> Option<Run> {
+        self.run
+    }
 }
 
 /// The bore of a run of tests from `low` to `high` that has to hold `must`, or `None` where neither try
@@ -160,13 +212,14 @@ pub(super) fn bore_of(
             }
         }
     };
+    // A test at a time, one side and then the other, until it is long enough.
     let short = {
         let (mut from, mut to) = (first, last);
         while long(from, to) < shortest && (from > low || to < high) {
             if from > low {
                 from -= step;
             }
-            if to < high {
+            if to < high && long(from, to) < shortest {
                 to += step;
             }
         }
@@ -185,9 +238,40 @@ pub(super) fn bore_of(
     None
 }
 
+/// Whether ground as `ground` reads it, at a node in voxels from the square's corner, covers the bore that
+/// `road` of `kind` has from `bore`'s first `t` to its second. From a voxel behind the mouths on: at every
+/// node over it and within 4 m and one facet, 10 m over the road, and high enough for a whole layer of rock
+/// cells round the room. In that first voxel, where the floor is already the bore's: not under the road, as
+/// far out as the room goes. Returns the nodes looked at, those whose ground was read, and the verdict.
+pub(super) fn covers(
+    road: &LinkRoad,
+    kind: &Road,
+    bore: [i64; 2],
+    mut ground: impl FnMut([i64; 2]) -> i64,
+) -> (u32, u32, bool) {
+    let room = (kind.half_width + BORE_SIDE) * Q;
+    let mut grounds = 0;
+    let (looked, holds) = strip(road, bore, kind.half_width + STRIP_REACH, |at, near| {
+        let behind = road.inside(bore, near.stage) >= Q;
+        if !behind && near.away > room {
+            return true;
+        }
+        grounds += 1;
+        let ground = ground(at);
+        if !behind {
+            return ground >= near.height;
+        }
+        // Two nodes away from a node of the room the ground is still over it: task/map-squares, "Tunnels".
+        let roofed =
+            (near.height + BORE_CROWN * Q + 13 * kind.rise * Q / 100).div_euclid(NODE * Q) * NODE * Q + 2 * NODE * Q;
+        let thin_layer = near.away <= (kind.half_width + LAYER_REACH) * Q && ground <= roofed;
+        !thin_layer && ground >= near.height + (BORE_CROWN + COVER) * Q
+    });
+    (looked, grounds, holds)
+}
+
 /// Goes over the nodes of the strip `wide` voxels to each side of the road's middle between `bore`'s two
-/// `t`, and from a voxel behind each mouth on: `kept` gets each, in voxels from the square's corner,
-/// until it says to stop. No node comes twice and nothing is remembered: the road leaves its axis by at
+/// `t`, its mouths included: `kept` gets each, in voxels from the square's corner, until it says to stop. No node comes twice and nothing is remembered: the road leaves its axis by at
 /// most 27.7 degrees, so every column of nodes across the axis's longer part meets it once, and from
 /// there the distance only grows both ways. Returns the nodes looked at and whether all were kept.
 pub(super) fn strip(
@@ -231,8 +315,10 @@ pub(super) fn strip(
         // that the column leaves the strip farther out than this.
         let (mut lo, mut hi) = (cross - reach * 7 / 2, cross + reach * 7 / 2);
         for (mouth, slope, side) in mouths {
-            // side ((u - mouth) along + (v - mouth) across) >= 0
-            let (c, a) = (side * (u - mouth[0]) * slope[0], side * slope[1]);
+            // side ((u - mouth) along + (v - mouth) across) >= -(a voxel along), so that no node at a mouth
+            // is left out by a rounding: which nodes are behind it, the road says below.
+            let slack = Q * (slope[0] * slope[0] + slope[1] * slope[1]).isqrt();
+            let (c, a) = (side * (u - mouth[0]) * slope[0] + slack, side * slope[1]);
             if a > 0 {
                 lo = lo.max(mouth[1] - c.div_euclid(a));
             } else if a < 0 {
@@ -253,8 +339,7 @@ pub(super) fn strip(
                 let Some(near) = road.near(at.map(|at| at * Q)).filter(|near| near.away <= wide * Q) else {
                     break;
                 };
-                let within = (near.stage - from).min(to - near.stage) * i64::from(road.len) / road.whole();
-                if within >= Q && !kept(at, near) {
+                if road.inside([from, to], near.stage) >= 0 && !kept(at, near) {
                     return (looked, false);
                 }
                 k += way;
@@ -331,13 +416,16 @@ impl Tunnels {
             })
         };
         let counts = &mut survey.asked.counts;
+        let mut looked = 0;
         let links = self.links[..self.link_count]
             .iter()
+            .inspect(|_| looked += 1)
             .filter(|link| near(link.at, [0; 2]) && near(link.at, link.axis))
             .all(|link| {
                 counts.link_tests += 1;
                 link.off(point) >= CLEAR * Q
             });
+        counts.links_looked += looked;
         let holds = self.rect.squares().count();
         links
             && self.places[..holds].iter().all(|place| {
@@ -404,8 +492,7 @@ impl Tunnels {
             let band = (from - sought.radius[i] * Q - wall).max(0);
             sought.places[i].height + band / 4 + band * band / (256 * Q)
         };
-        let mut run: Option<Run> = None;
-        let mut before = false;
+        let mut tests_open = Walk::default();
         for j in 0..tests {
             let [low, high] = sought.under[j];
             if [low, high] == UNHELD {
@@ -443,28 +530,20 @@ impl Tunnels {
                 over = over.min(self.walls[j].into());
             }
             let deep = clear && over - height >= MOUTH * Q;
-            if needs && !deep {
-                // Only before a mouth may the cut be half as deep again: the ground on one side has to be
-                // deep enough for one, which the check of the mouths below sees to.
-                if high - height > cut * 3 / 2 {
-                    return false;
-                }
-                if let Some(run) = &mut run {
-                    run.must = Some((run.must.map_or(run.high, |(first, _)| first), run.high));
-                }
-                before = true;
+            // Only before a mouth may the cut be half as deep again: the ground on one side has to be deep
+            // enough for one, which the check of the mouths below sees to.
+            if needs && !deep && high - height > cut * 3 / 2 {
+                return false;
             }
-            if deep {
-                let run = run.get_or_insert(Run { low: t, high: t, must: None });
-                run.high = t;
-                if needs || std::mem::take(&mut before) {
-                    run.must = Some((run.must.map_or(t, |(first, _)| first), t));
-                }
-            } else if !run.take().is_none_or(|run| self.close(survey, road, run, most)) {
+            let ended = tests_open.test(t, needs, deep, |a, b| self.long(a, b), || self.near_a_mouth(road, t));
+            let Ok(ended) = ended else {
+                return false;
+            };
+            if !ended.is_none_or(|run| self.close(survey, road, run, most)) {
                 return false;
             }
         }
-        if !run.is_none_or(|run| self.close(survey, road, run, most)) {
+        if !tests_open.end().is_none_or(|run| self.close(survey, road, run, most)) {
             return false;
         }
         // Deeper than a cut only within 64 m of a mouth, by the road's own length.
@@ -476,13 +555,14 @@ impl Tunnels {
                 }
                 let t = j as i64 * 4096 / TESTS;
                 survey.asked.counts.heights_held += 1;
-                road.within(t) >= 0
-                    || i64::from(high) - road.height_at(t) <= cut
-                    || road.bores[..usize::from(road.bored)]
-                        .iter()
-                        .flatten()
-                        .any(|&mouth| self.long(t, mouth.into()).abs() <= BEFORE * Q)
+                road.within(t) >= 0 || i64::from(high) - road.height_at(t) <= cut || self.near_a_mouth(road, t)
             })
+    }
+
+    /// Whether a mouth of `road` lies within `BEFORE` of the test at `t`, along the road.
+    fn near_a_mouth(&self, road: &LinkRoad, t: i64) -> bool {
+        let mut mouths = road.bores[..usize::from(road.bored)].iter().flatten();
+        mouths.any(|&mouth| self.long(t, mouth.into()).abs() <= BEFORE * Q)
     }
 
     /// The road's own length from `from` to `to`, both `t` of tests.
@@ -521,23 +601,15 @@ impl Tunnels {
     }
 
     /// Whether the ground as it will be covers the bore that `road` has from `bore`'s first `t` to its
-    /// second: at every node over it and within 4 m and one facet, 10 m over the road, and high enough for
-    /// a whole layer of rock cells round the room.
+    /// second.
     pub(super) fn covered(&self, survey: &mut Survey, road: &LinkRoad, bore: [i64; 2]) -> bool {
-        let kind = survey.map.roads[usize::from(road.kind)];
+        let kind = &survey.map.roads[usize::from(road.kind)];
         let (map, seed, square) = (survey.map, survey.seed, survey.square);
+        let (looked, grounds, holds) = covers(road, kind, bore, |at| self.ground(map, seed, square, road, at));
         let counts = &mut survey.asked.counts;
-        let (looked, holds) = strip(road, bore, kind.half_width + STRIP_REACH, |at, near| {
-            counts.cover_lands += 1;
-            counts.nodes_shaped += 1;
-            let ground = self.ground(map, seed, square, road, at);
-            // Two nodes away from a node of the room the ground is still over it: task/map-squares, "Tunnels".
-            let roofed = (near.height + BORE_CROWN * Q + 13 * kind.rise * Q / 100).div_euclid(NODE * Q) * NODE * Q
-                + 2 * NODE * Q;
-            let thin_layer = near.away <= (kind.half_width + LAYER_REACH) * Q && ground <= roofed;
-            !thin_layer && ground >= near.height + (BORE_CROWN + COVER) * Q
-        });
         counts.nodes_looked += looked;
+        counts.cover_lands += grounds;
+        counts.nodes_shaped += grounds;
         holds
     }
 

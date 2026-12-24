@@ -353,7 +353,7 @@ fn a_square_s_work_stays_under_its_caps() {
     }
     let mut builder = Box::new(Builder::new());
     let mut list = List::new();
-    let mut bored = [0; 7];
+    let mut bored = [0; 8];
     for (map, seed, middle) in [(roaded(), 5, [3, 3]), (crowded, 9, [3, 3]), (roaded(), 5, [34, 29])] {
         for square in Rect::neighbours(middle).squares() {
             let c = builder.build(&map, seed, square, &mut list);
@@ -363,6 +363,7 @@ fn a_square_s_work_stays_under_its_caps() {
                 ("cover lands", c.cover_lands, MAX_NEAR_LINKS * 4600),
                 ("nodes shaped", c.nodes_shaped, 134_000),
                 ("nodes looked at", c.nodes_looked, MAX_NEAR_LINKS * 6500),
+                ("links looked through", c.links_looked, MAX_NEAR_LINKS * 473 * 140),
                 ("link tests", c.link_tests, MAX_NEAR_LINKS * 473 * 94),
                 ("reserve tests", c.reserve_tests, MAX_NEAR_LINKS * 473 * 42),
                 ("bores", list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum(), 100),
@@ -390,6 +391,9 @@ fn a_square_s_work_stays_under_its_caps() {
         }
     }
     assert!(bored.iter().all(|&count| count > 0), "{bored:?}");
+    // Links are looked through that no test of a point is made against.
+    let [.., looked, tests, _, _] = bored;
+    assert!(looked > tests, "{looked} looked through, {tests} tests");
     // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,
     // and once more to find nothing left, and both looks are work.
     let (map, mut asked) = (roaded(), Asked::new());
