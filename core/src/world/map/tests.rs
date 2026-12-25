@@ -91,20 +91,367 @@ fn can_pass(squares: [Square; 2], length: i64) -> bool {
 }
 
 /// Whether the octagon of a link between the two squares' places can touch square (0, 0).
+fn touches_within(ends: Ends, by: i64) -> bool {
+    let corners = octagon([ends[0], ends[1]], [ends[2], ends[3]], [0, 0]);
+    meets(&corners, [-by * Q; 2], [(SQUARE + by) * Q; 2])
+}
+
+/// Whether the octagon of a link between the two squares' places can touch square (0, 0).
 fn can_shape(squares: [Square; 2]) -> bool {
-    // The generator's own octagon against the square grown by `by` voxels.
-    let touches_within = |ends: Ends, by: i64| {
-        let corners = octagon([ends[0], ends[1]], [ends[2], ends[3]], [0, 0]);
-        meets(&corners, [-by * Q; 2], [(SQUARE + by) * Q; 2])
-    };
-    // The corners move by no more than 3.5 times what the ends do, the shortest link being 640 voxels, and
-    // an end lies within 1.42 half sides of its box's middle; a voxel more for the corners' rounding.
+    // Every corner moves by at most 3.28 times a box's half side (shortest link 640 voxels, peak
+    // transition at 896 voxels), plus under 0.3 voxels from rounding and any skipped < Q peak side.
     let near = |ends: Ends, wide: i64| {
         let half = wide - wide / 2;
         touches_within(ends.map(|end| end + wide / 2), 5 * half + 1)
     };
     let witness = |ends: Ends| !ruled_out(squares, ends, 0) && touches_within(ends, 0);
     some_placing(squares, &near, &witness)
+}
+
+/// A closed axis-aligned box of spots in voxels.
+#[derive(Clone, Copy)]
+struct Box2 {
+    lo: [i64; 2],
+    hi: [i64; 2],
+}
+
+impl Box2 {
+    fn from_square(s: Square) -> Self {
+        Self { lo: s.map(|n| n * SQUARE + MARGIN), hi: s.map(|n| (n + 1) * SQUARE - MARGIN) }
+    }
+
+    fn center(self) -> [i64; 2] {
+        [0, 1].map(|i| self.lo[i] + (self.hi[i] - self.lo[i]) / 2)
+    }
+
+    fn max_span(self) -> i64 {
+        (self.hi[0] - self.lo[0]).max(self.hi[1] - self.lo[1])
+    }
+
+    fn min_d2(a: Self, b: Self) -> i64 {
+        let dx = (a.lo[0] - b.hi[0]).max(b.lo[0] - a.hi[0]).max(0);
+        let dz = (a.lo[1] - b.hi[1]).max(b.lo[1] - a.hi[1]).max(0);
+        dx * dx + dz * dz
+    }
+
+    fn max_d2(a: Self, b: Self) -> i64 {
+        let dx = (a.hi[0] - b.lo[0]).abs().max((b.hi[0] - a.lo[0]).abs());
+        let dz = (a.hi[1] - b.lo[1]).abs().max((b.hi[1] - a.lo[1]).abs());
+        dx * dx + dz * dz
+    }
+
+    fn corners(self) -> [[i64; 2]; 4] {
+        [[self.lo[0], self.lo[1]], [self.lo[0], self.hi[1]], [self.hi[0], self.lo[1]], [self.hi[0], self.hi[1]]]
+    }
+
+    fn split_longest(self) -> [Self; 2] {
+        if self.hi[0] - self.lo[0] >= self.hi[1] - self.lo[1] {
+            let m = self.lo[0] + (self.hi[0] - self.lo[0]) / 2;
+            [Self { lo: self.lo, hi: [m, self.hi[1]] }, Self { lo: [m, self.lo[1]], hi: self.hi }]
+        } else {
+            let m = self.lo[1] + (self.hi[1] - self.lo[1]) / 2;
+            [Self { lo: self.lo, hi: [self.hi[0], m] }, Self { lo: [self.lo[0], m], hi: self.hi }]
+        }
+    }
+}
+
+/// Whether `t` is a third square checked by `links::partners` from both ends of `(a, b)`.
+fn in_reach(a: Square, b: Square, t: Square) -> bool {
+    t != a && t != b && Rect::around(a, REACH).holds(t) && Rect::around(b, REACH).holds(t)
+}
+
+/// Exact maximum of `(x - z)^2 - (x - y)^2` over `x in a`, `y in b`, `z in c`. For fixed `x`,
+/// maximizing over `z` picks an endpoint and minimizing over `y` clamps `x` to `b`; the resulting
+/// piecewise linear/convex function of `x` attains its maximum at `a`'s endpoints or `b`'s interior endpoints.
+fn max_diff_1d([a0, a1]: [i64; 2], [b0, b1]: [i64; 2], [c0, c1]: [i64; 2]) -> i64 {
+    let mut best = i64::MIN;
+    for x in [a0, a1] {
+        best = best.max((x - c0).pow(2).max((x - c1).pow(2)) - (x - x.clamp(b0, b1)).pow(2));
+    }
+    for y in [b0, b1] {
+        if y > a0 && y < a1 {
+            best = best.max((y - c0).pow(2).max((y - c1).pow(2)));
+        }
+    }
+    best
+}
+
+/// Whether every point in `c` lies strictly closer to every point in `a` than every point in `b` does.
+fn always_closer(a: Box2, b: Box2, c: Box2) -> bool {
+    max_diff_1d([a.lo[0], a.hi[0]], [b.lo[0], b.hi[0]], [c.lo[0], c.hi[0]])
+        + max_diff_1d([a.lo[1], a.hi[1]], [b.lo[1], b.hi[1]], [c.lo[1], c.hi[1]])
+        < 0
+}
+
+/// Whether every placing in `pt` strictly rules out every placing of link `(a, b)` in `(pa, pb)`.
+fn always_ruled(a: Square, b: Square, t: Square, pa: Box2, pb: Box2, pt: Box2) -> bool {
+    in_reach(a, b, t) && always_closer(pa, pb, pt) && always_closer(pb, pa, pt)
+}
+
+fn orient(p: [i64; 2], q: [i64; 2], r: [i64; 2]) -> i64 {
+    (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+}
+
+/// Whether segments `pq` and `rs` strictly cross for every `(p, q, r, s)` in their boxes.
+/// `orient` is multiaffine in its three points, so its extrema on a product of boxes lie at corners.
+/// Two crossing links cannot both stand: some interior angle of their convex quad is at least 90°,
+/// so that corner strictly dominates the opposite diagonal (and lies within `REACH` since `MAX_LINK < 4736`).
+fn always_cross(p: Box2, q: Box2, r: Box2, s: Box2) -> bool {
+    if !segments_cross(p.center(), q.center(), r.center(), s.center()) {
+        return false;
+    }
+    let sign = |a: Box2, b: Box2, c: Box2| {
+        let (mut pos, mut neg) = (true, true);
+        for pa in a.corners() {
+            for pb in b.corners() {
+                for pc in c.corners() {
+                    let o = orient(pa, pb, pc);
+                    if o <= 0 {
+                        pos = false;
+                    }
+                    if o >= 0 {
+                        neg = false;
+                    }
+                    if !pos && !neg {
+                        return 0;
+                    }
+                }
+            }
+        }
+        if pos { 1 } else { -1 }
+    };
+    let s1 = sign(p, q, r);
+    if s1 == 0 || sign(p, q, s) != -s1 {
+        return false;
+    }
+    let s3 = sign(r, s, p);
+    s3 != 0 && sign(r, s, q) == -s3
+}
+
+/// Whether segments `pq` and `rs` strictly cross (point case of `always_cross`).
+fn segments_cross(p: [i64; 2], q: [i64; 2], r: [i64; 2], s: [i64; 2]) -> bool {
+    let o1 = orient(p, q, r).signum();
+    let o2 = orient(p, q, s).signum();
+    let o3 = orient(r, s, p).signum();
+    let o4 = orient(r, s, q).signum();
+    o1 != 0 && o1 == -o2 && o3 != 0 && o3 == -o4
+}
+
+/// The three kinds of exclusion the link-count certificate uses; leaving any out loosens the bound past 12.
+#[derive(Clone, Copy)]
+struct Exclusions {
+    no_triangles: bool,
+    crossing: bool,
+    endpoint_dominance: bool,
+}
+
+impl Exclusions {
+    const ALL: Self = Self { no_triangles: true, crossing: true, endpoint_dominance: true };
+}
+
+/// Whether no placing of `a, b, c, d` (all distinct) allows both links to stand.
+/// Any budget cutoff or small box left open returns `false` (counts as possible).
+fn prove_disjoint([a, b]: [Square; 2], [c, d]: [Square; 2], ex: Exclusions) -> bool {
+    let mut stack = vec![[Box2::from_square(a), Box2::from_square(b), Box2::from_square(c), Box2::from_square(d)]];
+    let mut steps = 0usize;
+    while let Some(bs) = stack.pop() {
+        steps += 1;
+        if steps > 4000 {
+            return false;
+        }
+        let [pa, pb, pc, pd] = bs;
+        if ex.endpoint_dominance
+            && (always_ruled(a, b, c, pa, pb, pc)
+                || always_ruled(a, b, d, pa, pb, pd)
+                || always_ruled(c, d, a, pc, pd, pa)
+                || always_ruled(c, d, b, pc, pd, pb))
+        {
+            continue;
+        }
+        if ex.crossing && always_cross(pa, pb, pc, pd) {
+            continue;
+        }
+        // If the box centers survive every rule, no refinement around them can ever prove incompatibility.
+        let cs = bs.map(Box2::center);
+        let [qa, qb, qc, qd] = cs.map(|p| Box2 { lo: p, hi: p });
+        if !(ex.endpoint_dominance
+            && (always_ruled(a, b, c, qa, qb, qc)
+                || always_ruled(a, b, d, qa, qb, qd)
+                || always_ruled(c, d, a, qc, qd, qa)
+                || always_ruled(c, d, b, qc, qd, qb)))
+            && !(ex.crossing && segments_cross(cs[0], cs[1], cs[2], cs[3]))
+        {
+            return false;
+        }
+        let (bi, span) = bs.iter().enumerate().map(|(i, b)| (i, b.max_span())).max_by_key(|&(_, s)| s).expect("four");
+        if span <= 16 {
+            return false;
+        }
+        for half in bs[bi].split_longest() {
+            let mut next = bs;
+            next[bi] = half;
+            stack.push(next);
+        }
+    }
+    true
+}
+
+/// Whether no placing of `u, v, w` allows both links `(u, v)` and `(u, w)` to stand.
+fn prove_adjacent(u: Square, v: Square, w: Square, ex: Exclusions) -> bool {
+    let mut stack = vec![[Box2::from_square(u), Box2::from_square(v), Box2::from_square(w)]];
+    let mut steps = 0usize;
+    while let Some(bs) = stack.pop() {
+        steps += 1;
+        if steps > 4000 {
+            return false;
+        }
+        let [pu, pv, pw] = bs;
+        // If |v - w| < min(|u - v|, |u - w|), the shorter of (u, v) and (u, w) in `order` rules out the other.
+        if ex.endpoint_dominance
+            && (always_ruled(u, v, w, pu, pv, pw)
+                || always_ruled(u, w, v, pu, pw, pv)
+                || (in_reach(u, v, w)
+                    && in_reach(u, w, v)
+                    && Box2::max_d2(pv, pw) < Box2::min_d2(pu, pv).min(Box2::min_d2(pu, pw))))
+        {
+            continue;
+        }
+        let cs = bs.map(Box2::center);
+        let [qu, qv, qw] = cs.map(|p| Box2 { lo: p, hi: p });
+        if !(ex.endpoint_dominance
+            && (always_ruled(u, v, w, qu, qv, qw)
+                || always_ruled(u, w, v, qu, qw, qv)
+                || (in_reach(u, v, w)
+                    && in_reach(u, w, v)
+                    && Box2::max_d2(qv, qw) < Box2::min_d2(qu, qv).min(Box2::min_d2(qu, qw)))))
+        {
+            return false;
+        }
+        let (bi, span) = bs.iter().enumerate().map(|(i, b)| (i, b.max_span())).max_by_key(|&(_, s)| s).expect("three");
+        if span <= 16 {
+            return false;
+        }
+        for half in bs[bi].split_longest() {
+            let mut next = bs;
+            next[bi] = half;
+            stack.push(next);
+        }
+    }
+    true
+}
+
+struct LinkSearch<'a> {
+    order: &'a [usize],
+    edges: &'a [[usize; 2]],
+    conflict: &'a [u64],
+    at_vert: &'a [u64],
+    edge_of: &'a [Vec<Option<usize>>],
+    no_triangles: bool,
+    best: usize,
+}
+
+impl LinkSearch<'_> {
+    fn dfs(&mut self, idx: usize, chosen: u64, avail: u64, count: usize) {
+        if count > self.best {
+            self.best = count;
+        }
+        if count + avail.count_ones() as usize <= self.best {
+            return;
+        }
+        let mut k = idx;
+        while k < self.order.len() && (avail & (1u64 << self.order[k])) == 0 {
+            k += 1;
+        }
+        if k == self.order.len() {
+            return;
+        }
+        let e = self.order[k];
+        let bit = 1u64 << e;
+        let rest = avail & !bit;
+        let [u, v] = self.edges[e];
+        let mut next_avail = rest & !self.conflict[e];
+        if self.no_triangles {
+            for (x, y) in [(u, v), (v, u)] {
+                let mut adj = chosen & self.at_vert[x];
+                while adj != 0 {
+                    let ce = adj.trailing_zeros() as usize;
+                    adj &= adj - 1;
+                    let o = if self.edges[ce][0] == x { self.edges[ce][1] } else { self.edges[ce][0] };
+                    if let Some(fe) = self.edge_of[y][o] {
+                        next_avail &= !(1u64 << fe);
+                    }
+                }
+            }
+        }
+        self.dfs(k + 1, chosen | bit, next_avail, count + 1);
+        self.dfs(k + 1, chosen, rest, count);
+    }
+}
+
+/// Exact maximum number of mutually compatible shaping links under `ex`.
+fn max_near_links_with(pairs: &[[Square; 2]], ex: Exclusions) -> usize {
+    assert!(pairs.len() <= 64);
+    let mut verts: Vec<Square> = Vec::new();
+    for &p in pairs {
+        for s in p {
+            if !verts.contains(&s) {
+                verts.push(s);
+            }
+        }
+    }
+    let edges: Vec<[usize; 2]> = pairs
+        .iter()
+        .map(|&p| {
+            [verts.iter().position(|&x| x == p[0]).expect("v0"), verts.iter().position(|&x| x == p[1]).expect("v1")]
+        })
+        .collect();
+    let mut conflict = vec![0u64; pairs.len()];
+    for i in 0..pairs.len() {
+        for j in (i + 1)..pairs.len() {
+            let (p1, p2) = (pairs[i], pairs[j]);
+            let shared = [
+                (p1[0] == p2[0]).then_some((p1[0], p1[1], p2[1])),
+                (p1[0] == p2[1]).then_some((p1[0], p1[1], p2[0])),
+                (p1[1] == p2[0]).then_some((p1[1], p1[0], p2[1])),
+                (p1[1] == p2[1]).then_some((p1[1], p1[0], p2[0])),
+            ]
+            .into_iter()
+            .flatten()
+            .next();
+            let ruled =
+                if let Some((u, v, w)) = shared { prove_adjacent(u, v, w, ex) } else { prove_disjoint(p1, p2, ex) };
+            if ruled {
+                conflict[i] |= 1u64 << j;
+                conflict[j] |= 1u64 << i;
+            }
+        }
+    }
+
+    let nv = verts.len();
+    let mut at_vert = vec![0u64; nv];
+    let mut edge_of = vec![vec![None; nv]; nv];
+    for (i, &[u, v]) in edges.iter().enumerate() {
+        at_vert[u] |= 1u64 << i;
+        at_vert[v] |= 1u64 << i;
+        edge_of[u][v] = Some(i);
+        edge_of[v][u] = Some(i);
+    }
+    // Branch on the most constrained edges first so the upper bound prunes quickly.
+    let mut order: Vec<usize> = (0..pairs.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(conflict[i].count_ones()));
+
+    let mut search = LinkSearch {
+        order: &order,
+        edges: &edges,
+        conflict: &conflict,
+        at_vert: &at_vert,
+        edge_of: &edge_of,
+        no_triangles: ex.no_triangles,
+        best: 0,
+    };
+    let all = if pairs.len() == 64 { u64::MAX } else { (1u64 << pairs.len()) - 1 };
+    search.dfs(0, 0, all, 0);
+    search.best
 }
 
 /// The pairs of squares whose link can shape square (0, 0), the lower one first.
@@ -175,7 +522,7 @@ fn links_and_what_a_square_asks_for_keep_their_bounds() {
             if can_pass(squares, 0) {
                 joinable.insert([x, z]);
             }
-            assert!(!can_pass(squares, 3764), "a link {:?} over 1882 m", [x, z]);
+            assert!(!can_pass(squares, MAX_LINK), "a link {:?} over 1882 m", [x, z]);
         }
     }
     let partners: Vec<Square> = Rect::around([0, 0], 3)
@@ -184,15 +531,17 @@ fn links_and_what_a_square_asks_for_keep_their_bounds() {
         .collect();
     assert_eq!(partners.iter().copied().collect::<BTreeSet<_>>(), BTreeSet::from(PARTNERS));
     // What rules a link out is no farther from either end than the link is long, so it lies within reach.
-    const { assert!(3764 < REACH * SQUARE + 2 * MARGIN) };
+    const { assert!(MAX_LINK < REACH * SQUARE + 2 * MARGIN) };
 
     let pairs = shaping_pairs();
-    let ring = |s: Square| s != [0, 0] && Rect::around([0, 0], 1).holds(s);
-    let at_home = pairs.iter().filter(|pair| pair.contains(&[0, 0])).count();
-    let among_neighbours = pairs.iter().filter(|pair| pair.iter().all(|&s| ring(s))).count();
-    assert_eq!((pairs.len(), at_home, among_neighbours), (44, 16, 20));
-    // At most 5 leave the square's own place, 12 lie between its neighbours, and each of the others counts.
-    assert_eq!(5 + 12 + (pairs.len() - at_home - among_neighbours), MAX_NEAR_LINKS);
+    assert_eq!(pairs.len(), 44);
+    let max_links = max_near_links_with(&pairs, Exclusions::ALL);
+    assert_eq!(max_links, 12);
+    assert!(max_links <= MAX_NEAR_LINKS);
+    // Each kind of exclusion is load-bearing: leaving any one out loosens the proven bound past 12.
+    assert_eq!(max_near_links_with(&pairs, Exclusions { no_triangles: false, ..Exclusions::ALL }), 16);
+    assert_eq!(max_near_links_with(&pairs, Exclusions { crossing: false, ..Exclusions::ALL }), 16);
+    assert_eq!(max_near_links_with(&pairs, Exclusions { endpoint_dominance: false, ..Exclusions::ALL }), 36);
 
     assert_eq!(most_asked(&pairs), [PLACES, ORIGINS, SETTLED, WINDOWS, REGIONS]);
 }
