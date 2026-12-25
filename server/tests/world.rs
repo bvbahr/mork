@@ -1439,20 +1439,25 @@ mod scenario {
     /// Seed and spawn for `r256.spread`: found by scanning terrain seeds (`1..=5_000`) across spawn columns on a
     /// 256-voxel grid against the base content's worldgen without running servers, keeping only pairs where all
     /// eight players spawn on gentle ground and every one of the 248 `spread_cells` holds valid standing ground
-    /// (plus wander disk within ±48 m vertical interest). Seed 1692 at (0, -256) succeeds on 245+ cells at `k = 0`
-    /// and all 248 within `k <= 3`, with worst vertical offset 32.8 m. Guarded by
+    /// whose wander disk stays within both vertical interest bounds (`±46.0 m` at the largest 8.0 m gather margin).
+    /// Seed 1692 at (0, -256) gathers at `y = 24` across the 0.5 m gather disk (`shift` `-1..=1` on X and Z); across
+    /// all 9 possible gathered midpoints `(14 + dx, 24, -256 + dz)` it succeeds on at least 243 cells at `k = 0` and
+    /// all 248 within `k <= 8` (of 24), with worst vertical offset 32.75 m (`<= 40.0 m`). Guarded by
     /// `r256_spread_seed_has_ground_in_every_cell`.
     const R256_SPREAD_SEED: u64 = 1_692;
     const R256_SPREAD_SPAWN: [i32; 2] = [0, -256];
 
     /// Seed and spawn for `l512`: the base set's default seed breaks L512's 128-actor interest vertically (a
     /// 30-storey building at site 1 lifts two hunters to +135 m, and valleys at sites 2 and 3 drop 7 and 5 hunters
-    /// past -48 m). Found by scanning terrain seeds `1..=5_000_000` at spawn (0, 0) against worldgen without running
-    /// servers — filtering by surface relief and building roofs, then verifying exact 1-voxel `column_top` across
-    /// all four sites (±54 m) and exact hunter `stand` placement. Seed 1765845 places all 504 hunters within 48 m
-    /// horizontally, keeps every column of all four sites within ±44.5 m of its site centre, and keeps every
-    /// placed hunter within ±46.0 m of every pacing column. Guarded by `l512_seed_holds_every_site_in_interest`.
-    const L512_SEED: u64 = 1_765_845;
+    /// past -48 m). Found by scanning terrain seeds at spawn (0, 0) against base content's worldgen without running
+    /// servers — filtering by surface relief and building roofs, then checking every single column (stride 1) within
+    /// ±54.0 m (±108 voxels: ±48.0 m placement plus 6.0 m wander radius) against every single column (stride 1)
+    /// within ±5.5 m (±11 voxels: 0.5 m landing plus one 30-tick pace leg) at all four sites, plus all 504 grid
+    /// hunters' exact `stand` placement. Seed `117_879_616` places all 504 hunters within 44.50 m horizontally
+    /// (`<= 48.0 m`) and within 38.0 m vertically of every pacing column, and keeps every stroll column of all four
+    /// sites within ±46.0 m vertically of every pacing column (`<= ±48.0 m` vertical interest). Guarded by
+    /// `l512_seed_holds_every_site_in_interest`.
+    const L512_SEED: u64 = 117_879_616;
     const L512_SPAWN: [i32; 2] = [0, 0];
 
     /// The data limit of 256 actors (D-CBCY4M2MH23FPM7A), on servers of their own as the roof's worlds are: the crowd
@@ -1520,7 +1525,7 @@ mod scenario {
         crowd.gather();
         crowd.empty_hands();
         let mut horde = phase("r256.spread.raise", || crowd.raise_horde(R256_MOBS, world::Layout::SpreadEven));
-        horde.check_spread_evenness("r256.spread", checks);
+        crowd.check_spread_evenness(&horde, "r256.spread", checks);
         phase("r256.spread", || crowd.hold_horde(&mut horde, world::MEASURED.hunt, "r256.spread", checks));
         crowd.disperse_horde(horde, "r256.spread");
         crowd.leave();
@@ -1585,26 +1590,76 @@ mod scenario {
         sites.horde.report_stages("l512", &log, over, held, checks);
 
         // Four close groups (`l512.close`), unjudged: disperse `l512`'s hunters and wait out their expiry hold,
-        // then raise 126 close hunters at each site on the same server.
-        let centres = sites.centres();
-        let mut close = phase("l512.close.raise", || {
-            crowd.disperse_sites(sites);
-            crowd.raise_sites_close(centres)
-        });
-        phase("l512.close.warm_up", || {
-            crowd.hold_sites(&mut close, WARM_UP_TICKS, "l512.close.warm_up", &mut Checks::default());
-        });
-        world::pump_current(&server, &mut crowd.players);
-        server.record_stages();
-        let before = server.stats().last_tick();
-        phase("l512.close", || crowd.hold_sites(&mut close, MEASURED_TICKS, "l512.close", &mut Checks::default()));
-        let after = server.stats().last_tick();
-        let log = server.take_stages().expect("kept");
-        close.horde.report_unjudged_times("l512.close", &log, before + 1..=after);
-
-        crowd.leave();
-        drop(crowd);
+        // then raise 126 close hunters at each site on the same server. Everything after `l512`'s own figures
+        // runs under one `catch_unwind` (taking ownership of `crowd` and `sites` so unwinding drops every client
+        // cleanly before `server.stop()`), so a panic here prints one line and never loses a judged run.
+        let close = catch_l512_close(std::panic::AssertUnwindSafe(|| {
+            let mut crowd = crowd;
+            let centres = sites.centres();
+            let mut close = phase("l512.close.raise", || {
+                crowd.disperse_sites(sites);
+                crowd.raise_sites_close(centres)
+            });
+            phase("l512.close.warm_up", || {
+                crowd.hold_sites(&mut close, WARM_UP_TICKS, "l512.close.warm_up", &mut Checks::default());
+            });
+            world::pump_current(&server, &mut crowd.players);
+            server.record_stages();
+            let before = server.stats().last_tick();
+            phase("l512.close", || crowd.hold_sites(&mut close, MEASURED_TICKS, "l512.close", &mut Checks::default()));
+            let after = server.stats().last_tick();
+            let log = server.take_stages().expect("kept");
+            close.horde.report_unjudged_times("l512.close", &log, before + 1..=after);
+            crowd.leave();
+            drop(crowd);
+        }));
+        if let Err(why) = close {
+            let one_line = why.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("; ");
+            println!("l512.close gave no figures: {one_line}");
+        }
         server.stop();
+    }
+
+    thread_local! {
+        /// True on the thread executing `l512.close` inside `catch_l512_close`, so `mork_core::panic_hook`'s
+        /// abort-on-panic hook lets that thread unwind into `catch_unwind` while keeping abort-on-panic active on
+        /// every server and client worker thread.
+        static UNWIND_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Runs `run` under `std::panic::catch_unwind`, temporarily letting panics on the calling thread unwind past
+    /// `mork_core::panic_hook`'s abort hook while delegating every other thread's panic to the installed hook.
+    fn catch_l512_close(run: impl FnOnce() + std::panic::UnwindSafe) -> Result<(), String> {
+        type PanicHook = dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static;
+        struct HookGuard {
+            previous: Option<std::sync::Arc<PanicHook>>,
+        }
+        impl Drop for HookGuard {
+            fn drop(&mut self) {
+                UNWIND_CLOSE.with(|flag| flag.set(false));
+                if let Some(previous) = self.previous.take() {
+                    std::panic::set_hook(Box::new(move |info| previous(info)));
+                }
+            }
+        }
+        let previous: std::sync::Arc<PanicHook> = std::sync::Arc::from(std::panic::take_hook());
+        let fallback = std::sync::Arc::clone(&previous);
+        std::panic::set_hook(Box::new(move |info| {
+            if !UNWIND_CLOSE.with(std::cell::Cell::get) {
+                fallback(info);
+            }
+        }));
+        UNWIND_CLOSE.with(|flag| flag.set(true));
+        let _guard = HookGuard { previous: Some(previous) };
+        std::panic::catch_unwind(run).map_err(|payload| {
+            if let Some(text) = payload.downcast_ref::<&str>() {
+                (*text).to_owned()
+            } else if let Some(text) = payload.downcast_ref::<String>() {
+                text.clone()
+            } else {
+                "non-string panic".to_owned()
+            }
+        })
     }
 
     /// The shortest period content allows a periodic cut: the phase waits for its first cut, so the
@@ -2107,6 +2162,13 @@ mod scenario {
         None
     }
 
+    /// Matches `server/src/actors.rs::search_columns`: how many columns either side of a seat's own its spawn searches.
+    fn spawn_search_columns(spacing_voxels: i32, habitus: &mork_core::content::MorkHabitus) -> i32 {
+        let clear = 2 * mork_core::movement::reach_columns(habitus) + 1;
+        let short_of_half = spacing_voxels.unsigned_abs().saturating_sub(1) / 2;
+        if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
+    }
+
     /// Computes the crowd's spawn midpoint for `spawn` on `store`, matching `Crowd::seat` and `Crowd::midpoint`.
     fn crowd_midpoint_on_terrain(
         store: &mork_core::world::store::ChunkStore,
@@ -2114,10 +2176,9 @@ mod scenario {
         spawn: [i32; 2],
     ) -> mork_core::actors::position::MorkPosition {
         use mork_core::actors::position::MorkPosition;
-        use mork_core::movement::reach_columns;
 
         let hab = shared.actors().player_habitus();
-        let search = (2 * reach_columns(&hab) + 1).min(1);
+        let search = spawn_search_columns(world::SPAWN_SPACING_VOXELS, &hab);
         let voxels: Vec<[i32; 3]> = (0..i32::try_from(world::CROWD).expect("small"))
             .map(|seat| {
                 let x = spawn[0] + seat * world::SPAWN_SPACING_VOXELS;
@@ -2133,9 +2194,11 @@ mod scenario {
         MorkPosition::of_voxel_centre([i32::midpoint(lo_x, hi_x), voxels[0][1], i32::midpoint(lo_z, hi_z)])
     }
 
-    /// Guards `L512_SEED` and `L512_SPAWN` without starting a server: if worldgen later moves ground or places a
-    /// tall building under any of the four L512 sites so that a hunter cannot be placed within ±48 m horizontally
-    /// or falls outside ±48 m vertical interest of its site's pacing players, this fails immediately.
+    /// Guards `L512_SEED` and `L512_SPAWN` without starting a server: verifies every one of the 504 grid hunters
+    /// stands within ±48 m horizontally of its site centre, and checks every single column that any hunter placed
+    /// within ±48 m can stroll to (±54 m = ±(48 m + wander radius)) against every single column the pacing players
+    /// can stand on (within landing radius plus one pace leg of the site centre), requiring the vertical gap to stay
+    /// inside ±48 m vertical interest.
     #[test]
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels and small site indices
     fn l512_seed_holds_every_site_in_interest() {
@@ -2150,13 +2213,16 @@ mod scenario {
         let worldgen = shared.worldgen();
         let table = shared.table();
         let store = ChunkStore::new(L512_SEED, worldgen, table.kinds, 0);
+        let player_hab = shared.actors().player_habitus();
         let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
         let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
         let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
-        let wander_vox =
-            (shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m) / VOXEL_METRES).ceil() as i32;
+        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
         let vert_m = local.server.world.interest.vertical_m as f32;
         let half_site = world::SITE_SIDE_M / 2.0;
+        let pace_m = world::GATHER_RADIUS_M + player_hab.walk_speed * world::PACE_LEG_TICKS as f32 / TICK_HZ as f32;
+        let pace_vox = (pace_m / VOXEL_METRES).ceil() as i32;
+        let stroll_reach_vox = ((half_site + wander_m) / VOXEL_METRES).ceil() as i32;
         let solid = |block| table.solid(block);
 
         let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
@@ -2164,15 +2230,41 @@ mod scenario {
         for (site, [sx, sz]) in world::SITE_CENTRES.into_iter().enumerate() {
             let centre = midpoint.moved([sx, 0.0, sz]).expect("site in world");
             let [cx, _, cz] = centre.voxel();
-            // Pacing players walk a 30-tick (~4.5 m = 9 voxels) leg around the site centre; sample a ±6 m patch.
+            // Single stride-1 pass over every column a hunter placed within ±48 m can stroll to (±54 m), tracking
+            // both the pacing players' patch (±pace_vox, landing radius plus one 30-tick pace leg) and the full
+            // stroll square's extremes.
             let (mut pace_lo, mut pace_hi) = (i32::MAX, i32::MIN);
-            for dx in (-12..=12).step_by(2) {
-                for dz in (-12..=12).step_by(2) {
-                    let top = column_top(&worldgen, L512_SEED, cx + dx, cz + dz, solid);
-                    pace_lo = pace_lo.min(top + 1);
-                    pace_hi = pace_hi.max(top + 1);
+            let (mut site_lo, mut site_hi) = (i32::MAX, i32::MIN);
+            let (mut site_lo_at, mut site_hi_at) = ((cx, cz), (cx, cz));
+            for dx in -stroll_reach_vox..=stroll_reach_vox {
+                for dz in -stroll_reach_vox..=stroll_reach_vox {
+                    let top = column_top(&worldgen, L512_SEED, cx + dx, cz + dz, solid) + 1;
+                    if dx.abs() <= pace_vox && dz.abs() <= pace_vox {
+                        pace_lo = pace_lo.min(top);
+                        pace_hi = pace_hi.max(top);
+                    }
+                    if top < site_lo {
+                        site_lo = top;
+                        site_lo_at = (cx + dx, cz + dz);
+                    }
+                    if top > site_hi {
+                        site_hi = top;
+                        site_hi_at = (cx + dx, cz + dz);
+                    }
                 }
             }
+            let above_m = (site_hi - pace_lo) as f32 * VOXEL_METRES;
+            let below_m = (pace_hi - site_lo) as f32 * VOXEL_METRES;
+            assert!(
+                above_m <= vert_m,
+                "site {site} column {site_hi_at:?} at y={site_hi} stands {above_m:.1} m above lowest pacing \
+                 y={pace_lo}, past ±{vert_m:.1} m interest",
+            );
+            assert!(
+                below_m <= vert_m,
+                "site {site} column {site_lo_at:?} at y={site_lo} lies {below_m:.1} m below highest pacing \
+                 y={pace_hi}, past ±{vert_m:.1} m interest",
+            );
             for n in 0..world::SITE_HUNTERS {
                 let at = |share: usize, side: f32| (share as f32 + 0.5) * side - half_site;
                 let [dx, dz] = [at(n % world::SITE_COLUMNS, cell[0]), at(n / world::SITE_COLUMNS, cell[1])];
@@ -2191,14 +2283,7 @@ mod scenario {
                     "site {site} hunter {n} stood {horiz:.2} m from centre, past {half_site:.1} m"
                 );
                 let [hx, hy, hz] = pos.voxel();
-                let mut h_lo = hy;
-                let mut h_hi = hy;
-                for (wx, wz) in [(-wander_vox, 0), (wander_vox, 0), (0, -wander_vox), (0, wander_vox)] {
-                    let top = column_top(&worldgen, L512_SEED, hx + wx, hz + wz, solid) + 1;
-                    h_lo = h_lo.min(top);
-                    h_hi = h_hi.max(top);
-                }
-                let gap_m = ((h_hi - pace_lo).max(pace_hi - h_lo)) as f32 * VOXEL_METRES;
+                let gap_m = ((hy - pace_lo).max(pace_hi - hy)) as f32 * VOXEL_METRES;
                 assert!(
                     gap_m <= vert_m,
                     "site {site} hunter {n} at ({hx},{hy},{hz}) has vertical gap {gap_m:.1} m against pacing \
@@ -2208,14 +2293,29 @@ mod scenario {
         }
     }
 
-    /// Guards `R256_SPREAD_SEED` and `R256_SPREAD_SPAWN` without starting a server: fails if worldgen moves the
-    /// ground from under any of the 248 `spread_cells` so that it no longer holds a standing candidate whose wander
-    /// ground stays inside every client's vertical interest.
+    /// Guards `R256_SPREAD_SEED` and `R256_SPREAD_SPAWN` without starting a server: derives every post-gather
+    /// midpoint and the largest `margin` `Crowd::gather` + `Crowd::midpoint` + `Crowd::raise_horde` can produce,
+    /// and verifies every one of the 248 `spread_cells` holds a standing candidate whose actual standing column
+    /// keeps all wander ground inside both vertical interest bounds.
+    ///
+    /// Midpoint shift derivation from code:
+    /// - `Crowd::gather` stops every player grounded with horizontal distance `<= GATHER_RADIUS_M` (0.5 m = 1 voxel)
+    ///   from `MorkPosition::of_voxel_centre([mid_x, _, mid_z])`, whose centre is `(mid + 0.5) * VOXEL_METRES`.
+    /// - Each player's voxel coordinate `floor(pos / VOXEL_METRES)` lies in `mid + shift_lo ..= mid + shift_hi`
+    ///   (`shift_lo = floor(0.5 - GATHER_RADIUS_M / VOXEL_METRES) = -1`, `shift_hi = floor(0.5 + GATHER_RADIUS_M /
+    ///   VOXEL_METRES) = +1`), and `hypot(0.35, 0.35) < 0.5` reaches all 9 pairs `(dx, dz) in -1..=1`.
+    /// - `Crowd::midpoint` computes `i32::midpoint(lo, hi)` on X and Z and takes player 0's gathered feet voxel `y0`,
+    ///   so any `(mid_x + dx, y0, mid_z + dz)` with `dx, dz in -1..=1` and `y0` any standing height in the gather
+    ///   disk can be the grid's centre.
+    /// - `Crowd::raise_horde` takes `stand = max_{player, axis} |centre.to(player)[axis]|`: horizontally at most
+    ///   `GATHER_RADIUS_M + max(|dx|, |dz|) * VOXEL_METRES` (at most 1.0 m; 0.75 m exact under `i32::midpoint`), and
+    ///   vertically `max(|lo_feet - centre_y|, |hi_feet - centre_y|)` over the gather disk's standing heights.
     #[test]
     #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // metres to voxels
     fn r256_spread_seed_has_ground_in_every_cell() {
+        use mork_core::actors::position::MorkPosition;
         use mork_core::content::{ServerLocal, SharedContent};
-        use mork_core::movement::reach_columns;
+        use mork_core::movement::{SKIN, reach_columns};
         use mork_core::world::store::ChunkStore;
 
         let base = mork_test_support::content::compiled("base");
@@ -2224,43 +2324,115 @@ mod scenario {
         let worldgen = shared.worldgen();
         let table = shared.table();
         let store = ChunkStore::new(R256_SPREAD_SEED, worldgen, table.kinds, 0);
+        let player_hab = shared.actors().player_habitus();
         let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
         let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
         let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
         let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
         let interest = local.server.world.interest;
-        let margin = world::GATHER_RADIUS_M + world::SPREAD_SLACK_M + wander_m;
-        let max_vert = interest.vertical_m as f32 - margin;
 
-        let midpoint = crowd_midpoint_on_terrain(&store, &shared, R256_SPREAD_SPAWN);
-        let [mid_x, _, mid_z] = midpoint.voxel();
+        let pre_gather = crowd_midpoint_on_terrain(&store, &shared, R256_SPREAD_SPAWN);
+        let [mid_x, _, mid_z] = pre_gather.voxel();
+        let radius_vox = world::GATHER_RADIUS_M / VOXEL_METRES;
+        let shift_lo = (0.5 - radius_vox).floor() as i32;
+        let shift_hi = (0.5 + radius_vox).floor() as i32;
+        let max_shift = shift_lo.abs().max(shift_hi.abs()) as f32;
+
+        // Standing feet heights where players can come to rest inside the gather disk.
+        let (mut gather_y_lo, mut gather_y_hi) = (i32::MAX, i32::MIN);
+        for px in shift_lo..=shift_hi {
+            for pz in shift_lo..=shift_hi {
+                if let Some(pos) = stand_on_terrain(&store, &shared, &player_hab, mid_x + px, mid_z + pz, 0) {
+                    let y = pos.voxel()[1];
+                    gather_y_lo = gather_y_lo.min(y);
+                    gather_y_hi = gather_y_hi.max(y);
+                }
+            }
+        }
+        assert!(gather_y_lo <= gather_y_hi, "gather disk at ({mid_x}, {mid_z}) has no standing ground");
+
+        let lo_feet_y = gather_y_lo as f32 * VOXEL_METRES + SKIN;
+        let hi_feet_y = gather_y_hi as f32 * VOXEL_METRES + SKIN;
+        let max_horiz_stand = world::GATHER_RADIUS_M + max_shift * VOXEL_METRES;
+        let max_vert_stand = (gather_y_lo..=gather_y_hi)
+            .map(|y0| {
+                let centre_y = (y0 as f32 + 0.5) * VOXEL_METRES;
+                (lo_feet_y - centre_y).abs().max((hi_feet_y - centre_y).abs())
+            })
+            .fold(0.0_f32, f32::max);
+        let margin = max_horiz_stand.max(max_vert_stand) + world::SPREAD_SLACK_M + wander_m;
+        let max_vert = interest.vertical_m as f32 - margin;
         let cells = world::spread_cells_for(R256_MOBS, margin, interest.horizontal_m);
         assert_eq!(cells.len(), R256_MOBS);
-        for (index, &cell) in cells.iter().enumerate() {
-            let found = (0..world::SPREAD_CANDIDATES).any(|k| {
-                let [dx, dz] = cell.candidate(k);
-                let column = [mid_x + (dx / VOXEL_METRES).round() as i32, mid_z + (dz / VOXEL_METRES).round() as i32];
-                let Some(pos) = stand_on_terrain(&store, &shared, &hunter_hab, column[0], column[1], hunter_search)
-                else {
-                    return false;
-                };
-                let offset = midpoint.to(&pos);
-                offset[1].abs() <= max_vert
-                    && world::spread_cell_of(&cells, offset) == Some(index)
-                    && world::ground_stays_within_at(
-                        &shared,
-                        R256_SPREAD_SEED,
-                        &midpoint,
-                        column,
-                        (interest.vertical_m, margin, wander_m),
-                    )
-            });
-            assert!(
-                found,
-                "r256.spread cell {index} at {:?} (side {:.2} m) has no valid standing ground within ±{max_vert:.1} m",
-                cell.min, cell.side
-            );
+        let mut column_tops: HashMap<(i32, i32), i32> = HashMap::new();
+
+        for dx_shift in shift_lo..=shift_hi {
+            for dz_shift in shift_lo..=shift_hi {
+                for y0 in gather_y_lo..=gather_y_hi {
+                    let centre = MorkPosition::of_voxel_centre([mid_x + dx_shift, y0, mid_z + dz_shift]);
+                    let [cx, _, cz] = centre.voxel();
+                    for (index, &cell) in cells.iter().enumerate() {
+                        let found = (0..world::SPREAD_CANDIDATES).any(|k| {
+                            let [dx, dz] = cell.candidate(k);
+                            let column =
+                                [cx + (dx / VOXEL_METRES).round() as i32, cz + (dz / VOXEL_METRES).round() as i32];
+                            let Some(pos) =
+                                stand_on_terrain(&store, &shared, &hunter_hab, column[0], column[1], hunter_search)
+                            else {
+                                return false;
+                            };
+                            let offset = centre.to(&pos);
+                            let [hx, _, hz] = pos.voxel();
+                            offset[1].abs() <= max_vert
+                                && world::spread_cell_of(&cells, offset) == Some(index)
+                                && world::ground_stays_within_with(
+                                    &centre,
+                                    [hx, hz],
+                                    (interest.vertical_m, margin, wander_m),
+                                    |x, z| {
+                                        *column_tops.entry((x, z)).or_insert_with(|| {
+                                            mork_core::world::worldgen::column_top(
+                                                &worldgen,
+                                                R256_SPREAD_SEED,
+                                                x,
+                                                z,
+                                                |block| table.solid(block),
+                                            )
+                                        })
+                                    },
+                                )
+                        });
+                        assert!(
+                            found,
+                            "r256.spread cell {index} at {:?} (side {:.2} m) has no valid standing ground within \
+                             ±{max_vert:.1} m at gathered midpoint ({cx}, {y0}, {cz}) (shift ({dx_shift}, {dz_shift}), \
+                             margin {margin:.2} m)",
+                            cell.min, cell.side
+                        );
+                    }
+                }
+            }
         }
+    }
+
+    #[test]
+    fn site_hearing_counts_only_newer_ticks_and_bounds_silence() {
+        let expected = [(1_u16, 0_u8), (2, 0)];
+        let mut hearing = world::SiteHearing::new(100);
+        // Repeating the starting tick or an older tick does not count as a sample.
+        hearing.note(100, expected.iter().copied(), &expected);
+        hearing.note(99, expected.iter().copied(), &expected);
+        assert_eq!((hearing.samples, hearing.longest_silence), (0, 0));
+
+        // Hearing a newer tick counts once; repeating that tick does not count again.
+        hearing.note(101, expected.iter().copied(), &expected);
+        hearing.note(101, expected.iter().copied(), &expected);
+        assert_eq!((hearing.samples, hearing.longest_silence, hearing.lacking, hearing.foreign), (1, 1, 0, 0));
+
+        // A gap across ticks records the silence, and finish records trailing silence to the hold's end.
+        hearing.note(120, [(1, 0)].into_iter(), &expected);
+        hearing.finish(200);
+        assert_eq!((hearing.samples, hearing.longest_silence, hearing.lacking, hearing.foreign), (2, 80, 1, 0));
     }
 
     #[test]
