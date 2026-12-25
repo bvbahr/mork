@@ -96,11 +96,14 @@ function farTree(mesh, crown) {
 }
 /** A far leaf tree's tier: a round heap of ten faces, so that far off it is not taken for a pine. */
 function ball(colour, low, high, wide, turn) {
-  const middle = ring(low + (high - low) * 0.45, wide, 5, turn), top = [0, high, 0], bottom = [0, low, 0];
-  middle.forEach((p, k) => {
-    const next = middle[(k + 1) % 5];
-    facet([p, next, top].reverse(), STATIC, colour);
-    facet([next, p, bottom].reverse(), STATIC, scale(colour, 0.6));
+  // Two rings, so that from the ground its head is blunt: with one it reads as a pine's point.
+  const under = ring(low + (high - low) * 0.22, wide * 0.82, 5, turn), over = ring(low + (high - low) * 0.76, wide * 0.8, 5, turn);
+  const top = [0, high, 0], bottom = [0, low, 0];
+  under.forEach((p, k) => {
+    const n = (k + 1) % 5;
+    facet([under[k], under[n], over[n], over[k]].reverse(), STATIC, colour);
+    facet([over[k], over[n], top].reverse(), STATIC, colour);
+    facet([under[n], under[k], bottom].reverse(), STATIC, scale(colour, 0.6));
   });
 }
 /** The far form of the leaf tree: two heaps on its bole, its height, width, colours and trunk the full one's. */
@@ -109,8 +112,8 @@ function farLeaf(mesh, crown) {
   const wide = Math.max(high[0] - low[0], high[2] - low[2]) / 2, tall = high[1];
   const green = colourOf(mesh, greenish), bark = colourOf(mesh, barkish);
   trunk(bark, crown + 0.6, Math.max(0.12, reachIn(mesh, 0.7, 1.2) * 0.8));
-  ball(green, crown, tall * 0.84, wide * 0.95, 0.3);
-  ball(green, tall * 0.62, tall, wide * 0.66, 1.0);
+  ball(green, crown, tall * 0.84, wide * 1.27, 0.3);
+  ball(green, tall * 0.62, tall, wide * 0.9, 1.0);
   return finish({ height: -tall, reach: wide, floor: false });
 }
 /** The far form of a rock: a block whose sides lean in, 12 triangles, of the full one's height and width. */
