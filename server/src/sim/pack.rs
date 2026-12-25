@@ -991,8 +991,10 @@ fn a_pack_at_crossing_walls_or_an_outer_corner_stands_and_never_goes_round() {
                 if distance(&pos, &place) <= habitus.reach {
                     arrived[m] = true;
                 }
-                if tick >= WATCH_FROM && s >= stuck_ticks {
-                    stood[m] = true;
+                if tick >= WATCH_FROM {
+                    stood[m] |= s >= stuck_ticks;
+                    // The pack may shove one that stands, but every door it could step to is behind it by now.
+                    assert!(!arena.sim.mobs.door_mut(mob).is_holding(), "{label} N={pack} member {m}: steps on {tick}");
                 }
             }
         }

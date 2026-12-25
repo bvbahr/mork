@@ -495,12 +495,9 @@ fn a_walker_that_steps_gains_on_the_opening_on_every_tick_once_it_has_turned_abo
                     }
                     assert!(ticks < 60, "{course}: never clears wall");
                 }
-                // A body 0.7 m wide fits an opening of 1 m within 0.15 m of its middle, 0.3 of a voxel.
-                assert!(
-                    fitted || short(&state).abs() <= 0.3 + 1e-3,
-                    "{course}: stopped {} voxels short",
-                    short(&state)
-                );
+                // The body, 0.7 m wide, is as far through as the opening was asked to be free: two voxels.
+                let through = sign as f32 * voxels_of(&state)[across / 2] - 0.7 - 10.0;
+                assert!(through >= 2.0 - 1e-3, "{course}: let go {through} voxels through");
             }
         }
     }
