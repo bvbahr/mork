@@ -12,7 +12,7 @@ success_criteria:
   - What has to be built is written down as work of its own
 ---
 
-# task/building-kinds
+# slice/buildings
 
 ## Purpose
 Say what a building in the game is. The new map has farms, villages and towns whose houses are stand-ins, and the owner has approved a look for buildings that so far exists as single models and as walls of blocks without real roofs or doors.
@@ -39,11 +39,10 @@ Out:
 - Every actor can break terrain and buildings, and any built block is a target for zombies (D-T5XZ24HUDQ6WR2KP, D-3SOHCVQ423MB7P2D).
 - A changed generator starts worlds anew, so this goes with the new map's.
 
-## Next
-A planner writes DESIGN.md (brief `briefs/looks-building-kinds-design.md` on the shelf). Then astra's review, then the trial for the pictures.
+- One design for all of it was reviewed twice and found not sound twice, so what held is in DESIGN.md and what did not is a unit each. The order is DESIGN.md's section 6, top to bottom: what can overturn the rest comes first.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criterion 1, in part: which kinds, and how one is placed on facets, stood both reviews (shelf, `building-kinds/design-review.md` and `design-check.md`). How content describes one is open.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
