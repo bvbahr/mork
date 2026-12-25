@@ -27,7 +27,7 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-Nothing waits on the owner. It merges with or after task/crowd-spacing, once PLAN 12b of slice/tiers (the push in a door's lane) is on main: without that push the pack's course at the door leaves pairs too near. Then main is merged in, the gates run again, and the pursuit of 256 is taken once more on the reference machine.
+Nothing waits on the owner. It lands as one merge with task/crowd-spacing, after task/suite-room. A coder at the next free slot brings main in, by 07e794d0c, and the walking course back (briefs/crowd-at-rest-main.md on the shelf). Then the review, the pursuit of 256 on the reference machine and the full gate.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
