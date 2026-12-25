@@ -72,7 +72,7 @@ const navigation = {
   drop_cost: 2,
   squeeze_cells: 2,
 };
-const spacing = { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 };
+const spacing = { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 24 };
 const hearing = { range_scale: 1.0 };
 
 export default {

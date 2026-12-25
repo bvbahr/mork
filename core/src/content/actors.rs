@@ -123,7 +123,8 @@ pub struct SpacingContent {
     /// farther for more.
     pub separation_weight: f32,
     /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
-    /// in one bucket to pursuers × candidates reads a tick.
+    /// in one bucket to pursuers × candidates reads a tick. Under the number that stands about one at
+    /// `separation_m`, in the nine cells it reads, a crowd does not keep that distance.
     pub separation_candidates: u16,
 }
 

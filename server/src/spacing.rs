@@ -1,9 +1,9 @@
 //! Spacing, the soft separation of call 9: the hunters of a pack keep from standing on one another. A kind is spaced
 //! by its content's `spacing` entry, whether it follows routes or not, and the sim holds one table for all of them,
 //! where any loaded kind is spaced. Each tick the spaced hunters' places are bucketed into a fixed table by the grid
-//! cell they stand in, and each is pushed away from those within its kind's distance, read from its own bucket and
-//! its neighbours' in a fixed order, and at most the kind's candidates in all: a pack in one bucket costs pursuers ×
-//! candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
+//! cell they stand in, and each is pushed away from those within its kind's distance, read from its own bucket
+//! first and then its neighbours', in a fixed order, and at most the kind's candidates in all: a pack in one bucket
+//! costs pursuers × candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
 //! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
 //! through one another and players are not pushed. At a passage one lane wide the push is left out (`moved`): a
 //! pursuer bound for such a passage and pushed by the pack goes by its wish alone where it has a route there, and
@@ -189,9 +189,11 @@ impl Crowd {
         Self::buckets(actors) * size_of::<u16>() + actors * size_of::<u16>() + actors * size_of::<MorkPosition>()
     }
 
-    /// Empties the grid, for a tick's pursuers to join.
+    /// Empties the grid, for a tick's pursuers to join. The links go too: `push` follows that of a pursuer which
+    /// may not have joined.
     pub(crate) fn clear(&mut self) {
         self.heads.fill(NONE);
+        self.next.fill(NONE);
     }
 
     /// Adds pursuer `id` at `place`, first in its bucket.
@@ -225,36 +227,44 @@ impl Crowd {
 
     /// The push on pursuer `id` at `place`, in metres east and south, unweighted: each of the others within
     /// `spacing`'s distance adds, away from it, the share of the distance still between them. At most
-    /// `spacing`'s candidates are read, the neighbouring buckets in a fixed order and each bucket's pursuers in
-    /// the reverse of the order they joined. A pair that stands at one point is pushed apart along a direction
-    /// the pair's ids make, each from the other.
+    /// `spacing`'s candidates are read: first the bucket of `place`, the pursuer's own, from the one after it
+    /// round to the one before it, then the neighbouring buckets in a fixed order, each in the reverse of the
+    /// order they joined. So each of a bucket that holds more than the candidates reads others than its
+    /// fellows do and is pushed its own way, which brings a pile apart. A pair that stands at one point is pushed
+    /// apart along a direction the pair's ids make, each from the other.
     pub(crate) fn push(&mut self, id: u16, place: &MorkPosition, spacing: &Spacing) -> [f32; 2] {
         let [cell_x, cell_z] = self.cell(place);
-        let (mut seen, mut visited) = ([usize::MAX; 9], 0);
+        let own = self.bucket([cell_x, cell_z]);
         let (mut push, mut read) = ([0.0_f32; 2], 0);
-        'cells: for dz in -1..=1 {
-            for dx in -1..=1 {
-                let bucket = self.bucket([cell_x + dx, cell_z + dz]);
-                // Neighbouring cells may share a bucket, which is read once.
-                if seen[..visited].contains(&bucket) {
-                    continue;
+        // The pursuers from `from` up to `until`; false once the candidates are read.
+        let mut take = |from: u16, until: u16| {
+            let mut other = from;
+            while other != until && other != NONE {
+                if read == spacing.candidates {
+                    return false;
                 }
-                seen[visited] = bucket;
-                visited += 1;
-                let mut other = self.heads[bucket];
-                while other != NONE {
-                    let this = other;
-                    other = self.next[usize::from(this)];
-                    if this == id {
+                read += 1;
+                let away = away_from(id, place, other, &self.places[usize::from(other)], spacing.distance_m);
+                push[0] += away[0];
+                push[1] += away[1];
+                other = self.next[usize::from(other)];
+            }
+            true
+        };
+        if take(self.next[usize::from(id)], NONE) && take(self.heads[own], id) {
+            let (mut seen, mut visited) = ([own; 9], 1);
+            'cells: for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let bucket = self.bucket([cell_x + dx, cell_z + dz]);
+                    // Neighbouring cells may share a bucket, which is read once.
+                    if seen[..visited].contains(&bucket) {
                         continue;
                     }
-                    if read == spacing.candidates {
+                    seen[visited] = bucket;
+                    visited += 1;
+                    if !take(self.heads[bucket], NONE) {
                         break 'cells;
                     }
-                    read += 1;
-                    let away = away_from(id, place, this, &self.places[usize::from(this)], spacing.distance_m);
-                    push[0] += away[0];
-                    push[1] += away[1];
                 }
             }
         }

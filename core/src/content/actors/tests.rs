@@ -283,7 +283,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
     assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 }));
     assert_eq!(zombie.navigation, None, "the horde's zombie walks straight");
-    let spacing = SpacingContent { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 };
+    let spacing = SpacingContent { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 24 };
     assert_eq!(zombie.spacing, Some(spacing));
     assert_eq!(
         zombie.wander,

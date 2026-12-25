@@ -72,6 +72,65 @@ fn a_pack_smaller_than_its_candidates_reads_each_of_the_others_once() {
     assert_eq!(crowd.reads() - before, 5 * 4, "each of five reads the other four, the cap of eight not reached");
 }
 
+/// A pile of `PILE` on one point after three seconds of each going by its push alone, a tenth of a metre a tick.
+fn scattered() -> Vec<MorkPosition> {
+    const PILE: u16 = 40;
+    let mut crowd = Crowd::new(64, DISTANCE_M);
+    let mut places = vec![at(0.1, 0.1); usize::from(PILE)];
+    for _ in 0..90 {
+        crowd.clear();
+        for (id, place) in (0..PILE).zip(&places) {
+            crowd.join(id, *place);
+        }
+        for (id, place) in (0..PILE).zip(&mut places) {
+            let [east, south] = crowd.push(id, place, &spacing());
+            *place = place.moved([0.1 * east, 0.0, 0.1 * south]).expect("in the world");
+        }
+    }
+    places
+}
+
+#[test]
+fn a_pile_of_more_than_the_candidates_comes_apart_and_the_same_way_every_time() {
+    let places = scattered();
+    let most = places
+        .iter()
+        .map(|here| places.iter().filter(|there| here.to(there).iter().map(|d| d * d).sum::<f32>() < 0.0625).count())
+        .max()
+        .expect("a pile");
+    // Those that all read the same others are pushed as one and stay as one.
+    assert!(u64::try_from(most).expect("a few") <= CANDIDATES, "{most} within 0.25 m of one");
+    assert_eq!(scattered(), places, "the same on every run");
+}
+
+#[test]
+fn a_pursuer_reads_its_own_bucket_before_its_neighbours() {
+    let one =
+        Spacing::of(&SpacingContent { separation_m: MINIMUM_M, separation_weight: 1.0, separation_candidates: 1 });
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    // The one to the west is in the cell beside, which the fixed order comes to before the pursuer's own.
+    let here = at(0.1, 0.1);
+    crowd.join(0, here);
+    crowd.join(1, at(0.2, 0.1));
+    crowd.join(2, at(-0.5, 0.1));
+    let push = crowd.push(0, &here, &one);
+    assert!(push[0] < 0.0, "pushed west, by the one in its own cell: {push:?}");
+}
+
+#[test]
+fn one_that_did_not_join_follows_no_link_of_an_earlier_tick() {
+    let mut crowd = Crowd::new(16, DISTANCE_M);
+    crowd.clear();
+    crowd.join(1, at(0.2, 0.1));
+    crowd.join(0, at(0.1, 0.1));
+    crowd.clear();
+    crowd.join(1, at(0.2, 0.1));
+    let before = crowd.reads();
+    crowd.push(0, &at(0.1, 0.1), &spacing());
+    assert_eq!(crowd.reads() - before, 1, "the one other, once");
+}
+
 #[test]
 fn a_push_is_away_by_the_share_of_the_distance_left_and_nothing_from_beyond_it() {
     let mut crowd = Crowd::new(16, DISTANCE_M);
