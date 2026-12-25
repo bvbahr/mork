@@ -288,6 +288,13 @@ impl<'a, W: Watch> Walker<'a, W> {
     }
 
     /// The state the tick that sets out as `aim` ends in, and the axes its walk was stopped along.
+    ///
+    /// Settling sweeps once the tick is over the cap: `<= 68` (`borne`) if `!loose` and still borne; `+ 277`
+    /// (`fall(far, false)` `<= 8` + `borne` `<= 68` + `far >= PROBE` fallback: `borne` `<= 68` + `fall(PROBE, true)`
+    /// `<= 65` + `borne` `<= 68`) if unborne at 30 Hz (`far = 27_962 >= PROBE`). A grounded tick on bearing ground
+    /// that goes `loose` skips the leading `borne` (`<= 277` settling, `<= 383 + 70 + 277 = 730` total); an airborne
+    /// fall that crosses the cap inside `fall` already sank, so the fallback cannot run (`<= 383 + 7 + 68 = 458`).
+    /// Only a tick that began `grounded` over unborne ground can take both (`<= 383 + 71 + 345 = 799`).
     fn tick(&mut self, aim: Aim, state: &ActorState, input: MoveInput) -> (ActorState, [bool; 2]) {
         let (mut velocity, walks) = (aim.velocity, aim.walks(state));
         let (loose, blocked) = self.advance(aim.way, aim.rise, walks, &mut velocity);
@@ -329,6 +336,7 @@ impl<'a, W: Watch> Walker<'a, W> {
     /// Whether a body at `from` whose walk was stopped along `blocked` gets further along one of those axes from
     /// higher up. It asks as `jump_clears_step` does, from where each layer of voxels above the feet begins, lowest
     /// first, and then from the apex of the jump or the roof under it, as a facet may let a body by only there.
+    /// Sweeps: `<= 3 * ((apex + VOXEL - 1) / VOXEL + 1)` (counted in the jump allowance, apart from `step`).
     fn clears(&mut self, from: Aabb, way: [i32; 2], apex: i32, blocked: [bool; 2]) -> bool {
         if blocked == [false; 2] {
             return false;
@@ -412,6 +420,10 @@ impl<'a, W: Watch> Walker<'a, W> {
 
     /// Lets the body down by `far`, turning the fall in straight pieces along every face that does not bear it.
     /// `asks` is true when called for the question of bearing.
+    ///
+    /// Sweeps: `asks == true` takes `<= 65` (`1` first + `8 * 7` pieces + `7` straight drops + `1` exhaustion check);
+    /// `asks == false` entered already `over()` takes `<= 8` (`1` first + `7` one piece); crossing the cap inside
+    /// `fall` takes `<= (CAP - 1) + 7` and has `sank > 0` (`nowhere == TURNS` stops a zero-sink fall at `<= 64`).
     fn fall(&mut self, far: i32, asks: bool) -> Fall {
         let top = self.body.low[1];
         let first = self.go(Axis::Y, -far);
@@ -498,6 +510,7 @@ impl<'a, W: Watch> Walker<'a, W> {
 
     /// Takes the whole body down `way` in one piece whose staircase stays within `grain` of the line, and adds to
     /// `faces` what stops it. None where even the least piece has no room.
+    /// Sweeps: `<= 7` (`1` head lift + `5` X/Z with doubt probe and retry + `1` drop).
     fn piece(
         &mut self,
         faces: &mut Faces,
@@ -617,7 +630,7 @@ impl<'a, W: Watch> Walker<'a, W> {
 
     /// Whether something bears the body where it is: what is right under it, or, where that alone is too steep, that it
     /// cannot slide down from rest. The one answer for standing, jumping and promotion, and it asks no speed and no
-    /// tick.
+    /// tick. Sweeps: `<= 68` (`3` look + `65` `slides_little`), or `<= 67` when `self.on` matches `self.body`.
     fn borne(&mut self) -> bool {
         if self.rests || self.cells.replay_exhausted() {
             return true;
@@ -669,7 +682,7 @@ impl<'a, W: Watch> Walker<'a, W> {
 
     /// What [`Walker::slides_little`] would answer, where its first turn settles it, in that turn's own whole numbers
     /// and with less asked of the ground. None where it takes more turns or something stands beside the first. It
-    /// leaves the body wherever it came to.
+    /// leaves the body wherever it came to. Sweeps: `<= 3` (`1` down + `1` filled + `1` down), `<= 2` on `self.on` hit.
     pub(super) fn look(&mut self) -> Option<bool> {
         let (sunk, face) = match self.on {
             Some((body, face)) if body == self.body => (0, face),
@@ -734,6 +747,7 @@ impl<'a, W: Watch> Walker<'a, W> {
 
     /// Keeps a walker on the ground after it went `moved` along `axis` from `before`: down by at most a part. Says how
     /// far the leg got and whether nothing bears the body now.
+    /// Sweeps: `<= 69` (`2` down + `67` `borne` with `self.on` set by down); `<= 70` with `walk`'s leading `go`.
     fn follow(&mut self, axis: Axis, before: At, mut moved: i32) -> (i32, bool) {
         let mut found = self.go(Axis::Y, -PART);
         // A part's way down the steepest slope that bears: further on, the ground may be out of reach for no slope's sake.
@@ -759,6 +773,7 @@ impl<'a, W: Watch> Walker<'a, W> {
     /// into its own box, its head where it was, and lets them down at the end of each part. A part is kept if the body
     /// fits at its full height all along it, is borne where it ends and has risen no faster than the limit. `under` is
     /// the facet that stopped the leg, and `parts` how many may still rise.
+    /// Sweeps per inner try: `<= 71` (`1` down + `2` headrooms + `68` `borne`); setting `off` takes `<= 2` (no `borne`).
     fn climb(&mut self, axis: Axis, left: i32, under: Face, parts: &mut usize) -> Climbed {
         let tangent = self.cells.limit.tangent().max(1);
         let (a, sign) = (axis as usize, left.signum());
@@ -894,6 +909,7 @@ impl<'a, W: Watch> Walker<'a, W> {
 
     /// Tries to step up over what blocked the walk along `axis`, at most once a tick. Returns how far along `axis` the
     /// body moved when the step is kept.
+    /// Sweeps: `<= 71` (`1` along + `1` down + `1` stood fallback + `1` headroom + `67` `borne` with `self.on` set).
     fn step_up(&mut self, axis: Axis, left: i32, wall: Option<Face>) -> Option<i32> {
         let step = self.step;
         if step <= 0 {
@@ -1038,8 +1054,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                 // What cut its parts short is what stands in its way, and what it is turned along.
                 stop = climbed.stop.or(stop);
             }
-            if !self.stepped && !*loose && left != 0 && stop.is_some() && !self.cells.replay_exhausted() && !self.over()
-            {
+            if !self.stepped && !*loose && left != 0 && stop.is_some() && !self.cells.replay_exhausted() {
                 let was = std::mem::replace(&mut self.why, Purpose::Step);
                 let stepped = self.step_up(axis, left, stop);
                 self.why = was;
@@ -1062,6 +1077,7 @@ impl<'a, W: Watch> Walker<'a, W> {
     /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it,
     /// and along which axes the first walk was stopped.
     fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+        let walking = walks;
         let mut loose = false;
         let mut blocked = [false; 2];
         let mut order = [0, 1];
@@ -1069,6 +1085,9 @@ impl<'a, W: Watch> Walker<'a, W> {
             let mut left = [0; 2];
             let mut wall = None;
             for i in order {
+                if walking && self.over() {
+                    break;
+                }
                 let axis = [Axis::X, Axis::Z][i];
                 let (rest, met) = if walks && !loose {
                     self.walk(axis, way[i], &mut loose)
