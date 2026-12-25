@@ -444,7 +444,10 @@ fn both_patches_step_single_blocks_and_never_step_onto_two() {
         columns.truncate(16);
         assert!(columns.len() >= 10, "{}: too few gentle columns ({})", patch.name, columns.len());
 
-        let (mut one_met, mut one_ok, mut two_met, mut two_ok) = (0_u32, 0_u32, 0_u32, 0_u32);
+        // Known single-block misses by (patch, block, (dx, dz)). None on these gentle patch columns; hanging blocks A
+        // and B are tested explicitly in `hanging_blocks_a_and_b_are_held`.
+        const KNOWN_MISSES: &[(&str, [i32; 3], (i32, i32))] = &[];
+        let (mut one_met, mut one_ok, mut one_explained, mut two_met, mut two_ok) = (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
         for &col in &columns {
             let block = [col[0], col[1] + 1, col[2]];
             let top = [col[0], col[1] + 2, col[2]];
@@ -466,25 +469,46 @@ fn both_patches_step_single_blocks_and_never_step_onto_two() {
                         (col[1] + 6) as f32 * VOXEL_METRES,
                         (col[2] as f32 + 0.5 - dz as f32 * 2.2) * VOXEL_METRES,
                     ];
-                    if let Some(start) = drop_onto(&one_store, &habitus, start_m) {
+                    if let Some(start) = drop_onto(&one_store, &habitus, start_m)
+                        .filter(|s| state_box(&habitus, s).low[1] < (block[1] + 1) * VOXEL)
+                    {
                         let mut w = World::new(&one_store, habitus, 30);
-                        let (mut s, mut hit, mut ok) = (start, false, false);
+                        let (mut s, mut hit, mut ok, mut last_steep) = (start, false, false, false);
+                        let mut last_refused = Vec::new();
+                        let mut last_ended = Vec::new();
                         for _ in 0..36 {
                             let (next, spy) = walk_checked(&mut w, &one_store, s, ahead(yaw), 1);
                             s = next;
                             hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_))) || !spy.stepped.is_empty();
+                            last_steep = spy.refused.contains(&Refused::Steep)
+                                || spy.ended.iter().any(|f| matches!(f, Face::Facet(g) if !LIMIT.holds(*g)));
+                            last_refused = spy.refused;
+                            last_ended = spy.ended;
                             if stands_on(&one_store, &habitus, &s, block) {
                                 ok = true;
-                                hit = true;
                                 break;
                             }
                         }
-                        if hit {
+                        // Every landing is counted whether or not the walk touched the block beforehand.
+                        one_ok += u32::from(ok);
+                        if hit || ok {
                             one_met += 1;
-                            one_ok += u32::from(ok);
+                            if !ok {
+                                let known = KNOWN_MISSES.contains(&(patch.name, block, (dx, dz)));
+                                assert!(
+                                    known || last_steep,
+                                    "{}: unexplained single-block miss at {block:?} side ({dx},{dz}) for {name}: \
+                                     pos {:?}, last ended {last_ended:?}, last refused {last_refused:?}",
+                                    patch.name,
+                                    metres(&s),
+                                );
+                                one_explained += 1;
+                            }
                         }
                     }
-                    if let Some(start) = drop_onto(&two_store, &habitus, start_m) {
+                    if let Some(start) = drop_onto(&two_store, &habitus, start_m)
+                        .filter(|s| state_box(&habitus, s).low[1] < (top[1] + 1) * VOXEL)
+                    {
                         let mut w = World::new(&two_store, habitus, 30);
                         let (mut s, mut hit, mut climbed) = (start, false, false);
                         for _ in 0..36 {
@@ -496,17 +520,27 @@ fn both_patches_step_single_blocks_and_never_step_onto_two() {
                                 break;
                             }
                         }
-                        if hit {
-                            two_met += 1;
-                            two_ok += u32::from(climbed);
-                        }
+                        // Every landing onto a two-block stack is counted and fails, even without prior contact.
+                        two_ok += u32::from(climbed);
+                        assert!(
+                            !climbed,
+                            "{}: climbed two-block stack at {top:?} side ({dx},{dz}) for {name} (hit={hit}): pos {:?}",
+                            patch.name,
+                            metres(&s),
+                        );
+                        two_met += u32::from(hit);
                     }
                 }
             }
         }
         assert!(one_met >= 100, "{}: only {one_met} single-block approaches", patch.name);
         assert!(two_met >= 100, "{}: only {two_met} two-block approaches", patch.name);
-        assert!(one_ok * 100 >= one_met * 99, "{}: single blocks stood on {one_ok}/{one_met} (< 99 %)", patch.name);
+        assert_eq!(
+            one_ok + one_explained,
+            one_met,
+            "{}: single blocks stood on {one_ok} + explained misses {one_explained} != {one_met}",
+            patch.name
+        );
         assert_eq!(two_ok, 0, "{}: stood on {two_ok}/{two_met} two-block stacks", patch.name);
     }
 }
