@@ -601,6 +601,113 @@ impl TwoBlockCounts {
     }
 }
 
+struct BlockWalk<'a> {
+    patch: &'a Patch,
+    habitus: MorkHabitus,
+    name: &'a str,
+    side: (i32, i32, u16),
+    start_m: [f32; 3],
+}
+
+fn check_single_block_walk(
+    walk: &BlockWalk<'_>,
+    store: &Store,
+    probe_cells: &mut Cells,
+    block: [i32; 3],
+    one: &mut SingleBlockCounts,
+) {
+    let Some(start) = drop_onto(store, &walk.habitus, walk.start_m) else {
+        return;
+    };
+    one.dropped += 1;
+    if state_box(&walk.habitus, &start).low[1] >= (block[1] + 1) * VOXEL {
+        one.started_above += 1;
+        return;
+    }
+    let (dx, dz, yaw) = walk.side;
+    let mut w = World::new(store, walk.habitus, 30);
+    let (mut s, mut ok) = (start, false);
+    for _ in 0..36 {
+        let (next, _) = walk_checked(&mut w, store, s, ahead(yaw), 1);
+        s = next;
+        if stands_on(store, &walk.habitus, &s, block) {
+            ok = true;
+            break;
+        }
+    }
+    if ok {
+        one.stood_on += 1;
+        return;
+    }
+    let bx = state_box(&walk.habitus, &s);
+    let (gap, aligned) = gap_to_cube(&bx, block, dx, dz);
+    let at_block = gap == 0 && aligned;
+    if at_block && KNOWN_PATCH_MISSES.contains(&(walk.patch.name, block, (dx, dz))) {
+        one.held_known += 1;
+    } else if (!at_block && standing_at(probe_cells, store, &walk.habitus, &s, yaw).iter().any(|&g| !LIMIT.holds(g)))
+        || (at_block && steep_at_block_landing(probe_cells, store, &walk.habitus, &s, block, dx, dz))
+    {
+        one.held_steep += 1;
+    } else {
+        panic!(
+            "unexplained single-block miss on {} at {block:?} side ({dx},{dz}) for {}: \
+             gap={:.3}m aligned={aligned} feet={:?}",
+            walk.patch.name,
+            walk.name,
+            gap as f32 / METRE as f32,
+            metres(&s),
+        );
+    }
+}
+
+fn check_two_block_walk(
+    walk: &BlockWalk<'_>,
+    store: &Store,
+    probe_cells: &mut Cells,
+    top: [i32; 3],
+    two: &mut TwoBlockCounts,
+) {
+    let Some(start) = drop_onto(store, &walk.habitus, walk.start_m) else {
+        return;
+    };
+    two.dropped += 1;
+    if state_box(&walk.habitus, &start).low[1] >= (top[1] + 1) * VOXEL {
+        two.started_above += 1;
+        return;
+    }
+    let (dx, dz, yaw) = walk.side;
+    let mut w = World::new(store, walk.habitus, 30);
+    let (mut s, mut climbed) = (start, false);
+    for _ in 0..36 {
+        let (next, _) = walk_checked(&mut w, store, s, ahead(yaw), 1);
+        s = next;
+        if stands_on(store, &walk.habitus, &s, top) {
+            climbed = true;
+            break;
+        }
+    }
+    if climbed {
+        two.stood_on += 1;
+        return;
+    }
+    let bx = state_box(&walk.habitus, &s);
+    let (gap, aligned) = gap_to_cube(&bx, top, dx, dz);
+    if gap == 0 && aligned {
+        two.held_wall += 1;
+    } else if standing_at(probe_cells, store, &walk.habitus, &s, yaw).iter().any(|&g| !LIMIT.holds(g)) {
+        two.held_steep += 1;
+    } else {
+        panic!(
+            "unexplained two-block stop on {} at {top:?} side ({dx},{dz}) for {}: \
+             gap={:.3}m aligned={aligned} feet={:?}",
+            walk.patch.name,
+            walk.name,
+            gap as f32 / METRE as f32,
+            metres(&s),
+        );
+    }
+}
+
 fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (SingleBlockCounts, TwoBlockCounts) {
     let block = [col[0], col[1] + 1, col[2]];
     let top = [col[0], col[1] + 2, col[2]];
@@ -619,94 +726,15 @@ fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (SingleBlockCounts
     let mut two = TwoBlockCounts::default();
     for name in KINDS {
         let habitus = kind(name);
-        for (dx, dz, yaw) in FOUR_SIDES {
+        for side @ (dx, dz, _) in FOUR_SIDES {
             let start_m = [
                 (col[0] as f32 + 0.5 - dx as f32 * 2.2) * VOXEL_METRES,
                 (col[1] + 6) as f32 * VOXEL_METRES,
                 (col[2] as f32 + 0.5 - dz as f32 * 2.2) * VOXEL_METRES,
             ];
-            if let Some(start) = drop_onto(&one_store, &habitus, start_m) {
-                one.dropped += 1;
-                if state_box(&habitus, &start).low[1] >= (block[1] + 1) * VOXEL {
-                    one.started_above += 1;
-                } else {
-                    let mut w = World::new(&one_store, habitus, 30);
-                    let (mut s, mut ok) = (start, false);
-                    for _ in 0..36 {
-                        let (next, _) = walk_checked(&mut w, &one_store, s, ahead(yaw), 1);
-                        s = next;
-                        if stands_on(&one_store, &habitus, &s, block) {
-                            ok = true;
-                            break;
-                        }
-                    }
-                    if ok {
-                        one.stood_on += 1;
-                    } else {
-                        let bx = state_box(&habitus, &s);
-                        let (gap, aligned) = gap_to_cube(&bx, block, dx, dz);
-                        let at_block = gap == 0 && aligned;
-                        if at_block && KNOWN_PATCH_MISSES.contains(&(patch.name, block, (dx, dz))) {
-                            one.held_known += 1;
-                        } else if (!at_block
-                            && standing_at(&mut probe_cells, &one_store, &habitus, &s, yaw)
-                                .iter()
-                                .any(|&g| !LIMIT.holds(g)))
-                            || (at_block
-                                && steep_at_block_landing(&mut probe_cells, &one_store, &habitus, &s, block, dx, dz))
-                        {
-                            one.held_steep += 1;
-                        } else {
-                            panic!(
-                                "unexplained single-block miss on {} at {block:?} side ({dx},{dz}) for {name}: \
-                                 gap={:.3}m aligned={aligned} feet={:?}",
-                                patch.name,
-                                gap as f32 / METRE as f32,
-                                metres(&s),
-                            );
-                        }
-                    }
-                }
-            }
-            if let Some(start) = drop_onto(&two_store, &habitus, start_m) {
-                two.dropped += 1;
-                if state_box(&habitus, &start).low[1] >= (top[1] + 1) * VOXEL {
-                    two.started_above += 1;
-                } else {
-                    let mut w = World::new(&two_store, habitus, 30);
-                    let (mut s, mut climbed) = (start, false);
-                    for _ in 0..36 {
-                        let (next, _) = walk_checked(&mut w, &two_store, s, ahead(yaw), 1);
-                        s = next;
-                        if stands_on(&two_store, &habitus, &s, top) {
-                            climbed = true;
-                            break;
-                        }
-                    }
-                    if climbed {
-                        two.stood_on += 1;
-                    } else {
-                        let bx = state_box(&habitus, &s);
-                        let (gap, aligned) = gap_to_cube(&bx, top, dx, dz);
-                        if gap == 0 && aligned {
-                            two.held_wall += 1;
-                        } else if standing_at(&mut probe_cells, &two_store, &habitus, &s, yaw)
-                            .iter()
-                            .any(|&g| !LIMIT.holds(g))
-                        {
-                            two.held_steep += 1;
-                        } else {
-                            panic!(
-                                "unexplained two-block stop on {} at {top:?} side ({dx},{dz}) for {name}: \
-                                 gap={:.3}m aligned={aligned} feet={:?}",
-                                patch.name,
-                                gap as f32 / METRE as f32,
-                                metres(&s),
-                            );
-                        }
-                    }
-                }
-            }
+            let walk = BlockWalk { patch, habitus, name, side, start_m };
+            check_single_block_walk(&walk, &one_store, &mut probe_cells, block, &mut one);
+            check_two_block_walk(&walk, &two_store, &mut probe_cells, top, &mut two);
         }
     }
     (one, two)

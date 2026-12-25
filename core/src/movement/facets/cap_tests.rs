@@ -209,6 +209,61 @@ fn a_capped_walk_up_the_gully_exits_through_a_side_opening() {
     }
 }
 
+/// The pinned strewn-patch start (`calm strewn player, seed 23, walk 344, yaw 46757`) whose tick 15 reaches 360 sweeps
+/// and 19 borne looks: catches `CAP = 256` and uncounted looks deterministically in a few milliseconds.
+fn pinned_strewn_start() -> ([f32; 3], u16) {
+    let mut rng = Rng(23_u64.wrapping_mul(0x9e37_79b9).wrapping_add(11));
+    let [ox, oy, oz] = CALM.origin.map(|c| c as f32 * VOXEL_METRES);
+    let mut target = ([0.0; 3], 0_u16);
+    for n in 0..=344 {
+        let from = [
+            ox + 8.0 + rng.to(160) as f32 / 10.0,
+            oy + CALM.height as f32 * VOXEL_METRES,
+            oz + 8.0 + rng.to(160) as f32 / 10.0,
+        ];
+        let yaw = rng.to(65_536) as u16;
+        if n == 344 {
+            target = (from, yaw);
+        }
+    }
+    target
+}
+
+fn check_pinned_strewn_walk(cells_cap: &mut Cells, cells_uncap: &mut Cells) -> (u32, u32) {
+    let calm_strewn = CALM.store(true);
+    let habitus = player();
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let (from, yaw) = pinned_strewn_start();
+    let mut state = ActorState { position: position(from), grounded: false, ..ActorState::default() };
+    for _ in 0..60 {
+        state = step(cells_uncap, &reach, &state, MoveInput::neutral(), &calm_strewn, &mut ());
+    }
+    let input = ahead(yaw);
+    let (mut capped, mut uncapped, mut max_sweeps, mut looks) = (state, state, 0_u32, 0_u32);
+    for tick in 0..20 {
+        let (mut wc, mut wu) = (Counter::default(), Counter::default());
+        let jc = jump_clears(cells_cap, &reach, &capped, input, &calm_strewn, &mut ());
+        let ju = jump_clears(cells_uncap, &reach, &uncapped, input, &calm_strewn, &mut ());
+        assert_eq!(jc, ju, "pinned strewn walk tick {tick}: jump_clears differed");
+        capped = step(cells_cap, &reach, &capped, input, &calm_strewn, &mut wc);
+        uncapped = step(cells_uncap, &reach, &uncapped, input, &calm_strewn, &mut wu);
+        assert_eq!(capped, uncapped, "pinned strewn walk tick {tick}: capped parted from uncapped");
+        assert_eq!(cells_cap.sweeps(), wc.sweeps, "pinned strewn walk tick {tick}: counter != watch");
+        assert_eq!(cells_uncap.sweeps(), wu.sweeps, "pinned strewn walk tick {tick}: uncapped counter != watch");
+        assert_eq!(
+            cells_cap.sweeps(),
+            cells_uncap.sweeps(),
+            "pinned strewn walk tick {tick}: capped and uncapped sweep counts differed"
+        );
+        assert!(cells_cap.sweeps() < CAP, "pinned strewn walk tick {tick}: reached cap {}", cells_cap.sweeps());
+        assert_eq!(cells_cap.outside(), 0);
+        max_sweeps = max_sweeps.max(cells_cap.sweeps());
+        looks += wc.looks;
+    }
+    assert!(max_sweeps > 256, "pinned strewn walk did not exceed 256 sweeps (max {max_sweeps})");
+    (max_sweeps, looks)
+}
+
 /// Section 12, 4c row 3: walks on the patches, untouched and strewn, once with the cap and once without: place, speed,
 /// footing and the jump's answer match in every tick, and no tick reaches 384. Catches a cap of 256 and a look not
 /// counted.
@@ -217,62 +272,9 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
     let mut cells_cap = Cells::new(LIMIT);
     let mut cells_uncap = Cells::new(LIMIT);
     cells_uncap.set_cap(u32::MAX);
-    let mut max_sweeps = 0_u32;
-    let mut total_looks = 0_u32;
+    let (_, mut total_looks) = check_pinned_strewn_walk(&mut cells_cap, &mut cells_uncap);
 
-    // 1) A pinned strewn-patch walk (calm strewn player, seed 23 walk 344, yaw 46757) whose tick 15 reaches 360 sweeps
-    // and 19 borne looks: catches CAP = 256 and uncounted looks deterministically in a few milliseconds.
-    {
-        let calm_strewn = CALM.store(true);
-        let habitus = player();
-        let reach = Reach::of(&habitus, 30, LIMIT);
-        let mut r = Rng(23_u64.wrapping_mul(0x9e37_79b9).wrapping_add(11));
-        let [ox, oy, oz] = CALM.origin.map(|c| c as f32 * VOXEL_METRES);
-        let mut target = ([0.0; 3], 0_u16);
-        for n in 0..=344 {
-            let from = [
-                ox + 8.0 + r.to(160) as f32 / 10.0,
-                oy + CALM.height as f32 * VOXEL_METRES,
-                oz + 8.0 + r.to(160) as f32 / 10.0,
-            ];
-            let yaw = r.to(65_536) as u16;
-            if n == 344 {
-                target = (from, yaw);
-            }
-        }
-        let mut state = ActorState { position: position(target.0), grounded: false, ..ActorState::default() };
-        for _ in 0..60 {
-            state = step(&mut cells_uncap, &reach, &state, MoveInput::neutral(), &calm_strewn, &mut ());
-        }
-        let input = ahead(target.1);
-        let mut capped = state;
-        let mut uncapped = state;
-        for tick in 0..20 {
-            let mut wc = Counter::default();
-            let mut wu = Counter::default();
-            let jc = jump_clears(&mut cells_cap, &reach, &capped, input, &calm_strewn, &mut ());
-            let ju = jump_clears(&mut cells_uncap, &reach, &uncapped, input, &calm_strewn, &mut ());
-            assert_eq!(jc, ju, "pinned strewn walk tick {tick}: jump_clears differed");
-            capped = step(&mut cells_cap, &reach, &capped, input, &calm_strewn, &mut wc);
-            uncapped = step(&mut cells_uncap, &reach, &uncapped, input, &calm_strewn, &mut wu);
-            assert_eq!(capped, uncapped, "pinned strewn walk tick {tick}: capped parted from uncapped");
-            assert_eq!(cells_cap.sweeps(), wc.sweeps, "pinned strewn walk tick {tick}: counter != watch");
-            assert_eq!(cells_uncap.sweeps(), wu.sweeps, "pinned strewn walk tick {tick}: uncapped counter != watch");
-            assert_eq!(
-                cells_cap.sweeps(),
-                cells_uncap.sweeps(),
-                "pinned strewn walk tick {tick}: capped and uncapped sweep counts differed"
-            );
-            assert!(cells_cap.sweeps() < CAP, "pinned strewn walk tick {tick}: reached cap {}", cells_cap.sweeps());
-            assert_eq!(cells_cap.outside(), 0);
-            max_sweeps = max_sweeps.max(cells_cap.sweeps());
-            total_looks += wc.looks;
-        }
-        assert!(max_sweeps > 256, "pinned strewn walk did not exceed 256 sweeps (max {max_sweeps})");
-    }
-
-    // 2) Random walks across all four patch grounds (untouched & strewn, rough & calm) for player and zombie_1.
-    let mut r = Rng(seed(49));
+    let mut rng = Rng(seed(49));
     for (patch, strewn) in [(&ROUGH, false), (&ROUGH, true), (&CALM, false), (&CALM, true)] {
         let ground = patch.store(strewn);
         let [ox, oy, oz] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
@@ -281,11 +283,11 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
             let reach = Reach::of(&habitus, 30, LIMIT);
             for w in 0..2 * scale() {
                 let from = [
-                    ox + 8.0 + r.to(160) as f32 / 10.0,
+                    ox + 8.0 + rng.to(160) as f32 / 10.0,
                     oy + patch.height as f32 * VOXEL_METRES,
-                    oz + 8.0 + r.to(160) as f32 / 10.0,
+                    oz + 8.0 + rng.to(160) as f32 / 10.0,
                 ];
-                let yaw = r.to(65_536) as u16;
+                let yaw = rng.to(65_536) as u16;
                 let mut state = ActorState { position: position(from), grounded: false, ..ActorState::default() };
                 if overlaps(&mut cells_uncap, &habitus, &state.position, &ground) {
                     continue;
@@ -294,11 +296,9 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
                     state = step(&mut cells_uncap, &reach, &state, MoveInput::neutral(), &ground, &mut ());
                 }
                 let input = ahead(yaw);
-                let mut capped = state;
-                let mut uncapped = state;
+                let (mut capped, mut uncapped) = (state, state);
                 for tick in 0..40 {
-                    let mut wc = Counter::default();
-                    let mut wu = Counter::default();
+                    let (mut wc, mut wu) = (Counter::default(), Counter::default());
                     if is_player {
                         let jc = jump_clears(&mut cells_cap, &reach, &capped, input, &ground, &mut ());
                         let ju = jump_clears(&mut cells_uncap, &reach, &uncapped, input, &ground, &mut ());
@@ -320,7 +320,6 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
                     assert!(cells_cap.sweeps() < CAP, "patch tick reached cap: {}", cells_cap.sweeps());
                     assert_eq!(cells_cap.outside(), 0);
                     assert!(!overlaps(&mut cells_cap, &habitus, &capped.position, &ground));
-                    max_sweeps = max_sweeps.max(cells_cap.sweeps());
                     total_looks += wc.looks;
                     let [px, _, pz] = metres(&uncapped);
                     if !((ox + 2.0..ox + 30.0).contains(&px) && (oz + 2.0..oz + 30.0).contains(&pz)) {
@@ -402,20 +401,7 @@ fn step_counter_matches_watch_over_every_walk() {
     // 1) Patch walks (rough untouched + calm strewn, player + zombie_1): step, jump_clears, step_jumping, replay.
     // Includes the strewn calm walk (seed 23 walk 344, yaw 46757) whose climb triggers dozens of borne looks.
     let mut total_looks = 0_u32;
-    let mut r = Rng(23_u64.wrapping_mul(0x9e37_79b9).wrapping_add(11));
-    let [cox, coy, coz] = CALM.origin.map(|c| c as f32 * VOXEL_METRES);
-    let mut calm_from = ([0.0; 3], 0_u16);
-    for n in 0..=344 {
-        let from = [
-            cox + 8.0 + r.to(160) as f32 / 10.0,
-            coy + CALM.height as f32 * VOXEL_METRES,
-            coz + 8.0 + r.to(160) as f32 / 10.0,
-        ];
-        let yaw = r.to(65_536) as u16;
-        if n == 344 {
-            calm_from = (from, yaw);
-        }
-    }
+    let calm_from = pinned_strewn_start();
     let [rox, roy, roz] = ROUGH.origin.map(|c| c as f32 * VOXEL_METRES);
     let cases = [
         (&ROUGH, false, [rox + 16.0, roy + ROUGH.height as f32 * VOXEL_METRES, roz + 16.0], 9_000_u16),
@@ -494,6 +480,224 @@ fn step_counter_matches_watch_over_every_walk() {
     assert!(gully_looks > 0 && capped_ticks > 0, "expected capped gully ticks with borne looks");
 }
 
+#[derive(Default)]
+struct CompareTally {
+    walks: u32,
+    ticks: u32,
+    over_cap: u32,
+    max_uncapped: u32,
+    max_capped: u32,
+    parted: u32,
+    parted_under_cap: u32,
+    behind: u32,
+    held: u32,
+}
+
+impl CompareTally {
+    fn add(&mut self, other: &Self) {
+        self.walks += other.walks;
+        self.ticks += other.ticks;
+        self.over_cap += other.over_cap;
+        self.max_uncapped = self.max_uncapped.max(other.max_uncapped);
+        self.max_capped = self.max_capped.max(other.max_capped);
+        self.parted += other.parted;
+        self.parted_under_cap += other.parted_under_cap;
+        self.behind += other.behind;
+        self.held += other.held;
+    }
+}
+
+fn dug_store(patch: &Patch, seed_val: u64) -> Store {
+    let mut rng = Rng(seed_val.wrapping_mul(0x9e37_79b9).wrapping_add(11));
+    let mut store = patch.store(true);
+    for _ in 0..500 {
+        let [vx, vz] = [patch.origin[0] + 2 + rng.to(WIDTH - 4), patch.origin[2] + 2 + rng.to(WIDTH - 4)];
+        let deep = 1 + rng.to(2);
+        for dx in -1..=1 {
+            for dz in -1..=1 {
+                let top = (patch.origin[1]..patch.origin[1] + patch.height).rev().find(|&vy| {
+                    let voxel = [vx + dx, vy, vz + dz];
+                    let [cx, cy, cz] = voxel.map(|coord| coord.div_euclid(16));
+                    store
+                        .chunk(ChunkPos::new(cx, cy, cz))
+                        .is_some_and(|chunk| chunk.filled(voxel.map(|coord| coord.rem_euclid(16) as usize)))
+                });
+                if let Some(top) = top {
+                    for depth in 0..deep {
+                        store.set_mark([vx + dx, top - depth, vz + dz], Some(Mark::Nothing));
+                    }
+                }
+            }
+        }
+    }
+    store
+}
+
+struct CompareContext<'a> {
+    name: &'a str,
+    patch: &'a Patch,
+    ground: &'a Store,
+    habitus: MorkHabitus,
+    reach: Reach,
+    cap_bound: u32,
+    is_player: bool,
+    gully: bool,
+    seed_val: u64,
+}
+
+fn compare_one_walk(
+    ctx: &CompareContext<'_>,
+    cells: &mut [Cells; 2],
+    walk_idx: u32,
+    yaw: u16,
+    start: ActorState,
+    tally: &mut CompareTally,
+) {
+    tally.walks += 1;
+    let input = ahead(yaw);
+    let mut both = [start; 2];
+    let mut parted = false;
+    let mut late = [start; 2];
+    let hunts = !ctx.is_player;
+    for tick in 0..120 {
+        let (mut watch_cap, mut watch_uncap) = (Counter::default(), Counter::default());
+        let mut told = [(both[0], false); 2];
+        for variant in 0..2 {
+            let from_s = both[variant];
+            let asks = !hunts && jump_clears(&mut cells[variant], &ctx.reach, &from_s, input, ctx.ground, &mut ());
+            let watch = if variant == 0 { &mut watch_cap } else { &mut watch_uncap };
+            let next = if hunts {
+                step_jumping(&mut cells[variant], &ctx.reach, &from_s, input, ctx.ground, watch)
+            } else {
+                step(&mut cells[variant], &ctx.reach, &from_s, input, ctx.ground, watch)
+            };
+            assert_eq!(
+                cells[variant].sweeps(),
+                watch.sweeps,
+                "{} seed {} walk {walk_idx} tick {tick} v={variant}",
+                ctx.name,
+                ctx.seed_val
+            );
+            assert_eq!(cells[variant].outside(), 0, "{} seed {} walk {walk_idx} tick {tick}", ctx.name, ctx.seed_val);
+            assert!(
+                !overlaps(&mut cells[variant], &ctx.habitus, &next.position, ctx.ground),
+                "{} seed {} walk {walk_idx} tick {tick} overlap",
+                ctx.name,
+                ctx.seed_val
+            );
+            if !from_s.grounded && !next.grounded && from_s.velocity[1] <= 0.0 {
+                assert!(
+                    next.position.to(&from_s.position)[1] >= -1e-6,
+                    "{} seed {} walk {walk_idx} tick {tick} rose without footing",
+                    ctx.name,
+                    ctx.seed_val
+                );
+            }
+            told[variant] = (next, asks);
+        }
+        let (spent_cap, spent_uncap) = (cells[0].sweeps(), cells[1].sweeps());
+        assert!(spent_cap <= ctx.cap_bound, "{} tick {tick}: {spent_cap} > {}", ctx.name, ctx.cap_bound);
+        tally.ticks += 1;
+        tally.max_capped = tally.max_capped.max(spent_cap);
+        tally.max_uncapped = tally.max_uncapped.max(spent_uncap);
+        tally.over_cap += u32::from(spent_uncap >= CAP);
+        if !parted && told[0] != told[1] {
+            parted = true;
+            tally.parted += 1;
+            if spent_uncap < CAP {
+                tally.parted_under_cap += 1;
+                println!(
+                    "  PARTED UNDER CAP ({spent_uncap} vs {spent_cap}): {} player={} seed {} walk {walk_idx} \
+                     tick {tick} yaw {yaw} at {:?}",
+                    ctx.name,
+                    ctx.is_player,
+                    ctx.seed_val,
+                    metres(&both[1])
+                );
+            }
+        }
+        both = [told[0].0, told[1].0];
+        if tick == 89 {
+            late = both;
+        }
+        if !ctx.gully {
+            let [px, _, pz] = metres(&both[1]);
+            let [ox, _, oz] = ctx.patch.origin.map(|coord| coord as f32 * VOXEL_METRES);
+            if !((ox + 2.0..ox + 30.0).contains(&px) && (oz + 2.0..oz + 30.0).contains(&pz)) {
+                break;
+            }
+        }
+    }
+    if parted {
+        let turn = f64::from(yaw) / 65_536.0 * std::f64::consts::TAU;
+        let way = |from: &ActorState, to: &ActorState| {
+            let by = from.position.to(&to.position);
+            f64::from(by[0]) * turn.sin() + f64::from(by[2]) * turn.cos()
+        };
+        let on = both.map(|end| way(&start, &end));
+        let last = [0, 1].map(|variant| way(&late[variant], &both[variant]));
+        if on[0] < on[1] - 0.5 {
+            tally.behind += 1;
+            let held = last[0] < 0.05 && last[1] > 0.25;
+            tally.held += u32::from(held);
+            println!(
+                "  BEHIND (held={held}): {} player={} seed {} walk {walk_idx} yaw {yaw} from {:?}: \
+                 on={on:?} m last_1s={last:?}",
+                ctx.name,
+                ctx.is_player,
+                ctx.seed_val,
+                metres(&start)
+            );
+        }
+    }
+}
+
+fn compare_seed(name: &str, is_player: bool, seed_val: u64) -> CompareTally {
+    let mut rng = Rng(seed_val.wrapping_mul(0x9e37_79b9).wrapping_add(11));
+    let gully = name == "gully";
+    let patch = if name.starts_with("rough") { &ROUGH } else { &CALM };
+    let base_habitus = if is_player { player() } else { kind("zombie_1") };
+    let (ground, habitus) = if gully {
+        (gully_band(-2, 4), narrow_habitus(base_habitus))
+    } else if name.ends_with("dug") {
+        (dug_store(patch, seed_val), base_habitus)
+    } else {
+        (patch.store(name.ends_with("strewn")), base_habitus)
+    };
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let cap_bound = if is_player { MAX_CAPPED_STEP } else { max_capped_jump(&reach) };
+    let ctx = CompareContext { name, patch, ground: &ground, habitus, reach, cap_bound, is_player, gully, seed_val };
+    let mut cells = [Cells::new(LIMIT), Cells::new(LIMIT)];
+    cells[1].set_cap(u32::MAX);
+    let mut tally = CompareTally::default();
+    let n_walks = if gully { 60 } else { 400 };
+    for walk_idx in 0..n_walks {
+        let from = if gully {
+            let start_x = -2.0 + (walk_idx % 16) as f32 * 0.5 + rng.to(1000) as f32 / 4000.0;
+            [start_x, start_x + 0.500_01, 2.0]
+        } else {
+            let [ox, oy, oz] = patch.origin.map(|coord| coord as f32 * VOXEL_METRES);
+            [
+                ox + 8.0 + rng.to(160) as f32 / 10.0,
+                oy + patch.height as f32 * VOXEL_METRES,
+                oz + 8.0 + rng.to(160) as f32 / 10.0,
+            ]
+        };
+        let yaw = rng.to(65_536) as u16;
+        let mut state = ActorState { position: position(from), grounded: gully, ..ActorState::default() };
+        if overlaps(&mut cells[0], &habitus, &state.position, &ground) {
+            continue;
+        }
+        if !gully {
+            for _ in 0..60 {
+                state = step(&mut cells[0], &ctx.reach, &state, MoveInput::neutral(), &ground, &mut ());
+            }
+        }
+        compare_one_walk(&ctx, &mut cells, walk_idx, yaw, state, &mut tally);
+    }
+    tally
+}
+
 /// Hand-run comparison of capped (384) vs uncapped walks across untouched patches, strewn patches, dug holes, and the
 /// gully on already-used seeds (`MORK_CAPPED_SEEDS=1,7,11,23,31,47`).
 #[test]
@@ -505,201 +709,19 @@ fn capped_walks_compared() {
         .split(',')
         .map(|s| s.trim().parse().expect("seed"))
         .collect();
-    for &s in &seeds {
-        assert!(![37, 41, 43, 53, 59, 61].contains(&s), "forbidden holdout seed {s}");
-    }
-
-    #[derive(Default)]
-    struct Stats {
-        walks: u32,
-        ticks: u32,
-        over_cap: u32,
-        max_uncapped: u32,
-        max_capped: u32,
-        parted: u32,
-        parted_under_cap: u32,
-        behind: u32,
-        held: u32,
-    }
-    impl Stats {
-        fn add(&mut self, other: &Self) {
-            self.walks += other.walks;
-            self.ticks += other.ticks;
-            self.over_cap += other.over_cap;
-            self.max_uncapped = self.max_uncapped.max(other.max_uncapped);
-            self.max_capped = self.max_capped.max(other.max_capped);
-            self.parted += other.parted;
-            self.parted_under_cap += other.parted_under_cap;
-            self.behind += other.behind;
-            self.held += other.held;
-        }
-    }
-
-    fn dug_store(patch: &Patch, seed_val: u64) -> Store {
-        let mut r = Rng(seed_val.wrapping_mul(0x9e37_79b9).wrapping_add(11));
-        let mut store = patch.store(true);
-        for _ in 0..500 {
-            let [x, z] = [patch.origin[0] + 2 + r.to(WIDTH - 4), patch.origin[2] + 2 + r.to(WIDTH - 4)];
-            let deep = 1 + r.to(2);
-            for i in -1..=1 {
-                for j in -1..=1 {
-                    let top = (patch.origin[1]..patch.origin[1] + patch.height).rev().find(|&y| {
-                        let v = [x + i, y, z + j];
-                        let [a, b, c] = v.map(|c| c.div_euclid(16));
-                        store
-                            .chunk(ChunkPos::new(a, b, c))
-                            .is_some_and(|chunk| chunk.filled(v.map(|c| c.rem_euclid(16) as usize)))
-                    });
-                    if let Some(top) = top {
-                        for d in 0..deep {
-                            store.set_mark([x + i, top - d, z + j], Some(Mark::Nothing));
-                        }
-                    }
-                }
-            }
-        }
-        store
-    }
-
-    fn run_one(name: &str, is_player: bool, seed_val: u64) -> Stats {
-        let mut r = Rng(seed_val.wrapping_mul(0x9e37_79b9).wrapping_add(11));
-        let gully = name == "gully";
-        let patch = if name.starts_with("rough") { &ROUGH } else { &CALM };
-        let base_habitus = if is_player { player() } else { kind("zombie_1") };
-        let (ground, habitus) = if gully {
-            (gully_band(-2, 4), narrow_habitus(base_habitus))
-        } else if name.ends_with("dug") {
-            (dug_store(patch, seed_val), base_habitus)
-        } else {
-            (patch.store(name.ends_with("strewn")), base_habitus)
-        };
-        let reach = Reach::of(&habitus, 30, LIMIT);
-        let cap_bound = if is_player { MAX_CAPPED_STEP } else { max_capped_jump(&reach) };
-        let mut cells = [Cells::new(LIMIT), Cells::new(LIMIT)];
-        cells[1].set_cap(u32::MAX);
-        let mut stats = Stats::default();
-        let hunts = !is_player;
-        let n_walks = if gully { 60 } else { 400 };
-        for n in 0..n_walks {
-            let from = if gully {
-                let x = -2.0 + (n % 16) as f32 * 0.5 + r.to(1000) as f32 / 4000.0;
-                [x, x + 0.500_01, 2.0]
-            } else {
-                let [x, y, z] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
-                [
-                    x + 8.0 + r.to(160) as f32 / 10.0,
-                    y + patch.height as f32 * VOXEL_METRES,
-                    z + 8.0 + r.to(160) as f32 / 10.0,
-                ]
-            };
-            let yaw = r.to(65_536) as u16;
-            let mut state = ActorState { position: position(from), grounded: gully, ..ActorState::default() };
-            if overlaps(&mut cells[0], &habitus, &state.position, &ground) {
-                continue;
-            }
-            if !gully {
-                for _ in 0..60 {
-                    state = step(&mut cells[0], &reach, &state, MoveInput::neutral(), &ground, &mut ());
-                }
-            }
-            let start = state;
-            stats.walks += 1;
-            let input = ahead(yaw);
-            let mut both = [state; 2];
-            let mut parted = false;
-            let mut late = [start; 2];
-            for tick in 0..120 {
-                let mut watch_cap = Counter::default();
-                let mut watch_uncap = Counter::default();
-                let mut told = [(both[0], false); 2];
-                for v in 0..2 {
-                    let from_s = both[v];
-                    let asks = !hunts && jump_clears(&mut cells[v], &reach, &from_s, input, &ground, &mut ());
-                    let w = if v == 0 { &mut watch_cap } else { &mut watch_uncap };
-                    let next = if hunts {
-                        step_jumping(&mut cells[v], &reach, &from_s, input, &ground, w)
-                    } else {
-                        step(&mut cells[v], &reach, &from_s, input, &ground, w)
-                    };
-                    assert_eq!(cells[v].sweeps(), w.sweeps, "{name} seed {seed_val} walk {n} tick {tick} v={v}");
-                    assert_eq!(cells[v].outside(), 0, "{name} seed {seed_val} walk {n} tick {tick} v={v} outside");
-                    assert!(
-                        !overlaps(&mut cells[v], &habitus, &next.position, &ground),
-                        "{name} seed {seed_val} walk {n} tick {tick} v={v} overlap"
-                    );
-                    if !from_s.grounded && !next.grounded && from_s.velocity[1] <= 0.0 {
-                        assert!(
-                            next.position.to(&from_s.position)[1] >= -1e-6,
-                            "{name} seed {seed_val} walk {n} tick {tick} v={v} rose without footing"
-                        );
-                    }
-                    told[v] = (next, asks);
-                }
-                let spent_cap = cells[0].sweeps();
-                let spent_uncap = cells[1].sweeps();
-                assert!(
-                    spent_cap <= cap_bound,
-                    "{name} seed {seed_val} walk {n} tick {tick}: capped sweeps {spent_cap} > {cap_bound}"
-                );
-                stats.ticks += 1;
-                stats.max_capped = stats.max_capped.max(spent_cap);
-                stats.max_uncapped = stats.max_uncapped.max(spent_uncap);
-                stats.over_cap += u32::from(spent_uncap >= CAP);
-                if !parted && told[0] != told[1] {
-                    parted = true;
-                    stats.parted += 1;
-                    if spent_uncap < CAP {
-                        stats.parted_under_cap += 1;
-                        println!(
-                            "  PARTED UNDER CAP ({spent_uncap} vs {spent_cap}): {name} player={is_player} \
-                             seed {seed_val} walk {n} tick {tick} yaw {yaw} at {:?}",
-                            metres(&both[1])
-                        );
-                    }
-                }
-                both = [told[0].0, told[1].0];
-                if tick == 89 {
-                    late = both;
-                }
-                if !gully {
-                    let [x, _, z] = metres(&both[1]);
-                    let [a, _, c] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
-                    if !((a + 2.0..a + 30.0).contains(&x) && (c + 2.0..c + 30.0).contains(&z)) {
-                        break;
-                    }
-                }
-            }
-            if parted {
-                let turn = f64::from(yaw) / 65_536.0 * std::f64::consts::TAU;
-                let way = |a: &ActorState, b: &ActorState| {
-                    let by = a.position.to(&b.position);
-                    f64::from(by[0]) * turn.sin() + f64::from(by[2]) * turn.cos()
-                };
-                let on = both.map(|end| way(&start, &end));
-                let last = [0, 1].map(|v| way(&late[v], &both[v]));
-                if on[0] < on[1] - 0.5 {
-                    stats.behind += 1;
-                    let held = last[0] < 0.05 && last[1] > 0.25;
-                    stats.held += u32::from(held);
-                    println!(
-                        "  BEHIND (held={held}): {name} player={is_player} seed {seed_val} walk {n} yaw {yaw} \
-                         from {:?}: on={on:?} m last_1s={last:?}",
-                        metres(&start)
-                    );
-                }
-            }
-        }
-        stats
+    for &seed_val in &seeds {
+        assert!(![37, 41, 43, 53, 59, 61].contains(&seed_val), "forbidden holdout seed {seed_val}");
     }
 
     for name in ["rough", "rough strewn", "calm", "calm strewn", "rough dug", "calm dug", "gully"] {
-        let mut group = Stats::default();
+        let mut group = CompareTally::default();
         for is_player in [true, false] {
-            let rows: Vec<Stats> = std::thread::scope(|scope| {
-                let handles: Vec<_> = seeds.iter().map(|&s| scope.spawn(move || run_one(name, is_player, s))).collect();
+            let rows: Vec<CompareTally> = std::thread::scope(|scope| {
+                let handles: Vec<_> =
+                    seeds.iter().map(|&s| scope.spawn(move || compare_seed(name, is_player, s))).collect();
                 handles.into_iter().map(|h| h.join().expect("thread")).collect()
             });
-            let mut sum = Stats::default();
+            let mut sum = CompareTally::default();
             for row in &rows {
                 sum.add(row);
             }
