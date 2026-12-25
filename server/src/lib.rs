@@ -45,7 +45,7 @@ mod told;
 
 pub use actors::{ActorHandle, SearchTally};
 pub use desk::{DespawnMobError, EditAsked, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
-pub use mobs::{LAST_SEEN_ARRIVAL_M, MobIdle};
+pub use mobs::MobIdle;
 pub use server::{Server, ServerOptions, block_bytes};
 
 /// The names of the threads the server starts, as prefixes: the generation threads are numbered.

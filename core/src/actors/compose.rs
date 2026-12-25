@@ -142,7 +142,8 @@ fn attack_elapsed(input: &MobInput) -> Option<f64> {
 }
 
 /// How far into the attack clip the actor is, if it still is. A wind-up shorter than the clip's `hit_at` ends on
-/// the hit, so it starts the clip part way through; a longer one starts it at its beginning, and hits at `hit_at`.
+/// the hit, so it starts the clip part way through; a longer one starts it at its beginning, and hits at `hit_at`
+/// — the reference's rule, while the actor table holds a longer wind-up back before it gets here.
 pub fn attack_clip_time(input: &MobInput, clip: &OverlayClip<'_>) -> Option<f64> {
     let elapsed = attack_elapsed(input)?;
     let hit_at = clip.hit_at.expect("an attack clip states when it hits");

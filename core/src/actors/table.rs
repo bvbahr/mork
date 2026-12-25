@@ -329,9 +329,14 @@ impl MobState {
             input.attack_windup = 0f64.max(attack.windup_seconds - attack.elapsed);
             input.attack_windup_seconds = attack.windup_seconds;
             // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
+            // A wind-up longer than the clip's `hit_at` waits on the first pose until `windup - hit_at` has passed,
+            // so the clip reaches `hit_at` when the wind-up ends while `attack_windup` keeps the stance aggravated.
+            let hit_at = humanoid.attack.hit_at.expect("an attack clip states when it hits");
+            let wait = 0f64.max(attack.windup_seconds - hit_at);
+            let clip_elapsed = 0f64.max(attack.elapsed - wait);
             let cooldown = attack.windup_seconds + humanoid.attack.duration;
             input.attack_cooldown = Some(cooldown);
-            input.attack_wait = Some(cooldown - attack.elapsed);
+            input.attack_wait = Some(cooldown - clip_elapsed);
         }
         input
     }
@@ -646,8 +651,9 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
-    /// sooner (`compose::attack_clip_time`); one already under way starts over.
+    /// Starts an attack whose clip hits after `windup_seconds`, for any wind-up (a wind-up longer than the clip's
+    /// `hit_at` waits on its first pose until `windup_seconds - hit_at` has passed); one already under way starts
+    /// over.
     /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
         self.play_attack(handle, windup_seconds, 0.0)

@@ -594,6 +594,7 @@ struct Course {
     stopped: Option<usize>,
     player: ActorHandle,
     reach: f32,
+    arrive_m: f32,
     walk_speed: f32,
     give_up: u64,
     tick_hz: u32,
@@ -651,6 +652,7 @@ fn course(kind: &str, moves_on: bool) -> Course {
     let kind_number = arena.sim.actors.get(mob).expect("mob").kind;
     let habitus = arena.shared.options.habitus_table.of(kind_number).expect("habitus");
     let (reach, walk_speed) = (habitus.reach, habitus.walk_speed);
+    let arrive_m = arena.shared.options.hunt_table.of(kind_number).expect("it hunts").arrive_m;
     let give_up = arena.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts").give_up_ticks;
     let mut after = Vec::new();
     let mut stopped = None;
@@ -685,7 +687,20 @@ fn course(kind: &str, moves_on: bool) -> Course {
     }
     let tick_hz = arena.shared.options.content.tick_hz;
     let corner = ground.place(arena, 0, 0);
-    Course { staging, seen_at, corner, graph_units, after, stopped, player, reach, walk_speed, give_up, tick_hz }
+    Course {
+        staging,
+        seen_at,
+        corner,
+        graph_units,
+        after,
+        stopped,
+        player,
+        reach,
+        arrive_m,
+        walk_speed,
+        give_up,
+        tick_hz,
+    }
 }
 
 /// The length in metres of the way the mob takes from `from`, in voxels from the chunk's corner, to where the player
@@ -728,7 +743,7 @@ impl Course {
                 (remembers, held) => panic!("unseen tick {unseen}: remembers {remembers}, holds {held:?}"),
             }
         }
-        let stood = self.arrived(&self.seen_at, LAST_SEEN_ARRIVAL_M).expect("it went where it last saw the player");
+        let stood = self.arrived(&self.seen_at, self.arrive_m).expect("it went where it last saw the player");
         assert!(stood < give_up, "and stood there before it forgot");
     }
 
@@ -988,12 +1003,13 @@ fn an_idle_navigator_woken_by_steps_walks_to_the_last_it_hears_on_the_graphs_alr
     }
     let kind = arena.sim.actors.get(waker).expect("mob").kind;
     let habitus = arena.shared.options.habitus_table.of(kind).expect("habitus");
+    let arrive_m = arena.shared.options.hunt_table.of(kind).expect("it hunts").arrive_m;
     let allowed = (1.5 * length / habitus.walk_speed + 2.0)
         * f32::from(u16::try_from(arena.shared.options.content.tick_hz).expect("a rate"));
     let arrived = (last_heard..ticks.len())
         .find(|&n| {
             let d = ticks[n].mob.to(&last.player);
-            d[0].hypot(d[2]) <= LAST_SEEN_ARRIVAL_M
+            d[0].hypot(d[2]) <= arrive_m
         })
         .expect("it comes to where it heard the player last");
     assert!(

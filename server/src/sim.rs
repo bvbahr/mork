@@ -62,8 +62,8 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample,
-    SightMark, Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target, Tier,
+    Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
@@ -1131,6 +1131,7 @@ impl Sim {
         shared: &Shared,
     ) -> (MoveInput, Option<Target>) {
         let tick_hz = shared.options.content.tick_hz;
+        let arrive_m = || shared.options.hunt_table.of(kind).expect("a mob with hunt state hunts").arrive_m;
         let Mob { hunt, wander, .. } = self.mobs.get_mut(handle).expect("mob exists");
         // A mob that does not hunt is given no senses to act on, and only wanders or stands.
         let intent = if let Some(hunt) = hunt.as_mut()
@@ -1152,7 +1153,7 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = states::straight_to_seen(habitus, state, &place, &self.residency);
+            let straight = states::straight_to_seen(habitus, arrive_m(), state, &place, &self.residency);
             // A target within reach is stood before, whatever route there is.
             let [dx, dy, dz] = state.position.to(&place);
             if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
@@ -1186,7 +1187,7 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let straight = states::straight_to_remembered(habitus, state, &goal, &self.residency);
+                    let straight = states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency);
                     routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }
@@ -1196,7 +1197,7 @@ impl Sim {
             // Woken: it hunts the player who made the noise, from where they made it.
             hunt.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
             shared.stats.mob_woken_by_hearing();
-            let straight = steer_towards(&state.position, &noise.place, LAST_SEEN_ARRIVAL_M, false, state.yaw);
+            let straight = steer_towards(&state.position, &noise.place, arrive_m(), false, state.yaw);
             routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
             wander.step_intent(&state.position, state.yaw, tick_hz)
@@ -4185,8 +4186,10 @@ mod tests {
         let dist_at_loss = dist_to_last_seen(&arena);
         assert!(dist_at_loss > 1.5, "separated from last_seen at loss ({dist_at_loss} m)");
 
-        // Step through the unseen window: mob walks toward last_seen, arrives within
-        // LAST_SEEN_ARRIVAL_M with ticks to spare, then stands still while still remembering.
+        // Step through the unseen window: mob walks toward last_seen, arrives within its kind's
+        // `arrive_m` with ticks to spare, then stands still while still remembering.
+        let kind = arena.sim.actors.get(mob).expect("mob").kind;
+        let arrive_m = arena.shared.options.hunt_table.of(kind).expect("it hunts").arrive_m;
         let mut arrived_at_tick = None;
         for unseen in 2..give_up {
             arena.step_tick();
@@ -4194,12 +4197,12 @@ mod tests {
                 arena.sim.mobs.get(mob).expect("mob").target().is_some(),
                 "still remembers at unseen tick {unseen} (< {give_up})"
             );
-            if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M {
+            if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= arrive_m {
                 arrived_at_tick = Some(unseen);
                 break;
             }
         }
-        let arrived = arrived_at_tick.expect("hunter arrived within LAST_SEEN_ARRIVAL_M before give_up");
+        let arrived = arrived_at_tick.expect("hunter arrived within arrive_m before give_up");
         assert!(
             arrived + 10 < give_up,
             "hunter arrived at unseen tick {arrived}, leaving room to verify standing before {give_up}"
@@ -4214,11 +4217,7 @@ mod tests {
         }
         assert!(remaining >= 5, "hunter came to rest with {remaining} remembering ticks left");
         let stand_pos = arena.sim.actors.get(mob).expect("mob").state.position;
-        assert!(
-            dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M,
-            "stopped within LAST_SEEN_ARRIVAL_M ({} m)",
-            dist_to_last_seen(&arena)
-        );
+        assert!(dist_to_last_seen(&arena) <= arrive_m, "stopped within {arrive_m} m ({} m)", dist_to_last_seen(&arena));
         for _ in 0..remaining {
             arena.step_tick();
             assert!(arena.sim.mobs.get(mob).expect("mob").target().is_some(), "still remembers while standing");

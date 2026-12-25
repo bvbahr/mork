@@ -749,7 +749,6 @@ fn assert_perception_available(server: &Server, unavail_before: u64, phase: &str
 
 #[allow(clippy::too_many_lines)] // five sequential night-hunt phases sharing one server and two players
 fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut ScriptedClient) {
-    const LAST_SEEN_TOL_M: f32 = 0.25;
     // Lay a level stone walkway at A's ground height with headroom cleared above it so B, the hunter and A
     // stand at one elevation with clear sightlines and no ledges.
     let [base_x, floor_y, base_z] = a.player().position.voxel();
@@ -809,6 +808,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let unavail_before = server.stats().perception_unavailable;
 
     let hunter_kind = shared().actors().kind_number("mork.test:hunter").expect("hunter kind");
+    let arrive_m = shared().actors().hunt_table().of(hunter_kind).expect("hunter hunts").arrive_m;
     let hunter = server.spawn_mob(hunter_kind, base_x - 4, base_z, 0.0).expect("hunter spawns").handle;
     let hunter_pos0 = wait_for("hunter in actors frame", || b.told_actor(hunter.id), Option::is_some)
         .expect("hunter")
@@ -943,7 +943,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     let (t_lost, _) = wait_perception(server, hunter, b_handle, barrier, "phase 5: B dark/out of sight", |s| {
         matches!(s, PerceptionState::Evaluated { verdict: Verdict::Dark | Verdict::OutOfSight, lit_voxels: 0, .. })
     });
-    // Wait for a fresh actors frame showing arrival within LAST_SEEN_TOL_M of b_last_seen.
+    // Wait for a fresh actors frame showing arrival within the kind's `arrive_m` of b_last_seen.
     let (t_arrived, h_arrived) = wait_for(
         "phase 5: hunter arrives at last_seen",
         || {
@@ -953,7 +953,7 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
         |opt| {
             opt.is_some_and(|(_, pos)| {
                 let d = pos.to(&b_last_seen);
-                d[0].hypot(d[2]) <= LAST_SEEN_TOL_M
+                d[0].hypot(d[2]) <= arrive_m
             })
         },
     )
@@ -976,8 +976,8 @@ fn run_night_hunt_phases(server: &Server, b: &mut ScriptedClient, a: &mut Script
     assert!(drift[0].hypot(drift[2]) < 0.05, "phase 5: hunter still moving after give_up: {drift:?}");
     let dist_from_last_seen = b_last_seen.to(&h_settled);
     assert!(
-        dist_from_last_seen[0].hypot(dist_from_last_seen[2]) <= LAST_SEEN_TOL_M,
-        "phase 5: hunter did not stand within {LAST_SEEN_TOL_M} m of last_seen (offset={dist_from_last_seen:?})"
+        dist_from_last_seen[0].hypot(dist_from_last_seen[2]) <= arrive_m,
+        "phase 5: hunter did not stand within {arrive_m} m of last_seen (offset={dist_from_last_seen:?})"
     );
     let b_now = b.player().position;
     let dist_from_b = b_now.to(&h_settled);

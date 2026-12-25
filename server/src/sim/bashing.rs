@@ -26,7 +26,6 @@ use mork_core::world::voxel::PLAYER_WORK;
 
 use crate::actors::{ActorHandle, Done};
 use crate::block::Shared;
-use crate::mobs::LAST_SEEN_ARRIVAL_M;
 use crate::residency::Residency;
 use crate::stats::{EditCause, MobState};
 
@@ -105,7 +104,7 @@ impl Candidate {
 /// is one it has not arrived at.
 fn way_to_hit(stepped: &Stepped<'_>, ground: &Residency) -> Option<MorkPosition> {
     let toward = stepped.after.position.to(&stepped.place);
-    let enough = LAST_SEEN_ARRIVAL_M.min(toward[0].abs().max(toward[2].abs()));
+    let enough = stepped.hunt.arrive_m.min(toward[0].abs().max(toward[2].abs()));
     let mut farthest: Option<(f32, MorkPosition)> = None;
     for (axis, there) in stopped_towards(stepped) {
         let off = toward[axis] * stepped.after.position.to(&there)[axis].signum();

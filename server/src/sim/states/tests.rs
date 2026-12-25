@@ -452,3 +452,46 @@ fn a_hunter_its_pack_holds_is_held_by_it_and_not_blocked() {
     states.sort_by_key(|&state| state as usize);
     assert_eq!(states, [AtPlayer, HeldByPack]);
 }
+
+#[test]
+fn a_hunter_uses_its_kinds_arrive_m_to_stop_and_judge_under_or_over() {
+    use mork_core::content::HuntContent;
+
+    let shared = test_shared();
+    let kind = shared.actors().kind_number(HUNTER).expect("hunter");
+    let habitus_table = shared.actors().habitus_table();
+    let habitus = habitus_table.of(kind).expect("habitus");
+    let ground = Residency::new(1, 1, 1, 1, (1, 1), 1, 1, &shared.blocks().table());
+    let at = MorkPosition::of_voxel_centre([0, 8, 0]);
+    let actor = ActorState { position: at, velocity: [0.0; 3], grounded: true, ..ActorState::default() };
+    let custom = 0.8;
+    let hunt = HuntContent { arrive_m: custom, ..shared.actors().hunt_table().of(kind).expect("it hunts") };
+
+    let same_level = at.moved([0.6, 0.0, 0.0]).expect("in world");
+    let farther = at.moved([0.9, 0.0, 0.0]).expect("in world");
+    let above = at.moved([0.6, 2.0, 0.0]).expect("in world");
+    let below_open = at.moved([0.6, -2.0, 0.0]).expect("in world");
+
+    // 0.6 m is past 0.25 m but within the kind's 0.8 m `arrive_m`.
+    assert_eq!(super::straight_to_remembered(habitus, custom, &actor, &same_level, &ground).forward, 0);
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &farther, &ground).forward, 0);
+    assert_eq!(super::straight_to_seen(habitus, custom, &actor, &above, &ground).forward, 0);
+    // Over an open way down within `arrive_m`, it walks on rather than stopping.
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &below_open, &ground).forward, 0);
+
+    let stepped = |place, arrive_m| super::Stepped {
+        habitus,
+        hunt: HuntContent { arrive_m, ..hunt },
+        tried: [0.0; 3],
+        after: actor,
+        intent: MoveInput::default(),
+        place,
+        in_sight: false,
+        reset_sample: false,
+        held: false,
+    };
+    assert_eq!(super::state_of(&stepped(same_level, custom), false, &ground), AtEmptyPlace);
+    assert_eq!(super::state_of(&stepped(same_level, 0.25), false, &ground), OnItsWay);
+    assert_eq!(super::state_of(&stepped(above, custom), false, &ground), UnderOrOver);
+    assert_eq!(super::state_of(&stepped(above, 0.25), false, &ground), OnItsWay);
+}

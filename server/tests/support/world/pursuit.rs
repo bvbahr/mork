@@ -604,12 +604,12 @@ pub fn recorded(server: &Server, name: &str, checks: &mut Checks, run: impl FnOn
     log
 }
 
-/// Walls as the only solid ground, to ask what a body overlaps of them.
-struct Walls<'a>(&'a HashSet<VoxelPos>);
+/// One voxel as the only solid ground, to ask whether a body overlaps it.
+struct Block(VoxelPos);
 
-impl Solids for Walls<'_> {
+impl Solids for Block {
     fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
-        self.0.contains(&VoxelPos::new(x, y, z))
+        VoxelPos::new(x, y, z) == self.0
     }
 }
 
@@ -617,7 +617,9 @@ impl Solids for Walls<'_> {
 pub type Hunters = HashSet<(usize, u16)>;
 
 /// The hunters that `obstructions` show blocked by a voxel of `walls` on a tick of `settled`: those the walls
-/// stopped, and apart from them those buried, with a wall's voxel inside their body at any of their readings there.
+/// stopped, and apart from them those buried, whose recorded obstruction is itself a voxel of `walls` inside their
+/// body at any of those readings. Judging each reading by its own recorded voxel rather than the whole set laid by
+/// the burst avoids calling a hunter buried when it stands in a hole it broke through a wall.
 pub fn held_by_walls(
     obstructions: &[Obstruction],
     settled: &HashSet<u64>,
@@ -629,19 +631,18 @@ pub fn held_by_walls(
         let apart = |site: usize| (at.x - centres[site][0]).abs() + (at.z - centres[site][1]).abs();
         (0..SITES).min_by_key(|&site| apart(site)).expect("a site")
     };
-    let read = || obstructions.iter().filter(|seen| settled.contains(&seen.tick));
+    let read = || obstructions.iter().filter(|seen| settled.contains(&seen.tick) && walls.contains(&seen.voxel));
     let buried: HashSet<u16> =
-        read().filter(|seen| overlaps_solid(habitus, &seen.body, &Walls(walls))).map(|seen| seen.mob.id).collect();
-    let (buried, stopped): (Hunters, Hunters) = read()
-        .filter(|seen| walls.contains(&seen.voxel))
-        .map(|seen| (site_of(seen.voxel), seen.mob.id))
-        .partition(|(_, id)| buried.contains(id));
+        read().filter(|seen| overlaps_solid(habitus, &seen.body, &Block(seen.voxel))).map(|seen| seen.mob.id).collect();
+    let (buried, stopped): (Hunters, Hunters) =
+        read().map(|seen| (site_of(seen.voxel), seen.mob.id)).partition(|(_, id)| buried.contains(id));
     [stopped, buried]
 }
 
 /// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `log` before the edits,
 /// the span of those with edits, and those after it; and how many hunters of each site a voxel of `walls` blocked
-/// once the edits were done, and how many more it buried. The judged phase is checked for them.
+/// once the edits were done, and how many more were buried by a still-solid voxel of `walls` inside their body.
+/// The judged phase is checked for them.
 pub fn check_hunt(
     name: &str,
     asking: Asking,

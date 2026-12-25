@@ -1912,8 +1912,10 @@ mod scenario {
         let habitus_table = support::shared().actors().habitus_table();
         let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
         let wall = VoxelPos::new(0, 8, 0);
+        let wall_ahead = VoxelPos::new(-2, 8, 0);
         let other = VoxelPos::new(9, 8, 9);
-        // A body about the middle of the column `x`: the wall's voxel is inside it in column 0, and not in column 2.
+        // A body about the middle of the column `x`: `wall` is inside it in column 0, and neither wall voxel is
+        // inside it in column 2; `wall_ahead` is outside a body in column 0 too.
         let read = |tick, id, x, voxel| Obstruction {
             tick,
             mob: ActorHandle { id, generation: 1 },
@@ -1923,11 +1925,15 @@ mod scenario {
         let obstructions = [
             read(30, 1, 2, wall),
             read(30, 2, 0, wall),
-            // Buried at a later reading, and at one of a voxel that is no wall's.
+            // Buried at a later reading by a wall voxel inside its body.
             read(30, 3, 2, wall),
             read(45, 3, 0, wall),
+            // Stopped by a wall at one reading, then standing where that wall's voxel was with a non-wall block
+            // in its way: the hole is not a solid block inside the body.
             read(30, 4, 2, wall),
             read(45, 4, 0, other),
+            // Standing where a wall's voxel was, stopped by another voxel of the wall ahead of it.
+            read(30, 6, 0, wall_ahead),
             // Before the walls were done.
             read(15, 1, 0, wall),
             read(15, 5, 2, wall),
@@ -1935,12 +1941,12 @@ mod scenario {
         let [stopped, buried] = world::pursuit::held_by_walls(
             &obstructions,
             &HashSet::from([30, 45]),
-            &HashSet::from([wall]),
+            &HashSet::from([wall, wall_ahead]),
             habitus,
             [[0, 0], [400, 0], [0, 400], [400, 400]],
         );
-        assert_eq!(stopped, HashSet::from([(0, 1)]));
-        assert_eq!(buried, HashSet::from([(0, 2), (0, 3), (0, 4)]));
+        assert_eq!(stopped, HashSet::from([(0, 1), (0, 4), (0, 6)]));
+        assert_eq!(buried, HashSet::from([(0, 2), (0, 3)]));
     }
 
     #[test]

@@ -437,7 +437,8 @@ impl Sim {
             // taken.
             let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
             let next = if walks {
-                walk::clear(mob, way, habitus, &state, self.step_seconds, shared.options.content.tick_hz, &ground)
+                let hunt = shared.options.hunt_table.of(actor.kind);
+                walk::clear(mob, way, habitus, hunt, &state, self.step_seconds, shared.options.content.tick_hz, &ground)
             } else {
                 ASK_AGAIN_TICKS
             };
