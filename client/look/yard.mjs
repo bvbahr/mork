@@ -12,6 +12,7 @@ import {
 import {
   M16A2_SPEC, M16A2_STYLIZED_SPEC, m16a2Bench, m16a2CompareBench, m16a2DisplayStand, m16a2Holds,
 } from './m16a2.mjs';
+import { akmBench, akmDisplayStand, akmHolds } from './akm.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -182,6 +183,21 @@ const SCENES = {
       [...holdOne(c4H, clothes.soldier, 'm16a2, aimed'), 4.9, 14.2, 44],
       [...holdOne(refH, clothes.farmHand, 'm16a2, low'), 8.4, 14.2, 50],
       [...holdOne(c4H, clothes.farmHand, 'm16a2, low'), 10.1, 14.2, 50],
+    ];
+  },
+  /** The AKM at its true size: on a stand to walk round, on a board and bench, and in two survivors' hands. */
+  akm() {
+    const h = akmHolds();
+    const holding = (build, name) => {
+      const { rows, hold } = h[name], at = stance(rows);
+      return [build([rows], { torch: false, hold, handStyle: 'refined' }), at];
+    };
+    return [
+      unlit(),
+      [akmDisplayStand(), 0, -4.2, 15.0, 90],
+      [akmBench(), 0, 0, 14, 0],
+      [...holding(clothes.farmHand, 'akm, low'), 2.6, 14.1, 56],
+      [...holding(clothes.soldier, 'akm, aimed'), 4.6, 13.9, 44],
     ];
   },
 };
