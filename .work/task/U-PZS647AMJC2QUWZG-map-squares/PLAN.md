@@ -1,43 +1,52 @@
 # Plan: task/map-squares (bends, wider spacing, tighter bound, plants & floors)
 
-Steps 1–6 of the first plan are built, measured and reviewed on `task/map-squares`. `DESIGN.md` holds the updated rules from the owner's 2026-12-24 map walk. Each step below is one brief and one review, leaves the branch whole, and keeps total added suite time within **3 s**.
+Steps 1–6 of the first plan are built, measured and reviewed on `task/map-squares`. `DESIGN.md` and `PROOFS.md` hold the updated rules from the owner's 2026-12-24 map walk and the design-review fixes. Each step below is one brief and one review, leaves the branch whole, keeps total added suite time within **3 s**, and states the exact caps that hold at that step.
 
 ## Steps
 
 0. **Merge `main` into `task/map-squares`** (do this first).
-   - The branch is 118 commits behind `main`, with only four small overlapping files (`core/src/content/{shared,worldgen,worldgen/validate}.rs` and `core/src/world/worldgen.rs`) and zero overlap in `core/src/world/map/`. Bringing the branch up to `main` first avoids re-resolving conflicts across Steps 1–4 and lets Steps 1–4 build and test against current `main`'s content/harness infrastructure.
-   - Tests: `0 s` added (existing suite + CI green).
+   - Bring the branch up to `main` (four small overlapping files outside `core/src/world/map/`) so Steps 1a–4 build against current content/harness code without repeated conflict merges.
+   - Caps unchanged (`251 000` lands, `25` links, `1000 v / 4 bores`). Tests: `0 s` added (existing suite + CI green).
 
-1. **Tightened bounds and bit-exact speedups** (no world change yet).
-   - Lower `MAX_NEAR_LINKS` (`25 → 12`), `TRIED` (`1000 → 600`), `MAX_BORES` (`4 → 2`); tighten `bore_origins` (`+2`, `NEAR = 80`), `bore_places` (`+1`, `PLACES = 20`, `SETTLED = 45`), reserves (`+0`, `≤ 6`), and add stage-mid culling (`≤ 21` links/stage).
-   - Add bit-exact fast paths: `Cache2x2` (`[i64; 2]` cell keys, 9 layers × 4 slots, cleared at each `Builder::build`), `FastNearLink` (precomputed `denom`), `cover_ground` (box/`d²` + reuse `near`), `LinkRoad::aabb` (`[i16; 4]`), and zero-weight node skipping in `lone::ground_at`.
-   - Tighten `CAPS` and `size_of::<List>() <= 10_240` (`Builder` stays `≤ 61_494`), update `a_square_s_work_stays_under_its_caps` (note stage-mid culling can make `links_looked < link_tests`, so replace the old `done[9] > done[10]` assertion with a direct check that stage-mid culling visits the same near links as brute force).
-   - Tests, about `1.5 s` (replaces the existing `1 s` link-bound test): exact 1D-separable branch-and-bound proving `MAX_NEAR_LINKS = 12`, `Σ stages ≤ 673`, `Σ tests ≤ 5 396`, `Σ way_lanes ≤ 19 149`; continuous branch-and-bound proving `≤ 21` links/stage; bit-exact equality of `Cache2x2`, `cover_ground`, `FastNearLink`, `LinkRoad::aabb`, and stage-mid culling against the unoptimized formulas; updated `most_asked` (`[621, 388, 45, 22, 43]`).
+1a. **Certificates and bit-exact speedups (zero world change).**
+   - **Prerequisite certificates first (before shrinking `NearLinks`):** keep the existing `PARTNERS` (16) and `MAX_LINK ≤ 3 764` assertions, add the exact 44-pair / 312-exclusion / weighted branch-and-bound test proving `MAX_NEAR_LINKS = 12` and round-nearest joint maxima (`676` stages, `5 420` tests, `19 248` way lanes), add the exact 8-gon `off_envelope` stage-mid culling test proving `S_cull ≤ 20` (`PROOFS.md` §4), and update `most_asked` (`[621, 388, 45, 22, 43]`, `survey.spot` pattern).
+   - Shrink `MAX_NEAR_LINKS` (`25 → 12`), tighten `bore_origins` (`+2`, `NEAR = 80`), `bore_places` (`+1`, `PLACES = 20`, `SETTLED = 45`), reserves (`+0`, `≤ 6`), add stage-mid culling (`stage_links: [[u8; 20]; 59]`), and add bit-exact fast paths: `Cache2x2` (`[i64; 2]` keys, cleared per `build`), `FastNearLink` (precomputed `denom`), `cover_ground` (box/`d²` + reuse `near`), `LinkRoad::aabb` (`[i16; 4]`). Keep `TRIED = 1000`, `MAX_BORES = 4`, `STATIONS = 60`, `HELD = 473`, and `PLOT_MARGIN = 4`.
+   - Separate `Counts::plots` (plot-country reads, `≤ 256`) from `Counts::lone_facet_lands` (`≤ 18 432` here) in `Counts`/`Case::rows`, and update `CASES[..3]` link/reserve/stage-cull rows for the new counters (pinned world hashes MUST stay identical!).
+   - **Step 1a caps:** **`135 800`** lands (`135 761`: `55 200` covers, `18 688` lone), `73 700` `nodes_shaped`, `78 000` `nodes_looked`, `250 300` `search_steps`, `54 080` `links_looked`, `108 400` `link_tests`, `32 520` `reserve_tests`, `48 780` `heights_held`, `48` bores, `size_of::<List>() = 7 816 ≤ 10 240`, `Builder + 324 ≤ 61 494`.
+   - Tests, about `1.5 s` (replaces the old `1 s` link-bound test): the two geometric certificates, bit-exact equivalence of `List` and `foot()` against the unoptimized rules on existing pinned squares and `CASES[..3]` (plus direct test that stage-mid culling visits the same near links as brute force).
 
-2. **Gentle bends and wider-spacing content.**
-   - Switch `Line::between` to `STAGE = 64` round-down (`STATIONS = 59`, `HELD = 465`), `SUB = 16`, `LinkRoad::side: [i16; 59]`, and implement Way 3 (`shift + frac` C-arch, `pad = 2`, corridor/slope/bend amplitude caps, DP `max_slope` and `max_bend` hard guards, linear-capped `bend` cost).
-   - Add `bend_reach` (`0..=192`), `bend_length` (`640..=3764`), and `bend` (`0..=MAX_WAY_COST`) to `WayContent` / `WayCosts`, identity hashing, and `validate.rs`.
-   - Update `costliest::plain()` / `COUNTRIES` / `Content::PLAIN` to the wider spacing (`least = 900, more = 1200, stretch = 16`, `+1/3` place odds, `bend_reach = 160, bend_length = 1700, bend = 12`) and refresh pinned hashes (`the_map_is_pinned_across_builds`) and tunnel test squares (`SET` in `tests/tunnels.rs`) if shifted by the wider spacing.
-   - Tests, about `0.5 s`: refused validation cases for `bend_reach`/`bend_length`/`bend`; `bend_reach = 0` matches straight roads; endpoint symmetry from both ends; radius `≥ 116 m`, slope `≤ 27.7°`, and octagon containment on bent roads; DP feasibility sweep (sample in suite, full 61 740 cases by hand or fast loop); updated `the_nearest_point_holds_in_the_cover_s_strip` and `a_building_stands_over_a_tunnel_only_as_far_in_as_it_would_stand_off_the_road` for `[i16; 59]` sub-voxel `side`.
+1b. **Lower tunnel limits and explicit bore checks (intentional world change).**
+   - Lower `TRIED` (`1000 → 600` v) and `MAX_BORES` (`4 → 2`); add Finding 7's explicit acceptance checks in `bore_of`: `lower_bore_length ≥ 36·Q` and `has_room_cell` (`6 × 6` lattice scan around bore midpoint, `≤ 36` `near` calls, `0` lands, growing `short` by at most `+2` eighth-stages).
+   - Refresh pinned hashes (`the_map_is_pinned_across_builds`), `CASES[..3]` rows, and any shifted `SET` square in `tests/tunnels.rs`.
+   - **Step 1b caps:** **`112 400`** lands (`112 361`: `31 800` covers, `18 688` lone), `50 300` `nodes_shaped`, `45 600` `nodes_looked`, **`24`** bores, `size_of::<List>() ≤ 10 240`, `Builder + 324 ≤ 61 494` (other caps unchanged from Step 1a).
+   - Tests, about `0.3 s`: `covers`/`strip` cap test (`cols ≤ 334`, `kept ≤ 2 650`, `looked ≤ 3 800` across extreme curved tries), `lower_bore_length` + `has_room_cell` regression test on synthetic `27.7°` `36 v` bores, and `road.near()` extreme-slope/phase/mouth error check (`|along| < 0.10 v`, `|away| < 0.05 v`).
 
-3. **Plants margin, whole-metre floors, and `List` read-only accessors.**
-   - Grow `PLOT_MARGIN` (`4 → 12`), enforce even `lone.sides` (`2..=96` even) in `validate.rs`, draw even `at` inclusively (`places = (PLOT - 2*PLOT_MARGIN - side)/2 + 1`), round `floor` to whole metres (`(g + Q).div_euclid(2*Q) * 2`), and raise `UNDER_FLOOR` (`3 → 4`, `2.0 m`).
-   - Replace `ListPlace::crossroads: bool` with `kind: Option<u8>` (still `16 B`) and expose public read-only accessors on `List`, `ListPlace`, `LinkRoad`, and `LoneBuilding` for walkable-door checks in building placement.
-   - Refresh pinned hashes (`the_map_is_pinned_across_builds`).
-   - Tests, about `0.3 s`: odd `lone.sides` refused at load; every lone building has even `at`, even `floor`, `|ground(door) − floor| ≤ 0.50 m`, corners/middle in `[-2.0, +1.0] m`, and lies `≥ 12` voxels (`> 11`) from its plot and square edge (cross-edge plant clearance); even-corner `ground_at` reads `≤ 14` nodes/spot (`≤ 14 592` lone lands) and matches 3-node facet interpolation bit-for-bit; `List` accessors expose `ListPlace::kind` and road/bore geometry cleanly.
+2. **Gentle bends (with chord-grade yield) and wider-spacing content.**
+   - Keep `STAGE = 64` round-nearest (`STATIONS = 60`, `HELD = 473`), switch `LinkRoad::side` to `[i16; 60]` (`SUB = 16`), store `bow/shift/frac/slot_at` inside `Routing` (`0` added stack bytes), implement `chord_max_grade_pm` (`7` chord `land` reads, `80..150 ‰` linear yield), Way 3 `shift + frac` C-arch (`pad = 2`), DP `max_slope`/`max_bend` guards, linear-capped `eff_bend` cost, and `best_cost < FAR / 2` terminal check before reading `from`.
+   - Add `bend_reach` (`0..=192`), `bend_length` (`640..=3764`), and `bend` (`0..=MAX_WAY_COST`) to `WayContent`/`WayCosts`, identity hashing, and `validate.rs`.
+   - Update `costliest::plain()` / `COUNTRIES` / `Content::PLAIN` to wider spacing (`least = 900, more = 1200, stretch = 16`, `+1/3` place odds, `bend_reach = 160, bend_length = 1700, bend = 12`) and refresh pinned hashes, `CASES[..3]` rows, and `tests/tunnels.rs::SET`.
+   - **Step 2 caps:** **`112 500`** lands (`112 445`: `+84` chord-grade lands), all other caps unchanged from Step 1b.
+   - Tests, about `0.5 s`: refused validation for `bend_reach`/`bend_length`/`bend`; `bend_reach = 0` matches the no-arch rule (NOT demanding straight roads on hills); endpoint symmetry; `R ≥ 116 m`, slope `≤ 27.7°`, octagon containment; DP reachability test (fast subset in suite; exhaustive `25 349 140`-case certificate archived in `count-cert-dp-reach.txt` and runnable `--ignored`); updated tunnel-strip & over-tunnel tests for `[i16; 60]`.
 
-4. **Reference-machine microbenchmarks, worst-square assembly, and pace run** (`DESIGN.md`, "Measuring").
-   - Re-run the costliest-square search by hand under the new rules to refresh `costliest::CASES` (32 slowest on `rob1`).
-   - Add the 11-part isolated microbenchmark harness (`--ignored`) and run both the microbenchmark assembly (`T_worst`) and the `P = 2, K = 6` pace bench on `rob1` (performance governor, quiet lock, release).
-   - Verify all three disproof conditions: `T_worst ≤ 66.67 ms`, each of the 32 `CASES` within `1.10 × Σ(count_k · t_k)`, and zero late squares or overruns. If `T_worst > 66.67 ms` on `rob1`, evaluate and report the `W = 2` square-worker reserve before merging.
-   - Tests, about `0.2 s` in suite (first 3 refreshed `CASES` held against `CAPS` and `Case::rows`; full 32-case + 11-primitive bench run by hand on `rob1`).
+3. **Plants margin, whole-metre floors, and `LoneSelector` single-list handoff.**
+   - Grow `PLOT_MARGIN` (`4 → 12`), enforce even `lone.sides` (`2..=96` even) in `validate.rs`, draw even `at` inclusively (`places = (PLOT − 2·PLOT_MARGIN − side) / 2 + 1`), round `floor` to whole metres (`(g + Q).div_euclid(2*Q) * 2`), raise `UNDER_FLOOR` (`3 → 4`), and add bit-exact even-corner `ground_at` (`≤ 14` nodes/spot).
+   - Replace `ListPlace::crossroads: bool` with `kind: Option<u8>` (`16 B`), update `LoneBuilding` (`12 B`: `at`, `floor`, `kind`, `spot`, `variant: u16`), add `LoneSelector` (`variant` + `accept(&list, candidate)`) and `Builder::build_with(..., selector)` (with `Builder::build` passing the map-only default selector), and expose public read-only accessors on `List`, `ListPlace`, `LinkRoad`, `LoneBuilding`.
+   - Refresh pinned hashes and `CASES[..3]` rows.
+   - **Step 3 caps (final):** **`108 400`** lands (`108 349`: `256` plot-country + `14 336` lone facet nodes), **`46 200`** `nodes_shaped`, `45 600` `nodes_looked`, `size_of::<List>() = 8 344 ≤ 10 240`, `Builder + 324 ≤ 61 494`.
+   - Tests, about `0.4 s`: odd `lone.sides` refused; even `at`/`floor`, `|ground(door) − floor| ≤ 0.50 m`, `[-2.0, +1.0] m`, `≥ 12 v` plot/square edge margin; even-corner `ground_at` (`≤ 14` nodes/spot, bit-exact vs 3-node facet); **single-list retry test** with a selector rejecting `spot == 0` proving `list.lone()` advances to `spot 1..3` with matching `floor`/`variant`/`at` without two lists.
 
-**What the slice still owes:** one dedicated worker for squares (`W = 1`, or `W = 2` if Step 4 triggers the reserve) beside at least one for chunks, and giving joiners the six chunks a tick.
+4. **Reference-machine assembled maximum-work batch and real-queue pace run (`DESIGN.md`, "Measuring").**
+   - Re-search `costliest::CASES` (32 slowest under Step 3 rules on `rob1`).
+   - Add the **assembled maximum-work batch** harness (`--ignored`) driving the generator's own functions to every cap in `PROOFS.md` §1 (`32 MiB` cold flush, adversarial 8-country `blend = 1024` + `start`-fade map, real `mpsc` queue with `δ` inside, concurrent 6-chunk/tick worker, `160` cold runs) and update `server/tests/world/map_squares.rs` to dispatch through the real worker queue and fail on `chunk.behind > 0`.
+   - Run both gates on quiet `rob1` (performance governor, lock, release). Disproved if slowest batch wall time `> 66.67 ms`, `chunk.behind > 0`, any real case `> 66.67 ms` / finish `> 200 ms` / overrun / cap exceeded. If Gate 1 fails `W = 1`, run the `W = 2` two-worker contention measurement against `133.33 ms` and report before merging.
+   - Tests, about `0.2 s` in suite (first 3 refreshed `CASES` held against Step 3 `CAPS` and `Case::rows`; full 160-run batch + 32-case pace run by hand on `rob1`).
+
+**What the slice still owes:** one dedicated square worker (`W = 1`, or `W = 2` if Step 4 triggers the reserve) beside chunk workers, giving joiners six chunks a tick, and the slice's 8-joiner server gate.
 
 ## Verification
-- *Bound*: Step 1's proof tests (`12` links, `673` stages, `19 149` lanes, `21` links/stage) and `under_caps` (`108 100` lands, `10 240 B` list, `61 494 B` scratch, 0 allocations).
-- *Bends*: Step 2's radius/slope/octagon/symmetry/DP tests, plus visual sign-off by the owner on the rendered bend pictures.
-- *Content*: one refused load test per new rule (`bend_reach`, `bend_length`, `bend`, odd `lone.sides`) alongside all existing ones.
-- *Plants & floors*: Step 3's `tests/lone.rs` checks (`≥ 12 v` edge margin, even `at`/`floor`, `[-2.0, +1.0] m`, `≤ 0.50 m` door, `≤ 14` nodes/spot).
-- *Time*: Step 4's isolated microbenchmark assembly and pace run on `rob1` against the three disproof conditions written in `DESIGN.md`.
+- *Bound*: Step 1a's certificates (`12` links, `676` stages, `19 248` lanes, `20` stage links, `most_asked`), Step 1b's cover/bore/near checks, and `under_caps` at every step (`135 800 → 112 400 → 112 500 → 108 400` lands, `10 240 B` list, `61 494 B` scratch, `0` allocs).
+- *Bends*: Step 2's radius/slope/octagon/symmetry/no-arch/DP tests; flat-farmland look unchanged from approved stills.
+- *Content*: one refused load test per new key (`bend_reach`, `bend_length`, `bend`, odd `lone.sides`).
+- *Plants & floors*: Step 3's `tests/lone.rs` checks (`≥ 12 v` margin, even `at`/`floor`, `[-2.0, +1.0] m`, `≤ 0.50 m` door, `≤ 14` nodes/spot, reject-`spot=0` single-list handoff).
+- *Time*: Step 4's `160`-run assembled maximum-work batch (`max_wall ≤ 66.67 ms`, `chunk.behind == 0`) and real-queue pace run on quiet `rob1`.
 - *Same everywhere*: pinned hashes near start, at world's end, and in hills, checked in debug and release on Linux and Windows by CI.

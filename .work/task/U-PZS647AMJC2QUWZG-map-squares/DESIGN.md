@@ -1,213 +1,133 @@
 # Design: map squares — bound, gentle bends, wider spacing, plants and floors
 
-What the map is and why stands in `DESIGN-map.md` of `slice/faceted-ground`. This says how one square of it is worked out so that **even the worst square that can be built fits the pace**, how roads bend gently in flat country, what the wider spacing gives on fresh seeds, and what plants and whole-metre floors ask of a square's list.
+What the map is and why stands in `DESIGN-map.md` of `slice/faceted-ground`. This says how one square is worked out so that its worst work fits the pace, how roads bend gently in flat country, what the wider spacing and tighter limits cost in main roads on fresh seeds, and what plants and whole-metre floors ask of a square's list. Detailed derivations, finite certificates, and the complete 23-loop inventory live beside this file in `PROOFS.md`; every archived count lives as text (`< 200 KB`) under `/opt/coding/share/mork/map-squares/bends/`.
 
-Each claim is marked: **proven**, **counted** (a program went through all cases, or ran the rules), **seen** (sampled, so no bound), **estimated** or **guessed**.
+Each claim is marked: **proven** (derived here or in `PROOFS.md`, or held by an existing test), **counted** (a program ran all cases or the rules, output archived), **seen** (sampled), **estimated** or **guessed**.
 
-Lengths are in metres, or in voxels of half a metre where said (`Q = 256` sub-voxels per voxel). A *land* is one reading of the ground before places and roads: seven noises (four climate, three height octaves) and the blend of countries.
+Lengths are in metres, or in voxels of half a metre where said (`Q = 256` sub-voxels per voxel). A *land* is one reading of the ground before places and roads: seven noises and the blend of countries.
 
 ## In short
-- **A square costs at most 108 100 lands** (down from 251 000, −57 %), with every other kind of work tightened beside it (**proven / counted**). All cuts are square-independent: two squares sharing a road always agree.
-- **Fits the pace (`P = 2, K = 6`, `W = 1` square worker)** means a worst square's build plus dispatch satisfies `S + δ ≤ 66.67 ms` so that no single square, unbounded row of squares, or burst of eight joiners ever makes the sim wait (**proven**). By primitives scaled from the reference machine's `326 ns/land`, the new bound prices to **~43 ms** (~35 % headroom; **estimated**, to be measured from 11 isolated primitives on the reference machine before closing).
-- **Gentle bends** (all road kinds): one per-link C-arch folded into the DP's lanes via `shift + frac` at 1/32 m (`SUB = 16`), costing **0 extra lands and 0 extra DP steps** while preserving `R ≥ 116 m`, the octagon, tunnel clearances, endpoint agreement, and whole numbers (**proven**; DP feasibility **counted** over 61 740 cases, 0 failures). Farmland straight runs (≤ 1°) drop to **68 m median / 80 m p90** for **+1.59 %** length (**counted**, fresh seeds 71–76).
-- **Wider spacing** (`450..1050 m`, `+1/3` place odds, bends and tightened bounds on): passes spacing (`92.0 %` in `450..1350 m`, worst seed `89.1 %`, thirds `27.4 / 39.6 / 25.0 %`) and every tunnel, facet, earthwork, lone and border check on fresh seeds 71–76 (**counted**); main roads broken (`17/192`), plain facet slope (`0.76 %`), and shut villages (`1/218`) fail for the same known reasons as before.
-- **Plants & whole-metre floors**: `PLOT_MARGIN` grows from 4 to **12 voxels** (even, ≥ 11 for plants); lone buildings take even sides and even corners, whole-metre floors (`|ground − floor| ≤ 0.50 m`), and `2.0 m` max under-floor (`+2.88 %` lone buildings standing, `2.20 %` place buildings lost, **counted**). `List` exposes read-only accessors and `ListPlace::kind: Option<u8>` so building placement can check walkable door approaches without duplicating map rules.
+- **A square costs at most 108 400 lands at Step 3** (staged caps: **135 800** at Step 1a with no world change, **112 400** at Step 1b, **112 500** at Step 2, **108 400** at Step 3; **proven / counted**). All cuts are square-independent so adjacent squares sharing a road always agree.
+- **Fits the pace (`P = 2, K = 6`, `W = 1` square worker)** requires steady-state end-to-end service `C_1 = S_1 + δ ≤ 66.67 ms` (**proven**). Instead of summing isolated primitives, Step 4 runs **one assembled maximum-work batch** of the generator's own functions from cold beside a live chunk worker on `rob1` and holds the slowest wall time `≤ 66.67 ms`. Local prototype batch (`count-worst-batch-local.txt`) scales to **`~48 ms` med / `~62 ms` max** on `rob1` with `Cache2x2` (`~63–67 ms` uncached; **estimated**); `W = 2` (`133.33 ms`, contention-measured) is the reserve.
+- **Gentle bends** (all road kinds): keep `STAGE = 64` **round-nearest** (`STATIONS = 60, HELD = 473`), fold one C-arch into DP lanes via `shift + frac` (`SUB = 16`), and linearly yield the arch on steeper chords (`80..150 ‰`, `≤ 84` lands/sq). Keeps approved flat-farmland looks (**67 m med / 80 m p90**, `+1.60 %` length), **0** extra main roads lost (`count-main-roads-ablation.txt`), and exhaustive finite DP reachability (**25 349 140** cases, `0` failures, `count-cert-dp-reach.txt`).
+- **Wider spacing & tighter tunnels on fresh seeds 77–82** (`71–76` retired after rule change; `count-fresh-77-82.txt`): passes spacing (`92.2 %` in `450..1350 m`, worst `87.1 %`, thirds `28.8 / 40.3 / 23.0 %`) and every core-strength tunnel, overlap, clearance, facet-depth, cold-order, earthwork and mouth check (`0` shut villages); `600 v / 2 bores` broke `0/576` extra main roads on tuning and `+1/192` on fresh `77–82` (under the `≥ 2/192` disproof threshold).
+- **Plants & whole-metre floors**: `PLOT_MARGIN = 12` (even, `≥ 11` for plants); even `sides` and `at`, whole-metre floors (`|ground − floor| ≤ 0.50 m`), `UNDER_FLOOR = 4` (`2.0 m`). `Builder::build_with(..., LoneSelector)` owns deterministic `0..4` spot replay while building placement owns variant identity, transformed front door and swept-approach `accept(&list, candidate)`, keeping one `List::lone` array (`12 B` per entry).
 
 ## What "fits" means
-One square is handed out every `P` ticks (`T = 1000/30 = 33.333 ms`), due at `D + K` (`K = 3P`), served by `W` dedicated square workers (`W = 1` today; chunks stay on other workers). Let `S` be the worst-case build time of any square (any seed, any loadable content) and `δ` the dispatch/wake overhead.
+Hand-outs occur at release times `r_j = (j − 1)A` (`j ≥ 1`, `A = P·T`, `T = 1000/30 = 33.333 ms`), due at `d_j = r_j + K·T` (`K = 3P`), served by `W` dedicated square workers (`W = 1` today; chunks on other workers) with worst end-to-end service (dispatch + wake + build + reply) `C_W = S_W + δ` under concurrent chunk load. By exact release/deadline induction (`PROOFS.md` §7, **proven**):
+- **`W = 1`**: `f_j = C_1 + (j − 1)·max(A, C_1)` (no queueing delay when `C_1 ≤ A`).
+- **`W ≥ 1`** (job `j = qW + m`, `1 ≤ m ≤ W`): `f_{qW+m} = (m − 1)A + C_W + q·max(WA, C_W)`.
 
-For a burst of `n` consecutive worst squares handed out at ticks `0, P, 2P, …, (n − 1)P`, the `n`-th finishes no later than `⌈n / W⌉ · (S + δ)` and is due at `((n − 1)P + K) · T`. The sim never waits iff `⌈n / W⌉ · (S + δ) ≤ ((n − 1)P + K) · T` for every `n ≥ 1` (**proven**):
-
-| Case | Condition | Limit at `W = 1, P = 2, K = 6` | Wait until standing |
+| Case | Exact condition | Limit (`W = 1, P = 2, K = 6`) | Nominal wait until standing |
 |---|---|---|---|
-| One square alone (`n = 1`) | `S + δ ≤ K · T` | `200.0 ms` | 23 ticks (`0.77 s`) |
-| Unbounded row (`n → ∞`) | **`S + δ ≤ W · P · T`** | **`66.67 ms`** | steady, 0 backlog |
-| Eight joiners at once (`n = 32`) | `32(S + δ) ≤ (31P + K) · T` | `70.83 ms` | 110 ticks (`3.67 s`, 40 ticks under `5.0 s` `join_patience_ms`) |
+| One square (`n = 1`) | `C_W ≤ K·T` | `200.0 ms` | 23 ticks (`0.77 s`) |
+| Unbounded row (`n → ∞`) | **`C_W ≤ W·P·T`** | **`66.67 ms`** (`133.33 ms` at `W = 2`) | steady, 0 backlog |
+| Eight joiners (`n = 32`) | `C_1 ≤ ((31P + K)/32)·T` | `70.83 ms` | 110 ticks (`3.67 s`, 40 ticks under `5.0 s`) |
 
-Because a single worst-case row can exceed 32 squares (mobs + moving players), **fitting means `S + δ ≤ 66.67 ms`** (**proven**). At `P = 3, K = 9` (`100 ms`), eight joiners stand at 145 ticks, leaving only 5 ticks of `join_patience_ms` for everything else, so `P = 2, K = 6` is kept.
+**Assumptions for standing times:** nominal `30 Hz` sim ticks with no skipped/stalled ticks delaying hand-outs, chunk workers sustaining `6` chunks/tick with `chunk.behind == 0`, and 8 joiners arriving needing `≤ 32` distinct uncached squares; the slice's 8-joiner server gate remains required. `W = 2` is NOT proven `2×` capacity without measuring `C_2` under two-worker contention (`PROOFS.md` §7). `P = 3, K = 9` leaves only 5 ticks of `join_patience_ms` and is rejected.
 
 ## Gentle bends
 
 ### The rule (one rule for all road kinds)
-Stages round down to `STAGE = 64` voxels (`stages = (len / (STAGE * Q)).max(4)`), giving `L_s ∈ [64.0, 70.4]` v for real links (`n ∈ 10..=58`, `STATIONS = 59`, `HELD = 465`). Offsets are stored in `SUB = 16` sub-voxels (`1/32 m`, `lane_sub = LANE * SUB = 256`, `side: [i16; 59]`).
+Keep `STAGE = 64` **round-nearest** (`stages = ((len / Q + 32) / 64).max(4)`, `n ∈ 10..=59` for real links `640..=3764` v, `L_s ∈ [61.09, 67.20)` v, `STATIONS = 60`, `HELD = 473`). Rounding down was dropped after ablation showed it broke `+6` net main roads (`7` lost, `1` gained) for only `10` stages saved. Offsets use `SUB = 16` (`1/32 m`, `lane_sub = 256`, `side: [i16; 60]`).
 
-For each link (with canonical `ends[0] < ends[1]` so both ends agree):
-1. **Per-link C-arch `bow[0..=n]`** (zero when `bend_reach == 0` or `n < 6`). From `draw(seed, BEND_SALT = 150, [ends[0], ends[1]])`:
-   - `sign ∈ {−1, +1}` (1 bit), `mag ∈ 55..=100 %` (no flat near-zero links), `apex ∈ 40..=60 %` (asymmetric peak, never an S-curve).
-   - `pad = 2`: `bow[0..=2] = bow[n−2..=n] = 0` so both ends enter and leave straight (compatible with main-road `lean` and `first ∈ −2..=2`). Over the interior `span = n − 4`, `bow[i]` follows a `C¹` piecewise-quadratic bell (`c_arch_frac(u, apex)`, peak `10 000` at `apex`, 0 and slope 0 at both ends), clamped to `±3/4 · line.most(i) · lane_sub`.
-   - Amplitude scales quadratically with link length so short links bend gently and long links bend deeply without breaking radius or slope:
-     - `raw_amp = (bend_reach * SUB * l_vox / bend_length * l_vox / bend_length) * mag / 100`
-     - `amp = min(raw_amp, 192 * SUB, max_slope * span * 18 / 100, max_bend * span^2 / 28)`
-2. **Shift + fractional offset (`shift + frac`)**: split `bow[i] = shift[i] · 256 + frac[i]` with `shift[i] = (bow[i] + 128).div_euclid(256)` and `frac[i] ∈ [−128, 128)`. Lane slot `s ∈ −line.most(i)..=line.most(i)` samples the ground and places the road at:
-   - `off_of(i, s) = (s * 256 + frac[i]).clamp(-line.most(i) * 256, line.most(i) * 256)`
-3. **DP transitions and hard guards**: at station `i`, move `m ∈ −2..=2` is relative to the arch shift (`next_slot = slot + to + (shift[i+1] − shift[i])`, `to = m + turn`, `turn ∈ −1..=1`, `i == 0 ⇒ turn == 0`). Every candidate edge is checked against:
-   - slope: `|d1| = |next_off − curr_off| ≤ max_slope = (L_s_q * 21 / 40) / SUB_Q` (`|g'| ≤ 0.525`, `27.7°`)
-   - curvature: `|d2| = |next_off − 2·curr_off + prev_off| ≤ max_bend = (L_s_q^2 / (232 * Q)) / SUB_Q` (`R ≥ 116.0 m`)
-4. **Stage cost** (whole numbers, one `way` table for all kinds):
-   - `STAGE + across·d1²/256² + turn·d2²/256² + steep·rise²/(100·Q²) + bend·|next_slot − shift[i+1]|.min(2)`
-   - Capping the arch penalty at 2 lanes keeps `bend` linear and bounded so a road follows its gentle arch in flat farmland yet yields cleanly to hills whenever `steep` dominates.
+For each link (canonical `ends[0] < ends[1]`):
+1. **Chord-grade yield (`80..150 ‰`, `≤ 7` interior `land` reads = `≤ 84` lands/sq)**: sample `land` at `k = 1..=7` of `8` along the chord (`a` and `b` heights are already known), take `max_grade_pm = max_k |h_k − h_{k-1}| * 1000 / seg_len_q`. Linearly scale arch amplitude and `bend` cost: `scale_pct = 100` at `≤ 80 ‰`, `0` at `≥ 150 ‰`, `((150 − g) * 100) / 70` between. Flat farmland (`≤ 80 ‰`) keeps 100 % of the approved arch; steep approaches yield cleanly so bends cost `0` main roads.
+2. **Per-link C-arch `bow[0..=n]`** (zero if `bend_reach == 0`, `scale_pct == 0`, or `n < 10`): from `draw(seed, BEND_SALT = 150, ends)` draw `sign ∈ {±1}`, `mag ∈ 55..=100 %`, `apex ∈ 40..=60 %`. With `pad = 2`, `bow[0..=2] = bow[n−2..=n] = 0`; interior `span = n − 4` follows a `C¹` piecewise-quadratic bell clamped to `±3/4 · line.most(i) · 256`:
+   - `raw_amp = (bend_reach * SUB * l_vox / bend_length * l_vox / bend_length) * mag / 100 * scale_pct / 100`
+   - `amp = min(raw_amp, 192 * SUB, max_slope * span * 18 / 100, max_bend * span^2 / 28)`
+3. **Shift + fractional offset (`shift + frac`)**: `shift[i] = (bow[i] + 128).div_euclid(256)`, `frac[i] = bow[i] − shift[i] · 256 ∈ [−128, 128)`. Lane slot `s ∈ −most(i)..=most(i)` sits at `off_of(i, s) = (s * 256 + frac[i]).clamp(−most(i) * 256, most(i) * 256)`. `bow`, `shift`, `frac`, `slot_at` live inside `Routing` (in `Builder`, **0** extra stack bytes).
+4. **DP transitions, hard guards and terminal check**: move `m ∈ −2..=2` relative to `shift` (`next_slot = slot + to + shift[i+1] − shift[i]`, `to = m + turn`, `turn ∈ −1..=1`, `i == 0 ⇒ turn == 0`), checking `|d1| ≤ max_slope = (ls_q * 21 / 40) / SUB_Q` (`27.7°`) and `|d2| ≤ max_bend = (ls_q^2 / (232 * Q)) / SUB_Q` (`R ≥ 116.0 m`). Stage cost: `STAGE + across·d1²/256² + turn·d2²/256² + steep·rise²/(100·Q²) + eff_bend·|next_slot − shift[i+1]|.min(2)` (`eff_bend = bend * scale_pct / 100`; `bend_reach = 0` removes the arch, NOT terrain-driven bends). Before reading `from`, `Routing::way` checks `best_cost < FAR / 2`, returning `None` if unreachable.
 
-**New content keys in `way`** (deadvox calibration): `bend_reach = 160` v (`80 m`, range `0..=192`, `0` = straight), `bend_length = 1700` v (`850 m`, range `640..=3764`), `bend = 12` (`0..=MAX_WAY_COST`).
+**Ways weighed (kept: Way 3):** (1) 2D bend-cost field adds noise and swings neighbours in lockstep; (2) fixed 8 m lanes without `frac` snap flat or kink 8 m in one 32 m stage; **(3) `shift + frac` C-arch + chord-grade yield** costs `≤ 84` lands/sq and `0` DP steps, keeps `1/32 m` smoothness, and loses `0` main roads.
 
-### Ways weighed (recommended: Way 3)
-| Way | Price (lands, steps, bytes) | What it looks like & risk |
-|---|---|---|
-| 1. Slow 2D bend-cost field | `+1` noise/lane (or cached); `+0` steps | Neighbouring roads swing in lockstep; roads crossing field boundaries make unwanted S-wiggles; amplitude hard to bound without fighting corridor walls. |
-| 2. C-arch on fixed 8 m lanes (no `frac`) | `0` lands, `0` steps, `0 B` | Quantized to 8 m: gentle arches snap flat for 150–300 m or jump a full 8 m lane in one 32 m stage, creating visible 32 m kinks in farmland. |
-| **3. `shift + frac` C-arch (`pad = 2`)** | **`0` lands, `0` steps**, `+59 B` on `LinkRoad` (`[i16; 59]`, more than offset by `MAX_BORES: 4 → 2`) | **Recommended.** Independent per link, smooth at `1/32 m`, never an S-curve on flat ground, yields to hills, zero search-space growth. |
+**Proofs under bends (`PROOFS.md` §§3, 5):** `R ≥ 116.0 m` and `≤ 27.7°` hold on the continuous quadratic spline by direct edge guards (**proven**); octagon containment (`≤ 0.500` vs `0.5278`) and endpoint agreement hold (**proven**); `|d1| ≤ 564 ⇒ d1²/256² ≤ 4`, **`|d2| ≤ 311`** (`≤ 341` if round-down, `d2²/256² < 2`), staying inside `FAR = i64::MAX / 4` (**proven**). **Exhaustive finite DP reachability** over all `n ∈ 10..=59`, all integer `amp_abs ∈ 0..=max_amp(n)` at tightest `ls_q`, all `apex ∈ 40..=60`, both signs and all `first ∈ −2..=2`: **25 349 140** cases, **0 failures** (**counted**, `count-cert-dp-reach.txt`). **Tunnel acceptance (Step 1b+)**: `bore_of` explicitly checks `lower_bore_length ≥ 36·Q` and `has_room_cell` (`6 × 6` lattice scan around bore midpoint, `≤ 36` `near` calls, `0` lands), growing `short` up to `+2` eighth-stages (`≤ 288` checks/sq); repairs `149/149` failing synthetic `27.7°` bores, and `road.near()` 3-step error is `≤ 0.0386 v < 0.10 v` across `54 576` extreme samples with half-spacing `4.793 < 6 = BETWEEN` (**proven / counted**, `count-cert-tunnels-cover.txt`).
 
-### Proofs checked under bends
-- **Tightest radius `≥ 116.0 m` and slope `≤ 27.7°`**: enforced directly on every DP edge by `max_bend` and `max_slope` (**proven**).
-- **Octagon containment**: `off_of` clamps to `±line.most(i) · 256` and `L_s ≥ 64` v, so `|off(i)| ≤ min(0.500·x, 0.500·(L − x), 256)` — strictly inside the `0.5278` octagon slant (**proven**).
-- **Crossing, nearness, tunnel clearances (`NearLink::off`, `BETWEEN = 6`, `near()` `< 0.1 v`, `MAX_TUNNEL_RISE = 22 %`, `LEAST = 36 v`, `13·rise` rock layer)**: `s ≤ 0.525` and `R ≥ 232 v` hold identically; with `STAGE = 64` round-down (`L_s ≤ 70.4 v` at `n = 10`), tests sit `≤ 9.94 v` apart along the road, so half-spacing `4.97 v + 0.05 v` rounding `< 6 v = BETWEEN` (**proven**). `near()` 3-step error is `≤ 0.050 + 0.045 = 0.095 v < 0.1 v` (**proven**).
-- **Endpoint agreement & `lean`**: canonical `ends[0] < ends[1]` hash makes `bow` identical from both ends; `pad = 2` keeps `bow = 0` over the first and last two stages so `first`/`last` main-road leans work unchanged (**proven**).
-- **DP reachability**: exhaustive over all `n ∈ 10..=58`, `rem ∈ {0, 63}`, `apex ∈ 40..=60`, `sign ∈ {±1}`, `amp ∈ {50, 75, 100 %}` of cap, `first ∈ −2..=2` (**counted**: `0` failures in `61 740` cases).
-- **Arithmetic (`MAX_WAY_COST = 2²⁴`)**: `|d1| ≤ 592 ⇒ d1²/256² ≤ 6`, `|d2| ≤ 336 ⇒ d2²/256² ≤ 2`, `2·bend ≤ 2·MAX_WAY_COST`, still dwarfed by `steep·R²/(100·Q²)` and well inside `FAR = i64::MAX / 4` (**proven**).
+**Pictures & bend metrics** (approved flat-farmland look preserved; `04-car-view` is `23 ‰ ≤ 80 ‰`, 100 % identical; folder `gpc21:/scratch/agent1/dert-scratch/mork/20261225T061343Z-169927d4-map-bends`, http://10.11.1.21:8765/_/s/gwki7x7o3h): farmland `≤ 1°` straight run **67 m med / 80 m p90** (`+1.60 %` length; `+2.05 %` all), min `R = 116.0 m`, max slope `27.7°` on fresh `77–82` (**counted**, `count-fresh-77-82.txt`).
 
-### Pictures and bend numbers
-Four before/after comparisons (farmland, transition, mountains overhead with elevation contours, plus a 1.5 m car-height road view):
-- Folder: `gpc21:/scratch/agent1/dert-scratch/mork/20261225T061343Z-169927d4-map-bends`
-- Link: http://10.11.1.21:8765/_/s/gwki7x7o3h
+## Main roads by cause and fresh seeds 77–82
+Paired ablation on tuning seeds `5..=22` (`576` town pairs, exact `mains.rs::seek` predecessor paths, `count-main-roads-ablation.txt`):
 
-| Bend metric (16.384 km / seed) | Tuning 5–22 | Fresh 71–76 |
-|---|---|---|
-| Farmland straight run (≤ 1°): median, 90th pct | 68 m, 81 m (`n = 2763`) | 68 m, 80 m (`n = 771`) |
-| All roads straight run (≤ 1°): median, 90th pct | 66 m, 81 m | 65 m, 81 m |
-| Mean length increase over chord: farmland, all | +1.60 %, +1.75 % | +1.59 %, +1.75 % |
-| Tightest radius seen / max slope seen | 116.0 m / 27.7° | 116.0 m / 27.7° |
+| Step | Change on `5..=22` | `5,9,14` (/96) | `rest15` (/480) | Total (/576) | Lost / Gained vs prev | Causes of lost pairs |
+|---|---|---|---|---|---|---|
+| `0` | Old narrow spacing, straight, `1000 v / 4 b` | 6 | 53 | 59 | baseline | — |
+| `0→1` | **Wider spacing** (owner's choice) | 11 | 50 | 61 | **14 lost / 12 gained** | 5 fill/bridge, 4 no-bore, 3 end-res, 1 place-res, 1 steep |
+| `1→2d` | `STAGE = 64` round-down *(rejected)* | 11 | 56 | 67 | 7 lost / 1 gained | 2 fill/bridge, 2 bore `< 18 m`, 1 `TRIED`, 1 cover/rock, 1 no-bore |
+| `1→2b` | Raw bends without yield *(rejected)* | 13 | 56 | 69 | 11 lost / 3 gained | 4 fill/bridge, 5 bore `< 18 m`, 1 `TRIED`, 1 cover/rock |
+| `1→3` | **Bends + `80..150 ‰` chord-grade yield** | 11 | 50 | 61 | **0 lost / 0 gained** | none |
+| `3→4` | **`TRIED = 600 v, MAX_BORES = 2`** | 11 | 50 | 61 | **0 lost / 0 gained** | none (`+1/192` on fresh `77–82`) |
+| `4→5` | **Explicit `lower_bore_length` + `has_room_cell`** | 11 | 50 | 61 | **0 lost / 0 gained** | none |
+
+Wider spacing alone shifted `5,9,14` from `6/96` to `11/96` (`59 → 61` overall); dropping round-down and adding chord-grade yield completely removed the bend regression (`0` lost, `0` gained).
+
+**Core-strength verification on tuning `5–22` (`count-tuning-5-22-fixed.txt`) and fresh `77–82` (`count-fresh-77-82.txt`):**
+All seven weak checks from `review.md` were replaced with exact core predicates (SAT 6-gon corridor overlap, full `List == List` cold check, `part_of_s` 25 pts/m clearance, exact `foot.depth(y) == near.height − y·Q` tunnel facet check, independent `16 v` lone mouth margin, exact `seek` path, disproof threshold `≥ 2/192` extra broken main roads). Seeds `71–76` were retired; **fresh `77–82`** were named beforehand and run once (**counted**):
+- **Spacing**: `92.2 %` in `450..1350 m` (worst `87.1 %`, `0` `< 450 m` min `452 m`, thirds `28.8 / 40.3 / 23.0 %`, p10–p90 `600–1289 m`, med `898 m`, towns `≥ 1558 m`).
+- **Main roads**: `19/192` broken (`158` asph / `15` lesser, `192/192` detour `1.28–1.37`, `21` no-tunnels); `600 v / 2 b` vs `1000 v / 4 b` = `19` vs `18` (**`+1/192`**, passes `< 2/192`).
+- **Tunnels, geometry, earthworks, lone**: `26` tunnels (`19.8–196.4 m`, med `52 m`), `0` clearance (`75 325`), `0` facet (`8 738`), `0` rock-layer (`4 795`), `0` cover/room/mouth/cold/overlap/border/fill/cut/`>50°` errors; plain facet excess `0.75 %` (`+0.89 %` worst, `0` over `1.06×+0.5 %`); shut villages **`0/241`** (`2/755` tuning), towns `0/96`; lone `17.5–19.0 / km²`, max door `0.50 m`, `0` edge `< 11 v`.
 
 ## How the worst square is brought under 66.67 ms
 
 ### Levers weighed (all kept levers are square-independent)
-| Lever | Saving (est. `rob1` ms) | Cost in roads | Certainty | Decision |
-|---|---|---|---|---|
-| 1. `MAX_NEAR_LINKS = 12` + joint 12-link sum (`673` stages, `5 396` tests, `19 149` way lanes) via exact 1D-separable branch-and-bound over all 44 pairs | `~90 ms` | **0** | **proven** | **Take** |
-| 2. Tunnel limits: `TRIED = 600 v` (`300 m`, was `500 m`) and `MAX_BORES = 2` (was `4`) → covers `4 600 → 2 650`/link (`115 000 → 31 800` total with lever 1) | `~20 ms` | **0** main roads (`−1/576` tuning, `0/192` fresh vs `1000 v/4 b`) | **proven / counted** | **Take** |
-| 3. Tighter bore boxes (`bore_origins = +2` → `NEAR = 80`, `bore_places = +1` → `PLACES = 20, SETTLED = 45`, reserves in `+0` → `≤ 6`) + stage-mid culling (`off(mid) < (CLEAR + 42)·Q`, continuous bound `≤ 21` links/stage) | `~32 ms` | **0** | **proven** | **Take** |
-| 4. Bit-exact fast paths: `Cache2x2` (9 grid noise layers × 4 parity slots, cleared per `build`), `cover_ground` (box/`d²` + reuse `near`), `FastNearLink` (precomputed `denom`), `LinkRoad::aabb`, even-corner `lone::ground_at` (`≤ 14` nodes/spot vs `18`) | `~25 ms` | **0** (bit-exact on all 32 `CASES`) | **estimated** (pending `rob1` microbench) | **Take** |
-| 5. Mutual exclusion: long links vs many links (folded into lever 1: `673` vs `696` stages, `19 149` vs `19 908` lanes); covers vs ways do not strictly exclude | included in 1 (`0 ms` for cover/way) | **0** | **proven** | **Take (via 1)** |
-| 6. Per-square total-work cap giving up roads/tunnels past a budget | large | breaks border agreement between adjacent squares sharing a road | **proven** | **Reject** |
-| 7. Split over hand-outs (`0 ms` for a row, rejected) vs **`W = 2` square workers** (doubles budget to `133.3 ms`, `+53 KB` scratch, zero pace/world change) | `2×` budget | **0** | **proven** | **Reserve** if `rob1` microbench fails `W = 1` |
-| 8. Slower pace `P = 3, K = 9` (`100 ms` budget) | `+33 ms` budget | leaves only 5 ticks of `join_patience_ms` for 8 joiners | **proven** | **Reject** |
-
-### Why the new geometric bounds hold (**proven**)
-- **`MAX_NEAR_LINKS = 12` and joint sums**: exact branch-and-bound over all 44 shaping pairs around `(0, 0)` (eliminating pairs whose places cannot both lie within the octagon/RNG rules, then solving the maximum independent set of compatible pairs weighted by count, stages, and lanes) proves **at most 12 links** can shape a square simultaneously, with **`Σ stages ≤ 673`**, **`Σ tests ≤ 5 396`**, and **`Σ way_lanes ≤ 19 149`** (**counted**, verified by a core test).
-- **Bore boxes (`+2`, `+1`, `+0`)**:
-  - Every point of a link's road stays `≥ 64 v` inside `Rect::spanning(a, b, 0)` (`MARGIN = 320 v`, corridor `≤ 256 v`). Any place outside `spanning(a, b, 2)` lies `≥ 2·2048 + 320 + 64 = 4 480 v` away; subtracting `MAX_LINK = 3 764 v` and `256 v` corridor leaves `≥ 460 v ≫ CLEAR = 164 v`. So `bore_origins = Rect::spanning(a, b, 2)` (`≤ 7 × 6 = 42` squares, plane triangle-free graph `NEAR ≤ 2·42 − 4 = 80` links) misses nothing (**proven**).
-  - Every cover node stays `≤ 28 v` from the road (`≥ 36 v` inside `spanning(a, b, 0)`), whose `±1` neighbours are `Rect::spanning(a, b, 1)` (`≤ 5 × 4 = 20` squares). So `bore_places = Rect::spanning(a, b, 1)` drops `SETTLED` from `77` to **`45`** (**proven**).
-  - Any place outside `spanning(a, b, 0)` lies `≥ 64 + 320 = 384 v` from the road (`> MARGIN + FOOTPRINT + BETWEEN = 320 + 30 + 6 = 356 v`). So tunnel reserves need only `Rect::spanning(a, b, 0)` (`≤ 3 × 2 = 6` places) (**proven**).
-- **Stage-mid culling (`≤ 21` links/stage)**: a stage's arc length is `≤ 70.4 · √(1 + 0.525²) = 79.52 v`, so every test point in stage `s` lies `≤ 39.76 v < 42 v` from the stage midpoint `point((s << 12) + 2048)`. Testing `nl.off(mid) < (CLEAR + 42) * Q` once per stage (at most `80` `FastNearLink`s) keeps every link that any test in stage `s` can hit. Continuous branch-and-bound over all `[0, 2048]²` (covering every point in a `128 v` cell with `octagon + 126 v ⊇ corridor + 206 v`) proves **at most 21 links** pass per stage (**counted**, verified by a core test).
-- **Covers (`2 650` kept, `3 800` looked at per link)**: with `MAX_BORES = 2`, 3 kinds and 2 tries/bore give at most `12` bore tries totalling `≤ 600 v`. Area bound: `(600 + 12 · 6.74) · 62.2 / 16 = 2 647 ≤ 2 650` kept; adding `≤ 282` column exits (`× 2`) and `24` mouth pre-cuts (`× 16`) gives `≤ 3 598 ≤ 3 800` looked at (**proven**).
-- **Even-corner `lone::ground_at` (`≤ 14` nodes/spot)**: because `at` and `sides` are even and `NODE = 4`, every corner has `(f, g) ∈ {0, 2}²`: `(0, 0)` reads 1 node, `(2, 0)` and `(0, 2)` read 2, and `(2, 2)` reads 2 because `(b − a)·2 + (c − b)·2 == 2·(c − a)` identically in integers. Middle and door take `≤ 3` each → `4·2 + 3 + 3 = 14` nodes/spot vs `18`, saving `4 096` lone lands and `4 096` `nodes_shaped`, bit-exact (**proven**).
-
-### Rules kept from before (unchanged, **proven**)
-- **Octagon and `ROAD_REACH = 127 v`**: a road does nothing (height or depth) at `≥ 127 v`; bank steepens via `R / (R − s)` to meet any land inside `127 v`; place bank steepens past `176 m` to meet any land inside `256 m`.
-- **Link tie order**: length squared, then farther square (`x² + z²`, `x`, `z`), then nearer square — terminates everywhere, both ends agree, no triangles, `> 60°` between links, `MAX_LINK = 3 764 v` (`1 882 m`), 16 partners in 24 squares.
-- **Tunnels**: whole layer of 2 m rock cells `floor4(h + 12 + 13·rise) + 8` plus 4 m cover, `LEAST = 36 v` (`18 m`), `MAX_TUNNEL_RISE = 22 %`, `MAX_CUT = 54 v` (`27 m`), `TRIED` deducted in 256ths before each test; cover reads one road + 9 places (other corridors are `≥ 158 v > 28 + 127` away).
-- **Overlapping level parts**: weighted blend by distance inside each edge; measured on game content, not proven steepness-bounded for arbitrary content.
-
-### Work, for the worst square (**proven / counted**)
-`most_asked = [621 places, 388 origins, 45 settled, 22 windows, 43 centres]`, `bores ≤ 24`.
-
-| Land part | Cap | Lands | Est. `rob1` ms |
+| Lever | Effect | Cost in roads | Status |
 |---|---|---|---|
-| Places | `621 × 25` (`Cache2x2`, reuse `mix`) | 15 525 | 2.9 |
-| Ways | joint 12-link cap | 19 149 | 3.8 |
-| Cuts | `5 396 tests × 3` | 16 188 | 3.0 |
-| Tunnel walls | `5 396 tests × 2` | 10 792 | 2.0 |
-| Tunnel cover | `12 links × 2 650` kept | 31 800 | 11.6 |
-| Lone buildings | `256 × (1 + 4 × 14)` | 14 592 | 11.2 |
-| **Sum** | `108 046`, **rounded up** | **108 100** | **34.5** |
+| 1. `MAX_NEAR_LINKS = 12` + joint sums (`676` st, `5 420` tests, `19 248` lanes) | `−52 %` link caps | **0** | **Take (Step 1a)** |
+| 2. `bore_origins = +2` (`NEAR = 80`), `bore_places = +1` (`PLACES = 20, SETTLED = 45`), reserves `+0` (`≤ 6`), stage-mid cull (`S_cull ≤ 20`) | `−88 %` tunnel checks | **0** | **Take (Step 1a)** |
+| 3. Bit-exact fast paths (`Cache2x2`, `FastNearLink`, `cover_ground`, `LinkRoad::aabb`) | `~15–20 ms` saved | **0** (bit-exact) | **Take (Step 1a)** |
+| 4. `TRIED = 600 v, MAX_BORES = 2` + explicit Finding 7 bore checks | `−23 400` cover lands | `0/576` tun, `+1/192` fresh | **Take (Step 1b)** |
+| 5. Even-corner `lone::ground_at` (`≤ 14` nodes/spot vs `18`) | `−4 096` lone lands | **0** (bit-exact in Step 3) | **Take (Step 3)** |
+| 6. Per-square work cap / `P = 3, K = 9` | breaks border / join patience | high | **Reject** |
+| 7. `W = 2` square workers (`133.33 ms`, `+54 KB` scratch, contention-measured) | `~2×` budget | **0** | **Reserve (Step 4)** |
 
-| Other work | Cap | Est. `rob1` ms |
-|---|---|---|
-| Nodes shaped | `31 800` covers + `256 × 56` lone (`46 136`, rounded) | **46 200** | (in cover & lone) |
-| Nodes looked at for covers | `12 × 3 800` (`13 800` rejects) | **45 600** | 1.7 |
-| Search steps | `19 149 × 13` (`248 937`, rounded) | **249 000** | 2.0 |
-| Links looked through (stage cull) | `673 stages × 80` | **53 840** | 0.8 |
-| Tests against links near a tunnel | `5 396 × 21` | **113 316** | 1.8 |
-| Tests against reserves | `5 396 × 6` | **32 376** | 0.1 |
-| Heights held against land | `5 396 × 3 × 4` | **64 752** | 0.4 |
-| Third places for links | `388 × 16 × 24` | **148 992** | 0.9 |
-| Main roads | `22 × (60² + 232)` | **84 304** | 0.6 |
-| **Total worst square** | | | **~43 ms** (vs `66.67 ms`, **estimated**) |
+### Certificates and rules (`PROOFS.md` §§2–6, **proven / counted**)
+- **12 links, joint sums & `most_asked`** (`PROOFS.md` §6, `count-cert-links-and-asked.txt`): preserves existing `PARTNERS` (16) and `MAX_LINK ≤ 3 764` proofs; verifies 44 shaping pairs (`5·half + 1 ≥ 3.28·half` motion pad), 312 strict exclusions, **`MAX_NEAR_LINKS = 12`**, round-nearest **`Σ stages ≤ 676`**, **`Σ tests ≤ 5 420`**, **`Σ way_lanes ≤ 19 248`**, and **`most_asked = [621, 388, 45, 22, 43]`** (using production `survey.spot` for link endpoints). Step 1a's core test MUST pass this before `NearLinks` shrinks from `25` to `12`.
+- **Stage-mid culling `S_cull ≤ 20`** (`PROOFS.md` §4, `count-cert-stage-cull.txt`): half-stage `≤ 37.95 v < 42 v`; exact convex 8-gon `off_envelope` of the 6-half-plane `NearLink::off(p) < 206·Q` predicate (`R = 207`, `0/1 184 000` missed, motion pad `5·half + 2 ≥ 4.215·half`) over `[0, 2048]²` proves **`≤ 20`** links/stage (`stage_links: [[u8; 20]; 59]`, `link_tests ≤ 108 400`).
+- **Covers `≤ 2 650` kept, `≤ 3 800` looked per link** (`PROOFS.md` §2, `count-cert-tunnels-cover.txt`): `≤ 12` tries summing to `≤ 600 v`; tubular-neighborhood area integral with `near()` error gives `≤ 2 592 ≤ 2 650` kept; merging mouth-slab rejects (`t ≤ 1.31 v`) gives `≤ 2 700` plus `≤ 334 × 2 = 668` column exits `= 3 368 ≤ 3 800` looked.
+- **Bore boxes (`+2 / +1 / +0`) & even-corner `ground_at` (`≤ 14` nodes/spot)**: exact from `MARGIN = 320`, `ROAD_REACH = 127`, `CLEAR = 164`, and `(b−a)·2 + (c−b)·2 = 2(c−a)` (**proven**). Unchanged rules (`ROAD_REACH = 127`, link tie order, `13·rise` whole rock-cell layer, `MAX_TUNNEL_RISE = 22 %`, `MAX_CUT = 54 v`, overlapping-level blend) stand as before.
 
-Even without `Cache2x2`, adding `~14 ms` for uncached lands gives `~57 ms` (still `< 66.67 ms`, **estimated**); `Cache2x2` provides the ~35 % headroom.
+### Complete work caps by step (`PROOFS.md` §1 holds all 23 loops)
+`most_asked = [621 places, 388 origins, 45 settled, 22 windows, 43 centres]`. `Counts`/`Case::rows` separate the `256` **plot-country reads** (`plots`) from the **lone facet nodes** (`lone_facet_lands`, `18 432` Steps 1a–2, `14 336` Step 3).
 
-### Memory (**proven / measured**)
-- **`List`**: `square` (16 B) + `9 × ListPlace` (144 B, `16 B` each with `kind: Option<u8>`) + `12 × LinkRoad` (`5 040 B`, `420 B` each: `side: [i16; 59]`, `height: [i32; 59]`, `bores: [[i32; 2]; 2]`, `aabb: [i16; 4]`) + `256 × LoneBuilding` (`3 072 B`, `12 B` each) + 3 counts (`24 B`) = **`8 296 B`** (cap **`10 240 B`**, down from `19 800 B`). `1 059` lists take **`8.8 MB`** (down from `13.3 / 21 MB`).
-- **`Builder` scratch**: drops `NearLinks` (`25 → 12`, `−416 B`), `STATIONS` (`60 → 59`) & `HELD` (`473 → 465`, `−441 B`), `Tunnels::links` (`140×24 → 80×28`, `−1 120 B`), `Tunnels::places` (`42 → 20`, `−352 B`), and adds `stage_links: [[u8; 21]; 58] + [u8; 58]` (`+1 276 B`), `res_places: [u8; 6]` (`+6 B`), and `Cache2x2` (`9 × 4 × 24 B = +864 B`, `[i64; 2]` cell keys so valid at any world coordinate). Total `Builder ≈ 52.7 KB` + `324 B` stack = **`~53.1 KB`** (well under the `61 494 B` cap, zero allocations after start).
-
-## Wider spacing on fresh seeds
-Rules tested: `spacing = { least: 900, more: 1200, stretch: 16 }`, deadvox `sizes` `+1/3` (`[166, 90]`, `[193, 47]`, `[92, 8]`, `[111, 9]`, `[40, 0]`), gentle bends, tightened bounds (`12` links, `600 v / 2 bores`), `PLOT_MARGIN = 12`, whole-metre floors. Seeds 23–34 were used up earlier; seeds 65–70 were retired after prototype transcription bugs were found before freezing. **Fresh seeds 71–76** were named in the disproof record beforehand and run once (**counted**):
-
-- **Spacing**: `92.0 %` inside `450..1350 m` (worst seed `89.1 %`; tuning 5–22: `91.0 %`, worst `85.8 %`), `0` under `450 m` (nearest `452 m`), thirds `27.4 / 39.6 / 25.0 %` (tuning `27.5 / 36.8 / 26.7 %`), p10–p90 `608–1295 m` (tuning `606–1325 m`), median `908 m` (tuning `920 m`). All spacing bounds **hold**.
-- **Bounds that fail** (same three as on the narrower spacing):
-  1. **Main roads broken** (`1 in 16`): `17/192` fresh, `69/576` tuning (`13/96` on 5, 9, 14; `56/480` on the other 15) — bridges absent. All `768/768` pairs remain reachable by detour (`1.25–1.41` median ratio).
-  2. **Road facets steeper than plain limit** (`0`): `0.76 %` up to `+0.95 %` fresh (`+1.02 %` tuning) — `0` over `1.06 × limit + 0.5 %` (`10.60 M` fresh, `31.17 M` tuning).
-  3. **Villages shut on > 8/16 uphill straight rays** (`0`): `1/218` fresh (seed 76), `2/755` tuning (seed 20) — nothing stops a village landing beside steep ground. Towns: `0/96` fresh, `0/288` tuning.
-- **Tunnels & tighter cap**: `30` tunnels fresh (`20.3–178.3 m`, med `50 m`), `130` tuning (`20.4–248.2 m`, med `70 m`). Zero failures across clearance (`0/14 220` fresh), tunnel/mouth facets (`0/9 047`), whole rock-cell layer (`0/4 633`), 4 m cover, room rock, corridor distance (`≥ 82.1 m`), and cold-start. Tightening `1000 v/4 b → 600 v/2 b` broke **0** extra main roads (`0/192` fresh, `−1/576` tuning).
-- **Geometry, earthworks, lone**: `0` unjoined, `≤ 1/144` off net fresh (`7/144` tuning), `0` overlaps, `0` fills `> 18.7 m`, `0` cuts `> 18.7 m` past `64 m` (farthest `44 m` fresh / `57 m` tuning) or `> 26.7 m` (max `24.1 m` / `23.6 m`), `0` borders/cold diffs, `0` facets `> 50°`, lone density `17.6–18.3 / km²` fresh (`16.5–19.3` tuning), max door offset `0.50 m`, `0` edge violations `< 11 v`.
-
-## What else needs a square's list
-
-### Plants (`U-ZHQ2VL5S4A7ORC6J-woods-and-rocks`, section 2)
-Plants ask for roads, places and lone buildings near a spot, and their clearance can reach across a square's edge.
-- **Roads and places need nothing**: a road's octagon still covers every point within `127 v` (including bends and wider spacing, **proven**), and `List` still holds the 9 neighbouring places (`±1` square, reach `256 m`, **proven**).
-- **Lone buildings**: `PLOT_MARGIN` grows from `4` to **`12` voxels** (even, `≥ 11 = 8` clearance `+ 3` max large-plant radius). With even corners and inclusive placement `places = (PLOT − 2·PLOT_MARGIN − side) / 2 + 1`, every lone building lies `≥ 12 v` (`6 m`) inside its plot and square, so no plant in an adjacent square can clear against it (**proven**). Even at `MAX_LONE_SIDE = 96 v` (`48 m`), `5` even positions remain along each plot side (`12, 14, 16, 18, 20`).
-
-### Whole-metre floors (`building-kinds/design-after-fixes.md`, section 3)
-So every building's blocks sit on the ground's 1 m grid:
-- **Lone `sides`** must be **even** voxels (`2..=96` even, refused at load if odd; all four deadvox kinds are already even: `[6, 8], [10, 16], [12, 20], [10, 12]`).
-- **Corner `at`** is drawn on even voxels (`PLOT_MARGIN = 12` + `2 · (drawn % places)`).
-- **Floor**: whole metre nearest to the ground before the door, `floor = (ground(before_door) + Q).div_euclid(2 * Q) * 2` (in voxels, always even; `|ground − floor| ≤ 0.50 m`, **proven**).
-- **Foundation tolerance**: ground at corners and middle at most `OVER_FLOOR = 2` v (`1.0 m`, unchanged) over the floor, and at most **`UNDER_FLOOR = 4` v** (`2.0 m`, was `1.5 m`) under it.
-- **Counts** (18 tuning seeds, wider spacing, **counted**):
-
-| Set | Rule | Stood / Tried | Change / Lost | Door offset (p50 / p90 / max) |
+| Work row | Step 1a (no world chg) | Step 1b (`600 v/2 b`) | Step 2 (bends) | Step 3 (final) |
 |---|---|---|---|---|
-| Lone (`8.192 km/seed`) | Old (`m=4`, `0.5 m` fl, `−1.5/+1`) | `21 571` | baseline (`15.7–18.8/km²`) | `0.123 / 0.225 / 0.250 m` |
-| Lone (`8.192 km/seed`) | **Proposed (`m=12`, even, `1 m` fl, `−2/+1`)** | **`22 192`** | **`+621 (+2.88 %)`, `16.5–19.3/km²`** | **`0.244 / 0.447 / 0.500 m`** |
-| In places (`farm/vill/town`) | Old (`0.5 m` fl, `−1.5/+1`) | `3 144 / 3 189` | `1.41 %` lost | `0.121 / 0.225 / 0.250 m` |
-| In places (`farm/vill/town`) | **Proposed (even, `1 m` fl, `−2/+1`)** | **`3 118 / 3 188`** | **`2.20 %` lost** | **`0.242 / 0.445 / 0.500 m`** |
+| Places (`621 × 25`) + Ways + Cuts + Walls | `15 525 + 19 248 + 16 260 + 10 840` | same | `+84` chord | same |
+| Tunnel cover lands (`12 × 4600` → `12 × 2650`) | `55 200` | `31 800` | `31 800` | `31 800` |
+| Lone lands (`256` plot-country + facet nodes) | `256 + 18 432 = 18 688` | `18 688` | `18 688` | **`256 + 14 336 = 14 592`** |
+| **Total lands (exact → rounded cap)** | `135 761` → **`135 800`** | `112 361` → **`112 400`** | `112 445` → **`112 500`** | `108 349` → **`108 400`** |
+| Nodes shaped / looked at | `73 700` / `78 000` | `50 300` / `45 600` | `50 300` / `45 600` | **`46 200` / `45 600`** |
+| Search steps / `links_looked` / `link_tests` | `250 300` / `54 080` / `108 400` | same | same | same |
+| `reserve_tests` / `heights_held` / `bores` | `32 520` / `48 780` / `48` | `32 520` / `48 780` / **`24`** | same | same |
+| `third_places` / `main_road_work` | `148 992` / `84 304` | same | same | same |
+| Non-land loops (`clear`, `profile`, `F7`, resets…) | all 23 loops bounded in `PROOFS.md` §1 (`1 024` `clear`, `72` `profile`, `<= 288` F7, `729+36` resets) | same | same | same |
 
-### What `List` must hold for walkable door approaches
-Checking that a `0.7 × 1.8 m` body can walk to every door belongs to building placement, not to `List` construction. To let building placement do that without re-implementing map geometry, `List` exposes:
-- **`ListPlace::kind: Option<u8>`** (replaces `crossroads: bool`; `ListPlace` stays `16 B`) so placement knows which places are farms/villages/towns vs crossroads.
-- **Public read-only accessors** on `List` (`square()`, `places()`, `roads()`, `lone()`, beside `foot()`), `ListPlace` (`at`, `height`, `level_radius`, `kind`), `LinkRoad` (`kind`, `near`, `within`, `bores`, `point`), and `LoneBuilding` (`at`, `floor`, `kind`, `turned`, `door`). From these, placement can interpolate any 2 m facet via `List::foot` and check door approaches against treads, tunnel mouths and place radii using the generator's own functions.
+### Memory (**proven**)
+- **`List`**: `16` (`square`) + `144` (`9 × 16 B` `ListPlace` w/ `kind: Option<u8>`) + `5 088` (`12 × 424 B` `LinkRoad`: `side: [i16; 60]`, `height: [i32; 60]`, `bores: [[i32; 2]; 2]`, `aabb: [i16; 4]`) + `3 072` (`256 × 12 B` `LoneBuilding`) + `24` (3 counts) = **`8 344 B`** (cap **`10 240 B`**; `1 059` lists = **`8.84 MB`**).
+- **`Builder` + stack**: `Builder` drops `NearLinks` (`−416 B`), `Tunnels::links` (`−1 120 B`), `Tunnels::places` (`−352 B`) and adds `stage_links` (`[[u8; 20]; 59] + [u8; 59]`, `+1 244 B`), `res_places` (`+6 B`), `Cache2x2` (`9 × 4 × 24 B = +864 B`, `[i64; 2]` keys), and `Routing`'s `bow/shift/frac/slot_at` (`+480 B`) → `Builder ≈ 53.6 KB` + unchanged `324 B` stack = **`~53.9 KB`** (compile-time asserted `≤ 61 494 B`, zero allocations after start).
+
+## Plants, whole-metre floors and building handoff
+- **Plants (`U-ZHQ2VL5S4A7ORC6J`)**: road octagons (`127 v`) and 9 neighbouring places (`256 m`) already cover cross-edge clearance (**proven**). `PLOT_MARGIN` grows `4 → 12` v (even, `≥ 11 = 8 + 3`); with even corners and `places = (PLOT − 2·PLOT_MARGIN − side) / 2 + 1`, every lone building stays `≥ 12 v` inside its square (`5` positions at `MAX_LONE_SIDE = 96`, **proven**).
+- **Whole-metre floors (`building-kinds` §3)**: even `lone.sides` (`2..=96` even, odd refused at load), even corner `at`, `floor = (ground(door) + Q).div_euclid(2 * Q) * 2` (`|ground − floor| ≤ 0.50 m`), `OVER_FLOOR = 2` (`1.0 m`), `UNDER_FLOOR = 4` (`2.0 m`). **Exploratory counts** on bent roads (`5–22`, `8.192 km/seed`; simplified place footprints & mid-side doors, NOT final swept approaches; `count-floors-exploratory.txt`): lone **`21 562 → 22 189` (`+2.91 %`, `16.6–19.2/km²`, max door `0.50 m`)**; exploratory places `2/1 071 (0.19 %) → 5/1 075 (0.47 %)` rejected.
+- **Single-list handoff for walkable door approaches**: `LoneBuilding` (`12 B`) stores `{ at: [u16; 2], floor: i32, kind: u8, spot: u8, variant: u16 }`. `Builder::build_with(..., selector: &impl LoneSelector)` keeps deterministic `0..4` spot replay in `lone.rs`, while `selector` (building placement; default map-only selector when no building plans are loaded) owns:
+  1. `variant(kind, drawn_bits) -> LoneVariant { variant: u16, sides: [i64; 2], front_door: [i64; 2] }` (variant identity + even transformed sides + transformed front-door offset before `floor_of`);
+  2. `accept(&list, candidate) -> bool` (swept `0.7 × 1.8 m` approach/landing check over 2 m facets via `List`'s read-only accessors `foot()`, `places()` with `ListPlace::kind: Option<u8>`, `roads()`, `lone()`).
+  On `accept == false`, `lone_of` advances to `spot + 1` in the same build (replay test: `95.3 %` recover on `spot 1..3`, `count-floors-exploratory.txt`). Both `List` and placement share the single `list.lone` array; never two lists, never `> 4` spots/plot.
 
 ## What content can raise, and what is refused
-All prior limits in `core/src/content/worldgen/map/validate.rs` stand, with two additions:
-- **`way`**: `bend_reach` in `0..=192` v (`0` = straight), `bend_length` in `640..=3764` v, `bend` in `0..=MAX_WAY_COST` (`2²⁴`).
-- **`lone` `sides`**: `2..=96` **and even** (odd sides refused at load by name).
-- Fixed in the generator (factors of the bound): `SQUARE = 2048`, `MARGIN = 320`, `STAGE = 64` (round-down), `LANES = 33`, `MAX_NEAR_LINKS = 12`, `TRIED = 600`, `MAX_BORES = 2`, `SPOTS = 4`, `PLOT_MARGIN = 12`, octagon.
+All prior limits in `core/src/content/worldgen/map/validate.rs` stand, plus: **`way`**: `bend_reach ∈ 0..=192`, `bend_length ∈ 640..=3764`, `bend ∈ 0..=2²⁴`; **`lone.sides`**: `2..=96` **and even** (odd refused by name). Fixed in the generator: `SQUARE = 2048`, `MARGIN = 320`, `STAGE = 64` (round-nearest), `LANES = 33`, `MAX_NEAR_LINKS = 12`, `TRIED = 600`, `MAX_BORES = 2`, `SPOTS = 4`, `PLOT_MARGIN = 12`, octagon.
 
 ## Measuring (on the reference machine, Step 4)
-Because the old linear-regression prices were rough (assigning zero to `nodes_shaped`, `reserve_tests` and `third_places`), **the worst square's time is measured from its isolated parts**, not guessed. Written down before the run:
-
-1. **11 isolated microbenchmarks** on the reference machine (`rob1`, release, performance governor, quiet lock, 8-country worst-case map, `Cache2x2` warm/cold as each loop runs it):
-   - `t_place` (one `place::drawn`: 20 spot candidates + 1 mix/height + spacing)
-   - `t_land_way` (one cached `land` on a lane sweep; worst-case L2 miss mix)
-   - `t_land_road` (one cached `land` along a road test sweep, cuts & walls)
-   - `t_cover_node` (`road.near()` + `cover_ground` for 1 kept cover node, 9 places)
-   - `t_cover_reject` (`road.near()` for 1 rejected strip-boundary node)
-   - `t_lone_node` (`foot` with 12 roads + 9 places + `Cache2x2`, 1 lone facet node)
-   - `t_dp_step` (one bent-road DP transition with `max_slope`/`max_bend` guards)
-   - `t_near_link` (one `FastNearLink::off` call) + `t_reserve` (one box/`d²` reserve test)
-   - `t_height_pass` (one `heights_held` pass step)
-   - `t_links_mains` (worst-case `third_places` + `main_road_work` + `octagon` batch)
-   - `t_dispatch` (queue hand-out + worker wake + completion signal overhead `δ`)
-2. **Assembled worst-square time**:
-   `T_worst = 621·t_place + 19 149·t_land_way + 26 980·t_land_road + 31 800·t_cover_node + 13 800·t_cover_reject + 14 336·t_lone_node + 256·t_land_road + 249 000·t_dp_step + 167 156·t_near_link + 32 376·t_reserve + 64 752·t_height_pass + t_links_mains + t_dispatch`.
-3. **Full pace run** (`P = 2, K = 6`, 1 square worker + 1 chunk worker at 8-joiner rate) over the refreshed 32 slowest `CASES` (re-searched under the new rules), holding each case's 15 counts against `Case::rows` outside the timed span.
-4. **Disproved if any of three fails** on a non-void run:
-   - `T_worst > 66.67 ms` (bound does not fit `P = 2, W = 1` — then evaluate `W = 2` square workers, `133.3 ms` budget);
-   - any of the 32 slowest real squares has `actual_time > 1.10 · Σ(count_k · t_k)` (unaccounted overhead invalidates the additive model);
-   - any real square takes `> 66.67 ms` alone, finishes `> 200 ms` after hand-out, or triggers an overrun.
+Drop the 11-part primitive sum and the `1.10` factor. Step 4 runs **two gates** on quiet `rob1` (release, performance governor, measurement lock):
+1. **Assembled maximum-work batch**: a harness calling the generator's **own functions** (not copies) in one contiguous batch driven to every cap in `PROOFS.md` §1, on an adversarial 8-country `blend = 1024` + `start`-fade map (`3` road kinds, `16` lone kinds), every branch taken (all 9 places + 12 open/bored roads active in `foot`, conflicting banks, `LoneSelector::accept = false` forcing all 4 spots, `within_cut` failing at last test, all 20 stage links & 6 reserves active), after a `32 MiB` cold cache flush per run, sent over the real `mpsc` queue (hand-out + wake + reply `δ` inside the timed span) while a concurrent worker runs `6` chunk jobs/tick.
+   - **Loops no single legal square drives to cap (next-best, `PROOFS.md` Notes A–D)**: (A) `links::partners` repeated on late-rejecting placements to exact `148 992`; (B) `12 × 12` extreme curved `strip`/`covers` tries plus `cover_ground`/`near` tail to exact `31 800` kept / `13 800` rejected; (C) `Routing::way` across `12` links (`676` stages) plus guard call so transitions `≥ 250 224`; (D) tiny `Asked` hit scans (`< 8 000` ops) exercised inside region/window batches.
+   - **Runs & disproof**: `160` cold runs after 2 warmups; **disproved if the slowest run's wall time `> 66.67 ms` or `chunk.behind > 0`**. (Local busy-host prototype `count-worst-batch-local.txt`: `W = 1` ON est `rob1` `~48 ms` med / `~62 ms` max; `W = 1` OFF `~63–67 ms`; `W = 2` ON `~46–62 ms` vs `133.33 ms`, `0` chunks behind — **estimated**.)
+   - **It is a measurement of a made worst case and not a mathematical guarantee.**
+2. **Real-queue pace bench**: `P = 2, K = 6` over the refreshed 32 slowest `CASES` dispatched through the real worker queue beside the chunk worker (checking all `Counts` outside the timed span); **disproved if `chunk.behind > 0`, any square `> 66.67 ms`, any finish `> 200 ms`, any overrun, or any cap exceeded**. If Gate 1 fails `66.67 ms` at `W = 1`, measure `W = 2` under two-worker contention against `133.33 ms` before deciding.
 
 ## Not proven
-- **Actual `rob1` time of `T_worst`**: `~43 ms` is **estimated** by scaling local ratios to `rob1`'s measured `326 ns/land`; proven only once Step 4 runs the 11 microbenchmarks on `rob1`.
-- **Steepness of road banks and overlapping level parts** in arbitrary content steeper than deadvox's (`19 / 403 208` nodes seen on game content).
-- **Nearest point far out (`> 30.83 v`) for lone buildings**: measured (`≤ 0.08 v` error up to `127 v`), not analytically proven.
-- **That 12 links or `108 100` lands can actually be realized simultaneously** on a real seed (only upper bounds are proven; real squares stay far below).
-- **Feel of gentle bends in live play** (seen in overhead & car-height renders; owner judges in play).
+- **Actual `rob1` wall time of the assembled batch**: `~48–62 ms` is **estimated** locally; proven only when Step 4 runs `160` cold batches on quiet `rob1`.
+- **Mathematical worst-case wall-time guarantee**: OS/microarchitectural effects are measured on a made worst case, not mathematically proven.
+- **Steepness of road banks and overlapping level parts** in arbitrary content steeper than deadvox's (`19 / 403 208` nodes seen).
+- **Nearest-point accuracy far out (`> 30.84 v`)** for lone buildings (`≤ 0.077 v` seen up to `127.5 v`, not analytically proven).
+- **Realizability of 12 links / `108 400` lands** on one real seed (only upper bounds are proven).
+- **Final place-building loss** under real `building-kinds` swept approaches (current `0.47 %` is exploratory).
+- **Feel of gentle bends in live play** (approved in stills; owner judges in play).
