@@ -17,7 +17,7 @@ use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::actors::ActorHandle;
 use crate::block::Shared;
-use crate::mobs::{LAST_SEEN_ARRIVAL_M, Sample, Tier, steer_towards};
+use crate::mobs::{Sample, Tier, steer_towards};
 use crate::residency::Residency;
 use crate::stages::{OBSTRUCTIONS_EVERY, Obstruction};
 use crate::stats::MobState;
@@ -61,7 +61,7 @@ impl Sim {
         let state = state_of(stepped, stood >= duration_ticks(stepped.hunt.stuck_s, tick_hz), &self.residency);
         let trying = match state {
             MobState::Blocked | MobState::HeldByPack | MobState::OnItsWay => true,
-            MobState::UnderOrOver => !across(&stepped.after.position, &stepped.place),
+            MobState::UnderOrOver => !across(&stepped.after.position, &stepped.place, stepped.hunt.arrive_m),
             _ => false,
         };
         if !trying {
@@ -109,16 +109,19 @@ impl Sim {
 
 /// The first of the states that fits.
 fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState {
-    let Stepped { habitus, after, place, in_sight, held, .. } = *stepped;
+    let Stepped { habitus, hunt, after, place, in_sight, held, .. } = *stepped;
     if !after.grounded {
         return MobState::InAir;
     }
     let obstructed_at_reach =
         at_reach(stepped).then(|| in_line(habitus, &after, &place, ground).is_some() || ahead(stepped, ground));
     // Over an open way down it has not arrived: the question its walk asks.
-    let open = over_an_open_way_down(habitus, &after.position, &place, ground);
+    let open = over_an_open_way_down(habitus, hunt.arrive_m, &after.position, &place, ground);
     // One a block in its body holds cannot move at all, and hits that block with no wait.
-    if !open && at_under_or_over(habitus, &after.position, &place) && (held || obstructed_at_reach != Some(false)) {
+    if !open
+        && at_under_or_over(habitus, hunt.arrive_m, &after.position, &place)
+        && (held || obstructed_at_reach != Some(false))
+    {
         return MobState::UnderOrOver;
     }
     if open && held {
@@ -127,7 +130,7 @@ fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState 
     if obstructed_at_reach == Some(false) {
         return MobState::AtPlayer;
     }
-    if !open && !in_sight && across(&after.position, &place) {
+    if !open && !in_sight && across(&after.position, &place, hunt.arrive_m) {
         return MobState::AtEmptyPlace;
     }
     if !stuck {
@@ -198,16 +201,16 @@ impl Ladders for Held<'_> {
     }
 }
 
-/// Whether a body at `at` is as near `place` across as a hunter walks to.
-fn across(at: &MorkPosition, place: &MorkPosition) -> bool {
+/// Whether a body at `at` is within `arrive_m` of `place` across, as near as its kind walks to.
+fn across(at: &MorkPosition, place: &MorkPosition, arrive_m: f32) -> bool {
     let [dx, _, dz] = at.to(place);
-    dx * dx + dz * dz <= LAST_SEEN_ARRIVAL_M * LAST_SEEN_ARRIVAL_M
+    dx * dx + dz * dz <= arrive_m * arrive_m
 }
 
-/// Whether a body of `habitus` at `at` is at `place` across and more than its step height below or above it, so that
-/// walking takes it no nearer.
-fn at_under_or_over(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosition) -> bool {
-    across(at, place) && at.to(place)[1].abs() > habitus.step_height
+/// Whether a body of `habitus` at `at` is at `place` across (within `arrive_m`) and more than its step height below
+/// or above it, so that walking takes it no nearer.
+fn at_under_or_over(habitus: &MorkHabitus, arrive_m: f32, at: &MorkPosition, place: &MorkPosition) -> bool {
+    across(at, place, arrive_m) && at.to(place)[1].abs() > habitus.step_height
 }
 
 /// Whether a body of `habitus` at `at` is within its reach of `place` across and more than its step height below or
@@ -217,37 +220,46 @@ fn near_under_or_over(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosi
     dy.abs() > habitus.step_height && dx * dx + dz * dz <= habitus.reach * habitus.reach
 }
 
-/// Whether a body at `at` is at `place` across and over it by more than its step height with nothing between: the way
-/// down is open, and a hunter that stood here could be left on the rim of it for good (slice/bashing, section 3).
-fn over_an_open_way_down(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosition, ground: &Residency) -> bool {
-    at_under_or_over(habitus, at, place) && at.to(place)[1] < 0.0 && !lies_between(habitus, at, place, ground)
+/// Whether a body at `at` is at `place` across (within `arrive_m`) and over it by more than its step height with
+/// nothing between: the way down is open, and a hunter that stood here could be left on the rim of it for good
+/// (slice/bashing, section 3).
+fn over_an_open_way_down(
+    habitus: &MorkHabitus,
+    arrive_m: f32,
+    at: &MorkPosition,
+    place: &MorkPosition,
+    ground: &Residency,
+) -> bool {
+    at_under_or_over(habitus, arrive_m, at, place) && at.to(place)[1] < 0.0 && !lies_between(habitus, at, place, ground)
 }
 
 /// The straight walk of a hunter in `state` to the `place` of a player in sight, which stops within reach. At it
 /// under or over it stands, unless the way down is open, which it walks on into; a route still leads on.
 pub(super) fn straight_to_seen(
     habitus: &MorkHabitus,
+    arrive_m: f32,
     state: &ActorState,
     place: &MorkPosition,
     ground: &Residency,
 ) -> MoveInput {
     let mut walk = steer_towards(&state.position, place, habitus.reach, true, state.yaw);
     let at = &state.position;
-    if at_under_or_over(habitus, at, place) && !over_an_open_way_down(habitus, at, place, ground) {
+    if at_under_or_over(habitus, arrive_m, at, place) && !over_an_open_way_down(habitus, arrive_m, at, place, ground) {
         walk.forward = 0;
     }
     walk
 }
 
-/// The straight walk of a hunter in `state` to the `place` it remembers, where it arrives. Over an open way down to it,
-/// it walks on to the place itself.
+/// The straight walk of a hunter in `state` to the `place` it remembers, where it arrives within `arrive_m`. Over an
+/// open way down to it, it walks on to the place itself.
 pub(super) fn straight_to_remembered(
     habitus: &MorkHabitus,
+    arrive_m: f32,
     state: &ActorState,
     place: &MorkPosition,
     ground: &Residency,
 ) -> MoveInput {
-    let stop = if over_an_open_way_down(habitus, &state.position, place, ground) { 0.0 } else { LAST_SEEN_ARRIVAL_M };
+    let stop = if over_an_open_way_down(habitus, arrive_m, &state.position, place, ground) { 0.0 } else { arrive_m };
     steer_towards(&state.position, place, stop, false, state.yaw)
 }
 

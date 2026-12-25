@@ -113,12 +113,18 @@ pub struct SightContent {
     pub field_of_view_deg: f32,
 }
 
-/// A kind's hunt: how long it keeps pursuing after losing sight of its target, and when it counts as getting nowhere.
+/// A kind's hunt: how long it keeps pursuing after losing sight of its target, how near it goes to a remembered
+/// place, and when it counts as getting nowhere.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HuntContent {
     /// Seconds to give up on a target lost from sight; at least one server tick.
     pub give_up_s: f32,
+    /// Metres across within which a hunter counts as at a remembered place, stops walking to it, judges itself
+    /// under or over it, and ignores axes nearer than this when picking a block to hit; above zero, at least what
+    /// the kind walks in one server tick (so a full-pace tick cannot step across the circle and back for ever even
+    /// with position rounding), and no farther than `habitus.reach`.
+    pub arrive_m: f32,
     /// Metres across a hunter is to get from a place to have got on from it; above zero and under what its kind
     /// walks in `stuck_s`.
     pub stuck_m: f32,
@@ -170,9 +176,8 @@ pub struct NavigationContent {
     /// What a drop adds to a step, in `0..=MAX_EDGE_COST`.
     pub drop_cost: u16,
     /// How many route steps ahead of a one-lane passage a pursuer gives way, in `0..=MAX_SQUEEZE_CELLS`: from
-    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone, so the pack queues at a
-    /// door and goes through it in file instead of holding itself in a force balance. Zero gives way only in the
-    /// passage's own cells.
+    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone instead of holding itself
+    /// in a force balance at the mouth. Zero gives way only in the passage's own cells.
     pub squeeze_cells: u8,
 }
 
@@ -259,8 +264,9 @@ impl Identified for ActorsContent {
                 into.f32(*range_m);
                 into.f32(*field_of_view_deg);
             }
-            if let Some(HuntContent { give_up_s, stuck_m, stuck_s }) = hunt {
+            if let Some(HuntContent { give_up_s, arrive_m, stuck_m, stuck_s }) = hunt {
                 into.f32(*give_up_s);
+                into.f32(*arrive_m);
                 into.f32(*stuck_m);
                 into.f32(*stuck_s);
             }

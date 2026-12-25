@@ -10,7 +10,7 @@ use crate::content::{
     AssetsContent, Content, MAX_TOUGHNESS, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name,
     within,
 };
-use crate::movement::duration_ticks;
+use crate::movement::{duration_ticks, step_seconds};
 use crate::world::light::MAX_LIGHT;
 use crate::world::slope::reach::{RampCap, run_allowed};
 
@@ -49,6 +49,7 @@ impl HuntContent {
         if !(self.give_up_s.is_finite() && self.give_up_s > 0.0) {
             return Err(format!("give_up_s {} is not positive", self.give_up_s));
         }
+        positive("arrive_m", self.arrive_m)?;
         positive("stuck_s", self.stuck_s)?;
         if self.stuck_s >= self.give_up_s {
             return Err(format!("stuck_s {} is not under give_up_s {}", self.stuck_s, self.give_up_s));
@@ -56,8 +57,13 @@ impl HuntContent {
         positive("stuck_m", self.stuck_m)
     }
 
-    /// Fails for a `stuck_m` the kind cannot walk in `stuck_s`: every hunter would then be stuck.
+    /// Fails for an `arrive_m` past `habitus.reach` (a hunter cannot count as at a remembered place farther off
+    /// than its own reach, keeping `at_under_or_over` inside `near_under_or_over`), or a `stuck_m` the kind cannot
+    /// walk in `stuck_s` (every hunter would then be stuck).
     pub fn validate_against_habitus(&self, habitus: &MorkHabitus) -> Result<(), String> {
+        if self.arrive_m > habitus.reach {
+            return Err(format!("arrive_m {} is past habitus.reach {}", self.arrive_m, habitus.reach));
+        }
         let walked = habitus.walk_speed * self.stuck_s;
         if self.stuck_m >= walked {
             return Err(format!(
@@ -68,12 +74,23 @@ impl HuntContent {
         Ok(())
     }
 
+    /// Fails when a hunt timer is shorter than one tick at `tick_hz`, or when `arrive_m` is under what the kind
+    /// walks in a tick: `steer_towards` stops within `arrive_m` and walks at full pace outside it, so requiring a
+    /// whole tick's walk leaves room to spare for position rounding and keeps a hunter from stepping across the
+    /// place and back for ever.
     #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)] // tick_hz <= MAX_TICK_HZ (1000) is exact in f32
-    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+    pub fn validate_against_tick(&self, habitus: &MorkHabitus, tick_hz: u32) -> Result<(), String> {
         for (name, seconds) in [("give_up_s", self.give_up_s), ("stuck_s", self.stuck_s)] {
             if seconds * (tick_hz as f32) < 1.0 {
                 return Err(format!("hunt.{name} {seconds} is below one tick at {tick_hz} Hz"));
             }
+        }
+        let step = habitus.walk_speed * step_seconds(tick_hz);
+        if self.arrive_m < step {
+            return Err(format!(
+                "hunt.arrive_m {} is under the {step} m the kind walks in a tick at {tick_hz} Hz",
+                self.arrive_m
+            ));
         }
         Ok(())
     }
@@ -277,14 +294,15 @@ impl KindContent {
 
 impl ActorsContent {
     /// Fails with the reason when a kind's actors cannot be held to the chunks around them at
-    /// `tick_hz` (`MorkHabitus::validate_against_tick`), when a kind's hunt gives up in less than
-    /// one tick, or when a kind's wander pauses in less than one tick or leaves no goal room past
+    /// `tick_hz` (`MorkHabitus::validate_against_tick`), when a kind's hunt gives up or declares
+    /// itself stuck in less than one tick or its `arrive_m` is under a tick's walk, or
+    /// when a kind's wander pauses in less than one tick or leaves no goal room past
     /// `WANDER_ARRIVAL_M`; the first that cannot is named by its key.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         self.kinds.iter().try_for_each(|(key, kind)| {
             kind.habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             if let Some(hunt) = &kind.hunt {
-                hunt.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
+                hunt.validate_against_tick(&kind.habitus, tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             }
             if let Some(wander) = &kind.wander {
                 wander

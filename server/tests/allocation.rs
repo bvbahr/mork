@@ -27,7 +27,7 @@ use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 use mork_server::stats::{Carried, EditCause};
-use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, SpawnMobError, threads};
+use mork_server::{ActorHandle, PerceptionState, SpawnMobError, threads};
 use mork_test_support::wall::{HangGuard, report, rise};
 use mork_test_support::{
     CountingAllocator, Group, GroupNames, Scratch, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
@@ -530,9 +530,10 @@ fn hide_behind_corner(
     LossSnapshot { t_last_seen, t_lost, last_seen, t_h_lost, h_lost }
 }
 
-/// Proves the hunter moves from `loss.h_lost` to within `LAST_SEEN_ARRIVAL_M` of `loss.last_seen`
+/// Proves the hunter moves from `loss.h_lost` to within `arrive_m` of `loss.last_seen`
 /// before `give_up_ticks`, then stands still there through give-up and beyond without following
 /// hidden `c0`.
+#[allow(clippy::too_many_arguments)] // helper sharing the allocation hunt's handles and bounds
 fn assert_last_seen_arrival_and_stand(
     server: &Server,
     c0: &mut ScriptedClient,
@@ -540,6 +541,7 @@ fn assert_last_seen_arrival_and_stand(
     hunter_id: u16,
     loss: &LossSnapshot,
     dist_at_loss: f32,
+    arrive_m: f32,
     give_up_ticks: u64,
 ) {
     let (t_arrived, h_arrived) = wait_for(
@@ -548,7 +550,7 @@ fn assert_last_seen_arrival_and_stand(
             let _ = c1.view();
             c0.told_actor(hunter_id).filter(|&(t, _)| t > loss.t_h_lost).map(|(t, w)| (t, w.state.position))
         },
-        |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M),
+        |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= arrive_m),
     )
     .expect("hunter arrived at last_seen");
     // A mob increments ticks_unseen only when it steps, never for a skipped period, from 1 at the look that fails.
@@ -557,7 +559,7 @@ fn assert_last_seen_arrival_and_stand(
     assert!(arrived < give_up_ticks, "hunter arrived after {arrived} ticks, give-up at {give_up_ticks}");
     let moved_after_loss = horiz_dist(&loss.h_lost, &h_arrived);
     assert!(
-        moved_after_loss >= dist_at_loss - LAST_SEEN_ARRIVAL_M - 0.05,
+        moved_after_loss >= dist_at_loss - arrive_m - 0.05,
         "allocation hunt: hunter did not move from loss position toward last_seen \
          (moved {moved_after_loss:.2} m, dist_at_loss={dist_at_loss:.2} m)"
     );
@@ -576,8 +578,8 @@ fn assert_last_seen_arrival_and_stand(
     let (settled, h_stand) = after(arrived + 4, "allocation hunt: hunter settled at last_seen");
     assert!(settled < give_up_ticks, "hunter settled after {settled} ticks, give-up at {give_up_ticks}");
     assert!(
-        horiz_dist(&h_stand, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M,
-        "allocation hunt: hunter settled outside LAST_SEEN_ARRIVAL_M ({:.2} m)",
+        horiz_dist(&h_stand, &loss.last_seen) <= arrive_m,
+        "allocation hunt: hunter settled outside {arrive_m} m ({:.2} m)",
         horiz_dist(&h_stand, &loss.last_seen)
     );
 
@@ -588,8 +590,8 @@ fn assert_last_seen_arrival_and_stand(
         horiz_dist(&h_stand, &h_given_up)
     );
     assert!(
-        horiz_dist(&h_given_up, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M,
-        "allocation hunt: hunter left LAST_SEEN_ARRIVAL_M by give-up ({:.2} m)",
+        horiz_dist(&h_given_up, &loss.last_seen) <= arrive_m,
+        "allocation hunt: hunter left {arrive_m} m by give-up ({:.2} m)",
         horiz_dist(&h_given_up, &loss.last_seen)
     );
 
@@ -758,7 +760,7 @@ fn establish_a_navigator_and_replan_it(
 /// Exercises the full hunting-mob lifecycle inside the counted allocation window: establishes a
 /// `Seen` verdict on `clients[0]`, observes the hunter closing in, deliberately breaks line of
 /// sight around a corner wall (`Hidden`), records the tick-qualified last-seen and loss positions,
-/// and verifies the hunter walks from its loss position to within `LAST_SEEN_ARRIVAL_M` of that
+/// and verifies the hunter walks from its loss position to within its kind's `arrive_m` of that
 /// last-seen point and stands still there through give-up.
 fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let pad = prepare_hunt_pad(server, clients);
@@ -779,7 +781,9 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let hunter_kind = actors.kind_number("mork.test:hunter").expect("hunter kind");
     let hunter_content = actors.kinds.get("mork.test:hunter").expect("hunter content");
     let hunter_reach = hunter_content.habitus.reach;
-    let give_up_s = hunter_content.hunt.as_ref().expect("hunter has hunt").give_up_s;
+    let hunt = hunter_content.hunt.as_ref().expect("hunter has hunt");
+    let arrive_m = hunt.arrive_m;
+    let give_up_s = hunt.give_up_s;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
     let give_up_ticks = (give_up_s * TICK_HZ as f32).round().max(1.0) as u64;
 
@@ -822,8 +826,8 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
         loss.t_last_seen
     );
 
-    // 4. Prove movement after loss, arrival within LAST_SEEN_ARRIVAL_M before give-up, and standing.
-    assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, give_up_ticks);
+    // 4. Prove movement after loss, arrival within the kind's `arrive_m` before give-up, and standing.
+    assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, arrive_m, give_up_ticks);
 
     let nav = server.stats().nav;
     assert!(

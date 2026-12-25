@@ -2041,8 +2041,10 @@ mod scenario {
         let habitus_table = support::shared().actors().habitus_table();
         let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
         let wall = VoxelPos::new(0, 8, 0);
+        let wall_ahead = VoxelPos::new(-2, 8, 0);
         let other = VoxelPos::new(9, 8, 9);
-        // A body about the middle of the column `x`: the wall's voxel is inside it in column 0, and not in column 2.
+        // A body about the middle of the column `x`: `wall` is inside it in column 0, and neither wall voxel is
+        // inside it in column 2; `wall_ahead` is outside a body in column 0 too.
         let read = |tick, id, x, voxel| Obstruction {
             tick,
             mob: ActorHandle { id, generation: 1 },
@@ -2052,11 +2054,15 @@ mod scenario {
         let obstructions = [
             read(30, 1, 2, wall),
             read(30, 2, 0, wall),
-            // Buried at a later reading, and at one of a voxel that is no wall's.
+            // Buried at a later reading by a wall voxel inside its body.
             read(30, 3, 2, wall),
             read(45, 3, 0, wall),
+            // Stopped by a wall at one reading, then standing where that wall's voxel was with a non-wall block
+            // in its way: the hole is not a solid block inside the body.
             read(30, 4, 2, wall),
             read(45, 4, 0, other),
+            // Standing where a wall's voxel was, stopped by another voxel of the wall ahead of it.
+            read(30, 6, 0, wall_ahead),
             // Before the walls were done.
             read(15, 1, 0, wall),
             read(15, 5, 2, wall),
@@ -2064,12 +2070,12 @@ mod scenario {
         let [stopped, buried] = world::pursuit::held_by_walls(
             &obstructions,
             &HashSet::from([30, 45]),
-            &HashSet::from([wall]),
+            &HashSet::from([wall, wall_ahead]),
             habitus,
             [[0, 0], [400, 0], [0, 400], [400, 400]],
         );
-        assert_eq!(stopped, HashSet::from([(0, 1)]));
-        assert_eq!(buried, HashSet::from([(0, 2), (0, 3), (0, 4)]));
+        assert_eq!(stopped, HashSet::from([(0, 1), (0, 4), (0, 6)]));
+        assert_eq!(buried, HashSet::from([(0, 2), (0, 3)]));
     }
 
     #[test]
@@ -3243,8 +3249,9 @@ mod dig {
 
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.
-    /// On a clean link it also waits for a complete told set, which a clean link judges every build by; on a lossy
-    /// one parts go missing, the wait runs long, and no judgement is asked of the link.
+    /// On a clean link it also waits for a complete told set so the initial window is whole before
+    /// digging begins; on a lossy one parts go missing, the wait runs long, and no judgement is
+    /// asked of the link.
     fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>, clean: bool) -> ChunkPos {
         client.stepping();
         let [x, y, z] = client.player().position.chunk;
@@ -3281,13 +3288,22 @@ mod dig {
     }
 
     /// Pumps `client` until `play_build` claims a schedule tick and sends `build`.
-    fn play_build_once(client: &mut ScriptedClient, build: Build) -> mork_capi::state::MorkWalked {
+    /// On a clean link, checks the build's judgement right at the send (no pump between reading
+    /// `told_complete()` and calling `play_build`). Returns the walk outcome and whether this was a
+    /// `Build::Place` sent while the told set was incomplete.
+    fn play_build_once(client: &mut ScriptedClient, build: Build, clean: bool) -> (mork_capi::state::MorkWalked, bool) {
         let mut guard = HangGuard::start();
         loop {
+            let complete = client.told_complete();
+            let before = client.core().view().prediction.builds;
             let walked = client.play_build(MoveInput::default(), build);
             check_drawn(client, "play_build");
             if walked.outcome == MorkWalkOutcome::Sent {
-                return walked;
+                if clean {
+                    let moved = client.core().view().prediction.builds.since(&before);
+                    verify_clean_send(build, complete, &moved);
+                }
+                return (walked, matches!(build, Build::Place { .. }) && !complete);
             }
             let view = client.view();
             let seen = (view.clock_tick, view.pumps);
@@ -3295,6 +3311,44 @@ mod dig {
             guard.saw(seen);
             guard.check("the client to claim a schedule tick for a predicted build");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+    }
+
+    /// Checks one clean-link build's judgement right at its send (no pump between reading `complete`
+    /// and `play_build`). `core/src/predict/view.rs#crowded` only inspects the told set and bystanders
+    /// for `Build::Place`, checking `FullFrame` before `Crowded`; checking `FullFrame` iff `!complete`
+    /// on non-crowded places stays right under either order of `Crowded` and `FullFrame`.
+    fn verify_clean_send(build: Build, complete: bool, moved: &MorkBuildCounts) {
+        assert_eq!(moved.sent, 1, "clean link send must record one build: {moved:?}");
+        assert_eq!(
+            (moved.unjudged_fallback, moved.unjudged_unready, moved.unjudged_no_slot, moved.unjudged_table_full),
+            (0, 0, 0, 0),
+            "clean link build went unjudged for an unexpected cause: {moved:?}"
+        );
+        let judged = moved.judged_landed + moved.judged_denied_total();
+        assert_eq!(
+            judged + moved.unjudged_crowded + moved.unjudged_full_frame,
+            1,
+            "every clean-link build is either judged, crowded or sent on an incomplete told set: {moved:?}"
+        );
+        match build {
+            Build::Break { .. } => {
+                assert_eq!(
+                    (moved.unjudged_full_frame, moved.unjudged_crowded),
+                    (0, 0),
+                    "a break does not inspect the told set or bystanders (complete: {complete}): {moved:?}"
+                );
+            }
+            Build::Place { .. } => {
+                if moved.unjudged_crowded == 0 {
+                    assert_eq!(
+                        moved.unjudged_full_frame,
+                        u64::from(!complete),
+                        "a non-crowded place must go unjudged as full-frame iff the told set is incomplete \
+                         (complete: {complete}): {moved:?}"
+                    );
+                }
+            }
         }
     }
 
@@ -3402,11 +3456,13 @@ mod dig {
         let before_edits = start_stats.edits_applied + start_stats.builds_ignored();
         let (mut sent, mut touched) = (0, BTreeSet::new());
         let mut last_walked_tick = vec![0u64; clients.len()];
+        let mut incomplete_places = vec![0u64; clients.len()];
         for round in 0..ROUNDS {
             let before = server.stats().edits_applied;
             for (seat, client) in clients.iter_mut().enumerate() {
                 if let Some(build) = world::build_of(client, round + 2 * seat, placed) {
-                    let walked = play_build_once(client, build);
+                    let (walked, incomplete_place) = play_build_once(client, build, clean);
+                    incomplete_places[seat] += u64::from(incomplete_place);
                     last_walked_tick[seat] = last_walked_tick[seat].max(walked.tick);
                     sent += 1;
                     let chunk = build.at().chunk();
@@ -3427,8 +3483,9 @@ mod dig {
 
         let end_stats = server.stats();
         let server_applied = end_stats.edits_applied - start_stats.edits_applied;
+        let incomplete = clean.then_some(incomplete_places.as_slice());
         let (total_heard, total_missed, total_rollbacks) =
-            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, clean, sent);
+            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, incomplete, sent);
 
         let mut seen = MorkWorldStats::default();
         let mut shown_meshes = 0u64;
@@ -3475,6 +3532,30 @@ mod dig {
         (seen, last_walked_tick, centre)
     }
 
+    /// Checks one clean-link client's aggregate build counts across a dig phase against the
+    /// number of `Build::Place` sends made while the told set was incomplete.
+    fn verify_clean_delta(delta: &MorkBuildCounts, incomplete: u64) {
+        assert_eq!(
+            (delta.unjudged_fallback, delta.unjudged_unready, delta.unjudged_no_slot, delta.unjudged_table_full),
+            (0, 0, 0, 0),
+            "clean link build went unjudged for an unexpected cause: {delta:?}"
+        );
+        let judged = delta.judged_landed + delta.judged_denied_total();
+        assert_eq!(
+            judged + delta.unjudged_crowded + delta.unjudged_full_frame,
+            delta.sent,
+            "every clean-link build is either judged, crowded or sent on an incomplete told set: {delta:?}"
+        );
+        assert!(
+            delta.unjudged_full_frame <= incomplete && delta.unjudged_full_frame + delta.unjudged_crowded >= incomplete,
+            "clean-link full-frame count ({}) must match incomplete places ({incomplete}) up to crowded \
+             builds ({}): {delta:?}",
+            delta.unjudged_full_frame,
+            delta.unjudged_crowded,
+        );
+        assert!(judged > 0, "clean link must predict at least one build: {delta:?}");
+    }
+
     /// Checks that every client's sent builds were heard or counted missed, no entry remains, and no
     /// heard outcome or rollback contradicts the server's stats; returns `(total_heard, total_missed, total_rollbacks)`.
     fn verify_build_outcomes(
@@ -3482,9 +3563,10 @@ mod dig {
         before_builds: &[MorkBuildCounts],
         start_stats: &mork_server::stats::ServerStats,
         end_stats: &mork_server::stats::ServerStats,
-        clean: bool,
+        incomplete_places: Option<&[u64]>,
         sent: u64,
     ) -> (u64, u64, u64) {
+        let clean = incomplete_places.is_some();
         let mut total_judged_landed = 0u64;
         let mut total_landed_heard = 0u64;
         let mut total_denied_heard = [0u64; 8];
@@ -3494,7 +3576,7 @@ mod dig {
         let mut total_missed = 0u64;
         let mut total_heard = 0u64;
         let mut total_rollbacks = 0u64;
-        for (client, before_build) in clients.iter_mut().zip(before_builds) {
+        for (seat, (client, before_build)) in clients.iter_mut().zip(before_builds).enumerate() {
             let view = client.view();
             assert_eq!(view.prediction.pending_builds, 0, "no predicted build entry left after settle");
             let delta = view.prediction.builds.since(before_build);
@@ -3520,25 +3602,8 @@ mod dig {
                 delta.judged_landed
             );
             total_judged_landed += delta.judged_landed;
-            if clean {
-                assert_eq!(
-                    (
-                        delta.unjudged_fallback,
-                        delta.unjudged_unready,
-                        delta.unjudged_full_frame,
-                        delta.unjudged_no_slot,
-                        delta.unjudged_table_full
-                    ),
-                    (0, 0, 0, 0, 0),
-                    "clean link must judge every non-crowded build: {delta:?}"
-                );
-                let judged = delta.judged_landed + delta.judged_denied.iter().sum::<u64>();
-                assert_eq!(
-                    judged + delta.unjudged_crowded,
-                    delta.sent,
-                    "every clean-link build is either judged or crowded: {delta:?}"
-                );
-                assert!(judged > 0, "clean link must predict at least one build: {delta:?}");
+            if let Some(incomplete_places) = incomplete_places {
+                verify_clean_delta(&delta, incomplete_places[seat]);
             }
             total_heard += delta.outcomes_heard();
             total_missed += delta.missed;
@@ -3624,11 +3689,11 @@ mod dig {
         panic!("found no shared placeable voxel within reach and outside every player's grown box");
     }
 
-    /// Contested phase on a clean link (no waits): two players stand within reach of a shared voxel
-    /// and outside each other's grown box, pump until each can claim a clock past its last walked
-    /// stamp, and both `walk` a place into that voxel before either pumps again. Both predict Landed;
-    /// the server applies one and denies the other `Taken`; no heard outcome contradicts the server
-    /// and both settle to the server's chunk.
+    /// Contested phase on a clean link: two players stand within reach of a shared voxel that is
+    /// outside both their grown boxes, pump until each can claim a clock at or past its last walked
+    /// stamp with a complete told set, and both `walk` a place into that voxel before either pumps
+    /// again. Both predict Landed; the server applies one and denies the other `Taken`; no heard
+    /// outcome contradicts the server and both settle to the server's chunk.
     pub(super) fn contested(
         server: &Server,
         clients: &mut [ScriptedClient],
@@ -3639,25 +3704,31 @@ mod dig {
         let (_target, build0, build1) = find_contested_voxel(clients, support::placed_block());
 
         // Pump both clients until each can claim a clock (`clock >= last_walked_tick` ensures both
-        // `clock > last_clock` and `clock + lead > last_horizon` in `Schedule::claim`).
+        // `clock > last_clock` and `clock + lead > last_horizon` in `Schedule::claim`) and both
+        // hold a complete told set, as the last pump left them.
         let mut guard = HangGuard::start();
         loop {
             let c0 = clients[0].view().clock_tick;
             check_drawn(&mut clients[0], "contested_clock_wait");
             let c1 = clients[1].view().clock_tick;
             check_drawn(&mut clients[1], "contested_clock_wait");
-            if c0 >= last_walked_tick[0] && c1 >= last_walked_tick[1] {
+            if c0 >= last_walked_tick[0]
+                && c1 >= last_walked_tick[1]
+                && clients[0].told_complete()
+                && clients[1].told_complete()
+            {
                 break;
             }
             guard.saw((c0, c1));
-            guard.check("both clients to reach a clock tick past their last walked stamp");
+            guard.check("both clients to reach a clock tick past their last walked stamp with a complete told set");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
 
+        // Nothing pumps from here to the sends: the counters are read from the core as the sends leave them.
         let before_stats = server.stats();
         let before_total = before_stats.edits_applied + before_stats.builds_ignored();
-        let before0 = clients[0].view().prediction.builds;
-        let before1 = clients[1].view().prediction.builds;
+        let before0 = clients[0].core().view().prediction.builds;
+        let before1 = clients[1].core().view().prediction.builds;
 
         // Both clients walk their place into the same voxel before either pumps again.
         let w0 = clients[0].play_build(MoveInput::default(), build0);
@@ -3665,6 +3736,10 @@ mod dig {
         let w1 = clients[1].play_build(MoveInput::default(), build1);
         check_drawn(&mut clients[1], "contested_send");
         assert_eq!((w0.outcome, w1.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent));
+        let sent0 = clients[0].core().view().prediction.builds.since(&before0);
+        let sent1 = clients[1].core().view().prediction.builds.since(&before1);
+        assert_eq!(sent0.judged_landed, 1, "client 0 predicted Landed at send: {sent0:?}");
+        assert_eq!(sent1.judged_landed, 1, "client 1 predicted Landed at send: {sent1:?}");
 
         let after_stats = wait_for(
             "the server to judge both contested places",

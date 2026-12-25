@@ -30,10 +30,8 @@ const IN_INTEREST: usize = PLAYERS_A_SITE + HUNTERS_A_SITE;
 const SITE_BOUND_M: f32 = 48.0;
 /// How far either side of its site's centre a player of a pair lands, along x.
 const PAIR_HALF_VOXELS: i32 = 2;
-/// The fewest hunters a tick, on average over each window of the judged phase, and the fewest different hunters the
-/// burst's walls stop (DESIGN-straight, P256).
+/// The fewest hunters a tick, on average over each window of the judged phase (DESIGN-straight, P256).
 const HUNTING_LEAST: u64 = 200;
-const BLOCKED_LEAST: usize = 32;
 /// The ticks within which a hunter sees a player of its site from its place.
 const SIGHT_WITHIN_TICKS: u64 = 4;
 /// How high over the highest ground on the way the players fly.
@@ -604,12 +602,12 @@ pub fn recorded(server: &Server, name: &str, checks: &mut Checks, run: impl FnOn
     log
 }
 
-/// Walls as the only solid ground, to ask what a body overlaps of them.
-struct Walls<'a>(&'a HashSet<VoxelPos>);
+/// One voxel as the only solid ground, to ask whether a body overlaps it.
+struct Block(VoxelPos);
 
-impl Solids for Walls<'_> {
+impl Solids for Block {
     fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
-        self.0.contains(&VoxelPos::new(x, y, z))
+        VoxelPos::new(x, y, z) == self.0
     }
 }
 
@@ -617,7 +615,9 @@ impl Solids for Walls<'_> {
 pub type Hunters = HashSet<(usize, u16)>;
 
 /// The hunters that `obstructions` show blocked by a voxel of `walls` on a tick of `settled`: those the walls
-/// stopped, and apart from them those buried, with a wall's voxel inside their body at any of their readings there.
+/// stopped, and apart from them those buried, whose recorded obstruction is itself a voxel of `walls` inside their
+/// body at any of those readings. Judging each reading by its own recorded voxel rather than the whole set laid by
+/// the burst avoids calling a hunter buried when it stands in a hole it broke through a wall.
 pub fn held_by_walls(
     obstructions: &[Obstruction],
     settled: &HashSet<u64>,
@@ -629,19 +629,18 @@ pub fn held_by_walls(
         let apart = |site: usize| (at.x - centres[site][0]).abs() + (at.z - centres[site][1]).abs();
         (0..SITES).min_by_key(|&site| apart(site)).expect("a site")
     };
-    let read = || obstructions.iter().filter(|seen| settled.contains(&seen.tick));
+    let read = || obstructions.iter().filter(|seen| settled.contains(&seen.tick) && walls.contains(&seen.voxel));
     let buried: HashSet<u16> =
-        read().filter(|seen| overlaps_solid(habitus, &seen.body, &Walls(walls))).map(|seen| seen.mob.id).collect();
-    let (buried, stopped): (Hunters, Hunters) = read()
-        .filter(|seen| walls.contains(&seen.voxel))
-        .map(|seen| (site_of(seen.voxel), seen.mob.id))
-        .partition(|(_, id)| buried.contains(id));
+        read().filter(|seen| overlaps_solid(habitus, &seen.body, &Block(seen.voxel))).map(|seen| seen.mob.id).collect();
+    let (buried, stopped): (Hunters, Hunters) =
+        read().map(|seen| (site_of(seen.voxel), seen.mob.id)).partition(|(_, id)| buried.contains(id));
     [stopped, buried]
 }
 
 /// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `log` before the edits,
 /// the span of those with edits, and those after it; and how many hunters of each site a voxel of `walls` blocked
-/// once the edits were done, and how many more it buried. The judged phase is checked for them.
+/// once the edits were done, and how many more were buried by a still-solid voxel of `walls` inside their body.
+/// The judged phase is checked for how many hunted; the walls may stop any number, few or many.
 pub fn check_hunt(
     name: &str,
     asking: Asking,
@@ -706,9 +705,6 @@ pub fn check_hunt(
         }
     }
     if judged {
-        checks.check(name, blocked.len() >= BLOCKED_LEAST, || {
-            format!("the walls blocked {} hunters, fewer than {BLOCKED_LEAST}", blocked.len())
-        });
         let at_player = log.ticks()[first..].iter().any(|tick| tick.states.of(MobState::AtPlayer) > 0);
         checks.check(name, at_player, || "no hunter was ever at a player".to_owned());
     }

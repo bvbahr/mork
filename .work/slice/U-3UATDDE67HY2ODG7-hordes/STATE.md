@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -14,8 +14,6 @@ success_criteria:
   - No zombie comes out inside a block, on a roof, or within 16 m of ground that anybody changed. Where there is no room it waits, and the report counts how many wait, how long and why
   - With 512 bodies in the world the server's tick holds 8 ms on the reference machine at the performance setting, beside 2,048 zombies in hordes, on the ticks on which zombies come out, and on those on which every try is refused
   - The same seed and the same inputs give the same hordes, in the same places, on the same ticks
-awaiting: owner
-awaiting_since: 2026-12-24
 ---
 
 # slice/hordes
@@ -48,20 +46,19 @@ Out, each because the approved plan does not ask for it here:
 - The suite's time on main is nearly used up. The rules are tested as module tests on a small table. The approved cases run end to end in the world scenario, which is not part of the suite.
 - The save's format changes, so worlds from before are refused (D-D6P6OYIFXHKOTV7Z). That includes the owner's demo world, and they are told before the first step merges.
 
-## Next
-Hold: The owner answers four questions: sheet drive-calls/2026-12-24-hordes/hordes.ask.json on the shelf. Step 1 needs the first (come-out) and the last (how-many); step 3 needs the other two.
+- Whether bodies stop a player (B-YHDP2UFC2B7ZGML2) is asked, and no part of this slice.
 
-Then step 1 of PLAN.md, once slice/tiers and slice/bashing are done.
+## Next
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 
 ## Harvest
 - [ ] decision: a horde is a kind, a count and a place, with no record of any one member; its line lives as long as any of its zombies, folded or out (structural; DESIGN.md, "What a horde is")
-- [ ] decision: a zombie comes out only strictly outside the reach in which any player is told of others, so that no look at the ground has to prove it unseen (structural; after the owner's answer to question 1; replaces the wording of call 5)
+- [ ] decision: a zombie comes out only strictly outside the reach in which any player is told of others, so that no look at the ground has to prove it unseen (structural; the owner's `beyond-96`, 2026-12-25, with the comment that 96 is variable: coming out and folding are stated as what they add to the server's reach; replaces the wording of call 5)
 - [ ] decision: a mob folds by distance and sixty looks a second apart, not by leaving the interest: the two distances and the wait are content (amends D-JVZKFAZKHJMQBQBJ, which draws the line at the interest's edge)
 - [ ] decision: hordes, how far each has come with coming out, and which horde a live member belongs to are saved, in one image with the mobs, and seeds are used for a new world only (extends D-REPCQO4RHZF3I3F3)
-- [ ] decision: a live member keeps to its horde's place, which goes on travelling (after the owner's answer to question 2)
+- [ ] decision: a live member keeps to its horde's place, which goes on travelling (the owner's `walks-on`, 2026-12-25)
 - [ ] learning: a round that is bounded by what it reads is not bounded at all while a try can fail before its first read; tries need a bound of their own
 - [ ] learning: proving a body hidden by lines of sight takes thousands of reads, and is still no proof: an opening can lie between two lines
 - [ ] backlog: the base game gets hordes, with a live table of 256, once zombies can hurt (waits on survival-loop, U-QPVAAEMLDG63AZ3I)

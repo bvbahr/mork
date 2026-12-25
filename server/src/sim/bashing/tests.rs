@@ -359,6 +359,17 @@ fn pushed_target(
     place: [f32; 3],
     in_sight: bool,
 ) -> Option<VoxelPos> {
+    pushed_target_with(arena, mob, along_x, place, in_sight, None)
+}
+
+fn pushed_target_with(
+    arena: &mut Arena,
+    mob: ActorHandle,
+    along_x: f32,
+    place: [f32; 3],
+    in_sight: bool,
+    arrive_m: Option<f32>,
+) -> Option<VoxelPos> {
     let kind = arena.sim.actors.get(mob).expect("mob").kind;
     let options = &arena.shared.options;
     let habitus = options.habitus_table.of(kind).expect("habitus");
@@ -366,9 +377,13 @@ fn pushed_target(
     after.velocity = [along_x, 0.0, 0.0];
     assert!(!overlaps_solid(habitus, &after.position, &arena.sim.residency), "no block holds it");
     let pushed = after.position.moved([2.0, 0.0, 2.0]).expect("in world");
+    let mut hunt = options.hunt_table.of(kind).expect("it hunts");
+    if let Some(custom) = arrive_m {
+        hunt.arrive_m = custom;
+    }
     let stepped = Stepped {
         habitus,
-        hunt: options.hunt_table.of(kind).expect("it hunts"),
+        hunt,
         tried: [1.0, 0.0, 1.0],
         after,
         intent: steer_towards(&after.position, &pushed, 0.0, false, after.yaw),
@@ -403,6 +418,9 @@ fn a_hunter_pushed_into_a_side_wall_does_not_hit_it_for_a_place_that_does_not_li
         assert_eq!(pushed_target(&mut arena, mob, 1.0, [4.0, 0.0, across], false), None, "{across} m across");
     }
     assert!(pushed_target(&mut arena, mob, 1.0, [4.0, 0.0, 2.0], false).is_some(), "it lies that way");
+    // A wider kind `arrive_m` ignores an axis nearer than it, even past 0.25 m.
+    assert_eq!(pushed_target_with(&mut arena, mob, 1.0, [4.0, 0.0, 0.5], false, Some(0.8)), None);
+    assert!(pushed_target_with(&mut arena, mob, 1.0, [4.0, 0.0, 0.9], false, Some(0.8)).is_some());
 }
 
 #[test]
@@ -421,8 +439,10 @@ fn a_hunter_stopped_in_a_corner_short_of_an_unseen_place_near_on_both_axes_hits_
         }
     }
     let mob = arena.add_mob(HUNTER, CLEAR_OF_THE_SIDE, CLEAR_OF_THE_SIDE);
+    let kind = arena.sim.actors.get(mob).expect("mob").kind;
+    let arrive_m = arena.shared.options.hunt_table.of(kind).expect("it hunts").arrive_m;
     // Farther than a hunter walks to, though neither axis alone is.
-    assert!(0.2_f32.hypot(0.2) > LAST_SEEN_ARRIVAL_M);
+    assert!(0.2_f32.hypot(0.2) > arrive_m);
     let last_seen = position(&arena, mob).moved([0.2, 0.0, 0.2]).expect("in world");
     arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
         Some(Target { handle: player, last_seen, ticks_unseen: 0 });

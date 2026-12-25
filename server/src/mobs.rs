@@ -17,9 +17,6 @@ use mork_core::world::{ChunkPos, VoxelPos};
 use crate::actors::ActorHandle;
 use crate::spacing::DoorStep;
 
-/// Arrival tolerance in metres when walking to a lost target's last seen position.
-pub const LAST_SEEN_ARRIVAL_M: f32 = 0.25;
-
 /// Share of a kind's first-tick unblocked step that counts as closing progress on a wander leg;
 /// scales with pace, acceleration and tick rate so high tick rates and slow paces do not
 /// false-stall while blocked ticks still stall. It holds only for a leg that starts from rest:

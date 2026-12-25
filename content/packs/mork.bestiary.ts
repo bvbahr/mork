@@ -53,7 +53,7 @@ export default {
       // A hunter that has not got 0.15 m on from where it was for half a second is getting nowhere: a slide along a
       // wall at that pace is still a way on. It goes on for a minute to where it last saw or heard a player: a
       // value to tune in play.
-      hunt: { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 },
+      hunt: { give_up_s: 60.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 },
       // A hit a second that is over every block's threshold, so that no wall of the base game holds for good, and
       // low enough that stone takes a lone zombie many times what a lamp does. The wind-up is how far into its clip the
       // model's attack hits, so that a swing is seen from its first key and lands as it looks to.

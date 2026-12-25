@@ -9,8 +9,6 @@ success_criteria:
   - 'The near crowd of 256 in the player''s beam is measured on the reference machine on ground that steps by 0.5 m, five runs beside five on the flat bench: the actors'' GPU share, terrain''s and the whole frame''s.'
   - On that ground the actors take at most 4 ms of GPU time at p99, their share (D-CBCY4M2MH23FPM7A), or the owner has the figures and has ruled.
   - The edge of a wall's shadow on a zombie may be blocky or a little off, and nothing else in the picture changes; the owner has judged it from pictures and in motion beside today's.
-awaiting: owner
-awaiting_since: 2026-12-25
 ---
 
 # task/rough-crowd
@@ -39,9 +37,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-Hold: The owner chooses how the light falls on a zombie half behind a wall: `shadow-way`, gpc21:/opt/coding/share/mork/drive-calls/2026-12-25-shadows/shadows.ask.json
-
-On the answer to `shadow-way` (gpc21:/opt/coding/share/mork/drive-calls/2026-12-25-shadows/shadows.ask.json): build the chosen way properly from the trial's branch and have it reviewed. The walks leave the main thread for a core job, since eight flashlights take 6 ms there. The value is a factor on a flashlight's light alone, before any shade by facing, never on the sky's or a torch's. Sizes from the declared capacities, tests for the records and for no change without a flashlight, the trial's parts out. Then the stepped ground becomes the judged lit bench (litRough, its set, its run and the plan.rs exemption go), and L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended. For `limb-by-limb-split`, first a trial and a new clip; for `keep-smooth`, the two other options of the lit-horde sheet again.
+The owner chose C, part by part (`shadow-way` = `limb-by-limb`, 2026-12-25, drive-calls/2026-12-25-shadows on the shelf). Build it properly from the trial's branch (task/rough-crowd-shadows b7f1da3ed) and have it reviewed. The walks leave the main thread for a core job, since eight flashlights take 6 ms there; if what stays is over 3 ms the owner is told. The value is a factor on a flashlight's light alone, before any shade by facing, never on the sky's or a torch's. Sizes from the declared capacities, tests for the records and for no change without a flashlight, the trial's parts out. Then the stepped ground becomes the judged lit bench (litRough, its set, its run and the plan.rs exemption go), and L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
