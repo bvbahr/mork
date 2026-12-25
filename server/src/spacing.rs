@@ -8,10 +8,10 @@
 //! Beside the summed push away from nearby neighbours, each active neighbour adds its unit axis (`dir · dirᵀ`) to a
 //! symmetric 2×2 stiffness tensor. `joined` steps from the pursuer's current velocity toward `wish + weight * push`
 //! implicitly along those neighbour axes (`(I + g J)⁻¹`, with one-tick spring gain `g = weight * walk_speed * dt /
-//! distance_m`): a dense crowd cannot overshoot its spring pushes in one tick, while hunters moving together feel no
-//! drag and motion across the line to a neighbour stays undamped. Only a pursuer at full chase speed is kept from
-//! backing up, and a move past unit length is scaled back radially so it keeps its direction. The push is soft:
-//! actors still pass through one another and players are not pushed.
+//! distance_m`): this damps velocity changes along the push axes so a dense crowd settles instead of oscillating,
+//! while hunters moving together feel no drag and motion across the line to a neighbour stays undamped. Only a
+//! pursuer at full chase speed is kept from backing up, and a move past unit length is scaled back radially so it
+//! keeps its direction. The push is soft: actors still pass through one another and players are not pushed.
 //!
 //! At a passage one lane wide the push is left out (`moved`): a pursuer bound for such a passage and pushed by the
 //! pack goes by its wish alone where it has a route there, and else by what `door` gives at it, for two pursuers
@@ -342,9 +342,9 @@ fn away_from(
 
 /// `wish` with `push` joined to it for a pursuer currently moving at horizontal `velocity`: steps from `velocity`
 /// toward `wish + weight * push` implicitly along the neighbours' stiffness tensor `J` (`(I + g J) Δu = target -
-/// prev`), so a dense crowd's pushes cannot overshoot in one tick while hunters moving together feel no drag and
-/// motion across the line to a neighbour stays undamped. Keeps the wish's yaw and projects the result back into its
-/// facing frame.
+/// prev`), damping velocity changes along the push axes so a crowd settles rather than oscillating while hunters
+/// moving together feel no drag and motion across the line to a neighbour stays undamped. Keeps the wish's yaw and
+/// projects the result back into its facing frame.
 pub(crate) fn joined(wish: MoveInput, velocity: [f32; 2], push: Push, spacing: &Spacing) -> MoveInput {
     let damped = spacing.gain > 0.0 && push.stiffness != [0.0, 0.0, 0.0];
     if spacing.weight <= 0.0 || (!damped && push.raw == [0.0, 0.0]) {

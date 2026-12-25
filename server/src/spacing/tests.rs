@@ -347,15 +347,15 @@ fn a_hunter_sliding_past_another_across_the_line_between_them_is_not_slowed() {
 }
 
 #[test]
-fn a_pair_pushed_apart_does_not_swing_past_its_place() {
+fn a_pair_pushed_apart_is_damped_on_its_first_step_and_settles_to_rest() {
     let habitus = hunter_body();
     let dt = step_seconds(30);
     let spacing = hunter_spacing();
     let floor = Ground(|voxel: [i32; 3]| voxel[1] <= 0);
     let mut crowd = Crowd::new(4, spacing.distance_m);
 
-    // Two standing hunters 0.70 m apart (0.05 m inside push reach): one tick separates them without jumping past
-    // 0.75 m.
+    // Two standing hunters 0.70 m apart (0.05 m inside push reach): starting from rest, the damped first step
+    // separates them without jumping past 0.75 m in one tick.
     let mut states = [-0.35_f32, 0.35].map(|x| ActorState {
         position: MorkPosition::at_metres([f64::from(x), f64::from(VOXEL_METRES), 0.0]).expect("in the world"),
         grounded: true,
@@ -374,11 +374,11 @@ fn a_pair_pushed_apart_does_not_swing_past_its_place() {
     let apart = states[0].position.to(&states[1].position)[0].abs();
     assert!(
         apart > 0.70 && apart <= spacing.distance_m,
-        "separated to {apart:.4} m without overshooting {}",
+        "first damped step separated to {apart:.4} m, expected within {}",
         spacing.distance_m
     );
 
-    // Two hunters pressed closer than their spring equilibrium settle to rest instead of oscillating across it.
+    // Two hunters pressed closer than their spring equilibrium settle to rest instead of oscillating.
     let mut states = [-0.275_f32, 0.275].map(|x| ActorState {
         position: MorkPosition::at_metres([f64::from(x), f64::from(VOXEL_METRES), 0.0]).expect("in the world"),
         grounded: true,
@@ -403,7 +403,7 @@ fn a_pair_pushed_apart_does_not_swing_past_its_place() {
             }
         }
     }
-    assert!(late_speed < 0.03, "the pair settled instead of swinging past its place: peak speed {late_speed:.4} m/s");
+    assert!(late_speed < 0.03, "the pair settled instead of oscillating: peak speed {late_speed:.4} m/s");
 }
 
 /// The offset to a goal well past a wall east of the walker.

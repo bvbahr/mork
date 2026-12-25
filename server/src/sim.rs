@@ -62,7 +62,7 @@ use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
     Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample,
-    SightMark, Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_braking,
+    SightMark, Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_seen,
     steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
@@ -1097,17 +1097,12 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = steer_braking(&state.position, &place, habitus, self.step_seconds, state.yaw);
-            // A target within reach is stood before, whatever route there is.
-            let [dx, dy, dz] = state.position.to(&place);
-            if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
-                straight
-            } else {
-                // Cap a routed step by the braking wish so a navigator does not snap back to full speed just past
-                // reach.
-                routed(&mut self.navigation, &self.residency, kind, handle.id, &state)
-                    .map_or(straight, |via| MoveInput { forward: via.forward.min(straight.forward), ..via })
-            }
+            // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
+            // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
+            // an overhead target.
+            steer_seen(&state.position, &place, habitus, self.step_seconds, state.yaw, || {
+                (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, &state)).flatten()
+            })
         } else if let Some(hunt) = hunt.as_mut()
             && let Some(ref mut target) = hunt.target
         {

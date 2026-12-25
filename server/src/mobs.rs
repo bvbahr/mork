@@ -470,19 +470,39 @@ pub(crate) fn steer_towards(from: &MorkPosition, to: &MorkPosition, stop_dist: f
 }
 
 /// Width of the braking band centred on `reach`: the greater of kinematic stopping distance `v² / (2a)` and one
-/// tick's stride `v * dt`, so a hunter slows over a band at least one step wide and never crosses it in a single tick.
+/// tick's stride `v * dt`, capped at `2 * reach` so `reach` stays at the band's midpoint and a hunter beyond `reach`
+/// always receives at least half input.
 pub(crate) fn brake_distance(habitus: &MorkHabitus, dt: f32) -> f32 {
     let stride = habitus.walk_speed * dt;
-    if habitus.ground_acceleration > 0.0 {
+    let band = if habitus.ground_acceleration > 0.0 {
         (habitus.walk_speed * habitus.walk_speed / (2.0 * habitus.ground_acceleration)).max(stride)
     } else {
         stride
-    }
+    };
+    band.min(2.0 * habitus.reach)
+}
+
+/// Forward input across the braking band centred on `reach`. Walking straight passes `Some(horiz)` so an elevated
+/// target cannot induce horizontal hopping beneath it; a route passes `None`, since it leads away from beneath the
+/// target.
+#[allow(clippy::cast_possible_truncation, reason = "share is in [0, 1], so share * FULL_INPUT fits i8")]
+fn braking_forward(dist: f32, horiz: Option<f32>, habitus: &MorkHabitus, dt: f32) -> i8 {
+    // Content holds `reach >= VOXEL_METRES` (`core/src/content/habitus.rs`), and `brake_distance <= 2 * reach`,
+    // so `inner >= 0` always; any sub-ULP band yields `+inf` clamped to `1.0`.
+    let half_brake = 0.5 * brake_distance(habitus, dt);
+    let inner = habitus.reach - half_brake;
+    let outer = habitus.reach + half_brake;
+    let share = if dist <= inner || horiz == Some(0.0) {
+        0.0
+    } else {
+        let excess = horiz.map_or(dist - inner, |h| (dist - inner).min(h));
+        (excess / (outer - inner)).min(1.0)
+    };
+    (share * f32::from(FULL_INPUT)).round() as i8
 }
 
 /// Steers a mob from `from` toward `to` in 3D, ramping `forward` linearly across a band of width `brake_distance`
 /// centred on `reach` so a hunter near its reach slows smoothly instead of stepping between full speed and rest.
-#[allow(clippy::cast_possible_truncation, reason = "share is in [0, 1], so share * FULL_INPUT fits i8")]
 pub(crate) fn steer_braking(
     from: &MorkPosition,
     to: &MorkPosition,
@@ -495,19 +515,29 @@ pub(crate) fn steer_braking(
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { current_yaw };
     let horiz = horiz_sq.sqrt();
     let dist = (horiz_sq + dy * dy).sqrt();
-    let half_brake = 0.5 * brake_distance(habitus, dt);
-    let inner = (habitus.reach - half_brake).max(0.0);
-    let outer = habitus.reach + half_brake;
-    let share = if dist <= inner || horiz == 0.0 {
-        0.0
-    } else if outer <= inner {
-        1.0
-    } else {
-        // Horizontal motion cannot bring a hunter closer than directly beneath or above its target.
-        ((dist - inner).min(horiz) / (outer - inner)).min(1.0)
-    };
-    let forward = (share * f32::from(FULL_INPUT)).round() as i8;
-    MoveInput { yaw, forward, ..MoveInput::default() }
+    MoveInput { yaw, forward: braking_forward(dist, Some(horiz), habitus, dt), ..MoveInput::default() }
+}
+
+/// Steers a mob toward a seen target at `to`: takes `route` when beyond `reach` and caps its `forward` by the
+/// distance-only braking share (without the horizontal cap, so a route away from beneath an overhead target moves off
+/// at pace), otherwise brakes straight toward `to`.
+pub(crate) fn steer_seen(
+    from: &MorkPosition,
+    to: &MorkPosition,
+    habitus: &MorkHabitus,
+    dt: f32,
+    current_yaw: u16,
+    route: impl FnOnce() -> Option<MoveInput>,
+) -> MoveInput {
+    let [dx, dy, dz] = from.to(to);
+    let dist_sq = dx * dx + dy * dy + dz * dz;
+    if dist_sq > habitus.reach * habitus.reach
+        && let Some(via) = route()
+    {
+        let cap = braking_forward(dist_sq.sqrt(), None, habitus, dt);
+        return MoveInput { forward: via.forward.min(cap), ..via };
+    }
+    steer_braking(from, to, habitus, dt, current_yaw)
 }
 
 /// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`), stopping within horizontal
@@ -1059,6 +1089,9 @@ mod tests {
         assert!((brake_distance(&snappy, dt) - 0.10).abs() < 1e-6);
         let instant = MorkHabitus { ground_acceleration: 0.0, ..habitus };
         assert!((brake_distance(&instant, dt) - 0.10).abs() < 1e-6);
+        // Slow braking: stopping distance 320 m is capped at 2 * reach (1.0 m).
+        let sluggish = MorkHabitus { walk_speed: 8.0, ground_acceleration: 0.1, reach: 0.5, ..habitus };
+        assert!((brake_distance(&sluggish, dt) - 1.0).abs() < 1e-6);
     }
 
     #[test]
@@ -1106,5 +1139,63 @@ mod tests {
         }
         assert_eq!(reversed, 0, "hunter does not overshoot and hop back under a ledge");
         assert!(state.velocity[0].abs() < 1e-3, "settled under the ledge: {:?}", state.velocity);
+    }
+
+    #[test]
+    fn a_slow_braking_hunter_still_reaches_its_target() {
+        let dt = step_seconds(30);
+        let habitus = MorkHabitus { walk_speed: 8.0, ground_acceleration: 0.1, reach: 0.5, ..braking_habitus() };
+        assert_eq!(habitus.validate(), Ok(()), "content allows a slow-braking hunter");
+        assert_eq!(habitus.validate_against_tick(30), Ok(()));
+        let floor = FlatFloor { pen_box: None };
+        let target = MorkPosition::at_metres([0.0, 4.0, 0.0]).expect("in world");
+        let mut state = ActorState {
+            position: target.moved([-0.6, 0.0, 0.0]).expect("in world"),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let mut arrived = false;
+        for _ in 0..120 {
+            let wish = steer_braking(&state.position, &target, &habitus, dt, state.yaw);
+            state = step(&habitus, dt, &state, wish, &floor);
+            let [dx, dy, dz] = state.position.to(&target);
+            if dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
+                arrived = true;
+                break;
+            }
+        }
+        assert!(
+            arrived,
+            "slow-braking hunter from 0.6 m never came within reach {}: ended at {:?}",
+            habitus.reach,
+            state.position.to(&target)
+        );
+    }
+
+    #[test]
+    fn a_routed_hunter_beneath_an_overhead_target_moves_off_along_its_route() {
+        let dt = step_seconds(30);
+        let habitus = braking_habitus();
+        let origin = MorkPosition::at_metres([0.0, 4.0, 0.0]).expect("in world");
+        // Player stands directly overhead past reach (e.g. on an upper floor reached by stairs).
+        let overhead = origin.moved([0.0, habitus.reach + 0.5, 0.0]).expect("in world");
+        let route_east = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+
+        // Walking straight without a route still stays put (no horizontal hopping beneath the player).
+        let straight = steer_seen(&origin, &overhead, &habitus, dt, 0, || None);
+        assert_eq!(straight.forward, 0, "unrouted hunter stays put directly beneath the player");
+
+        // With a route leading away to the stairs, the hunter moves off along it at full pace.
+        let routed = steer_seen(&origin, &overhead, &habitus, dt, 0, || Some(route_east));
+        assert_eq!(routed, route_east, "routed hunter moves off along its route beneath an overhead target");
+
+        // Just past reach overhead (still inside the braking band), a route moves at the distance-only braking pace.
+        let just_above = origin.moved([0.0, habitus.reach + 0.02, 0.0]).expect("in world");
+        let slow_routed = steer_seen(&origin, &just_above, &habitus, dt, 0, || Some(route_east));
+        assert_eq!(slow_routed.yaw, route_east.yaw);
+        assert!(
+            slow_routed.forward > 64 && slow_routed.forward < FULL_INPUT,
+            "just past reach overhead, routed speed is capped by distance alone: {slow_routed:?}"
+        );
     }
 }

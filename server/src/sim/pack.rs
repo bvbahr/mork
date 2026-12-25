@@ -882,13 +882,8 @@ fn crowd(turn: f32) -> Crowding {
     let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
     let minimum_m = test_shared().actors().kinds[SPACED_STEERER].spacing.expect("spaced").separation_m;
     let tick_hz = arena.shared.options.content.tick_hz;
-    let hz = f32::from(u16::try_from(tick_hz).expect("a rate"));
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // some seconds of ticks
-    let deadline = (1.5 * (RING_M - habitus.reach) / habitus.walk_speed * hz + 2.0 * hz).ceil() as u64;
-    // In the closest packing each takes a hexagon of √3/2 × minimum².
-    let count = f32::from(u8::try_from(CROWD).expect("a few"));
-    let disc_m = (count * 3.0_f32.sqrt() / 2.0 * minimum_m * minimum_m / std::f32::consts::PI).sqrt();
-    let near_m = habitus.reach + disc_m;
+    let deadline = crowd_deadline(RING_M, &habitus, tick_hz);
+    let near_m = habitus.reach + crowd_disc(CROWD, minimum_m);
     let mut arrived = [false; CROWD];
     let mut outcome =
         Crowding { pairs: Pairs::default(), pile: 0, most_reads: 0, late: Vec::new(), watched: Watched(Vec::new()) };
@@ -901,25 +896,14 @@ fn crowd(turn: f32) -> Crowding {
         let now = arena.stats().spacing.candidates;
         if tick <= deadline {
             let prey = arena.sim.actors.get(player).expect("the player").state.position;
-            for (member, &mob) in mobs.iter().enumerate() {
-                let here = arena.sim.actors.get(mob).expect("mob").state.position;
-                arrived[member] |= distance(&here, &prey) <= near_m;
-            }
+            record_arrivals(&arena, &mobs, &prey, near_m, &mut arrived);
         }
         if tick > settled {
-            outcome.watched.0.push(std::array::from_fn(|member| {
-                let state = arena.sim.actors.get(mobs[member]).expect("mob").state;
-                let [east, _, south] = middle.to(&state.position);
-                Told { at: [east, south], velocity: [state.velocity[0], state.velocity[2]] }
-            }));
+            outcome.watched.0.push(snapshot_told(&arena, &mobs, &middle));
         }
         if graded.contains(&tick) {
             outcome.most_reads = outcome.most_reads.max(now - reads);
-            let places: Vec<_> =
-                mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
-            for [a, b] in Pairs::<CROWD>::pairs() {
-                outcome.pairs.count([a, b], distance(&places[a], &places[b]) < minimum_m);
-            }
+            let places = count_crowd_pairs(&arena, &mobs, minimum_m, &mut outcome.pairs);
             for here in &places {
                 let near = places.iter().filter(|there| distance(here, there) <= PILE_M).count();
                 outcome.pile = outcome.pile.max(near);
@@ -981,12 +965,33 @@ fn crowd_deadline(from_m: f32, habitus: &MorkHabitus, tick_hz: u32) -> u64 {
     (1.5 * (from_m - habitus.reach) / habitus.walk_speed * hz + 2.0 * hz).ceil() as u64
 }
 
-/// Counts one tick of pairwise distances below `minimum_m` across `mobs`.
-fn count_crowd_pairs<const N: usize>(arena: &Arena, mobs: &[ActorHandle], minimum_m: f32, pairs: &mut Pairs<N>) {
+/// Radius of a disc with the area `count` hunters take at `minimum_m` in the closest packing (each a hexagon of
+/// √3/2 × `minimum_m`²).
+fn crowd_disc(count: usize, minimum_m: f32) -> f32 {
+    let count = f32::from(u8::try_from(count).expect("a few"));
+    (count * 3.0_f32.sqrt() / 2.0 * minimum_m * minimum_m / std::f32::consts::PI).sqrt()
+}
+
+/// Marks each member that stands within `near_m` of `prey` on this tick.
+fn record_arrivals(arena: &Arena, mobs: &[ActorHandle], prey: &MorkPosition, near_m: f32, arrived: &mut [bool]) {
+    for (member, &mob) in mobs.iter().enumerate() {
+        let here = arena.sim.actors.get(mob).expect("mob").state.position;
+        arrived[member] |= distance(&here, prey) <= near_m;
+    }
+}
+
+/// Counts one tick of pairwise distances below `minimum_m` across `mobs` and returns their places.
+fn count_crowd_pairs<const N: usize>(
+    arena: &Arena,
+    mobs: &[ActorHandle],
+    minimum_m: f32,
+    pairs: &mut Pairs<N>,
+) -> Vec<MorkPosition> {
     let places: Vec<_> = mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
     for [a, b] in Pairs::<N>::pairs() {
         pairs.count([a, b], distance(&places[a], &places[b]) < minimum_m);
     }
+    places
 }
 
 /// Snapshots each member's horizontal offset from `middle` and horizontal velocity for the rest watch.
@@ -1029,9 +1034,7 @@ fn a_crowd_whose_player_walks_off_follows_keeps_its_spacing_and_comes_to_rest_ag
     let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
     let minimum_m = test_shared().actors().kinds[SPACED_STEERER].spacing.expect("spaced").separation_m;
     let tick_hz = arena.shared.options.content.tick_hz;
-    let count = f32::from(u8::try_from(CROWD).expect("a few"));
-    let disc_m = (count * 3.0_f32.sqrt() / 2.0 * minimum_m * minimum_m / std::f32::consts::PI).sqrt();
-    let near_m = habitus.reach + disc_m;
+    let near_m = habitus.reach + crowd_disc(CROWD, minimum_m);
     let middle = arena.standing_at(0.0, 0.0).position;
 
     // First settle round the standing player at x = -2.5 m and confirm the crowd is at rest before they walk off.
@@ -1072,10 +1075,7 @@ fn a_crowd_whose_player_walks_off_follows_keeps_its_spacing_and_comes_to_rest_ag
     for tick in 1..=settled + WATCHED_S * u64::from(tick_hz) {
         arena.step_tick();
         if tick <= follow_deadline {
-            for (member, &mob) in mobs.iter().enumerate() {
-                let here = arena.sim.actors.get(mob).expect("mob").state.position;
-                arrived[member] |= distance(&here, &prey) <= near_m;
-            }
+            record_arrivals(&arena, &mobs, &prey, near_m, &mut arrived);
             count_crowd_pairs(&arena, &mobs, minimum_m, &mut chase_pairs);
         } else {
             count_crowd_pairs(&arena, &mobs, minimum_m, &mut rest_pairs);
@@ -1138,18 +1138,27 @@ fn a_crowd_that_follows_routes_comes_to_rest() {
     let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
     let minimum_m = test_shared().actors().kinds[NAVIGATOR].spacing.expect("spaced").separation_m;
     let tick_hz = arena.shared.options.content.tick_hz;
-    let settled = crowd_deadline(ROUTED_RING_M, &habitus, tick_hz) + SETTLE_S * u64::from(tick_hz);
+    let deadline = crowd_deadline(ROUTED_RING_M, &habitus, tick_hz);
+    let near_m = habitus.reach + crowd_disc(ROUTED, minimum_m);
+    let settled = deadline + SETTLE_S * u64::from(tick_hz);
     let middle = arena.standing_at(0.0, 0.0).position;
+    let mut arrived = [false; ROUTED];
     let mut pairs = Pairs::<ROUTED>::default();
     let mut watched = Watched::<ROUTED>(Vec::new());
     for tick in 1..=settled + WATCHED_S * u64::from(tick_hz) {
         arena.step_tick();
+        if tick <= deadline {
+            let prey = arena.sim.actors.get(player).expect("the player").state.position;
+            record_arrivals(&arena, &mobs, &prey, near_m, &mut arrived);
+        }
         if tick > settled {
             count_crowd_pairs(&arena, &mobs, minimum_m, &mut pairs);
             watched.0.push(snapshot_told(&arena, &mobs, &middle));
         }
     }
+    let late: Vec<_> = (0..ROUTED).filter(|&member| !arrived[member]).collect();
     assert!(arena.stats().nav.routes_adopted > 0, "the navigators adopted routes");
+    assert!(late.is_empty(), "routed members {late:?} had not arrived by tick {deadline}");
     let (share, pair) = pairs.worst();
     let (restless, member) = watched.most_restless(shows_mps / 10.0);
     println!(
