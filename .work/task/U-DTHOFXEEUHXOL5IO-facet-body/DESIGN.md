@@ -25,7 +25,7 @@ They are engineering limits, not records of what players notice. **Each holds at
 The hunters' was written and committed (42f7f013) before any of the new step was run. **The other two are the owner's, of 2026-12-24** (sheet facet-body/ground-cost), chosen knowing what step 3's run came to. They count with step 4's work in and nothing standing in for it, and have no second margin: over either, the task stops and the owner is asked again. The first ones, 167 µs and 15 µs, were missed at more than twice (PLAN.md, "What the run came to"); where the text below reckons with them, it tells how the sweep's bound was found.
 
 - *1.3 ms:* the tick's budget is 8 ms p99. The newest recorded P256 with its burst stands at 5.31 ms on the performance governor (run 20261223T195613Z-scenario-world), today's step included. Half of the 2.69 ms left is the most the ground may take: bashing, corpses and the wire of the new ground want the rest. Since then far mobs walk, and P256 stands at 5.57 ms (run 20261223T233831Z-scenario-world), where half of what is left is 1.22. The limit stays as written; step 3 gives its figure against both, and the parent weighs them.
-- *500 µs:* prediction steps again every input the server has not answered, some 12 at 250 ms and 30 Hz. That is a sixteenth of the client's 8 ms a frame. The 12 is a choice: at 250 ms the client asks for a lead of eight ticks, and late frames add to it. So a long replay is held as well: under 3 ms, or a replay gets a longest length (PLAN.md).
+- *500 µs:* prediction steps again every input the server has not answered, some 12 at 250 ms and 30 Hz. That is a sixteenth of the client's 8 ms a frame. The 12 is a choice: at 250 ms the client asks for a lead of eight ticks, and late frames add to it. So a long replay is held as well, under 3 ms, by the work it may take (section 8).
 - *50 µs:* eight players at that are 0.4 ms of the tick's 8. Neither of these two bounds the other: a replay with one step of 60 µs and eleven of 10 passes the second and fails the third.
 
 A pass is the turn of all 256 hunters, with the jump each asks for. Passes of today's step and of the new one alternate over the same bodies from the same starts. The new passes' p99 less today's, over at least 10,000 of each, and the p99 of the paired differences are both taken, and the larger is held to the limit.
@@ -94,20 +94,32 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 **How far it goes along that line (step 4, checked in the trial).** *The whole body goes down the line in straight pieces, each so short that its staircase of lift, way and drop stays within a grain of the line. After each piece the fall asks anew what is under the body.* This one rule is for both faults that were open: the gap that is too low, and the body that never stands.
 
 - *Why pieces:* sweeps go along axes, so a slanted way is a staircase, and the only question is how far it strays. The body as built drew its feet up instead and let its head alone, so nothing asked for its height between the two ends.
-- *The grain* begins at 1/64 m, which is the look's own question, and grows by fours to 1/16 m while pieces come through. Longer ones would find a roof that the line passes under.
+- *The grain* begins at 1/64 m, which is the look's own question, and grows by fours to 1/16 m while pieces come through. Longer ones would find a roof that the line passes under. It is never over a quarter of the body's height, so half of the lowest body is left to ask with.
 - *In doubt it is a millimetre.* What stops the lifted body from the side is asked once more with the head as low as the line has it. If it lets the body by, it is not in the way of the line, and the piece is told again at the fine grain. So what fits by 5 mm is passed.
-- *Under a roof* the feet alone may go up by that last millimetre, and by no more. So a gap is refused when it is lower than the body by more than a millimetre at any place of the way. No face is forgiven for how it leans.
+- *Under a roof* the feet alone may go up by that last millimetre, and by no more, what a lift gains by rounding counted in. So a gap is refused when it is lower than the body by more than a millimetre at any place of the way. No face is forgiven for how it leans.
+- *That is said of height, not of corners.* Every leg of the staircase is a clear sweep of the body, so it goes where the body can. But a fall may go round a corner that its straight line would clip, by at most the grain. A walk's two legs do the same by far more.
 - *What becomes of the rest:* a piece with nothing under its end has left the faces. The rest falls straight down from there, and the faces are forgotten once it has. So a fall told in parts comes as far as one that is not, on a plane, in a crease and off a slope's end. On rough ground 91 of 100 falls of 1 m come within 1 cm of the same in eight parts. The rest part ways at some corner, and in most of them the one that stopped higher is borne there.
 - *Where the line of the held faces is closed or gentle,* the fall is over only if the body has not moved since it met them. Otherwise it meets them again from where it is, as one of them may lie behind it by now.
 
-*Why no body can hang.* Pieces only sink, and the first piece of every fall is the question whether the body is borne. So a body that is not borne sinks by more than that question allows, 0.587 of 1/64 m, in every tick that falls as far as 1/64 m. A fall that ends earlier ends on what bears, or where the question itself would end.
+*What it costs has three bounds:*
 
-*Two bounds on what it costs:* the question whether a body is borne ends once it has sunk too far, which changes no answer. A fall ends after eight pieces on end that each spend under 2 mm: where an edge holds the body higher than its face says, each piece spends only a share of what is left. Without the two a step on steep dug ground took up to 976 sweeps.
+- The question whether a body is borne ends once it has sunk too far, which changes no answer.
+- It ends after eight pieces, too. **Work that ran out is not footing:** what it did not get to the end of is answered by the way it got, so the body is borne only where that way is no steeper than the limit, with each piece's rounding held against it. A piece that comes to less than a unit bears nothing.
+- A fall ends after eight pieces on end that each spend less than an eighth of themselves: on an edge more level than the face it is told by, a body moves along and comes down by next to nothing. Without this bound one fall on strewn ground took 8,528 sweeps. Otherwise only the tick's cap ends it (section 8), and past the cap it still makes one piece.
 
-*Not settled:*
+*Why no body can hang.* Pieces only sink, and the first pieces of a fall are the question itself. So a body that is told it is not borne has either sunk too far or been along a way too steep, and the fall goes that same way as far as its work lasts. It keeps its speed, and the next tick goes on from there. What only wedges it, because everything it touches stops every way it has, bears it.
 
-- On such an edge the body is told as not borne, though the edge itself may be within the limit (39.6 degrees in the one that was traced). It slides on and does not hang.
-- Under a roof that leaves little room the pieces stay short, so eight of them end the fall and the body slides slower. In a gully at 63 degrees, two seconds at 30 Hz took it 10 m along with 0.26 m to spare, 8.4 m with 0.1 and 7.5 m with 0.025. Without that bound a fast fall there would take thousands of sweeps.
+*How slow that can get* depends on how steep the faces are, as a piece between them is short. In a slot of two faces whose line goes down at 54.7 degrees, at 30 Hz, with a roof and without:
+
+| each face | the body |
+|---|---|
+| up to 89.6° | never borne, sinks at 1.6 m/s, as between gentler ones |
+| 89.8° | never borne, sinks at 1.4 m/s, at 0.9 with 1 mm to spare under a roof |
+| 89.96° | never borne, sinks at 0.28 m/s, at 0.04 with 1 mm to spare |
+
+At 49 degrees it stands in all of them. The question first runs out between faces of 89.5 degrees. On the patches no piece came to under a unit, in 3.1 million ticks of walks, strewn and dug ground among them. **Where a body still would hang:** under a roof that touches its head, between faces so steep that one unit down asks for more than a millimetre of lift, 89.96 degrees and over.
+
+*Not settled:* on an edge that lies within the limit a body can be told as not borne, as the face it is told by is steeper (39.6 degrees in the one that was traced). It slides on along the edge and does not hang.
 
 With the projection, 49 and 51 degrees are told apart between sides of 60 and 75 degrees at 10, 30, 60, 120 and 1000 Hz, so more turns are not needed.
 
@@ -142,11 +154,13 @@ A walking body that is blocked, and that the slope rule does not carry on, steps
 
 From natural ground onto natural ground over a natural facet there is no step, only a slope.
 
-**What lies ahead is felt for with the feet,** by section 5's rule for raised moves. The feet are raised to just under two voxels, or to `step_height` for a kind that has less than a voxel. They go along by up to 1/16 m and come down. The head rises only by what the step gives, and has to have room for that on both sides of the riser and over it. A body too low for its feet alone, which reach three quarters of its height, is raised whole by the rest. So it is four sweeps, or five for a low body, and one where the feet go nowhere, as before a wall of two.
+**What lies ahead is felt for with the feet,** by section 5's rule for raised moves. The feet are raised to just under two voxels, or to `step_height` for a kind that has less than a voxel. They go along by up to 1/16 m and come down. The head rises only by what the step gives, and has to have room for that on both sides of the riser and over it. A body too low for its feet alone, which reach three quarters of its height, is raised whole by the rest. So it is four sweeps, or five for a low body, and one where the feet go nowhere, as before a wall of two. The question below comes on top.
+
+**What bears the body after a step is asked of the body,** by section 2's question at its full box, and not read off the one face the feet came down on. That face can be steep where the body stands in a crease of two, and such a step used to be refused though a jump onto the same place ends standing. A flat face settles it with no sweep.
 
 **When the levels are asked:**
 
-- *A step up:* last of all, once the feet have found something higher that bears and the head has room. They are up to 18 voxels for the base set's boxes, on both sides together. Where no voxel within reach is marked nothing is asked at all, not even the sweeps, as natural ground has no step.
+- *A step up:* once the feet have come down on something higher, and before the head's room and what bears the body, as they cost less than those. They are up to 18 voxels for the base set's boxes, on both sides together, and each voxel's field and mark are looked up once. Where no voxel within reach is marked nothing is asked at all, not even the sweeps, as natural ground has no step.
 - *A slope's lift, a fall and the way down:* never. A slope's lift rises no faster than the limit, by at most 1/16 m a part, and is kept only where the body is borne, so it goes nowhere that a wall stands in the way. In all the tables two such lifts ended on a cube that counts as 2, both by 45 mm and less along the slope, onto a top that lay flush with the ground. To refuse them would hold a body before a floor it can already see over. (PLAN.md had every lift asked.)
 
 **When the owner is asked again** (the decision's own stop): a single block on gentle ground that holds a body with no facet past the limit in the way. There is no other exception, and a high share of successes is no licence for the rest. **There are such blocks, so the owner is asked.** Three approaches of some 6,000 for each body, at two blocks, both on the rough field at 24 to 26 degrees of lean. The prototype had met the same three. Both blocks hang over air beside a bank, as a block is placed against a side and need not stand on anything:
@@ -163,13 +177,16 @@ From natural ground onto natural ground over a natural facet there is no step, o
 - *Block A* bridges a small trough. The voxel below it is open, so it stands on no filled voxel and counts as a second one, though its top is 0.08 to 0.40 m over the feet from one side and 0.66 to 0.73 m from the other.
 - *Block B* sticks to a bank's side. Its top is higher over the feet than two voxels, so no count lets a body up. A player's jump of 1.33 m clears it, and a mob's of 0.75 m does not.
 
-| To let a body up | Frees | Lets up besides |
-|---|---|---|
-| a cube with air below it and nothing built under it may be got onto by its height, up to `step_height` | A from its low side: one of the three | a block that hangs one voxel up, as when the lower of two is taken out: 3 to 19 % of approaches under 12 degrees, 17 to 28 % up to 28. None today |
-| the same cube counts as one | A from both sides: two of the three | that hanging block nearly always (99.95 to 100 %), so a shelf or a sill 1 m up is walked onto. None today |
-| a step up over two voxels | B | two blocks on each other wherever the ground rises toward them. Not tried |
+**The question: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** What each answer frees, and what it opens besides. The other case is a block that hangs one voxel up, as when the lower of two is taken out. Its shares are of all approaches, over the player and three mobs:
 
-Two blocks on each other stay a wall under the first two. *Recommended: leave both held.* A jump gets a player onto either and a mob onto A. Letting them up would open every shelf and sill to a walk, for three approaches of some 6,000.
+| Answer | Frees | That hanging block is walked up, under 12° / 12–28° |
+|---|---|---|
+| no | none of the three | never |
+| yes, where its top is no higher than `step_height` | A from its low side: one of the three | rough 16–27 % / 24–37 %; calm 3–8 % / 17–33 % |
+| yes, as one block like any other | A from both sides: two | rough 99.9–100 % / 99.9–100 %; calm 100 % / 100 % |
+| yes, and it may be higher than two voxels as well | all three | as the row above, and higher ones. Not tried |
+
+Two blocks that stand on each other stay a wall under every answer. *Recommended: no.* A jump gets a player onto either block and a mob onto A. A yes opens shelves and sills to a walk, for three approaches of some 6,000.
 
 **What the trial showed,** with the real step on the patches' own fields, walking straight, no jump, as a range over the player and three mobs. The degrees are the land's lean without its noise.
 
@@ -182,12 +199,13 @@ Two blocks on each other stay a wall under the first two. *Recommended: leave bo
 | row of ones, slid along, calm | 100 % | 100 % | 100 % |
 | row of twos, rough | 0.3–0.7 % | 1.1–6.0 % | 8.1–10.1 % |
 | row of twos, calm | 0–0.4 % | 0–2.3 % | 3.3–5.6 % |
-| hole one deep left, rough | 99.6–99.8 % | 98.5–99.1 % | 80.1–85.1 % |
-| hole one deep left, calm | 99.9–100 % | 99.8–99.9 % | 88.9–90.5 % |
-| hole two deep left, rough | 5.5–7.3 % | 9.3–12.8 % | 21.9–25.0 % |
-| hole two deep left, calm | 0.3–0.7 % | 6.0–9.2 % | 22.5–26.7 % |
+| hole one deep left, rough | 99.6–99.8 % | 98.7–99.2 % | 80.7–85.3 % |
+| hole one deep left, calm | 99.9–100 % | 99.8–99.9 % | 89.0–90.5 % |
+| hole two deep left, rough | 5.5–7.3 % | 9.5–12.9 % | 23.1–25.6 % |
+| hole two deep left, calm | 0.3–0.7 % | 6.0–9.2 % | 22.8–26.8 % |
 
-- *No step was given from the ground or below onto a second block.* Every row of twos that was got onto was got onto along the slope, with no step in it.
+- *No step was given from the ground or below onto a second block.* The tables work out both sides' levels from the marks and the field by themselves, and agree with the step on every one it gave. The rule is asked of steps alone: every row of twos that was got onto was got onto along the slope, with no step in it.
+- *Made by hand,* all as the rule says: a sill one block up is passed where the room over it is enough, and two up it is a wall. Stairs of blocks are walked up, one a tick, on treads of one voxel and of two. On a rim that is part ground and part block, the block is stepped onto only from where the count lets the highest of it. A hole one deep whose rim is a gentle crease of two steep faces is left, which the one face's answer refused. That holds along the crease's middle: 5 cm beside it the feet come down on one steep side, which bears nobody, and the step is refused.
 - Contact is what stopped the step's own leg, or a probe after the tick. The tests go by the first alone.
 - That a jump gets out of the holes one deep that hold a walk is inferred.
 
@@ -345,38 +363,45 @@ Times on gpc21 at a load of 50 to 60, in µs. **They judge nothing. They are a w
 
 **What step 4 adds,** by the bench's counts, sweeps at p99, nothing standing in before and the real step up in the trial:
 
-| before / the fall alone / and the step up | rough | rough strewn | calm | calm strewn | gully |
+| before / with step 4 | rough | rough strewn | calm | calm strewn | gully |
 |---|---|---|---|---|---|
-| a player's step | 75 / 75 / 75 | 75 / 75 / 83 | 75 / 75 / 75 | 71 / 72 / 76 | 1,028 / 708 / 772 |
-| a replay of 12 | 858 / 857 / 858 | 837 / 843 / 925 | 801 / 808 / 808 | 778 / 773 / 820 | 9,648 / 6,648 / 7,248 |
-| a hunter's turn | 47 / 47 / 45 | 49 / 49 / 51 | 45 / 44 / 44 | 41 / 40 / 42 | |
+| a player's step | 75 / 76 | 75 / 85 | 75 / 75 | 71 / 78 | 1,028 / 388 |
+| a replay of 12 | 858 / 861 | 837 / 953 | 802 / 808 | 778 / 844 | 9,648 / 4,656 |
+| a hunter's turn | 47 / 45 | 49 / 52 | 45 / 45 | 41 / 44 | 1,028 / 388 |
+
+Asking after a step up what bears the body, and not the one face, is 2 of a strewn step's sweeps and up to 28 of a replay's.
 
 *What that foretells on the reference machine,* at the dearest patch:
 
 | p99 | the last run | foretold, in proportion to the sweeps | at the dearest sweep of that run, 0.575 µs | limit |
 |---|---|---|---|---|
-| a step, µs | 32.5 | 36 | 48 | 50 |
-| a replay of 12, µs | 335 | 370 | 532 | 500 |
-| 256 hunters over today's, ms | 0.88 | 0.92 | | 1.3 |
+| a step, µs | 32.5 | 37 | 49 | 50 |
+| a replay of 12, µs | 335 | 381 | **548** | 500 |
+| 256 hunters over today's, ms | 0.88 | 0.93 | | 1.3 |
 
-The last run's replay cost 0.40 µs a sweep and not 0.575, which would have foretold 481 where 335 was measured. So the proportion is what is foretold, and the other column is how bad it could be. The levels are not in it: a replay asks for up to 144 voxels at p99, and each is far less than a sweep. **What disproves it:** a step over 40 µs or a replay over 410 on strewn rough ground, a tenth over what is foretold. Then the levels or the pieces cost what the count does not see. Over 50 or 500 step 4 stops, whatever was foretold.
+**The dearest price disproves the forecast that was written down for the trial,** which was that a replay stays under 500 at that price. Step 4 goes on all the same, because the last run's own replay cost 0.40 µs a sweep: the dearest price would have foretold 481 where 335 was measured. So the proportion is what is foretold. It is no pass, and the run after 4b decides. The levels are not in it: a replay asks for up to 168 voxels at p99, each looked up once and far less than a sweep. *What disproves the new one:* a step over 41 µs or a replay over 420 on strewn rough ground, a tenth over what is foretold. Then the levels or the pieces cost what the count does not see. Over 50 or 500 step 4 stops, whatever was foretold.
 
-**The cap on a tick's sweeps: 256.** A tick that has made as many takes no new part of a leg, no new part of a climb and no step up. It keeps the parts it has, puts the body down and settles as any other, and keeps its speed. What is left of its way is dropped, and the next tick walks on from there, so no body is held by it. A fall is not cut, as it has to end on something. So the tick goes over by the part it is in and its settling.
+**The cap on a tick's sweeps: 384,** the smallest round number that ordinary ground does not reach. One counter serves the step, the bench and the replay's bound, and a look counts as one sweep in it. A tick that has made as many takes no new part of a leg or a climb and no step up, the one inside a climb too, and a fall in it makes one more piece. It keeps the parts it has, puts the body down and settles as any other, and keeps its speed. What is left of its way is dropped, and the next tick walks on from there. The tick goes over by what it is in and its settling. The jump's question is not gated.
 
-- *Why 256:* the most on the bench's patches is 226 sweeps, 232 with today's stand-in. It is the first round number over them.
-- *What it does not do:* make the gully cheap. A step there goes from 772 sweeps to 286, some 125 µs, and 256 hunters in it from some 60 ms to 32 (80 in the last run). Four fifths of that is the question whether the body is borne, after each part.
-- *What reaches it:* the gully; holes dug into steep ground, a hundred-odd ticks of millions, at up to 612 sweeps; and five ticks of the 38,400 walks in pairs, four of them at one place of the rough patch, at 301 and 362. So it is not quite over all of ordinary ground. A cap that is would be 384 on natural ground, and 640 with the holes.
-- *How it is shown that no ordinary walk is cut short for it:* the tables of blocks, rows and holes come out the same in every line with the cap and without, and so do 19,200 walks in pairs on six seeds, the dear ticks among them. At 192 one of 5,348 walks of the tables ends otherwise, and at 128 one or two in a row.
+*Shown walk by walk* on six seeds: each walk once with the cap and once without, and place, speed, footing and the jump's answer compared in every tick.
 
-**A long replay needs a longest length: 64 steps.** Sweeps at p99, the range over the four patches:
+| | walks | ticks | the most sweeps | ticks over 384 | walks that part | of them behind |
+|---|---|---|---|---|---|---|
+| untouched | 9,600 | 1.0 million | 204 | 0 | 0 | |
+| strewn | 9,600 | 1.05 million | 361 | 0 | 0 | |
+| holes dug in steep ground | 9,600 | 1.08 million | 613 | 27 | 2 | 0 |
+| the gully | 720 | 86,400 | 6,094 | 85,000 | 718 | 1 |
 
-| steps | 15 | 30 | 60 | 90 | 128 | 256 | 512 |
-|---|---|---|---|---|---|---|---|
-| sweeps | 1,000–1,153 | 1,941–2,109 | 3,580–4,110 | 5,329–6,153 | 7,425–8,782 | 13,288–19,304 | 30,102–41,583 |
+- *The holes* reach it now and then, and that is accepted: such a tick is short and the next goes on.
+- *A way out to the side* after a dear first leg is found: up the gully to a wall across it, with an opening beside the wall, a body gets out with the cap on headings 13 to 57 degrees off the gully's line. Without the cap it swings between the sides and never gets that far.
+- *What it does not do:* make the gully cheap. A step there is still some 170 µs, and 256 hunters in it some 44 ms (80 in the last run). Most of that is the question whether the body is borne, after each part. **This stays open,** for slice/faceted-ground's own measuring.
+- *One walk in the gully is held by it:* zombie_1, 1.5 mm to spare, turned between the two sides in every tick, creeps by 5 units a tick where the walk without the cap goes on at 4,000 sweeps and more. Open with the rest of the gully.
 
-- *3 ms are some 5,200 sweeps* at the dearest price, and 7,500 at the last replay's own. The content's most, a lead of 256 ticks, is over by either. The base set's lead of 15 is far under.
-- *64 steps* are some 4,400 sweeps, 2.5 ms at the dearest price, and two seconds at 30 Hz. That is four times the base set's lead.
-- *Past it* the client shows the server's word, as it does today where the base is too far behind. The bound is one constant for both, the ring and the content's most lead, so content that asks for more than half of it is refused at load. That belongs to prediction, so slice/faceted-ground sets it; this task's bench times the 64.
+**A long replay is bounded by its work: past 4,600 sweeps it is given up as a whole,** and the client shows the server's word, as it does today where the base is too far behind. A replay adds up its steps' sweeps by the cap's counter and asks after each step.
+
+- *Why 4,600:* 3 ms are 5,217 sweeps at the dearest price, and the last step before the end may take up to 613.
+- *When it is reached.* On the patches the dearest replay in a hundred gets there after 64 to 77 steps, two seconds and more, and the mean one after some 290 to 360. The base set's lead of 15 takes 1,671 at the most. In the gully, at 388 a step, it is reached after 12, so the client there shows the server's word already at 250 ms.
+- *For slice/faceted-ground to decide:* whether content's longest lead and the limit on stale input stay as they are, now that a replay may be given up before either.
 
 | Choice | Saves | Costs | Verdict |
 |---|---|---|---|
@@ -410,13 +435,16 @@ The last run's replay cost 0.40 µs a sweep and not 0.575, which would have fore
 | Lower the head under a roof that comes down with the ground | the gully's step from 197 sweeps to 20 | a body goes through where it does not fit; to ask of every place between costs what it saves | not kept |
 | Do not climb a facet again that refused a climb this tick | up to 17 of a replay's sweeps at p99, on strewn calm ground | a diagonal walk stands in a gully | not kept |
 | Fewer lengths for what a wall turned | nothing at p99 | | not kept |
-| Turn a fall in short straight pieces with the whole body (section 2) | by the count a step's p99 as it was, a replay's at most 6 up, a gully's step from 1,028 to 708 | more pieces for a long slide, which is rare | step 4 |
+| Turn a fall in short straight pieces with the whole body (section 2) | nothing, by the count: a step's p99 as it was | more pieces for a long slide, which is rare | step 4 |
 | Ask a turn of a fall for the body's full height all along it, by the box over its head and under its feet | not timed | forgives a second plane that leans like the one slid along, refuses a gap that fits and gives up half a fall | not kept |
-| Step up with the feet, and read the levels last (section 3) | two sweeps of six, and nearly every reading of levels | none | step 4 |
+| End a fall by the tick's cap alone, with no bound on pieces that get nowhere | a rule | a fall on a level edge of strewn ground took 8,528 sweeps, and 191 where the bound leaves 25 | not kept |
+| Read every question that ran out of pieces as not borne | a rule | bodies on an edge at 5 degrees go without footing for up to 14 ticks | not kept: answered by the way it got |
+| Step up with the feet, and read the levels before the body is asked for (section 3) | two sweeps of six, and nearly every reading of levels | none | step 4 |
 | Read the levels at every lift, a slope's too | nothing | up to 18 voxels a part, to refuse two lifts in all the tables, which no wall was in the way of | not built |
 | Count a hanging cube as one, or go by its height (section 3) | nothing: it is there for the blocks that hold a body | a block hung one voxel up is walked onto | not built; the owner is asked |
-| Break a tick off at 256 sweeps (below) | the gully's step from 772 sweeps to 286 | a tick that reaches it is short of its way | step 4 |
-| Break it off at 192 or 128 | more | ordinary ground reaches it: 226 sweeps on the patches | not kept |
+| Break a tick off at 384 sweeps (above) | the gully's step from thousands of sweeps to 388 | a tick that reaches it is short of its way | step 4 |
+| Break it off at 256 or less | a third more | ordinary ground reaches it: 361 sweeps on strewn ground | not kept |
+| Bound a long replay by its steps, 64 of them | nothing | the gully is past 3 ms after 14 | not kept: bounded by its work |
 | In the look, ask only the cells the slide newly enters | slower than the whole box: three walks of the cells for one | | not kept |
 | Try no shorter part where the very facet the leg met refused one | at most 3 of a replay's sweeps, no time | one more way to end a climb | not kept |
 | Keep the last four places asked and not only the last | at most 4 of a replay's sweeps; the time within the noise in two runs | an array in the walker | not kept |
@@ -538,15 +566,28 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 3b | the sweeps of a step over the bench's samples on the rough patch, at p99 and on average, each cap about halfway to what one saving taken out gives | the look taken out; the raised feet serving one part each |
 | 4a | a ledge of cubes hung from that roof, over the crease the fall goes down: bodies of 1.35 m (25 mm to spare) and 1.37 m (5 mm) pass, one of 1.40 m (25 mm too tall) does not | a gap refused by the lifted head, with no question in doubt |
 | 4a | the same crease with a second face that leans alike and stands higher, with room under it and without | a face forgiven for how it leans |
-| 4a | falls of 1 m at once and in eight parts, down a plane, in a crease and off a slope's end into the air, come within 1/64 m of each other, the grain a fall begins with (chosen knowing the trial's 1.3 mm) | the rest of a fall dropped where it leaves its faces |
+| 4a | falls of 1 m at once and in eight parts, down planes, in creases and off a slope's end into the air, come within 4 mm of each other. The trial had 1.3 mm at the most, the fault has 16 to 109 | the rest of a fall dropped where it leaves its faces |
+| 4a | the same on the rough patch, 3,200 random falls: at least 2,400 come within 1 cm. The trial had 2,930, the fault has 1,807 | the same |
+| 4a | a fall of 3 m off a slope's end onto a second slope with a block on it: it comes past the block, over 2 m down. The trial had 2.69 m, the fault has 1.1 | the same |
 | 4a | a body left alone under low roofs, on the salts of seeds 71 and 73: each tick it is borne, or sinks as far as section 2 says | the same |
-| 4a | the most sweeps of a tick that falls into dug holes on steep ground, capped at twice what the trial had | the question whether a body is borne not ended once it is answered |
+| 4a | the slots of section 2 at 54.7°, faces up to 89.96°, with a roof and without: grounded in no tick, and down by over 9,000 units a tick where there is room. The same at 49°: grounded | work that ran out read as footing: grounded in 38 to 40 of 40 ticks |
+| 4a | three places on edges of the strewn patch where the question runs out of pieces and the way it got is gentle: grounded | work that ran out never read as footing: grounded in none |
+| 4a | bodies of 0.1 m and up on diagonal creases under a roof that comes down, across a chunk's border: no box asked of is turned inside out, and the feet go up by at most 1,024 units more than the head | the lift and the drop bounded apart: 5 boxes of 3,744 runs inside out; the lift not held after rounding: 1,139 units |
+| 4a | the question asked by a body pressed on the rough patch, at a named place: at most 32 sweeps. The trial had 23, the fault has 41 | the question not ended once it has sunk too far |
+| 4a | the question asked in the slot of 89.96°: at most 120 sweeps a tick. The trial had 39, the fault has 379 | the question not ended after its eight pieces |
+| 4a | a fall onto a level edge of the strewn patch, at a named place, with no cap: at most 70 sweeps. The trial had 25, the fault has 191 | the fall not ended by pieces that get nowhere |
+| 4a | the fall in the slot of 89.96°: at most 900 sweeps a tick. The trial had 426, the fault has 2,157 | the fall not ended by the cap |
 | 4b | one block, two blocks, in twelve heights over the ground, four sides, both patches, player and all mobs; success is standing on that cube. The blocks A and B of section 3 are written out as held | a step by height |
-| 4b | no step goes from the ground or below onto a second block, over every run of the tables. A slope's lift that ends on one is told apart, and rises no more than 1/16 m | the levels taken from the voxel the sweep met |
+| 4b | no step goes from the ground or below onto a second block, over every run of the tables, by levels that the test works out from the marks and the field. A slope's lift that ends on one is told apart, and rises no more than 1/16 m | the levels taken from the voxel the sweep met |
+| 4b | a sill one up and two up, and one under too low a roof; stairs of blocks with treads of one and two voxels; one block beside two; a rim that is part ground and part block, met on either side; out of a pit of one and of two | the lowest of the floor ahead taken, or the highest of the floor under the body |
+| 4b | out of a hole one deep onto a rim that is a gentle crease of two steep faces, its line up by 0, 0.1 and 0.5: stepped, and stands | what bears the body read off the one face |
 | 4b | untouched ground asks no level and makes no sweep for a step up | the mark of the cells near not asked |
 | 4b | a body of 0.8 m gets onto one block | the whole body's share of the lift left out |
-| 4c | a tick that reaches the cap keeps its speed and its parts, ends clear and borne or falling as any other, and the next ticks bring it where the uncapped walk comes | the way that is left taken for stopped |
-| 4c | the tables, the pairs and the patches' samples come out alike with the cap and without | a cap of 128 |
+| 4c | a tick that reaches the cap keeps its speed and its parts, and ends clear and borne or falling as any other | the way that is left taken for stopped |
+| 4c | up the gully to a wall across it, with an opening beside the wall: out by it, with the cap | the count kept from one tick to the next |
+| 4c | walks on the patches, untouched and strewn, once with the cap and once without: place, speed, footing and the jump's answer are the same in every tick, and no tick reaches 384. The trial had 361 | a cap of 256; a look not counted |
+| 4c | the sweeps of a tick by the step's own counter are those the test's watch counts, over every walk | a look not counted |
+| 4b | the bench's replay adds up its steps' sweeps and stops at the first sum over 4,600: none is over 5,217, with 4c the gully's too | the sum begun anew at each step |
 | 4b | ground 0.65 m over a layer: holes one and two deep, one filled again by half, a floor partly blocks | dug marks counted without asking the field |
 | 4b | a slab one voxel up; a block on the side of steep ground | cubes counted instead of voxels |
 | 4b | a kind with a low `step_height` at one cube | the count given to every kind |

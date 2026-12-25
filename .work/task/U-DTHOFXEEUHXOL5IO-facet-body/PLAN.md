@@ -243,8 +243,8 @@ On strewn rough ground both are past the stop with nothing standing in. The 30 a
 - *There is no second margin.* Over either, the task stops and the owner is asked again.
 
 *What has to be shown beside these two, and stops as they do:*
-- *A long replay under 3 ms.* Twelve is a sample. The base content lets an input lead by 15 ticks, silence of the server adds to that, and the ring takes 512. At a step's p99 on strewn rough ground, 3 ms are some 83 steps, not three seconds. By the count a replay of the most that content allows is several times over, so a replay gets a longest length, 64 steps, past which the client shows the server's word (DESIGN.md, section 8). Step 4's run times that one.
-- *The gully's cap.* It keeps a step under 50 µs there and not 30. At 0.575 µs a sweep, the dearest of this run's by the rule of step 3, that is some 87 sweeps, and ordinary ground goes to 220. By that rule the cap is then the smallest that ordinary ground does not reach, 256 (DESIGN.md, section 8), so a step in the gully stays dearer than 50. In the run as it is, 256 hunters in the gully take 80 ms, and with the cap some 32 by the count: four of the tick's budgets still.
+- *A long replay under 3 ms.* Twelve is a sample. The base content lets an input lead by 15 ticks, silence of the server adds to that, and the ring takes 512. At a step's p99 on strewn rough ground, 3 ms are some 83 steps, not three seconds. By the count a replay of the most that content allows is several times over, so a replay past 4,600 sweeps is given up as a whole and the client shows the server's word (DESIGN.md, section 8). Step 4's runs time replays that come close to it.
+- *The gully's cap.* It was to keep a step under 50 µs there and not 30. At 0.575 µs a sweep, the dearest of this run's by the rule of step 3, that is some 87 sweeps, and ordinary ground goes to 361. By that rule the cap is then the smallest that ordinary ground does not reach, 384 (DESIGN.md, section 8), so a step in the gully stays dearer than 50. In the run as it is, 256 hunters in the gully take 80 ms, and with the cap some 44 by the count: five of the tick's budgets still. That stays open for slice/faceted-ground's measuring.
 - *The whole on one machine,* before any of this comes to main (slice/faceted-ground): the siege (5.06 ms today, some 6.2 with the hunters' 0.88 and eight players' 0.27 added), the pursuit beside edits (5.57, some 6.7), and a client that plays on the machine that hosts eight. The sums foretell no p99.
 
 *A replay only where the server disagrees* would take most replays away and leave the dearest as it is. It belongs to the callers and not to this task (slice/faceted-ground).
@@ -255,31 +255,32 @@ On strewn rough ground both are past the stop with nothing standing in. The 30 a
 
 ## 4. The step that counts
 
-DESIGN.md's section 2 for a fall's way, section 3 for the step up, section 8 for the cap and the long replay. A throwaway trial has run all of it (`/opt/coding/share/mork/facet-body/step4-trial.diff`). The code is written anew from the design, with its tests. The small steps come in this order, each one or two commits, and each test is seen red on its fault.
+DESIGN.md's section 2 for a fall's way, section 3 for the step up, section 8 for the cap and the long replay. A throwaway trial has run all of it but the replay's bound in play (`/opt/coding/share/mork/facet-body/step4-trial-2.diff`, the tables' tool in `step4-trial-tables.rs` beside it). The code is written anew from the design, with its tests. The small steps come in this order, each one or two commits, and each test is seen red on its fault.
 
 **4a. A fall in pieces.** It comes first, as it stands alone and closes criterion 1 for falls.
-- *Builds:* the fall's turn in short pieces of the whole body, the question in doubt, the rest that falls straight, the two bounds on its cost.
-- *Tests:* section 12's marked 4a, and seeds 71 and 73 at 300 times. `a_turn_given_up_costs_no_way_sideways` asks for what no longer happens: its body now stands after a centimetre. It gets a new case or goes.
-- *Stops it:* a constructed case not met; a body that neither stands nor sinks as section 2 says; a p99 on a patch over 80 sweeps for a step or 880 for a replay, with nothing standing in. The trial had 75 and 857.
+- *Builds:* the fall's turn in short pieces of the whole body, the question in doubt, the rest that falls straight, the three bounds on its cost. The counter comes with it, and the cap where it ends a fall.
+- *Tests:* section 12's marked 4a, and seeds 71 and 73 at 300 times. Two tests that are there ask for what no longer happens. `a_turn_given_up_costs_no_way_sideways`: its body now stands after a centimetre, so it gets a new case or goes. `a_fall_slides_a_low_body_as_it_slides_a_tall_one`: a body of 0.11 m takes shorter pieces, so it is held to 32 units and not to the same place. The trial had some five.
+- *Stops it:* a constructed case not met; a body that neither stands nor sinks as section 2 says; a p99 on a patch over 80 sweeps for a step or 880 for a replay, with nothing standing in. The trial had 76 and 861.
 
-**4b. The step up.** First what a cell says of its marks and its field, with the levels; then the step itself.
-- *Builds:* section 3's rule in the walk, and the bench without its stand-ins. The bench also gets replays of 15, 30 and 64 steps, which take the place of a stand-in's runs.
+**4b. The step up.** First what a cell says of its marks and its field, with the levels; then the step itself, and last the replay's bound in the bench.
+- *Builds:* section 3's rule in the walk, and the bench without its stand-ins. Their runs give way to long replays, which go on until their sweeps pass 4,600 and stop there.
 - *Tests:* section 12's marked 4b, with the tables. Two of `reach_tests` jump at a cube that is now stepped onto and need a higher one: `a_jump_is_asked_from_each_layer_up_to_its_apex` and `a_state_on_the_ground_brings_no_rise_to_read_past_its_room_with`.
 - *Proves or changes:* criterion 2, for the player and for each mob's box and speed.
 - *Records:* of every miss the face the block was placed against, the filled middles of its column, what bore the body, the slopes there, what refused the step and its last ticks; how many fixtures could not be made; every slope's lift that ends on a second block.
 - *Passes:* on land under 28 degrees at least 99 % of single blocks stood on, on each patch, and no step from the ground onto a second block. Each miss is listed.
 - *Stops it:* a single block on gentle ground that holds a body with no facet past the limit in the way, other than the two DESIGN.md names; a step onto a second block; a read past the reach.
 
-**Then the run on the reference machine, before anything further.** This is the first commit with the counted step whole. It is held to 1.3 ms, 500 µs and 50 µs with nothing standing in. Over one of them step 4 stops and the owner is asked again. Foretold are some 36 µs a step, 370 a replay and 0.92 ms for the hunters. A step over 40 µs or a replay over 410 disproves that and is explained before 4c, though it stops nothing by itself. The replay of 64 steps is held to 3 ms at p99.
+**Then the run on the reference machine, before anything further.** This is the first commit with the counted step whole. It is held to 1.3 ms, 500 µs and 50 µs with nothing standing in. Over one of them step 4 stops and the owner is asked again. Foretold are some 37 µs a step, 381 a replay and 0.93 ms for the hunters. A step over 41 µs or a replay over 420 disproves that and is explained before 4c, though it stops nothing by itself. The trial's own forecast is disproved already, by the dearest price of a sweep (DESIGN.md, section 8), so this run is what decides. The long replays of the four patches are held to 3 ms at p99.
 
-**4c. The gully's cap,** at 256 sweeps a tick.
-- *Tests:* section 12's marked 4c. The bench's gully is counted and timed again.
-- *Stops it:* a line of the tables or of the pairs that comes out otherwise with the cap; a tick of the bench's patches that reaches it. Then the parent weighs a higher one.
+**4c. The cap on a tick's walk,** at 384 sweeps.
+- *Tests:* section 12's marked 4c. `a_leg_that_ran_out_of_parts_is_nothing_to_jump_over` lifts the cap, which comes before its 64 parts. The bench's gully is counted and timed again, its long replays too, and those are held to 3 ms at p99.
+- *Stops it:* a walk on the patches, untouched or strewn, that parts from the same walk without the cap; one over dug holes that parts and does not get on. Then the parent weighs a higher one.
 
 **4d. The six fresh seeds and the long runs.** The pairs on 37, 41, 43, 53, 59 and 61, once. All facet tests at 300 times. The records in STATE.md, and what the owner is to feel.
+- *First:* the pairs ask what stands beside a stop where the body ends, and a zombie that jumps against a bank ends in the air. So they ask it of the last steep facet, cube or cut met on the way as well. One stop of the trial's was told as beside nothing for that: seed 7, before a facet of 60 degrees.
 - *Stops it:* a body held fast; a stop for good beside neither a cube, a cut nor a facet past the limit.
 
-**The two blocks that hold a body go to the owner now,** with DESIGN.md's drawing (section 3). 4a waits for nothing. 4b waits for the answer only in the line that says what a hanging cube counts as.
+**Whether a block that hangs in the air counts as one goes to the owner now,** with DESIGN.md's drawing (section 3). 4a waits for nothing. 4b waits for the answer only in the line that says what a hanging cube counts as.
 
 ## 5. The questions beside the step, ladders and flight
 
