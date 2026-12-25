@@ -36,7 +36,9 @@
 //! who stands beyond the wall and aside, and neither turns back from the door.
 //!
 //! The crowd (`crowd`) is what a pack of eight cannot show, since each of eight reads all the others: thirty-two
-//! straight hunters round one standing player in the open, held to the pack's share for every pair.
+//! straight hunters round one standing player in the open, held to the pack's share for every pair; and then to come
+//! to rest, as a pack of eight does, so that none of them is seen to walk on the spot.
+use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -747,6 +749,89 @@ const RING_M: f32 = 6.0;
 const GRADED_S: u64 = 10;
 /// What two of a pile stand within.
 const PILE_M: f32 = 0.25;
+/// How long after its arrival deadline a crowd has to come to rest, and how long it is watched from then.
+const SETTLE_S: u64 = 5;
+const WATCHED_S: u64 = 10;
+/// The ticks about a tick that a member's place is held against: half a second.
+const ABOUT_TICKS: usize = 15;
+
+/// Where a member stood, across, from where the player does, and how fast it went, at the end of a tick.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Told {
+    at: [f32; 2],
+    velocity: [f32; 2],
+}
+
+impl Told {
+    fn speed(&self) -> f32 {
+        self.velocity[0].hypot(self.velocity[1])
+    }
+}
+
+/// What the members were told over the ticks a crowd is watched at rest.
+#[derive(Debug, PartialEq)]
+struct Watched(Vec<[Told; CROWD]>);
+
+impl Watched {
+    /// The largest share of its ticks any member went faster than `most_mps`, and the member.
+    fn most_restless(&self, most_mps: f32) -> (f32, usize) {
+        (0..CROWD)
+            .map(|member| (self.share(self.0.iter().filter(|tick| tick[member].speed() > most_mps).count()), member))
+            .fold((0.0, 0), |most, one| if one.0 > most.0 { one } else { most })
+    }
+
+    fn share(&self, ticks: usize) -> f32 {
+        f32::from(u16::try_from(ticks).expect("a few ticks")) / f32::from(u16::try_from(self.0.len()).expect("a few"))
+    }
+
+    /// The mean member's speed; the mean and the worst member's share of ticks it turned back on itself, going faster
+    /// than a walk that shows both before and after; and the mean distance of a member from the mean of its own places
+    /// over `ABOUT_TICKS`, in metres.
+    fn motion(&self, shows_mps: f32) -> (f32, f32, f32, f32) {
+        let members = f32::from(u8::try_from(CROWD).expect("a few"));
+        let speed = self.0.iter().flatten().map(Told::speed).sum::<f32>()
+            / members
+            / f32::from(u16::try_from(self.0.len()).expect("a few"));
+        let back: [f32; CROWD] = std::array::from_fn(|member| {
+            let turned = |pair: &&[[Told; CROWD]]| {
+                let (was, is) = (pair[0][member], pair[1][member]);
+                was.speed() > shows_mps
+                    && is.speed() > shows_mps
+                    && was.velocity[0] * is.velocity[0] + was.velocity[1] * is.velocity[1] < 0.0
+            };
+            self.share(self.0.windows(2).filter(turned).count())
+        });
+        let off: f32 = self
+            .0
+            .windows(ABOUT_TICKS)
+            .map(|about| {
+                (0..CROWD)
+                    .map(|member| {
+                        let count = f32::from(u8::try_from(ABOUT_TICKS).expect("a few"));
+                        let mean =
+                            [0, 1].map(|axis| about.iter().map(|tick| tick[member].at[axis]).sum::<f32>() / count);
+                        let here = about[ABOUT_TICKS / 2][member].at;
+                        (here[0] - mean[0]).hypot(here[1] - mean[1])
+                    })
+                    .sum::<f32>()
+                    / members
+            })
+            .sum();
+        let off = off / f32::from(u16::try_from(self.0.len() + 1 - ABOUT_TICKS).expect("a few"));
+        (speed, back.iter().sum::<f32>() / members, back.iter().copied().fold(0.0, f32::max), off)
+    }
+}
+
+/// The speed from which a zombie's walk shows fully: the `idleBlendSpeed` of its walk clip, in the pinned
+/// skelly-assets.
+fn idle_blend_speed() -> f32 {
+    let clips = mork_test_support::assets::unpacked(STAMP_FILE).join("skelly.bestiary/actors/shambler.clips.json");
+    let clips: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(clips).expect("the zombie's clips")).expect("they are JSON");
+    #[allow(clippy::cast_possible_truncation)] // a walking speed
+    let speed = clips["standing"]["walk"]["idleBlendSpeed"].as_f64().expect("its walk has an idle blend speed") as f32;
+    speed
+}
 
 /// What a crowd came to, over its graded ticks.
 #[derive(Debug, PartialEq)]
@@ -758,12 +843,15 @@ struct Crowding {
     most_reads: u64,
     /// The members that had not come to the player by the deadline.
     late: Vec<usize>,
+    /// The ticks from `SETTLE_S` after the deadline, for `WATCHED_S`.
+    watched: Watched,
 }
 
 /// `CROWD` straight hunters round one player who stands. Each is to arrive by the tick a pack's course would bound one
 /// of them to: 1.5 × L / `walk_speed` + 2 s, L the ring's radius less the reach. To arrive is to have been within the
 /// reach of the player, plus a tolerance: the radius of a disc with the area the crowd takes at its minimum in the
-/// closest packing. All of it is fixed by where they start, and they are graded from that tick for `GRADED_S`.
+/// closest packing. All of it is fixed by where they start, and they are graded from that tick for `GRADED_S`, and
+/// watched at rest for `WATCHED_S` from `SETTLE_S` after it.
 fn crowd() -> Crowding {
     let mut arena = Arena::open_with(|options| {
         // The set's players and the crowd.
@@ -798,9 +886,13 @@ fn crowd() -> Crowding {
     let disc_m = (count * 3.0_f32.sqrt() / 2.0 * minimum_m * minimum_m / std::f32::consts::PI).sqrt();
     let near_m = habitus.reach + disc_m;
     let mut arrived = [false; CROWD];
-    let mut outcome = Crowding { pairs: Pairs::default(), pile: 0, most_reads: 0, late: Vec::new() };
+    let mut outcome =
+        Crowding { pairs: Pairs::default(), pile: 0, most_reads: 0, late: Vec::new(), watched: Watched(Vec::new()) };
     let mut reads = arena.stats().spacing.candidates;
-    for tick in 1..=deadline + GRADED_S * u64::from(tick_hz) {
+    let graded = deadline..=deadline + GRADED_S * u64::from(tick_hz);
+    let settled = deadline + SETTLE_S * u64::from(tick_hz);
+    let middle = arena.standing_at(0.0, 0.0).position;
+    for tick in 1..=settled + WATCHED_S * u64::from(tick_hz) {
         arena.step_tick();
         let now = arena.stats().spacing.candidates;
         if tick <= deadline {
@@ -810,7 +902,14 @@ fn crowd() -> Crowding {
                 arrived[member] |= distance(&here, &prey) <= near_m;
             }
         }
-        if tick >= deadline {
+        if tick > settled {
+            outcome.watched.0.push(std::array::from_fn(|member| {
+                let state = arena.sim.actors.get(mobs[member]).expect("mob").state;
+                let [east, _, south] = middle.to(&state.position);
+                Told { at: [east, south], velocity: [state.velocity[0], state.velocity[2]] }
+            }));
+        }
+        if graded.contains(&tick) {
             outcome.most_reads = outcome.most_reads.max(now - reads);
             let places: Vec<_> =
                 mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
@@ -830,7 +929,7 @@ fn crowd() -> Crowding {
 }
 
 #[test]
-fn a_crowd_of_thirty_two_round_a_standing_player_keeps_the_packs_spacing() {
+fn a_crowd_of_thirty_two_round_a_standing_player_keeps_the_packs_spacing_and_comes_to_rest() {
     let outcome = crowd();
     let (share, pair) = outcome.pairs.worst();
     let over = Pairs::<CROWD>::pairs().filter(|&pair| outcome.pairs.share(pair) > MOST_CLOSE).count();
@@ -841,7 +940,22 @@ fn a_crowd_of_thirty_two_round_a_standing_player_keeps_the_packs_spacing() {
         outcome.pile,
         outcome.most_reads
     );
+    // A walk a tenth as fast as the one that shows fully shows by a tenth.
+    let shows_mps = idle_blend_speed();
+    let (restless, member) = outcome.watched.most_restless(shows_mps / 10.0);
+    let (speed, back, worst_back, off) = outcome.watched.motion(shows_mps);
+    println!(
+        "crowd at rest: member {member} told over {:.3} m/s on {restless:.3} of its ticks (at most {MOST_CLOSE}); mean \
+         speed {speed:.3} m/s; turning back on {back:.3} of ticks, the worst member {worst_back:.3}; {:.2} cm from its \
+         own mean place over {ABOUT_TICKS} ticks",
+        shows_mps / 10.0,
+        off * 100.0
+    );
     assert!(outcome.late.is_empty(), "the members {:?} had not arrived", outcome.late);
     assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its ticks");
+    assert!(
+        restless <= MOST_CLOSE,
+        "member {member} went faster than a tenth of its walk's blend speed on {restless:.3} of its ticks"
+    );
     assert_eq!(crowd(), outcome, "the same ticks and places on a second run");
 }
