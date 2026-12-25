@@ -3,13 +3,13 @@
 //! where any loaded kind is spaced. Each tick the spaced hunters' places are bucketed into a fixed table by the grid
 //! cell they stand in, and each is pushed away from those within its kind's distance, read from its own bucket
 //! first and then its neighbours', in a fixed order, and at most the kind's candidates in all: a pack in one bucket
-//! costs pursuers × candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
-//! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
-//! through one another and players are not pushed. At a passage one lane wide the push is left out (`moved`): a
-//! pursuer bound for such a passage and pushed by the pack goes by its wish alone where it has a route there, and
-//! else by what `door` gives at it, for two pursuers pressing into one lane would otherwise hold each other at its
-//! mouth; its push is still read, and counted as spared. Nothing here allocates after `SpacingTable::of`
-//! (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
+//! costs pursuers × candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one
+//! `MoveInput`, in its facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft:
+//! actors still pass through one another and players are not pushed. At a passage one lane wide the push is left out
+//! (`moved`): a pursuer bound for such a passage and pushed by the pack goes by its wish alone where it has a route
+//! there, and else by what `door` gives at it, for two pursuers pressing into one lane would otherwise hold each
+//! other at its mouth; its push is still read, and counted as spared. Nothing here allocates after
+//! `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, SpacingContent};
