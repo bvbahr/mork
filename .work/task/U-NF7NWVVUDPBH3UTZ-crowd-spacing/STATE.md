@@ -10,6 +10,8 @@ success_criteria:
   - What a hunter reads stays bounded by content, and the pursuit of 256 keeps its tick p99 within 8 ms on the reference machine.
   - The pack's courses, the door's 8 s for the last of eight among them, still pass.
   - The pursuit of 256 is dumped before and after on the same commit but for this change, and the share of hunters with another within 0.25 m and the largest pile are recorded for each site.
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # task/crowd-spacing
@@ -28,9 +30,11 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this, so the owner's question on it waits for this change.
 
 ## Next
+Hold: The owner says whether a horde keeps apart well enough while they walk: `crowd-on-the-move`, drive-calls/2026-12-25-crowd-play/crowd-play.ask.json on the shelf. The rule merges after task/straight-walk either way.
+
 The one fix round is spent, and the verification (shelf, briefs/crowd-spacing-fixes-review-result.md) leaves a medium open in the walking course: a hunter that stalls outside the crowd counts as arrived once the player walks up to it. So the work is split. The rule lands with the standing course alone (d751a2eac, pushed, gates passed). The walking course waits on the branch task/crowd-walking (10885dc45), and becomes a piece of its own, with its own review, once the owner has judged the walking crowd: it must see arrival at a place the player's walk does not bring nearer, and hold at every start it claims. This unit stays open until then.
 
-The walking half holds at three starts of five, so whether it is good enough is the owner's to say: they play the crowd since 2026-12-25 (:7792), with the figures beside it, and the same crowd at twice the push (:7794, `separation_weight` 8 in place of 4), which changes how a zombie moves. A throwaway run gives the figures of both, and says whether the pack's courses hold at 6 and 8. It merges after the straight walk.
+Whether the walking half is good enough is the owner's to say, on the sheet where they play the horde with task/crowd-at-rest's rule: drive-calls/2026-12-25-crowd-play/crowd-play.ask.json, `crowd-on-the-move`. `good-enough` sets the walking course's limit at a quarter of the ticks and mends the course; `keep-apart-more` leaves the tenth and asks for a better rule, in a piece of its own. In 40 walks with that rule the worst pair is over the tenth in 14, at most 0.19, never more than two pairs of a walk (briefs/crowd-at-rest-eval40.txt on the shelf). Twice the push (`separation_weight` 8) keeps them apart but fails a pack beside a door. The rule itself merges after the straight walk either way.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -10,6 +10,8 @@ success_criteria:
   - 'A mob beyond the players'' 16 m reach moves instead of freezing, and its promotion to the full tier passes the support and clearance checks against held blocks: a module test covers a top over a cave, a non-solid opaque top and a gap too low for zombie_1, and the scenario counts promotions moved or held back'
   - Tiers and staggering follow tick, id and position only and replay identically on the same build
   - With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # slice/tiers
@@ -32,6 +34,8 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
+Hold: The owner plays the pack at a door: `door-step-look` and `last-one-at-the-wall`, drive-calls/2026-12-25-door-play/door-play.ask.json on the shelf. Every merge in the horde follows it.
+
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
 1. task/straight-walk 9a3ffd6a4, DESIGN-straight.md's step 3, the horde's zombie without routes: built and reviewed, with the owner's step to a door (section 4). It waits for the owner to play it and answer drive-calls/2026-12-25-door-play/door-play.ask.json. Their first answer (2026-12-25) was that the demo showed nothing: a pit lay before that door. So it is played, together with task/crowd-spacing (U-NF7NWVVUDPBH3UTZ), built on top, in a place laid for it: level, a wall of 1 m to see over, a door in it, eight zombies behind.
    - `door-step-look`: `looks-right` merges it, `change-something` mends it first, `creep-after-all` takes the step out and puts the limit at 10 s.

@@ -10,6 +10,8 @@ success_criteria:
   - 'The spacing the owner adopted still holds: the standing crowd''s worst pair at most 0.10, and all of the pack''s courses, the last of eight through a door within 8 s and the pack beside a door among them, pass unchanged.'
   - The pursuit of 256 has no larger piles than with task/crowd-spacing (largest 10 hunters, and each site's share within 0.25 m no more than its runs there spread), and its tick p99 stays within 8 ms on the reference machine.
   - The owner stands in the horde and sees it stand still.
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # task/crowd-at-rest
@@ -27,7 +29,9 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-The mend for hunters stuck in a pocket of walls is built (efdf7cbbe, pushed) and reviewed. What is left: the pursuit of 256 on it, on the reference machine for its time and here for its piles, then the owner's look at a horde that stands round them. It merges after task/straight-walk and task/crowd-spacing.
+Hold: The owner stands in the horde and says whether it stands still as they want: `crowd-look`, drive-calls/2026-12-25-crowd-play/crowd-play.ask.json on the shelf.
+
+Everything else is done: built (efdf7cbbe, pushed), reviewed and measured. `looks-right` lets it merge, after task/straight-walk and with or after task/crowd-spacing; `too-still` does too, and asks for idle movement of the figure as work of its own; `change-something` mends it first. The build host runs it at :7792 and task/crowd-spacing's rule at :7794.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -45,6 +49,10 @@ The mend for hunters stuck in a pocket of walls is built (efdf7cbbe, pushed) and
 - The prototype at the 40 starts: standing, no hunter restless (the worst on 0.007 of its ticks) and no pair too near; walking, the worst pair's share +0.002 ± 0.007 and the pairs over 0.10 fewer by 0.1 ± 0.1. The new pocket course is red on 03509b8f2 (29 pair-seconds in each of its two pockets) and green on the old rule and the mended one.
 - The build of the mend, efdf7cbbe: the 40 starts, standing and walking, give the prototype's 80 rows digit for digit. Of the course's two pockets one tells the rules apart: a pair together for all of its 6 s before, 0.2 s at the longest after; the other is green on both. A mob in a slot used again no longer starts from the last one's move. Check, analysis and the suite pass (2,328 Rust tests).
 - Its review ended in MERGE (briefs/crowd-at-rest-walls-review-result.md and -verify-result.md). It had one finding at medium, withdrawn: on open ground, holding each axis can turn a hunter outside what lies between its wish and its push. So does task/crowd-spacing's rule, and more: over 20,000 drawn cases by more than 10 degrees in 12.8 %, with the mend in 8 to 11 % (briefs/crowd-at-rest-turns.txt).
+
+- The pursuit of 256 at efdf7cbbe on the reference machine: tick p99 4.35 ms of 8, no missed tick. Its one failed check is again the count of hunters the new walls stop, 22 where it wants 32, on the owner's walls sheet.
+- Its piles, three runs here with every place dumped, held to the bounds set for the prototype. Largest pile 8 in each (at most 10). A site's share within 0.25 m, the mean of the three and the old rule's range: 4.2 % in 5.8 to 11.1, 26.9 % in 30.8 to 35.1, 6.7 % in 9.6 to 12.9, 8.0 % in 4.4 to 10.6, so none over. One pair stayed together for 3.13 s, 3 pair-seconds in all three runs where the bound wished for none; the old rule had one of 6 in five runs, and 03509b8f2 171, 90 and 62. So criterion 3 holds, and the pockets are gone.
+- In the place laid for the owner's look, 48 round a player who stands, runs five metres and stands again, twice: with the rule all have settled within 18 s each time, and with task/crowd-spacing's 47 or 48 are restless after 20 s (briefs/crowd-play-stands-new.txt and -before.txt on the shelf).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -12,6 +12,8 @@ success_criteria:
   - With 256 zombies at walls the server's tick holds 8 ms, and the busiest player's download 500 kbit/s, both on the reference machine at the performance setting
   - Broken blocks survive a restart, and no edit is lost
   - The same inputs give the same damage and the same breaks
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # slice/bashing
@@ -31,6 +33,8 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - Block damage comes here from survival-loop.
 
 ## Next
+Hold: Its steps are built and merge after task/straight-walk, which waits on the owner's door sheet (slice/tiers); `crack-look`, drive-calls/2026-12-24-cracks/cracks.ask.json on the shelf, decides how strong the cracks look.
+
 - **Step 2** (task/bash-zombies ff2e5e7a, never pushed) is built, reviewed and verified, and waits to merge after the straight walk (slice/tiers), which gets the owner's answers on doors first.
 - **Step 3** (task/bash-swings 47858199, stacked on it, never pushed) is built and reviewed, has passed its runs on the reference machine, and waits to merge after step 2. The merge also brings D-N6QU5CUSP5XM562R (its ref becomes `core/src/protocol.rs#LastDeed`), D-WVI7RZ4E2DOVIKAN and D-PLHL4VJV6T22U665 up to date.
 - **Step 4** (task/bash-above f0135758, stacked on step 3, never pushed) is built and reviewed, and waits to merge after step 3.
