@@ -10,4 +10,4 @@ slope	3840	-9088	0	a wooded slope of 18 degrees rising ahead: what hides whom, l
 gullies	-1792	-10112	0	gullies country at 11 to 13 degrees of relief: compare hills, crags and mountains.
 crags	-3584	-8704	0	crags country at 11 to 13 degrees of relief: rocks where it is steep.
 mountains	-5888	-5888	0	mountain country at 11 to 13 degrees of relief: thinner wood, many rocks.
-hills-country-2816	2944	0	hills country at 11 to 13 degrees of relief, to set beside gullies, crags and mountains.
+hills-country	-2816	2944	0	hills country at 11 to 13 degrees of relief, to set beside gullies, crags and mountains.
