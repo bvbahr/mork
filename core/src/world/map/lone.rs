@@ -211,11 +211,18 @@ impl List {
             dx.abs() > keep || dz.abs() > keep || dx * dx + dz * dz > keep * keep
         });
         off_places
-            && self.roads[..self.road_count].iter().all(|road| {
+            && self.roads[..self.road_count].iter().enumerate().all(|(idx, road)| {
                 if COUNT {
                     counts.lone_clear_roads += 1;
                 }
-                !road.in_aabb(spot)
+                let in_box = road.in_aabb(spot);
+                #[cfg(any(test, feature = "test-hooks"))]
+                if COUNT && in_box {
+                    super::tunnel::record_lone_near(idx, spot);
+                }
+                #[cfg(not(any(test, feature = "test-hooks")))]
+                let _ = idx;
+                !in_box
                     || road.near(spot).is_none_or(|near| {
                         let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
                         let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
@@ -262,7 +269,19 @@ impl List {
     ) -> i64 {
         let [x, z] = [0, 1].map(|i| self.square[i] * SQUARE + spot[i]);
         let [f, g] = [x, z].map(|at| at.rem_euclid(NODE));
-        let mut node = |dx: i64, dz: i64| self.foot_with(noise, map, seed, x - f + dx * NODE, z - g + dz * NODE).ground;
+        let mut node = |dx: i64, dz: i64| {
+            let (nx, nz) = (x - f + dx * NODE, z - g + dz * NODE);
+            #[cfg(any(test, feature = "test-hooks"))]
+            if COUNT {
+                let node_spot = [(nx - self.square[0] * SQUARE) * Q, (nz - self.square[1] * SQUARE) * Q];
+                for (idx, road) in self.roads[..self.road_count].iter().enumerate() {
+                    if road.in_aabb(node_spot) {
+                        super::tunnel::record_lone_near(idx, node_spot);
+                    }
+                }
+            }
+            self.foot_with(noise, map, seed, nx, nz).ground
+        };
         let (a, c) = (node(0, 0), node(1, 1));
         let (b, first, second) = if f >= g { (node(1, 0), f, g) } else { (node(0, 1), g, f) };
         if COUNT {

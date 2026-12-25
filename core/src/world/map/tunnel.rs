@@ -112,6 +112,25 @@ impl NearLink {
         (across - SIDE_LANES * LANE * Q).max(-along).max(along - len).max(slant)
     }
 
+    /// Whether both ends of this link lie within three squares of `square`, the point's own square.
+    #[inline]
+    pub(super) fn ends_near(&self, square: Square) -> bool {
+        let near = |end: [i32; 2], axis: [i16; 2]| {
+            (0..2).all(|i| {
+                let end = i64::from(end[i]) + i64::from(axis[i]);
+                (end.div_euclid(SQUARE) - square[i]).abs() <= 3
+            })
+        };
+        near(self.at, [0; 2]) && near(self.at, self.axis)
+    }
+
+    /// Full per-link clearance check of `Tunnels::free_mode`: returns `true` when either end lies past
+    /// three squares of `square`, or `off(point) >= limit`. Shared with the `link_tests` make-up.
+    #[inline]
+    pub(super) fn check_clear(&self, square: Square, point: [i64; 2], limit: i64) -> bool {
+        !self.ends_near(square) || self.off_at_least(point, limit)
+    }
+
     /// Bit-exact predicate `self.off(point) >= limit` for `limit > 0`, short-circuiting on the
     /// along-axis and across-axis box checks before any division, and evaluating the end-taper slant
     /// without division (`num / d >= limit <=> num >= limit * d` for `d > 0, limit > 0`).
@@ -618,12 +637,6 @@ impl Tunnels {
             self.build_stage_mask::<COUNT>(road, stage, &mut survey.asked.counts);
         }
         let square = point.map(|at| at.div_euclid(SQUARE * Q));
-        let near = |end: [i32; 2], axis: [i16; 2]| {
-            (0..2).all(|i| {
-                let end = i64::from(end[i]) + i64::from(axis[i]);
-                (end.div_euclid(SQUARE) - square[i]).abs() <= 3
-            })
-        };
         let counts = &mut survey.asked.counts;
         if COUNT {
             counts.free_calls += 1;
@@ -635,15 +648,17 @@ impl Tunnels {
                 let bit = bits.trailing_zeros() as usize;
                 bits &= bits - 1;
                 let link = &self.links[base + bit];
-                if !(near(link.at, [0; 2]) && near(link.at, link.axis)) {
-                    continue;
-                }
                 if COUNT {
+                    if !link.ends_near(square) {
+                        continue;
+                    }
                     counts.link_tests += 1;
                     #[cfg(any(test, feature = "test-hooks"))]
                     record_link_call(*link, point);
-                }
-                if !link.off_at_least(point, CLEAR * Q) {
+                    if !link.off_at_least(point, CLEAR * Q) {
+                        return false;
+                    }
+                } else if !link.check_clear(square, point, CLEAR * Q) {
                     return false;
                 }
             }
@@ -964,6 +979,10 @@ pub(super) struct CallCapture {
     pub mouth_calls: Vec<(LinkRoad, Box<[i32; HELD]>, i64, u32)>,
     pub link_calls: Vec<(NearLink, [i32; 2])>,
     pub cover_calls: Vec<(usize, LinkRoad, [i64; 2])>,
+    pub lone_near_calls: Vec<(u8, [i32; 2])>,
+    pub lone_natural_cutoff: Option<usize>,
+    pub lone_nat_hits: u32,
+    pub lone_pad_hits: u32,
     pub current_link: usize,
     pub want_mouths: bool,
     pub want_links: bool,
@@ -1030,6 +1049,23 @@ fn record_cover_call(road: &LinkRoad, bore: [i64; 2]) {
         {
             let link = cap.current_link;
             cap.cover_calls.push((link, *road, bore));
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) fn record_lone_near(road_idx: usize, spot: [i64; 2]) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && let Some(cutoff) = cap.lone_natural_cutoff
+        {
+            if road_idx < cutoff {
+                cap.lone_nat_hits += 1;
+                let pt = spot.map(|v| i32::try_from(v).expect("lone spot fits i32"));
+                cap.lone_near_calls.push((road_idx as u8, pt));
+            } else {
+                cap.lone_pad_hits += 1;
+            }
         }
     });
 }

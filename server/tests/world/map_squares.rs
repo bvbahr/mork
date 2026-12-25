@@ -372,7 +372,7 @@ enum WorkerReply {
     Flushed,
     Done { digest: u64, cpu: Duration },
     FlushStats { flush_delayed: usize, square_overran: usize, max_flush: Duration },
-    Profiled { phases: Box<[(TimingSlot, Duration); 10]>, whole_lays: WholeLaySplit },
+    Profiled { phases: Box<[(TimingSlot, Duration); 11]>, whole_lays: WholeLaySplit },
     Lands(Vec<Duration>),
 }
 
@@ -641,7 +641,7 @@ fn run_two_workers(
 fn print_calibration_and_profile(
     label: &str,
     prep: &WorstPrepared,
-    profile: &[(TimingSlot, Duration); 10],
+    profile: &[(TimingSlot, Duration); 11],
     whole_lays: WholeLaySplit,
 ) {
     assert!(prep.report.witnesses.all_held(), "{label}: witnesses failed: {:?}", prep.report.witnesses.failures());

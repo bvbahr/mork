@@ -5,11 +5,12 @@
 //! `MapContent::validate` and resolved through `MapContent::resolve`. No link, road, place, bore, bank or plot
 //! is constructed by hand or moved. Whole phases of real squares drive every land row to its target (staying
 //! within +10 % of total target lands), padding lone lists under 12 roads with neutral real roads of adjacent
-//! squares. Cheap non-land rows still short after whole phases (`third_places`, `window_scans`, `centre_scans`,
-//! `mouth_checks`, and `link_tests` in `STEP_3_SIMPLE`) are made up by calling the inner generator function on
-//! distinct real arguments captured during calibration, with zero growth on any other row and every result
-//! consumed via `black_box`. Rows whose inner loop cannot be isolated without restructuring the generator stay
-//! at their real-square counts and are reported with their cap and shortfall.
+//! squares and making up those padded roads' AABB-skipped `LinkRoad::near` calls from captured natural hits.
+//! Cheap non-land rows still short after whole phases (`third_places`, `window_scans`, `centre_scans`,
+//! `mouth_checks`, and `link_tests`) are made up by calling the inner generator function on distinct real
+//! arguments captured during calibration, with zero growth on any other row and every result consumed via
+//! `black_box`. Rows whose inner loop cannot be isolated without restructuring the generator stay at their
+//! real-square counts and are reported with their cap and shortfall.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
@@ -236,13 +237,12 @@ impl Targets {
     pub const STEP_3: Self = Self { kind: TableKind::Step3, counts: step_3_counts() };
     pub const STEP_3_SIMPLE: Self = Self { kind: TableKind::Step3Simple, counts: step_3_simple_counts() };
 
-    pub const NOT_IN_BATCH: [&'static str; 6] = [
+    pub const NOT_IN_BATCH: [&'static str; 5] = [
         "bends' search (Step 2: draw_bow, shift+frac, slope/bend DP guards)",
         "grade along the chord (Step 2: chord_max_grade_pm, <= 84 lands)",
         "checks of a bore's room (Step 1b: lower_bore_length + has_room_cell, <= 288 checks)",
         "choice of a building's variant (Step 3: LoneSelector::variant + accept)",
         "even-corner lone ground_at deduplication (Step 3: <= 14 nodes/spot; today's 3-node ground_at used)",
-        "bit-exact speedups (Step 1a: Cache2x2, FastNearLink, Tunnels::cull_stages, cover_ground, LinkRoad::aabb)",
     ];
 }
 
@@ -261,10 +261,11 @@ pub enum TimingSlot {
     MakeupCentreScans,
     MakeupMouthChecks,
     MakeupLinkTests,
+    MakeupLoneNear,
 }
 
 impl TimingSlot {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::SurveyAndMains,
         Self::ThreeWholeLays,
         Self::WayAndCutLay,
@@ -275,6 +276,7 @@ impl TimingSlot {
         Self::MakeupCentreScans,
         Self::MakeupMouthChecks,
         Self::MakeupLinkTests,
+        Self::MakeupLoneNear,
     ];
 
     #[must_use]
@@ -290,6 +292,7 @@ impl TimingSlot {
             Self::MakeupCentreScans => "makeup: centre_scans",
             Self::MakeupMouthChecks => "makeup: mouth_checks",
             Self::MakeupLinkTests => "makeup: link_tests",
+            Self::MakeupLoneNear => "makeup: lone_near (pad)",
         }
     }
 }
@@ -388,7 +391,7 @@ const SPECS: [MapSpec; 6] = [
     MapSpec {
         name: "lone_p950_flat",
         base: 0,
-        octaves: [0, 0, 4, 3],
+        octaves: [1, 1, 4, 3],
         push: 950,
         roads: [(7, 22, 54, 500), (5, 22, 54, 500), (4, 22, 54, 500)],
         ..BASE_SPEC
@@ -522,11 +525,12 @@ const COVER_CASES_SIMPLE: [RealCase; 3] = [
     rc(MapId::CoverHw7_150, 5, [97, 106]),
 ];
 
-const WAY_CASES_STEP3: [RealCase; 2] = [rc(MapId::LoneP950Flat, 7, [106, 103]), rc(MapId::LoneP950Flat, 3, [107, 96])];
+const WAY_CASES_STEP3: [RealCase; 2] =
+    [rc(MapId::LoneP950Flat, 12, [102, 105]), rc(MapId::LoneP950Flat, 22, [96, 105])];
 
 const WAY_CASES_SIMPLE: [RealCase; 3] = [
-    rc(MapId::LoneP950Flat, 7, [106, 103]),
-    rc(MapId::LoneP950Flat, 3, [107, 96]),
+    rc(MapId::LoneP950Flat, 12, [102, 105]),
+    rc(MapId::LoneP950Flat, 22, [96, 105]),
     rc(MapId::LoneP950Flat, 1, [104, 101]),
 ];
 
@@ -547,7 +551,7 @@ const WALL_CASES: [RealCase; 14] = [
     rc(MapId::WallT36_150O256, 5, [104, 98]),
 ];
 
-const LONE_CASES: [RealCase; 2] = [rc(MapId::LoneP950Flat, 1, [99, 102]), rc(MapId::LoneP950Flat, 7, [106, 103])];
+const LONE_CASES: [RealCase; 2] = [rc(MapId::LoneP950Flat, 23, [98, 105]), rc(MapId::LoneP950Flat, 5, [103, 102])];
 
 /// Summary of one real square included in a phase, printed in the report.
 ///
@@ -649,7 +653,7 @@ pub struct Report {
     pub digest: u64,
     pub squares: Vec<SquareInfo>,
     pub witnesses: Witnesses,
-    pub makeup_pool_sizes: [(&'static str, usize, usize); 5],
+    pub makeup_pool_sizes: [(&'static str, usize, usize); 6],
 }
 
 impl Report {
@@ -774,6 +778,9 @@ pub struct Prepared {
     unique_links: Vec<NearLink>,
     link_test_args: Vec<(u32, [i32; 2])>,
     link_test_calls: usize,
+    unique_lone_roads: Vec<LinkRoad>,
+    lone_near_args: Vec<(u8, [i32; 2])>,
+    lone_near_calls: usize,
 }
 
 type CapturedMouth = (LinkRoad, Box<[i32; HELD]>, i64, u32);
@@ -814,6 +821,9 @@ struct CachedWall {
 #[derive(Clone)]
 struct LoneCache {
     entries: Vec<(LoneSquare, Counts, u64)>,
+    unique_lone_roads: Vec<LinkRoad>,
+    lone_near_args: Vec<(u8, [i32; 2])>,
+    lone_near_calls: usize,
     neutral: bool,
 }
 
@@ -1097,6 +1107,7 @@ impl Plan {
                 (Box::new(Asked::new()), Box::new(Routing::new()), Box::new(Tunnels::new()));
             let mut adj_near = NearLinks::NONE;
             let (mut entries, mut neutral) = (Vec::with_capacity(LONE_CASES.len()), true);
+            let (mut unique_lone_roads, mut lone_near_args, mut lone_near_calls) = (Vec::new(), Vec::new(), 0usize);
             for &case in &LONE_CASES {
                 let (mut list, natural_roads, natural_links) = {
                     let cl = self.ensure_lay(case);
@@ -1136,15 +1147,28 @@ impl Plan {
                 }
                 assert_eq!(list.road_count, 12, "lone square {:?} could not be padded to 12 real roads", case.square);
                 let ls = LoneSquare { case, list, natural_roads, natural_links };
-                let (padded_counts, digest) = self.run_lone_square::<true>(&ls);
+                let cap = CallCapture { lone_natural_cutoff: Some(natural_roads), ..CallCapture::default() };
+                let ((padded_counts, digest), mut captured) = with_capture(cap, || self.run_lone_square::<true>(&ls));
                 let padded = &self.scratch.list;
                 neutral &= padded.lone_count == base_list.lone_count
                     && padded.lone[..padded.lone_count] == base_list.lone[..base_list.lone_count]
                     && padded_counts.lone_node_lands == base_counts.lone_node_lands
                     && padded_counts.lone_floor_points == base_counts.lone_floor_points;
+                let road_offset = u8::try_from(unique_lone_roads.len()).expect("lone roads fit u8");
+                unique_lone_roads.extend_from_slice(&ls.list.roads[..natural_roads]);
+                captured.lone_near_calls.sort_unstable();
+                captured.lone_near_calls.dedup();
+                for (local_idx, pt) in captured.lone_near_calls {
+                    lone_near_args.push((road_offset + local_idx, pt));
+                }
+                let pad_roads = u64::try_from(ls.list.road_count - natural_roads).expect("pad roads");
+                let want_pad_hits =
+                    (u64::from(captured.lone_nat_hits) * pad_roads).div_ceil(natural_roads.max(1) as u64);
+                lone_near_calls +=
+                    usize::try_from(want_pad_hits.saturating_sub(u64::from(captured.lone_pad_hits))).expect("calls");
                 entries.push((ls, padded_counts, digest));
             }
-            self.lone_cache = Some(LoneCache { entries, neutral });
+            self.lone_cache = Some(LoneCache { entries, unique_lone_roads, lone_near_args, lone_near_calls, neutral });
         }
         self.lone_cache.as_ref().expect("lone cache")
     }
@@ -1250,10 +1274,10 @@ impl Plan {
         out
     }
 
-    fn collect_lone_phase(&mut self, acc: &mut PhaseAcc) -> (Vec<LoneSquare>, bool) {
+    fn collect_lone_phase(&mut self, acc: &mut PhaseAcc) -> (Vec<LoneSquare>, LoneCache) {
         let lc = self.ensure_lone_cache().clone();
         let mut out = Vec::with_capacity(lc.entries.len());
-        for (ls, l_counts, l_digest) in lc.entries {
+        for (ls, l_counts, l_digest) in &lc.entries {
             acc.squares.push(SquareInfo::of(
                 "lone",
                 ls.case,
@@ -1261,11 +1285,11 @@ impl Plan {
                 Some(ls.natural_roads),
                 Some(ls.list.road_count),
             ));
-            add_counts(&mut acc.whole_counts, &l_counts);
-            acc.digest = mix(acc.digest, l_digest as i64);
-            out.push(ls);
+            add_counts(&mut acc.whole_counts, l_counts);
+            acc.digest = mix(acc.digest, *l_digest as i64);
+            out.push(ls.clone());
         }
-        (out, lc.neutral)
+        (out, lc)
     }
 
     /// Prepares the real-square phases, captures distinct real make-up arguments, calibrates call counts,
@@ -1288,7 +1312,8 @@ impl Plan {
         let (cover_squares, bored_road_in_cover) = self.collect_lay_phase("3lays", cover_list, &mut acc);
         let (way_squares, _) = self.collect_lay_phase("way+cut", way_list, &mut acc);
         let wall_squares = self.collect_wall_phase(wall_list, &mut acc);
-        let (lone_squares, lone_neutral) = self.collect_lone_phase(&mut acc);
+        let (lone_squares, lone_cache) = self.collect_lone_phase(&mut acc);
+        let lone_neutral = lone_cache.neutral;
         let mouths = Self::build_mouth_pool(&acc.raw_mouths);
         let (unique_links, link_test_args) = Self::build_link_pool(acc.raw_links);
         let blend_and_fade_active = self.blend_and_fade_active(&acc.squares);
@@ -1320,7 +1345,7 @@ impl Plan {
                         ("", false),
                     ],
                 },
-                makeup_pool_sizes: [("", 0, 0); 5],
+                makeup_pool_sizes: [("", 0, 0); 6],
             },
             survey_seek_windows: sc.seek_windows,
             survey_asked: sc.asked,
@@ -1347,6 +1372,9 @@ impl Plan {
             unique_links,
             link_test_args,
             link_test_calls,
+            unique_lone_roads: lone_cache.unique_lone_roads,
+            lone_near_args: lone_cache.lone_near_args,
+            lone_near_calls: lone_cache.lone_near_calls,
         };
         self.finalize_prepared(prep, acc.digest)
     }
@@ -1366,6 +1394,7 @@ impl Plan {
             ("centre_scans", prep.centre_scan_args.len(), prep.centre_scan_calls),
             ("mouth_checks", prep.mouth_args.len(), prep.mouth_calls),
             ("link_tests", prep.link_test_args.len(), prep.link_test_calls),
+            ("lone_near", prep.lone_near_args.len(), prep.lone_near_calls),
         ];
         prep.report.witnesses.checks[4..].copy_from_slice(&[
             ("profile_rejected_seen", total_counts.profile_rejected >= 1),
@@ -1392,8 +1421,8 @@ impl Plan {
         &mut self,
         prep: &Prepared,
         mut clock: impl FnMut() -> Option<Duration>,
-    ) -> [(TimingSlot, Duration); 10] {
-        let mut times = [Duration::ZERO; 10];
+    ) -> [(TimingSlot, Duration); 11] {
+        let mut times = [Duration::ZERO; 11];
         let mut runner = PhaseTimer { clock: &mut clock, times: &mut times };
         let (_, mut digest) = self.run_whole_phases::<false>(prep, Some(&mut runner));
         let _ = self.run_makeups::<false>(prep, &mut digest, Some(&mut runner));
@@ -1954,21 +1983,37 @@ impl Plan {
             record_makeup(TimingSlot::MakeupMouthChecks, "mouth_checks", t0, c, acc, &mut timer);
         }
 
-        // 5. link_tests: `NearLink::off_at_least` on distinct real `(NearLink, point)` pairs.
+        // 5. link_tests: `NearLink::check_clear` (`ends_near` + `off_at_least`) on distinct real pairs.
         let t0 = timer.as_mut().and_then(|t| t.start());
         if prep.link_test_calls > 0 {
             let (mut c, mut acc) = (Counts::NONE, 0i64);
             for i in 0..prep.link_test_calls {
                 let (nl_idx, pt) = prep.link_test_args[i % prep.link_test_args.len()];
                 let nl = &prep.unique_links[nl_idx as usize];
-                acc = acc.wrapping_add(i64::from(black_box(
-                    nl.off_at_least([i64::from(pt[0]), i64::from(pt[1])], CLEAR * Q),
-                )));
+                let point = [i64::from(pt[0]), i64::from(pt[1])];
+                let square = point.map(|at| at.div_euclid(SQUARE * Q));
+                acc = acc.wrapping_add(i64::from(black_box(nl.check_clear(square, point, CLEAR * Q))));
                 if COUNT {
                     c.link_tests += 1;
                 }
             }
             record_makeup(TimingSlot::MakeupLinkTests, "link_tests", t0, c, acc, &mut timer);
+        }
+
+        // 6. lone_near: `LinkRoad::near` on distinct real natural-road AABB hits, scaled to the neutral
+        //    ring-2 padded roads so padding does not flatter `LinkRoad::in_aabb` (0 growth on `Counts`).
+        let t0 = timer.as_mut().and_then(|t| t.start());
+        if prep.lone_near_calls > 0 {
+            let (mut acc, len) = (0i64, prep.lone_near_args.len());
+            for i in 0..prep.lone_near_calls {
+                let (road_idx, pt) = prep.lone_near_args[i % len];
+                let near =
+                    black_box(prep.unique_lone_roads[usize::from(road_idx)].near([i64::from(pt[0]), i64::from(pt[1])]));
+                if let Some(n) = near {
+                    acc = acc.wrapping_add(n.away ^ n.height);
+                }
+            }
+            record_makeup(TimingSlot::MakeupLoneNear, "", t0, Counts::NONE, acc, &mut timer);
         }
 
         (total, isolated)
@@ -1983,7 +2028,7 @@ impl Default for Plan {
 
 struct PhaseTimer<'a> {
     clock: &'a mut dyn FnMut() -> Option<Duration>,
-    times: &'a mut [Duration; 10],
+    times: &'a mut [Duration; 11],
 }
 
 impl PhaseTimer<'_> {
