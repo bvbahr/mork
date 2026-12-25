@@ -1067,3 +1067,86 @@ fn low_roofs_dug_tunnels_and_the_overhang() {
         }
     }
 }
+
+/// A replay in the gully and on dug ground, stepped on until it is thrown away: 5,200 sweeps and not one more by the
+/// test's own count, never reading past the reach, and returning `None` so the replay is discarded whole.
+#[test]
+fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
+    #[derive(Default)]
+    struct Counter {
+        sweeps: u32,
+        looks: u32,
+    }
+    impl Watch for Counter {
+        fn swept(&mut self, _: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+            self.sweeps += 1;
+        }
+        fn looked(&mut self) {
+            self.looks += 1;
+        }
+    }
+
+    // 1) Gully under a roof: `h = x + |z - 2|` m under roof `y = x + 4` m, 1.5 mm to spare.
+    let gully = ground_of([-2, -3, -1], [4, 4, 2], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
+    let narrow = MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, terminal_speed: 30.0, ..player() };
+    let reach_g = walks_on_facets("gully_player", &narrow, 30, LIMIT).expect("fits");
+    let start_g = ActorState { position: position([0.0, 0.50001, 2.0]), grounded: true, ..ActorState::default() };
+    let mut cells = Cells::new(LIMIT);
+    let mut watch = Counter::default();
+    let res = replay(&mut cells, &reach_g, &start_g, (0..500).map(|_| ahead(16_384)), &gully, &mut watch);
+    assert!(res.is_none(), "gully replay was not thrown away");
+    assert_eq!(watch.sweeps, REPLAY_SWEEPS, "gully watch counted {} sweeps", watch.sweeps);
+    assert_eq!(cells.sweeps(), REPLAY_SWEEPS, "gully counter reported {} sweeps", cells.sweeps());
+    assert_eq!(cells.outside(), 0, "gully replay read past reach");
+
+    // 2) Dug ground (rough patch strewn with dug holes and blocks): walk in a turning loop inside the patch until
+    // the 5,200-sweep replay budget runs out.
+    let dug = ROUGH.store(true);
+    let habitus = player();
+    let reach = walks_on_facets("player", &habitus, 30, LIMIT).expect("fits");
+    let [ox, oy, oz] = ROUGH.origin;
+    let start_d = (20..44)
+        .flat_map(|dx| (20..44).map(move |dz| (ox + dx, oz + dz)))
+        .find_map(|(x, z)| {
+            let surf = patch_surface(&dug, x, z, oy, oy + ROUGH.height)?;
+            drop_onto(
+                &dug,
+                &habitus,
+                [(x as f32 + 0.5) * VOXEL_METRES, (surf + 3) as f32 * VOXEL_METRES, (z as f32 + 0.5) * VOXEL_METRES],
+            )
+        })
+        .expect("start on strewn rough patch");
+    let turning = |n: usize| {
+        (0..n).map(|tick| {
+            let yaw = ((tick / 15 * 9_000) % 65_536) as u16;
+            ahead(yaw)
+        })
+    };
+    // Short replay fits inside the budget and matches stepping tick by tick bit-for-bit.
+    let mut short_watch = Counter::default();
+    let short = replay(&mut cells, &reach, &start_d, turning(8), &dug, &mut short_watch).expect("8 ticks fit");
+    assert_eq!(cells.sweeps(), short_watch.sweeps);
+    assert!(short_watch.sweeps < REPLAY_SWEEPS);
+    let mut by_step = start_d;
+    for input in turning(8) {
+        by_step = step(&mut cells, &reach, &by_step, input, &dug, &mut ());
+    }
+    assert_eq!(short, by_step, "replay within budget differs from stepping tick by tick");
+
+    // Long replay on dug ground runs out at exactly 5,200 sweeps and is thrown away whole.
+    let mut dug_watch = Counter::default();
+    let long = replay(&mut cells, &reach, &start_d, turning(4_000), &dug, &mut dug_watch);
+    assert!(long.is_none(), "dug-ground replay was not thrown away");
+    assert_eq!(dug_watch.sweeps, REPLAY_SWEEPS, "dug watch counted {} sweeps", dug_watch.sweeps);
+    assert_eq!(cells.sweeps(), REPLAY_SWEEPS, "dug counter reported {} sweeps", cells.sweeps());
+    assert_eq!(cells.outside(), 0, "dug-ground replay read past reach");
+
+    // After a thrown-away replay, an ordinary step matches one before it and is not stuck exhausted.
+    let mut after_watch = Counter::default();
+    let after = step(&mut cells, &reach, &start_d, turning(1).next().expect("one"), &dug, &mut after_watch);
+    let mut fresh = Cells::new(LIMIT);
+    let expected = step(&mut fresh, &reach, &start_d, turning(1).next().expect("one"), &dug, &mut ());
+    assert_eq!(after, expected, "step after thrown-away replay differs from a fresh step");
+    assert_eq!(cells.sweeps(), after_watch.sweeps);
+    assert!(cells.sweeps() > 0 && cells.outside() == 0);
+}

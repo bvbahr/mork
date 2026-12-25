@@ -10,6 +10,9 @@ use crate::world::ChunkPos;
 
 /// The most cells a box may take. A walking body's reach of 3 by 5 by 3 fits.
 pub const MOST_CELLS: usize = 64;
+/// The most sweeps a replay may make across all of its steps, a look counted as one: at the dearest sweep price,
+/// 5,200 sweeps stay within the 3 ms any-frame budget.
+pub const REPLAY_SWEEPS: u32 = 5_200;
 /// The cap on a tick's sweeps, a look counted as one: the smallest round number ordinary ground does not reach.
 pub(super) const CAP: u32 = 384;
 
@@ -77,6 +80,10 @@ pub struct Cells {
     pub(super) outside: core::cell::Cell<u32>,
     /// Sweeps and looks made since the last step or question began.
     pub(super) sweeps: core::cell::Cell<u32>,
+    /// Sweeps left in an active replay, or `u32::MAX` outside a replay.
+    pub(super) replay_left: core::cell::Cell<u32>,
+    /// Set once a sweep or look is asked after `replay_left` reached zero.
+    pub(super) replay_exhausted: core::cell::Cell<bool>,
     /// The cap on a tick's sweeps; tests may lift it to ask what happens without it.
     pub(super) cap: u32,
 }
@@ -96,8 +103,32 @@ impl Cells {
             within,
             outside,
             sweeps,
+            replay_left: core::cell::Cell::new(u32::MAX),
+            replay_exhausted: core::cell::Cell::new(false),
             cap: CAP,
         }
+    }
+
+    /// Consumes one sweep from an active replay's budget. Returns `false` and marks the replay exhausted once the
+    /// budget has run out, so no further sweep or look runs.
+    #[inline]
+    pub(super) fn spend(&self) -> bool {
+        let left = self.replay_left.get();
+        if left == u32::MAX {
+            return true;
+        }
+        if left == 0 {
+            self.replay_exhausted.set(true);
+            return false;
+        }
+        self.replay_left.set(left - 1);
+        true
+    }
+
+    /// Whether the active replay asked for a sweep past its budget and is being thrown away.
+    #[inline]
+    pub(super) fn replay_exhausted(&self) -> bool {
+        self.replay_exhausted.get()
     }
 
     /// Lets nothing past `bounds`, which lie within what was gathered, be read until the next gathering.

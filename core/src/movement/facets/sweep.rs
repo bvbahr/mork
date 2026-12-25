@@ -32,8 +32,7 @@ impl Limit {
     }
 
     /// Whether a facet whose depth grows by `[x, y, z]` faces up and is no steeper than the limit.
-    #[must_use]
-    pub fn holds(self, [x, y, z]: [i32; 3]) -> bool {
+    pub(super) fn holds(self, [x, y, z]: [i32; 3]) -> bool {
         let square = |c: i32| i64::from(c) * i64::from(c);
         y < 0 && (square(x) + square(z)) << 16 <= i64::from(self.0) * square(y)
     }

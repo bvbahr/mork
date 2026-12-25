@@ -4,7 +4,7 @@
 
 use super::reach::{PART, PROBE, Reach, Tick, units};
 use super::slide::{Faces, Normal};
-use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, Sweep, VOXEL};
+use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, REPLAY_SWEEPS, Sweep, VOXEL};
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
 use crate::movement::{ActorState, MorkMovementMode, MoveInput, walking};
@@ -345,6 +345,10 @@ impl<'a, W: Watch> Walker<'a, W> {
         if by == 0 {
             return Sweep { moved: 0, met: None };
         }
+        if !self.cells.spend() {
+            self.rests = true;
+            return Sweep { moved: 0, met: Some(Face::Unread) };
+        }
         let found = self.cells.sweep(&self.body, axis, by);
         self.watch.swept(self.why, &self.body, axis, by, found);
         self.body = self.body.moved(axis, found.moved);
@@ -403,6 +407,9 @@ impl<'a, W: Watch> Walker<'a, W> {
         let mut nowhere = 0;
         let mut ran_out = false;
         while left > 0 && (!asks || self.little(top - self.body.low[1])) {
+            if self.cells.replay_exhausted() {
+                break;
+            }
             let work_out = if asks {
                 pieces == TURNS
             } else {
@@ -485,6 +492,9 @@ impl<'a, W: Watch> Walker<'a, W> {
         aside: &mut [i32; 2],
     ) -> Option<PieceMade> {
         let begun = self.at();
+        if self.cells.replay_exhausted() {
+            return None;
+        }
         let tall = begun.body.high[1] - begun.body.low[1];
         let quarter = tall / 4;
         let mut piece = Piece::full(faces, way, left);
@@ -500,6 +510,10 @@ impl<'a, W: Watch> Walker<'a, W> {
         let fine = grain == CRAWL;
         let head_want = if fine { (raise - CRAWL).max(0) } else { raise };
         let whole = self.go(Axis::Y, head_want).moved;
+        if self.cells.replay_exhausted() {
+            self.back(begun);
+            return None;
+        }
         let room = whole + CRAWL;
         if raise > room {
             piece = piece.cut(faces, way, left, quarter, room, i64::from(raise));
@@ -589,7 +603,7 @@ impl<'a, W: Watch> Walker<'a, W> {
     /// cannot slide down from rest. The one answer for standing, jumping and promotion, and it asks no speed and no
     /// tick.
     fn borne(&mut self) -> bool {
-        if self.rests {
+        if self.rests || self.cells.replay_exhausted() {
             return true;
         }
         if let Some((low, borne)) = self.asked
@@ -605,10 +619,12 @@ impl<'a, W: Watch> Walker<'a, W> {
         self.why = was;
         self.back(at);
         // The look is the turned fall's answer and not one near it, which every run with assertions holds it to.
+        // Skip once a replay has run out of sweeps, and do not spend a replay's budget on the diagnostic check.
         #[cfg(debug_assertions)]
-        {
-            let counted = self.cells.sweeps.get();
+        if !self.cells.replay_exhausted() {
+            let (counted, left) = (self.cells.sweeps.get(), self.cells.replay_left.replace(u32::MAX));
             let fall = Walker::new(self.cells, &mut (), at.body).slides_little();
+            self.cells.replay_left.set(left);
             self.cells.sweeps.set(counted);
             assert_eq!(borne, fall, "the look and the turned fall differ at {:?}", at.body);
         }
@@ -673,6 +689,9 @@ impl<'a, W: Watch> Walker<'a, W> {
         let first = self.body.moved(Axis::X, x);
         let end = first.moved(Axis::Z, z);
         let into = [ahead(self.body, Axis::X, x), ahead(first, Axis::Z, z), ahead(end, Axis::Y, -drop)];
+        if !self.cells.spend() {
+            return Some(true);
+        }
         let filled = self.cells.filled(&into);
         self.watch.looked();
         self.watch.swept(self.why, &self.body, Axis::Y, -drop, Sweep { moved: -drop, met: None });
@@ -755,6 +774,10 @@ impl<'a, W: Watch> Walker<'a, W> {
                 let x = got + part;
                 (self.body, self.rests) = (raised.moved(axis, x * sign), false);
                 let down = self.go(Axis::Y, -(raised.low[1] - floor + PART));
+                if self.cells.replay_exhausted() {
+                    ended = true;
+                    break 'parts;
+                }
                 // Over a crest the body goes on level, past what a walker follows.
                 let here = if down.met.is_some() { self.body.low[1] } else { floor };
                 let rose = here - floor;
@@ -792,7 +815,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                         (got, floor, off) = (x, here, true);
                         break 'parts;
                     };
-                    if self.bears(on) || self.borne() {
+                    if self.bears(on) || (self.borne() && !self.cells.replay_exhausted()) {
                         let half = (from.high[0] - from.low[0]) / 2;
                         let mut was = [from.low[0] + half, floor, from.low[2] + half];
                         was[a] += got * sign;
@@ -891,6 +914,9 @@ impl<'a, W: Watch> Walker<'a, W> {
             return no(self, if whole < most - feet { Refused::Roof } else { Refused::High });
         }
         let down = self.go(Axis::Y, -raised);
+        if self.cells.replay_exhausted() {
+            return no(self, Refused::High);
+        }
         let rise = self.body.low[1] - from.low[1];
         let Some(on) = down.met.filter(|_| rise > 0) else {
             return no(self, Refused::Flat);
@@ -930,7 +956,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         // What bears the body after a step is asked at its full box, not read off the single face the feet met.
         (self.body, self.rests) = (over, self.bears(on));
         self.on = Some((over, on));
-        if !self.borne() {
+        if !self.borne() || self.cells.replay_exhausted() {
             return no(self, Refused::Steep);
         }
         self.watch.stepped(&from, &over, here, there);
@@ -986,7 +1012,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                 // What cut its parts short is what stands in its way, and what it is turned along.
                 stop = climbed.stop.or(stop);
             }
-            if !self.stepped && !*loose && left != 0 && stop.is_some() {
+            if !self.stepped && !*loose && left != 0 && stop.is_some() && !self.cells.replay_exhausted() {
                 let was = std::mem::replace(&mut self.why, Purpose::Step);
                 let stepped = self.step_up(axis, left, stop);
                 self.why = was;
@@ -1118,6 +1144,45 @@ pub fn step(
         return stays(state, input);
     }
     Walker::steps(cells, watch, aim.body, reach).tick(aim, state, input).0
+}
+
+/// Replays `inputs` from `state` under `REPLAY_SWEEPS` total sweeps, a look counted as one. Returns `None` and throws
+/// the replay away whole when `inputs` ask for more than `REPLAY_SWEEPS` sweeps; `cells.sweeps()` holds the total
+/// sweeps made across the replay.
+#[must_use]
+pub fn replay(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    inputs: impl IntoIterator<Item = MoveInput>,
+    ground: &impl Ground,
+    watch: &mut impl Watch,
+) -> Option<ActorState> {
+    struct Guard<'a>(&'a mut Cells);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.replay_left.set(u32::MAX);
+            self.0.replay_exhausted.set(false);
+        }
+    }
+    cells.replay_left.set(REPLAY_SWEEPS);
+    cells.replay_exhausted.set(false);
+    let mut current = *state;
+    let mut total = 0_u32;
+    let exhausted = {
+        let guard = Guard(cells);
+        for input in inputs {
+            let next = step(guard.0, reach, &current, input, ground, watch);
+            total = total.saturating_add(guard.0.sweeps.get());
+            if guard.0.replay_exhausted() {
+                break;
+            }
+            current = next;
+        }
+        guard.0.replay_exhausted()
+    };
+    cells.sweeps.set(total);
+    (!exhausted).then_some(current)
 }
 
 /// Whether a walker of `reach`'s kind at `state`, going as `input` asks, is stopped by something that a jump gets it

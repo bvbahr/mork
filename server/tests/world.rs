@@ -3730,19 +3730,18 @@ mod facet_sweep {
 
 /// What a step on faceted ground costs beside today's step on cubes (`mork_core::movement::facets`), over the same
 /// bodies from the same starts, the two in turns: passes of a horde's hunters, each with the jump it asks for, replays
-/// of a player's prediction and single steps of a player. The cubes are the same ground, a voxel filled where the
-/// faceted ground has its middle, under the same marks. Both patches, untouched and strewn, and two places that cost
-/// a body the most: a narrow gully under a roof and hunters pressed against a wall. The step up is not built on facets
-/// yet, so where a walk is stopped its feeling and its levels are stood in for, by an estimate that runs once a turn
-/// and not at every lift. `MORK_FACET_PASSES` shortens a run by hand. One run a process, by name through
-/// `scripts/world.sh`: `--ignored --exact facet_step::bench`.
+/// of a player's prediction (bounded at `REPLAY_SWEEPS`), single steps of a player, and long replays run until those
+/// sweeps are made. The cubes are the same ground, a voxel filled where the faceted ground has its middle, under the
+/// same marks. Both patches, untouched and strewn, and two places that cost a body the most: a narrow gully under a
+/// roof and hunters pressed against a wall. `MORK_FACET_PASSES` shortens a run by hand. One run a process, by name
+/// through `scripts/world.sh`: `--ignored --exact facet_step::bench`.
 mod facet_step {
     use mork_core::actors::position::MorkPosition;
     use mork_core::content::MorkHabitus;
     use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store, chunk_of};
     use mork_core::movement::facets::{
-        Aabb, Axis, BodyBox, CELL_VOXELS, Cells, Face, Ground, Limit, METRE, Mark, Purpose, Reach, Sweep, VOXEL, Watch,
-        overlaps, step, step_jumping, walks_on_facets,
+        Aabb, Axis, BodyBox, CELL_VOXELS, Cells, Ground, Limit, METRE, Mark, Purpose, REPLAY_SWEEPS, Reach, Sweep,
+        VOXEL, Watch, overlaps, replay, step, step_jumping, walks_on_facets,
     };
     use mork_core::movement::{ActorState, Ladders, Solids, jump_clears_step, step_seconds};
     use mork_core::thread_cpu;
@@ -3761,16 +3760,23 @@ mod facet_step {
     /// The gully takes one pass in this many, as one of its passes takes as long as a hundred others. It shares no
     /// divisor with the counts of bodies and ticks, so that every sample still has its turn.
     const NARROW_EVERY: usize = 19;
-    /// The first places, which are the reference patches.
-    const PATCHES: usize = 4;
+    /// The first places that get long replays: the four patches and the gully.
+    const LONG_PLACES: usize = 5;
+    /// How many bodies per place are timed as long replays, and how many times each is run (fastest counts).
+    const LONG_REPLAYS: usize = 64;
+    const LONG_RUNS: usize = 5;
+    /// Enough steps for any body to spend all `REPLAY_SWEEPS` sweeps.
+    const LONG_STEPS: usize = 4_000;
+    /// Any-frame budget for a bounded long replay, in ns (3 ms).
+    const LONG_LIMIT: i128 = 3_000_000;
     const REPLAY: usize = 12;
     const HZ: u32 = 30;
     const SEED: u64 = 0x5eed_0fba_11ad;
     /// The squared tangent of 50 degrees in 65536ths.
     const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
     const CHUNK: i32 = 16 * VOXEL;
-    /// What the sweeps of a turn are counted by: `Purpose`'s order, then the stand-ins.
-    const FOR: [&str; 7] = ["walking", "following", "climbing", "borne", "falling", "jump", "stand-ins"];
+    /// What the sweeps of a turn are counted by, in `Purpose`'s order.
+    const FOR: [&str; 7] = ["walking", "following", "climbing", "borne", "falling", "jump", "step up"];
 
     /// The cubes of today's ground, a bit a voxel, found as a server finds its chunks.
     struct Cubes {
@@ -3794,12 +3800,6 @@ mod facet_step {
         fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
             None
         }
-    }
-
-    /// The box, one unit each way, at the middle of the voxel `[x, y, z]` of a chunk.
-    fn middle(voxel: [i32; 3]) -> Aabb {
-        let low = voxel.map(|c| c * VOXEL + VOXEL / 2);
-        Aabb { low, high: low.map(|c| c + 1) }
     }
 
     /// The cubes of the ground `store` holds in the chunks from `from` to under `to`.
@@ -4010,30 +4010,18 @@ mod facet_step {
         mork_core::movement::step(habitus, step_seconds(HZ), state, input, cubes)
     }
 
-    /// Whether something ended a leg of the walk.
-    #[derive(Default)]
-    struct Stopped(bool);
-
-    impl Watch for Stopped {
-        fn ended(&mut self, _: mork_core::movement::facets::Face) {
-            self.0 = true;
-        }
-    }
-
-    /// The sweeps of a turn by what they were for, and the raised moves.
+    /// The sweeps of a turn by what they were for, the level lookups, and the raised moves.
     #[derive(Clone, Copy, Default)]
     struct Count {
         /// The step's own counter, summed over the turn or replay.
         counted: u32,
-        /// The last is today's stand-in.
         sweeps: [u32; FOR.len()],
-        /// What the leaner stand-in sweeps in its place.
-        leaner: u32,
         /// Among `sweeps`, the looks of whether a body is borne.
         looks: u32,
+        /// Voxels looked up while asking floor levels.
+        asks: u32,
         raised: u32,
         met: u32,
-        stopped: bool,
     }
 
     impl Watch for Count {
@@ -4045,13 +4033,13 @@ mod facet_step {
             self.looks += 1;
         }
 
+        fn asked(&mut self) {
+            self.asks += 1;
+        }
+
         fn raised(&mut self, met: bool) {
             self.raised += 1;
             self.met += u32::from(met);
-        }
-
-        fn ended(&mut self, _: mork_core::movement::facets::Face) {
-            self.stopped = true;
         }
     }
 
@@ -4059,104 +4047,6 @@ mod facet_step {
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // near the chunk
     fn from_chunk(position: &MorkPosition, chunk: [i32; 3]) -> [i32; 3] {
         std::array::from_fn(|i| (position.chunk[i] - chunk[i]) * CHUNK + (position.offset[i] * METRE as f32) as i32)
-    }
-
-    /// The step up that is not built, as the bench stands in for it where a grounded walk is stopped, over the cells
-    /// the step left gathered.
-    #[derive(Clone, Copy)]
-    enum Stand {
-        /// The one the limits are held on: the body felt up, its soles on and down, the whole body tried at that
-        /// height, and the levels under the feet there and here.
-        Todays,
-        /// The feet alone raised, on and down, and the head and the levels asked only where they came to something
-        /// higher that bears.
-        Leaner,
-        /// Nothing in its place, which leaves what the step itself costs.
-        Without,
-    }
-
-    /// Says how many sweeps the stand-in took. An estimate and no upper bound: it runs once a turn, not at every
-    /// lift, so it leaves out what a step up would cost where a walk is stopped more than once.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // a way of a sixteenth of a metre
-    fn stand_in(
-        stand: Stand,
-        cells: &Cells,
-        habitus: &MorkHabitus,
-        state: &ActorState,
-        next: &ActorState,
-        input: MoveInput,
-    ) -> u32 {
-        let size = BodyBox::new(habitus.radius, habitus.height);
-        let feet = from_chunk(&next.position, state.position.chunk);
-        let body = size.at(feet);
-        let step = (habitus.step_height * METRE as f32) as i32;
-        let lift = if step >= VOXEL { 2 * VOXEL - 1 } else { step };
-        let angle = f32::from(input.yaw) / 65536.0 * std::f32::consts::TAU;
-        let on = [angle.sin(), angle.cos()].map(|c| (c * METRE as f32 / 16.0) as i32);
-        match stand {
-            Stand::Todays => todays(cells, body, lift, on),
-            Stand::Leaner => leaner(cells, body, lift, on),
-            Stand::Without => 0,
-        }
-    }
-
-    fn todays(cells: &Cells, body: Aabb, lift: i32, on: [i32; 2]) -> u32 {
-        let up = cells.sweep(&body, Axis::Y, lift).moved;
-        let raised = body.moved(Axis::Y, up);
-        let mut soles = raised;
-        soles.high[1] = soles.low[1] + 1;
-        let x = cells.sweep(&soles, Axis::X, on[0]).moved;
-        let soles = soles.moved(Axis::X, x);
-        let z = cells.sweep(&soles, Axis::Z, on[1]).moved;
-        let down = cells.sweep(&soles.moved(Axis::Z, z), Axis::Y, -lift).moved;
-        let at = raised.moved(Axis::Y, down);
-        let along = cells.sweep(&at, Axis::X, on[0]);
-        let across = cells.sweep(&at.moved(Axis::X, along.moved), Axis::Z, on[1]);
-        std::hint::black_box((along, across));
-        levels(cells, [body, body.moved(Axis::X, x).moved(Axis::Z, z)]);
-        6
-    }
-
-    /// DESIGN.md's section 3 also raises a body whole by what its feet alone cannot reach; none here is that low.
-    fn leaner(cells: &Cells, body: Aabb, lift: i32, on: [i32; 2]) -> u32 {
-        let mut feet = body;
-        feet.low[1] += lift.min((body.high[1] - body.low[1]) * 3 / 4);
-        let feet = feet.moved(Axis::X, cells.sweep(&feet, Axis::X, on[0]).moved);
-        let feet = feet.moved(Axis::Z, cells.sweep(&feet, Axis::Z, on[1]).moved);
-        if feet.low[0] == body.low[0] && feet.low[2] == body.low[2] {
-            return 2;
-        }
-        let down = cells.sweep(&feet, Axis::Y, body.low[1] - feet.low[1]);
-        let rise = feet.low[1] + down.moved - body.low[1];
-        let bears = match down.met {
-            Some(Face::Facet(grows)) => LIMIT.holds(grows),
-            other => other.is_some(),
-        };
-        if rise <= 0 || !bears {
-            return 3;
-        }
-        let mut whole = feet;
-        whole.low[1] = body.low[1] + rise;
-        if cells.sweep(&whole, Axis::Y, rise).moved == rise {
-            levels(cells, [body, whole]);
-        }
-        4
-    }
-
-    /// The questions of the voxels under the feet at each place.
-    fn levels(cells: &Cells, places: [Aabb; 2]) {
-        for place in places {
-            let [first, last] =
-                [place.low, place.high.map(|c| c - 1)].map(|corner| corner.map(|c| c.div_euclid(VOXEL)));
-            let under = (place.low[1] - 1).div_euclid(VOXEL);
-            for k in first[2]..=last[2] {
-                for i in first[0]..=last[0] {
-                    for j in under..under + 3 {
-                        std::hint::black_box(cells.overlaps(&middle([i, j, k])));
-                    }
-                }
-            }
-        }
     }
 
     /// The bodies of one place: what a kind's step on each ground makes of them.
@@ -4195,7 +4085,7 @@ mod facet_step {
             Self { habitus, reach, old, new }
         }
 
-        /// A new hunter's turn, or a player's step, and the stand-in where its walk was stopped.
+        /// A new hunter's turn, or a player's step.
         fn turn(
             &self,
             cells: &mut Cells,
@@ -4203,18 +4093,12 @@ mod facet_step {
             state: &ActorState,
             input: MoveInput,
             hunts: bool,
-            stand: Stand,
         ) -> ActorState {
-            let mut stopped = Stopped::default();
-            let next = if hunts {
-                step_jumping(cells, &self.reach, state, input, ground, &mut stopped)
+            if hunts {
+                step_jumping(cells, &self.reach, state, input, ground, &mut ())
             } else {
-                step(cells, &self.reach, state, input, ground, &mut stopped)
-            };
-            if stopped.0 && state.grounded {
-                stand_in(stand, cells, &self.habitus, state, &next, input);
+                step(cells, &self.reach, state, input, ground, &mut ())
             }
-            next
         }
 
         /// `turn`, counted, and held to the reach and clear of the ground.
@@ -4227,7 +4111,6 @@ mod facet_step {
             count: &mut Count,
         ) -> ActorState {
             let mut cells = Cells::new(LIMIT);
-            count.stopped = false;
             let before: u32 = count.sweeps.iter().sum();
             let next = if hunts {
                 step_jumping(&mut cells, &self.reach, state, input, &place.store, count)
@@ -4238,10 +4121,6 @@ mod facet_step {
             let watched = count.sweeps.iter().sum::<u32>() - before;
             assert_eq!(swept, watched, "{}: counter ({swept}) and watch ({watched}) differ from {state:?}", place.name);
             count.counted += swept;
-            if count.stopped && state.grounded {
-                count.sweeps[FOR.len() - 1] += stand_in(Stand::Todays, &cells, &self.habitus, state, &next, input);
-                count.leaner += stand_in(Stand::Leaner, &cells, &self.habitus, state, &next, input);
-            }
             assert!(swept > 0, "{}: no tick was made of {state:?}", place.name);
             assert_eq!(cells.outside(), 0, "{}: read past the reach from {state:?}", place.name);
             assert!(
@@ -4250,6 +4129,36 @@ mod facet_step {
                 place.name
             );
             next
+        }
+
+        /// A bounded replay, counted, held to `REPLAY_SWEEPS`, the reach, and clear of the ground when kept.
+        fn counted_replay(
+            &self,
+            place: &Place,
+            state: &ActorState,
+            seq: impl IntoIterator<Item = MoveInput>,
+            count: &mut Count,
+        ) -> Option<ActorState> {
+            let mut cells = Cells::new(LIMIT);
+            let before: u32 = count.sweeps.iter().sum();
+            let end = replay(&mut cells, &self.reach, state, seq, &place.store, count);
+            let swept = cells.sweeps();
+            let watched = count.sweeps.iter().sum::<u32>() - before;
+            assert_eq!(swept, watched, "{}: replay counter ({swept}) and watch ({watched}) differ", place.name);
+            assert!(swept <= REPLAY_SWEEPS, "{}: replay swept {swept} (> {REPLAY_SWEEPS})", place.name);
+            if end.is_none() {
+                assert_eq!(swept, REPLAY_SWEEPS, "{}: thrown-away replay swept {swept}", place.name);
+            }
+            count.counted += swept;
+            assert_eq!(cells.outside(), 0, "{}: replay read past the reach from {state:?}", place.name);
+            if let Some(ref landed) = end {
+                assert!(
+                    !overlaps(&mut cells, &self.habitus, &landed.position, &place.store),
+                    "{}: in the ground after replay from {state:?}",
+                    place.name
+                );
+            }
+            end
         }
     }
 
@@ -4267,8 +4176,8 @@ mod facet_step {
         fn said(self) -> (&'static str, i128) {
             match self {
                 Self::Pass => ("a pass of 256 hunters", 1_300_000),
-                Self::Replay => ("a replay of 12", 167_000),
-                Self::Single => ("a player's step", 15_000),
+                Self::Replay => ("a replay of 12", 500_000),
+                Self::Single => ("a player's step", 50_000),
             }
         }
     }
@@ -4281,6 +4190,15 @@ mod facet_step {
     /// The inputs a replay steps through, from a sample on.
     fn inputs(samples: &[Sample], body: usize, tick: usize, steps: usize) -> impl Iterator<Item = MoveInput> {
         (0..steps).map(move |k| samples[body * STATES + (tick + k) % STATES].input)
+    }
+
+    /// Inputs for a long replay: turns roughly 50 degrees every half-second on the patches so the body stays inside
+    /// the ground, and holds its heading in the gully.
+    fn long_inputs(start: Start) -> impl Iterator<Item = MoveInput> {
+        (0..LONG_STEPS).map(move |tick| {
+            let turned = if start.standing { 0 } else { u16::try_from(tick / 15 * 9_000 % 65_536).expect("a turn") };
+            MoveInput { forward: 127, yaw: start.yaw.wrapping_add(turned), ..MoveInput::neutral() }
+        })
     }
 
     fn old_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast) {
@@ -4302,22 +4220,32 @@ mod facet_step {
         }
     }
 
-    fn new_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast, cells: &mut Cells, stand: Stand) {
+    fn new_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast, cells: &mut Cells) {
         match what {
             What::Pass => {
                 for sample in hunters.new.iter().skip(n % STATES).step_by(STATES) {
-                    let next = hunters.turn(cells, &place.store, &sample.state, sample.input, true, stand);
+                    let next = hunters.turn(cells, &place.store, &sample.state, sample.input, true);
                     std::hint::black_box(next);
                 }
             }
-            What::Replay | What::Single => {
+            What::Replay => {
                 let (body, tick) = nth(n);
-                let steps = if matches!(what, What::Replay) { REPLAY } else { 1 };
-                let mut state = player.new[body * STATES + tick].state;
-                for input in inputs(&player.new, body, tick, steps) {
-                    state = player.turn(cells, &place.store, &state, input, false, stand);
-                }
-                std::hint::black_box(state);
+                let state = player.new[body * STATES + tick].state;
+                let end = replay(
+                    cells,
+                    &player.reach,
+                    &state,
+                    inputs(&player.new, body, tick, REPLAY),
+                    &place.store,
+                    &mut (),
+                );
+                std::hint::black_box(end);
+            }
+            What::Single => {
+                let (body, tick) = nth(n);
+                let sample = &player.new[body * STATES + tick];
+                let next = player.turn(cells, &place.store, &sample.state, sample.input, false);
+                std::hint::black_box(next);
             }
         }
     }
@@ -4376,13 +4304,15 @@ mod facet_step {
                     let sample = &hunters.new[n];
                     hunters.counted(place, &sample.state, sample.input, true, &mut count);
                 }
-                What::Replay | What::Single => {
+                What::Replay => {
                     let (body, tick) = nth(n);
-                    let steps = if matches!(what, What::Replay) { REPLAY } else { 1 };
-                    let mut state = player.new[body * STATES + tick].state;
-                    for input in inputs(&player.new, body, tick, steps) {
-                        state = player.counted(place, &state, input, false, &mut count);
-                    }
+                    let state = player.new[body * STATES + tick].state;
+                    let _ = player.counted_replay(place, &state, inputs(&player.new, body, tick, REPLAY), &mut count);
+                }
+                What::Single => {
+                    let (body, tick) = nth(n);
+                    let sample = &player.new[body * STATES + tick];
+                    player.counted(place, &sample.state, sample.input, false, &mut count);
                 }
             }
             counts.push(count);
@@ -4392,12 +4322,10 @@ mod facet_step {
             .enumerate()
             .map(|(i, name)| format!("{name} {}", spread(counts.iter().map(|c| c.sweeps[i]).collect())))
             .collect();
-        let walking: Vec<u32> = counts.iter().map(|c| c.counted).collect();
-        let totals: Vec<u32> = counts.iter().zip(&walking).map(|(c, &w)| w + c.sweeps[FOR.len() - 1]).collect();
+        let totals: Vec<u32> = counts.iter().map(|c| c.counted).collect();
         let total = spread(totals.clone());
         let looks = spread(counts.iter().map(|c| c.looks).collect());
-        let leaner = spread(counts.iter().zip(&walking).map(|(c, &w)| w + c.leaner).collect());
-        let without = spread(walking);
+        let asks = spread(counts.iter().map(|c| c.asks).collect());
         let raised: u64 = counts.iter().map(|c| u64::from(c.raised)).sum();
         let met: u64 = counts.iter().map(|c| u64::from(c.met)).sum();
         let one = match what {
@@ -4405,8 +4333,8 @@ mod facet_step {
             _ => what.said().0,
         };
         println!(
-            "facet-step bench: {}: sweeps of {one}, mean/p99/most over {cases}: {total} in all, {leaner} with the leaner \
-             stand-in, {without} with none; {}; of them looks {looks}; {met} of {raised} raised moves met something",
+            "facet-step bench: {}: sweeps of {one}, mean/p99/most over {cases}: {total} in all; {}; of them looks \
+             {looks}, level asks {asks}; {met} of {raised} raised moves met something",
             place.name,
             by.join(", ")
         );
@@ -4476,56 +4404,104 @@ mod facet_step {
                     of.reserve_exact(passes);
                 }
             }
-            // With the leaner stand-in and with none, on the patches.
-            let mut other = [const { [const { Vec::new() }; 2] }; PATCHES];
-            for of in other.iter_mut().flatten() {
-                of.reserve_exact(passes);
-            }
             for n in 0..passes {
                 for (g, (place, [hunters, player])) in places.iter().zip(&casts).enumerate() {
                     if place.narrow && matches!(what, What::Pass) && n % NARROW_EVERY != 0 {
                         continue;
                     }
                     let old = timed(|| old_timed(what, n, place, hunters, player));
-                    let mut with = |stand| timed(|| new_timed(what, n, place, hunters, player, &mut cells, stand));
-                    let new = if g < PATCHES && !matches!(what, What::Pass) {
-                        // Each goes first in turn, as whichever does finds the ground out of the cache.
-                        let mut order = [(0, Stand::Todays), (1, Stand::Leaner), (2, Stand::Without)];
-                        order.rotate_left(n % 3);
-                        let mut took = [0; 3];
-                        for (at, stand) in order {
-                            took[at] = with(stand);
-                        }
-                        other[g][0].push(took[1]);
-                        other[g][1].push(took[2]);
-                        took[0]
-                    } else {
-                        with(Stand::Todays)
-                    };
+                    let new = timed(|| new_timed(what, n, place, hunters, player, &mut cells));
                     times[g][0].push(old);
                     times[g][1].push(new);
                     times[g][2].push(new - old);
-                }
-            }
-            if !matches!(what, What::Pass) {
-                for (place, of) in places.iter().zip(&mut other).take(PATCHES) {
-                    let [leaner, without] = of.each_mut().map(|times| {
-                        times.sort_unstable();
-                        percentile(times, 0.99)
-                    });
-                    println!(
-                        "facet-step bench [{}]: {}: {}, p99 on facets with the leaner stand-in {leaner} ns, with none \
-                         {without} ns",
-                        thread_cpu::CLOCK,
-                        place.name,
-                        what.said().0,
-                    );
                 }
             }
             for ((place, of), sweeps) in places.iter().zip(times).zip(&singles) {
                 against_limit(what, place, of, sweeps);
             }
         }
+        long_replays(&places[..LONG_PLACES], &casts[..LONG_PLACES], passes.clamp(16, LONG_REPLAYS), &mut cells);
+    }
+
+    /// Long replays that run until all `REPLAY_SWEEPS` sweeps are made, on the patches and in the gully: each is
+    /// checked once for exact sweep count and reach, then timed `LONG_RUNS` times with its fastest time told, and the
+    /// greatest of these held to `LONG_LIMIT` (3 ms).
+    fn long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let us = |ns: i128| {
+            #[allow(clippy::cast_precision_loss)] // under a second
+            let us = ns as f64 / 1000.0;
+            us
+        };
+        let mut greatest: (i128, &str, usize) = (0, "", 0);
+        for (place, [_, player]) in places.iter().zip(casts) {
+            let mut fastest = Vec::with_capacity(count);
+            let mut steps_taken = Vec::with_capacity(count);
+            for body in 0..count {
+                let state = player.new[body * STATES].state;
+                let start = place.starts[body];
+                let mut watch = Count::default();
+                let steps = std::cell::Cell::new(0_u32);
+                let end = player.counted_replay(
+                    place,
+                    &state,
+                    long_inputs(start).inspect(|_| steps.set(steps.get() + 1)),
+                    &mut watch,
+                );
+                assert!(end.is_none(), "{}: long replay body {body} did not reach {REPLAY_SWEEPS} sweeps", place.name);
+                steps_taken.push(steps.get().saturating_sub(1));
+
+                let mut best = i128::MAX;
+                for _ in 0..LONG_RUNS {
+                    let took = timed(|| {
+                        std::hint::black_box(replay(
+                            cells,
+                            &player.reach,
+                            &state,
+                            long_inputs(start),
+                            &place.store,
+                            &mut (),
+                        ));
+                    });
+                    best = best.min(took);
+                }
+                if best > greatest.0 {
+                    greatest = (best, &place.name, body);
+                }
+                fastest.push(best);
+            }
+            let list: Vec<String> = fastest.iter().map(|&ns| format!("{:.1}", us(ns))).collect();
+            fastest.sort_unstable();
+            steps_taken.sort_unstable();
+            println!(
+                "facet-step bench [{}]: {}: long replays ({REPLAY_SWEEPS} sweeps), {count} x {LONG_RUNS} runs: \
+                 fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; whole steps min/p50/max {}/{}/{}",
+                thread_cpu::CLOCK,
+                place.name,
+                us(fastest[0]),
+                us(percentile(&fastest, 0.50)),
+                us(percentile(&fastest, 0.99)),
+                us(*fastest.last().expect("long replays")),
+                steps_taken[0],
+                percentile(&steps_taken, 0.50),
+                steps_taken.last().expect("steps"),
+            );
+            println!(
+                "facet-step bench [{}]: {}: long replay fastest times (us): {}",
+                thread_cpu::CLOCK,
+                place.name,
+                list.join(", "),
+            );
+        }
+        let verdict = if greatest.0 <= LONG_LIMIT { "within" } else { "over" };
+        println!(
+            "facet-step bench [{}]: long replays ({REPLAY_SWEEPS} sweeps): greatest fastest-of-{LONG_RUNS} {:.1} us \
+             ({}, body {}), limit {} us: {verdict}",
+            thread_cpu::CLOCK,
+            us(greatest.0),
+            greatest.1,
+            greatest.2,
+            LONG_LIMIT / 1000,
+        );
     }
 
     /// What one place's times of `what` come to: today's, those on facets and their differences.
@@ -4552,13 +4528,8 @@ mod facet_step {
         };
         // In words and by the nanosecond, as a tenth of a microsecond can round across a limit.
         let against = if place.narrow {
-            let trigger = match what {
-                What::Single if new > 2 * limit => "; over the 30 us that brings a cap",
-                What::Single => "; not over the 30 us that brings a cap",
-                _ => "",
-            };
-            format!("a stress case, held to no limit{trigger}")
-        } else {
+            "a stress case, held to no limit".to_owned()
+        } else if matches!(what, What::Pass) {
             let verdict = if held <= limit {
                 "within"
             } else if held < 2 * limit {
@@ -4572,6 +4543,9 @@ mod facet_step {
                 limit / 1000,
                 2 * limit / 1000
             )
+        } else {
+            let verdict = if held <= limit { "within" } else { "over" };
+            format!("held {:.1} us ({of_what}), limit {} us: {verdict}", us(held), limit / 1000)
         };
         println!(
             "facet-step bench [{}]: {}: {name}, {taken} of each: p99 today {:.1} us, on facets {:.1} us; the \
