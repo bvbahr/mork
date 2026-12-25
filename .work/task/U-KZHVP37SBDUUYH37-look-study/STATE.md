@@ -9,8 +9,6 @@ success_criteria:
   - The owner has chosen a look toward Valheim's feel from frames the real client drew, sloped ground and an actor in one frame, by day and by night.
   - A decision says how mork's models are made and drawn, and whether skelly-assets' rigs, clips and composer outlive its models.
   - The chosen look's cost is judged on the reference machine against the terrain and actor budgets.
-awaiting: owner
-awaiting_since: 2026-12-24
 ---
 
 # task/look-study
@@ -56,7 +54,7 @@ If the stage runs at load, a mod's model gets the look too, as actor LOD does (D
 
 
 ## Next
-Hold: The owner's answers on the moving zombie (sheet moving-zombie/moving-zombie.ask.json on the shelf) say whether skelly-assets' rig and clips outlive its models, the last criterion open here; then the harvest and the close
+One criterion is open, whether skelly's rigs, clips and composer outlive its models, and it waits for task/moving-zombie (U-47SFLRCQGVHL33H7), not for an answer. On 2026-12-24 the owner said to build the zombie on UAL's motion, with nothing owed to the old one; D-7DNZCEYDB75XLWS6 leaves the last word to them once it moves in play. The open units on the ground, the air and the zombie still read DESIGN.md here, so what they need goes into their own documents before the harvest and the close.
 
 The look is chosen: faceted shapes, with warm, halfway and cold as states of one ambience (D-CY5FH4CY3BX7P2ZV, amended). The owner said yes to all four groups of round three's sheet `look-things` (2026-12-23): clothes and packs, tools and weapons, buildings, the 1980s 4x4. The models are modules in `client/look/` on task/look-study (`gear`, `arms`, `buildings`, `vehicle`, stood together by `yard`), drawn by the real client on a clearing made nearly level.
 All of it can be played from a checkout of task/look-ground (f7287379): `mise run build`, then `client/look/play.sh`, which lists what it can show. The owner asked for that on 2026-12-23 and has the commands.
