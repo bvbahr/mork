@@ -39,13 +39,13 @@ Out:
 
 
 ## Next
-**Step 4, under the owner's new limits: 50 µs a player's step, 500 µs a replay of 12, no second margin** (DESIGN.md, "Cost limits"). Its design was reviewed as not sound (`/opt/coding/share/mork/facet-body/step4-review.md`) and had its one fix round, tried again in throwaway code. It wants the check of the fixes alone, then it is built as PLAN.md's 4a to 4d. **Criterion 1 is open for falls** until 4a is in: a fall passes a gap too low for the body, and seeds 71 and 73 leave one that never stands.
+**Step 4, under the owner's new limits: 50 µs a player's step, 500 µs a replay of 12, no second margin** (DESIGN.md, "Cost limits"). Its design is cut anew after the review and the check of its fixes (`step4-review.md` and `step4-check.md` in `/opt/coding/share/mork/facet-body/`), and tried in throwaway code. There is no third review of it: 4a is built next, from DESIGN.md's "The fall and its question", and the code review goes by the same findings. **Criterion 1 is open for falls** until 4a is in: a fall passes a gap too low for the body, and seeds 71 and 73 leave one that never stands.
 
 **For the owner to say: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** (DESIGN.md, section 3, with what each answer opens.) Two such blocks on gentle ground hold a body today. The design says no and leaves them held.
 
 **Open, for slice/faceted-ground:**
 - a crowd in a gully: 256 hunters there still take some 44 ms a tick with the cap (DESIGN.md, section 8);
-- in such a gully a replay is given up after 12 steps, so the client shows the server's word there at 250 ms;
+- in such a gully a replay's 5,200 sweeps are 12 steps, so past 250 ms the client shows the server's word there;
 - whether content's longest lead and the limit on stale input stay as they are, now that a replay is bounded by its work.
 
 The six seeds 37, 41, 43, 53, 59 and 61 stay unrun until step 4's code is done; nobody has run them.
@@ -54,7 +54,7 @@ The six seeds 37, 41, 43, 53, 59 and 61 stay unrun until step 4's code is done; 
 
 **For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
-**A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. The step up does not change that, as nothing there is marked and a step needs room for the head too. The cap holds one more there: of 720 walks in the gully one creeps between the two sides where the walk without the cap goes on. And between faces of 89.96 degrees and more, under a roof that touches its head, a body hangs without footing (DESIGN.md, section 2). To weigh against criterion 1.
+**A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. The step up does not change that, as nothing there is marked and a step needs room for the head too. The cap holds one more there: of 720 walks in the gully one creeps between the two sides where the walk without the cap goes on. That one is a case of its own in 4c (PLAN.md). To weigh against criterion 1.
 
 **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
 

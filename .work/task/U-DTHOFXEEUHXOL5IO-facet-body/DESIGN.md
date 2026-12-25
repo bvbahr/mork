@@ -85,47 +85,64 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 - A closed wedge has no way down, so it bears.
 - It follows that a wall across a steep hillside makes a path along its upper side, wherever the groove between the two is within the limit.
 
-**How it is asked.** A sweep down that meets a cube, a cut or a facet within the limit settles it, and a sweep already made that did so is not made again. If what is under the body is only steep, it is let down by 1/64 m and turned along what it meets. A frictionless slide down a line at angle *a* sinks by sin² *a* of the fall, so the body is borne when it lies on something and sinks no more than sin² 50° = 0.587 of it. A rounded slide leaves a unit or two between a body and its face, which counts as lying on it.
+**How it is asked.** A sweep down that meets a cube, a cut or a facet within the limit settles it, and a sweep already made that did so is not made again. If what is under the body is only steep, it is let down by 1/64 m and turned along what it meets. A frictionless slide down a line at angle *a* sinks by sin² *a* of the fall, so the body is borne when it lies on something and sinks no more than sin² 50° = 0.587 of it.
 
-**A fall gains no height.** Where anything stops the way along x or z, both axes keep the same share of the turn, and a turn that would still end higher than it began is not taken: what it met turns the next one. Whether a body is borne is read from how far it sank, which a rise would upset.
+### The fall and its question (step 4a)
 
-**Which way a fall is turned.** Along the projection of the fall onto what up to three faces leave open: one face, the line two share, or nothing. Turned along one face at a time, each turn leaves a share that the other face has stopped, and between steep sides two slopes a degree apart sink alike. Where the way along x and z meets a second slope, the turn is cut back to where the way down reaches that face's plane, which the sweep, going level, finds too late. Without that a body went from one wall of a gully to the other for ever.
+**The whole body goes down the line in straight pieces, each so short that its staircase of lift, way and drop stays within a grain of the line.** Sweeps go along axes, so a slanted way is a staircase, and all that matters is how far it strays. **A body stands or comes down; there is no third case.** The rest of this part is written to be built from. Lengths are whole units of 2⁻²⁰ m, a division rounds down where nothing else is said, and *n* is the way out of a face, *n_y* > 0 for one that looks up.
 
-**How far it goes along that line (step 4, checked in the trial).** *The whole body goes down the line in straight pieces, each so short that its staircase of lift, way and drop stays within a grain of the line. After each piece the fall asks anew what is under the body.* This one rule is for both faults that were open: the gap that is too low, and the body that never stands.
+*The way W* is the fall's projection onto what the held faces leave open, as `slide.rs` has it: one face, the line two share, or none. Three faces are held at most, a fourth takes the oldest's place, and *S* = W·W.
 
-- *Why pieces:* sweeps go along axes, so a slanted way is a staircase, and the only question is how far it strays. The body as built drew its feet up instead and let its head alone, so nothing asked for its height between the two ends.
-- *The grain* begins at 1/64 m, which is the look's own question, and grows by fours to 1/16 m while pieces come through. Longer ones would find a roof that the line passes under. It is never over a quarter of the body's height, so half of the lowest body is left to ask with.
-- *In doubt it is a millimetre.* What stops the lifted body from the side is asked once more with the head as low as the line has it. If it lets the body by, it is not in the way of the line, and the piece is told again at the fine grain. So what fits by 5 mm is passed.
-- *Under a roof* the feet alone may go up by that last millimetre, and by no more, what a lift gains by rounding counted in. So a gap is refused when it is lower than the body by more than a millimetre at any place of the way. No face is forgiven for how it leans.
-- *That is said of height, not of corners.* Every leg of the staircase is a clear sweep of the body, so it goes where the body can. But a fall may go round a corner that its straight line would clip, by at most the grain. A walk's two legs do the same by far more.
-- *What becomes of the rest:* a piece with nothing under its end has left the faces. The rest falls straight down from there, and the faces are forgotten once it has. So a fall told in parts comes as far as one that is not, on a plane, in a crease and off a slope's end. On rough ground 91 of 100 falls of 1 m come within 1 cm of the same in eight parts. The rest part ways at some corner, and in most of them the one that stopped higher is borne there.
-- *Where the line of the held faces is closed or gentle,* the fall is over only if the body has not moved since it met them. Otherwise it meets them again from where it is, as one of them may lie behind it by now.
+**The fall by F.** The tick asks it with its own way down, the question with 1/64 m (16,384). First a sweep down by F. The body *lies on something* if that met anything within 2 units, which a rounded slide may leave under it. What is left of F is then turned. Until nothing is left, and for the question only while the body has sunk no more than sin² 50° of 1/64 m (9,614 units), this is asked over and over, in this order:
 
-*What it costs has three bounds:*
+1. *Is the work out?* The question has made 8 pieces; or a tick's fall has made 8 on end that got nowhere, or has made one and the tick is past its cap (section 8). Then it *ran out* and ends.
+2. *Is nothing under the body?* The rest falls straight. If that went more than 4 units, the held faces are forgotten. Where it meets nothing the fall is over, otherwise go on with what it met.
+3. *Does what is under it bear by itself* (a cube, a cut, a facet within the limit, ground not held)? The fall is over.
+4. *Hold that face and take W.* If there is none, or it is no steeper than the limit: the fall is over if the body is within 16 units, on every axis, of where it last began to hold faces. Otherwise one of them may lie behind it by now, so all are forgotten and it goes on from 1 with the same face under it.
+5. *Make a piece,* as below. If none can be made, it ran out.
+6. *Set the grain.* It begins at 1/64 m, so that a fall begins as the question does. A piece that spent an eighth of itself or more makes it four times as long, up to 1/16 m; any other *got nowhere*. A piece in doubt makes it 1/1024 m (1,024), the *fine grain*. A longer grain than 1/16 m would find a roof that the line passes under.
+7. *Is it wedged?* The body has not moved, there is no new face and no doubt: the fall is over, and it did not run out. A body that has moved goes on with what it came down on, or with nothing under it; one that has not goes on with the same face.
 
-- The question whether a body is borne ends once it has sunk too far, which changes no answer.
-- It ends after eight pieces, too. **Work that ran out is not footing:** what it did not get to the end of is answered by the way it got, so the body is borne only where that way is no steeper than the limit, with each piece's rounding held against it. A piece that comes to less than a unit bears nothing.
-- A fall ends after eight pieces on end that each spend less than an eighth of themselves: on an edge more level than the face it is told by, a body moves along and comes down by next to nothing. Without this bound one fall on strewn ground took 8,528 sweeps. Otherwise only the tick's cap ends it (section 8), and past the cap it still makes one piece.
+**How a piece is measured.** Of a length *p*, first all that is left:
 
-*Why no body can hang.* Pieces only sink, and the first pieces of a fall are the question itself. So a body that is told it is not borne has either sunk too far or been along a way too steep, and the fall goes that same way as far as its work lasts. It keeps its speed, and the next tick goes on from there. What only wedges it, because everything it touches stops every way it has, bears it.
+- it comes down by *drop* = p · W_y² / S and goes along by *a_i* = p · |W_y| · W_i / S on x and z, rounded away from zero, or it would never leave the face;
+- *lift(a)* is the most, over the held faces that look up, of Σ max(0, −n_i · a_i) / n_y + 2, and 0 where that sum is 0. The axes go one after the other, so either alone may enter a face the two together run along. The 2 are for the quotient and for the place, which are both rounded;
+- the staircase lies *off* the line by the greater of lift and drop.
 
-*How slow that can get* depends on how steep the faces are, as a piece between them is short. In a slot of two faces whose line goes down at 54.7 degrees, at 30 Hz, with a roof and without:
+**How it is cut.** To a room *r*: p becomes p · max(0, r − play) / off, where play = lift of one unit along each axis, + 1, as the rounding of *a* may add that much. **If that leaves no unit down, the least piece is taken instead:** one unit along each axis W goes, down by |W_y| / max(|W_x|, |W_z|) but at least 1 and at most what is left and a quarter of the body's height; it spends drop · S / W_y², rounded up, and at most what is left. Its lift is what these units need, with no play taken off.
 
-| each face | the body |
-|---|---|
-| up to 89.6° | never borne, sinks at 1.6 m/s, as between gentler ones |
-| 89.8° | never borne, sinks at 1.4 m/s, at 0.9 with 1 mm to spare under a roof |
-| 89.96° | never borne, sinks at 0.28 m/s, at 0.04 with 1 mm to spare |
+1. If it is off by more than the grain, or than a quarter of the body's height, it is cut to the lesser of the two. With a quarter up and a quarter down, half of the lowest body is left to ask with. If its lift is still over the quarter there is no piece.
+2. The whole body is swept up by the lift. **At the fine grain the feet alone go first, by up to 1,024, and the whole body only by the rest,** so that the head stays where the line has it.
+3. Under a roof the feet alone may make up 1,024 of what is missing. If that is not enough, the piece is cut to what the sweep got + 1,024, off now being its lift. If its lift still does not fit, the body goes back down and there is no piece. So a gap is refused where it is lower than the body by more than a millimetre.
 
-At 49 degrees it stands in all of them. The question first runs out between faces of 89.5 degrees. On the patches no piece came to under a unit, in 3.1 million ticks of walks, strewn and dug ground among them. **Where a body still would hang:** under a roof that touches its head, between faces so steep that one unit down asks for more than a millimetre of lift, 89.96 degrees and over.
+**How it is made.**
 
-*Not settled:* on an edge that lies within the limit a body can be told as not borne, as the face it is told by is steeper (39.6 degrees in the one that was traced). It slides on along the edge and does not hang.
+1. *Along x, then z.* All pieces of one fall together go no further from its start than max(F/2, 1/64 m) + 2 on each axis, which the reach counts on.
+2. *If something stops it,* both axes and the drop keep the same share, or the free axis would take the body off its line: what the stopped axis got of its *a*. Where the face met looks up, it comes nearer as the body sinks, so the share is where the way down reaches its plane: with *m* the way got so far, ℓ = n_x m_x + n_z m_z and d = n_x a_x − n_y · drop + n_z a_z, it is ℓ / d if d < ℓ < 0. The body goes back to its lifted place and along both axes by their shares.
+3. *The question in doubt.* If the grain is not the fine one and lift or drop is over 1,024, what stopped it may only be in the way of a raised head. Before the body goes back, it is asked one unit further with the top of its head where the line has it, at its height when the piece began less the share of the drop. If that is free, the piece is in doubt and the face is not held. Otherwise it is.
+4. *Down* by the share of the drop and the lift. A piece that would end higher than it began is undone and spends nothing, and what the sweep down met is held: footing is read from how far a body sank.
+5. *It spends* p · sunk / drop, sunk being at most the drop, and nothing where it did not sink or had no drop.
 
-With the projection, 49 and 51 degrees are told apart between sides of 60 and 75 degrees at 10, 30, 60, 120 and 1000 Hz, so more turns are not needed.
+**What bears the body.** The question answers yes if the body lies on something and one of these holds, asked in this order:
+
+- *it did not get one unit lower.* It lies on a level edge, or is wedged as far as whole units can tell, and is at rest;
+- *it did not run out, and sank by no more than 9,614;*
+- *it ran out, sank by no more than that, and the way it got is no steeper than the limit:* along by what it went on x and z, not 0 on both, and down by what it sank + 16, the rounding of eight pieces. Work that ran out is no footing by itself.
+
+**The tick.** A walker asks first where it stands, and falls if it is not borne. After a fall it asks where that ended. If the answer is no, and a fall of 1/64 m or more lay on something at its start and got no unit lower, the body goes back to that start and is asked there. If it is not borne there either, the tick takes the question's own way as its fall, and asks at its end. **So a tick that falls as far as the question reaches ends borne or at least one unit lower:** a question that says no has got lower itself.
+
+**What the trial showed,** in slots of two faces of 70 to 89.99 degrees, with a roof 0 to 0.1 m over the head and with none, at 10 to 1000 Hz: every tick without footing ended lower. Where the slot's line goes down at 49 degrees the body stands. At 54.7 it stands only where one unit along each axis has no room, from faces of 89.96 degrees on and under a roof that all but touches its head. Without the feet first at the fine grain it stood under every step of such a roof, between faces of 70 degrees too.
+
+- *Beside the trial before it,* each tick from the same state: none of 4.9 million on the patches differs, untouched, strewn and dug. On ground of random nodes 196 of 12.2 million do, most by the feet that go first: 103 that stood now go on down.
+- *The grid's own limit:* between faces of 89.96 degrees whose line runs a little off an axis, one unit aside is 1,500 up. A line at 54 degrees was told as within the limit there, and the body stands.
+- *Not settled:* on an edge that lies within the limit a body can be told as not borne, as the face it is told by is steeper (39.6 degrees in the one that was traced). It slides on along the edge.
+- *Corners:* a fall may go round one that its straight line would clip, by at most the grain. A walk's two legs do so by far more.
+
+### The look before it
 
 **Asked first by laying out one turn of the slide (step 3b).** A fall of 1/64 m turned up to eight times was over half of what a dear step costs. The look works out the first turn in the fall's own whole numbers and asks the ground less: one walk over what the two ways along and the way down would enter, and a sweep down only where something lies in the last. So it is the fall's answer and not one near it, and builds with assertions ask both at every question and stop where they differ.
 
-- *It holds one face.* Where anything lies in either way along, or a sweep down ends on a second steep face without having sunk too far, the turned fall is asked. A look that laid out more faces would have to say how far the body had sunk before it met each, and did not (a block 4 to 6 mm beside a body on a slope of 2).
+- *It holds one face.* Where anything lies in either way along, the turn comes to no unit, or a sweep down ends on a second steep face without having sunk too far, the turned fall is asked. A look that laid out more faces would have to say how far the body had sunk before it met each, and did not (a block 4 to 6 mm beside a body on a slope of 2).
 - *What that hands on:* 91 of 18,920 questions of bodies roaming the patches, and every question in a gully.
 - *Lying on something comes first:* a look down of two units, or the last way down where it ended here. Without it a body in the air beside a slope would be borne by it.
 - *A fall that has sunk too far is answered,* as further turns only sink it further.
@@ -395,12 +412,11 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 - *The holes* reach it now and then, and that is accepted: such a tick is short and the next goes on.
 - *A way out to the side* after a dear first leg is found: up the gully to a wall across it, with an opening beside the wall, a body gets out with the cap on headings 13 to 57 degrees off the gully's line. Without the cap it swings between the sides and never gets that far.
 - *What it does not do:* make the gully cheap. A step there is still some 170 µs, and 256 hunters in it some 44 ms (80 in the last run). Most of that is the question whether the body is borne, after each part. **This stays open,** for slice/faceted-ground's own measuring.
-- *One walk in the gully is held by it:* zombie_1, 1.5 mm to spare, turned between the two sides in every tick, creeps by 5 units a tick where the walk without the cap goes on at 4,000 sweeps and more. Open with the rest of the gully.
+- *One walk in the gully is held by it:* zombie_1, 1.5 mm to spare, turned between the two sides in every tick, creeps by 5 units a tick where the walk without the cap goes on at 4,000 sweeps and more. A case of its own in 4c (PLAN.md).
 
-**A long replay is bounded by its work: past 4,600 sweeps it is given up as a whole,** and the client shows the server's word, as it does today where the base is too far behind. A replay adds up its steps' sweeps by the cap's counter and asks after each step.
+**A long replay is bounded by its work: it has 5,200 sweeps and not one more.** 3 ms are 5,217 at the dearest price, and they hold for any frame. Once the sweeps are made, every further one of that replay answers at once that nothing is free, and a look that the body is borne, so the step it is in ends without more work. The replay is then thrown away as a whole, and the client shows the server's word, as it does today where the base is too far behind. The cap's counter counts them. Only the replay asks for this: the server's step has the cap and nothing else.
 
-- *Why 4,600:* 3 ms are 5,217 sweeps at the dearest price, and the last step before the end may take up to 613.
-- *When it is reached.* On the patches the dearest replay in a hundred gets there after 64 to 77 steps, two seconds and more, and the mean one after some 290 to 360. The base set's lead of 15 takes 1,671 at the most. In the gully, at 388 a step, it is reached after 12, so the client there shows the server's word already at 250 ms.
+- *When it is reached.* In the trial none of 14,400 replays went over. On the patches one in a hundred is thrown away after 112 to 126 whole steps or fewer, on dug ground after 53, and the shortest of all after 22. The base set's lead of 15 takes 1,671 sweeps at the most. In the gully 12 whole steps fit in, which is what a client at 250 ms replays: beyond that it shows the server's word.
 - *For slice/faceted-ground to decide:* whether content's longest lead and the limit on stale input stay as they are, now that a replay may be given up before either.
 
 | Choice | Saves | Costs | Verdict |
@@ -439,6 +455,8 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 | Ask a turn of a fall for the body's full height all along it, by the box over its head and under its feet | not timed | forgives a second plane that leans like the one slid along, refuses a gap that fits and gives up half a fall | not kept |
 | End a fall by the tick's cap alone, with no bound on pieces that get nowhere | a rule | a fall on a level edge of strewn ground took 8,528 sweeps, and 191 where the bound leaves 25 | not kept |
 | Read every question that ran out of pieces as not borne | a rule | bodies on an edge at 5 degrees go without footing for up to 14 ticks | not kept: answered by the way it got |
+| Give a piece up where its share of the fall comes to no unit, and leave a body that then neither stands nor sinks as it is | two rules | bodies hang between faces of 89.95 degrees and under a step of a roof | not kept: the least piece, and not one unit lower bears |
+| Leave a replay's last step an allowance, 4,600 sweeps and the step that passes them | the answer "nothing is free" in the sweep | a bound that holds by the dearest step seen, not for any | not kept: 5,200 and no more |
 | Step up with the feet, and read the levels before the body is asked for (section 3) | two sweeps of six, and nearly every reading of levels | none | step 4 |
 | Read the levels at every lift, a slope's too | nothing | up to 18 voxels a part, to refuse two lifts in all the tables, which no wall was in the way of | not built |
 | Count a hanging cube as one, or go by its height (section 3) | nothing: it is there for the blocks that hold a body | a block hung one voxel up is walked onto | not built; the owner is asked |
@@ -516,6 +534,8 @@ This proves the shared step, over edits. It is not evidence that the client's pr
 
 Each is first run with its fault put in, and must fail. A fault that leaves its test green sends the test back, not the fault. Those marked † were tried in the prototype with the fault named, and failed as they should.
 
+*The slot of the tests for 4a,* in voxels: `h = s (|x − z| − 1.25) − c (x + z)`, depths divided by 64 for the steep ones so that they fit the type. `c` = 1 gives a line at 54.7°, 13/16 one at 49°. The body is 5/16 m to each side and is let go at rest with its middle at x = z = −0.9375 m, its feet on the line. The roof is cubes, three deep, over each column from `4 − 2c · max(x, z)` up, rounded up. The body that just fits is `(4 − 1.25 c) / 2` m tall, and what is over the head is taken off that. The slot of 89.96° has `s` = 1,000 and no roof.
+
 | Step | Test | Fault it must catch |
 |---|---|---|
 | 1 | greatest depth against a brute search, random | one tetrahedron's axes swapped |
@@ -559,7 +579,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 3b | a passage whose roof comes down by 5 mm before its floor drops is not passed, along both axes | the head lowered |
 | 3b | a climb whose trailing edge is past a low lintel by the part's end does not go under it, on four sides | the head asked only where the part ends |
 | 3b | a diagonal walk goes up a gully `h = 2\|x\| + 0.5z` from its middle, along both axes and to either hand, at 3 and 5 m/s | a refused facet not climbed again |
-| 3b | bodies of 0.11 and 0.4 m slide in a fall as one of 1.8 m does, over six grounds | a turn lifted by the feet alone |
+| 3b | bodies of 0.4 m slide in a fall as one of 1.8 m does, over six grounds. With 4a one of 0.11 m takes shorter pieces: over the four grounds where no corner parts the two it stays within 64 units. The trial had 34 at the most, the fault has 234,647 at the least at 10 Hz | a turn lifted by the feet alone; with 4a, a fall ended after eight pieces whatever they got |
 | 3b | a leg of 0.3 m up the narrow gully runs out of its 64 parts, has way left, has met nothing and asks no jump | the parts counted by ways along; way left taken for stopped |
 | 3b | step 2's tests of bearing, unchanged; and slopes of 48° and 51° asked from 0 to 3 units over them, across a chunk's and a cell's border too | the look down two units long, which does not tell of what is two units off |
 | 3b | at every question of every run with assertions the look and the turned fall agree | a second face in the way not heeded |
@@ -569,8 +589,12 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 4a | falls of 1 m at once and in eight parts, down planes, in creases and off a slope's end into the air, come within 4 mm of each other. The trial had 1.3 mm at the most, the fault has 16 to 109 | the rest of a fall dropped where it leaves its faces |
 | 4a | the same on the rough patch, 3,200 random falls: at least 2,400 come within 1 cm. The trial had 2,930, the fault has 1,807 | the same |
 | 4a | a fall of 3 m off a slope's end onto a second slope with a block on it: it comes past the block, over 2 m down. The trial had 2.69 m, the fault has 1.1 | the same |
-| 4a | a body left alone under low roofs, on the salts of seeds 71 and 73: each tick it is borne, or sinks as far as section 2 says | the same |
-| 4a | the slots of section 2 at 54.7°, faces up to 89.96°, with a roof and without: grounded in no tick, and down by over 9,000 units a tick where there is room. The same at 49°: grounded | work that ran out read as footing: grounded in 38 to 40 of 40 ticks |
+| 4a | a body left alone under low roofs, on the salts of seeds 71 and 73: each tick it is borne or ends lower | the same |
+| 4a | the slot below at 54.7°, `s` = 80, 200, 600, 900 and 1,000, no roof, 30 Hz, 40 ticks: grounded in none, and from the 11th on down by over 9,000 units in each. The trial had 9,782 at the least. At 49°: grounded in all | work that ran out read as footing: at `s` = 1,000 grounded in 38 of 40 |
+| 4a | *the least piece:* the same at `s` = 900 and 1,000 under the slot's roof, 66 units and 1 mm over the head: grounded in none, and from the 11th on down by at least 75 units in each. The trial had 151 | a piece given up where its share comes to no unit: grounded in 14 to 16 of 40, and down by 0 |
+| 4a | *the feet first:* the same at `s` = 2, 80 and 600, 0 and 66 units over the head | the whole body lifted at the fine grain: grounded in 25 to 34 of 40, and down by 0 |
+| 4a | *not one unit lower bears:* let go at `s` = 2,000 with the foremost edge 1, 40 and 200 units past a step of that roof, which touches the head: grounded in all 40 | the second rule left out: grounded in none and lower in none |
+| 4a | *the question's own way:* on the dug ground of random nodes of seed 1, from [1, 1, 1] + [1.3994637, 0.48722267, 6.0146313] at [2.1805797, −0.8000001, 4.4994526] m/s, forward, yaw 4707: one tick ends borne, 10,520 units lower | the tick does not go back to where its fall began: no footing and 0 lower |
 | 4a | three places on edges of the strewn patch where the question runs out of pieces and the way it got is gentle: grounded | work that ran out never read as footing: grounded in none |
 | 4a | bodies of 0.1 m and up on diagonal creases under a roof that comes down, across a chunk's border: no box asked of is turned inside out, and the feet go up by at most 1,024 units more than the head | the lift and the drop bounded apart: 5 boxes of 3,744 runs inside out; the lift not held after rounding: 1,139 units |
 | 4a | the question asked by a body pressed on the rough patch, at a named place: at most 32 sweeps. The trial had 23, the fault has 41 | the question not ended once it has sunk too far |
@@ -586,8 +610,9 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 4c | a tick that reaches the cap keeps its speed and its parts, and ends clear and borne or falling as any other | the way that is left taken for stopped |
 | 4c | up the gully to a wall across it, with an opening beside the wall: out by it, with the cap | the count kept from one tick to the next |
 | 4c | walks on the patches, untouched and strewn, once with the cap and once without: place, speed, footing and the jump's answer are the same in every tick, and no tick reaches 384. The trial had 361 | a cap of 256; a look not counted |
+| 4c | the walk that the cap holds in the gully (PLAN.md), 30 s: at least half as far as without the cap, unless the owner lets it stay | the cap as in the trial: it creeps by 5 units a tick |
 | 4c | the sweeps of a tick by the step's own counter are those the test's watch counts, over every walk | a look not counted |
-| 4b | the bench's replay adds up its steps' sweeps and stops at the first sum over 4,600: none is over 5,217, with 4c the gully's too | the sum begun anew at each step |
+| 4b | a replay in the gully and on dug ground, stepped on until it is thrown away: 5,200 sweeps and not one more, by the test's own count | the sum begun anew at each step; asked only after a step |
 | 4b | ground 0.65 m over a layer: holes one and two deep, one filled again by half, a floor partly blocks | dug marks counted without asking the field |
 | 4b | a slab one voxel up; a block on the side of steep ground | cubes counted instead of voxels |
 | 4b | a kind with a low `step_height` at one cube | the count given to every kind |
