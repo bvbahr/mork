@@ -153,7 +153,7 @@ fn at_its_place_across_the_height_says_under_or_over_from_an_empty_place() {
 }
 
 #[test]
-fn a_hunter_under_a_player_it_sees_within_reach_is_not_at_them() {
+fn a_hunter_under_a_player_it_sees_within_reach_with_nothing_between_is_at_them() {
     let (mut arena, player, _) = course(0.0, 0.0, false);
     let mut above = arena.standing_at(0.0, 0.0);
     above.position = above.position.moved([0.0, 1.0, 0.0]).expect("in world");
@@ -161,10 +161,10 @@ fn a_hunter_under_a_player_it_sees_within_reach_is_not_at_them() {
     for _ in 0..8 {
         arena.sim.actors.get_mut(player).expect("player").state = above;
         let now = state(&mut arena);
-        assert!(matches!(now, UnderOrOver | WithoutTarget), "{now:?}");
+        assert!(matches!(now, AtPlayer | WithoutTarget), "{now:?}");
     }
     arena.sim.actors.get_mut(player).expect("player").state = above;
-    assert_eq!(state(&mut arena), UnderOrOver);
+    assert_eq!(state(&mut arena), AtPlayer);
 }
 
 #[test]

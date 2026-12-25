@@ -175,7 +175,8 @@ pub struct SpacingStats {
 pub enum MobState {
     /// Not on the ground.
     InAir,
-    /// At its place across, and more than its step height above or below it.
+    /// More than its step height above or below its place, and at it across with no player in reach and in the
+    /// open, or, after the states up to `Blocked`, held near it by its pack with a floor between.
     UnderOrOver,
     /// Within reach of the remembered place of a player in sight, with no obstruction.
     AtPlayer,

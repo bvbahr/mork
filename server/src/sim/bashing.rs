@@ -1,4 +1,5 @@
-//! Hunters hitting the block that stops them, until it breaks (slice/bashing). A hit goes by what its hunter
+//! Hunters hitting the block that stops them, or that lies between them and a place above or below, until it breaks
+//! (slice/bashing). A hit goes by what its hunter
 //! perceived, the place it remembers and the blocks about its body, never by where a player is. The mobs hit in the
 //! order they step, by actor id, each hit dealt before the next mob steps, so that a run of the same inputs breaks
 //! the same blocks on the same ticks.
@@ -31,7 +32,7 @@ use crate::stats::{EditCause, MobState};
 
 use super::Sim;
 use super::damage::{Damage, Hit};
-use super::states::{Stepped, at_reach, in_line, solids_in, stopped_towards};
+use super::states::{Stepped, at_reach, between, in_line, solids_in, stopped_towards};
 
 #[cfg(test)]
 mod tests;
@@ -121,11 +122,11 @@ fn way_to_hit(stepped: &Stepped<'_>, ground: &Residency) -> Option<MorkPosition>
 
 impl Sim {
     /// Goes on with the bashing of the hunter `handle` of `kind` after a step on the tick `tick` that left it in
-    /// `state`. One blocked and with a block to hit begins a swing a wind-up before it may hit again. How far the one
-    /// tick moved it does not count, as the push of its pack moves a held hunter to and fro. On the tick a swing lands
-    /// all of that is asked again, and the hit is dealt on the block found then; a swing that finds none misses, and
-    /// leaves nothing behind. One whose hit the tick has no room to break a block for lands in the next tick instead,
-    /// and no swing begins while it waits.
+    /// `state`. One blocked, or under or over its place, and with a block to hit begins a swing a wind-up before it
+    /// may hit again. How far the one tick moved it does not count, as the push of its pack moves a held hunter to
+    /// and fro. On the tick a swing lands all of that is asked again, and the hit is dealt on the block found then; a
+    /// swing that finds none misses, and leaves nothing behind. One whose hit the tick has no room to break a block
+    /// for lands in the next tick instead, and no swing begins while it waits.
     pub(super) fn bash(
         &mut self,
         shared: &Shared,
@@ -136,7 +137,7 @@ impl Sim {
         tick: u64,
     ) {
         let Some(bash) = shared.options.hunt_table.bash(kind) else { return };
-        if state != MobState::Blocked {
+        if !matches!(state, MobState::Blocked | MobState::UnderOrOver) {
             return;
         }
         let ran = self.ran;
@@ -150,7 +151,7 @@ impl Sim {
         if !lands && !due_again {
             return;
         }
-        let Some(at) = self.bash_target(stepped, bash.strength) else { return };
+        let Some(at) = self.bash_target(stepped, state, bash.strength) else { return };
         if lands && !self.hit(shared, handle, at, bash.strength) {
             if let Some(hunt) = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()) {
                 hunt.swing_lands = NonZeroU64::new(ran + 1);
@@ -223,13 +224,13 @@ impl Sim {
         self.bashing.as_ref()?.toughness.get(usize::from(block)).copied().flatten()
     }
 
-    /// The block a hunter stopped as `stepped` was hits, with hits of `strength`. One a block in its body holds hits
-    /// the blocks its body overlaps. Any other within reach of a player in sight, with a block on the line to it, hits
-    /// that block and no other: nothing but the line has to open, as the hunter is then at its player, and a damaged
-    /// block at its side would outrank the whole one between them. With none there, as where its feet or its head are
-    /// stopped, and beyond reach, it hits among the solid blocks its body would enter a voxel on along the stopped
-    /// axis its goal is farther off on.
-    fn bash_target(&self, stepped: &Stepped<'_>, strength: u32) -> Option<VoxelPos> {
+    /// The block a hunter in `state`, stopped as `stepped` was, hits with hits of `strength`. One a block in its body
+    /// holds hits the blocks its body overlaps. One under or over its place hits what lies `between`. Any other within
+    /// reach of a player in sight, with a block on the line to it, hits that block and no other: nothing but the line
+    /// has to open, as the hunter is then at its player, and a damaged block at its side would outrank the whole one
+    /// between them. With none there, as where its feet or its head are stopped, and beyond reach, it hits among the
+    /// solid blocks its body would enter a voxel on along the stopped axis its goal is farther off on.
+    fn bash_target(&self, stepped: &Stepped<'_>, state: MobState, strength: u32) -> Option<VoxelPos> {
         let ground = &self.residency;
         let bashing = self.bashing.as_ref()?;
         let ran = self.ran;
@@ -257,6 +258,9 @@ impl Sim {
         };
         if stepped.held {
             solids_in(stepped.habitus, &stepped.after.position, ground, &mut offer);
+        } else if state == MobState::UnderOrOver {
+            let offer = |[x, y, z]: [i32; 3]| offer(VoxelPos::new(x, y, z));
+            between(stepped.habitus, &stepped.after.position, &stepped.place, ground, offer);
         } else if let Some(at) =
             at_reach(stepped).then(|| in_line(stepped.habitus, &stepped.after, &stepped.place, ground)).flatten()
         {

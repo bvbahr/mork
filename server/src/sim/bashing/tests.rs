@@ -1,4 +1,4 @@
-use mork_core::content::{BashContent, ServerBashContent, SharedContent};
+use mork_core::content::{BashContent, KindContent, ServerBashContent, SharedContent};
 use mork_core::movement::overlaps_solid;
 use mork_core::protocol::{ActorWire, Deed, LastDeed, Message};
 use mork_core::world::block::AIR;
@@ -8,11 +8,11 @@ use mork_core::world::worldgen::surface_height;
 
 use super::super::damage::Hit;
 use super::super::pursuit::{boundary_offset, remember_at, standing_voxel};
-use super::super::states::Stepped;
+use super::super::states::{Stepped, between};
 use super::super::tests::*;
 use super::super::*;
 use crate::block::{test_block as block, test_shared};
-use crate::stats::MobState::{AtPlayer, Blocked, Far, InAir, OnItsWay, WithoutTarget};
+use crate::stats::MobState::{AtPlayer, Blocked, Far, HeldByPack, InAir, OnItsWay, UnderOrOver, WithoutTarget};
 
 const HUNTER: &str = "mork.test:hunter";
 
@@ -377,7 +377,7 @@ fn pushed_target(
         reset_sample: false,
         held: false,
     };
-    arena.sim.bash_target(&stepped, 10)
+    arena.sim.bash_target(&stepped, Blocked, 10)
 }
 
 /// A hunter on the arena's centre beside a wall of brick a voxel to its side, along the x axis.
@@ -835,23 +835,590 @@ fn a_block_a_full_store_keeps_stays_and_each_refusal_is_counted() {
 /// The test kind that takes the pack's push as the game's zombie does.
 const SPACED: &str = "mork.test:spaced_steerer";
 
+/// A square of `of`, `half` voxels to each side of the centre, in the voxels `up` over the floor.
+fn layer(arena: &mut Arena, up: i32, half: i32, of: MorkBlockId) {
+    let (cx, cz) = arena.centre;
+    for dx in -half..=half {
+        for dz in -half..=half {
+            let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + up, cz + dz), of, &arena.shared);
+        }
+    }
+}
+
+/// The blocks of the layer `up` over the floor that are air, of those `half` voxels to each side of the centre, each
+/// as its offsets from the centre.
+fn holes(arena: &Arena, up: i32, half: i32) -> Vec<(i32, i32)> {
+    let (cx, cz) = arena.centre;
+    let gone = |&(dx, dz): &(i32, i32)| {
+        arena.sim.store.voxel(VoxelPos::new(cx + dx, arena.floor_y + up, cz + dz)).block() == AIR
+    };
+    (-half..=half).flat_map(|dx| (-half..=half).map(move |dz| (dx, dz))).filter(gone).collect()
+}
+
+/// The columns of a body 0.6 m wide on the middle of the centre voxel.
+fn under_the_body() -> Vec<(i32, i32)> {
+    (-1..=1).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))).collect()
+}
+
+/// The place `up` metres over the arena's floor at its centre, which `mob` is made to remember `player` at.
+fn remember_over(arena: &mut Arena, mob: ActorHandle, player: ActorHandle, up: f32) -> MorkPosition {
+    let place = standing_voxel(arena, [0, 1, 0]).moved([0.0, up, 0.0]).expect("in world");
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+        Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+    place
+}
+
+/// The state of a body standing `up` metres over the arena's floor at its centre.
+fn lifted(arena: &Arena, up: f32) -> ActorState {
+    let mut state = arena.standing_at(0.0, 0.0);
+    state.position = state.position.moved([0.0, up, 0.0]).expect("in world");
+    state
+}
+
+/// How far over the arena's floor `actor` stands.
+fn height(arena: &Arena, actor: ActorHandle) -> f32 {
+    arena.standing_at(0.0, 0.0).position.to(&position(arena, actor))[1]
+}
+
+/// The blocks `lay` lays, and on the arena's centre, `at` metres over its floor, a hunter remembering a place `place`
+/// metres over it, the player out of sight.
+fn above_or_below(
+    mut arena: Arena,
+    lay: impl FnOnce(&mut Arena),
+    at: f32,
+    place: f32,
+) -> (Arena, ActorHandle, ActorHandle) {
+    let player = arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    lay(&mut arena);
+    gone(&mut arena, player);
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
+    let state = lifted(&arena, at);
+    arena.sim.actors.get_mut(mob).expect("mob").state = state;
+    remember_over(&mut arena, mob, player, place);
+    (arena, player, mob)
+}
+
+#[test]
+fn under_its_place_it_breaks_the_lowest_blocks_over_its_head_until_none_is_within_reach() {
+    // Two layers, 2.5 and 3 m over the floor, with the place on top of them.
+    let lay = |arena: &mut Arena| {
+        layer(arena, 6, 3, block("brick"));
+        layer(arena, 7, 3, block("brick"));
+    };
+    let (mut arena, _, _) = above_or_below(bashing(1000, 0.04), lay, 0.0, 3.5);
+    // A damaged block in the upper layer, which section 2's order would put first were the two offered together.
+    let damaged = VoxelPos::new(arena.centre.0, arena.floor_y + 7, arena.centre.1);
+    let brick = test_shared().toughness()[usize::from(block("brick"))];
+    let damage = &mut arena.sim.bashing.as_mut().expect("a kind bashes").damage;
+    assert_eq!(damage.hit(damaged, 10, brick, arena.sim.ran), Hit::Damaged);
+    step_to_hit(&mut arena, 60);
+    assert_eq!(holes(&arena, 6, 3), [(0, 0)], "the lowest, and of those the one nearest the middle of its body");
+    for _ in 0..120 {
+        arena.step_tick();
+        let upper = holes(&arena, 7, 3);
+        assert!(upper.is_empty() || holes(&arena, 6, 3) == under_the_body(), "the lower layer first: {upper:?}");
+    }
+    assert_eq!((holes(&arena, 6, 3), holes(&arena, 7, 3)), (under_the_body(), under_the_body()));
+    assert_eq!(hits(&arena), 18, "and no more");
+}
+
+#[test]
+fn a_ceiling_out_of_its_reach_or_over_its_place_is_not_hit() {
+    // Its head is 1.8 m up and it reaches 1.5 m past it, so a ceiling at 3.5 m is too high; one at 2 m is over a place
+    // at 1.5 m.
+    for (up, place) in [(8, 4.0), (5, 1.5)] {
+        let (mut arena, _, mob) =
+            above_or_below(bashing(1000, 0.04), |arena| layer(arena, up, 3, block("brick")), 0.0, place);
+        assert_eq!(state(&mut arena), UnderOrOver);
+        for _ in 0..90 {
+            arena.step_tick();
+        }
+        assert_eq!((hits(&arena), swung(&arena, mob)), (0, None), "ceiling {up}, place {place} m");
+        assert_eq!(target(&arena, mob), None, "and it forgets as anywhere");
+    }
+}
+
+#[test]
+fn over_its_place_it_breaks_the_floor_it_rests_on_and_drops() {
+    // A floor 2.5 m over the arena's, over a cellar.
+    let (mut arena, _, mob) = above_or_below(bashing(1000, 0.04), |arena| layer(arena, 5, 4, block("brick")), 2.5, 0.0);
+    for _ in 0..90 {
+        arena.step_tick();
+    }
+    assert_eq!(holes(&arena, 5, 4), under_the_body());
+    assert!(height(&arena, mob).abs() < 0.01, "it dropped, {} m", height(&arena, mob));
+    assert_eq!(hits(&arena), 9, "and only those");
+}
+
+#[test]
+fn a_ladder_s_top_it_stands_on_over_its_place_is_broken_down_to_the_place_s_height() {
+    let ladder = test_shared().blocks().facing_id("mork.test:ladder", 0).expect("the test pack has a ladder");
+    let lay = |arena: &mut Arena| (1..=5).for_each(|up| layer(arena, up, 1, ladder));
+    let (mut arena, _, mob) = above_or_below(bashing(1000, 0.04), lay, 2.5, 0.0);
+    for _ in 0..300 {
+        arena.step_tick();
+    }
+    for up in 2..=5 {
+        assert_eq!(holes(&arena, up, 1), under_the_body(), "layer {up}");
+    }
+    assert_eq!(holes(&arena, 1, 1), [], "within its step of the place");
+    assert!((height(&arena, mob) - 0.5).abs() < 0.01, "{} m", height(&arena, mob));
+}
+
+#[test]
+fn with_the_player_gone_from_the_roof_unseen_the_hits_go_on_at_the_remembered_place() {
+    let mut arena = bashing(10, 0.2);
+    let player = arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    layer(&mut arena, 6, 3, block("brick"));
+    let on_the_roof = lifted(&arena, 3.0);
+    arena.sim.actors.get_mut(player).expect("player").state = on_the_roof;
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
+    let place = remember_over(&mut arena, mob, player, 3.0);
+    step_to_hit(&mut arena, 60);
+    gone(&mut arena, player);
+    // Far longer than it remembers an unseen target for.
+    for _ in 0..900 {
+        arena.step_tick();
+        if holes(&arena, 6, 3) == under_the_body() {
+            break;
+        }
+        assert_eq!(target(&arena, mob).expect("kept by its hits").last_seen, place);
+    }
+    assert_eq!(holes(&arena, 6, 3), under_the_body());
+}
+
+/// Steps `ticks` with `player` held in the air 2 m over the arena's centre, past the hunters' reach and in their sight.
+fn step_under(arena: &mut Arena, player: ActorHandle, ticks: u32) {
+    for _ in 0..ticks {
+        let overhead = lifted(arena, 2.0);
+        arena.sim.actors.get_mut(player).expect("player").state = overhead;
+        arena.step_tick();
+    }
+}
+
+#[test]
+fn a_hunter_that_sees_its_player_overhead_stands_still_but_for_the_push_of_its_pack() {
+    let mut arena = bashing(10, 1.0);
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    let mob = arena.add_mob(HUNTER, 0.1, 0.0);
+    remember_over(&mut arena, mob, player, 2.0);
+    let from = position(&arena, mob);
+    step_under(&mut arena, player, 60);
+    let held = target(&arena, mob).expect("seen");
+    assert_eq!(held.ticks_unseen, 0, "it sees them");
+    assert_eq!(position(&arena, mob), from);
+
+    let pair = [-0.05, 0.05].map(|x| {
+        let mob = arena.add_mob(SPACED, x, 0.0);
+        remember_over(&mut arena, mob, player, 2.0);
+        mob
+    });
+    let apart = |arena: &Arena| position(arena, pair[0]).to(&position(arena, pair[1]))[0].abs();
+    let near = apart(&arena);
+    step_under(&mut arena, player, 10);
+    assert!(apart(&arena) > near + 0.05, "pushed apart: {near} m, then {} m", apart(&arena));
+}
+
+/// An arena whose `SPACED` kind is the game's zombie, as `change` leaves it.
+fn of_zombies(change: impl FnOnce(&mut KindContent)) -> Arena {
+    let content = SharedContent::load(&mork_test_support::content::compiled("demo-pack")).expect("loads");
+    let mut zombie = content.actors().kinds["mork.bestiary:zombie_1"].clone();
+    change(&mut zombie);
+    Arena::open_with(|options| {
+        options.content.capacity.actors = options.content.capacity.actors.max(96);
+        customize_kinds(options, [(SPACED, |kind: &mut KindContent| *kind = zombie.clone())]);
+    })
+}
+
+/// The ticks until `count` of the game's zombies, evenly round a ring about their place, have made a hole in a floor
+/// 2 m over the arena's: from under it one a body fits through at the place, and `from_above` one that one of them
+/// has dropped into by more than its step.
+fn hole_made(count: u16, from_above: bool) -> u64 {
+    let (at, place) = if from_above { (2.5, 0.0) } else { (0.0, 2.5) };
+    let mut arena = of_zombies(|_| {});
+    let player = arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    layer(&mut arena, 5, 8, block("brick"));
+    gone(&mut arena, player);
+    let mobs: Vec<ActorHandle> = (0..count)
+        .map(|n| {
+            let turn = std::f32::consts::TAU * f32::from(n) / f32::from(count);
+            let mob = arena.add_mob(SPACED, turn.cos(), turn.sin());
+            let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+            state.position = state.position.moved([0.0, at, 0.0]).expect("in world");
+            remember_over(&mut arena, mob, player, place);
+            mob
+        })
+        .collect();
+    let start = arena.sim.ran;
+    let made = |arena: &Arena| {
+        if from_above {
+            mobs.iter().any(|&mob| height(arena, mob) < at - 0.6)
+        } else {
+            let holes = holes(arena, 5, 8);
+            under_the_body().iter().all(|voxel| holes.contains(voxel))
+        }
+    };
+    while !made(&arena) {
+        arena.step_tick();
+        assert!(arena.sim.ran < start + 3600, "{count} of them made no hole: {} hits", hits(&arena));
+    }
+    arena.sim.ran - start
+}
+
+#[test]
+fn a_pack_under_or_over_its_place_makes_a_hole_in_no_more_than_twice_the_time_of_one() {
+    for from_above in [false, true] {
+        let (one, pack) = (hole_made(1, from_above), hole_made(2, from_above));
+        assert!(pack <= 2 * one, "{pack} ticks, and one alone {one}; from above: {from_above}");
+    }
+}
+
+#[test]
+fn under_a_roof_that_slopes_a_block_a_block_it_makes_a_body_s_hole_at_its_place() {
+    let mut arena = of_zombies(|_| {});
+    let player = arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    let (cx, cz) = arena.centre;
+    for (dx, dz) in (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))) {
+        let at = VoxelPos::new(cx + dx, arena.floor_y + 6 + dx, cz + dz);
+        let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+    }
+    gone(&mut arena, player);
+    let mob = arena.add_mob(SPACED, 0.0, 0.0);
+    // The place stands on the highest step under a body there, the one a voxel along x.
+    remember_over(&mut arena, mob, player, 3.5);
+    let under_the_place = |arena: &Arena| {
+        under_the_body().into_iter().all(|(dx, dz)| {
+            arena.sim.store.voxel(VoxelPos::new(cx + dx, arena.floor_y + 6 + dx, cz + dz)).block() == AIR
+        })
+    };
+    let start = arena.sim.ran;
+    while !under_the_place(&arena) {
+        arena.step_tick();
+        assert!(arena.sim.ran < start + 3600, "no hole: {} hits", hits(&arena));
+    }
+}
+
+#[test]
+fn what_lies_between_is_no_awning_beside_a_platform_and_no_block_past_its_reach() {
+    let mut arena = of_zombies(|_| {});
+    arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    let (cx, cz) = arena.centre;
+    let lay = |arena: &mut Arena, across: std::ops::RangeInclusive<i32>, up: i32, of: MorkBlockId| {
+        for (dx, dz) in across.flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))) {
+            let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + up, cz + dz), of, &arena.shared);
+        }
+    };
+    // A platform 3 m up from a voxel past the hunter, and an awning 2.5 m up over it, a voxel's gap between them.
+    lay(&mut arena, 2..=6, 6, block("brick"));
+    lay(&mut arena, -3..=0, 5, block("brick"));
+    let mob = arena.add_mob(SPACED, 0.0, 0.0);
+    let kind = arena.sim.actors.get(mob).expect("mob").kind;
+    let at = arena.standing_at(0.0, 0.0).position;
+    let place = at.moved([1.45, 3.0, 0.0]).expect("in world");
+    let met = |arena: &Arena| {
+        let habitus = arena.shared.options.habitus_table.of(kind).expect("habitus");
+        let mut columns = std::collections::BTreeSet::new();
+        between(habitus, &at, &place, &arena.sim.residency, |[x, _, _]| _ = columns.insert(x - cx));
+        columns
+    };
+    assert!(met(&arena).is_empty(), "the awning is over its head, below the platform");
+    lay(&mut arena, -3..=0, 5, AIR);
+    // The body at the place covers a third voxel, which is past its reach.
+    assert_eq!(met(&arena).into_iter().collect::<Vec<_>>(), [2, 3]);
+}
+
+#[test]
+fn held_under_an_awning_near_a_place_on_a_platform_it_breaks_neither() {
+    for awning in [true, false] {
+        // A zombie that cannot walk is one that gets nowhere with no block in its way, as one its pack holds does.
+        let mut arena = of_zombies(|zombie| zombie.habitus.walk_speed = 0.0);
+        let player = arena.add_player(0, -4.0, 0.0);
+        arena.settle();
+        let (cx, cz) = arena.centre;
+        for (dx, dz) in (-3..=6).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))) {
+            let up = match dx {
+                2.. => 6,
+                ..=0 if awning => 5,
+                _ => continue,
+            };
+            let at = VoxelPos::new(cx + dx, arena.floor_y + up, cz + dz);
+            let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+        }
+        gone(&mut arena, player);
+        let mob = arena.add_mob(SPACED, 0.0, 0.0);
+        let place = standing_voxel(&arena, [0, 1, 0]).moved([1.45, 3.0, 0.0]).expect("in world");
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+        for _ in 0..90 {
+            arena.step_tick();
+        }
+        assert_eq!(hits(&arena) == 0, awning, "{} hits", hits(&arena));
+    }
+}
+
+/// The states of `mob`, standing on the arena's centre, with `place` metres from it where it remembers its target:
+/// on the first tick there, and stuck.
+fn stuck_states(arena: &mut Arena, mob: ActorHandle, place: [f32; 3], in_sight: bool, held: bool) -> [MobState; 2] {
+    let kind = arena.sim.actors.get(mob).expect("mob").kind;
+    let after = arena.standing_at(0.0, 0.0);
+    let to = after.position.moved(place).expect("in world");
+    [true, false].map(|reset_sample| {
+        arena.sim.ran += 600;
+        let options = &arena.shared.options;
+        let stepped = Stepped {
+            habitus: options.habitus_table.of(kind).expect("habitus"),
+            hunt: options.hunt_table.of(kind).expect("it hunts"),
+            tried: [1.0, 0.0, 0.0],
+            after,
+            intent: steer_towards(&after.position, &to, 0.0, false, after.yaw),
+            place: to,
+            in_sight,
+            reset_sample,
+            held,
+        };
+        arena.sim.hunter_state(mob, &stepped, 30)
+    })
+}
+
+#[test]
+fn a_stuck_hunter_is_over_or_under_its_place_only_within_reach_past_its_step_and_while_no_block_stops_it() {
+    let mut arena = of_zombies(|_| {});
+    arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    let (cx, cz) = arena.centre;
+    // A floor 2 m over the hunter's.
+    layer(&mut arena, 5, 8, block("brick"));
+    let mob = arena.add_mob(SPACED, 0.0, 0.0);
+    for (place, in_sight, held, state) in [
+        ([1.0, 2.5, 0.0], false, false, UnderOrOver),
+        ([1.6, 2.5, 0.0], false, false, HeldByPack),
+        // Within its step of the place, over the floor, and under a place short of the floor overhead.
+        ([1.0, -0.5, 0.0], false, false, HeldByPack),
+        ([1.0, 1.9, 0.0], false, false, HeldByPack),
+        ([1.0, 2.5, 0.0], false, true, Blocked),
+        // At its place under a player in reach and in the open, unless a block in its body holds it.
+        ([0.0, 1.0, 0.0], true, false, AtPlayer),
+        ([0.0, 1.0, 0.0], true, true, UnderOrOver),
+    ] {
+        assert_eq!(stuck_states(&mut arena, mob, place, in_sight, held)[1], state, "{place:?} {in_sight} {held}");
+    }
+    // The floor is open where the player stood.
+    for (dx, dz) in (1..=3).flat_map(|dx| (-1..=1).map(move |dz| (dx, dz))) {
+        let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + 5, cz + dz), AIR, &arena.shared);
+    }
+    assert_eq!(stuck_states(&mut arena, mob, [1.0, 2.5, 0.0], false, false)[1], HeldByPack);
+    // Over an open way down it has not arrived, and a block in its body is hit with no wait.
+    layer(&mut arena, 0, 8, AIR);
+    for (held, states) in [(false, [OnItsWay, HeldByPack]), (true, [Blocked, Blocked])] {
+        assert_eq!(stuck_states(&mut arena, mob, [0.2, -2.5, 0.0], false, held), states, "{held}");
+    }
+}
+
+#[test]
+fn ground_the_server_does_not_hold_is_no_floor_and_no_ceiling() {
+    let mut arena = of_zombies(|_| {});
+    arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    layer(&mut arena, 5, 8, block("brick"));
+    let mob = arena.add_mob(SPACED, 0.0, 0.0);
+    let kind = arena.sim.actors.get(mob).expect("mob").kind;
+    let habitus = arena.shared.options.habitus_table.of(kind).expect("habitus");
+    let here = arena.standing_at(0.0, 0.0).position;
+    let far = here.moved([200.0, 0.0, 0.0]).expect("in world");
+    assert!(arena.sim.residency.voxel(VoxelPos::new(far.voxel()[0], far.voxel()[1], far.voxel()[2])).is_none());
+    let met = |at: MorkPosition, up: f32| {
+        let mut met = 0;
+        between(habitus, &at, &at.moved([0.0, up, 0.0]).expect("in world"), &arena.sim.residency, |_| met += 1);
+        met > 0
+    };
+    assert!(met(here, 2.5) && met(here, -2.5), "held ground lies between");
+    assert!(!met(far, 2.5) && !met(far, -2.5));
+}
+
+/// Ground 1 m high everywhere but over a trench 1 m wide, in the voxels 0 and 1 across x and -2 to 2 across z.
+fn trench(arena: &mut Arena, deep: i32) -> Vec<VoxelPos> {
+    let (cx, cz) = arena.centre;
+    let ground: Vec<VoxelPos> = (-8..=8)
+        .flat_map(|x| (-8..=8).map(move |z| (x, z)))
+        .filter(|&(x, z): &(i32, i32)| !((0..=1).contains(&x) && (-2..=2).contains(&z)))
+        .flat_map(|(x, z)| (1..=deep).map(move |y| [x, y, z]))
+        .map(|[x, y, z]| VoxelPos::new(cx + x, arena.floor_y + y, cz + z))
+        .collect();
+    for &at in &ground {
+        let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+    }
+    ground
+}
+
+#[test]
+fn one_at_its_place_stands_still_with_a_floor_between_and_with_the_place_above() {
+    for (at, place, floor) in [(3.0, 0.0, true), (0.0, 2.5, false)] {
+        let lay = |arena: &mut Arena| {
+            if floor {
+                layer(arena, 6, 3, block("brick"));
+            }
+        };
+        let (mut arena, player, mob) = above_or_below(bashing(10, 1.0), lay, at, place);
+        let beside = standing_voxel(&arena, [0, 1, 0]).moved([0.2, place, 0.0]).expect("in world");
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: beside, ticks_unseen: 0 });
+        let from = position(&arena, mob);
+        for _ in 0..20 {
+            arena.step_tick();
+        }
+        assert_eq!(position(&arena, mob), from, "place {place} m, at {at} m");
+    }
+}
+
+#[test]
+fn one_a_block_stops_short_of_an_open_way_down_breaks_it_and_drops_whether_it_sees_the_player_or_not() {
+    for seen in [false, true] {
+        let mut arena = of_zombies(|_| {});
+        let player = arena.add_player(0, -4.0, 0.0);
+        arena.settle();
+        let ground = trench(&mut arena, 5);
+        // Over the pit, a metre over the rim: the body of one on the rim is against it.
+        let (cx, cz) = arena.centre;
+        for dz in -2..=2 {
+            let at = VoxelPos::new(cx + 1, arena.floor_y + 8, cz + dz);
+            let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+        }
+        if seen {
+            let below = arena.standing_at(0.13, 0.0);
+            arena.sim.actors.get_mut(player).expect("player").state = below;
+        } else {
+            gone(&mut arena, player);
+        }
+        let mob = arena.add_mob(SPACED, -0.101, 0.0);
+        let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+        state.position = state.position.moved([0.0, 2.5, 0.0]).expect("in world");
+        let place = standing_voxel(&arena, [0, 1, 0]).moved([0.13, 0.0, 0.0]).expect("in world");
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+        for _ in 0..1800 {
+            arena.step_tick();
+            if height(&arena, mob) < 0.1 {
+                break;
+            }
+        }
+        assert!(height(&arena, mob) < 0.1, "{seen}: {} m up after {} hits", height(&arena, mob), hits(&arena));
+        assert!(hits(&arena) > 0, "{seen}");
+        assert!(ground.iter().all(|&at| arena.sim.store.voxel(at).block() != AIR), "the ground is whole");
+    }
+}
+
+#[test]
+fn one_on_the_rim_of_a_pit_goes_down_to_a_player_on_its_floor_whether_it_sees_them_or_not() {
+    for seen in [false, true] {
+        let mut arena = of_zombies(|_| {});
+        let player = arena.add_player(0, -4.0, 0.0);
+        arena.settle();
+        let ground = trench(&mut arena, 5);
+        if seen {
+            let below = arena.standing_at(0.2, 0.0);
+            arena.sim.actors.get_mut(player).expect("player").state = below;
+        } else {
+            gone(&mut arena, player);
+        }
+        let mob = arena.add_mob(SPACED, 0.0, 0.0);
+        let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+        state.position = state.position.moved([0.0, 2.5, 0.0]).expect("in world");
+        let place = standing_voxel(&arena, [0, 1, 0]).moved([0.2, 0.0, 0.0]).expect("in world");
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+        for _ in 0..90 {
+            arena.step_tick();
+        }
+        assert!(height(&arena, mob) < 0.1, "{seen}: down in the pit");
+        assert_eq!(target(&arena, mob).expect("kept").ticks_unseen == 0, seen);
+        assert_eq!(hits(&arena), 0);
+        assert!(ground.iter().all(|&at| arena.sim.store.voxel(at).block() != AIR), "the ground is whole");
+    }
+}
+
+#[test]
+fn one_at_its_place_resting_on_the_rim_of_a_trench_leaves_it_whole_whether_it_sees_the_player_or_not() {
+    // The second place is flush with the trench's near side for the zombie's body.
+    for (x, seen) in [(0.2, false), (0.2, true), (0.101, false), (0.101, true)] {
+        let mut arena = of_zombies(|_| {});
+        let player = arena.add_player(0, -4.0, 0.0);
+        arena.settle();
+        let ground = trench(&mut arena, 2);
+        if seen {
+            let below = arena.standing_at(x, 0.0);
+            arena.sim.actors.get_mut(player).expect("player").state = below;
+        } else {
+            gone(&mut arena, player);
+        }
+        let mob = arena.add_mob(SPACED, 0.0, 0.0);
+        let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+        state.position = state.position.moved([0.0, 1.0, 0.0]).expect("in world");
+        let place = standing_voxel(&arena, [0, 1, 0]).moved([x, 0.0, 0.0]).expect("in world");
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+        for _ in 0..90 {
+            arena.step_tick();
+        }
+        assert_eq!(target(&arena, mob).expect("kept").ticks_unseen == 0, seen, "{x}");
+        // A player it sees within reach is stood before; to one it remembers it walks on, over the rim.
+        assert_eq!(height(&arena, mob) > 0.9, seen, "{x} {seen}: {}", height(&arena, mob));
+        assert_eq!(hits(&arena), 0, "{x} {seen}");
+        assert!(ground.iter().all(|&at| arena.sim.store.voxel(at).block() != AIR), "the ground is whole");
+    }
+}
+
+#[test]
+fn a_pack_held_on_the_rim_of_a_trench_round_a_player_in_the_open_leaves_the_ground_whole() {
+    let mut arena = of_zombies(|_| {});
+    let player = arena.add_player(0, -4.0, 0.0);
+    arena.settle();
+    let ground = trench(&mut arena, 2);
+    gone(&mut arena, player);
+    // Six on the ground, about a place on the trench's floor.
+    let place = standing_voxel(&arena, [0, 1, 0]).moved([0.39, 0.0, 0.08]).expect("in world");
+    let pack =
+        [(-0.69, -1.88), (2.26, -1.01), (-1.2, 1.65), (1.28, 2.23), (1.56, -0.95), (-0.39, -2.28)].map(|(x, z)| {
+            let mob = arena.add_mob(SPACED, x, z);
+            let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+            state.position = state.position.moved([0.0, 1.0, 0.0]).expect("in world");
+            arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+                Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+            mob
+        });
+    let kind = arena.sim.actors.get(pack[0]).expect("mob").kind;
+    let hunt = arena.shared.options.hunt_table.of(kind).expect("it hunts");
+    // The ticks on which one of them was stuck on the rim: over its place by more than its step, and within its
+    // reach of it across.
+    let mut held_on_the_rim = 0;
+    for _ in 0..900 {
+        arena.step_tick();
+        held_on_the_rim += pack
+            .iter()
+            .filter(|&&mob| {
+                let at = position(&arena, mob);
+                let [dx, dy, dz] = at.to(&place);
+                let stood = arena.sim.mobs.sample_mut(mob).stood_for(&at, arena.sim.ran, hunt.stuck_m);
+                dy < -0.6 && dx.hypot(dz) <= 1.5 && stood >= 15
+            })
+            .count();
+    }
+    assert!(held_on_the_rim > 100, "held on the rim: {held_on_the_rim}");
+    assert_eq!(hits(&arena), 0);
+    assert!(ground.iter().all(|&at| arena.sim.store.voxel(at).block() != AIR), "the ground is whole");
+}
+
 /// A pack of `count` of the game's zombies, hitting harder and oftener so that it is soon through, about a ring of
 /// brick and glass `thick` voxels wide round a player, each standing `shift` metres off its place: stepped until one
 /// is within the ring and `after` ticks more, no body in a solid voxel of the sim's world after any tick.
 fn a_pack_breaks_in(count: usize, thick: i32, shift: [f32; 2], after: u32) {
     const INNER: i32 = 4;
-    let content = SharedContent::load(&mork_test_support::content::compiled("demo-pack")).expect("loads");
-    let zombie = content.actors().kinds["mork.bestiary:zombie_1"].clone();
-    let mut arena = Arena::open_with(|options| {
-        options.content.capacity.actors = options.content.capacity.actors.max(96);
-        customize_kinds(
-            options,
-            [(SPACED, |kind: &mut mork_core::content::KindContent| {
-                *kind = zombie.clone();
-                kind.bash = Some(bash_of(40, 0.2));
-            })],
-        );
-    });
+    let mut arena = of_zombies(|zombie| zombie.bash = Some(bash_of(40, 0.2)));
     let player = arena.add_player(0, 0.0, 0.0);
     arena.settle();
     let (cx, cz) = arena.centre;

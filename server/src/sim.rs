@@ -1148,7 +1148,7 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = steer_towards(&state.position, &place, habitus.reach, true, state.yaw);
+            let straight = states::straight_to_seen(habitus, state, &place, &self.residency);
             // A target within reach is stood before, whatever route there is.
             let [dx, dy, dz] = state.position.to(&place);
             if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
@@ -1182,7 +1182,7 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let straight = steer_towards(&state.position, &goal, LAST_SEEN_ARRIVAL_M, false, state.yaw);
+                    let straight = states::straight_to_remembered(habitus, state, &goal, &self.residency);
                     routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }

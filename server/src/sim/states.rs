@@ -1,19 +1,23 @@
-//! Where each mob stands on a tick (slice/tiers, DESIGN-straight section 5), counted and read by `bashing` (`Blocked`).
-//! An obstruction is read from the held blocks on the tick that asks, and the line it is looked for on runs to the
+//! Where each mob stands on a tick (slice/tiers, DESIGN-straight section 5), which is counted, and which bashing acts
+//! on. An obstruction is read from the held blocks on the tick that asks, and the line it is looked for on runs to the
 //! remembered place, so that a hunter knows no more than it saw.
 
 use std::cell::RefCell;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, MorkHabitus};
-use mork_core::movement::{ActorState, MoveInput, Solids, duration_ticks, overlaps_solid, wish_direction};
+use mork_core::movement::{
+    ActorState, Ladders, MoveInput, SKIN, Solids, bearing_voxels, duration_ticks, overhead_voxels, overlaps_solid,
+    wish_direction,
+};
+use mork_core::world::block::Facing;
 use mork_core::world::cone::line_of_sight_clear;
 use mork_core::world::coords::{VOXEL_METRES, VOXELS_PER_METRE};
 use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::actors::ActorHandle;
 use crate::block::Shared;
-use crate::mobs::{LAST_SEEN_ARRIVAL_M, Sample, Tier};
+use crate::mobs::{LAST_SEEN_ARRIVAL_M, Sample, Tier, steer_towards};
 use crate::residency::Residency;
 use crate::stages::{OBSTRUCTIONS_EVERY, Obstruction};
 use crate::stats::MobState;
@@ -45,8 +49,9 @@ pub(super) struct Stepped<'a> {
 
 impl Sim {
     /// The state of the hunter `handle` after its step, its sample kept up with it: it has one only while it is
-    /// trying to get on, so that it is stuck no sooner than `stuck_s` after it set off. The sample also starts anew
-    /// with a new target, when a step to a door begins, and on a change of tier (`walk_reduced_mobs`).
+    /// trying to get on, so that it is stuck no sooner than `stuck_s` after it set off. One under or over its place
+    /// but not at it is still trying, and is so only for as long as it is stuck. The sample also starts anew with a
+    /// new target, when a step to a door begins, and on a change of tier (`walk_reduced_mobs`).
     pub(super) fn hunter_state(&mut self, handle: ActorHandle, stepped: &Stepped<'_>, tick_hz: u32) -> MobState {
         let sample = self.mobs.sample_mut(handle);
         if stepped.reset_sample {
@@ -54,7 +59,12 @@ impl Sim {
         }
         let stood = sample.stood_for(&stepped.after.position, self.ran, stepped.hunt.stuck_m);
         let state = state_of(stepped, stood >= duration_ticks(stepped.hunt.stuck_s, tick_hz), &self.residency);
-        if !matches!(state, MobState::Blocked | MobState::HeldByPack | MobState::OnItsWay) {
+        let trying = match state {
+            MobState::Blocked | MobState::HeldByPack | MobState::OnItsWay => true,
+            MobState::UnderOrOver => !across(&stepped.after.position, &stepped.place),
+            _ => false,
+        };
+        if !trying {
             *sample = Sample::NONE;
         }
         state
@@ -103,26 +113,142 @@ fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState 
     if !after.grounded {
         return MobState::InAir;
     }
-    let [dx, dy, dz] = after.position.to(&place);
-    let across_it = dx * dx + dz * dz <= LAST_SEEN_ARRIVAL_M * LAST_SEEN_ARRIVAL_M;
-    if across_it && dy.abs() > habitus.step_height {
-        return MobState::UnderOrOver;
-    }
     let obstructed_at_reach =
         at_reach(stepped).then(|| in_line(habitus, &after, &place, ground).is_some() || ahead(stepped, ground));
+    // Over an open way down it has not arrived: the question its walk asks.
+    let open = over_an_open_way_down(habitus, &after.position, &place, ground);
+    // One a block in its body holds cannot move at all, and hits that block with no wait.
+    if !open && at_under_or_over(habitus, &after.position, &place) && (held || obstructed_at_reach != Some(false)) {
+        return MobState::UnderOrOver;
+    }
+    if open && held {
+        return MobState::Blocked;
+    }
     if obstructed_at_reach == Some(false) {
         return MobState::AtPlayer;
     }
-    if !in_sight && across_it {
+    if !open && !in_sight && across(&after.position, &place) {
         return MobState::AtEmptyPlace;
     }
     if !stuck {
         MobState::OnItsWay
     } else if held || obstructed_at_reach.unwrap_or_else(|| ahead(stepped, ground)) {
         MobState::Blocked
+    } else if near_under_or_over(habitus, &after.position, &place)
+        && lies_between(habitus, &after.position, &place, ground)
+    {
+        MobState::UnderOrOver
     } else {
         MobState::HeldByPack
     }
+}
+
+/// Calls `each` with what lies between a body of `habitus` at `at` and `place`: the blocks that body, set at the
+/// place across, would meet in the first layer it cannot pass there. For a place below that is the layer it rests on,
+/// and for one above the first from its head up, no higher than the place, of which the blocks within its reach of the
+/// top of its head, and none where a lower block is over the middle of its head. Asked for a whole body where the
+/// player stood, so that nothing is dug where the way is open, and that a pack goes on until a hole lets one through.
+pub(super) fn between(
+    habitus: &MorkHabitus,
+    at: &MorkPosition,
+    place: &MorkPosition,
+    ground: &Residency,
+    mut each: impl FnMut([i32; 3]),
+) {
+    let [dx, dy, dz] = at.to(place);
+    let Some(there) = at.moved([dx, 0.0, dz]) else { return };
+    let held = Held(ground);
+    if dy <= 0.0 {
+        bearing_voxels(habitus, &there, &held, each);
+        return;
+    }
+    let Some(crown) = at.moved([0.0, habitus.height - SKIN, 0.0]) else { return };
+    let [x, top, z] = crown.voxel();
+    let rise = habitus.reach.min(dy - habitus.height);
+    overhead_voxels(habitus, &there, rise, &held, |voxel| {
+        let [cx, cy, cz] = at.to(&MorkPosition::of_voxel_centre(voxel));
+        let apart = [cx, cy - habitus.height, cz].map(|metres| (metres.abs() - VOXEL_METRES / 2.0).max(0.0));
+        let in_reach = apart.map(|metres| metres * metres).iter().sum::<f32>() <= habitus.reach * habitus.reach;
+        if in_reach && !(top + 1..voxel[1]).any(|y| held.solid([x, y, z])) {
+            each(voxel);
+        }
+    });
+}
+
+/// Whether anything lies `between`.
+fn lies_between(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosition, ground: &Residency) -> bool {
+    let mut any = false;
+    between(habitus, at, place, ground, |_| any = true);
+    any
+}
+
+/// The held ground alone: what is not held stops an actor, and is no floor or ceiling to dig through.
+struct Held<'a>(&'a Residency);
+
+impl Solids for Held<'_> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        let [x, y, z] = voxel;
+        self.0.voxel(VoxelPos::new(x, y, z)).is_some() && self.0.solid(voxel)
+    }
+}
+
+impl Ladders for Held<'_> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.0.ladder(voxel)
+    }
+}
+
+/// Whether a body at `at` is as near `place` across as a hunter walks to.
+fn across(at: &MorkPosition, place: &MorkPosition) -> bool {
+    let [dx, _, dz] = at.to(place);
+    dx * dx + dz * dz <= LAST_SEEN_ARRIVAL_M * LAST_SEEN_ARRIVAL_M
+}
+
+/// Whether a body of `habitus` at `at` is at `place` across and more than its step height below or above it, so that
+/// walking takes it no nearer.
+fn at_under_or_over(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosition) -> bool {
+    across(at, place) && at.to(place)[1].abs() > habitus.step_height
+}
+
+/// Whether a body of `habitus` at `at` is within its reach of `place` across and more than its step height below or
+/// above it: near enough to it that one its pack holds there is under or over it.
+fn near_under_or_over(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosition) -> bool {
+    let [dx, dy, dz] = at.to(place);
+    dy.abs() > habitus.step_height && dx * dx + dz * dz <= habitus.reach * habitus.reach
+}
+
+/// Whether a body at `at` is at `place` across and over it by more than its step height with nothing between: the way
+/// down is open, and a hunter that stood here could be left on the rim of it for good (slice/bashing, section 3).
+fn over_an_open_way_down(habitus: &MorkHabitus, at: &MorkPosition, place: &MorkPosition, ground: &Residency) -> bool {
+    at_under_or_over(habitus, at, place) && at.to(place)[1] < 0.0 && !lies_between(habitus, at, place, ground)
+}
+
+/// The straight walk of a hunter in `state` to the `place` of a player in sight, which stops within reach. At it
+/// under or over it stands, unless the way down is open, which it walks on into; a route still leads on.
+pub(super) fn straight_to_seen(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &Residency,
+) -> MoveInput {
+    let mut walk = steer_towards(&state.position, place, habitus.reach, true, state.yaw);
+    let at = &state.position;
+    if at_under_or_over(habitus, at, place) && !over_an_open_way_down(habitus, at, place, ground) {
+        walk.forward = 0;
+    }
+    walk
+}
+
+/// The straight walk of a hunter in `state` to the `place` it remembers, where it arrives. Over an open way down to it,
+/// it walks on to the place itself.
+pub(super) fn straight_to_remembered(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &Residency,
+) -> MoveInput {
+    let stop = if over_an_open_way_down(habitus, &state.position, place, ground) { 0.0 } else { LAST_SEEN_ARRIVAL_M };
+    steer_towards(&state.position, place, stop, false, state.yaw)
 }
 
 /// Whether the hunter is within reach of the remembered place of a player in sight.
