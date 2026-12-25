@@ -1049,45 +1049,68 @@ mod tests {
         let [atx, atz] = link.at.map(|v| i64::from(v) * Q);
         let (len, long, open, sdiv) =
             (i64::from(link.len), i64::from(link.stage), 2 * LANE * Q, i64::from(link.slant_div));
-        // Point from (along, across) in link frame, exact up to rounding.
+        // Inverse projection from link frame (along, across) in 256ths back to square-relative 256ths.
         let at_frame = |along: i64, across: i64| -> [i64; 2] {
-            [atx + ((ax * along - az * across) / len), atz + ((az * along + ax * across) / len)]
+            let dx = ((i128::from(ax) * i128::from(along) - i128::from(az) * i128::from(across)) * i128::from(Q))
+                .div_euclid(i128::from(len)) as i64;
+            let dz = ((i128::from(az) * i128::from(along) + i128::from(ax) * i128::from(across)) * i128::from(Q))
+                .div_euclid(i128::from(len)) as i64;
+            [atx + dx, atz + dz]
         };
-        let limits = [1, CLEAR * Q, CLEAR * Q + 10_000];
-        let mut points: Vec<[i64; 2]> = Vec::new();
-        for &lim in &limits {
-            // Start end, far end, and both parallel corridor walls.
-            for d in [-2, -1, 0, 1, 2] {
-                points.push(at_frame(-lim + d, 0));
-                points.push(at_frame(len + lim + d, 0));
-                let side = SIDE_LANES * LANE * Q + lim + d;
-                points.push(at_frame(len / 2, side));
-                points.push(at_frame(len / 2, -side));
-            }
-            // Both slanted end-tapers on both sides of the axis.
-            for &s in &[0, len / 8, len / 4, len / 2, 3 * len / 4, len] {
-                let crit = (s * open + lim * sdiv) / long;
-                for d in [-3, -1, 0, 1, 3] {
-                    points.push(at_frame(s, crit + d));
-                    points.push(at_frame(s, -(crit + d)));
-                    points.push(at_frame(len - s, crit + d));
-                    points.push(at_frame(len - s, -(crit + d)));
+        let check_straddle = |label: &str, lim: i64, step: &dyn Fn(i64) -> [i64; 2]| {
+            let mut found = None;
+            for d in -6..=6_i64 {
+                let (p_in, p_out) = (step(d), step(d + 1));
+                let (o_in, o_out) = (link.off_plain(p_in), link.off_plain(p_out));
+                if o_in < lim && o_out >= lim {
+                    found = Some((p_in, o_in, p_out, o_out));
+                    break;
                 }
             }
+            let (p_in, o_in, p_out, o_out) = found
+                .unwrap_or_else(|| panic!("{label}: failed to straddle lim={lim} (len={len}, axis={:?})", link.axis));
+            assert!(o_in < lim && o_out >= lim);
+            assert_eq!(link.off(p_in), o_in, "{label}: off mismatch inside");
+            assert_eq!(link.off(p_out), o_out, "{label}: off mismatch outside");
+            assert!(!link.off_at_least(p_in, lim), "{label}: inside falsely accepted (off={o_in}, lim={lim})");
+            assert!(link.off_at_least(p_out, lim), "{label}: outside falsely rejected (off={o_out}, lim={lim})");
+        };
+
+        let limits = [1, 160 * Q, CLEAR * Q, CLEAR * Q + 10_000];
+        let full_width = len >= SIDE_LANES * long;
+        let slant_s = (2 * long + 1).min(len / 4);
+        for &lim in &limits {
+            // Start end and far end.
+            check_straddle("start_end", lim, &|d| at_frame(-lim - d, 0));
+            check_straddle("far_end", lim, &|d| at_frame(len + lim + d, 0));
+            // Parallel corridor walls (only active when link reaches full SIDE_LANES width at midpoint).
+            if full_width {
+                let side = SIDE_LANES * LANE * Q + lim;
+                check_straddle("pos_wall", lim, &|d| at_frame(len / 2, side + d));
+                check_straddle("neg_wall", lim, &|d| at_frame(len / 2, -(side + d)));
+            }
+            // Both slanted end-tapers on both sides of the axis.
+            let crit = (slant_s * open + lim * sdiv).div_euclid(long);
+            check_straddle("start_slant_pos", lim, &|d| at_frame(slant_s, crit + d));
+            check_straddle("start_slant_neg", lim, &|d| at_frame(slant_s, -(crit + d)));
+            check_straddle("far_slant_pos", lim, &|d| at_frame(len - slant_s, crit + d));
+            check_straddle("far_slant_neg", lim, &|d| at_frame(len - slant_s, -(crit + d)));
         }
+
         // Extreme world's-end-scale relative coordinates and drawn points.
+        let mut extra = Vec::new();
         for &big in &[-10_000 * Q, -1, 0, 1, 10_000 * Q] {
-            points.push([big, -big]);
-            points.push([big, big]);
+            extra.push([big, -big]);
+            extra.push([big, big]);
         }
         for i in 0..120_i64 {
             let h0 = noise::draw(seed, 901, [i, 0]) as i64;
             let h1 = noise::draw(seed, 902, [i, 1]) as i64;
             let dx = (h0.rem_euclid(4096 * Q)) - 2048 * Q;
             let dz = (h1.rem_euclid(4096 * Q)) - 2048 * Q;
-            points.push([atx + dx, atz + dz]);
+            extra.push([atx + dx, atz + dz]);
         }
-        for pt in points {
+        for pt in extra {
             let want = link.off_plain(pt);
             assert_eq!(link.off(pt), want, "off mismatch at {pt:?}");
             for &lim in &limits {
@@ -1100,7 +1123,49 @@ mod tests {
         }
     }
 
-    fn check_synthetic_free_edges(survey: &mut Survey) {
+    /// Exact `lim - 1` vs `lim` equality check on every face of `NearLink::off_at_least`, including
+    /// exact slant-divisor equality (`across * long - s * open == lim * slant_div`).
+    fn check_exact_near_link_faces() {
+        let nl = NearLink::of(&Line::between([0, 0], [1280, 0]), [0, 0]);
+        let (len, long, open, sdiv) = (i64::from(nl.len), i64::from(nl.stage), 2 * LANE * Q, i64::from(nl.slant_div));
+        let lim = 160 * Q;
+        let side = SIDE_LANES * LANE * Q + lim;
+        let s = 2 * long + 1;
+        assert_eq!((s * open + lim * sdiv) % long, 0, "slant test must hit exact divisor equality");
+        let crit = (s * open + lim * sdiv) / long;
+        let cases: [(&str, [i64; 2], [i64; 2]); 8] = [
+            ("start_end", [-(lim - 1), 0], [-lim, 0]),
+            ("far_end", [len + lim - 1, 0], [len + lim, 0]),
+            ("pos_wall", [len / 2, side - 1], [len / 2, side]),
+            ("neg_wall", [len / 2, -(side - 1)], [len / 2, -side]),
+            ("start_slant_pos", [s, crit - 1], [s, crit]),
+            ("start_slant_neg", [s, -(crit - 1)], [s, -crit]),
+            ("far_slant_pos", [len - s, crit - 1], [len - s, crit]),
+            ("far_slant_neg", [len - s, -(crit - 1)], [len - s, -crit]),
+        ];
+        for (label, p_in, p_out) in cases {
+            assert_eq!(nl.off_plain(p_in), lim - 1, "{label}: inside plain distance");
+            assert_eq!(nl.off_plain(p_out), lim, "{label}: outside plain distance");
+            assert!(!nl.off_at_least(p_in, lim), "{label}: inside accepted");
+            assert!(nl.off_at_least(p_out, lim), "{label}: outside rejected");
+        }
+    }
+
+    fn empty_tunnels(road: &LinkRoad) -> Box<Tunnels> {
+        let mut tunnels = Box::new(Tunnels::new());
+        let mut counts = Counts::NONE;
+        tunnels.start_mode::<false>(&mut counts);
+        tunnels.rect = Rect { low: [-1, -1], high: [1, 1] };
+        tunnels.loaded = true;
+        // Mark all reserve slots as crossroads so no place interferes unless explicitly set.
+        for slot in &mut tunnels.places {
+            slot.crossroads = true;
+        }
+        tunnels.measure_mode::<false>(road, &mut counts);
+        tunnels
+    }
+
+    fn synthetic_curved_road() -> LinkRoad {
         let mut road = LinkRoad {
             ends: [[0, 0], [3, 0]],
             start: [0, 0],
@@ -1108,9 +1173,8 @@ mod tests {
             len: 1920 * Q as i32,
             stages: 30,
             ..LinkRoad::NONE
-        }
-        .with_line();
-        // Curved road swinging ±2 lanes/stage to maximize half_arc and test tight stage-mask boundaries.
+        };
+        // Curved road swinging ±2 lanes/stage to maximize half_arc and test stage-mask slack.
         for i in 1..=30 {
             road.side[i] = match i % 8 {
                 1 | 7 => 2,
@@ -1120,74 +1184,204 @@ mod tests {
                 _ => 0,
             };
         }
-        road.finish_aabb();
-        let mut tunnels = Box::new(Tunnels::new());
-        let mut counts = Counts::NONE;
-        tunnels.start_mode::<false>(&mut counts);
-        tunnels.rect = Rect { low: [-1, -1], high: [1, 1] };
-        tunnels.loaded = true;
-        tunnels.measure_mode::<false>(&road, &mut counts);
+        road.with_line()
+    }
 
-        // Place synthetic NearLinks at exact CLEAR * Q ± 1 from stage start, midpoint, and last test.
-        let targets = [
-            road.point(8 * 512),      // stage 1 start
-            road.point(12 * 512),     // stage 1 mid
-            road.point(15 * 512),     // stage 1 last
-            road.point(30 * 8 * 512), // final stage endpoint j = stages * 8
+    fn check_synthetic_link_edges(survey: &mut Survey, base_road: &LinkRoad) {
+        // 1. Isolated NearLink cases at exact CLEAR * Q - 1 vs CLEAR * Q across stage start/mid/last,
+        //    j = stages * 8, and all three 64-bit words of `stage_mask` (indices 0, 64, 128).
+        //    Each link is 1280 voxels (20 stages) so it opens to the full SIDE_LANES * LANE = 256 v.
+        //    `side_sign` places the link on the side `pt` bulges toward so `mid` lies past CLEAR * Q
+        //    when j != stage mid, proving `half_arc` slack is required in `build_stage_mask`.
+        let far_link = NearLink::of(&Line::between([0, 20_000], [1280, 20_000]), [0, 0]);
+        let link_cases: [(&str, usize, usize, i64); 4] = [
+            ("stage1_start_word0", 8, 0, -1),
+            ("stage1_mid_word1", 12, 64, 1),
+            ("stage1_last_word2", 15, 128, 1),
+            ("final_test_word2", 30 * 8, 128, -1),
         ];
-        let mut n = 0usize;
-        for pt in targets {
-            let base_x = pt[0] / Q;
-            for delta in [-1_i64, 0, 1] {
-                let target_z = pt[1] + (SIDE_LANES * LANE * Q + CLEAR * Q + delta);
-                let line = Line::between([base_x - 256, target_z / Q], [base_x + 256, target_z / Q]);
-                let mut nl = NearLink::of(&line, [0, 0]);
-                // Shift `at[1]` within 1 voxel so point hits exact boundary around CLEAR * Q.
-                nl.at[1] = (target_z.div_euclid(Q)) as i32;
-                tunnels.links[n] = nl;
-                n += 1;
+        for (label, j, slot_idx, side_sign) in link_cases {
+            let raw_pt = base_road.point(j as i64 * 512);
+            let mut road_out = *base_road;
+            road_out.start[1] = -raw_pt[1].rem_euclid(Q) as i32;
+            road_out.finish_aabb();
+            let mut road_in = road_out;
+            road_in.start[1] += side_sign as i32;
+            road_in.finish_aabb();
+
+            let pt_out = road_out.point(j as i64 * 512);
+            let pt_in = road_in.point(j as i64 * 512);
+            assert_eq!(pt_out[1].rem_euclid(Q), 0, "{label}: pt_out must sit on whole voxel");
+            let base_x = pt_out[0].div_euclid(Q);
+            let link_z = pt_out[1] / Q + side_sign * (SIDE_LANES * LANE + CLEAR);
+            let nl = NearLink::of(&Line::between([base_x - 640, link_z], [base_x + 640, link_z]), [0, 0]);
+
+            // Assert plain distances straddle CLEAR * Q by exactly 1/256 voxel before testing free_mode.
+            assert_eq!(nl.off_plain(pt_in), CLEAR * Q - 1, "{label}: plain inside distance");
+            assert_eq!(nl.off_plain(pt_out), CLEAR * Q, "{label}: plain outside distance");
+            let stage = (j / TESTS as usize).min(usize::from(road_in.stages) - 1);
+            let mid_in = road_in.point((stage * TESTS as usize + TESTS as usize / 2) as i64 * 512);
+            if j != stage * TESTS as usize + TESTS as usize / 2 {
+                assert!(
+                    nl.off_plain(mid_in) > CLEAR * Q,
+                    "{label}: stage midpoint must lie past CLEAR * Q to exercise stage_mask slack"
+                );
             }
-        }
-        tunnels.link_count = n;
 
-        // Place synthetic reserves at exact limit^2 ± 1, axis edges, both signs, and a crossroads.
-        let p_test = road.point(4 * 512);
-        let lim = (48 + 128 + FOOTPRINT + BETWEEN) * Q;
-        let places_cfg: [(i64, i64, bool); 9] = [
-            (lim - 1, 0, false),
-            (lim, 0, false),
-            (lim + 1, 0, false),
-            (0, -(lim - 1), false),
-            (0, -lim, false),
-            (0, -(lim + 1), false),
-            // Diagonal: floor(sqrt(dx^2 + dz^2)) == lim - 1 vs lim.
-            (lim * 3 / 5, lim * 4 / 5, false),
-            (lim * 3 / 5 - 1, lim * 4 / 5, false),
-            (0, 0, true), // crossroads has no reserve
-        ];
-        for (slot, (dx, dz, crossroads)) in tunnels.places.iter_mut().zip(places_cfg) {
-            *slot = ListPlace {
-                at: [(p_test[0] + dx) as i32, (p_test[1] + dz) as i32],
-                height: 0,
-                level_radius: 48,
-                crossroads,
-            };
-        }
-
-        // Check in reverse order (including j = stages * 8) to exercise lazy stage mask in any order.
-        let tests = usize::from(road.stages) * TESTS as usize + 1;
-        for j in (0..tests).rev() {
-            let pt = road.point(j as i64 * 512);
-            assert_eq!(
-                tunnels.free_mode::<false>(survey, &road, j, pt),
-                tunnels.free_plain(pt),
-                "synthetic free_mode mismatch at j={j}"
+            let mut t_in = empty_tunnels(&road_in);
+            let mut t_out = empty_tunnels(&road_out);
+            for t in [&mut t_in, &mut t_out] {
+                for slot in &mut t.links[..slot_idx] {
+                    *slot = far_link;
+                }
+                t.links[slot_idx] = nl;
+                t.link_count = slot_idx + 1;
+            }
+            assert!(!t_in.free_plain(pt_in), "{label}: free_plain must refuse inside");
+            assert!(!t_in.free_mode::<false>(survey, &road_in, j, pt_in), "{label}: free_mode must refuse inside");
+            assert!(!t_in.free_mode::<true>(survey, &road_in, j, pt_in), "{label}: free_mode<true> must refuse inside");
+            assert!(t_out.free_plain(pt_out), "{label}: free_plain must accept outside");
+            assert!(t_out.free_mode::<false>(survey, &road_out, j, pt_out), "{label}: free_mode must accept outside");
+            assert!(
+                t_out.free_mode::<true>(survey, &road_out, j, pt_out),
+                "{label}: free_mode<true> must accept outside"
             );
         }
+
+        // 2. Isolated `ends_near` 3-square boundary on both ends (far end in sq 3 vs 4; start end in sq -3 vs -4).
+        let pt = base_road.point(8 * 512);
+        assert_eq!(pt.map(|v| v.div_euclid(SQUARE * Q)), [0, 0]);
+        let y_v = pt[1].div_euclid(Q);
+        let ends_cases = [
+            (
+                "ends_near_far",
+                NearLink::of(&Line::between([0, y_v], [3 * SQUARE, y_v]), [0, 0]),
+                NearLink::of(&Line::between([0, y_v], [4 * SQUARE, y_v]), [0, 0]),
+            ),
+            (
+                "ends_near_start",
+                NearLink::of(&Line::between([-3 * SQUARE, y_v], [0, y_v]), [0, 0]),
+                NearLink::of(&Line::between([-4 * SQUARE, y_v], [0, y_v]), [0, 0]),
+            ),
+        ];
+        for (label, nl_in, nl_out) in ends_cases {
+            assert!(nl_in.off_plain(pt) < CLEAR * Q && nl_out.off_plain(pt) < CLEAR * Q, "{label}: plain inside");
+            assert!(nl_in.ends_near([0, 0]) && !nl_out.ends_near([0, 0]), "{label}: ends_near straddle");
+            let (mut t_in, mut t_out) = (empty_tunnels(base_road), empty_tunnels(base_road));
+            (t_in.links[0], t_in.link_count) = (nl_in, 1);
+            (t_out.links[0], t_out.link_count) = (nl_out, 1);
+            assert!(!t_in.free_plain(pt), "{label}: free_plain inside");
+            assert!(!t_in.free_mode::<false>(survey, base_road, 8, pt), "{label}: free_mode inside");
+            assert!(!t_in.free_mode::<true>(survey, base_road, 8, pt), "{label}: free_mode<true> inside");
+            assert!(t_out.free_plain(pt), "{label}: free_plain outside");
+            assert!(t_out.free_mode::<false>(survey, base_road, 8, pt), "{label}: free_mode outside");
+            assert!(t_out.free_mode::<true>(survey, base_road, 8, pt), "{label}: free_mode<true> outside");
+        }
+    }
+
+    fn check_synthetic_reserve_edges(survey: &mut Survey, base_road: &LinkRoad) {
+        // 3. Isolated reserve cases: one place per Tunnels, both sides of `limit`, verified by plain distance.
+        //    `level_radius = 51` gives `lim = (51 + 128 + FOOTPRINT + BETWEEN) * Q = 215 * Q`, divisible by 5
+        //    so the 3-4-5 diagonal hits `dx^2 + dz^2 == lim^2` exactly.
+        let p_test = base_road.point(4 * 512);
+        let lim = (51 + 128 + FOOTPRINT + BETWEEN) * Q;
+        assert_eq!(lim % 5, 0);
+        let (d3, d4) = (lim * 3 / 5, lim * 4 / 5);
+        let reserve_cases: [(&str, usize, [i64; 2], [i64; 2]); 8] = [
+            ("reserve_pos_x", 0, [lim - 1, 0], [lim, 0]),
+            ("reserve_neg_x", 1, [-(lim - 1), 0], [-lim, 0]),
+            ("reserve_pos_z", 2, [0, lim - 1], [0, lim]),
+            ("reserve_neg_z", 3, [0, -(lim - 1)], [0, -lim]),
+            ("reserve_diag_pp", 4, [d3 - 1, d4], [d3, d4]),
+            ("reserve_diag_np", 5, [-(d3 - 1), d4], [-d3, d4]),
+            ("reserve_diag_pn", 6, [d3 - 1, -d4], [d3, -d4]),
+            ("reserve_diag_nn", 8, [-(d3 - 1), -d4], [-d3, -d4]),
+        ];
+        for (label, slot, off_in, off_out) in reserve_cases {
+            let plain_in = (off_in[0] * off_in[0] + off_in[1] * off_in[1]).isqrt();
+            let plain_out = (off_out[0] * off_out[0] + off_out[1] * off_out[1]).isqrt();
+            assert_eq!(plain_in, lim - 1, "{label}: plain inside distance");
+            assert_eq!(plain_out, lim, "{label}: plain outside distance");
+
+            let mut t_in = empty_tunnels(base_road);
+            t_in.places[slot] = ListPlace {
+                at: [(p_test[0] + off_in[0]) as i32, (p_test[1] + off_in[1]) as i32],
+                height: 0,
+                level_radius: 51,
+                crossroads: false,
+            };
+            assert!(!t_in.free_plain(p_test), "{label}: free_plain must refuse inside");
+            assert!(!t_in.free_mode::<false>(survey, base_road, 4, p_test), "{label}: free_mode must refuse inside");
+
+            let mut t_out = empty_tunnels(base_road);
+            t_out.places[slot] = ListPlace {
+                at: [(p_test[0] + off_out[0]) as i32, (p_test[1] + off_out[1]) as i32],
+                height: 0,
+                level_radius: 51,
+                crossroads: false,
+            };
+            assert!(t_out.free_plain(p_test), "{label}: free_plain must accept outside");
+            assert!(t_out.free_mode::<false>(survey, base_road, 4, p_test), "{label}: free_mode must accept outside");
+        }
+
+        // 4. Isolated crossroads case (no reserve even at distance 0) and MARGIN-clamped reserve.
+        let mut t_cross = empty_tunnels(base_road);
+        let cross_at = [p_test[0] as i32, p_test[1] as i32];
+        assert_eq!(i64::from(cross_at[0]) - p_test[0], 0);
+        t_cross.places[0] = ListPlace { at: cross_at, height: 0, level_radius: 51, crossroads: true };
+        assert!(t_cross.free_plain(p_test) && t_cross.free_mode::<false>(survey, base_road, 4, p_test));
+
+        let lim_max = (MARGIN + FOOTPRINT + BETWEEN) * Q;
+        let (off_in, off_out) = (lim_max - 1, lim_max);
+        assert!(off_in < lim_max && off_out == lim_max);
+        let (mut t_in, mut t_out) = (empty_tunnels(base_road), empty_tunnels(base_road));
+        t_in.places[0] = ListPlace {
+            at: [(p_test[0] + off_in) as i32, p_test[1] as i32],
+            height: 0,
+            level_radius: 256,
+            crossroads: false,
+        };
+        t_out.places[0] = ListPlace {
+            at: [(p_test[0] + off_out) as i32, p_test[1] as i32],
+            height: 0,
+            level_radius: 256,
+            crossroads: false,
+        };
+        assert!(!t_in.free_plain(p_test) && !t_in.free_mode::<false>(survey, base_road, 4, p_test));
+        assert!(t_out.free_plain(p_test) && t_out.free_mode::<false>(survey, base_road, 4, p_test));
+
+        // 5. Reverse-order lazy stage_mask evaluation across every test including j = stages * 8.
+        let mut tunnels = empty_tunnels(base_road);
+        let mid_pt = base_road.point(12 * 512);
+        tunnels.links[0] = NearLink::of(
+            &Line::between([mid_pt[0] / Q - 640, mid_pt[1] / Q + 300], [mid_pt[0] / Q + 640, mid_pt[1] / Q + 300]),
+            [0, 0],
+        );
+        tunnels.link_count = 1;
+        let tests = usize::from(base_road.stages) * TESTS as usize + 1;
+        let (mut blocked, mut free) = (0usize, 0usize);
+        for j in (0..tests).rev() {
+            let pt = base_road.point(j as i64 * 512);
+            let want = tunnels.free_plain(pt);
+            assert_eq!(tunnels.free_mode::<false>(survey, base_road, j, pt), want, "reverse mismatch j={j}");
+            if want {
+                free += 1;
+            } else {
+                blocked += 1;
+            }
+        }
+        assert!(blocked > 0 && free > 0, "reverse sweep must exercise both outcomes");
+    }
+
+    fn check_synthetic_free_edges(survey: &mut Survey) {
+        let base_road = synthetic_curved_road();
+        check_synthetic_link_edges(survey, &base_road);
+        check_synthetic_reserve_edges(survey, &base_road);
     }
 
     #[test]
     fn fast_free_and_near_link_match_plain() {
+        check_exact_near_link_faces();
         // Synthetic links across all orientations, lengths (4..=59 stages), and coordinates.
         let synth = [
             Line::between([0, 0], [1024, 0]),
@@ -1207,6 +1401,7 @@ mod tests {
         let (mut asked, mut near, mut routing, mut tunnels) =
             (Box::new(Asked::new()), NearLinks::NONE, Box::new(Routing::new()), Box::new(Tunnels::new()));
         let mut survey = Survey::new(&map, case.seed, case.square, &mut asked).expect("places");
+        check_synthetic_free_edges(&mut survey);
         survey.near_links(&mut near);
         let costs = map.way.expect("way");
         let corner = case.square.map(|n| n * SQUARE);
@@ -1246,6 +1441,5 @@ mod tests {
             }
         }
         assert!(checked_tests > 1000, "too few real tunnel tests checked: {checked_tests}");
-        check_synthetic_free_edges(&mut survey);
     }
 }
