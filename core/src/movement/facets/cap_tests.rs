@@ -1043,3 +1043,608 @@ fn capped_walks_compared() {
         );
     }
 }
+
+/// Builds a gully store with side slope `side_deg` and crease line slope `line_deg`, crease at `z = 2.0 m`,
+/// vertical base `y0`, and parallel roof at `y_floor(x, 2) + roof_offset` using `floor.max(roof)` (the same
+/// field shape as `gully_band`).
+fn probe_gully_store(side_deg: i32, line_deg: i32, y0: f64, roof_offset: f64, cx_low: i32, cx_high: i32) -> Store {
+    let a = f64::from(line_deg).to_radians().tan();
+    let b = f64::from(side_deg).to_radians().tan();
+    let field = |[xm, ym, zm]: [f64; 3]| {
+        let floor = y0 + a * xm + b * (zm - 2.0).abs() - ym;
+        let roof = ym - (y0 + a * xm + roof_offset);
+        floor.max(roof) * 2.0
+    };
+    let mut chunks = Vec::new();
+    for cx in cx_low..cx_high {
+        let x0 = f64::from(cx) * 8.0;
+        let x1 = x0 + 8.0;
+        let y_lo = (y0 + a * x0 - 2.0).div_euclid(8.0) as i32 - 1;
+        let y_hi = (y0 + a * x1 + roof_offset + 4.0).div_euclid(8.0) as i32 + 2;
+        for cy in y_lo..=y_hi {
+            for cz in -1..=1 {
+                chunks.push(ChunkPos::new(cx, cy, cz));
+            }
+        }
+    }
+    let mut store = Store::new(chunks.len());
+    for at in chunks {
+        store.insert(
+            at,
+            chunk_of(at, |node| {
+                let depth = field(node.map(|c| f64::from(c) * 2.0));
+                (depth * 256.0).round().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16
+            }),
+        );
+    }
+    store
+}
+
+/// Finds `(floor_y, headroom)` at `(x, z = 2.0)` inside `store` by scanning vertically around `y_est`, then
+/// refining floor and roof via bisection.
+fn find_gully_gap(cells: &mut Cells, hab: &MorkHabitus, store: &Store, x: f32, y_est: f32) -> Option<(f32, f32)> {
+    let clear_y = (0..=4000_u32)
+        .map(|k| y_est - 0.25 + k as f32 * 0.0005)
+        .find(|&y| !overlaps(cells, hab, &position([x, y, 2.0]), store))?;
+    let (mut lo, mut hi) = (clear_y - 0.5, clear_y);
+    for _ in 0..24 {
+        let mid = f32::midpoint(lo, hi);
+        if overlaps(cells, hab, &position([x, mid, 2.0]), store) {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let fy = hi;
+    let (mut h_lo, mut h_hi) = (0.0_f32, 2.0_f32);
+    for _ in 0..18 {
+        let mid = f32::midpoint(h_lo, h_hi);
+        if overlaps(cells, hab, &position([x, fy + mid, 2.0]), store) {
+            h_hi = mid;
+        } else {
+            h_lo = mid;
+        }
+    }
+    Some((fy, h_lo))
+}
+
+#[derive(Clone)]
+struct HeldWalkCase {
+    is_player: bool,
+    side_deg: i32,
+    line_deg: i32,
+    spare_mm: f64,
+    y0: f64,
+    roof_offset: f64,
+    start: [f32; 3],
+    yaw: u16,
+    last_4s: [f64; 2],
+    on_4s: [f64; 2],
+    on_30s: [f64; 2],
+    last_30s: [f64; 2],
+    still_held_30s: bool,
+}
+
+struct ProbeCellRow {
+    is_player: bool,
+    side_deg: i32,
+    line_deg: i32,
+    spare_mm: f64,
+    min_hr_mm: f32,
+    max_hr_mm: f32,
+    stands_open: bool,
+    stands: bool,
+    walks: u32,
+    walkable_uncap: u32,
+    over_cap_walks: u32,
+    max_uncap_sweeps: u32,
+    max_cap_sweeps: u32,
+    held_4s: u32,
+    held_30s: u32,
+    cases: Vec<HeldWalkCase>,
+}
+
+fn probe_step(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &Store,
+    is_player: bool,
+) -> ActorState {
+    if is_player {
+        step(cells, reach, state, input, ground, &mut ())
+    } else {
+        step_jumping(cells, reach, state, input, ground, &mut ())
+    }
+}
+
+fn way_along(yaw: u16, from: &ActorState, to: &ActorState) -> f64 {
+    let turn = f64::from(yaw) / 65_536.0 * std::f64::consts::TAU;
+    let by = from.position.to(&to.position);
+    f64::from(by[0]) * turn.sin() + f64::from(by[2]) * turn.cos()
+}
+
+fn body_stands_here(cells: &mut Cells, reach: &Reach, store: &Store, starts: &[[f32; 3]]) -> bool {
+    starts.iter().any(|&p| {
+        let mut s = ActorState { position: position(p), grounded: true, ..ActorState::default() };
+        for _ in 0..120 {
+            s = step(cells, reach, &s, MoveInput::neutral(), store, &mut ());
+        }
+        s.grounded && (metres(&s)[0] - p[0]).hypot(metres(&s)[2] - p[2]) < 0.05
+    })
+}
+
+fn calibrate_gully_roof(
+    cells: &mut Cells,
+    hab: &MorkHabitus,
+    side_deg: i32,
+    line_deg: i32,
+    spare_mm: f64,
+) -> (f64, f64, f32, f32, f64) {
+    let a = f64::from(line_deg).to_radians().tan();
+    let b = f64::from(side_deg).to_radians().tan();
+    let anal = f64::from(hab.height) + spare_mm / 1000.0 + (2.0 * a + b) * f64::from(hab.radius);
+    let y0 = match (side_deg, line_deg) {
+        (_, 0) => -1.0,
+        (30, 45) => -0.25,
+        (45, 45) => 1.0 - 0.5 * (f64::from(hab.height) + 0.0015 + 3.0 * f64::from(hab.radius)),
+        (60, 45) => -1.70,
+        _ => 0.0,
+    };
+    let (n_samp, dx_samp) = match line_deg {
+        0 => (4_usize, 0.5),
+        45 => (20_usize, 0.1),
+        _ => (80_usize, 0.1),
+    };
+    let target = (spare_mm / 1000.0) as f32;
+    let eval = |cells: &mut Cells, off: f64| -> (usize, f32, f32, f64) {
+        let st = probe_gully_store(side_deg, line_deg, y0, off, -2, 3);
+        let (mut fit, mut min_h, mut max_h, mut x_min) = (0, f32::INFINITY, 0.0_f32, 1.1215_f64);
+        for i in 0..n_samp {
+            let x = 0.05 + i as f64 * dx_samp;
+            let y_est = (y0 + a * x + (a + b) * f64::from(hab.radius)) as f32;
+            if let Some((_, hr)) = find_gully_gap(cells, hab, &st, x as f32, y_est) {
+                fit += 1;
+                if hr < min_h {
+                    min_h = hr;
+                    x_min = x;
+                }
+                max_h = max_h.max(hr);
+            }
+        }
+        (fit, min_h, max_h, x_min)
+    };
+    let (mut lo, mut hi) = (anal - 0.25, anal + 2.0);
+    for _ in 0..20 {
+        let mid = f64::midpoint(lo, hi);
+        let (fit, min_h, _, _) = eval(cells, mid);
+        if fit == n_samp && min_h >= target {
+            hi = mid;
+        } else {
+            lo = mid;
+        }
+    }
+    let (_, min_h, max_h, x_min) = eval(cells, hi);
+    (y0, hi, min_h * 1000.0, max_h * 1000.0, x_min)
+}
+
+#[allow(clippy::too_many_arguments, reason = "probe walk helper packs ground and body state")]
+fn extend_held_30s(
+    cells: &mut [Cells; 2],
+    hab: &MorkHabitus,
+    reach: &Reach,
+    cap_bound: u32,
+    big: &Store,
+    start: ActorState,
+    yaw: u16,
+    is_player: bool,
+) -> ([f64; 2], [f64; 2], bool) {
+    let input = ahead(yaw);
+    let (mut b30, mut l30) = ([start, start], [start, start]);
+    for tick in 0..900_u32 {
+        for v in 0..2 {
+            b30[v] = probe_step(&mut cells[v], reach, &b30[v], input, big, is_player);
+            assert_eq!(cells[v].outside(), 0, "probe 30s outside reach");
+            if v == 0 {
+                assert!(cells[v].sweeps() <= cap_bound, "probe 30s cap bound");
+            }
+            assert!(!overlaps(&mut cells[v], hab, &b30[v].position, big), "probe 30s overlap");
+        }
+        if tick == 869 {
+            l30 = b30;
+        }
+    }
+    let on_30s = b30.map(|end| way_along(yaw, &start, &end));
+    let last_30s = [0, 1].map(|v| way_along(yaw, &l30[v], &b30[v]));
+    (on_30s, last_30s, last_30s[0] < 0.05 && last_30s[1] > 0.25)
+}
+
+/// Runs one 4 s capped-vs-uncapped probe walk; returns `(on_4s, last_4s, hit_cap)`.
+#[allow(clippy::too_many_arguments, reason = "probe walk helper packs ground and body state")]
+fn run_probe_walk_4s(
+    cells: &mut [Cells; 2],
+    hab: &MorkHabitus,
+    reach: &Reach,
+    cap_bound: u32,
+    store: &Store,
+    start: ActorState,
+    yaw: u16,
+    is_player: bool,
+    row: &mut ProbeCellRow,
+) -> ([f64; 2], [f64; 2], bool) {
+    let input = ahead(yaw);
+    let (mut both, mut late, mut hit_cap) = ([start, start], [start, start], false);
+    for tick in 0..120_u32 {
+        for v in 0..2 {
+            both[v] = probe_step(&mut cells[v], reach, &both[v], input, store, is_player);
+            let sw = cells[v].sweeps();
+            assert_eq!(cells[v].outside(), 0, "probe outside reach");
+            if v == 0 {
+                assert!(sw <= cap_bound, "probe capped sweeps {sw} > {cap_bound}");
+                row.max_cap_sweeps = row.max_cap_sweeps.max(sw);
+                hit_cap |= sw >= CAP;
+            } else {
+                row.max_uncap_sweeps = row.max_uncap_sweeps.max(sw);
+            }
+            assert!(!overlaps(&mut cells[v], hab, &both[v].position, store), "probe overlap");
+        }
+        if tick == 89 {
+            late = both;
+        }
+    }
+    let on_4s = both.map(|end| way_along(yaw, &start, &end));
+    let last_4s = [0, 1].map(|v| way_along(yaw, &late[v], &both[v]));
+    (on_4s, last_4s, hit_cap)
+}
+
+fn probe_one_ground(is_player: bool, side_deg: i32, line_deg: i32) -> Vec<ProbeCellRow> {
+    let hab = if is_player { player() } else { kind("zombie_1") };
+    let reach = Reach::of(&hab, 30, LIMIT);
+    let cap_bound = if is_player { MAX_CAPPED_STEP_30HZ } else { max_capped_jump_30hz(&reach) };
+    let a = f64::from(line_deg).to_radians().tan();
+    let b = f64::from(side_deg).to_radians().tan();
+    let mut cells = [Cells::new(LIMIT), Cells::new(LIMIT)];
+    cells[1].set_cap(u32::MAX);
+    // Check whether the body can stand at rest in this gully with open sky (roof 20 m above floor).
+    let open_store = probe_gully_store(side_deg, line_deg, 0.0, 20.0, -2, 3);
+    let open_starts: Vec<[f32; 3]> = [1.1215_f64, 3.6215]
+        .into_iter()
+        .filter_map(|x| {
+            let y_est = (a * x + (a + b) * f64::from(hab.radius)) as f32;
+            find_gully_gap(&mut cells[1], &hab, &open_store, x as f32, y_est).map(|(fy, _)| [x as f32, fy, 2.0])
+        })
+        .collect();
+    let stands_open = body_stands_here(&mut cells[1], &reach, &open_store, &open_starts);
+
+    let mut out = Vec::new();
+    for spare_mm in [1.5, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0] {
+        let (y0, off, min_hr_mm, max_hr_mm, x_min) =
+            calibrate_gully_roof(&mut cells[1], &hab, side_deg, line_deg, spare_mm);
+        let store = probe_gully_store(side_deg, line_deg, y0, off, -5, 7);
+        let xs = if line_deg == 0 || (line_deg == 45 && side_deg != 60) {
+            [1.1215_f64, 3.6215_f64]
+        } else {
+            [x_min, x_min + 2.5]
+        };
+        let starts: Vec<[f32; 3]> = xs
+            .into_iter()
+            .filter_map(|x| {
+                let y_est = (y0 + a * x + (a + b) * f64::from(hab.radius)) as f32;
+                find_gully_gap(&mut cells[1], &hab, &store, x as f32, y_est).map(|(fy, _)| [x as f32, fy, 2.0])
+            })
+            .collect();
+        let stands = body_stands_here(&mut cells[1], &reach, &store, &starts);
+        let mut row = ProbeCellRow {
+            is_player,
+            side_deg,
+            line_deg,
+            spare_mm,
+            min_hr_mm,
+            max_hr_mm,
+            stands_open,
+            stands,
+            walks: 0,
+            walkable_uncap: 0,
+            over_cap_walks: 0,
+            max_uncap_sweeps: 0,
+            max_cap_sweeps: 0,
+            held_4s: 0,
+            held_30s: 0,
+            cases: Vec::new(),
+        };
+        let mut long_store: Option<Store> = None;
+        for &p in &starts {
+            let start = ActorState { position: position(p), grounded: true, ..ActorState::default() };
+            for h_idx in 0..64_u16 {
+                let yaw = h_idx * 1024;
+                let (on_4s, last_4s, hit_cap) =
+                    run_probe_walk_4s(&mut cells, &hab, &reach, cap_bound, &store, start, yaw, is_player, &mut row);
+                row.walks += 1;
+                row.over_cap_walks += u32::from(hit_cap);
+                row.walkable_uncap += u32::from(last_4s[1] > 0.25);
+                if last_4s[0] < 0.05 && last_4s[1] > 0.25 {
+                    row.held_4s += 1;
+                    let big = long_store.get_or_insert_with(|| probe_gully_store(side_deg, line_deg, y0, off, -22, 24));
+                    let (on_30s, last_30s, still_held_30s) =
+                        extend_held_30s(&mut cells, &hab, &reach, cap_bound, big, start, yaw, is_player);
+                    row.held_30s += u32::from(still_held_30s);
+                    row.cases.push(HeldWalkCase {
+                        is_player,
+                        side_deg,
+                        line_deg,
+                        spare_mm,
+                        y0,
+                        roof_offset: off,
+                        start: p,
+                        yaw,
+                        last_4s,
+                        on_4s,
+                        on_30s,
+                        last_30s,
+                        still_held_30s,
+                    });
+                }
+            }
+        }
+        out.push(row);
+    }
+    out
+}
+
+fn pick_held_followup<'a>(cases: &'a [&'a HeldWalkCase]) -> Vec<&'a HeldWalkCase> {
+    let mut by_ground: Vec<Vec<&'a HeldWalkCase>> = Vec::new();
+    for &c in cases {
+        let key = (c.side_deg, c.line_deg);
+        if let Some(g) = by_ground.iter_mut().find(|g| (g[0].side_deg, g[0].line_deg) == key) {
+            g.push(c);
+        } else {
+            by_ground.push(vec![c]);
+        }
+    }
+    // Within each ground, prioritise 30s-held walks first, then largest spare, then spread across spares/bodies.
+    for g in &mut by_ground {
+        g.sort_by(|a, b| {
+            b.still_held_30s
+                .cmp(&a.still_held_30s)
+                .then_with(|| b.spare_mm.total_cmp(&a.spare_mm))
+                .then_with(|| b.is_player.cmp(&a.is_player))
+        });
+    }
+    let mut picked = Vec::new();
+    let mut idx = 0;
+    while picked.len() < 10 {
+        let mut added = false;
+        for g in &by_ground {
+            if idx < g.len() && picked.len() < 10 {
+                picked.push(g[idx]);
+                added = true;
+            }
+        }
+        if !added {
+            break;
+        }
+        idx += 1;
+    }
+    picked
+}
+
+fn run_held_followup(picked: &[&HeldWalkCase]) {
+    let mut cells = Cells::new(LIMIT);
+    for (ci, c) in picked.iter().enumerate() {
+        let hab = if c.is_player { player() } else { kind("zombie_1") };
+        let reach = Reach::of(&hab, 30, LIMIT);
+        let store = probe_gully_store(c.side_deg, c.line_deg, c.y0, c.roof_offset, -22, 24);
+        let start = ActorState { position: position(c.start), grounded: true, ..ActorState::default() };
+        let who = if c.is_player { "player" } else { "zombie_1" };
+
+        let mut find_turn = |sign: f64| -> Option<f64> {
+            for step_half in 1..=90 {
+                let deg = f64::from(step_half) * 0.5;
+                let dyaw = (sign * deg / 360.0 * 65_536.0).round() as i32;
+                let tyaw = c.yaw.wrapping_add(dyaw as u16);
+                let (mut s, mut late) = (start, start);
+                for t in 0..120_u32 {
+                    s = probe_step(&mut cells, &reach, &s, ahead(tyaw), &store, c.is_player);
+                    if t == 89 {
+                        late = s;
+                    }
+                }
+                if way_along(tyaw, &late, &s) >= 0.05 {
+                    return Some(deg);
+                }
+            }
+            None
+        };
+        let (turn_plus, turn_minus) = (find_turn(1.0), find_turn(-1.0));
+
+        let (mut s_sway, mut l4, mut e4, mut l30) = (start, start, start, start);
+        for t in 0..900_u32 {
+            let phase = std::f64::consts::TAU * 2.0 * (f64::from(t) / 30.0);
+            let dyaw = (2.0 / 360.0 * 65_536.0 * phase.sin()).round() as i32;
+            let tyaw = c.yaw.wrapping_add(dyaw as u16);
+            s_sway = probe_step(&mut cells, &reach, &s_sway, ahead(tyaw), &store, c.is_player);
+            if t == 89 {
+                l4 = s_sway;
+            } else if t == 119 {
+                e4 = s_sway;
+            } else if t == 869 {
+                l30 = s_sway;
+            }
+        }
+        let (sway_on4, sway_last4) = (way_along(c.yaw, &start, &e4), way_along(c.yaw, &l4, &e4));
+        let (sway_on30, sway_last30) = (way_along(c.yaw, &start, &s_sway), way_along(c.yaw, &l30, &s_sway));
+        let sway_gets_on = sway_last4 >= 0.05 || sway_last30 >= 0.05;
+        println!(
+            "  [{ci}] {who} s={}° l={}° spare={:.1}mm yaw={} ({:.1}°) start={:?}: \
+             4s_on=[{:.3},{:.3}]m 4s_last=[{:.4},{:.3}]m | 30s_on=[{:.3},{:.3}]m 30s_last=[{:.4},{:.3}]m (still={}) | \
+             turn=(+{turn_plus:?}°, -{turn_minus:?}°) | sway±2°@2Hz: gets_on={sway_gets_on} \
+             (4s={sway_on4:.3}m/last={sway_last4:.3}m, 30s={sway_on30:.3}m/last={sway_last30:.3}m)",
+            c.side_deg,
+            c.line_deg,
+            c.spare_mm,
+            c.yaw,
+            f64::from(c.yaw) * 360.0 / 65_536.0,
+            c.start,
+            c.on_4s[0],
+            c.on_4s[1],
+            c.last_4s[0],
+            c.last_4s[1],
+            c.on_30s[0],
+            c.on_30s[1],
+            c.last_30s[0],
+            c.last_30s[1],
+            c.still_held_30s,
+        );
+    }
+}
+
+fn print_probe_summaries(all_rows: &[ProbeCellRow]) {
+    println!("\n=== EXCLUDED UNSTANDABLE ROWS (body cannot stand at rest on neutral input) ===");
+    for r in all_rows.iter().filter(|r| !r.stands) {
+        let who = if r.is_player { "player" } else { "zombie_1" };
+        println!(
+            "  excluded: {who} s={}° l={}° spare={:.1}mm (open_sky_stands={}, held4s={} held30s={})",
+            r.side_deg, r.line_deg, r.spare_mm, r.stands_open, r.held_4s, r.held_30s
+        );
+    }
+
+    println!("\n=== SUMMARY BY ROOM TO SPARE (standing rows only; all rows in parens) ===");
+    for spare_mm in [1.5, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0] {
+        let m: Vec<&ProbeCellRow> = all_rows.iter().filter(|r| (r.spare_mm - spare_mm).abs() < 0.01).collect();
+        let (sw, swu, sh4, sh30, aw, ah4) = m.iter().fold((0_u32, 0_u32, 0_u32, 0_u32, 0_u32, 0_u32), |a, r| {
+            let st = u32::from(r.stands);
+            (
+                a.0 + r.walks * st,
+                a.1 + r.walkable_uncap * st,
+                a.2 + r.held_4s * st,
+                a.3 + r.held_30s * st,
+                a.4 + r.walks,
+                a.5 + r.held_4s,
+            )
+        });
+        println!(
+            "  spare={spare_mm:5.1}mm: held_4s={sh4:3}/{sw:4} ({:.3}%, walkable={sh4}/{swu}) held_30s={sh30:2} (all={ah4}/{aw})",
+            100.0 * f64::from(sh4) / f64::from(sw.max(1)),
+        );
+    }
+
+    println!("\n=== SUMMARY BY GROUND (side, line; standing rows only) ===");
+    for side_deg in [30, 45, 60] {
+        for line_deg in [0, 15, 30, 45] {
+            let m: Vec<&ProbeCellRow> =
+                all_rows.iter().filter(|r| r.side_deg == side_deg && r.line_deg == line_deg).collect();
+            let (mut lt_h, mut lt_w, mut lt_wu, mut ge_h, mut ge_w, mut ge_wu, mut st_n, mut open_n) =
+                (0_u32, 0, 0, 0, 0, 0, 0, 0);
+            for r in m {
+                let st = u32::from(r.stands);
+                st_n += st;
+                open_n += u32::from(r.stands_open);
+                if r.spare_mm < 10.0 {
+                    lt_h += r.held_4s * st;
+                    lt_w += r.walks * st;
+                    lt_wu += r.walkable_uncap * st;
+                } else {
+                    ge_h += r.held_4s * st;
+                    ge_w += r.walks * st;
+                    ge_wu += r.walkable_uncap * st;
+                }
+            }
+            println!(
+                "  s={side_deg:2}° l={line_deg:2}°: open={open_n:2}/14 stands={st_n:2}/14 | \
+                 <10mm held={lt_h:2}/{lt_w:3} (walkable={lt_wu:3}) | >=10mm held={ge_h:2}/{ge_w:4} (walkable={ge_wu:4})"
+            );
+        }
+    }
+
+    let (mut lt_h, mut lt_w, mut lt_wu, mut lt_30, mut ge_h, mut ge_w, mut ge_wu, mut ge_30) =
+        (0_u32, 0, 0, 0, 0, 0, 0, 0);
+    for r in all_rows.iter().filter(|r| r.stands) {
+        if r.spare_mm < 10.0 {
+            lt_h += r.held_4s;
+            lt_w += r.walks;
+            lt_wu += r.walkable_uncap;
+            lt_30 += r.held_30s;
+        } else {
+            ge_h += r.held_4s;
+            ge_w += r.walks;
+            ge_wu += r.walkable_uncap;
+            ge_30 += r.held_30s;
+        }
+    }
+    let pct_all = 100.0 * f64::from(lt_h) / f64::from(lt_w.max(1));
+    let pct_wu = 100.0 * f64::from(lt_h) / f64::from(lt_wu.max(1));
+    let disproved = ge_h > 0 || pct_all > 1.0 || pct_wu > 1.0;
+    println!("\n=== PRE-REGISTERED DISPROOF CHECK (standing grounds only) ===");
+    println!("  >=10mm held: {ge_h}/{ge_w} (walkable={ge_wu}, held_30s={ge_30}) [threshold: 0]");
+    println!(
+        "  <10mm  held: {lt_h}/{lt_w} ({pct_all:.3}% all, {pct_wu:.3}% of {lt_wu} walkable, held_30s={lt_30}) [threshold: <= 1.000%]"
+    );
+    println!("  VERDICT: {}", if disproved { "DISPROVED (cannot recommend it stays)" } else { "HOLDS" });
+}
+
+/// Hand-run owner probe (step 4c fixes, section 2): tests player and `zombie_1` at their own size across gullies of
+/// sides 30/45/60 deg and lines 0/15/30/45 deg under a parallel roof with 1.5..200 mm to spare, 64 headings x 2 cells.
+#[test]
+#[ignore = "run by hand: owner probe for how rare held gully walks are"]
+fn gully_held_probe() {
+    let jobs: Vec<(bool, i32, i32)> = [true, false]
+        .into_iter()
+        .flat_map(|p| [30, 45, 60].into_iter().flat_map(move |s| [0, 15, 30, 45].into_iter().map(move |l| (p, s, l))))
+        .collect();
+    let all_rows: Vec<ProbeCellRow> = std::thread::scope(|scope| {
+        let handles: Vec<_> =
+            jobs.into_iter().map(|(p, s, l)| scope.spawn(move || probe_one_ground(p, s, l))).collect();
+        handles.into_iter().flat_map(|h| h.join().expect("probe thread")).collect()
+    });
+
+    println!("=== PROBE DETAIL (body, side, line, spare) ===");
+    println!(
+        "{:<8} {:>4} {:>4} {:>6} | {:>13} {:>4} {:>6} | {:>5} {:>5} {:>5} {:>7} {:>5} | {:>6} {:>6}",
+        "body",
+        "side",
+        "line",
+        "spare",
+        "hr [min,max]",
+        "open",
+        "stands",
+        "walks",
+        "w_unc",
+        "ovcap",
+        "max_unc",
+        "max_c",
+        "held4s",
+        "held30"
+    );
+    let mut standing_cases: Vec<&HeldWalkCase> = Vec::new();
+    for r in &all_rows {
+        let who = if r.is_player { "player" } else { "zombie_1" };
+        println!(
+            "{who:<8} {:>3}° {:>3}° {:>5.1}m | [{:>5.1},{:>6.1}] {:>4} {:>6} | {:>5} {:>5} {:>5} {:>7} {:>5} | {:>6} {:>6}",
+            r.side_deg,
+            r.line_deg,
+            r.spare_mm,
+            r.min_hr_mm,
+            r.max_hr_mm,
+            if r.stands_open { "yes" } else { "NO" },
+            r.stands,
+            r.walks,
+            r.walkable_uncap,
+            r.over_cap_walks,
+            r.max_uncap_sweeps,
+            r.max_cap_sweeps,
+            r.held_4s,
+            r.held_30s,
+        );
+        if r.stands {
+            standing_cases.extend(r.cases.iter());
+        }
+    }
+
+    print_probe_summaries(&all_rows);
+
+    println!("\n=== FOLLOW-UP ON UP TO 10 HELD WALKS (standing grounds, spread across grounds) ===");
+    println!("  total standing held_4s cases: {}", standing_cases.len());
+    let picked = pick_held_followup(&standing_cases);
+    run_held_followup(&picked);
+}
