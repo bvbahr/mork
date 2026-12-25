@@ -115,7 +115,7 @@ Far hunters and mobs without a target are counted apart. It costs 16 B a mob and
 | `nav/tests.rs`, `nav/tests/doorway.rs`, which take zombie_1's route numbers | Take them from `mork.test:navigator` |
 | Content tests that pin zombie_1's `navigation` | Pin its absence and its `spacing` |
 | The hunter's lookup, `navigating_kind()` | **Two lookups side by side.** `navigating_kind()` stays for what needs routes, the allocation test's route exercises among them. A new `straight_kind()` finds the one kind that hunts, hears, sees less than all round and has no `navigation`: zombie_1 in the base set, `steerer` in the test set. The scenarios change over in step 3, with the content |
-| The 48 worlds' hunts (`hunt_floor.rs`, run by hand) | Two: the routing hunt on a new content set `routing` (the base set, with today's `navigation` for zombie_1 and the three sizes), and a straight hunt that reports section 5's states. The second says how often our worlds stop a zombie for good, which nobody knows yet |
+| The 48 worlds' hunts (`hunt_floor.rs`, run by hand) | Two: the routing hunt on a new content set `routing` (the base set, with today's `navigation` for zombie_1 and the three sizes), and a straight hunt that reports section 5's states. The second says how often our worlds stop a zombie for good (STATE.md, Evidence) |
 | `hunt`, hunt32, hunt128, R128, R256 | Same placement and gates, with `straight_kind()`. Route figures go, states come |
 | P256 | Below |
 
@@ -133,7 +133,7 @@ Far hunters and mobs without a target are counted apart. It costs 16 B a mob and
 - **Until bashing is in, any closed wall, a two-block ledge or a pit stops them for good.**
 
 **How to judge it,** on the demo servers:
-1. `demo-doorway`: stand inside in line with the door, then to one side of it. The zombie comes in the first time and stands at the wall the second.
+1. `demo-doorway`: stand inside in line with the door, then to one side of it. The zombie comes in the first time. The second time it goes straight at the wall between you: where it meets the wall within a metre of the door it steps to the door and comes in, and farther off it stands.
 2. `demo-pack`: eight at the door. Do they come through, and do they look like a crowd or a clump?
 3. `demo-horde`: walk away over rough ground and off a cliff. Then lay a wall one block high, and another two high.
 4. Hide and keep still. They come to where you were and give up when their memory runs out, tried at 60 s.

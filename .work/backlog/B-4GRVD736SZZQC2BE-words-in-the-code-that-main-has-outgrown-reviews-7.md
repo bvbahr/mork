@@ -2,7 +2,7 @@
 created: 2026-12-23
 ---
 
-# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 91)
+# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 92)
 
 ## Why
 Each tells a reader something the code no longer does.
@@ -27,3 +27,5 @@ Each tells a reader something the code no longer does.
 - server/src/desk.rs, on `Inner::replies`, the message in `serve` and `a_callers_next_request_goes_to_the_next_tick`: a place is held by each request until its reply is taken, not one by each caller, and one answer a tick is what a caller that waits for each reply gets (90.1; D-6SOY4R5SXJMLFWWL).
 - server/src/sim/states.rs and server/src/stats.rs, `HeldByPack` and `held_by_pack` with their report line: the state is a stuck hunter with no block in its way, whoever or whatever holds it, so `stuck_unobstructed` (91.2; slice/tiers' DESIGN-straight.md, section 5).
 - core/src/world/slope/reach.rs, on `StepBox`, with server/src/residency/step_box.rs: the box takes in what moving reads, the step and the jump probe, not every way a mob's tick reads the world. What asks a hunter's obstruction reads outside it (91.3; D-7ZSMOGYIDFXYGOEJ).
+- server/src/sim/doorway.rs, on `SIGHT_TICKS`: the budget that bounds a first route on cold ground is the routing fixture's, not the shipped set's, which has none (92; D-4CAVBY52XNUR55NB).
+- server/src/sim/states.rs, its opening: an obstruction is not always a held block. Ground that is not loaded reads as solid and can be one (92; D-7ZSMOGYIDFXYGOEJ).

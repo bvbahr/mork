@@ -32,14 +32,11 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
-1. task/straight-walk, DESIGN-straight.md's step 3, the horde's zombie without routes, with the step to a door (section 4). The owner played it in a place laid for it (drive-calls/2026-12-25-door-play on the shelf), approved the sideways step, and wants the last one, whom nobody pushes, to step as well (`last-one-at-the-wall` = `step-too`), both on 2026-12-25. It does not merge yet, for the rule sends hunters round for ever where two walls with doors meet (Evidence, the corner):
-   - The step gets a memory, one rule for pushed and lone hunters: designed and reviewed (briefs/door-step-memory-design.md on the shelf, its review and the verification beside it), then built from briefs/door-step-memory-build.md on task/lone-step (b22c304fb, on top of 9a3ffd6a4), whose `in_passage` goes.
-   - Then its review, the sweep of 34 plays, the gate and the pursuit of 256 on the reference machine, all on the new code; section 4 of the design is mended with it. After the merge the change is brought up through task/crowd-spacing and task/crowd-at-rest.
-   - At the merge, record the decision on the step (relates to D-4CAVBY52XNUR55NB and D-RKBGQLEFAYO4LGIZ).
+agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). The straight walk is on main with the step to a door (e1d827614). In this order:
+1. Review 92's two code fixes, task/review-92-fixes, as a review-fix merge: an obstruction leaves out no block of a buried hunter's (`server/src/sim/states.rs`), and the step's reach and the way a goal must move become `spacing`'s content. Then the pursuit of 256 on the reference machine once more, for the first changes what it counts as buried.
 2. The owner's question on the pursuit of 256, whose new walls stop fewer than the 32 hunters asked in most runs: they could not say without seeing how the walls stand to the zombies. They have the sheet with pictures since 2026-12-25, drive-calls/2026-12-25-walls/walls.ask.json, `stopped-by-new-walls`: `at-least-two` puts `BLOCKED_LEAST` (server/tests/support/world/pursuit.rs) at 2, `look-every-step` reads obstructions on every tick and is proved by five runs first, `walls-between` changes the run. With task/crowd-spacing the walls stop 26, 22 and 29 on a build host and 43 on the reference machine. Until they answer the 32 stands and the check fails in most runs. No further layout of walls is tried: over 48 worlds none of three gives 32 in every world.
-3. DESIGN-straight.md's step 5, then PLAN.md's step 9.
-The suite takes 149 s of 158 with task/straight-walk (9ec111d5) and 151 s on main without it (435b3d79), so its tests cost less than two runs differ, and what follows has some 7 s. A crowd that slides far away (step 4) costs L512 0.20 ms a tick on average where it took 0.19.
+3. DESIGN-straight.md's step 5, of which the hunt on 48 worlds is done (Evidence), then PLAN.md's step 9.
+The suite takes 153 s of 158 at e1d827614, so what follows has some 5 s. A crowd that slides far away (step 4) costs L512 0.20 ms a tick on average where it took 0.19.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
@@ -197,6 +194,8 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - The step with a memory (task/lone-step a3b0e6d5c; 00ff8b6f8 sharpens two tests), against bounds written before it was built, on main's code with it in: in the corner's 480 runs none goes round, all stand or arrive, and with one loose post opposite the door all 300 get through (8 of the 160 in packs of eight did at b22c304fb). In rooms with a door on both sides of the crossing 270 of 270 arrive. The last of eight is through after at most 5.1 s of 8 in 34 plays of the owner's door. A search reads at most 316 voxels where 1,230 are allowed, a held step 120 of 120.
 - The same on the reference machine (side commit 6329c60bf, main with a3b0e6d5c), P256 alone: tick CPU p99 4,287 of 8,000 µs, 0 missed ticks, 256 of 256 hunting in each window, others 0.0 %; the walls stop 26 and bury 1, against the 32 asked.
 - Its review (briefs/door-step-memory-code-review-result.md on the shelf) has one medium and two low findings. The medium one, that the 2 m a goal must move are told to a quarter of a millimetre, costs nothing anyone can see and is taken as a nit; the low ones, two tests that let a fault through, are mended.
+- The straight walk merged on 2026-12-25 as e1d827614, CI 51810151319 green: check, analysis and the suite (2332 tests) pass on main's code; on the measuring host the counted suite takes 153 s of 158 (performance, others 3.7 %), and the named suite passes 3 of 3.
+- How often our worlds stop a straight hunter for good, which nobody knew (gpc21, e1d827614's rules, the hunt of `hunt_floor/straight.rs` on all 48 worlds, 256 hunters each): 8.5 of the 256 on average, from none to 25, and at least one in 45 of the 48 worlds. Bashing is what frees them.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
@@ -239,7 +238,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [x] backlog: the `allocation` binary without `mise run assets` aborts with "is not unpacked", where it should say what to run
 - [ ] learning: most time hunters lose above their player starts more than 7.5 m up, half of it where they are not stepped; and a route that drops mostly replaces a fall, since a mob without a route walks off the cliff anyway (step 4b)
 - [ ] backlog: for the owner in play, step 4: a mob may notice or lose a player up to three ticks later, stand a moment where its prey left, go for whoever was nearer a moment ago, and miss a glimpse under four ticks
-- [ ] decision: a pack stopped beside a door steps to it, the one exception to walking straight (the owner, 2026-12-24); relates to D-4CAVBY52XNUR55NB and D-RKBGQLEFAYO4LGIZ, recorded when task/straight-walk merges
+- [x] decision: a pack stopped beside a door steps to it, the one exception to walking straight → D-DWQJH3EAM7R2VTTS
 - [ ] learning: a demo for the owner is watched playing (places over time, and a picture from the real client) before the link is given; a client that joined proves only that it joins. The first door demo had a pit before its door
 - [ ] learning: no seed of some two billion gives level ground before a generated building's door, so a place to judge walking in is laid by edits into a saved world, and glass is drawn solid, so what one must see goes behind a low wall
 - [ ] backlog: the tracked demos demo-pack and demo-doorway have that pit before their door, and README sends people there
