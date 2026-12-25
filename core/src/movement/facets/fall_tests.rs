@@ -49,16 +49,21 @@ impl Watch for Tally {
     }
 }
 
+#[derive(Default, PartialEq, Eq)]
+enum AirDrop {
+    #[default]
+    None,
+    InAir,
+    Landed,
+}
+
 /// Records faces met and air drops observed during a fall, to verify that made grounds are crossed as claimed.
 #[derive(Default)]
 struct FallTrace {
-    left_wall: bool,
-    right_wall: bool,
-    met_first: bool,
-    met_second: bool,
+    walls: [bool; 2],
+    slopes: [bool; 2],
+    air: AirDrop,
     met_cube: bool,
-    in_air: bool,
-    air_to_second: bool,
     break_x: i32,
     first: [i32; 3],
     second: [i32; 3],
@@ -71,18 +76,20 @@ impl Watch for FallTrace {
         }
         match found.met {
             Some(Face::Facet(grows)) => {
-                self.left_wall |= grows[0] < 0;
-                self.right_wall |= grows[0] > 0;
-                self.met_first |= grows == self.first;
+                self.walls[0] |= grows[0] < 0;
+                self.walls[1] |= grows[0] > 0;
+                self.slopes[0] |= grows == self.first;
                 if grows == self.second {
-                    self.met_second = true;
-                    if self.in_air && axis == Axis::Y && by < 0 && found.moved < 0 {
-                        self.air_to_second = true;
+                    self.slopes[1] = true;
+                    if self.air == AirDrop::InAir && axis == Axis::Y && by < 0 && found.moved < 0 {
+                        self.air = AirDrop::Landed;
                     }
                 }
             }
             Some(Face::Cube(_)) => self.met_cube = true,
-            None if axis == Axis::Y && by < 0 && body.low[0] > self.break_x => self.in_air = true,
+            None if axis == Axis::Y && by < 0 && body.low[0] > self.break_x && self.air == AirDrop::None => {
+                self.air = AirDrop::InAir;
+            }
             _ => {}
         }
     }
@@ -310,8 +317,8 @@ fn made_falls_in_parts_agree_within_their_bounds() {
         for at in 0..8 {
             let x = match name {
                 "plane" => METRE + at * METRE / 9 + 7,
-                "crease" => (1.84 * METRE as f64) as i32 + at * (0.045 * METRE as f64) as i32 + 7,
-                "end" => (2.04 * METRE as f64) as i32 + at * (0.03 * METRE as f64) as i32 + 7,
+                "crease" => (1.84 * f64::from(METRE)) as i32 + at * (0.045 * f64::from(METRE)) as i32 + 7,
+                "end" => (2.04 * f64::from(METRE)) as i32 + at * (0.03 * f64::from(METRE)) as i32 + 7,
                 _ => unreachable!(),
             };
             let start = [x, 8 * METRE, METRE / 2 + at * 1013];
@@ -334,16 +341,16 @@ fn made_falls_in_parts_agree_within_their_bounds() {
             let parts = walker_fall_watched(ground, body, &[METRE / 8; 8], 2 * METRE, METRE, &mut parts_trace);
             if name == "crease" {
                 for (tag, trace) in [("whole", &whole_trace), ("parts", &parts_trace)] {
-                    assert!(trace.left_wall && trace.right_wall, "crease {at} {tag}: did not meet both sides");
+                    assert!(trace.walls == [true, true], "crease {at} {tag}: did not meet both sides");
                 }
             }
             if name == "end" {
                 assert!(body.low[0] < 2 * METRE, "end {at}: start not on first slope");
                 for (tag, end_low, trace) in [("whole", whole, &whole_trace), ("parts", parts, &parts_trace)] {
-                    assert!(trace.met_first, "end {at} {tag}: did not start on first slope");
+                    assert!(trace.slopes[0], "end {at} {tag}: did not start on first slope");
                     assert!(end_low[0] > 2 * METRE, "end {at} {tag}: did not leave first slope ({end_low:?})");
-                    assert!(trace.air_to_second, "end {at} {tag}: did not fall through air onto second slope");
-                    assert!(trace.met_second, "end {at} {tag}: did not meet second slope");
+                    assert!(trace.air == AirDrop::Landed, "end {at} {tag}: did not fall through air onto second slope");
+                    assert!(trace.slopes[1], "end {at} {tag}: did not meet second slope");
                 }
             }
             let apart = (0..3).map(|i| f64::from(whole[i] - parts[i]).powi(2)).sum::<f64>().sqrt() / f64::from(METRE);
@@ -424,9 +431,9 @@ fn a_fall_off_a_slope_onto_a_second_slope_and_block_falls_on() {
         let end = walker_fall_watched(&ground, body, &[3 * METRE], 4 * METRE, 2 * METRE, &mut trace);
         let dropped = f64::from(body.low[1] - end[1]) / f64::from(METRE);
         least_drop = least_drop.min(dropped);
-        assert!(trace.met_first, "at {at}: did not start on first slope");
+        assert!(trace.slopes[0], "at {at}: did not start on first slope");
         assert!(end[0] > 2 * METRE, "at {at}: did not leave first slope ({end:?})");
-        assert!(trace.air_to_second && trace.met_second, "at {at}: did not fall through air onto second slope");
+        assert!(trace.air == AirDrop::Landed && trace.slopes[1], "at {at}: did not fall through air onto second slope");
         assert!(trace.met_cube, "at {at}: did not meet block");
         assert!(end[0] > 3 * METRE, "at {at}: did not pass block ({end:?})");
         assert!(dropped > 2.07, "at {at}: dropped only {dropped:.3} m (end {end:?})");
