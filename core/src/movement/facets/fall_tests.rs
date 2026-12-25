@@ -691,9 +691,29 @@ fn a_fall_onto_a_level_edge_ends_without_the_cap() {
     assert!(most <= 70, "falling took {most} sweeps (> 70)");
 }
 
-/// Row 8: bodies left alone under low roofs on the salts from seeds 71 and 73 either stand or sink every tick.
+/// Row 8: bodies left alone under low roofs on the salts from seeds 71 and 73, and in a made low-roof steep slot
+/// ending on a flat floor, come to stand and never spend a fall tick neither borne nor lower.
 #[test]
 fn low_roof_salts_of_seeds_71_and_73_come_to_stand() {
+    let settle = |world: &mut World<'_>, habitus: &MorkHabitus, mut prev: ActorState, label: &str| {
+        for tick in 0..60 {
+            let next = world.step(&prev, MoveInput::neutral());
+            let sank = -(prev.position.to(&next.position)[1] * METRE as f32).round() as i32;
+            let fall_tick = prev.velocity[1] <= 0.0
+                && -(crate::movement::walking(habitus, 1.0 / 30.0, &prev, MoveInput::neutral())[1] / 30.0
+                    * METRE as f32) as i32
+                    >= PROBE;
+            if fall_tick {
+                assert!(
+                    next.grounded || sank > 0,
+                    "{label} tick {tick}: neither borne nor lower ({prev:?} -> {next:?})"
+                );
+            }
+            prev = next;
+        }
+        assert!(prev.grounded, "{label}: not grounded after 60 ticks ({prev:?})");
+    };
+
     // Reconstruct the exact RNG state right before the two salts from seeds 71 and 73.
     let mut found = 0;
     for (seed_val, target_salt) in [(71_u64, 43_991_598_109_912_u64), (73_u64, 40_754_310_238_348_u64)] {
@@ -735,26 +755,25 @@ fn low_roof_salts_of_seeds_71_and_73_come_to_stand() {
                     let yaw = r.to(65_536) as u16;
                     state = *world.run(state, super::walk_tests::ahead(yaw), 0.5).last().expect("ticks");
                 }
-                let mut prev = state;
-                for tick in 0..60 {
-                    let next = world.step(&prev, MoveInput::neutral());
-                    let sank = -(prev.position.to(&next.position)[1] * METRE as f32).round() as i32;
-                    let fall_tick = prev.velocity[1] <= 0.0
-                        && -(crate::movement::walking(&habitus, 1.0 / 30.0, &prev, MoveInput::neutral())[1] / 30.0
-                            * METRE as f32) as i32
-                            >= PROBE;
-                    if fall_tick {
-                        assert!(
-                            next.grounded || sank > 0,
-                            "seed {seed_val} salt {salt} tick {tick}: neither borne nor lower ({prev:?} -> {next:?})"
-                        );
-                    }
-                    prev = next;
-                }
-                assert!(prev.grounded, "seed {seed_val} salt {salt}: hangs at {prev:?}");
+                settle(&mut world, &habitus, state, &format!("seed {seed_val} salt {salt}"));
                 found += 1;
             }
         }
     }
     assert!(found >= 2, "{found}");
+
+    // The random low-roof grounds above do not leave room for a fall longer than one piece to starve on its own; this
+    // steep slot under a low roof holds the body between its walls so advance cannot bypass the fall, while each piece
+    // ends a hair off the crease. Dropping the rest of a fall alone strands the body above the floor after 60 ticks.
+    let (mut made, tall) = slot(2.0, 1.0, true);
+    for vx in -10..10 {
+        for vz in -10..10 {
+            made.set_mark([vx, -1, vz], Some(Mark::Whole));
+        }
+    }
+    let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, height: (tall - 0.05) as f32, ..player() };
+    let mut world = World::new(&made, habitus, 30);
+    let start = ActorState { position: position([-0.75, 1.5, -0.75]), ..ActorState::default() };
+    assert!(!overlaps(&mut world.cells, &habitus, &start.position, &made), "made low-roof start clear");
+    settle(&mut world, &habitus, start, "made low-roof slot");
 }
