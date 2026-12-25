@@ -164,12 +164,21 @@ fn a_push_is_joined_to_a_wish_in_the_frame_of_the_facing_and_never_turns_it() {
 }
 
 #[test]
-fn a_pursuer_bound_for_a_passage_moves_unpushed_where_it_is_pushed_and_any_other_is_pushed_as_joined_gives() {
+fn a_pursuer_bound_for_a_passage_moves_by_that_unpushed_and_any_other_is_pushed_as_joined_gives() {
     let wish = MoveInput { forward: FULL_INPUT, yaw: 16384, ..MoveInput::default() };
     let push = [-0.5, 0.0];
     let by = MoveInput { strafe: FULL_INPUT, ..wish };
     assert_eq!(moved(wish, push, 4.0, Some(by)), (by, true), "bound and pushed: by that alone, and it is counted");
-    assert_eq!(moved(wish, [0.0, 0.0], 4.0, Some(by)), (wish, false), "bound with no one in reach: its wish");
+    assert_eq!(
+        moved(wish, [0.0, 0.0], 4.0, Some(by)),
+        (by, false),
+        "bound with no one in reach: by that alone, and not counted"
+    );
+    assert_eq!(
+        moved(wish, [0.0, 0.0], 4.0, Some(wish)),
+        (wish, false),
+        "routed bound with no one in reach: its wish, and not counted"
+    );
     let pushed = joined(wish, push, 4.0);
     assert_ne!(pushed, wish, "the push changes the wish");
     assert_eq!(moved(wish, push, 4.0, None), (pushed, false), "not bound: pushed as joined gives");

@@ -1,7 +1,8 @@
 //! The door a hunter that finds no routes steps to (D-RKBGQLEFAYO4LGIZ). No route says that it goes there, so it looks
 //! along the wall that stops it: two bodies pushed apart across a lane, or a pack behind one, would otherwise hold it
-//! at the mouth. One whose goal is past the wall goes sideways into the opening, for one that goes on wishing at its
-//! goal has less and less sideways wish as it nears the door's line. A wall with no opening keeps the push.
+//! at the mouth, and one alone stopped beside a door would stay at the wall. One whose goal is past the wall goes
+//! sideways into the opening, for one that goes on wishing at its goal has less and less sideways wish as it nears the
+//! door's line. A wall with no opening keeps any push.
 
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{
