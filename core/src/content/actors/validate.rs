@@ -1,8 +1,9 @@
 use super::{
-    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST,
-    MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS,
-    MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent,
-    SightContent, SpacingContent, WANDER_ARRIVAL_M, WanderContent,
+    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DOOR_AGAIN_M, MAX_DOOR_REACH_M,
+    MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT,
+    MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_DOOR_AGAIN_M, MIN_SEPARATION_M,
+    MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent, SpacingContent, WANDER_ARRIVAL_M,
+    WanderContent,
 };
 use crate::content::{
     AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
@@ -90,7 +91,17 @@ impl SpacingContent {
                 self.separation_weight
             ));
         }
-        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)
+        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)?;
+        if !(self.door_reach_m.is_finite() && (0.0..=MAX_DOOR_REACH_M).contains(&self.door_reach_m)) {
+            return Err(format!("door_reach_m {} is outside [0, {MAX_DOOR_REACH_M}]", self.door_reach_m));
+        }
+        if !(self.door_again_m.is_finite() && (MIN_DOOR_AGAIN_M..=MAX_DOOR_AGAIN_M).contains(&self.door_again_m)) {
+            return Err(format!(
+                "door_again_m {} is outside [{MIN_DOOR_AGAIN_M}, {MAX_DOOR_AGAIN_M}]",
+                self.door_again_m
+            ));
+        }
+        Ok(())
     }
 }
 

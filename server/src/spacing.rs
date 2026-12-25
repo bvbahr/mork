@@ -37,6 +37,10 @@ pub(crate) struct Spacing {
     weight: f32,
     /// The most others read.
     candidates: usize,
+    /// How far along the wall that stops it a hunter without a route steps to a door, in metres.
+    door_reach_m: f32,
+    /// How far its goal must move before it forgets the doors it stepped to, in metres.
+    door_again_m: f32,
 }
 
 impl Spacing {
@@ -45,6 +49,8 @@ impl Spacing {
             distance_m: spacing.separation_m * PUSH_REACH,
             weight: spacing.separation_weight,
             candidates: usize::from(spacing.separation_candidates),
+            door_reach_m: spacing.door_reach_m,
+            door_again_m: spacing.door_again_m,
         }
     }
 }
@@ -102,22 +108,21 @@ impl SpacingTable {
     }
 
     /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; or,
-    /// where it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, so that a pack queues at the
-    /// door by place and goes through in file and one alone beside a door still steps into it. Only a push that was
-    /// left out is counted as spared.
+    /// where it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, whether others press behind
+    /// it or it is alone beside a door. Only a push that was left out is counted as spared.
     pub(crate) fn separated(
         &mut self,
         kind: u8,
         id: u16,
         position: &MorkPosition,
         wish: MoveInput,
-        bound: impl FnOnce() -> Option<MoveInput>,
+        bound: impl FnOnce(&Spacing) -> Option<MoveInput>,
     ) -> MoveInput {
         let Some(spacing) = self.of_kind(kind).filter(|spacing| spacing.weight > 0.0) else {
             return wish;
         };
         let push = self.crowd.push(id, position, &spacing);
-        let (moved, spared) = moved(wish, push, spacing.weight, bound());
+        let (moved, spared) = moved(wish, push, spacing.weight, bound(&spacing));
         if spared {
             self.spared += 1;
             #[cfg(test)]

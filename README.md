@@ -59,18 +59,21 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   west of a generated building, whose door is a two-voxel opening in its south wall, with one zombie standing on the
   door's line six voxels south of it, facing in. A zombie finds no routes: it walks straight at what has its
   attention and slides off what blocks it. Walk in through the door and stand in the room on the door's line, a few
-  voxels in: it sees you and comes in through the door. Stand well to one side of the door's line instead and it
-  stops at the wall. Step out of its sight and it goes to where it last saw you, and gives up after the minute it
-  remembers, unless it hears your steps, landings or building (each within its own radius of it, set in the content),
-  which turn it toward where you made them. Shut the door with blocks and it stands at the wall. The zombie is the
-  only one, and like the horde it is placed only when the server makes a new world.
+  voxels in: it sees you and comes in through the door. Stopped by a wall within a metre beside a door, it steps
+  sideways to the door at full pace, still facing you, and goes through, pushed by others or alone. One that
+  the wall stops farther from the door stays there. It steps to no door twice while you stay about where you are. Step
+  out of its sight and it goes to where it last saw you, and gives up after the minute it remembers, unless it hears
+  your steps, landings or building (each within its own radius of it, set in the content), which turn it toward where
+  you made them. Shut the door with blocks and it stands at the wall. The zombie is the only one, and like the horde
+  it is placed only when the server makes a new world.
 - **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
-  spawn with eight zombies in two rows of four, a voxel apart, south of the door. They keep half a metre from one
-  another as they go, and spread to surround you instead of arriving as one body. At the door itself they give way:
-  a zombie stopped by the wall close beside an opening one lane wide, and pushed by the others, goes on by its own
-  wish alone. So they can squeeze through two at a time, shoulder to shoulder, while those beside the door creep
-  along the wall to it, and are spaced again once through. Judge it by eye: stand in the room on the door's line and
-  let them come in. Like the horde, it is placed only when the server makes a new world.
+  spawn with eight zombies in two rows of four, a voxel apart, south of the door. They aim to keep half a metre from
+  one another as they go, and spread to surround you instead of arriving as one body. At a door one lane wide they
+  give way: a zombie that a wall stops within a metre beside the door steps sideways to it at full pace, still facing
+  you, and goes through, pushed by others or alone, while one that the wall stops farther from the door stays there,
+  and none steps to a door twice while you stay about where you are. Once through, they space out again. Judge it by
+  eye: stand in the room on the door's line and let them come in. Like the horde, it is placed only when the server
+  makes a new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

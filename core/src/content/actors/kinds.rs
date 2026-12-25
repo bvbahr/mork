@@ -36,6 +36,23 @@ pub const MAX_SEPARATION_WEIGHT: f32 = 8.0;
 /// pursuers × candidates.
 pub const MAX_SEPARATION_CANDIDATES: u16 = 64;
 
+/// The farthest along the wall that stops it a hunter without a route may step to a door, in metres: a bound of the
+/// mechanism, the reach the door search's bound on voxel reads is worked out for.
+pub const MAX_DOOR_REACH_M: f32 = 1.0;
+
+/// The least a goal must move, in metres, before a kind may forget the doors it stepped to: a bound of the mechanism.
+/// `Across` splits a metre into 4,096 wrapping units (about 0.24 mm each), and zero (or a value whose square
+/// underflows) matches a goal that stands still on every tick, breaking the promise that door steps end; 0.05 m
+/// (~205 units) sits cleanly above `Across`'s quantisation and sub-voxel jitter so a still or barely shifted goal
+/// never wipes door memory and brings back corner loops.
+pub const MIN_DOOR_AGAIN_M: f32 = 0.05;
+
+/// The farthest a goal may be required to move, in metres, before a kind forgets the doors it stepped to: a bound of
+/// the mechanism. `Across` wraps signed `i32` differences at 2^31 / 4,096 = 524,288 m and converts them to `f32` in
+/// `distance_sq`; 4,096 m is the exact limit (2^24 units / 4,096 units/m) where every `Across` unit difference stays
+/// exact in `f32`, one unit shy still squares below the bound, and wrap-around stays 128× away.
+pub const MAX_DOOR_AGAIN_M: f32 = 4096.0;
+
 /// The most route steps any kind may look ahead for a one-lane passage to give way at: a bound of the mechanism,
 /// which keeps a pursuer's look-ahead to this many descents of its field a tick.
 pub const MAX_SQUEEZE_CELLS: u8 = 8;

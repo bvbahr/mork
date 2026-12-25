@@ -19,9 +19,15 @@ use crate::stats::MobStates;
 /// The ticks, by the sim's numbers, on which the obstructions of blocked hunters are kept: as far apart as a hunter
 /// stands before it counts as stuck (`stuck_s`, 0.5 s at 30 Hz), as rarer readings miss hunters between two.
 pub(crate) const OBSTRUCTIONS_EVERY: u64 = 15;
-/// The room for obstructions on each of those ticks, a mob of all there is room for: a wall stops a body with some
-/// voxels at once, and few of the mobs are stopped on one tick.
-const OBSTRUCTIONS_A_MOB: usize = 3;
+/// The room for obstructions on each of those ticks, a mob of all there is room for. A hunter's body (0.7 m wide,
+/// 1.8 m tall on 0.5 m voxels) touches at most 3 × 3 × 5 = 45 voxels (36 on a floor). Because a buried hunter
+/// (`held`) stands with zero velocity, `obstructions` can log its own body (up to 45), two shifted probes when it
+/// wishes diagonally (up to 2 × 45) and one block in line of sight (up to 1): at most 136 entries on a sampled tick
+/// (45 from the body alone). Among 256 hunters, 3 a mob (768) bears only 17 buried from body overlaps alone and 5 at
+/// the 136-entry worst case, whereas pursuit runs have seen up to 42 buried alongside hunters stopped at walls; 32 a
+/// mob (8,192) bears 60 worst-case buried (182 from body overlaps alone), or 42 with 2,480 entries left for the
+/// stopped hunters.
+const OBSTRUCTIONS_A_MOB: usize = 32;
 
 /// A solid block in the way of a blocked hunter, as it was read on the tick.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -189,6 +189,9 @@ impl<F: FnMut(VoxelPos)> Solids for Noting<'_, F> {
 /// Calls `each` with the blocks of a hunter's obstruction, a block perhaps more than once.
 fn obstructions(stepped: &Stepped<'_>, ground: &Residency, each: impl FnMut(VoxelPos)) {
     let noting = Noting { ground, each: RefCell::new(each) };
+    if stepped.held {
+        overlaps_solid(stepped.habitus, &stepped.after.position, &noting);
+    }
     for there in stopped_towards(stepped) {
         overlaps_solid(stepped.habitus, &there, &noting);
     }

@@ -308,7 +308,10 @@ fn in_the_air_at_a_wall_it_is_in_the_air_and_it_is_stuck_anew_from_where_it_land
 
 #[test]
 fn a_hunter_a_block_in_its_body_holds_is_blocked() {
-    let (mut arena, player, mob) = course(0.0, 0.0, false);
+    let mut arena = Arena::open_with(|options| options.stage_ticks = 100);
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
     let away = arena.standing_past_the_floor_at(-14.0, 0.0);
     arena.sim.actors.get_mut(player).expect("player").state = away;
     let place = remember_at(&mut arena, mob, player, [6, 1, 0]);
@@ -318,9 +321,22 @@ fn a_hunter_a_block_in_its_body_holds_is_blocked() {
     let [x, _, _] = position(&arena, mob).to(&place);
     assert!(x > 2.0, "far from its place still: {x} m");
     let (cx, cz) = arena.centre;
-    let _ = arena.sim.edit(VoxelPos::new(cx - 1, arena.floor_y + 1, cz), block("stone"), &arena.shared);
+    let held_voxel = VoxelPos::new(cx - 1, arena.floor_y + 1, cz);
+    let _ = arena.sim.edit(held_voxel, block("stone"), &arena.shared);
+    assert!(arena.shared.stats.record_stages());
     step_to(&mut arena, Blocked, &[OnItsWay], stuck + 1);
-    stays(&mut arena, Blocked, stuck);
+    stays(&mut arena, Blocked, stuck.max(2 * u32::try_from(OBSTRUCTIONS_EVERY).expect("a few ticks")));
+    let log = arena.shared.stats.take_stages().expect("recording");
+    assert_eq!(log.obstructions_dropped(), 0);
+    let kept = log.obstructions();
+    assert!(!kept.is_empty(), "the log holds the block that held the hunter");
+    let at = position(&arena, mob);
+    assert!(
+        kept.iter().all(|seen| {
+            seen.mob == mob && seen.voxel == held_voxel && seen.body == at && seen.tick % OBSTRUCTIONS_EVERY == 0
+        }),
+        "{kept:?}"
+    );
 }
 
 #[test]

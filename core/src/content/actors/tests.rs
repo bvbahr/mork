@@ -283,7 +283,13 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
     assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 }));
     assert_eq!(zombie.navigation, None, "the horde's zombie walks straight");
-    let spacing = SpacingContent { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 };
+    let spacing = SpacingContent {
+        separation_m: 0.5,
+        separation_weight: 4.0,
+        separation_candidates: 8,
+        door_reach_m: 1.0,
+        door_again_m: 2.0,
+    };
     assert_eq!(zombie.spacing, Some(spacing));
     assert_eq!(
         zombie.wander,
@@ -549,8 +555,14 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
             .to_string(),
         )
     };
-    let fine = serde_json::json!({ "separation_m": 0.5, "separation_weight": 1.0, "separation_candidates": 8 });
-    assert!(kind(fine.clone(), true).is_ok(), "a kind without routes may be spaced");
+    let fine = serde_json::json!({
+        "separation_m": 0.5,
+        "separation_weight": 1.0,
+        "separation_candidates": 8,
+        "door_reach_m": 1.0,
+        "door_again_m": 2.0,
+    });
+    let parsed_fine = kind(fine.clone(), true).expect("a kind without routes may be spaced");
     assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("spacing requires hunt")));
     let changed = |name: &str, value: serde_json::Value| {
         let mut changed = fine.clone();
@@ -564,6 +576,11 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
         ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT + 0.5)),
         ("separation_candidates", serde_json::json!(0)),
         ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES + 1)),
+        ("door_reach_m", serde_json::json!(-0.01)),
+        ("door_reach_m", serde_json::json!(MAX_DOOR_REACH_M + 0.01)),
+        ("door_again_m", serde_json::json!(0.0)),
+        ("door_again_m", serde_json::json!(MIN_DOOR_AGAIN_M / 2.0)),
+        ("door_again_m", serde_json::json!(MAX_DOOR_AGAIN_M + 1.0)),
     ] {
         let named = format!("t:mob: spacing.{name} ");
         assert!(changed(name, value.clone()).is_err_and(|why| why.contains(&named)), "{name} {value}");
@@ -575,8 +592,31 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
         ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT)),
         ("separation_candidates", serde_json::json!(1)),
         ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES)),
+        ("door_reach_m", serde_json::json!(0.0)),
+        ("door_reach_m", serde_json::json!(MAX_DOOR_REACH_M)),
+        ("door_again_m", serde_json::json!(MIN_DOOR_AGAIN_M)),
+        ("door_again_m", serde_json::json!(MAX_DOOR_AGAIN_M)),
     ] {
         assert!(changed(name, edge.clone()).is_ok(), "{name} {edge} is on its bound");
+    }
+    for required in ["door_reach_m", "door_again_m"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(required);
+        assert!(kind(missing, true).is_err(), "{required} is required");
+    }
+    // Both door distances are tunable: changing either moves the tunable digest and leaves the structural one alone.
+    let digests = |actors: &ActorsContent| {
+        let (mut structural, mut tunable) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tunable);
+        (structural.finish(), tunable.finish())
+    };
+    let (base_structural, base_tunable) = digests(&parsed_fine);
+    for (name, other) in [("door_reach_m", 0.5), ("door_again_m", 3.0)] {
+        let altered = changed(name, serde_json::json!(other)).expect("valid alternate");
+        let (structural, tunable) = digests(&altered);
+        assert_eq!(structural, base_structural, "{name} is tuning, not structural");
+        assert_ne!(tunable, base_tunable, "{name} enters the tunable digest");
     }
     // The squeeze is a route's, so it is no part of a spacing.
     assert!(changed("squeeze_cells", serde_json::json!(2)).is_err_and(|why| why.contains("squeeze_cells")));

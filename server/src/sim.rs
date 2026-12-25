@@ -1197,9 +1197,19 @@ impl Sim {
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             let door = self.mobs.door_mut(handle);
             let was_holding = door.is_holding();
-            *intent = spacing.separated(kind, handle.id, &state.position, wish, || {
+            *intent = spacing.separated(kind, handle.id, &state.position, wish, |kind_spacing| {
                 routes.map_or_else(
-                    || to_a_door(habitus, self.step_seconds, state, wish, &place, door, &self.residency),
+                    || {
+                        to_a_door(
+                            habitus,
+                            kind_spacing,
+                            self.step_seconds,
+                            state,
+                            (wish, &place),
+                            door,
+                            &self.residency,
+                        )
+                    },
                     |routes| routes.bound(usize::from(handle.id)).then_some(wish),
                 )
             });

@@ -14,17 +14,11 @@ use mork_core::world::coords::VOXEL_METRES;
 
 use crate::mobs::Across;
 
-use super::quantised;
-
-/// How far off, in metres, an opening in the wall a hunter is stopped at is still a door it is at.
-const OPENING_REACH_M: f32 = 1.0;
+use super::{Spacing, quantised};
 
 /// What a step presses into its wall, in parts of `FULL_INPUT`: more than rounding a wish to whole parts of a facing
 /// takes from any direction, so that no facing sends the walker off the wall.
 const PRESS: f32 = 1.0;
-
-/// How far the goal must move from where the remembered walls were anchored before they are forgotten, in metres.
-const GOAL_MOVE_M: f32 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WallDoor {
@@ -86,23 +80,24 @@ fn blocked_ahead(habitus: &MorkHabitus, state: &ActorState, axis: usize, by_m: f
 
 /// The move of the walker in `state` at a door, facing as `wish` has it, updating `memory`.
 ///
-/// At most 1,230 voxels are read for a search by a body of 0.7 m across and 1.8 m high (5 rows): on each of two axes 45
-/// for what stops it, 30 for the wall's face, 30 for the sides and through of each of 6 openings, and 360 for the ways
-/// to them. A hunter that holds on reads at most 120: 30 for the opening and 90 for the way along the wall (three
-/// layers by six columns by five rows), dropping before any read once past reach by a voxel or behind the pre-wall
-/// layer.
+/// At most 1,230 voxels are read for a search by a body of 0.7 m across and 1.8 m high (5 rows) at `MAX_DOOR_REACH_M`
+/// (1.0 m): on each of two axes 45 for what stops it, 30 for the wall's face, 30 for the sides and through of each of
+/// 6 openings, and 360 for the ways to them. A hunter that holds on reads at most 120: 30 for the opening and 90 for
+/// the way along the wall (three layers by six columns by five rows), dropping before any read once past reach by a
+/// voxel or behind the pre-wall layer.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
 pub(crate) fn to_a_door(
     habitus: &MorkHabitus,
+    spacing: &Spacing,
     dt: f32,
     state: &ActorState,
-    wish: MoveInput,
-    goal_pos: &MorkPosition,
+    (wish, goal_pos): (MoveInput, &MorkPosition),
     memory: &mut DoorStep,
     solids: &impl Solids,
 ) -> Option<MoveInput> {
     let goal_across = Across::of(goal_pos);
-    if memory.anchor.is_some_and(|anchor| anchor.distance_sq(goal_across) >= GOAL_MOVE_M * GOAL_MOVE_M) {
+    let again = spacing.door_again_m;
+    if memory.anchor.is_some_and(|anchor| anchor.distance_sq(goal_across) >= again * again) {
         (memory.anchor, memory.walls) = (None, [None; 4]);
     }
     let wish_dir = wish_direction(wish);
@@ -114,7 +109,7 @@ pub(crate) fn to_a_door(
     let goal = [gx, gz];
     let touch = 2.0 * SKIN + PRESS / f32::from(FULL_INPUT) * habitus.walk_speed * dt;
     if let Some(mut held) = memory.held.take() {
-        let out = continue_step(habitus, touch, state, (wish, wish_dir), goal, held, solids)?;
+        let out = continue_step(habitus, (touch, spacing.door_reach_m), state, (wish, wish_dir), goal, held, solids)?;
         held.ticks_left -= 1;
         memory.held = Some(held);
         return Some(out);
@@ -128,7 +123,7 @@ pub(crate) fn to_a_door(
         }
         let step = if toward > 0.0 { 1 } else { -1 };
         let span = Span::of(habitus, state, axis, step);
-        let Some((rel_wall, rel_from, width, off)) = span.opening(solids) else { continue };
+        let Some((rel_wall, rel_from, width, off)) = span.opening(spacing.door_reach_m, solids) else { continue };
         if (goal[axis / 2] - span.face_metres(rel_wall)) * toward <= 0.0 {
             near_side = true;
             continue;
@@ -161,7 +156,7 @@ pub(crate) fn to_a_door(
 #[allow(clippy::cast_precision_loss)] // a few voxels
 fn continue_step(
     habitus: &MorkHabitus,
-    touch: f32,
+    (touch, reach_m): (f32, f32),
     state: &ActorState,
     (wish, wish_dir): (MoveInput, [f32; 2]),
     goal: [f32; 2],
@@ -186,7 +181,7 @@ fn continue_step(
     let depth = if span.step > 0 { lead.wrapping_sub(rel_wall) } else { rel_wall.wrapping_sub(lead) };
     if (goal[span.axis / 2] - span.face_metres(rel_wall)) * step_f <= 0.0
         || cleared
-        || span.off_metres(rel_from, width) > OPENING_REACH_M + VOXEL_METRES
+        || span.off_metres(rel_from, width) > reach_m + VOXEL_METRES
         || depth < -1
     {
         return None;
@@ -322,9 +317,9 @@ impl Span {
         })
     }
 
-    /// Nearest opening within reach along `along` in the wall ahead across `axis` as `(layer, from, width, off_m)`.
-    fn opening(&self, solids: &impl Solids) -> Option<(i32, i32, i32, f32)> {
-        let reach = (OPENING_REACH_M / VOXEL_METRES).ceil() as i32;
+    /// Nearest opening within `reach_m` along `along` in the wall ahead across `axis` as `(layer, from, width, off_m)`.
+    fn opening(&self, reach_m: f32, solids: &impl Solids) -> Option<(i32, i32, i32, f32)> {
+        let reach = (reach_m / VOXEL_METRES).ceil() as i32;
         let lead = self.lead();
         let face = [lead, lead + self.step]
             .into_iter()
@@ -334,7 +329,7 @@ impl Span {
         for from in -reach - self.two_abreast..=reach + 1 {
             for width in (self.fits..self.two_abreast).filter(|width| from >= -reach - width) {
                 let off = self.off_metres(from, width);
-                if off <= OPENING_REACH_M
+                if off <= reach_m
                     && nearest.is_none_or(|(_, _, _, least)| off < least)
                     && self.opening_open(face, from, width, solids)
                     && self.way_free(face, from..from + width, solids)

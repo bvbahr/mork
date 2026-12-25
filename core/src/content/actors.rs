@@ -125,6 +125,14 @@ pub struct SpacingContent {
     /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
     /// in one bucket to pursuers × candidates reads a tick.
     pub separation_candidates: u16,
+    /// How far along the wall that stops it a hunter without a route steps to a door, in metres, in
+    /// `[0, MAX_DOOR_REACH_M]`, measured from the opening's edges to the hunter's centre. Zero still steps into an
+    /// opening whose columns already contain the hunter's centre (edges included) when a jamb catches the side of
+    /// its body, and never to an opening beside it along the wall.
+    pub door_reach_m: f32,
+    /// How far what it goes to must move from where the remembered walls were anchored before it may step to a door
+    /// it took before, in metres, in `[MIN_DOOR_AGAIN_M, MAX_DOOR_AGAIN_M]`.
+    pub door_again_m: f32,
 }
 
 /// A kind's navigation: what its graph admits and what a route through it costs, in the integer units a flow
@@ -235,10 +243,19 @@ impl Identified for ActorsContent {
                 into.f32(*stuck_m);
                 into.f32(*stuck_s);
             }
-            if let Some(SpacingContent { separation_m, separation_weight, separation_candidates }) = spacing {
+            if let Some(SpacingContent {
+                separation_m,
+                separation_weight,
+                separation_candidates,
+                door_reach_m,
+                door_again_m,
+            }) = spacing
+            {
                 into.f32(*separation_m);
                 into.f32(*separation_weight);
                 into.u32(u32::from(*separation_candidates));
+                into.f32(*door_reach_m);
+                into.f32(*door_again_m);
             }
             if let Some(NavigationContent {
                 drop_limit_m,

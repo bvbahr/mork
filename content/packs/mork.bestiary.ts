@@ -58,7 +58,13 @@ export default {
       // the others it reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4
       // is what holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on
       // one another.
-      spacing: { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 },
+      spacing: {
+        separation_m: 0.5,
+        separation_weight: 4.0,
+        separation_candidates: 8,
+        door_reach_m: 1.0,
+        door_again_m: 2.0,
+      },
       // It takes a noise within the noise's own radius: a scale of one leaves the players' radii the whole of it.
       hearing: { range_scale: 1.0 },
       // Speed and pauses tell wandering from the 3.0 m/s chase (owner, 2026-12-13, speed-tells):
