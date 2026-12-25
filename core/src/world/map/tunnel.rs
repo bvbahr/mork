@@ -37,7 +37,37 @@ const BETWEEN: i64 = 6;
 pub(super) const CLEAR: i64 = BANKS + FOOTPRINT + BETWEEN;
 /// How far past its tread's edge the cover asks for the whole layer of rock, and how far it asks at all.
 const LAYER_REACH: i64 = BORE_SIDE + 12;
-const STRIP_REACH: i64 = BORE_SIDE + COVER + 6;
+pub(super) const STRIP_REACH: i64 = BORE_SIDE + COVER + 6;
+
+/// Per-try bounds on one `strip` / `covers` walk of measured length `L` voxels (`L_q = L * Q`),
+/// from the 56-voxel strip on the 4-voxel lattice widened by a cell's half-diagonal (`2 * sqrt(2)`)
+/// with at most 2 misses per column and bend radius `>= 232` voxels:
+/// - columns iterated: `cols <= L / 4 + 15.25` (`4 * Q * cols <= L_q + 61 * Q`)
+/// - nodes kept (and grounds read): `kept <= 4 * L + 25` (`Q * kept <= 4 * L_q + 25 * Q`)
+/// - nodes looked at: `looked <= 5 * L + 75` (`Q * looked <= 5 * L_q + 75 * Q`)
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const TRY_COLS_DEN: u32 = 4;
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const TRY_COLS_BASE_NUM: u32 = 61;
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const TRY_KEPT_PER_V: u32 = 4;
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const TRY_KEPT_BASE: u32 = 25;
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const TRY_LOOKED_PER_V: u32 = 5;
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const TRY_LOOKED_BASE: u32 = 75;
+
+/// Sums the per-try cover bounds over the most tries a link may make (`MAX_ROADS * bores * 2` tries
+/// whose measured lengths total at most `tried` voxels): `(cols, kept, looked)`.
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) const fn link_cover_bounds(tried: u32, bores: u32) -> (u32, u32, u32) {
+    let attempts = super::MAX_ROADS as u32 * bores * 2;
+    let cols = (tried + TRY_COLS_BASE_NUM * attempts) / TRY_COLS_DEN;
+    let kept = TRY_KEPT_PER_V * tried + TRY_KEPT_BASE * attempts;
+    let looked = TRY_LOOKED_PER_V * tried + TRY_LOOKED_BASE * attempts;
+    (cols, kept, looked)
+}
 
 /// The most squares whose places' reserves one link's tunnels keep off (`bore_places`, 5 by 4).
 pub(super) const PLACES: usize = 5 * 4;

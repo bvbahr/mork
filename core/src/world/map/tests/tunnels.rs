@@ -6,7 +6,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::road::{LinkRoad, Near};
-use super::super::tunnel::{BEFORE, TRIED, Tunnels, Walk, bore_of, covers, strip};
+use super::super::tunnel::{
+    BEFORE, LEAST, STRIP_REACH, TRIED, TRY_COLS_BASE_NUM, TRY_COLS_DEN, TRY_KEPT_BASE, TRY_KEPT_PER_V, TRY_LOOKED_BASE,
+    TRY_LOOKED_PER_V, Tunnels, Walk, bore_of, covers, covers_mode, strip, strip_mode,
+};
 use super::roads::{built, roads};
 use super::*;
 
@@ -530,4 +533,183 @@ fn a_tunnel_of_just_18_m_stands() {
     let holds = |bore| bore != [0, 6 * step];
     let shorter = bore_of([0, 6 * step], (3 * step, 3 * step), long, 500 * Q, &mut tried, holds);
     assert_eq!(shorter, Some([0, 5 * step]));
+}
+
+/// Builds a lawful `LinkRoad` from stage-to-stage lane moves `moves` (`|m| <= 2`, `|dm| <= 1`, summing to 0),
+/// verifying every invariant `route.rs::way_mode` enforces.
+fn lawful_road(axis: [i16; 2], start: [i32; 2], moves: &[i8]) -> LinkRoad {
+    let [ax, az] = axis.map(i64::from);
+    let len = ((ax * ax + az * az) * Q * Q).isqrt();
+    let stages = ((len / Q + STAGE / 2) / STAGE).max(4) as usize;
+    assert_eq!(moves.len(), stages, "moves length must match Line::between stages for axis {axis:?}");
+    let mut side = [0i8; STATIONS];
+    for (i, &m) in moves.iter().enumerate() {
+        assert!(m.abs() <= 2, "move {m} exceeds ±2 lanes/stage");
+        if i > 0 {
+            assert!((m - moves[i - 1]).abs() <= 1, "turn exceeds ±1 lane/stage^2 at stage {i}");
+        }
+        side[i + 1] = side[i] + m;
+        let most = (2 * (i + 1).min(stages - (i + 1)) as i64).min(SIDE_LANES);
+        assert!(i64::from(side[i + 1]).abs() <= most, "lane {} past corridor {most} at stage {}", side[i + 1], i + 1);
+    }
+    assert_eq!(side[stages], 0, "road must return to lane 0");
+    LinkRoad { start, axis, len: len as i32, stages: stages as u8, kind: 0, side, ..LinkRoad::NONE }.with_line()
+}
+
+fn assert_cover_try_bounds(label: &str, road: &LinkRoad, from_j: usize, to_j: usize, l_q: i64, check_covers: bool) {
+    let wide = MAX_HALF_WIDTH + STRIP_REACH;
+    let kind = Road { half_width: MAX_HALF_WIDTH, rise: MAX_TUNNEL_RISE, cut: MAX_CUT, tunnel: 500, surface: 0 };
+    let step = 4096 / TESTS;
+    assert!((LEAST * Q..=600 * Q).contains(&l_q), "{label}: l_q={l_q}");
+    let bore = [from_j as i64 * step, to_j as i64 * step];
+    let mut kept = 0u32;
+    let (looked, cols, _, all) = strip_mode::<true>(road, bore, wide, |_, _| {
+        kept += 1;
+        true
+    });
+    assert!(all);
+    if check_covers {
+        let (c_looked, c_grounds, c_cols, _, c_holds) = covers_mode::<true>(road, &kind, bore, |_, _| 1_000_000 * Q);
+        assert!(c_holds);
+        assert_eq!((c_looked, c_cols), (looked, cols));
+        assert!(c_grounds <= kept, "{label}: covers read {c_grounds} > strip kept {kept}");
+    }
+    let l_v = l_q as f64 / Q as f64;
+    assert!(
+        i64::from(TRY_COLS_DEN) * Q * i64::from(cols) <= l_q + i64::from(TRY_COLS_BASE_NUM) * Q,
+        "cols bound broken: {label} L={l_v:.2}v cols={cols} > {:.2}",
+        l_v / 4.0 + 15.25
+    );
+    assert!(
+        Q * i64::from(kept) <= i64::from(TRY_KEPT_PER_V) * l_q + i64::from(TRY_KEPT_BASE) * Q,
+        "kept bound broken: {label} L={l_v:.2}v kept={kept} > {:.2}",
+        4.0 * l_v + 25.0
+    );
+    assert!(
+        Q * i64::from(looked) <= i64::from(TRY_LOOKED_PER_V) * l_q + i64::from(TRY_LOOKED_BASE) * Q,
+        "looked bound broken: {label} L={l_v:.2}v looked={looked} > {:.2}",
+        5.0 * l_v + 75.0
+    );
+}
+
+fn first_bore_end(lengths: &[i32], from_j: usize, max_j: usize, target_v: i64) -> Option<(usize, i64)> {
+    let mut to_j = from_j + 1;
+    while to_j < max_j && i64::from(lengths[to_j] - lengths[from_j]) < target_v * Q {
+        to_j += 1;
+    }
+    if i64::from(lengths[to_j] - lengths[from_j]) > 600 * Q {
+        to_j -= 1;
+    }
+    let l_q = i64::from(lengths[to_j] - lengths[from_j]);
+    (to_j < max_j && (LEAST * Q..=600 * Q).contains(&l_q)).then_some((to_j, l_q))
+}
+
+/// Per-try bounds on `strip` and `covers` over the worst roads the generator can lay: tightest bends both
+/// ways, steepest slant (`±2` lanes/stage), worst axis angles across quadrants, every `4×4` lattice phase,
+/// bores of 36 to 600 voxels, and `L` as `measure` gives it.
+#[test]
+fn a_cover_try_keeps_its_per_length_bounds() {
+    let straight_10 = [0i8; 10];
+    let slant_pos_10: [i8; 10] = [2, 2, 2, 1, 0, -1, -2, -2, -1, -1];
+    let bend_pos_10: [i8; 10] = [1, 2, 1, 0, -1, -2, -1, 0, 0, 0];
+
+    let straight_11 = [0i8; 11];
+    let slant_pos_11: [i8; 11] = [2, 2, 2, 2, 1, 0, -1, -2, -2, -2, -2];
+    let slant_neg_11 = slant_pos_11.map(|m| -m);
+    let bend_pos_11: [i8; 11] = [1, 2, 1, 0, -1, -2, -2, -1, 0, 1, 1];
+    let bend_neg_11 = bend_pos_11.map(|m| -m);
+
+    let straight_30 = [0i8; 30];
+    let slant_pos_30: [i8; 30] =
+        [-2, -2, -2, -2, -2, -2, -1, 0, 1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 1, 0, -1, -2, -2, -2, -2, -2, -2];
+    let slant_neg_30 = slant_pos_30.map(|m| -m);
+    let bend_pos_30: [i8; 30] =
+        [2, 1, 0, -1, -2, -1, 0, 1, 2, 1, 0, -1, -2, -1, 0, 1, 2, 1, 0, -1, -2, -1, 0, 1, 1, 0, -1, -1, 0, 1];
+    let bend_neg_30 = bend_pos_30.map(|m| -m);
+
+    let axes_10: [[i16; 2]; 3] = [[671, 0], [648, 174], [474, 474]];
+    let axes_11: [[i16; 2]; 6] = [[672, 0], [650, 175], [596, 313], [476, 476], [476, -476], [0, -672]];
+    let axes_30: [[i16; 2]; 6] = [[1888, 0], [1825, 490], [1672, 879], [1336, 1336], [1336, -1336], [-5, -1888]];
+
+    let mut checked = 0usize;
+    let mut tunnels = Box::new(Tunnels::new());
+    let mut dummy = Counts::NONE;
+
+    let shapes_11: [(&str, &[i8]); 5] = [
+        ("str11", &straight_11),
+        ("sl+11", &slant_pos_11),
+        ("sl-11", &slant_neg_11),
+        ("bd+11", &bend_pos_11),
+        ("bd-11", &bend_neg_11),
+    ];
+    for &(sname, moves) in &shapes_11 {
+        for &axis in &axes_11 {
+            for px in 0..4i32 {
+                for pz in 0..4i32 {
+                    let road = lawful_road(axis, [px * Q as i32, pz * Q as i32], moves);
+                    tunnels.start_mode::<false>(&mut dummy);
+                    tunnels.measure_mode::<false>(&road, &mut dummy);
+                    let max_j = usize::from(road.stages) * TESTS as usize - TESTS as usize;
+                    if let Some((to_j, l_q)) = first_bore_end(&tunnels.lengths, 16, max_j, LEAST) {
+                        let label = format!("{sname} ax={axis:?} ph=({px},{pz}) j=16..{to_j}");
+                        assert_cover_try_bounds(&label, &road, 16, to_j, l_q, px == 0 && pz == 0);
+                        checked += 1;
+                    }
+                    if (px == 0 && pz == 0) || (px == 2 && pz == 2) {
+                        for &target_v in &[LEAST, 120] {
+                            if let Some((to_b, l_b)) = first_bore_end(&tunnels.lengths, 32, max_j, target_v) {
+                                let label = format!("{sname} ax={axis:?} ph=({px},{pz}) j=32..{to_b}");
+                                assert_cover_try_bounds(&label, &road, 32, to_b, l_b, px == 0);
+                                checked += 1;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let shapes_10: [(&str, &[i8]); 3] = [("str10", &straight_10), ("sl+10", &slant_pos_10), ("bd+10", &bend_pos_10)];
+    for &(sname, moves) in &shapes_10 {
+        for &axis in &axes_10 {
+            let road = lawful_road(axis, [0, 0], moves);
+            tunnels.start_mode::<false>(&mut dummy);
+            tunnels.measure_mode::<false>(&road, &mut dummy);
+            let max_j = usize::from(road.stages) * TESTS as usize - TESTS as usize;
+            for from_j in 8..16usize {
+                if let Some((to_j, l_q)) = first_bore_end(&tunnels.lengths, from_j, max_j, LEAST) {
+                    let label = format!("{sname} ax={axis:?} j={from_j}..{to_j}");
+                    assert_cover_try_bounds(&label, &road, from_j, to_j, l_q, from_j == 8);
+                    checked += 1;
+                }
+            }
+        }
+    }
+
+    let shapes_30: [(&str, &[i8]); 5] = [
+        ("str30", &straight_30),
+        ("sl+30", &slant_pos_30),
+        ("sl-30", &slant_neg_30),
+        ("bd+30", &bend_pos_30),
+        ("bd-30", &bend_neg_30),
+    ];
+    for (si, &(sname, moves)) in shapes_30.iter().enumerate() {
+        for (ai, &axis) in axes_30.iter().enumerate() {
+            let (px, pz) = (((si + ai) % 4) as i32, ((si * 2 + ai) % 4) as i32);
+            let road = lawful_road(axis, [px * Q as i32, pz * Q as i32], moves);
+            tunnels.start_mode::<false>(&mut dummy);
+            tunnels.measure_mode::<false>(&road, &mut dummy);
+            let max_j = usize::from(road.stages) * TESTS as usize - TESTS as usize;
+            let from_j = 10 * TESTS as usize;
+            for &target_v in &[36i64, 120, 300, 592] {
+                if let Some((to_j, l_q)) = first_bore_end(&tunnels.lengths, from_j, max_j, target_v) {
+                    let label = format!("{sname} ax={axis:?} ph=({px},{pz}) j={from_j}..{to_j}");
+                    assert_cover_try_bounds(&label, &road, from_j, to_j, l_q, ai == 0 || ai == 3);
+                    checked += 1;
+                }
+            }
+        }
+    }
+
+    assert!(checked >= 750);
 }

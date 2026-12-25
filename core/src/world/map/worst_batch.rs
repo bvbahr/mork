@@ -121,7 +121,7 @@ impl CapSpec {
     pub(super) const TODAY: Self = Self {
         bores_per_link: MAX_BORES as u32,
         cover_lands_per_link: 4_600,
-        nodes_looked_per_link: 6_500,
+        nodes_looked_per_link: 6_800,
         strip_cols_per_link: 616,
         strip_advances_per_link: 134,
         lone_nodes_per_spot: 18,
@@ -137,6 +137,20 @@ impl CapSpec {
         lone_nodes_per_spot: 14,
     };
 }
+
+const _: () = {
+    let (cols, kept, looked) = tunnel::link_cover_bounds(600, CapSpec::STEP_3.bores_per_link);
+    assert!(cols == 333 && cols <= CapSpec::STEP_3.strip_cols_per_link);
+    assert!(kept == 2_700 && kept <= CapSpec::STEP_3.cover_lands_per_link);
+    assert!(looked == 3_900 && looked <= CapSpec::STEP_3.nodes_looked_per_link);
+};
+#[cfg(test)]
+const _: () = {
+    let (cols, kept, looked) = tunnel::link_cover_bounds(tunnel::TRIED as u32, CapSpec::TODAY.bores_per_link);
+    assert!(cols <= CapSpec::TODAY.strip_cols_per_link);
+    assert!(kept <= CapSpec::TODAY.cover_lands_per_link);
+    assert!(looked <= CapSpec::TODAY.nodes_looked_per_link);
+};
 
 /// Plain-product work caps over `MAX_NEAR_LINKS`, shared by `tests/roads.rs` and `Targets::STEP_3`.
 pub(super) const fn work_caps(spec: CapSpec) -> Counts {
