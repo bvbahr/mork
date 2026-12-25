@@ -4,7 +4,7 @@ The trial is designed in DESIGN.md. What is thought out for the steps after it i
 
 ## Pinned
 - **The build from before the unit** is `6ab033418`. Pictures, contrast and the played night are compared with it.
-- **For all timings** the old build is the commit of main that the trial starts from, since `6ab033418` has no crack runs. The cracks came with `dbffe653e`; the horde's rougher shadows on zombies are still to come (task/rough-crowd), and with them the start is written here, before the first run.
+- **For all timings** the old build is the commit of main that the trial starts from, since `6ab033418` has no crack runs. The cracks came with `dbffe653e`; the horde's shadows by the limb are chosen and still to come (task/rough-crowd), and with them the start is written here, before the first run.
 - **The scenes** of the pictures and of the night are written on the pinned build and committed before the first shot. The trial changes only the values this unit moves.
 
 ## 1. Timers
