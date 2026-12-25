@@ -28,3 +28,4 @@ Amended by D-4CAVBY52XNUR55NB (owner, 2026-12-23): bashing and the block damage 
 
 ## Consequences
 - A closed wall holds the horde's zombie for as long as its toughness lasts, and no longer for good.
+- The damage is the server's alone and is not saved. What a client learns of it before the block breaks is a crack's stage, an indication under D-X64KZJS6PXJEYSZI.

@@ -5,7 +5,8 @@ It starts once slice/tiers and slice/bashing have their code on main. The owner'
 Sizes are against each other: step 3 is 2.
 
 ## Steps
-- [ ] 1. **Hordes stand in a new world, and come out** [5]. The table, seeds from content, coming out by the rule, waiting and widening, saving, the lines in the server's report, and a demo set. The save's format changes here and only here, so the fields of steps 2 and 3 go in now.
+- [ ] 1a. **Hordes stand in a new world** [2]. task/horde-table (U-TCRCVR6GRVWY3DEU). The table, what content says of it and what it refuses, seeds, saving, the horde's number on each live zombie, the lines in the server's report. Nothing comes out yet, so there is nothing to see. The save's format changes here and only here, so the fields of steps 1b, 2 and 3 go in now.
+- [ ] 1b. **They come out** [3]. Coming out by the rule, waiting and widening, and a demo set.
    - *The demo's first horde* has a fixed place, 250 m from the start on open ground, and stays there until step 3. So the owner meets it every time. The other 19 are drawn from the seed, 8 to 96 in each.
    - *To start afresh:* the demo server is started with an empty data folder, as the horde demo is today. Until step 2 those that are out stay out, so this is also how to empty a full table. README.md says both.
    - *Measured before it merges,* on the reference machine: the bounded pass by itself, on cold ground far apart, on blocked ground, and with every spot refused before its first read. The limits are written before the run.
@@ -21,10 +22,10 @@ Not planned: coming out nearer, behind hills and walls. The owner chose only out
 **With the map.** If slice/faceted-ground's generator lands first, step 3 asks it for goals from the start. If it lands later, that is a step of its own [2]: goals and seeds at places, heights at a spot, waiting for squares, and the distances in content.
 
 ## Children
-One task a step, coded by the coder role and reviewed by the reviewer role. Step 1 may split where seeding and saving end and coming out begins.
+One task a step, coded by the coder role and reviewed by the reviewer role.
 
 ## Verification
-- *Meeting one, and the rule about 96 m*: the owner plays step 1 on the demo server. The test on every placement stands behind it, and the scenario's two tests of what is first drawn: crossing the edge on foot, and joining.
+- *Meeting one, and the rule about 96 m*: the owner plays step 1b on the demo server. The test on every placement stands behind it, and the scenario's two tests of what is first drawn: crossing the edge on foot, and joining.
 - *As many as before*: steps 2 and 3, by the report, by the test that counts on every tick, and by the one at the full sum.
 - *Restart and kill*: the tests that save and start afresh, and one killed server in the scenario.
 - *Empty and stopped server*: the module test, and the demo world left overnight.

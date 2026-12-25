@@ -176,9 +176,8 @@ pub struct NavigationContent {
     /// What a drop adds to a step, in `0..=MAX_EDGE_COST`.
     pub drop_cost: u16,
     /// How many route steps ahead of a one-lane passage a pursuer gives way, in `0..=MAX_SQUEEZE_CELLS`: from
-    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone, so the pack queues at a
-    /// door and goes through it in file instead of holding itself in a force balance. Zero gives way only in the
-    /// passage's own cells.
+    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone instead of holding itself
+    /// in a force balance at the mouth. Zero gives way only in the passage's own cells.
     pub squeeze_cells: u8,
 }
 

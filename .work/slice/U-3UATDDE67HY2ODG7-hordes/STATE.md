@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -46,8 +46,9 @@ Out, each because the approved plan does not ask for it here:
 - The suite's time on main is nearly used up. The rules are tested as module tests on a small table. The approved cases run end to end in the world scenario, which is not part of the suite.
 - The save's format changes, so worlds from before are refused (D-D6P6OYIFXHKOTV7Z). That includes the owner's demo world, and they are told before the first step merges.
 
+- Whether bodies stop a player (B-YHDP2UFC2B7ZGML2) is asked, and no part of this slice.
+
 ## Next
-Step 1 of PLAN.md, as a task of its own with a coder's brief: its figures for the bounded pass are written down before the first run. slice/bashing's code is on main; of slice/tiers the push in a door's lane and the last gates are to come, and neither touches what step 1 builds on (server/src/sim/reduced.rs, the save's image, the door for new bodies). The owner is told before it merges that their demo world starts over. Whether bodies stop a player (B-YHDP2UFC2B7ZGML2) is asked, and no part of this slice.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

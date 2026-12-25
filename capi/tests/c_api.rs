@@ -1313,7 +1313,9 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     let build = MorkBuild { at: [1, 2, 3], block: 0, place: 0, look: [0, -1, 0] };
     let hand = 2u8;
     assert_eq!(walk(1000, &raw const hand, &raw const build).1.outcome, MorkWalkOutcome::Skipped);
-    frame(6);
+    // Advance each later frame to the last attempt's target tick so a shrinking round trip still
+    // yields a strictly later stamp (`Schedule::claim`).
+    frame(first.tick);
     let (result, second) = walk(2000, &raw const hand, &raw const build);
     assert_eq!((result, second.outcome, second.seq), (MorkResult::Ok, MorkWalkOutcome::Sent, 2));
     assert!(second.tick > first.tick, "a later tick");
@@ -1329,7 +1331,7 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
 
     // A full queue: the server stops reading, the link backs up until the client's queue stays full, and the attempt
     // is spent on it. The client hears nothing while it is backed up, so the clock it walks at is heard first.
-    frame(7);
+    frame(second.tick);
     server.read_inputs(false);
     let flooded = send_until_the_queue_stays_full(core);
     let (result, full) = walk(3000, &raw const hand, &raw const build);
@@ -1339,7 +1341,7 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     server.read_inputs(true);
     let heard = arrived(2 + flooded as usize);
     assert!(heard.iter().all(|input| input.input.yaw != 3000), "nothing of the full frame was sent");
-    frame(8);
+    frame(full.tick);
     let fly = MorkMovementMode::Fly as u32;
     let mut third = untouched;
     let result = walk_with(4000, 0, &raw const hand, &raw const build, &raw const fly, &raw mut third);

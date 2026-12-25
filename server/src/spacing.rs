@@ -6,14 +6,16 @@
 //! candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
 //! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
 //! through one another and players are not pushed. At a passage one lane wide (`moved`), a pursuer bound for such a
-//! passage goes unpushed by what `bound` gives — its wish where it has a route there, and else what `door` gives — so
-//! that two pursuers pressing into one lane do not hold each other at its mouth and a lone hunter stopped beside a door
-//! still steps into it; its push is still read, and counted as spared where the pack pushed it. Nothing here allocates
-//! after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
+//! passage goes unpushed before the lane by what `bound` gives — its wish where it has a route there, and else what
+//! `door` gives — and gets its pack's push back once in the lane (`Bound::lane`, for a hunter without routes), where
+//! the push slows it and never stops it or sends it back out: at the mouth a push holds two bodies in balance, and in
+//! the lane it is there to part them before they come out. Its push is still read, and counted as spared only where it
+//! was left out and non-zero. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is
+//! fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, SpacingContent};
-use mork_core::movement::{FULL_INPUT, MoveInput, heading_sin_cos};
+use mork_core::movement::{FULL_INPUT, MoveInput, heading_sin_cos, wish_direction};
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use crate::stats::SpacingStats;
@@ -27,6 +29,15 @@ pub(crate) use door::{DoorStep, to_a_door};
 /// press them together, a full wish against one neighbour dead ahead, settles where the weighed push meets the
 /// wish: at the minimum for a weight of three, nearer for less, and farther for more, as the shipped weight is.
 const PUSH_REACH: f32 = 1.5;
+
+/// What a hunter bound for a passage one lane wide moves by, and the unit world direction into the wall (`lane`) once
+/// its leading edge is past the wall's near face (`door::to_a_door`), where the pack's push returns without ever
+/// stopping it or sending it back out along that way. A hunter with a route always has `lane: None`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Bound {
+    pub(crate) input: MoveInput,
+    pub(crate) lane: Option<[f32; 2]>,
+}
 
 /// What a kind asks of its pack, from its `spacing` entry.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -108,15 +119,15 @@ impl SpacingTable {
     }
 
     /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; or,
-    /// where it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, whether others press behind
-    /// it or it is alone beside a door. Only a push that was left out is counted as spared.
+    /// where it is `bound` for a passage one lane wide, what `moved` makes of `bound` — unpushed before the lane (and
+    /// counted as spared where the pack pushed it), and with the push joined to the bound move once in the lane.
     pub(crate) fn separated(
         &mut self,
         kind: u8,
         id: u16,
         position: &MorkPosition,
         wish: MoveInput,
-        bound: impl FnOnce(&Spacing) -> Option<MoveInput>,
+        bound: impl FnOnce(&Spacing) -> Option<Bound>,
     ) -> MoveInput {
         let Some(spacing) = self.of_kind(kind).filter(|spacing| spacing.weight > 0.0) else {
             return wish;
@@ -311,13 +322,55 @@ pub(crate) fn joined(wish: MoveInput, push: [f32; 2], weight: f32) -> MoveInput 
     MoveInput { forward: axis(ahead), strafe: axis(aside), ..wish }
 }
 
-/// What a pursuer moves by, and whether a push was left out: a pursuer `bound` for a passage one lane wide moves by
-/// what it is bound with, unpushed (D-RKBGQLEFAYO4LGIZ), so that a pack does not jam the mouth and one alone beside a
-/// door still steps into it; any other has the push joined to its wish. Only a non-zero push counts as spared.
-pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: Option<MoveInput>) -> (MoveInput, bool) {
+/// The least the part of a move along a door's lane is cut to under a push, in walks. It is a bound on that part and
+/// not on the speed: with the part across at its most (`1.0`) the two are scaled to one walk, and
+/// `0.5 / sqrt(1.25) = 0.447` of a walk is left along the lane.
+///
+/// - Hunters that step through one door from opposite sides pass one another, since no push can hold a stepping one in
+///   the lane. Two that walk straight in and head on have no step and no such bound: their pushes can still hold them.
+/// - A step may take four times the ticks its way needs (`budget` in `door::to_a_door`) and the lane takes at most 2.3
+///   times them at 0.447, so a push alone never runs a step out of ticks.
+/// - It leaves a push room to part two that enter on one tick: were one held at half pace all the way and the other not
+///   at all, they would be 0.6 m apart after a one-voxel wall and a body (1.2 m), where the base game's keep 0.5 m.
+const LEAST_LANE_PACE: f32 = 0.5;
+
+/// `input`, a bound move in a door's lane, with `push` joined to it at `weight` in the lane's frame: in world space,
+/// `weight * push` is added whole to `wish_direction(input)`, the part along `lane` (the unit world vector into the
+/// wall) is clamped to `LEAST_LANE_PACE..=1.0` so a push never stops a hunter or sends it back out, and the part across
+/// `lane` is clamped to `-1.0..=1.0` so that a cross push the door's walls swallow costs little headway along the lane.
+/// Turned into the facing's frame, any component past `1.0` scales both by the larger so clamping never turns the move.
+/// With no push or zero weight, returns `input` bit for bit.
+pub(crate) fn joined_in_lane(input: MoveInput, push: [f32; 2], weight: f32, lane: [f32; 2]) -> MoveInput {
+    if weight <= 0.0 || (push[0] == 0.0 && push[1] == 0.0) {
+        return input;
+    }
+    let moved = wish_direction(input);
+    let sum = [moved[0] + weight * push[0], moved[1] + weight * push[1]];
+    let cross = [-lane[1], lane[0]];
+    let along = (sum[0] * lane[0] + sum[1] * lane[1]).clamp(LEAST_LANE_PACE, 1.0);
+    let across = (sum[0] * cross[0] + sum[1] * cross[1]).clamp(-1.0, 1.0);
+    let world = [along * lane[0] + across * cross[0], along * lane[1] + across * cross[1]];
+    let (sin, cos) = heading_sin_cos(input.yaw);
+    let mut ahead = world[0] * sin + world[1] * cos;
+    let mut aside = world[0] * cos - world[1] * sin;
+    let peak = ahead.abs().max(aside.abs());
+    if peak > 1.0 {
+        ahead /= peak;
+        aside /= peak;
+    }
+    let full = f32::from(FULL_INPUT);
+    MoveInput { forward: quantised(ahead * full), strafe: quantised(aside * full), ..input }
+}
+
+/// What a pursuer moves by, and whether a push was left out: not `bound`, the push joined to `wish`; `bound` and not
+/// in the lane (`lane: None`), the bound move unpushed (D-RKBGQLEFAYO4LGIZ), counted as spared where the push is
+/// non-zero; `bound` and in the lane (`lane: Some(lane)`), the push joined along `lane` by `joined_in_lane`, not
+/// spared. At the mouth a push holds two bodies in balance; in the lane it is there to part them, and stops neither.
+pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: Option<Bound>) -> (MoveInput, bool) {
     match bound {
-        Some(by) => (by, push != [0.0, 0.0]),
         None => (joined(wish, push, weight), false),
+        Some(Bound { input, lane: None }) => (input, push != [0.0, 0.0]),
+        Some(Bound { input, lane: Some(lane) }) => (joined_in_lane(input, push, weight, lane), false),
     }
 }
 

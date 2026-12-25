@@ -73,12 +73,13 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   a new world.
 - **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
   spawn with eight zombies in two rows of four, a voxel apart, south of the door. They aim to keep half a metre from
-  one another as they go, and spread to surround you instead of arriving as one body. At a door one lane wide they
-  give way: a zombie that a wall stops within a metre beside the door steps sideways to it at full pace, still facing
-  you, and goes through, pushed by others or alone, while one that the wall stops farther from the door stays there
-  and hits the wall, and none steps to a door twice while you stay about where you are. Once through, they space out
-  again. Judge it by eye: stand in the room on the door's line and let them come in. Like the horde, it is placed only
-  when the server makes a new world.
+  one another as they go, and spread to surround you instead of arriving as one body. At a door's mouth they give way
+  so they do not hold one another in balance outside it: a zombie that a wall stops within a metre beside the door
+  steps sideways to it at full pace, still facing you, and goes through, pushed by others or alone, while one that the
+  wall stops farther from the door stays there and hits the wall, and none steps to a door twice while you stay about
+  where you are. Once in the door's lane the pack pushes them apart again, so they come out apart. Judge it by eye:
+  stand in the room on the door's line and let them come in. Like the horde, it is placed only when the server makes a
+  new world.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

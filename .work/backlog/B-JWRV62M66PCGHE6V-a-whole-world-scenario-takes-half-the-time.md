@@ -1,0 +1,17 @@
+---
+created: 2026-12-25
+---
+
+# B-JWRV62M66PCGHE6V A whole world scenario takes half the time
+
+## Why
+The owner, 2026-12-25, on a whole world scenario of about half an hour: "half an hour is way too long". The last whole run took 1,350 s. Much of that is not measuring: R256 alone took 487 s for 140 s of measured phases (gpc21:/scratch/agent1/mork-lead-1/alone/rob1-r256-9a95a114f.log), and P256 raises its horde for 151 s before its 100 s of measured phases (20261225T163004Z-scenario-world on the shelf). The desk takes one spawn a tick, which is 9 s for 256, so the rest of that time goes somewhere nobody has looked yet.
+
+## Done-when
+- the log of a world run says where the time outside its measured phases goes
+- a whole run on the reference machine takes at most half of today's 1,350 s, and every phase is measured over as many ticks as before
+- no phase, check or judged figure is lost
+
+## Notes
+- Until then a merge runs only the groups its change can move, by `MORK_WORLD_ALONE`, and the whole scenario runs once when a slice closes.
+- The owner, 2026-12-25: "the visibility range (minimize meshing) would also help, maybe?" First thing to try. P256, R256, R128 and the besieged runs seat eight players at the client's full view (`Crowd::start_full_view`), in the server's own process, on four cores. They wait for the chunks to be held, not for meshes (`Pursuers::all_held`), yet every chunk is meshed all the same, and no figure of these groups is about a mesh. The full view itself has to stay where the download is judged: so players that hold the view and mesh nothing. Not measured: how much of P256's 151 s that is.

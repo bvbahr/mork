@@ -68,7 +68,7 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::{DoorStep, SpacingTable, to_a_door};
+use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door};
 use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
 use crate::stats::{ActorsTold, EditCause, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
@@ -1208,8 +1208,9 @@ impl Sim {
     }
 
     /// Updates a pursuer's `intent` toward `place` and reports whether a new step to a door began this tick: with the
-    /// push of its pack on it where its kind is spaced — or unpushed through a door ahead, stepping along the wall to
-    /// one where it finds no routes — and a jump where one clears the step ahead.
+    /// push of its pack on it where its kind is spaced — or unpushed at the mouth of a door ahead, stepping along the
+    /// wall to one where it finds no routes, and pushed again once in the lane — and a jump where one clears the step
+    /// ahead.
     fn pursuing(
         &mut self,
         handle: ActorHandle,
@@ -1239,7 +1240,7 @@ impl Sim {
                             &self.residency,
                         )
                     },
-                    |routes| routes.bound(usize::from(handle.id)).then_some(wish),
+                    |routes| routes.bound(usize::from(handle.id)).then_some(Bound { input: wish, lane: None }),
                 )
             });
             began_door = !was_holding && door.is_holding();
