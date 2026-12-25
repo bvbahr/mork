@@ -55,8 +55,8 @@ pub struct List {
     pub(super) lone_count: usize,
 }
 
-/// The most a list takes (task/map-squares, step 1a': 12 links).
-const _: () = assert!(size_of::<List>() <= 10_240);
+/// The most a list takes (task/map-squares, step 1b: 12 links, 2 bores).
+const _: () = assert!(size_of::<List>() <= 7_352);
 
 impl List {
     pub const fn new() -> Self {
@@ -151,10 +151,11 @@ pub struct Counts {
     /// `Walk::test` calls in `Tunnels::bores` and mouths inspected in `near_a_mouth`.
     pub walk_tests: u32,
     pub mouth_checks: u32,
-    /// Calls to `bore_of`, iterations of its `grown` + `short` loops, cover tries, failed cover tries,
-    /// and failed `Tunnels::bore` calls.
+    /// Calls to `bore_of`, iterations of its `grown` + `short` loops, `has_room_cell` checks, cover tries,
+    /// failed cover tries, and failed `Tunnels::bore` calls.
     pub bore_runs: u32,
     pub bore_grow_steps: u32,
+    pub room_checks: u32,
     pub bore_tries: u32,
     pub cover_rejected: u32,
     pub bores_rejected: u32,
@@ -218,6 +219,7 @@ impl Counts {
         mouth_checks: 0,
         bore_runs: 0,
         bore_grow_steps: 0,
+        room_checks: 0,
         bore_tries: 0,
         cover_rejected: 0,
         bores_rejected: 0,

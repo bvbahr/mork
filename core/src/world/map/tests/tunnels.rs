@@ -213,7 +213,7 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
         stages: 10,
         kind: 2,
         height: [height as i32; STATIONS],
-        bores: [[4096, 9 * 4096], [0; 2], [0; 2], [0; 2]],
+        bores: [[4096, 9 * 4096], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
     }
@@ -285,7 +285,7 @@ fn the_cover_asks_for_a_whole_layer_of_rock_round_the_room() {
         len: 1024 * Q as i32,
         stages: 16,
         kind: 2,
-        bores: [[2 * 4096, 14 * 4096], [0; 2], [0; 2], [0; 2]],
+        bores: [[2 * 4096, 14 * 4096], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
     }
@@ -312,7 +312,7 @@ fn a_bore_does_nothing_from_where_its_road_does_nothing() {
         axis: [1024, 0],
         len: 1024 * Q as i32,
         stages: 16,
-        bores: [[0, 16 * 4096], [0; 2], [0; 2], [0; 2]],
+        bores: [[0, 16 * 4096], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
     }
@@ -332,7 +332,7 @@ fn a_mouth_s_floor_is_not_under_the_road() {
         len: 1024 * Q as i32,
         stages: 16,
         kind: 2,
-        bores: [[2 * 4096, 14 * 4096], [0; 2], [0; 2], [0; 2]],
+        bores: [[2 * 4096, 14 * 4096], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
     }
@@ -406,7 +406,7 @@ fn the_strip_s_nodes_are_those_of_the_box_each_once() {
                     .map(|(at, _)| at)
                     .collect();
                 assert_eq!(held, boxed, "seed {seed} {square:?} {:?}", road.ends);
-                assert!(all && looked <= 6500 && walked.len() <= 4600, "{looked} looked at, {} kept", walked.len());
+                assert!(all && looked <= 3900 && walked.len() <= 2760, "{looked} looked at, {} kept", walked.len());
             }
         }
     }

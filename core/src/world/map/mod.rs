@@ -88,7 +88,7 @@ const _: () = assert!(MAX_HALF_WIDTH + TREAD_MARGIN + MAX_CUT * 3 / 2 + 32 <= RO
 pub const BORE_CROWN: i64 = 12;
 pub const BORE_SIDE: i64 = 7;
 /// The most tunnels one road has.
-pub const MAX_BORES: usize = 4;
+pub const MAX_BORES: usize = 2;
 /// The steepest a road with a tunnel may climb, in percent: the highest at which the walls leave the floor
 /// as even as the tread outside. A facet's floor is its nodes' heights as long as every node of it, up to
 /// the level that the surface reaches, has the floor's value and not the wall's. Such a node lies up to

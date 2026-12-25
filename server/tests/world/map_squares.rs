@@ -454,7 +454,7 @@ fn worst_worker(cmd_rx: &mpsc::Receiver<WorkerCmd>, reply_tx: &mpsc::Sender<Work
             }
             WorkerCmd::Profile(slot) => {
                 let phases = plan.profile_phases(&prepared_slots[slot], thread_cpu::used);
-                let whole_lays = plan.profile_three_whole_lays(&prepared_slots[slot], thread_cpu::used);
+                let whole_lays = plan.profile_cover_whole_lays(&prepared_slots[slot], thread_cpu::used);
                 reply_tx.send(WorkerReply::Profiled { phases: Box::new(phases), whole_lays }).expect("reply profiled");
             }
             WorkerCmd::OneLand => {
@@ -711,7 +711,7 @@ fn print_calibration_and_profile(
         ms(total_cpu)
     );
     println!(
-        "map-squares worst-batch: {label}: 3 whole lays split (separate run): \
+        "map-squares worst-batch: {label}: cover whole lays split (separate run): \
          ways {:.2} ms, cuts {:.2} ms, walls, bores & covers {:.2} ms, places {:.2} ms (sum {:.2} ms CPU)",
         ms(whole_lays.ways),
         ms(whole_lays.cuts),

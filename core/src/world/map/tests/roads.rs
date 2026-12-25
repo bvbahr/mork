@@ -415,6 +415,7 @@ fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list:
         ("mouth checks", counts.mouth_checks, TODAY.mouth_checks),
         ("bore runs", counts.bore_runs, TODAY.bore_runs),
         ("bore grow steps", counts.bore_grow_steps, TODAY.bore_grow_steps),
+        ("room checks", counts.room_checks, TODAY.room_checks),
         ("bore tries", counts.bore_tries, TODAY.bore_tries),
         ("cover rejected", counts.cover_rejected, TODAY.cover_rejected),
         ("bores rejected", counts.bores_rejected, TODAY.bores_rejected),
@@ -516,6 +517,7 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
     assert_eq!(Targets::STEP_3.counts.link_tests, TODAY.link_tests);
     assert_eq!(Targets::STEP_3.counts.reserve_tests, TODAY.reserve_tests);
     assert_eq!(Targets::STEP_3.counts.heights_held, TODAY.heights_held);
+    assert_eq!(Targets::STEP_3.counts.room_checks, TODAY.room_checks);
 
     let mut plan = Plan::new();
     let prep = plan.prepare(&Targets::STEP_3);
@@ -560,6 +562,7 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
         "walk_tests",
         "mouth_checks",
         "bore_runs",
+        "room_checks",
         "strip_advances",
         "lone_clear_calls",
         "lone_clear_places",

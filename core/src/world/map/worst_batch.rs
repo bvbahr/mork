@@ -8,7 +8,7 @@
 //! squares and making up lone-road `LinkRoad::near` looks to the full `184 320` cap (`14 336 * 12 + 12 288`)
 //! from captured real calls that run all the way through the projection (`near.is_some()`).
 //! Cheap non-land rows still short after whole phases (`third_places`, `window_scans`, `centre_scans`,
-//! `mouth_checks`, `links_looked`, `link_tests`, and `reserve_tests`) are made up by calling the inner
+//! `mouth_checks`, `links_looked`, `link_tests`, `reserve_tests`, and `room_checks`) are made up by calling the inner
 //! generator function on distinct real arguments captured during calibration, with zero growth on any other
 //! row and every result consumed via `black_box`. Rows whose inner loop cannot be isolated without
 //! restructuring the generator stay at their real-square counts and are reported with their cap and shortfall.
@@ -46,8 +46,8 @@ macro_rules! for_each_count {
             near_links, centre_scans, window_scans, settle_checks, is_main_calls, predecessors_marked,
             lean_calls, lean_pairs, way_links, way_stages, profile_calls, profile_stations, profile_rejected,
             cut_rejected, tunnel_places_loaded, tunnel_links_loaded, measure_speeds, free_calls, walk_tests,
-            mouth_checks, bore_runs, bore_grow_steps, bore_tries, cover_rejected, bores_rejected, strip_cols,
-            strip_advances, lone_clear_calls, lone_clear_places, lone_clear_roads, lone_floor_calls,
+            mouth_checks, bore_runs, bore_grow_steps, room_checks, bore_tries, cover_rejected, bores_rejected,
+            strip_cols, strip_advances, lone_clear_calls, lone_clear_places, lone_clear_roads, lone_floor_calls,
             lone_floor_points, lone_spots_rejected,
         }
     };
@@ -116,14 +116,14 @@ pub(super) struct CapSpec {
 }
 
 impl CapSpec {
-    /// Caps that hold on today's code (`TRIED = 1000`, `MAX_BORES = 4`, 3-node `ground_at`).
+    /// Caps that hold on today's code (`TRIED = 600`, `MAX_BORES = 2`, 3-node `ground_at`).
     #[cfg(test)]
     pub(super) const TODAY: Self = Self {
         bores_per_link: MAX_BORES as u32,
-        cover_lands_per_link: 4_600,
-        nodes_looked_per_link: 6_800,
-        strip_cols_per_link: 616,
-        strip_advances_per_link: 134,
+        cover_lands_per_link: 2_760,
+        nodes_looked_per_link: 3_900,
+        strip_cols_per_link: 370,
+        strip_advances_per_link: 81,
         lone_nodes_per_spot: 18,
     };
 
@@ -226,6 +226,7 @@ pub(super) const fn work_caps(spec: CapSpec) -> Counts {
         mouth_checks: tests * roads * 2 * 2 * bores,
         bore_runs: links * roads * bores,
         bore_grow_steps: links * roads * ((HELD as u32 - 1) + bores + bores * 5 + bores * 2),
+        room_checks: links * roads * bores * 4,
         bore_tries: links * roads * bores * 2,
         cover_rejected: links * roads * bores * 2,
         bores_rejected: links * roads,
@@ -253,10 +254,9 @@ impl Targets {
     /// chord-grade reads; `links_looked = 56 640`, `link_tests = 454 080`, `reserve_tests = 113 520`).
     pub const STEP_3: Self = Self { counts: work_caps(CapSpec::STEP_3) };
 
-    pub const NOT_IN_BATCH: [&'static str; 5] = [
+    pub const NOT_IN_BATCH: [&'static str; 4] = [
         "bends' search (Step 2: draw_bow, shift+frac, slope/bend DP guards)",
         "grade along the chord (Step 2: chord_max_grade_pm, <= 84 lands)",
-        "checks of a bore's room (Step 1b: lower_bore_length + has_room_cell, <= 288 checks)",
         "choice of a building's variant (Step 3: LoneSelector::variant + accept)",
         "even-corner lone ground_at deduplication (Step 3: <= 14 nodes/spot; today's 3-node ground_at used)",
     ];
@@ -264,7 +264,7 @@ impl Targets {
 
 const _: () = assert!(WAY_LANES == 1_692 && Targets::STEP_3.counts.lands() == 111_921);
 #[cfg(test)]
-const _: () = assert!(work_caps(CapSpec::TODAY).lands() == 138_097);
+const _: () = assert!(work_caps(CapSpec::TODAY).lands() == 116_017);
 
 /// Separate timing slot for each whole phase and each Option C inner-function make-up.
 ///
@@ -272,7 +272,7 @@ const _: () = assert!(work_caps(CapSpec::TODAY).lands() == 138_097);
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimingSlot {
     SurveyAndMains,
-    ThreeWholeLays,
+    CoverWholeLays,
     WayAndCutLay,
     WallAndBoreLoop,
     LoneBuildings,
@@ -283,13 +283,14 @@ pub enum TimingSlot {
     MakeupLinksLooked,
     MakeupLinkTests,
     MakeupReserveTests,
+    MakeupRoomChecks,
     MakeupLoneNear,
 }
 
 impl TimingSlot {
-    pub const ALL: [Self; 13] = [
+    pub const ALL: [Self; 14] = [
         Self::SurveyAndMains,
-        Self::ThreeWholeLays,
+        Self::CoverWholeLays,
         Self::WayAndCutLay,
         Self::WallAndBoreLoop,
         Self::LoneBuildings,
@@ -300,6 +301,7 @@ impl TimingSlot {
         Self::MakeupLinksLooked,
         Self::MakeupLinkTests,
         Self::MakeupReserveTests,
+        Self::MakeupRoomChecks,
         Self::MakeupLoneNear,
     ];
 
@@ -307,7 +309,7 @@ impl TimingSlot {
     pub const fn name(self) -> &'static str {
         match self {
             Self::SurveyAndMains => "phase: survey & mains",
-            Self::ThreeWholeLays => "phase: 3 whole lays",
+            Self::CoverWholeLays => "phase: cover whole lays",
             Self::WayAndCutLay => "phase: way & cut lay",
             Self::WallAndBoreLoop => "phase: wall & bore loop",
             Self::LoneBuildings => "phase: lone buildings",
@@ -318,12 +320,13 @@ impl TimingSlot {
             Self::MakeupLinksLooked => "makeup: links_looked",
             Self::MakeupLinkTests => "makeup: link_tests",
             Self::MakeupReserveTests => "makeup: reserve_tests",
+            Self::MakeupRoomChecks => "makeup: room_checks",
             Self::MakeupLoneNear => "makeup: lone_near",
         }
     }
 }
 
-/// Profile-only CPU split of `TimingSlot::ThreeWholeLays` by sub-phase (never called in timed runs).
+/// Profile-only CPU split of `TimingSlot::CoverWholeLays` by sub-phase (never called in timed runs).
 ///
 /// cbindgen:ignore
 #[derive(Clone, Copy, Debug, Default)]
@@ -538,17 +541,15 @@ const fn rc(map: MapId, seed: u64, square: Square) -> RealCase {
 
 const SURVEY_CASES: [RealCase; 2] = [rc(MapId::SurveyClimb, 2, [99, 99]), rc(MapId::SurveyClimb, 1, [100, 96])];
 
-const COVER_CASES: [RealCase; 3] = [
-    rc(MapId::CoverHw7_180, 1, [104, 101]),
+const COVER_CASES: [RealCase; 5] = [
     rc(MapId::CoverHw7_180, 1, [98, 97]),
+    rc(MapId::CoverHw7_150, 9, [106, 97]),
+    rc(MapId::CoverHw7_180, 1, [104, 101]),
     rc(MapId::CoverHw7_150, 5, [97, 106]),
+    rc(MapId::CoverHw7_180, 1, [97, 98]),
 ];
 
-const WAY_CASES: [RealCase; 3] = [
-    rc(MapId::LoneP950Flat, 12, [102, 105]),
-    rc(MapId::LoneP950Flat, 22, [96, 105]),
-    rc(MapId::LoneP950Flat, 1, [104, 101]),
-];
+const WAY_CASES: [RealCase; 2] = [rc(MapId::LoneP950Flat, 12, [102, 105]), rc(MapId::LoneP950Flat, 1, [104, 101])];
 
 const WALL_CASES: [RealCase; 14] = [
     rc(MapId::WallT36_150R22O256, 8, [101, 106]),
@@ -672,13 +673,13 @@ pub struct Report {
     pub digest: u64,
     pub squares: Vec<SquareInfo>,
     pub witnesses: Witnesses,
-    pub makeup_pool_sizes: [(&'static str, usize, usize); 8],
+    pub makeup_pool_sizes: [(&'static str, usize, usize); 9],
 }
 
 impl Report {
     #[must_use]
     pub fn rows(&self) -> Vec<RowReport> {
-        let mut out = Vec::with_capacity(58);
+        let mut out = Vec::with_capacity(59);
         out.push(RowReport {
             name: "total_lands",
             kind: RowKind::Cap,
@@ -728,6 +729,7 @@ fn shortfall_note(name: &str) -> &'static str {
         "links_looked" => "no real-square stage-mask look captured",
         "link_tests" => "no real-square free_mode link test captured",
         "reserve_tests" => "no real-square free_mode reserve test captured",
+        "room_checks" => "no real-square has_room_cell call captured",
         _ => "left at real-square count without restructuring generator",
     }
 }
@@ -812,6 +814,9 @@ pub struct Prepared {
     link_test_calls: usize,
     reserve_args: Vec<(ListPlace, [i32; 2])>,
     reserve_calls: usize,
+    room_roads: Vec<LinkRoad>,
+    room_args: Vec<(u32, u8, [i32; 2])>,
+    room_calls: usize,
     unique_lone_roads: Vec<LinkRoad>,
     lone_near_args: Vec<(u8, [i32; 2])>,
     lone_near_calls: usize,
@@ -820,6 +825,8 @@ pub struct Prepared {
 type CapturedMouth = (LinkRoad, Box<[i32; HELD]>, i64, u32);
 type LookCall = (NearLink, [i32; 2], i32);
 type LookPool = (Vec<NearLink>, Vec<(u32, [i32; 2], i32)>);
+type RoomCall = (LinkRoad, u8, [i32; 2]);
+type RoomPool = (Vec<LinkRoad>, Vec<(u32, u8, [i32; 2])>);
 
 struct MouthPool {
     tunnels: Vec<Box<Tunnels>>,
@@ -839,6 +846,7 @@ struct CachedLay {
     look_calls: Vec<(NearLink, [i32; 2], i32)>,
     link_calls: Vec<(NearLink, [i32; 2])>,
     reserve_calls: Vec<(ListPlace, [i32; 2])>,
+    room_calls: Vec<RoomCall>,
 }
 
 struct WallGeom {
@@ -856,6 +864,7 @@ struct CachedWall {
     look_calls: Vec<(NearLink, [i32; 2], i32)>,
     link_calls: Vec<(NearLink, [i32; 2])>,
     reserve_calls: Vec<(ListPlace, [i32; 2])>,
+    room_calls: Vec<RoomCall>,
 }
 
 #[derive(Clone)]
@@ -898,6 +907,7 @@ struct PhaseAcc {
     raw_looks: Vec<(NearLink, [i32; 2], i32)>,
     raw_links: Vec<(NearLink, [i32; 2])>,
     raw_reserves: Vec<(ListPlace, [i32; 2])>,
+    raw_rooms: Vec<RoomCall>,
 }
 
 struct LayProfile<'a> {
@@ -981,6 +991,7 @@ impl Plan {
                     look_calls: captured.look_calls,
                     link_calls: captured.link_calls,
                     reserve_calls: captured.reserve_calls,
+                    room_calls: captured.room_calls,
                 },
             );
         }
@@ -1141,6 +1152,7 @@ impl Plan {
                     look_calls: captured.look_calls,
                     link_calls: captured.link_calls,
                     reserve_calls: captured.reserve_calls,
+                    room_calls: captured.room_calls,
                 },
             );
         }
@@ -1295,6 +1307,26 @@ impl Plan {
         (unique_links, link_args)
     }
 
+    /// Deduplicates captured `has_room_cell` `(LinkRoad, half_width, bore)` calls into an indexed table.
+    fn build_room_pool(raw: &[RoomCall]) -> RoomPool {
+        type RoadKey = ([[i32; 2]; 2], [i32; 2], [i16; 2], i32, u8, u8, [i8; STATIONS], [i32; STATIONS]);
+        let mut road_idx_by_key: BTreeMap<RoadKey, u32> = BTreeMap::new();
+        let mut seen: BTreeSet<(u32, u8, [i32; 2])> = BTreeSet::new();
+        let (mut roads, mut args) = (Vec::new(), Vec::new());
+        for &(road, hw, bore) in raw {
+            let key = (road.ends, road.start, road.axis, road.len, road.stages, road.kind, road.side, road.height);
+            let idx = *road_idx_by_key.entry(key).or_insert_with(|| {
+                let idx = u32::try_from(roads.len()).expect("unique room roads fit u32");
+                roads.push(road);
+                idx
+            });
+            if seen.insert((idx, hw, bore)) {
+                args.push((idx, hw, bore));
+            }
+        }
+        (roads, args)
+    }
+
     fn blend_and_fade_active(&self, squares: &[SquareInfo]) -> bool {
         squares.iter().all(|info| {
             let map = &self.maps[SPECS.iter().position(|sp| sp.name == info.map).expect("known map")];
@@ -1326,6 +1358,7 @@ impl Plan {
             acc.raw_looks.extend_from_slice(&cl.look_calls);
             acc.raw_links.extend_from_slice(&cl.link_calls);
             acc.raw_reserves.extend_from_slice(&cl.reserve_calls);
+            acc.raw_rooms.extend_from_slice(&cl.room_calls);
             out.push(cl.sq.clone());
         }
         (out, bored_seen)
@@ -1342,6 +1375,7 @@ impl Plan {
             acc.raw_looks.extend_from_slice(&cw.look_calls);
             acc.raw_links.extend_from_slice(&cw.link_calls);
             acc.raw_reserves.extend_from_slice(&cw.reserve_calls);
+            acc.raw_rooms.extend_from_slice(&cw.room_calls);
             out.push(cw.ws.clone());
         }
         out
@@ -1379,14 +1413,16 @@ impl Plan {
             raw_looks: Vec::new(),
             raw_links: Vec::new(),
             raw_reserves: Vec::new(),
+            raw_rooms: Vec::new(),
         };
-        let (cover_squares, bored_road_in_cover) = self.collect_lay_phase("3lays", &COVER_CASES, &mut acc);
+        let (cover_squares, bored_road_in_cover) = self.collect_lay_phase("cover", &COVER_CASES, &mut acc);
         let (way_squares, _) = self.collect_lay_phase("way+cut", &WAY_CASES, &mut acc);
         let wall_squares = self.collect_wall_phase(&WALL_CASES, &mut acc);
         let (lone_squares, lone_cache) = self.collect_lone_phase(&mut acc);
         let mouths = Self::build_mouth_pool(&acc.raw_mouths);
         let (look_links, look_args) = Self::build_look_pool(acc.raw_looks);
         let (unique_links, link_test_args) = Self::build_link_pool(acc.raw_links);
+        let (room_roads, room_args) = Self::build_room_pool(&acc.raw_rooms);
         let mut reserve_args = acc.raw_reserves;
         reserve_args.sort_unstable();
         reserve_args.dedup();
@@ -1395,9 +1431,12 @@ impl Plan {
         let need_calls = |empty: bool, target: u32, whole: u32| {
             if empty { 0 } else { usize::try_from(target.saturating_sub(whole)).expect("u32") }
         };
-        let look_calls = need_calls(look_args.is_empty(), tc.links_looked, wc.links_looked);
-        let link_test_calls = need_calls(link_test_args.is_empty(), tc.link_tests, wc.link_tests);
-        let reserve_calls = need_calls(reserve_args.is_empty(), tc.reserve_tests, wc.reserve_tests);
+        let (look_calls, link_test_calls, reserve_calls, room_calls) = (
+            need_calls(look_args.is_empty(), tc.links_looked, wc.links_looked),
+            need_calls(link_test_args.is_empty(), tc.link_tests, wc.link_tests),
+            need_calls(reserve_args.is_empty(), tc.reserve_tests, wc.reserve_tests),
+            need_calls(room_args.is_empty(), tc.room_checks, wc.room_checks),
+        );
         let lone_near_target = tc.lone_node_lands * tc.near_links + tc.lone_clear_roads;
         let lone_near_calls =
             need_calls(lone_cache.lone_near_args.is_empty(), lone_near_target, lone_cache.lone_near_whole);
@@ -1406,49 +1445,33 @@ impl Plan {
                 .lone_near_args
                 .iter()
                 .all(|&(idx, pt)| lone_cache.unique_lone_roads[usize::from(idx)].near(pt.map(i64::from)).is_some());
+        let report = Self::initial_report(
+            *targets,
+            wc,
+            lone_cache.lone_near_whole,
+            lone_near_calls,
+            lone_near_target,
+            acc.squares,
+            [all_maps_valid, blend_and_fade_active, bored_road_in_cover, lone_cache.neutral, lone_near_all_full],
+        );
         let prep = Prepared {
-            report: Report {
-                targets: *targets,
-                whole_counts: wc,
-                makeup_counts: Counts::NONE,
-                total_counts: Counts::NONE,
-                lone_near_whole: lone_cache.lone_near_whole,
-                lone_near_makeup: u32::try_from(lone_near_calls).expect("u32"),
-                lone_near_target,
-                digest: 0,
-                squares: acc.squares,
-                witnesses: Witnesses {
-                    checks: [
-                        ("all_maps_valid", all_maps_valid),
-                        ("blend_and_fade_active", blend_and_fade_active),
-                        ("bored_road_in_cover", bored_road_in_cover),
-                        ("lone_padding_neutral", lone_cache.neutral),
-                        ("lone_near_full_projections", lone_near_all_full),
-                        ("", false),
-                        ("", false),
-                        ("", false),
-                        ("", false),
-                        ("", false),
-                    ],
-                },
-                makeup_pool_sizes: [("", 0, 0); 8],
-            },
+            report,
             survey_seek_windows: sc.seek_windows,
             survey_asked: sc.asked,
             cover_squares,
             way_squares,
             wall_squares,
             lone_squares,
-            partner_args: sc.partner_args,
             partner_calls: calls_for(&sc.partner_gains, tc.third_places.saturating_sub(wc.third_places)),
-            window_scan_args: sc.window_scan_args,
+            partner_args: sc.partner_args,
             window_scan_calls: calls_for(&sc.window_scan_gains, tc.window_scans.saturating_sub(wc.window_scans)),
-            centre_scan_args: sc.centre_scan_args,
+            window_scan_args: sc.window_scan_args,
             centre_scan_calls: calls_for(&sc.centre_scan_gains, tc.centre_scans.saturating_sub(wc.centre_scans)),
+            centre_scan_args: sc.centre_scan_args,
+            mouth_calls: calls_for(&mouths.gains, tc.mouth_checks.saturating_sub(wc.mouth_checks)),
             mouth_tunnels: mouths.tunnels,
             mouth_roads: mouths.roads,
             mouth_args: mouths.args,
-            mouth_calls: calls_for(&mouths.gains, tc.mouth_checks.saturating_sub(wc.mouth_checks)),
             look_links,
             look_args,
             look_calls,
@@ -1457,11 +1480,51 @@ impl Plan {
             link_test_calls,
             reserve_args,
             reserve_calls,
+            room_roads,
+            room_args,
+            room_calls,
             unique_lone_roads: lone_cache.unique_lone_roads,
             lone_near_args: lone_cache.lone_near_args,
             lone_near_calls,
         };
         self.finalize_prepared(prep, acc.digest)
+    }
+
+    fn initial_report(
+        targets: Targets,
+        whole_counts: Counts,
+        lone_near_whole: u32,
+        lone_near_calls: usize,
+        lone_near_target: u32,
+        squares: Vec<SquareInfo>,
+        [valid, fade, bored, neutral, full]: [bool; 5],
+    ) -> Report {
+        Report {
+            targets,
+            whole_counts,
+            makeup_counts: Counts::NONE,
+            total_counts: Counts::NONE,
+            lone_near_whole,
+            lone_near_makeup: u32::try_from(lone_near_calls).expect("u32"),
+            lone_near_target,
+            digest: 0,
+            squares,
+            witnesses: Witnesses {
+                checks: [
+                    ("all_maps_valid", valid),
+                    ("blend_and_fade_active", fade),
+                    ("bored_road_in_cover", bored),
+                    ("lone_padding_neutral", neutral),
+                    ("lone_near_full_projections", full),
+                    ("", false),
+                    ("", false),
+                    ("", false),
+                    ("", false),
+                    ("", false),
+                ],
+            },
+            makeup_pool_sizes: [("", 0, 0); 9],
+        }
     }
 
     fn finalize_prepared(&mut self, mut prep: Prepared, mut digest: u64) -> Prepared {
@@ -1481,6 +1544,7 @@ impl Plan {
             ("links_looked", prep.look_args.len(), prep.look_calls),
             ("link_tests", prep.link_test_args.len(), prep.link_test_calls),
             ("reserve_tests", prep.reserve_args.len(), prep.reserve_calls),
+            ("room_checks", prep.room_args.len(), prep.room_calls),
             ("lone_near", prep.lone_near_args.len(), prep.lone_near_calls),
         ];
         prep.report.witnesses.checks[5..].copy_from_slice(&[
@@ -1629,10 +1693,10 @@ impl Plan {
         black_box(&s.list);
     }
 
-    /// Profile-only sub-phase breakdown of `TimingSlot::ThreeWholeLays` (never called in timed runs):
-    /// splits the three whole squares into `ways`, `cuts`, `walls_bores_covers`, and `places`
+    /// Profile-only sub-phase breakdown of `TimingSlot::CoverWholeLays` (never called in timed runs):
+    /// splits the cover whole-lay squares into `ways`, `cuts`, `walls_bores_covers`, and `places`
     /// using the exact `COUNT = false` generator functions.
-    pub fn profile_three_whole_lays(
+    pub fn profile_cover_whole_lays(
         &mut self,
         prep: &Prepared,
         mut clock: impl FnMut() -> Option<Duration>,
@@ -1674,7 +1738,7 @@ impl Plan {
         }
 
         for (slot, list) in
-            [(TimingSlot::ThreeWholeLays, &prep.cover_squares), (TimingSlot::WayAndCutLay, &prep.way_squares)]
+            [(TimingSlot::CoverWholeLays, &prep.cover_squares), (TimingSlot::WayAndCutLay, &prep.way_squares)]
         {
             let t0 = timer.as_mut().and_then(|t| t.start());
             for sq in list {
@@ -1973,6 +2037,7 @@ impl Plan {
 
     fn run_tunnel_makeups<const COUNT: bool>(
         prep: &Prepared,
+        room: &mut [[[i32; 2]; 6]; 6],
         mut on_done: impl FnMut(TimingSlot, &str, Option<Duration>, Counts, i64, &mut Option<&mut PhaseTimer<'_>>),
         timer: &mut Option<&mut PhaseTimer<'_>>,
     ) {
@@ -2040,6 +2105,22 @@ impl Plan {
             }
             on_done(TimingSlot::MakeupReserveTests, "reserve_tests", t0, c, acc, timer);
         }
+
+        // 8. room_checks: `tunnel::has_room_cell` on distinct real `(LinkRoad, half_width, bore)` captures.
+        let t0 = timer.as_mut().and_then(|t| t.start());
+        if prep.room_calls > 0 {
+            let (mut c, mut acc) = (Counts::NONE, 0i64);
+            for i in 0..prep.room_calls {
+                let (road_idx, hw, bore) = prep.room_args[i % prep.room_args.len()];
+                let road = &prep.room_roads[road_idx as usize];
+                let ok = black_box(tunnel::has_room_cell(room, road, i64::from(hw), bore.map(i64::from)));
+                acc = acc.wrapping_add(i64::from(ok));
+                if COUNT {
+                    c.room_checks += 1;
+                }
+            }
+            on_done(TimingSlot::MakeupRoomChecks, "room_checks", t0, c, acc, timer);
+        }
     }
 
     fn run_makeups<const COUNT: bool>(
@@ -2084,10 +2165,10 @@ impl Plan {
         // 2 & 3. window_scans & centre_scans on distinct real cached Survey state.
         self.run_asked_makeups::<COUNT>(prep, &mut record_makeup, &mut timer);
 
-        // 4–7. mouth_checks, links_looked, link_tests & reserve_tests.
-        Self::run_tunnel_makeups::<COUNT>(prep, &mut record_makeup, &mut timer);
+        // 4–8. mouth_checks, links_looked, link_tests, reserve_tests & room_checks.
+        Self::run_tunnel_makeups::<COUNT>(prep, &mut self.scratch.tunnels.room, &mut record_makeup, &mut timer);
 
-        // 8. lone_near: `LinkRoad::near` on distinct real full-projection calls (`near.is_some()`),
+        // 9. lone_near: `LinkRoad::near` on distinct real full-projection calls (`near.is_some()`),
         //    pricing all `14 336 * 12 + 12 288 = 184 320` looks at the cap (0 growth on `Counts`).
         let t0 = timer.as_mut().and_then(|t| t.start());
         if prep.lone_near_calls > 0 {

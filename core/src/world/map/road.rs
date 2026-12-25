@@ -370,7 +370,7 @@ mod tests {
                 axis,
                 len,
                 stages,
-                bores: [[512, i32::from(stages) * 4096 - 512], [0; 2], [0; 2], [0; 2]],
+                bores: [[512, i32::from(stages) * 4096 - 512], [0; 2]],
                 bored: 1,
                 ..LinkRoad::NONE
             }

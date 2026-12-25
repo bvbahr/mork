@@ -23,7 +23,7 @@ pub(super) const MOUTH: i64 = BORE_CROWN + COVER + 4;
 /// The shortest tunnel, in voxels: 7 m behind each mouth, and a whole cell of the room between them.
 pub(super) const LEAST: i64 = 36;
 /// The most tunnel one link may try, in voxels, over all kinds and both tries of each bore.
-pub(super) const TRIED: i64 = 1000;
+pub(super) const TRIED: i64 = 600;
 /// How far from a mouth, along the road, a cut may be half as deep again, in voxels.
 pub(super) const BEFORE: i64 = 128;
 /// What a tunnel has to itself from its road's middle, in voxels: the widest half tread, the room beside
@@ -284,7 +284,7 @@ pub(super) struct Tunnels {
     tried: i64,
     /// Scratch for `has_room_cell`: `[floor, top]` voxel levels for the 6 by 6 nodes round a bore's
     /// middle (`[i32::MAX, i32::MIN]` outside the room), kept in `Builder` rather than on the stack.
-    room: [[[i32; 2]; 6]; 6],
+    pub(super) room: [[[i32; 2]; 6]; 6],
 }
 
 /// The link a tunnel is sought for.
@@ -446,29 +446,13 @@ pub(super) fn bore_of_mode<const COUNT: bool, S>(
     if long(first, last) > most {
         return None;
     }
-    let grown = {
-        // One rule for growth: as far as the run, the longest and what is left to try allow.
-        let most = most.min(allowed - *tried);
-        let (mut from, mut to) = (first, last);
-        loop {
-            if COUNT {
-                counts.bore_grow_steps += 1;
-            }
-            let before = (from, to);
-            if from > low && long(from - step, to) <= most {
-                from -= step;
-            }
-            if to < high && long(from, to + step) <= most {
-                to += step;
-            }
-            if (from, to) == before {
-                break [from, to];
-            }
-        }
-    };
+    let grown = grow_to_limit::<COUNT>([low, high], (first, last), &long, most.min(allowed - *tried), step, counts);
     let mut asked_grown: Option<([i64; 2], bool)> = None;
     let grown_len = long(grown[0], grown[1]);
     if grown_len >= shortest && grown_len <= most && *tried + grown_len <= allowed {
+        if COUNT {
+            counts.room_checks += 1;
+        }
         let ok = has_room(state, grown);
         asked_grown = Some((grown, ok));
         if ok {
@@ -507,7 +491,12 @@ pub(super) fn bore_of_mode<const COUNT: bool, S>(
         }
         let ok = match asked_grown {
             Some((asked, result)) if asked == bore => result,
-            _ => has_room(state, bore),
+            _ => {
+                if COUNT {
+                    counts.room_checks += 1;
+                }
+                has_room(state, bore)
+            }
         };
         if ok {
             short_ok = true;
@@ -535,6 +524,32 @@ pub(super) fn bore_of_mode<const COUNT: bool, S>(
         }
     }
     None
+}
+
+fn grow_to_limit<const COUNT: bool>(
+    [low, high]: [i64; 2],
+    (mut from, mut to): (i64, i64),
+    long: impl Fn(i64, i64) -> i64,
+    most: i64,
+    step: i64,
+    counts: &mut Counts,
+) -> [i64; 2] {
+    // One rule for growth: as far as the run, the longest and what is left to try allow.
+    loop {
+        if COUNT {
+            counts.bore_grow_steps += 1;
+        }
+        let before = (from, to);
+        if from > low && long(from - step, to) <= most {
+            from -= step;
+        }
+        if to < high && long(from, to + step) <= most {
+            to += step;
+        }
+        if (from, to) == before {
+            return [from, to];
+        }
+    }
 }
 
 fn grow_one(from: &mut i64, to: &mut i64, low: i64, high: i64, step: i64, left_first: bool) -> bool {
@@ -1089,7 +1104,13 @@ impl Tunnels {
             &mut tried_now,
             &mut bore_counts,
             road,
-            |road, bore| has_room_cell(room, road, half_width, bore),
+            |road, bore| {
+                #[cfg(any(test, feature = "test-hooks"))]
+                if COUNT {
+                    record_room_call(road, half_width, bore);
+                }
+                has_room_cell(room, road, half_width, bore)
+            },
             |road, bore| {
                 road.bores[slot] = bore.map(|t| t as i32);
                 road.bored = slot as u8 + 1;
@@ -1102,6 +1123,7 @@ impl Tunnels {
             let counts = &mut survey.asked.counts;
             counts.bore_runs += bore_counts.bore_runs;
             counts.bore_grow_steps += bore_counts.bore_grow_steps;
+            counts.room_checks += bore_counts.room_checks;
             counts.bore_tries += bore_counts.bore_tries;
             counts.cover_rejected += bore_counts.cover_rejected;
         }
@@ -1186,6 +1208,7 @@ pub(super) struct CallCapture {
     pub look_calls: Vec<(NearLink, [i32; 2], i32)>,
     pub link_calls: Vec<(NearLink, [i32; 2])>,
     pub reserve_calls: Vec<(ListPlace, [i32; 2])>,
+    pub room_calls: Vec<(LinkRoad, u8, [i32; 2])>,
     pub lone_near_calls: Vec<(u8, [i32; 2])>,
     pub lone_near_hits: u32,
     pub want: u8,
@@ -1198,7 +1221,8 @@ impl CallCapture {
     pub const LINKS: u8 = 1 << 2;
     pub const RESERVES: u8 = 1 << 3;
     pub const LONE_NEAR: u8 = 1 << 4;
-    pub const TUNNELS: u8 = Self::MOUTHS | Self::LOOKS | Self::LINKS | Self::RESERVES;
+    pub const ROOMS: u8 = 1 << 5;
+    pub const TUNNELS: u8 = Self::MOUTHS | Self::LOOKS | Self::LINKS | Self::RESERVES | Self::ROOMS;
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -1265,6 +1289,19 @@ fn record_reserve_call(place: ListPlace, point: [i64; 2]) {
         {
             let pt = point.map(|v| i32::try_from(v).expect("tunnel test point fits i32"));
             cap.reserve_calls.push((place, pt));
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn record_room_call(road: &LinkRoad, half_width: i64, bore: [i64; 2]) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && (cap.want & CallCapture::ROOMS) != 0
+        {
+            let hw = u8::try_from(half_width).expect("half_width fits u8");
+            let b = bore.map(|t| i32::try_from(t).expect("bore t fits i32"));
+            cap.room_calls.push((*road, hw, b));
         }
     });
 }
