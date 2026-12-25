@@ -114,8 +114,13 @@ fn a_pile_of_more_than_the_candidates_comes_apart_and_the_same_way_every_time() 
 
 #[test]
 fn a_pursuer_reads_its_own_bucket_before_its_neighbours() {
-    let one =
-        Spacing::of(&SpacingContent { separation_m: MINIMUM_M, separation_weight: 1.0, separation_candidates: 1 });
+    let one = Spacing::of(&SpacingContent {
+        separation_m: MINIMUM_M,
+        separation_weight: 1.0,
+        separation_candidates: 1,
+        door_reach_m: 1.0,
+        door_again_m: 2.0,
+    });
     let mut crowd = Crowd::new(16, DISTANCE_M);
     crowd.clear();
     // The one to the west is in the cell beside, which the fixed order comes to before the pursuer's own.
