@@ -393,7 +393,9 @@ static void init(void)
         walk_pitch(&app.walk, app.options.pitch_turns);
     }
     walk_pace(&app.walk, app.options.pace);
-    walk_script(&app.walk, app.options.held_keys);
+    if (!app.options.settle) {
+        walk_script(&app.walk, app.options.held_keys);
+    }
     if (app.options.hand_given) {
         walk_hand(&app.walk, app.options.hand);
     }
@@ -1495,6 +1497,9 @@ static bool settle_frame_begin(MorkCore *core)
         fprintf(stderr, "the core gave an error when asked to clear its prediction counts\n");
     }
     count_from_here(core);
+    if (app.options.held_keys != 0) {
+        walk_script(&app.walk, app.options.held_keys);
+    }
     app.settle_cleared = true;
     return true;
 }

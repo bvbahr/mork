@@ -624,6 +624,7 @@ impl Cell {
         let mut cell = Self { block: AIR, uniform: true, full: true, light: 0 };
         let mut topmost_opaque = None;
         let mut topmost = None;
+        let mut topmost_sealed = None;
         for (y, z, x) in ys.rev().flat_map(|y| {
             zs.clone().flat_map({
                 let xs = &xs;
@@ -639,11 +640,15 @@ impl Cell {
                 cell.light = brighter(cell.light, volume.light(voxel));
             }
             if block != AIR {
-                topmost = topmost.or(Some(block));
-                topmost_opaque = topmost_opaque.or(opaque.then_some(block));
+                if volume.sealed(voxel) {
+                    topmost_sealed = topmost_sealed.or(Some(block));
+                } else {
+                    topmost = topmost.or(Some(block));
+                    topmost_opaque = topmost_opaque.or(opaque.then_some(block));
+                }
             }
         }
-        cell.block = topmost_opaque.or(topmost).unwrap_or(AIR);
+        cell.block = topmost_opaque.or(topmost).or(topmost_sealed).unwrap_or(AIR);
         cell
     }
 

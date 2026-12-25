@@ -67,6 +67,11 @@ pub fn perceived_with(light: Light, sky_light: SkyLevels, carried: u8) -> u8 {
     perceived(light, sky_light).max(carried)
 }
 
+/// Internal shape tag for interior voxels filled by `seal_below_tops` (disjoint from
+/// `MORK_SHAPE_*` so `Facing::of_shape` treats it as non-ladder while `Cell::of` keeps real outer
+/// wall and glass blocks ahead of sealed interior fill in coarse cells).
+const SHAPE_SEALED: u8 = 0x80;
+
 /// The voxels lit around a chunk: the chunk and its 26 neighbours. A voxel's light depends on
 /// blocks `MAX_LIGHT` away, and a mesh reads the light one voxel outside its chunk, so a
 /// neighbourhood one chunk wide on each side holds all that a chunk's mesh depends on.
@@ -473,7 +478,6 @@ impl<S: Store> LightVolume<S> {
     /// windows) remain on the exterior shell while interior rooms, open doorways, attics and
     /// interior ladders below roofs are sealed solid so only faces reachable from outside mesh.
     pub fn seal_below_tops(&mut self, fill: MorkBlockId, table: &MorkBlockTable) {
-        let fill_shape = table.shape(fill);
         let fill_opaque = table.opaque(fill);
         let y0 = self.min_y();
         for y in 0..SIDE {
@@ -484,10 +488,17 @@ impl<S: Store> LightVolume<S> {
                 for x in 0..SIDE {
                     if wy < self.tops[top_row + x] {
                         let v = row + x;
-                        if !self.flood.opaque[v] && !table.solid(self.ids[v]) {
-                            self.ids[v] = fill;
-                            self.shapes[v] = fill_shape;
-                            self.flood.opaque[v] = fill_opaque;
+                        if !self.flood.opaque[v] {
+                            if !table.solid(self.ids[v]) {
+                                self.ids[v] = fill;
+                                self.shapes[v] = SHAPE_SEALED;
+                                self.flood.opaque[v] = fill_opaque;
+                            } else {
+                                // Solid non-opaque shell block (e.g. glass window): treat as opaque
+                                // in exterior-only meshing so no hidden interior face is emitted
+                                // behind it while keeping its block id on the outer face.
+                                self.flood.opaque[v] = true;
+                            }
                         }
                     }
                 }
@@ -506,6 +517,11 @@ impl<S: Store> LightVolume<S> {
 
     pub fn opaque(&self, v: usize) -> bool {
         self.flood.opaque(v)
+    }
+
+    /// Whether the voxel was filled by `seal_below_tops` rather than placed by the world.
+    pub fn sealed(&self, v: usize) -> bool {
+        self.shapes[v] == SHAPE_SEALED
     }
 
     /// The facing of the ladder at `v`, if one is there.

@@ -88,12 +88,12 @@ export function townCostSet(setting: TownSetting, variant: TownVariant, viewpoin
       change(base, {
         'server.json': {
           world: { view_distance: serverView },
-          // Spawns at (0, -85 m) facing +z straight down Main Avenue; after ~18 m settle, 600 ticks
-          // at 5 m/s walks 100 m through the entire core (-67 m to +33 m).
-          players: { spawn_x: 0, spawn_z: -170 },
+          // Spawns at (0, -68 m) facing +z straight down Main Avenue; stands still while settling,
+          // then walks 100 m over 600 ticks at 5 m/s straight through the core (-68 m to +32 m).
+          players: { spawn_x: 0, spawn_z: -136 },
         },
         'client.json': {
-          visit: { timeout_ms: 45000, centre: [0, 0, -11] },
+          visit: { timeout_ms: 45000, centre: [0, 0, -9] },
           world: { actors: 0, view_distance: clientView },
         },
         'time.json': { day: { start_hour: 12 } },
