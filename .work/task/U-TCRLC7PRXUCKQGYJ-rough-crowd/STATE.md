@@ -9,6 +9,8 @@ success_criteria:
   - 'The near crowd of 256 in the player''s beam is measured on the reference machine on ground that steps by 0.5 m, five runs beside five on the flat bench: the actors'' GPU share, terrain''s and the whole frame''s.'
   - On that ground the actors take at most 4 ms of GPU time at p99, their share (D-CBCY4M2MH23FPM7A), or the owner has the figures and has ruled.
   - The edge of a wall's shadow on a zombie may be blocky or a little off, and nothing else in the picture changes; the owner has judged it from pictures and in motion beside today's.
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # task/rough-crowd
@@ -37,7 +39,9 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-The proof and the stepped bench are on main (1fb4441a). The owner chose rougher-shadows on 2026-12-25, so three rougher wall tests are tried on task/rough-crowd-shadows by gpc21:/opt/coding/share/mork/briefs/rough-shadows-trial.md: a height for each zombie, a grid for each, a value for each limb, each worked out in the core with no walk in the fragment. Then mork-looks-1 sees the figures and pictures, and the owner gets a sheet with the ways that keep 4 ms. The chosen one is built properly and reviewed, the stepped ground becomes the judged lit bench (litRough, its set, its run and the plan.rs exemption go), and L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended. If none keeps 4 ms, the owner gets the figures and the two other options again.
+Hold: The owner chooses how the light falls on a zombie half behind a wall: `shadow-way`, gpc21:/opt/coding/share/mork/drive-calls/2026-12-25-shadows/shadows.ask.json
+
+On the answer to `shadow-way` (gpc21:/opt/coding/share/mork/drive-calls/2026-12-25-shadows/shadows.ask.json): build the chosen way properly from the trial's branch and have it reviewed. The walks leave the main thread for a core job, since eight flashlights take 6 ms there. The value is a factor on a flashlight's light alone, before any shade by facing, never on the sky's or a torch's. Sizes from the declared capacities, tests for the records and for no change without a flashlight, the trial's parts out. Then the stepped ground becomes the judged lit bench (litRough, its set, its run and the plan.rs exemption go), and L-KELZYL4DRLSZVAI3 and trial.ts's comments are mended. For `limb-by-limb-split`, first a trial and a new clip; for `keep-smooth`, the two other options of the lit-horde sheet again.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -47,6 +51,7 @@ The proof and the stepped bench are on main (1fb4441a). The owner chose rougher-
 - The picture, 2026-12-24 (gpc21:/scratch/agent1/mork-lead-1/rough/, folders rig2-1 to rig2-3, checked against the logs): each frame drawn both ways from the same state on the reference machine and compared byte for byte. The proof from the lowest height changes no pixel in 949 frames on the steps, 1,017 on the flat bench and 823 on the steps with two beams, with 85 to 94 actors proved a frame at the mean; the same frames with every walk skipped differ in all of those, so the comparison sees a wrong skip. Nearest first changes 1 to 5 single pixels in 167, 201 and 148 of the frames, where two bodies meet at equal depth and the last one drawn wins (LESS_EQUAL), as astra's review said (rough-crowd-review-result.md, its only finding). Neither pixel is the truer one, but the rule set before was not one pixel, so nearest first is taken out, though it saves about 0.19 ms.
 - The firm figure, 2026-12-24 (f33c9a277, the proof from the lowest height without nearest first, five runs in turn with five of df0966bb6; gpc21:/scratch/agent1/mork-lead-1/rough/, folders tip-1 to -5 and base-1 to -5, checked against the logs), p99: the judged share, gpu-actors plus gpu-upload, 4,711 to 4,738 us, median 4,728, against 4,992 to 4,996. So it is 266 us cheaper and still 728 over the 4,000. Terrain 6,515 to 6,591, whole GPU 12,415 to 12,487 of 14,000, no main-thread system over 1 ms but the whole frame's 2.0, actors-upload up from 475 to 511 to 591 to 631. check, analysis and the suite's 2,298 tests pass (161 s on the loaded build host).
 - The stepped ground after its fix round, 2026-12-25 (fec339d00, five runs in a row on rob1; gpc21:/scratch/agent1/mork-lead-1/rough/, folders fix-1 to -5, checked against the logs), p99: the judged share 4,725 to 4,737 us, median 4,734, so the 4.7 ms on the owner's sheet stands; terrain 6,450 to 6,591, whole GPU 12,287 to 12,415. Every actor now stands on its step in the frame it crosses it (a_crowd_walking_over_steps_stands_on_them_in_every_frame, which fails on f33c9a277), and worldgen without stepped ground pays one check a chunk column and one a chunk. The flat bench with the lower proof, one run of f33c9a277: 3,327 + 191 us, against 3.78 ms before.
+- Rougher shadows, 2026-12-25, task/rough-crowd-shadows b7f1da3ed (A 9f62cb064, B c71fd8549, C b7f1da3ed) on rob1, crowd-d256-night-near-lit-rough, p99 ms, limit 4 for the actors on the GPU and 3 for ActorsUpload. One flashlight: today 4.73 to 4.74 and 0.58 to 0.61 (five runs), B 3.40 and 0.96 (one), C 3.37 to 3.40 and 0.94 to 0.96 (five). Eight: today 20.93 and 2.69 (one), B 3.86 to 3.98 and 5.89 to 6.08, C 3.82 to 3.92 and 5.95 to 6.08 (five each): over the 3. A is out by its looks. Clips and stills: gpc21:/opt/coding/share/mork/drive-calls/2026-12-25-shadows.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
