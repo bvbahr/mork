@@ -251,6 +251,184 @@ export const MP5_SPEC = {
   },
 };
 
+/** The C4 MP5A3 (D-JRN5GJ7WUTY6N7QR): every length and station along the bore as in `MP5_SPEC`, the sight radius with them,
+    all across it a fifth larger, for its parts to be told apart from afar. The grip and the magazine are thicker but no
+    longer, since a hand has to go round the one. What only a hand's breadth away would show, the selector's cartridges and
+    the seams and dimples pressed into the magazine well, it goes without. */
+export const MP5_STYLIZED_SPEC = {
+  name: 'Heckler & Koch MP5A3 9x19 (C4 Stylized)',
+  gripOriginMm: [0, -106, -165],
+
+  materials: {
+    receiver: { kind: 'steel', hex: 0x343a43, bevelHex: 0x5c6570, knurlDark: 0x1a1d22, shift: 0.032 },
+    barrel: { kind: 'steel', hex: 0x3b4048, bevelHex: 0x626a74, knurlDark: 0x1e2126, shift: 0.032 },
+    recess: { kind: 'steel', hex: 0x1b1e22, bevelHex: 0x2f343b, shift: 0.026 },
+    small: { kind: 'steel', hex: 0x596069, bevelHex: 0x7a828c, knurlDark: 0x2d3137, shift: 0.032 },
+    rail: { kind: 'steel', hex: 0x5a616b, bevelHex: 0x7c858f, shift: 0.030 },
+    bolt: { kind: 'bright', hex: 0x7d858f, bevelHex: 0x9ba3ac, shift: 0.026 },
+    magazine: { kind: 'steel', hex: 0x4d5663, bevelHex: 0x717d8b, knurlDark: 0x272d35, shift: 0.032 },
+    polymer: { kind: 'polymer', hex: 0x3a3e43, bevelHex: 0x5a6068, grooveHex: 0x202226, shift: 0.034 },
+    rubber: { kind: 'rubber', hex: 0x26282b, bevelHex: 0x3e4246, grooveHex: 0x141516, shift: 0.028 },
+    cavity: { kind: 'cavity', hex: 0x0c0c0d },
+  },
+
+  sights: { y: 63.6, apertureZ: -168.2, postZ: 171.8 },
+
+  barrel: {
+    sides: 8,
+    stations: [{ z: 150, r: 7.9 }, { z: 200.2, r: 7.9 }],
+    thread: { from: 200.2, to: 216.6, turns: 2, r: 8.9, depth: 1.2 }, crown: { z: 217.8, r: 7.9 },
+    bore: { rInner: 5.4, depth: 24, crownChamfer: 1.1 },
+    lugCollar: { sides: 8, z: [184.6, 199.0], r: 9.6, rInner: 6.6 },
+    lugs: { count: 3, sunk: 7.2, rings: [[185.8, 12.0, 4.0], [196.4, 10.8, 2.9]] },
+  },
+
+  frontSight: {
+    tower: {
+      z: [167.4, 182.4], edge: 1.3,
+      half: [[6.8, -13.9], [12.4, -8.7], [13.7, 0], [11.2, 14.7], [13.2, 25.5], [11.2, 37.2], [6.6, 42.6], [6.1, 51.8]],
+    },
+    hood: { r: 14.7, rInner: 11.6, sides: 10, rearZ: 167.4, front: [[49.0, 182.4], [78.2, 176.2]] },
+    post: { r: 1.7, y0: 54, sides: 6, base: { r: 3.6, y0: 50.8, y1: 55.6, sides: 6 } },
+    cap: { sides: 8, stations: [{ z: 181.0, r: 10.6 }, { z: 185.6, r: 10.2 }] },
+    pin: { z: 173.5, y: 14.9, r: 3.4, x: [-14.1, 14.1], sides: 6 },
+    eyelet: { x: 15.2, halfWidth: 2.2, outline: [[166.6, 9.6], [175.3, 6.3], [182.4, 10.6], [182.4, 19.0], [175.3, 23.4], [166.6, 20.0]], hole: [[171.6, 14.8], [175.3, 10.6], [179.0, 14.8], [175.3, 19.0]] },
+  },
+
+  cocking: {
+    axisY: 29.5, foot: [-72, -42], crown: [60, 80],
+    tube: [
+      { z: -1.0, half: [[19.4, 16.4], [19.4, 22.5], [18.1, 27.3], [12.7, 36.3], [9.4, 40.1], [3.4, 43.4]] },
+      { z: 26.3, half: [[15.6, 17.5], [17.3, 22.7], [17.0, 27.3], [12.9, 36.3], [8.5, 41.2], [3.2, 43.6]] },
+      { z: 40.8, half: [[13.7, 18.0], [15.4, 22.7], [15.1, 27.3], [12.7, 36.3], [8.3, 41.4], [2.9, 43.6]] },
+      { z: 51.4, r: 12 }, { z: 118.8, r: 12 }, { z: 137.3, r: 12 }, { z: 143.7, r: 10.2 }, { z: 170, r: 10.2 },
+    ],
+    slot: { y: [27.3, 36.3], depth: 5.6, cuts: [{ from: 2, z: [26.3, 118.8] }, { from: 3, z: [26.3, 40.8] }] },
+    pin: { z: 12.3, y: 27.0, r: 2.9, x: [-20.1, 20.1], sides: 6 },
+    knob: { end: [27.8, 33.9, 97.0], droopDeg: 32, r: 9.9, length: 16.6, teeth: 5, tooth: 1.3, edge: 1.5 },
+    arm: { x: [2.4, 14.6], y: [26.2, 37.4], z: [90.6, 103.4] },
+  },
+
+  handguard: {
+    axisY: -4.7,
+    stations: [
+      { z: -1.6, half: [[7.3, -20.6], [15.9, -20.1], [22.4, -14.0], [22.4, 8.2], [20.3, 16.4], [13.4, 20.6]] },
+      { z: 1.0, half: [[9.8, -39.7], [19.5, -36.0], [26.1, -21.5], [26.1, 9.4], [22.4, 19.7], [17.6, 24.1]] },
+      { z: 26.0, half: [[10.4, -36.7], [21.5, -32.8], [29.0, -18.7], [29.0, 9.4], [24.4, 19.0], [14.0, 23.2]] },
+      { z: 78.0, half: [[10.4, -30.1], [22.0, -25.7], [30.0, -11.6], [30.0, 9.4], [24.9, 19.0], [14.0, 23.2]] },
+      { z: 120.0, half: [[9.8, -24.7], [20.3, -20.6], [27.8, -5.8], [27.8, 9.4], [23.2, 19.0], [14.0, 23.2]] },
+      { z: 161.0, half: [[8.5, -19.4], [16.1, -15.2], [21.2, -1.6], [20.3, 9.4], [18.3, 18.7], [13.4, 23.2]] },
+      { z: 167.6, half: [[6.8, -15.2], [13.2, -11.9], [17.6, -1.6], [17.1, 9.4], [15.4, 17.1], [11.5, 23.2]] },
+    ],
+    boss: { x: 20.0, halfWidth: 3.7, outline: [[147.9, 19.2], [147.9, 7.0], [151.0, 3.4], [162.6, 3.4], [163.0, 19.2]] },
+    pin: { z: 156.3, y: 12.5, r: 4.6, x: [-24.9, 24.9], sides: 6 },
+  },
+
+  receiver: {
+    half: [[22.4, -22.3], [23.4, -11.5], [27.6, -9.4], [27.6, -7.6], [27.6, 5.9], [27.6, 7.7], [23.4, 9.8], [23.4, 18.7], [19.3, 22.7], [18.1, 28.8], [11.7, 38.6], [3.5, 43.6]],
+    flank: 23.4, z: [-199.0, -70.6, -33.6, -24.0, 0.0],
+    channel: { cells: [3], depth: 5.6 }, port: { cells: [6, 7, 8], depth: 9.8, fillet: 5.0 }, sinkY: 3.5,
+    carrier: { axisX: -5.6, axisY: 18.3, sides: 8, stations: [{ z: -72, r: 11.6 }, { z: -47.4, r: 11.6 }] },
+    boltFace: { axisX: -5.6, axisY: 14.0, sides: 8, stations: [{ z: -49, r: 7.8 }, { z: -41.4, r: 7.8 }, { z: -40.6, r: 6.8 }] },
+    pads: { x: 18.5, halfWidth: 2.1, y: [20.6, 27.2], run: 2.8, z: [[-21.6, -4.4], [-93.8, -76.4]] },
+  },
+
+  rearSight: {
+    base: { x: [-13.4, 13.4], y: [35.1, 44.7], z: [-185.9, -152.3] },
+    ears: { x: 11.5, halfWidth: 2.4, outline: [[-185.8, 40.9], [-185.8, 49.1], [-183.4, 58.0], [-177.7, 62.0], [-171.0, 62.4], [-166.6, 57.1], [-164.6, 49.1], [-164.6, 40.9]] },
+    screw: { z: -178.2, y: 47.3, r: 3.9, x: [-15.1, 15.1], sides: 6 },
+    drum: {
+      top: { z: -156.4, y: 63.75 }, leanDeg: 22.4, r: 11.8, high: 8.9, wall: 2.4, edge: 1.2, hole: 3.2,
+      slot: { halfWidth: 3.0, floor: [[-168, 60.1], [-148, 58.7]] },
+      body: { r: 9.8, sides: 6, from: 8.2, to: 24.0 }, marks: { z: -159.0, y: 58.4, r: 2.1, out: 0.4, sides: 6 },
+    },
+    aperture: { r: 4.1, rInner: 2.5, thick: 4.0, sides: 8 },
+  },
+
+  magwell: {
+    body: { halfWidth: 18.8, bevel: 2.0, outline: [[2.4, -17.5], [2.4, -25.3], [-5.9, -27.8], [-10.4, -33.9], [-11.9, -42.7], [-9.8, -56.2], [-43.4, -70.9], [-56.0, -67.9], [-56.0, -17.5]] },
+    lip: { halfWidth: 20.8, outline: [[-9.2, -53.1], [-7.4, -56.6], [-8.4, -60.2], [-43.0, -74.5], [-45.0, -68.6]] },
+    left: { x: 19.1, halfWidth: 1.0, outline: [[-16.8, -35.2], [-34.5, -35.2], [-34.5, -64.7], [-15.0, -56.5]] },
+    right: { x: -19.1, halfWidth: 1.0, outline: [[-47.0, -26.1], [-19.2, -26.1], [-17.5, -41.7], [-40.0, -53.0]] },
+    pin: { z: -22.5, y: -53.4, r: 2.9, x: [-20.6, 16.0], sides: 6 },
+  },
+
+  magazine: {
+    spine: [[-47.4, -57.0], [-35.5, -98.0], [-23.5, -139.0], [-8.4, -179.0], [8.9, -214.7]],
+    front: [[-12.0, -45.0], [-4.1, -87.0], [6.3, -127.0], [21.1, -163.0], [38.9, -196.6]],
+    side: [[0, 9.7], [0.09, 15.5], [0.48, 15.5], [0.53, 13.1], [0.65, 13.1], [0.70, 15.4], [1, 9.4]],
+    channels: [2, 3, 4],
+    floorplate: { corner: 3.0, up: 1.6, down: 2.8, over: 1.4, halfWidth: 17.4 },
+  },
+
+  trigger: {
+    housing: {
+      halfWidth: 20.1, bevel: 2.2,
+      outline: [[-52.4, -19.9], [-42.6, -70.7], [-48.3, -77.9], [-128.0, -77.9], [-157.0, -74.9], [-180.0, -49.8], [-197.4, -45.4], [-197.4, -19.9]],
+    },
+    guard: {
+      width: 18.4, thick: 6.4, bevel: 1.7,
+      path: [[-64.0, -69.0, 1.7, 1.6], [-71.6, -78.6, 1.3, 1.34], [-82.0, -104.4, 1, 1.14], [-90.2, -111.9, 1.12, 1], [-118.2, -111.9, 1.12, 1], [-141.0, -99.0, 1.1, 1.3]],
+    },
+    blade: { width: 10.4, thick: 8.6, path: [[-110.0, -71.0, 1, 1.6], [-112.8, -87.0, 1, 1.08], [-111.2, -98.4, 1, 0.8], [-105.4, -105.0, 1, 0.5]] },
+    paddle: { width: 17.0, thick: 5.0, path: [[-52.6, -69.0], [-54.0, -76.6], [-59.8, -91.0]] },
+    button: { z: -54.3, y: -48.9, sides: 6, collar: { r: 8.4, x: [-21.9, 21.4] }, cap: { r: 6.3, x: [-25.1, -19.6] }, end: { r: 5.7, x: [19.6, 22.6] } },
+    screw: { z: -54.7, y: -66.5, r: 4.7, x: [-21.7, 21.7], sides: 6 },
+    selector: {
+      out: 22.4, halfWidth: 2.6,
+      outline: [[-126.1, -39.0], [-149.0, -40.7], [-151.0, -44.5], [-138.6, -49.4], [-131.6, -55.9], [-126.1, -58.0], [-119.4, -54.5], [-119.0, -42.6]],
+      hub: { z: -126.1, y: -48.4, r: 4.8, out: [19.6, 26.4], sides: 6 },
+    },
+  },
+
+  grip: {
+    round: [[0, 0.40], [0.10, 0.80], [0.36, 1.0], [0.74, 0.94], [0.93, 0.72], [1, 0.36]],
+    rings: [
+      { back: [-186.0, -47.4], front: [-120.0, -57.0], w: 17.9 }, { back: [-174.0, -59.6], front: [-124.0, -73.0], w: 18.1 },
+      { back: [-173.6, -74.0], front: [-132.9, -92.5], w: 17.4 }, { back: [-184.6, -93.0], front: [-138.6, -110.8], w: 17.2 },
+      { back: [-203.0, -122.4], front: [-154.8, -142.2], w: 18.6 }, { back: [-214.6, -142.0], front: [-162.3, -164.4], w: 18.4 },
+      { back: [-211.0, -147.0], front: [-166.8, -171.0], w: 15.8 },
+    ],
+    leanDeg: 62,
+  },
+
+  endcap: {
+    half: [[13.9, -43.4], [18.5, -40.2], [19.5, -22.2], [29.0, -18.0], [29.0, 4.4], [24.6, 8.7], [24.6, 19.4], [12.2, 40.9], [3.9, 45.9]],
+    back: [[-43.4, -226.5], [-39.4, -231.5], [-20.4, -241.7], [15.2, -241.7], [25.2, -237.8], [45.9, -228.6]], z: [-212.8, -209.2, -196.5],
+    pin: { z: -208.5, y: -31.2, sides: 6, collar: { r: 7.6, x: [-22.4, 22.4] }, core: { r: 4.6, x: [-24.0, 24.0] } },
+    bushing: { x: [18.8, 30.2], y: [-21.8, 8.7], z: [-243.6, -234.0] },
+    lock: { halfWidth: 12.2, outline: [[-236.0, 14.0], [-261.2, 14.0], [-267.5, 6.9], [-267.5, -4.7], [-236.0, -4.7]] },
+    latch: { halfWidth: 10.5, outline: [[-236.0, -9.4], [-258.0, -9.4], [-262.9, -15.2], [-262.9, -27.0], [-252.0, -25.5], [-236.0, -24.5]] },
+    loop: { x: 0, wireR: 3.0, path: [[-240.5, -21.1], [-249.6, -44.6], [-241.6, -49.6], [-234.0, -43.5]] },
+  },
+
+  stock: {
+    rail: { x: 24.3, halfWidth: 2.8, outline: [[-36.0, 3.4], [-36.0, -8.7], [-226.0, -8.7], [-226.0, -17.2], [-413.0, -17.2], [-413.0, 3.4]] },
+    flange: { x: [24.6, 28.1], y: [-1.8, 3.0], z: [-416.0, -242.0] },
+    pad: {
+      rings: [
+        [-109.4, -431.6, -437.0, 7.3, 6.1], [-104.9, -428.6, -439.4, 12.4, 10.5], [-49.7, -418.2, -434.8, 19.0, 16.8],
+        [-16.0, -408.8, -435.8, 28.3, 21.5], [6.8, -408.8, -436.0, 28.3, 21.5], [22.1, -409.2, -435.4, 24.9, 19.0], [28.2, -425.0, -431.0, 11.0, 9.3],
+      ],
+      rubber: 0.42, round: 0.84,
+    },
+    ribs: { count: 5, depth: 3.4, root: -431.0, line: [[-102.6, -441.6, 10.2], [-98.0, -442.3, 11.2], [-79.8, -439.6, 13.9], [-49.7, -437.0, 16.3], [-16.0, -438.2, 20.5], [6.8, -438.2, 20.5], [21.7, -437.0, 18.5]] },
+  },
+
+  supportHandZ: 82,
+  grasp: {
+    low: {
+      right: { fist: [0.0666, -0.0022, 0.0183], curl: [100.8, 32.3], index: [12.7, 11.6, -22.3], thumbPose: [20.1, 47.0, 66.3, 69.3] },
+      left: { fingers: [-0.836, 0.040, 0.547], thumb: [0.548, 0.089, 0.832], off: -0.0008, far: 0.0910, curl: [42.5, 65.5], index: [28.7, 60.7], thumbPose: [2.9, 8.8, -41.3, 16.4] },
+    },
+    aimed: {
+      right: { fist: [0.0878, -0.0018, 0.0183], curl: [67.9, 49.6], index: [9.7, 5.4, -19.8], thumbPose: [23.0, 50.6, 48.3, 61.5] },
+      left: { fingers: [-0.664, 0.148, 0.733], thumb: [0.744, 0.025, 0.668], shift: [0, 0, -0.012], off: 0.0001, far: 0.0791, curl: [37.5, 48.5], index: [16.1, 39.0], thumbPose: [5.0, 16.4, 38.9, 13.4] },
+      eyeRelief: 0.076, spine: [8.1, -5.6, -4.1], clavicle: [0, 0.1, -6.4], neck: [5.6, -13.1, 17.0], head: [-19.9, 10.5, 21.2],
+    },
+  },
+};
+
 /** A section's points from the half of it on the left, [x, y] from its foot up, and the same on the right. */
 const both = ({ z, half }) => [...half.map(([x, y]) => [x, y, z]), ...[...half].reverse().map(([x, y]) => [-x, y, z])];
 
@@ -405,8 +583,8 @@ export function buildMp5({ spec = MP5_SPEC, scale: gunScale = 1.0, bone = STATIC
   });
 
   gun.part('magwell', () => {
-    const { body, lip, seam, left, right, dimples, pin: cross } = spec.magwell;
-    for (const sheet of [body, lip, seam, left, right]) plate(sheet, m.receiver);
+    const { body, lip, seam, left, right, dimples = [], pin: cross } = spec.magwell;
+    for (const sheet of [body, lip, seam, left, right].filter(Boolean)) plate(sheet, m.receiver);
     for (const dimple of dimples) pin(dimple, m.small);
     pin(cross, m.small);
   });
@@ -414,11 +592,13 @@ export function buildMp5({ spec = MP5_SPEC, scale: gunScale = 1.0, bone = STATIC
   gun.part('magazine', () => {
     const { side, channels, seam, spine, front, floorplate } = spec.magazine, count = side.length;
     gun.loftRings(spine.map((back, i) => strapRing(side, back, front[i])), m.magazine, { roleOf: (_, k) => (channels.includes(k < count ? k : 2 * count - 2 - k) ? 'knurl' : 'body') });
-    const proud = spine.map((p, i) => {
-      const [a, b] = [spine[Math.max(i - 1, 0)], spine[Math.min(i + 1, spine.length - 1)]], [, dz, dy] = unit([0, b[0] - a[0], b[1] - a[1]]), off = seam.thick / 2 - seam.out;
-      return [p[0] - dy * off, p[1] + dz * off];
-    });
-    gun.sweepStrip(proud, seam.width, seam.thick, m.magazine);
+    if (seam) {
+      const proud = spine.map((p, i) => {
+        const [a, b] = [spine[Math.max(i - 1, 0)], spine[Math.min(i + 1, spine.length - 1)]], [, dz, dy] = unit([0, b[0] - a[0], b[1] - a[1]]), off = seam.thick / 2 - seam.out;
+        return [p[0] - dy * off, p[1] + dz * off];
+      });
+      gun.sweepStrip(proud, seam.width, seam.thick, m.magazine);
+    }
     const [back, toe] = [spine.at(-1), front.at(-1)], way = unit([toe[0] - back[0], toe[1] - back[1], 0]);
     const lid = (off) => {
       const { over, corner, halfWidth: w } = floorplate, long = Math.hypot(toe[0] - back[0], toe[1] - back[1]);
@@ -440,6 +620,7 @@ export function buildMp5({ spec = MP5_SPEC, scale: gunScale = 1.0, bone = STATIC
       const { out, halfWidth, bevel, outline, hub } = selector;
       plate({ x: s * out, halfWidth, bevel, outline }, m.small);
       pin({ ...hub, x: hub.out.map((x) => s * x) }, m.small);
+      if (!marks) continue;
       const roof = (z, y) => {
         const eaves = marks.outline.map(([dz, dy]) => [s * marks.from, y + dy, z + dz]), ridge = [s * (housing.halfWidth + marks.field + marks.round), y, z];
         const slopes = eaves.map((p, k) => [p, eaves[(k + 1) % eaves.length], ridge]);
@@ -630,9 +811,10 @@ export function mp5DisplayStand({ spec = MP5_SPEC, gunScale = 1.0, boreY = 1.30 
   return finish({ height: -0.01, reach: 0.12, dark: 0.48 });
 }
 
-/** A board of planks with the gun's right side above and its left side below, and a third standing askew on the bench. */
-export function mp5Bench({ spec = MP5_SPEC, gunScale = 1.0 } = {}) {
-  seed('mp5-bench');
+/** A board of planks with a gun on it for each of `hung`, [spec, height of its grip, the way its muzzle points along +x], all as
+    far off the board, and one of `spec` standing askew on the bench before it. */
+function bench(name, hung, spec, gunScale) {
+  seed(name);
   const plank = stuff(0x909082, { shift: 0.08, dirt: 0x7c7666, soiled: (at) => (at[1] < 0.72 ? 0.65 : 0) }), post = stuff(0x5a4938, { shift: 0.12 });
   const top = stuff(0x7c684d, { shift: 0.10 }), iron = stuff(0x36302a, { shift: 0.08 });
   const rows = 7, low = 0.62, high = 0.24;
@@ -641,21 +823,22 @@ export function mp5Bench({ spec = MP5_SPEC, gunScale = 1.0 } = {}) {
   hull(block([0, 0.66, 0.34], [0.90, 0.030, 0.36]), STATIC, top);
   for (const x of [-0.78, 0.78]) for (const z of [0.06, 0.62]) hull(block([x, 0.315, z], [0.038, 0.315, 0.038]), STATIC, post);
 
-  const build = () => buildMp5({ spec, scale: gunScale }), size = gunScale / 1000;
-  const at = rests(spec, gunScale, 0.010);
+  const build = (of) => () => buildMp5({ spec: of, scale: gunScale }), size = gunScale / 1000;
   // The gun's length runs from its butt to its muzzle, uneven about the grip: each is hung by the middle of it.
-  const middle = ((Math.min(...spec.stock.ribs.line.map(([, z]) => z)) + spec.barrel.crown.z) / 2 - spec.gripOriginMm[2]) * size;
+  const middleOf = ({ stock, barrel, gripOriginMm }) => ((Math.min(...stock.ribs.line.map(([, z]) => z)) + barrel.crown.z) / 2 - gripOriginMm[2]) * size;
   // Far enough off the board for what stands out on either side: the knob of the cocking handle, the selectors.
-  const { end, r } = spec.cocking.knob, wide = Math.max(...at.map((rest) => rest.wide), (end[0] + r) * size, Math.max(...spec.trigger.selector.hub.out) * size) + 0.018;
-  for (const [y, side] of [[2.02, 1], [1.56, -1]]) {
-    carry(build, STATIC, [-side * middle, y, wide], [0, side * 90, 0]);
-    for (const rest of at) hull(block([-side * middle + side * rest.z, y + rest.y - 0.0095, wide / 2 + 0.008], [0.009, 0.009, wide / 2 + 0.012]), STATIC, iron);
+  const standsOut = (of) => Math.max(...rests(of, gunScale, 0.010).map((rest) => rest.wide), ...[of.cocking.knob.end[0] + of.cocking.knob.r, ...of.trigger.selector.hub.out].map((x) => x * size));
+  const wide = Math.max(...hung.map(([of]) => standsOut(of))) + 0.018;
+  for (const [of, y, side] of hung) {
+    const by = -side * middleOf(of);
+    carry(build(of), STATIC, [by, y, wide], [0, side * 90, 0]);
+    for (const rest of rests(of, gunScale, 0.010)) hull(block([by + side * rest.z, y + rest.y - 0.0095, wide / 2 + 0.008], [0.009, 0.009, wide / 2 + 0.012]), STATIC, iron);
   }
   // Askew on two short forks, its muzzle toward whoever looks.
-  const toe = spec.magazine.spine.at(-1)[1] - spec.magazine.floorplate.down;
+  const at = rests(spec, gunScale, 0.010), middle = middleOf(spec), toe = spec.magazine.spine.at(-1)[1] - spec.magazine.floorplate.down;
   const yaw = 62, deck = 0.69, lift = deck + 0.03 - (toe - spec.gripOriginMm[1]) * size;
   const c = Math.cos(yaw * DEG), s = Math.sin(yaw * DEG), foot = [-s * middle, 0.36 - c * middle];
-  carry(build, STATIC, [foot[0], lift, foot[1]], [0, yaw, 0]);
+  carry(build(spec), STATIC, [foot[0], lift, foot[1]], [0, yaw, 0]);
   for (const { z, y, wide: half } of at) {
     const seat = lift + y, arm = half + 0.006;
     const stand = (points) => moved(points, [foot[0] + s * z, 0, foot[1] + c * z], [0, yaw, 0]);
@@ -667,31 +850,42 @@ export function mp5Bench({ spec = MP5_SPEC, gunScale = 1.0 } = {}) {
   return finish({ height: -0.01, reach: 0.16 });
 }
 
-function logBlueprint(gun, mesh) {
+/** The gun's right side above, its left side below, and a third askew on the bench. */
+export function mp5Bench({ spec = MP5_SPEC, gunScale = 1.0 } = {}) {
+  return bench('mp5-bench', [[spec, 2.02, 1], [spec, 1.56, -1]], spec, gunScale);
+}
+
+/** The 1:1 gun right over the C4 one, muzzle over muzzle and butt over butt, and a C4 one askew on the bench. */
+export function mp5CompareBench({ gunScale = 1.0 } = {}) {
+  return bench('mp5-compare-bench', [[MP5_SPEC, 2.02, 1], [MP5_STYLIZED_SPEC, 1.56, 1]], MP5_STYLIZED_SPEC, gunScale);
+}
+
+function logBlueprint(tag, gun, mesh) {
   const { overall: o, parts } = gun.stats();
   const span = ([a, b]) => `[${a.toFixed(1)}..${b.toFixed(1)}]`;
-  console.log(`mp5 blueprint (mm): OAL=${o.length.toFixed(1)} x=${span(o.x)} y=${span(o.y)} z=${span(o.z)} solids=${o.solids} flipped=${o.flippedSolids} `
+  console.log(`${tag} blueprint (mm): OAL=${o.length.toFixed(1)} x=${span(o.x)} y=${span(o.y)} z=${span(o.z)} solids=${o.solids} flipped=${o.flippedSolids} `
     + `boundary=${o.boundaryEdges} nonManifold=${o.nonManifoldEdges} zeroVol=${o.zeroVolumeSolids} rawTris=${o.triangles} finalTris=${mesh.count / 3}`);
   for (const [name, p] of Object.entries(parts)) console.log(`  ${name.padEnd(18)} tris=${String(p.triangles).padStart(4)} x=${span(p.x)} y=${span(p.y)} z=${span(p.z)}`);
 }
 
-/** Stage `mp5` for `figures.mjs`: the gun alone, its stand, both stances and the bench. */
-export function mp5() {
+/** Stage `mp5` (or `mp5:c4`) for `figures.mjs`: the gun alone, its stand, both stances and the bench. */
+export function mp5(variant) {
   stance(pose('Idle_Loop', 0));
-  const gun = buildMp5();
+  const c4 = variant === 'c4', spec = c4 ? MP5_STYLIZED_SPEC : MP5_SPEC, tag = c4 ? 'mp5-c4' : 'mp5';
+  const gun = buildMp5({ spec });
   const alone = finish({ height: -0.01, reach: 0.10, dark: 0.48, floor: false });
-  logBlueprint(gun, alone);
-  const holds = mp5Holds(), low = holds['mp5, low'], aimed = holds['mp5, aimed'];
+  logBlueprint(tag, gun, alone);
+  const holds = mp5Holds({ spec }), low = holds['mp5, low'], aimed = holds['mp5, aimed'];
   const models = {
-    mp5: alone,
-    'mp5 stand': mp5DisplayStand(),
-    'mp5 low': farmHand([low.rows], { hold: low.hold, handStyle: 'refined' }),
-    'mp5 aimed': soldier([aimed.rows], { hold: aimed.hold, handStyle: 'refined' }),
-    'mp5 bench': mp5Bench(),
+    [tag]: alone,
+    [`${tag} stand`]: mp5DisplayStand({ spec }),
+    [`${tag} low`]: farmHand([low.rows], { hold: low.hold, handStyle: 'refined' }),
+    [`${tag} aimed`]: soldier([aimed.rows], { hold: aimed.hold, handStyle: 'refined' }),
+    [`${tag} bench`]: c4 ? mp5CompareBench() : mp5Bench({ spec }),
   };
   const show = [
-    [models.mp5, 0, 0, 0, 90, 1.0], [models['mp5 stand'], 0, 1.8, 0, 90, 0], [models['mp5 low'], stance(low.rows), 3.6, 0, 0, 0],
-    [models['mp5 aimed'], stance(aimed.rows), 5.4, 0, 0, 0], [models['mp5 bench'], 0, 8.0, 0, 0, 0],
+    [models[tag], 0, 0, 0, 90, 1.0], [models[`${tag} stand`], 0, 1.8, 0, 90, 0], [models[`${tag} low`], stance(low.rows), 3.6, 0, 0, 0],
+    [models[`${tag} aimed`], stance(aimed.rows), 5.4, 0, 0, 0], [models[`${tag} bench`], 0, 8.0, 0, 0, 0],
   ];
   return { models, show };
 }

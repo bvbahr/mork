@@ -13,7 +13,7 @@ import {
   M16A2_SPEC, M16A2_STYLIZED_SPEC, m16a2Bench, m16a2CompareBench, m16a2DisplayStand, m16a2Holds,
 } from './m16a2.mjs';
 import { AKM_SPEC, AKM_STYLIZED_SPEC, akmBench, akmCompareBench, akmDisplayStand, akmHolds } from './akm.mjs';
-import { mp5Bench, mp5DisplayStand, mp5Holds } from './mp5.mjs';
+import { MP5_SPEC, MP5_STYLIZED_SPEC, mp5Bench, mp5CompareBench, mp5DisplayStand, mp5Holds } from './mp5.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -230,6 +230,22 @@ const SCENES = {
       [mp5Bench(), 0, 0, 14, 0],
       [...holding(clothes.farmHand, 'mp5, low'), 2.6, 14.1, 56],
       [...holding(clothes.soldier, 'mp5, aimed'), 4.6, 13.9, 44],
+    ];
+  },
+  /** The C4 MP5 beside the true-size one: on a stand to walk round, under it on a board, and each in the same two survivors' hands. */
+  'mp5-c4'() {
+    const holding = (spec, build, name) => {
+      const { rows, hold } = mp5Holds({ spec })[name], at = stance(rows);
+      return [build([rows], { torch: false, hold, handStyle: 'refined' }), at];
+    };
+    return [
+      unlit(),
+      [mp5DisplayStand({ spec: MP5_STYLIZED_SPEC }), 0, -5.5, 15.5, 90],
+      [mp5CompareBench(), 0, 0, 14.0, 0],
+      [...holding(MP5_SPEC, clothes.soldier, 'mp5, aimed'), 3.2, 14.2, 44],
+      [...holding(MP5_STYLIZED_SPEC, clothes.soldier, 'mp5, aimed'), 4.9, 14.2, 44],
+      [...holding(MP5_SPEC, clothes.farmHand, 'mp5, low'), 8.4, 14.2, 50],
+      [...holding(MP5_STYLIZED_SPEC, clothes.farmHand, 'mp5, low'), 10.1, 14.2, 50],
     ];
   },
 };
