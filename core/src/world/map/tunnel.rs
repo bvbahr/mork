@@ -90,21 +90,21 @@ fn reserve(place: &ListPlace) -> Option<i64> {
 /// places round the link is asked once, whatever the kind of road.
 #[derive(Clone, Copy)]
 pub(super) struct Tunnels {
-    links: [NearLink; NEAR],
-    link_count: usize,
+    pub(super) links: [NearLink; NEAR],
+    pub(super) link_count: usize,
     /// The places of `rect`, row by row.
-    places: [ListPlace; PLACES],
-    rect: Rect,
-    loaded: bool,
+    pub(super) places: [ListPlace; PLACES],
+    pub(super) rect: Rect,
+    pub(super) loaded: bool,
     /// The lowest land over the walls of the widest bore at each test, `i32::MAX` where not asked.
-    walls: [i32; HELD],
+    pub(super) walls: [i32; HELD],
     /// Whether a tunnel is alone at each test: 0 where not asked, else 1 for no and 2 for yes.
-    alone: [u8; HELD],
+    pub(super) alone: [u8; HELD],
     /// The road's own length from its first place to each test, in 256ths.
-    lengths: [i32; HELD],
-    measured: bool,
+    pub(super) lengths: [i32; HELD],
+    pub(super) measured: bool,
     /// The tunnel this link has tried so far, in 256ths of a voxel.
-    tried: i64,
+    pub(super) tried: i64,
 }
 
 /// The link a tunnel is sought for.
@@ -624,14 +624,7 @@ impl Tunnels {
                 });
             if clear && over - height >= MOUTH * Q {
                 if self.walls[j] == i32::MAX {
-                    let land = [-widest, widest].map(|side| {
-                        let [x, z] = line.spot(on, off + side);
-                        map.land(survey.seed, x, z) as i32
-                    });
-                    if COUNT {
-                        survey.asked.counts.wall_lands += 2;
-                    }
-                    self.walls[j] = land[0].min(land[1]);
+                    self.walls[j] = Self::sample_wall_lands_mode::<COUNT>(survey, line, on, off, widest);
                 }
                 over = over.min(self.walls[j].into());
             }
@@ -692,8 +685,26 @@ impl Tunnels {
         })
     }
 
+    /// Reads the two lands over the walls of the widest bore at `(on, off)` along `line`.
+    pub(super) fn sample_wall_lands_mode<const COUNT: bool>(
+        survey: &mut Survey,
+        line: &Line,
+        on: i64,
+        off: i64,
+        widest: i64,
+    ) -> i32 {
+        let land = [-widest, widest].map(|side| {
+            let [x, z] = line.spot(on, off + side);
+            survey.map.land(survey.seed, x, z) as i32
+        });
+        if COUNT {
+            survey.asked.counts.wall_lands += 2;
+        }
+        land[0].min(land[1])
+    }
+
     /// Whether a mouth of `road` lies within `BEFORE` of the test at `t`, along the road.
-    fn near_a_mouth_mode<const COUNT: bool>(&self, road: &LinkRoad, t: i64, checked: &mut u32) -> bool {
+    pub(super) fn near_a_mouth_mode<const COUNT: bool>(&self, road: &LinkRoad, t: i64, checked: &mut u32) -> bool {
         let mut mouths = road.bores[..usize::from(road.bored)].iter().flatten();
         mouths.any(|&mouth| {
             if COUNT {
@@ -704,7 +715,7 @@ impl Tunnels {
     }
 
     /// The road's own length from `from` to `to`, both `t` of tests.
-    fn long(&self, from: i64, to: i64) -> i64 {
+    pub(super) fn long(&self, from: i64, to: i64) -> i64 {
         let at = |t: i64| i64::from(self.lengths[(t * TESTS / 4096) as usize]);
         at(to) - at(from)
     }

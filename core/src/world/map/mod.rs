@@ -21,6 +21,9 @@ mod places;
 mod road;
 mod route;
 mod tunnel;
+/// cbindgen:ignore
+#[cfg(any(test, feature = "test-hooks"))]
+pub mod worst_batch;
 
 pub use asked::{Asked, Axis, Rect, Survey, window, windows_holding};
 pub use country::Mix;

@@ -1,6 +1,6 @@
 # Design: map squares — bound, gentle bends, wider spacing, plants and floors
 
-What the map is and why stands in `DESIGN-map.md` of `slice/faceted-ground`. This says how one square is worked out so that its worst work fits the pace, how roads bend gently in flat country, what the wider spacing and tighter limits cost in main roads on fresh seeds, and what plants and whole-metre floors ask of a square's list. Detailed derivations, finite certificates, and the complete 23-loop inventory live beside this file in `PROOFS.md`; every archived count lives as text (`< 200 KB`) under `/opt/coding/share/mork/map-squares/bends/`.
+What the map is and why stands in `DESIGN-map.md` of `slice/faceted-ground`. This says how one square is worked out so that its worst work fits the pace, how roads bend gently in flat country, what the wider spacing and tighter limits cost in main roads on fresh seeds, and what plants and whole-metre floors ask of a square's list. Detailed derivations, finite certificates, and the complete 24-row loop inventory live beside this file in `PROOFS.md`; every archived count lives as text (`< 200 KB`) under `/opt/coding/share/mork/map-squares/bends/`.
 
 Each claim is marked: **proven** (derived here or in `PROOFS.md`, or held by an existing test), **counted** (a program ran all cases or the rules, output archived), **seen** (sampled), **estimated** or **guessed**.
 
@@ -85,8 +85,8 @@ All seven weak checks from `review.md` were replaced with exact core predicates 
 - **Covers `≤ 2 650` kept, `≤ 3 800` looked per link** (`PROOFS.md` §2, `count-cert-tunnels-cover.txt`): `≤ 12` tries summing to `≤ 600 v`; tubular-neighborhood area integral with `near()` error gives `≤ 2 592 ≤ 2 650` kept; merging mouth-slab rejects (`t ≤ 1.31 v`) gives `≤ 2 700` plus `≤ 334 × 2 = 668` column exits `= 3 368 ≤ 3 800` looked.
 - **Bore boxes (`+2 / +1 / +0`) & even-corner `ground_at` (`≤ 14` nodes/spot)**: exact from `MARGIN = 320`, `ROAD_REACH = 127`, `CLEAR = 164`, and `(b−a)·2 + (c−b)·2 = 2(c−a)` (**proven**). Unchanged rules (`ROAD_REACH = 127`, link tie order, `13·rise` whole rock-cell layer, `MAX_TUNNEL_RISE = 22 %`, `MAX_CUT = 54 v`, overlapping-level blend) stand as before.
 
-### Complete work caps by step (`PROOFS.md` §1 holds all 23 loops)
-`most_asked = [621 places, 388 origins, 45 settled, 22 windows, 43 centres]`. `Counts`/`Case::rows` separate the `256` **plot-country reads** (`plots`) from the **lone facet nodes** (`lone_facet_lands`, `18 432` Steps 1a–2, `14 336` Step 3).
+### Complete work caps by step (`PROOFS.md` §1 holds all 24 loop rows)
+`most_asked = [621 places, 388 origins, 45 settled, 22 windows, 43 centres]`. `Counts` separates the `256` **plot-country reads** (`plots`) from the **lone ground-node reads** (`lone_node_lands`, `18 432` today and Steps 1a–2, `14 336` Step 3; `Case::rows` keeps their sum `lone_lands`).
 
 | Work row | Step 1a (no world chg) | Step 1b (`600 v/2 b`) | Step 2 (bends) | Step 3 (final) |
 |---|---|---|---|---|
@@ -98,7 +98,7 @@ All seven weak checks from `review.md` were replaced with exact core predicates 
 | Search steps / `links_looked` / `link_tests` | `250 300` / `54 080` / `108 400` | same | same | same |
 | `reserve_tests` / `heights_held` / `bores` | `32 520` / `48 780` / `48` | `32 520` / `48 780` / **`24`** | same | same |
 | `third_places` / `main_road_work` | `148 992` / `84 304` | same | same | same |
-| Non-land loops (`clear`, `profile`, `F7`, resets…) | all 23 loops bounded in `PROOFS.md` §1 (`1 024` `clear`, `72` `profile`, `<= 288` F7, `729+36` resets) | same | same | same |
+| Non-land loops (`clear`, `profile`, `F7`, resets…) | all 24 loop rows bounded in `PROOFS.md` §1 (`1 024` `clear`, `72` `profile`, `<= 288` F7, `729+36` resets) | same | same | same |
 
 ### Memory (**proven**)
 - **`List`**: `16` (`square`) + `144` (`9 × 16 B` `ListPlace` w/ `kind: Option<u8>`) + `5 088` (`12 × 424 B` `LinkRoad`: `side: [i16; 60]`, `height: [i32; 60]`, `bores: [[i32; 2]; 2]`, `aabb: [i16; 4]`) + `3 072` (`256 × 12 B` `LoneBuilding`) + `24` (3 counts) = **`8 344 B`** (cap **`10 240 B`**; `1 059` lists = **`8.84 MB`**).

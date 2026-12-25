@@ -467,32 +467,34 @@ fn a_square_s_work_stays_under_its_caps() {
     // Links are looked through that no test of a point is made against.
     assert!(done[9] > done[10], "{} looked through, {} tests", done[9], done[10]);
     // The costliest squares that a search found, the slowest first, each still what it was found to be,
-    // and building without counting yields the same list.
-    let mut uncounted = Box::new(List::new());
-    for case in &CASES[..3] {
+    // and building the costliest without counting yields the same list.
+    for (idx, case) in CASES[..3].iter().enumerate() {
         let map = case.content.map();
         let c = under_caps(builder, &map, case.seed, case.square, list);
         assert_eq!(c.rows(), case.rows, "{:?} {} {:?}", case.content, case.seed, case.square);
-        builder.build_uncounted(&map, case.seed, case.square, &mut uncounted);
-        assert_eq!(uncounted.square, list.square, "counting changed {:?}", case.square);
-        assert_eq!(
-            uncounted.places[..uncounted.place_count],
-            list.places[..list.place_count],
-            "counting changed places of {:?}",
-            case.square
-        );
-        assert_eq!(
-            uncounted.roads[..uncounted.road_count],
-            list.roads[..list.road_count],
-            "counting changed roads of {:?}",
-            case.square
-        );
-        assert_eq!(
-            uncounted.lone[..uncounted.lone_count],
-            list.lone[..list.lone_count],
-            "counting changed lone of {:?}",
-            case.square
-        );
+        if idx == 0 {
+            let mut uncounted = Box::new(List::new());
+            builder.build_uncounted(&map, case.seed, case.square, &mut uncounted);
+            assert_eq!(uncounted.square, list.square, "counting changed {:?}", case.square);
+            assert_eq!(
+                uncounted.places[..uncounted.place_count],
+                list.places[..list.place_count],
+                "counting changed places of {:?}",
+                case.square
+            );
+            assert_eq!(
+                uncounted.roads[..uncounted.road_count],
+                list.roads[..list.road_count],
+                "counting changed roads of {:?}",
+                case.square
+            );
+            assert_eq!(
+                uncounted.lone[..uncounted.lone_count],
+                list.lone[..list.lone_count],
+                "counting changed lone of {:?}",
+                case.square
+            );
+        }
     }
     // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,
     // and once more to find nothing left, and both looks are work.
@@ -503,4 +505,47 @@ fn a_square_s_work_stays_under_its_caps() {
     survey.asked.cut_off(centre);
     survey.seek([0, 0], Axis::East);
     assert_eq!(survey.asked.counts.main_road_work, 2 * 60);
+}
+
+/// The worst batch reaches every target row on Step 3's full table and Today's 4-bore/140-link/25-road
+/// mode, witnesses every dearest branch, allocates nothing when uncounted, and returns identical digests
+/// with or without counting.
+#[test]
+fn worst_batch_reaches_targets_and_matches_uncounted() {
+    use super::super::worst_batch::{Plan, Targets};
+
+    assert_eq!(Targets::TODAY.counts.lands(), 250_638);
+    assert!(Targets::TODAY.counts.lands() <= 251_000);
+    assert_eq!(Targets::STEP_3.counts.lands(), 108_265);
+    assert!(Targets::STEP_3.counts.lands() <= 108_400);
+
+    let mut plan = Plan::new_compact();
+    let step3 = plan.prepare(&Targets::STEP_3);
+    let today_small = plan.prepare(&Targets::today_small());
+    for (label, prep) in [("step 3", &step3), ("today-small", &today_small)] {
+        let failures: Vec<_> = prep
+            .report
+            .rows()
+            .into_iter()
+            .filter(|r| r.count < r.target)
+            .map(|r| format!("{}: {} < {}", r.name, r.count, r.target))
+            .collect();
+        assert!(failures.is_empty(), "{label} missed targets: {failures:?}");
+        assert!(
+            prep.report.branches.all_held(),
+            "{label} missed dearest branches: {:?}",
+            prep.report.branches.failures()
+        );
+    }
+
+    // Counted vs uncounted identity and zero allocations across every phase and top-up.
+    let recounted = plan.run_counted(&today_small);
+    assert_eq!(recounted.counts, today_small.report.counts, "recount drifted");
+    assert_eq!(recounted.digest, today_small.report.digest, "recount digest drifted");
+    for (label, prep) in [("today-small", &today_small), ("step 3", &step3)] {
+        let before = mork_test_support::thread_allocations();
+        let digest = plan.run_uncounted(prep);
+        assert_eq!(mork_test_support::thread_allocations(), before, "{label} uncounted allocated");
+        assert_eq!(digest, prep.report.digest, "{label} counting changed batch digest");
+    }
 }

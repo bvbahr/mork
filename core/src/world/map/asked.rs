@@ -243,6 +243,13 @@ impl Asked {
         self.joined(square).expect("its links were asked").links = 0;
     }
 
+    /// Clears recorded main-road windows so the worst-batch harness can re-run `seek_mode` on cached
+    /// places without re-drawing them.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn clear_windows(&mut self) {
+        self.window_count = 0;
+    }
+
     /// Notes that a main road runs over the link from `a`, whose links have been asked, to `b`.
     pub(super) fn mark_main(&mut self, a: Square, b: Square) {
         let bit = partner(a, b);
@@ -424,7 +431,7 @@ impl<'a> Survey<'a> {
 
     /// The kind `square` holds once its region and its neighbours have had their say. Of two places too
     /// near each other the lesser is a crossroads, whatever becomes of the other, so no such pair is left.
-    fn settle_mode<const COUNT: bool>(&mut self, square: Square) -> Option<usize> {
+    pub(super) fn settle_mode<const COUNT: bool>(&mut self, square: Square) -> Option<usize> {
         let slot = self.known_mode::<COUNT>(square);
         let drawn = self.asked.places[slot].drawn;
         // A crossroads that is no centre stays one, whoever lies near.

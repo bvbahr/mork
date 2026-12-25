@@ -16,11 +16,11 @@ pub(super) const UNHELD: [i32; 2] = [i32::MAX, i32::MIN];
 #[derive(Clone, Copy)]
 pub(super) struct Routing {
     /// The land on the lanes at each station.
-    land: [[i32; LANES]; STATIONS],
+    pub(super) land: [[i32; LANES]; STATIONS],
     /// The move before the one a lane was reached by.
     from: [[[i8; MOVES]; LANES]; STATIONS],
     /// The lowest and highest land under the road at each test.
-    under: [[i32; 2]; HELD],
+    pub(super) under: [[i32; 2]; HELD],
     /// The cheapest way to each lane and last move at one station, and at the next.
     cost: [[i64; MOVES]; LANES],
     next: [[i64; MOVES]; LANES],
@@ -252,6 +252,51 @@ impl Routing {
 }
 
 impl Survey<'_> {
+    /// Reads the land on every lane of every station of `line` into `routing.land`.
+    pub(super) fn sample_way_lands_mode<const COUNT: bool>(&mut self, line: &Line, routing: &mut Routing) {
+        for i in 0..=line.stages {
+            for lane in -line.most(i)..=line.most(i) {
+                let [x, z] = line.station(i, lane);
+                if COUNT {
+                    self.asked.counts.way_lands += 1;
+                }
+                routing.land[i][row(lane)] = self.map.land(self.seed, x, z) as i32;
+            }
+        }
+    }
+
+    /// Reads the land under the middle and both edges of the widest tread at every test off `radius` into
+    /// `routing.under`, returning the number of tests on `line`.
+    pub(super) fn sample_cut_lands_mode<const COUNT: bool>(
+        &mut self,
+        line: &Line,
+        road: &LinkRoad,
+        radius: [i64; 2],
+        routing: &mut Routing,
+    ) -> usize {
+        let tests = line.stages * TESTS as usize + 1;
+        // The land under the road's middle and both edges of the widest tread, off its two places' ground.
+        let half = self.map.roads.iter().map(|road| road.half_width).max().unwrap_or(0) * Q;
+        for j in 0..tests {
+            let t = j as i64 * 4096 / TESTS;
+            let on = t * line.len / road.whole();
+            routing.under[j] = UNHELD;
+            if on < radius[0] * Q || line.len - on < radius[1] * Q {
+                continue;
+            }
+            let (off, _) = road.offset(t);
+            let lands = [-half, 0, half].map(|side| {
+                let [x, z] = line.spot(on, off + side);
+                self.map.land(self.seed, x, z) as i32
+            });
+            if COUNT {
+                self.asked.counts.cut_lands += 3;
+            }
+            routing.under[j] = [lands.into_iter().fold(i32::MAX, i32::min), lands.into_iter().fold(i32::MIN, i32::max)];
+        }
+        tests
+    }
+
     /// The road of the link between the places of `ends`' squares, the lower first, or `None` where
     /// neither place asks for one or no kind holds its limits.
     pub(super) fn lay_mode<const COUNT: bool>(
@@ -279,15 +324,7 @@ impl Survey<'_> {
             (0, 0)
         };
 
-        for i in 0..=line.stages {
-            for lane in -line.most(i)..=line.most(i) {
-                let [x, z] = line.station(i, lane);
-                if COUNT {
-                    self.asked.counts.way_lands += 1;
-                }
-                routing.land[i][row(lane)] = self.map.land(self.seed, x, z) as i32;
-            }
-        }
+        self.sample_way_lands_mode::<COUNT>(&line, routing);
         let corner = self.square.map(|n| n * super::SQUARE);
         let narrow = |n: i64| i32::try_from(n).expect("a road of a square's list lies near it");
         let mut road = LinkRoad {
@@ -303,26 +340,7 @@ impl Survey<'_> {
         routing.way_mode::<COUNT>(&line, &costs, first, last, &mut road.side, &mut self.asked.counts);
 
         let radius = places.map(|place| content.level_radius(place.kind));
-        let tests = line.stages * TESTS as usize + 1;
-        // The land under the road's middle and both edges of the widest tread, off its two places' ground.
-        let half = self.map.roads.iter().map(|road| road.half_width).max().unwrap_or(0) * Q;
-        for j in 0..tests {
-            let t = j as i64 * 4096 / TESTS;
-            let on = t * line.len / road.whole();
-            routing.under[j] = UNHELD;
-            if on < radius[0] * Q || line.len - on < radius[1] * Q {
-                continue;
-            }
-            let (off, _) = road.offset(t);
-            let lands = [-half, 0, half].map(|side| {
-                let [x, z] = line.spot(on, off + side);
-                self.map.land(self.seed, x, z) as i32
-            });
-            if COUNT {
-                self.asked.counts.cut_lands += 3;
-            }
-            routing.under[j] = [lands.into_iter().fold(i32::MAX, i32::min), lands.into_iter().fold(i32::MIN, i32::max)];
-        }
+        let tests = self.sample_cut_lands_mode::<COUNT>(&line, &road, radius, routing);
 
         // From the kind asked for down to the first that holds its limits. Each goes through a hill before it
         // becomes a lesser road.

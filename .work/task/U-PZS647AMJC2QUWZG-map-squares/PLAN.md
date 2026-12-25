@@ -9,8 +9,8 @@ The order changes too: what is most likely to fail is a worst square's time, so 
 
 | Step | What it closes of the check |
 |---|---|
-| 0. Merge main | |
-| 0b. A count of every loop, and the worst batch over the generator's own calls, measured early on the reference machine | 1, 2 |
+| 0. Merge main (**Built**) | Merged `origin/main`, held all map content structs to named fields + test, rebuilt content; pinned hashes unchanged |
+| 0b. A count of every loop, and the worst batch over the generator's own calls, measured early on the reference machine (**Built**; reference-machine run next) | 1, 2: zero-cost `const COUNT: bool` 56-field `Counts` + mended `PROOFS.md` §1 (24 rows); `worst_batch` over real generator calls + `map_squares::worst_batch` bench + suite test |
 | 1a. Speedups that change nothing | 2 (its caps), 5 (or 80 slots a stage in place of 20) |
 | 1b. Tunnel limits | 3 (or 4,600 kept a link), 7, the 576 bytes of the room's scan |
 | 2. Bends and wider spacing | 8 (with lost and gained roads by pair), the cost's assertion |
@@ -24,9 +24,13 @@ It is worth knowing early because of what follows. If a batch at step 3's counts
 ## Steps
 The steps as the design had them. Where the section above says otherwise, it holds.
 
-0. **Merge `main` into `task/map-squares`** (do this first).
-   - Bring the branch up to `main` (four small overlapping files outside `core/src/world/map/`) so Steps 1a–4 build against current content/harness code without repeated conflict merges.
-   - Caps unchanged (`251 000` lands, `25` links, `1000 v / 4 bores`). Tests: `0 s` added (existing suite + CI green).
+0. **Merge `main` into `task/map-squares`** (**Built**).
+   - Merged `origin/main` (resolving `core/src/content/worldgen.rs` and `core/src/content/worldgen/validate.rs`), enforced named-field deserialization for every map content struct (`content::named::tests::every_struct_of_the_map_is_refused_as_a_list`), and rebuilt content (`scripts/content.sh`).
+   - Caps unchanged (`251 000` lands, `25` links, `1000 v / 4 bores`); all pinned hashes and `CASES[..3]` rows unchanged.
+
+0b. **Count every loop and build the worst batch over the generator's own calls** (**Built**; reference-machine run next).
+   - Audited `Builder::build` through `country`/`noise` into `PROOFS.md` §1 (24 rows), parameterized internal map functions on `const COUNT: bool` (`COUNT = false` in normal builds, zero runtime cost), expanded `Counts` to 56 fields separating `plots` and `lone_node_lands` (`lone_lands = plots + lone_node_lands`), and verified `build == build_uncounted` with zero allocations.
+   - Built `core/src/world/map/worst_batch.rs` and `server/tests/world/map_squares.rs::worst_batch` (`--ignored --exact map_squares::worst_batch`) driving the generator's own functions to Today's and Step 3's target tables on a lawful 8-country `blend = 1024` + active `start`-fade map with 3 tunnelled road kinds, cold `32 MiB` cache flush, real `mpsc` queue, concurrent 6-chunk/tick worker, one-land cost, and directly measured halving of the dearest five groups, plus `worst_batch_reaches_targets_and_matches_uncounted` in the suite.
 
 1a. **Certificates and bit-exact speedups (zero world change).**
    - **Prerequisite certificates first (before shrinking `NearLinks`):** keep the existing `PARTNERS` (16) and `MAX_LINK ≤ 3 764` assertions, add the exact 44-pair / 312-exclusion / weighted branch-and-bound test proving `MAX_NEAR_LINKS = 12` and round-nearest joint maxima (`676` stages, `5 420` tests, `19 248` way lanes), add the exact 8-gon `off_envelope` stage-mid culling test proving `S_cull ≤ 20` (`PROOFS.md` §4), and update `most_asked` (`[621, 388, 45, 22, 43]`, `survey.spot` pattern).
