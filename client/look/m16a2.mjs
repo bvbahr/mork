@@ -7,7 +7,7 @@
 //   y = 0   barrel bore centerline (+y = up)
 //   z = 0   upper receiver front face where delta ring seats (+z = muzzle, -z = buttstock)
 import {
-  STATIC, block, carry, finish, hull, moved, on1, pose, scale, seed, stance, stuff,
+  STATIC, block, carry, finish, hull, moved, on1, pose, scale, seed, stance, stuff, vertices,
 } from './modelling.mjs';
 import { ARMS, held, rightHand } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
@@ -56,36 +56,38 @@ export const M16A2_SPEC = {
     ],
   },
 
-  // A2 Birdcage Flash Suppressor (z = +474..+520 mm, 22.2 mm OD, 5 upper slots + closed solid bottom + 3D hollow bore).
+  // A2 Birdcage Flash Suppressor (z = +474..+520 mm, 22.2 mm OD, 5 truly open upper compensator slots into hollow bore + closed solid bottom).
   muzzle: {
     axisY: 0,
     sides: 10,
-    stations: [
+    // Rear solid body with recessed 5.56 barrel muzzle face & hollow bore opening at z = +491.2 mm.
+    rearStations: [
       { z: 474.0, r: 10.2, role: 'bevel' },
       { z: 475.5, r: 11.1 },                  // rear wrench-flat collar
       { z: 486.5, r: 11.1 },
       { z: 487.2, r: 9.7, role: 'bevel' },    // grenade-retaining groove
       { z: 490.0, r: 9.7, role: 'bevel' },
-      { z: 490.8, r: 11.1 },                  // slotted middle rear shoulder
-      { z: 491.6, r: 7.8, matKey: 'cavity', role: 'cavity' }, // recessed dark inner core behind slots
-      { z: 513.4, r: 7.8, matKey: 'cavity', role: 'cavity' },
-      { z: 514.2, r: 11.1 },                  // front crown ring
-      { z: 519.2, r: 11.1 },
-      { z: 520.0, r: 10.3, role: 'bevel' },   // muzzle crown chamfer -> exact OAL front datum (+520.0 mm)
+      { z: 491.2, r: 11.1 },                  // slotted middle rear shoulder (recessed muzzle face)
     ],
-    hollowBore: { rInner: 4.5, depth: 28.0, crownChamfer: 0.7 },
-    // 4 upper radial ribs + closed solid bottom arc -> 5 real 3D upper compensator slots, solid closed bottom.
+    hollowBore: { rInner: 4.5, depth: 16.0, crownChamfer: 0.5 },
+    // Annular front crown ring leaving a true open hollow expansion chamber behind it -> exact OAL front datum (+520.0 mm).
+    frontRingStations: [
+      { z: 513.8, r: 11.1, rInner: 7.6 },
+      { z: 519.2, r: 11.1, rInner: 7.6 },
+      { z: 520.0, r: 10.3, rInner: 7.6, role: 'bevel' },
+    ],
+    // 4 upper radial ribs + closed solid bottom arc -> 5 truly open upper compensator slots into hollow bore, solid bottom.
     ribs: {
-      z0: 490.4,
-      z1: 514.6,
+      z0: 490.8,
+      z1: 514.2,
       rInner: 7.6,
       rOuter: 11.15,
       thick: 2.5,
       anglesDeg: [36, 72, 108, 144],
     },
     closedBottom: {
-      z0: 490.4,
-      z1: 514.6,
+      z0: 490.8,
+      z1: 514.2,
       rInner: 7.6,
       rOuter: 11.15,
       a0Deg: 172,
@@ -253,42 +255,50 @@ export const M16A2_SPEC = {
     },
   },
 
-  // Fixed A2 Carry Handle with true see-through gripping tunnel, top sighting groove channel,
-  // A2 protective rear sight ears, peep flip-aperture at exact y = +66.0 mm, elevation drum & right windage knob.
+  // Fixed A2 Carry Handle with true see-through gripping tunnel, unobstructed y = +66.0 mm sighting trough,
+  // A2 protective rear sight ears, peep flip-aperture at exact y = +66.0 mm, exposed elevation drum & right windage knob.
   carryHandle: {
     frontRiser: {
       halfWidth: 9.6,
-      outlineZY: [[-6.0, 28.0], [-27.5, 28.0], [-32.5, 60.0], [-18.5, 60.0]],
+      outlineZY: [[-6.0, 28.0], [-27.5, 28.0], [-32.5, 58.0], [-18.5, 58.0]],
     },
+    // Bridge floor stays <= 59.5 mm across x = 0 (6.5 mm below the 66.0 mm optical sightline).
     bridgeCore: {
       halfWidth: 10.5,
-      outlineZY: [[-138.0, 57.5], [-18.0, 57.5], [-20.0, 66.5], [-145.0, 66.5]],
+      outlineZY: [[-144.0, 52.5], [-18.0, 52.5], [-20.0, 59.5], [-146.0, 59.5]],
     },
-    // Twin top rails flanking a true 3D 10mm-wide central sighting groove channel down the spine of the handle.
+    // Twin top rails flanking a true 3D 10mm-wide open central sighting trough down the spine of the handle.
     topGrooveRails: {
       xInner: 5.0,
       xOuter: 10.5,
-      outlineZY: [[-146.0, 65.5], [-19.5, 65.5], [-23.5, 73.5], [-144.0, 73.5]],
+      outlineZY: [[-146.0, 59.5], [-20.0, 59.5], [-23.5, 68.5], [-144.0, 68.5]],
     },
     rearTower: {
       halfWidth: 11.2,
-      outlineZY: [[-188.0, 28.0], [-128.0, 28.0], [-134.0, 62.0], [-182.0, 62.0]],
+      outlineZY: [[-188.0, 28.0], [-128.0, 28.0], [-134.0, 53.2], [-182.0, 53.2]],
     },
-    sightHousing: { x: [-12.2, 12.2], y: [54.0, 62.5], z: [-178.0, -144.0] },
+    // Open-sided A2 rear-sight housing recess exposing the circular elevation drum on both right (-x) and left (+x) sides.
+    sightHousing: {
+      frontWall: { x: [-12.2, 12.2], y: [52.5, 60.5], z: [-150.4, -144.0] },
+      rearWall: { x: [-12.2, 12.2], y: [52.5, 60.5], z: [-179.0, -175.6] },
+      topDeck: { x: [-12.2, 12.2], y: [60.5, 62.2], z: [-179.0, -144.0] },
+      centerStem: { x: [-6.0, 6.0], y: [52.5, 60.5], z: [-175.6, -150.4] },
+    },
     rearEars: {
       xInner: 7.8,
       xOuter: 12.2,
-      outlineZY: [[-178.0, 61.0], [-144.0, 61.0], [-148.0, 77.5], [-174.0, 77.5]],
+      outlineZY: [[-179.0, 62.2], [-144.0, 62.2], [-148.0, 77.5], [-174.0, 77.5]],
     },
     // Rear A2 peep flip-aperture centered at exact y = +66.0 mm, z = -163.0 mm (matches front post y = +66.0 mm).
     aperture: {
       z0: -165.0, z1: -161.0,
       axisY: 66.0,
       rOuter: 4.5, rInner: 2.0, sides: 8,
-      base: { x: [-7.4, 7.4], y: [60.2, 62.6], z: [-168.0, -158.0] },
-      foldedLeaf: { x: [-4.0, 4.0], y: [62.0, 63.8], z: [-160.0, -153.5] },
+      base: { x: [-7.4, 7.4], y: [61.2, 62.6], z: [-168.0, -158.0] },
+      foldedLeaf: { x: [-4.0, 4.0], y: [62.0, 63.4], z: [-160.0, -153.5] },
     },
-    elevationDrum: { z: -163.0, y0: 54.5, y1: 60.5, r: 9.2, sides: 8, bevel: 0 },
+    // Exposed circular A2 elevation drum wheel clearly visible on both flanks directly under the rear sight ears.
+    elevationDrum: { z: -163.0, y0: 53.4, y1: 60.3, r: 12.4, sides: 10, bevel: 0.4 },
     windageKnob: {
       z: -163.0, y: 64.5,
       shaft: { x0: -15.5, x1: -11.5, r: 3.1, sides: 6 },
@@ -492,27 +502,92 @@ function loftX(gun, x0, ring0ZY, x1, ring1ZY, mat, partName) {
   gun.emitSolid(faces, mat, { partName, refCenter: [0.5 * (lo + hi), 0.5 * (c0[1] + c1[1]), 0.5 * (c0[2] + c1[2])] });
 }
 
+/** Exact unit-circle polygon extents (+y and -y boundary distances at x = 0, and max |x|) matching gunsmith.lathe(). */
+function polygonExtents(sides, angleOffset) {
+  const off = angleOffset ?? (sides % 4 === 0 ? 0.5 : 0);
+  const verts = Array.from({ length: sides }, (_, k) => {
+    const a = ((k + off) / sides) * 2 * Math.PI;
+    return [Math.cos(a), Math.sin(a)];
+  });
+  let maxX = 0;
+  const yCross = [];
+  for (let i = 0; i < sides; i++) {
+    const [x0, y0] = verts[i];
+    const [x1, y1] = verts[(i + 1) % sides];
+    if (Math.abs(x0) > maxX) maxX = Math.abs(x0);
+    if (Math.abs(x0) < 1e-12) {
+      yCross.push(y0);
+    } else if ((x0 > 0 && x1 < 0) || (x0 < 0 && x1 > 0)) {
+      const t = -x0 / (x1 - x0);
+      yCross.push(y0 + t * (y1 - y0));
+    }
+  }
+  return { topY: Math.max(...yCross), botY: -Math.min(...yCross), maxX };
+}
+
 /** Exact radius of the tapered A2 handguard at longitudinal coordinate z. */
 function handguardRadiusAt(hg, z) {
   const t = Math.min(Math.max((z - hg.zRibStart) / (hg.zRibEnd - hg.zRibStart), 0), 1);
   return hg.rRear + (hg.rFront - hg.rRear) * t;
 }
 
+/** Exact longitudinal bounds [zMin, zMax] and midpoint derived directly from spec stock & muzzle stations. */
+function rifleZBounds(spec) {
+  let zMin = Infinity;
+  for (const s of [...spec.stock.buttplateStations, ...spec.stock.bodyStations]) {
+    zMin = Math.min(zMin, s.z, s.z + (s.zBotShift ?? 0));
+  }
+  if (spec.stock.trapdoor?.z) zMin = Math.min(zMin, spec.stock.trapdoor.z[0]);
+  let zMax = -Infinity;
+  const mzStations = [
+    ...(spec.muzzle.rearStations ?? []),
+    ...(spec.muzzle.frontRingStations ?? []),
+    ...(spec.muzzle.stations ?? []),
+  ];
+  for (const s of mzStations) zMax = Math.max(zMax, s.z);
+  return { zMin, zMax, zMid: 0.5 * (zMin + zMax) };
+}
+
 /** Exact underside y coordinate of the A2 buttstock belly at longitudinal coordinate z (for flush bench/cradle pegs). */
 function stockBellyYAt(spec, z) {
   const pts = spec.stock.bodyStations.map((s) => [s.z + (s.zBotShift ?? 0), s.yBot]);
+  if (z <= pts[0][0]) return pts[0][1];
   for (let i = 0; i + 1 < pts.length; i++) {
     const [z0, y0] = pts[i], [z1, y1] = pts[i + 1];
     if (z >= z0 && z <= z1) return y0 + ((z - z0) / (z1 - z0)) * (y1 - y0);
   }
-  return pts[0][1];
+  return pts.at(-1)[1];
 }
 
-/** Exact underside y coordinate of the A2 handguard bottom vent rail at z (for flush bench/cradle pegs). */
+/** Maximum half-width (mm) of the sculpted buttstock cross-section interpolated at longitudinal coordinate z. */
+function stockHalfWidthAt(spec, z) {
+  const stationHalfW = (s) => Math.max(
+    s.topW,
+    s.upperW ?? (s.midW * 0.94),
+    s.lowerW ?? (s.midW * 0.97),
+    s.botW * (s.bellyFrac ?? 0.58),
+  );
+  const pts = spec.stock.bodyStations.map((s) => [s.z + (s.zBotShift ?? 0) * 0.5, stationHalfW(s)]);
+  if (z <= pts[0][0]) return pts[0][1];
+  for (let i = 0; i + 1 < pts.length; i++) {
+    const [z0, w0] = pts[i], [z1, w1] = pts[i + 1];
+    if (z >= z0 && z <= z1) return w0 + ((z - z0) / (z1 - z0)) * (w1 - w0);
+  }
+  return pts.at(-1)[1];
+}
+
+/** Exact underside y coordinate of the A2 handguard bottom vent rail at z (respecting hg.axisY, sides & angleOffset). */
 function handguardUndersideYAt(spec, z) {
   const hg = spec.handguard;
-  const flatFactor = Math.cos(Math.PI / hg.sides);
-  return -(handguardRadiusAt(hg, z) * flatFactor + hg.ventRail.protrude);
+  const { botY } = polygonExtents(hg.sides, hg.angleOffset);
+  return (hg.axisY ?? 0) - (handguardRadiusAt(hg, z) * botY + hg.ventRail.protrude);
+}
+
+/** Maximum half-width (mm) of the handguard cross-section at z (respecting sides & angleOffset). */
+function handguardHalfWidthAt(spec, z) {
+  const hg = spec.handguard;
+  const { maxX } = polygonExtents(hg.sides, hg.angleOffset);
+  return handguardRadiusAt(hg, z) * maxX;
 }
 
 /** Builds any M16A2 blueprint spec into modelling.mjs facets and returns gunsmith telemetry. */
@@ -538,28 +613,42 @@ export function buildM16A2({ scale: gunScale = 1.0, spec = M16A2_SPEC, bone = ST
     });
   });
 
-  // 2. A2 Birdcage Flash Suppressor (5 upper open slots + closed solid bottom compensator + true 3D hollow bore).
+  // 2. A2 Birdcage Flash Suppressor (5 truly open upper compensator slots into hollow bore + closed solid bottom).
   gun.part('muzzle', () => {
     const mz = spec.muzzle;
-    const stations = mz.stations.map((s) => (s.matKey ? { ...s, mat: matByKey[s.matKey] } : s));
-    gun.lathe(stations, parkerized, {
-      axisY: mz.axisY,
-      sides: mz.sides,
-      hollowBore: { ...mz.hollowBore, boreMat: cavity, faceMat: parkerized },
-    });
+    const axisY = mz.axisY ?? 0;
+    const mapMat = (s) => (s.matKey ? { ...s, mat: matByKey[s.matKey] } : s);
+    if (mz.rearStations && mz.frontRingStations) {
+      gun.lathe(mz.rearStations.map(mapMat), parkerized, {
+        axisY,
+        sides: mz.sides,
+        hollowBore: { ...mz.hollowBore, boreMat: cavity, faceMat: parkerized },
+      });
+      gun.lathe(mz.frontRingStations.map(mapMat), parkerized, {
+        axisY,
+        sides: mz.sides,
+        endMat: parkerized,
+      });
+    } else {
+      gun.lathe(mz.stations.map(mapMat), parkerized, {
+        axisY,
+        sides: mz.sides,
+        hollowBore: { ...mz.hollowBore, boreMat: cavity, faceMat: parkerized },
+      });
+    }
     const r = mz.ribs;
     const zMid = 0.5 * (r.z0 + r.z1);
     for (const deg of r.anglesDeg) {
       gun.boxMm(
         [r.rInner, r.rOuter],
-        [-r.thick * 0.5, r.thick * 0.5],
+        [axisY - r.thick * 0.5, axisY + r.thick * 0.5],
         [r.z0, r.z1],
         0,
         parkerized,
-        { rot: [0, 0, deg], pivot: [0, mz.axisY, zMid] },
+        { rot: [0, 0, deg], pivot: [0, axisY, zMid] },
       );
     }
-    arcShell(gun, { ...mz.closedBottom, axisY: mz.axisY }, parkerized, 'muzzle');
+    arcShell(gun, { ...mz.closedBottom, axisY }, parkerized, 'muzzle');
   });
 
   // 3. Tapered Delta Ring, Round Ribbed Polymer Handguard with 3D Vents, & Stamped Steel Front Cap.
@@ -598,13 +687,15 @@ export function buildM16A2({ scale: gunScale = 1.0, spec = M16A2_SPEC, bone = ST
 
     // Top & bottom raised polymer vent rails framing true 3D dark recessed heat-vent slots along the clamshell seam.
     const vr = hg.ventRail;
-    const flatFactor = Math.cos(Math.PI / hg.sides);
-    const yFlat = (z) => handguardRadiusAt(hg, z) * flatFactor;
+    const axisY = hg.axisY ?? 0;
+    const { topY, botY } = polygonExtents(hg.sides, hg.angleOffset);
     for (const sY of [1, -1]) {
-      const yOuter0 = sY * (yFlat(vr.zStart) + vr.protrude);
-      const yOuter1 = sY * (yFlat(vr.zEnd) + vr.protrude);
-      const yInner0 = sY * (yFlat(vr.zStart) - vr.embed);
-      const yInner1 = sY * (yFlat(vr.zEnd) - vr.embed);
+      const extent = sY > 0 ? topY : botY;
+      const ySurf = (z) => axisY + sY * (handguardRadiusAt(hg, z) * extent);
+      const yOuter0 = ySurf(vr.zStart) + sY * vr.protrude;
+      const yOuter1 = ySurf(vr.zEnd) + sY * vr.protrude;
+      const yInner0 = ySurf(vr.zStart) - sY * vr.embed;
+      const yInner1 = ySurf(vr.zEnd) - sY * vr.embed;
       const railOutline = [[vr.zStart, yInner0], [vr.zEnd, yInner1], [vr.zEnd, yOuter1], [vr.zStart, yOuter0]];
       for (const sX of [-1, 1]) {
         const x0 = sX > 0 ? vr.halfInnerX : -vr.halfOuterX;
@@ -612,8 +703,8 @@ export function buildM16A2({ scale: gunScale = 1.0, spec = M16A2_SPEC, bone = ST
         gun.prismX(railOutline, x0, x1, polymer, { bevel: 0 });
       }
       // Dark recessed vent channel floor seated slightly below the polymer rail crest.
-      const yCav0 = sY * (yFlat(vr.zStart) + vr.protrude * 0.25);
-      const yCav1 = sY * (yFlat(vr.zEnd) + vr.protrude * 0.25);
+      const yCav0 = ySurf(vr.zStart) + sY * vr.protrude * 0.25;
+      const yCav1 = ySurf(vr.zEnd) + sY * vr.protrude * 0.25;
       gun.prismX(
         [[vr.zStart + 2, yInner0], [vr.zEnd - 2, yInner1], [vr.zEnd - 2, yCav1], [vr.zStart + 2, yCav0]],
         -vr.halfInnerX - 0.3,
@@ -628,8 +719,8 @@ export function buildM16A2({ scale: gunScale = 1.0, spec = M16A2_SPEC, bone = ST
         const zc = vr.zStart + (span - vr.crossBarLen) * (i / (barCount - 1)) + vr.crossBarLen * 0.5;
         const za = zc - vr.crossBarLen * 0.5;
         const zb = zc + vr.crossBarLen * 0.5;
-        const yMin = sY > 0 ? yFlat(zc) - vr.embed * 0.6 : -(yFlat(zc) + vr.protrude);
-        const yMax = sY > 0 ? yFlat(zc) + vr.protrude : -(yFlat(zc) - vr.embed * 0.6);
+        const yMin = sY > 0 ? ySurf(zc) - vr.embed * 0.6 : ySurf(zc) - vr.protrude;
+        const yMax = sY > 0 ? ySurf(zc) + vr.protrude : ySurf(zc) + vr.embed * 0.6;
         gun.boxMm([-vr.halfInnerX - 0.4, vr.halfInnerX + 0.4], [yMin, yMax], [za, zb], 0, polymer);
       }
     }
@@ -755,7 +846,15 @@ export function buildM16A2({ scale: gunScale = 1.0, spec = M16A2_SPEC, bone = ST
       gun.prismX(ch.topGrooveRails.outlineZY, x0, x1, receiver, { bevel: 0 });
     }
     gun.prismX(ch.rearTower.outlineZY, -ch.rearTower.halfWidth, ch.rearTower.halfWidth, receiver, { bevel: 0 });
-    gun.boxMm(ch.sightHousing.x, ch.sightHousing.y, ch.sightHousing.z, 0, receiver);
+    const sh = ch.sightHousing;
+    if (sh.frontWall) {
+      gun.boxMm(sh.frontWall.x, sh.frontWall.y, sh.frontWall.z, 0, receiver);
+      gun.boxMm(sh.rearWall.x, sh.rearWall.y, sh.rearWall.z, 0, receiver);
+      gun.boxMm(sh.topDeck.x, sh.topDeck.y, sh.topDeck.z, 0, receiver);
+      gun.boxMm(sh.centerStem.x, sh.centerStem.y, sh.centerStem.z, 0, receiver);
+    } else {
+      gun.boxMm(sh.x, sh.y, sh.z, 0, receiver);
+    }
     for (const s of [-1, 1]) {
       const x0 = s > 0 ? ch.rearEars.xInner : -ch.rearEars.xOuter;
       const x1 = s > 0 ? ch.rearEars.xOuter : -ch.rearEars.xInner;
@@ -900,14 +999,21 @@ export function buildM16A2({ scale: gunScale = 1.0, spec = M16A2_SPEC, bone = ST
 /** Creates an arms.mjs-compatible hold for any M16A2 spec without mutating ARMS permanently. */
 export function holdM16A2(opts, gunScale = 1.0, spec = M16A2_SPEC) {
   const build = () => buildM16A2({ scale: gunScale, spec });
+  const hadPrev = Object.prototype.hasOwnProperty.call(ARMS, '_m16a2');
+  const prev = ARMS._m16a2;
   ARMS._m16a2 = {
     build,
     second: scale(spec.leftHandLocalM, gunScale),
     lean: spec.gripLeanDeg,
   };
-  const grip = rightHand('_m16a2', opts.fist);
-  const { rows } = held('_m16a2', opts);
-  delete ARMS._m16a2;
+  let grip, rows;
+  try {
+    grip = rightHand('_m16a2', opts.fist);
+    ({ rows } = held('_m16a2', opts));
+  } finally {
+    if (hadPrev) ARMS._m16a2 = prev;
+    else delete ARMS._m16a2;
+  }
   return { rows, hold: () => carry(build, on1('hand_r'), grip.by, grip.turn) };
 }
 
@@ -966,9 +1072,9 @@ function m16a2PegCoords(spec, gunScale = 1.0, zRear = -355, zFront = 185) {
   ];
 }
 
-/** 3-row timber gunsmith display wall (1.0x life scale):
+/** 3-row timber gunsmith display wall (parameterized by spec & gunScale):
     Row 1 (Top) M16A2 Right (-x), Row 2 (Mid) M16A2 Left (+x), Row 3 (Bot) Old arms.mjs Service Rifle normalized to 1.0x. */
-export function m16a2Bench() {
+export function m16a2Bench({ spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
   seed('m16a2-bench');
   const plank = stuff(0x909082, { shift: 0.08, dirt: 0x7c7666, soiled: (at) => (at[1] < 0.72 ? 0.65 : 0) });
   const post = stuff(0x5a4938, { shift: 0.12 });
@@ -985,10 +1091,9 @@ export function m16a2Bench() {
   hull(block([0, 0.56, 0.18], [0.98, 0.032, 0.24]), STATIC, benchTop);
   for (const x of [-0.80, 0.80]) for (const z of [0.02, 0.34]) hull(block([x, 0.27, z], [0.04, 0.28, 0.04]), STATIC, post);
 
-  const gunScale = 1.0;
-  const m16Pegs = m16a2PegCoords(M16A2_SPEC, gunScale, -355, 185);
-  // Horizontal centering: OAL spans z = -486.5..+520.0 (mid +16.75 mm), derived dynamically from gripOriginMm[2].
-  const cx = (16.75 - M16A2_SPEC.gripOriginMm[2]) * 0.001 * gunScale;
+  const m16Pegs = m16a2PegCoords(spec, gunScale, -355, 185);
+  const { zMid } = rifleZBounds(spec);
+  const cx = (zMid - spec.gripOriginMm[2]) * 0.001 * gunScale;
   // Old service rifle normalized to 1.0x (arms.mjs ARMS scales firearms by 1.15x).
   const oldPegs = [[-0.075, 0.0268], [0.300, 0.0245]];
 
@@ -1000,9 +1105,9 @@ export function m16a2Bench() {
   };
 
   // Row 1 (Top): M16A2 Right (-x) side facing viewer (+z)
-  hang(() => buildM16A2({ scale: gunScale, spec: M16A2_SPEC }), -cx, 1.88, 1, m16Pegs);
+  hang(() => buildM16A2({ scale: gunScale, spec }), -cx, 1.88, 1, m16Pegs);
   // Row 2 (Middle): M16A2 Left (+x) side facing viewer (+z)
-  hang(() => buildM16A2({ scale: gunScale, spec: M16A2_SPEC }), cx, 1.40, -1, m16Pegs);
+  hang(() => buildM16A2({ scale: gunScale, spec }), cx, 1.40, -1, m16Pegs);
   // Row 3 (Bottom): Old arms.mjs service rifle normalized to 1.0x, right side facing viewer (+z)
   seed('service rifle');
   hang(() => carry(ARMS['service rifle'].build, STATIC, [0, 0, 0], [0, 0, 0], 1 / 1.15), -0.183, 0.90, 1, oldPegs);
@@ -1010,26 +1115,27 @@ export function m16a2Bench() {
   return finish({ height: -0.01, reach: 0.16 });
 }
 
-/** Minimal unobstructed 360-deg wooden gunsmith cradle holding one standalone 1:1 M16A2 at bore height ~1.30 m. */
-export function m16a2DisplayStand() {
+/** Minimal unobstructed 360-deg wooden gunsmith cradle holding any M16A2 spec at bore height `boreY`. */
+export function m16a2DisplayStand({ spec = M16A2_SPEC, gunScale = 1.0, boreY = 1.30 } = {}) {
   seed('m16a2-display-stand');
   const timber = stuff(0x6c563f, { shift: 0.10 });
   const darkWood = stuff(0x4a3b2c, { shift: 0.08 });
 
-  const gunScale = 1.0;
-  const [, gy0, gz0] = M16A2_SPEC.gripOriginMm;
-  // Place barrel bore centerline (y_gun = 0) at exact y = 1.30 m, centered horizontally at x = 0.
-  const boreY = 1.30;
-  const gx = -((16.75 - gz0) * 0.001 * gunScale);
+  const [, gy0, gz0] = spec.gripOriginMm;
+  const { zMid } = rifleZBounds(spec);
+  // Place barrel bore centerline (y_gun = 0) at exact y = boreY, centered horizontally at x = 0.
+  const gx = -((zMid - gz0) * 0.001 * gunScale);
   const gy = boreY + gy0 * 0.001 * gunScale;
 
-  carry(() => buildM16A2({ scale: gunScale, spec: M16A2_SPEC }), STATIC, [gx, gy, 0], [0, 90, 0]);
+  carry(() => buildM16A2({ scale: gunScale, spec }), STATIC, [gx, gy, 0], [0, 90, 0]);
 
   const zRear = -355, zFront = 225;
   const xRear = gx + (zRear - gz0) * 0.001 * gunScale;
   const xFront = gx + (zFront - gz0) * 0.001 * gunScale;
-  const yRear = boreY + stockBellyYAt(M16A2_SPEC, zRear) * 0.001 * gunScale;
-  const yFront = boreY + handguardUndersideYAt(M16A2_SPEC, zFront) * 0.001 * gunScale;
+  const yRear = boreY + stockBellyYAt(spec, zRear) * 0.001 * gunScale;
+  const yFront = boreY + handguardUndersideYAt(spec, zFront) * 0.001 * gunScale;
+  const rearCheekHalfZ = (stockHalfWidthAt(spec, zRear) + 2.5) * 0.001 * gunScale;
+  const frontCheekHalfZ = (handguardHalfWidthAt(spec, zFront) + 2.5) * 0.001 * gunScale;
 
   // Compact workshop floor base: longitudinal rail + two cross-feet (no backboard anywhere!).
   const baseMid = 0.5 * (xRear + xFront);
@@ -1039,8 +1145,8 @@ export function m16a2DisplayStand() {
     hull(block([fx, 0.020, 0], [0.032, 0.020, 0.18]), STATIC, darkWood);
   }
 
-  // Slender vertical cradle posts rising flush to the stock belly & handguard underside with small side cheeks.
-  for (const [px, py, cheekHalfZ] of [[xRear, yRear, 0.022], [xFront, yFront, 0.028]]) {
+  // Slender vertical cradle posts rising flush to the stock belly & handguard underside with spec-derived side cheeks.
+  for (const [px, py, cheekHalfZ] of [[xRear, yRear, rearCheekHalfZ], [xFront, yFront, frontCheekHalfZ]]) {
     const postH = py - 0.040;
     hull(block([px, 0.040 + postH * 0.5, 0], [0.014, postH * 0.5, 0.014]), STATIC, timber);
     hull(block([px, py - 0.008, 0], [0.018, 0.008, cheekHalfZ]), STATIC, darkWood);
@@ -1052,7 +1158,95 @@ export function m16a2DisplayStand() {
   return finish({ height: -0.01, reach: 0.14, dark: 0.48 });
 }
 
-function logM16A2Telemetry(tag, spec, gun, mesh) {
+/** Clips a 3D polygon against a half-space fn(p) >= 0 (Sutherland-Hodgman) to measure exact triangle height inside a sight corridor. */
+function clipPolyHalfSpace(poly, fn) {
+  if (poly.length === 0) return [];
+  const out = [];
+  for (let i = 0; i < poly.length; i++) {
+    const a = poly[i], b = poly[(i + 1) % poly.length];
+    const da = fn(a), db = fn(b);
+    if (da >= 0) out.push(a);
+    if ((da >= 0) !== (db >= 0)) {
+      const t = da / (da - db);
+      out.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1]), a[2] + t * (b[2] - a[2])]);
+    }
+  }
+  return out;
+}
+
+/** Scans the finished mesh for optical sightline ray hits & sight-corridor obstructions between rear peep and front post. */
+export function auditM16A2Sightline(spec, mesh, gunScale = 1.0) {
+  const [gx0, gy0, gz0] = spec.gripOriginMm;
+  const invScale = 1000 / gunScale;
+  const rearApY = spec.carryHandle.aperture.axisY;
+  const rearApZ = 0.5 * (spec.carryHandle.aperture.z0 + spec.carryHandle.aperture.z1);
+  const frontPostZ = 0.5 * (spec.frontSight.post.z[0] + spec.frontSight.post.z[1]);
+  const zStart = Math.max(rearApZ + 2.0, spec.carryHandle.aperture.z1 + 0.1);
+  const zEnd = Math.min(frontPostZ - 1.5, spec.frontSight.post.z[0] - 0.1);
+  const corridorHalfX = 1.5;
+  const minClearY = rearApY - 2.0;
+
+  let rayHits = 0;
+  let corridorHits = 0;
+  let channelMaxY = -Infinity;
+  const toMm = (idx) => {
+    const o = idx * 14;
+    return [vertices[o] * invScale + gx0, vertices[o + 1] * invScale + gy0, vertices[o + 2] * invScale + gz0];
+  };
+
+  for (let i = mesh.first; i < mesh.first + mesh.count; i += 3) {
+    const a = toMm(i), b = toMm(i + 1), c = toMm(i + 2);
+    const minZ = Math.min(a[2], b[2], c[2]), maxZ = Math.max(a[2], b[2], c[2]);
+    if (maxZ < zStart || minZ > zEnd) continue;
+    const minX = Math.min(a[0], b[0], c[0]), maxX = Math.max(a[0], b[0], c[0]);
+    if (maxX < -corridorHalfX || minX > corridorHalfX) continue;
+
+    // 1. Exact Moller-Trumbore ray-triangle test along optical ray (0, rearApY, zStart) -> +z to zEnd.
+    const e1 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    const e2 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    // D = [0, 0, 1] => h = D x e2 = [-e2y, e2x, 0]
+    const hx = -e2[1], hy = e2[0];
+    const det = e1[0] * hx + e1[1] * hy;
+    if (Math.abs(det) > 1e-8) {
+      const sx = -a[0], sy = rearApY - a[1], sz = zStart - a[2];
+      const u = (sx * hx + sy * hy) / det;
+      if (u >= -1e-6 && u <= 1 + 1e-6) {
+        const qx = sy * e1[2] - sz * e1[1];
+        const qy = sz * e1[0] - sx * e1[2];
+        const qz = sx * e1[1] - sy * e1[0];
+        const v = qz / det;
+        if (v >= -1e-6 && u + v <= 1 + 1e-6) {
+          const t = (e2[0] * qx + e2[1] * qy + e2[2] * qz) / det;
+          if (t >= 0 && t <= (zEnd - zStart)) rayHits++;
+        }
+      }
+    }
+
+    // 2. Exact corridor intersection in (|x| <= 1.5 mm, zStart <= z <= zEnd).
+    let poly = [a, b, c];
+    poly = clipPolyHalfSpace(poly, (p) => p[0] + corridorHalfX);
+    poly = clipPolyHalfSpace(poly, (p) => corridorHalfX - p[0]);
+    poly = clipPolyHalfSpace(poly, (p) => p[2] - zStart);
+    poly = clipPolyHalfSpace(poly, (p) => zEnd - p[2]);
+    if (poly.length > 0) {
+      let triMaxY = -Infinity;
+      for (const p of poly) if (p[1] > triMaxY) triMaxY = p[1];
+      if (triMaxY > channelMaxY) channelMaxY = triMaxY;
+      if (triMaxY >= minClearY) corridorHits++;
+    }
+  }
+
+  return {
+    rayHits,
+    corridorHits,
+    channelMaxY,
+    clearanceMm: rearApY - channelMaxY,
+    zStart,
+    zEnd,
+  };
+}
+
+function logM16A2Telemetry(tag, spec, gun, mesh, gunScale = 1.0) {
   const st = gun.stats();
   if (st.overall.defectSolids.length > 0) {
     console.warn(`WARNING (${tag}): invalid solids:`, JSON.stringify(st.overall.defectSolids));
@@ -1064,6 +1258,7 @@ function logM16A2Telemetry(tag, spec, gun, mesh) {
   const sightRadius = frontPostZ - rearApZ;
   const pinSpacing = spec.controls.pins.frontPivot.z - spec.controls.pins.rearTakedown.z;
   const lop = spec.triggerGroup.triggerContactZ - spec.stock.buttplateCenterZ;
+  const sc = auditM16A2Sightline(spec, mesh, gunScale);
 
   console.log(
     `${tag} blueprint (mm): OAL=${st.overall.length.toFixed(1)} ` +
@@ -1076,8 +1271,15 @@ function logM16A2Telemetry(tag, spec, gun, mesh) {
   );
   console.log(
     `${tag} checks (mm): sightHeight(front=${frontPostY.toFixed(1)}, rear=${rearApY.toFixed(1)}, delta=${Math.abs(frontPostY - rearApY).toFixed(2)}) ` +
-    `sightRadius=${sightRadius.toFixed(1)} pinSpacing=${pinSpacing.toFixed(1)} LOP=${lop.toFixed(1)}`,
+    `sightRadius=${sightRadius.toFixed(1)} pinSpacing=${pinSpacing.toFixed(1)} LOP=${lop.toFixed(1)} ` +
+    `sightClearance(rayHits=${sc.rayHits}, corridorHits=${sc.corridorHits}, channelMaxY=${sc.channelMaxY.toFixed(1)}, clearanceMm=${sc.clearanceMm.toFixed(2)})`,
   );
+  if (sc.rayHits > 0 || sc.corridorHits > 0) {
+    throw new Error(
+      `${tag}: sightline obstructed between z=${sc.zStart.toFixed(1)}..${sc.zEnd.toFixed(1)} mm ` +
+      `(rayHits=${sc.rayHits}, corridorHits=${sc.corridorHits}, channelMaxY=${sc.channelMaxY.toFixed(1)} mm)`,
+    );
+  }
   for (const [pName, p] of Object.entries(st.parts)) {
     console.log(
       `  part ${pName.padEnd(16)} tris=${String(p.triangles).padStart(4)} ` +
