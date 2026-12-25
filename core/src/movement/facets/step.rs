@@ -407,12 +407,13 @@ impl<'a, W: Watch> Walker<'a, W> {
         self.why = was;
         self.back(at);
         // The look is the turned fall's answer and not one near it, which every run with assertions holds it to.
-        debug_assert_eq!(
-            borne,
-            Walker::new(self.cells, &mut (), at.body).slides_little(),
-            "the look and the turned fall differ at {:?}",
-            at.body
-        );
+        #[cfg(debug_assertions)]
+        {
+            let counted = self.cells.sweeps.get();
+            let fall = Walker::new(self.cells, &mut (), at.body).slides_little();
+            self.cells.sweeps.set(counted);
+            assert_eq!(borne, fall, "the look and the turned fall differ at {:?}", at.body);
+        }
         self.asked = Some((self.body.low, borne));
         borne
     }
@@ -807,6 +808,7 @@ pub fn step(
     watch: &mut impl Watch,
 ) -> ActorState {
     debug_assert_eq!(cells.limit, reach.limit);
+    cells.sweeps.set(0);
     let aim = Aim::of(reach, state, input);
     if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
         return stays(state, input);
@@ -826,6 +828,7 @@ pub fn jump_clears(
     watch: &mut impl Watch,
 ) -> bool {
     debug_assert_eq!(cells.limit, reach.limit);
+    cells.sweeps.set(0);
     if !may_jump(reach, state, input) {
         return false;
     }
@@ -851,6 +854,7 @@ pub fn step_jumping(
     watch: &mut impl Watch,
 ) -> ActorState {
     debug_assert_eq!(cells.limit, reach.limit);
+    cells.sweeps.set(0);
     if input.jump || !may_jump(reach, state, input) {
         return step(cells, reach, state, input, ground, watch);
     }
@@ -919,6 +923,7 @@ fn stays(state: &ActorState, input: MoveInput) -> ActorState {
 /// Whether something bears an actor of `reach`'s kind at `position`, as the step would find it, so that one placed
 /// there stands: the question a mob's promotion asks.
 pub fn rests_on(cells: &mut Cells, reach: &Reach, position: &MorkPosition, ground: &impl Ground) -> bool {
+    cells.sweeps.set(0);
     let habitus = &reach.habitus;
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
     gather(cells, ground, position.chunk, Reach::looked(&body)) && Walker::new(cells, &mut (), body).borne()

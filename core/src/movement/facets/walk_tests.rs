@@ -1043,3 +1043,66 @@ fn roaming_bodies_stay_clear_of_the_ground_and_none_sticks_on_untouched_ground()
         }
     }
 }
+
+/// The step's own sweep counter agrees with what a watch counts on every tick, looks included.
+#[test]
+fn the_step_counter_agrees_with_the_watch() {
+    #[derive(Default)]
+    struct Seen {
+        sweeps: u32,
+        looks: u32,
+    }
+    impl Watch for Seen {
+        fn swept(&mut self, _: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+            self.sweeps += 1;
+        }
+        fn looked(&mut self) {
+            self.looks += 1;
+        }
+    }
+    let mut r = Rng(seed(31));
+    let mut total_looks = 0;
+    for patch in [ROUGH, CALM] {
+        for strewn in [false, true] {
+            let ground = patch.store(strewn);
+            let [x, y, z] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
+            for (hunts, habitus) in [(false, player()), (true, kind("zombie_1"))] {
+                let reach = Reach::of(&habitus, 30, LIMIT);
+                let mut cells = Cells::new(LIMIT);
+                let mut started = 0;
+                while started < 2 * scale() {
+                    let from = [
+                        x + 8.0 + r.to(160) as f32 / 10.0,
+                        y + patch.height as f32 * VOXEL_METRES,
+                        z + 8.0 + r.to(160) as f32 / 10.0,
+                    ];
+                    let mut state = ActorState { position: position(from), ..ActorState::default() };
+                    if overlaps(&mut cells, &habitus, &state.position, &ground) {
+                        continue;
+                    }
+                    started += 1;
+                    let yaw = r.to(65_536) as u16;
+                    for _ in 0..60 {
+                        let mut seen = Seen::default();
+                        let input = ahead(yaw);
+                        state = if hunts {
+                            step_jumping(&mut cells, &reach, &state, input, &ground, &mut seen)
+                        } else {
+                            step(&mut cells, &reach, &state, input, &ground, &mut seen)
+                        };
+                        assert_eq!(
+                            cells.sweeps(),
+                            seen.sweeps,
+                            "counter ({}) != watch ({}) on {} strewn {strewn}",
+                            cells.sweeps(),
+                            seen.sweeps,
+                            patch.name
+                        );
+                        total_looks += seen.looks;
+                    }
+                }
+            }
+        }
+    }
+    assert!(total_looks > 0, "expected looks to be exercised");
+}

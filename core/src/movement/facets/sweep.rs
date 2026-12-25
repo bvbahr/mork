@@ -109,6 +109,7 @@ impl Cells {
     /// One that reaches past what may be read is told as filled.
     #[must_use]
     pub(super) fn filled(&self, regions: &[Aabb; 3]) -> u32 {
+        self.sweeps.set(self.sweeps.get().saturating_add(1));
         let around = Aabb {
             low: std::array::from_fn(|i| regions.iter().map(|r| r.low[i]).min().unwrap_or(0)),
             high: std::array::from_fn(|i| regions.iter().map(|r| r.high[i]).max().unwrap_or(0)),
@@ -153,6 +154,7 @@ impl Cells {
         if want == 0 {
             return Sweep { moved: 0, met: None };
         }
+        self.sweeps.set(self.sweeps.get().saturating_add(1));
         // How far the box gets before what it enters may not be read.
         let within = self.within;
         let face = if up { body.high[a] } else { body.low[a] };

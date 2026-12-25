@@ -4023,6 +4023,8 @@ mod facet_step {
     /// The sweeps of a turn by what they were for, and the raised moves.
     #[derive(Clone, Copy, Default)]
     struct Count {
+        /// The step's own counter, summed over the turn or replay.
+        counted: u32,
         /// The last is today's stand-in.
         sweeps: [u32; FOR.len()],
         /// What the leaner stand-in sweeps in its place.
@@ -4232,11 +4234,15 @@ mod facet_step {
             } else {
                 step(&mut cells, &self.reach, state, input, &place.store, count)
             };
+            let swept = cells.sweeps();
+            let watched = count.sweeps.iter().sum::<u32>() - before;
+            assert_eq!(swept, watched, "{}: counter ({swept}) and watch ({watched}) differ from {state:?}", place.name);
+            count.counted += swept;
             if count.stopped && state.grounded {
                 count.sweeps[FOR.len() - 1] += stand_in(Stand::Todays, &cells, &self.habitus, state, &next, input);
                 count.leaner += stand_in(Stand::Leaner, &cells, &self.habitus, state, &next, input);
             }
-            assert!(count.sweeps.iter().sum::<u32>() > before, "{}: no tick was made of {state:?}", place.name);
+            assert!(swept > 0, "{}: no tick was made of {state:?}", place.name);
             assert_eq!(cells.outside(), 0, "{}: read past the reach from {state:?}", place.name);
             assert!(
                 !overlaps(&mut cells, &self.habitus, &next.position, &place.store),
@@ -4386,11 +4392,11 @@ mod facet_step {
             .enumerate()
             .map(|(i, name)| format!("{name} {}", spread(counts.iter().map(|c| c.sweeps[i]).collect())))
             .collect();
-        let totals: Vec<u32> = counts.iter().map(|c| c.sweeps.iter().sum()).collect();
+        let walking: Vec<u32> = counts.iter().map(|c| c.counted).collect();
+        let totals: Vec<u32> = counts.iter().zip(&walking).map(|(c, &w)| w + c.sweeps[FOR.len() - 1]).collect();
         let total = spread(totals.clone());
         let looks = spread(counts.iter().map(|c| c.looks).collect());
-        let walking: Vec<u32> = counts.iter().zip(&totals).map(|(c, all)| all - c.sweeps[FOR.len() - 1]).collect();
-        let leaner = spread(counts.iter().zip(&walking).map(|(c, walking)| walking + c.leaner).collect());
+        let leaner = spread(counts.iter().zip(&walking).map(|(c, &w)| w + c.leaner).collect());
         let without = spread(walking);
         let raised: u64 = counts.iter().map(|c| u64::from(c.raised)).sum();
         let met: u64 = counts.iter().map(|c| u64::from(c.met)).sum();
@@ -4423,9 +4429,8 @@ mod facet_step {
         let mut counts: Vec<u32> = samples
             .iter()
             .map(|sample| {
-                let mut count = Count::default();
-                let _ = step(&mut cells, &reach, &sample.state, sample.input, &place.store, &mut count);
-                count.sweeps.iter().sum()
+                let _ = step(&mut cells, &reach, &sample.state, sample.input, &place.store, &mut ());
+                cells.sweeps()
             })
             .collect();
         counts.sort_unstable();

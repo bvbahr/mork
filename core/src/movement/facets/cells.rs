@@ -73,6 +73,8 @@ pub struct Cells {
     pub(super) within: Aabb,
     /// How often a sweep or an overlap asked past it.
     pub(super) outside: core::cell::Cell<u32>,
+    /// Sweeps and looks made since the last step or question began.
+    pub(super) sweeps: core::cell::Cell<u32>,
 }
 
 impl Cells {
@@ -81,7 +83,8 @@ impl Cells {
     pub fn new(limit: Limit) -> Self {
         let within = Aabb { low: [0; 3], high: [0; 3] };
         let outside = core::cell::Cell::new(0);
-        Self { limit, low: [0; 3], size: [0; 3], held: [Cell::default(); MOST_CELLS], within, outside }
+        let sweeps = core::cell::Cell::new(0);
+        Self { limit, low: [0; 3], size: [0; 3], held: [Cell::default(); MOST_CELLS], within, outside, sweeps }
     }
 
     /// Lets nothing past `bounds`, which lie within what was gathered, be read until the next gathering.
@@ -94,6 +97,12 @@ impl Cells {
     #[must_use]
     pub fn outside(&self) -> u32 {
         self.outside.get()
+    }
+
+    /// How many sweeps the last step or question made, a look counted as one.
+    #[must_use]
+    pub fn sweeps(&self) -> u32 {
+        self.sweeps.get()
     }
 
     /// Gathers the cells that `bounds`, measured from chunk `origin`, takes a part of.
