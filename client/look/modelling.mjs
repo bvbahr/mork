@@ -163,9 +163,11 @@ function stuff(hex, { shift = 0.13, dirt = 0x4a4034, soiled = () => 0 } = {}) {
 /** 0 above `clean` and 1 below `foul`, of the coordinate `axis`. */
 const toward = (axis, clean, foul) => (at) => (Math.abs(at[axis]) - clean) / (foul - clean);
 
+/** A triangle, or a whole face, whose `facing` is shorter than this has no area to draw and is left out. */
+const SLIVER = 1e-8;
 function facet(points, bone, colour, layer = 0, thin = true) {
   const n = facing(points);
-  if (Math.hypot(...n) > 1e-7) facets.push({ points, n: unit(n), colour, bone, layer, thin });
+  if (Math.hypot(...n) >= SLIVER) facets.push({ points, n: unit(n), colour, bone, layer, thin });
 }
 /** A sheet seen from both sides. */
 function sheet(points, bone, paint) {
@@ -285,10 +287,14 @@ function band(axis, at, high, deep, sides = 6, shift = []) {
     to `by`. So a thing made once is put in a hand, on a back or on a wall. */
 function carry(build, to, by = [0, 0, 0], turn = [0, 0, 0], size = 1) {
   const held = facets;
+  let own;
   facets = [];
-  build();
-  const own = facets;
-  facets = held;
+  try {
+    build();
+    own = facets;
+  } finally {
+    facets = held;
+  }
   for (const f of own) facets.push({ ...f, points: moved(size === 1 ? f.points : f.points.map((p) => scale(p, size)), by, turn), n: moved([f.n], [0, 0, 0], turn)[0], bone: to });
 }
 
@@ -355,7 +361,7 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
     if (!seen[i]) return;
     const c = layer < 0 ? colour : scale(colour, 1 - dark * (1 - open[i]));
     for (let k = 1; k + 1 < points.length; k++) {
-      if (Math.hypot(...facing([points[0], points[k], points[k + 1]])) < 1e-8) continue;
+      if (Math.hypot(...facing([points[0], points[k], points[k + 1]])) < SLIVER) continue;
       for (const p of [points[0], points[k], points[k + 1]]) vertices.push(...p, ...n, ...c, layer, b, b, 1, 0);
     }
   });
@@ -364,7 +370,7 @@ function finish({ height, reach = 0.4, dark = 0.55, stances = [undefined], floor
 }
 
 export {
-  bone, STATIC, BONES, rest, P, turned, pose, poses, linear, vertices, sub, add, scale, dot, cross, unit,
+  bone, STATIC, BONES, SLIVER, rest, P, turned, pose, poses, linear, vertices, sub, add, scale, dot, cross, unit,
   random, mean, blend, facing, seed, isolated, dryRun, stuff, toward, facet, sheet, loft, hull, carve, moved, both, on1, block,
   girth, band, finish, stance, carry,
 };
