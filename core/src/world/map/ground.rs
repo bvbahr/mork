@@ -49,12 +49,6 @@ pub struct Foot {
 }
 
 impl Foot {
-    /// How many bores cut through this column (used by the worst-batch harness to witness active bores).
-    #[cfg(any(test, feature = "test-hooks"))]
-    pub(super) fn bored(self) -> u8 {
-        self.bored
-    }
-
     /// How deep the point of this column at height `y` voxels lies in the ground, in 256ths of a voxel,
     /// above 0 inside it.
     pub fn depth(self, y: i64) -> i64 {

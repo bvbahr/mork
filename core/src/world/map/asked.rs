@@ -250,6 +250,46 @@ impl Asked {
         self.window_count = 0;
     }
 
+    /// Cached `(region, south)` windows recorded in this `Asked`.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn cached_windows(&self) -> Vec<(Square, bool)> {
+        let first = region_of(self.corner);
+        self.windows[..self.window_count]
+            .iter()
+            .map(|w| ([0, 1].map(|i| first[i] + i64::from(w.region[i])), w.south))
+            .collect()
+    }
+
+    /// Cached `region` centres recorded in this `Asked`.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn cached_centres(&self) -> Vec<Square> {
+        let first = region_of(self.corner);
+        self.centres[..self.centre_count].iter().map(|c| [0, 1].map(|i| first[i] + i64::from(c.region[i]))).collect()
+    }
+
+    /// Cached squares whose links were computed in this `Asked`.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn cached_origins(&self) -> Vec<Square> {
+        let mut out = Vec::with_capacity(self.link_count);
+        for z in 0..SPAN {
+            for x in 0..SPAN {
+                let slot = self.slots[z * SPAN + x];
+                if slot != NONE && self.places[usize::from(slot)].links != NONE {
+                    out.push([self.corner[0] + x as i64, self.corner[1] + z as i64]);
+                }
+            }
+        }
+        out
+    }
+
+    /// Cached spot of a square already drawn into this `Asked`, without counting or drawing.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub(super) fn cached_spot(&self, square: Square) -> Spot {
+        let slot = self.slots[self.cell(square)];
+        debug_assert!(slot != NONE, "spot {square:?} not cached in Asked");
+        self.places[usize::from(slot)].at.map(i64::from)
+    }
+
     /// Notes that a main road runs over the link from `a`, whose links have been asked, to `b`.
     pub(super) fn mark_main(&mut self, a: Square, b: Square) {
         let bit = partner(a, b);
@@ -431,7 +471,7 @@ impl<'a> Survey<'a> {
 
     /// The kind `square` holds once its region and its neighbours have had their say. Of two places too
     /// near each other the lesser is a crossroads, whatever becomes of the other, so no such pair is left.
-    pub(super) fn settle_mode<const COUNT: bool>(&mut self, square: Square) -> Option<usize> {
+    fn settle_mode<const COUNT: bool>(&mut self, square: Square) -> Option<usize> {
         let slot = self.known_mode::<COUNT>(square);
         let drawn = self.asked.places[slot].drawn;
         // A crossroads that is no centre stays one, whoever lies near.

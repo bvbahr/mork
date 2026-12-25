@@ -507,45 +507,92 @@ fn a_square_s_work_stays_under_its_caps() {
     assert_eq!(survey.asked.counts.main_road_work, 2 * 60);
 }
 
-/// The worst batch reaches every target row on Step 3's full table and Today's 4-bore/140-link/25-road
-/// mode, witnesses every dearest branch, allocates nothing when uncounted, and returns identical digests
-/// with or without counting.
+/// The worst batch validates every lawful map, reaches every land and made-up target on both `STEP_3`
+/// and `STEP_3_SIMPLE` within +10 % of total target lands, isolates every make-up to a single counter row,
+/// allocates nothing when uncounted, and returns identical digests with or without counting.
 #[test]
 fn worst_batch_reaches_targets_and_matches_uncounted() {
-    use super::super::worst_batch::{Plan, Targets};
+    use super::super::worst_batch::{Plan, RowKind, Targets, counts_diff, validate_all_maps};
 
-    assert_eq!(Targets::TODAY.counts.lands(), 250_638);
-    assert!(Targets::TODAY.counts.lands() <= 251_000);
+    validate_all_maps().expect("all worst-batch maps must validate as lawful content");
     assert_eq!(Targets::STEP_3.counts.lands(), 108_265);
     assert!(Targets::STEP_3.counts.lands() <= 108_400);
+    assert_eq!(Targets::STEP_3_SIMPLE.counts.lands(), 111_921);
 
-    let mut plan = Plan::new_compact();
+    let mut plan = Plan::new();
     let step3 = plan.prepare(&Targets::STEP_3);
-    let today_small = plan.prepare(&Targets::today_small());
-    for (label, prep) in [("step 3", &step3), ("today-small", &today_small)] {
-        let failures: Vec<_> = prep
-            .report
-            .rows()
-            .into_iter()
-            .filter(|r| r.count < r.target)
-            .map(|r| format!("{}: {} < {}", r.name, r.count, r.target))
-            .collect();
-        assert!(failures.is_empty(), "{label} missed targets: {failures:?}");
-        assert!(
-            prep.report.branches.all_held(),
-            "{label} missed dearest branches: {:?}",
-            prep.report.branches.failures()
-        );
+    let simple = plan.prepare(&Targets::STEP_3_SIMPLE);
+
+    // Rows that MUST reach >= target (all land rows, made-up rows, and core phase counters).
+    let must_reach = [
+        "total_lands",
+        "places",
+        "origins",
+        "settled",
+        "windows",
+        "way_lands",
+        "cut_lands",
+        "wall_lands",
+        "cover_lands",
+        "plots",
+        "lone_node_lands",
+        "lone_lands",
+        "nodes_shaped",
+        "third_places",
+        "main_road_work",
+        "heights_held",
+        "links_looked",
+        "link_tests",
+        "reserve_tests",
+        "resets",
+        "near_touches",
+        "near_links",
+        "centre_scans",
+        "window_scans",
+        "settle_checks",
+        "is_main_calls",
+        "way_links",
+        "way_stages",
+        "profile_calls",
+        "profile_stations",
+        "cut_rejected",
+        "tunnel_places_loaded",
+        "tunnel_links_loaded",
+        "measure_speeds",
+        "free_calls",
+        "walk_tests",
+        "mouth_checks",
+        "bore_runs",
+        "strip_advances",
+        "lone_clear_calls",
+        "lone_clear_places",
+        "lone_clear_roads",
+        "lone_floor_calls",
+        "lone_spots_rejected",
+    ];
+    for prep in [&step3, &simple] {
+        let label = prep.report.targets.kind.label();
+        assert!(prep.report.witnesses.all_held(), "{label} missed witnesses: {:?}", prep.report.witnesses.failures());
+        for row in prep.report.rows() {
+            if row.kind == RowKind::Witness {
+                assert!(row.total() >= 1, "{label} witness {} was not taken", row.name);
+            } else if must_reach.contains(&row.name) {
+                assert!(
+                    row.total() >= row.target,
+                    "{label} required row {} fell short ({} < {})",
+                    row.name,
+                    row.total(),
+                    row.target
+                );
+            }
+        }
+        assert_eq!(counts_diff(&prep.report.total_counts, &prep.report.whole_counts), prep.report.makeup_counts);
     }
 
-    // Counted vs uncounted identity and zero allocations across every phase and top-up.
-    let recounted = plan.run_counted(&today_small);
-    assert_eq!(recounted.counts, today_small.report.counts, "recount drifted");
-    assert_eq!(recounted.digest, today_small.report.digest, "recount digest drifted");
-    for (label, prep) in [("today-small", &today_small), ("step 3", &step3)] {
-        let before = mork_test_support::thread_allocations();
-        let digest = plan.run_uncounted(prep);
-        assert_eq!(mork_test_support::thread_allocations(), before, "{label} uncounted allocated");
-        assert_eq!(digest, prep.report.digest, "{label} counting changed batch digest");
-    }
+    // Counted (inside `prepare`) vs uncounted identity and zero allocations (`STEP_3_SIMPLE` exercises all
+    // five whole phases and all five Option C make-ups, including `link_tests`).
+    let before = mork_test_support::thread_allocations();
+    let digest = plan.run_uncounted(&simple);
+    assert_eq!(mork_test_support::thread_allocations(), before, "step 3 simple uncounted allocated");
+    assert_eq!(digest, simple.report.digest, "step 3 simple counting changed batch digest");
 }

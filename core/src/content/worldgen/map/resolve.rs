@@ -14,7 +14,7 @@ fn index<'a>(mut names: impl Iterator<Item = &'a String>, name: &str) -> usize {
 impl MapContent {
     /// The map as the generator takes it, its surfaces as block ids of `blocks`. Fails with the reason
     /// when a surface names no block. Only of content that validated.
-    pub(in crate::content) fn resolve(&self, blocks: &BlocksContent) -> Result<Map, String> {
+    pub(crate) fn resolve(&self, blocks: &BlocksContent) -> Result<Map, String> {
         // The better road first: the one no other becomes, then what each becomes.
         let mut order = Vec::with_capacity(self.roads.len());
         let mut next =

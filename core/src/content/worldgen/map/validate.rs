@@ -26,7 +26,7 @@ fn named<T>(entries: &BTreeMap<String, T>, what: &str, name: Option<&String>) ->
 
 impl MapContent {
     /// Fails with the reason, naming the entry, when the map cannot be worked out from this.
-    pub(in crate::content::worldgen) fn validate(&self) -> Result<(), String> {
+    pub(crate) fn validate(&self) -> Result<(), String> {
         between("countries, their number,", self.countries.len(), 1, MAX_COUNTRIES)?;
         between("blend", i64::from(self.blend), 1, MAX_BLEND)?;
         self.validate_countries()?;

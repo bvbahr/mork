@@ -96,13 +96,15 @@ impl List {
         }
     }
 
-    /// Draws `plot`'s lone-building kind if it asks for one: reads its country once and picks by `partition_point`.
-    pub(super) fn draw_plot_kind_mode<const COUNT: bool>(
+    /// The building of `plot`, a number along x and along z in the world's plots, if it asks for one and one
+    /// of its spots is fit.
+    fn lone_of_mode<const COUNT: bool>(
+        &self,
         map: &Map,
         seed: u64,
         plot: [i64; 2],
         counts: &mut Counts,
-    ) -> Option<usize> {
+    ) -> Option<LoneBuilding> {
         let lone = map.lone.as_ref()?;
         let drawn = noise::draw(seed, noise::LONE, plot);
         if drawn % MILLION >= (lone.density * PLOT_SQUARE_METRES) as u64 {
@@ -116,55 +118,7 @@ impl List {
         let sums = &map.countries[map.country(seed, mx, mz).nearest].lone;
         let all = sums.last().copied().filter(|&all| all > 0)?;
         let pick = (drawn >> 32) % u64::from(all);
-        Some(sums.partition_point(|&sum| u64::from(sum) <= pick))
-    }
-
-    /// Tests one drawn spot of a plot against clearance and ground, recording rejections when `COUNT` holds.
-    #[allow(clippy::too_many_arguments)]
-    pub(super) fn try_spot_mode<const COUNT: bool>(
-        &self,
-        map: &Map,
-        seed: u64,
-        at: [i64; 2],
-        sides: [i64; 2],
-        kind: usize,
-        turned: bool,
-        door: u8,
-        counts: &mut Counts,
-    ) -> Option<LoneBuilding> {
-        let middle = [0, 1].map(|i| at[i] + sides[i] / 2);
-        if !self.clear_mode::<COUNT>(map, middle, sides[0].max(sides[1]), counts) {
-            if COUNT {
-                counts.lone_spots_rejected += 1;
-            }
-            return None;
-        }
-        let Some(floor) = self.floor_of_mode::<COUNT>(map, seed, at, sides, door, counts) else {
-            if COUNT {
-                counts.lone_spots_rejected += 1;
-            }
-            return None;
-        };
-        Some(LoneBuilding {
-            at: at.map(|at| at as u16),
-            floor: i32::try_from(floor).expect("a height of the world"),
-            kind: kind as u8,
-            turned,
-            door,
-        })
-    }
-
-    /// The building of `plot`, a number along x and along z in the world's plots, if it asks for one and one
-    /// of its spots is fit.
-    fn lone_of_mode<const COUNT: bool>(
-        &self,
-        map: &Map,
-        seed: u64,
-        plot: [i64; 2],
-        counts: &mut Counts,
-    ) -> Option<LoneBuilding> {
-        let lone = map.lone.as_ref()?;
-        let kind = Self::draw_plot_kind_mode::<COUNT>(map, seed, plot, counts)?;
+        let kind = sums.partition_point(|&sum| u64::from(sum) <= pick);
         let corner = self.square.map(|n| n * SQUARE);
         (0..SPOTS).find_map(|spot| {
             let drawn = noise::draw(seed, noise::LONE_SPOT + spot, plot);
@@ -179,7 +133,26 @@ impl List {
             };
             let at = [along(0, drawn >> 8), along(1, drawn >> 24)];
             let door = ((drawn >> 40) % 4) as u8;
-            self.try_spot_mode::<COUNT>(map, seed, at, sides, kind, turned, door, counts)
+            let middle = [0, 1].map(|i| at[i] + sides[i] / 2);
+            if !self.clear_mode::<COUNT>(map, middle, sides[0].max(sides[1]), counts) {
+                if COUNT {
+                    counts.lone_spots_rejected += 1;
+                }
+                return None;
+            }
+            let Some(floor) = self.floor_of_mode::<COUNT>(map, seed, at, sides, door, counts) else {
+                if COUNT {
+                    counts.lone_spots_rejected += 1;
+                }
+                return None;
+            };
+            Some(LoneBuilding {
+                at: at.map(|at| at as u16),
+                floor: i32::try_from(floor).expect("a height of the world"),
+                kind: kind as u8,
+                turned,
+                door,
+            })
         })
     }
 

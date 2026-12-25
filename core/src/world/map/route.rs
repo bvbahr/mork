@@ -31,6 +31,7 @@ pub(super) struct Routing {
 }
 
 /// A link's straight line, from its first place to its second.
+#[derive(Clone, Copy)]
 pub(super) struct Line {
     pub start: [i64; 2],
     pub axis: [i64; 2],
