@@ -67,7 +67,7 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::{SpacingTable, at_a_door};
+use crate::spacing::{SpacingTable, to_a_door};
 use crate::stages::{self, Laps, Stage, TickStages};
 use crate::stats::{ActorsTold, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
@@ -1186,12 +1186,12 @@ impl Sim {
     ) -> MoveInput {
         let mut intent = wish;
         if let Some(spacing) = self.spacing.as_mut() {
-            // A kind that follows routes is told by them that a door is ahead; any other looks for one.
+            // A kind that follows routes is told by them that a door is ahead; any other looks for one, and steps to it.
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             intent = spacing.separated(kind, handle.id, &state.position, intent, || {
                 routes.map_or_else(
-                    || at_a_door(habitus, state, wish, &self.residency),
-                    |routes| routes.bound(usize::from(handle.id)),
+                    || to_a_door(habitus, state, wish, &self.residency),
+                    |routes| routes.bound(usize::from(handle.id)).then_some(wish),
                 )
             });
         }

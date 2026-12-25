@@ -28,10 +28,10 @@
 //!
 //! The straight pack (DESIGN-straight section 4) finds no routes: two ranks of four abreast, the content's minimum
 //! apart, go at a player on the line of the door's lane, so that the outer ones have to slide along the wall into
-//! it. It is held to the same spacing and door checks, and each of it arrives within the course's ticks. How soon is
-//! not judged, which is the owner's call: the bound is printed beside its arrivals. Its L is the straight line from
-//! the pack's middle to the player, less the reach, and one hunter alone is held to the bound. The same pack goes at
-//! an unbroken wall, where every push stays.
+//! it. It is held to the same spacing and door checks, and each of it arrives within the seconds the owner gave a
+//! pack at a door (`MOST_SECONDS_AT_A_DOOR`), from each of the places across they named (`SHIFTS_M`). One hunter
+//! alone is held to the course's bound, its L the straight line from the pack's middle to the player, less the
+//! reach. The same pack goes at an unbroken wall, where every push stays.
 use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -59,6 +59,10 @@ const WEST_VOXELS: i32 = 8;
 const EAST_VOXELS: i32 = 8;
 /// The straight pack's rear rank stands this far west of the wall: far enough for `LEAST_APPROACH`.
 const STRAIGHT_WEST_VOXELS: i32 = 10;
+/// The owner's number for the last of a straight pack through a door on its way, in seconds from setting off.
+const MOST_SECONDS_AT_A_DOOR: u64 = 8;
+/// The owner's starting places for it: the whole pack this far across, in metres.
+const SHIFTS_M: [f32; 5] = [-0.4, -0.2, 0.0, 0.2, 0.4];
 /// The share of a pair's ticks it may be nearer than the minimum.
 const MOST_CLOSE: f32 = 0.10;
 /// The fewest ticks a pair is counted on before either member first enters the door zone: a metre's walk.
@@ -175,6 +179,8 @@ struct Outcome {
     reads_bound: u64,
     /// The tick bound of arrival, from the hand-measured route.
     bound: f32,
+    /// The course's ticks a second.
+    tick_hz: u32,
 }
 
 impl Outcome {
@@ -293,7 +299,7 @@ fn lane_m(gap: &std::ops::RangeInclusive<i32>) -> f32 {
 }
 
 fn course(kind: &'static str, way: Way) -> Outcome {
-    course_of(kind, way, PACK)
+    course_of(kind, way, PACK, 0.0)
 }
 
 /// The wall of a course that goes `way`, at the voxel column returned, and the player east of it.
@@ -317,14 +323,20 @@ fn course_ground(kind: &'static str, way: Way) -> (Arena, i32, ActorHandle) {
     (arena, at, player)
 }
 
-/// The course with the pack's first `members` alone, held to the whole pack's bound.
-fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
+/// The course with the pack's first `members` alone, held to the whole pack's bound, the pack starting `shift_m`
+/// south of its place.
+fn course_of(kind: &'static str, way: Way, members: usize, shift_m: f32) -> Outcome {
     let (mut arena, at, player) = course_ground(kind, way);
     // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
     let navigator = test_shared().actors().kind_number(NAVIGATOR).expect("the navigator kind");
     let spacing = arena.shared.options.hunt_table.spacing(navigator).expect("a spaced navigator");
     let pitch = spacing.separation_m;
-    let origins: Vec<[f32; 2]> = (0..PACK).map(|n| way.start(n, at, pitch)).collect();
+    let origins: Vec<[f32; 2]> = (0..PACK)
+        .map(|n| {
+            let [east, south] = way.start(n, at, pitch);
+            [east, south + shift_m]
+        })
+        .collect();
     let mobs: Vec<ActorHandle> = origins[..members].iter().map(|&[x, z]| arena.add_mob(kind, x, z)).collect();
     let goal = [voxels(at + EAST_VOXELS) * VOXEL_METRES, way.goal_south_m()];
     let place = standing_voxel(&arena, [at + EAST_VOXELS, 1, 0]).moved([0.0, 0.0, goal[1]]).expect("in world");
@@ -359,6 +371,7 @@ fn course_of(kind: &'static str, way: Way, members: usize) -> Outcome {
         most_reads: 0,
         reads_bound: PACK as u64 * u64::from(spacing.separation_candidates),
         bound,
+        tick_hz: arena.shared.options.content.tick_hz,
     };
     let (mut entered, mut left) = ([false; PACK], [false; PACK]);
     let mut stats = arena.stats().spacing;
@@ -561,40 +574,37 @@ fn a_pack_of_steerers_stalls_at_the_wall() {
 
 #[test]
 fn an_outer_member_of_the_straight_pack_alone_slides_into_the_door_and_arrives_within_the_bound() {
-    let alone = course_of(SPACED_STEERER, Way::Through, 1);
+    let alone = course_of(SPACED_STEERER, Way::Through, 1, 0.0);
     println!("straight hunter alone: arrived {:?}, bound {:.1}", alone.arrived[0], alone.bound);
     let arrived = alone.arrived[0].expect("it arrives");
     let ticks = f32::from(u16::try_from(arrived).expect("a few ticks"));
     assert!(ticks <= alone.bound, "arrived at tick {arrived}, bound {:.0}", alone.bound);
 }
 
-/// It does not judge how long they take, which is the owner's call.
 #[test]
-fn a_straight_pack_of_eight_all_pass_a_door_on_their_way_keeping_apart_outside_it_their_time_not_judged() {
-    let pack = course(SPACED_STEERER, Way::Through);
-    let ((share, pair), (spread, spread_pair)) = (pack.counted.worst(), pack.spread.worst());
-    println!(
-        "straight pack: arrived {:?}, bound {:.1}; worst pair {pair:?} close on {share:.3}; after the door worst pair \
-         {spread_pair:?} on {spread:.3} of at least {} ticks; before the zone at least {}; give-ways {}, outside the \
-         zone {}; most reads in a tick {} (at most {})",
-        pack.arrived,
-        pack.bound,
-        pack.spread.fewest(),
-        pack.approach.fewest(),
-        pack.gave_way,
-        pack.gave_way_outside.len(),
-        pack.most_reads,
-        pack.reads_bound
-    );
-    let missing: Vec<usize> = (0..PACK).filter(|&member| pack.arrived[member].is_none()).collect();
-    assert!(missing.is_empty(), "members {missing:?} have not arrived in {LIMIT_TICKS} ticks");
-    assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its counted ticks");
-    assert!(pack.approach.fewest() >= LEAST_APPROACH, "a pair was counted before the zone on too few ticks");
-    assert!(pack.spread.fewest() > 0, "every pair left the zone before the window ended");
-    assert!(spread <= MOST_CLOSE, "the pair {spread_pair:?} was close on {spread:.3} of its ticks after the door");
-    assert!(pack.gave_way_outside.is_empty(), "pushes dropped outside the zone: {:?}", pack.gave_way_outside);
-    assert!(pack.unreconciled.is_empty(), "ticks the give-ways did not match the counter: {:?}", pack.unreconciled);
-    assert!(pack.most_reads <= pack.reads_bound, "{} reads in a tick, bound {}", pack.most_reads, pack.reads_bound);
+fn a_straight_pack_of_eight_passes_a_door_on_its_way_within_the_owners_seconds_keeping_apart_outside_it() {
+    let packs = SHIFTS_M.map(|shift_m| (shift_m, course_of(SPACED_STEERER, Way::Through, PACK, shift_m)));
+    for (shift_m, pack) in &packs {
+        println!("straight pack {shift_m} m across: arrived {:?}, {} ticks a second", pack.arrived, pack.tick_hz);
+    }
+    for (shift_m, pack) in &packs {
+        let most = MOST_SECONDS_AT_A_DOOR * u64::from(pack.tick_hz);
+        let ((share, pair), (spread, spread_pair)) = (pack.counted.worst(), pack.spread.worst());
+        for (member, arrived) in pack.arrived.iter().enumerate() {
+            assert!(
+                arrived.is_some_and(|tick| tick <= most),
+                "{shift_m} m across: member {member} arrived at tick {arrived:?}, at most {most}"
+            );
+        }
+        assert!(share <= MOST_CLOSE, "{shift_m} m across: the pair {pair:?} was close on {share:.3} of its ticks");
+        assert!(pack.approach.fewest() >= LEAST_APPROACH, "{shift_m} m across: a pair counted on too few ticks");
+        assert!(pack.spread.fewest() > 0, "{shift_m} m across: every pair left the zone before the window ended");
+        assert!(spread <= MOST_CLOSE, "{shift_m} m across: the pair {spread_pair:?} close on {spread:.3} after it");
+        assert!(pack.gave_way > 0, "{shift_m} m across: some member gave way");
+        assert!(pack.gave_way_outside.is_empty(), "{shift_m} m across: dropped outside: {:?}", pack.gave_way_outside);
+        assert!(pack.unreconciled.is_empty(), "{shift_m} m across: unreconciled ticks {:?}", pack.unreconciled);
+        assert!(pack.most_reads <= pack.reads_bound, "{shift_m} m across: {} reads in a tick", pack.most_reads);
+    }
 }
 
 #[test]

@@ -6,9 +6,9 @@
 //! candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
 //! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
 //! through one another and players are not pushed. At a passage one lane wide the push is left out (`moved`): a
-//! pursuer bound for such a passage, by its route or, having none, as `door` finds it, and pushed by the pack, goes
-//! by its wish alone, for two pursuers pressing into one lane would otherwise hold each other at its mouth; its push
-//! is still read, and counted as spared. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and
+//! pursuer bound for such a passage and pushed by the pack goes by its wish alone where it has a route there, and
+//! else steps into the passage as `door` finds it, for two pursuers pressing into one lane would otherwise hold each
+//! other at its mouth; its push is still read, and counted as spared. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and
 //! every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
@@ -20,7 +20,7 @@ use crate::stats::SpacingStats;
 
 mod door;
 
-pub(crate) use door::at_a_door;
+pub(crate) use door::to_a_door;
 
 /// How far past its minimum a push is felt, in minimums. A push falls linearly from a whole at no distance to
 /// nothing at this reach, so at the minimum it is a third strong (`1 - 1 / PUSH_REACH`), and a pair whose wishes
@@ -101,22 +101,22 @@ impl SpacingTable {
         }
     }
 
-    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; by
-    /// its wish alone where the pack pushes it and it is `bound` for a passage one lane wide, which is asked only
-    /// of one that is pushed, so that the pack queues at the door by place and goes through it in file.
+    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; or,
+    /// where the pack pushes it and it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, so
+    /// that the pack queues at the door by place and goes through it in file. `bound` is asked only of one pushed.
     pub(crate) fn separated(
         &mut self,
         kind: u8,
         id: u16,
         position: &MorkPosition,
         wish: MoveInput,
-        bound: impl FnOnce() -> bool,
+        bound: impl FnOnce() -> Option<MoveInput>,
     ) -> MoveInput {
         let Some(spacing) = self.of_kind(kind).filter(|spacing| spacing.weight > 0.0) else {
             return wish;
         };
         let push = self.crowd.push(id, position, &spacing);
-        let (moved, spared) = moved(wish, push, spacing.weight, push != [0.0, 0.0] && bound());
+        let (moved, spared) = moved(wish, push, spacing.weight, (push != [0.0, 0.0]).then(bound).flatten());
         if spared {
             self.spared += 1;
             #[cfg(test)]
@@ -306,9 +306,13 @@ pub(crate) fn joined(wish: MoveInput, push: [f32; 2], weight: f32) -> MoveInput 
 }
 
 /// What a pursuer moves by, and whether its push was left out: a pursuer bound for a passage one lane wide, pushed
-/// by the pack, moves by its wish alone (D-RKBGQLEFAYO4LGIZ); any other has the push joined to its wish.
-pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: bool) -> (MoveInput, bool) {
-    if bound && push != [0.0, 0.0] { (wish, true) } else { (joined(wish, push, weight), false) }
+/// by the pack, moves by what it is `bound` with alone (D-RKBGQLEFAYO4LGIZ); any other has the push joined to its
+/// wish.
+pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: Option<MoveInput>) -> (MoveInput, bool) {
+    match bound {
+        Some(by) if push != [0.0, 0.0] => (by, true),
+        _ => (joined(wish, push, weight), false),
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)] // within `-FULL_INPUT..=FULL_INPUT`

@@ -1,12 +1,16 @@
 //! Spacing as a module: what a pack's grid reads and what a push is, with no sim.
 
+use std::cell::Cell;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MIN_SEPARATION_M, MorkHabitus, SpacingContent};
-use mork_core::movement::{ActorState, FULL_INPUT, MoveInput, Solids};
-use mork_core::world::coords::VOXEL_METRES;
+use mork_core::movement::{ActorState, FULL_INPUT, Ladders, MoveInput, Solids, step, step_seconds, wish_direction};
+use mork_core::world::block::Facing;
+use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::{Crowd, Spacing, at_a_door, joined, moved};
+use super::{Crowd, Spacing, joined, moved, to_a_door};
 use crate::block::test_shared;
+use crate::mobs::yaw_from_radians;
 
 /// The minimum a pack keeps, and how far a push is felt: a minimum and a half.
 const MINIMUM_M: f32 = 0.5;
@@ -158,14 +162,15 @@ fn a_push_is_joined_to_a_wish_in_the_frame_of_the_facing_and_never_turns_it() {
 }
 
 #[test]
-fn a_pursuer_bound_for_a_passage_moves_by_its_wish_where_it_is_pushed_and_any_other_is_pushed_as_joined_gives() {
+fn a_pursuer_bound_for_a_passage_moves_unpushed_where_it_is_pushed_and_any_other_is_pushed_as_joined_gives() {
     let wish = MoveInput { forward: FULL_INPUT, yaw: 16384, ..MoveInput::default() };
     let push = [-0.5, 0.0];
-    assert_eq!(moved(wish, push, 4.0, true), (wish, true), "bound and pushed: its wish alone, and it is counted");
-    assert_eq!(moved(wish, [0.0, 0.0], 4.0, true), (wish, false), "bound with no one in reach: nothing is left out");
+    let by = MoveInput { strafe: FULL_INPUT, ..wish };
+    assert_eq!(moved(wish, push, 4.0, Some(by)), (by, true), "bound and pushed: by that alone, and it is counted");
+    assert_eq!(moved(wish, [0.0, 0.0], 4.0, Some(by)), (wish, false), "bound with no one in reach: its wish");
     let pushed = joined(wish, push, 4.0);
     assert_ne!(pushed, wish, "the push changes the wish");
-    assert_eq!(moved(wish, push, 4.0, false), (pushed, false), "not bound: pushed as joined gives");
+    assert_eq!(moved(wish, push, 4.0, None), (pushed, false), "not bound: pushed as joined gives");
 }
 
 #[test]
@@ -192,6 +197,12 @@ impl<F: Fn([i32; 3]) -> bool> Solids for Ground<F> {
     }
 }
 
+impl<F> Ladders for Ground<F> {
+    fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+        None
+    }
+}
+
 /// Whether a walker stopped at the wall, its middle `aside` voxels along it and its feet `risen` metres above the
 /// floor of their voxel, gives way among the voxels `solid` names.
 fn gives_way(aside: f32, risen: f32, solid: impl Fn([i32; 3]) -> bool) -> bool {
@@ -203,7 +214,156 @@ fn gives_way(aside: f32, risen: f32, solid: impl Fn([i32; 3]) -> bool) -> bool {
     let state = ActorState { position, ..ActorState::default() };
     // A quarter turn faces east, into the wall.
     let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
-    at_a_door(&habitus, &state, wish, &Ground(solid))
+    to_a_door(&habitus, &state, wish, &Ground(solid)).is_some()
+}
+
+/// A walker's body, as the tests below take it.
+fn body() -> MorkHabitus {
+    MorkHabitus { radius: 0.35, height: 1.8, ..test_shared().actors().player_habitus() }
+}
+
+/// A walker on the floor, its middle at `x` and `z` voxels.
+fn standing(x: f32, z: f32) -> ActorState {
+    let position = MorkPosition::at_metres([x * VOXEL_METRES, VOXEL_METRES, z * VOXEL_METRES].map(f64::from))
+        .expect("in the world");
+    ActorState { position, grounded: true, ..ActorState::default() }
+}
+
+/// Where the walker's middle is, in voxels east and south.
+#[allow(clippy::cast_precision_loss)] // a few chunks from the origin
+fn voxels_of(state: &ActorState) -> [f32; 2] {
+    [0, 2].map(|axis| (state.position.chunk[axis] as f32 * EDGE as f32) + state.position.offset[axis] / VOXEL_METRES)
+}
+
+/// The middle's distance from the wall's face at `WALL` of a walker that touches it, in voxels.
+const CLEAR: f32 = 0.702;
+
+/// The way, `[x, z]`, the walker at `state` goes by the move to a door, facing east and south as `toward` has it.
+fn door_way(state: &ActorState, toward: [f32; 2], solids: impl Fn([i32; 3]) -> bool) -> Option<[f32; 2]> {
+    let yaw = yaw_from_radians(toward[0].atan2(toward[1]));
+    let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
+    to_a_door(&body(), state, wish, &Ground(solids)).map(wish_direction)
+}
+
+#[test]
+fn no_step_is_taken_to_a_slit_a_gap_two_abreast_fit_an_opening_out_of_reach_or_along_an_unbroken_wall() {
+    #[allow(clippy::reversed_empty_ranges)] // no opening
+    for (what, opening, middle) in [
+        ("an unbroken wall", 0..0, 2.2),
+        ("a slit", 4..5, 2.2),
+        ("a gap two abreast fit", 4..7, 2.2),
+        ("an opening 1.05 m off", 4..6, 1.9),
+    ] {
+        let wall = door_in_a_wall(opening, 4);
+        let way = door_way(&standing(10.0 - CLEAR, middle), [1.0, 0.0], |voxel| voxel[1] <= 0 || wall(voxel));
+        assert_eq!(way, None, "{what}");
+    }
+}
+
+#[test]
+fn a_walker_steps_to_the_nearer_of_two_openings_and_to_the_lower_of_two_as_near() {
+    let wall = door_in_a_wall(0..2, 4);
+    let other = |from: i32| door_in_a_wall(from..from + 2, 4);
+    let step = |middle: f32, second: i32| {
+        let (wall, second) = (&wall, other(second));
+        let way = door_way(&standing(10.0 - CLEAR, middle), [1.0, 0.0], move |voxel| {
+            voxel[1] <= 0 || wall(voxel) && second(voxel)
+        });
+        way.expect("a door in reach")[1].signum()
+    };
+    assert!(step(3.2, 5) < 0.0, "the lower is nearer");
+    assert!(step(3.8, 5) > 0.0, "the higher is nearer");
+    assert!(step(4.0, 6) < 0.0, "as near: the lower");
+    assert!(step(3.99, 6) < 0.0, "and still so once a step has made it the nearer");
+}
+
+#[test]
+fn a_walker_in_a_corner_steps_along_the_wall_that_has_the_nearer_opening() {
+    // Walls across x and across z at `WALL`, each with an opening two voxels wide from the column given.
+    let step = |in_x_wall: i32, in_z_wall: i32| {
+        let solid = move |[x, y, z]: [i32; 3]| {
+            y <= 0
+                || x == WALL && !(in_x_wall..in_x_wall + 2).contains(&z)
+                || z == WALL && !(in_z_wall..in_z_wall + 2).contains(&x)
+        };
+        door_way(&standing(10.0 - CLEAR, 10.0 - CLEAR), [1.0, 1.0], solid).expect("a door in reach")
+    };
+    let [x, z] = step(6, 7);
+    assert!(x < -0.9 && z > 0.0, "west along the wall across z: {x} {z}");
+    let [x, z] = step(7, 6);
+    assert!(z < -0.9 && x > 0.0, "north along the wall across x: {x} {z}");
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)] // a few voxels and degrees, and a sign
+fn a_walker_that_steps_gains_on_the_opening_on_every_tick_until_it_fits_however_it_faces_the_wall() {
+    let (habitus, dt) = (body(), step_seconds(30));
+    // The wall across x or across z, before the walker or behind, with the opening up or down it from the walker.
+    for (across, sign, side) in [0, 2].into_iter().flat_map(|a| [(a, 1, 1), (a, 1, -1), (a, -1, 1), (a, -1, -1)]) {
+        let along = 2 - across;
+        // A voxel's index mirrored is `-1 - index`, as a place mirrored is its negation.
+        let mirrored = |index: i32, by: i32| if by > 0 { index } else { -1 - index };
+        let solid = move |voxel: [i32; 3]| {
+            voxel[1] <= 0 || mirrored(voxel[across], sign) == WALL && !(4..6).contains(&mirrored(voxel[along], side))
+        };
+        // How far the walker stands off the wall, in voxels: touching it, and a step short of the next voxel.
+        for gap in [0.0, 0.6] {
+            for degrees in (-85..=85).step_by(2) {
+                let slant = (degrees as f32).to_radians();
+                let mut toward = [0.0; 3];
+                (toward[across], toward[along]) = (sign as f32 * slant.cos(), side as f32 * slant.sin());
+                let yaw = yaw_from_radians(toward[0].atan2(toward[2]));
+                let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
+                let mut place = [0.0; 3];
+                (place[across], place[along]) = (sign as f32 * (10.0 - CLEAR - gap), side as f32 * 2.2);
+                let mut state = standing(place[0], place[2]);
+                // How far short of the opening's middle the walker is, in voxels.
+                let short = |state: &ActorState| 5.0 - side as f32 * voxels_of(state)[along / 2];
+                let course = format!("across {across} {sign}, opening {side}, {gap} off, {degrees} degrees");
+                let mut ticks = 0;
+                while let Some(by) = to_a_door(&habitus, &state, wish, &Ground(solid)) {
+                    let was = short(&state);
+                    state = step(&habitus, dt, &state, by, &Ground(solid));
+                    ticks += 1;
+                    assert!(short(&state) < was, "{course}: no gain on tick {ticks}");
+                    assert!(ticks < 30, "{course}: never fits");
+                }
+                // A body 0.7 m wide fits an opening of 1 m within 0.15 m of its middle, 0.3 of a voxel.
+                assert!(short(&state).abs() <= 0.3 + 1e-3, "{course}: stopped {} voxels short", short(&state));
+            }
+        }
+    }
+}
+
+#[test]
+fn the_move_to_a_door_reads_no_more_voxels_than_it_says() {
+    // As its comment states, for this body.
+    const MOST: u32 = 1_230;
+    let reads = Cell::new(0);
+    let mut most = 0;
+    // Two walls with openings at every place about the walker, and the walker at every part of a voxel.
+    for opening in 4..12 {
+        for part in 0..10 {
+            #[allow(clippy::cast_precision_loss)] // a tenth
+            let part = part as f32 / 10.0;
+            for period in [3, 4, 6] {
+                let solid = |[x, y, z]: [i32; 3]| {
+                    reads.set(reads.get() + 1);
+                    let open = |column: i32| (column - opening).rem_euclid(period) < 2;
+                    y <= 0 || x == WALL && !open(z) || z == WALL && !open(x)
+                };
+                let state = standing(10.0 - CLEAR, 8.0 + part);
+                for state in [state, standing(10.0 - CLEAR, 10.0 - CLEAR - part)] {
+                    reads.set(0);
+                    let wish = MoveInput { yaw: 8192, forward: FULL_INPUT, ..MoveInput::default() };
+                    to_a_door(&body(), &state, wish, &Ground(solid));
+                    most = most.max(reads.get());
+                }
+            }
+        }
+    }
+    println!("most voxels read {most}");
+    assert!(most <= MOST, "{most} voxels read, at most {MOST}");
 }
 
 /// The door the walker of these tests is beside: two voxels wide, one side of it reached.

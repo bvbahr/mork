@@ -1,38 +1,67 @@
-//! The door a hunter that finds no routes gives way at (D-RKBGQLEFAYO4LGIZ). No route says that it goes there, so it
-//! looks along the wall that stops it: two bodies pushed apart across a lane, or a pack behind one, would otherwise
-//! hold it at the mouth. A wall with no opening keeps the push.
+//! The door a hunter that finds no routes steps to (D-RKBGQLEFAYO4LGIZ). No route says that it goes there, so it looks
+//! along the wall that stops it: two bodies pushed apart across a lane, or a pack behind one, would otherwise hold it
+//! at the mouth. It goes sideways into the opening, for one that goes on wishing at its goal has less and less
+//! sideways wish as it nears the door's line. A wall with no opening keeps the push.
 
 use mork_core::content::MorkHabitus;
-use mork_core::movement::{ActorState, MoveInput, Solids, overlaps_solid, wish_direction};
+use mork_core::movement::{ActorState, FULL_INPUT, MoveInput, Solids, heading_sin_cos, overlaps_solid, wish_direction};
 use mork_core::world::coords::VOXEL_METRES;
+
+use super::quantised;
 
 /// How far off, in metres, an opening in the wall a hunter is stopped at is still a door it is at.
 const OPENING_REACH_M: f32 = 1.0;
 
-/// Whether the walker in `state` is stopped along an axis it wishes to go, by a wall that has, within reach along it,
-/// an opening one lane wide that the body fits: room for one body and not for two abreast, as deep as the body is
-/// long, and with a free way to it along the wall. At most 1,230 voxels are read for a body of 0.7 m across and
-/// 1.8 m high: on each of two axes 45 for what stops it, 30 for the wall's face, 30 for the sides and through of
-/// each of 6 openings and 360 for the ways to them. That is a body in 3 columns on both axes; one in 2 on either has
-/// a seventh opening in reach there, and reads less in all.
-pub(crate) fn at_a_door(habitus: &MorkHabitus, state: &ActorState, wish: MoveInput, solids: &impl Solids) -> bool {
+/// What a step presses into its wall, in parts of `FULL_INPUT`: more than rounding a wish to whole parts of a facing
+/// takes from any direction, so that no facing sends the walker off the wall.
+const PRESS: f32 = 1.0;
+
+/// The move that takes the walker in `state` to a door, facing as `wish` has it: `None` unless it is stopped along an
+/// axis it wishes to go, by a wall that has, within reach along it, an opening one lane wide that the body fits: room
+/// for one body and not for two abreast, as deep as the body is long, and with a free way to it along the wall. The
+/// move is along that wall at full pace to the nearest such opening; of two as near, that in the wall across x, and
+/// the one at the lower coordinate, which the first step makes the nearer. A walker no faster into its wall than
+/// twice what a step presses is stopped by it, so that one a step's press is still taking up to the wall goes on.
+///
+/// At most 1,230 voxels are read for a body of 0.7 m across and 1.8 m high: on each of two axes 45 for what stops
+/// it, 30 for the wall's face, 30 for the sides and through of each of 6 openings and 360 for the ways to them. That
+/// is a body in 3 columns on both axes; one in 2 on either has a seventh opening in reach there, and reads less in
+/// all.
+pub(crate) fn to_a_door(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    wish: MoveInput,
+    solids: &impl Solids,
+) -> Option<MoveInput> {
+    let full = f32::from(FULL_INPUT);
+    let pressed = 2.0 * PRESS / full * habitus.walk_speed;
     let [wish_x, wish_z] = wish_direction(wish);
-    [(0, 2, wish_x), (2, 0, wish_z)].into_iter().any(|(axis, along, wish)| {
-        if wish == 0.0 || state.velocity[axis] != 0.0 {
-            return false;
+    let mut nearest: Option<(f32, [f32; 2])> = None;
+    for (axis, along, toward) in [(0, 2, wish_x), (2, 0, wish_z)] {
+        if toward == 0.0 || !(0.0..=pressed).contains(&(state.velocity[axis] * toward.signum())) {
+            continue;
         }
-        let towards = |metres: f32| {
-            let mut by = [0.0; 3];
-            by[axis] = metres.copysign(wish);
-            state.position.moved(by)
-        };
-        towards(VOXEL_METRES).is_some_and(|there| overlaps_solid(habitus, &there, solids))
-            && opening(habitus, state, wish > 0.0, [axis, along], solids)
-    })
+        let mut by = [0.0; 3];
+        by[axis] = VOXEL_METRES.copysign(toward);
+        if !state.position.moved(by).is_some_and(|there| overlaps_solid(habitus, &there, solids)) {
+            continue;
+        }
+        if let Some((off, side)) = opening(habitus, state, toward > 0.0, [axis, along], solids)
+            && nearest.is_none_or(|(least, _)| off < least)
+        {
+            let mut way = [0.0; 2];
+            way[along / 2] = side * full;
+            way[axis / 2] = PRESS.copysign(toward);
+            nearest = Some((off, way));
+        }
+    }
+    let (_, [x, z]) = nearest?;
+    let (sin, cos) = heading_sin_cos(wish.yaw);
+    Some(MoveInput { forward: quantised(x * sin + z * cos), strafe: quantised(x * cos - z * sin), ..wish })
 }
 
-/// Whether the wall ahead of the walker across `axis`, up it where `up_axis`, has such an opening within reach of it
-/// along `along`.
+/// The nearest such opening within reach along `along` in the wall ahead of the walker across `axis`, up it where
+/// `up_axis`: how far the walker's middle is outside it, in metres, and which way along the wall its middle lies.
 #[allow(clippy::cast_possible_truncation)] // a few voxels of a body or of the reach
 fn opening(
     habitus: &MorkHabitus,
@@ -40,7 +69,7 @@ fn opening(
     up_axis: bool,
     [axis, along]: [usize; 2],
     solids: &impl Solids,
-) -> bool {
+) -> Option<(f32, f32)> {
     let voxels = |metres: f32| (metres / VOXEL_METRES).ceil() as i32;
     let here = state.position.voxel();
     // The walker's middle on an axis, or its feet, in voxels from the low face of the voxel they are in.
@@ -60,25 +89,29 @@ fn opening(
     let step = if up_axis { 1 } else { -1 };
     // The wall's face: the first layer at the body's leading edge or past it with something in the body's way.
     let lead = (within(axis) + if up_axis { radius } else { -radius }).floor() as i32;
-    let Some(face) = [lead, lead + step].into_iter().find(|&layer| !spans(along).all(|column| free(layer, column)))
-    else {
-        return false;
-    };
+    let face = [lead, lead + step].into_iter().find(|&layer| !spans(along).all(|column| free(layer, column)))?;
     let (body, middle) = (spans(along), within(along));
     let (fits, two_abreast) = (voxels(2.0 * habitus.radius), voxels(4.0 * habitus.radius));
-    (fits..two_abreast).any(|width| {
-        let reach = voxels(OPENING_REACH_M);
-        (-reach - width..=reach + 1).any(|from| {
+    let reach = voxels(OPENING_REACH_M);
+    let mut nearest: Option<(f32, f32)> = None;
+    for width in fits..two_abreast {
+        for from in -reach - width..=reach + 1 {
             #[allow(clippy::cast_precision_loss)] // a few voxels
-            let off = (from as f32 - middle).max(middle - (from + width) as f32) * VOXEL_METRES;
+            let (low, high) = (from as f32, (from + width) as f32);
+            let off = (low - middle).max(middle - high) * VOXEL_METRES;
             let opening = from..from + width;
-            off <= OPENING_REACH_M
+            if off <= OPENING_REACH_M
+                && nearest.is_none_or(|(least, _)| off < least)
                 && !free(face, from - 1)
                 && !free(face, from + width)
                 && (0..fits).all(|deeper| opening.clone().all(|column| free(face + step * deeper, column)))
                 && spans(axis).filter(|&layer| (face - layer) * step > 0).all(|layer| {
                     (body.start.min(opening.start)..body.end.max(opening.end)).all(|column| free(layer, column))
                 })
-        })
-    })
+            {
+                nearest = Some((off, (f32::midpoint(low, high) - middle).signum()));
+            }
+        }
+    }
+    nearest
 }
