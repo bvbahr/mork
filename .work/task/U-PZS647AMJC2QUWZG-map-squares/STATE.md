@@ -40,7 +40,9 @@ Out:
 ## Next
 The design for the owner's 2026-12-24 map-walk changes and all twelve design-review findings is finalized in `DESIGN.md`, `PROOFS.md`, and `PLAN.md` (gentle bends keeping `STAGE = 64` round-nearest plus `80..150 ‰` chord-grade yield so bends lose `0` main roads; wider spacing and `600 v / 2 bores` checked with exact core predicates on fresh seeds `77–82` after retiring `71–76`; worst-square bound brought down in staged steps `135 800 → 112 400 → 112 500 → 108 400` lands with all certificates archived under `/opt/coding/share/mork/map-squares/bends/`; plants' `PLOT_MARGIN = 12`, whole-metre floors, and `LoneSelector` single-list handoff; Step 4 measured by one `160`-run assembled maximum-work batch and a real-queue pace bench on `rob1`).
 
-Next: reviewer re-check of the twelve fixes, then owner confirmation on the wider-spacing main-road cost (`59 → 61` on `5–22`, `+1/192` on fresh `77–82` for `600 v / 2 bores`) and the `W = 2` reserve policy if Step 4 exceeds `66.67 ms`, then build Steps `0`, `1a`, `1b`, `2`, `3`, `4` of `PLAN.md`. The branch lands with the slice, after the first version of bashing.
+**The check of the twelve fixes did not close** (`/opt/coding/share/mork/map-squares/bends/fixes-check.md`): caps and prices were argued on copies of the generator. `PLAN.md`, "Cut anew on 2026-12-25", moves each open point into the step that builds it, as a test over the generator's own code.
+
+Next: step 0, the merge of main, and step 0b, a count of every loop and the worst batch over the generator's own calls. Then that batch on the reference machine, before any cap is tightened. To the owner with its figures: what wider spacing costs in main roads (59 to 61 broken of 576 on seeds 5 to 22), and the second worker, if one is not enough. The branch lands with the slice, after the first version of bashing.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.

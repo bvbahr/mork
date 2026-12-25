@@ -2,7 +2,27 @@
 
 Steps 1–6 of the first plan are built, measured and reviewed on `task/map-squares`. `DESIGN.md` and `PROOFS.md` hold the updated rules from the owner's 2026-12-24 map walk and the design-review fixes. Each step below is one brief and one review, leaves the branch whole, keeps total added suite time within **3 s**, and states the exact caps that hold at that step.
 
+## Cut anew on 2026-12-25
+The design had its one round of fixes, and the check of them (`/opt/coding/share/mork/map-squares/bends/fixes-check.md`) left four findings open that matter much and four that matter less. They are of one kind: a cap or a price was argued on paper, or counted on a copy of the generator, and the copy was not the generator. So **no cap is taken from paper any more.** It is a test of the core over the generator's own code, in the step that needs it, and it is reviewed there with that step. What a step cannot prove keeps the looser cap that is proven. Where `DESIGN.md` or `PROOFS.md` calls one of the open points proven, it is a claim until its step's test stands.
+
+The order changes too: what is most likely to fail is a worst square's time, so it is measured first, on the generator as it is.
+
+| Step | What it closes of the check |
+|---|---|
+| 0. Merge main | |
+| 0b. A count of every loop, and the worst batch over the generator's own calls, measured early on the reference machine | 1, 2 |
+| 1a. Speedups that change nothing | 2 (its caps), 5 (or 80 slots a stage in place of 20) |
+| 1b. Tunnel limits | 3 (or 4,600 kept a link), 7, the 576 bytes of the room's scan |
+| 2. Bends and wider spacing | 8 (with lost and gained roads by pair), the cost's assertion |
+| 3. Plants, floors, one list | the work of `accept`: the bound is for the map's own choice alone, and placing buildings counts its own |
+| 4. The last batch and the pace | 1, on the finished rules |
+
+**0b, in full.** `Counts` gets every loop `PROOFS.md` section 1 lists and does not count today, and what the check's point 2 adds: marking predecessors, making boxes, loading places, `Walk::test`, growing a run, the strip's real columns, `floor_of`. The batch then calls the generator's own functions, over and over, until each count stands at a row of targets handed to it, on cold caches, sent through a real queue beside a worker that makes six chunks a tick. The targets are a table of the test's, so that the same batch runs at the counts of today and at those a later step is to have. No price is scaled from another machine or taken from a copy. It is an early look at the risk: a later step's own code is not in it, and it says which.
+
+It is worth knowing early because of what follows. If a batch at step 3's counts is far under 66.67 ms, the tighter proofs may not be needed. If it is far over, they do not save it, and the second worker or the pace goes to the owner before anything is built on it.
+
 ## Steps
+The steps as the design had them. Where the section above says otherwise, it holds.
 
 0. **Merge `main` into `task/map-squares`** (do this first).
    - Bring the branch up to `main` (four small overlapping files outside `core/src/world/map/`) so Steps 1a–4 build against current content/harness code without repeated conflict merges.
