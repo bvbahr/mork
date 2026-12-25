@@ -15,13 +15,15 @@ mod stops;
 mod turns;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, SharedContent};
+use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, NavigationContent, SharedContent};
 use mork_core::movement::{Collider, Ladders, Solids};
 use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::EDGE;
 
 use super::graph::{column_cells, transition};
+use crate::block::test_shared;
+
 use super::{
     BodyClass, COLUMNS, Cell, CellRef, DIRECTIONS, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress,
 };
@@ -87,9 +89,15 @@ pub(super) fn zombie() -> MorkHabitus {
 
 pub(super) const COSTS: EdgeCosts = EdgeCosts { walk: 10, diagonal: 20, rise: 5, drop: 5 };
 
-/// The zombie's body class: its box and step from content, a drop of up to three blocks (1.5 m).
+/// The navigation of the test set's navigator, the route values the tests run on.
+pub(super) fn navigator_route() -> NavigationContent {
+    let actors = test_shared().actors();
+    actors.kinds["mork.test:navigator"].navigation.expect("the navigator routes")
+}
+
+/// The zombie's body class: its box and step from content, and the navigator's drop limit.
 pub(super) fn zombie_class() -> BodyClass {
-    BodyClass { habitus: zombie(), drop_limit_m: 1.5, costs: COSTS }
+    BodyClass { habitus: zombie(), drop_limit_m: navigator_route().drop_limit_m, costs: COSTS }
 }
 
 /// A habitus that no mechanism but walking reads, for the tests that set sizes of their own.

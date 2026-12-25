@@ -67,9 +67,9 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::SpacingTable;
-use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
-use crate::stats::{ActorsTold, HuntWord, MobState, MobStates, NavStats};
+use crate::spacing::{DoorStep, SpacingTable, to_a_door};
+use crate::stages::{self, Laps, Stage, TickStages};
+use crate::stats::{ActorsTold, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -743,7 +743,7 @@ impl Sim {
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             let lit_before = self.perception_lights;
-            let nav_before = self.navigation.as_ref().map(Routes::stats);
+            let states_before = self.states;
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
             let finished = saves.finished();
@@ -756,12 +756,14 @@ impl Sim {
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
-                let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
-                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit, told, edits };
+                let (told, edits) = (self.laps.told, self.laps.edits);
+                let states = self.states.since(&states_before);
+                let spin = stages::spin();
+                let figures = TickStages { tick, busy_cpu, spin, cpu, routes, lit, told, edits, states };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
-                shared.stats.keep_stages(recording, figures, pursuits);
+                shared.stats.keep_stages(recording, &figures, pursuits);
             }
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
             if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {
@@ -917,8 +919,9 @@ impl Sim {
                 && self.mobs.get(mob).is_some_and(|mob| mob.tier != Tier::Full)
             {
                 self.walk_reduced(mob);
-                // A change of tier, either way, starts its sample anew.
+                // A change of tier, either way, starts its sample and door memory anew.
                 *self.mobs.sample_mut(mob) = Sample::NONE;
+                *self.mobs.door_mut(mob) = DoorStep::NONE;
             }
         }
         shared.stats.reduced_walked(self.reduced.take_walked_mm());
@@ -1147,13 +1150,16 @@ impl Sim {
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
         let target = hunt.and_then(|hunt| hunt.target);
-        let chasing = target.is_some();
-        if chasing {
+        let mut reset_sample = target.is_some_and(|t| mob_copy.target().is_none_or(|held| held.handle != t.handle));
+        if target.is_none() || reset_sample {
+            *self.mobs.door_mut(handle) = DoorStep::NONE;
+        }
+        if let Some(target) = target {
             shared.stats.mob_hunting();
-            intent = self.pursuing(handle, kind, habitus, &state, intent);
+            reset_sample |= self.pursuing(handle, kind, habitus, &state, &mut intent, target.last_seen);
         }
         let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
-        self.keep_step(handle, stepped, chasing);
+        self.keep_step(handle, stepped, target.is_some());
         let target = target?;
         let stepped = Stepped {
             habitus,
@@ -1164,31 +1170,45 @@ impl Sim {
             intent,
             place: target.last_seen,
             in_sight: senses.seen.is_some(),
-            new_target: mob_copy.target().is_none_or(|held| held.handle != target.handle),
+            reset_sample,
             held,
         };
-        Some(self.hunter_state(handle, &stepped, tick_hz))
+        let mob_state = self.hunter_state(handle, &stepped, tick_hz);
+        self.note_obstructions(shared, tick, handle, mob_state, &stepped);
+        Some(mob_state)
     }
 
-    /// What a pursuer's `wish` comes to: with the push of its pack on it where its kind is spaced, and a jump where
-    /// one clears the step ahead.
+    /// Updates a pursuer's `intent` toward `place` and reports whether a new step to a door began this tick: with the
+    /// push of its pack on it where its kind is spaced — or unpushed through a door ahead, stepping along the wall to
+    /// one where it finds no routes — and a jump where one clears the step ahead.
     fn pursuing(
         &mut self,
         handle: ActorHandle,
         kind: u8,
         habitus: &MorkHabitus,
         state: &ActorState,
-        wish: MoveInput,
-    ) -> MoveInput {
-        let mut intent = wish;
+        intent: &mut MoveInput,
+        place: MorkPosition,
+    ) -> bool {
+        let wish = *intent;
+        let mut began_door = false;
         if let Some(spacing) = self.spacing.as_mut() {
-            let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
-            intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
+            // A kind that follows routes is told by them that a door is ahead; any other looks for one.
+            let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
+            let door = self.mobs.door_mut(handle);
+            let was_holding = door.is_holding();
+            *intent = spacing.separated(kind, handle.id, &state.position, wish, || {
+                routes.map_or_else(
+                    || to_a_door(habitus, self.step_seconds, state, wish, &place, door, &self.residency),
+                    |routes| routes.bound(usize::from(handle.id)).then_some(wish),
+                )
+            });
+            began_door = !was_holding && door.is_holding();
         }
-        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, intent, &self.residency) {
+        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, *intent, &self.residency) {
             intent.jump = true;
         }
-        intent
+        began_door
     }
 
     /// Keeps what a step left of the mob `handle`, and tells the wander of one that is not chasing where it got to.
@@ -1364,19 +1384,6 @@ impl Sim {
             self.laps.edits.changed += u32::from(event.is_some());
         }
         edit
-    }
-
-    /// The tick's `EditCounts`, `before` being what navigation had counted as it began.
-    fn tick_edit_counts(&self, before: Option<NavStats>) -> EditCounts {
-        let mut counts = self.laps.edits;
-        if let Some((before, after)) = before.zip(self.navigation.as_ref().map(Routes::stats)) {
-            let since = |count: fn(&NavStats) -> u64| u32::try_from(count(&after) - count(&before)).unwrap_or(u32::MAX);
-            counts.rebuilds_by_edit = since(|nav| nav.rebuilds_by_edit);
-            counts.rebuilds_other = since(|nav| nav.rebuilds) - counts.rebuilds_by_edit;
-            counts.restarts_by_edit = since(|nav| nav.restarts_by_edit);
-            counts.restarts_other = since(|nav| nav.builds_restarted) - counts.restarts_by_edit;
-        }
-        counts
     }
 
     /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
@@ -2454,6 +2461,9 @@ mod replan;
 
 #[cfg(test)]
 mod spaced;
+
+#[cfg(test)]
+mod unrouted;
 
 #[cfg(test)]
 mod restart;

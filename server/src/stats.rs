@@ -21,7 +21,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
-use crate::stages::{Pursued, StageLog, TickStages};
+use crate::stages::{Obstruction, Pursued, StageLog, TickStages};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -153,8 +153,8 @@ pub struct SpacingStats {
     /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
     /// tick.
     pub candidates: u64,
-    /// Pursuer-ticks a push was left out: the pursuer was bound by its route for a passage one lane wide and the
-    /// pack pushed it (D-RKBGQLEFAYO4LGIZ).
+    /// Pursuer-ticks a push was left out: the pursuer was at a passage one lane wide, bound for it by its route or
+    /// stopped beside it, and the pack pushed it (D-RKBGQLEFAYO4LGIZ).
     pub spared: u64,
 }
 
@@ -220,6 +220,12 @@ impl MobStates {
 
     pub(crate) fn count(&mut self, state: MobState) {
         self.0[state as usize] += 1;
+    }
+
+    /// What was counted after `before`.
+    #[must_use]
+    pub fn since(&self, before: &Self) -> Self {
+        Self(std::array::from_fn(|state| self.0[state] - before.0[state]))
     }
 }
 
@@ -922,7 +928,7 @@ impl Counters {
 
     /// Keeps a tick that began in `recording`, with its pursuits: both, or neither where the log is full, that
     /// recording has ended or another holds the log. It never waits, as the sim calls it.
-    pub(crate) fn keep_stages(&self, recording: u64, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    pub(crate) fn keep_stages(&self, recording: u64, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
         let mut log = match self.stages.try_lock() {
             Ok(log) => log,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -930,6 +936,18 @@ impl Counters {
         };
         if self.recording_stages() == Some(recording) {
             log.keep(tick, pursuits);
+        }
+    }
+
+    /// Keeps `obstruction` of a tick that began in `recording`, as `keep_stages` keeps the tick: without waiting.
+    pub(crate) fn keep_obstruction(&self, recording: u64, obstruction: Obstruction) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep_obstruction(obstruction);
         }
     }
 
@@ -1319,8 +1337,9 @@ mod tests {
             lit: 0,
             told: 0,
             edits: crate::stages::EditCounts::default(),
+            states: MobStates::default(),
         };
-        counters.keep_stages(recording, figures, [(mob, true)]);
+        counters.keep_stages(recording, &figures, [(mob, true)]);
     }
 
     #[test]
