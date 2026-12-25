@@ -32,6 +32,8 @@ mod pairs;
 pub mod patches;
 mod questions;
 #[cfg(test)]
+mod questions_tests;
+#[cfg(test)]
 mod raised_tests;
 mod reach;
 #[cfg(test)]
