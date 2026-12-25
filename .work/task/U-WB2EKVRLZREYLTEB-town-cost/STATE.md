@@ -36,8 +36,7 @@ Out:
 - All four variants (`full` 72 buildings, `flat` empty ground, `half` 36 buildings, `ext48` full town with rooms only within 48 m) are switched in content in one build (L-FXJDTYU3CTE6LPPL). Viewpoints: `street-day`, `street-night`, `walk` (runner's pace 5 m/s through the core), `roof` (tall `block_5` flat roof), `outside` (whole town in view). Each static shot measures over a `measure` window (`view_distance_resident == view_distance_meshed == view_distance_chunks` at open and close); `walk` waits on `--settle` (near + coarse meshed and live replay) before clearing timings and walking.
 
 ## Next
-Ready for reference-machine (`rob1`) timing run; blocked awaiting owner/lead clearance on `rob1`.
-Command: `mise run deploy U-WB2EKVRLZREYLTEB town-cost` (~15–18 min on `rob1` for all 40 runs; or `... town-cost measured` and `... town-cost shipped` at ~8–9 min each).
+Run and answered: a town of bare blocks fits. The outcome stands on main, in slice/buildings; this branch stays as the town that later trials build on, and is never merged.
 
 ## Evidence
 - **Branch & commits** (`trial/town-cost`, never merged):
@@ -53,6 +52,16 @@ Command: `mise run deploy U-WB2EKVRLZREYLTEB town-cost` (~15–18 min on `rob1` 
 - **Whole-loading proof**:
   - Static views (`street-day`, `street-night`, `roof`, `outside`): `frame-unsynced` measures inside a `measure` window (`warmup_ms: 3000`, `window_ms: 10000`, `least_frames: 600`) that only opens once `view_distance_resident == view_distance_meshed == view_distance_chunks`; every run logged `view 14157/14157/14157` (`m`) and `27225/27225/27225` (`s`) at both open and close, and PNG capture is deferred to window close.
   - `walk` (`town-walk 600`): spawns at `(0, -68 m)`, holds stationary during `--settle` (`settling walk moving: 0.000 m`) until `settle_view_settled` (`near 2197/2197` in `m`, `6859/6859` in `s`, and coarse meshed), resets timings, then walks `99.6–100.0 m` (`-68 m` to `+32 m`) north down Main Avenue at `5 m/s` (`corrected 0`, `stalls 0`, `holes 0`, full `view` resident/meshed throughout).
+- **On the reference machine** (rob1, 2026-12-25, 6c56911e3, performance governor, `mise run deploy U-WB2EKVRLZREYLTEB town-cost`, 40 runs in 18 min, exit 0). Terrain and sky, `gpu-terrain` in ms at p99, against 7.0. By day and by night they are alike within 0.05:
+
+  | | Measured: full | half | rooms within 48 m | no buildings | Shipped: full | half | rooms within 48 m | no buildings |
+  |---|---|---|---|---|---|---|---|---|
+  | Street | 2.12 | 1.69 | 1.94 | 1.11 | 2.69 | 2.11 | 2.16 | 1.33 |
+  | Walk through the middle | 3.58 | 2.78 | 3.42 | 1.60 | **3.97** | 3.14 | 3.71 | 1.82 |
+  | Tall roof | 1.84 | 1.58 | 1.81 | 1.26 | 2.14 | 1.84 | 2.03 | 1.50 |
+  | From outside and above | 1.96 | 1.50 | 1.68 | 1.05 | 2.48 | 1.89 | 2.03 | 1.31 |
+
+  The whole GPU frame is at most 5.57 of 14, the main thread at most 1.44 of 8, both on the shipped walk. Peaks there: 115,268 quads, 7,254 runs, 7,531 pages with none refused. The worst tick's upload is 369,264 bytes, with rooms within 48 m.
 - **Local hardware-independent counts** (`gpc21`, `MORK_SOFTWARE_RENDER=1`; times not judged here; `out_of_pages = 0` in all 40 runs; `street-night` counts match `street-day` identically in all variants):
 
   Measured settings (`m`: 128 m H / 48 m V, coarse 48/96 m; `14,157` chunks):
