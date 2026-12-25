@@ -45,6 +45,12 @@ const MAX_CAPPED_FALL: u32 = (CAP - 1) + 7 + 68;
 /// (shrunk from 800 by Fix 1 and `step_up`'s `self.on` cache).
 const MAX_CAPPED_STEP_30HZ: u32 = (CAP - 1) + 70 + 277;
 
+/// Worst-case sweeps of a capped `step` tick at any tick rate (including when an edit removed footing under a
+/// `grounded` body right before the tick): `<= 383` before crossing + `71` refused `climb` or `step_up` with
+/// `self.on` + `68` leading `borne` + `277` loose settling (`8` capped `fall` + `68` `borne` + `68` fallback `borne`
+/// + `65` `fall(PROBE, true)` + `68` `borne`) = `799` (+415 past `CAP`).
+const MAX_CAPPED_STEP_UNIVERSAL: u32 = (CAP - 1) + 71 + 68 + 277;
+
 /// Worst-case sweeps for standalone `jump_clears` (`advance` `<= 383 + 71` plus the ungated `clears` layers).
 fn max_capped_clears(reach: &Reach) -> u32 {
     let apex_layers = (reach.apex + VOXEL - 1) / VOXEL;
@@ -56,6 +62,36 @@ fn max_capped_clears(reach: &Reach) -> u32 {
 fn max_capped_jump_30hz(reach: &Reach) -> u32 {
     let apex_layers = (reach.apex + VOXEL - 1) / VOXEL;
     MAX_CAPPED_STEP_30HZ + 3 * (apex_layers as u32 + 1) + 71
+}
+
+fn assert_capped_fall(sweeps: u32, label: &str) {
+    assert!(sweeps <= MAX_CAPPED_FALL, "{label}: {sweeps} > {MAX_CAPPED_FALL}");
+}
+
+fn assert_capped_step_30hz(sweeps: u32, label: &str) {
+    assert!(sweeps <= MAX_CAPPED_STEP_30HZ, "{label}: {sweeps} > {MAX_CAPPED_STEP_30HZ}");
+}
+
+fn assert_capped_step_universal(sweeps: u32, label: &str) {
+    assert!(sweeps <= MAX_CAPPED_STEP_UNIVERSAL, "{label}: {sweeps} > {MAX_CAPPED_STEP_UNIVERSAL}");
+}
+
+fn assert_capped_clears(sweeps: u32, reach: &Reach, label: &str) {
+    let bound = max_capped_clears(reach);
+    assert!(sweeps <= bound, "{label}: {sweeps} > {bound}");
+}
+
+fn assert_capped_jump_30hz(sweeps: u32, reach: &Reach, label: &str) {
+    let bound = max_capped_jump_30hz(reach);
+    assert!(sweeps <= bound, "{label}: {sweeps} > {bound}");
+}
+
+fn assert_capped_kind_30hz(sweeps: u32, reach: &Reach, is_player: bool, label: &str) {
+    if is_player {
+        assert_capped_step_30hz(sweeps, label);
+    } else {
+        assert_capped_jump_30hz(sweeps, reach, label);
+    }
 }
 
 #[derive(Default)]
@@ -85,6 +121,8 @@ impl Watch for Counter {
 struct PhaseWatch {
     sweeps: u32,
     last_follow: u32,
+    last_step: u32,
+    leading_borne: bool,
     fall_runs: u32,
     first_fall_y: Option<i32>,
     prev: Option<Purpose>,
@@ -95,6 +133,12 @@ impl Watch for PhaseWatch {
         self.sweeps += 1;
         if why == Purpose::Follow {
             self.last_follow = self.sweeps;
+        }
+        if why == Purpose::Step {
+            self.last_step = self.sweeps;
+        }
+        if why == Purpose::Borne && self.last_step > 0 && self.fall_runs == 0 {
+            self.leading_borne = true;
         }
         if why == Purpose::Fall && self.prev != Some(Purpose::Fall) {
             self.fall_runs += 1;
@@ -151,11 +195,7 @@ fn a_capped_tick_keeps_speed_and_parts_and_ends_clear_and_settled() {
     let next = step(&mut cells, &reach, &start, input, &gully, &mut watch);
     let gone = metres(&next)[0] - 1.0;
     assert!(cells.sweeps() >= CAP, "expected a capped tick, took {} sweeps", cells.sweeps());
-    assert!(
-        cells.sweeps() <= MAX_CAPPED_STEP_30HZ,
-        "capped tick overshot 30 Hz bound: {} > {MAX_CAPPED_STEP_30HZ}",
-        cells.sweeps()
-    );
+    assert_capped_step_30hz(cells.sweeps(), "capped gully tick");
     assert_eq!(cells.sweeps(), watch.sweeps, "counter != watch");
     assert!(watch.looks > 0, "expected borne looks during gully climb");
     assert_eq!(cells.outside(), 0, "read past reach");
@@ -169,13 +209,13 @@ fn a_capped_tick_keeps_speed_and_parts_and_ends_clear_and_settled() {
     let mut jump_watch = Counter::default();
     assert!(!jump_clears(&mut cells, &reach, &start, input, &gully, &mut jump_watch));
     assert_eq!(cells.sweeps(), jump_watch.sweeps);
-    assert!(cells.sweeps() <= max_capped_clears(&reach));
+    assert_capped_clears(cells.sweeps(), &reach, "capped gully jump_clears");
     assert_eq!(jump_watch.jump, 0, "capped tick asked for a jump");
     let mut shared_watch = Counter::default();
     let shared = step_jumping(&mut cells, &reach, &start, input, &gully, &mut shared_watch);
     assert_eq!(shared, next, "step_jumping differed from step on a capped tick");
     assert_eq!(cells.sweeps(), shared_watch.sweeps);
-    assert!(cells.sweeps() <= max_capped_jump_30hz(&reach));
+    assert_capped_jump_30hz(cells.sweeps(), &reach, "capped gully step_jumping");
     assert_eq!(shared_watch.jump, 0, "step_jumping probed a jump on a capped tick");
 
     // 2) Falling tick that reaches the cap inside a steep narrow slot (89.96°, s = 1,000): stops after its in-flight
@@ -196,11 +236,7 @@ fn a_capped_tick_keeps_speed_and_parts_and_ends_clear_and_settled() {
         assert!(!fall_state.grounded, "fall tick {tick}: steep slot should not bear");
         assert!(fall_state.position.to(&prev.position)[1] > 0.0, "fall tick {tick}: did not sink");
         if cells.sweeps() >= CAP {
-            assert!(
-                cells.sweeps() <= MAX_CAPPED_FALL,
-                "capped fall tick {tick}: {} > {MAX_CAPPED_FALL}",
-                cells.sweeps()
-            );
+            assert_capped_fall(cells.sweeps(), &format!("capped fall tick {tick}"));
             hit_cap = true;
         }
     }
@@ -362,15 +398,81 @@ fn a_capped_30hz_walk_that_goes_loose_takes_the_fallback() {
     );
     let settling = cells.sweeps() - fw.last_follow;
     assert!(settling <= 277, "loose settling overshot 277: {settling}");
-    assert!(
-        cells.sweeps() <= MAX_CAPPED_STEP_30HZ,
-        "30 Hz tick overshot bound: {} > {MAX_CAPPED_STEP_30HZ}",
-        cells.sweeps()
-    );
+    assert_capped_step_30hz(cells.sweeps(), "capped 30 Hz loose fallback");
     let fall_start_y = watch.first_fall_y.expect("entered Purpose::Fall");
     let end_y = (end.position.chunk[1] - start.position.chunk[1]) * (16 * VOXEL)
         + (end.position.offset[1] * METRE as f32).round() as i32;
     assert!(end_y < fall_start_y, "fallback did not sink below follow landing: end_y={end_y} start_y={fall_start_y}");
+}
+
+/// Exercises the universal capped-step ceiling (`MAX_CAPPED_STEP_UNIVERSAL = 799`) when an edit removes footing under
+/// a `grounded` body right before a tick (at 30 Hz and 10 Hz): a refused `step_up` reaches the cap with `loose ==
+/// false`, so settling runs both the leading `borne` and the `far >= PROBE` fall + fallback, ending clear, lower, and
+/// within `<= 345` settling sweeps and `MAX_CAPPED_STEP_UNIVERSAL` overall.
+#[test]
+fn a_capped_step_with_footing_removed_stays_within_the_universal_ceiling() {
+    // Steep V-chute descending along -X at 56.3° with a tall wall behind the climb at voxel x = 5 (x = 2.5..3.0 m)
+    // that refuses `step_up` without setting `loose` while leaving the chute open down -X. Start with `grounded: true`
+    // flush against the wall on the chute, as if an edit had just removed a supporting block under the feet.
+    let mut ground = ground_of([-1, -1, -1], [2, 2, 2], |[x, y, z]| 7.0 + 1.5 * (x - 4.0) + 1.5 * (z - 4.0).abs() - y);
+    for vz in 2..=5 {
+        for vy in 8..=15 {
+            ground.set_mark([5, vy, vz], Some(Mark::Whole));
+        }
+    }
+    let habitus = MorkHabitus { ground_acceleration: 1e5, ..player() };
+    let input = ahead(16_384);
+    // Drop onto the chute at x = 2.20 m (flush against the x = 2.50 m wall, radius 0.30 m), then set `grounded = true`
+    // to model footing just removed before the tick.
+    let mut probe = Cells::new(LIMIT);
+    probe.set_cap(u32::MAX);
+    let drop_y = {
+        let mut lo = 4.0_f32;
+        let mut hi = 6.0_f32;
+        for _ in 0..24 {
+            let mid = f32::midpoint(lo, hi);
+            if overlaps(&mut probe, &habitus, &position([2.20, mid, 2.0]), &ground) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        hi
+    };
+    let start = ActorState {
+        position: position([2.20, drop_y, 2.0]),
+        velocity: [0.0; 3],
+        grounded: true,
+        ..ActorState::default()
+    };
+    assert!(!overlaps(&mut probe, &habitus, &start.position, &ground), "start must be clear");
+    let reach30 = Reach::of(&habitus, 30, LIMIT);
+    assert!(!rests_on(&mut probe, &reach30, &start.position, &ground), "chute footing must be unborne");
+
+    for hz in [30_u32, 10] {
+        let reach = Reach::of(&habitus, hz, LIMIT);
+        let mut pw = PhaseWatch::default();
+        let _ = step(&mut probe, &reach, &start, input, &ground, &mut pw);
+        assert!(pw.last_step > 0, "{hz} Hz: expected step_up attempt against the wall");
+
+        let mut cells = Cells::new(LIMIT);
+        cells.set_cap(pw.last_step);
+        let mut watch = PhaseWatch::default();
+        let end = step(&mut cells, &reach, &start, input, &ground, &mut watch);
+        assert_eq!(cells.sweeps(), watch.sweeps, "{hz} Hz: counter != watch");
+        assert_eq!(cells.outside(), 0, "{hz} Hz: read past reach");
+        assert!(!overlaps(&mut cells, &habitus, &end.position, &ground), "{hz} Hz: overlap");
+        assert!(!end.grounded, "{hz} Hz: steep chute should not bear");
+        assert!(watch.leading_borne, "{hz} Hz: expected leading borne before fall");
+        assert_eq!(watch.fall_runs, 2, "{hz} Hz: expected capped fall + PROBE fallback");
+        let settling = cells.sweeps() - pw.last_step;
+        assert!(settling <= 68 + 277, "{hz} Hz: universal settling {settling} > 345");
+        assert_capped_step_universal(cells.sweeps(), &format!("{hz} Hz universal ceiling"));
+        let start_y = (start.position.offset[1] * METRE as f32).round() as i32;
+        let end_y = (end.position.chunk[1] - start.position.chunk[1]) * (16 * VOXEL)
+            + (end.position.offset[1] * METRE as f32).round() as i32;
+        assert!(end_y < start_y, "{hz} Hz: fallback did not sink: end_y={end_y} start_y={start_y}");
+    }
 }
 
 /// Section 12, 4c row 2: up the gully to a wall across it, with an opening beside the wall: exits through the opening
@@ -405,11 +507,7 @@ fn a_capped_walk_up_the_gully_exits_through_a_side_opening() {
             if mismatched.is_none() && cells.sweeps() != watch.sweeps {
                 mismatched = Some((tick, cells.sweeps(), watch.sweeps));
             }
-            assert!(
-                watch.sweeps <= MAX_CAPPED_STEP_30HZ,
-                "yaw {yaw} tick {tick}: {} > {MAX_CAPPED_STEP_30HZ}",
-                watch.sweeps
-            );
+            assert_capped_step_30hz(watch.sweeps, &format!("yaw {yaw} tick {tick}"));
             assert_eq!(cells.outside(), 0, "yaw {yaw} tick {tick}: read past reach");
             assert!(!overlaps(&mut cells, &habitus, &state.position, &ground), "yaw {yaw} tick {tick}: overlap");
             if !prev.grounded && !state.grounded && prev.velocity[1] <= 0.0 {
@@ -447,7 +545,7 @@ fn pinned_strewn_start() -> ([f32; 3], u16) {
     target
 }
 
-fn check_pinned_strewn_walk(cells_cap: &mut Cells, cells_uncap: &mut Cells) -> (u32, u32) {
+fn check_pinned_strewn_walk(cells_cap: &mut Cells, cells_uncap: &mut Cells) -> (u32, u32, u32) {
     let calm_strewn = CALM.store(true);
     let habitus = player();
     let reach = Reach::of(&habitus, 30, LIMIT);
@@ -457,7 +555,8 @@ fn check_pinned_strewn_walk(cells_cap: &mut Cells, cells_uncap: &mut Cells) -> (
         state = step(cells_uncap, &reach, &state, MoveInput::neutral(), &calm_strewn, &mut ());
     }
     let input = ahead(yaw);
-    let (mut capped, mut uncapped, mut max_sweeps, mut looks) = (state, state, 0_u32, 0_u32);
+    let (mut capped, mut uncapped, mut max_sweeps, mut step_looks, mut jump_looks) =
+        (state, state, 0_u32, 0_u32, 0_u32);
     for tick in 0..20 {
         let (mut jwc, mut jwu) = (Counter::default(), Counter::default());
         let jc = jump_clears(cells_cap, &reach, &capped, input, &calm_strewn, &mut jwc);
@@ -468,6 +567,7 @@ fn check_pinned_strewn_walk(cells_cap: &mut Cells, cells_uncap: &mut Cells) -> (
         assert_eq!(cells_cap.sweeps(), cells_uncap.sweeps());
         assert!(cells_cap.sweeps() < CAP, "pinned strewn jump_clears tick {tick}: {}", cells_cap.sweeps());
         assert_eq!(cells_cap.outside(), 0);
+        jump_looks += jwc.looks;
         let (mut wc, mut wu) = (Counter::default(), Counter::default());
         capped = step(cells_cap, &reach, &capped, input, &calm_strewn, &mut wc);
         uncapped = step(cells_uncap, &reach, &uncapped, input, &calm_strewn, &mut wu);
@@ -482,10 +582,10 @@ fn check_pinned_strewn_walk(cells_cap: &mut Cells, cells_uncap: &mut Cells) -> (
         assert!(cells_cap.sweeps() < CAP, "pinned strewn walk tick {tick}: reached cap {}", cells_cap.sweeps());
         assert_eq!(cells_cap.outside(), 0);
         max_sweeps = max_sweeps.max(cells_cap.sweeps());
-        looks += wc.looks;
+        step_looks += wc.looks;
     }
     assert!(max_sweeps > 256, "pinned strewn walk did not exceed 256 sweeps (max {max_sweeps})");
-    (max_sweeps, looks)
+    (max_sweeps, step_looks, jump_looks)
 }
 
 /// Section 12, 4c row 3: walks on the patches, untouched and strewn, once with the cap and once without: place, speed,
@@ -496,7 +596,7 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
     let mut cells_cap = Cells::new(LIMIT);
     let mut cells_uncap = Cells::new(LIMIT);
     cells_uncap.set_cap(u32::MAX);
-    let (_, mut total_looks) = check_pinned_strewn_walk(&mut cells_cap, &mut cells_uncap);
+    let (_, mut step_looks, mut jump_looks) = check_pinned_strewn_walk(&mut cells_cap, &mut cells_uncap);
 
     let mut rng = Rng(seed(49));
     for (patch, strewn) in [(&ROUGH, false), (&ROUGH, true), (&CALM, false), (&CALM, true)] {
@@ -535,7 +635,7 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
                     );
                     assert!(cells_cap.sweeps() < CAP, "patch jump_clears reached cap: {}", cells_cap.sweeps());
                     assert_eq!(cells_cap.outside(), 0);
-                    total_looks += jwc.looks;
+                    jump_looks += jwc.looks;
                     let (mut wc, mut wu) = (Counter::default(), Counter::default());
                     if is_player {
                         capped = step(&mut cells_cap, &reach, &capped, input, &ground, &mut wc);
@@ -555,7 +655,7 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
                     assert!(cells_cap.sweeps() < CAP, "patch tick reached cap: {}", cells_cap.sweeps());
                     assert_eq!(cells_cap.outside(), 0);
                     assert!(!overlaps(&mut cells_cap, &habitus, &capped.position, &ground));
-                    total_looks += wc.looks;
+                    step_looks += wc.looks;
                     let [px, _, pz] = metres(&uncapped);
                     if !((ox + 2.0..ox + 30.0).contains(&px) && (oz + 2.0..oz + 30.0).contains(&pz)) {
                         break;
@@ -564,14 +664,17 @@ fn capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap() {
             }
         }
     }
-    assert!(total_looks > 0, "expected borne looks across patch walks");
+    assert!(
+        step_looks > 0 && jump_looks > 0,
+        "expected borne looks in steps ({step_looks}) and jump_clears ({jump_looks})"
+    );
 }
 
 /// Section 12, 4c row 4: the one walk held by the plain 384-sweep cap in the gully (`seed 11, zombie_1, walk 30`,
-/// real start `[5.1215, 5.62151, 2.0]`, yaw 13124, 1.5 mm spare, 30 s). Ignored pending owner call after both
-/// PLAN.md's first idea and the narrowed round-1 corner rule failed their disproof bars.
+/// real start `[5.1215, 5.62151, 2.0]`, yaw 13124, 1.5 mm spare, 30 s). Ignored until step 4c2 settles the bearing
+/// question between steep sides.
 #[test]
-#[ignore = "held by plain 384-sweep cap (0.036 m vs 28.066 m in 30 s); awaiting owner call on whether this 1 of 720 gully walks may stay"]
+#[ignore = "held by plain 384-sweep cap (0.036 m vs 28.066 m in 30 s); addressed in step 4c2"]
 fn held_gully_walk_gets_at_least_half_as_far_with_the_cap() {
     let ground = gully_band(-2, 14);
     let habitus = narrow_habitus(kind("zombie_1"));
@@ -590,7 +693,6 @@ fn held_gully_walk_gets_at_least_half_as_far_with_the_cap() {
         let by = start.position.to(&end.position);
         f64::from(by[0]) * turn.sin() + f64::from(by[2]) * turn.cos()
     };
-    let max_jump = max_capped_jump_30hz(&reach);
     let run = |uncapped: bool| {
         let mut cells = Cells::new(LIMIT);
         if uncapped {
@@ -614,7 +716,7 @@ fn held_gully_walk_gets_at_least_half_as_far_with_the_cap() {
                 );
             }
             if !uncapped {
-                assert!(cells.sweeps() <= max_jump, "capped tick {tick}: {} > {max_jump}", cells.sweeps());
+                assert_capped_jump_30hz(cells.sweeps(), &reach, &format!("held gully tick {tick}"));
             }
         }
         progress(&state)
@@ -635,7 +737,7 @@ fn step_counter_matches_watch_over_every_walk() {
 
     // 1) Patch walks (rough untouched + calm strewn, player + zombie_1): step, jump_clears, step_jumping, replay.
     // Includes the strewn calm walk (seed 23 walk 344, yaw 46757) whose climb triggers dozens of borne looks.
-    let mut total_looks = 0_u32;
+    let (mut step_looks, mut jump_looks) = (0_u32, 0_u32);
     let calm_from = pinned_strewn_start();
     let [rox, roy, roz] = ROUGH.origin.map(|c| c as f32 * VOXEL_METRES);
     let cases = [
@@ -648,11 +750,12 @@ fn step_counter_matches_watch_over_every_walk() {
             let habitus = if is_player { player() } else { kind("zombie_1") };
             let reach = Reach::of(&habitus, 30, LIMIT);
             let mut state = ActorState { position: position(from), grounded: false, ..ActorState::default() };
-            for _ in 0..60 {
+            for warm in 0..60 {
                 let mut w = Counter::default();
                 state = step(&mut cells, &reach, &state, MoveInput::neutral(), &ground, &mut w);
                 assert_eq!(cells.sweeps(), w.sweeps);
-                total_looks += w.looks;
+                assert_capped_step_30hz(cells.sweeps(), &format!("{} warm-up {warm}", patch.name));
+                step_looks += w.looks;
             }
             let input = ahead(yaw);
             // Check replay counter == watch counter on 12 ticks.
@@ -660,13 +763,14 @@ fn step_counter_matches_watch_over_every_walk() {
             let replayed = replay(&mut cells, &reach, &state, (0..12).map(|_| input), &ground, &mut rw);
             assert!(replayed.is_some());
             assert_eq!(cells.sweeps(), rw.sweeps, "replay counter != watch");
-            total_looks += rw.looks;
+            step_looks += rw.looks;
 
             for tick in 0..20 {
                 let mut jw = Counter::default();
                 let _ = jump_clears(&mut cells, &reach, &state, input, &ground, &mut jw);
                 assert_eq!(cells.sweeps(), jw.sweeps, "jump_clears tick {tick}: counter != watch");
-                total_looks += jw.looks;
+                assert_capped_clears(cells.sweeps(), &reach, &format!("{} jump_clears tick {tick}", patch.name));
+                jump_looks += jw.looks;
 
                 let mut sw = Counter::default();
                 state = if is_player {
@@ -675,18 +779,21 @@ fn step_counter_matches_watch_over_every_walk() {
                     step_jumping(&mut cells, &reach, &state, input, &ground, &mut sw)
                 };
                 assert_eq!(cells.sweeps(), sw.sweeps, "tick {tick}: counter != watch");
+                assert_capped_kind_30hz(cells.sweeps(), &reach, is_player, &format!("{} tick {tick}", patch.name));
                 assert_eq!(cells.outside(), 0);
-                total_looks += sw.looks;
+                step_looks += sw.looks;
             }
         }
     }
-    assert!(total_looks > 0, "expected borne looks on patch walks");
+    assert!(
+        step_looks > 0 && jump_looks > 0,
+        "expected borne looks in patch steps ({step_looks}) and jump_clears ({jump_looks})"
+    );
 
     // 2) Capped gully walks (step, step_jumping, and capped replay) where borne looks fire dozens of times a tick.
     let gully = gully_band(0, 2);
     let habitus = narrow_habitus(kind("zombie_1"));
     let reach = Reach::of(&habitus, 30, LIMIT);
-    let max_jump = max_capped_jump_30hz(&reach);
     let mut state = ActorState { position: position([1.0, 1.500_01, 2.0]), grounded: true, ..ActorState::default() };
     let input = ahead(12_000);
     let mut gully_looks = 0_u32;
@@ -695,18 +802,14 @@ fn step_counter_matches_watch_over_every_walk() {
         let mut sw = Counter::default();
         let next = step(&mut cells, &reach, &state, input, &gully, &mut sw);
         assert_eq!(cells.sweeps(), sw.sweeps, "gully step tick {tick}: counter != watch");
-        assert!(
-            cells.sweeps() <= MAX_CAPPED_STEP_30HZ,
-            "gully step tick {tick}: {} > {MAX_CAPPED_STEP_30HZ}",
-            cells.sweeps()
-        );
+        assert_capped_step_30hz(cells.sweeps(), &format!("gully step tick {tick}"));
         gully_looks += sw.looks;
         capped_ticks += u32::from(cells.sweeps() >= CAP);
 
         let mut jw = Counter::default();
         let _ = step_jumping(&mut cells, &reach, &state, input, &gully, &mut jw);
         assert_eq!(cells.sweeps(), jw.sweeps, "gully step_jumping tick {tick}: counter != watch");
-        assert!(cells.sweeps() <= max_jump, "gully step_jumping tick {tick}: {} > {max_jump}", cells.sweeps());
+        assert_capped_jump_30hz(cells.sweeps(), &reach, &format!("gully step_jumping tick {tick}"));
         gully_looks += jw.looks;
         state = next;
     }
@@ -778,8 +881,6 @@ struct CompareContext<'a> {
     ground: &'a Store,
     habitus: MorkHabitus,
     reach: Reach,
-    cap_bound: u32,
-    clears_bound: u32,
     is_player: bool,
     gully: bool,
     seed_val: u64,
@@ -806,12 +907,7 @@ fn compare_variant_tick(
     assert_eq!(cells.outside(), 0, "{} seed {} walk {walk_idx} tick {tick} jump_clears", ctx.name, ctx.seed_val);
     let clears_sweeps = cells.sweeps();
     if variant == 0 {
-        assert!(
-            clears_sweeps <= ctx.clears_bound,
-            "{} tick {tick} jump_clears: {clears_sweeps} > {}",
-            ctx.name,
-            ctx.clears_bound
-        );
+        assert_capped_clears(clears_sweeps, &ctx.reach, &format!("{} tick {tick} jump_clears", ctx.name));
     }
     let mut watch = Counter::default();
     let next = if ctx.is_player {
@@ -869,18 +965,19 @@ fn compare_one_walk(
             step_sweeps[variant] = ss;
         }
         let [spent_cap, spent_uncap] = step_sweeps;
-        assert!(spent_cap <= ctx.cap_bound, "{} tick {tick}: {spent_cap} > {}", ctx.name, ctx.cap_bound);
+        assert_capped_kind_30hz(spent_cap, &ctx.reach, ctx.is_player, &format!("{} tick {tick}", ctx.name));
         tally.ticks += 1;
         tally.max_capped = tally.max_capped.max(spent_cap);
         tally.max_uncapped = tally.max_uncapped.max(spent_uncap);
         tally.over_cap += u32::from(spent_uncap >= CAP);
-        if !parted && told[0] != told[1] {
-            parted = true;
-            tally.parted += 1;
-            if spent_uncap < CAP && clears_sweeps[1] < CAP {
+        if both[0] == both[1] {
+            let state_under = told[0].0 != told[1].0 && spent_uncap < CAP;
+            let asks_under = told[0].1 != told[1].1 && clears_sweeps[1] < CAP;
+            if state_under || asks_under {
                 tally.parted_under_cap += 1;
                 println!(
-                    "  PARTED UNDER CAP ({spent_uncap} vs {spent_cap}, clears {} vs {}): {} player={} seed {} \
+                    "  PARTED UNDER CAP (state_under={state_under} {spent_uncap} vs {spent_cap}, \
+                     asks_under={asks_under} clears {} vs {}): {} player={} seed {} \
                      walk {walk_idx} tick {tick} yaw {yaw} at {:?}",
                     clears_sweeps[1],
                     clears_sweeps[0],
@@ -890,6 +987,10 @@ fn compare_one_walk(
                     metres(&both[1])
                 );
             }
+        }
+        if !parted && told[0] != told[1] {
+            parted = true;
+            tally.parted += 1;
         }
         both = [told[0].0, told[1].0];
         if tick == 89 {
@@ -940,20 +1041,7 @@ fn compare_seed(name: &str, is_player: bool, seed_val: u64) -> CompareTally {
         (patch.store(name.ends_with("strewn")), base_habitus)
     };
     let reach = Reach::of(&habitus, 30, LIMIT);
-    let cap_bound = if is_player { MAX_CAPPED_STEP_30HZ } else { max_capped_jump_30hz(&reach) };
-    let clears_bound = max_capped_clears(&reach);
-    let ctx = CompareContext {
-        name,
-        patch,
-        ground: &ground,
-        habitus,
-        reach,
-        cap_bound,
-        clears_bound,
-        is_player,
-        gully,
-        seed_val,
-    };
+    let ctx = CompareContext { name, patch, ground: &ground, habitus, reach, is_player, gully, seed_val };
     let mut cells = [Cells::new(LIMIT), Cells::new(LIMIT)];
     cells[1].set_cap(u32::MAX);
     let mut tally = CompareTally::default();
@@ -976,8 +1064,12 @@ fn compare_seed(name: &str, is_player: bool, seed_val: u64) -> CompareTally {
             continue;
         }
         if !gully {
-            for _ in 0..60 {
+            for warm in 0..60 {
                 state = step(&mut cells[0], &ctx.reach, &state, MoveInput::neutral(), &ground, &mut ());
+                assert_capped_step_30hz(
+                    cells[0].sweeps(),
+                    &format!("{name} seed {seed_val} walk {walk_idx} warm-up {warm}"),
+                );
             }
         }
         compare_one_walk(&ctx, &mut cells, walk_idx, yaw, state, &mut tally);
@@ -1234,7 +1326,6 @@ fn extend_held_30s(
     cells: &mut [Cells; 2],
     hab: &MorkHabitus,
     reach: &Reach,
-    cap_bound: u32,
     big: &Store,
     start: ActorState,
     yaw: u16,
@@ -1247,7 +1338,7 @@ fn extend_held_30s(
             b30[v] = probe_step(&mut cells[v], reach, &b30[v], input, big, is_player);
             assert_eq!(cells[v].outside(), 0, "probe 30s outside reach");
             if v == 0 {
-                assert!(cells[v].sweeps() <= cap_bound, "probe 30s cap bound");
+                assert_capped_kind_30hz(cells[v].sweeps(), reach, is_player, "probe 30s");
             }
             assert!(!overlaps(&mut cells[v], hab, &b30[v].position, big), "probe 30s overlap");
         }
@@ -1266,7 +1357,6 @@ fn run_probe_walk_4s(
     cells: &mut [Cells; 2],
     hab: &MorkHabitus,
     reach: &Reach,
-    cap_bound: u32,
     store: &Store,
     start: ActorState,
     yaw: u16,
@@ -1281,7 +1371,7 @@ fn run_probe_walk_4s(
             let sw = cells[v].sweeps();
             assert_eq!(cells[v].outside(), 0, "probe outside reach");
             if v == 0 {
-                assert!(sw <= cap_bound, "probe capped sweeps {sw} > {cap_bound}");
+                assert_capped_kind_30hz(sw, reach, is_player, "probe 4s");
                 row.max_cap_sweeps = row.max_cap_sweeps.max(sw);
                 hit_cap |= sw >= CAP;
             } else {
@@ -1301,7 +1391,6 @@ fn run_probe_walk_4s(
 fn probe_one_ground(is_player: bool, side_deg: i32, line_deg: i32) -> Vec<ProbeCellRow> {
     let hab = if is_player { player() } else { kind("zombie_1") };
     let reach = Reach::of(&hab, 30, LIMIT);
-    let cap_bound = if is_player { MAX_CAPPED_STEP_30HZ } else { max_capped_jump_30hz(&reach) };
     let a = f64::from(line_deg).to_radians().tan();
     let b = f64::from(side_deg).to_radians().tan();
     let mut cells = [Cells::new(LIMIT), Cells::new(LIMIT)];
@@ -1359,7 +1448,7 @@ fn probe_one_ground(is_player: bool, side_deg: i32, line_deg: i32) -> Vec<ProbeC
             for h_idx in 0..64_u16 {
                 let yaw = h_idx * 1024;
                 let (on_4s, last_4s, hit_cap) =
-                    run_probe_walk_4s(&mut cells, &hab, &reach, cap_bound, &store, start, yaw, is_player, &mut row);
+                    run_probe_walk_4s(&mut cells, &hab, &reach, &store, start, yaw, is_player, &mut row);
                 row.walks += 1;
                 row.over_cap_walks += u32::from(hit_cap);
                 row.walkable_uncap += u32::from(last_4s[1] > 0.25);
@@ -1367,7 +1456,7 @@ fn probe_one_ground(is_player: bool, side_deg: i32, line_deg: i32) -> Vec<ProbeC
                     row.held_4s += 1;
                     let big = long_store.get_or_insert_with(|| probe_gully_store(side_deg, line_deg, y0, off, -22, 24));
                     let (on_30s, last_30s, still_held_30s) =
-                        extend_held_30s(&mut cells, &hab, &reach, cap_bound, big, start, yaw, is_player);
+                        extend_held_30s(&mut cells, &hab, &reach, big, start, yaw, is_player);
                     row.held_30s += u32::from(still_held_30s);
                     row.cases.push(HeldWalkCase {
                         is_player,
@@ -1446,6 +1535,12 @@ fn run_held_followup(picked: &[&HeldWalkCase]) {
                 let (mut s, mut late) = (start, start);
                 for t in 0..120_u32 {
                     s = probe_step(&mut cells, &reach, &s, ahead(tyaw), &store, c.is_player);
+                    assert_capped_kind_30hz(
+                        cells.sweeps(),
+                        &reach,
+                        c.is_player,
+                        &format!("followup turn [{ci}] t={t}"),
+                    );
                     if t == 89 {
                         late = s;
                     }
@@ -1464,6 +1559,7 @@ fn run_held_followup(picked: &[&HeldWalkCase]) {
             let dyaw = (2.0 / 360.0 * 65_536.0 * phase.sin()).round() as i32;
             let tyaw = c.yaw.wrapping_add(dyaw as u16);
             s_sway = probe_step(&mut cells, &reach, &s_sway, ahead(tyaw), &store, c.is_player);
+            assert_capped_kind_30hz(cells.sweeps(), &reach, c.is_player, &format!("followup sway [{ci}] t={t}"));
             if t == 89 {
                 l4 = s_sway;
             } else if t == 119 {

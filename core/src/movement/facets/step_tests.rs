@@ -609,6 +609,14 @@ struct BlockWalk<'a> {
     start_m: [f32; 3],
 }
 
+/// Whether `bx` horizontally overlaps `cube` on both X and Z.
+fn overlaps_horiz(bx: &Aabb, cube: [i32; 3]) -> bool {
+    bx.low[0] < (cube[0] + 1) * VOXEL
+        && bx.high[0] > cube[0] * VOXEL
+        && bx.low[2] < (cube[2] + 1) * VOXEL
+        && bx.high[2] > cube[2] * VOXEL
+}
+
 fn check_single_block_walk(
     walk: &BlockWalk<'_>,
     store: &Store,
@@ -623,21 +631,28 @@ fn check_single_block_walk(
     let top_y = (block[1] + 1) * VOXEL;
     let started_above = state_box(&walk.habitus, &start).low[1] >= top_y;
     let mut went_below = !started_above;
+    let mut reached_above = false;
     let (dx, dz, yaw) = walk.side;
     let mut w = World::new(store, walk.habitus, 30);
     let (mut s, mut ok) = (start, false);
     for _ in 0..36 {
         let (next, _) = walk_checked(&mut w, store, s, ahead(yaw), 1);
         s = next;
+        let bx = state_box(&walk.habitus, &s);
         if stands_on(store, &walk.habitus, &s, block) {
             ok = true;
+            if !went_below {
+                reached_above = true;
+            }
             break;
         }
-        if state_box(&walk.habitus, &s).low[1] < top_y {
+        if bx.low[1] < top_y {
             went_below = true;
+        } else if !went_below && overlaps_horiz(&bx, block) {
+            reached_above = true;
         }
     }
-    if !went_below {
+    if !went_below && reached_above {
         one.stayed_above += 1;
         return;
     }
@@ -680,21 +695,28 @@ fn check_two_block_walk(
     let top_y = (top[1] + 1) * VOXEL;
     let started_above = state_box(&walk.habitus, &start).low[1] >= top_y;
     let mut went_below = !started_above;
+    let mut reached_above = false;
     let (dx, dz, yaw) = walk.side;
     let mut w = World::new(store, walk.habitus, 30);
     let (mut s, mut climbed) = (start, false);
     for _ in 0..36 {
         let (next, _) = walk_checked(&mut w, store, s, ahead(yaw), 1);
         s = next;
+        let bx = state_box(&walk.habitus, &s);
         if stands_on(store, &walk.habitus, &s, top) {
             climbed = true;
+            if !went_below {
+                reached_above = true;
+            }
             break;
         }
-        if state_box(&walk.habitus, &s).low[1] < top_y {
+        if bx.low[1] < top_y {
             went_below = true;
+        } else if !went_below && overlaps_horiz(&bx, top) {
+            reached_above = true;
         }
     }
-    if !went_below {
+    if !went_below && reached_above {
         two.stayed_above += 1;
         return;
     }
