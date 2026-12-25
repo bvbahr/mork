@@ -5,9 +5,9 @@
 //   y = 0   barrel bore centerline (+y = up)
 //   z = 0   receiver front face (+z = muzzle, -z = buttstock)
 import {
-  STATIC, block, carry, finish, hull, moved, on1, pose, scale, seed, stance, stuff,
+  STATIC, add, block, carry, finish, hull, moved, on1, pose, scale, seed, stance, stuff,
 } from './modelling.mjs';
-import { ARMS, held, rightHand, seated } from './arms.mjs';
+import { ARMS, held, rightHand, seated, sighted } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
 import {
   createGun, bluedSteel, brushedSteel, walnutWood, mattePolymer, matteRubber, brassBead,
@@ -20,6 +20,21 @@ export const REM870_SPEC = {
   // Left-hand forend grip center in gun-local metres (relative to gripOriginMm, before gunScale).
   leftHandLocalM: [0, 0.020, 0.342],
   gripLeanDeg: 54,
+  /** How its girth is met in each stance by refined hands, as `seated` of arms.mjs takes them, but for how far off the palms are:
+      in `fist` and `off` that is from the receiver's wall and from the foot of the forend. And how the soldier of refined hands
+      gets the lens over the comb, as `sighted` takes it, the rear end of the receiver's flat top for a rear sight: chest turned
+      and shoulder drawn forward to come up behind the butt, and the head turned back and over. */
+  grasp: {
+    low: {
+      right: { fist: [0.0661, 0.0201, -0.0003], curl: [85.1, 42.7], index: [22.7, 19.6, -23.4], thumbPose: [16.1, 39.3, 86.9, 61.9] },
+      left: { fingers: [-0.699, 0.153, 0.698], thumb: [0.712, 0.064, 0.699], off: 0.0286, far: 0.0769, curl: [61.8, 7.5], index: [24.8, 12.7], thumbPose: [9.4, 12.5, 35.7, 10.4] },
+    },
+    aimed: {
+      right: { fist: [0.0764, 0.0239, 0.0010], curl: [69.1, 42.8], index: [18.6, 16.1, -22.4], thumbPose: [18.7, 47.7, 66.1, 60.1] },
+      left: { fingers: [-0.489, 0.143, 0.860], thumb: [0.871, 0.023, 0.491], off: 0.0316, far: 0.0684, curl: [30.7, 24.1], index: [3.1, 12.9], thumbPose: [8.5, 12.7, 26.1, 12.1] },
+      eyeRelief: 0.143, spine: [3.7, -12.7, 1.4], clavicle: [0, 18.0, -5.8], neck: [0.4, 4.7, 18.5], head: [-7.7, 22.4, 7.5],
+    },
+  },
 
   materials: {
     blued: { hex: 0x363d46, bevelHex: 0x58626e, knurlDark: 0x22272e },
@@ -358,6 +373,17 @@ export const REM870_STYLIZED_SPEC = {
   gripOriginMm: [0, -70, -206],
   leftHandLocalM: [0, 0.024, 0.344],
   gripLeanDeg: 54,
+  grasp: {
+    low: {
+      right: { fist: [0.0857, 0.0194, 0.0042], curl: [85.4, 42.7], index: [12.6, 18.6, -34.0], thumbPose: [13.0, 41.4, 77.4, 55.0] },
+      left: { fingers: [-0.724, -0.090, 0.683], thumb: [0.644, 0.266, 0.717], off: 0.0284, far: 0.0767, curl: [59.7, 21.1], index: [31.9, 15.4], thumbPose: [-10.4, 1.4, -62.1, 16.7] },
+    },
+    aimed: {
+      right: { fist: [0.0911, 0.0235, 0.0045], curl: [38.2, 53.2], index: [14.7, 14.3, -26.7], thumbPose: [11.4, 48.2, 74.4, 57.4] },
+      left: { fingers: [-0.432, 0.369, 0.823], thumb: [0.785, -0.295, 0.545], off: 0.0313, far: 0.0820, curl: [13.3, 12.2], index: [-1.8, 9.6], thumbPose: [2.4, -3.7, -67.4, 14.7] },
+      eyeRelief: 0.132, spine: [6.0, -13.2, 1.0], clavicle: [0, 18.0, -5.6], neck: [-0.3, 1.6, 14.3], head: [-15.5, 21.6, 3.0],
+    },
+  },
 
   materials: {
     ...REM870_SPEC.materials,
@@ -889,11 +915,14 @@ export function rem870Holds(gunScale = 1.15, spec = REM870_SPEC) {
   };
 }
 
-/** Controlled 2x2 study holds: matched stance intent across all 4 cells, tuning only palm seating & index pose. */
+/** The holds of the 2x2 study. The refined cells tune how the hands lie and how the soldier leans over the sights; the default ones
+    keep the stance that `held` was set by eye with. */
 export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', gunScale = 1.0 } = {}) {
-  const refined = handStyle === 'refined', size = gunScale / 1000, { receiver, forend, gripOriginMm: [, gy] } = spec;
+  const refined = handStyle === 'refined', size = gunScale / 1000, { receiver, forend, frontSight, grasp: { low, aimed }, gripOriginMm: [, gy, gz] } = spec;
   // What the refined palms lie on: the receiver's wall, and the forend's underside from where the left hand takes it.
   const wall = Math.max(...receiver.stations.map((s) => s.halfWidth)) * size, foot = spec.leftHandLocalM[1] * gunScale - (forend.axisY - forend.outerR - gy) * size;
+  // Where the arch behind the receiver ends and its flat top begins, which the eye looks along.
+  const { z: flat } = receiver.stations.find(({ z }) => z !== undefined);
   const bladed = { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] };
   return {
     'rem870, low': holdRem870({
@@ -902,10 +931,10 @@ export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', g
       at: [-0.170, 1.135, 0.245],
       aim: [15, 60, 0],
       elbow: [-1, -0.2, -0.8],
-      ...(refined && { fist: [0.0855, wall + 0.0202, 0.0025], curl: [84, 40], index: [14, 17, -24], thumb: -25 }),
+      ...(refined && { ...low.right, fist: add(low.right.fist, [0, wall, 0]) }),
       left: {
         fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], off: 0.074, far: 0.092, curl: [70, 60],
-        ...(refined && { fingers: [-0.632, 0.100, 0.768], thumb: [0.773, 0.145, 0.617], off: foot + 0.0285, far: 0.078, curl: [44, 5], index: [11, 5] }),
+        ...(refined && { ...low.left, off: foot + low.left.off }),
         shift: [0, 0, 0.015], elbow: [0.8, -1, 0],
       },
     }, gunScale, spec, refined ? seated : held),
@@ -915,10 +944,11 @@ export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', g
       at: [-0.116, 1.442, 0.305],
       aim: [0, 0, 0],
       elbow: [-0.85, -0.95, -0.20],
-      ...(refined && { fist: [0.087, wall + 0.024, 0.003], curl: [54, 47], index: [14, 15, -23], thumb: -25 }),
+      // The refined elbow hangs lower, so that the upper arm's sleeve does not come between the butt and the shoulder.
+      ...(refined && { ...sighted(aimed, [(frontSight.bead.y - gy) * size, (flat - gz) * size]), elbow: [-1, -0.70, -0.20], ...aimed.right, fist: add(aimed.right.fist, [0, wall, 0]) }),
       left: {
         fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], off: 0.074, far: 0.092, curl: [70, 60],
-        ...(refined && { fingers: [-0.572, 0.282, 0.770], thumb: [0.785, -0.082, 0.614], off: foot + 0.0315, far: 0.081, curl: [29, 26], index: [5, 13] }),
+        ...(refined && { ...aimed.left, off: foot + aimed.left.off }),
         shift: [0, 0, -0.010], elbow: [0.35, -1, 0],
       },
     }, gunScale, spec, refined ? seated : held),

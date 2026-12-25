@@ -7,7 +7,7 @@
 import {
   STATIC, add, block, carry, finish, hull, mean, moved, on1, pose, scale, seed, stance, stuff, sub, unit, vertices,
 } from './modelling.mjs';
-import { ARMS, carried, rightHand, seated } from './arms.mjs';
+import { ARMS, rightHand, seated, sighted } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
 import { bluedSteel, brushedSteel, createGun, darkCavity, matteRubber, mattePolymer, segmentToTriangle } from './gunsmith.mjs';
 
@@ -234,6 +234,21 @@ export const MP5_SPEC = {
 
   /** Where the left hand takes the handguard, from the receiver's front. */
   supportHandZ: 82,
+  /** How its girth is met in each stance. The hands, as `seated` of arms.mjs takes them, but for how far off the palms are:
+      in `fist` and `off` that is from where a flat palm would lie on the trigger housing and on the foot of the handguard. And
+      how the soldier gets the lens over the rails, as `sighted` takes it: the butt is as high as the bore, not far below the eye,
+      so that the shoulder comes up to it and the head leans over. */
+  grasp: {
+    low: {
+      right: { fist: [0.0692, -0.0014, 0.0175], curl: [95.9, 31.5], index: [10.1, 10.8, -21.6], thumbPose: [24.9, 37.1, 68.0, 64.8] },
+      left: { fingers: [-0.820, 0.046, 0.570], thumb: [0.572, 0.064, 0.818], off: -0.0005, far: 0.0926, curl: [46.3, 64.2], index: [26.8, 69.8], thumbPose: [5.5, 2.6, -37.7, 15.6] },
+    },
+    aimed: {
+      right: { fist: [0.0882, -0.0014, 0.0182], curl: [71.9, 44.6], index: [8.9, 6.2, -20.0], thumbPose: [26.6, 46.9, 46.6, 62.0] },
+      left: { fingers: [-0.637, 0.130, 0.760], thumb: [0.768, 0.021, 0.640], shift: [0, 0, -0.012], off: -0.0001, far: 0.0797, curl: [38.7, 54.2], index: [14.4, 45.1], thumbPose: [8.0, 9.5, 43.6, 12.5] },
+      eyeRelief: 0.070, spine: [6.8, -6.0, -2.6], clavicle: [0, -2.1, -6.5], neck: [7.3, -8.6, 21.9], head: [-14.5, 8.9, 18.0],
+    },
+  },
 };
 
 /** A section's points from the half of it on the left, [x, y] from its foot up, and the same on the right. */
@@ -491,7 +506,7 @@ export function buildMp5({ spec = MP5_SPEC, scale: gunScale = 1.0, bone = STATIC
     are, which must leave the corridor open too, and `hoodMm` how far the nearest wall is from the post's tip, as is seen
     round it through the hood. The line runs between the sights as they were laid down, so that what buries one side of a
     sight cannot push the line out of its own way; `lostMm` is how far short of that the triangles left of them fall. */
-export function auditMp5Sightline(spec = MP5_SPEC, { corridorMm = 1.5, eyeReliefMm = EYE_RELIEF * 1000 } = {}) {
+export function auditMp5Sightline(spec = MP5_SPEC, { corridorMm = 1.5, eyeReliefMm = spec.grasp.aimed.eyeRelief * 1000 } = {}) {
   const from = vertices.length, sights = ['rear_aperture', 'front_post'], laid = [], left = sights.map(() => []), walls = [];
   const inMm = (p) => p.map((v, k) => v * 1000 + spec.gripOriginMm[k]);
   try {
@@ -536,14 +551,9 @@ export function auditMp5Sightline(spec = MP5_SPEC, { corridorMm = 1.5, eyeRelief
 
 /** How thick a refined hand is from the middle of its palm to what it lies on, metres: bare, and in a glove. */
 const PALM = { bare: 0.0205, gloved: 0.0245 };
-/** How far the fist is turned up from square to the grip, degrees: square to it the trigger finger would run under the guard. */
-const FIST_TURN = 8;
-/** The soldier's right lens on the head at rest, and how far behind the aperture it looks from, metres. */
-const LENS = [-0.048, 1.716, 0.140], EYE_RELIEF = 0.083;
-/** The butt is as high as the bore, not far below the eye: the shoulder comes up to it, and the head leans over the rails. */
-const AIMED_BENDS = {
-  spine_01: [7.8, -4.8, -3.5], spine_02: [7.8, -4.8, -3.5], spine_03: [7.8, -4.8, -3.5], clavicle_r: [0, 7.5, -14.1], neck_01: [1.7, -5.1, 23.8], Head: [-8.5, 2.4, 13.8],
-};
+/** How far the fist is turned up from square to the grip, degrees: square to it the trigger finger would run under the guard, and
+    the root of the thumb, which has to pass under the endcap to come round the grip, would be level with it. */
+const FIST_TURN = 16;
 /** The height of the handguard's underside at `z`. */
 const guardFootAt = ({ stations }, z) => along(stations.map(({ z: at, half }) => [at, half[0][1]]), z);
 
@@ -565,26 +575,23 @@ export function holdMp5(opts, { spec = MP5_SPEC, gunScale = 1.0 } = {}) {
 
 /** Two stances for refined hands: low and ready with bare hands, and aimed from the shoulder in gloves. */
 export function mp5Holds({ spec = MP5_SPEC, gunScale = 1.0 } = {}) {
-  const { handguard, sights, supportHandZ, trigger, gripOriginMm: [, gy, gz] } = spec;
+  const { handguard, sights, supportHandZ, trigger, grasp: { low, aimed }, gripOriginMm: [, gy, gz] } = spec;
   const size = gunScale / 1000;
   const guardR = (handguard.axisY - guardFootAt(handguard, supportHandZ)) * size;
   // The palm lies on the trigger housing, which is broader than the grip under it.
   const wall = trigger.housing.halfWidth * size;
-  const eye = carried(pose('Idle_Loop', 0, AIMED_BENDS), 'Head', LENS);
   return {
     'mp5, low': holdMp5({
       clip: 'Idle_Loop',
       bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] },
       at: [-0.126, 1.180, 0.250], aim: [22, 20, 0], elbow: [-0.7, -0.1, 0],
-      fist: [0.077, wall + PALM.bare, 0.0109], curl: [92, 35], index: [12, 14, -23], thumb: 48,
-      left: { fingers: [-0.877, 0.023, 0.480], thumb: [0.480, 0.060, 0.876], off: guardR + PALM.bare, far: 0.1008, curl: [40, 67], index: [28, 59], elbow: [0.5, -0.7, 0] },
+      ...low.right, fist: add(low.right.fist, [0, wall + PALM.bare, 0]),
+      left: { ...low.left, off: guardR + PALM.bare + low.left.off, elbow: [0.5, -0.7, 0] },
     }, { spec, gunScale }),
     'mp5, aimed': holdMp5({
-      clip: 'Idle_Loop', bends: AIMED_BENDS,
-      // The line of sight through the eye.
-      at: [eye[0], eye[1] - (sights.y - gy) * size, eye[2] + EYE_RELIEF - (sights.apertureZ - gz) * size], aim: [0, 0, 0], elbow: [-1, -0.35, -0.20],
-      fist: [0.078, wall + PALM.gloved, 0.0113], curl: [85, 35], index: [12, 12, -23], thumb: 50,
-      left: { fingers: [-0.818, 0.056, 0.573], thumb: [0.575, 0.060, 0.816], shift: [0, 0, -0.012], off: guardR + PALM.gloved, far: 0.1012, curl: [30, 61], index: [17, 49], elbow: [0.6, -1, 0] },
+      ...sighted(aimed, [(sights.y - gy) * size, (sights.apertureZ - gz) * size]), elbow: [-1, -0.35, -0.20],
+      ...aimed.right, fist: add(aimed.right.fist, [0, wall + PALM.gloved, 0]),
+      left: { ...aimed.left, off: guardR + PALM.gloved + aimed.left.off, elbow: [0.6, -1, 0] },
     }, { spec, gunScale }),
   };
 }

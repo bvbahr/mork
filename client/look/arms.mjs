@@ -472,9 +472,19 @@ function rightHand(name, fist = FIST) {
   return { by: inFist(-1, add(fist, [0, 0, ARMS[name].slip ?? 0])), turn: angles(turn), rows: turn };
 }
 
+/** The thumb's own axes at rest, as a turn: along it, the hinge that the clips bend its joints about, and across both. */
+function thumbAxes(suffix) {
+  const along = unit(sub(P(`thumb_02_${suffix}`), P(`thumb_01_${suffix}`))), hinge = unit(cross([0, 0, 1], along));
+  return [along, hinge, cross(along, hinge)];
+}
+
 /** The rows of `clip` at `seconds` with the arms bent so that the hands are where `hands` says. Each of its
-    `right` and `left`: `turn` of the hand from its rest, `wrist` its place, `elbow` the way that sticks out, and
-    `curl`, how far the two joints of its fingers close. */
+    `right` and `left`: `turn` of the hand from its rest, `wrist` its place, `elbow` the way that sticks out,
+    `curl`, how far the two joints of its fingers close, `index`, the same of its index finger alone and how far that is
+    swung up off the others, and `thumbPose`, how the thumb lies, in degrees that mean the same on either hand:
+    [`flex` across the palm toward the little finger, `oppose` out before the palm, `roll` about itself, which turns the way
+    that it bends from across the palm to toward the fingertips, `bend` of its outer joint]. What `thumbPose` leaves out is
+    straight; without it the outer joint stays as the clip has it, since the hands made before it are to keep their stance. */
 function reach(clip, seconds, bends, hands) {
   const rows = pose(clip, seconds, bends), all = { ...bends };
   const turnOf = (b) => [0, 1, 2].map((c) => [0, 1, 2].map((r) => rows[b * 12 + r * 4 + c]));
@@ -507,7 +517,14 @@ function reach(clip, seconds, bends, hands) {
     set('index_01', after(indexBase, about(2, -side * iFirst)));
     set('index_02', after(indexBase, about(2, -side * (iFirst + iSecond))));
     done = palm;
-    set('thumb_01', after(hand.turn, about(1, side * (typeof hand.thumb === 'number' ? hand.thumb : 0))));
+    if (hand.thumbPose === undefined) {
+      set('thumb_01', hand.turn);
+      continue;
+    }
+    const [flex, oppose = 0, roll = 0, bend = 0] = hand.thumbPose, axes = thumbAxes(suffix);
+    const bone1 = after(hand.turn, after(axes, after(about(2, -side * oppose), after(about(1, flex), about(0, side * roll)))));
+    set('thumb_01', after(bone1, back(axes)));
+    set('thumb_02', after(after(bone1, about(1, bend)), back(axes)));
   }
   return pose(clip, seconds, all);
 }
@@ -515,11 +532,12 @@ function reach(clip, seconds, bends, hands) {
 /** A stance with `name` held: the thing's grip `at` a place, turned there by `aim` (degrees about x, y and z), both
     in the figure's own metres. `left` is the left hand, `fingers` and `thumb` the ways these point as the thing
     sees them, `off` how far its middle is from the palm; without it that arm stays as the clip has it, or as
-    `other` (a hand as `reach` takes it) says. */
-function held(name, { clip, seconds = 0, bends = {}, at, aim, elbow, curl, index, thumb, fist = FIST, left, other }) {
+    `other` (a hand as `reach` takes it) says. `curl`, `index` and `thumbPose` are those of `reach`, here for the right hand and
+    in `left` for the left, whose `thumb` is the way the hand is turned and not how its thumb is bent. */
+function held(name, { clip, seconds = 0, bends = {}, at, aim, elbow, curl, index, thumbPose, fist = FIST, left, other }) {
   const turn = after(about(2, aim[2]), after(about(1, aim[1]), about(0, aim[0]))), grip = rightHand(name, fist);
   const right = after(turn, back(grip.rows));
-  const hands = { right: { name, turn: right, wrist: sub(at, by(right, sub(grip.by, P('hand_r')))), elbow, curl, index, thumb }, left: other };
+  const hands = { right: { name, turn: right, wrist: sub(at, by(right, sub(grip.by, P('hand_r')))), elbow, curl, index, thumbPose }, left: other };
   if (left !== undefined) {
     const own = after(turn, limb(1, left.fingers, left.thumb));
     const place = add(at, by(turn, add(ARMS[name].second ?? [0, 0, 0], left.shift ?? [0, 0, 0])));
@@ -548,6 +566,18 @@ function seated(name, opts) {
     sent = { ...sent, at: add(sent.at, right), left: left && { ...left, shift: add(sent.left.shift ?? [0, 0, 0], turn.map((axis) => dot(axis, further))) } };
   }
   return found;
+}
+
+/** The soldier's right lens on the head at rest, metres. */
+const LENS = [-0.048, 1.716, 0.140];
+/** The soldier's stance behind a gun aimed level, as `held` takes it: the body bent as the gun's `aimed` says, and the gun where
+    its line of sight goes through the lens, `eyeRelief` metres behind its rear sight, which is `up` over its grip and `on` ahead.
+    `spine` is the turn of each of the three joints of the spine, and `clavicle` that of the right shoulder, for guns whose butt it
+    has to come up or forward to. */
+function sighted({ eyeRelief, spine, clavicle = [0, 0, 0], neck, head }, [up, on]) {
+  const clip = 'Idle_Loop', bends = { spine_01: spine, spine_02: spine, spine_03: spine, clavicle_r: clavicle, neck_01: neck, Head: head };
+  const [x, y, z] = carried(pose(clip, 0, bends), 'Head', LENS);
+  return { clip, bends, at: [x, y - up, z + eyeRelief - on], aim: [0, 0, 0] };
 }
 
 /** People with things in their hands: the rows of the stance (for `stance`), and what `survivorFacet` is to `hold`. */
@@ -644,4 +674,4 @@ export function arms() {
   show.push([models.rack, 0, x + 14, 0, 0, 0]);
   return { models, show };
 }
-export { ARMS, carried, holds, held, rightHand, rack, seated };
+export { ARMS, carried, holds, held, rightHand, rack, seated, sighted };

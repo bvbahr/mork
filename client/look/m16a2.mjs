@@ -6,7 +6,7 @@
 import {
   STATIC, add, block, carry, cross, finish, hull, mean, moved, on1, pose, scale, seed, stance, stuff, sub, unit, vertices,
 } from './modelling.mjs';
-import { ARMS, rightHand, seated } from './arms.mjs';
+import { ARMS, rightHand, seated, sighted } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
 import { bluedSteel, brushedSteel, createGun, darkCavity, mattePolymer, matteRubber, segmentToTriangle } from './gunsmith.mjs';
 
@@ -235,6 +235,21 @@ export const M16A2_SPEC = {
 
   /** Where the left hand takes the handguard, from the receiver's front. */
   supportHandZ: 150,
+  /** How its girth is met in each stance. The hands, as `seated` of arms.mjs takes them, but for how far off the palms are:
+      in `fist` and `off` that is from where a flat palm would lie on the broadest of the grip and on the foot of the handguard.
+      And how the soldier gets the lens over the stock, as `sighted` takes it: the chest turned, since square to the
+      butt it would have the neck in its way, and the head turned back and over. */
+  grasp: {
+    low: {
+      right: { fist: [0.0653, -0.0016, 0.0220], curl: [58.3, 60.4], index: [2.4, 2.9, -19.1], thumbPose: [23.9, 29.9, 67.9, 63.0] },
+      left: { fingers: [-0.653, -0.107, 0.750], thumb: [0.748, 0.063, 0.660], off: -0.0003, far: 0.0920, curl: [34.6, 20.9], index: [19.1, 14.6], thumbPose: [19.9, 15.7, 48.0, 10.6] },
+    },
+    aimed: {
+      right: { fist: [0.0700, -0.0014, 0.0221], curl: [56.9, 48.9], index: [0.7, 7.4, -16.2], thumbPose: [20.1, 37.6, 95.9, 58.8] },
+      left: { fingers: [-0.604, 0.028, 0.797], thumb: [0.796, 0.077, 0.600], off: -0.0003, far: 0.0898, curl: [25.4, 16.6], index: [5.3, 7.9], thumbPose: [0.9, -4.6, -59.1, 11.4] },
+      eyeRelief: 0.081, spine: [8.5, -12.2, 0], clavicle: [0, -0.9, 0], neck: [-2.8, 4.9, 19.5], head: [-15.3, 15.0, 6.2],
+    },
+  },
 };
 
 /** Parametrically authored C4 stylized Colt M16A2 (D-JRN5GJ7WUTY6N7QR): exact 1.0x longitudinal length (1006 mm OAL,
@@ -440,6 +455,17 @@ export const M16A2_STYLIZED_SPEC = {
   },
 
   supportHandZ: 150,
+  grasp: {
+    low: {
+      right: { fist: [0.0806, -0.0016, 0.0206], curl: [80.2, 53.4], index: [1.4, 6.3, -17.8], thumbPose: [21.8, 35.3, 66.0, 59.3] },
+      left: { fingers: [-0.657, -0.058, 0.751], thumb: [0.754, -0.048, 0.656], off: 0.0001, far: 0.0945, curl: [36.3, 22.0], index: [24.8, 7.8], thumbPose: [16.9, 20.2, 44.9, 11.5] },
+    },
+    aimed: {
+      right: { fist: [0.0799, -0.0014, 0.0216], curl: [78.0, 51.1], index: [1.1, 5.5, -13.4], thumbPose: [18.1, 44.4, 87.6, 60.8] },
+      left: { fingers: [-0.687, -0.058, 0.724], thumb: [0.711, 0.153, 0.687], off: -0.0003, far: 0.0888, curl: [32.5, 11.4], index: [12.4, 8.8], thumbPose: [3.7, 17.4, 39.4, 14.9] },
+      eyeRelief: 0.084, spine: [9.4, -12.6, -1.1], clavicle: [0, -4.0, 0], neck: [-11.4, 10.2, 22.9], head: [-10.9, 12.6, 2.7],
+    },
+  },
 };
 
 /** The points of a sling loop: `loop` is half of it, [out to the side, down `dir`] from its `pivot` [z, y]. */
@@ -703,13 +729,10 @@ export function auditM16A2Sightline(spec = M16A2_SPEC, { corridorMm = 1.5, eyeRe
 const PALM = { bare: 0.021, gloved: 0.025 };
 /** How far the fist reaches along the grip to each side of its middle, metres. */
 const FIST_HALF = 0.020;
-/** How much closer the palm comes to a grip that narrows upward than its broadest under the fist would let it, metres. */
-const SETTLE = 0.0015;
 /** How far the fist is turned up from square to the grip, degrees: the grip leans so far that square to it the trigger finger
-    would point under the guard, at the magazine. */
-const FIST_TURN = 14;
-/** The soldier's right lens in the bends of the aimed stance, and how far behind the aperture it looks from, metres. */
-const AIMED_EYE = [-0.123, 1.579, 0.237], EYE_RELIEF = 0.099;
+    would point under the guard, at the magazine, and the root of the thumb, which has to pass under the stock to come round
+    the grip, would be level with it. */
+const FIST_TURN = 28;
 
 /** Half the breadth of the grip at the height `y`, both in the rifle's own millimetres. */
 function gripHalfAt({ rings }, y) {
@@ -738,11 +761,11 @@ export function holdM16A2(opts, { spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
 
 /** Two stances for refined hands: low and ready with bare hands, and aimed from the shoulder in gloves. */
 export function m16a2Holds({ spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
-  const { grip, handguard, lower, sights, gripOriginMm: [, gy, gz] } = spec;
+  const { grip, handguard, lower, sights, grasp: { low, aimed }, gripOriginMm: [, gy, gz] } = spec;
   const size = gunScale / 1000;
-  // The palm lies on the grip and on the receiver's wall over it, whichever is broader. The grip narrows upward under it, so that
-  // it settles between the breadths at the two ends of the fist; the broader magazine well is for the trigger finger alone to clear.
-  const palmAt = Math.max(lower.halfWidth, ...[-1, 1].map((s) => gripHalfAt(grip, gy + s * FIST_HALF / size))) * size - SETTLE;
+  // The palm lies on the grip and on the receiver's wall over it, whichever is broader; the broader magazine well is for the
+  // trigger finger alone to clear.
+  const palmAt = Math.max(lower.halfWidth, ...[-1, 1].map((s) => gripHalfAt(grip, gy + s * FIST_HALF / size))) * size;
   const along = (spec.supportHandZ - handguard.rear.z) / (handguard.front.z - handguard.rear.z);
   const guardR = (handguard.rear.r + (handguard.front.r - handguard.rear.r) * along) * size;
   return {
@@ -751,16 +774,13 @@ export function m16a2Holds({ spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
       bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] },
       // The stock inside the forearm, along the ribs.
       at: [-0.126, 1.180, 0.250], aim: [22, 20, 0], elbow: [-0.7, -0.1, 0],
-      fist: [0.0795, palmAt + PALM.bare, 0.009], curl: [73, 54], index: [4, 5, -19], thumb: 72,
-      left: { fingers: [-0.735, -0.070, 0.675], thumb: [0.678, -0.057, 0.733], off: guardR + PALM.bare, far: 0.102, curl: [36, 22], index: [26, 11], elbow: [0.5, -0.7, 0] },
+      ...low.right, fist: add(low.right.fist, [0, palmAt + PALM.bare, 0]),
+      left: { ...low.left, off: guardR + PALM.bare + low.left.off, elbow: [0.5, -0.7, 0] },
     }, { spec, gunScale }),
     'm16a2, aimed': holdM16A2({
-      clip: 'Idle_Loop',
-      bends: { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] },
-      // The line of sight through the eye.
-      at: [AIMED_EYE[0], AIMED_EYE[1] - (sights.y - gy) * size, AIMED_EYE[2] + EYE_RELIEF - (sights.apertureZ - gz) * size], aim: [0, 0, 0], elbow: [-1, -0.35, -0.20],
-      fist: [0.082, palmAt + PALM.gloved, 0.010], curl: [64, 52], index: [4, 5, -18], thumb: 68,
-      left: { fingers: [-0.723, 0.020, 0.691], thumb: [0.683, -0.127, 0.719], off: guardR + PALM.gloved, far: 0.105, curl: [31, 20], index: [22, 9], elbow: [0.6, -1, 0] },
+      ...sighted(aimed, [(sights.y - gy) * size, (sights.apertureZ - gz) * size]), elbow: [-1, -0.35, -0.20],
+      ...aimed.right, fist: add(aimed.right.fist, [0, palmAt + PALM.gloved, 0]),
+      left: { ...aimed.left, off: guardR + PALM.gloved + aimed.left.off, elbow: [0.6, -1, 0] },
     }, { spec, gunScale }),
   };
 }

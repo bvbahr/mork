@@ -3,7 +3,7 @@
 // (`outer`), so any piece goes on anyone. A pack is made round its own origin and stands on the ground as well.
 import {
   bone, STATIC, pose, poses, sub, add, scale, dot, cross, unit, random, mean, blend, facing, seed, isolated, dryRun, stuff,
-  toward, facet, loft, hull, moved, both, on1, block, girth, band, finish, stance, carry,
+  toward, facet, loft, hull, moved, both, on1, block, girth, band, finish, stance, carry, P,
 } from './modelling.mjs';
 import { boot } from './people.mjs';
 
@@ -176,8 +176,9 @@ const CLEFT = -0.0475;
 /** How much larger a glove is than the refined hand in it: a hand's own size, so little that the glove still closes on a grip. */
 const REFINED_GLOVE = 0.0035;
 /** Hands: a block, a folded slab for the fingers and the thumb; a glove is the same, `ease` larger.
-    `handStyle: 'refined'` is a smaller hand than the skeleton's joints span, its index finger apart on `index_01`/`02`. The
-    joints stay where the clips turn them, so each solid reaches past its joint into the next, and only the ends are drawn in. */
+    `handStyle: 'refined'` is a smaller hand than the skeleton's joints span, its index finger apart on `index_01`/`02` and its
+    thumb bending on `thumb_01`/`02`. The joints stay where the clips turn them, so each solid reaches past its joint into the
+    next, and only the ends are drawn in. */
 function hands(who, paint, ease, { fingers = paint, handStyle = 'default', defaultEase = ease } = {}) {
   const g = who.limbs * (who.soft ? 0.92 : 1);
   if (handStyle === 'refined') {
@@ -188,6 +189,8 @@ function hands(who, paint, ease, { fingers = paint, handStyle = 'default', defau
       const tAxis = unit(sub(tB, tA));
       const tUp = unit(cross([0, 0, 1], tAxis));
       const tSide = cross(tAxis, tUp);
+      // Abreast of the joint: the thumb's middle runs beside its bones along the hinge, where a bend does not part its pieces.
+      const tJoint = add(tA, scale(tAxis, dot(sub(P('thumb_02_l'), tA), tAxis)));
       for (const [side, s] of SIDES) {
         // Its knuckles run back toward the little finger, by `slant`, and slope off to `back` of its thickness: a square end
         // would stand edge-on over fingers that close, as a hairline.
@@ -222,11 +225,13 @@ function hands(who, paint, ease, { fingers = paint, handStyle = 'default', defau
           const q = add(p, add(scale(tUp, a * (u * g + e)), scale(tSide, b * (v * g + e))));
           return [q[0] * s, q[1], q[2]];
         }));
+        const on = (from, k) => add(from, scale(tAxis, k));
         hull([
-          ...thumbRing(add(tA, scale(tAxis, -e * 0.8)), 0.0126, 0.0126),
-          ...thumbRing(blend(tA, tB, 0.52), 0.0118, 0.0122),
-          ...thumbRing(add(tB, scale(tAxis, e * 0.9)), 0.0080, 0.0088),
+          ...thumbRing(on(tA, -e * 0.8), 0.0114, 0.0118), ...thumbRing(tJoint, 0.0109, 0.0113), ...thumbRing(on(tJoint, 0.006 + e * 0.8), 0.0097, 0.0098),
         ], on1(`thumb_01_${side}`), fingers);
+        hull([
+          ...thumbRing(on(tJoint, -0.005 - e * 0.8), 0.0100, 0.0103), ...thumbRing(on(tJoint, 0.026), 0.0103, 0.0108), ...thumbRing(on(tB, e * 0.9), 0.0076, 0.0084),
+        ], on1(`thumb_02_${side}`), fingers);
       }
     });
     return;
