@@ -116,11 +116,18 @@ const CONCENTRATED_REACH_M: f32 = 16.0;
 /// How many close-group hunters `raise_sites_close` checks together for `REACH_TICKS` and `mob_idle`, kept
 /// under `HORDE_HEADROOM` so unfit despawns stay inside the headroom slots.
 const CLOSE_BATCH: usize = HORDE_HEADROOM / 2;
+/// How far from each L512 site's centre (on each horizontal axis) `l512.close` may search for level ground:
+/// sites stand 200 m apart, so centres stay >= 152 m apart and their `HORDE_FAR_M` rings >= 130 m apart,
+/// well past the 96 m horizontal interest bound.
+pub const CLOSE_SEARCH_M: f32 = 24.0;
+/// Coarse grid spacing for the close-ground search: half a chunk (`EDGE / 2` = 8 voxels = 4 m).
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)] // EDGE = 16
+pub const CLOSE_SEARCH_STEP_VOXELS: i32 = EDGE as i32 / 2;
 
 /// The nearest and the farthest a horde's hunters stand from the crowd, in metres: within the sim's
 /// 16 m reach, which holds the ground they stand on, with the paced crowd's few metres to spare.
 const HORDE_NEAR_M: f32 = 3.0;
-const HORDE_FAR_M: f32 = 11.0;
+pub const HORDE_FAR_M: f32 = 11.0;
 
 /// How far a hunter strolls from where it was spawned, at most: the radius of its wander.
 fn wander_radius_m() -> f32 {
@@ -1546,6 +1553,11 @@ impl<'a> Crowd<'a> {
     /// hunters about each site's two players within the sim's reach (3 to 11 m, stepped for `REACH_TICKS` with no
     /// unwanted or waited ticks), in batches of `CLOSE_BATCH` so raising 504 close hunters takes ~20 s rather than
     /// over a minute.
+    ///
+    /// The players stand still (`MoveInput::default()`) for the whole raise because a jumping pace drifts downhill
+    /// (see `Pace`) and raising four sites in turn is long. `horde.pace` stays moving (`still = false`) so
+    /// `wanted_from_players_pace` still checks the pacing legs and `hold_sites` paces all eight players through
+    /// warm-up and the measured phase.
     #[allow(clippy::cast_possible_truncation)] // metres to voxels
     pub fn raise_sites_close(&mut self, centres: [MorkPosition; 4]) -> Sites {
         let places: Vec<MorkPosition> = (0..self.players.len()).map(|n| centres[n / 2 % centres.len()]).collect();
@@ -1589,7 +1601,11 @@ impl<'a> Crowd<'a> {
                         held_ticks,
                         &mut horde.held_retries,
                         || server.spawn_mob(super::hunting_kind(), cx + voxel(dx), cz + voxel(dz), heading),
-                        || horde.pace.frame(&mut self.players),
+                        || {
+                            for player in &mut self.players {
+                                player.walk_once_a_tick(MoveInput::default());
+                            }
+                        },
                     );
                     let spawned = match spawned {
                         Ok(spawned) => spawned,
@@ -1610,7 +1626,9 @@ impl<'a> Crowd<'a> {
                 if !trial.is_empty() {
                     let until = server.stats().ticks + REACH_TICKS;
                     while server.stats().ticks < until {
-                        horde.pace.frame(&mut self.players);
+                        for player in &mut self.players {
+                            player.walk_once_a_tick(MoveInput::default());
+                        }
                         std::thread::sleep(Duration::from_millis(1)); // wall: pace
                     }
                     let idles: Vec<_> = super::read_together(&trial, |&(handle, _)| server.mob_idle(handle))
@@ -1637,6 +1655,7 @@ impl<'a> Crowd<'a> {
                     "site {site} placed only {site_kept} of {SITE_HUNTERS} close hunters within the sim's reach"
                 );
             }
+            println!("l512.close.raise: site {site} placed {site_kept} of {SITE_HUNTERS} in {place_idx} places");
         }
         Sites { horde, centres, players }
     }
@@ -3318,6 +3337,117 @@ pub fn ground_stays_within_with(
 fn ground_stays_within(horde: &Horde, seed: u64, column: [i32; 2]) -> bool {
     let vertical_m = super::server_content().world.interest.vertical_m;
     ground_stays_within_at(super::shared(), seed, &horde.centre, column, (vertical_m, horde.margin, wander_radius_m()))
+}
+
+/// Standing-ground heights (`column_top + 1`) across a close group's `HORDE_FAR_M` disk around `column`.
+#[derive(Clone, Copy, Debug)]
+pub struct CloseRing {
+    pub column: [i32; 2],
+    pub centre_y: i32,
+    pub lowest_y: i32,
+    pub highest_y: i32,
+}
+
+impl CloseRing {
+    /// Total vertical relief of the close ring, in voxels.
+    pub const fn relief(self) -> i32 {
+        self.highest_y - self.lowest_y
+    }
+
+    /// Worst vertical distance in voxels above or below `centre_y`.
+    pub fn max_from_centre(self) -> i32 {
+        (self.highest_y - self.centre_y).max(self.centre_y - self.lowest_y)
+    }
+
+    /// Worst vertical chunk difference between `centre_y` and any column in the close ring.
+    pub fn chunk_gap(self) -> i32 {
+        let edge = i32::try_from(EDGE).expect("chunk edge fits");
+        let c = self.centre_y.div_euclid(edge);
+        (self.highest_y.div_euclid(edge) - c).max(c - self.lowest_y.div_euclid(edge))
+    }
+}
+
+/// Reads worldgen's `column_top` across every column inside the `HORDE_FAR_M` disk around `[cx, cz]`.
+#[allow(clippy::cast_possible_truncation)] // metres to voxels
+pub fn close_ring_at(shared: &mork_core::content::SharedContent, seed: u64, [cx, cz]: [i32; 2]) -> CloseRing {
+    let (table, worldgen) = (shared.table(), shared.worldgen());
+    let solid = |block| table.solid(block);
+    let ring_vox = (HORDE_FAR_M / VOXEL_METRES).ceil() as i32;
+    let centre_y = mork_core::world::worldgen::column_top(&worldgen, seed, cx, cz, solid) + 1;
+    let (mut lowest_y, mut highest_y) = (centre_y, centre_y);
+    for dx in -ring_vox..=ring_vox {
+        for dz in -ring_vox..=ring_vox {
+            if dx * dx + dz * dz <= ring_vox * ring_vox {
+                let y = mork_core::world::worldgen::column_top(&worldgen, seed, cx + dx, cz + dz, solid) + 1;
+                lowest_y = lowest_y.min(y);
+                highest_y = highest_y.max(y);
+            }
+        }
+    }
+    CloseRing { column: [cx, cz], centre_y, lowest_y, highest_y }
+}
+
+/// Chooses the column within `±CLOSE_SEARCH_M` (on each horizontal axis) of `site_centre`, on the coarse
+/// `CLOSE_SEARCH_STEP_VOXELS` (half-chunk) grid, whose `HORDE_FAR_M` close ring has the least vertical relief
+/// (`highest_y - lowest_y`), breaking ties by worst height offset from the centre and then horizontal distance to
+/// `site_centre`. Deterministic function of `seed` and `site_centre`.
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_sign_loss)] // small voxel radii
+pub fn level_close_centre(
+    shared: &mork_core::content::SharedContent,
+    seed: u64,
+    site_centre: &MorkPosition,
+) -> MorkPosition {
+    let (table, worldgen) = (shared.table(), shared.worldgen());
+    let solid = |block| table.solid(block);
+    let [cx, _, cz] = site_centre.voxel();
+    let reach_vox = (CLOSE_SEARCH_M / VOXEL_METRES).floor() as i32;
+    let ring_vox = (HORDE_FAR_M / VOXEL_METRES).ceil() as i32;
+    let pad = reach_vox + ring_vox;
+    let side = (2 * pad + 1) as usize;
+    let mut heights = vec![0_i32; side * side];
+    for ix in 0..side {
+        for iz in 0..side {
+            let x = cx - pad + ix as i32;
+            let z = cz - pad + iz as i32;
+            heights[ix * side + iz] = mork_core::world::worldgen::column_top(&worldgen, seed, x, z, solid) + 1;
+        }
+    }
+    let at = |dx: i32, dz: i32| heights[(dx + pad) as usize * side + (dz + pad) as usize];
+    let mut best: Option<([i32; 3], [i32; 3])> = None;
+    let mut ox = -reach_vox;
+    while ox <= reach_vox {
+        let mut oz = -reach_vox;
+        while oz <= reach_vox {
+            let cy = at(ox, oz);
+            let (mut lo, mut hi) = (cy, cy);
+            for dx in -ring_vox..=ring_vox {
+                for dz in -ring_vox..=ring_vox {
+                    if dx * dx + dz * dz <= ring_vox * ring_vox {
+                        let y = at(ox + dx, oz + dz);
+                        lo = lo.min(y);
+                        hi = hi.max(y);
+                    }
+                }
+            }
+            let key = [hi - lo, (hi - cy).max(cy - lo), ox * ox + oz * oz];
+            if best.is_none_or(|(best_key, _)| key < best_key) {
+                best = Some((key, [ox, cy, oz]));
+            }
+            oz += CLOSE_SEARCH_STEP_VOXELS;
+        }
+        ox += CLOSE_SEARCH_STEP_VOXELS;
+    }
+    let (_, [ox, cy, oz]) = best.expect("search grid is non-empty");
+    MorkPosition::of_voxel_centre([cx + ox, cy, cz + oz])
+}
+
+/// Picks the level close-group centre within `±CLOSE_SEARCH_M` of each L512 site centre.
+pub fn level_close_centres(
+    shared: &mork_core::content::SharedContent,
+    seed: u64,
+    centres: [MorkPosition; 4],
+) -> [MorkPosition; 4] {
+    centres.map(|centre| level_close_centre(shared, seed, &centre))
 }
 
 /// `total` of each of `over`, as a mean; none over a span of none.

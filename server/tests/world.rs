@@ -1595,7 +1595,7 @@ mod scenario {
         // cleanly before `server.stop()`), so a panic here prints one line and never loses a judged run.
         let close = catch_l512_close(std::panic::AssertUnwindSafe(|| {
             let mut crowd = crowd;
-            let centres = sites.centres();
+            let centres = world::level_close_centres(support::shared(), server.terrain_seed(), sites.centres());
             let mut close = phase("l512.close.raise", || {
                 crowd.disperse_sites(sites);
                 crowd.raise_sites_close(centres)
@@ -2413,6 +2413,80 @@ mod scenario {
                 }
             }
         }
+    }
+
+    /// Guards `l512.close`'s level centres on `L512_SEED` without starting a server.
+    ///
+    /// Bound derived from `Crowd::beside_players` (`(position.chunk[axis] - own.chunk[axis]).abs() <= 1`):
+    /// a vertical chunk is `EDGE` voxels (`16` voxels = `8.0 m`). Writing a player's standing height at the close
+    /// centre as `cy = c * EDGE + r` (`0 <= r < EDGE`), any hunter standing at height `y` with `|y - cy| <= EDGE`
+    /// (`±8.0 m`) satisfies `(c - 1) * EDGE <= cy - EDGE <= y <= cy + EDGE < (c + 2) * EDGE`, so
+    /// `(y.div_euclid(EDGE) - c).abs() <= 1` holds regardless of chunk-boundary alignment `r` (whereas `EDGE + 1`
+    /// voxels crosses into `c ± 2` at `r = 0` or `r = EDGE - 1`). Every column in each chosen centre's `HORDE_FAR_M`
+    /// ring must stay within `±EDGE` (`±8.0 m`, total relief `<= 2 * EDGE = 16.0 m`) of `centre_y` and within one
+    /// vertical chunk (`chunk_gap <= 1`), while each chosen centre stays within `±CLOSE_SEARCH_M` (24 m) of its site
+    /// centre so close rings remain past `interest.horizontal_m` (96 m) apart.
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // EDGE = 16
+    fn l512_close_centres_stay_within_beside_players() {
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::world::store::ChunkStore;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let store = ChunkStore::new(L512_SEED, shared.worldgen(), shared.table().kinds, 0);
+        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+        let site_centres = world::SITE_CENTRES.map(|[sx, sz]| midpoint.moved([sx, 0.0, sz]).expect("site in world"));
+        let close_centres = world::level_close_centres(&shared, L512_SEED, site_centres);
+        let max_from_centre_vox = i32::try_from(EDGE).expect("chunk edge fits");
+        let max_from_centre_m = max_from_centre_vox as f32 * VOXEL_METRES;
+
+        for (site, (site_centre, close_centre)) in site_centres.iter().zip(&close_centres).enumerate() {
+            let [dx, _, dz] = site_centre.to(close_centre);
+            assert!(
+                dx.abs() <= world::CLOSE_SEARCH_M && dz.abs() <= world::CLOSE_SEARCH_M,
+                "site {site} close centre moved ({dx:+.1}, {dz:+.1}) m, past ±{:.1} m",
+                world::CLOSE_SEARCH_M,
+            );
+            let [cx, _, cz] = close_centre.voxel();
+            let ring = world::close_ring_at(&shared, L512_SEED, [cx, cz]);
+            assert_close_ring_within_beside_players(site, ring, max_from_centre_vox, max_from_centre_m);
+        }
+        let interest_horiz_m = local.server.world.interest.horizontal_m as f32;
+        for a in 0..close_centres.len() {
+            for b in (a + 1)..close_centres.len() {
+                let [dx, _, dz] = close_centres[a].to(&close_centres[b]);
+                let edge_gap_m = dx.abs().max(dz.abs()) - 2.0 * world::HORDE_FAR_M;
+                assert!(
+                    edge_gap_m > interest_horiz_m,
+                    "close groups {a} and {b} have ring edge gap {edge_gap_m:.1} m, not past {interest_horiz_m:.1} m \
+                     interest",
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn assert_close_ring_within_beside_players(
+        site: usize,
+        ring: world::CloseRing,
+        max_from_centre_vox: i32,
+        max_from_centre_m: f32,
+    ) {
+        let from_centre_vox = ring.max_from_centre();
+        let chunk_gap = ring.chunk_gap();
+        assert!(
+            from_centre_vox <= max_from_centre_vox && chunk_gap <= 1,
+            "site {site} close centre {:?} (y={}) has ring y={}..={} (relief {:.1} m, max {:.1} m from centre, \
+             chunk gap {chunk_gap}), past ±{max_from_centre_m:.1} m (±1 chunk) allowed by beside_players",
+            ring.column,
+            ring.centre_y,
+            ring.lowest_y,
+            ring.highest_y,
+            ring.relief() as f32 * VOXEL_METRES,
+            from_centre_vox as f32 * VOXEL_METRES,
+        );
     }
 
     #[test]
