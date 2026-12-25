@@ -9,6 +9,7 @@ import { holds, rack } from './arms.mjs';
 import {
   REM870_SPEC, REM870_STYLIZED_SPEC, rem870Bench, rem870CompareBench, rem870Holds, rem870MatrixHolds,
 } from './rem870.mjs';
+import { m16a2Bench, m16a2DisplayStand, m16a2Holds } from './m16a2.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -147,6 +148,21 @@ const SCENES = {
       placed.push([clothes.farmHand([rows], { torch: false, hold, handStyle }), at, farmerX[i], 12.0, 34]);
     });
     return placed;
+  },
+  /** The M16A2 at its true size: on a stand to walk round, on a board and bench, and in two survivors' hands. */
+  m16a2() {
+    const h = m16a2Holds();
+    const holding = (build, name) => {
+      const { rows, hold } = h[name], at = stance(rows);
+      return [build([rows], { torch: false, hold, handStyle: 'refined' }), at];
+    };
+    return [
+      unlit(),
+      [m16a2DisplayStand(), 0, -4.2, 15.0, 90],
+      [m16a2Bench(), 0, 0, 14, 0],
+      [...holding(clothes.farmHand, 'm16a2, low'), 2.6, 14.1, 56],
+      [...holding(clothes.soldier, 'm16a2, aimed'), 4.6, 13.9, 44],
+    ];
   },
 };
 
