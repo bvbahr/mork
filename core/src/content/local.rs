@@ -7,8 +7,8 @@ use std::path::Path;
 
 use super::sealed::PeerLoad;
 use super::{
-    ClientContent, ContentError, DeclineContent, Local, MobSpawn, ServerContent, SharedContent, StartFailureContent,
-    TextContent, UiContent, ViewContent,
+    ClientContent, ContentError, DeclineContent, HerdSeed, Local, MobSpawn, ServerContent, SharedContent,
+    StartFailureContent, TextContent, UiContent, ViewContent,
 };
 
 impl PeerLoad for ServerLocal {}
@@ -33,11 +33,12 @@ fn broken(folder: &Path, why: &str) -> ContentError {
 }
 
 /// The server's local content: it holds the `ServerContent` file, `server.json`, and its resolved
-/// mob spawns in sorted-key order.
+/// mob spawns and herd seeds in sorted-key order.
 #[derive(Debug)]
 pub struct ServerLocal {
     pub server: ServerContent,
     pub mob_spawns: Vec<MobSpawn>,
+    pub herd_seeds: Vec<HerdSeed>,
     /// The longest run a ramp is drawn with on this server, in cells: what its content was held to,
     /// and what its welcomes tell (`ActorsContent::ramp_cap`).
     pub ramp_cap: u8,
@@ -45,9 +46,10 @@ pub struct ServerLocal {
 
 impl ServerLocal {
     /// Loads the server's local files from `folder` and holds them to `shared`: every kind's
-    /// habitus, hunt and wander fit the server's tick, no block's ramp runs further than the kinds' reads
-    /// at that tick leave, every kind's sight fits `sim_reach.horizontal_m`, every mob spawn resolves to
-    /// a hunting kind, and navigation is sized where a kind navigates.
+    /// habitus, hunt, wander, bash and herd fit the server's tick, no block's ramp runs further
+    /// than the kinds' reads at that tick leave, every kind's sight fits `sim_reach.horizontal_m`,
+    /// every mob spawn and herd seed resolves, and navigation, bashing and herds are sized where
+    /// used.
     pub fn load(folder: &Path, shared: &SharedContent) -> Result<Self, ContentError> {
         let server = ServerContent::load(folder)?;
         shared.actors().validate_against_tick(server.tick_hz).map_err(|why| broken(folder, &why))?;
@@ -60,7 +62,8 @@ impl ServerLocal {
             .map_err(|why| broken(folder, &why))?;
         server.validate_against_actors(shared.actors()).map_err(|why| broken(folder, &why))?;
         let mob_spawns = server.resolve_mob_spawns(shared.actors()).map_err(|why| broken(folder, &why))?;
-        Ok(Self { server, mob_spawns, ramp_cap })
+        let herd_seeds = server.resolve_herd_seeds(shared.actors()).map_err(|why| broken(folder, &why))?;
+        Ok(Self { server, mob_spawns, herd_seeds, ramp_cap })
     }
 }
 

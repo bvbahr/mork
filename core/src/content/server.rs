@@ -10,7 +10,7 @@ use crate::movement::duration_ticks;
 use crate::protocol::{MAX_CRACKS_BYTES, MAX_DIGESTS, digests_given_way};
 use crate::told::budget::{Budget, BudgetFault};
 use crate::told::{self, ToldBound};
-use crate::world::coords::WORLD_HEIGHT_METRES;
+use crate::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, WORLD_HEIGHT_METRES};
 
 /// A tick's digests fit one datagram.
 #[allow(clippy::cast_possible_truncation)] // at most 255, asserted in protocol.rs
@@ -128,6 +128,333 @@ pub const MAX_BREAKS_PER_TICK: u32 = 256;
 /// The longest damage may last after the last hit that did any.
 pub const MAX_DAMAGE_LASTS_S: u32 = 86_400;
 
+/// The most herds a server's fixed herd table may hold: each line is allocated at load whether
+/// occupied or not.
+pub const MAX_HERDS: u32 = 4096;
+
+/// The most herd members a server may allow across all herds together, folded and live combined,
+/// fitting each line's folded count in `u16`.
+pub const MAX_HERD_MEMBERS: u32 = u16::MAX as u32;
+
+/// The largest distance margin added to `world.interest.horizontal_m` for unfolding or joining, in
+/// metres.
+pub const MAX_HERD_MARGIN_M: u32 = 4096;
+
+/// The largest distance margin added to `world.interest.horizontal_m` for folding, in metres:
+/// covers up to `MAX_HERD_MARGIN_M + MAX_HERD_MARGIN_M`.
+pub const MAX_HERD_FOLD_MARGIN_M: u32 = 2 * MAX_HERD_MARGIN_M;
+
+/// The widest unfolding search radius from a herd's place, in metres.
+pub const MAX_HERD_SPOT_RADIUS_M: u32 = 512;
+
+/// The longest unfolding wait or quiet period before folding/reset, in seconds (one day).
+pub const MAX_HERD_WAIT_S: u32 = 86_400;
+
+/// The smallest ground area allotted to one unfolding body, in square metres: one voxel column.
+pub const MIN_HERD_BODY_AREA_M2: f32 = 0.25;
+
+/// The largest ground area allotted to one unfolding body, in square metres.
+pub const MAX_HERD_BODY_AREA_M2: f32 = 256.0;
+
+/// The farthest an unfolding spot may be required to keep from player-edited chunks, in metres.
+pub const MAX_HERD_EDITED_MARGIN_M: u32 = 256;
+
+/// The widest scatter square side a herd seed may declare about the start, in metres.
+pub const MAX_HERD_AREA_SIDE_M: u32 = 1 << 20;
+
+/// The farthest from the world origin a fixed herd seed place may lie, in whole metres: the edge
+/// of the world's horizontal chunk span (`MAX_CHUNK_XZ * CHUNK_EDGE_METRES`).
+#[allow(clippy::cast_possible_wrap, reason = "MAX_CHUNK_XZ * CHUNK_EDGE_METRES = 1 << 29 fits in i32")]
+pub const MAX_HERD_PLACE_M: i32 = (MAX_CHUNK_XZ * CHUNK_EDGE_METRES) as i32;
+
+/// What the server holds and bounds for the kinds that take part in herds (`KindContent::herd`).
+/// Plain `Copy` settings without the raw `seeds` map.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ServerHerdsConfig {
+    /// Fixed number of lines in the herd table, in `1..=MAX_HERDS`. Sizes the server's herd table
+    /// and save image at load.
+    pub max_herds: u32,
+    /// Maximum members across all herds combined (folded and live), in `1..=MAX_HERD_MEMBERS`.
+    /// Bounds seeding, folding of unherded mobs, and save loading.
+    pub max_members: u32,
+    /// Maximum members in any one herd (folded and live), in `1..=max_members`. Bounds seeding,
+    /// folding into a herd, and save loading.
+    pub max_per_herd: u32,
+    /// Metres added to `world.interest.horizontal_m` within which a herd unfolds members, in
+    /// `(wide_radius_m, MAX_HERD_MARGIN_M]`. Must exceed `wide_radius_m` so the widest unfolding
+    /// spots stay outside every player's reach at the trigger edge.
+    pub unfold_margin_m: u32,
+    /// Metres added to `world.interest.horizontal_m` beyond which a live member qualifies to fold,
+    /// in `[unfold_margin_m + join_radius_m, MAX_HERD_FOLD_MARGIN_M]`. Bounds folding so a mob
+    /// cannot fold into a herd that is already unfolding.
+    pub fold_margin_m: u32,
+    /// Maximum distance in metres from a herd at which a folding mob may join it, in
+    /// `1..=MAX_HERD_MARGIN_M`. Bounds folding's search for an existing herd.
+    pub join_radius_m: u32,
+    /// Initial maximum distance in metres from a herd's place at which a member may unfold, in
+    /// `1..=wide_radius_m`. Bounds the inner unfolding spiral.
+    pub near_radius_m: u32,
+    /// Widened maximum distance in metres from a herd's place at which a member may unfold after
+    /// waiting `widen_after_s`, in `[near_radius_m, MAX_HERD_SPOT_RADIUS_M]` and strictly below
+    /// `unfold_margin_m`. Bounds the widened unfolding spiral.
+    pub wide_radius_m: u32,
+    /// Seconds a herd waits while trying to unfold before widening from `near_radius_m` to
+    /// `wide_radius_m`, in `1..=MAX_HERD_WAIT_S`. Bounds the widening timer.
+    pub widen_after_s: u32,
+    /// Seconds with no player near before a live member folds, and before an unfolding herd's wait
+    /// and search reset, in `1..=MAX_HERD_WAIT_S`. Bounds the folding and quiet-reset timers.
+    pub fold_after_s: u32,
+    /// Ground area allotted to each spiral spot when unfolding, in square metres, in
+    /// `[MIN_HERD_BODY_AREA_M2, MAX_HERD_BODY_AREA_M2]`. Bounds spiral spot spacing and count.
+    pub body_area_m2: f32,
+    /// Minimum distance in metres an unfolding spot must keep from edited chunks, in
+    /// `0..=MAX_HERD_EDITED_MARGIN_M`; 0 disables the exclusion. Bounds the edited-ground exclusion.
+    pub edited_margin_m: u32,
+}
+
+/// What `server.json` declares under `world.herds`: the table limits, unfolding/folding bounds,
+/// and the seeds placed into a new world.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerHerdsContent {
+    /// Fixed number of lines in the herd table, in `1..=MAX_HERDS`.
+    pub max_herds: u32,
+    /// Maximum members across all herds combined (folded and live), in `1..=MAX_HERD_MEMBERS`.
+    pub max_members: u32,
+    /// Maximum members in any one herd (folded and live), in `1..=max_members`.
+    pub max_per_herd: u32,
+    /// Metres added to `world.interest.horizontal_m` within which a herd unfolds members, in
+    /// `(wide_radius_m, MAX_HERD_MARGIN_M]`.
+    pub unfold_margin_m: u32,
+    /// Metres added to `world.interest.horizontal_m` beyond which a live member qualifies to fold,
+    /// in `[unfold_margin_m + join_radius_m, MAX_HERD_FOLD_MARGIN_M]`.
+    pub fold_margin_m: u32,
+    /// Maximum distance in metres from a herd at which a folding mob may join it, in
+    /// `1..=MAX_HERD_MARGIN_M`.
+    pub join_radius_m: u32,
+    /// Initial maximum distance in metres from a herd's place at which a member may unfold, in
+    /// `1..=wide_radius_m`.
+    pub near_radius_m: u32,
+    /// Widened maximum distance in metres from a herd's place after waiting `widen_after_s`, in
+    /// `[near_radius_m, MAX_HERD_SPOT_RADIUS_M]` and strictly below `unfold_margin_m`.
+    pub wide_radius_m: u32,
+    /// Seconds a herd waits before widening its unfolding search radius, in `1..=MAX_HERD_WAIT_S`.
+    pub widen_after_s: u32,
+    /// Seconds with no player near before folding or resetting a herd's wait and search, in
+    /// `1..=MAX_HERD_WAIT_S`.
+    pub fold_after_s: u32,
+    /// Ground area allotted to each spiral spot when unfolding, in square metres, in
+    /// `[MIN_HERD_BODY_AREA_M2, MAX_HERD_BODY_AREA_M2]`.
+    pub body_area_m2: f32,
+    /// Minimum distance in metres an unfolding spot keeps from edited chunks, in
+    /// `0..=MAX_HERD_EDITED_MARGIN_M`; 0 disables the exclusion.
+    pub edited_margin_m: u32,
+    /// Herds seeded into a new world, keyed `<content pack>:<name>` and taken in sorted-key order.
+    pub seeds: BTreeMap<String, HerdSeedContent>,
+}
+
+/// One seed entry under `world.herds.seeds`, keyed `<content pack>:<name>` and taken in sorted-key
+/// order when a new world is created.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HerdSeedContent {
+    /// Actor kind to seed, keyed `<content pack>:<name>`, which must declare `herd`.
+    pub kind: String,
+    /// Fewest members drawn for each seeded herd, in `1..=max_count`.
+    pub min_count: u32,
+    /// Most members drawn for each seeded herd, in `min_count..=max_per_herd`.
+    pub max_count: u32,
+    /// Where the seed places its herds: scattered in a square about the start outside a clear ring,
+    /// or one herd at a fixed whole-metre place.
+    pub placement: HerdSeedPlacement,
+}
+
+/// Where a herd seed places its herds.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HerdSeedPlacement {
+    /// `count` herds scattered uniformly in a square of side `area_side_m` centred on the spawn,
+    /// keeping outside `clear_radius_m` (Chebyshev distance) of it.
+    Area(HerdSeedArea),
+    /// One herd placed at exact whole-metre world coordinates `(x_m, z_m)`.
+    Place(HerdSeedPlace),
+}
+
+/// Scatter region for `HerdSeedPlacement::Area`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HerdSeedArea {
+    /// Number of herds to seed, in `1..=max_herds`.
+    pub count: u32,
+    /// Side length of the scatter square centred on the spawn, in metres, in
+    /// `1..=MAX_HERD_AREA_SIDE_M`.
+    pub area_side_m: u32,
+    /// Clear ring radius about the spawn (Chebyshev distance), in metres, in
+    /// `0..=MAX_HERD_AREA_SIDE_M`, strictly less than half `area_side_m` so the square retains room.
+    pub clear_radius_m: u32,
+}
+
+/// Fixed world position for `HerdSeedPlacement::Place`.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HerdSeedPlace {
+    /// World east coordinate in whole metres, in `-MAX_HERD_PLACE_M..=MAX_HERD_PLACE_M`.
+    pub x_m: i32,
+    /// World south coordinate in whole metres, in `-MAX_HERD_PLACE_M..=MAX_HERD_PLACE_M`.
+    pub z_m: i32,
+}
+
+/// One resolved herd seed, in sorted-key order from `world.herds.seeds`: plain `Copy` data with no
+/// strings.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HerdSeed {
+    /// Actor kind number (`ActorsContent::kind_number`), guaranteed to have `herd`.
+    pub kind: u8,
+    /// Fewest members drawn for each herd from this seed, in `1..=max_count`.
+    pub min_count: u32,
+    /// Most members drawn for each herd from this seed, in `min_count..=max_per_herd`.
+    pub max_count: u32,
+    /// Scatter area or fixed place for the seeded herd(s).
+    pub placement: HerdSeedPlacement,
+}
+
+impl HerdSeedPlacement {
+    /// How many herds this placement creates.
+    pub const fn herd_count(self) -> u32 {
+        match self {
+            Self::Area(area) => area.count,
+            Self::Place(_) => 1,
+        }
+    }
+}
+
+impl ServerHerdsConfig {
+    fn validate(&self) -> Result<(), String> {
+        within("world.herds.max_herds", self.max_herds, MAX_HERDS)?;
+        within("world.herds.max_members", self.max_members, MAX_HERD_MEMBERS)?;
+        between("world.herds.max_per_herd", self.max_per_herd, 1, self.max_members)?;
+        within("world.herds.near_radius_m", self.near_radius_m, MAX_HERD_SPOT_RADIUS_M)?;
+        between("world.herds.wide_radius_m", self.wide_radius_m, self.near_radius_m, MAX_HERD_SPOT_RADIUS_M)?;
+        within("world.herds.unfold_margin_m", self.unfold_margin_m, MAX_HERD_MARGIN_M)?;
+        if self.unfold_margin_m <= self.wide_radius_m {
+            return Err(format!(
+                "world.herds.unfold_margin_m {} must exceed world.herds.wide_radius_m {}",
+                self.unfold_margin_m, self.wide_radius_m
+            ));
+        }
+        within("world.herds.join_radius_m", self.join_radius_m, MAX_HERD_MARGIN_M)?;
+        within("world.herds.fold_margin_m", self.fold_margin_m, MAX_HERD_FOLD_MARGIN_M)?;
+        let min_fold = u64::from(self.unfold_margin_m) + u64::from(self.join_radius_m);
+        if u64::from(self.fold_margin_m) < min_fold {
+            return Err(format!(
+                "world.herds.fold_margin_m {} is below world.herds.unfold_margin_m {} + world.herds.join_radius_m {} ({min_fold})",
+                self.fold_margin_m, self.unfold_margin_m, self.join_radius_m
+            ));
+        }
+        within("world.herds.widen_after_s", self.widen_after_s, MAX_HERD_WAIT_S)?;
+        within("world.herds.fold_after_s", self.fold_after_s, MAX_HERD_WAIT_S)?;
+        between("world.herds.body_area_m2", self.body_area_m2, MIN_HERD_BODY_AREA_M2, MAX_HERD_BODY_AREA_M2)?;
+        between("world.herds.edited_margin_m", self.edited_margin_m, 0, MAX_HERD_EDITED_MARGIN_M)
+    }
+
+    /// Validates one seed's counts and placement against this config, naming fields under `prefix`.
+    pub fn validate_seed_shape(
+        &self,
+        prefix: &str,
+        min_count: u32,
+        max_count: u32,
+        placement: HerdSeedPlacement,
+    ) -> Result<(), String> {
+        if min_count == 0 {
+            return Err(format!("{prefix}.min_count 0 must be at least 1"));
+        }
+        if max_count > self.max_per_herd {
+            return Err(format!(
+                "{prefix}.max_count {max_count} exceeds world.herds.max_per_herd {}",
+                self.max_per_herd
+            ));
+        }
+        if min_count > max_count {
+            return Err(format!("{prefix}.min_count {min_count} exceeds max_count {max_count}"));
+        }
+        match placement {
+            HerdSeedPlacement::Area(area) => {
+                between(&format!("{prefix}.placement.area.count"), area.count, 1, self.max_herds)?;
+                within(&format!("{prefix}.placement.area.area_side_m"), area.area_side_m, MAX_HERD_AREA_SIDE_M)?;
+                between(
+                    &format!("{prefix}.placement.area.clear_radius_m"),
+                    area.clear_radius_m,
+                    0,
+                    MAX_HERD_AREA_SIDE_M,
+                )?;
+                if u64::from(area.clear_radius_m) * 2 >= u64::from(area.area_side_m) {
+                    return Err(format!(
+                        "{prefix}: clear_radius_m {} leaves no room in area_side_m {}",
+                        area.clear_radius_m, area.area_side_m
+                    ));
+                }
+            }
+            HerdSeedPlacement::Place(place) => {
+                between(&format!("{prefix}.placement.place.x_m"), place.x_m, -MAX_HERD_PLACE_M, MAX_HERD_PLACE_M)?;
+                between(&format!("{prefix}.placement.place.z_m"), place.z_m, -MAX_HERD_PLACE_M, MAX_HERD_PLACE_M)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Validates total worst-case herds and members across all seeds.
+    pub fn validate_seed_totals(&self, total_herds: u64, total_max_members: u64) -> Result<(), String> {
+        if total_herds > u64::from(self.max_herds) {
+            return Err(format!(
+                "world.herds.seeds place {total_herds} herds, exceeding world.herds.max_herds {}",
+                self.max_herds
+            ));
+        }
+        if total_max_members > u64::from(self.max_members) {
+            return Err(format!(
+                "world.herds.seeds place up to {total_max_members} members, exceeding world.herds.max_members {}",
+                self.max_members
+            ));
+        }
+        Ok(())
+    }
+}
+
+impl ServerHerdsContent {
+    pub fn config(&self) -> ServerHerdsConfig {
+        ServerHerdsConfig {
+            max_herds: self.max_herds,
+            max_members: self.max_members,
+            max_per_herd: self.max_per_herd,
+            unfold_margin_m: self.unfold_margin_m,
+            fold_margin_m: self.fold_margin_m,
+            join_radius_m: self.join_radius_m,
+            near_radius_m: self.near_radius_m,
+            wide_radius_m: self.wide_radius_m,
+            widen_after_s: self.widen_after_s,
+            fold_after_s: self.fold_after_s,
+            body_area_m2: self.body_area_m2,
+            edited_margin_m: self.edited_margin_m,
+        }
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        let config = self.config();
+        config.validate()?;
+        let mut total_herds: u64 = 0;
+        let mut total_max_members: u64 = 0;
+        for (key, seed) in &self.seeds {
+            validate_entry_key("herd seed", key)?;
+            let prefix = format!("world.herds.seeds.{key}");
+            config.validate_seed_shape(&prefix, seed.min_count, seed.max_count, seed.placement)?;
+            let herds = u64::from(seed.placement.herd_count());
+            total_herds = total_herds.saturating_add(herds);
+            total_max_members = total_max_members.saturating_add(herds.saturating_mul(u64::from(seed.max_count)));
+        }
+        config.validate_seed_totals(total_herds, total_max_members)
+    }
+}
+
 /// What the server holds and spends for the kinds that bash (`KindContent::bash`).
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -236,8 +563,8 @@ pub struct ServerSendingContent {
     pub tick_first: bool,
 }
 
-/// The runtime world settings, plain `Copy` data without the content's raw `mobs` map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The runtime world settings, plain `Copy` data without the content's raw `mobs` and `herds.seeds` maps.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ServerWorldConfig {
     pub checkpoint_s: u32,
     pub terrain_seed: u64,
@@ -258,6 +585,7 @@ pub struct ServerWorldConfig {
     pub look_every_ticks: u32,
     pub nav_work_per_tick: Option<u32>,
     pub bash: Option<ServerBashContent>,
+    pub herds: Option<ServerHerdsConfig>,
 }
 
 impl ServerWorldConfig {
@@ -370,13 +698,16 @@ pub struct ServerWorldContent {
     /// Required where a kind bashes, and unused where none does.
     #[serde(default)]
     pub bash: Option<ServerBashContent>,
+    /// Required where a kind takes part in herds (`KindContent::herd`), and unused where none does.
+    #[serde(default)]
+    pub herds: Option<ServerHerdsContent>,
     /// Mobs placed in the world at start, keyed `<content pack>:<name>` and spawned in sorted-key
     /// order.
     pub mobs: BTreeMap<String, MobSpawnContent>,
 }
 
 impl ServerWorldContent {
-    /// The runtime world settings, without the raw `mobs` spawn map.
+    /// The runtime world settings, without the raw `mobs` and `herds.seeds` maps.
     pub fn config(&self) -> ServerWorldConfig {
         ServerWorldConfig {
             checkpoint_s: self.checkpoint_s,
@@ -398,6 +729,7 @@ impl ServerWorldContent {
             look_every_ticks: self.look_every_ticks,
             nav_work_per_tick: self.nav_work_per_tick,
             bash: self.bash,
+            herds: self.herds.as_ref().map(ServerHerdsContent::config),
         }
     }
 
@@ -621,8 +953,9 @@ impl DevtoolsGrant {
     }
 }
 
-/// The runtime server settings, plain `Copy` data without the content's raw `world.mobs` map.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The runtime server settings, plain `Copy` data without the content's raw `world.mobs` and
+/// `world.herds.seeds` maps.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ServerConfig {
     pub tick_hz: u32,
     pub port: u16,
@@ -712,14 +1045,49 @@ impl ServerContent {
             .collect()
     }
 
+    /// Resolves `world.herds.seeds`, in sorted-key order, into plain `HerdSeed` records, failing
+    /// when a seed names a kind `actors` does not have or one without `herd`.
+    pub fn resolve_herd_seeds(&self, actors: &ActorsContent) -> Result<Vec<HerdSeed>, String> {
+        let Some(herds) = &self.world.herds else {
+            return Ok(Vec::new());
+        };
+        let table = actors.herd_table();
+        herds
+            .seeds
+            .iter()
+            .map(|(key, seed)| {
+                let Some(kind) = actors.kind_number(&seed.kind) else {
+                    return Err(format!("world.herds.seeds.{key}: kind {:?} is not one of the kinds", seed.kind));
+                };
+                if table.of(kind).is_none() {
+                    return Err(format!("world.herds.seeds.{key}: kind {} has no herd entry", seed.kind));
+                }
+                Ok(HerdSeed { kind, min_count: seed.min_count, max_count: seed.max_count, placement: seed.placement })
+            })
+            .collect()
+    }
+
+    /// Fails with the reason when a kind of `actors` takes part in herds and `world.herds` is not
+    /// stated, or when a seed in `world.herds.seeds` names a kind without `herd`.
+    pub fn validate_herds(&self, actors: &ActorsContent) -> Result<(), String> {
+        if actors.herds() && self.world.herds.is_none() {
+            return Err("world.herds is required where an actor kind has herd".to_owned());
+        }
+        self.resolve_herd_seeds(actors).map(drop)
+    }
+
     /// Fails with the reason when a spawn in `world.mobs` names a kind `actors` does not have or
     /// the players', the first such spawn named by its key, when a look comes later than a
-    /// hunting kind remembers a player, or when a kind navigates and the content does not size navigation.
+    /// hunting kind remembers a player, when a kind navigates and the content does not size
+    /// navigation, when a kind bashes and `world.bash` is absent or outboxes cannot carry breaks,
+    /// or when a kind takes part in herds and `world.herds` is absent or a seed names a kind
+    /// without `herd`.
     pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
         self.resolve_mob_spawns(actors).map(drop)?;
         self.validate_looks(actors)?;
         self.validate_navigation(actors)?;
-        self.validate_bashing(actors)
+        self.validate_bashing(actors)?;
+        self.validate_herds(actors)
     }
 
     /// Fails with the reason when a kind of `actors` bashes and `world.bash` is not stated, `capacity.outbox`
@@ -866,6 +1234,7 @@ impl Content for ServerContent {
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         within("world.load_ticks", world.load_ticks, MAX_LOAD_TICKS)?;
         world.bash.map_or(Ok(()), |bash| bash.validate().map_err(|why| format!("world.bash.{why}")))?;
+        world.herds.as_ref().map_or(Ok(()), ServerHerdsContent::validate)?;
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         world.told.expiry_ticks(self.tick_hz).map_err(|bound| format!("world.told: {bound}"))?;
         let told = world.told.budget(self.tick_hz, capacity.actors).map_err(|fault| format!("world.told: {fault}"))?;
@@ -1498,5 +1867,284 @@ mod tests {
         assert!(!sized("box", "[1, 0, 1]"), "a box has a place along every axis");
         assert!(sized("work", &MAX_NAV_WORK_PER_TICK.to_string()) && !sized("work", "0"));
         assert!(!sized("work", &(MAX_NAV_WORK_PER_TICK + 1).to_string()));
+    }
+
+    const HERDS: &str = r#"{"max_herds": 64, "max_members": 2048, "max_per_herd": 128,
+        "unfold_margin_m": 64, "fold_margin_m": 128, "join_radius_m": 64,
+        "near_radius_m": 8, "wide_radius_m": 32, "widen_after_s": 10,
+        "fold_after_s": 60, "body_area_m2": 4, "edited_margin_m": 16, "seeds": {}}"#;
+
+    fn server_with_herds(herds_json: &str) -> Result<ServerContent, String> {
+        let world = world(8, 64, 4, 1000).replace(
+            r#""mobs": {}"#,
+            &format!(
+                r#""bash": {{"damaged_blocks": 8, "breaks_per_tick": 1, "damage_lasts_s": 10}}, "herds": {herds_json}, "mobs": {{}}"#
+            ),
+        );
+        server(20, 5000, &world)
+    }
+
+    #[test]
+    fn base_server_declares_herd_defaults_with_no_seeds() {
+        let base = ServerContent::load(&base()).expect("base server loads");
+        let herds = base.world.herds.as_ref().expect("base server declares world.herds");
+        assert_eq!(
+            herds.config(),
+            ServerHerdsConfig {
+                max_herds: 64,
+                max_members: 2048,
+                max_per_herd: 128,
+                unfold_margin_m: 64,
+                fold_margin_m: 128,
+                join_radius_m: 64,
+                near_radius_m: 8,
+                wide_radius_m: 32,
+                widen_after_s: 10,
+                fold_after_s: 60,
+                body_area_m2: 4.0,
+                edited_margin_m: 16,
+            }
+        );
+        assert!(herds.seeds.is_empty(), "base game seeds no herds");
+    }
+
+    #[test]
+    fn world_herds_is_required_where_a_kind_herds_and_unused_where_none_does() {
+        let without_herds = server(20, 5000, &world(8, 64, 4, 1000)).expect("valid without world.herds");
+        let test_actors = test_shared().actors();
+        assert!(!test_actors.herds());
+        assert_eq!(without_herds.validate_herds(test_actors), Ok(()));
+        assert_eq!(without_herds.resolve_herd_seeds(test_actors), Ok(vec![]));
+
+        let base_shared = super::super::SharedContent::load(&base()).expect("base shared");
+        assert!(base_shared.actors().herds());
+        let err = without_herds.validate_herds(base_shared.actors()).expect_err("world.herds required");
+        assert!(err.contains("world.herds"), "{err}");
+
+        let with_herds = server_with_herds(HERDS).expect("valid with world.herds");
+        assert_eq!(with_herds.validate_herds(base_shared.actors()), Ok(()));
+        assert_eq!(with_herds.validate_herds(test_actors), Ok(()));
+    }
+
+    #[test]
+    fn herd_settings_and_relations_are_refused_by_name_with_numbers() {
+        let base_val: serde_json::Value = serde_json::from_str(HERDS).expect("json");
+        let check = |mutate: &dyn Fn(&mut serde_json::Value)| {
+            let mut val = base_val.clone();
+            mutate(&mut val);
+            server_with_herds(&val.to_string())
+        };
+
+        // Unfold margin must strictly exceed wide_radius_m.
+        for bad in [32_u32, 16] {
+            let err = check(&|v| {
+                v["unfold_margin_m"] = bad.into();
+            })
+            .expect_err("unfold_margin_m <= wide_radius_m");
+            assert!(
+                err.contains("unfold_margin_m")
+                    && err.contains("wide_radius_m")
+                    && err.contains(&bad.to_string())
+                    && err.contains("32"),
+                "{err}"
+            );
+        }
+        assert!(
+            check(&|v| {
+                v["unfold_margin_m"] = 33.into();
+            })
+            .is_ok()
+        );
+
+        // Fold margin must be at least unfold_margin_m + join_radius_m.
+        let err = check(&|v| {
+            v["fold_margin_m"] = 127.into();
+        })
+        .expect_err("127 < 64 + 64");
+        assert!(
+            err.contains("fold_margin_m")
+                && err.contains("unfold_margin_m")
+                && err.contains("join_radius_m")
+                && err.contains("127")
+                && err.contains("128"),
+            "{err}"
+        );
+        assert!(
+            check(&|v| {
+                v["fold_margin_m"] = 128.into();
+            })
+            .is_ok()
+        );
+
+        // Scalar bounds, each refused by name with numbers.
+        for (field, bad) in [
+            ("max_herds", serde_json::json!(0)),
+            ("max_herds", serde_json::json!(MAX_HERDS + 1)),
+            ("max_members", serde_json::json!(0)),
+            ("max_members", serde_json::json!(MAX_HERD_MEMBERS + 1)),
+            ("max_per_herd", serde_json::json!(0)),
+            ("max_per_herd", serde_json::json!(2049)),
+            ("near_radius_m", serde_json::json!(0)),
+            ("near_radius_m", serde_json::json!(MAX_HERD_SPOT_RADIUS_M + 1)),
+            ("wide_radius_m", serde_json::json!(7)),
+            ("wide_radius_m", serde_json::json!(MAX_HERD_SPOT_RADIUS_M + 1)),
+            ("unfold_margin_m", serde_json::json!(MAX_HERD_MARGIN_M + 1)),
+            ("join_radius_m", serde_json::json!(0)),
+            ("join_radius_m", serde_json::json!(MAX_HERD_MARGIN_M + 1)),
+            ("fold_margin_m", serde_json::json!(MAX_HERD_FOLD_MARGIN_M + 1)),
+            ("widen_after_s", serde_json::json!(0)),
+            ("widen_after_s", serde_json::json!(MAX_HERD_WAIT_S + 1)),
+            ("fold_after_s", serde_json::json!(0)),
+            ("fold_after_s", serde_json::json!(MAX_HERD_WAIT_S + 1)),
+            ("body_area_m2", serde_json::json!(0.0)),
+            ("body_area_m2", serde_json::json!(0.1)),
+            ("body_area_m2", serde_json::json!(MAX_HERD_BODY_AREA_M2 + 1.0)),
+            ("edited_margin_m", serde_json::json!(MAX_HERD_EDITED_MARGIN_M + 1)),
+        ] {
+            let err = check(&|v| {
+                v[field] = bad.clone();
+            })
+            .expect_err(&format!("{field} = {bad}"));
+            assert!(err.contains(&format!("world.herds.{field}")), "{field} {bad}: {err}");
+        }
+        // Non-number JSON values and NaN/Inf floats are refused.
+        assert!(
+            check(&|v| {
+                v["body_area_m2"] = serde_json::json!("four");
+            })
+            .is_err()
+        );
+        assert!(
+            check(&|v| {
+                v["max_herds"] = serde_json::json!("many");
+            })
+            .is_err()
+        );
+        let valid_cfg = server_with_herds(HERDS).expect("valid").world.herds.expect("herds").config();
+        for bad_area in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            let err = ServerHerdsConfig { body_area_m2: bad_area, ..valid_cfg }.validate().expect_err("non-finite");
+            assert!(err.contains("world.herds.body_area_m2"), "{err}");
+        }
+        // edited_margin_m = 0 disables the exclusion and is accepted.
+        assert!(
+            check(&|v| {
+                v["edited_margin_m"] = 0.into();
+            })
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn herd_seeds_refuse_overflow_bad_geometry_bad_counts_and_non_herding_kinds() {
+        let base_val: serde_json::Value = serde_json::from_str(HERDS).expect("json");
+        let with_seeds = |seeds: serde_json::Value| {
+            let mut val = base_val.clone();
+            val["seeds"] = seeds;
+            server_with_herds(&val.to_string())
+        };
+        let area_seed = |count: u32, min: u32, max: u32, side: u32, clear: u32| {
+            serde_json::json!({
+                "kind": "mork.bestiary:zombie_1",
+                "min_count": min,
+                "max_count": max,
+                "placement": { "area": { "count": count, "area_side_m": side, "clear_radius_m": clear } }
+            })
+        };
+        let place_seed = |min: u32, max: u32, x_m: i32, z_m: i32| {
+            serde_json::json!({
+                "kind": "mork.bestiary:zombie_1",
+                "min_count": min,
+                "max_count": max,
+                "placement": { "place": { "x_m": x_m, "z_m": z_m } }
+            })
+        };
+
+        // Sorted-key resolution and exact limit fits: 64 herds and 2048 worst-case members.
+        let exact = with_seeds(serde_json::json!({
+            "t:second": place_seed(32, 32, 100, -200),
+            "t:first": area_seed(63, 1, 32, 4000, 200),
+        }))
+        .expect("64 herds and 64*32 = 2048 members fit exactly");
+        let base_shared = super::super::SharedContent::load(&base()).expect("base shared");
+        let resolved = exact.resolve_herd_seeds(base_shared.actors()).expect("seeds resolve");
+        assert_eq!(resolved.len(), 2);
+        assert!(matches!(resolved[0].placement, HerdSeedPlacement::Area(_)), "t:first sorts before t:second");
+        assert_eq!(resolved[1].placement, HerdSeedPlacement::Place(HerdSeedPlace { x_m: 100, z_m: -200 }));
+
+        // Total herds exceeds max_herds (65 > 64).
+        let err = with_seeds(serde_json::json!({
+            "t:a": area_seed(64, 1, 1, 4000, 200),
+            "t:b": place_seed(1, 1, 0, 0),
+        }))
+        .expect_err("65 > 64");
+        assert!(err.contains("65") && err.contains("64") && err.contains("max_herds"), "{err}");
+
+        // Total worst-case members exceeds max_members (2049 > 2048).
+        let err = with_seeds(serde_json::json!({
+            "t:a": area_seed(16, 1, 128, 4000, 200),
+            "t:b": place_seed(1, 1, 0, 0),
+        }))
+        .expect_err("2049 > 2048");
+        assert!(err.contains("2049") && err.contains("2048") && err.contains("max_members"), "{err}");
+
+        // Single seed max_count exceeds max_per_herd (129 > 128).
+        let err = with_seeds(serde_json::json!({ "t:a": place_seed(1, 129, 0, 0) })).expect_err("129 > 128");
+        assert!(
+            err.contains("t:a") && err.contains("129") && err.contains("128") && err.contains("max_per_herd"),
+            "{err}"
+        );
+
+        // min_count == 0 and min_count > max_count.
+        let err = with_seeds(serde_json::json!({ "t:a": place_seed(0, 10, 0, 0) })).expect_err("min 0");
+        assert!(err.contains("t:a") && err.contains("min_count") && err.contains('0'), "{err}");
+        let err = with_seeds(serde_json::json!({ "t:a": place_seed(11, 10, 0, 0) })).expect_err("min > max");
+        assert!(err.contains("t:a") && err.contains("11") && err.contains("10"), "{err}");
+
+        // Ring leaves no room in square (2 * clear >= side), and 1 m of room succeeds.
+        for (side, clear) in [(200, 100), (200, 150)] {
+            let err = with_seeds(serde_json::json!({ "t:a": area_seed(1, 1, 4, side, clear) })).expect_err("no room");
+            assert!(
+                err.contains("t:a") && err.contains(&side.to_string()) && err.contains(&clear.to_string()),
+                "{err}"
+            );
+        }
+        assert!(with_seeds(serde_json::json!({ "t:a": area_seed(1, 1, 4, 201, 100) })).is_ok());
+        assert!(with_seeds(serde_json::json!({ "t:a": area_seed(1, 1, 4, 1, 0) })).is_ok());
+
+        // Area count 0, side 0, place out of world bounds, bad key.
+        assert!(with_seeds(serde_json::json!({ "t:a": area_seed(0, 1, 4, 200, 0) })).is_err());
+        assert!(with_seeds(serde_json::json!({ "t:a": area_seed(1, 1, 4, 0, 0) })).is_err());
+        assert!(with_seeds(serde_json::json!({ "bare": place_seed(1, 4, 0, 0) })).is_err());
+        assert!(
+            with_seeds(serde_json::json!({ "t:a": place_seed(1, 4, MAX_HERD_PLACE_M, -MAX_HERD_PLACE_M) })).is_ok()
+        );
+        let past = MAX_HERD_PLACE_M + 1;
+        let err = with_seeds(serde_json::json!({ "t:a": place_seed(1, 4, past, 0) })).expect_err("x past world");
+        assert!(err.contains("x_m") && err.contains(&past.to_string()), "{err}");
+
+        // Kind without herd (bogling) and unknown kind are refused against actors.
+        let no_herd = with_seeds(serde_json::json!({
+            "t:bad": {
+                "kind": "mork.bestiary:bogling",
+                "min_count": 1,
+                "max_count": 4,
+                "placement": { "place": { "x_m": 0, "z_m": 0 } }
+            }
+        }))
+        .expect("syntactically valid");
+        let err = no_herd.validate_against_actors(base_shared.actors()).expect_err("bogling has no herd");
+        assert!(err.contains("t:bad") && err.contains("mork.bestiary:bogling") && err.contains("no herd"), "{err}");
+
+        let unknown = with_seeds(serde_json::json!({
+            "t:ghost": {
+                "kind": "mork.bestiary:ghost",
+                "min_count": 1,
+                "max_count": 4,
+                "placement": { "place": { "x_m": 0, "z_m": 0 } }
+            }
+        }))
+        .expect("syntactically valid");
+        let err = unknown.validate_against_actors(base_shared.actors()).expect_err("unknown kind");
+        assert!(err.contains("t:ghost") && err.contains("mork.bestiary:ghost"), "{err}");
     }
 }

@@ -4,9 +4,11 @@
 use mork_core::publication::Publication;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind};
+use std::num::NonZeroU32;
 use std::path::Path;
 
 use crate::characters::SavedCharacters;
+use crate::sim::herds::{Herd, HerdId};
 use mork_core::content::{ServerConfig, SharedContent};
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::ActorState;
@@ -30,21 +32,43 @@ pub struct Cut {
     pub stopped_at: Option<u64>,
 }
 
+/// Herd table and member limits a save image is sized and validated against.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct HerdRoom {
+    pub(crate) herds: usize,
+    pub(crate) members: u32,
+    pub(crate) per_herd: u32,
+}
+
+impl HerdRoom {
+    pub(crate) const NONE: Self = Self { herds: 0, members: 0, per_herd: 0 };
+
+    pub(crate) fn of(content: &ServerConfig, has_herds: bool) -> Self {
+        if !has_herds {
+            return Self::NONE;
+        }
+        let limits = content.world.herds.expect("the load requires world.herds where a kind has herd");
+        Self { herds: limits.max_herds as usize, members: limits.max_members, per_herd: limits.max_per_herd }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct Room {
     chunks: u32,
     characters: usize,
     slots: usize,
     mobs: usize,
+    herds: HerdRoom,
 }
 
 impl Room {
-    pub(crate) fn new(content: &ServerConfig, slots: usize) -> Self {
+    pub(crate) fn new(content: &ServerConfig, slots: usize, has_herds: bool) -> Self {
         Self {
             chunks: content.world.max_edited_chunks,
             characters: content.capacity.characters as usize,
             slots,
             mobs: content.capacity.mob_room(),
+            herds: HerdRoom::of(content, has_herds),
         }
     }
 
@@ -52,6 +76,7 @@ impl Room {
         self.chunks as usize * SavedChunk::BYTES
             + SavedCharacters::bytes(self.characters, self.slots)
             + self.mobs * size_of::<SavedMob>()
+            + self.herds.herds * size_of::<Herd>()
     }
 }
 
@@ -59,11 +84,26 @@ impl Room {
 pub(crate) struct SavedMob {
     pub(crate) kind: u8,
     pub(crate) state: ActorState,
+    pub(crate) herd: Option<HerdId>,
+}
+
+/// The herd table as kept in the reusable checkpoint image: preallocated rows and the next
+/// never-reused herd id.
+pub(crate) struct SavedHerds {
+    pub(crate) rows: Vec<Herd>,
+    pub(crate) next_id: NonZeroU32,
+}
+
+impl SavedHerds {
+    pub(crate) fn new(max_herds: usize) -> Self {
+        Self { rows: Vec::with_capacity(max_herds), next_id: NonZeroU32::MIN }
+    }
 }
 
 pub(crate) struct Image {
     pub(crate) characters: SavedCharacters,
     pub(crate) mobs: Vec<SavedMob>,
+    pub(crate) herds: SavedHerds,
     structural: u64,
     seeds: Seeds,
     cut: Cut,
@@ -80,6 +120,7 @@ impl Image {
         Self {
             characters: SavedCharacters::new(room.characters, room.slots),
             mobs: Vec::with_capacity(room.mobs),
+            herds: SavedHerds::new(room.herds.herds),
             structural,
             seeds,
             cut: Cut::default(),

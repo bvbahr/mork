@@ -2101,6 +2101,7 @@ fn serve_under(
     content.validate().expect("a scenario runs on content a server would load");
     content.validate_against_actors(served.actors()).expect("a scenario runs on content a server would load");
     let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
+    let herd_seeds = content.resolve_herd_seeds(served.actors()).expect("herd seeds resolve");
     let options = ServerOptions {
         listen,
         content: content.config(),
@@ -2112,6 +2113,7 @@ fn serve_under(
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
+        herd_table: served.actors().herd_table(),
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),
@@ -2124,7 +2126,8 @@ fn serve_under(
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    let live = mork_server::Server::start(options, served, &spawns, key, data.path()).expect("the server starts");
+    let live =
+        mork_server::Server::start(options, served, &spawns, &herd_seeds, key, data.path()).expect("the server starts");
     Server { live: Some(live), _data: data }
 }
 

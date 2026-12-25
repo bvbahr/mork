@@ -18,8 +18,8 @@ use std::time::Instant;
 use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, judge};
 use mork_core::content::{
-    HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS, MORK_MAX_ACTOR_KINDS,
-    MorkHabitus, MorkHabitusTable, ServerConfig,
+    HerdSeed, HerdTable, HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS,
+    MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
 };
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
@@ -70,7 +70,7 @@ use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door};
 use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
-use crate::stats::{ActorsTold, EditCause, HuntWord, MobState, MobStates};
+use crate::stats::{ActorsTold, EditCause, HerdStats, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -514,6 +514,8 @@ pub(crate) struct Sim {
     edits: TickEdits,
     /// The damage blocks have taken and what hits are dealt by, where a kind bashes.
     bashing: Option<Bashing>,
+    /// Fixed table of herds, where a kind takes part in herds.
+    herds: Option<herds::Herds>,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
     column_digests: [ColumnDigest; MAX_DIGESTS],
@@ -600,6 +602,7 @@ impl Sim {
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
+            herds: herds::Herds::of(content, &options.herd_table),
             store,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
@@ -655,6 +658,7 @@ impl Sim {
         content: &ServerConfig,
         kit_slots: usize,
         hunt: &HuntTable,
+        herd: &HerdTable,
         navigation: Option<&Plan>,
     ) -> usize {
         content.capacity.players as usize
@@ -664,6 +668,7 @@ impl Sim {
             + Generator::heap_bytes()
             + TickEdits::bytes(tick_edits(content, hunt))
             + Bashing::bytes(content, hunt)
+            + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
             + Outbox::bytes(&content.told_budget())
@@ -690,11 +695,14 @@ impl Sim {
             self.sky.restore_column(chunk.pos.column(), &self.store);
         }
         self.characters.restore(&image.characters);
+        if let Some(herds) = self.herds.as_mut() {
+            herds.restore(&image.herds);
+        }
         for mob in &image.mobs {
             let restored = |habitus: &MorkHabitus, _: &ChunkStore| {
                 Ok(ActorState { velocity: held_to_speeds(habitus, mob.state.velocity), ..mob.state })
             };
-            self.register_mob(shared, mob.kind, restored).map_err(|why| {
+            self.register_mob(shared, mob.kind, mob.herd, restored).map_err(|why| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("Cannot restore mob kind {}: {why:?}. Check content and actor capacity.", mob.kind),
@@ -702,6 +710,30 @@ impl Sim {
             })?;
         }
         Ok(())
+    }
+
+    /// Populates a new world's herd table from `seeds`, after content's own mobs are spawned.
+    pub(crate) fn seed_herds(&mut self, shared: &Shared, seeds: &[HerdSeed]) {
+        if let Some(herds) = self.herds.as_mut() {
+            let options = &shared.options;
+            herds.seed_new_world(
+                options.secret_seed,
+                options.content.tick_hz,
+                &options.content.players,
+                &options.herd_table,
+                seeds,
+            );
+        }
+    }
+
+    /// Publishes current herd counts (lines, folded, live) to the server's stats.
+    pub(crate) fn publish_herds(&self, shared: &Shared) {
+        let stats = self.herds.as_ref().map_or(HerdStats::default(), |herds| HerdStats {
+            herds: u32::try_from(herds.len()).expect("herd count fits u32"),
+            folded: herds.folded_total(),
+            live: self.mobs.live_herded(),
+        });
+        shared.stats.publish_herds(stats);
     }
 
     /// Refreshes the image of the world as the cut `cut`, taken at `tick`; what it did to the chunk image.
@@ -718,8 +750,18 @@ impl Sim {
         file.image.mobs.clear();
         for (handle, actor) in self.actors.iter() {
             if self.mobs.is_mob(handle.id) {
-                file.image.mobs.push(crate::storage::SavedMob { kind: actor.kind, state: actor.state });
+                file.image.mobs.push(crate::storage::SavedMob {
+                    kind: actor.kind,
+                    state: actor.state,
+                    herd: self.mobs.herd_of(handle.id),
+                });
             }
+        }
+        if let Some(herds) = self.herds.as_ref() {
+            herds.capture(&mut file.image.herds);
+        } else {
+            file.image.herds.rows.clear();
+            file.image.herds.next_id = std::num::NonZeroU32::MIN;
         }
         captured
     }
@@ -1402,7 +1444,13 @@ impl Sim {
             Request::SpawnMob { kind, x, z, heading_deg } => {
                 Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
             }
-            Request::DespawnMob { handle } => Reply::DespawnMob(self.despawn_mob(handle)),
+            Request::DespawnMob { handle } => {
+                let result = self.despawn_mob(handle);
+                if result.is_ok() && self.herds.is_some() {
+                    self.publish_herds(shared);
+                }
+                Reply::DespawnMob(result)
+            }
             Request::Occupant { id, incarnation } => Reply::Occupant(self.occupant(id, incarnation)),
             Request::MobIdle { handle } => Reply::MobIdle(self.mobs.get(handle).map(|mob| mob.idle)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
@@ -1448,7 +1496,7 @@ impl Sim {
     ) -> Result<SpawnedMob, SpawnMobError> {
         let mut tally = crate::SearchTally::default();
         let mut position = MorkPosition::default();
-        let handle = self.register_mob(shared, kind, |habitus, store| {
+        let handle = self.register_mob(shared, kind, None, |habitus, store| {
             let (state, work) = spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks);
             tally = work;
             let state = state.ok_or(SpawnMobError::NoPlace(work))?;
@@ -1462,6 +1510,7 @@ impl Sim {
         &mut self,
         shared: &Shared,
         kind: u8,
+        herd: Option<herds::HerdId>,
         place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
     ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
@@ -1487,11 +1536,12 @@ impl Sim {
             WanderState::new(params, state.position, stream)
         });
         let (sight, hunt) = (options.sight_table.spec(kind).copied(), options.hunt_table.of(kind));
-        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, self.ran));
+        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, herd, self.ran));
         Ok(handle)
     }
 
     /// Removes the mob `handle` names, refusing free slots, players and slots another actor holds.
+    /// If the mob was the last remaining member (folded or live) of its herd, removes that line too.
     pub(crate) fn despawn_mob(&mut self, handle: ActorHandle) -> Result<(), DespawnMobError> {
         let Some((held, _)) = self.actors.occupant(handle.id) else { return Err(DespawnMobError::NotFound) };
         if !self.mobs.is_mob(handle.id) {
@@ -1500,8 +1550,16 @@ impl Sim {
         if held != handle {
             return Err(DespawnMobError::StaleHandle);
         }
+        let owner = self.mobs.get(handle).and_then(|mob| mob.herd);
         self.mobs.remove(handle);
         self.actors.despawn(handle);
+        if let Some(herd_id) = owner
+            && let Some(herds) = self.herds.as_mut()
+            && herds.get(herd_id).is_some_and(|row| row.folded == 0)
+            && self.mobs.live_in_herd(herd_id) == 0
+        {
+            herds.remove(herd_id);
+        }
         Ok(())
     }
 
@@ -2534,6 +2592,8 @@ use cracks::CrackSet;
 
 mod bashing;
 use bashing::Bashing;
+
+pub(crate) mod herds;
 
 mod reduced;
 use reduced::Reduced;
@@ -3950,10 +4010,10 @@ mod tests {
             use mork_core::content::{ServerLocal, SharedContent};
             let folder = mork_test_support::content::compiled(set);
             let shared = SharedContent::load(&folder).expect("the set's shared content loads");
-            let ServerLocal { server, mob_spawns, ramp_cap } =
+            let ServerLocal { server, mob_spawns, herd_seeds, ramp_cap } =
                 ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
-            let _ = mob_spawns;
+            let _ = (mob_spawns, herd_seeds);
             let mut options = crate::block::options_of(&shared, &server.config(), ramp_cap);
             customize(&mut options);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
@@ -4035,7 +4095,7 @@ mod tests {
             });
             self.sim.mobs.insert(
                 handle,
-                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, self.sim.ran),
+                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, None, self.sim.ran),
             );
             handle
         }
@@ -4613,6 +4673,7 @@ mod tests {
                 options.hunt_table.of(kind),
                 options.content.tick_hz,
                 None,
+                None,
                 sim.ran,
             ),
         );
@@ -4696,13 +4757,13 @@ mod tests {
         let first = mork_core::content::MobSpawn { kind, x, z, heading_deg: 90.0 };
         let spawns = [first, mork_core::content::MobSpawn { x: x + 4, ..first }];
         let open = || {
-            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
             let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(&options, &[], &spawns, store, (!file.created).then_some(&file.image))
+            let block = Block::from_world(&options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
                 .expect("restore");
             (file, block)
         };
@@ -4747,13 +4808,13 @@ mod tests {
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
         let spawns = [0, 4, 8].map(|east| mork_core::content::MobSpawn { kind, x: x + east, z, heading_deg: 90.0 });
         let open = |options: &crate::ServerOptions| {
-            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
             let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(options, &[], &spawns, store, (!file.created).then_some(&file.image))
+            let block = Block::from_world(options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
                 .expect("restore");
             (file, block)
         };
@@ -4875,7 +4936,7 @@ mod tests {
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         let m_handle = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
         let (sight, hunt) = (options.sight_table.spec(hunter).copied(), options.hunt_table.of(hunter));
-        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, sim.ran));
+        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, None, sim.ran));
         let nobody = |id| ActorHandle { id, generation: 1 };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
@@ -5192,6 +5253,7 @@ mod tests {
         options.hunt_table = actors.hunt_table();
         options.hearing_table = actors.hearing_table();
         options.wander_table = actors.wander_table();
+        options.herd_table = actors.herd_table();
     }
 
     #[test]

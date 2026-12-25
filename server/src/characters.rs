@@ -388,7 +388,7 @@ mod tests {
         use crate::block::{test_options, test_shared};
         use crate::storage::{Cut, Room, Seeds, WorldFile};
         let options = test_options(|content| content.capacity.characters = 1);
-        let room = Room::new(&options.content, spawn_kit().slots());
+        let room = Room::new(&options.content, spawn_kit().slots(), false);
         let folder = mork_test_support::Scratch::new("character-cut");
         let (mut file, mut store) =
             WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
@@ -547,7 +547,7 @@ mod tests {
         use crate::block::{test_options, test_shared};
         use crate::storage::{Cut, Room, Seeds, WorldFile};
         let options = test_options(|content| content.capacity.characters = 1);
-        let room = Room::new(&options.content, spawn_kit().slots());
+        let room = Room::new(&options.content, spawn_kit().slots(), false);
         let (mut file, mut store) =
             WorldFile::open(folder, test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("open");
         let mut table = Characters::new(1, KEEP_AFTER, hz, spawn_kit());
@@ -667,7 +667,7 @@ mod tests {
         assert!(strangers().all(|stranger| table.find(stranger).is_some()), "every newcomer is found");
 
         let options = test_options(|content| content.capacity.characters = MAX_CHARACTERS);
-        let room = Room::new(&options.content, spawn_kit().slots());
+        let room = Room::new(&options.content, spawn_kit().slots(), false);
         let folder = mork_test_support::Scratch::new("index-reload");
         let (mut file, mut store) =
             WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
@@ -715,7 +715,7 @@ mod tests {
         drop(saved);
 
         let options = test_options(|content| content.capacity.characters = u32::try_from(CAPACITY).expect("few"));
-        let room = Room::new(&options.content, slots);
+        let room = Room::new(&options.content, slots, false);
         let folder = Scratch::new("character-churn");
         let (mut file, mut store) =
             WorldFile::open(folder.path(), test_shared(), room, || Seeds { terrain: 1, secret: 2 }).expect("create");
