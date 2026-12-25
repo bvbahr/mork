@@ -109,7 +109,7 @@ pub(super) const PLACES: usize = 621;
 /// The most places whose links are asked.
 pub(super) const ORIGINS: usize = 388;
 /// The most places whose size one square's map settles.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(super) const SETTLED: usize = 45;
 /// The most regions whose centre is asked.
 pub(super) const REGIONS: usize = 43;

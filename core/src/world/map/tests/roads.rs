@@ -7,11 +7,11 @@ use std::collections::BTreeSet;
 use crate::actors::arena::OwnedBlock;
 use crate::world::light::Store;
 
-use super::super::MAX_LONE;
 use super::super::costliest::{CASES, Content, ROWS};
 use super::super::links::touches;
 use super::super::list::ListPlace;
 use super::super::road::LinkRoad;
+use super::super::worst_batch::{CapSpec, Plan, RowKind, Targets, counts_diff, validate_all_maps, work_caps};
 use super::*;
 
 /// Where the road's middle is at `t`, in 256ths from its list's square's corner.
@@ -350,24 +350,26 @@ fn the_nearest_point_holds_in_the_cover_s_strip() {
     assert!(spots > 5000 && worst.0 < 0.1, "{spots} spots, the worst {worst:?}");
 }
 
-/// What each of `Case::rows` may come to: DESIGN.md's two tables of work in task/map-squares, the places'
-/// row as places.
-const CAPS: [(&str, usize); ROWS] = [
-    ("places", PLACES),
-    ("way lands", MAX_NEAR_LINKS * 1692),
-    ("cut lands", MAX_NEAR_LINKS * 473 * 3),
-    ("wall lands", MAX_NEAR_LINKS * 473 * 2),
-    ("cover lands", MAX_NEAR_LINKS * 4600),
-    ("lone lands", MAX_LONE * (1 + 4 * 18)),
-    ("nodes shaped", MAX_NEAR_LINKS * 4600 + MAX_LONE * 4 * 18),
-    ("nodes looked at", MAX_NEAR_LINKS * 6500),
-    ("search steps", MAX_NEAR_LINKS * 1692 * 13),
-    ("links looked through", MAX_NEAR_LINKS * (STATIONS - 1) * super::super::tunnel::NEAR),
-    ("link tests", MAX_NEAR_LINKS * 473 * super::super::tunnel::NEAR),
-    ("reserve tests", MAX_NEAR_LINKS * 473 * super::super::tunnel::PLACES),
-    ("heights held", MAX_NEAR_LINKS * 473 * 3 * 4),
-    ("third places", 388 * 16 * 24),
-    ("main road work", 22 * (60 * 60 + 232)),
+/// What each of `Case::rows` may come to: plain products over `MAX_NEAR_LINKS = 12` from the same
+/// constants and formulas as `Targets::STEP_3` (`worst_batch::work_caps`).
+const TODAY: Counts = work_caps(CapSpec::TODAY);
+
+const ROW_NAMES: [&str; ROWS] = [
+    "places",
+    "way lands",
+    "cut lands",
+    "wall lands",
+    "cover lands",
+    "lone lands",
+    "nodes shaped",
+    "nodes looked at",
+    "search steps",
+    "links looked through",
+    "link tests",
+    "reserve tests",
+    "heights held",
+    "third places",
+    "main road work",
 ];
 
 /// Builds the list and holds its work to every cap. Nothing is allocated for it.
@@ -376,66 +378,57 @@ fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list:
     let counts = builder.build(map, seed, square, list);
     assert_eq!(mork_test_support::thread_allocations(), allocations, "{square:?}: allocated");
     assert_eq!(counts.plots + counts.lone_node_lands, counts.lone_lands, "{square:?}: lone lands split");
-    for ((what, cap), count) in CAPS.into_iter().zip(counts.rows()) {
-        assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
+    for ((what, cap), count) in ROW_NAMES.into_iter().zip(TODAY.rows()).zip(counts.rows()) {
+        assert!(count <= cap, "{square:?}: {what} {count} of {cap}");
     }
     let bores: u32 = list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum();
-    let is_main_cap = MAX_NEAR_LINKS + MAX_NEAR_LINKS * 2 * 5;
-    let resets_cap = 27 * 27
-        + super::super::noise::NoiseCache::SLOTS as usize
-        + MAX_NEAR_LINKS
-        + WINDOWS * 60
-        + MAX_NEAR_LINKS * (LANES * MOVES + (STATIONS - 1) * LANES * MOVES + STATIONS)
-        + MAX_NEAR_LINKS * MAX_ROADS * 2 * MAX_BORES
-        + MAX_NEAR_LINKS * 2 * 473;
-    let lands_cap = PLACES * 25 + MAX_NEAR_LINKS * (1692 + 473 * 3 + 473 * 2 + 4600) + MAX_LONE * (1 + 4 * 18);
     let others = [
-        ("lands", counts.lands(), lands_cap),
-        ("origins", counts.origins, ORIGINS),
-        ("settled", counts.settled, SETTLED),
-        ("windows", counts.windows, WINDOWS),
-        ("centres", counts.centres, REGIONS),
-        ("plots", counts.plots, MAX_LONE),
-        ("lone node lands", counts.lone_node_lands, MAX_LONE * 4 * 18),
-        ("bores", bores, MAX_NEAR_LINKS * MAX_BORES),
-        ("resets", counts.resets, resets_cap),
-        ("near touches", counts.near_touches, 25 * 5),
-        ("near links", counts.near_links, MAX_NEAR_LINKS),
-        ("centre scans", counts.centre_scans, (SETTLED * 9 + WINDOWS * 2) * REGIONS),
-        ("window scans", counts.window_scans, is_main_cap * 12 * WINDOWS),
-        ("settle checks", counts.settle_checks, SETTLED * 8),
-        ("is_main calls", counts.is_main_calls, is_main_cap),
-        ("predecessors marked", counts.predecessors_marked, WINDOWS * 59),
-        ("lean calls", counts.lean_calls, MAX_NEAR_LINKS * 2),
-        ("lean pairs", counts.lean_pairs, MAX_NEAR_LINKS * 2 * 10),
-        ("way links", counts.way_links, MAX_NEAR_LINKS),
-        ("way stages", counts.way_stages, MAX_NEAR_LINKS * (STATIONS - 1)),
-        ("profile calls", counts.profile_calls, MAX_NEAR_LINKS * MAX_ROADS * 2),
-        ("profile stations", counts.profile_stations, MAX_NEAR_LINKS * MAX_ROADS * 2 * STATIONS),
-        ("profile rejected", counts.profile_rejected, MAX_NEAR_LINKS * MAX_ROADS * 2),
-        ("cut rejected", counts.cut_rejected, MAX_NEAR_LINKS * MAX_ROADS),
-        ("tunnel places loaded", counts.tunnel_places_loaded, MAX_NEAR_LINKS * super::super::tunnel::PLACES),
-        ("tunnel links loaded", counts.tunnel_links_loaded, MAX_NEAR_LINKS * super::super::tunnel::NEAR),
-        ("measure speeds", counts.measure_speeds, MAX_NEAR_LINKS * 472 * 2),
-        ("free calls", counts.free_calls, MAX_NEAR_LINKS * 473),
-        ("walk tests", counts.walk_tests, MAX_NEAR_LINKS * MAX_ROADS * 473),
-        ("mouth checks", counts.mouth_checks, MAX_NEAR_LINKS * MAX_ROADS * 473 * 2 * 2 * MAX_BORES),
-        ("bore runs", counts.bore_runs, MAX_NEAR_LINKS * MAX_ROADS * MAX_BORES),
-        ("bore grow steps", counts.bore_grow_steps, MAX_NEAR_LINKS * MAX_ROADS * (472 + MAX_BORES + MAX_BORES * 5)),
-        ("bore tries", counts.bore_tries, MAX_NEAR_LINKS * MAX_ROADS * MAX_BORES * 2),
-        ("cover rejected", counts.cover_rejected, MAX_NEAR_LINKS * MAX_ROADS * MAX_BORES * 2),
-        ("bores rejected", counts.bores_rejected, MAX_NEAR_LINKS * MAX_ROADS),
-        ("strip cols", counts.strip_cols, MAX_NEAR_LINKS * 616),
-        ("strip advances", counts.strip_advances, MAX_NEAR_LINKS * 134),
-        ("lone clear calls", counts.lone_clear_calls, MAX_LONE * 4),
-        ("lone clear places", counts.lone_clear_places, MAX_LONE * 4 * 9),
-        ("lone clear roads", counts.lone_clear_roads, MAX_LONE * 4 * MAX_NEAR_LINKS),
-        ("lone floor calls", counts.lone_floor_calls, MAX_LONE * 4),
-        ("lone floor points", counts.lone_floor_points, MAX_LONE * 4 * 6),
-        ("lone spots rejected", counts.lone_spots_rejected, MAX_LONE * 4),
+        ("lands", counts.lands(), TODAY.lands()),
+        ("origins", counts.origins, TODAY.origins),
+        ("settled", counts.settled, TODAY.settled),
+        ("windows", counts.windows, TODAY.windows),
+        ("centres", counts.centres, TODAY.centres),
+        ("plots", counts.plots, TODAY.plots),
+        ("lone node lands", counts.lone_node_lands, TODAY.lone_node_lands),
+        ("bores", bores, TODAY.near_links * CapSpec::TODAY.bores_per_link),
+        ("resets", counts.resets, TODAY.resets),
+        ("near touches", counts.near_touches, TODAY.near_touches),
+        ("near links", counts.near_links, TODAY.near_links),
+        ("centre scans", counts.centre_scans, TODAY.centre_scans),
+        ("window scans", counts.window_scans, TODAY.window_scans),
+        ("settle checks", counts.settle_checks, TODAY.settle_checks),
+        ("is_main calls", counts.is_main_calls, TODAY.is_main_calls),
+        ("predecessors marked", counts.predecessors_marked, TODAY.predecessors_marked),
+        ("lean calls", counts.lean_calls, TODAY.lean_calls),
+        ("lean pairs", counts.lean_pairs, TODAY.lean_pairs),
+        ("way links", counts.way_links, TODAY.way_links),
+        ("way stages", counts.way_stages, TODAY.way_stages),
+        ("profile calls", counts.profile_calls, TODAY.profile_calls),
+        ("profile stations", counts.profile_stations, TODAY.profile_stations),
+        ("profile rejected", counts.profile_rejected, TODAY.profile_rejected),
+        ("cut rejected", counts.cut_rejected, TODAY.cut_rejected),
+        ("tunnel places loaded", counts.tunnel_places_loaded, TODAY.tunnel_places_loaded),
+        ("tunnel links loaded", counts.tunnel_links_loaded, TODAY.tunnel_links_loaded),
+        ("measure speeds", counts.measure_speeds, TODAY.measure_speeds),
+        ("free calls", counts.free_calls, TODAY.free_calls),
+        ("walk tests", counts.walk_tests, TODAY.walk_tests),
+        ("mouth checks", counts.mouth_checks, TODAY.mouth_checks),
+        ("bore runs", counts.bore_runs, TODAY.bore_runs),
+        ("bore grow steps", counts.bore_grow_steps, TODAY.bore_grow_steps),
+        ("bore tries", counts.bore_tries, TODAY.bore_tries),
+        ("cover rejected", counts.cover_rejected, TODAY.cover_rejected),
+        ("bores rejected", counts.bores_rejected, TODAY.bores_rejected),
+        ("strip cols", counts.strip_cols, TODAY.strip_cols),
+        ("strip advances", counts.strip_advances, TODAY.strip_advances),
+        ("lone clear calls", counts.lone_clear_calls, TODAY.lone_clear_calls),
+        ("lone clear places", counts.lone_clear_places, TODAY.lone_clear_places),
+        ("lone clear roads", counts.lone_clear_roads, TODAY.lone_clear_roads),
+        ("lone floor calls", counts.lone_floor_calls, TODAY.lone_floor_calls),
+        ("lone floor points", counts.lone_floor_points, TODAY.lone_floor_points),
+        ("lone spots rejected", counts.lone_spots_rejected, TODAY.lone_spots_rejected),
     ];
     for (what, count, cap) in others {
-        assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
+        assert!(count <= cap, "{square:?}: {what} {count} of {cap}");
     }
     counts
 }
@@ -512,21 +505,20 @@ fn a_square_s_work_stays_under_its_caps() {
     assert_eq!(survey.asked.counts.main_road_work, 2 * 60);
 }
 
-/// The worst batch validates every lawful map, reaches every land and made-up target on both `STEP_3`
-/// and `STEP_3_SIMPLE` within +10 % of total target lands, isolates every make-up to a single counter row,
+/// The worst batch validates every lawful map, reaches every land and made-up target on `STEP_3`
+/// within +10 % of total target lands, isolates every make-up to a single counter row,
 /// allocates nothing when uncounted, and returns identical digests with or without counting.
 #[test]
 fn worst_batch_reaches_targets_and_matches_uncounted() {
-    use super::super::worst_batch::{Plan, RowKind, Targets, counts_diff, validate_all_maps};
-
     validate_all_maps().expect("all worst-batch maps must validate as lawful content");
-    assert_eq!(Targets::STEP_3.counts.lands(), 108_265);
-    assert!(Targets::STEP_3.counts.lands() <= 108_400);
-    assert_eq!(Targets::STEP_3_SIMPLE.counts.lands(), 111_921);
+    assert_eq!(Targets::STEP_3.counts.lands(), 111_921);
+    assert_eq!(Targets::STEP_3.counts.links_looked, TODAY.links_looked);
+    assert_eq!(Targets::STEP_3.counts.link_tests, TODAY.link_tests);
+    assert_eq!(Targets::STEP_3.counts.reserve_tests, TODAY.reserve_tests);
+    assert_eq!(Targets::STEP_3.counts.heights_held, TODAY.heights_held);
 
     let mut plan = Plan::new();
-    let step3 = plan.prepare(&Targets::STEP_3);
-    let simple = plan.prepare(&Targets::STEP_3_SIMPLE);
+    let prep = plan.prepare(&Targets::STEP_3);
 
     // Rows that MUST reach >= target (all land rows, made-up rows, and core phase counters).
     let must_reach = [
@@ -546,6 +538,7 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
         "third_places",
         "main_road_work",
         "heights_held",
+        "links_looked",
         "link_tests",
         "reserve_tests",
         "resets",
@@ -575,36 +568,25 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
         "lone_spots_rejected",
         "lone_near",
     ];
-    for prep in [&step3, &simple] {
-        let label = prep.report.targets.kind.label();
-        assert_eq!(prep.report.lone_near_target, 184_320, "{label} lone_near cap");
-        assert!(prep.report.witnesses.all_held(), "{label} missed witnesses: {:?}", prep.report.witnesses.failures());
-        for row in prep.report.rows() {
-            if row.kind == RowKind::Witness {
-                assert!(row.total() >= 1, "{label} witness {} was not taken", row.name);
-            } else if must_reach.contains(&row.name) {
-                assert!(
-                    row.total() >= row.target,
-                    "{label} required row {} fell short ({} < {})",
-                    row.name,
-                    row.total(),
-                    row.target
-                );
-            }
+    assert_eq!(prep.report.lone_near_target, 184_320, "step 3 lone_near cap");
+    assert!(prep.report.witnesses.all_held(), "step 3 missed witnesses: {:?}", prep.report.witnesses.failures());
+    for row in prep.report.rows() {
+        if row.kind == RowKind::Witness {
+            assert!(row.total() >= 1, "step 3 witness {} was not taken", row.name);
+        } else if must_reach.contains(&row.name) {
+            assert!(
+                row.total() >= row.target,
+                "step 3 required row {} fell short ({} < {})",
+                row.name,
+                row.total(),
+                row.target
+            );
         }
-        assert_eq!(counts_diff(&prep.report.total_counts, &prep.report.whole_counts), prep.report.makeup_counts);
     }
+    assert_eq!(counts_diff(&prep.report.total_counts, &prep.report.whole_counts), prep.report.makeup_counts);
 
-    assert!(
-        step3.report.total_counts.links_looked >= step3.report.targets.counts.links_looked,
-        "step 3 links_looked fell short ({} < {})",
-        step3.report.total_counts.links_looked,
-        step3.report.targets.counts.links_looked
-    );
-    // Counted (inside `prepare`) vs uncounted identity and zero allocations (`STEP_3_SIMPLE` exercises all
-    // five whole phases and all five Option C make-ups, including `link_tests`).
     let before = mork_test_support::thread_allocations();
-    let digest = plan.run_uncounted(&simple);
-    assert_eq!(mork_test_support::thread_allocations(), before, "step 3 simple uncounted allocated");
-    assert_eq!(digest, simple.report.digest, "step 3 simple counting changed batch digest");
+    let digest = plan.run_uncounted(&prep);
+    assert_eq!(mork_test_support::thread_allocations(), before, "step 3 uncounted allocated");
+    assert_eq!(digest, prep.report.digest, "step 3 counting changed batch digest");
 }

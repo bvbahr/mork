@@ -8,24 +8,27 @@
 //! squares and making up lone-road `LinkRoad::near` looks to the full `184 320` cap (`14 336 * 12 + 12 288`)
 //! from captured real calls that run all the way through the projection (`near.is_some()`).
 //! Cheap non-land rows still short after whole phases (`third_places`, `window_scans`, `centre_scans`,
-//! `mouth_checks`, and `link_tests`) are made up by calling the inner generator function on distinct real
-//! arguments captured during calibration, with zero growth on any other row and every result consumed via
-//! `black_box`. Rows whose inner loop cannot be isolated without restructuring the generator stay at their
-//! real-square counts and are reported with their cap and shortfall.
+//! `mouth_checks`, `links_looked`, `link_tests`, and `reserve_tests`) are made up by calling the inner
+//! generator function on distinct real arguments captured during calibration, with zero growth on any other
+//! row and every result consumed via `black_box`. Rows whose inner loop cannot be isolated without
+//! restructuring the generator stay at their real-square counts and are reported with their cap and shortfall.
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::hint::black_box;
 use std::time::Duration;
 
+use super::asked;
 use super::links::partners_mode;
 use super::list::ListPlace;
+use super::noise::NoiseCache;
 use super::road::LinkRoad;
 use super::route::{HELD, Line, Routing};
-use super::tunnel::{CLEAR, CallCapture, NearLink, Sought, Tunnels, reserve_clear, with_capture};
+use super::tunnel::{self, CLEAR, CallCapture, NearLink, Sought, Tunnels, reserve_clear, with_capture};
 use super::{
-    Asked, Axis, Counts, LANES, List, MAX_BLEND, MAX_BORES, MAX_FADE, MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_SIDE, MOVES,
-    Map, NearLinks, Place, Q, Rect, SQUARE, STATIONS, Square, Start, Survey, TESTS, WayCosts,
+    Asked, Axis, Counts, LANES, List, MAX_BLEND, MAX_BORES, MAX_FADE, MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_SIDE,
+    MAX_NEAR_LINKS, MAX_ROADS, MOVES, Map, NearLinks, PARTNERS, Place, Q, Rect, SIDE_LANES, SQUARE, STATIONS, Square,
+    Start, Survey, TESTS, WayCosts,
 };
 use crate::content::{
     BlockContent, BlockShape, BlocksContent, CentreContent, CountryContent, CrossroadsContent, ExpandedBlock,
@@ -86,157 +89,155 @@ fn calls_for(gains: &[u32], need: u32) -> usize {
     usize::try_from(full).expect("calls") * gains.len() + extra
 }
 
-/// Which of the two target tables a batch runs against.
-///
-/// cbindgen:ignore
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TableKind {
-    Step3,
-    Step3Simple,
-}
-
-impl TableKind {
-    #[must_use]
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Step3 => "step 3",
-            Self::Step3Simple => "step 3 simple",
-        }
+/// Total lane samples across a longest link (`STATIONS - 1` stages, `SIDE_LANES` lanes to each side).
+const WAY_LANES: u32 = {
+    let stages = STATIONS - 1;
+    let mut sum = 0u32;
+    let mut i = 0;
+    while i <= stages {
+        let end = if i < stages - i { i } else { stages - i };
+        let most = if 2 * end < SIDE_LANES as usize { 2 * end } else { SIDE_LANES as usize };
+        sum += (2 * most + 1) as u32;
+        i += 1;
     }
+    sum
+};
+
+/// Per-step limits that differ between today's code and Step 3; every other cap comes from one shared set
+/// of plain-product formulas over `MAX_NEAR_LINKS`.
+#[derive(Clone, Copy)]
+pub(super) struct CapSpec {
+    pub bores_per_link: u32,
+    pub cover_lands_per_link: u32,
+    pub nodes_looked_per_link: u32,
+    pub strip_cols_per_link: u32,
+    pub strip_advances_per_link: u32,
+    pub lone_nodes_per_spot: u32,
 }
 
-/// Target row counts for one table of the worst batch.
-///
-/// cbindgen:ignore
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Targets {
-    pub kind: TableKind,
-    pub counts: Counts,
+impl CapSpec {
+    /// Caps that hold on today's code (`TRIED = 1000`, `MAX_BORES = 4`, 3-node `ground_at`).
+    #[cfg(test)]
+    pub(super) const TODAY: Self = Self {
+        bores_per_link: MAX_BORES as u32,
+        cover_lands_per_link: 4_600,
+        nodes_looked_per_link: 6_500,
+        strip_cols_per_link: 616,
+        strip_advances_per_link: 134,
+        lone_nodes_per_spot: 18,
+    };
+
+    /// Step 3 plain-product caps (`TRIED = 600`, `MAX_BORES = 2`, even-corner `ground_at <= 14`).
+    pub(super) const STEP_3: Self = Self {
+        bores_per_link: 2,
+        cover_lands_per_link: 2_760,
+        nodes_looked_per_link: 3_900,
+        strip_cols_per_link: 370,
+        strip_advances_per_link: 81,
+        lone_nodes_per_spot: 14,
+    };
 }
 
-const fn link_resets(links: u32, stages: u32) -> u32 {
-    27 * 27
+/// Plain-product work caps over `MAX_NEAR_LINKS`, shared by `tests/roads.rs` and `Targets::STEP_3`.
+pub(super) const fn work_caps(spec: CapSpec) -> Counts {
+    let links = MAX_NEAR_LINKS as u32;
+    let stages = links * (STATIONS - 1) as u32;
+    let tests = links * HELD as u32;
+    let roads = MAX_ROADS as u32;
+    let bores = spec.bores_per_link;
+    let is_main = links + links * 2 * 5;
+    let (places, origins, settled, windows, centres) = (
+        asked::PLACES as u32,
+        asked::ORIGINS as u32,
+        asked::SETTLED as u32,
+        asked::WINDOWS as u32,
+        asked::REGIONS as u32,
+    );
+    let (near, tunnel_places) = (tunnel::NEAR as u32, tunnel::PLACES as u32);
+    let way_lands = links * WAY_LANES;
+    let cover_lands = links * spec.cover_lands_per_link;
+    let plots = MAX_LONE as u32;
+    let lone_node_lands = plots * 4 * spec.lone_nodes_per_spot;
+    let resets = (asked::SPAN * asked::SPAN) as u32
+        + NoiseCache::SLOTS
         + links
-        + 22 * 60
+        + windows * 60
         + (links + stages) * (LANES * MOVES) as u32
         + links * STATIONS as u32
-        + links * 3 * 2 * 2
-        + links * 2 * HELD as u32
-}
-
-/// Step 3 planned caps (`PLAN.md`, `PROOFS.md` §1): 12 links with joint sums (`676` stages, `5 420` tests,
-/// `19 248` way lanes), stage-mid culling (`S_cull <= 20`, `54 080` looked, `108 400` link tests), `<= 6`
-/// reserves (`32 520`), `600 v / 2 bores` (`31 800` cover lands, `45 600` looked), and `14 336` lone
-/// ground-node reads (`108 265` exact lands before Step 2's `+84` chord-grade reads; cap `108 400`).
-const fn step_3_counts() -> Counts {
-    let (links, stages, tests) = (12u32, 676u32, 5_420u32);
-    let is_main = links + links * 2 * 5;
-    let (cover_lands, plots, lone_node_lands) = (links * 2_650, MAX_LONE as u32, (MAX_LONE * 4 * 14) as u32);
+        + links * roads * 2 * bores
+        + links * 2 * HELD as u32;
     Counts {
-        places: 621,
-        origins: 388,
-        settled: 45,
-        windows: 22,
-        centres: 43,
-        way_lands: 19_248,
+        places,
+        origins,
+        settled,
+        windows,
+        centres,
+        way_lands,
         cut_lands: tests * 3,
-        third_places: 388 * 16 * 24,
-        search_steps: 250_300,
-        main_road_work: 22 * (60 * 60 + 232),
-        heights_held: tests * 3 * 3,
+        third_places: origins * PARTNERS.len() as u32 * 24,
+        search_steps: way_lands * 13,
+        main_road_work: windows * (60 * 60 + 232),
+        heights_held: tests * roads * 3,
         wall_lands: tests * 2,
         cover_lands,
         plots,
         lone_node_lands,
         lone_lands: plots + lone_node_lands,
         nodes_shaped: cover_lands + lone_node_lands,
-        nodes_looked: links * 3_800,
-        links_looked: 54_080,
-        link_tests: tests * 20,
-        reserve_tests: tests * 6,
-        resets: link_resets(links, stages),
-        near_touches: 125,
+        nodes_looked: links * spec.nodes_looked_per_link,
+        links_looked: stages * near,
+        link_tests: tests * near,
+        reserve_tests: tests * tunnel_places,
+        resets,
+        near_touches: 25 * 5,
         near_links: links,
-        centre_scans: (45 * 9 + 22 * 2) * 43,
-        window_scans: is_main * 12 * 22,
-        settle_checks: 45 * 8,
+        centre_scans: (settled * 9 + windows * 2) * centres,
+        window_scans: is_main * 12 * windows,
+        settle_checks: settled * 8,
         is_main_calls: is_main,
-        predecessors_marked: 22 * 59,
+        predecessors_marked: windows * 59,
         lean_calls: links * 2,
         lean_pairs: links * 2 * 10,
         way_links: links,
         way_stages: stages,
-        profile_calls: links * 3 * 2,
-        profile_stations: (stages + links) * 3 * 2,
-        profile_rejected: links * 3 * 2,
-        cut_rejected: links * 3,
-        tunnel_places_loaded: links * 20,
-        tunnel_links_loaded: links * 80,
+        profile_calls: links * roads * 2,
+        profile_stations: (stages + links) * roads * 2,
+        profile_rejected: links * roads * 2,
+        cut_rejected: links * roads,
+        tunnel_places_loaded: links * tunnel_places,
+        tunnel_links_loaded: links * near,
         measure_speeds: stages * TESTS as u32 * 2,
         free_calls: tests,
-        walk_tests: tests * 3,
-        mouth_checks: tests * 3 * 2 * 2 * 2,
-        bore_runs: links * 3 * 2,
-        // Today's `bore_of`: `12 * 3 * (472 + 2 + 2 * 5) = 17 424` (`17 568` once Step 1b adds `+2` room steps).
-        bore_grow_steps: links * 3 * ((HELD as u32 - 1) + 2 + 2 * 5),
-        bore_tries: links * 3 * 2 * 2,
-        cover_rejected: links * 3 * 2 * 2,
-        bores_rejected: links * 3,
-        strip_cols: links * 334,
-        strip_advances: links * 80,
-        lone_clear_calls: (MAX_LONE * 4) as u32,
-        lone_clear_places: (MAX_LONE * 4 * 9) as u32,
-        lone_clear_roads: (MAX_LONE * 4) as u32 * links,
-        lone_floor_calls: (MAX_LONE * 4) as u32,
-        // Cap is `256 * 4 * 6 = 6 144` floor points (today's 3-node `ground_at` hits `14 336` nodes at `4 779`).
-        lone_floor_points: (MAX_LONE * 4 * 6) as u32,
-        lone_spots_rejected: (MAX_LONE * 4) as u32,
+        walk_tests: tests * roads,
+        mouth_checks: tests * roads * 2 * 2 * bores,
+        bore_runs: links * roads * bores,
+        bore_grow_steps: links * roads * ((HELD as u32 - 1) + bores + bores * 5),
+        bore_tries: links * roads * bores * 2,
+        cover_rejected: links * roads * bores * 2,
+        bores_rejected: links * roads,
+        strip_cols: links * spec.strip_cols_per_link,
+        strip_advances: links * spec.strip_advances_per_link,
+        lone_clear_calls: plots * 4,
+        lone_clear_places: plots * 4 * 9,
+        lone_clear_roads: plots * 4 * links,
+        lone_floor_calls: plots * 4,
+        lone_floor_points: plots * 4 * 6,
+        lone_spots_rejected: plots * 4,
     }
 }
 
-/// Step 3 with only the simple proofs (no joint stage-sum proof, no stage-mid culling proof, no tighter
-/// tubular-cover proof, no `+0` reserve box proof):
-/// - `12` links, each at max length: `12 * 59 = 708` stages, `12 * 473 = 5 676` tests, `12 * 1 692 = 20 304`
-///   way lands, `12 * 1 692 * 13 = 263 952` search steps, `5 676 * 3 = 17 028` cut lands, `5 676 * 2 = 11 352`
-///   wall lands, `5 676 * 9 = 51 084` heights held, `12 * 60 * 6 = 4 320` profile stations, `12 * 472 * 2 = 11 328`
-///   measure speeds, `5 676 * 3 = 17 028` walk tests, `5 676 * 3 * 8 = 136 224` mouth checks (`2` bores/link).
-/// - Covers (`600 v`, plain product with today's lands/looked per voxel): `12 * 2 760 = 33 120` cover lands,
-///   `12 * 3 900 = 46 800` nodes looked, `12 * 370 = 4 440` strip cols, `12 * 81 = 972` strip advances.
-/// - No stage-mid culling (`NEAR = 80` looked and tested every test, since `PROOFS.md` does not prove `56`
-///   without culling): `links_looked = 5 676 * 80 = 454 080`, `link_tests = 454 080`.
-/// - No `+0` reserve box (`PLACES = 20` reserves tested every test): `reserve_tests = 5 676 * 20 = 113 520`.
-/// - Survey (`15 525` lands) and lone (`256 + 14 336 = 14 592` lands) unchanged -> **`111 921`** total lands.
-const fn step_3_simple_counts() -> Counts {
-    let (links, stages, tests) = (12u32, 12 * (STATIONS as u32 - 1), 12 * HELD as u32);
-    let (cover_lands, lone_node_lands) = (links * 2_760, (MAX_LONE * 4 * 14) as u32);
-    Counts {
-        way_lands: links * 1_692,
-        cut_lands: tests * 3,
-        search_steps: links * 1_692 * 13,
-        heights_held: tests * 3 * 3,
-        wall_lands: tests * 2,
-        cover_lands,
-        nodes_shaped: cover_lands + lone_node_lands,
-        nodes_looked: links * 3_900,
-        links_looked: tests * 80,
-        link_tests: tests * 80,
-        reserve_tests: tests * 20,
-        resets: link_resets(links, stages),
-        way_stages: stages,
-        profile_stations: (stages + links) * 3 * 2,
-        measure_speeds: stages * TESTS as u32 * 2,
-        free_calls: tests,
-        walk_tests: tests * 3,
-        mouth_checks: tests * 3 * 2 * 2 * 2,
-        strip_cols: links * 370,
-        strip_advances: links * 81,
-        ..step_3_counts()
-    }
+/// Target row counts for the worst batch.
+///
+/// cbindgen:ignore
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Targets {
+    pub counts: Counts,
 }
 
 impl Targets {
-    pub const STEP_3: Self = Self { kind: TableKind::Step3, counts: step_3_counts() };
-    pub const STEP_3_SIMPLE: Self = Self { kind: TableKind::Step3Simple, counts: step_3_simple_counts() };
+    /// Plain-product Step 3 caps over `MAX_NEAR_LINKS = 12` (`111 921` lands before Step 2's `+84`
+    /// chord-grade reads; `links_looked = 56 640`, `link_tests = 454 080`, `reserve_tests = 113 520`).
+    pub const STEP_3: Self = Self { counts: work_caps(CapSpec::STEP_3) };
 
     pub const NOT_IN_BATCH: [&'static str; 5] = [
         "bends' search (Step 2: draw_bow, shift+frac, slope/bend DP guards)",
@@ -246,6 +247,10 @@ impl Targets {
         "even-corner lone ground_at deduplication (Step 3: <= 14 nodes/spot; today's 3-node ground_at used)",
     ];
 }
+
+const _: () = assert!(WAY_LANES == 1_692 && Targets::STEP_3.counts.lands() == 111_921);
+#[cfg(test)]
+const _: () = assert!(work_caps(CapSpec::TODAY).lands() == 138_097);
 
 /// Separate timing slot for each whole phase and each Option C inner-function make-up.
 ///
@@ -519,22 +524,13 @@ const fn rc(map: MapId, seed: u64, square: Square) -> RealCase {
 
 const SURVEY_CASES: [RealCase; 2] = [rc(MapId::SurveyClimb, 2, [99, 99]), rc(MapId::SurveyClimb, 1, [100, 96])];
 
-const COVER_CASES_STEP3: [RealCase; 3] = [
-    rc(MapId::CoverHw7_180, 1, [104, 101]),
-    rc(MapId::CoverHw7_180, 1, [98, 97]),
-    rc(MapId::CoverHw7_180, 5, [97, 99]),
-];
-
-const COVER_CASES_SIMPLE: [RealCase; 3] = [
+const COVER_CASES: [RealCase; 3] = [
     rc(MapId::CoverHw7_180, 1, [104, 101]),
     rc(MapId::CoverHw7_180, 1, [98, 97]),
     rc(MapId::CoverHw7_150, 5, [97, 106]),
 ];
 
-const WAY_CASES_STEP3: [RealCase; 2] =
-    [rc(MapId::LoneP950Flat, 12, [102, 105]), rc(MapId::LoneP950Flat, 22, [96, 105])];
-
-const WAY_CASES_SIMPLE: [RealCase; 3] = [
+const WAY_CASES: [RealCase; 3] = [
     rc(MapId::LoneP950Flat, 12, [102, 105]),
     rc(MapId::LoneP950Flat, 22, [96, 105]),
     rc(MapId::LoneP950Flat, 1, [104, 101]),
@@ -715,8 +711,9 @@ fn shortfall_note(name: &str) -> &'static str {
             "real squares reach cover_lands cap in fewer tries; bore_of not restructured"
         }
         "mouth_checks" => "no real-square call checked a mouth with bores > 0",
-        "links_looked" => "stage-mid culling scans links once per visited stage instead of once per test",
+        "links_looked" => "no real-square stage-mask look captured",
         "link_tests" => "no real-square free_mode link test captured",
+        "reserve_tests" => "no real-square free_mode reserve test captured",
         _ => "left at real-square count without restructuring generator",
     }
 }
@@ -1369,13 +1366,9 @@ impl Plan {
             raw_links: Vec::new(),
             raw_reserves: Vec::new(),
         };
-        let (cover_list, way_list, wall_list): (&[RealCase], &[RealCase], &[RealCase]) = match targets.kind {
-            TableKind::Step3 => (&COVER_CASES_STEP3, &WAY_CASES_STEP3, &WALL_CASES[..13]),
-            TableKind::Step3Simple => (&COVER_CASES_SIMPLE, &WAY_CASES_SIMPLE, &WALL_CASES),
-        };
-        let (cover_squares, bored_road_in_cover) = self.collect_lay_phase("3lays", cover_list, &mut acc);
-        let (way_squares, _) = self.collect_lay_phase("way+cut", way_list, &mut acc);
-        let wall_squares = self.collect_wall_phase(wall_list, &mut acc);
+        let (cover_squares, bored_road_in_cover) = self.collect_lay_phase("3lays", &COVER_CASES, &mut acc);
+        let (way_squares, _) = self.collect_lay_phase("way+cut", &WAY_CASES, &mut acc);
+        let wall_squares = self.collect_wall_phase(&WALL_CASES, &mut acc);
         let (lone_squares, lone_cache) = self.collect_lone_phase(&mut acc);
         let mouths = Self::build_mouth_pool(&acc.raw_mouths);
         let (look_links, look_args) = Self::build_look_pool(acc.raw_looks);

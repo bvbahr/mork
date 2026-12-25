@@ -232,7 +232,7 @@ impl Counts {
     };
 
     /// All the lands of the list, a drawn place counted as 25 (task/map-squares).
-    pub fn lands(&self) -> u32 {
+    pub const fn lands(&self) -> u32 {
         25 * self.places
             + self.way_lands
             + self.cut_lands

@@ -806,11 +806,10 @@ fn print_one_land_cost(cmd_tx: &mpsc::Sender<WorkerCmd>, reply_rx: &mpsc::Receiv
     );
 }
 
-fn run_chunk_only_control(chunks: &Chunks, results: &[(&str, BatchStats, BatchStats)], runs: usize) -> [u64; 3] {
+fn run_chunk_only_control(chunks: &Chunks, stats_1w: &BatchStats, stats_2w: &BatchStats, runs: usize) -> [u64; 3] {
     let min_ctrl = ticks(ONE_WORKER_BUDGET_TICKS) * u32::try_from(runs).expect("runs");
     let max_ctrl = ticks(ONE_WORKER_BUDGET_TICKS * 3) * u32::try_from(runs).expect("runs");
-    let ctrl_dur =
-        results.iter().flat_map(|(_, s1, s2)| [s1.span, s2.span]).max().unwrap_or(min_ctrl).clamp(min_ctrl, max_ctrl);
+    let ctrl_dur = stats_1w.span.max(stats_2w.span).clamp(min_ctrl, max_ctrl);
     let ctrl_start = Instant::now(); // wall: measure
     std::thread::sleep(ctrl_dur); // wall: pace
     let ctrl_end = Instant::now(); // wall: measure
@@ -827,9 +826,9 @@ fn run_chunk_only_control(chunks: &Chunks, results: &[(&str, BatchStats, BatchSt
     control
 }
 
-/// Runs the real-squares worst batch for `STEP_3` and `STEP_3_SIMPLE` on one worker (`66.67 ms`) and
-/// two workers at once (`133.33 ms`, design reserve), beside a 6-chunk/tick worker and a matched
-/// chunk-only control. Judged on the reference machine (`rob1`), never on a loaded build host.
+/// Runs the real-squares worst batch for `Targets::STEP_3` on one worker (`66.67 ms`) and two workers at
+/// once (`133.33 ms`, design reserve), beside a 6-chunk/tick worker and a matched chunk-only control.
+/// Judged on the reference machine (`rob1`), never on a loaded build host.
 /// Run by name through `scripts/world.sh`: `--ignored --exact map_squares::worst_batch`.
 #[test]
 #[ignore = "a measurement, run by name through scripts/world.sh"]
@@ -839,6 +838,7 @@ fn worst_batch() {
     assert!(runs > 0, "a run makes at least one timed batch");
     let one_budget = ticks(ONE_WORKER_BUDGET_TICKS);
     let two_budget = ticks(TWO_WORKER_BUDGET_TICKS);
+    let label = "step 3";
     println!(
         "map-squares worst-batch [{}]: {WORST_WARMUP} warmups + {runs} cold runs ({} MiB flush) beside \
          6 chunks/tick; W=1 disproved if slowest > {:.2} ms, W=2 (hand-out every {:.2} ms) disproved if \
@@ -863,48 +863,44 @@ fn worst_batch() {
         let w1 = scope.spawn(move || worst_worker(&take_b, &tell_b));
 
         let run_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut results = Vec::with_capacity(2);
-            for targets in [Targets::STEP_3, Targets::STEP_3_SIMPLE] {
-                let label = targets.kind.label();
-                let (slot0, prep0) = prepare_on_worker(&ask_a, &hear_a, &targets);
-                let (slot1, prep1) = prepare_on_worker(&ask_b, &hear_b, &targets);
-                assert_eq!(prep0.report.digest, prep1.report.digest, "{label}: workers diverged");
+            let targets = Targets::STEP_3;
+            let (slot0, prep0) = prepare_on_worker(&ask_a, &hear_a, &targets);
+            let (slot1, prep1) = prepare_on_worker(&ask_b, &hear_b, &targets);
+            assert_eq!(prep0.report.digest, prep1.report.digest, "{label}: workers diverged");
 
-                ask_a.send(WorkerCmd::Profile(slot0)).expect("send profile");
-                let WorkerReply::Profiled { phases, whole_lays } = hear_a.recv().expect("recv profile") else {
-                    panic!("unexpected reply to Profile");
-                };
-                print_calibration_and_profile(label, &prep0, phases.as_slice(), whole_lays);
+            ask_a.send(WorkerCmd::Profile(slot0)).expect("send profile");
+            let WorkerReply::Profiled { phases, whole_lays } = hear_a.recv().expect("recv profile") else {
+                panic!("unexpected reply to Profile");
+            };
+            print_calibration_and_profile(label, &prep0, phases.as_slice(), whole_lays);
 
-                let stats_1w = run_one_worker(&ask_a, &hear_a, &chunks, slot0, prep0.report.digest, runs);
-                print_run_stats(label, "W=1", &stats_1w, runs);
+            let stats_1w = run_one_worker(&ask_a, &hear_a, &chunks, slot0, prep0.report.digest, runs);
+            print_run_stats(label, "W=1", &stats_1w, runs);
 
-                let stats_2w = run_two_workers(
-                    [&ask_a, &ask_b],
-                    [&hear_a, &hear_b],
-                    &chunks,
-                    [slot0, slot1],
-                    prep0.report.digest,
-                    runs,
-                    true,
-                );
-                print_run_stats(label, "W=2", &stats_2w, runs);
+            let stats_2w = run_two_workers(
+                [&ask_a, &ask_b],
+                [&hear_a, &hear_b],
+                &chunks,
+                [slot0, slot1],
+                prep0.report.digest,
+                runs,
+                true,
+            );
+            print_run_stats(label, "W=2", &stats_2w, runs);
 
-                let stats_2w_warm = run_two_workers(
-                    [&ask_a, &ask_b],
-                    [&hear_a, &hear_b],
-                    &chunks,
-                    [slot0, slot1],
-                    prep0.report.digest,
-                    runs,
-                    false,
-                );
-                print_run_stats(label, "W=2 no-flush", &stats_2w_warm, runs);
+            let stats_2w_warm = run_two_workers(
+                [&ask_a, &ask_b],
+                [&hear_a, &hear_b],
+                &chunks,
+                [slot0, slot1],
+                prep0.report.digest,
+                runs,
+                false,
+            );
+            print_run_stats(label, "W=2 no-flush", &stats_2w_warm, runs);
 
-                results.push((label, stats_1w, stats_2w));
-            }
             print_one_land_cost(&ask_a, &hear_a);
-            results
+            (stats_1w, stats_2w)
         }));
 
         let _ = ask_a.send(WorkerCmd::Stop);
@@ -912,7 +908,7 @@ fn worst_batch() {
         let w0_res = w0.join();
         let w1_res = w1.join();
 
-        let results = match run_result {
+        let (stats_1w, stats_2w) = match run_result {
             Ok(res) => res,
             Err(panic) => {
                 stop.store(true, Relaxed);
@@ -926,12 +922,10 @@ fn worst_batch() {
         w1_res.expect("worker 1 exited cleanly");
 
         // Chunk-only control of matched length with zero square workers running (Finding 6).
-        let control = run_chunk_only_control(&chunks, &results, runs);
+        let control = run_chunk_only_control(&chunks, &stats_1w, &stats_2w, runs);
         stop.store(true, Relaxed);
         making.join().expect("chunk worker exited cleanly");
-        for (label, stats_1w, stats_2w) in &results {
-            print_verdict(label, "W=1", one_budget, stats_1w, control);
-            print_verdict(label, "W=2", two_budget, stats_2w, control);
-        }
+        print_verdict(label, "W=1", one_budget, &stats_1w, control);
+        print_verdict(label, "W=2", two_budget, &stats_2w, control);
     });
 }
