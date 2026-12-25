@@ -27,11 +27,14 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-The coder works on branch task/crowd-at-rest, from task/crowd-spacing's d751a2eac: the course first, red on that rule, then the smallest change to the rule that turns it green. Then a review, the pursuit of 256 on the reference machine, and the owner's look.
+Three small changes to the rule do not bring the crowd to rest (Evidence), so the rule gets a design first: a planner works on it with a prototype (shelf, briefs/crowd-at-rest-plan.md). The course is on the branch task/crowd-at-rest (33d7e50b3, from task/crowd-spacing's d751a2eac), red on today's rule. Then the coder, a review, the pursuit of 256 on the reference machine, and the owner's look.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Before (raw figures measured on throwaway builds, five starts of the ring, 32 round a standing player). The share of ticks on which a hunter turns back on itself: 0.20 with the reading of eight on main, 0.64 to 0.88 with task/crowd-spacing. The mean speed: 0.99 and 0.53 m/s. The mean distance from its own mean place over 15 ticks: 4.7 to 4.9 cm and 1.1 to 1.2 cm. So the trembling is older than task/crowd-spacing, which makes it four times smaller and quicker. A pack of eight stands at exactly 0 in all three on both.
+- The course on today's rule: the worst hunter is over 0.03 m/s on all of its ticks, at all five starts.
+- Three variants for a hunter in reach, none kept. The mean of its pushes in place of their sum: red at five starts of five, though the mean speed falls from 0.5 to 0.2 m/s; all other courses pass. No push from 0.5 m on: red at three starts, and the pack round a wall and the straight pack through a door each lose a member. Both together: red at two starts, and the same two courses fail. All three make a walking player's crowd worse (the worst pair 0.14 to 0.31, where it is 0.06 to 0.13).
+- What still moves, by the coder's trace of one start: hunters at the edge of the reach, pushed out and walking in again, and an outer ring at 1.8 to 2.0 m that wishes inward, is held by the push, and is told 0.05 to 0.23 m/s.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -40,3 +43,5 @@ The coder works on branch task/crowd-at-rest, from task/crowd-spacing's d751a2ea
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [ ] learning: the pack's way round a wall and through a door depends on those that have arrived making way for those behind, so a rule that lets them stand must keep that
+- [ ] learning: a push that acts as a spring overshoots at 30 ticks a second once its weight times the neighbours answers for more than the gap, and a pack of eight is too small to show it
