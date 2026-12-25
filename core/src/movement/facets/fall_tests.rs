@@ -10,7 +10,7 @@
 
 use super::patches::{ROUGH, Store};
 use super::raised_tests::{FORMS, block, feet, unturned};
-use super::reach::PROBE;
+use super::reach::{PART, PROBE};
 use super::step::Walker;
 use super::tests::{Rng, ground_of, scale, seed};
 use super::walk_tests::{LIMIT, World, metres, player, position, under};
@@ -49,8 +49,58 @@ impl Watch for Tally {
     }
 }
 
+/// Records faces met and air drops observed during a fall, to verify that made grounds are crossed as claimed.
+#[derive(Default)]
+struct FallTrace {
+    left_wall: bool,
+    right_wall: bool,
+    met_first: bool,
+    met_second: bool,
+    met_cube: bool,
+    in_air: bool,
+    air_to_second: bool,
+    break_x: i32,
+    first: [i32; 3],
+    second: [i32; 3],
+}
+
+impl Watch for FallTrace {
+    fn swept(&mut self, why: Purpose, body: &Aabb, axis: Axis, by: i32, found: Sweep) {
+        if why != Purpose::Fall {
+            return;
+        }
+        match found.met {
+            Some(Face::Facet(grows)) => {
+                self.left_wall |= grows[0] < 0;
+                self.right_wall |= grows[0] > 0;
+                self.met_first |= grows == self.first;
+                if grows == self.second {
+                    self.met_second = true;
+                    if self.in_air && axis == Axis::Y && by < 0 && found.moved < 0 {
+                        self.air_to_second = true;
+                    }
+                }
+            }
+            Some(Face::Cube(_)) => self.met_cube = true,
+            None if axis == Axis::Y && by < 0 && body.low[0] > self.break_x => self.in_air = true,
+            _ => {}
+        }
+    }
+}
+
 /// Runs a `Walker` fall from `body` in `parts` without stepping horizontally, stopping if borne.
 fn walker_fall(ground: &Store, body: Aabb, parts: &[i32], extra_down: i32, extra_side: i32) -> [i32; 3] {
+    walker_fall_watched(ground, body, parts, extra_down, extra_side, &mut ())
+}
+
+fn walker_fall_watched(
+    ground: &Store,
+    body: Aabb,
+    parts: &[i32],
+    extra_down: i32,
+    extra_side: i32,
+    watch: &mut impl Watch,
+) -> [i32; 3] {
     let mut cells = Cells::new(LIMIT);
     let mut bounds = body;
     for i in [0, 2] {
@@ -59,8 +109,7 @@ fn walker_fall(ground: &Store, body: Aabb, parts: &[i32], extra_down: i32, extra
     (bounds.low[1], bounds.high[1]) = (bounds.low[1] - extra_down, bounds.high[1] + METRE / 4);
     cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("a few cells");
     cells.confine(bounds);
-    let mut watch = ();
-    let mut walker = Walker::new(&cells, &mut watch, body);
+    let mut walker = Walker::new(&cells, watch, body);
     for &part in parts {
         if walker.is_borne() {
             break;
@@ -242,31 +291,73 @@ fn a_higher_face_that_leans_alike_still_stops_a_tall_body() {
     }
 }
 
-/// Row 5: a 1 m fall at once and in eight parts agree within 4 mm on planes, creases and off a slope's end.
+/// Row 5: a 1 m fall at once and in eight parts agree within 4 mm on planes and off a slope's end (-2.5 to -3.5),
+/// and within `ceil(PART / 8 * sqrt(2))` (12 mm) on a sharp crease `h = 10 + 2|x - 4| - 2z`. On one wall of that
+/// crease a `PART`-grain piece moves `PART / 4` (15.6 mm) across and along before dropping, so a body starting at least
+/// `PART / 8` (7.8 mm) from the middle clears the far wall on X and lands up to `PART / 8` past it and `PART / 8`
+/// further along the crease (`PART / 8 * sqrt(2)` = 11.05 mm, rounded up to 12 mm).
 #[test]
-fn made_falls_in_parts_agree_within_four_millimetres() {
-    let plane = under(|x, _| 6.0 - 2.0 * x);
-    let crease = under(|x, z| 6.0 + 2.0 * (x - 2.0).abs() - 2.0 * z);
-    let end = under(|x, _| if x <= 2.0 { 6.0 - 2.0 * x } else { -4.0 });
-    let mut worst = 0.0_f64;
+fn made_falls_in_parts_agree_within_their_bounds() {
+    // Breaks lie on the cell border x = 4 voxels (2 m), as ground_of samples every four voxels.
+    let plane = under(|x, _| 14.0 - 2.0 * x);
+    let crease = under(|x, z| 10.0 + 2.0 * (x - 4.0).abs() - 2.0 * z);
+    let end = under(|x, _| if x <= 4.0 { 14.0 - 2.5 * x } else { 4.0 - 3.5 * (x - 4.0) });
+    let crease_bound = (f64::from(PART) / f64::from(METRE) / 8.0 * std::f64::consts::SQRT_2 * 1000.0).ceil() / 1000.0;
+    let box_ = BodyBox::new(0.3, 1.8);
+    let (mut worst_flat, mut worst_crease) = (0.0_f64, 0.0_f64);
     for (name, ground) in [("plane", &plane), ("crease", &crease), ("end", &end)] {
+        let bound = if name == "crease" { crease_bound } else { 0.004 };
         for at in 0..8 {
-            let start = [METRE + at * METRE / 9 + 7, 7 * METRE, METRE / 2 + at * 1013];
+            let x = match name {
+                "plane" => METRE + at * METRE / 9 + 7,
+                "crease" => (1.84 * METRE as f64) as i32 + at * (0.045 * METRE as f64) as i32 + 7,
+                "end" => (2.04 * METRE as f64) as i32 + at * (0.03 * METRE as f64) as i32 + 7,
+                _ => unreachable!(),
+            };
+            let start = [x, 8 * METRE, METRE / 2 + at * 1013];
             let mut cells = Cells::new(LIMIT);
-            let body = BodyBox::new(0.3, 1.8).at(start);
+            let body = box_.at(start);
             let mut bounds = body;
-            bounds.low[1] -= 5 * METRE;
+            bounds.low[1] -= 8 * METRE;
             cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("few");
-            let fell = cells.sweep(&body, Axis::Y, -5 * METRE);
+            let fell = cells.sweep(&body, Axis::Y, -8 * METRE);
+            assert!(fell.met.is_some(), "{name} {at}: nothing under start");
             let body = body.moved(Axis::Y, fell.moved);
-            let whole = walker_fall(ground, body, &[METRE], 2 * METRE, METRE);
-            let parts = walker_fall(ground, body, &[METRE / 8; 8], 2 * METRE, METRE);
+            let trace_of = || FallTrace {
+                break_x: 2 * METRE,
+                first: [-2560, -1024, 0],
+                second: [-3584, -1024, 0],
+                ..FallTrace::default()
+            };
+            let (mut whole_trace, mut parts_trace) = (trace_of(), trace_of());
+            let whole = walker_fall_watched(ground, body, &[METRE], 2 * METRE, METRE, &mut whole_trace);
+            let parts = walker_fall_watched(ground, body, &[METRE / 8; 8], 2 * METRE, METRE, &mut parts_trace);
+            if name == "crease" {
+                for (tag, trace) in [("whole", &whole_trace), ("parts", &parts_trace)] {
+                    assert!(trace.left_wall && trace.right_wall, "crease {at} {tag}: did not meet both sides");
+                }
+            }
+            if name == "end" {
+                assert!(body.low[0] < 2 * METRE, "end {at}: start not on first slope");
+                for (tag, end_low, trace) in [("whole", whole, &whole_trace), ("parts", parts, &parts_trace)] {
+                    assert!(trace.met_first, "end {at} {tag}: did not start on first slope");
+                    assert!(end_low[0] > 2 * METRE, "end {at} {tag}: did not leave first slope ({end_low:?})");
+                    assert!(trace.air_to_second, "end {at} {tag}: did not fall through air onto second slope");
+                    assert!(trace.met_second, "end {at} {tag}: did not meet second slope");
+                }
+            }
             let apart = (0..3).map(|i| f64::from(whole[i] - parts[i]).powi(2)).sum::<f64>().sqrt() / f64::from(METRE);
-            worst = worst.max(apart);
-            assert!(apart <= 0.004, "{name} {at}: {apart:.4} m apart ({whole:?} vs {parts:?})");
+            if name == "crease" {
+                worst_crease = worst_crease.max(apart);
+            } else {
+                worst_flat = worst_flat.max(apart);
+            }
+            assert!(apart <= bound, "{name} {at}: {apart:.4} m apart > {bound:.4} m ({whole:?} vs {parts:?})");
         }
     }
-    println!("made falls in parts: worst {worst:.4} m");
+    println!(
+        "made falls in parts: worst plane/end {worst_flat:.4} m, worst crease {worst_crease:.4} m (bound {crease_bound:.3} m)"
+    );
 }
 
 /// Row 6: 3,200 random 1 m falls on rough ground, at once vs in eight parts, agree within 1 cm at least 2,400 times.
@@ -302,34 +393,43 @@ fn rough_falls_in_parts_mostly_agree_within_a_centimetre() {
     assert!(within >= 2_400 * scale(), "only {within} of {total} within 1 cm");
 }
 
-/// Row 7: a 3 m fall off a slope's end onto a second slope with a block on it gets past the block and over 2 m down.
+/// Row 7: a 3 m fall off a slope's end onto a second slope with a block on it gets past the block and over 2.07 m down.
 #[test]
 fn a_fall_off_a_slope_onto_a_second_slope_and_block_falls_on() {
-    let mut ground = under(|x, _| {
-        if x <= 2.0 {
-            6.0 - 2.0 * x
-        } else if x < 6.0 {
-            1.0 - 2.0 * (x - 2.0)
-        } else {
-            -8.0
-        }
-    });
-    for y in -6..4 {
-        for z in 0..2 {
-            ground.set_mark([4, y, z], Some(Mark::Whole));
-        }
+    // Break on cell border x = 4 voxels (2 m): first slope (1, 1.5) -> second slope (1.5, 1.5); block at x in [2.5, 3],
+    // z in [1, 1.5] m. Every segment of the 3 m fall drops at least 9/13 of its length (the slide along the block's
+    // face on the second slope), so the geometric lower bound is 3 * 9/13 = 2.077 m.
+    let mut ground = under(|x, z| if x <= 4.0 { 12.0 - x - 1.5 * z } else { 8.0 - 1.5 * (x - 4.0) - 1.5 * z });
+    for y in -12..12 {
+        ground.set_mark([5, y, 2], Some(Mark::Whole));
     }
+    let box_ = BodyBox::new(0.3, 1.8);
     let mut least_drop = f64::INFINITY;
-    for at in [0.2_f32, 0.5, 0.9, 1.3] {
-        let body = BodyBox::new(0.3, 1.8).at([
-            (0.7 * METRE as f32) as i32,
-            (3.2 * METRE as f32) as i32,
-            (at * METRE as f32) as i32,
-        ]);
-        let end = walker_fall(&ground, body, &[3 * METRE], 4 * METRE, 2 * METRE);
+    for at in [0.43_f32, 0.46, 0.49, 0.52] {
+        let mut cells = Cells::new(LIMIT);
+        let body = box_.at([(2.21 * METRE as f32) as i32, 6 * METRE, (at * METRE as f32) as i32]);
+        let mut bounds = body;
+        bounds.low[1] -= 6 * METRE;
+        cells.gather(&ground, ChunkPos::new(0, 0, 0), &bounds).expect("few");
+        let fell = cells.sweep(&body, Axis::Y, -6 * METRE);
+        let body = body.moved(Axis::Y, fell.moved);
+        assert!(body.low[0] < 2 * METRE && body.high[2] < METRE, "at {at}: bad start {body:?}");
+        assert_eq!(fell.met, Some(Face::Facet([-1024, -1024, -1536])), "at {at}: not on first slope");
+        let mut trace = FallTrace {
+            break_x: 2 * METRE,
+            first: [-1024, -1024, -1536],
+            second: [-1536, -1024, -1536],
+            ..FallTrace::default()
+        };
+        let end = walker_fall_watched(&ground, body, &[3 * METRE], 4 * METRE, 2 * METRE, &mut trace);
         let dropped = f64::from(body.low[1] - end[1]) / f64::from(METRE);
         least_drop = least_drop.min(dropped);
-        assert!(dropped > 2.0, "at {at}: dropped only {dropped:.3} m (end {end:?})");
+        assert!(trace.met_first, "at {at}: did not start on first slope");
+        assert!(end[0] > 2 * METRE, "at {at}: did not leave first slope ({end:?})");
+        assert!(trace.air_to_second && trace.met_second, "at {at}: did not fall through air onto second slope");
+        assert!(trace.met_cube, "at {at}: did not meet block");
+        assert!(end[0] > 3 * METRE, "at {at}: did not pass block ({end:?})");
+        assert!(dropped > 2.07, "at {at}: dropped only {dropped:.3} m (end {end:?})");
     }
     println!("slope end + block: least drop {least_drop:.3} m");
 }
@@ -388,7 +488,7 @@ fn the_feet_first_at_fine_grain_keeps_a_roofed_slot_falling() {
             let t = alone(&ground, &habitus, from, 30, 40).expect("clear");
             assert_eq!(t.grounded, 0, "s {s}, spare {spare}: grounded {} of 40", t.grounded);
             assert_eq!(t.hung, 0, "s {s}, spare {spare}: hung {} of 40", t.hung);
-            assert!(t.least > 0, "s {s}, spare {spare}: least drop {} units", t.least);
+            assert!(t.least >= 75, "s {s}, spare {spare}: least drop {} units", t.least);
             least = least.min(t.least);
         }
     }
