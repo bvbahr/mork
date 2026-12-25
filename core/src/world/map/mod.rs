@@ -52,7 +52,7 @@ pub const REGION: i64 = 4;
 /// places at the least. A spacing that could pass it would have to ask more than the eight squares around.
 pub const MAX_SPACING: i64 = SQUARE + 2 * MARGIN;
 /// The most links that shape one square.
-pub const MAX_NEAR_LINKS: usize = 25;
+pub const MAX_NEAR_LINKS: usize = 12;
 /// The longest link, 1882 m.
 pub const MAX_LINK: i64 = 3764;
 

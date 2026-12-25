@@ -55,8 +55,8 @@ pub struct List {
     pub(super) lone_count: usize,
 }
 
-/// The most a list takes (task/map-squares, step 1a: no larger than before speedups).
-const _: () = assert!(size_of::<List>() <= 12_560);
+/// The most a list takes (task/map-squares, step 1a': 12 links).
+const _: () = assert!(size_of::<List>() <= 10_240);
 
 impl List {
     pub const fn new() -> Self {

@@ -359,7 +359,7 @@ const CAPS: [(&str, usize); ROWS] = [
     ("wall lands", MAX_NEAR_LINKS * 473 * 2),
     ("cover lands", MAX_NEAR_LINKS * 4600),
     ("lone lands", MAX_LONE * (1 + 4 * 18)),
-    ("nodes shaped", 134_000),
+    ("nodes shaped", MAX_NEAR_LINKS * 4600 + MAX_LONE * 4 * 18),
     ("nodes looked at", MAX_NEAR_LINKS * 6500),
     ("search steps", MAX_NEAR_LINKS * 1692 * 13),
     ("links looked through", MAX_NEAR_LINKS * 473 * 140),
@@ -382,20 +382,22 @@ fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list:
     let bores: u32 = list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum();
     let is_main_cap = MAX_NEAR_LINKS + MAX_NEAR_LINKS * 2 * 5;
     let resets_cap = 27 * 27
+        + super::super::noise::NoiseCache::SLOTS as usize
         + MAX_NEAR_LINKS
         + WINDOWS * 60
         + MAX_NEAR_LINKS * (LANES * MOVES + (STATIONS - 1) * LANES * MOVES + STATIONS)
         + MAX_NEAR_LINKS * MAX_ROADS * 2 * MAX_BORES
         + MAX_NEAR_LINKS * 2 * 473;
+    let lands_cap = PLACES * 25 + MAX_NEAR_LINKS * (1692 + 473 * 3 + 473 * 2 + 4600) + MAX_LONE * (1 + 4 * 18);
     let others = [
-        ("lands", counts.lands(), 251_000),
+        ("lands", counts.lands(), lands_cap),
         ("origins", counts.origins, ORIGINS),
         ("settled", counts.settled, SETTLED),
         ("windows", counts.windows, WINDOWS),
         ("centres", counts.centres, REGIONS),
         ("plots", counts.plots, MAX_LONE),
         ("lone node lands", counts.lone_node_lands, MAX_LONE * 4 * 18),
-        ("bores", bores, 100),
+        ("bores", bores, MAX_NEAR_LINKS * MAX_BORES),
         ("resets", counts.resets, resets_cap),
         ("near touches", counts.near_touches, 25 * 5),
         ("near links", counts.near_links, MAX_NEAR_LINKS),

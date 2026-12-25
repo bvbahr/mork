@@ -536,8 +536,7 @@ fn links_and_what_a_square_asks_for_keep_their_bounds() {
     let pairs = shaping_pairs();
     assert_eq!(pairs.len(), 44);
     let max_links = max_near_links_with(&pairs, Exclusions::ALL);
-    assert_eq!(max_links, 12);
-    assert!(max_links <= MAX_NEAR_LINKS);
+    assert_eq!(max_links, MAX_NEAR_LINKS);
     // Each kind of exclusion is load-bearing: leaving any one out loosens the proven bound past 12.
     assert_eq!(max_near_links_with(&pairs, Exclusions { no_triangles: false, ..Exclusions::ALL }), 16);
     assert_eq!(max_near_links_with(&pairs, Exclusions { crossing: false, ..Exclusions::ALL }), 16);
