@@ -391,6 +391,11 @@ impl<'a, W: Watch> Walker<'a, W> {
         [x, self.body.low[1], z]
     }
 
+    /// Whether this tick has reached its sweep cap.
+    fn over(&self) -> bool {
+        self.cells.sweeps.get() >= self.cells.cap
+    }
+
     /// Whether a face under a body bears it, whatever else is about.
     fn bears(&self, face: Face) -> bool {
         match face {
@@ -425,11 +430,7 @@ impl<'a, W: Watch> Walker<'a, W> {
             if self.cells.replay_exhausted() {
                 break;
             }
-            let work_out = if asks {
-                pieces == TURNS
-            } else {
-                nowhere == TURNS || (pieces > 0 && self.cells.sweeps.get() >= self.cells.cap)
-            };
+            let work_out = if asks { pieces == TURNS } else { nowhere == TURNS || (pieces > 0 && self.over()) };
             if work_out {
                 ran_out = true;
                 break;
@@ -783,7 +784,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         let mut room = None;
         let (mut got, mut floor, mut under) = (0, from.low[1], under);
         let (mut off, mut ended, mut stop) = (false, far == 0, along.met);
-        'parts: while got < far && *parts > 0 {
+        'parts: while got < far && *parts > 0 && !self.over() {
             let (mut part, mut tries) = (longest.min(far - got), 0);
             loop {
                 let x = got + part;
@@ -812,7 +813,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                                 part = if spare > 0 { way_of(spare).min(part - 1) } else { part / 2 };
                                 longest = part;
                                 // Even a crawl's part is kept, as it may be what gets a body out from under.
-                                if part == 0 {
+                                if part == 0 || self.over() {
                                     // The leg ends, turned along the roof where it comes down along the way, and else
                                     // along the ground, which leads out from under it.
                                     let comes_down = matches!(up.met, Some(Face::Facet(grows)) if grows[a] * sign > 0);
@@ -852,7 +853,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                 // What stopped the way itself short stands before what rose too fast there.
                 stop = if fast && x == far { along.met.or(down.met) } else { down.met };
                 tries += 1;
-                if (tries == 4 || rose > lift_of(part)) && lift_of(part) < raised.low[1] - floor {
+                if (tries == 4 || rose > lift_of(part)) && lift_of(part) < raised.low[1] - floor && !self.over() {
                     // A way at the part's own lift may be stopped where the higher one passed: by what then ends the
                     // leg, or, where the ground stands higher there than that lift, short of where the next part
                     // would be half as long.
@@ -864,7 +865,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                     stop = reached.met.or(stop);
                 }
                 part /= 2;
-                if tries == 4 || part == 0 {
+                if tries == 4 || part == 0 || self.over() {
                     // A way down that is refused is the walk's to go: it may come off there.
                     ended = rose > 0 || got == 0;
                     break 'parts;
@@ -993,8 +994,8 @@ impl<'a, W: Watch> Walker<'a, W> {
         // The parts that may still rise, as the rounding of each adds to what a walk gains.
         let mut parts = PARTS;
         for _ in 0..PARTS {
-            if left == 0 {
-                return (0, None);
+            if left == 0 || self.over() {
+                return (left, None);
             }
             let before = self.at();
             let found = self.go(axis, left.clamp(-width, width));
@@ -1014,6 +1015,9 @@ impl<'a, W: Watch> Walker<'a, W> {
                     continue;
                 }
             }
+            if self.over() {
+                return (left, None);
+            }
             let mut stop = found.met;
             if let Some(face @ Face::Facet(grows)) = stop
                 && grows[1] < 0
@@ -1024,7 +1028,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                 self.why = Purpose::Walk;
                 left -= climbed.along;
                 *loose = climbed.off;
-                if parts == 0 {
+                if parts == 0 || self.over() {
                     return (left, None);
                 }
                 // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
@@ -1034,7 +1038,8 @@ impl<'a, W: Watch> Walker<'a, W> {
                 // What cut its parts short is what stands in its way, and what it is turned along.
                 stop = climbed.stop.or(stop);
             }
-            if !self.stepped && !*loose && left != 0 && stop.is_some() && !self.cells.replay_exhausted() {
+            if !self.stepped && !*loose && left != 0 && stop.is_some() && !self.cells.replay_exhausted() && !self.over()
+            {
                 let was = std::mem::replace(&mut self.why, Purpose::Step);
                 let stepped = self.step_up(axis, left, stop);
                 self.why = was;
@@ -1080,13 +1085,14 @@ impl<'a, W: Watch> Walker<'a, W> {
                 if rest != 0 {
                     match met {
                         Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => wall = Some(grows),
+                        None if self.over() => {}
                         _ => velocity[2 * i] = 0.0,
                     }
                 }
             }
             let Some(grows) = wall else { break };
             let (x, z) = (i64::from(grows[0]), i64::from(grows[2]));
-            if round == 1 {
+            if round == 1 || self.over() {
                 break;
             }
             let along = i64::from(left[1]) * x - i64::from(left[0]) * z;

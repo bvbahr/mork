@@ -263,6 +263,8 @@ fn a_leg_that_ran_out_of_parts_is_nothing_to_jump_over() {
     let habitus = MorkHabitus { radius: 0.25, height, walk_speed: 9.0, ground_acceleration: 1e5, ..kind("zombie_1") };
     let reach = Reach::of(&habitus, 30, LIMIT);
     let mut cells = Box::new(Cells::new(LIMIT));
+    // Lift the tick's sweep cap, which otherwise comes before the leg's 64 parts.
+    cells.set_cap(u32::MAX);
     let state = ActorState {
         position: position([1.0, 1.50001, 2.0]),
         velocity: [habitus.walk_speed, 0.0, 0.0],

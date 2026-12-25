@@ -13,6 +13,8 @@
 use crate::world::ChunkPos;
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 
+#[cfg(test)]
+mod cap_tests;
 mod cells;
 mod chunk;
 mod depth;

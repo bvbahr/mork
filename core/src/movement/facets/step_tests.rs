@@ -1706,7 +1706,7 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
 
 /// A replay bounded by both `REPLAY_RING` (512 inputs) and `REPLAY_SWEEPS` (5,200 sweeps) stops at whichever comes
 /// first: a body pressed against a wall finishes all `REPLAY_RING` steps well inside 5,200 sweeps (where unbounded
-/// inputs run over 1,000 steps to spend 5,200 sweeps), while the gully still hits 5,200 sweeps in under 10 steps.
+/// inputs run over 1,000 steps to spend 5,200 sweeps), while the gully still hits 5,200 sweeps in 12–13 capped steps.
 #[test]
 fn a_ring_bounded_replay_stops_at_replay_ring_or_5200_sweeps() {
     let ring = crate::predict::REPLAY_RING;
@@ -1749,7 +1749,8 @@ fn a_ring_bounded_replay_stops_at_replay_ring_or_5200_sweeps() {
     assert_eq!(bounded, Some(by_step), "REPLAY_RING wall replay should complete inside 5,200 sweeps");
     assert_eq!(ring_steps as usize, ring);
 
-    // 2) Gully under a roof: hits 5,200 sweeps first (in 8 to 9 whole steps), long before REPLAY_RING.
+    // 2) Gully under a roof: with the 384-sweep tick cap, hits 5,200 sweeps first (in 12 to 13 whole steps), long
+    // before REPLAY_RING.
     let gully = ground_of([-2, -3, -1], [4, 4, 2], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
     let narrow = MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, terminal_speed: 30.0, ..player() };
     let reach_g = walks_on_facets("gully_player", &narrow, 30, LIMIT).expect("fits");
@@ -1766,5 +1767,5 @@ fn a_ring_bounded_replay_stops_at_replay_ring_or_5200_sweeps() {
     assert!(gully_res.is_none());
     assert_eq!(cells.sweeps(), 5_200);
     let whole = gully_steps.saturating_sub(1);
-    assert!((8..=9).contains(&whole), "expected 8–9 whole gully steps before 5,200 sweeps, got {whole}");
+    assert!((12..=13).contains(&whole), "expected 12–13 whole gully steps before 5,200 sweeps, got {whole}");
 }

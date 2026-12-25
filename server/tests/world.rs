@@ -4375,8 +4375,8 @@ mod facet_step {
     }
 
     /// The bench's ring-bounded long replay stops at `REPLAY_RING` (512) inputs on a wall-pressed body (where
-    /// unbounded inputs spend > 1,000 steps to reach 5,200 sweeps) while still hitting 5,200 sweeps in 8–9 steps in
-    /// the gully, and `step_overhead` fits a linear slope and intercept through equal-sweep samples.
+    /// unbounded inputs spend > 1,000 steps to reach 5,200 sweeps) while still hitting 5,200 sweeps in 12–13 capped
+    /// steps in the gully, and `step_overhead` fits a linear slope and intercept through equal-sweep samples.
     #[test]
     fn ring_bounded_long_replays_cap_steps_at_replay_ring_and_measure_step_overhead() {
         let (slope, base) = step_overhead(&[(10, 1_520_000), (210, 1_920_000), (1_010, 3_520_000)]);
@@ -4445,7 +4445,7 @@ mod facet_step {
         assert!(gully_end.is_none());
         assert_eq!(cells.sweeps(), 5_200);
         let whole = steps.saturating_sub(1);
-        assert!((8..=9).contains(&whole), "gully ring-bounded replay took {whole} whole steps");
+        assert!((12..=13).contains(&whole), "gully ring-bounded replay took {whole} whole steps");
     }
 
     #[test]
