@@ -402,6 +402,19 @@ fn at(x: i64, z: i64) {
             let square = cell.map(|c| c.div_euclid(CELLS));
             if let Some(p) = built(square).plant(map(), seed(), &GROW, cell) {
                 *kinds.entry(format!("{:?}", p.kind)).or_insert(0) += 1;
+                let [px, pz] = spot(&p);
+                if (px - x as f64).hypot(pz - z as f64) < 40.0 {
+                    let road = built(square)
+                        .nearest_road(px.round() as i64, pz.round() as i64, 120)
+                        .map(|near| near.away as f64 / 512.0);
+                    println!(
+                        "  {:?} at {:.1} {:.1}, height {:.2} m, {road:.1?} m from a road's middle",
+                        p.kind,
+                        px,
+                        pz,
+                        p.height as f64 / 512.0
+                    );
+                }
             }
         }
     }
