@@ -197,7 +197,7 @@ impl Sim {
         let chasing = hunted.is_some();
         // From where the tick begins, as the steering of a full step faces it.
         if let Some(place) = hunted {
-            state.yaw = steer_towards(&state.position, &place, 0.0, false, state.yaw).yaw;
+            state.yaw = steer_towards(&state.position, &place, 0.0, state.yaw).yaw;
         }
         if let Some(wander) = mob.wander.as_mut().filter(|_| !chasing)
             && wander.count_tick()

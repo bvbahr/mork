@@ -216,9 +216,7 @@ impl WanderState {
                 MoveInput { yaw: current_yaw, ..MoveInput::default() }
             }
             WanderPhase::Paused { .. } => match self.choose_leg(pos, tick_hz) {
-                Some(goal) => {
-                    steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
-                }
+                Some(goal) => steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward),
                 None => MoveInput { yaw: current_yaw, ..MoveInput::default() },
             },
             WanderPhase::Walking { goal, ticks_left, best_dist_m, stalled_ticks } => {
@@ -232,7 +230,7 @@ impl WanderState {
                     return MoveInput { yaw: current_yaw, ..MoveInput::default() };
                 }
                 self.phase = WanderPhase::Walking { goal, ticks_left: ticks_left - 1, best_dist_m, stalled_ticks };
-                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
+                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward)
             }
         }
     }
@@ -466,32 +464,65 @@ pub(crate) fn yaw_from_radians(radians: f32) -> u16 {
 }
 
 /// Steers a mob from `from` toward `to` at full speed (`forward = FULL_INPUT`): faces `(dx, dz)` and
-/// walks forward unless within `stop_dist` (3D distance when `check_3d` is true, horizontal
-/// distance otherwise).
-pub(crate) fn steer_towards(
-    from: &MorkPosition,
-    to: &MorkPosition,
-    stop_dist: f32,
-    check_3d: bool,
-    current_yaw: u16,
-) -> MoveInput {
-    steer_towards_at_pace(from, to, stop_dist, check_3d, current_yaw, FULL_INPUT)
+/// walks forward unless within horizontal distance `stop_dist`.
+pub(crate) fn steer_towards(from: &MorkPosition, to: &MorkPosition, stop_dist: f32, current_yaw: u16) -> MoveInput {
+    steer_towards_at_pace(from, to, stop_dist, current_yaw, FULL_INPUT)
 }
 
-/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`).
-pub(crate) fn steer_towards_at_pace(
+/// Width of the braking band centred on `reach`: the greater of kinematic stopping distance `v² / (2a)` and one
+/// tick's stride `v * dt`, so a hunter slows over a band at least one step wide and never crosses it in a single tick.
+pub(crate) fn brake_distance(habitus: &MorkHabitus, dt: f32) -> f32 {
+    let stride = habitus.walk_speed * dt;
+    if habitus.ground_acceleration > 0.0 {
+        (habitus.walk_speed * habitus.walk_speed / (2.0 * habitus.ground_acceleration)).max(stride)
+    } else {
+        stride
+    }
+}
+
+/// Steers a mob from `from` toward `to` in 3D, ramping `forward` linearly across a band of width `brake_distance`
+/// centred on `reach` so a hunter near its reach slows smoothly instead of stepping between full speed and rest.
+#[allow(clippy::cast_possible_truncation, reason = "share is in [0, 1], so share * FULL_INPUT fits i8")]
+pub(crate) fn steer_braking(
     from: &MorkPosition,
     to: &MorkPosition,
-    stop_dist: f32,
-    check_3d: bool,
+    habitus: &MorkHabitus,
+    dt: f32,
     current_yaw: u16,
-    pace_forward: i8,
 ) -> MoveInput {
     let [dx, dy, dz] = from.to(to);
     let horiz_sq = dx * dx + dz * dz;
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { current_yaw };
-    let dist_sq = if check_3d { horiz_sq + dy * dy } else { horiz_sq };
-    let forward = if dist_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
+    let horiz = horiz_sq.sqrt();
+    let dist = (horiz_sq + dy * dy).sqrt();
+    let half_brake = 0.5 * brake_distance(habitus, dt);
+    let inner = (habitus.reach - half_brake).max(0.0);
+    let outer = habitus.reach + half_brake;
+    let share = if dist <= inner || horiz == 0.0 {
+        0.0
+    } else if outer <= inner {
+        1.0
+    } else {
+        // Horizontal motion cannot bring a hunter closer than directly beneath or above its target.
+        ((dist - inner).min(horiz) / (outer - inner)).min(1.0)
+    };
+    let forward = (share * f32::from(FULL_INPUT)).round() as i8;
+    MoveInput { yaw, forward, ..MoveInput::default() }
+}
+
+/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`), stopping within horizontal
+/// distance `stop_dist`.
+pub(crate) fn steer_towards_at_pace(
+    from: &MorkPosition,
+    to: &MorkPosition,
+    stop_dist: f32,
+    current_yaw: u16,
+    pace_forward: i8,
+) -> MoveInput {
+    let [dx, _, dz] = from.to(to);
+    let horiz_sq = dx * dx + dz * dz;
+    let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { current_yaw };
+    let forward = if horiz_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
 
@@ -996,5 +1027,84 @@ mod tests {
             "blocked leg ended on a stall, not by arrival ({last_stalled_ticks} of {} stalled ticks)",
             params.stall_ticks
         );
+    }
+
+    fn braking_habitus() -> MorkHabitus {
+        MorkHabitus {
+            radius: 0.35,
+            height: 1.8,
+            eye_height: 1.6,
+            walk_speed: 3.0,
+            ground_acceleration: 30.0,
+            air_acceleration: 4.0,
+            jump_speed: 6.0,
+            gravity: 24.0,
+            terminal_speed: 50.0,
+            step_height: 0.6,
+            reach: 1.5,
+            flight: mork_core::content::MorkFlight::default(),
+            fly_through: mork_core::content::MorkFlight::default(),
+            climbing: mork_core::content::MorkClimbing::default(),
+        }
+    }
+
+    #[test]
+    fn brake_distance_uses_stopping_distance_or_one_tick_stride() {
+        let dt = step_seconds(30);
+        let habitus = braking_habitus();
+        // v^2 / (2a) = 0.15 m > v * dt = 0.10 m.
+        assert!((brake_distance(&habitus, dt) - 0.15).abs() < 1e-6);
+        // High acceleration: stopping distance 0.0225 m < one-tick stride 0.10 m.
+        let snappy = MorkHabitus { ground_acceleration: 200.0, ..habitus };
+        assert!((brake_distance(&snappy, dt) - 0.10).abs() < 1e-6);
+        let instant = MorkHabitus { ground_acceleration: 0.0, ..habitus };
+        assert!((brake_distance(&instant, dt) - 0.10).abs() < 1e-6);
+    }
+
+    #[test]
+    fn steer_braking_ramps_across_reach_and_does_not_hop_under_a_ledge() {
+        let dt = step_seconds(30);
+        let habitus = braking_habitus();
+        let origin = MorkPosition::at_metres([0.0, 4.0, 0.0]).expect("in world");
+        let target = |dx: f32, dy: f32| origin.moved([dx, dy, 0.0]).expect("in world");
+        let band = brake_distance(&habitus, dt);
+        let inner = habitus.reach - 0.5 * band;
+        let outer = habitus.reach + 0.5 * band;
+
+        // Flat ground: zero on and inside inner, full on and past outer, rising between.
+        assert_eq!(steer_braking(&origin, &target(inner - 0.05, 0.0), &habitus, dt, 0).forward, 0);
+        assert_eq!(steer_braking(&origin, &target(inner, 0.0), &habitus, dt, 0).forward, 0);
+        assert_eq!(steer_braking(&origin, &target(outer, 0.0), &habitus, dt, 0).forward, FULL_INPUT);
+        assert_eq!(steer_braking(&origin, &target(outer + 0.5, 0.0), &habitus, dt, 0).forward, FULL_INPUT);
+        let quarter = steer_braking(&origin, &target(inner + 0.25 * band, 0.0), &habitus, dt, 0).forward;
+        let middle = steer_braking(&origin, &target(habitus.reach, 0.0), &habitus, dt, 0).forward;
+        let three_quarters = steer_braking(&origin, &target(inner + 0.75 * band, 0.0), &habitus, dt, 0).forward;
+        assert!(0 < quarter && quarter < middle && middle < three_quarters && three_quarters < FULL_INPUT);
+        assert_eq!(middle, 64, "half of FULL_INPUT at reach");
+
+        // Player on a ledge above: no forward wish directly beneath, and stepping from just off beneath settles
+        // without hopping back and forth.
+        assert_eq!(steer_braking(&origin, &target(0.0, habitus.reach), &habitus, dt, 0).forward, 0);
+        assert_eq!(steer_braking(&origin, &target(0.0, habitus.reach + 0.5), &habitus, dt, 0).forward, 0);
+        let off = steer_braking(&origin, &target(0.02, habitus.reach), &habitus, dt, 0).forward;
+        assert!(off > 0 && off < 25, "horizontal cap slows approach directly under a ledge: {off}");
+
+        let floor = FlatFloor { pen_box: None };
+        let ledge_player = origin.moved([0.0, habitus.reach, 0.0]).expect("in world");
+        let mut state = ActorState {
+            position: origin.moved([-0.05, 0.0, 0.0]).expect("in world"),
+            grounded: true,
+            ..ActorState::default()
+        };
+        let mut reversed = 0;
+        for _ in 0..30 {
+            let wish = steer_braking(&state.position, &ledge_player, &habitus, dt, state.yaw);
+            state = step(&habitus, dt, &state, wish, &floor);
+            if state.velocity[0] < -1e-3 {
+                reversed += 1;
+            }
+        }
+        assert_eq!(reversed, 0, "hunter does not overshoot and hop back under a ledge");
+        assert!(state.velocity[0].abs() < 1e-3, "settled under the ledge: {:?}", state.velocity);
     }
 }

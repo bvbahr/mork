@@ -10,7 +10,7 @@ use mork_core::movement::{
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::{Crowd, Spacing, joined, moved, to_a_door};
+use super::{Crowd, Push, Spacing, joined, moved, to_a_door};
 use crate::block::test_shared;
 use crate::mobs::yaw_from_radians;
 
@@ -20,11 +20,23 @@ const DISTANCE_M: f32 = 0.75;
 const CANDIDATES: u64 = 8;
 
 fn spacing() -> Spacing {
-    Spacing::of(&SpacingContent {
-        separation_m: MINIMUM_M,
-        separation_weight: 1.0,
-        separation_candidates: 8, // CANDIDATES
-    })
+    spacing_with(1.0)
+}
+
+fn spacing_with(weight: f32) -> Spacing {
+    Spacing::of(
+        &SpacingContent {
+            separation_m: MINIMUM_M,
+            separation_weight: weight,
+            separation_candidates: 8, // CANDIDATES
+        },
+        &body(),
+        step_seconds(30),
+    )
+}
+
+fn bare(raw: [f32; 2]) -> Push {
+    Push { raw, stiffness: [0.0; 3] }
 }
 
 fn at(x: f32, z: f32) -> MorkPosition {
@@ -59,7 +71,7 @@ fn a_pack_smaller_than_its_candidates_reads_each_of_the_others_once() {
     }
     // Apart by more than a cell: nothing pushes (a bucket another cell hashes to may be read, and is a read).
     for id in 0..5 {
-        assert_eq!(crowd.push(id, &at(0.0, f32::from(id) * 3.0), &spacing()), [0.0, 0.0]);
+        assert_eq!(crowd.push(id, &at(0.0, f32::from(id) * 3.0), &spacing()), Push::default());
     }
     crowd.clear();
     let before = crowd.reads();
@@ -83,7 +95,7 @@ fn scattered() -> Vec<MorkPosition> {
             crowd.join(id, *place);
         }
         for (id, place) in (0..PILE).zip(&mut places) {
-            let [east, south] = crowd.push(id, place, &spacing());
+            let [east, south] = crowd.push(id, place, &spacing()).raw;
             *place = place.moved([0.1 * east, 0.0, 0.1 * south]).expect("in the world");
         }
     }
@@ -105,8 +117,11 @@ fn a_pile_of_more_than_the_candidates_comes_apart_and_the_same_way_every_time() 
 
 #[test]
 fn a_pursuer_reads_its_own_bucket_before_its_neighbours() {
-    let one =
-        Spacing::of(&SpacingContent { separation_m: MINIMUM_M, separation_weight: 1.0, separation_candidates: 1 });
+    let one = Spacing::of(
+        &SpacingContent { separation_m: MINIMUM_M, separation_weight: 1.0, separation_candidates: 1 },
+        &body(),
+        step_seconds(30),
+    );
     let mut crowd = Crowd::new(16, DISTANCE_M);
     crowd.clear();
     // The one to the west is in the cell beside, which the fixed order comes to before the pursuer's own.
@@ -114,7 +129,7 @@ fn a_pursuer_reads_its_own_bucket_before_its_neighbours() {
     crowd.join(0, here);
     crowd.join(1, at(0.2, 0.1));
     crowd.join(2, at(-0.5, 0.1));
-    let push = crowd.push(0, &here, &one);
+    let push = crowd.push(0, &here, &one).raw;
     assert!(push[0] < 0.0, "pushed west, by the one in its own cell: {push:?}");
 }
 
@@ -138,11 +153,11 @@ fn a_push_is_away_by_the_share_of_the_distance_left_and_nothing_from_beyond_it()
     crowd.join(0, at(0.0, 0.0));
     crowd.join(1, at(0.25, 0.0));
     crowd.join(2, at(0.0, 0.8));
-    let push = crowd.push(0, &at(0.0, 0.0), &spacing());
+    let push = crowd.push(0, &at(0.0, 0.0), &spacing()).raw;
     // Two thirds of the distance from 1 is left, to the west; 2 is beyond the distance.
     let share = 1.0 - 0.25 / DISTANCE_M;
     assert!((push[0] + share).abs() < 1e-3 && push[1].abs() < 1e-3, "pushed west by {share}: {push:?}");
-    let back = crowd.push(1, &at(0.25, 0.0), &spacing());
+    let back = crowd.push(1, &at(0.25, 0.0), &spacing()).raw;
     assert!((back[0] - share).abs() < 1e-3 && back[1].abs() < 1e-3, "and the other east: {back:?}");
 }
 
@@ -156,8 +171,11 @@ fn two_on_one_point_are_pushed_opposite_ways_and_the_same_ways_every_time() {
         (crowd.push(3, &at(1.0, 1.0), &spacing()), crowd.push(9, &at(1.0, 1.0), &spacing()))
     };
     let (low, high) = run();
-    assert!((low[0] + high[0]).abs() < 1e-6 && (low[1] + high[1]).abs() < 1e-6, "{low:?} against {high:?}");
-    assert!(low[0].hypot(low[1]) > 0.99, "a whole push at none apart: {low:?}");
+    assert!(
+        (low.raw[0] + high.raw[0]).abs() < 1e-6 && (low.raw[1] + high.raw[1]).abs() < 1e-6,
+        "{low:?} against {high:?}"
+    );
+    assert!(low.raw[0].hypot(low.raw[1]) > 0.99, "a whole push at none apart: {low:?}");
     assert_eq!(run(), (low, high), "the same on every run");
 }
 
@@ -170,68 +188,80 @@ fn a_push_is_the_same_across_a_chunk_boundary_and_never_past_a_whole_wish() {
     assert_ne!(west.chunk, east.chunk, "one is in the chunk beside the other");
     crowd.join(0, west);
     crowd.join(1, east);
-    let push = crowd.push(0, &west, &spacing());
+    let push = crowd.push(0, &west, &spacing()).raw;
     assert!(push[0] < 0.0 && push[1].abs() < 1e-3, "pushed away across the chunk's edge: {push:?}");
     // A crowd of many on all sides is a whole push at most.
     for id in 2..10 {
         crowd.join(id, at(0.01 * f32::from(id), 0.0));
     }
-    let crowded = crowd.push(0, &west, &spacing());
+    let crowded = crowd.push(0, &west, &spacing()).raw;
     assert!(crowded[0].hypot(crowded[1]) <= 1.0 + 1e-6, "{crowded:?}");
 }
 
 #[test]
 fn the_nearest_spacing_content_may_ask_grids_the_farthest_chunk_of_the_world_without_overflow() {
-    let spacing = Spacing::of(&SpacingContent {
-        separation_m: MIN_SEPARATION_M,
-        separation_weight: 1.0,
-        separation_candidates: 8,
-    });
+    let spacing = Spacing::of(
+        &SpacingContent { separation_m: MIN_SEPARATION_M, separation_weight: 1.0, separation_candidates: 8 },
+        &body(),
+        step_seconds(30),
+    );
     let mut crowd = Crowd::new(4, spacing.distance_m);
     crowd.clear();
     let far = |offset: f32| MorkPosition { chunk: [i32::MAX, 0, i32::MIN], offset: [offset, 1.0, 1.0] };
     let (here, near) = (far(1.0), far(1.0 + MIN_SEPARATION_M / 2.0));
     crowd.join(0, here);
     crowd.join(1, near);
-    let push = crowd.push(0, &here, &spacing);
+    let push = crowd.push(0, &here, &spacing).raw;
     assert!(push[0] < 0.0 && push[1].abs() < 1e-3, "pushed away from the one beside it: {push:?}");
 }
 
 #[test]
 fn a_push_is_joined_to_a_wish_in_the_frame_of_the_facing_and_never_turns_it() {
     let full = f32::from(FULL_INPUT);
+    let (one, four, zero, half_weight) = (spacing_with(1.0), spacing_with(4.0), spacing_with(0.0), spacing_with(0.5));
     // Facing south (yaw 0), at full speed ahead.
     let wish = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
-    let slowed = joined(wish, [0.0, -0.4], 1.0);
+    let slowed = joined(wish, [0.0, 0.0], bare([0.0, -0.4]), &one);
     assert_eq!((slowed.yaw, slowed.strafe), (0, 0), "the yaw is kept");
     assert!((f32::from(slowed.forward) / full - 0.6).abs() < 0.01, "slowed by what pushes back: {slowed:?}");
-    // A push to the east is a strafe to the left of a facing south.
-    let aside = joined(wish, [0.5, 0.0], 1.0);
-    assert!((f32::from(aside.strafe) / full - 0.5).abs() < 0.01, "{aside:?}");
-    assert_eq!(aside.forward, FULL_INPUT);
+    // A push to the east is a strafe to the left of a facing south; radial clamping keeps the 2:1 direction at unit
+    // length.
+    let aside = joined(wish, [0.0, 0.0], bare([0.5, 0.0]), &one);
+    let norm = 1.0_f32.hypot(0.5);
+    assert!((f32::from(aside.strafe) / full - 0.5 / norm).abs() < 0.01, "{aside:?}");
+    assert!((f32::from(aside.forward) / full - 1.0 / norm).abs() < 0.01, "{aside:?}");
     // A wish ahead is slowed to a stand by a push, and never sent back; a standing wish is pushed back.
-    let stopped = joined(wish, [0.0, -1.0], 4.0);
+    let stopped = joined(wish, [0.0, 0.0], bare([0.0, -1.0]), &four);
     assert_eq!(stopped.forward, 0, "{stopped:?}");
     let standing = MoveInput { yaw: 0, ..MoveInput::default() };
-    assert!(joined(standing, [0.0, -0.5], 1.0).forward < 0);
+    assert!(joined(standing, [0.0, 0.0], bare([0.0, -0.5]), &one).forward < 0);
     // No push or no weight changes nothing.
-    assert_eq!(joined(standing, [0.0, 0.0], 1.0), standing);
-    assert_eq!(joined(wish, [0.3, 0.3], 0.0), wish);
+    assert_eq!(joined(standing, [0.0, 0.0], Push::default(), &one), standing);
+    assert_eq!(joined(wish, [0.0, 0.0], bare([0.3, 0.3]), &zero), wish);
     // Half the weight, half the push.
-    let half = joined(wish, [0.0, -0.4], 0.5);
+    let half = joined(wish, [0.0, 0.0], bare([0.0, -0.4]), &half_weight);
     assert!((f32::from(half.forward) / full - 0.8).abs() < 0.01, "{half:?}");
 }
 
 #[test]
 fn a_pursuer_bound_for_a_passage_moves_unpushed_where_it_is_pushed_and_any_other_is_pushed_as_joined_gives() {
     let wish = MoveInput { forward: FULL_INPUT, yaw: 16384, ..MoveInput::default() };
-    let push = [-0.5, 0.0];
+    let push = bare([-0.5, 0.0]);
     let by = MoveInput { strafe: FULL_INPUT, ..wish };
-    assert_eq!(moved(wish, push, 4.0, Some(by)), (by, true), "bound and pushed: by that alone, and it is counted");
-    assert_eq!(moved(wish, [0.0, 0.0], 4.0, Some(by)), (wish, false), "bound with no one in reach: its wish");
-    let pushed = joined(wish, push, 4.0);
+    let four = spacing_with(4.0);
+    assert_eq!(
+        moved(wish, [0.0, 0.0], push, &four, Some(by)),
+        (by, true),
+        "bound and pushed: by that alone, and it is counted"
+    );
+    assert_eq!(
+        moved(wish, [0.0, 0.0], Push::default(), &four, Some(by)),
+        (wish, false),
+        "bound with no one in reach: its wish"
+    );
+    let pushed = joined(wish, [0.0, 0.0], push, &four);
     assert_ne!(pushed, wish, "the push changes the wish");
-    assert_eq!(moved(wish, push, 4.0, None), (pushed, false), "not bound: pushed as joined gives");
+    assert_eq!(moved(wish, [0.0, 0.0], push, &four, None), (pushed, false), "not bound: pushed as joined gives");
 }
 
 #[test]
@@ -239,8 +269,141 @@ fn a_push_is_joined_in_the_frame_movement_turns_a_yaw_into_so_that_a_cardinal_fa
     // Facing yaw 32768, a push of an eighth each way at weight 4 is half of each input, exactly: the host's own sine
     // of pi would round the strafe one to 63.
     let wish = MoveInput { yaw: 32768, ..MoveInput::default() };
-    let pushed = joined(wish, [-0.125, -0.125], 4.0);
+    let pushed = joined(wish, [0.0, 0.0], bare([-0.125, -0.125]), &spacing_with(4.0));
     assert_eq!((pushed.forward, pushed.strafe), (64, 64), "{pushed:?}");
+}
+
+fn hunter_body() -> MorkHabitus {
+    MorkHabitus { walk_speed: 3.0, ground_acceleration: 30.0, reach: 1.5, ..body() }
+}
+
+fn hunter_spacing() -> Spacing {
+    Spacing::of(
+        &SpacingContent { separation_m: MINIMUM_M, separation_weight: 4.0, separation_candidates: 24 },
+        &hunter_body(),
+        step_seconds(30),
+    )
+}
+
+#[test]
+fn hunters_moving_together_are_not_slowed_by_each_other() {
+    let habitus = hunter_body();
+    let spacing = hunter_spacing();
+    let mut crowd = Crowd::new(8, spacing.distance_m);
+    crowd.clear();
+    // Flanked ahead and behind at equal distance: the raw pushes cancel while stiffness along z is 2.
+    let here = at(0.0, 0.0);
+    crowd.join(0, here);
+    crowd.join(1, at(0.0, 0.5));
+    crowd.join(2, at(0.0, -0.5));
+    let push = crowd.push(0, &here, &spacing);
+    assert!(push.raw[0].abs() < 1e-6 && push.raw[1].abs() < 1e-6, "balanced push: {push:?}");
+    assert!((push.stiffness[2] - 2.0).abs() < 1e-5, "stiffness along the line: {push:?}");
+
+    let wish = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
+    let moving = joined(wish, [0.0, habitus.walk_speed], push, &spacing);
+    assert_eq!((moving.forward, moving.strafe), (FULL_INPUT, 0), "moving together feels no drag: {moving:?}");
+
+    // Moving together at the exact pushed pace behind a single fellow ahead also feels no extra drag.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.0, 0.65));
+    let trailing = crowd.push(0, &here, &spacing);
+    let target = 1.0 + spacing.weight * trailing.raw[1];
+    let kept = joined(wish, [0.0, habitus.walk_speed * target], trailing, &spacing);
+    #[allow(clippy::cast_possible_truncation)] // in [0, FULL_INPUT]
+    let expected = (target * f32::from(FULL_INPUT)).round() as i8;
+    assert_eq!((kept.forward, kept.strafe), (expected, 0), "matched pace is kept: {kept:?}");
+}
+
+#[test]
+fn a_hunter_sliding_past_another_across_the_line_between_them_is_not_slowed() {
+    let spacing = hunter_spacing();
+    let mut crowd = Crowd::new(8, spacing.distance_m);
+    let here = at(0.0, 0.0);
+
+    // Neighbours directly east and west: stiffness is purely along x, so moving south from rest is undamped.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.5, 0.0));
+    crowd.join(2, at(-0.5, 0.0));
+    let push = crowd.push(0, &here, &spacing);
+    let south = MoveInput { forward: FULL_INPUT, yaw: 0, ..MoveInput::default() };
+    let across = joined(south, [0.0, 0.0], push, &spacing);
+    assert_eq!((across.forward, across.strafe), (FULL_INPUT, 0), "undamped across cardinal line: {across:?}");
+
+    // Neighbours along the diagonal (1, 1): stiffness has equal xx, xz, zz, so moving perpendicular (-1, 1) is
+    // undamped.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.35, 0.35));
+    crowd.join(2, at(-0.35, -0.35));
+    let diag = crowd.push(0, &here, &spacing);
+    assert!(diag.stiffness[1] > 0.9, "off-diagonal stiffness is populated: {diag:?}");
+    let perpendicular =
+        MoveInput { forward: FULL_INPUT, yaw: yaw_from_radians((-1.0_f32).atan2(1.0)), ..MoveInput::default() };
+    let slide = joined(perpendicular, [0.0, 0.0], diag, &spacing);
+    assert_eq!((slide.forward, slide.strafe), (FULL_INPUT, 0), "undamped across diagonal line: {slide:?}");
+}
+
+#[test]
+fn a_pair_pushed_apart_does_not_swing_past_its_place() {
+    let habitus = hunter_body();
+    let dt = step_seconds(30);
+    let spacing = hunter_spacing();
+    let floor = Ground(|voxel: [i32; 3]| voxel[1] <= 0);
+    let mut crowd = Crowd::new(4, spacing.distance_m);
+
+    // Two standing hunters 0.70 m apart (0.05 m inside push reach): one tick separates them without jumping past
+    // 0.75 m.
+    let mut states = [-0.35_f32, 0.35].map(|x| ActorState {
+        position: MorkPosition::at_metres([f64::from(x), f64::from(VOXEL_METRES), 0.0]).expect("in the world"),
+        grounded: true,
+        ..ActorState::default()
+    });
+    crowd.clear();
+    for (id, state) in states.iter().enumerate() {
+        crowd.join(u16::try_from(id).expect("a pair"), state.position);
+    }
+    let stand = MoveInput::default();
+    for (id, state) in states.iter_mut().enumerate() {
+        let push = crowd.push(u16::try_from(id).expect("a pair"), &state.position, &spacing);
+        let input = joined(stand, [state.velocity[0], state.velocity[2]], push, &spacing);
+        *state = step(&habitus, dt, state, input, &floor);
+    }
+    let apart = states[0].position.to(&states[1].position)[0].abs();
+    assert!(
+        apart > 0.70 && apart <= spacing.distance_m,
+        "separated to {apart:.4} m without overshooting {}",
+        spacing.distance_m
+    );
+
+    // Two hunters pressed closer than their spring equilibrium settle to rest instead of oscillating across it.
+    let mut states = [-0.275_f32, 0.275].map(|x| ActorState {
+        position: MorkPosition::at_metres([f64::from(x), f64::from(VOXEL_METRES), 0.0]).expect("in the world"),
+        grounded: true,
+        ..ActorState::default()
+    });
+    let wishes = [
+        MoveInput { forward: 32, yaw: 16384, ..MoveInput::default() },
+        MoveInput { forward: 32, yaw: 49152, ..MoveInput::default() },
+    ];
+    let mut late_speed = 0.0_f32;
+    for tick in 0..60 {
+        crowd.clear();
+        for (id, state) in states.iter().enumerate() {
+            crowd.join(u16::try_from(id).expect("a pair"), state.position);
+        }
+        let pushes = [0_u16, 1].map(|id| crowd.push(id, &states[usize::from(id)].position, &spacing));
+        for id in 0..2 {
+            let input = joined(wishes[id], [states[id].velocity[0], states[id].velocity[2]], pushes[id], &spacing);
+            states[id] = step(&habitus, dt, &states[id], input, &floor);
+            if tick >= 40 {
+                late_speed = late_speed.max(states[id].velocity[0].hypot(states[id].velocity[2]));
+            }
+        }
+    }
+    assert!(late_speed < 0.03, "the pair settled instead of swinging past its place: peak speed {late_speed:.4} m/s");
 }
 
 /// The offset to a goal well past a wall east of the walker.
