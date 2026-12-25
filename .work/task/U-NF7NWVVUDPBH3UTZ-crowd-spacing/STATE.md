@@ -6,12 +6,10 @@ owner:
   - claude
 created: 2026-12-25
 success_criteria:
-  - 'Thirty-two straight hunters of zombie_1''s spacing round one player on open flat ground, the player standing and walking to and fro, keep the spacing the owner adopted for the pack: no pair nearer than 0.5 m on more than a tenth of its ticks once they have arrived. The same course fails on today''s reading of at most eight others in a fixed order.'
+  - 'Thirty-two straight hunters of zombie_1''s spacing round one player on open flat ground: once they have arrived, no pair is nearer than 0.5 m on more than a tenth of its ticks while the player stands, and on more than a quarter while they walk to and fro (the owner, 2026-12-25). The same course fails on today''s reading of at most eight others in a fixed order.'
   - What a hunter reads stays bounded by content, and the pursuit of 256 keeps its tick p99 within 8 ms on the reference machine.
   - The pack's courses, the door's 8 s for the last of eight among them, still pass.
   - The pursuit of 256 is dumped before and after on the same commit but for this change, and the share of hunters with another within 0.25 m and the largest pile are recorded for each site.
-awaiting: owner
-awaiting_since: 2026-12-25
 ---
 
 # task/crowd-spacing
@@ -30,11 +28,7 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this. It is reported and no longer asked for (the owner, 2026-12-25).
 
 ## Next
-Hold: The owner says whether a horde keeps apart well enough while they walk: `crowd-apart`, drive-calls/2026-12-25-horde-open/horde-open.ask.json on the shelf. The rule merges after task/straight-walk either way.
-
-The owner played it on 2026-12-25 and left `crowd-on-the-move` without a choice, with the comment "it's too easy to run through the horde". That is not about how the zombies keep apart: players and zombies have no contact, so a body stops nobody (B-YHDP2UFC2B7ZGML2). The same sheet asks whether contact comes forward into this milestone (`bodies`).
-
-The rule lands with the standing course alone (d751a2eac, pushed, gates passed; with main and its push in the lane brought in, 07e794d0c passes the tests of the pack, the doors and the spacing, and has yet to pass the full gate). The walking course waits on the branch task/crowd-walking (10885dc45) as a piece of its own with its own review: it must see arrival at a place the player's walk does not bring nearer, since a hunter that stalls outside the crowd counts as arrived once the player walks up to it (briefs/crowd-spacing-fixes-review-result.md on the shelf). If the spacing is good enough its limit is a quarter of the ticks; if not, the tenth stays and a better rule is a piece of its own. In 40 walks the worst pair is over the tenth in 14, at most 0.19, never more than two pairs of a walk (briefs/crowd-at-rest-eval40.txt).
+The rule at 07e794d0c passes the tests of the pack, the doors and the spacing, and has yet to pass the full gate on main's code; it merges after task/suite-room. The walking course (task/crowd-walking, 10885dc45) comes with it at the owner's quarter, once it sees arrival at a place the player's walk does not bring nearer: a hunter that stalls outside the crowd counts as arrived today once the player walks up to it (briefs/crowd-spacing-fixes-review-result.md on the shelf). It has its own review.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -48,6 +42,7 @@ The rule lands with the standing course alone (d751a2eac, pushed, gates passed; 
 - A standing crowd trembles: at 4 a hunter turns back on itself on 64 to 88 % of its ticks, at 0.5 m/s, and less often at 6 and 8 but faster. It is older than this change, which makes it four times smaller and quicker (4.8 cm to 1.1 cm); task/crowd-at-rest (U-44BCDVHWPFPJAAUY), built on top, brings the crowd to rest.
 - bfa965ab9: a hunter reads its own bucket first, from the one after it round, and at most 24 others in place of 8. On the first walking course (32b1da28d, the one the review faults; 0.103 there), more reading changes nothing; a push of weight 6 gives 0.100 and 8 gives 0.047, and changes how the zombie moves.
 - At 40 starts of the ring in place of five (task/crowd-at-rest's probe, 2026-12-25), the standing crowd has a pair nearer than the minimum on more than 0.10 of the ticks at three: 0.11, 0.41 and 0.12 at turns 0.15, 0.3 and 0.825. The committed course stands at one start and does not see it. The rule of task/crowd-at-rest has none at any of the 40
+- The owner, 2026-12-25 (`crowd-apart` = `good-enough`, drive-calls/2026-12-25-horde-open on the shelf): the limit for a horde on the move becomes a quarter of the ticks; for one that stands it stays a tenth. Both changes to the crowd, this and task/crowd-at-rest, may go in once their last checks pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

@@ -14,3 +14,4 @@ The owner, 2026-12-25, on a whole world scenario of about half an hour: "half an
 
 ## Notes
 - Until then a merge runs only the groups its change can move, by `MORK_WORLD_ALONE`, and the whole scenario runs once when a slice closes.
+- The owner, 2026-12-25: "the visibility range (minimize meshing) would also help, maybe?" First thing to try. P256, R256, R128 and the besieged runs seat eight players at the client's full view (`Crowd::start_full_view`), in the server's own process, on four cores. They wait for the chunks to be held, not for meshes (`Pursuers::all_held`), yet every chunk is meshed all the same, and no figure of these groups is about a mesh. The full view itself has to stay where the download is judged: so players that hold the view and mesh nothing. Not measured: how much of P256's 151 s that is.
