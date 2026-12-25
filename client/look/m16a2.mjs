@@ -4,11 +4,11 @@
 //   y = 0   barrel bore centerline (+y = up)
 //   z = 0   receiver front face (+z = muzzle, -z = buttstock)
 import {
-  STATIC, block, carry, cross, finish, hull, moved, on1, pose, scale, seed, stance, stuff, vertices,
+  STATIC, add, block, carry, cross, finish, hull, mean, moved, on1, pose, scale, seed, stance, stuff, sub, unit, vertices,
 } from './modelling.mjs';
 import { ARMS, held, rightHand } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
-import { bluedSteel, brushedSteel, createGun, darkCavity, mattePolymer, matteRubber } from './gunsmith.mjs';
+import { bluedSteel, brushedSteel, createGun, darkCavity, mattePolymer, matteRubber, segmentToTriangle } from './gunsmith.mjs';
 
 const FINISHES = { steel: bluedSteel, bright: brushedSteel, polymer: mattePolymer, rubber: matteRubber, cavity: darkCavity };
 
@@ -46,7 +46,7 @@ export const M16A2_SPEC = {
     lowerSectors: 3,
     outer: [[491.6, 11.0], [499.2, 11.3], [501.4, 9.4], [503.6, 11.3], [511.0, 11.3], [533.2, 11.3], [537.0, 10.3]],
     bore: [[511.0, 6.6], [533.2, 6.6], [537.0, 7.4]],
-    crown: { sides: 6, stations: [{ z: 510.0, r: 6.0 }, { z: 514.0, r: 5.4 }], hollowBore: { rInner: 2.8, depth: 3.0, crownChamfer: 0.6 } },
+    crown: { sides: 6, stations: [{ z: 510.0, r: 6.0 }, { z: 514.0, r: 5.4 }], hollowBore: { rInner: 2.8, depth: 3.0, crownChamfer: 0 } },
   },
 
   barrel: {
@@ -298,8 +298,11 @@ export function buildM16A2({ spec = M16A2_SPEC, scale: gunScale = 1.0, bone = ST
     gun.wire(path, wireR, m.small, { normal, closed: true });
   });
   gun.part('front_post', () => {
-    const { r, y0, sides, base } = spec.frontSight.post;
+    const { r, y0, sides } = spec.frontSight.post;
     gun.cylinderY(0, sights.postZ, y0, sights.y, r, sides, m.small);
+  });
+  gun.part('front_post_base', () => {
+    const { y0, base } = spec.frontSight.post;
     gun.cylinderY(0, sights.postZ, y0, base.y1, base.r, base.sides, m.small);
   });
 
@@ -440,42 +443,49 @@ export function buildM16A2({ spec = M16A2_SPEC, scale: gunScale = 1.0, bone = ST
 
 // --- The line of sight. ---
 
-/** Looks through the aperture at the tip of the post, from behind the rifle: `rayHits` counts what the rifle puts in
-    the way of the line itself, `corridorHits` what it puts in the way of `corridorMm` about it. */
-export function auditM16A2Sightline(spec = M16A2_SPEC, { corridorMm = 1.5, rays = 8, eyeReliefMm = 80 } = {}) {
-  const from = vertices.length;
-  let parts;
-  // Carried, so that a model its caller has yet to finish is neither looked through nor finished here.
-  carry(() => {
-    ({ parts } = buildM16A2({ spec }).stats());
-    finish({ height: -0.01, reach: 0.02, floor: false });
-  }, STATIC);
-  const mm = (i) => [0, 1, 2].map((k) => vertices[i + k] * 1000 + spec.gripOriginMm[k]);
-  const walls = [];
-  for (let i = from; i < vertices.length; i += 42) walls.push([mm(i), mm(i + 14), mm(i + 28)]);
-  vertices.length = from;
+/** Looks along the line of sight, from behind the rear aperture to over the front post, at what `finish` leaves of the
+    rifle. `rayHits` counts the triangles that the line meets, all but those of the post's blade, which it is meant to end
+    on, and `corridorHits` those within `corridorMm` of it, all but the two sights' own: `apertureMm` is how far the
+    aperture's are. The line runs between the sights as they were laid down, so that what buries one side of a sight
+    cannot push the line out of its own way; `lostMm` is how far short of that the triangles left of them fall. */
+export function auditM16A2Sightline(spec = M16A2_SPEC, { corridorMm = 1.5, eyeReliefMm = 80 } = {}) {
+  const from = vertices.length, sights = ['rear_aperture', 'front_post'], laid = [], left = sights.map(() => []), walls = [];
+  const inMm = (p) => p.map((v, k) => v * 1000 + spec.gripOriginMm[k]);
+  try {
+    // Carried, so that a model its caller has yet to finish is neither looked through nor finished here.
+    carry(() => {
+      const gun = buildM16A2({ spec });
+      laid.push(...sights.map(gun.facesOf));
+      finish({ height: -0.01, reach: 0.02, floor: false });
+    }, STATIC);
+    const own = laid.map((faces) => new Set(faces.flatMap((points) => points.slice(2).map((p, k) => [points[0], points[k + 1], p].join()))));
+    for (let i = from; i < vertices.length; i += 42) {
+      const triangle = [0, 14, 28].map((corner) => vertices.slice(i + corner, i + corner + 3)), name = triangle.join();
+      (left[own.findIndex((names) => names.has(name))] ?? walls).push(triangle.map(inMm));
+    }
+  } finally {
+    vertices.length = from;
+  }
 
-  const aperture = parts.rear_aperture, post = parts.front_post;
-  const middle = ([a, b]) => (a + b) / 2;
-  const rear = [middle(aperture.x), middle(aperture.y), middle(aperture.z)], front = [middle(post.x), post.y[1], middle(post.z)];
-  const way = front.map((v, k) => v - rear[k]), long = Math.hypot(...way), dir = way.map((v) => v / long);
-  // Up to the near side of the post's blade, which the line is meant to end on; its broader foot lies lower.
-  const far = eyeReliefMm + long - spec.frontSight.post.r - 0.1;
-  const hits = (off) => {
-    const o = rear.map((v, k) => v - dir[k] * eyeReliefMm + off[k]);
-    return walls.filter(([a, b, c]) => {
-      const e = b.map((v, k) => v - a[k]), g = c.map((v, k) => v - a[k]), p = cross(dir, g), det = e[0] * p[0] + e[1] * p[1] + e[2] * p[2];
-      if (Math.abs(det) < 1e-9) return false;
-      const s = o.map((v, k) => v - a[k]), u = (s[0] * p[0] + s[1] * p[1] + s[2] * p[2]) / det, q = cross(s, e);
-      const v = (dir[0] * q[0] + dir[1] * q[1] + dir[2] * q[2]) / det, t = (g[0] * q[0] + g[1] * q[1] + g[2] * q[2]) / det;
-      return u >= 0 && v >= 0 && u + v <= 1 && t > 0 && t < far;
-    }).length;
+  const span = (points) => [0, 1, 2].map((k) => [Math.min(...points.map((p) => p[k])), Math.max(...points.map((p) => p[k]))]);
+  const tipOf = (points) => { const top = Math.max(...points.map((p) => p[1])); return points.filter((p) => p[1] > top - 0.01); };
+  const [rear, front] = [(points) => points, tipOf].map((aimedAt, i) => {
+    const was = aimedAt(laid[i].flat().map(inMm)), is = aimedAt(left[i].flat());
+    // Each corner once: however many faces meet there, the middle of a ring of any number of sides is its axis.
+    const at = mean([...new Map(was.map((p) => [p.map((v) => Math.round(v * 1000)).join(), p])).values()]);
+    const lost = span(was).map(([lo, hi], k) => { const [low, high] = span(is)[k]; return [low - lo, high - hi]; });
+    return { at, halfDepth: (span(was)[2][1] - span(was)[2][0]) / 2, heightMm: at[1] + (lost[1][0] + lost[1][1]) / 2, lostMm: Math.max(...lost.flat().map(Math.abs)) };
+  });
+  const dir = unit(sub(front.at, rear.at)), eye = sub(rear.at, scale(dir, eyeReliefMm)), end = add(front.at, scale(dir, front.halfDepth));
+  const [apart, rim] = [walls, left[0]].map((triangles) => triangles.map((triangle) => segmentToTriangle(eye, end, triangle)));
+  const within = (distances, mm) => distances.filter((d) => !(d > mm)).length;
+  const found = {
+    sightRadiusMm: front.at[2] - rear.at[2], rearHeightMm: rear.heightMm, frontHeightMm: front.heightMm, heightDeltaMm: front.heightMm - rear.heightMm,
+    lostMm: Math.max(rear.lostMm, front.lostMm), rayHits: within([...apart, ...rim], 1e-6), corridorHits: within(apart, corridorMm),
+    clearanceMm: Math.min(...apart), apertureMm: Math.min(...rim),
+    apertureTriangles: left[0].length, postTriangles: left[1].length, walls: walls.length,
   };
-  const about = Array.from({ length: rays }, (_, i) => { const a = 2 * Math.PI * i / rays; return [Math.cos(a) * corridorMm, Math.sin(a) * corridorMm, 0]; });
-  return {
-    sightRadiusMm: front[2] - rear[2], rearHeightMm: rear[1], frontHeightMm: front[1], heightDeltaMm: front[1] - rear[1],
-    rayHits: hits([0, 0, 0]), corridorHits: about.reduce((sum, off) => sum + hits(off), 0), corridorRays: rays, walls: walls.length,
-  };
+  return { ...found, ok: Math.abs(found.heightDeltaMm) < 0.005 && found.lostMm < 0.005 && found.rayHits === 0 && found.corridorHits === 0 };
 }
 
 // --- In the hands. ---

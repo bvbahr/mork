@@ -6,7 +6,7 @@
 // Every primitive builds a watertight closed manifold, verifies positive outward CCW signed volume
 // and edge-manifoldness in mm before transforming to metres and emitting thin:false facets.
 import {
-  STATIC, linear, sub, add, scale, dot, cross, unit, mean, blend, facing, facet, turned,
+  SLIVER, STATIC, linear, sub, add, scale, dot, cross, unit, mean, blend, facing, facet, turned,
 } from './modelling.mjs';
 
 const DEG = Math.PI / 180;
@@ -139,8 +139,40 @@ function signedVolume6(faces) {
   return vol6;
 }
 
-/** Audits edge-manifoldness of a closed polyhedron: every undirected edge must have exactly 1 fwd and 1 rev half-edge. */
-function auditManifold(faces) {
+/** How far apart the lines from `p` to `q` and from `r` to `s` are at their nearest; `p` and `q` may be one point. */
+function segmentsApart(p, q, r, s) {
+  const u = sub(q, p), v = sub(s, r), w = sub(p, r);
+  const [a, b, c, d, e] = [dot(u, u), dot(u, v), dot(v, v), dot(u, w), dot(v, w)], skew = a * c - b * b;
+  const first = skew > 1e-12 * a * c ? clamp((b * e - c * d) / skew, 0, 1) : 0;
+  const on = clamp((b * first + e) / c, 0, 1), back = a > 0 ? clamp((b * on - d) / a, 0, 1) : 0;
+  return Math.hypot(...sub(add(w, scale(u, back)), scale(v, on)));
+}
+
+/** How near the line from `from` to `to` comes to the triangle `tri`: 0 where the two meet. */
+export function segmentToTriangle(from, to, tri) {
+  const n = facing(tri), long = Math.hypot(...n), edges = tri.map((p, k) => [p, tri[(k + 1) % 3]]);
+  const over = (p) => edges.every(([a, b]) => dot(cross(sub(b, a), sub(p, a)), n) >= 0);
+  const [up, down] = [from, to].map((p) => dot(sub(p, tri[0]), n) / long);
+  if (up * down < 0 && over(blend(from, to, up / (up - down)))) return 0;
+  // Else it is nearest at one of its ends or at an edge.
+  return Math.min(...(over(from) ? [Math.abs(up)] : []), ...(over(to) ? [Math.abs(down)] : []), ...edges.map(([a, b]) => segmentsApart(from, to, a, b)));
+}
+
+/** The edges round what `finish` will draw of a face, which it fans from the first point: a triangle whose `facing` is
+    under `sliver`, as of three points in a line, is left out there, and its points with it, so that a neighbour no
+    longer meets them. */
+function drawnOutline(points, sliver) {
+  const drawn = (k) => k > 0 && k + 1 < points.length && Math.hypot(...facing([points[0], points[k], points[k + 1]])) >= sliver;
+  return points.flatMap((p, k) => {
+    if (k === 0) return [];
+    const edges = drawn(k) ? [[p, points[k + 1]]] : [];
+    if (drawn(k) !== drawn(k - 1)) edges.push(drawn(k) ? [points[0], p] : [p, points[0]]);
+    return edges;
+  });
+}
+
+/** Audits edge-manifoldness of a closed polyhedron as drawn: every undirected edge must have exactly 1 fwd and 1 rev half-edge. */
+function auditManifold(faces, sliver) {
   const key = (p) => `${Math.round(p[0] * 100)},${Math.round(p[1] * 100)},${Math.round(p[2] * 100)}`;
   const edges = new Map();
   const addEdge = (a, b) => {
@@ -153,9 +185,7 @@ function auditManifold(faces) {
     if (forward) rec.fwd++;
     else rec.rev++;
   };
-  for (const { points } of faces) {
-    for (let i = 0; i < points.length; i++) addEdge(points[i], points[(i + 1) % points.length]);
-  }
+  for (const { points } of faces) for (const [a, b] of drawnOutline(points, sliver)) addEdge(a, b);
   let boundaryEdges = 0, nonManifoldEdges = 0;
   for (const { fwd, rev } of edges.values()) {
     const total = fwd + rev;
@@ -191,6 +221,14 @@ function splitQuad([a, b, c, d], refCenter) {
   return dAC <= dBD ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]];
 }
 
+/** The faces between two lines of points side by side, `a` along it and `b` back. A line of several points is kept
+    whole, with the fan from the other: one face, and so one shade, wherever either line is a single edge. */
+function strip(a, b) {
+  if (b.length === 2) return [[b[0], ...a, b[1]]];
+  if (a.length === 2) return [[...a, ...[...b].reverse()]];
+  return [[a[0], a[1], b[1], b[0]], ...strip(a.slice(1), b.slice(1))];
+}
+
 /** Triangles over the flat region of `loops`, lists of indices into `at` (the outline counter-clockwise, then its
     holes clockwise): ears cut fattest first, then edges flipped until no sliver can be bettered, so that a face
     is lit as evenly as its shape allows. */
@@ -213,7 +251,8 @@ function triangulate(at, loops) {
     line.forEach((b, i) => {
       const a = line.at(i - 1), c = line[(i + 1) % line.length];
       if (side(a, b, c) <= 1e-9 || thin(a, b, c) <= most) return;
-      if (line.some((p) => ![a, b, c].includes(p) && side(a, b, p) >= 0 && side(b, c, p) >= 0 && side(c, a, p) >= 0)) return;
+      // A point on the cut itself is in the way too, or it would be left with nothing but points in line with it.
+      if (line.some((p) => ![a, b, c].includes(p) && side(a, b, p) >= -1e-9 && side(b, c, p) >= -1e-9 && side(c, a, p) >= -1e-9)) return;
       best = i; most = thin(a, b, c);
     });
     if (best < 0) throw new Error('gunsmith: an outline crosses itself');
@@ -238,6 +277,47 @@ function triangulate(at, loops) {
   return found;
 }
 
+/** The faces that close a flat `ring`, wound as it is: one if every corner turns outward, else triangles, as a fan
+    from its first point would miss a point in line with that one. */
+function lidOf(ring) {
+  const n = ring.length, normal = unit(facing(ring)), side = unit(sub(ring[1], ring[0])), up = cross(normal, side);
+  const flat = ring.map((p) => [dot(sub(p, ring[0]), side), dot(sub(p, ring[0]), up)]);
+  const turn = (k) => { const [a, b, c] = [flat.at(k - 1), flat[k], flat[(k + 1) % n]]; return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]); };
+  const whole = flat.every((_, k) => turn(k) > 1e-6) && ring.every((p) => Math.abs(dot(sub(p, ring[0]), normal)) < 0.02);
+  const all = ring.map((_, k) => k);
+  return (whole ? [all] : triangulate(flat, [all])).map((part) => part.map((k) => ring[k]));
+}
+
+/** `loop`, a simple outline of [z, y] with its solid on the left, each edge moved `by` into the solid. */
+function mitred(loop, by) {
+  const inward = loop.map(([z, y], i) => {
+    const [z2, y2] = loop[(i + 1) % loop.length], long = Math.hypot(z2 - z, y2 - y);
+    return [(y - y2) / long, (z2 - z) / long];
+  });
+  return loop.map(([z, y], i) => {
+    const a = inward.at(i - 1), c = inward[i], k = by / Math.max(1 + a[0] * c[0] + a[1] * c[1], 0.5);
+    return [z + (a[0] + c[0]) * k, y + (a[1] + c[1]) * k];
+  });
+}
+
+/** The widest bevel up to `by` that leaves every edge of `loop`, and every gap between two, a quarter of its size:
+    a wider one would turn a short edge about or carry one wall through another. */
+function bevelFor(loop, by) {
+  const n = loop.length, edgesOf = (points) => points.map((p, i) => [p, points[(i + 1) % n]].map(([z, y]) => [z, y, 0]));
+  const before = edgesOf(loop);
+  const fits = (bevel) => {
+    const after = edgesOf(mitred(loop, bevel));
+    return after.every(([a, b], i) => {
+      const was = sub(before[i][1], before[i][0]);
+      return dot(sub(b, a), was) >= 0.25 * dot(was, was)
+        && after.every(([c, d], j) => j <= i + 1 || (j + 1) % n === i || segmentsApart(a, b, c, d) >= 0.25 * segmentsApart(...before[i], ...before[j]));
+    });
+  };
+  let bevel = by;
+  while (bevel > 0.01 && !fits(bevel)) bevel *= 0.8;
+  return bevel > 0.01 ? bevel : 0;
+}
+
 // --- Gunsmith Datum Builder ---
 
 /** Creates a blueprint-driven firearm builder in gunsmith mm. */
@@ -248,7 +328,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     (p[2] - gripOriginMm[2]) * 0.001 * gunScale,
   ];
 
-  const parts = new Map();
+  const parts = new Map(), laid = new Map();
   const overall = {
     min: [Infinity, Infinity, Infinity],
     max: [-Infinity, -Infinity, -Infinity],
@@ -321,7 +401,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       for (const f of faces) f.points = [...f.points].reverse();
     }
 
-    const manifold = auditManifold(faces);
+    const manifold = auditManifold(faces, SLIVER / (0.001 * gunScale) ** 2);
     if (!allowOpen) {
       overall.boundaryEdges += manifold.boundaryEdges;
       overall.nonManifoldEdges += manifold.nonManifoldEdges;
@@ -346,6 +426,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     }
     entry.solids++;
 
+    if (!laid.has(partName)) laid.set(partName, []);
     for (const f of faces) {
       const ptsMm = f.points;
       const nRaw = facing(ptsMm);
@@ -357,6 +438,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       const colour = typeof mat === 'function' ? mat({ atMm, n, role: f.role ?? 'body', meta: f.meta ?? {} }) : mat;
       const ptsM = ptsMm.map(mmToM);
       facet(ptsM, bone, colour, layer, false);
+      laid.get(partName).push(ptsM);
       recordPart(partName, ptsMm, ptsMm.length - 2);
     }
   }
@@ -1068,19 +1150,28 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     emitSolid(faces, mat, { partName, refCenter: xf([cx, cy, cz]) });
   }
 
-  /** Extrudes a 2D [z, y] convex or simple profile along X from x0 to x1 (for wedges, sights, levers). */
+  /** Extrudes any simple 2D [z, y] profile along X from x0 to x1 (for wedges, sights, levers). The bevel of a hollow
+      one is mitred, and so no wider than its shortest edge and narrowest gap leave room for. */
   function prismX(outlineZY, x0, x1, mat, { bevel = 0, partName = currentPart } = {}) {
     // Ensure CCW order in (z, y) so outward normals are clean.
     const area2 = outlineZY.reduce((s, [z, y], i) => {
       const [z2, y2] = outlineZY[(i + 1) % outlineZY.length];
       return s + z * y2 - z2 * y;
     }, 0);
-    const pts = area2 >= 0 ? outlineZY : [...outlineZY].reverse();
+    const pts = (area2 >= 0 ? outlineZY : [...outlineZY].reverse()).filter(([z, y], i, all) => Math.hypot(z - all.at(i - 1)[0], y - all.at(i - 1)[1]) > 1e-6);
     const n = pts.length;
     const lo = Math.min(x0, x1), hi = Math.max(x0, x1);
     const midZ = pts.reduce((s, p) => s + p[0], 0) / n;
     const midY = pts.reduce((s, p) => s + p[1], 0) / n;
     const b = bevel > 0 ? Math.min(bevel, (hi - lo) * 0.35) : 0;
+    const turnAt = (loop, i) => { const [[az, ay], [bz, by], [cz, cy]] = [loop.at(i - 1), loop[i], loop[(i + 1) % loop.length]]; return (bz - az) * (cy - by) - (by - ay) * (cz - bz); };
+    if (pts.some((_, i) => turnAt(pts, i) < -1e-6)) {
+      // The middle of a hollow profile does not see all of it, as the fan and the bevel below need it to. A point in
+      // line with its neighbours is no corner, and would only narrow the bevel.
+      const corners = pts.filter((_, i) => Math.abs(turnAt(pts, i)) > 1e-6);
+      plateX(corners, mat, { x: 0.5 * (lo + hi), halfWidth: 0.5 * (hi - lo), bevel: bevelFor(corners, b), partName });
+      return;
+    }
     const inset = (p) => {
       const dz = p[0] - midZ, dy = p[1] - midY;
       const len = Math.hypot(dz, dy) || 1;
@@ -1126,27 +1217,22 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     const ids = [], faces = [], capLoops = [];
     for (const [li, loop] of loops.entries()) {
       const n = loop.length, bevel = li === 0 ? rimBevel : holeBevel;
-      const inward = loop.map((p, i) => {
-        const q = loop[(i + 1) % n], len = Math.hypot(q.z - p.z, q.y - p.y);
-        return [(p.y - q.y) / len, (q.z - p.z) / len];
-      });
+      const small = mitred(loop.map(({ z, y }) => [z, y]), bevel);
       const verts = loop.map((p, i) => {
-        const a = inward.at(i - 1), c = inward[i], k = bevel / Math.max(1 + a[0] * c[0] + a[1] * c[1], 0.5);
-        const w = p.w ?? halfWidth, rim = w - bevel;
+        const w = p.w ?? halfWidth, rim = w - bevel, [z, y] = small[i];
         const at = (dx, y = p.y) => [x + dx, y, p.z];
         const t = Math.min(channelHalf, rim);
         const cut = p.floor !== undefined ? [at(-rim), at(-t), at(-t, p.floor), at(t, p.floor), at(t), at(rim)]
           : p.sill ? [at(-rim), at(-t), at(-t), at(t), at(t), at(rim)]
             : [at(-rim), at(-rim), at(-rim), at(rim), at(rim), at(rim)];
-        const small = [p.y + (a[1] + c[1]) * k, p.z + (a[0] + c[0]) * k];
-        return { cut, line: p.sill ? [at(-rim), at(-t), at(t), at(rim)] : [at(-rim), at(rim)], channel: p.floor !== undefined, lo: [x - w, ...small], hi: [x + w, ...small] };
+        return { cut, line: p.sill ? [at(-rim), at(-t), at(t), at(rim)] : [at(-rim), at(rim)], channel: p.floor !== undefined, lo: [x - w, y, z], hi: [x + w, y, z] };
       });
       for (let i = 0; i < n; i++) {
         const p = verts[i], q = verts[(i + 1) % n];
         if (p.channel || q.channel) {
           for (let j = 0; j < 5; j++) faces.push({ points: [p.cut[j], p.cut[j + 1], q.cut[j + 1], q.cut[j]], mat });
         } else {
-          faces.push({ points: [...p.line, ...[...q.line].reverse()], mat });
+          for (const points of strip(p.line, q.line)) faces.push({ points, mat });
         }
         if (bevel > 0) {
           faces.push({ points: [p.lo, p.line[0], q.line[0], q.lo], role: 'bevel', mat });
@@ -1180,15 +1266,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     }
     if (!closed) {
       for (const [ring, first] of [[rings[0], true], [rings.at(-1), false]]) {
-        const normal = unit(facing(ring)), side = unit(sub(ring[1], ring[0])), up = cross(normal, side);
-        const flat = ring.map((p) => [dot(sub(p, ring[0]), side), dot(sub(p, ring[0]), up)]);
-        const turn = (k) => { const [a, b, c] = [flat.at(k - 1), flat[k], flat[(k + 1) % n]]; return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]); };
-        const whole = flat.every((_, k) => turn(k) > 1e-6) && ring.every((p) => Math.abs(dot(sub(p, ring[0]), normal)) < 0.02);
-        const parts = whole ? [ring.map((_, k) => k)] : triangulate(flat, [ring.map((_, k) => k)]);
-        for (const part of parts) {
-          const points = part.map((k) => ring[k]);
-          faces.push({ points: first ? points.reverse() : points, role: 'end', mat: capMat, atMm: mean(ring) });
-        }
+        for (const points of lidOf(ring)) faces.push({ points: first ? points.reverse() : points, role: 'end', mat: capMat, atMm: mean(ring) });
       }
     }
     if (signedVolume6(faces) < 0) for (const f of faces) f.points.reverse();
@@ -1225,42 +1303,45 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
 
   /** A tube of `outer` rings, each of as many [x, y, z], its cell (i, k) the wall from ring i to i + 1 and point k
       to k + 1. `pocket(i, k)` sinks a cell so far toward the axis at `axisY`. With `inner` rings, which run beside
-      the last of the outer ones, the front is open and `open(i, k)` cuts a cell right through to the bore. */
+      the last of the outer ones, the front is open and `open(i, k)` cuts a cell right through to the bore. Cells
+      side by side cut as deep make one recess; two that meet at a corner alone would pinch the solid there. */
   function celledTube(outer, mat, {
     inner = [], open = () => false, pocket = () => 0, roleOf = () => 'body', cutMat = mat, boreMat = darkCavity(), frontRole = 'end', axisY = 0, partName = currentPart,
   } = {}) {
-    const n = outer[0].length, from = outer.length - inner.length, faces = [];
-    const walls = (top, low, wallMat) => top.forEach((p, j) => {
-      const next = (j + 1) % top.length;
-      faces.push({ points: [p, top[next], low[next], low[j]], mat: wallMat });
-    });
-    const cellOf = (rings, i, k) => [rings[i][k], rings[i][(k + 1) % n], rings[i + 1][(k + 1) % n], rings[i + 1][k]];
-    for (let i = 0; i + 1 < outer.length; i++) {
+    const n = outer[0].length, last = outer.length - 1, from = outer.length - inner.length, faces = [];
+    // How deep a cell is cut, Infinity right through: so is all that lies before an open front.
+    const depth = (i, k) => {
+      if (i < 0 || i >= last) return i < 0 || inner.length === 0 ? 0 : Infinity;
+      return i >= from && open(i, (k + n) % n) ? Infinity : pocket(i, (k + n) % n);
+    };
+    const at = (i, k, deep) => {
+      if (deep === Infinity) return inner[i - from][k % n];
+      const p = outer[i][k % n];
+      return deep > 0 ? add(p, scale(unit([-p[0], axisY - p[1], 0]), deep)) : p;
+    };
+    // A corner at every depth that its four cells have between two, so that walls of unlike height meet edge to edge.
+    const rail = (i, k, top, low) => [...new Set([top, low, depth(i - 1, k - 1), depth(i - 1, k), depth(i, k - 1), depth(i, k)])]
+      .filter((d) => d >= top && d <= low).sort((a, b) => a - b).map((d) => at(i, k, d));
+    for (let i = 0; i <= last; i++) {
       for (let k = 0; k < n; k++) {
-        const cell = cellOf(outer, i, k), deep = pocket(i, k);
-        if (i >= from && inner.length > 0) {
-          const bore = cellOf(inner, i - from, k);
-          if (open(i, k)) { walls(cell, bore, cutMat); continue; }
-          faces.push({ points: bore.reverse(), role: 'cavity', mat: boreMat });
+        const deep = depth(i, k), front = i === last;
+        const corners = [[i, k], [i, k + 1], [i + 1, k + 1], [i + 1, k]];
+        if (!front && deep < Infinity) {
+          faces.push({ points: corners.map(([a, b]) => at(a, b, deep)), ...(deep > 0 ? { role: 'cavity', mat: boreMat } : { role: roleOf(i, k), mat }) });
+          if (i >= from) faces.push({ points: corners.map(([a, b]) => at(a, b, Infinity)).reverse(), role: 'cavity', mat: boreMat });
         }
-        if (deep > 0) {
-          const middle = mean(cell), way = unit([-middle[0], axisY - middle[1], 0]);
-          const low = cell.map((p) => add(p, scale(way, deep)));
-          walls(cell, low, cutMat);
-          faces.push({ points: low, role: 'cavity', mat: boreMat });
-        } else faces.push({ points: cell, role: roleOf(i, k), mat });
+        // The deeper of two cells has the wall between them.
+        [[i - 1, k], [i, k + 1], [i + 1, k], [i, k - 1]].forEach(([a, b], side) => {
+          const top = depth(a, b);
+          if (top >= deep) return;
+          const [p, q] = [corners[side], corners[(side + 1) % 4]];
+          for (const points of strip(rail(...q, top, deep), rail(...p, top, deep))) faces.push({ points, ...(front ? { role: frontRole, mat } : { mat: cutMat }) });
+        });
       }
     }
-    const lid = (ring, role, lidMat, flip) => faces.push({ points: flip ? [...ring].reverse() : ring, role, mat: lidMat });
-    lid(outer[0], 'end', mat, true);
-    if (inner.length === 0) lid(outer.at(-1), 'end', mat, false);
-    else {
-      lid(inner[0], 'cavity', boreMat, false);
-      for (let k = 0; k < n; k++) {
-        const next = (k + 1) % n;
-        faces.push({ points: [outer.at(-1)[k], outer.at(-1)[next], inner.at(-1)[next], inner.at(-1)[k]], role: frontRole, mat });
-      }
-    }
+    for (const points of lidOf(outer[0])) faces.push({ points: points.reverse(), role: 'end', mat, atMm: mean(outer[0]) });
+    const [far, paint] = inner.length === 0 ? [outer.at(-1), { role: 'end', mat }] : [inner[0], { role: 'cavity', mat: boreMat }];
+    for (const points of lidOf(far)) faces.push({ points, ...paint, atMm: mean(far) });
     emitSolid(faces, mat, { partName, refCenter: mean(outer.flat()) });
   }
 
@@ -1338,6 +1419,8 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     celledTube,
     sphere,
     stats,
+    /** The faces of a part, each its points in metres: what tells it apart among the triangles `finish` leaves. */
+    facesOf: (partName) => laid.get(partName) ?? [],
     mmToM,
   };
 }
