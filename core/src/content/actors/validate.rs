@@ -1,12 +1,13 @@
 use super::{
-    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DOOR_AGAIN_M, MAX_DOOR_REACH_M,
-    MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT,
-    MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_DOOR_AGAIN_M, MIN_SEPARATION_M,
-    MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent, SpacingContent, WANDER_ARRIVAL_M,
-    WanderContent,
+    ActorsContent, BashContent, HearingContent, HuntContent, KindContent, KindModel, MAX_BASH_INTERVAL_S,
+    MAX_DOOR_AGAIN_M, MAX_DOOR_REACH_M, MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M,
+    MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M,
+    MIN_DOOR_AGAIN_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent,
+    SpacingContent, WANDER_ARRIVAL_M, WanderContent,
 };
 use crate::content::{
-    AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
+    AssetsContent, Content, MAX_TOUGHNESS, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name,
+    within,
 };
 use crate::movement::duration_ticks;
 use crate::world::light::MAX_LIGHT;
@@ -198,6 +199,24 @@ impl WanderContent {
     }
 }
 
+impl BashContent {
+    pub fn validate(&self) -> Result<(), String> {
+        within("strength", self.strength, MAX_TOUGHNESS)?;
+        if !(self.interval_s > 0.0 && self.interval_s <= MAX_BASH_INTERVAL_S) {
+            return Err(format!("interval_s {} is outside (0, {MAX_BASH_INTERVAL_S}]", self.interval_s));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)] // tick_hz <= MAX_TICK_HZ (1000) is exact in f32
+    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+        if self.interval_s * (tick_hz as f32) < 1.0 {
+            return Err(format!("bash.interval_s {} is below one tick at {tick_hz} Hz", self.interval_s));
+        }
+        Ok(())
+    }
+}
+
 impl KindContent {
     pub fn validate(&self) -> Result<(), String> {
         self.habitus.validate()?;
@@ -229,6 +248,12 @@ impl KindContent {
             }
             hearing.validate().map_err(|why| format!("hearing.{why}"))?;
         }
+        if let Some(bash) = &self.bash {
+            if self.hunt.is_none() {
+                return Err("bash requires hunt".to_owned());
+            }
+            bash.validate().map_err(|why| format!("bash.{why}"))?;
+        }
         if let Some(noise) = &self.noise {
             noise.validate().map_err(|why| format!("noise.{why}"))?;
         }
@@ -255,6 +280,9 @@ impl ActorsContent {
                 wander
                     .validate_against_tick(&kind.habitus, tick_hz)
                     .map_err(|why| format!("actor kind {key}: {why}"))?;
+            }
+            if let Some(bash) = &kind.bash {
+                bash.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             }
             Ok(())
         })

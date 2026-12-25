@@ -108,6 +108,13 @@ pub struct EditCounts {
     pub changed: u32,
 }
 
+/// What one tick's mobs did to blocks: the hits they dealt, and the blocks those hits made air of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BashCounts {
+    pub hits: u32,
+    pub breaks: u32,
+}
+
 /// One tick's figures.
 #[derive(Clone, Copy, Debug)]
 pub struct TickStages {
@@ -125,6 +132,9 @@ pub struct TickStages {
     /// The clients the tick told of their actors.
     pub told: u32,
     pub edits: EditCounts,
+    pub bashes: BashCounts,
+    /// The edited chunks the world's store held at the tick's end.
+    pub edited_chunks: u32,
     /// The mobs of the tick by where each stood.
     pub states: MobStates,
 }
@@ -252,6 +262,7 @@ pub(crate) struct Laps {
     pub(crate) cpu: [Duration; Stage::COUNT],
     pub(crate) routes: RouteAges,
     pub(crate) edits: EditCounts,
+    pub(crate) bashes: BashCounts,
     pub(crate) told: u32,
 }
 
@@ -320,6 +331,8 @@ mod tests {
             lit: 0,
             told: 0,
             edits: EditCounts::default(),
+            bashes: BashCounts::default(),
+            edited_chunks: 0,
             states: MobStates::default(),
         }
     }

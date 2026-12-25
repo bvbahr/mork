@@ -2,7 +2,7 @@ use super::*;
 use crate::content::AssetsContent;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
-use crate::content::{Local, ServerContent, SharedContent};
+use crate::content::{Local, MAX_TOUGHNESS, ServerContent, SharedContent};
 use crate::world::light::MAX_LIGHT;
 
 /// A habitus that fits every bound, `walk_speed` aside.
@@ -723,6 +723,95 @@ fn wander_bounds_and_player_prohibition_are_validated() {
         },
     });
     assert!(parse_alone::<ActorsContent>(&wandering_player.to_string()).is_err_and(|why| why.contains("player kind")));
+}
+
+#[test]
+fn bash_requires_hunt_and_each_of_its_values_is_stated_and_bounded() {
+    let kind = |bash: serde_json::Value, hunting: bool| {
+        let mut mob = serde_json::json!({
+            "model": "p/m",
+            "habitus": habitus(3.0),
+            "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+            "bash": bash,
+        });
+        if hunting {
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 });
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": { "model": "p/m", "habitus": habitus(5.0) }, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine = serde_json::json!({ "strength": 10, "interval_s": 1.0 });
+    assert!(kind(fine.clone(), true).is_ok_and(|actors| actors.bashes() && actors.hunt_table().bashes()));
+    assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("bash requires hunt")));
+    for name in ["strength", "interval_s"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(name);
+        assert!(kind(missing, true).is_err_and(|why| why.contains(name)), "{name} stated");
+    }
+    let changed = |name: &str, value: serde_json::Value| {
+        let mut changed = fine.clone();
+        changed[name] = value;
+        kind(changed, true)
+    };
+    for (name, value) in [
+        ("strength", serde_json::json!(0)),
+        ("strength", serde_json::json!(MAX_TOUGHNESS + 1)),
+        ("interval_s", serde_json::json!(0.0)),
+        ("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+    ] {
+        assert!(changed(name, value.clone()).is_err_and(|why| why.contains(name)), "{name} {value}");
+    }
+    assert!(changed("strength", serde_json::json!(MAX_TOUGHNESS)).is_ok());
+    assert!(changed("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S)).is_ok());
+    assert!(changed("reach", serde_json::json!(1.0)).is_err(), "an entry states only what a hit reads");
+    let short = changed("interval_s", serde_json::json!(0.01)).expect("positive");
+    assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("bash.interval_s")));
+    assert_eq!(short.validate_against_tick(100), Ok(()));
+}
+
+/// A kind that starts to bash is another mechanism, which refuses an old save; how hard it hits is tuning.
+#[test]
+fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
+    use crate::content::{Identified, Structural};
+    use crate::identity::IdentityHasher;
+
+    let identity = |actors: &ActorsContent| {
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let base = base_shared().actors().clone();
+    let with = |bash: Option<BashContent>| {
+        let mut actors = base.clone();
+        actors.kinds.get_mut("mork.bestiary:zombie_1").expect("the base zombie").bash = bash;
+        identity(&actors)
+    };
+    let hard = with(Some(BashContent { strength: 10, interval_s: 1.0 }));
+    assert_ne!(with(None).0, hard.0);
+    for retuned in [BashContent { strength: 11, interval_s: 1.0 }, BashContent { strength: 10, interval_s: 2.0 }] {
+        let retuned = with(Some(retuned));
+        assert_eq!(retuned.0, hard.0);
+        assert_ne!(retuned.1, hard.1);
+    }
+}
+
+/// No wall of the base game holds its zombie for good.
+#[test]
+fn zombie_1_damages_every_block_of_the_base_set() {
+    let set = base_shared();
+    let bash = set.actors().kinds["mork.bestiary:zombie_1"].bash.expect("zombie_1 bashes");
+    for (name, block) in set.blocks().in_id_order() {
+        let toughness = block.block.toughness.unwrap_or_else(|| panic!("{name} has no toughness"));
+        assert!(bash.strength > toughness.threshold, "{name}: threshold {}", toughness.threshold);
+    }
 }
 
 #[test]

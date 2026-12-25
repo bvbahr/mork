@@ -59,6 +59,21 @@ pub struct KindContent {
     /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.
     #[serde(default)]
     pub wander: Option<WanderContent>,
+    /// How the kind hits the block that stops it on its way to what it hunts; requires `hunt`, `None` for a kind
+    /// that leaves blocks alone.
+    #[serde(default)]
+    pub bash: Option<BashContent>,
+}
+
+/// A kind's bashing: what each of its hits takes off a block, and how often it can hit.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BashContent {
+    /// The damage of one hit, which does nothing to a block whose `toughness.threshold` it is not over;
+    /// `1..=MAX_TOUGHNESS`.
+    pub strength: u32,
+    /// The least seconds between one actor's hits, in `(0, MAX_BASH_INTERVAL_S]` and at least one server tick.
+    pub interval_s: f32,
 }
 
 /// A kind's hearing: how far a hearer takes a noise, as a share of the noise's own radius.
@@ -200,7 +215,8 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt, spacing, navigation, hearing, noise, wander } = kind;
+            let KindContent { model: _, habitus: _, sight, hunt, spacing, navigation, hearing, noise, wander, bash } =
+                kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
@@ -209,6 +225,7 @@ impl Structural for ActorsContent {
             into.u32(u32::from(hearing.is_some()));
             into.u32(u32::from(noise.is_some()));
             into.u32(u32::from(wander.is_some()));
+            into.u32(u32::from(bash.is_some()));
         }
     }
 }
@@ -230,6 +247,7 @@ impl Identified for ActorsContent {
                 hearing,
                 noise,
                 wander,
+                bash,
             } = kind;
             into.text(asset_pack);
             into.text(name);
@@ -285,6 +303,10 @@ impl Identified for ActorsContent {
                 into.f32(*pause_min_s);
                 into.f32(*pause_max_s);
                 into.f32(*radius_m);
+            }
+            if let Some(BashContent { strength, interval_s }) = bash {
+                into.u32(*strength);
+                into.f32(*interval_s);
             }
         }
     }

@@ -496,7 +496,6 @@ impl<'a> Pursuers<'a> {
         checks: &mut Checks,
     ) {
         let after = self.crowd.server.stats();
-        let cap = crate::support::laying_desk_requests_per_tick();
         let mut all = EditCounts::default();
         let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| tick.tick > before.last_tick()).collect();
         let edited: Vec<&TickStages> = ticks.iter().copied().filter(|tick| tick.edits.attempted > 0).collect();
@@ -515,15 +514,7 @@ impl<'a> Pursuers<'a> {
                 tick.spin.as_micros(),
             );
         }
-        // Ticks one after another, so that a tick that took none counts as short too.
-        let at_edits = |tick: &TickStages| tick.edits.attempted > 0;
-        let short = match (ticks.iter().position(|tick| at_edits(tick)), ticks.iter().rposition(|tick| at_edits(tick)))
-        {
-            (Some(first), Some(last)) if last > first => {
-                ticks[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
-            }
-            _ => 0,
-        };
+        let short = short_ticks(&ticks);
         for (figure, count) in
             [("edits.attempted", all.attempted), ("edits.applied", all.applied), ("edits.changed", all.changed)]
         {
@@ -551,19 +542,39 @@ impl<'a> Pursuers<'a> {
         }
         // The judged phase alone: the others' figures are reported.
         if asking == Asking::Queued {
-            checks.check(name, all.changed as usize == voxels.len(), || {
-                format!("{} edits changed a voxel of the burst's {}", all.changed, voxels.len())
-            });
-            checks.check(name, short == 0, || format!("the desk was short of work on {short} ticks of its edits"));
-            // A client counts as told though its full outbox dropped what it was told, so none may be dropped.
             let dropped = after.datagrams_dropped - before.datagrams_dropped;
-            checks.check(name, dropped == 0, || format!("{dropped} datagrams dropped at a full outbox"));
-            // By the ticks' own figures, which the sim takes at its tick boundaries, and not by the server's counts,
-            // which are read while a tick runs.
-            let untold = ticks.iter().filter(|tick| tick.told as usize != PLAYERS).count();
-            checks.check(name, untold == 0, || format!("{untold} ticks did not tell all {PLAYERS} clients"));
+            check_queued_burst(name, &ticks, voxels.len(), dropped, checks);
         }
     }
+}
+
+/// The ticks between the first of `ticks` with edits and the last whose desk took fewer than the laying desk's cap.
+fn short_ticks(ticks: &[&TickStages]) -> usize {
+    let cap = crate::support::laying_desk_requests_per_tick();
+    // Ticks one after another, so that a tick that took none counts as short too.
+    let at_edits = |tick: &&TickStages| tick.edits.attempted > 0;
+    match (ticks.iter().position(at_edits), ticks.iter().rposition(at_edits)) {
+        (Some(first), Some(last)) if last > first => {
+            ticks[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
+        }
+        _ => 0,
+    }
+}
+
+/// Checks under `name` that a burst of `volume` voxels queued ahead (`Asking::Queued`) over `ticks` was the work a
+/// judged phase is to carry: each edit changed a voxel, the desk was short of work on no tick of it, none of the
+/// `dropped` datagrams was, and every tick told every player's client.
+pub fn check_queued_burst(name: &str, ticks: &[&TickStages], volume: usize, dropped: u64, checks: &mut Checks) {
+    let changed = ticks.iter().map(|tick| u64::from(tick.edits.changed)).sum::<u64>();
+    checks.check(name, changed == volume as u64, || format!("{changed} edits changed a voxel of the burst's {volume}"));
+    let short = short_ticks(ticks);
+    checks.check(name, short == 0, || format!("the desk was short of work on {short} ticks of its edits"));
+    // A client counts as told though its full outbox dropped what it was told, so none may be dropped.
+    checks.check(name, dropped == 0, || format!("{dropped} datagrams dropped at a full outbox"));
+    // By the ticks' own figures, which the sim takes at its tick boundaries, and not by the server's counts, which
+    // are read while a tick runs.
+    let untold = ticks.iter().filter(|tick| tick.told as usize != PLAYERS).count();
+    checks.check(name, untold == 0, || format!("{untold} ticks did not tell all {PLAYERS} clients"));
 }
 
 /// The server's stage log of `run`, checked under `name` to hold every tick run meanwhile. A tick under way as the

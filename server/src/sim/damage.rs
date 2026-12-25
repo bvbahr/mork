@@ -65,6 +65,11 @@ impl Damage {
         Self { nodes, index: VoxelTable::new(capacity), oldest: NONE, newest: NONE, free: 0, lasts, dropped: 0 }
     }
 
+    /// The bytes a table of `capacity` damaged blocks allocates.
+    pub(crate) const fn bytes(capacity: usize) -> usize {
+        capacity * size_of::<Node>() + VoxelTable::<u32>::bytes(capacity)
+    }
+
     /// Deals a hit of `strength` to the block at `at`, of `toughness`, in `tick`. Ticks never go back.
     pub(crate) fn hit(&mut self, at: VoxelPos, strength: u32, toughness: Option<Toughness>, tick: u64) -> Hit {
         let Some(Toughness { threshold, durability }) = toughness else {
@@ -97,6 +102,23 @@ impl Damage {
             .map(|node| self.nodes[node as usize])
             .filter(|node| !self.worn_off(node.last, tick))
             .map_or(0, |node| node.taken)
+    }
+
+    /// The damage the blocks from `low` to `high`, both among them, have between them in `tick`.
+    pub(crate) fn taken_within(&self, low: VoxelPos, high: VoxelPos, tick: u64) -> u64 {
+        let held = (self.oldest != NONE).then_some(self.oldest);
+        std::iter::successors(held, |&node| {
+            let newer = self.nodes[node as usize].newer;
+            (newer != NONE).then_some(newer)
+        })
+        .map(|node| self.nodes[node as usize])
+        .filter(|node| {
+            let VoxelPos { x, y, z } = node.at;
+            (low.x..=high.x).contains(&x) && (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z)
+        })
+        .filter(|node| !self.worn_off(node.last, tick))
+        .map(|node| u64::from(node.taken))
+        .sum()
     }
 
     /// Forgets the damage at `at`, whose voxel is no longer the block that took it.
@@ -180,6 +202,20 @@ mod tests {
 
     fn at(x: i32) -> VoxelPos {
         VoxelPos { x, y: 2, z: -x }
+    }
+
+    #[test]
+    fn damage_within_a_box_is_what_the_blocks_in_it_took_and_still_have() {
+        let mut damage = Damage::new(4, LASTS);
+        let low_to_high = |damage: &Damage, tick| {
+            damage.taken_within(VoxelPos { x: 1, y: 2, z: -2 }, VoxelPos { x: 2, y: 2, z: -1 }, tick)
+        };
+        assert_eq!(low_to_high(&damage, 0), 0);
+        for (x, tick) in [(1, 0), (2, 10), (3, 10)] {
+            assert_eq!(damage.hit(at(x), 10, WALL, tick), Hit::Damaged);
+        }
+        assert_eq!(low_to_high(&damage, 10), 20, "the third lies outside");
+        assert_eq!(low_to_high(&damage, LASTS), 10, "the first has worn off");
     }
 
     #[test]

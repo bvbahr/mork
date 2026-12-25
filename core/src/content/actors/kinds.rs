@@ -1,5 +1,5 @@
 use super::{
-    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, NavigationContent, NoiseContent,
+    ActorsContent, BashContent, HearingContent, HuntContent, KindContent, KindModel, NavigationContent, NoiseContent,
     SpacingContent, WanderContent,
 };
 use crate::content::MorkHabitus;
@@ -20,6 +20,9 @@ pub const MAX_DROP_LIMIT_M: f32 = 4.0;
 /// The dearest any one part of an edge's cost may be: a bound of the mechanism, which keeps a field's costs
 /// within the integers it adds up in.
 pub const MAX_EDGE_COST: u16 = 1000;
+
+/// The longest any kind may wait between hits: past a minute a hit is no attack.
+pub const MAX_BASH_INTERVAL_S: f32 = 60.0;
 
 /// The farthest apart, in metres, any kind may ask its pursuers to keep: a bound of the mechanism, which keeps the
 /// grid of a pack's positions to a bucket and its neighbours.
@@ -201,9 +204,20 @@ pub struct HuntTable {
     entries: [Option<HuntContent>; MORK_MAX_ACTOR_KINDS],
     spacing: [Option<SpacingContent>; MORK_MAX_ACTOR_KINDS],
     navigation: [Option<NavigationContent>; MORK_MAX_ACTOR_KINDS],
+    bash: [Option<BashContent>; MORK_MAX_ACTOR_KINDS],
 }
 
 impl HuntTable {
+    /// The bashing of the kind numbered `kind`; `None` for a kind that leaves blocks alone, or an unknown one.
+    pub fn bash(&self, kind: u8) -> Option<BashContent> {
+        self.bash.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// Whether any kind bashes.
+    pub fn bashes(&self) -> bool {
+        self.bash.iter().any(Option::is_some)
+    }
+
     /// The hunt configuration of the kind numbered `kind`; `None` for a non-hunting or unknown kind.
     pub fn of(&self, kind: u8) -> Option<HuntContent> {
         self.entries.get(usize::from(kind)).copied().flatten()
@@ -408,16 +422,18 @@ impl ActorsContent {
         SightTable { seen_from_level: self.seen_from_level, entries }
     }
 
-    /// Each hunting kind's hunt configuration, and each spaced kind's spacing and navigating kind's navigation, by
-    /// kind number.
+    /// Each hunting kind's hunt configuration, and each spaced kind's spacing, navigating kind's navigation and
+    /// bashing kind's bashing, by kind number.
     pub fn hunt_table(&self) -> HuntTable {
         let mut entries = [None; MORK_MAX_ACTOR_KINDS];
         let mut spacing = [None; MORK_MAX_ACTOR_KINDS];
         let mut navigation = [None; MORK_MAX_ACTOR_KINDS];
+        let mut bash = [None; MORK_MAX_ACTOR_KINDS];
         for (number, kind) in self.kinds.values().enumerate() {
             (entries[number], spacing[number], navigation[number]) = (kind.hunt, kind.spacing, kind.navigation);
+            bash[number] = kind.bash;
         }
-        HuntTable { entries, spacing, navigation }
+        HuntTable { entries, spacing, navigation, bash }
     }
 
     /// Each hearing kind's hearing by kind number, and the noises of the players' kind.
@@ -432,6 +448,11 @@ impl ActorsContent {
     /// Whether any kind navigates.
     pub fn navigates(&self) -> bool {
         self.kinds.values().any(|kind| kind.navigation.is_some())
+    }
+
+    /// Whether any kind bashes.
+    pub fn bashes(&self) -> bool {
+        self.kinds.values().any(|kind| kind.bash.is_some())
     }
 
     /// Each wandering kind's wander configuration by kind number.

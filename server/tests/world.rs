@@ -1150,6 +1150,7 @@ mod scenario {
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
+    use support::world::besieged::Besieged;
     use support::world::pursuit::{Asking, Pursuers};
 
     use super::*;
@@ -1179,8 +1180,10 @@ mod scenario {
         });
         let alone = std::env::var(ALONE).ok();
         // Its own content, chosen before anything reads it.
-        if alone.as_deref() == Some("routes") {
-            support::hunt_by_routes();
+        match alone.as_deref() {
+            Some("routes") => support::hunt_by_routes(),
+            Some("b256") => support::choose_content("besieged"),
+            _ => {}
         }
         report_block();
         if let Some(alone) = alone {
@@ -1325,8 +1328,8 @@ mod scenario {
     }
 
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// or `r256` for the data limit's worlds; or `routes`, which only such a run takes. Such a run is no
-    /// measurement of the scenario.
+    /// or `r256` for the data limit's worlds; or `routes` or `b256`, which only such a run takes, each on content of
+    /// its own, which a process has one of. Such a run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1335,6 +1338,7 @@ mod scenario {
             "p256" => phase("p256", || pursuit(&mut checks)),
             "r256" => data_limit(&mut checks),
             "routes" => routes(&mut checks),
+            "b256" => besieged(&mut checks),
             other => panic!("{ALONE} names no group of phases: {other}"),
         }
         checks.print();
@@ -1355,6 +1359,22 @@ mod scenario {
             full.refill(holes.expect("the burst ran"));
         }
         full.leave();
+    }
+
+    /// B256, bashing's tick (`support::world::besieged`), on a server of its own: `b256.siege`, judged as every
+    /// phase of the tick is, and by each of its fifths.
+    fn besieged(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut siege = phase("b256.raise", || Besieged::raise(&server));
+        let volume = usize::try_from(roof::ROOF_EDGE * roof::ROOF_EDGE).expect("the roof's volume");
+        let name = "b256.siege";
+        // One recording over all that is reported, so that no tick of it is in none.
+        let log = world::pursuit::recorded(&server, name, checks, || {
+            measured(&server, name, || siege.besiege(volume, world::MEASURED.hunt));
+        });
+        siege.report(&log, volume, checks);
+        drop(siege);
+        server.stop();
     }
 
     /// P256, the horde milestone's pursuit (`support::world::pursuit`), on a server of its own: `p256.burst`, the

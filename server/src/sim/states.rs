@@ -1,6 +1,6 @@
-//! Where each mob stands on a tick (slice/tiers, DESIGN-straight section 5), counted and nothing more: no mob acts on
-//! its state. An obstruction is read from the held blocks on the tick that asks, and the line it is looked for on runs
-//! to the remembered place, so that a hunter knows no more than it saw.
+//! Where each mob stands on a tick (slice/tiers, DESIGN-straight section 5), counted and read by `bashing` (`Blocked`).
+//! An obstruction is read from the held blocks on the tick that asks, and the line it is looked for on runs to the
+//! remembered place, so that a hunter knows no more than it saw.
 
 use std::cell::RefCell;
 
@@ -126,13 +126,18 @@ fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState 
 }
 
 /// Whether the hunter is within reach of the remembered place of a player in sight.
-fn at_reach(stepped: &Stepped<'_>) -> bool {
+pub(super) fn at_reach(stepped: &Stepped<'_>) -> bool {
     let [dx, dy, dz] = stepped.after.position.to(&stepped.place);
     stepped.in_sight && dx * dx + dy * dy + dz * dz <= stepped.habitus.reach * stepped.habitus.reach
 }
 
 /// The first solid block on the line from the middle of the body in `state` to the same height over `place`.
-fn in_line(habitus: &MorkHabitus, state: &ActorState, place: &MorkPosition, ground: &Residency) -> Option<VoxelPos> {
+pub(super) fn in_line(
+    habitus: &MorkHabitus,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &Residency,
+) -> Option<VoxelPos> {
     #[allow(clippy::cast_precision_loss)] // a few voxels to a metre
     let per_metre = VOXELS_PER_METRE as f32;
     let [x, y, z] = state.position.offset;
@@ -151,22 +156,23 @@ fn in_line(habitus: &MorkHabitus, state: &ActorState, place: &MorkPosition, grou
     first
 }
 
-/// Where the body would be a voxel on along each axis the step was stopped on: one where the speed it tried goes
-/// along its wish and it ended the tick with none. A body that slows from, or still moves at, a speed against its
-/// wish has not been stopped on the way it wishes to go.
-fn stopped_towards(stepped: &Stepped<'_>) -> impl Iterator<Item = MorkPosition> {
+/// Each axis the step was stopped on, and where the body would be a voxel on along it: one where the speed it tried
+/// goes along its wish and it ended the tick with none. A body that slows from, or still moves at, a speed against
+/// its wish has not been stopped on the way it wishes to go.
+pub(super) fn stopped_towards(stepped: &Stepped<'_>) -> impl Iterator<Item = (usize, MorkPosition)> {
     let Stepped { tried, after, intent, .. } = *stepped;
     let [wish_x, wish_z] = wish_direction(intent);
     [(0, wish_x), (2, wish_z)].into_iter().filter_map(move |(axis, wish)| {
         let mut by = [0.0; 3];
         by[axis] = VOXEL_METRES.copysign(wish);
-        (tried[axis] * wish > 0.0 && after.velocity[axis] == 0.0).then(|| after.position.moved(by)).flatten()
+        let halted = tried[axis] * wish > 0.0 && after.velocity[axis] == 0.0;
+        halted.then(|| after.position.moved(by)).flatten().map(|there| (axis, there))
     })
 }
 
 /// Whether the body would enter a solid block within a voxel along an axis the step was stopped on.
 fn ahead(stepped: &Stepped<'_>, ground: &Residency) -> bool {
-    stopped_towards(stepped).any(|there| overlaps_solid(stepped.habitus, &there, ground))
+    stopped_towards(stepped).any(|(_, there)| overlaps_solid(stepped.habitus, &there, ground))
 }
 
 /// The ground, telling `each` of the solid blocks asked about and answering that there is none, so that a probe
@@ -174,6 +180,11 @@ fn ahead(stepped: &Stepped<'_>, ground: &Residency) -> bool {
 struct Noting<'a, F> {
     ground: &'a Residency,
     each: RefCell<F>,
+}
+
+/// Calls `each` with the solid blocks the body of `habitus` overlaps at `there`, a block perhaps more than once.
+pub(super) fn solids_in(habitus: &MorkHabitus, there: &MorkPosition, ground: &Residency, each: impl FnMut(VoxelPos)) {
+    overlaps_solid(habitus, there, &Noting { ground, each: RefCell::new(each) });
 }
 
 impl<F: FnMut(VoxelPos)> Solids for Noting<'_, F> {
@@ -187,17 +198,16 @@ impl<F: FnMut(VoxelPos)> Solids for Noting<'_, F> {
 }
 
 /// Calls `each` with the blocks of a hunter's obstruction, a block perhaps more than once.
-fn obstructions(stepped: &Stepped<'_>, ground: &Residency, each: impl FnMut(VoxelPos)) {
-    let noting = Noting { ground, each: RefCell::new(each) };
+fn obstructions(stepped: &Stepped<'_>, ground: &Residency, mut each: impl FnMut(VoxelPos)) {
     if stepped.held {
-        overlaps_solid(stepped.habitus, &stepped.after.position, &noting);
+        solids_in(stepped.habitus, &stepped.after.position, ground, &mut each);
     }
-    for there in stopped_towards(stepped) {
-        overlaps_solid(stepped.habitus, &there, &noting);
+    for (_, there) in stopped_towards(stepped) {
+        solids_in(stepped.habitus, &there, ground, &mut each);
     }
     if at_reach(stepped)
         && let Some(voxel) = in_line(stepped.habitus, &stepped.after, &stepped.place, ground)
     {
-        (noting.each.borrow_mut())(voxel);
+        each(voxel);
     }
 }

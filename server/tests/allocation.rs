@@ -17,6 +17,7 @@ use mork_capi::state::{MorkConnState, MorkResult};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::build::Build;
+use mork_core::content::ServerContent;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{join_and_stall, join_and_want, want_content};
 use mork_core::predict::REPLAY_RING;
@@ -25,10 +26,11 @@ use mork_core::world::block::AIR;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
+use mork_server::stats::EditCause;
 use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, SpawnMobError, threads};
 use mork_test_support::wall::{HangGuard, report, rise};
 use mork_test_support::{
-    CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
+    CountingAllocator, Group, GroupNames, Scratch, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
     thread_allocations,
 };
 use support::Server;
@@ -847,7 +849,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     registers(Group::Generation, threads::GENERATION);
     // The desk that lays, as the hunt's pad and walls are laid in the counted spans: a desk of twice
     // the capacity, under which the zero-allocation rule holds all the same.
-    let server = start_server_with(TICK_HZ, None, |mut content| {
+    let server = start_server_that_bashes(|mut content| {
         // The second seat stays beyond the hunter's sight even at its easternmost point.
         content.players.spawn_spacing_voxels = 40;
         // Room for the crowd the counted spans tell in parts: 29 others fill part 0 and the rest wait for the next.
@@ -888,6 +890,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads(&server, &mut clients);
     exercise_hunt_lifecycle(&server, &mut clients);
     exercise_a_crowd_told_in_parts(&server, &mut clients);
+    exercise_a_siege(&server, &mut clients);
     let (sim, generation) = {
         let after = owned_threads_allocations();
         (after.0 - before.0, after.1 - before.1)
@@ -975,6 +978,63 @@ fn steady_ticks_that_repeat_the_words_of_close_hunters_allocate_nothing_on_the_s
     let (after, stats) = (owned_threads_allocations(), server.stats());
     assert!(stats.actors_repeated > stats_before.actors_repeated, "no word was repeated in the window");
     assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0), "a thread that owns the world allocated");
+    for hunter in hunters {
+        server.despawn_mob(hunter).expect("a hunter despawns");
+    }
+}
+
+/// The kind of the test set that the steady scenario makes bash: one none of its other spans spawns.
+const BASHER: &str = "mork.test:spaced_steerer";
+
+/// A server of the test set as compiled, but that its `BASHER` bashes, so that the steady scenario holds what
+/// bashing allocates and can lay siege.
+fn start_server_that_bashes(change: impl FnOnce(ServerContent) -> ServerContent) -> Server {
+    let folder = Scratch::new("bashing-set");
+    let compiled = mork_test_support::content::compiled("test");
+    for entry in std::fs::read_dir(&compiled).expect("the test set is compiled") {
+        let entry = entry.expect("an entry");
+        if entry.file_type().expect("a type").is_file() {
+            std::fs::copy(entry.path(), folder.path().join(entry.file_name())).expect("copied");
+        }
+    }
+    let actors = folder.path().join("actors.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&actors).expect("read")).expect("JSON");
+    json["kinds"][BASHER]["bash"] = serde_json::json!({ "strength": 5, "interval_s": 0.2 });
+    std::fs::write(&actors, json.to_string()).expect("written");
+    support::start_server_in(folder.path(), |content| change(ServerContent { tick_hz: TICK_HZ, ..content })).server
+}
+
+/// Hunters hit a wall of glass across their way to a player and break it, inside the counted allocation window:
+/// the hits, the damage table and the breaks allocate nothing.
+fn exercise_a_siege(server: &Server, clients: &mut [ScriptedClient]) {
+    let [mx, my, mz] = clients[0].player().position.voxel();
+    let kind = support::shared().actors().kind_number(BASHER).expect("a test kind");
+    let glass = support::shared().blocks().id("mork.test:glass").expect("the test set has glass");
+    // The hunt's corner wall comes down, and a wall of glass goes up: two voxels thick and higher than a head.
+    for z in mz - 4..=mz + 8 {
+        for y in my..=my + 5 {
+            server.edit(VoxelPos::new(mx + 2, y, z), AIR).expect("cleared");
+            for x in [mx + 4, mx + 5] {
+                server.edit(VoxelPos::new(x, y, z), glass).expect("laid");
+            }
+        }
+    }
+    let mut stand = |ticks| pump_ticks(clients, ticks, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
+    let before = server.stats();
+    // Facing west, to the player, whom each sees through the glass and walks at until it stops them.
+    let hunters: Vec<_> = [0, 2, 4]
+        .into_iter()
+        .map(|aside| server.spawn_mob(kind, mx + 9, mz + aside, -90.0).expect("a hunter spawns").handle)
+        .collect();
+    let bash = EditCause::Bash as usize;
+    wait_for(
+        "the hunters to hit the glass and break some of it",
+        || {
+            stand(1);
+            server.stats()
+        },
+        |stats| stats.bash_hits > before.bash_hits && stats.edits_by_cause[bash] > before.edits_by_cause[bash],
+    );
     for hunter in hunters {
         server.despawn_mob(hunter).expect("a hunter despawns");
     }

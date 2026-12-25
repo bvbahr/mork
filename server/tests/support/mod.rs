@@ -2105,6 +2105,7 @@ fn serve_under(
         listen,
         content: content.config(),
         blocks: served.table(),
+        toughness: served.toughness(),
         worldgen: served.worldgen(),
         habitus_table: served.actors().habitus_table(),
         sight_table: served.actors().sight_table(),

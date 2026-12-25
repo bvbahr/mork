@@ -419,6 +419,8 @@ impl MobIdle {
 pub(crate) struct HuntState {
     pub(crate) give_up_ticks: u64,
     pub(crate) target: Option<Target>,
+    /// The sim's tick from which it may hit a block again, whatever its tier or target does between.
+    pub(crate) hit_from: u64,
 }
 
 /// What a mob carries beyond its `Actor` entry, a part for each mechanism its kind has: its resolved sight
@@ -444,7 +446,11 @@ impl Mob {
         wander: Option<WanderState>,
         ran: u64,
     ) -> Self {
-        let hunt = hunt.map(|hunt| HuntState { give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz), target: None });
+        let hunt = hunt.map(|hunt| HuntState {
+            give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz),
+            target: None,
+            hit_from: 0,
+        });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
         Self { sight, hunt, wander, idle: MobIdle::default(), tier, ready: false }
     }

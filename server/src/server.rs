@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    HearingTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable, SpawnKit, WanderTable,
-    WieldedLights,
+    HearingTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable, SpawnKit,
+    ToughnessTable, WanderTable, WieldedLights,
 };
 use mork_core::net::server::Listener;
 use mork_core::net::trust::Credential;
@@ -53,6 +53,8 @@ pub struct ServerOptions {
     /// opacity decides, and judges builds and walking by which blocks are solid. It is the
     /// clients' blocks content, which both read alike.
     pub blocks: MorkBlockTable,
+    /// Each block's toughness, which the hits of the kinds that bash are judged by; no client is told it.
+    pub toughness: ToughnessTable,
     /// What the terrain is generated from, besides its seed.
     pub worldgen: MorkWorldgen,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
@@ -321,6 +323,11 @@ impl Server {
     /// The ticks the mob `handle` names has not been stepped on, if it is there at the sim's next tick.
     pub fn mob_idle(&self, handle: ActorHandle) -> Option<MobIdle> {
         self.shared.desk.mob_idle(handle)
+    }
+
+    /// The damage hits have left on the blocks from `low` to `high`, both among them, at the sim's next tick.
+    pub fn damage_within(&self, low: VoxelPos, high: VoxelPos) -> u64 {
+        self.shared.desk.damage_within(low, high)
     }
 
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
