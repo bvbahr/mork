@@ -30,7 +30,7 @@ Out:
 - What a slanted block would reach, by the last review: the step on facets, whose blocks are whole boxes, and the far zombies' cheaper one; the ray that aims and shoots, and the mark on the aimed block; sight and light, which know only open and shut; placing one with its direction, by a player or a mod; its underside and cut sides; the far mesh, where a gable's wall fills the hole of a broken roof block; and eight of the 64 kinds of block a chunk can tell apart.
 
 ## Next
-Waits for a free slot. Then a small trial for the pictures, on the walls the owner has approved. The branch trial/town-cost has a town with roofs of steps to start from.
+Waits for a free slot. Then a small trial for the pictures, on the walls the owner has approved. It starts from the branch trial/look-building-blocks, which draws those walls.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
