@@ -768,9 +768,25 @@ fn like(country: usize, most: usize) {
     let mut land = Land::default();
     let mut dice = Dice(0x2545_f491_4f6c_dd1d ^ country as u64);
     let mut taken: Vec<Square> = Vec::new();
-    for square in spread(Some(country), 60) {
-        for _ in 0..60 {
+    // Every square about the start, nearest first, but those of the first round's spots.
+    let mut squares: Vec<Square> = (-16..=16).flat_map(|z| (-16..=16).map(move |x| [x, z])).collect();
+    squares.sort_by_key(|[x, z]| (x * x + z * z, *x, *z));
+    squares.retain(|square| {
+        ![[-2816, 2944], [-3584, -8704], [-5888, -5888]]
+            .iter()
+            .any(|spot: &[i64; 2]| spot.map(|c| c.div_euclid(SQUARE)) == *square)
+    });
+    for square in squares {
+        if country_at(square[0] * SQUARE + SQUARE / 2, square[1] * SQUARE + SQUARE / 2) != country {
+            continue;
+        }
+        // Up to three spots of a square, 300 m apart, where the country has few squares.
+        let mut here: Vec<[i64; 2]> = Vec::new();
+        for _ in 0..90 {
             let voxel = [0, 1].map(|i| square[i] * SQUARE + 200 + dice.under(SQUARE - 400));
+            if here.iter().any(|h| (h[0] - voxel[0]).abs() + (h[1] - voxel[1]).abs() < 600) {
+                continue;
+            }
             let at = voxel.map(|v| v as f64 / 2.0);
             let mut sum = 0.0;
             for i in -4..=4 {
@@ -788,10 +804,13 @@ fn like(country: usize, most: usize) {
             if (11.0..=13.0).contains(&mean) && same {
                 println!("{} {} {} {}", NAMES[country], voxel[0], voxel[1], dice.under(360));
                 taken.push(square);
-                break;
+                here.push(voxel);
+                if here.len() == 3 || taken.len() == most {
+                    break;
+                }
             }
         }
-        if taken.len() == most {
+        if taken.len() >= most {
             break;
         }
     }
@@ -878,12 +897,15 @@ fn edges(x: i64, z: i64) {
                 };
                 if count(&half, 0.0, 30.0) <= 2 {
                     let (a, b) = (count(&half, 30.0, 110.0), count(&less, 30.0, 110.0));
-                    found.push((a - b, a, b, sx, sz, heading));
+                    // An edge that moves: the smaller wood is still there.
+                    if b * 3 >= a && b * 3 <= a * 2 {
+                        found.push((a - b, a, b, sx, sz, heading));
+                    }
                 }
             }
         }
     }
-    found.sort_by_key(|f| std::cmp::Reverse(f.0 * 100 / (f.1 + 10)));
+    found.sort_by_key(|f| std::cmp::Reverse(f.0));
     for f in found.iter().take(12) {
         println!("half {} third {} from {} {} heading {}", f.1, f.2, f.3, f.4, f.5);
     }
