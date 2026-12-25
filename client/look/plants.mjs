@@ -1,0 +1,199 @@
+// The trees and rocks of the trial of task/woods-and-rocks (never merged), written for the client to draw on the map:
+//
+//   node client/look/figures.mjs <UAL1_Standard.glb> client/look/scenes/plants.bin --stage plants
+//
+// Each is placed as [mesh, 0, kind, form, 0, 0]: the client reads the kind from the file's x and the form from its z.
+// The kinds are the core's (`PlantKind`), the forms full, far and, for the pines, the study's own trunks in both.
+import { STATIC, add, block, carve, cross, facet, finish, hull, linear, loft, random, scale, seed, stuff, unit, sub, vertices } from './modelling.mjs';
+
+const KINDS = ['pine low', 'pine mid', 'pine tall', 'leaf', 'dead', 'rock low', 'rock mid', 'rock high', 'boulder'];
+/** The radius of each kind's body, metres: what its trunk, or all of a rock, stays within. */
+const BODY = [0.5, 0.5, 1.5, 0.5, 0.5, 0.5, 0.5, 1.5, 1.5];
+const FULL = 0, FAR = 1, STUDY = 2, STUDY_FAR = 3;
+
+/** The floats of `mesh`'s vertices, 14 each. */
+const verticesOf = (mesh) => Array.from({ length: mesh.count }, (_, i) => (mesh.first + i) * 14);
+function bounds(mesh) {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  for (const at of verticesOf(mesh)) for (let k = 0; k < 3; k++) {
+    low[k] = Math.min(low[k], vertices[at + k]);
+    high[k] = Math.max(high[k], vertices[at + k]);
+  }
+  return { low, high };
+}
+/** Sets a rock on the middle of its footprint and shrinks it, if it has to, to lie within `radius` of it. */
+function fit(mesh, radius) {
+  const { low, high } = bounds(mesh), middle = [(low[0] + high[0]) / 2, (low[2] + high[2]) / 2];
+  const reach = Math.max(...verticesOf(mesh).map((at) => Math.hypot(vertices[at] - middle[0], vertices[at + 2] - middle[1])));
+  const k = Math.min(1, radius / reach);
+  for (const at of verticesOf(mesh)) {
+    vertices[at] = (vertices[at] - middle[0]) * k;
+    vertices[at + 1] *= k;
+    vertices[at + 2] = (vertices[at + 2] - middle[1]) * k;
+  }
+  // Its underside reaches deep, out of sight on level ground, so that on a slope its downhill side does not float.
+  const under = -Math.min(...verticesOf(mesh).map((at) => vertices[at + 1]));
+  for (const at of verticesOf(mesh)) if (vertices[at + 1] < 0) vertices[at + 1] *= Math.max(1, radius * 0.7 / under);
+  return mesh;
+}
+/** The farthest `mesh` reaches from its axis between the heights `from` and `to`. */
+function reachIn(mesh, from, to) {
+  let most = 0;
+  const points = verticesOf(mesh).map((at) => [vertices[at], vertices[at + 1], vertices[at + 2]]);
+  for (let t = 0; t < points.length; t += 3) {
+    const [a, b, c] = points.slice(t, t + 3);
+    for (let i = 0; i <= 12; i++) for (let j = 0; i + j <= 12; j++) {
+      const u = i / 12, v = j / 12, p = [0, 1, 2].map((k) => a[k] * (1 - u - v) + b[k] * u + c[k] * v);
+      if (p[1] >= from && p[1] <= to) most = Math.max(most, Math.hypot(p[0], p[2]));
+    }
+  }
+  return most;
+}
+/** The mean colour of `mesh`'s faces whose colour `of` takes, by their area. */
+function colourOf(mesh, of) {
+  const sum = [0, 0, 0];
+  let whole = 0;
+  for (let t = 0; t < mesh.count; t += 3) {
+    const p = [0, 1, 2].map((i) => (mesh.first + t + i) * 14);
+    const at = (i) => [0, 1, 2].map((k) => vertices[p[i] + k]);
+    const area = Math.hypot(...cross(sub(at(1), at(0)), sub(at(2), at(0))));
+    const colour = [0, 1, 2].map((k) => vertices[p[0] + 6 + k]);
+    if (!of(colour, at(0))) continue;
+    whole += area;
+    for (let k = 0; k < 3; k++) sum[k] += area * colour[k];
+  }
+  return scale(sum, 1 / whole);
+}
+const greenish = ([r, g]) => g > r;
+const barkish = ([r, g]) => r >= g;
+/** Where `colourOf` takes all of it. */
+const any = () => true;
+
+const ring = (y, wide, sides, turn = 0, at = [0, 0]) => Array.from({ length: sides }, (_, k) => {
+  const angle = k / sides * 2 * Math.PI + turn;
+  return [at[0] + Math.cos(angle) * wide, y, at[1] + Math.sin(angle) * wide];
+});
+/** A far tree's trunk: three sides, from below the ground to `top`. */
+const trunk = (colour, top, wide) => loft([ring(-0.3, wide * 1.5, 3), ring(top, wide * 0.8, 3)], STATIC, () => colour, { ends: [false, 0] });
+/** A far tree's tier: a cone of five sides on a flat underside. */
+function cone(colour, low, high, wide, turn) {
+  const under = ring(low, wide, 5, turn), top = [0, high, 0];
+  under.forEach((p, k) => facet([under[(k + 1) % 5], p, top].reverse(), STATIC, colour));
+  facet(under, STATIC, scale(colour, 0.55));
+}
+/** The far form of a tree: two tiers on a trunk, its height, width, colours and trunk the full one's. */
+function farTree(mesh, crown) {
+  const { low, high } = bounds(mesh);
+  const wide = Math.max(high[0] - low[0], high[2] - low[2]) / 2, tall = high[1];
+  const green = colourOf(mesh, greenish), bark = colourOf(mesh, barkish);
+  const foot = Math.max(0.12, reachIn(mesh, 0.7, 1.2) * 0.8);
+  trunk(bark, crown + 0.3, foot);
+  const middle = (crown + tall) / 2;
+  cone(green, crown, middle + (tall - middle) * 0.35, wide * 0.92, 0.3);
+  cone(green, middle - (tall - crown) * 0.08, tall, wide * 0.62, 1.1);
+  return finish({ height: -tall, reach: wide, floor: false });
+}
+/** The far form of a rock: a block whose sides lean in, 12 triangles, of the full one's height and width. */
+function farRock(mesh, radius) {
+  const { low, high } = bounds(mesh), colour = colourOf(mesh, any);
+  const wide = (high[0] - low[0]) / 2, deep = (high[2] - low[2]) / 2, k = Math.min(1, radius / Math.hypot(wide, deep));
+  const top = high[1], x = wide * k, z = deep * k, under = low[1];
+  const points = [-1, 1].flatMap((i) => [-1, 1].flatMap((k) => [[i * x, under, k * z], [i * x * 0.62, top, k * z * 0.62]]));
+  hull(points, STATIC, () => colour);
+  return finish({ height: -0.01, reach: Math.max(x, z), dark: 0.7 });
+}
+
+/** A round-crowned leaf tree: a short clear bole, and a crown of a few faceted heaps of leaves. */
+function leaf(tall) {
+  seed('leaf');
+  const bark = stuff(0x55483a, { shift: 0.2 });
+  const wide = 0.022 * tall;
+  loft([ring(-0.3, wide * 1.9, 6), ring(0.35, wide * 1.2, 6), ring(tall * 0.34, wide, 6), ring(tall * 0.62, wide * 0.55, 6)], STATIC, bark);
+  const green = stuff(0x5d6b3b, { shift: 0.14, dirt: 0x6b6638, soiled: () => 0.2 });
+  const under = stuff(0x3a4428, { shift: 0.1 });
+  const heap = ([x, y, z], r, squash) => {
+    const points = Array.from({ length: 18 }, (_, k) => {
+      const up = 1 - 2 * (k + 0.5) / 18, turn = k * 2.39996, out = Math.sqrt(1 - up * up), by = 0.82 + 0.3 * random();
+      return [x + Math.cos(turn) * out * r * by, y + up * r * squash * by, z + Math.sin(turn) * out * r * by];
+    });
+    hull(points, STATIC, ({ n, at }) => (n[1] < -0.3 ? under : green)({ at }));
+  };
+  heap([0, tall * 0.66, 0], tall * 0.22, 0.95);
+  heap([tall * 0.15, tall * 0.55, tall * 0.05], tall * 0.15, 0.85);
+  heap([-tall * 0.13, tall * 0.57, tall * 0.09], tall * 0.14, 0.85);
+  heap([-tall * 0.02, tall * 0.55, -tall * 0.14], tall * 0.15, 0.85);
+  heap([tall * 0.03, tall * 0.82, -tall * 0.02], tall * 0.14, 0.9);
+  return finish({ height: -tall, reach: tall * 0.15, dark: 0.55, floor: false });
+}
+
+export function plants(_, figures) {
+  const { kit: { pineFacet, deadFacet, rockFacet }, models } = figures();
+  const stone = (name) => models[name];
+  const meshes = [];
+  const put = (kind, form, mesh) => meshes.push({ kind, form, mesh });
+  // The bare trunks of section 3: nothing from 0.6 to 2.2 m over the ground but the trunk, so no stubs, the lowest
+  // boughs higher, and the low one narrow.
+  const pines = [
+    ['pine low', 5.6, { tiers: 4, gone: [[0, 2], [1, 5]], bare: 0.53, broad: 0.62, stubs: 'none' }],
+    ['pine mid', 8.4, { tiers: 5, gone: [[0, 1], [0, 2], [2, 4]], bare: 0.39, broad: 0.92, stubs: 'none' }],
+    ['pine tall', 11.2, { tiers: 6, gone: [[0, 3], [0, 4], [1, 0], [3, 2], [3, 3]], bare: 0.34, stubs: 'none' }],
+  ];
+  pines.forEach(([name, tall, how], kind) => {
+    const full = pineFacet(name, tall, how);
+    put(kind, FULL, full);
+    put(kind, FAR, farTree(full, how.bare * tall - 0.02 * tall));
+    const study = models[name];
+    put(kind, STUDY, study);
+    put(kind, STUDY_FAR, farTree(study, [0.16, 0.20, 0.24][kind] * tall));
+  });
+  const leaves = leaf(7.6);
+  put(3, FULL, leaves);
+  put(3, FAR, farTree(leaves, 7.6 * 0.38));
+  const dead = deadFacet(7.4, { low: false });
+  put(4, FULL, dead);
+  // The far dead one: the trunk and two limbs, as bare as the full one.
+  {
+    const bark = colourOf(dead, any), { high } = bounds(dead);
+    const limb = (from, to, wide) => {
+      const way = unit(sub(to, from)), u = unit(cross(way, [0.1, 1, 0.3])), v = cross(way, u);
+      const at = (p, w) => [0, 1, 2].map((k) => add(p, add(scale(u, w * Math.cos(k * 2.1)), scale(v, w * Math.sin(k * 2.1)))));
+      loft([at(from, wide), at(to, wide * 0.3)], STATIC, () => bark, { ends: [false, 0] });
+    };
+    trunk(bark, high[1], 0.2);
+    limb([0.1, 2.6, 0], [1.1, 4.3, 0.3], 0.14);
+    limb([0, 3.3, 0.1], [-1.1, 5.0, 0.5], 0.14);
+    put(4, FAR, finish({ height: -high[1], reach: 0.5, floor: false }));
+  }
+  // The study's three rocks and a boulder of 2.5 m with a flat top.
+  const boulder = rockFacet('boulder', 2.5, [{
+    planes: [[[0, 1, 0], 0.72], [[1, 0.15, 0.1], 0.48], [[-1, 0.20, 0], 0.47], [[0.1, 0.12, 1], 0.46], [[0, 0.22, -1], 0.48], [[0.75, 0.40, 0.75], 0.58], [[-0.8, 0.30, 0.65], 0.58], [[-0.65, 0.55, -0.75], 0.62], [[0.8, 0.45, -0.6], 0.60]],
+    turn: [0, 8, 0], chips: 4,
+  }]);
+  [['rock low', stone('rock low')], ['rock mid', stone('rock mid')], ['rock high', stone('rock high')], ['boulder', boulder]].forEach(([, mesh], i) => {
+    const kind = 5 + i;
+    put(kind, FULL, fit(mesh, BODY[kind]));
+    put(kind, FAR, farRock(mesh, BODY[kind]));
+  });
+  // What the design asks of a model, held here.
+  for (const { kind, form, mesh } of meshes) {
+    const { low, high } = bounds(mesh);
+    const tree = kind < 5;
+    const within = BODY[kind] === 1.5 && !tree ? 1.5 : 0.5;
+    const reach = tree ? reachIn(mesh, 0.6, 2.4) : reachIn(mesh, low[1], high[1]);
+    const bare = form === FULL || form === FAR;
+    console.log(`${KINDS[kind]} form ${form}: ${mesh.count / 3} triangles, ${high[1].toFixed(2)} m high, `
+      + `${Math.max(high[0] - low[0], high[2] - low[2]).toFixed(2)} m wide, from ${low[1].toFixed(2)}, `
+      + `reaching ${reach.toFixed(2)} m ${tree ? 'from 0.6 to 2.4 m' : 'at most'}`);
+    if (bare && reach > within + 0.1) throw new Error(`${KINDS[kind]} form ${form} reaches ${reach.toFixed(2)} m, body ${within}`);
+  }
+  // Only these are written: the file holds none of the study's other models.
+  const kept = [];
+  for (const { mesh } of meshes) {
+    const first = kept.length / 14;
+    for (const v of vertices.slice(mesh.first * 14, (mesh.first + mesh.count) * 14)) kept.push(v);
+    mesh.first = first;
+  }
+  vertices.length = 0;
+  for (const v of kept) vertices.push(v);
+  return { models: {}, show: meshes.map(({ kind, form, mesh }) => [mesh, 0, kind, form, 0, 0]) };
+}

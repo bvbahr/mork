@@ -20,7 +20,7 @@ const { values: options, positionals: [, outPath] } = parseArgs({
 });
 
 /** A pine of few heavy tiers, some boughs of them short or gone, with `stubs` of branches on its bare trunk. */
-function pineFacet(name, tall, { tiers, gone, bare = 0.20, stubs = true }) {
+function pineFacet(name, tall, { tiers, gone, bare = 0.20, stubs = true, broad = 1 }) {
   seed(name);
   const lean = [(random() - 0.5) * tall * 0.05, 0, (random() - 0.5) * tall * 0.05];
   const at = (share, x = 0, z = 0) => add([x, tall * share, z], scale(lean, share * share));
@@ -31,7 +31,8 @@ function pineFacet(name, tall, { tiers, gone, bare = 0.20, stubs = true }) {
   });
   const foot = 0.022 * tall;
   loft([ring(-0.03, foot * 1.9), ring(0.035, foot * 1.15), ring(0.5, foot * 0.75), ring(0.93, foot * 0.2)], STATIC, bark);
-  for (let i = 0; i < 4; i++) {
+  // `'none'` for a trunk that has to be clear: what the study drops stays, being faces already made.
+  for (let i = 0; stubs !== 'none' && i < 4; i++) {
     const share = bare * (0.45 + 0.2 * i), angle = i * 2.3 + random(), long = tall * (0.035 + 0.045 * random());
     const from = at(share), to = add(from, [Math.cos(angle) * long, long * 0.15, Math.sin(angle) * long]);
     const across = scale([-Math.sin(angle), 0, Math.cos(angle)], foot * 0.3), up = [0, foot * 0.35, 0];
@@ -44,7 +45,7 @@ function pineFacet(name, tall, { tiers, gone, bare = 0.20, stubs = true }) {
     const share = t / (tiers - 0.2);
     const step = (0.95 - bare) / tiers;
     const low = bare + step * t * (1.06 - 0.06 * share), high = Math.min(low + step * (t === tiers - 1 ? 1.5 : 1.62), 1);
-    const wide = tall * 0.245 * (1 - share * 0.80) * (0.9 + 0.2 * random());
+    const wide = broad * tall * 0.245 * (1 - share * 0.80) * (0.9 + 0.2 * random());
     const sides = 7, turn = random() * 6.28;
     const green = stuff(t % 2 ? 0x46523c : 0x4d5940, { shift: 0.16, dirt: 0x56513f, soiled: () => (t === 0 ? 0.35 : 0.10) });
     const under = stuff(0x2b3126, { shift: 0.1 });
@@ -79,8 +80,8 @@ function pineFacet(name, tall, { tiers, gone, bare = 0.20, stubs = true }) {
   return finish({ height: -tall, reach: tall * 0.10, dark: 0.6, floor: false });
 }
 
-/** A dead tree: angular limbs, each forking or snapped short. */
-function deadFacet(tall) {
+/** A dead tree: angular limbs, each forking or snapped short; `low` has its lowest, within reach of a head. */
+function deadFacet(tall, { low = true } = {}) {
   seed('dead');
   const bark = stuff(0x6a6055, { shift: 0.2, dirt: 0x453c32, soiled: (at) => 0.35 + 0.5 * toward(1, tall * 0.3, 0)(at) }), wood = stuff(0x9a8a6c);
   const limb = (path, sides, snapped) => {
@@ -112,7 +113,7 @@ function deadFacet(tall) {
   limb(branch([-0.086, 0.498, 0.026], 0.009, [-0.060, -0.015, -0.020, 0.0065], [-0.030, 0.030, -0.030, 0.0015]), 4, false);
   limb(branch([0.004, 0.540, 0.010], 0.015, [0.020, 0.050, -0.085, 0.011], [-0.030, 0.080, -0.050, 0.007], [0.030, 0.060, -0.040, 0.0015]), 4, false);
   limb(branch([0.016, 0.660, -0.002], 0.012, [0.060, 0.050, 0.020, 0.008], [0.015, 0.085, 0.030, 0.0015]), 4, false);
-  limb(branch([0.018, 0.225, 0.004], 0.018, [-0.055, 0.020, -0.045, 0.013]), 5, true);
+  if (low) limb(branch([0.018, 0.225, 0.004], 0.018, [-0.055, 0.020, -0.045, 0.013]), 5, true);
   limb(branch([0.010, 0.390, 0.012], 0.013, [0.010, 0.015, 0.065, 0.009]), 4, true);
   return finish({ height: -tall, reach: 0.5, floor: false });
 }
@@ -310,13 +311,13 @@ function figures() {
     [chip, 0, 156.0, 120.8, 330, -0.20, -18.7], [chip, 0, 154.3, 128.4, 60, -0.22, -20.5],
     [crag, 0, 161.6, 121.6, 110, -0.55, -18.2], [chip, 0, 160.4, 122.2, 190, -0.20, -18.3],
   ];
-  return { models, stages: { show, day, cave } };
+  return { models, stages: { show, day, cave }, kit: { pineFacet, deadFacet, rockFacet } };
 }
 
 /** The stages whose models have a module of their own: it exports a function of the stage's name, which gives its
     `models` by name and `show`, all of them placed as [mesh, stance, x, z, yaw, lift]. The yard has a stage for each of
     its scenes, `yard:<scene>`. */
-const MODULES = ['gear', 'arms', 'buildings', 'vehicle', 'yard', 'ground', 'drive'];
+const MODULES = ['gear', 'arms', 'buildings', 'vehicle', 'yard', 'ground', 'drive', 'plants'];
 
 const degrees = Math.PI / 180;
 const [module, scene] = options.stage.split(':');
