@@ -27,7 +27,7 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-The third criterion failed on the build at 03509b8f2: hunters stuck in a pocket of the ground came to rest inside one another. The cause is found and the design mended (DESIGN.md; the prototype is briefs/crowd-at-rest-walls.patch on the shelf). A coder builds it on e3992e42e, where the first review is closed (briefs/crowd-at-rest-walls-coder.md). Then it gets a review of its own, and the pursuit of 256 runs on the build, on the reference machine for its time and here for its piles. The owner's look comes after that, not before.
+The mend for hunters stuck in a pocket of walls is built (efdf7cbbe, pushed) and reviewed. What is left: the pursuit of 256 on it, on the reference machine for its time and here for its piles, then the owner's look at a horde that stands round them. It merges after task/straight-walk and task/crowd-spacing.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +43,8 @@ The third criterion failed on the build at 03509b8f2: hunters stuck in a pocket 
 - The mended rule as a prototype, five pursuits of 256 against five with task/crowd-spacing's rule (recounted from the raw places). Pairs together for 3 s and more: 0 pair-seconds in all five (6, 0, 0, 0 and 0 before). The longest single spell was 2.97 s, so the count was made at 2 s too: 6 pair-seconds a run (19 before). Largest pile 8 (10). A site's share, the mean of the five and the old rule's range: 8.3 % in 5.8 to 11.1, 28.2 % below 30.8 to 35.1, 12.1 % in 9.6 to 12.9, 9.7 % in 4.4 to 10.6. At the last, site 3, the mean is up by 2.3 ± 1.1 points, at the edge of what five runs can tell; over all four sites the share is what it was.
 - How the third criterion's shares are compared was set after the first of these figures were in: the mean of the new runs against the old runs' range. The planner's brief had asked for the highest run against the highest, which a rule that changes nothing fails at one site or another nine times in ten.
 - The prototype at the 40 starts: standing, no hunter restless (the worst on 0.007 of its ticks) and no pair too near; walking, the worst pair's share +0.002 ± 0.007 and the pairs over 0.10 fewer by 0.1 ± 0.1. The new pocket course is red on 03509b8f2 (29 pair-seconds in each of its two pockets) and green on the old rule and the mended one.
+- The build of the mend, efdf7cbbe: the 40 starts, standing and walking, give the prototype's 80 rows digit for digit. Of the course's two pockets one tells the rules apart: a pair together for all of its 6 s before, 0.2 s at the longest after; the other is green on both. A mob in a slot used again no longer starts from the last one's move. Check, analysis and the suite pass (2,328 Rust tests).
+- Its review ended in MERGE (briefs/crowd-at-rest-walls-review-result.md and -verify-result.md). It had one finding at medium, withdrawn: on open ground, holding each axis can turn a hunter outside what lies between its wish and its push. So does task/crowd-spacing's rule, and more: over 20,000 drawn cases by more than 10 degrees in 12.8 %, with the mend in 8 to 11 % (briefs/crowd-at-rest-turns.txt).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
