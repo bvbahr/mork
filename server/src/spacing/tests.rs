@@ -3,16 +3,17 @@
 use std::cell::Cell;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MIN_SEPARATION_M, MorkHabitus, SpacingContent};
+use mork_core::content::{HuntContent, MIN_SEPARATION_M, MorkHabitus, SpacingContent};
 use mork_core::movement::{
-    ActorState, FULL_INPUT, Ladders, MoveInput, SKIN, Solids, step, step_seconds, wish_direction,
+    ActorState, FULL_INPUT, Ladders, MoveInput, SKIN, Solids, duration_ticks, overlaps_solid, step, step_seconds,
+    wish_direction,
 };
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use super::{Crowd, Spacing, joined, moved, to_a_door};
 use crate::block::test_shared;
-use crate::mobs::yaw_from_radians;
+use crate::mobs::{Sample, yaw_from_radians};
 
 /// The minimum a pack keeps, and how far a push is felt: a minimum and a half.
 const MINIMUM_M: f32 = 0.5;
@@ -467,35 +468,212 @@ fn a_walker_that_steps_gains_on_the_opening_on_every_tick_once_it_has_turned_abo
     }
 }
 
+/// The habitus and hunt timing of a spaced straight hunter, as `sim::pack` runs it.
+fn hunter() -> (MorkHabitus, HuntContent) {
+    let actors = test_shared().actors();
+    let kind = actors.kind_number("mork.test:spaced_steerer").expect("spaced steerer");
+    (*actors.habitus_table().of(kind).expect("habitus"), actors.hunt_table().of(kind).expect("hunt"))
+}
+
+enum Walk {
+    /// Reached the goal within the course's ticks, on this tick.
+    Arrived(u32),
+    /// Did not arrive, and counted as held (`Sample::stood_for >= stuck_s`) on at least one tick of the 2 s past the
+    /// bound.
+    Held,
+    /// Neither arrived nor counted as held during the 2 s past the bound, with its places over that watch.
+    Neither(Vec<[f32; 2]>),
+}
+
+/// Walks a lone hunter from `start` toward `goal` (both in metres) by `to_a_door`, or by its wish where that gives
+/// `None`, until it is within its reach of `goal`. When `watch_ticks > 0` and it has not arrived within the arrival
+/// bound, walks on for `watch_ticks` more and checks whether it arrives or counts as held (`Sample::stood_for`) on at
+/// least one tick of that watch.
+fn walk_to(
+    habitus: &MorkHabitus,
+    hunt: HuntContent,
+    start: [f32; 2],
+    goal: [f32; 2],
+    watch_ticks: u32,
+    solid: impl Fn([i32; 3]) -> bool,
+) -> (Walk, f32, [f32; 2]) {
+    const TICK_HZ: u32 = 30;
+    let dt = step_seconds(TICK_HZ);
+    let mut state = standing(start[0] / VOXEL_METRES, start[1] / VOXEL_METRES);
+    assert!(!overlaps_solid(habitus, &state.position, &Ground(&solid)), "start {start:?} is in solid");
+    let straight = ((goal[0] - start[0]).hypot(goal[1] - start[1]) - habitus.reach).max(0.0);
+    let bound = 1.5 * straight / habitus.walk_speed * 30.0 + 2.0 * 30.0;
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few hundred ticks
+    let limit = bound.floor() as u32;
+    let stuck_ticks = duration_ticks(hunt.stuck_s, TICK_HZ);
+    let mut sample = Sample::NONE;
+    let mut at_m = start;
+    let mut held = false;
+    let mut watch = Vec::with_capacity(watch_ticks as usize);
+    for tick in 1..=limit + watch_ticks {
+        let offset = [goal[0] - at_m[0], goal[1] - at_m[1]];
+        let yaw = yaw_from_radians(offset[0].atan2(offset[1]));
+        let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
+        let input = to_a_door(habitus, dt, &state, wish, offset, &Ground(&solid)).unwrap_or(wish);
+        state = step(habitus, dt, &state, input, &Ground(&solid));
+        at_m = voxels_of(&state).map(|v| v * VOXEL_METRES);
+        let stood = sample.stood_for(&state.position, u64::from(tick), hunt.stuck_m);
+        if (goal[0] - at_m[0]).hypot(goal[1] - at_m[1]) <= habitus.reach {
+            return (Walk::Arrived(tick), bound, at_m);
+        }
+        if tick > limit {
+            held |= stood >= stuck_ticks;
+            watch.push(at_m);
+        }
+    }
+    let outcome = if held { Walk::Held } else { Walk::Neither(watch) };
+    (outcome, bound, at_m)
+}
+
+/// A straight-walking hunter finds no routes (D-4CAVBY52XNUR55NB): it slides off what blocks it and, where held at a
+/// post with its player behind it, stands until bashing takes over once its sample reaches `stuck_s`. So in a field of
+/// posts arriving by 2 s past the bound or counting as held on at least one tick of those 2 s is allowed, while
+/// oscillating to and fro between openings never reaches `stuck_s` and fails; around the corner of two perpendicular
+/// openings it must arrive within the bound.
+#[test]
+fn a_lone_hunter_passes_corner_posts_and_arrives_or_stands_held_in_a_field_of_posts() {
+    let (habitus, hunt) = hunter();
+    let mut worst: Option<(f32, String)> = None;
+    let mut note_arrived = |label: &str, ticks: u32, bound: f32, end: [f32; 2]| {
+        let share = f32::from(u16::try_from(ticks).expect("a few ticks")) / bound;
+        if worst.as_ref().is_none_or(|(most, _)| share > *most) {
+            worst = Some((share, format!("{label}: arrived at tick {ticks} of {bound:.1} (end {end:?})")));
+        }
+    };
+
+    // Three posts of one voxel, 1 m high, making two perpendicular one-lane openings sharing a corner, turned to all
+    // four quarters: must arrive within the bound.
+    for quarter in 0..4_u8 {
+        let turn = |[x, z]: [f32; 2]| match quarter {
+            0 => [x, z],
+            1 => [-z, x],
+            2 => [-x, -z],
+            _ => [z, -x],
+        };
+        let unturn = |[vx, vz]: [i32; 2]| match quarter {
+            0 => [vx, vz],
+            1 => [vz, -1 - vx],
+            2 => [-1 - vx, -1 - vz],
+            _ => [-1 - vz, vx],
+        };
+        let solid = move |[vx, y, vz]: [i32; 3]| {
+            if y <= 0 {
+                return true;
+            }
+            if !(1..=2).contains(&y) {
+                return false;
+            }
+            let [ix, iz] = unturn([vx, vz]);
+            matches!((ix, iz), (0 | -3, 0) | (0, -3))
+        };
+        let (start, goal) = (turn([-0.25, -0.3505]), turn([3.0, 3.0]));
+        let (outcome, bound, end) = walk_to(&habitus, hunt, start, goal, 0, solid);
+        match outcome {
+            Walk::Arrived(ticks) => note_arrived(&format!("corner quarter {quarter}"), ticks, bound, end),
+            Walk::Held | Walk::Neither(_) => {
+                panic!("corner quarter {quarter}: missed bound {bound:.1}, ended at [{:.3}, {:.3}]", end[0], end[1]);
+            }
+        }
+    }
+
+    // A field of one-voxel posts, 1 m apart on both axes and 2 blocks high, with the player 6 m off in 16 directions
+    // and the hunter starting at several parts of a voxel: must arrive by 2 s past the bound, or count as held on at
+    // least one tick of those 2 s.
+    let field = |[x, y, z]: [i32; 3]| y <= 0 || (1..=2).contains(&y) && x.rem_euclid(3) == 0 && z.rem_euclid(3) == 0;
+    let starts = [[1.0, 1.0], [1.25, 1.1495], [0.9, 1.05], [0.25, 1.0], [1.0, 0.25], [1.1, 0.86]];
+    let (mut arrived, mut held) = (0_u32, 0_u32);
+    let mut neither = Vec::new();
+    for start in starts {
+        for dir in 0..16_u8 {
+            let angle = f32::from(dir) * std::f32::consts::TAU / 16.0;
+            let goal = [start[0] + 6.0 * angle.cos(), start[1] + 6.0 * angle.sin()];
+            let (outcome, bound, end) = walk_to(&habitus, hunt, start, goal, 60, field);
+            match outcome {
+                Walk::Arrived(ticks) => {
+                    arrived += 1;
+                    note_arrived(&format!("field start {start:?} dir {dir}"), ticks, bound, end);
+                }
+                Walk::Held => held += 1,
+                Walk::Neither(watch) => {
+                    neither.push(format!(
+                        "field start {start:?} dir {dir} (bound {bound:.1}, end [{:.3}, {:.3}]): last 2 s {:?}",
+                        end[0], end[1], watch
+                    ));
+                }
+            }
+        }
+    }
+
+    if let Some((_, ref line)) = worst {
+        println!("posts worst arriving: {line}; field: {arrived} arrived, {held} held, {} neither", neither.len());
+    }
+    assert!(
+        neither.is_empty(),
+        "{} of 96 field courses neither arrived nor stood held; first:\n{}",
+        neither.len(),
+        neither[0]
+    );
+}
+
 #[test]
 fn the_move_to_a_door_reads_no_more_voxels_than_it_says() {
     // As its comment states, for this body.
-    const MOST: u32 = 1_230;
+    const MOST: u32 = 1_260;
     let reads = Cell::new(0);
     let mut most = 0;
-    // Two walls with openings at every place about the walker, and the walker at every part of a voxel.
-    for opening in 4..12 {
-        for part in 0..10 {
-            #[allow(clippy::cast_precision_loss)] // a tenth
-            let part = part as f32 / 10.0;
-            for period in [3, 4, 6] {
-                let solid = |[x, y, z]: [i32; 3]| {
-                    reads.set(reads.get() + 1);
-                    let open = |column: i32| (column - opening).rem_euclid(period) < 2;
-                    y <= 0 || x == WALL && !open(z) || z == WALL && !open(x)
-                };
-                let state = standing(10.0 - CLEAR, 8.0 + part);
-                for state in [state, standing(10.0 - CLEAR, 10.0 - CLEAR - part)] {
-                    reads.set(0);
-                    let wish = MoveInput { yaw: 8192, forward: FULL_INPUT, ..MoveInput::default() };
-                    to_a_door(&body(), step_seconds(30), &state, wish, [10.0, 10.0], &Ground(solid));
-                    most = most.max(reads.get());
+    // Two walls with openings at every place about the walker, both open behind and with an opposite wall making a
+    // one-lane passage, and the walker at every part of a voxel.
+    for passage in [false, true] {
+        for opening in 4..12 {
+            for part in 0..10 {
+                #[allow(clippy::cast_precision_loss)] // a tenth
+                let part = part as f32 / 10.0;
+                for period in [3, 4, 6] {
+                    let solid = |[x, y, z]: [i32; 3]| {
+                        reads.set(reads.get() + 1);
+                        let open = |column: i32| (column - opening).rem_euclid(period) < 2;
+                        y <= 0
+                            || x == WALL && !open(z)
+                            || z == WALL && !open(x)
+                            || passage && (x == WALL - 3 || z == WALL - 3)
+                    };
+                    let state = standing(10.0 - CLEAR, 8.0 + part);
+                    for state in [state, standing(10.0 - CLEAR, 10.0 - CLEAR - part)] {
+                        reads.set(0);
+                        let wish = MoveInput { yaw: 8192, forward: FULL_INPUT, ..MoveInput::default() };
+                        to_a_door(&body(), step_seconds(30), &state, wish, [10.0, 10.0], &Ground(solid));
+                        most = most.max(reads.get());
+                    }
                 }
             }
         }
     }
     println!("most voxels read {most}");
     assert!(most <= MOST, "{most} voxels read, at most {MOST}");
+
+    // Across the lane is read only where a step against the wish was found.
+    let read_across = Cell::new(false);
+    let wall_only = |[x, y, z]: [i32; 3]| {
+        if x == WALL - 3 {
+            read_across.set(true);
+        }
+        y <= 0 || x == WALL && !(4..6).contains(&z)
+    };
+    let state = standing(10.0 - CLEAR, 6.5);
+    // Wish leans south (+z), away from the opening at 4..6 (-z): step is against the wish, so across is read.
+    let against = MoveInput { yaw: 8192, forward: FULL_INPUT, ..MoveInput::default() };
+    to_a_door(&body(), step_seconds(30), &state, against, [10.0, 10.0], &Ground(wall_only));
+    assert!(read_across.get(), "across the lane is read when a step goes against the wish");
+    // Wish leans north (-z), with the opening at 4..6 (-z): step is with the wish, so across is not read.
+    read_across.set(false);
+    let with = MoveInput { yaw: 24576, forward: FULL_INPUT, ..MoveInput::default() };
+    to_a_door(&body(), step_seconds(30), &state, with, [10.0, -10.0], &Ground(wall_only));
+    assert!(!read_across.get(), "across the lane is not read when the step goes with the wish");
 }
 
 /// The door the walker of these tests is beside: two voxels wide, one side of it reached.

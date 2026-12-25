@@ -1174,8 +1174,9 @@ impl Sim {
         Some(mob_state)
     }
 
-    /// What a pursuer's `wish` toward `place` comes to: with the push of its pack on it where its kind is spaced, and
-    /// a jump where one clears the step ahead.
+    /// What a pursuer's `wish` toward `place` comes to: with the push of its pack on it where its kind is spaced — or
+    /// unpushed through a door ahead, stepping along the wall to one where it finds no routes — and a jump where one
+    /// clears the step ahead.
     fn pursuing(
         &mut self,
         handle: ActorHandle,
