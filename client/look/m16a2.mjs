@@ -331,7 +331,7 @@ export const M16A2_STYLIZED_SPEC = {
         { z: -151.6, y: 79.2, floor: 64.3 }, { z: -162.4, y: 67.9, floor: 64.3 }, { z: -162.4, y: 64.3, sill: true },
       ],
       aperture: { r: 6.4, rInner: 3.1, thick: 2.8, sides: 8, stem: { halfWidth: 3.2, y0: 63.6, thick: 2.0 } },
-      drum: { z: -149.7, y: [38.4, 48.0], r: 14.5, sides: 6 },
+      drum: { z: -149.7, y: [37.2, 49.2], r: 14.5, sides: 6 },
       knob: { z: -150.0, y: 66.0, r: 9.8, sides: 6, x: [-25.6, -11.3], bevel: 1.5, hub: null },
       screw: null,
     },
