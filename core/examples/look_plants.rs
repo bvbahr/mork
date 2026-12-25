@@ -381,7 +381,7 @@ fn densities() {
 /// The hills' wood with the threshold and the chance inside moved.
 fn woods() {
     let squares = spread(Some(4), 8);
-    for (edge, thick) in [(112, 235), (124, 235), (128, 235), (132, 235), (136, 235), (112, 130), (112, 125), (112, 120)] {
+    for (edge, thick) in [(112, 235), (139, 235), (142, 235), (112, 115), (112, 106), (112, 100)] {
         let mut numbers = GROW;
         (numbers[4].edge, numbers[4].thick) = (edge, thick);
         let t = tally(&numbers, &squares)[4];
@@ -408,6 +408,14 @@ fn at(x: i64, z: i64) {
     let list = built([x, z].map(|c| c.div_euclid(SQUARE)));
     let height = list.foot(map(), seed(), x, z).ground as f64 / 512.0;
     println!("{x} {z}: {} at {height:.1} m, {kinds:?}", NAMES[country_at(x, z)]);
+    for lone in list.lone_buildings(map()) {
+        if (lone.at[0] - x).abs() < 120 && (lone.at[1] - z).abs() < 120 {
+            println!("  a lone building from {:?}, sides {:?}, door side {}", lone.at, lone.sides, lone.door);
+        }
+    }
+    if let Some(near) = list.nearest_road(x, z, 120) {
+        println!("  a road {:.1} m away", near.away as f64 / 512.0);
+    }
 }
 
 fn main() {

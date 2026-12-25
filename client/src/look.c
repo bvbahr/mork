@@ -1035,6 +1035,8 @@ const char *look_terrain_fs(void)
 #define CLUMP_CELLS 72
 constexpr int CLUMP_VERTICES = 7 * 12;
 
+#include "look_plants.inl"
+
 static bool make_world_pipelines(void)
 {
     bool facets = look_has(LOOK_FACETS);
@@ -1213,7 +1215,7 @@ static bool make_world_pipelines(void)
     }
     return sg_query_pipeline_state(look.sky) == SG_RESOURCESTATE_VALID
         && sg_query_pipeline_state(look.grass) == SG_RESOURCESTATE_VALID
-        && sg_query_pipeline_state(look.figures) == SG_RESOURCESTATE_VALID;
+        && sg_query_pipeline_state(look.figures) == SG_RESOURCESTATE_VALID && plants_pipeline(facets);
 }
 
 static sg_pipeline make_post(const char *fragment, int textures, sg_pixel_format format, const char *label)
@@ -1522,7 +1524,8 @@ bool look_init(int width, int height, uint32_t pages)
         .min_filter = SG_FILTER_NEAREST, .mag_filter = SG_FILTER_NEAREST,
         .wrap_u = SG_WRAP_CLAMP_TO_EDGE, .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
     });
-    bool made = make_surface() && make_world_pipelines() && make_post_passes(width, height)
+    bool made = plants_load(getenv("MORK_LOOK_PLANTS")) && make_surface() && make_world_pipelines()
+             && make_post_passes(width, height)
              && (!(look_has(LOOK_ACTOR) || look_has(LOOK_TREES)) || load_figures(getenv("MORK_LOOK_FIGURES")));
     if (!made) {
         fprintf(stderr, "look: the study's parts could not be made\n");
@@ -1854,6 +1857,7 @@ static void build_facets(const MorkTerrain *terrain)
     }
     map_moved();
     stand_figures();
+    plants_feet();
     /* Again, from where the placed things stand now. */
     sweep_shadows();
     for (int i = 0; look_lab_on() && i < look.placed_count; i++) {
@@ -2254,6 +2258,7 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
     if (on[LOOK_FACETS] && on[LOOK_TUFTS]) {
         take_clumps(camera);
     }
+    plants_take(camera);
     int bodies = 0;
     for (int i = 0; on[LOOK_ACTOR] && i < look.placed_count && bodies < LOOK_BODIES; i++) {
         if (look.placed[i].height > 0 && figure_shown(i)) {
@@ -2270,6 +2275,11 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
             }
             u->bodies[bodies++][3] = look.placed[i].height;
         }
+    }
+    /* The map trial by night: what stands near is lit as from a light held at the eye. */
+    if (getenv("MORK_LOOK_TORCH") != nullptr) {
+        const float held[4] = { 0.25f, -0.3f, 0.0f, 13 };
+        memcpy(u->torch, held, sizeof held);
     }
     if (look_field_on()) {
         /* A torch lights a tunnel as the study's lit its cave, and nothing by day in the open. */
@@ -2315,12 +2325,14 @@ static Surroundings surroundings_of(const Fog *fog, const LightCurve *curve)
 void look_draw_figures(const Camera *camera, float aspect, const SkyUniforms *sky, const Fog *fog,
                        const LightCurve *curve)
 {
-    if (look.placed_count == 0) {
-        return;
-    }
     Draw draw = {};
     camera_view_projection(camera, aspect, draw.view_proj);
     Surroundings around = surroundings_of(fog, curve);
+    plants.radius = fog->fog[1];
+    plants_draw(draw.view_proj, sky, &around);
+    if (look.placed_count == 0) {
+        return;
+    }
     sg_apply_pipeline(look.figures);
     sg_apply_bindings(&(sg_bindings){
         .vertex_buffers[0] = look.figure_vertices,
@@ -2631,6 +2643,10 @@ static void remake(void)
     for (size_t i = 0; i < sizeof old / sizeof *old - (look_field_on() ? 0 : 1); i++) {
         sg_destroy_shader(sg_query_pipeline_desc(old[i]).shader);
         sg_destroy_pipeline(old[i]);
+    }
+    if (plants.on) {
+        sg_destroy_shader(sg_query_pipeline_desc(plants.pipeline).shader);
+        sg_destroy_pipeline(plants.pipeline);
     }
     if (!make_world_pipelines()) {
         fprintf(stderr, "look: a shader of the lab's does not build\n");

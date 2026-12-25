@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
 # Plays the look study in the real window, on the display of one's own shell, after `mise run build`.
 #
+# TREES AND ROCKS ON THE MAP (a trial): the map walk's world with its woods, to judge how much wood there is,
+# which trees, and whether one country is told from another. Nothing collides: one walks through trunks and rocks.
+#   play.sh woods [<where>] [walk|drive] [warm|cold] [night]
+#   play.sh woods list                                   what each <where> shows, and starts nothing
+# <where>: start (the default), hills, hill-wood, copse, cut, tunnel, shack, slope, gullies, crags, mountains,
+#   hills-country. night: by night, with a light in the hand.
+# MORK_LOOK_WOOD=third|sparse|study-pines in front of the command changes one thing, to set beside the design's
+#   numbers: a third of the hills under wood in place of half; a tree every 7.5 m in place of 5.5 m; the look
+#   study's pines in place of the bare-trunked ones.
+#
 # THE MAP WALK: a world whose ground comes from the map's squares, to walk its roads, cuts and tunnels.
 #   play.sh map [<where>] [walk|drive] [warm|cold]       the chosen spacing of places
 #   play.sh map-wide [<where>] [walk|drive] [warm|cold]  places farther apart
@@ -26,14 +36,18 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 what=${1:-hills}
 [ $# -eq 0 ] || shift
-where=start speed=walk palette=warm
+where=start speed=walk palette=warm night=
 for arg in "$@"; do
     case "$arg" in
         warm | cold) palette=$arg ;;
         walk | drive) speed=$arg ;;
+        night)
+            [ "$what" = woods ] || { echo "play: night is for woods" >&2 && exit 2; }
+            night=-night
+            ;;
         *)
             case "$what" in
-                map | map-wide) where=$arg ;;
+                map | map-wide | woods) where=$arg ;;
                 *) echo "play: warm or cold, not $arg" >&2 && exit 2 ;;
             esac
             ;;
@@ -41,11 +55,12 @@ for arg in "$@"; do
 done
 spots=client/look/map-spots.txt
 [ "$what" != map-wide ] || spots=client/look/map-spots-wide.txt
+[ "$what" != woods ] || spots=client/look/woods-spots.txt
 spot_line() { awk -F '\t' -v name="$1" '$1 == name' "$spots"; }
 case "$what" in
-    map | map-wide)
+    map | map-wide | woods)
         if [ "$where" = list ]; then
-            awk -F '\t' '!/^#/ { printf "%-11s %s\n", $1, $5 }' "$spots"
+            awk -F '\t' '!/^#/ { printf "%-14s %s\n", $1, $5 }' "$spots"
             exit 0
         fi
         line=$(spot_line "$where")
@@ -70,6 +85,14 @@ case "$what" in
         set=look-map
         [ "$speed" = walk ] || set=look-map-drive
         # A player kept from another run would be put back where it left, not at the spot.
+        rm -rf "${kept:?}/world" "${kept:?}/player"
+        ;;
+    woods)
+        export MORK_LOOK_MAP=chosen MORK_LOOK_AT="$x,$z,$heading" MORK_LOOK_PLANTS=$PWD/client/look/scenes/plants.bin
+        set=look-map
+        [ "$speed" = walk ] || set=look-map-drive
+        set+=$night
+        [ -z "$night" ] || export MORK_LOOK_TORCH=1
         rm -rf "${kept:?}/world" "${kept:?}/player"
         ;;
     hills) export MORK_LOOK_GENTLE=1 ;;
