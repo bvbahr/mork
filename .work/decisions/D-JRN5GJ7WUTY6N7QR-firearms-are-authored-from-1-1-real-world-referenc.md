@@ -1,0 +1,29 @@
+---
+status: accepted
+importance: structural
+date: 2026-12-25
+read_if:
+  - you design, model or proportion a firearm or held weapon for mork
+  - you shape or rig the player doll's hands or weapon grips
+refs:
+  - core/src/actors/doll.rs#Doll
+---
+
+# D-JRN5GJ7WUTY6N7QR Firearms are authored from 1:1 real-world references, then stylized at 1.0x length beside refined doll hands
+
+## Context
+In the look study (D-CY5FH4CY3BX7P2ZV), the initial firearms had weak proportions and were scaled uniformly to 1.15x to read next to the faceted dolls. Building a 1:1 real-world Remington 870 reference (branch study/rem870 at 93376cfd4) confirmed the silhouette, but holding it in the real client showed a visual mismatch between true-scale firearm cross-sections and the dolls' coarse mitt hands. A controlled 2x2 real-client comparison (default vs. refined hand geometry with fitted grip pose, crossed with 1:1 vs. stylized firearm cross-sections at 1.0x length, reviewed read-only by astra) isolated both axes.
+
+## Decision
+The owner, 2026-12-25, chose C4 (refined hand treatment combined with stylized firearm proportions at 1.0x length) as the direction for mork's firearms:
+- Author each firearm first as a 1:1 real-world dimensional reference, kept in the repository as the datum for silhouette and feature placement.
+- Derive the in-game stylized revision from that reference at 1.0x longitudinal length with widened transverse cross-sections and simplified low-poly facet frequency suited to the dolls, rather than uniformly scaling the whole gun up.
+- Pair stylized firearms with refined doll hand geometry and fitted weapon grips (distinct index finger for trigger discipline, grouped remaining fingers, and proportioned gloved/bare hands), keeping stiff per-bone attachment (D-7DNZCEYDB75XLWS6).
+
+## Why
+Uniformly scaling a realistic firearm makes long guns look oversized in length while thin barrels and narrow receivers still read as too fine against chunky low-poly figures. Widening only the transverse proportions at true length preserves believable weapon reach and shoulder fit while lowering triangle count and matching the dolls' facet scale. Refining the hands removes mitt obstruction around trigger guards and grips where close views and over-the-shoulder framing look directly at the weapon. Keeping the 1:1 reference beside the stylized spec prevents proportion drift across weapons and makes future adjustments mechanical rather than ad hoc.
+
+## Consequences
+- New firearms follow the two-stage pattern (1:1 reference spec first, then C4 stylized revision), beginning with the M16A2 after the Remington 870.
+- The refined hand treatment and stylized proportion guide are proven in the look study on Soldier and Farm Hand with the Remington 870 and remain to be verified across the remaining characters, melee holds and firearm families as each is built.
+- Moving-zombie and UAL rig decisions (D-7DNZCEYDB75XLWS6) stay unchanged: finger joints used for posed study grips are subject to the 64-bone budget when the real player rig is converted.

@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use crate::content::{Identified, Structural};
 use crate::identity::IdentityHasher;
-use crate::world::worldgen::MorkShape;
+use crate::world::worldgen::{MorkShape, MorkSteppedGround};
 
 mod map;
 mod resolve;
@@ -18,6 +18,9 @@ pub use map::*;
 pub struct WorldgenContent {
     pub roles: RolesContent,
     pub shape: MorkShape,
+    /// A bench's ground (`MorkSteppedGround`); none when left out.
+    #[serde(default)]
+    pub stepped: MorkSteppedGround,
     pub map: Option<MapContent>,
 }
 
@@ -46,7 +49,11 @@ impl RolesContent {
 
 impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { roles, shape, map } = self;
+        let Self { roles, shape, stepped, map } = self;
+        let MorkSteppedGround { x, z, reach, floor, tile, flat_x, flat_z, flat_reach } = *stepped;
+        for number in [x, z, reach, floor, tile, flat_x, flat_z, flat_reach] {
+            into.u32(number.cast_unsigned());
+        }
         into.u32(u32::from(map.is_some()));
         if let Some(map) = map {
             map.feed(into);
@@ -76,4 +83,4 @@ impl Identified for WorldgenContent {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::content) mod tests;

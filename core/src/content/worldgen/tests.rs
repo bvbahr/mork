@@ -50,7 +50,7 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
 }
 
 /// A map that names everything a map can, for each rule to break one thing of.
-fn map() -> Value {
+pub(in crate::content) fn map() -> Value {
     let place = |level_radius, rank| json!({"level_radius": level_radius, "rank": rank, "asks": "a:path"});
     let road = |surface: &str, otherwise: Option<&str>| json!({"half_width": 5, "rise": 10, "cut": 30, "tunnel": 500, "surface": surface, "else": otherwise});
     let country = |home: [i32; 2]| {

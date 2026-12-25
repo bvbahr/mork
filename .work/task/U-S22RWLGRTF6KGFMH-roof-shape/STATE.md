@@ -1,0 +1,44 @@
+---
+phase: initialize
+parent: U-TGB6SMWI4JWUHT5V
+owner:
+  - BR
+  - claude
+created: 2026-12-25
+success_criteria:
+  - The owner has seen a pitched roof of visible steps and one of slanted blocks, whole and broken, near and far, with a body on it, and has chosen
+  - A reviewed design says what the chosen roof is for a step, a shot, a look, light, a placed block, the far mesh and a mod
+---
+
+# task/roof-shape
+
+## Purpose
+Settle what a pitched roof is made of. The study's houses have slates on a slope, a world of half-metre cubes has steps, and a roof has to be broken, walked on and dug like everything else.
+
+## Scope
+In:
+- pictures from the real client of both: steps that one sees, and slanted blocks. Each whole, with a hole at the eave, the ridge and the gable's edge, from above and below, near and far, with a body standing on it
+- the design of the one the owner picks
+
+Out:
+- slates laid flat over hidden steps: feet and the block one digs would lie up to half a metre under what one sees
+- slanted ground: that is the facets' (slice/faceted-ground)
+
+## Context & constraints
+- The owner: "we shall not do stop gap measures". So what a slanted block costs to build is no reason against it by itself.
+- A body is an upright box, so on a slope of 45° it touches with its uphill edge and stands some 0.3 m clear in the middle. On the new ground's slopes it is the same, so it is one question for both: how feet are drawn on a slope.
+- What a slanted block would reach, by the last review: the step on facets, whose blocks are whole boxes, and the far zombies' cheaper one; the ray that aims and shoots, and the mark on the aimed block; sight and light, which know only open and shut; placing one with its direction, by a player or a mod; its underside and cut sides; the far mesh, where a gable's wall fills the hole of a broken roof block; and eight of the 64 kinds of block a chunk can tell apart.
+
+## Next
+Waits for a free slot. Then a small trial for the pictures, on the walls the owner has approved. The branch trial/town-cost has a town with roofs of steps to start from.
+
+## Evidence
+<!-- Proof against success_criteria: test runs, commits, measurements. -->
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->

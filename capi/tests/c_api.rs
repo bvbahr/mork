@@ -73,6 +73,7 @@ use mork_core::thread_cpu;
 use mork_core::view_choice::{MorkViewSetting, VIEW_SETTINGS, ViewChoice};
 use mork_core::world::ChunkPos;
 use mork_core::world::cone::MorkBounds;
+use mork_core::world::worldgen::MorkSteppedGround;
 use mork_test_support::Scratch;
 use mork_test_support::wall::HangGuard;
 use tokio::runtime::{Builder, Runtime};
@@ -380,6 +381,11 @@ struct StubServer {
 
 impl StubServer {
     fn start() -> Self {
+        Self::serving(shared())
+    }
+
+    /// As `start`, announcing and sending `shared` rather than the test content.
+    fn serving(shared: &'static SharedContent) -> Self {
         let runtime = Builder::new_multi_thread().worker_threads(1).enable_all().build().expect("a runtime");
         let credential = Credential::generate();
         let listener = {
@@ -404,12 +410,13 @@ impl StubServer {
                     }
                 };
                 session.receive_hello().await.expect("a hello");
-                session.announce(&announcement()).await.expect("an announcement");
+                let announced = MorkAnnouncement::of_this_build(shared).with_actors(ANNOUNCED_ACTORS);
+                session.announce(&announced).await.expect("an announcement");
                 // Close the session on `Declined` or `Bye` so the client's close-wait completes.
                 loop {
                     match session.next_message().await {
                         Ok(Message::ContentWant) => {
-                            let payload = bytes::Bytes::from_static(shared().payload());
+                            let payload = bytes::Bytes::from_static(shared.payload());
                             if session.send_shared_content(payload).await.is_err() {
                                 break;
                             }
@@ -1527,24 +1534,26 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     // Which walks of the beams are clear: with no beam, none, and no error either without a session.
     let camera = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
     let bounds = [MorkBounds { low: [1.0; 3], high: [2.0; 3] }];
-    let clear = |core, camera: &MorkPosition, bounds: *const MorkBounds, count, masks: *mut u32| {
-        // SAFETY: the handle is live or null; `bounds` and `masks` are null or hold `count`.
-        unsafe { mork_core_beams_clear(core, camera, bounds, count, masks) }
+    let clear = |core, camera: &MorkPosition, standing: *const MorkBounds, count, masks: *mut u32, above: *mut f32| {
+        // SAFETY: the handle is live or null; `standing`, `masks` and `above` are null or hold `count`.
+        unsafe { mork_core_beams_clear(core, camera, standing, count, masks, above) }
     };
-    let mut mask = u32::MAX;
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, &raw mut mask), MorkResult::Ok);
+    let (mut mask, mut above) = (u32::MAX, f32::NAN);
+    let (masks, heights) = (&raw mut mask, &raw mut above);
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, masks, heights), MorkResult::Ok);
     assert_eq!(mask, 0, "no beam");
-    assert_eq!(clear(core, &camera, null(), 0, null_mut()), MorkResult::Ok, "nothing asked");
-    assert_eq!(clear(null_mut(), &camera, bounds.as_ptr(), 1, &raw mut mask), MorkResult::BadArgument);
-    assert_eq!(clear(core, &camera, null(), 1, &raw mut mask), MorkResult::BadArgument);
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, null_mut()), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, null(), 0, null_mut(), null_mut()), MorkResult::Ok, "nothing asked");
+    assert_eq!(clear(null_mut(), &camera, bounds.as_ptr(), 1, masks, heights), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, null(), 1, masks, heights), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, null_mut(), heights), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, masks, null_mut()), MorkResult::BadArgument);
     let endless = [MorkBounds { low: [1.0; 3], high: [f32::INFINITY; 3] }];
-    assert_eq!(clear(core, &camera, endless.as_ptr(), 1, &raw mut mask), MorkResult::BadArgument);
+    assert_eq!(clear(core, &camera, endless.as_ptr(), 1, masks, heights), MorkResult::BadArgument);
 
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
     mask = u32::MAX;
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, &raw mut mask), MorkResult::Ok, "a session ending");
+    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, &raw mut mask, &raw mut above), MorkResult::Ok, "ending");
     assert_eq!(mask, 0, "holds no beam");
     assert_eq!(light_slots(core), Err(MorkResult::BadState), "a session ending holds no slots");
     assert_eq!(taken(0), MorkResult::BadState);
@@ -2325,6 +2334,97 @@ fn content_with(
     let key = change(&mut actors);
     std::fs::write(scratch.path().join("actors.json"), actors.to_string()).expect("writes actors.json");
     (CString::new(scratch.path().to_str().expect("a UTF-8 path")).expect("no NUL in a path"), key)
+}
+
+/// A crowd walking over stepped ground stands on the highest of it under its feet in every frame the client is
+/// given, the one it crosses a step in too.
+#[test]
+fn a_crowd_walking_over_steps_stands_on_them_in_every_frame() {
+    let scratch = Scratch::new("capi-crowd-steps");
+    let (content, _) = content_with(&scratch, &["skelly.bestiary", "skelly.body"], |_| String::new());
+    let path = scratch.path().join("worldgen.json");
+    let mut worldgen: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("reads worldgen.json")).expect("JSON");
+    worldgen["stepped"] = serde_json::json!({
+        "x": 0, "z": 0, "reach": 128, "floor": 31, "tile": 2, "flat_x": 0, "flat_z": 0, "flat_reach": 0,
+    });
+    std::fs::write(&path, worldgen.to_string()).expect("writes worldgen.json");
+    // The ground that was written, as the core has it.
+    let ground = MorkSteppedGround { reach: 128, floor: 31, tile: 2, ..MorkSteppedGround::default() };
+
+    let assets = assets_dir();
+    let server = StubServer::serving(Box::leak(Box::new(SharedContent::load(scratch.path()).expect("it loads"))));
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let identity = seed(core, &content).expect("the content is seeded");
+    let (result, measured, _, why) = measure(core, identity, &content, assets.as_ptr());
+    assert_eq!(result, MorkResult::Ok, "{why}");
+    let content_block = Block::of(&measured);
+    // SAFETY: the handle is live; the block is valid for its whole size, and the strings are NUL-terminated.
+    let loaded = unsafe {
+        mork_core_content_load(
+            core,
+            content_block.0.cast(),
+            measured.bytes,
+            identity,
+            content.as_ptr(),
+            assets.as_ptr(),
+            null_mut(),
+            null_mut(),
+            0,
+        )
+    };
+    assert_eq!(loaded, MorkResult::Ok);
+    server.join(core);
+    let tuned = MorkSessionTuning { actors: 64, ..tuning() };
+    let session = Block::of(&session_plan(core, Some(&tuned), Some(&LIMITS)).expect("a session that fits").footprint);
+    // SAFETY: the handle is live; the block is valid for its whole size.
+    assert_eq!(unsafe { mork_core_session_begin(core, session.0.cast(), session.1.size()) }, MorkResult::Ok);
+    // The crowd's plane is the face between voxels 31 and 32.
+    let at = MorkPosition { chunk: [0, 2, 0], offset: [0.0, 0.0, 0.0] };
+    let mut side = 0.0_f32;
+    // SAFETY: the handle is live; the pointers are references.
+    assert_eq!(unsafe { mork_core_crowd_stand(core, 64, 0, &raw const at, &raw mut side) }, MorkResult::Ok);
+    walks_on_the_ground(core, &at, &ground);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// Pumps ten seconds of the crowd of 64 standing from `at`, and holds each frame's actors to `ground`.
+fn walks_on_the_ground(core: *mut MorkCore, at: &MorkPosition, ground: &MorkSteppedGround) {
+    let (mut low, mut high, mut steps) = (0, 0, 0);
+    let mut was = std::collections::HashMap::new();
+    for frame in 0..600 {
+        let mut view = MaybeUninit::<MorkActorsView>::uninit();
+        // SAFETY: the handle is live; the camera is a reference and `view` valid for a write; the view's arrays hold
+        // `rows` entries until the next actor call, and are read before it.
+        let (placements, handles) = unsafe {
+            assert_eq!(mork_core_actors_pump(core, 1.0 / 60.0, at, null()), MorkResult::Ok);
+            assert_eq!(mork_core_actors_view(core, view.as_mut_ptr()), MorkResult::Ok);
+            let view = view.assume_init();
+            (
+                std::slice::from_raw_parts(view.placements, view.rows as usize),
+                std::slice::from_raw_parts(view.handles, view.rows as usize),
+            )
+        };
+        assert_eq!(placements.len(), 64);
+        for (placement, handle) in placements.iter().zip(handles) {
+            let feet = at.moved(placement.offset).expect("in the world");
+            let top = [-0.25, 0.25]
+                .into_iter()
+                .flat_map(|x| [-0.25, 0.25].map(|z| [x, 0.0, z]))
+                .filter_map(|foot| feet.moved(foot))
+                .filter_map(|foot| ground.top(foot.voxel()[0], foot.voxel()[2]))
+                .max()
+                .expect("the ground reaches past the crowd");
+            let stands = feet.voxel()[1];
+            assert_eq!(stands, top + 1, "frame {frame}: {handle:?} at {placement:?}");
+            (low, high) = (low + i32::from(top == 31), high + i32::from(top == 32));
+            steps += i32::from(was.insert(handle.slot, stands).is_some_and(|was| was != stands));
+        }
+    }
+    assert!(low > 0 && high > 0 && steps > 0, "{low} low, {high} raised, {steps} steps crossed");
 }
 
 /// Why the client's content measure and load refuse `content` with the test's assets, and whether that declines a

@@ -56,6 +56,77 @@ pub struct MorkWorldgen {
     /// How many of `walls` are blocks, from 1.
     pub wall_kinds: u32,
     pub shape: MorkShape,
+    /// Ground laid over the seed's for a bench to stand its crowd on; none in play.
+    pub stepped: MorkSteppedGround,
+}
+
+/// Ground of one-voxel steps, in voxels: within `reach` of (`x`, `z`) on either axis, each square of `tile` voxels a
+/// side is filled with the slab block at `floor`, or at `floor` and one over it, about half of them each. The squares
+/// within `flat_reach` of (`flat_x`, `flat_z`) are never raised, so that what stands there stands at a known height.
+/// A `reach` of 0 is no such ground.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MorkSteppedGround {
+    pub x: i32,
+    pub z: i32,
+    pub reach: i32,
+    pub floor: i32,
+    pub tile: i32,
+    pub flat_x: i32,
+    pub flat_z: i32,
+    pub flat_reach: i32,
+}
+
+impl MorkSteppedGround {
+    /// Whether there is any such ground.
+    pub fn is_laid(&self) -> bool {
+        self.reach > 0
+    }
+
+    /// Lays this ground over the chunk at `pos`, generated into `out`.
+    fn lay_over(&self, slab: MorkBlockId, pos: ChunkPos, out: &mut Blocks) {
+        let slab = Voxel::bare(slab).expect("worldgen places the palette's blocks");
+        for z in 0..EDGE {
+            for x in 0..EDGE {
+                let column = pos.voxel(local_index(x, 0, z));
+                let Some(top) = self.top(column.x, column.z) else { continue };
+                for y in 0..EDGE {
+                    if (self.floor..=top).contains(&pos.voxel(local_index(x, y, z)).y) {
+                        out[local_index(x, y, z)] = slab;
+                    }
+                }
+            }
+        }
+    }
+
+    /// The topmost voxel this ground fills in column (`x`, `z`), or `None` where it is not laid.
+    pub fn top(&self, x: i32, z: i32) -> Option<i32> {
+        let within = |at: i32, centre: i32, reach: i32| at.abs_diff(centre) < reach.unsigned_abs();
+        if !(within(x, self.x, self.reach) && within(z, self.z, self.reach)) {
+            return None;
+        }
+        let flat = within(x, self.flat_x, self.flat_reach) && within(z, self.flat_z, self.flat_reach);
+        let raised = mix(0, SALT_STEPPED, x.div_euclid(self.tile), 0, z.div_euclid(self.tile)) & 1 == 1;
+        Some(self.floor + i32::from(raised && !flat))
+    }
+
+    /// Whether this ground fills `v`.
+    fn fills(&self, v: VoxelPos) -> bool {
+        self.top(v.x, v.z).is_some_and(|top| (self.floor..=top).contains(&v.y))
+    }
+
+    /// Fails with the reason when worldgen cannot lay it.
+    pub fn validate(&self) -> Result<(), String> {
+        let Self { reach, floor, tile, flat_reach, .. } = *self;
+        between("reach", reach, 0, 512)?;
+        if reach == 0 {
+            return Ok(());
+        }
+        between("floor", floor, MIN_Y, MAX_Y - 2)?;
+        between("tile", tile, 1, 64)?;
+        between("flat_reach", flat_reach, 0, 512)
+    }
 }
 
 /// The numbers worldgen's shapes are sized by, in voxels.
@@ -107,7 +178,7 @@ impl MorkWorldgen {
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped } = *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -118,7 +189,8 @@ impl MorkWorldgen {
         if table.ladder(ladder) != Facing::of_shape(MORK_SHAPE_LADDER_FIRST) {
             return Err(format!("block {ladder} is not a ladder facing +z"));
         }
-        shape.validate().map_err(|why| format!("shape.{why}"))
+        shape.validate().map_err(|why| format!("shape.{why}"))?;
+        stepped.validate().map_err(|why| format!("stepped.{why}"))
     }
 }
 
@@ -133,6 +205,7 @@ const SALT_TUNNEL_B: u64 = 7;
 const SALT_CAVERN: u64 = 8;
 const SALT_PLOT: u64 = 9;
 const SALT_LAMP: u64 = 10;
+const SALT_STEPPED: u64 = 11;
 
 /// 3D fields and their lattice cell sizes (log2, in voxels).
 const OVERHANG_SHIFT: u32 = 4;
@@ -442,6 +515,9 @@ fn terrain(
 
 /// The generated block at `v`: the definition every other path must agree with.
 pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId {
+    if worldgen.stepped.fills(v) {
+        return worldgen.slab;
+    }
     if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
     }
@@ -460,7 +536,7 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
     )
 }
 
-/// The highest y anything can generate at in column (`x`, `z`).
+/// The highest y the seed's world can generate at in column (`x`, `z`).
 fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building>) -> i32 {
     let ground = surface + worldgen.shape.overhang;
     building.map_or(ground, |b| b.top.max(ground))
@@ -567,6 +643,16 @@ impl Columns {
                 self.bound[c] = column_bound(worldgen, surface, building);
             }
         }
+        // Stepped ground may reach over all the seed generates.
+        if worldgen.stepped.is_laid() {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    let top = worldgen.stepped.top(x0 + x as i32, z0 + z as i32).unwrap_or(MIN_Y);
+                    let bound = &mut self.bound[column_index(x, z)];
+                    *bound = top.max(*bound);
+                }
+            }
+        }
     }
 }
 
@@ -616,6 +702,9 @@ impl Work<'_> {
                 }
             }
         }
+        if worldgen.stepped.is_laid() {
+            worldgen.stepped.lay_over(worldgen.slab, pos, out);
+        }
     }
 
     fn column_tops(
@@ -650,7 +739,8 @@ impl Work<'_> {
 /// `NO_TOP` where there is none: for the opaque blocks, the definition `column_tops` must agree with.
 pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
     let building = building_at(worldgen, seed, x, z);
-    let highest = column_bound(worldgen, surface_height(seed, x, z), building).min(MAX_Y - 1);
+    let stepped = worldgen.stepped.top(x, z).unwrap_or(MIN_Y);
+    let highest = column_bound(worldgen, surface_height(seed, x, z), building).max(stepped).min(MAX_Y - 1);
     (MIN_Y..=highest).rev().find(|&y| is(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
@@ -678,6 +768,31 @@ mod tests {
                 assert_eq!(Some(voxel), by_voxel, "at {:?}", pos.voxel(i));
             }
         }
+    }
+
+    #[test]
+    fn stepped_ground_fills_its_squares_in_either_path_and_keeps_its_flat_one() {
+        let base = base_shared().worldgen();
+        // A floor on a chunk's edge, far over the seed's ground, so that its raised squares are in the chunk above.
+        let stepped =
+            MorkSteppedGround { x: 0, z: 0, reach: 12, floor: 191, tile: 4, flat_x: 2, flat_z: 2, flat_reach: 3 };
+        let worldgen = MorkWorldgen { stepped, ..base };
+        let (mut low, mut high) = (0, 0);
+        let mut reader = PointReader::new(worldgen, 11);
+        for pos in [ChunkPos::new(0, 11, 0), ChunkPos::new(0, 12, 0), ChunkPos::new(-1, 12, -1)] {
+            for (i, &voxel) in chunk(&worldgen, 11, pos).iter().enumerate() {
+                let v = pos.voxel(i);
+                assert_eq!(Some(voxel), Voxel::bare(block_at(&worldgen, 11, v)), "at {v:?}");
+                assert_eq!(voxel.block(), reader.block(v), "at {v:?}");
+                let Some(top) = stepped.top(v.x, v.z) else { continue };
+                assert_eq!(voxel.block() == worldgen.slab, (191..=top).contains(&v.y), "at {v:?}");
+                if v.y == 192 {
+                    (low, high) = (low + i32::from(top == 191), high + i32::from(top == 192));
+                }
+            }
+        }
+        assert!(low > 0 && high > 0, "both steps are laid: {low} low, {high} raised");
+        assert_eq!((stepped.top(0, 0), stepped.top(4, 4), stepped.top(12, 0)), (Some(191), Some(191), None));
     }
 
     #[test]

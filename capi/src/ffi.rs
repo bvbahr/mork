@@ -1678,27 +1678,30 @@ pub unsafe extern "C" fn mork_core_near_crowd_beamed(
     }
 }
 
-/// Stores in `masks[i]`, for each of the `count` boxes `bounds`, in metres from `camera`, a bit for each light
-/// slot whose beam's walk, through the box it is drawn with, to every point of the bounds is clear, so that a
-/// picture need not walk that beam there; 0 where nothing is proved, as for a `camera` thousands of voxels from
-/// the beam's frame, and while no session's world is held.
+/// Stores in `masks[i]`, for each of the `count` figures `standing`, each a box from its feet, `low[1]`, in metres
+/// from `camera`, a bit for each light slot whose beam's walk, through the box it is drawn with, to every point of
+/// the figure at or over `above[i]`, in the same metres, is clear, so that a picture need not walk that beam
+/// there. `above[i]` is the lowest height the core proves from, the highest of those its bits hold from; where
+/// `masks[i]` is 0, nothing is proved, as for a `camera` thousands of voxels from the beam's frame, and while no
+/// session's world is held.
 /// Bounded synchronous work, which allocates nothing. `MorkResult_BadArgument` for a `camera` or a bound that is
-/// not finite, or a null one of the three with `count > 0`.
+/// not finite, or a null one of the four with `count > 0`.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `bounds` null or valid for
-/// `count` reads; `masks` null or valid for `count` writes.
-#[must_use = "an error means `masks` was not written"]
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `standing` null or valid for
+/// `count` reads; `masks` and `above` null or valid for `count` writes.
+#[must_use = "an error means `masks` and `above` were not written"]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn mork_core_beams_clear(
     core: *mut MorkCore,
     camera: *const MorkPosition,
-    bounds: *const MorkBounds,
+    standing: *const MorkBounds,
     count: u32,
     masks: *mut u32,
+    above: *mut f32,
 ) -> MorkResult {
-    // SAFETY: the caller guarantees the handle, `camera` null or valid, and `bounds` and `masks` null or valid
-    // for `count`.
+    // SAFETY: the caller guarantees the handle, `camera` null or valid, and `standing`, `masks` and `above` null
+    // or valid for `count`.
     unsafe {
         enter(core, |api| {
             let Some(camera) = camera.as_ref().filter(|camera| camera.is_valid()) else {
@@ -1707,14 +1710,15 @@ pub unsafe extern "C" fn mork_core_beams_clear(
             if count == 0 {
                 return MorkResult::Ok;
             }
-            if bounds.is_null() || masks.is_null() {
+            if standing.is_null() || masks.is_null() || above.is_null() {
                 return MorkResult::BadArgument;
             }
-            let bounds = std::slice::from_raw_parts(bounds, count as usize);
-            if !bounds.iter().all(|b| b.low.iter().chain(&b.high).all(|at| at.is_finite())) {
+            let standing = std::slice::from_raw_parts(standing, count as usize);
+            if !standing.iter().all(|b| b.low.iter().chain(&b.high).all(|at| at.is_finite())) {
                 return MorkResult::BadArgument;
             }
-            api.beams_clear(camera, bounds, std::slice::from_raw_parts_mut(masks, count as usize));
+            let masks = std::slice::from_raw_parts_mut(masks, count as usize);
+            api.beams_clear(camera, standing, masks, std::slice::from_raw_parts_mut(above, count as usize));
             MorkResult::Ok
         })
     }

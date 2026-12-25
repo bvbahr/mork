@@ -20,7 +20,7 @@ All of these must hold in the same tick, after its step:
 - it is *blocked*: not `hunt.stuck_m` on from where it stood for `hunt.stuck_s`, with an obstruction that is there now;
 - its last hit is `bash.interval_s` ago.
 
-There is no limit on what a single tick moves it. There was one, the same speed taken tick by tick, so that a zombie that has just begun to slide past would not hit. But the pack's push moves a held zombie one to three centimetres in a tick and back again, and more than half of those at a wall never hit at all. Without it, one that slides off can still hit in its first 0.15 m, once.
+There is no limit on what a single tick moves it. There was one, the same speed taken tick by tick, so that a zombie that has just begun to slide past would not hit. But the pack's push moves a held zombie one to three centimetres in a tick and back again, and more than half of those at a wall never hit at all. Without it, one that slides off can still hit, once, until it is 0.15 m from the place it is measured from.
 
 **From step 3 on a hit is the end of a swing.** When all of these hold, less `bash.windup_s` of the interval, it begins a swing, and clients are told. The hit is due when the wind-up ends, and all of it is asked again then: if it no longer holds, the swing missed and does nothing. Swings begin at least an interval apart, a missed one too. A swing told only once it has hit would leave the client two bad pictures: an arm that jumps more than a metre to be there with the damage, or one that arrives almost half a second after it (measured on task/moving-zombie's strike). A player also sees what is coming, which the hit on a player will need as well.
 
@@ -38,11 +38,23 @@ The hit is dealt in that tick, but a block it breaks falls only after the tick's
 It goes on until its body fits. In a tall wall one block thick that is about 8 blocks (2 wide, 4 high), 12 if it stands badly.
 
 ### 3. Above and below
-Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter *under or over its place*: within 0.25 m of it across, and more than its step height above or below it.
-- It stands still, whether it sees you or not.
-- **Place above:** its target is the lowest solid block above its head, in the columns its body stands in, no higher than the remembered place and no more than its reach (1.5 m) from its head. A ceiling higher than 3.3 m above its floor is out of its reach.
-- **Place below:** the blocks its body rests on, a ladder's top among them, and only those, down to the height of the remembered place. That is 4 blocks a layer, up to 9 if it stands badly, before it drops.
-- Section 1 holds with this state in place of *blocked* and this block as the obstruction. Nothing within reach means no hit, and it forgets as anywhere.
+Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter more than its step height above or below its place that is one of
+- *at it:* within 0.25 m of it across.
+- *held near it by its pack:* within its reach (1.5 m) of it across, and getting nowhere with no block in its way. It goes on pressing toward the place.
+
+It hits what lies *between*: the blocks that its own body, set at the place across, would meet in the first layer it cannot pass there.
+- **Place above:** the layers from its head up, no higher than the place. The block is no more than its reach (1.5 m) from the top of its head, and nothing solid is over the middle of its head below that layer. A ceiling higher than 3.3 m above its floor is out of its reach.
+- **Place below:** the layer it rests on, a ladder's top counted as a block.
+- Ground the server does not hold is nothing to hit.
+- Section 1 holds with this state in place of *blocked* and these blocks as the obstruction. Where its body would pass, or nothing is within reach, it does not hit, and it forgets as anywhere.
+
+One at its place stands still while the place is above, or while something lies between. Over an open way down it has not arrived: it walks on to the place itself, seen or not, until it drops, and a block that stops it on the way is hit as anywhere. Standing within 0.25 m, it could be left on the rim of the pit you are in.
+
+Why so:
+- The second case is there because the first alone fails with more than one. Only one body fits in 0.25 m, and the pack's push moves it out again: two, three or four zombies under a roof never landed a hit in 60 s, where one alone broke through in 8.
+- *At the place, not about its own body.* The blocks over its own head are up to 0.25 m off, or 1.5 m in a pack. One alone opened those and stopped, with you standing on the rest. The rim of a trench over you in the open is left whole, and so is an awning beside the platform you stand on.
+- *A whole body, not one block,* so that they go on until the hole lets one through.
+- You are 5 cm narrower to each side than the game's zombie. Where you press yourself against a wall its body does not fit, and it digs there: that block is in its way.
 
 It cannot climb through a hole in a ceiling. What it gains is that the floor goes from under you.
 
@@ -85,10 +97,16 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 ### 6. What a client shows
 - **The broken block:** an ordinary edit.
 - **The swing:** the model has an attack clip, which today only a bench plays. The actor record already carries a player's last build as a kind and an age; a bash becomes a third kind there, so the record does not grow. Its age counts from the swing's start, and the hit's moment and the strike's length are the clip's own, so another model needs no code.
-  - *Who sees it from its start:* a client is told of it in the tick it begins if the zombie is among the 16 it hears of every tick, or hunts its player from within `close_hunter_m` and the tick has room (D-PLHL4VJV6T22U665). Any other comes in its turn, up to half a second later, and may be shown from partway in or only as it hits. In a crowd of more than 16 that is so for a zombie which hunts someone else beside you. The warning is for the one it hunts, and an early word on every zombie near costs download, of which the horde leaves little. The besieged R256 measures how late those are told and what an early word on them would cost.
+  - *Who sees it from its start:* a client is told of it in the tick it begins if the zombie is among the 16 it hears of every tick, or hunts its player from within `close_hunter_m` and the tick has room (D-PLHL4VJV6T22U665). Any other comes in its turn, up to half a second later, and may be shown from partway in or only as it hits. In a crowd of more than 16 that is so for a zombie which hunts someone else beside you. The warning is for the one it hunts. In the besieged R256 half of the others' swings were told by the middle of the wind-up and 6 to 11 in a hundred only at the hit; an early word on them would take some 2 kbit/s. It is left so while zombies hurt nobody, and asked again with their strike at a player.
 - **Cracks**, right after the first version (the owner's answer 5), three stages:
-  - A client is shown the 64 damaged blocks nearest its player. Every second tick a datagram gives up to 8 of them: at most 4 whose stage is new, the rest in turn. So all 64 come round in at most 1.1 s, however many are new. A client drops a crack it has not been told of for 4 s. Two lost rounds in a row leave 3.2 s between reports, so it outlives them.
-  - Each chunk's cracks come with the chunk's version after that tick's edits. A client takes them only if it holds that very version; otherwise it waits for the next round. An edit of a voxel drops its crack at once. So a late datagram never cracks a new block.
+  - *The stage* goes by thirds of the durability. It is kept from the hit, since the block may later stand where the sim holds no ground while a player still sees it.
+  - *Which:* a client is shown the 64 damaged blocks nearest its player. Every second tick a datagram gives up to 8 of them. Four places are kept for those told before, or a steady flow of new stages would starve them, and what is left over goes to whoever waits. So a crack is told again within 32 ticks, and the last of 64 new ones comes 37 ticks after its hit at the latest.
+  - *How long:* a client drops a crack it has not been told of for 120 ticks, 4 s at the shipped rate. That outlives two lost rounds. It is counted in ticks because the rounds are.
+  - *Never on a new block:* each chunk's cracks come with the chunk's version after that tick's edits, and a client takes them only for a chunk it knows to be whole at that very version. An edit of a voxel drops its crack at once, and so does the repair of its chunk.
+  - *Which budget pays:* the digests. They give up the bytes that a tick's cracks take, so the two together never send more than a full batch of digests. The price is that a lost edit in a chunk where nothing else happens is found some 20 s later, while there are cracks.
+  - *How they are drawn:* a chunk with cracks is drawn by the terrain's own shader built once more with cracks on, in place of the plain one. A second layer over the wall would have to be pulled forward, and would then paint over ladders and over zombies close to it. They are judged inside terrain's 7 ms.
+  - *Accepted:* coarse far faces show none, since one spans several blocks. With 64 or more damaged blocks near, a healed one keeps its place for up to 120 ticks. The picture runs a few frames behind what the client knows, so a crack may go just before its block does, or show for those frames on a block that has just been replaced.
+  - The whole plan, with its tests and runs: the shelf's `briefs/cracks-plan.md`, reviewed twice.
 - **Prediction:** none. A client never guesses a hit, a crack or a break.
 
 ## What it costs
@@ -101,9 +119,9 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 |---|---|---|
 | One break a tick, its column's top changed | 15 + 16 + 14 = 45 B, 10.8 kbit/s | 24.7 kbit/s |
 | Four a tick in four columns, at the cap | 15 + 4 × 30 = 135 B, 32.4 kbit/s | 46.3 kbit/s |
-| Cracks, 8 in 8 chunks, 15 a second | about 15 + 8 × 11 = 103 B, 12.4 kbit/s | 19.3 kbit/s |
+| Cracks, 8 in 8 chunks, 15 a second | at most 93 B, taken from the digests | 0.4 kbit/s more, 7 if it never shares a packet |
 
-Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet. R256 has not been measured, so whether that fits in 500 is unknown.
+Together some 25 to 32 kbit/s at a brick wall and 47 to 53 at the cap, if nothing shares a packet.
 
 **Memory:** 2,048 places at 72 B, the index by voxel among them, 144 KiB. **Edited chunks:** every chunk a horde breaks into is stored whole for good, out of 1,024 for the world. The runs count them.
 
@@ -117,14 +135,19 @@ Together 44 kbit/s at a brick wall and 66 at the cap, if nothing shares a packet
 - *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The run starts at noon, since at dusk, the base world's start, a zombie does not see that far. The hunters' ring reaches 11 m, so they are spawned between the wall and there, a few at each site in turn: site by site, the first wall would be half gone when the last was reached.
 - *Keeping it up:* the hunters see the players through the glass, so the siege does not depend on section 5's rule. The players stand still and each lays and digs a block inside the ring every 2 s, which is heard as well.
 - *Load:* bashing and the players' edits throughout; the desk lays P256's burst away from the ring in the first fifth.
-- *Start:* the judged ticks begin 8 s after the last hunter is raised, the time one zombie takes to break a brick. Before that a fifth would judge hunters that are still arriving.
+- *Start:* the judged ticks begin once the last hunter raised has had the time one zombie takes to break a block of the ring, 6 s at six hits. Before that a fifth would judge hunters that are still arriving.
+- *What it is not:* the worst light. It is a siege by day, and nobody carries a lamp, as in P256.
 - *Checks in each fifth of the 1,000 ticks:* at least 200 hunt; at least 100 are blocked; at least 100 hits a second; a break in at least half of the ticks. If a ring is breached before the end, the run is void and the wall is made thicker. The floors stood before the trial runs, and none was moved for them.
 - *Reported:* the tick's p99 and its light, step, look and edit stages.
 
 **R256 besieging, the downlink.** The crowd stands gathered in one ring with 248 hunters round it, all in every client's interest, with breaks, swings, cracks and client traffic on. The busiest client is judged at 500 kbit/s, by the same fifths. B256 cannot say this: it puts 66 actors in an interest.
-- *The ring* is 20 m within and eight blocks thick, else as B256's. B256's own ring, with all 248 about it, had room at its face for no more than a hundred, and kept them all more than 6 m from the players, so none was told early: a download without what a siege adds to it.
+- *The ring* is 20 m within and six blocks thick, of twelve hits a block, else as B256's. B256's own ring, with all 248 about it, had room at its face for no more than a hundred, and kept them all more than 6 m from the players, so none was told early: a download without what a siege adds to it. Eight blocks of six hits stood for the judged ticks but not for the wait before them, and at their outer face only a hunter straight before a player was within 6 m. Thinner and tougher holds half as long again and has more hunters close from the start, which is harder on the download. It breaks fewer blocks than shipped walls would, which lightens the download by a few kbit/s; the worst below makes that good.
 - *The players* stand in pairs, one at the middle of each side, a metre from the wall and three from each other. So each has hunters of its own and of the other's within `close_hunter_m`.
-- *The floors* are B256's. Here they say whether the run was a siege: one that misses them says nothing of the download.
+- *What makes it a siege:* in each fifth at least 200 hunt, every client is told of every actor, and every client has, on average, at least one swing a second begun by a hunter of its own within `close_hunter_m`. One hunter held at a wall swings once a second, so that is a siege which never leaves a player. In each fifth a block breaks, the players' builds land as in B256, and no datagram is dropped. A judged run skips no tick, as a slow server sends less a second. A run that misses any of these, or is breached, is void.
+- *Start:* the judged ticks begin once every client has had such swings at that rate over a fifth's length. The horde reaches some players well after others, and two runs were void for a player it had not reached yet. Starting later is the harder judgement: the download was lowest in the first two fifths.
+- *Warned in time:* on no tick does a client's word of a close hunter's swing wait while the tick has room for it. The server keeps, for each client and tick recorded, what was left waiting and whether there was room, by what it ranked the actors by on that tick. Judging it from what the clients heard did not do: a swing never told is not heard of, and whom a hunter hunted, and from where, had to be guessed between two words. Reported: how long the words waited where there was no room.
+- *Not B256's floors.* They were first taken over as they stood, and two runs missed them (about 95 blocked, a break in 0.29 to 0.38 of the ticks) while the download stayed under 431 kbit/s. They are floors on the tick's work. A horde about one place comes together at the middle of each side, so fewer of it reach the wall than at four sites, and that is the game's siege, not a fault of the run. Blocked hunters, hits and breaks are reported.
+- *The worst it could be,* reported for each fifth and not judged: over all clients, the most that anything but actors took, with actors at the whole of their budget in every tick, and with zombies breaking blocks at the server's cap in every tick, whatever the walls are of. It is some 482 by the runs so far, and cracks should leave it at 482 to 489. The owner is told how near it is.
 
 ## Criteria
 In STATE.md, as the owner gave them. Both runs of the fourth are taken on the reference machine's performance governor.
@@ -137,7 +160,7 @@ Each one merges and leaves the game playable.
 3. **Swings** (0.4). The wire and the client. **The besieged R256 runs on the candidate, with client traffic, before it merges.** The owner tunes the numbers here.
 4. **Above and below** (0.5).
 5. **The gate** (0.4). B256 again and the besieged R256, with steps 1 to 4 in. The first version is whole here.
-6. **Cracks** (0.7), right after. The besieged R256 again, with cracks on, before the merge.
+6. **Cracks** (0.7), right after, in two parts: how they are told and held, then how they are drawn. B256 and the besieged R256 again, with cracks on, before the first part merges; the GPU's runs before the second. The owner judges the look.
 
 3.7 in all, 3.0 to the first version (estimates).
 
@@ -157,6 +180,7 @@ All are module tests.
 | Hits with effect keep the target, hits without do not, arrival ends it | Endless sieges |
 | Over the reach and back in mid-siege, both ways; memory running out while far; a restart in mid-siege | Extra or early hits, wrong forgetting, a target from nowhere |
 | Above and below: a ceiling in reach, one too high, a floor over a cellar, a ladder's top over a cellar, a player gone from the roof unseen | Section 3 not followed |
+| A pack under a roof and one over a cellar make a hole a body fits through in no more than twice the time of one zombie alone; a pack held on the rim of a trench over a player in the open, and one zombie at the place with part of its body on the rim, leave the ground whole; the one goes down to a player in a pit, seen or not; a sloping roof falls, an awning beside the platform does not; nothing is hit where the ground at the place is not held | The pack's push keeps each of them from hitting; digging where nothing lies between |
 | More breaks than the cap all happen in the ticks after; a full store changes nothing and is counted | A starved zombie, a hole that is not saved |
 | `a_tick_with_every_datagram_and_the_most_edits_drops_nothing_at_min_outbox`, with desk, players, bashing and cracks at once | The smallest outbox is too small |
 | `sim/restart.rs`, with one block damaged and one broken | A break not saved, or damage that is |

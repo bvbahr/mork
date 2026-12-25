@@ -82,6 +82,9 @@ impl MorkFirstPersonEye {
 
 const FRAC_PI_2_F32: f32 = std::f32::consts::FRAC_PI_2;
 
+/// What knows better than an actor's walking does where it stands (`Table::pump_standing`).
+pub type Stand<'a> = &'a mut dyn FnMut(MorkActorHandle, &mut MorkPosition);
+
 /// The actor a pump draws as seen from its own eyes, and the eye it is seen from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FirstPerson {
@@ -699,13 +702,26 @@ impl<'a> Table<'a> {
     /// share a pump poses is even whichever slots they stand in (departures can empty a phase, so it is no bound on
     /// every pump). One with no held pose, a new actor or one that was near in the last pump, is posed at once,
     /// off its phase, as is everybody in the first pump.
-    #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
     pub fn pump(
         &mut self,
         rigs: &Rigs<'_>,
         dt: f32,
         camera: MorkPosition,
         first_person: Option<FirstPerson>,
+    ) -> Result<(), ActorError> {
+        self.pump_standing(rigs, dt, camera, first_person, None)
+    }
+
+    /// `pump`, with `stand` called for every actor once it has moved and before it is drawn, so that the view never
+    /// holds it anywhere `stand` would not put it.
+    #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
+    pub fn pump_standing(
+        &mut self,
+        rigs: &Rigs<'_>,
+        dt: f32,
+        camera: MorkPosition,
+        first_person: Option<FirstPerson>,
+        mut stand: Option<Stand<'_>>,
     ) -> Result<(), ActorError> {
         if !pump_arguments_valid(dt, camera, first_person.map(|it| it.eye)) {
             return Err(ActorError::BadArgument);
@@ -726,6 +742,9 @@ impl<'a> Table<'a> {
                 (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
             }
             actor.advance(&rigs.kinds[actor.kind], dt, eye.is_some());
+            if let Some(stand) = stand.as_mut() {
+                stand(MorkActorHandle { slot: slot as u32, generation: entry.generation }, &mut actor.position);
+            }
             let offset = camera.to(&actor.position);
             actor.level = rigs.level_at(actor.kind, offset);
             actor.far = eye.is_none() && rigs.is_far(offset);
