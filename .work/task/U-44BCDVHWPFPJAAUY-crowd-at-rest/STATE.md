@@ -27,7 +27,7 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-Three small changes to the rule do not bring the crowd to rest (Evidence), so the rule gets a design first: a planner works on it with a prototype (shelf, briefs/crowd-at-rest-plan.md). The course is on the branch task/crowd-at-rest (33d7e50b3, from task/crowd-spacing's d751a2eac), red on today's rule. Then the coder, a review, the pursuit of 256 on the reference machine, and the owner's look.
+The rule is designed (DESIGN.md) and its prototype passes. A coder builds it on the branch task/crowd-at-rest (shelf, briefs/crowd-at-rest-coder.md), from the course that is red on today's rule (33d7e50b3, from task/crowd-spacing's d751a2eac). Then a review, the pursuit of 256 on the reference machine, and the owner's look.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -35,6 +35,7 @@ Three small changes to the rule do not bring the crowd to rest (Evidence), so th
 - The course on today's rule: the worst hunter is over 0.03 m/s on all of its ticks, at all five starts.
 - Three variants for a hunter in reach, none kept. The mean of its pushes in place of their sum: red at five starts of five, though the mean speed falls from 0.5 to 0.2 m/s; all other courses pass. No push from 0.5 m on: red at three starts, and the pack round a wall and the straight pack through a door each lose a member. Both together: red at two starts, and the same two courses fail. All three make a walking player's crowd worse (the worst pair 0.14 to 0.31, where it is 0.06 to 0.13).
 - What still moves, by the coder's trace of one start: hunters at the edge of the reach, pushed out and walking in again, and an outer ring at 1.8 to 2.0 m that wishes inward, is held by the push, and is told 0.05 to 0.23 m/s.
+- The prototype at 40 starts of the ring, turns 0 to 0.975, on a throwaway probe (figures recomputed from its raw output). Standing: no hunter restless at any start (the worst on 0.007 of its ticks) and no pair too near at any; today's rule is restless at all 40 and leaves a pair too near at 3 (0.11, 0.41 and 0.12 of the ticks at turns 0.15, 0.3 and 0.825). Walking player, the mean of the 40 paired differences from today's rule: the worst pair's share 0.000 ± 0.006, the pairs over 0.10 fewer by 0.1 ± 0.2, so no worse. All 551 of the server's unit tests pass.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
