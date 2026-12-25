@@ -28,7 +28,7 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this. It is reported and no longer asked for (the owner, 2026-12-25).
 
 ## Next
-The rule at 07e794d0c passes the tests of the pack, the doors and the spacing, and has yet to pass the full gate on main's code; it merges after task/suite-room. The walking course (task/crowd-walking, 10885dc45) comes with it at the owner's quarter, once it sees arrival at a place the player's walk does not bring nearer: a hunter that stalls outside the crowd counts as arrived today once the player walks up to it (briefs/crowd-spacing-fixes-review-result.md on the shelf). It has its own review.
+It lands as one merge with task/crowd-at-rest, which stands on it: one coder brings main into that branch and then the walking course back at the owner's quarter, with arrival seen at the middle of the player's leg (briefs/crowd-at-rest-main.md on the shelf). Then the review, the pursuit of 256 on the reference machine and the full gate; after task/suite-room.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
