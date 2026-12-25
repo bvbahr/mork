@@ -850,15 +850,20 @@ export function buildRem870({ scale: gunScale = 1.0, spec = REM870_SPEC, bone = 
     hands were set by eye to where `held` leaves them; those of the refined hands are measured, and need `place` to be `seated`. */
 export function holdRem870(opts, gunScale = 1.15, spec = REM870_SPEC, place = held) {
   const build = () => buildRem870({ scale: gunScale, spec });
+  const before = ARMS._rem870;
   ARMS._rem870 = {
     build,
     second: scale(spec.leftHandLocalM, gunScale),
     lean: spec.gripLeanDeg,
   };
-  const grip = rightHand('_rem870', opts.fist);
-  const { rows } = place('_rem870', opts);
-  delete ARMS._rem870;
-  return { rows, hold: () => carry(build, on1('hand_r'), grip.by, grip.turn) };
+  try {
+    const grip = rightHand('_rem870', opts.fist);
+    const { rows } = place('_rem870', opts);
+    return { rows, hold: () => carry(build, on1('hand_r'), grip.by, grip.turn) };
+  } finally {
+    if (before === undefined) delete ARMS._rem870;
+    else ARMS._rem870 = before;
+  }
 }
 
 /** Standard survivor stances holding the new Remington 870. */
@@ -897,10 +902,10 @@ export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', g
       at: [-0.170, 1.135, 0.245],
       aim: [15, 60, 0],
       elbow: [-1, -0.2, -0.8],
-      ...(refined && { fist: [0.0855, wall + 0.0205, -0.0045], curl: [84, 40], index: [16, 24, -24], thumb: -18 }),
+      ...(refined && { fist: [0.0855, wall + 0.0202, 0.0025], curl: [84, 40], index: [14, 17, -24], thumb: -25 }),
       left: {
         fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], off: 0.074, far: 0.092, curl: [70, 60],
-        ...(refined && { fingers: [-0.632, 0.100, 0.768], thumb: [0.773, 0.145, 0.617], off: foot + 0.0285, far: 0.078, curl: [46, 5], index: [13, 5] }),
+        ...(refined && { fingers: [-0.632, 0.100, 0.768], thumb: [0.773, 0.145, 0.617], off: foot + 0.0285, far: 0.078, curl: [44, 5], index: [11, 5] }),
         shift: [0, 0, 0.015], elbow: [0.8, -1, 0],
       },
     }, gunScale, spec, refined ? seated : held),
@@ -910,10 +915,10 @@ export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', g
       at: [-0.116, 1.442, 0.305],
       aim: [0, 0, 0],
       elbow: [-0.85, -0.95, -0.20],
-      ...(refined && { fist: [0.086, wall + 0.0245, -0.006], curl: [54, 48], index: [16, 19, -24], thumb: -18 }),
+      ...(refined && { fist: [0.087, wall + 0.024, 0.003], curl: [54, 47], index: [14, 15, -23], thumb: -25 }),
       left: {
         fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], off: 0.074, far: 0.092, curl: [70, 60],
-        ...(refined && { fingers: [-0.572, 0.282, 0.770], thumb: [0.785, -0.082, 0.614], off: foot + 0.0315, far: 0.081, curl: [31, 26], index: [5, 13] }),
+        ...(refined && { fingers: [-0.572, 0.282, 0.770], thumb: [0.785, -0.082, 0.614], off: foot + 0.0315, far: 0.081, curl: [29, 26], index: [5, 13] }),
         shift: [0, 0, -0.010], elbow: [0.35, -1, 0],
       },
     }, gunScale, spec, refined ? seated : held),

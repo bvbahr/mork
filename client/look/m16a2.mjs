@@ -703,6 +703,8 @@ export function auditM16A2Sightline(spec = M16A2_SPEC, { corridorMm = 1.5, eyeRe
 const PALM = { bare: 0.021, gloved: 0.025 };
 /** How far the fist reaches along the grip to each side of its middle, metres. */
 const FIST_HALF = 0.020;
+/** How much closer the palm comes to a grip that narrows upward than its broadest under the fist would let it, metres. */
+const SETTLE = 0.0015;
 /** How far the fist is turned up from square to the grip, degrees: the grip leans so far that square to it the trigger finger
     would point under the guard, at the magazine. */
 const FIST_TURN = 14;
@@ -736,11 +738,11 @@ export function holdM16A2(opts, { spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
 
 /** Two stances for refined hands: low and ready with bare hands, and aimed from the shoulder in gloves. */
 export function m16a2Holds({ spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
-  const { grip, handguard, lower: { fence }, sights, gripOriginMm: [, gy, gz] } = spec;
+  const { grip, handguard, lower, sights, gripOriginMm: [, gy, gz] } = spec;
   const size = gunScale / 1000;
-  // The palm lies on the grip and on the receiver's wall over it, whichever is broader; the magazine well, as broad and close
-  // before the guard, is what the trigger finger lies along, so that it can bend less than on the other guns.
-  const palmAt = Math.max(Math.abs(fence.x) + fence.halfWidth, ...[-1, 1].map((s) => gripHalfAt(grip, gy + s * FIST_HALF / size))) * size;
+  // The palm lies on the grip and on the receiver's wall over it, whichever is broader. The grip narrows upward under it, so that
+  // it settles between the breadths at the two ends of the fist; the broader magazine well is for the trigger finger alone to clear.
+  const palmAt = Math.max(lower.halfWidth, ...[-1, 1].map((s) => gripHalfAt(grip, gy + s * FIST_HALF / size))) * size - SETTLE;
   const along = (spec.supportHandZ - handguard.rear.z) / (handguard.front.z - handguard.rear.z);
   const guardR = (handguard.rear.r + (handguard.front.r - handguard.rear.r) * along) * size;
   return {
@@ -749,15 +751,15 @@ export function m16a2Holds({ spec = M16A2_SPEC, gunScale = 1.0 } = {}) {
       bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] },
       // The stock inside the forearm, along the ribs.
       at: [-0.126, 1.180, 0.250], aim: [22, 20, 0], elbow: [-0.7, -0.1, 0],
-      fist: [0.0805, palmAt + PALM.bare, 0.008], curl: [75, 54], index: [7, 10, -18], thumb: 72,
-      left: { fingers: [-0.735, -0.070, 0.675], thumb: [0.678, -0.057, 0.733], off: guardR + PALM.bare, far: 0.102, curl: [36, 22], index: [27, 11], elbow: [0.5, -0.7, 0] },
+      fist: [0.0795, palmAt + PALM.bare, 0.009], curl: [73, 54], index: [4, 5, -19], thumb: 72,
+      left: { fingers: [-0.735, -0.070, 0.675], thumb: [0.678, -0.057, 0.733], off: guardR + PALM.bare, far: 0.102, curl: [36, 22], index: [26, 11], elbow: [0.5, -0.7, 0] },
     }, { spec, gunScale }),
     'm16a2, aimed': holdM16A2({
       clip: 'Idle_Loop',
       bends: { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] },
       // The line of sight through the eye.
       at: [AIMED_EYE[0], AIMED_EYE[1] - (sights.y - gy) * size, AIMED_EYE[2] + EYE_RELIEF - (sights.apertureZ - gz) * size], aim: [0, 0, 0], elbow: [-1, -0.35, -0.20],
-      fist: [0.084, palmAt + PALM.gloved, 0.0105], curl: [73, 49], index: [6, 10, -19], thumb: 68,
+      fist: [0.082, palmAt + PALM.gloved, 0.010], curl: [64, 52], index: [4, 5, -18], thumb: 68,
       left: { fingers: [-0.723, 0.020, 0.691], thumb: [0.683, -0.127, 0.719], off: guardR + PALM.gloved, far: 0.105, curl: [31, 20], index: [22, 9], elbow: [0.6, -1, 0] },
     }, { spec, gunScale }),
   };
