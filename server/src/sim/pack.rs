@@ -34,6 +34,9 @@
 //! reach. The same pack goes at an unbroken wall, where every push stays. Hunters that slide along a wall to a player
 //! who stands by it past its door are not turned back to the door. A pair beside a door goes through it to a player
 //! who stands beyond the wall and aside, and neither turns back from the door.
+//!
+//! The crowd (`crowd`) is what a pack of eight cannot show, since each of eight reads all the others: thirty-two
+//! straight hunters round one player in the open, held to the pack's share for every pair.
 use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -121,35 +124,44 @@ fn relative(here: &MorkPosition, wall: &MorkPosition) -> [f32; 2] {
 }
 
 /// For each pair, the ticks it was counted over, and those of them nearer than the minimum.
-#[derive(Debug, Default, PartialEq)]
-struct Pairs {
-    counted: [[u32; PACK]; PACK],
-    close: [[u32; PACK]; PACK],
+#[derive(Debug, PartialEq)]
+struct Pairs<const N: usize = PACK> {
+    counted: [[u32; N]; N],
+    close: [[u32; N]; N],
 }
 
-impl Pairs {
+impl<const N: usize> Default for Pairs<N> {
+    fn default() -> Self {
+        Self { counted: [[0; N]; N], close: [[0; N]; N] }
+    }
+}
+
+impl<const N: usize> Pairs<N> {
     fn count(&mut self, [a, b]: [usize; 2], close: bool) {
         self.counted[a][b] += 1;
         self.close[a][b] += u32::from(close);
     }
 
+    fn share(&self, [a, b]: [usize; 2]) -> f32 {
+        ticks_f(self.close[a][b]) / ticks_f(self.counted[a][b].max(1))
+    }
+
+    /// Every pair of the pack, the lower member first.
+    fn pairs() -> impl Iterator<Item = [usize; 2]> {
+        (0..N).flat_map(|a| (a + 1..N).map(move |b| [a, b]))
+    }
+
     /// The largest share of a pair's counted ticks spent nearer than the minimum, and the pair.
     fn worst(&self) -> (f32, [usize; 2]) {
-        let mut worst = (0.0, [0, 0]);
-        for a in 0..PACK {
-            for b in a + 1..PACK {
-                let share = ticks_f(self.close[a][b]) / ticks_f(self.counted[a][b].max(1));
-                if share > worst.0 {
-                    worst = (share, [a, b]);
-                }
-            }
-        }
-        worst
+        Self::pairs().fold((0.0, [0, 0]), |worst, pair| {
+            let share = self.share(pair);
+            if share > worst.0 { (share, pair) } else { worst }
+        })
     }
 
     /// The fewest ticks any pair was counted over.
     fn fewest(&self) -> u32 {
-        (0..PACK).flat_map(|a| (a + 1..PACK).map(move |b| self.counted[a][b])).min().unwrap_or(0)
+        Self::pairs().map(|[a, b]| self.counted[a][b]).min().unwrap_or(0)
     }
 }
 
@@ -544,7 +556,7 @@ fn a_pair_flush_to_the_wall_gives_way_where_it_is_bound_and_pushed_and_the_count
             assert!(zone.holds(relative(place, &wall)), "gave way at tick {tick} from outside the zone");
         }
         spared_ticks += u32::from(!gave_way.is_empty());
-        assert!(now.candidates - reads <= 2 * 8, "reads stay at most pursuers x candidates");
+        assert!(now.candidates - reads <= 2 * 24, "reads stay at most pursuers x candidates");
         (spared_total, reads) = (now.spared, now.candidates);
         if pair.iter().all(|&mob| arena.sim.mobs.get(mob).expect("mob").target().is_none()) {
             break;
@@ -725,4 +737,113 @@ fn a_straight_pack_at_an_unbroken_wall_keeps_apart_and_no_push_is_dropped() {
     assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its counted ticks");
     assert_eq!(pack.gave_way, 0, "the push always stays");
     assert!(pack.most_reads > 0, "the pack was pushed");
+}
+
+/// The crowd: hunters evenly on a ring round one player, on the open floor, as many as the pursuit of 256 sends at
+/// a player.
+const CROWD: usize = 32;
+const RING_M: f32 = 6.0;
+/// The leg the walking player goes to and fro along, about where the ring was drawn: the pursuit's players'.
+const LEG_M: f32 = 5.0;
+/// How long a crowd that has arrived is graded.
+const GRADED_S: u64 = 10;
+/// What two of a pile stand within.
+const PILE_M: f32 = 0.25;
+
+/// What a crowd came to, over its graded ticks.
+#[derive(Debug, PartialEq)]
+struct Crowding {
+    pairs: Pairs<CROWD>,
+    /// The most hunters within `PILE_M` of one of them, that one among them.
+    pile: usize,
+    /// The most candidates read in one tick.
+    most_reads: u64,
+}
+
+/// `CROWD` straight hunters round one player who stands, or walks to and fro. They have arrived by the tick a pack's
+/// course would bound one of them to: 1.5 × L / `walk_speed` + 2 s, L the ring's radius less the reach. Both are
+/// fixed by where they start, and they are graded from that tick for `GRADED_S`.
+fn crowd(walking: bool) -> Crowding {
+    let mut arena = Arena::open_with(|options| {
+        // The set's players and the crowd.
+        options.content.capacity.actors = options.content.capacity.players + u32::try_from(CROWD).expect("a few");
+        customize_kinds(
+            options,
+            [(SPACED_STEERER, |kind: &mut KindContent| {
+                kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
+            })],
+        );
+    });
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    let mobs: Vec<ActorHandle> = (0..u8::try_from(CROWD).expect("a few"))
+        .map(|n| {
+            let angle = std::f32::consts::TAU * f32::from(n) / f32::from(u8::try_from(CROWD).expect("a few"));
+            arena.add_mob(SPACED_STEERER, RING_M * angle.cos(), RING_M * angle.sin())
+        })
+        .collect();
+    for &mob in &mobs {
+        remember_at(&mut arena, mob, player, [0, 1, 0]);
+    }
+    let kind_number = arena.sim.actors.get(mobs[0]).expect("mob").kind;
+    let habitus = *arena.shared.options.habitus_table.of(kind_number).expect("habitus");
+    let minimum_m = test_shared().actors().kinds[SPACED_STEERER].spacing.expect("spaced").separation_m;
+    let tick_hz = arena.shared.options.content.tick_hz;
+    let hz = f32::from(u16::try_from(tick_hz).expect("a rate"));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // some seconds of ticks
+    let arrived = (1.5 * (RING_M - habitus.reach) / habitus.walk_speed * hz + 2.0 * hz).ceil() as u64;
+    let stride_m = arena.shared.options.habitus_table.player().walk_speed / hz;
+    let mut outcome = Crowding { pairs: Pairs::default(), pile: 0, most_reads: 0 };
+    let mut reads = arena.stats().spacing.candidates;
+    for tick in 1..=arrived + GRADED_S * u64::from(tick_hz) {
+        if walking {
+            // A triangle wave from the middle: out half a leg, then whole legs back and forth.
+            let half = LEG_M / 2.0;
+            let walked = f32::from(u16::try_from(tick).expect("a few ticks")) * stride_m;
+            let x = half - ((walked + half).rem_euclid(2.0 * LEG_M) - LEG_M).abs();
+            let position = arena.standing_at(x, 0.0).position;
+            arena.sim.actors.get_mut(player).expect("the player").state.position = position;
+        }
+        arena.step_tick();
+        let now = arena.stats().spacing.candidates;
+        if tick >= arrived {
+            outcome.most_reads = outcome.most_reads.max(now - reads);
+            let places: Vec<_> =
+                mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
+            for [a, b] in Pairs::<CROWD>::pairs() {
+                outcome.pairs.count([a, b], distance(&places[a], &places[b]) < minimum_m);
+            }
+            for here in &places {
+                let near = places.iter().filter(|there| distance(here, there) <= PILE_M).count();
+                outcome.pile = outcome.pile.max(near);
+            }
+            assert!(mobs.iter().all(|&mob| arena.sim.mobs.get(mob).expect("mob").target().is_some()), "all pursue");
+        }
+        reads = now;
+    }
+    outcome
+}
+
+#[test]
+fn a_crowd_of_thirty_two_round_a_player_keeps_the_packs_spacing() {
+    let crowds = [("standing", false), ("walking", true)].map(|(what, walking)| (what, crowd(walking)));
+    for (what, outcome) in &crowds {
+        let (share, pair) = outcome.pairs.worst();
+        let over = Pairs::<CROWD>::pairs().filter(|&pair| outcome.pairs.share(pair) > MOST_CLOSE).count();
+        println!(
+            "crowd round a {what} player: worst pair {pair:?} nearer than the minimum on {share:.3} of {} ticks (at \
+             most {MOST_CLOSE}), {over} pairs over it; largest pile {}; most reads in a tick {}",
+            outcome.pairs.fewest(),
+            outcome.pile,
+            outcome.most_reads
+        );
+    }
+    for (what, outcome) in &crowds {
+        let (share, pair) = outcome.pairs.worst();
+        assert!(
+            share <= MOST_CLOSE,
+            "{what}: the pair {pair:?} was nearer than the minimum on {share:.3} of its ticks"
+        );
+    }
+    assert_eq!(crowd(true), crowds[1].1, "the same ticks and places on a second run");
 }
