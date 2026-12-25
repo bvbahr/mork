@@ -8,6 +8,7 @@
 //! cut before it still gives way, and the bore is cut out of the depth itself.
 
 use super::list::ListPlace;
+use super::noise::{Source, Uncached};
 use super::road::LinkRoad;
 use super::tunnel::COVER;
 use super::{BORE_CROWN, BORE_SIDE, List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
@@ -93,9 +94,9 @@ impl Banks {
     }
 }
 
-/// The column at `world`, in voxels, as `places` and `roads` make it, whose positions count from one
-/// square's corner, as `spot` does in 256ths.
-pub(super) fn foot<'a>(
+/// Plain reference `foot` kept for bit-exact equivalence tests.
+#[cfg(test)]
+pub(super) fn foot_plain<'a>(
     map: &Map,
     seed: u64,
     [x, z]: [i64; 2],
@@ -103,8 +104,70 @@ pub(super) fn foot<'a>(
     places: impl Iterator<Item = &'a ListPlace>,
     roads: &[LinkRoad],
 ) -> Foot {
-    let mix = map.country(seed, x, z);
-    let land = Map::land_in(&mix, seed, x, z);
+    let mix = map.country_plain(seed, x, z);
+    let land = map.land_plain(seed, x, z);
+    let mut banks = Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) };
+    let (mut through, mut count) = ([Bore::default(); BORES_HERE], 0);
+    let mut rough = 256;
+    for place in places {
+        let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+        let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
+        let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
+            continue;
+        };
+        let slack = if place.crossroads { 0 } else { Q * 3 / 2 };
+        banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q) + steeper, band);
+        rough = rough.min(64 + band / 128);
+    }
+    let (mut level, mut inside) = (0, 0);
+    for road in roads {
+        let Some(near) = road.near(spot) else {
+            continue;
+        };
+        let kind = &map.roads[usize::from(road.kind)];
+        let core = (kind.half_width + TREAD_MARGIN) * Q;
+        let band = (near.away - core).max(0);
+        let gentle = kind.cut * Q * 3 / 2;
+        let Some(steeper) = steepening((band - gentle).max(0), ROAD_REACH * Q - core - gentle) else {
+            continue;
+        };
+        let lift = band * 2 / 3 + steeper;
+        let within = road.within(near.stage);
+        if within >= 0 {
+            through[count] = Bore {
+                floor: near.height as i32,
+                wall: (WALL * (near.away - (kind.half_width + BORE_SIDE) * Q)) as i32,
+            };
+            count += 1;
+            let cover = (BORE_CROWN + COVER + 2) * Q;
+            banks.cap(near.height + lift.max(cover) + within * 2 / 3, band);
+            rough = rough.min((band + within) * 256 / gentle);
+            continue;
+        }
+        banks.hold(near.height, lift, band);
+        rough = rough.min(band * 256 / gentle);
+        if band == 0 {
+            let weight = core - near.away + 1;
+            level += near.height * weight;
+            inside += weight;
+        }
+    }
+    let ground = if inside > 0 { level.div_euclid(inside) } else { banks.over(land) }
+        + ((Map::small_plain(&mix, seed, x, z) * rough) >> 8);
+    Foot { ground, bores: through, bored: count as u8 }
+}
+
+/// Same as `foot`, reading noise through `src` and deferring country/land work until `inside` and
+/// `rough` are known so road treads skip `country`/`land` and `rough == 0` skips bumps/push.
+pub(super) fn foot_with<'a>(
+    src: &mut impl Source,
+    map: &Map,
+    seed: u64,
+    [x, z]: [i64; 2],
+    spot: [i64; 2],
+    places: impl Iterator<Item = &'a ListPlace>,
+    roads: &[LinkRoad],
+) -> Foot {
     let mut banks = Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) };
     let (mut through, mut count) = ([Bore::default(); BORES_HERE], 0);
     // How much of the bumps and the push is left, in 256ths.
@@ -165,20 +228,34 @@ pub(super) fn foot<'a>(
             inside += weight;
         }
     }
-    let mut ground = if inside > 0 { level.div_euclid(inside) } else { banks.over(land) };
-    if rough > 0 {
-        ground += (Map::small(&mix, seed, x, z) * rough) >> 8;
-    }
+    let ground = if rough > 0 {
+        let mix = map.foot_mix_with(src, seed, x, z);
+        let base = if inside > 0 {
+            level.div_euclid(inside)
+        } else {
+            let [o0, o1, o2, _] = mix.octaves;
+            banks.over(Map::land_from_parts(src, mix.base, [o0, o1, o2], seed, x, z))
+        };
+        base + ((Map::small_with(src, mix.octaves[3], mix.push, seed, x, z) * rough) >> 8)
+    } else if inside > 0 {
+        level.div_euclid(inside)
+    } else {
+        banks.over(map.land_with(src, seed, x, z))
+    };
     Foot { ground, bores: through, bored: count as u8 }
 }
 
 impl List {
     /// The column at `x`, `z`, in voxels of the world, which lies in the list's square or on its border.
     pub fn foot(&self, map: &Map, seed: u64, x: i64, z: i64) -> Foot {
+        self.foot_with(&mut Uncached, map, seed, x, z)
+    }
+
+    pub(super) fn foot_with(&self, src: &mut impl Source, map: &Map, seed: u64, x: i64, z: i64) -> Foot {
         let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
         debug_assert!(spot.iter().all(|at| (0..=SQUARE * Q).contains(at)), "{x}, {z} is not of {:?}", self.square);
         let places = self.places[..self.place_count].iter();
-        foot(map, seed, [x, z], spot, places, &self.roads[..self.road_count])
+        foot_with(src, map, seed, [x, z], spot, places, &self.roads[..self.road_count])
     }
 }
 

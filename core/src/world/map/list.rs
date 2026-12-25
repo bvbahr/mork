@@ -302,7 +302,7 @@ impl Builder {
             list.place_count += 1;
         }
         let mut counts = if COUNT { survey.asked.counts } else { Counts::NONE };
-        list.add_lone_mode::<COUNT>(map, seed, &mut counts);
+        list.add_lone_mode::<COUNT>(map, seed, &mut survey.asked.noise, &mut counts);
         counts
     }
 }

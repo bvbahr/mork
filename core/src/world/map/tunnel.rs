@@ -631,7 +631,7 @@ impl Tunnels {
                 if self.walls[j] == i32::MAX {
                     let land = [-widest, widest].map(|side| {
                         let [x, z] = line.spot(on, off + side);
-                        map.land(survey.seed, x, z) as i32
+                        map.land_with(&mut survey.asked.noise, survey.seed, x, z) as i32
                     });
                     if COUNT {
                         survey.asked.counts.wall_lands += 2;
@@ -776,8 +776,9 @@ impl Tunnels {
         }
         let kind = &survey.map.roads[usize::from(road.kind)];
         let (map, seed, square) = (survey.map, survey.seed, survey.square);
+        let noise = &mut survey.asked.noise;
         let (looked, grounds, cols, advances, holds) =
-            covers_mode::<COUNT>(road, kind, bore, |at| self.ground(map, seed, square, road, at));
+            covers_mode::<COUNT>(road, kind, bore, |at| self.ground_with(noise, map, seed, square, road, at));
         if COUNT {
             let counts = &mut survey.asked.counts;
             counts.nodes_looked += looked;
@@ -791,11 +792,24 @@ impl Tunnels {
 
     /// The ground at the node `at` voxels from the square's corner, as the cover reads it: what `road`
     /// and the nine places round the node's own square make of it. No other road reaches it.
+    #[cfg(test)]
     pub(super) fn ground(&self, map: &super::Map, seed: u64, square: Square, road: &LinkRoad, at: [i64; 2]) -> i64 {
+        self.ground_with(&mut super::noise::Uncached, map, seed, square, road, at)
+    }
+
+    fn ground_with(
+        &self,
+        src: &mut impl super::noise::Source,
+        map: &super::Map,
+        seed: u64,
+        square: Square,
+        road: &LinkRoad,
+        at: [i64; 2],
+    ) -> i64 {
         let world = [0, 1].map(|i| square[i] * SQUARE + at[i]);
         let own = world.map(|at| at.div_euclid(SQUARE));
         let places = self.places_round(own);
-        super::ground::foot(map, seed, world, at.map(|at| at * Q), places, std::slice::from_ref(road)).ground
+        super::ground::foot_with(src, map, seed, world, at.map(|at| at * Q), places, std::slice::from_ref(road)).ground
     }
 }
 

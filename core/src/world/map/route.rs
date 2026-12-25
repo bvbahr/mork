@@ -261,7 +261,7 @@ impl Survey<'_> {
                 if COUNT {
                     self.asked.counts.way_lands += 1;
                 }
-                routing.land[i][row(lane)] = self.map.land(self.seed, x, z) as i32;
+                routing.land[i][row(lane)] = self.map.land_with(&mut self.asked.noise, self.seed, x, z) as i32;
             }
         }
     }
@@ -288,7 +288,7 @@ impl Survey<'_> {
             let (off, _) = road.offset(t);
             let lands = [-half, 0, half].map(|side| {
                 let [x, z] = line.spot(on, off + side);
-                self.map.land(self.seed, x, z) as i32
+                self.map.land_with(&mut self.asked.noise, self.seed, x, z) as i32
             });
             if COUNT {
                 self.asked.counts.cut_lands += 3;

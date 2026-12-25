@@ -2,7 +2,7 @@
 //! and at which of four drawn spots it stands. They are the last thing a list gets, since they ask the
 //! ground that the list's places and roads make.
 
-use super::noise;
+use super::noise::{self, NoiseCache};
 use super::{Counts, List, MAX_HALF_WIDTH, Map, NODE, Q, ROAD_REACH, SQUARE, Square};
 
 /// A plot's side, 64 m.
@@ -82,14 +82,21 @@ pub(super) fn before_door([x, z]: [i64; 2], [w, d]: [i64; 2], door: u8) -> [i64;
 impl List {
     /// Gives the list the lone buildings of its square, plot by plot, row after row. Its places and roads
     /// are all in it.
-    pub(super) fn add_lone_mode<const COUNT: bool>(&mut self, map: &Map, seed: u64, counts: &mut Counts) {
+    pub(super) fn add_lone_mode<const COUNT: bool>(
+        &mut self,
+        map: &Map,
+        seed: u64,
+        noise: &mut NoiseCache,
+        counts: &mut Counts,
+    ) {
         if map.lone.is_none() {
             return;
         }
+        noise.ensure_seed(seed);
         let first: Square = self.square.map(|n| n * PLOTS);
         for plot in 0..PLOTS * PLOTS {
             let plot = [first[0] + plot % PLOTS, first[1] + plot / PLOTS];
-            if let Some(building) = self.lone_of_mode::<COUNT>(map, seed, plot, counts) {
+            if let Some(building) = self.lone_of_mode::<COUNT>(map, seed, noise, plot, counts) {
                 self.lone[self.lone_count] = building;
                 self.lone_count += 1;
             }
@@ -102,6 +109,7 @@ impl List {
         &self,
         map: &Map,
         seed: u64,
+        noise: &mut NoiseCache,
         plot: [i64; 2],
         counts: &mut Counts,
     ) -> Option<LoneBuilding> {
@@ -115,7 +123,7 @@ impl List {
             counts.lone_lands += 1;
         }
         let [mx, mz] = plot.map(|n| n * PLOT + PLOT / 2);
-        let sums = &map.countries[map.country(seed, mx, mz).nearest].lone;
+        let sums = &map.countries[map.nearest_country_with(noise, seed, mx, mz)].lone;
         let all = sums.last().copied().filter(|&all| all > 0)?;
         let pick = (drawn >> 32) % u64::from(all);
         let kind = sums.partition_point(|&sum| u64::from(sum) <= pick);
@@ -140,7 +148,7 @@ impl List {
                 }
                 return None;
             }
-            let Some(floor) = self.floor_of_mode::<COUNT>(map, seed, at, sides, door, counts) else {
+            let Some(floor) = self.floor_of_mode::<COUNT>((map, seed), noise, at, sides, door, counts) else {
                 if COUNT {
                     counts.lone_spots_rejected += 1;
                 }
@@ -200,10 +208,10 @@ impl List {
 
     /// The floor of a building at `at` with `sides` and its door on `door`, the ground before the door to the
     /// nearest voxel, or `None` where the ground at a corner or the middle lies too far from it.
-    pub(super) fn floor_of_mode<const COUNT: bool>(
+    fn floor_of_mode<const COUNT: bool>(
         &self,
-        map: &Map,
-        seed: u64,
+        (map, seed): (&Map, u64),
+        noise: &mut NoiseCache,
         at: [i64; 2],
         sides: [i64; 2],
         door: u8,
@@ -212,7 +220,7 @@ impl List {
         if COUNT {
             counts.lone_floor_calls += 1;
         }
-        let mut ground = |spot| self.ground_at_mode::<COUNT>(map, seed, spot, counts);
+        let mut ground = |spot| self.ground_at_mode::<COUNT>(map, seed, noise, spot, counts);
         let floor = (ground(before_door(at, sides, door)) + Q / 2).div_euclid(Q);
         let [x, z] = at;
         let [w, d] = sides;
@@ -228,12 +236,13 @@ impl List {
         &self,
         map: &Map,
         seed: u64,
+        noise: &mut NoiseCache,
         spot: [i64; 2],
         counts: &mut Counts,
     ) -> i64 {
         let [x, z] = [0, 1].map(|i| self.square[i] * SQUARE + spot[i]);
         let [f, g] = [x, z].map(|at| at.rem_euclid(NODE));
-        let node = |dx: i64, dz: i64| self.foot(map, seed, x - f + dx * NODE, z - g + dz * NODE).ground;
+        let mut node = |dx: i64, dz: i64| self.foot_with(noise, map, seed, x - f + dx * NODE, z - g + dz * NODE).ground;
         let (a, c) = (node(0, 0), node(1, 1));
         let (b, first, second) = if f >= g { (node(1, 0), f, g) } else { (node(0, 1), g, f) };
         if COUNT {

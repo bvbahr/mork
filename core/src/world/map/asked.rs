@@ -8,7 +8,7 @@ use std::cmp::Reverse;
 
 use super::links::partners_mode;
 use super::mains::Search;
-use super::noise;
+use super::noise::{self, NoiseCache};
 use super::{
     COUNT_DEFAULT, Counts, Links, MAX_NEAR_LINKS, Map, NearLinks, PARTNERS, Place, Places, REGION, Spot, Square,
     touches,
@@ -169,6 +169,8 @@ pub struct Asked {
     window_count: usize,
     /// The main road being sought.
     pub(super) search: Search,
+    /// Per-square cell-corner noise cache, forgotten at each `start_mode`.
+    pub(super) noise: NoiseCache,
     pub(super) counts: Counts,
 }
 
@@ -190,6 +192,7 @@ impl Asked {
             windows: [Sought { region: [0; 2], south: false }; WINDOWS],
             window_count: 0,
             search: Search::NEW,
+            noise: NoiseCache::new(),
             counts: Counts::NONE,
         }
     }
@@ -203,9 +206,10 @@ impl Asked {
         self.corner = region_of(square).map(|n| n * REGION - BEFORE);
         self.slots = [NONE; SPAN * SPAN];
         (self.place_count, self.link_count, self.centre_count, self.window_count) = (0, 0, 0, 0);
+        self.noise.clear();
         if COUNT {
             self.counts = Counts::NONE;
-            self.counts.resets += (SPAN * SPAN) as u32;
+            self.counts.resets += (SPAN * SPAN) as u32 + NoiseCache::SLOTS;
         }
     }
 
@@ -358,6 +362,7 @@ impl<'a> Survey<'a> {
     ) -> Option<Self> {
         let places = map.places.as_ref()?;
         asked.start_mode::<COUNT>(square);
+        asked.noise.reset_seed(seed);
         Some(Self { map, places, seed, square, asked })
     }
 
@@ -367,14 +372,15 @@ impl<'a> Survey<'a> {
         if self.asked.slots[cell] != NONE {
             return usize::from(self.asked.slots[cell]);
         }
-        let drawn = self.map.drawn(self.seed, square);
+        let drawn = self.map.drawn_with(&mut self.asked.noise, self.seed, square);
         let slot = self.asked.place_count;
         let narrow = |n: i64| i32::try_from(n).expect("positions and heights of the world fit");
         self.asked.places[slot] = Known {
             at: drawn.at.map(narrow),
             height: narrow(drawn.height),
             settled: narrow(drawn.settled),
-            room: u16::try_from(self.places.room(self.seed, drawn.at)).expect("content's spacing fits"),
+            room: u16::try_from(self.places.room_with(&mut self.asked.noise, self.seed, drawn.at))
+                .expect("content's spacing fits"),
             links: NONE,
             drawn: drawn.kind.map_or(CROSSROADS, |kind| kind as u8),
             kind: UNSETTLED,

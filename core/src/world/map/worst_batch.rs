@@ -1099,7 +1099,13 @@ impl Plan {
                     (cl.list.clone(), cl.natural_roads, cl.natural_links)
                 };
                 let (mut base_list, mut base_counts) = (list.clone(), Counts::NONE);
-                base_list.add_lone_mode::<true>(&self.maps[case.map as usize], case.seed, &mut base_counts);
+                let mut base_noise = super::noise::NoiseCache::new();
+                base_list.add_lone_mode::<true>(
+                    &self.maps[case.map as usize],
+                    case.seed,
+                    &mut base_noise,
+                    &mut base_counts,
+                );
                 let mut seen: BTreeSet<[[i32; 2]; 2]> = list.roads[..list.road_count].iter().map(|r| r.ends).collect();
                 'pad: for &[dx, dz] in &offsets {
                     let adj = [case.square[0] + dx, case.square[1] + dz];
@@ -1395,6 +1401,7 @@ impl Plan {
         let ((), captured) = with_capture(cap, || {
             let (map, s) = (&self.maps[sq.case.map as usize], &mut *self.scratch);
             s.asked = *sq.asked;
+            s.asked.noise.reset_seed(sq.case.seed);
             s.asked.counts = Counts::NONE;
             let mut survey = Survey {
                 map,
@@ -1504,6 +1511,7 @@ impl Plan {
         let (map, s) = (&self.maps[sq.case.map as usize], &mut *self.scratch);
         let t0 = (lp.clock)();
         s.asked = *sq.asked;
+        s.asked.noise.reset_seed(sq.case.seed);
         (s.list.square, s.list.place_count, s.list.road_count, s.list.lone_count) = (sq.case.square, 0, 0, 0);
         let mut survey = Survey {
             map,
@@ -1703,6 +1711,7 @@ impl Plan {
     fn run_cached_lay<const COUNT: bool>(&mut self, sq: &CachedLaySquare) -> (Counts, u64) {
         let (map, s) = (&self.maps[sq.case.map as usize], &mut *self.scratch);
         s.asked = *sq.asked;
+        s.asked.noise.reset_seed(sq.case.seed);
         if COUNT {
             s.asked.counts = Counts::NONE;
         }
@@ -1739,6 +1748,7 @@ impl Plan {
     fn run_wall_square<const COUNT: bool>(&mut self, ws: &WallSquare) -> (Counts, u64, usize) {
         let (map, s) = (&self.maps[ws.case.map as usize], &mut *self.scratch);
         s.asked = *ws.asked;
+        s.asked.noise.reset_seed(ws.case.seed);
         if COUNT {
             s.asked.counts = Counts::NONE;
         }
@@ -1805,8 +1815,9 @@ impl Plan {
     fn run_lone_square<const COUNT: bool>(&mut self, ls: &LoneSquare) -> (Counts, u64) {
         let (map, s) = (&self.maps[ls.case.map as usize], &mut *self.scratch);
         s.list = *ls.list;
+        s.asked.noise.reset_seed(ls.case.seed);
         let mut counts = Counts::NONE;
-        s.list.add_lone_mode::<COUNT>(map, ls.case.seed, &mut counts);
+        s.list.add_lone_mode::<COUNT>(map, ls.case.seed, &mut s.asked.noise, &mut counts);
         let mut digest = mix(OFFSET_BASIS, s.list.lone_count as i64);
         for b in &s.list.lone[..s.list.lone_count] {
             digest = mix(digest, i64::from(b.floor) ^ i64::from(b.at[0]) ^ i64::from(b.at[1]));
