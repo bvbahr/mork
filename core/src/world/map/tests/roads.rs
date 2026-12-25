@@ -372,10 +372,18 @@ fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list:
     let allocations = mork_test_support::thread_allocations();
     let counts = builder.build(map, seed, square, list);
     assert_eq!(mork_test_support::thread_allocations(), allocations, "{square:?}: allocated");
+    assert_eq!(counts.plots + counts.lone_node_lands, counts.lone_lands, "{square:?}: lone lands split");
     for ((what, cap), count) in CAPS.into_iter().zip(counts.rows()) {
         assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
     }
     let bores: u32 = list.roads[..list.road_count].iter().map(|road| u32::from(road.bored)).sum();
+    let is_main_cap = MAX_NEAR_LINKS + MAX_NEAR_LINKS * 2 * 5;
+    let resets_cap = 27 * 27
+        + MAX_NEAR_LINKS
+        + WINDOWS * 60
+        + MAX_NEAR_LINKS * (LANES * MOVES + (STATIONS - 1) * LANES * MOVES + STATIONS)
+        + MAX_NEAR_LINKS * MAX_ROADS * 2 * MAX_BORES
+        + MAX_NEAR_LINKS * 2 * 473;
     let others = [
         ("lands", counts.lands(), 251_000),
         ("origins", counts.origins, ORIGINS),
@@ -383,7 +391,43 @@ fn under_caps(builder: &mut Builder, map: &Map, seed: u64, square: Square, list:
         ("windows", counts.windows, WINDOWS),
         ("centres", counts.centres, REGIONS),
         ("plots", counts.plots, MAX_LONE),
+        ("lone node lands", counts.lone_node_lands, MAX_LONE * 4 * 18),
         ("bores", bores, 100),
+        ("resets", counts.resets, resets_cap),
+        ("near touches", counts.near_touches, 25 * 5),
+        ("near links", counts.near_links, MAX_NEAR_LINKS),
+        ("centre scans", counts.centre_scans, (SETTLED * 9 + WINDOWS * 2) * REGIONS),
+        ("window scans", counts.window_scans, is_main_cap * 12 * WINDOWS),
+        ("settle checks", counts.settle_checks, SETTLED * 8),
+        ("is_main calls", counts.is_main_calls, is_main_cap),
+        ("predecessors marked", counts.predecessors_marked, WINDOWS * 59),
+        ("lean calls", counts.lean_calls, MAX_NEAR_LINKS * 2),
+        ("lean pairs", counts.lean_pairs, MAX_NEAR_LINKS * 2 * 10),
+        ("way links", counts.way_links, MAX_NEAR_LINKS),
+        ("way stages", counts.way_stages, MAX_NEAR_LINKS * (STATIONS - 1)),
+        ("profile calls", counts.profile_calls, MAX_NEAR_LINKS * MAX_ROADS * 2),
+        ("profile stations", counts.profile_stations, MAX_NEAR_LINKS * MAX_ROADS * 2 * STATIONS),
+        ("profile rejected", counts.profile_rejected, MAX_NEAR_LINKS * MAX_ROADS * 2),
+        ("cut rejected", counts.cut_rejected, MAX_NEAR_LINKS * MAX_ROADS),
+        ("tunnel places loaded", counts.tunnel_places_loaded, MAX_NEAR_LINKS * 42),
+        ("tunnel links loaded", counts.tunnel_links_loaded, MAX_NEAR_LINKS * 140),
+        ("measure speeds", counts.measure_speeds, MAX_NEAR_LINKS * 472 * 2),
+        ("free calls", counts.free_calls, MAX_NEAR_LINKS * 473),
+        ("walk tests", counts.walk_tests, MAX_NEAR_LINKS * MAX_ROADS * 473),
+        ("mouth checks", counts.mouth_checks, MAX_NEAR_LINKS * MAX_ROADS * 473 * 2 * 2 * MAX_BORES),
+        ("bore runs", counts.bore_runs, MAX_NEAR_LINKS * MAX_ROADS * MAX_BORES),
+        ("bore grow steps", counts.bore_grow_steps, MAX_NEAR_LINKS * MAX_ROADS * (472 + MAX_BORES + MAX_BORES * 5)),
+        ("bore tries", counts.bore_tries, MAX_NEAR_LINKS * MAX_ROADS * MAX_BORES * 2),
+        ("cover rejected", counts.cover_rejected, MAX_NEAR_LINKS * MAX_ROADS * MAX_BORES * 2),
+        ("bores rejected", counts.bores_rejected, MAX_NEAR_LINKS * MAX_ROADS),
+        ("strip cols", counts.strip_cols, MAX_NEAR_LINKS * 616),
+        ("strip advances", counts.strip_advances, MAX_NEAR_LINKS * 134),
+        ("lone clear calls", counts.lone_clear_calls, MAX_LONE * 4),
+        ("lone clear places", counts.lone_clear_places, MAX_LONE * 4 * 9),
+        ("lone clear roads", counts.lone_clear_roads, MAX_LONE * 4 * MAX_NEAR_LINKS),
+        ("lone floor calls", counts.lone_floor_calls, MAX_LONE * 4),
+        ("lone floor points", counts.lone_floor_points, MAX_LONE * 4 * 6),
+        ("lone spots rejected", counts.lone_spots_rejected, MAX_LONE * 4),
     ];
     for (what, count, cap) in others {
         assert!(count as usize <= cap, "{square:?}: {what} {count} of {cap}");
@@ -422,10 +466,33 @@ fn a_square_s_work_stays_under_its_caps() {
     assert!(done.iter().all(|&count| count > 0), "{done:?}");
     // Links are looked through that no test of a point is made against.
     assert!(done[9] > done[10], "{} looked through, {} tests", done[9], done[10]);
-    // The costliest squares that a search found, the slowest first, each still what it was found to be.
+    // The costliest squares that a search found, the slowest first, each still what it was found to be,
+    // and building without counting yields the same list.
+    let mut uncounted = Box::new(List::new());
     for case in &CASES[..3] {
-        let c = under_caps(builder, &case.content.map(), case.seed, case.square, list);
+        let map = case.content.map();
+        let c = under_caps(builder, &map, case.seed, case.square, list);
         assert_eq!(c.rows(), case.rows, "{:?} {} {:?}", case.content, case.seed, case.square);
+        builder.build_uncounted(&map, case.seed, case.square, &mut uncounted);
+        assert_eq!(uncounted.square, list.square, "counting changed {:?}", case.square);
+        assert_eq!(
+            uncounted.places[..uncounted.place_count],
+            list.places[..list.place_count],
+            "counting changed places of {:?}",
+            case.square
+        );
+        assert_eq!(
+            uncounted.roads[..uncounted.road_count],
+            list.roads[..list.road_count],
+            "counting changed roads of {:?}",
+            case.square
+        );
+        assert_eq!(
+            uncounted.lone[..uncounted.lone_count],
+            list.lone[..list.lone_count],
+            "counting changed lone of {:?}",
+            case.square
+        );
     }
     // A window without a way, its first centre cut off: the search looks its 60 squares over for that centre,
     // and once more to find nothing left, and both looks are work.

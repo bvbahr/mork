@@ -7,7 +7,7 @@ use super::lone::{LoneBuilding, MAX_LONE};
 use super::road::LinkRoad;
 use super::route::Routing;
 use super::tunnel::Tunnels;
-use super::{Asked, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Square, Survey};
+use super::{Asked, COUNT_DEFAULT, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Square, Survey};
 
 /// The places round a square, its own among them.
 const PLACES: usize = 9;
@@ -103,9 +103,10 @@ pub struct Counts {
     /// Lands read over the walls of bores, and under the cover's nodes.
     pub wall_lands: u32,
     pub cover_lands: u32,
-    /// Plots that asked for a lone building, and the lands read for them: one for each one's country, and
-    /// one for each node under its spots.
+    /// Plots that asked for a lone building (each reads its country once), the ground-node reads under
+    /// their spots, and the sum of both (kept for `Case::rows`).
     pub plots: u32,
+    pub lone_node_lands: u32,
     pub lone_lands: u32,
     /// Nodes of covers and under lone buildings whose ground was worked out, and nodes looked at to find
     /// the covers'.
@@ -116,6 +117,58 @@ pub struct Counts {
     pub links_looked: u32,
     pub link_tests: u32,
     pub reserve_tests: u32,
+    /// Array elements cleared when resetting tables across `Asked`, `NearLinks`, `Search`, `Routing`,
+    /// `LinkRoad::clear_bores` and `Tunnels`.
+    pub resets: u32,
+    /// `touches` (`octagon` + `meets`) checks in `near_links`, and shaping links kept in `NearLinks`.
+    pub near_touches: u32,
+    pub near_links: u32,
+    /// Linear-scan entries checked in `Asked::centres` and `Asked::windows`.
+    pub centre_scans: u32,
+    pub window_scans: u32,
+    /// Neighbour `too_near`/`claim` checks in `settle`.
+    pub settle_checks: u32,
+    /// Main-road lookups (`is_main`, each checking `<= 32` window rects), predecessor links marked in
+    /// `mains::seek`, `lean` calls and angle pairs evaluated in `lean`.
+    pub is_main_calls: u32,
+    pub predecessors_marked: u32,
+    pub lean_calls: u32,
+    pub lean_pairs: u32,
+    /// Links laid, stages routed (and backtracked), `profile` calls, stations swept in accepted profiles,
+    /// profiles rejected early by height gap, and `within_cut` calls rejected.
+    pub way_links: u32,
+    pub way_stages: u32,
+    pub profile_calls: u32,
+    pub profile_stations: u32,
+    pub profile_rejected: u32,
+    pub cut_rejected: u32,
+    /// Places loaded (`ListPlace::of`) and near links built (`NearLink::of`) in `Tunnels::load`.
+    pub tunnel_places_loaded: u32,
+    pub tunnel_links_loaded: u32,
+    /// `speed` (`offset` + `isqrt`) evaluations in `Tunnels::measure`, and calls to `Tunnels::free`.
+    pub measure_speeds: u32,
+    pub free_calls: u32,
+    /// `Walk::test` calls in `Tunnels::bores` and mouths inspected in `near_a_mouth`.
+    pub walk_tests: u32,
+    pub mouth_checks: u32,
+    /// Calls to `bore_of`, iterations of its `grown` + `short` loops, cover tries, failed cover tries,
+    /// and failed `Tunnels::bore` calls.
+    pub bore_runs: u32,
+    pub bore_grow_steps: u32,
+    pub bore_tries: u32,
+    pub cover_rejected: u32,
+    pub bores_rejected: u32,
+    /// Columns iterated in `tunnel::strip` and `while next[0] < u` advances.
+    pub strip_cols: u32,
+    pub strip_advances: u32,
+    /// Calls to `List::clear` and `List::floor_of`, places and roads checked in `clear`, ground points
+    /// read in `floor_of`, and spots rejected in `lone_of`.
+    pub lone_clear_calls: u32,
+    pub lone_clear_places: u32,
+    pub lone_clear_roads: u32,
+    pub lone_floor_calls: u32,
+    pub lone_floor_points: u32,
+    pub lone_spots_rejected: u32,
 }
 
 impl Counts {
@@ -134,17 +187,59 @@ impl Counts {
         wall_lands: 0,
         cover_lands: 0,
         plots: 0,
+        lone_node_lands: 0,
         lone_lands: 0,
         nodes_shaped: 0,
         nodes_looked: 0,
         links_looked: 0,
         link_tests: 0,
         reserve_tests: 0,
+        resets: 0,
+        near_touches: 0,
+        near_links: 0,
+        centre_scans: 0,
+        window_scans: 0,
+        settle_checks: 0,
+        is_main_calls: 0,
+        predecessors_marked: 0,
+        lean_calls: 0,
+        lean_pairs: 0,
+        way_links: 0,
+        way_stages: 0,
+        profile_calls: 0,
+        profile_stations: 0,
+        profile_rejected: 0,
+        cut_rejected: 0,
+        tunnel_places_loaded: 0,
+        tunnel_links_loaded: 0,
+        measure_speeds: 0,
+        free_calls: 0,
+        walk_tests: 0,
+        mouth_checks: 0,
+        bore_runs: 0,
+        bore_grow_steps: 0,
+        bore_tries: 0,
+        cover_rejected: 0,
+        bores_rejected: 0,
+        strip_cols: 0,
+        strip_advances: 0,
+        lone_clear_calls: 0,
+        lone_clear_places: 0,
+        lone_clear_roads: 0,
+        lone_floor_calls: 0,
+        lone_floor_points: 0,
+        lone_spots_rejected: 0,
     };
 
     /// All the lands of the list, a drawn place counted as 25 (task/map-squares).
     pub fn lands(&self) -> u32 {
-        25 * self.places + self.way_lands + self.cut_lands + self.wall_lands + self.cover_lands + self.lone_lands
+        25 * self.places
+            + self.way_lands
+            + self.cut_lands
+            + self.wall_lands
+            + self.cover_lands
+            + self.plots
+            + self.lone_node_lands
     }
 }
 
@@ -166,16 +261,34 @@ impl Builder {
         Self { asked: Asked::new(), routing: Routing::new(), near: NearLinks::NONE, tunnels: Tunnels::new() }
     }
 
-    /// Fills `list` with what shapes the ground of `square`, and returns the work done.
+    /// Fills `list` with what shapes the ground of `square`, and returns the work done (all zeros in a
+    /// normal build, where counting is compiled out).
     pub fn build(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
+        self.build_mode::<COUNT_DEFAULT>(map, seed, square, list)
+    }
+
+    /// Fills `list` with the normal build's uncounted instantiation (`COUNT = false`), for tests and
+    /// benches to time the exact shipped code and check that counting changes no result.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn build_uncounted(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) {
+        self.build_mode::<false>(map, seed, square, list);
+    }
+
+    pub(super) fn build_mode<const COUNT: bool>(
+        &mut self,
+        map: &Map,
+        seed: u64,
+        square: Square,
+        list: &mut List,
+    ) -> Counts {
         let Self { asked, routing, near, tunnels } = self;
         (list.square, list.place_count, list.road_count, list.lone_count) = (square, 0, 0, 0);
-        let Some(mut survey) = Survey::new(map, seed, square, asked) else {
+        let Some(mut survey) = Survey::new_mode::<COUNT>(map, seed, square, asked) else {
             return Counts::NONE;
         };
-        survey.near_links(near);
+        survey.near_links_mode::<COUNT>(near);
         for ends in near.as_slice() {
-            if let Some(road) = survey.lay(routing, tunnels, *ends) {
+            if let Some(road) = survey.lay_mode::<COUNT>(routing, tunnels, *ends) {
                 list.roads[list.road_count] = road;
                 list.road_count += 1;
             }
@@ -184,12 +297,12 @@ impl Builder {
         let corner = square.map(|n| n * SQUARE);
         let content = map.places.as_ref().expect("a survey is made of a map with places");
         for near in Rect::neighbours(square).squares() {
-            let place = survey.place(near);
+            let place = survey.place_mode::<COUNT>(near);
             list.places[list.place_count] = ListPlace::of(&place, content, corner);
             list.place_count += 1;
         }
-        let mut counts = survey.asked.counts;
-        list.add_lone(map, seed, &mut counts);
+        let mut counts = if COUNT { survey.asked.counts } else { Counts::NONE };
+        list.add_lone_mode::<COUNT>(map, seed, &mut counts);
         counts
     }
 }

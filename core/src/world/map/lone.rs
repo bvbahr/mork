@@ -82,14 +82,14 @@ pub(super) fn before_door([x, z]: [i64; 2], [w, d]: [i64; 2], door: u8) -> [i64;
 impl List {
     /// Gives the list the lone buildings of its square, plot by plot, row after row. Its places and roads
     /// are all in it.
-    pub(super) fn add_lone(&mut self, map: &Map, seed: u64, counts: &mut Counts) {
+    pub(super) fn add_lone_mode<const COUNT: bool>(&mut self, map: &Map, seed: u64, counts: &mut Counts) {
         if map.lone.is_none() {
             return;
         }
         let first: Square = self.square.map(|n| n * PLOTS);
         for plot in 0..PLOTS * PLOTS {
             let plot = [first[0] + plot % PLOTS, first[1] + plot / PLOTS];
-            if let Some(building) = self.lone_of(map, seed, plot, counts) {
+            if let Some(building) = self.lone_of_mode::<COUNT>(map, seed, plot, counts) {
                 self.lone[self.lone_count] = building;
                 self.lone_count += 1;
             }
@@ -98,14 +98,22 @@ impl List {
 
     /// The building of `plot`, a number along x and along z in the world's plots, if it asks for one and one
     /// of its spots is fit.
-    fn lone_of(&self, map: &Map, seed: u64, plot: [i64; 2], counts: &mut Counts) -> Option<LoneBuilding> {
+    fn lone_of_mode<const COUNT: bool>(
+        &self,
+        map: &Map,
+        seed: u64,
+        plot: [i64; 2],
+        counts: &mut Counts,
+    ) -> Option<LoneBuilding> {
         let lone = map.lone.as_ref()?;
         let drawn = noise::draw(seed, noise::LONE, plot);
         if drawn % MILLION >= (lone.density * PLOT_SQUARE_METRES) as u64 {
             return None;
         }
-        counts.plots += 1;
-        counts.lone_lands += 1;
+        if COUNT {
+            counts.plots += 1;
+            counts.lone_lands += 1;
+        }
         let [mx, mz] = plot.map(|n| n * PLOT + PLOT / 2);
         let sums = &map.countries[map.country(seed, mx, mz).nearest].lone;
         let all = sums.last().copied().filter(|&all| all > 0)?;
@@ -125,11 +133,19 @@ impl List {
             };
             let at = [along(0, drawn >> 8), along(1, drawn >> 24)];
             let middle = [0, 1].map(|i| at[i] + sides[i] / 2);
-            if !self.clear(map, middle, sides[0].max(sides[1])) {
+            if !self.clear_mode::<COUNT>(map, middle, sides[0].max(sides[1]), counts) {
+                if COUNT {
+                    counts.lone_spots_rejected += 1;
+                }
                 return None;
             }
             let door = ((drawn >> 40) % 4) as u8;
-            let floor = self.floor_of(map, seed, at, sides, door, counts)?;
+            let Some(floor) = self.floor_of_mode::<COUNT>(map, seed, at, sides, door, counts) else {
+                if COUNT {
+                    counts.lone_spots_rejected += 1;
+                }
+                return None;
+            };
             Some(LoneBuilding {
                 at: at.map(|at| at as u16),
                 floor: i32::try_from(floor).expect("a height of the world"),
@@ -142,15 +158,36 @@ impl List {
 
     /// Whether a building whose middle is at `middle`, in voxels from the square's corner, and whose longer
     /// side is `long` is off every place's level ground and every road, and off the edge over a mouth.
+    #[cfg(test)]
     pub(super) fn clear(&self, map: &Map, middle: [i64; 2], long: i64) -> bool {
+        let mut counts = Counts::NONE;
+        self.clear_mode::<false>(map, middle, long, &mut counts)
+    }
+
+    pub(super) fn clear_mode<const COUNT: bool>(
+        &self,
+        map: &Map,
+        middle: [i64; 2],
+        long: i64,
+        counts: &mut Counts,
+    ) -> bool {
+        if COUNT {
+            counts.lone_clear_calls += 1;
+        }
         let spot = middle.map(|at| at * Q);
         let off_places = self.places[..self.place_count].iter().all(|place| {
+            if COUNT {
+                counts.lone_clear_places += 1;
+            }
             let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
             let keep = (i64::from(place.level_radius) + long) * Q;
             dx * dx + dz * dz > keep * keep
         });
         off_places
             && self.roads[..self.road_count].iter().all(|road| {
+                if COUNT {
+                    counts.lone_clear_roads += 1;
+                }
                 road.near(spot).is_none_or(|near| {
                     let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
                     let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
@@ -163,7 +200,7 @@ impl List {
 
     /// The floor of a building at `at` with `sides` and its door on `door`, the ground before the door to the
     /// nearest voxel, or `None` where the ground at a corner or the middle lies too far from it.
-    fn floor_of(
+    pub(super) fn floor_of_mode<const COUNT: bool>(
         &self,
         map: &Map,
         seed: u64,
@@ -172,7 +209,10 @@ impl List {
         door: u8,
         counts: &mut Counts,
     ) -> Option<i64> {
-        let mut ground = |spot| self.ground_at(map, seed, spot, counts);
+        if COUNT {
+            counts.lone_floor_calls += 1;
+        }
+        let mut ground = |spot| self.ground_at_mode::<COUNT>(map, seed, spot, counts);
         let floor = (ground(before_door(at, sides, door)) + Q / 2).div_euclid(Q);
         let [x, z] = at;
         let [w, d] = sides;
@@ -184,14 +224,24 @@ impl List {
 
     /// The ground at `spot`, in voxels from the square's corner, on the facet that the lattice has there: a
     /// cell of nodes is cut along its diagonal from the lowest corner to the highest.
-    pub(super) fn ground_at(&self, map: &Map, seed: u64, spot: [i64; 2], counts: &mut Counts) -> i64 {
+    pub(super) fn ground_at_mode<const COUNT: bool>(
+        &self,
+        map: &Map,
+        seed: u64,
+        spot: [i64; 2],
+        counts: &mut Counts,
+    ) -> i64 {
         let [x, z] = [0, 1].map(|i| self.square[i] * SQUARE + spot[i]);
         let [f, g] = [x, z].map(|at| at.rem_euclid(NODE));
         let node = |dx: i64, dz: i64| self.foot(map, seed, x - f + dx * NODE, z - g + dz * NODE).ground;
         let (a, c) = (node(0, 0), node(1, 1));
         let (b, first, second) = if f >= g { (node(1, 0), f, g) } else { (node(0, 1), g, f) };
-        counts.lone_lands += 3;
-        counts.nodes_shaped += 3;
+        if COUNT {
+            counts.lone_floor_points += 1;
+            counts.lone_node_lands += 3;
+            counts.lone_lands += 3;
+            counts.nodes_shaped += 3;
+        }
         a + ((b - a) * first + (c - b) * second).div_euclid(NODE)
     }
 }

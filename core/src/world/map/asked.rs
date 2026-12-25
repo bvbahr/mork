@@ -6,9 +6,13 @@
 
 use std::cmp::Reverse;
 
+use super::links::partners_mode;
 use super::mains::Search;
 use super::noise;
-use super::{Counts, Links, Map, NearLinks, PARTNERS, Place, Places, REGION, Spot, Square, partners, touches};
+use super::{
+    COUNT_DEFAULT, Counts, Links, MAX_NEAR_LINKS, Map, NearLinks, PARTNERS, Place, Places, REGION, Spot, Square,
+    touches,
+};
 
 /// Squares from `low` to `high`, both among them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -190,23 +194,38 @@ impl Asked {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn start(&mut self, square: Square) {
+        self.start_mode::<COUNT_DEFAULT>(square);
+    }
+
+    pub(super) fn start_mode<const COUNT: bool>(&mut self, square: Square) {
         self.corner = region_of(square).map(|n| n * REGION - BEFORE);
         self.slots = [NONE; SPAN * SPAN];
         (self.place_count, self.link_count, self.centre_count, self.window_count) = (0, 0, 0, 0);
-        self.counts = Counts::NONE;
+        if COUNT {
+            self.counts = Counts::NONE;
+            self.counts.resets += (SPAN * SPAN) as u32;
+        }
     }
 
     /// Notes that the main road from `region` is sought, and says whether it was before.
-    pub(super) fn seek(&mut self, region: Square, south: bool) -> bool {
+    pub(super) fn seek_mode<const COUNT: bool>(&mut self, region: Square, south: bool) -> bool {
         let first = region_of(self.corner);
         let sought = Sought { region: [0, 1].map(|i| (region[i] - first[i]) as i16), south };
-        if self.windows[..self.window_count].contains(&sought) {
-            return true;
+        for existing in &self.windows[..self.window_count] {
+            if COUNT {
+                self.counts.window_scans += 1;
+            }
+            if *existing == sought {
+                return true;
+            }
         }
         self.windows[self.window_count] = sought;
         self.window_count += 1;
-        self.counts.windows += 1;
+        if COUNT {
+            self.counts.windows += 1;
+        }
         false
     }
 
@@ -281,13 +300,22 @@ pub struct Survey<'a> {
 impl<'a> Survey<'a> {
     /// The map of `square`, or `None` where content has no places, and so nothing to ask.
     pub fn new(map: &'a Map, seed: u64, square: Square, asked: &'a mut Asked) -> Option<Self> {
+        Self::new_mode::<COUNT_DEFAULT>(map, seed, square, asked)
+    }
+
+    pub(super) fn new_mode<const COUNT: bool>(
+        map: &'a Map,
+        seed: u64,
+        square: Square,
+        asked: &'a mut Asked,
+    ) -> Option<Self> {
         let places = map.places.as_ref()?;
-        asked.start(square);
+        asked.start_mode::<COUNT>(square);
         Some(Self { map, places, seed, square, asked })
     }
 
     /// Where `square`'s slot of the places is, drawing its place the first time.
-    fn known(&mut self, square: Square) -> usize {
+    fn known_mode<const COUNT: bool>(&mut self, square: Square) -> usize {
         let cell = self.asked.cell(square);
         if self.asked.slots[cell] != NONE {
             return usize::from(self.asked.slots[cell]);
@@ -305,37 +333,53 @@ impl<'a> Survey<'a> {
             kind: UNSETTLED,
         };
         self.asked.place_count += 1;
-        self.asked.counts.places += 1;
+        if COUNT {
+            self.asked.counts.places += 1;
+        }
         self.asked.slots[cell] = slot as u16;
         slot
     }
 
+    #[cfg(test)]
     pub(super) fn spot(&mut self, square: Square) -> Spot {
-        let slot = self.known(square);
+        self.spot_mode::<COUNT_DEFAULT>(square)
+    }
+
+    pub(super) fn spot_mode<const COUNT: bool>(&mut self, square: Square) -> Spot {
+        let slot = self.known_mode::<COUNT>(square);
         self.asked.places[slot].at.map(i64::from)
     }
 
     /// The place of a square as it is drawn, with nothing settled.
-    pub(super) fn drawn(&mut self, square: Square) -> Drawn {
-        let slot = self.known(square);
+    pub(super) fn drawn_mode<const COUNT: bool>(&mut self, square: Square) -> Drawn {
+        let slot = self.known_mode::<COUNT>(square);
         let known = self.asked.places[slot];
         Drawn { at: known.at.map(i64::from), height: known.height.into(), settled: known.settled.into() }
     }
 
     /// The square of `region` that has its centre: the one in the most settled country, then one where
     /// something was drawn.
+    #[cfg(test)]
     pub(super) fn centre_of(&mut self, region: Square) -> Square {
+        self.centre_of_mode::<COUNT_DEFAULT>(region)
+    }
+
+    pub(super) fn centre_of_mode<const COUNT: bool>(&mut self, region: Square) -> Square {
         let first = region_of(self.asked.corner);
         let relative = [0, 1].map(|i| (region[i] - first[i]) as i16);
         let squares = centre_squares(region);
-        let known = self.asked.centres[..self.asked.centre_count].iter().find(|chosen| chosen.region == relative);
-        if let Some(chosen) = known {
-            return [0, 1].map(|i| squares.low[i] + i64::from(chosen.square[i]));
+        for chosen in &self.asked.centres[..self.asked.centre_count] {
+            if COUNT {
+                self.asked.counts.centre_scans += 1;
+            }
+            if chosen.region == relative {
+                return [0, 1].map(|i| squares.low[i] + i64::from(chosen.square[i]));
+            }
         }
         let centre = squares
             .squares()
             .min_by_key(|&square| {
-                let slot = self.known(square);
+                let slot = self.known_mode::<COUNT>(square);
                 let place = self.asked.places[slot];
                 (Reverse(place.settled), place.drawn == CROSSROADS, square)
             })
@@ -343,20 +387,26 @@ impl<'a> Survey<'a> {
         let square = [0, 1].map(|i| (centre[i] - squares.low[i]) as i8);
         self.asked.centres[self.asked.centre_count] = Chosen { region: relative, square };
         self.asked.centre_count += 1;
-        self.asked.counts.centres += 1;
+        if COUNT {
+            self.asked.counts.centres += 1;
+        }
         centre
     }
 
     /// The region's centre, or `None` where content asks for none.
     pub fn centre(&mut self, region: Square) -> Option<Square> {
-        self.places.centre.map(|_| self.centre_of(region))
+        self.centre_mode::<COUNT_DEFAULT>(region)
+    }
+
+    pub(super) fn centre_mode<const COUNT: bool>(&mut self, region: Square) -> Option<Square> {
+        self.places.centre.map(|_| self.centre_of_mode::<COUNT>(region))
     }
 
     /// The kind a square holds before its neighbours have their say, and where it stands among them when
     /// two are too near: a centre over all, then content's rank, then a drawn number, then the square.
-    fn claim(&mut self, square: Square) -> Option<(usize, (bool, u32, u64, Square))> {
-        let slot = self.known(square);
-        let centre = self.places.centre.filter(|_| self.centre_of(region_of(square)) == square);
+    fn claim_mode<const COUNT: bool>(&mut self, square: Square) -> Option<(usize, (bool, u32, u64, Square))> {
+        let slot = self.known_mode::<COUNT>(square);
+        let centre = self.places.centre.filter(|_| self.centre_of_mode::<COUNT>(region_of(square)) == square);
         let drawn = self.asked.places[slot].drawn;
         let kind = centre.map(|centre| centre.kind).or_else(|| (drawn != CROSSROADS).then_some(usize::from(drawn)))?;
         let tie = noise::draw(self.seed, noise::TIE, square);
@@ -364,8 +414,8 @@ impl<'a> Survey<'a> {
     }
 
     /// Whether the places of two squares lie nearer than the greater of their two spacings.
-    fn too_near(&mut self, a: Square, b: Square) -> bool {
-        let (a, b) = (self.known(a), self.known(b));
+    fn too_near_mode<const COUNT: bool>(&mut self, a: Square, b: Square) -> bool {
+        let (a, b) = (self.known_mode::<COUNT>(a), self.known_mode::<COUNT>(b));
         let (a, b) = (self.asked.places[a], self.asked.places[b]);
         let [dx, dz] = [0, 1].map(|i| i64::from(a.at[i]) - i64::from(b.at[i]));
         let room = i64::from(a.room.max(b.room));
@@ -374,29 +424,39 @@ impl<'a> Survey<'a> {
 
     /// The kind `square` holds once its region and its neighbours have had their say. Of two places too
     /// near each other the lesser is a crossroads, whatever becomes of the other, so no such pair is left.
-    fn settle(&mut self, square: Square) -> Option<usize> {
-        let slot = self.known(square);
+    fn settle_mode<const COUNT: bool>(&mut self, square: Square) -> Option<usize> {
+        let slot = self.known_mode::<COUNT>(square);
         let drawn = self.asked.places[slot].drawn;
         // A crossroads that is no centre stays one, whoever lies near.
-        if drawn == CROSSROADS && self.centre(region_of(square)) != Some(square) {
+        if drawn == CROSSROADS && self.centre_mode::<COUNT>(region_of(square)) != Some(square) {
             return None;
         }
-        let (kind, own) = self.claim(square)?;
+        let (kind, own) = self.claim_mode::<COUNT>(square)?;
         let (centre, ..) = own;
         let lesser = !centre
             && Rect::neighbours(square).squares().filter(|&other| other != square).any(|other| {
+                if COUNT {
+                    self.asked.counts.settle_checks += 1;
+                }
                 // The distance first: only a near neighbour's region has to choose its centre.
-                self.too_near(square, other) && self.claim(other).is_some_and(|(_, theirs)| theirs > own)
+                self.too_near_mode::<COUNT>(square, other)
+                    && self.claim_mode::<COUNT>(other).is_some_and(|(_, theirs)| theirs > own)
             });
         (!lesser).then_some(kind)
     }
 
     /// The place of a square as the map has it.
     pub fn place(&mut self, square: Square) -> Place {
-        let slot = self.known(square);
+        self.place_mode::<COUNT_DEFAULT>(square)
+    }
+
+    pub(super) fn place_mode<const COUNT: bool>(&mut self, square: Square) -> Place {
+        let slot = self.known_mode::<COUNT>(square);
         if self.asked.places[slot].kind == UNSETTLED {
-            let kind = self.settle(square);
-            self.asked.counts.settled += 1;
+            let kind = self.settle_mode::<COUNT>(square);
+            if COUNT {
+                self.asked.counts.settled += 1;
+            }
             self.asked.places[slot].kind = kind.map_or(CROSSROADS, |kind| kind as u8);
         }
         let known = self.asked.places[slot];
@@ -411,33 +471,52 @@ impl<'a> Survey<'a> {
 
     /// How far off the place of a square the next one is at the least, in voxels.
     pub fn spacing(&mut self, square: Square) -> i64 {
-        let slot = self.known(square);
+        let slot = self.known_mode::<COUNT_DEFAULT>(square);
         i64::from(self.asked.places[slot].room)
     }
 
     /// The squares whose places are joined to this one's.
     pub fn links(&mut self, square: Square) -> Links {
-        let slot = self.known(square);
+        self.links_mode::<COUNT_DEFAULT>(square)
+    }
+
+    pub(super) fn links_mode<const COUNT: bool>(&mut self, square: Square) -> Links {
+        let slot = self.known_mode::<COUNT>(square);
         if self.asked.places[slot].links == NONE {
             let mut tried = 0;
-            let links = partners(square, |other| self.spot(other), &mut tried);
+            let links = partners_mode::<COUNT>(square, |other| self.spot_mode::<COUNT>(other), &mut tried);
             self.asked.links[self.asked.link_count] = Joined { links: links.0, main: 0 };
             self.asked.places[slot].links = self.asked.link_count as u16;
             self.asked.link_count += 1;
-            self.asked.counts.origins += 1;
-            self.asked.counts.third_places += tried;
+            if COUNT {
+                self.asked.counts.origins += 1;
+                self.asked.counts.third_places += tried;
+            }
         }
         Links(self.asked.links[usize::from(self.asked.places[slot].links)].links)
     }
 
     /// The links whose road may shape the survey's own square.
     pub fn near_links(&mut self, into: &mut NearLinks) {
+        self.near_links_mode::<COUNT_DEFAULT>(into);
+    }
+
+    pub(super) fn near_links_mode<const COUNT: bool>(&mut self, into: &mut NearLinks) {
         let square = self.square;
         *into = NearLinks::NONE;
+        if COUNT {
+            self.asked.counts.resets += MAX_NEAR_LINKS as u32;
+        }
         for from in Rect::link_origins(square).squares() {
-            for to in self.links(from).of(from).filter(|&to| to > from) {
-                if touches(self.spot(from), self.spot(to), square) {
+            for to in self.links_mode::<COUNT>(from).of(from).filter(|&to| to > from) {
+                if COUNT {
+                    self.asked.counts.near_touches += 1;
+                }
+                if touches(self.spot_mode::<COUNT>(from), self.spot_mode::<COUNT>(to), square) {
                     into.push([from, to]);
+                    if COUNT {
+                        self.asked.counts.near_links += 1;
+                    }
                 }
             }
         }

@@ -33,6 +33,10 @@ pub use places::Place;
 use super::block::MorkBlockId;
 use super::coords::{MAX_Y, MIN_Y};
 
+/// Whether `Builder::build` and `Survey` count loops by default: only in tests and benches, never in a
+/// normal build, where the `COUNT = false` instantiation drops every counter increment.
+pub(super) const COUNT_DEFAULT: bool = cfg!(any(test, feature = "test-hooks"));
+
 /// The parts of a voxel that positions within one are counted in.
 pub const Q: i64 = 256;
 /// A place's square, in voxels: 1024 m.

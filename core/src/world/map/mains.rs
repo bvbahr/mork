@@ -2,7 +2,7 @@
 //! the links inside the two regions and one square round them. A search reads a place as it is drawn and
 //! settles none, or it would settle hundreds.
 
-use super::{Axis, PARTNERS, Q, Square, Survey, WayCosts, window, windows_holding};
+use super::{Axis, COUNT_DEFAULT, PARTNERS, Q, Square, Survey, WayCosts, window, windows_holding};
 
 /// The squares of one window: two regions and one square round them.
 const WINDOW: usize = 60;
@@ -27,6 +27,13 @@ impl Search {
 impl Survey<'_> {
     /// Whether a main road runs over the link between the places of `a` and `b`.
     pub fn is_main(&mut self, a: Square, b: Square) -> bool {
+        self.is_main_mode::<COUNT_DEFAULT>(a, b)
+    }
+
+    pub(super) fn is_main_mode<const COUNT: bool>(&mut self, a: Square, b: Square) -> bool {
+        if COUNT {
+            self.asked.counts.is_main_calls += 1;
+        }
         // Without a road that joins centres there are no main roads and nothing to seek.
         if self.places.centre.and_then(|centre| centre.joined_by).is_none() {
             return false;
@@ -39,14 +46,19 @@ impl Survey<'_> {
             let Some((region, axis)) = windows.next() else {
                 return false;
             };
-            self.seek(region, axis);
+            self.seek_mode::<COUNT>(region, axis);
         }
     }
 
     /// Finds the main road from `region`'s centre toward `axis` and marks the links it runs over; nothing
     /// is marked where its window holds no way.
+    #[cfg(test)]
     pub(super) fn seek(&mut self, region: Square, axis: Axis) {
-        if self.asked.seek(region, axis == Axis::South) {
+        self.seek_mode::<COUNT_DEFAULT>(region, axis);
+    }
+
+    pub(super) fn seek_mode<const COUNT: bool>(&mut self, region: Square, axis: Axis) {
+        if self.asked.seek_mode::<COUNT>(region, axis == Axis::South) {
             return;
         }
         let way = self.map.way.expect("a map with roads says what their ways cost");
@@ -59,15 +71,20 @@ impl Survey<'_> {
         let size = (wide * (rect.high[1] - rect.low[1] + 1)) as usize;
         let slot = |s: Square| ((s[1] - rect.low[1]) * wide + s[0] - rect.low[0]) as usize;
         let square = |i: usize| [rect.low[0] + i as i64 % wide, rect.low[1] + i as i64 / wide];
-        let (from, goal) = (slot(self.centre_of(region)), slot(self.centre_of(other)));
+        let (from, goal) = (slot(self.centre_of_mode::<COUNT>(region)), slot(self.centre_of_mode::<COUNT>(other)));
         self.asked.search = Search::NEW;
+        if COUNT {
+            self.asked.counts.resets += WINDOW as u32;
+        }
         self.asked.search.cost[from] = 0;
         loop {
             let search = &self.asked.search;
             let open = (0..size).filter(|&i| !search.done[i] && search.cost[i] < i64::MAX);
             let next = open.min_by_key(|&i| (search.cost[i], i));
             // The look that finds nothing left is work too.
-            self.asked.counts.main_road_work += size as u32;
+            if COUNT {
+                self.asked.counts.main_road_work += size as u32;
+            }
             let Some(i) = next else {
                 return;
             };
@@ -75,12 +92,14 @@ impl Survey<'_> {
             if i == goal {
                 break;
             }
-            let here = self.drawn(square(i));
-            let links = self.links(square(i));
+            let here = self.drawn_mode::<COUNT>(square(i));
+            let links = self.links_mode::<COUNT>(square(i));
             for next in links.of(square(i)).filter(|&next| rect.holds(next)) {
-                self.asked.counts.main_road_work += 1;
+                if COUNT {
+                    self.asked.counts.main_road_work += 1;
+                }
                 let j = slot(next);
-                let there = self.drawn(next);
+                let there = self.drawn_mode::<COUNT>(next);
                 let step =
                     main_step(&way, here.at, there.at, [here.settled, there.settled], here.height - there.height);
                 let search = &mut self.asked.search;
@@ -94,6 +113,9 @@ impl Survey<'_> {
         while self.asked.search.back[i] != NONE {
             let before = usize::from(self.asked.search.back[i]);
             self.asked.mark_main(square(before), square(i));
+            if COUNT {
+                self.asked.counts.predecessors_marked += 1;
+            }
             i = before;
         }
     }
@@ -101,14 +123,17 @@ impl Survey<'_> {
     /// How a main road leaves the place of `at` toward `toward`, in lanes over its first stage: the two
     /// main roads that run most nearly straight through a place share the bend between them, and any other
     /// road leaves it straight.
-    pub(super) fn lean(&mut self, at: Square, toward: Square) -> i64 {
-        let spot = self.spot(at);
+    pub(super) fn lean_mode<const COUNT: bool>(&mut self, at: Square, toward: Square) -> i64 {
+        if COUNT {
+            self.asked.counts.lean_calls += 1;
+        }
+        let spot = self.spot_mode::<COUNT>(at);
         // The way to each main road's other place, by the link's place in `PARTNERS`, and which of them are.
         let mut ways = [[0_i32; 2]; ALL];
         let mut mains = 0_u16;
-        for other in self.links(at).of(at) {
-            if self.is_main(at, other) {
-                let there = self.spot(other);
+        for other in self.links_mode::<COUNT>(at).of(at) {
+            if self.is_main_mode::<COUNT>(at, other) {
+                let there = self.spot_mode::<COUNT>(other);
                 let i = PARTNERS.iter().position(|off| [at[0] + off[0], at[1] + off[1]] == other);
                 let i = i.expect("a link joins partners");
                 ways[i] = [0, 1].map(|k| i32::try_from(there[k] - spot[k]).expect("a partner lies near"));
@@ -119,11 +144,18 @@ impl Survey<'_> {
         let long = |u: [i64; 2]| (u[0] * u[0] + u[1] * u[1]).isqrt();
         let dot = |u: [i64; 2], v: [i64; 2]| u[0] * v[0] + u[1] * v[1];
         let main = move |i: &usize| mains >> i & 1 != 0;
+        let mut pair_count = 0u32;
         let pairs = (0..ALL).filter(main).flat_map(|i| (0..i).filter(main).map(move |j| (i, j)));
         let straightest = pairs.min_by_key(|&(i, j)| {
+            if COUNT {
+                pair_count += 1;
+            }
             let (u, v) = (way(i), way(j));
             dot(u, v) * 4096 / (long(u) * long(v))
         });
+        if COUNT {
+            self.asked.counts.lean_pairs += pair_count;
+        }
         let Some((i, j)) = straightest else {
             return 0;
         };

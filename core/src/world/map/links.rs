@@ -66,7 +66,15 @@ impl Links {
 /// The links of the place of `square`, from where the places around it lie. Both ends find the same: what
 /// rules a link out is judged by the link's own order, which does not depend on who asks. Each third place
 /// held against a link is added to `tried`.
-pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot, tried: &mut u32) -> Links {
+pub fn partners(square: Square, spot: impl FnMut(Square) -> Spot, tried: &mut u32) -> Links {
+    partners_mode::<true>(square, spot, tried)
+}
+
+pub(super) fn partners_mode<const COUNT: bool>(
+    square: Square,
+    mut spot: impl FnMut(Square) -> Spot,
+    tried: &mut u32,
+) -> Links {
     let own = (square, spot(square));
     let offsets = || {
         let along = -REACH..=REACH;
@@ -87,7 +95,9 @@ pub fn partners(square: Square, mut spot: impl FnMut(Square) -> Spot, tried: &mu
         let partner = held(to, there);
         let link = order(own, partner);
         let ruled_out = offsets().zip(around.iter().copied()).any(|(other, by)| {
-            *tried += 1;
+            if COUNT {
+                *tried += 1;
+            }
             let third = held(other, by);
             other != off && order(own, third) < link && order(third, partner) < link
         });
