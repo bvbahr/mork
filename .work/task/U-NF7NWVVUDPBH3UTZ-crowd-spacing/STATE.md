@@ -28,11 +28,12 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this, so the owner's question on it waits for this change.
 
 ## Next
-The worker on task/crowd-spacing (from task/straight-walk 9a3ffd6a4) writes the course of thirty-two, shows it fails for the reason given in Context, and mends what a hunter reads. It merges after the straight walk.
+The coder dumps the pursuit of 256 on bfa965ab9 against the five runs before, which decides whether the piles are gone. Then review. The bound for a walking player (0.103 of 0.10) is the owner's: they judge it as they play the crowd, with the figures beside it. It merges after the straight walk.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Before the change, the pursuit of 256 at 9a3ffd6a4 (places dumped each tick on the build host): the largest pile of each of five runs is 50, 42, 35, 47 and 38 hunters within 0.25 m of one. In three of the runs, sampled every five seconds, 6 % to 81 % of a site's 64 hunters have another within 0.25 m.
+- bfa965ab9 (branch, not pushed): a hunter reads its own bucket first, from the one after it round, and at most 24 others in place of 8. The suite passes on it. Thirty-two round a player on flat ground (32b1da28d), the worst pair's share of ticks nearer than 0.5 m, of 0.10: standing 0.445 before and 0.000 after; walking 0.143 before and 0.103 after, so the walking half of the first criterion is NOT met. With the ring turned four other ways it is 0.080 to 0.110. More reading changes nothing there; a push of weight 6 gives 0.100 and 8 gives 0.047, and changes how the zombie moves.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
