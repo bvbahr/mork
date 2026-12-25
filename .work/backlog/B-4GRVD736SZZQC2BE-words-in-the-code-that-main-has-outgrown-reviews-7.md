@@ -2,7 +2,7 @@
 created: 2026-12-23
 ---
 
-# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 93)
+# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 94)
 
 ## Why
 Each tells a reader something the code no longer does.
@@ -32,3 +32,7 @@ Each tells a reader something the code no longer does.
 - core/src/protocol.rs, the test `a_pitch_past_straight_up_or_down_is_refused`: the pitch comes before an actor's last deed, which need not be a build (93).
 - capi/src/remotes.rs, on `heard`: the frame's tick dates remote swings as well as builds (93).
 - core/src/content/actors.rs, on `HuntContent`: losing sight is not all that starts the count of `give_up_s`. Hearing its target and hits that do damage keep it at nothing (93).
+- core/src/content/server.rs, on `digests_per_tick`: it is the batch there is room for, not what a client hears each tick. Cracks take some of its bytes in the ticks that carry them (94).
+- server/src/sim/pack.rs, its opening and `hunters_going_opposite_ways_through_one_door_pass_one_another_within_the_owners_seconds`: those hunters are ones a wall held and that step to the door. Two that walk straight in on its line do not pass (94.3, B-NQVOBPSSJB3TJN3E).
+- server/src/spacing.rs, its opening: the push that comes back in the lane is a stepping hunter's, one with a `DoorStep`, not that of every hunter without a route (94.3; D-RKBGQLEFAYO4LGIZ).
+- client/src/terrain.c, on the three sources: terrain without cracks pays nothing for them but for the ladders, whose pipeline always reads the grid (94; D-ZS43UVPNS5JBWJAV).

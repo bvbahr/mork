@@ -11,6 +11,6 @@ The zombie stops at its habitus's reach and nothing happens (owner, 2026-12-11),
 <!-- Optional. Write one observable outcome per line, starting each with "- ". -->
 
 ## Notes
-- From slice zombie's harvest (U-45X757YODQ7ARBVM). B-MMTFZ3LIG2S426CI covers an attack clip's wind-up against its hit time.
+- From slice zombie's harvest (U-45X757YODQ7ARBVM). An attack clip already meets its kind's wind-up, whichever is the longer (`MobState::input` in core/src/actors/table.rs), so a strike at a player can use both as they are.
 - 2026-12-16 the owner (drive-calls/2026-12-16-after-told-tracer, r128-reach comment): actors having no collision is a gap. Horde's call 9 gives soft separation in steering (slice 3) and no hard collision between actors, so players and zombies pass through each other until this item's contact; collision between bodies belongs here when it is scoped.
 - 2026-12-25 the owner, after playing among 48 zombies (the shelf's drive-calls/2026-12-25-crowd-play, crowd-on-the-move): "it's too easy to run through the horde". Asked in chat whether bodies that stop a player come forward into milestone/horde, whose call 9 left them to survival-loop.

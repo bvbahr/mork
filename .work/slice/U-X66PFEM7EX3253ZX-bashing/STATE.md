@@ -32,7 +32,6 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 
 ## Next
 - **All six steps are on main** (cracks told 122513603, drawn dbffe653e), so criterion 1 waits for the owner to play it, and they tune the numbers of the swing and the hits. A stage with the cracks is served since 2026-12-25 19:50 and its join line is with them: eight zombies behind a closed wall of glass, brick and concrete, and a hut whose roof they can only reach by breaking it (`./mork-join.sh --ref dbffe653e 10.11.1.21:7796`; laid afresh by gpc21:/scratch/agent1/mork-lead-1/play/serve.sh siege-cracks).
-- **Two tests that fail on a busy host** though nothing is wrong (B-7YR3YQS5MOCVVG4Q, B-25EIVKTKTAOUSNYC) and cost whole suite runs before a merge: task/busy-host-tests, being built.
 
 Settled: the cracks stay as they are drawn (the owner, 2026-12-25, the shelf's drive-calls/2026-12-24-cracks, crack-look = as-drawn).
 

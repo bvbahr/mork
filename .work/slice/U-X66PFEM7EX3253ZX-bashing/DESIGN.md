@@ -60,7 +60,7 @@ It cannot climb through a hole in a ceiling. What it gains is that the floor goe
 
 ### 4. Strength, damage and breaking
 **Content.** All of it is required where it applies and refused at load if missing or out of bounds; there are no defaults.
-- Actor kind: `bash: { strength, interval_s, windup_s }`, optional, needs `hunt`. Absent means it never bashes. The wind-up is no longer than the interval; it comes with step 3 and is the moment its model's strike hits, so that the arm and the damage arrive together.
+- Actor kind: `bash: { strength, interval_s, windup_s }`, optional, needs `hunt`. Absent means it never bashes. The wind-up is no longer than the interval; it is the moment the damage lands, and the model's strike is timed to it (section 6), so that the arm and the damage arrive together.
 - Every block: `toughness: { threshold, durability }`, or `null` for one nothing can damage, which another game may want. It does not follow from whether the block is solid: a built ladder has a toughness too. In the base set zombie_1 can damage every block there is, and a content test says so.
 - Server, when a kind bashes: `world.bash: { damaged_blocks, breaks_per_tick, damage_lasts_s }`.
 
@@ -96,7 +96,7 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 
 ### 6. What a client shows
 - **The broken block:** an ordinary edit.
-- **The swing:** the model has an attack clip, which today only a bench plays. The actor record already carries a player's last build as a kind and an age; a bash becomes a third kind there, so the record does not grow. Its age counts from the swing's start, and the hit's moment and the strike's length are the clip's own, so another model needs no code.
+- **The swing:** the model's attack clip. The actor record already carries a player's last build as a kind and an age; a bash is a third kind there, so the record does not grow. Its age counts from the swing's start. When the hit lands is the kind's wind-up, in content; the clip gives the pose and its own moment of the hit, and is started so that the two meet, waiting on its first pose where the wind-up is the longer. So another model needs no code.
   - *Who sees it from its start:* a client is told of it in the tick it begins if the zombie is among the 16 it hears of every tick, or hunts its player from within `close_hunter_m` and the tick has room (D-PLHL4VJV6T22U665). Any other comes in its turn, up to half a second later, and may be shown from partway in or only as it hits. In a crowd of more than 16 that is so for a zombie which hunts someone else beside you. The warning is for the one it hunts. In the besieged R256 half of the others' swings were told by the middle of the wind-up and 6 to 11 in a hundred only at the hit; an early word on them would take some 2 kbit/s. It is left so while zombies hurt nobody, and asked again with their strike at a player.
 - **Cracks**, right after the first version (the owner's answer 5), three stages:
   - *The stage* goes by thirds of the durability. It is kept from the hit, since the block may later stand where the sim holds no ground while a player still sees it.

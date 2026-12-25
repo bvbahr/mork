@@ -36,7 +36,7 @@ agent2's session has ended and its branches are on the remotes; mork-lead-1 lead
 1. PLAN.md's step 9; the brief is the shelf's `briefs/last-gates.md`. A site's 48 m is judged on where L512's hunters are placed, and through the hold each client must be told exactly its own site's 128: a hunter started at 44.6 m may stroll 6.
 2. P256 once more on the reference machine, on main with the push in the lane: its tick, and how many its new walls stop and bury, which is reported and no longer asked for.
 3. task/crowd-spacing and task/crowd-at-rest take the push in the lane in with main, and only then the step with a memory: the second fails the pack's test at the door without it.
-The suite takes 153 s of 158 at e1d827614, so what follows has some 5 s. A crowd that slides far away (step 4) costs L512 0.20 ms a tick on average where it took 0.19.
+The suite takes 157 s of 158 at 298d1ee0a, so what brings tests waits for task/suite-room. A crowd that slides far away (step 4) costs L512 0.20 ms a tick on average where it took 0.19.
 What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
