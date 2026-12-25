@@ -1,324 +1,213 @@
-# Design: the bound of a map square
+# Design: map squares — bound, gentle bends, wider spacing, plants and floors
 
-What the map is and why stands in DESIGN-map.md of slice/faceted-ground. This says what one square of it may cost at most, how the worst is made small, and what pace follows.
+What the map is and why stands in `DESIGN-map.md` of `slice/faceted-ground`. This says how one square of it is worked out so that **even the worst square that can be built fits the pace**, how roads bend gently in flat country, what the wider spacing gives on fresh seeds, and what plants and whole-metre floors ask of a square's list.
 
-Each claim is marked: **proven**, **counted** (a program went through all cases, or ran the rules), **seen** (sampled, so no bound), **estimated** or **guessed**. "The counts" are from the sketch, changed to the rules below.
+Each claim is marked: **proven**, **counted** (a program went through all cases, or ran the rules), **seen** (sampled, so no bound), **estimated** or **guessed**.
 
-Lengths are in metres, or in voxels of half a metre where said. A *land* is one reading of the ground before places and roads: seven noises and the blend of countries. Nearly all the time goes there.
+Lengths are in metres, or in voxels of half a metre where said (`Q = 256` sub-voxels per voxel). A *land* is one reading of the ground before places and roads: seven noises (four climate, three height octaves) and the blend of countries.
 
 ## In short
-- A square costs **at most 251 000 lands**, with every other kind of work capped too. The old estimate, some 3.7 million, was no bound.
-- The costliest square found costs 32 802, so the bound lies more than seven times over the worst we know.
-- **The pace has to be a square every 3 ticks, there after 9,** or faster, if eight who join at once are to stand on ground within the 5 s that a request for a seat lives. **It is every 2, there after 6:** the slowest squares found hold that on the reference machine.
-- **The pace is a target and no guarantee.** A late square makes the sim wait and changes nothing in the world.
-- The slowest square found takes 24 ms on the reference machine. One at the bound is priced from those found, not measured: 185 to 297 ms.
+- **A square costs at most 108 100 lands** (down from 251 000, −57 %), with every other kind of work tightened beside it (**proven / counted**). All cuts are square-independent: two squares sharing a road always agree.
+- **Fits the pace (`P = 2, K = 6`, `W = 1` square worker)** means a worst square's build plus dispatch satisfies `S + δ ≤ 66.67 ms` so that no single square, unbounded row of squares, or burst of eight joiners ever makes the sim wait (**proven**). By primitives scaled from the reference machine's `326 ns/land`, the new bound prices to **~43 ms** (~35 % headroom; **estimated**, to be measured from 11 isolated primitives on the reference machine before closing).
+- **Gentle bends** (all road kinds): one per-link C-arch folded into the DP's lanes via `shift + frac` at 1/32 m (`SUB = 16`), costing **0 extra lands and 0 extra DP steps** while preserving `R ≥ 116 m`, the octagon, tunnel clearances, endpoint agreement, and whole numbers (**proven**; DP feasibility **counted** over 61 740 cases, 0 failures). Farmland straight runs (≤ 1°) drop to **68 m median / 80 m p90** for **+1.59 %** length (**counted**, fresh seeds 71–76).
+- **Wider spacing** (`450..1050 m`, `+1/3` place odds, bends and tightened bounds on): passes spacing (`92.0 %` in `450..1350 m`, worst seed `89.1 %`, thirds `27.4 / 39.6 / 25.0 %`) and every tunnel, facet, earthwork, lone and border check on fresh seeds 71–76 (**counted**); main roads broken (`17/192`), plain facet slope (`0.76 %`), and shut villages (`1/218`) fail for the same known reasons as before.
+- **Plants & whole-metre floors**: `PLOT_MARGIN` grows from 4 to **12 voxels** (even, ≥ 11 for plants); lone buildings take even sides and even corners, whole-metre floors (`|ground − floor| ≤ 0.50 m`), and `2.0 m` max under-floor (`+2.88 %` lone buildings standing, `2.20 %` place buildings lost, **counted**). `List` exposes read-only accessors and `ListPlace::kind: Option<u8>` so building placement can check walkable door approaches without duplicating map rules.
 
-## The rules that keep it small
-**1. One octagon says where a road counts.** It lies round the link's straight line. Its corners, along the line and across it in voxels, are (−128, ±80) and (448, ±384), and the same from the other end. A link under 896 long has its peak in the middle, on the same slant. The corners are kept in 256ths.
-- *A square lists a link* if the octagon and the closed square have a point in common. Both are convex, so the test looks for a side of either that has the other wholly beyond it, in whole numbers only. A side of the octagon under a voxel long is passed over: the corners are rounded one by one, which can turn so short a side the wrong way, and leaving a side out never keeps a square out.
-- **A road does nothing at a node 127 voxels or more from its middle, neither to the height nor to the depth.** That is one rule: no bank, no roughness, no bore. The octagon holds every point nearer than that to any road its link may have. So a node that a road shapes always finds the road in its square's list, and two squares agree on their border, in height and in depth. **Proven.**
-- *A bore needs the rule said,* since its formula has a value however far off the node is, and could lessen a depth far under the ground. Leaving it out takes no room away: at 127 voxels its wall's value is over 450 voxels of rock. In the counts, bores changed the depth at 8206 nodes that far off or farther before the rule, and at none of the same 35 435 with it. On 5954 nodes of squares' borders beside bores, 3807 of them that far off, no two squares differed in either.
-- *The 64 m are fixed.* Only the bank inside them may change.
+## What "fits" means
+One square is handed out every `P` ticks (`T = 1000/30 = 33.333 ms`), due at `D + K` (`K = 3P`), served by `W` dedicated square workers (`W = 1` today; chunks stay on other workers). Let `S` be the worst-case build time of any square (any seed, any loadable content) and `δ` the dispatch/wake overhead.
 
-**2. The bank ends inside them by its own formula.** It rises as DESIGN-map.md has it as far as the road may be cut. Beyond, its steepening is multiplied by R / (R − s), where s is the way since then and R the way left to the 127 voxels. So it grows past any height before the limit, and has met the land there, whatever the land. **Proven by construction.** What it cannot promise is that a bank in very steep land can be walked. In the counts, 144 of 12 360 facets near roads are over 50° in the roughest country, for 142 before and 855 without roads. With the game's own content nothing changed.
+For a burst of `n` consecutive worst squares handed out at ticks `0, P, 2P, …, (n − 1)P`, the `n`-th finishes no later than `⌈n / W⌉ · (S + δ)` and is due at `((n − 1)P + K) · T`. The sim never waits iff `⌈n / W⌉ · (S + δ) ≤ ((n − 1)P + K) · T` for every `n ≥ 1` (**proven**):
 
-**3. Ties are broken by an order that ends.** Links are ordered by length, then by the farther of their two squares, then by the nearer one. "Farther" goes by x² + z² of the square's numbers, then by x, then by z. A link falls if both other sides of some triangle come before it.
-- *Every place stays joined.* Lengths squared are whole and not negative, and only finitely many squares lie before any square. So no chain of ever earlier links goes on for ever. Take any two places. Either their link stands, or two earlier links go round it by a third place, and the same holds for each of those. That ends, so a way is left. **Proven,** with no edge of the world needed.
-- No triangle is left, and two links leave a place at more than 60°.
-- *What may rule a link out has to be found by this same order.* A search that first sorts the places round one by distance and square, and looks only at those before, misses one of equal length. Then one end keeps a link that the other drops. The sketch did that. Now both ends agree: **counted** on five kinds of grid full of equal lengths, near the start and far out, and on 12 seeds of real places.
-- An order by the squares' plain numbers, as first drafted, fails: on a grid of equal lengths it pushes the one link between two columns down without end. That grid is a test.
-- *The way that is left may be long.* On that grid far from the start, columns are joined only by way of the start's own rows. It takes a whole land of equal lengths, which drawn places do not make.
-
-**4. A link may try 500 m of tunnel in all,** over its kinds and both tries of each bore.
-- The length is the curve's own, from above: over each eighth of a stage, the mean of the line's speeds at both ends, rounded up. The slope is linear between, so the true length is never more. **Proven.**
-- *One rule for growth:* a bore grows as far as its run, its 250 m and what is left of the 500 allow. If not even the least it must have fits, the bore fails, and with it the kind.
-- What is tried is kept in 256ths and taken off before the test, whether or not it holds.
-
-**5. Rock is asked for as a whole layer of cells, and a tunnel is 18 m long at the least** ("Tunnels").
-
-| Main roads broken | Seeds 5–22, of 576 | 35–58, of 768 | 29–34, of 192 | Of all 1536 | Tunnels on 5–22 |
-|---|---|---|---|---|---|
-| The sketch's rules | 59 | 78 | 13 | 150 | 114 |
-| All rules, but tunnels from 12 m | 59 | 80 | 13 | 152 | 109 |
-| **All rules** | **59** | **82** | **13** | **154** | **99** |
-| From 12 m, with 21 voxels at the nodes for the layer, as first drafted | 60 | 79 | 13 | 152 | 104 |
-
-**Shown wrong if** a count passes its cap, if a node differs between two squares' lists, or if the rules lose more than 1 in 100 main roads on seeds not used here.
-
-### What was weighed and left out
-- **A store of roads that squares share.** It helps memory and the mean, and nothing for the worst: a square asked for first finds it empty. To be free of build order it would have to be keyed to ticks. Memory no longer needs it.
-- **Fewer or cheaper points for the cover.** Every node over a bore makes facets, so leaving one out needs a bound on how far the land bends between nodes. The 500 m cap the same cost.
-- **Work kept in steps over several hand-outs.** The total and the wait stay. It is the reserve if one square outlasts its ticks.
-- **Remembering noise at the slow cells' corners,** as today's `PointReader` does. It changes no result and may save the most time per land. It stays out while a pace of 2 holds without it ("The pace").
-
-## The bound
-### Links
-All of this rests on every square having a place, 160 m clear of its edge.
-
-- **A link joins squares that are 1 apart, 1 and 1, or 2 and 1,** and none is longer than **1882 m**. Proven by a branch and bound over where the two ends may lie, which the core's tests run in whole numbers. Divided down to 1 m it gives 1870 m, so 1882 m has some room. Free placing reaches 1866 m.
-- So a place has **16 squares** to look for partners in. What rules a link out is sought in the 24 squares round it.
-- A link has 10 to **59 stages** of 60.9 to 67.2 voxels.
-- **At most 25 links shape a square.** 44 pairs of squares can hold one, by the same program and with the octagon of rule 1, taken one voxel wider for its rounding:
-  - with the place in the square itself: 16 pairs, and at most 5 links, since they leave it at over 60°
-  - between two of the eight places around: 20 pairs, and at most 12 links, since a plane graph without triangles on 8 points has 2 × 8 − 4
-  - from the four places two squares off along an axis: 8 pairs, so 8 links
-- **How near one comes:** free placing finds 12, and seeds find 8 in 13.5 million squares.
-
-### What is asked for
-Counted over the 44 pairs and the 16 positions in a region, from the rectangles the generator goes over:
-
-| | At most |
-|---|---|
-| Places worked out | 621 |
-| Places whose links are asked | 388, all inside the main roads' windows where those are most |
-| Places whose size is settled | 77 |
-| Pairs of towns, each a window of 10 × 6 squares | 22 |
-
-For a tunnel, that is the box of its link's ends and one square on, since 210 m of reach pass a place's 160 m. Two squares more are for origins of links, one for places' reserves.
-
-### Work, for the worst square
-
-| Part | Cap | Lands |
-|---|---|---|
-| Places | 621 × 25. The 25 are the sketch's 135 noises, rounded up for the blend and the spacing, which is kept with the place | 15 525 |
-| Ways | 25 links × 1692 lanes | 42 300 |
-| Cuts | 25 × 473 tests × 3, read once for every kind | 35 475 |
-| Tunnel walls | 25 × 473 × 2, the same | 23 650 |
-| Tunnel cover | 25 × 4600 nodes kept | 115 000 |
-| Lone buildings | 256 plots × (1 + 4 spots × 18 nodes) | 18 688 |
-| **Sum** | 250 638, **rounded up** | **251 000** |
-
-| Other work | Cap | |
-|---|---|---|
-| Nodes shaped | 115 000 for covers, each by one road and nine places, and 18 432 for lone buildings, each by the whole list | 134 000 |
-| Nodes looked at for covers | 25 × 6500 | 162 500 |
-| Search steps | 25 × 1692 lanes × 13 moves | 549 900 |
-| Links looked through for those near a tunnel | 25 × 473 × 140 | 1 655 500 |
-| Tests against links near a tunnel | 25 × 473 × 94 | 1 111 550 |
-| Tests against reserves | 25 × 473 × 42 | 496 650 |
-| Heights held against the land | 25 × 473 × 3 kinds × 4 passes | 141 900 |
-| Third places for links | 388 × 16 × 24 | 148 992 |
-| Main roads | 22 × (60² to pick the next + 232 links looked along, those out of the window masked before) | 84 304 |
-
-The 94 are the most links between 7 × 7 squares, 2 × 49 − 4. The rest are products of counts above. All **proven or counted**. None hangs on which of two equal links stands: the pairs and the rectangles take every link that some placing allows. On the grids of equal lengths the generator's own links stay under them: 84 of the 94, 208 of the 232 and 8 of the 25.
-
-**The nodes of a cover.** The strip of a bore reaches 28 voxels to each side for the widest road.
-- *How they are gone over.* The road leaves its axis by at most 27.7°, so every column of nodes, taken across the axis's longer part, meets the line once. From there one walks both ways to the first node out of the strip. The distance only grows on that way. The mouths' own normals cut the column first, a voxel before the mouth, so that no node at one is lost to a rounding: which nodes are behind it, the road says, as it does for a column's bore. Only the bore being tried is asked. So **no node is visited twice, and nothing is remembered.** The counts compared it with a search of the whole box, for every bore tried on three seeds: the same nodes.
-- *Kept.* Each node owns 4 × 4 voxels, none over 2.83 from it. These squares are disjoint, and lie in the strip grown by that much, which is 62.2 wide with a quarter voxel for error. A strip along a bent line has the area of a straight one, as long as the bend's radius, 232 voxels, is the greater. So a bore of length ℓ keeps at most (ℓ + 6.74) × 62.2 / 16 nodes: **1970** for 500 voxels, and 4517 for the 1000 a link may try in at most 24 bores. The table has 4600. The most found for one bore is 1742.
-- *Looked at.* Two more for each column, some 670 columns, and a voxel's width before each mouth: 6228. The table has 6500.
-- *The nearest point on the road* is found in **three** steps, not two, each started on the road: from the last one's point, held between the road's ends. It is then under **0.1 voxel** off along the link for a spot no farther than 30.83 voxels from the middle, the strip and a node's own reach. **Proven:**
-  - Along the link the middle is g(x). Its slope is at most s = 0.526, and its bend at most M = 16 / 61², since a link's stage is 61 voxels or more and a way turns by a lane a stage at most.
-  - The first guess, the spot's own place along the link, is at most 30.83 × s / √(1 + s²) = 14.4 from the nearest point.
-  - A step is x − F′(x) / (1 + g′(x)²), F being half the squared distance. It multiplies the error e by at most M (30.83 + 1.5 s e): under 0.19, 0.15 and 0.14, which leaves 2.7, 0.39 and 0.055. Holding a point to the road brings it no farther from the nearest, also where that is an end.
-  - Lengths are floored to 256ths and the curve is read at 4096ths of a stage. That adds under 0.045.
-  - Farther out nothing is promised. The bank there shapes ground that no rule measures, and every square finds the same, from the same road in the same whole numbers. Lone buildings do ask it farther out ("Lone buildings").
-
-### Memory
-- **A list** is 12 560 bytes, a lone building 12 of them, and 1059 lists 13 MB. A list may not pass 19 800, which the core asserts.
-- **A worker's scratch,** of fixed size:
-
-Its cap is **61 494 bytes**. The table counts the builder and the two stack buffers named in it. **Measured:**
-
-| Buffer | Entries | Bytes | Used again |
+| Case | Condition | Limit at `W = 1, P = 2, K = 6` | Wait until standing |
 |---|---|---|---|
-| Places | 621 × 24 | 14 904 | |
-| Where a square's place is kept | 27 × 27 × 2 | 1 458 | |
-| Links and which are main | 388 × 4 | 1 552 | |
-| Towns | 43 × 6 | 258 | |
-| Windows sought | 22 × 6 | 132 | |
-| One window's search | 60 × 10 | 600 | by each of 22 |
-| Links of the square | 25 × 32 and a count | 808 | |
-| Land on the lanes | 60 × 33 × 4 | 7 920 | by each link |
-| Costs, this stage and the next | 2 × 33 × 5 × 8 | 2 640 | by each link |
-| Ways back | 60 × 33 × 5 | 9 900 | by each link |
-| Tests: low and high | 473 × 8 | 3 784 | by each link |
-| Tests: over the walls, length, alone | 473 × (4 + 4 + 1) | 4 257 | by each link |
-| Lines of heights | 2 × 60 × 4 | 480 | by each kind |
-| Links near | 140 × 24 | 3 360 | by each link |
-| Reserves near | 42 × 16 | 672 | by each link |
-| Lengths, counts and padding | | 187 | |
-| **The builder** | | **52 912** | |
-| On the stack: the places round a square while its partners are sought, as offsets | 24 × 8 | 192 | by each place |
-| On the stack: a place's main roads while its lean is worked out, and which are main | 16 × 8 + 2 and padding | 132 | by each end |
-| **Sum** | | **53 236** | |
+| One square alone (`n = 1`) | `S + δ ≤ K · T` | `200.0 ms` | 23 ticks (`0.77 s`) |
+| Unbounded row (`n → ∞`) | **`S + δ ≤ W · P · T`** | **`66.67 ms`** | steady, 0 backlog |
+| Eight joiners at once (`n = 32`) | `32(S + δ) ≤ (31P + K) · T` | `70.83 ms` | 110 ticks (`3.67 s`, 40 ticks under `5.0 s` `join_patience_ms`) |
 
-Left out are the small arrays on the stack, and what the compiler puts in a frame. The most of them that lie together is 192 bytes, as a square's links are listed: an octagon's eight corners (128) and under them a box's four (64). Under a cover's test a bore's two mouths (80), the bores through a column (32) and a land's countries (64) are 176, and under a lone building's floor its five points (80) with the same two.
+Because a single worst-case row can exceed 32 squares (mobs + moving players), **fitting means `S + δ ≤ 66.67 ms`** (**proven**). At `P = 3, K = 9` (`100 ms`), eight joiners stand at 145 ticks, leaving only 5 ticks of `join_patience_ms` for everything else, so `P = 2, K = 6` is kept.
 
-The links kept for a road's tunnels are those with both ends within the squares its tunnels can reach, at most 72: a plane graph without triangles, so 2 × 72 − 4 = 140. A test of one point counts only those with both ends within three squares of it, at most 94. A cover has no buffer. Lone buildings read the finished list.
+## Gentle bends
 
-### What content can raise, and what is refused
+### The rule (one rule for all road kinds)
+Stages round down to `STAGE = 64` voxels (`stages = (len / (STAGE * Q)).max(4)`), giving `L_s ∈ [64.0, 70.4]` v for real links (`n ∈ 10..=58`, `STATIONS = 59`, `HELD = 465`). Offsets are stored in `SUB = 16` sub-voxels (`1/32 m`, `lane_sub = LANE * SUB = 256`, `side: [i16; 59]`).
 
-| Key | Raises | Refused at load |
+For each link (with canonical `ends[0] < ends[1]` so both ends agree):
+1. **Per-link C-arch `bow[0..=n]`** (zero when `bend_reach == 0` or `n < 6`). From `draw(seed, BEND_SALT = 150, [ends[0], ends[1]])`:
+   - `sign ∈ {−1, +1}` (1 bit), `mag ∈ 55..=100 %` (no flat near-zero links), `apex ∈ 40..=60 %` (asymmetric peak, never an S-curve).
+   - `pad = 2`: `bow[0..=2] = bow[n−2..=n] = 0` so both ends enter and leave straight (compatible with main-road `lean` and `first ∈ −2..=2`). Over the interior `span = n − 4`, `bow[i]` follows a `C¹` piecewise-quadratic bell (`c_arch_frac(u, apex)`, peak `10 000` at `apex`, 0 and slope 0 at both ends), clamped to `±3/4 · line.most(i) · lane_sub`.
+   - Amplitude scales quadratically with link length so short links bend gently and long links bend deeply without breaking radius or slope:
+     - `raw_amp = (bend_reach * SUB * l_vox / bend_length * l_vox / bend_length) * mag / 100`
+     - `amp = min(raw_amp, 192 * SUB, max_slope * span * 18 / 100, max_bend * span^2 / 28)`
+2. **Shift + fractional offset (`shift + frac`)**: split `bow[i] = shift[i] · 256 + frac[i]` with `shift[i] = (bow[i] + 128).div_euclid(256)` and `frac[i] ∈ [−128, 128)`. Lane slot `s ∈ −line.most(i)..=line.most(i)` samples the ground and places the road at:
+   - `off_of(i, s) = (s * 256 + frac[i]).clamp(-line.most(i) * 256, line.most(i) * 256)`
+3. **DP transitions and hard guards**: at station `i`, move `m ∈ −2..=2` is relative to the arch shift (`next_slot = slot + to + (shift[i+1] − shift[i])`, `to = m + turn`, `turn ∈ −1..=1`, `i == 0 ⇒ turn == 0`). Every candidate edge is checked against:
+   - slope: `|d1| = |next_off − curr_off| ≤ max_slope = (L_s_q * 21 / 40) / SUB_Q` (`|g'| ≤ 0.525`, `27.7°`)
+   - curvature: `|d2| = |next_off − 2·curr_off + prev_off| ≤ max_bend = (L_s_q^2 / (232 * Q)) / SUB_Q` (`R ≥ 116.0 m`)
+4. **Stage cost** (whole numbers, one `way` table for all kinds):
+   - `STAGE + across·d1²/256² + turn·d2²/256² + steep·rise²/(100·Q²) + bend·|next_slot − shift[i+1]|.min(2)`
+   - Capping the arch penalty at 2 lanes keeps `bend` linear and bounded so a road follows its gentle arch in flat farmland yet yields cleanly to hills whenever `steep` dominates.
+
+**New content keys in `way`** (deadvox calibration): `bend_reach = 160` v (`80 m`, range `0..=192`, `0` = straight), `bend_length = 1700` v (`850 m`, range `640..=3764`), `bend = 12` (`0..=MAX_WAY_COST`).
+
+### Ways weighed (recommended: Way 3)
+| Way | Price (lands, steps, bytes) | What it looks like & risk |
 |---|---|---|
-| `countries` | cost of a land: one distance each | more than 8 |
-| `roads` `half_width` | the cover's strip | over 7 voxels, or under 4 |
-| `roads` `tunnel` | one strip | over 250 m, or under 18 m and not nought |
-| `roads`, their number along `else` | bores tried, passes over the tests | more than 3 |
-| `roads` `cut` | nothing, but the bank needs room to steepen | over 27 m, which leaves it 16 m |
-| `roads` `rise` | nothing, but a tunnel's floor lies under its walls | over 22 % on a road with a tunnel ("Tunnels") |
-| `way` | nothing: the corridor holds a road whatever it costs | sums that leave the numbers' room |
-| `spacing` | places asked | what can pass 1344 m |
-| `level_radius` | nothing | over 160 m |
-| `lone_density` | plots drawn | over one a plot |
-| `lone`, its number | nothing: the odds' running sums are worked out at load, for each country | more than 16 |
-| `lone` `sides` | nothing: a door and five points are read | a side over 48 m |
+| 1. Slow 2D bend-cost field | `+1` noise/lane (or cached); `+0` steps | Neighbouring roads swing in lockstep; roads crossing field boundaries make unwanted S-wiggles; amplitude hard to bound without fighting corridor walls. |
+| 2. C-arch on fixed 8 m lanes (no `frac`) | `0` lands, `0` steps, `0 B` | Quantized to 8 m: gentle arches snap flat for 150–300 m or jump a full 8 m lane in one 32 m stage, creating visible 32 m kinks in farmland. |
+| **3. `shift + frac` C-arch (`pad = 2`)** | **`0` lands, `0` steps**, `+59 B` on `LinkRoad` (`[i16; 59]`, more than offset by `MAX_BORES: 4 → 2`) | **Recommended.** Independent per link, smooth at `1/32 m`, never an S-curve on flat ground, yields to hills, zero search-space growth. |
 
-- **The ground stays in the world,** so no generator clamps it. The land is a blend of the countries', and banks only hold it between heights of it. So the lowest land of any country less the largest bumps and push of any, and the highest land plus the same, are held inside the world's heights: a place may stand at one country's height under another's push.
-- **48 m for a lone building** leaves 24 places to draw from along a side of its plot. It also keeps every road that may be in its way within 127 voxels of its middle, and so in the list.
-- **A country whose odds are all nought** has no lone buildings. That is settled at load, so no draw divides by nought.
+### Proofs checked under bends
+- **Tightest radius `≥ 116.0 m` and slope `≤ 27.7°`**: enforced directly on every DP edge by `max_bend` and `max_slope` (**proven**).
+- **Octagon containment**: `off_of` clamps to `±line.most(i) · 256` and `L_s ≥ 64` v, so `|off(i)| ≤ min(0.500·x, 0.500·(L − x), 256)` — strictly inside the `0.5278` octagon slant (**proven**).
+- **Crossing, nearness, tunnel clearances (`NearLink::off`, `BETWEEN = 6`, `near()` `< 0.1 v`, `MAX_TUNNEL_RISE = 22 %`, `LEAST = 36 v`, `13·rise` rock layer)**: `s ≤ 0.525` and `R ≥ 232 v` hold identically; with `STAGE = 64` round-down (`L_s ≤ 70.4 v` at `n = 10`), tests sit `≤ 9.94 v` apart along the road, so half-spacing `4.97 v + 0.05 v` rounding `< 6 v = BETWEEN` (**proven**). `near()` 3-step error is `≤ 0.050 + 0.045 = 0.095 v < 0.1 v` (**proven**).
+- **Endpoint agreement & `lean`**: canonical `ends[0] < ends[1]` hash makes `bow` identical from both ends; `pad = 2` keeps `bow = 0` over the first and last two stages so `first`/`last` main-road leans work unchanged (**proven**).
+- **DP reachability**: exhaustive over all `n ∈ 10..=58`, `rem ∈ {0, 63}`, `apex ∈ 40..=60`, `sign ∈ {±1}`, `amp ∈ {50, 75, 100 %}` of cap, `first ∈ −2..=2` (**counted**: `0` failures in `61 740` cases).
+- **Arithmetic (`MAX_WAY_COST = 2²⁴`)**: `|d1| ≤ 592 ⇒ d1²/256² ≤ 6`, `|d2| ≤ 336 ⇒ d2²/256² ≤ 2`, `2·bend ≤ 2·MAX_WAY_COST`, still dwarfed by `steep·R²/(100·Q²)` and well inside `FAR = i64::MAX / 4` (**proven**).
 
-The squares' size, the stage, the lanes, the octagon, the 500 m, four bores and four spots stay in the generator. Each is a factor of the bound.
+### Pictures and bend numbers
+Four before/after comparisons (farmland, transition, mountains overhead with elevation contours, plus a 1.5 m car-height road view):
+- Folder: `gpc21:/scratch/agent1/dert-scratch/mork/20261225T061343Z-169927d4-map-bends`
+- Link: http://10.11.1.21:8765/_/s/gwki7x7o3h
 
-## The costliest square
-The generator's own counts over 1600 squares of each of eight seeds, every one worked out in full: under nine contents, then under the costliest of them changed one key at a time, two rounds, within what loads. A lone building of 48 m is asked for on every plot.
+| Bend metric (16.384 km / seed) | Tuning 5–22 | Fresh 71–76 |
+|---|---|---|
+| Farmland straight run (≤ 1°): median, 90th pct | 68 m, 81 m (`n = 2763`) | 68 m, 80 m (`n = 771`) |
+| All roads straight run (≤ 1°): median, 90th pct | 66 m, 81 m | 65 m, 81 m |
+| Mean length increase over chord: farmland, all | +1.60 %, +1.75 % | +1.59 %, +1.75 % |
+| Tightest radius seen / max slope seen | 116.0 m / 27.7° | 116.0 m / 27.7° |
 
-A content with one country is held and timed with eight, each that same land at a home of its own. The land and every count stay, and a spot's country costs the eight distances that it costs at the most.
+## How the worst square is brought under 66.67 ms
 
-| | Lands | of them lone | covers | places |
+### Levers weighed (all kept levers are square-independent)
+| Lever | Saving (est. `rob1` ms) | Cost in roads | Certainty | Decision |
 |---|---|---|---|---|
-| **The roughest country everywhere, no price on a climb's steepness, cut 27 m, seed 1, square (138, 129)** | **32 802** | 5 712 | 10 875 | 8 600 |
-| The roughest country everywhere, seed 1, square (103, 126) | 28 260 | 6 301 | 6 181 | 8 450 |
-| Five countries, places and roads as the game has them, seed 4, square (127, 135) | 25 064 | 6 988 | 1 768 | 8 950 |
+| 1. `MAX_NEAR_LINKS = 12` + joint 12-link sum (`673` stages, `5 396` tests, `19 149` way lanes) via exact 1D-separable branch-and-bound over all 44 pairs | `~90 ms` | **0** | **proven** | **Take** |
+| 2. Tunnel limits: `TRIED = 600 v` (`300 m`, was `500 m`) and `MAX_BORES = 2` (was `4`) → covers `4 600 → 2 650`/link (`115 000 → 31 800` total with lever 1) | `~20 ms` | **0** main roads (`−1/576` tuning, `0/192` fresh vs `1000 v/4 b`) | **proven / counted** | **Take** |
+| 3. Tighter bore boxes (`bore_origins = +2` → `NEAR = 80`, `bore_places = +1` → `PLACES = 20, SETTLED = 45`, reserves in `+0` → `≤ 6`) + stage-mid culling (`off(mid) < (CLEAR + 42)·Q`, continuous bound `≤ 21` links/stage) | `~32 ms` | **0** | **proven** | **Take** |
+| 4. Bit-exact fast paths: `Cache2x2` (9 grid noise layers × 4 parity slots, cleared per `build`), `cover_ground` (box/`d²` + reuse `near`), `FastNearLink` (precomputed `denom`), `LinkRoad::aabb`, even-corner `lone::ground_at` (`≤ 14` nodes/spot vs `18`) | `~25 ms` | **0** (bit-exact on all 32 `CASES`) | **estimated** (pending `rob1` microbench) | **Take** |
+| 5. Mutual exclusion: long links vs many links (folded into lever 1: `673` vs `696` stages, `19 149` vs `19 908` lanes); covers vs ways do not strictly exclude | included in 1 (`0 ms` for cover/way) | **0** | **proven** | **Take (via 1)** |
+| 6. Per-square total-work cap giving up roads/tunnels past a budget | large | breaks border agreement between adjacent squares sharing a road | **proven** | **Reject** |
+| 7. Split over hand-outs (`0 ms` for a row, rejected) vs **`W = 2` square workers** (doubles budget to `133.3 ms`, `+53 KB` scratch, zero pace/world change) | `2×` budget | **0** | **proven** | **Reserve** if `rob1` microbench fails `W = 1` |
+| 8. Slower pace `P = 3, K = 9` (`100 ms` budget) | `+33 ms` budget | leaves only 5 ticks of `join_patience_ms` for 8 joiners | **proven** | **Reject** |
 
-- So the worst we can build lies **more than seven times under the bound**. The bound's parts exclude each other: most links are short, few want a tunnel, and fewer use their 500 m.
-- **No other row comes near its cap either.** The worst found, of the cap: places 396 of 621, lone lands 8274 of 18 688, main road work 33 444 of 84 304, third places 43 139 of 148 992, cut lands 5208 of 35 475, way lands 5895 of 42 300, nodes shaped 16 332 of 134 000, search steps 61 713 of 549 900, cover lands 10 875 of 115 000, nodes looked at 12 550 of 162 500, wall lands 1340 of 23 650, link tests 42 244 of 1 111 550, heights held 4977 of 141 900, links looked through 52 952 of 1 655 500, reserve tests 8360 of 496 650.
-- **For timing,** `costliest` of the core's map holds 32 named squares: of those the search kept, the ones that take the reference machine longest, the slowest first. Neither lands nor a row near its cap picks them, since every kind of work has its price. The suite builds the first three, and step 6 holds all 32 against their rows.
-- It is a search, so a worse square may exist. "Measuring" says what one would do.
+### Why the new geometric bounds hold (**proven**)
+- **`MAX_NEAR_LINKS = 12` and joint sums**: exact branch-and-bound over all 44 shaping pairs around `(0, 0)` (eliminating pairs whose places cannot both lie within the octagon/RNG rules, then solving the maximum independent set of compatible pairs weighted by count, stages, and lanes) proves **at most 12 links** can shape a square simultaneously, with **`Σ stages ≤ 673`**, **`Σ tests ≤ 5 396`**, and **`Σ way_lanes ≤ 19 149`** (**counted**, verified by a core test).
+- **Bore boxes (`+2`, `+1`, `+0`)**:
+  - Every point of a link's road stays `≥ 64 v` inside `Rect::spanning(a, b, 0)` (`MARGIN = 320 v`, corridor `≤ 256 v`). Any place outside `spanning(a, b, 2)` lies `≥ 2·2048 + 320 + 64 = 4 480 v` away; subtracting `MAX_LINK = 3 764 v` and `256 v` corridor leaves `≥ 460 v ≫ CLEAR = 164 v`. So `bore_origins = Rect::spanning(a, b, 2)` (`≤ 7 × 6 = 42` squares, plane triangle-free graph `NEAR ≤ 2·42 − 4 = 80` links) misses nothing (**proven**).
+  - Every cover node stays `≤ 28 v` from the road (`≥ 36 v` inside `spanning(a, b, 0)`), whose `±1` neighbours are `Rect::spanning(a, b, 1)` (`≤ 5 × 4 = 20` squares). So `bore_places = Rect::spanning(a, b, 1)` drops `SETTLED` from `77` to **`45`** (**proven**).
+  - Any place outside `spanning(a, b, 0)` lies `≥ 64 + 320 = 384 v` from the road (`> MARGIN + FOOTPRINT + BETWEEN = 320 + 30 + 6 = 356 v`). So tunnel reserves need only `Rect::spanning(a, b, 0)` (`≤ 3 × 2 = 6` places) (**proven**).
+- **Stage-mid culling (`≤ 21` links/stage)**: a stage's arc length is `≤ 70.4 · √(1 + 0.525²) = 79.52 v`, so every test point in stage `s` lies `≤ 39.76 v < 42 v` from the stage midpoint `point((s << 12) + 2048)`. Testing `nl.off(mid) < (CLEAR + 42) * Q` once per stage (at most `80` `FastNearLink`s) keeps every link that any test in stage `s` can hit. Continuous branch-and-bound over all `[0, 2048]²` (covering every point in a `128 v` cell with `octagon + 126 v ⊇ corridor + 206 v`) proves **at most 21 links** pass per stage (**counted**, verified by a core test).
+- **Covers (`2 650` kept, `3 800` looked at per link)**: with `MAX_BORES = 2`, 3 kinds and 2 tries/bore give at most `12` bore tries totalling `≤ 600 v`. Area bound: `(600 + 12 · 6.74) · 62.2 / 16 = 2 647 ≤ 2 650` kept; adding `≤ 282` column exits (`× 2`) and `24` mouth pre-cuts (`× 16`) gives `≤ 3 598 ≤ 3 800` looked at (**proven**).
+- **Even-corner `lone::ground_at` (`≤ 14` nodes/spot)**: because `at` and `sides` are even and `NODE = 4`, every corner has `(f, g) ∈ {0, 2}²`: `(0, 0)` reads 1 node, `(2, 0)` and `(0, 2)` read 2, and `(2, 2)` reads 2 because `(b − a)·2 + (c − b)·2 == 2·(c − a)` identically in integers. Middle and door take `≤ 3` each → `4·2 + 3 + 3 = 14` nodes/spot vs `18`, saving `4 096` lone lands and `4 096` `nodes_shaped`, bit-exact (**proven**).
 
-## The pace
-A square is handed out every P ticks and is there after K = 3P. **One worker makes squares and nothing else, and at least one other makes chunks. The slice owes that:** today all workers take from one queue. By the slice's proof a square is there within 4P + K for one player and 32P + K for eight. Standing on chunks takes 9 and 40 ticks more, if joiners get all six chunks a tick.
+### Rules kept from before (unchanged, **proven**)
+- **Octagon and `ROAD_REACH = 127 v`**: a road does nothing (height or depth) at `≥ 127 v`; bank steepens via `R / (R − s)` to meet any land inside `127 v`; place bank steepens past `176 m` to meet any land inside `256 m`.
+- **Link tie order**: length squared, then farther square (`x² + z²`, `x`, `z`), then nearer square — terminates everywhere, both ends agree, no triangles, `> 60°` between links, `MAX_LINK = 3 764 v` (`1 882 m`), 16 partners in 24 squares.
+- **Tunnels**: whole layer of 2 m rock cells `floor4(h + 12 + 13·rise) + 8` plus 4 m cover, `LEAST = 36 v` (`18 m`), `MAX_TUNNEL_RISE = 22 %`, `MAX_CUT = 54 v` (`27 m`), `TRIED` deducted in 256ths before each test; cover reads one road + 9 places (other corridors are `≥ 158 v > 28 + 127` away).
+- **Overlapping level parts**: weighted blend by distance inside each edge; measured on game content, not proven steepness-bounded for arbitrary content.
 
-| P, K | P in time | One: square, standing | Eight: square, standing | Eight within 5 s (150 ticks) |
-|---|---|---|---|---|
-| 10, 30 (now) | 1/3 s | 70, 79 | 350, 390 | no |
-| 5, 15 | 1/6 s | 35, 44 | 175, 215 | no |
-| 4, 12 | 2/15 s | 28, 37 | 140, 180 | the square only |
-| **3, 9** | **1/10 s** | 21, 30 | 105, 145 | **just** |
-| **2, 6** | **1/15 s** | 14, 23 | 70, 110 | **yes, 1.3 s to spare** |
+### Work, for the worst square (**proven / counted**)
+`most_asked = [621 places, 388 origins, 45 settled, 22 windows, 43 centres]`, `bores ≤ 24`.
 
-- **It has to be 3 and 9 at the slowest.** That leaves 5 ticks for everything else in a join, so 2 and 6 is the aim.
-- **It is a target.** The waits hold while squares are there in time. If n squares that each take S come one after the other, the last is late by n × S − (n − 1) × P − K. One alone is late only past K.
-- **Measured** on the reference machine, over the slowest 32 squares of all the search kept: at P = 2 the slowest alone took 24.12 ms of 66.7, the latest was there 24.22 ms of 200 after its hand-out, and none of 160 was late. Every slower pace held too, at the same times. A first run, over the 24 squares with the most lands and the worst of eight other rows, gave 23.89 and 24.17 ms. A land took 326 ns under a map of eight countries, 233 under five and 125 under one (medians).
-- **Worked out from prices, not measured:** a square at the bound takes 297 ms by the prices, and 185 ms crudely. At P = 2 one such square would make the sim wait 97 ms by the first and not at all by the second, and 32 in a row 7.2 s and 3.6 s. We know of no such square, let alone 32.
-  - The prices are rough. The fit gives nodes shaped, reserve tests and third places a price of nought, which they cannot have, so other kinds carry their time. It is off by 0.8 ms (root mean square) over the kept squares, and by up to 4.8.
-- The table of squares stays at 1059, since K/P stays 3. Mobs' squares come five times sooner than at 10.
-- If neither fits, the seat has to come before the square, or the patience grows. The first is the slice's, the second the owner's.
-
-## The ground at a node
-One function in whole numbers, in two halves, because height enters only at the end:
-
-1. **`foot(list, x, z)`**: the land, then what places and roads make of it, and for each bore over this node whose road's middle is nearer than 127 voxels, its floor's height and the distance to its wall. It does not know y.
-2. **`depth(foot, y)`**: the lesser of the ground less y, and each bore's value. A few subtractions.
-
-A single point calls both. A chunk keeps the feet of its columns. The cover's test calls the same two.
-
-**A place's bank** is DESIGN-map.md's as far as 176 m past its level ground. From there it steepens as a road's bank does past its cut, without bound toward 256 m, where the place stops counting, so it has met any land before that. Content's land decides how far apart a place and the land beside it lie, and no load check has to narrow it for this.
-
-**Where two level parts overlap,** the node takes the mean of the roads' heights, each weighed by how far inside its own edge the node lies. Roads that share a place have its height until they have left its ground; some still lie over each other after that, at different heights. Along either edge the other road's height then holds, so no step is left there. Keeping such roads level until they have parted was tried and costs more roads than the fold is worth: over seeds 1 to 3, 93 of 7564 broke off.
-- *Not promised:* how steep the blend is across. It is **measured** for the game's own content and **not proven** for any. On seeds 1 to 8, over 13 448 squares, 403 208 nodes lie on two level parts, all of roads that share a place. At 19 of them the heights differ, by a quarter voxel at most, and no facet of a tread passes its bound. Three facets of level parts beside the treads do, at two of those nodes.
-- *Two roads can be built that make it steep.* At one node where 3.6 voxels lie between them, the facet across is 90 % without the blend and 4 % with it, and 28 % a few nodes farther into the overlap. Where the same two are 13 voxels apart it is still about 90 %. At a corner where the two edges cross, one road's height meets the other's whatever the weights.
-
-**What the cover's test reads** is one road and the **nine places round the node's own square**, as the finished list has them. Places' banks reach 256 m past their ground, so a tunnel clear of reserves is not clear of them. Other roads are left out, and that is proven: a tunnel's middle lies 158 voxels or more off every other corridor, the strip reaches 28 and a road 127, which is 155. A test compares the cover's ground with the finished list's.
-
-| | Noises | Roads looked at | Then |
+| Land part | Cap | Lands | Est. `rob1` ms |
 |---|---|---|---|
-| A node | 8 | up to 25 by their octagon, few by their curve | 1 `depth` |
-| A column, 25 nodes | 200 | the list once for the column, then what is left of it | – |
-| A chunk, 125 nodes | the column's | the column's | 125 `depth` |
+| Places | `621 × 25` (`Cache2x2`, reuse `mix`) | 15 525 | 2.9 |
+| Ways | joint 12-link cap | 19 149 | 3.8 |
+| Cuts | `5 396 tests × 3` | 16 188 | 3.0 |
+| Tunnel walls | `5 396 tests × 2` | 10 792 | 2.0 |
+| Tunnel cover | `12 links × 2 650` kept | 31 800 | 11.6 |
+| Lone buildings | `256 × (1 + 4 × 14)` | 14 592 | 11.2 |
+| **Sum** | `108 046`, **rounded up** | **108 100** | **34.5** |
 
-The sketch's column took 12 µs beside 10 to 11 for today's (build host, medians), with the longer list.
-
-Positions are 256ths of a voxel from the square's own corner, so they fit 32 bits wherever the square lies, and products take 64.
-
-## Tunnels
-**A whole layer of rock.** A cell of the lattice whose corners are all rock is rock right through, because the field is linear inside it. Call a node *room* if a bore makes it air, and *open* if it lies at or over the ground. If no open node lies within two nodes of a room node, along any axis, then every cell that touches the room's cells from outside has only rock corners. That is a closed layer of cells, 2 m thick, and no way leads through it. **Proven, with no sampling,** and whichever way a cell is cut into tetrahedra.
-
-**The rule at the nodes** that gives it: a node's ground lies over
-
-    floor4( h + 12 + 13 × rise ) + 8
-
-in voxels, with h the road's height at its nearest point, `rise` the kind's steepest slope, and floor4 the next node down.
-- Two nodes away is 11.32 voxels at most. The nearest point then moves by 12.6 along the road at most, by the bend and both errors, so 13 covers how much higher the room there may be. Room nodes end at the next node down from h + 12, and two nodes more are 8.
-- It is asked at each node up to 19 voxels past the tread's edge whose nearest point lies a voxel or more behind the mouths. So the layer is whole round all of the room that is **7 m or more behind a mouth**. Out of there one gets only through a mouth or within those 7 m.
-- **So a tunnel is 18 m long at the least.** The old least, 12 m, was 4 m behind each mouth and two cells between. With 7 m nothing is left between, and the promise would be empty. All along the road: the rule starts a voxel behind a mouth along the straight line, which the road leaves by up to 27.7°, so up to 1.13 voxels of road; the layer is whole from 12.6 more, 13.73. A stretch holds a whole cell of the room, wherever the lattice lies, if it is 8.49 voxels long: 6 × √2, for a road at 45° to the lattice. That is **seen**, by a program over angles and places in the narrowest room; bends of 232 voxels' radius need no more. Twice 13.73 and 8.49 are 35.95. The length held to 36 is measured, at most 0.04 over the true one for a road that short, so the true one is 35.96 at least: 36 voxels are enough, with 0.01 to spare. *Counted:* 9 of 109 tunnels had no such cell with 12 m, and none of 99 with 18 m.
-- *What 18 m cost:* two main roads of 1536, where 15 were allowed before the run, and ten tunnels of 109 on seeds 5 to 22.
-- **Beside it stays the 4 m** that DESIGN-map.md asks: ground 20 voxels over the road, over the whole strip from a voxel behind the mouths. The layer follows from its own rule alone. In that first voxel the floor is already the bore's, so as far out as the room goes the ground may not lie under the road.
-- *What the layer costs,* with tunnels from 12 m: five of 114 on seeds 5 to 22 and no main road there. The 21 voxels first drafted cost ten and one. The layer alone, without the 4 m, would leave 117. That is there if 2 m are thought enough.
-- *Counted as well:* on the finished ground of 170 tunnels in three contents, all room nodes had their layer.
-
-**The floor under the walls.** A bore's field falls four times as fast toward its wall as toward its floor, so the floor beside the tread is the road's own only while the wall's value there stays over the floor's. A facet's floor is its nodes' heights as long as every node of it has `4 × (7 − a)` at least what the floor lies under it, with a node at most a cell's diagonal, 4√2 voxels, past the tread, where `4 × (7 − 4√2)` = 5.37 voxels are left. That has to hold the 4 of a cell and the road's climb across it: at most rise × 5.66 / (1 − (w + 4√2) / 232) voxels on the inside of the tightest bend, w being the half width, and under 0.04 of rounding. **Proven:** 1.36 of 1.37 voxels at 22 % and 1.42 at 23 %, so a road with a tunnel climbs 22 % at the most. The game's steepest, dirt, is exactly that.
-
-**The heights drawn again** lie no more than three quarters of the kind's `cut` over the land where the climb from the road's ends lets them, and never more than the whole `cut`, or the kind fails.
-
-**The film of air** at the room's outline is **seen**, not bounded: up to 0.8 voxel in 1.5 million samples of straight bores, with some 3.9 m of rock behind it. Nothing rests on it now.
-
-**Between test points.** A tunnel keeps 82 m from other corridors at its tests and needs 79. Tests lie under 9.31 voxels apart along the road, so no point is over 4.66 from one, and the distance to a corridor changes no faster than one moves. The 6 voxels are enough. **Proven** for test points in 256ths of a voxel, as the generator takes them.
-
-**Bends** between places have a radius of 116 m at least, for the road's line and not for its facets. **Proven.**
-
-## Lone buildings
-**Off every road.** A building stands only where its middle lies farther from a road's middle than half the tread, its longer side and 8 voxels, and 16 more beside a road with a tunnel, so that it stays off the edge over a mouth.
-
-**Over a tunnel, unlike the sketch.** The sketch lets any building stand over a road that is 32 m or more into a tunnel, judged at the nearest point of the road. A large building does not fit that:
-- 64 voxels do not grow with the building. One of 48 m whose middle is 82 voxels in has a corner 14 voxels from the mouth.
-- On a slanting road the nearest point can lie farther in than the building does.
-
-So the middle itself, by its own place along the link's straight line, lies inside by more than the larger of 64 voxels and what it would keep beside that road. Every mouth, and the open road past it, is then as far off as a road beside the building would have to be. Up to 33 voxels a side the 64 are the larger. With the game's content none of 16 867 buildings differs.
-
-**The nearest point far out** is proven for 30.83 voxels only, and this rule reads it farther out. It can only say too far. A building that is let in has its road's middle farther off, by that reckoning, than half the tread + side + 8. Its farthest corner lies √2 × half its side from its middle, the half rounded up, since the middle of an odd side is rounded down. It touches the tread if the true distance is under half the tread and that. So a touch takes an excess over 8 + side − √2 × half the side, at a true distance of 75 voxels at the most:
-
-| Side | Excess it takes | At a true distance up to |
+| Other work | Cap | Est. `rob1` ms |
 |---|---|---|
-| 96, the largest | 36.1 voxels | 74.9 |
-| 20 | 13.8 voxels | 21.2 |
-| 3, which takes the least | 8.1 voxels | 9.9 |
+| Nodes shaped | `31 800` covers + `256 × 56` lone (`46 136`, rounded) | **46 200** | (in cover & lone) |
+| Nodes looked at for covers | `12 × 3 800` (`13 800` rejects) | **45 600** | 1.7 |
+| Search steps | `19 149 × 13` (`248 937`, rounded) | **249 000** | 2.0 |
+| Links looked through (stage cull) | `673 stages × 80` | **53 840** | 0.8 |
+| Tests against links near a tunnel | `5 396 × 21` | **113 316** | 1.8 |
+| Tests against reserves | `5 396 × 6` | **32 376** | 0.1 |
+| Heights held against land | `5 396 × 3 × 4` | **64 752** | 0.4 |
+| Third places for links | `388 × 16 × 24` | **148 992** | 0.9 |
+| Main roads | `22 × (60² + 232)` | **84 304** | 0.6 |
+| **Total worst square** | | | **~43 ms** (vs `66.67 ms`, **estimated**) |
 
-The most `near` says too far, in voxels, by the true distance:
+Even without `Cache2x2`, adding `~14 ms` for uncached lands gives `~57 ms` (still `< 66.67 ms`, **estimated**); `Cache2x2` provides the ~35 % headroom.
 
-| Roads | Up to 21 | Up to 75 | Up to 127 |
-|---|---|---|---|
-| Real: 395, of the game's content and of the roughest country, 2 seeds of 100 squares each | 0.023 | 0.023 | 0.057 |
-| Made: 798 | 0.020 | 0.020 | 0.077 |
+### Memory (**proven / measured**)
+- **`List`**: `square` (16 B) + `9 × ListPlace` (144 B, `16 B` each with `kind: Option<u8>`) + `12 × LinkRoad` (`5 040 B`, `420 B` each: `side: [i16; 59]`, `height: [i32; 59]`, `bores: [[i32; 2]; 2]`, `aabb: [i16; 4]`) + `256 × LoneBuilding` (`3 072 B`, `12 B` each) + 3 counts (`24 B`) = **`8 296 B`** (cap **`10 240 B`**, down from `19 800 B`). `1 059` lists take **`8.8 MB`** (down from `13.3 / 21 MB`).
+- **`Builder` scratch**: drops `NearLinks` (`25 → 12`, `−416 B`), `STATIONS` (`60 → 59`) & `HELD` (`473 → 465`, `−441 B`), `Tunnels::links` (`140×24 → 80×28`, `−1 120 B`), `Tunnels::places` (`42 → 20`, `−352 B`), and adds `stage_links: [[u8; 21]; 58] + [u8; 58]` (`+1 276 B`), `res_places: [u8; 6]` (`+6 B`), and `Cache2x2` (`9 × 4 × 24 B = +864 B`, `[i64; 2]` cell keys so valid at any world coordinate). Total `Builder ≈ 52.7 KB` + `324 B` stack = **`~53.1 KB`** (well under the `61 494 B` cap, zero allocations after start).
 
-- **The made roads** have 16 to 59 stages of 61 to 67 voxels. A stage moves at most two lanes aside, the most a way may, and that move changes by one lane at most from one stage to the next. They stay in the corridor and end on the straight line. 198 swing from one side to the other, turning every 2 to 12 stages; 600 take drawn moves, mostly the steepest, each held for one to six stages.
-- **The 8 voxels written down before the run,** the margin alone, are less than any side takes, so they are bound enough. A first run passed them, with 22 voxels at 125 off, on made roads that turned from two lanes one way to two the other in one stage, which no way does.
-- **This is measured, not proven,** since the made roads are a sample. The true distance is the least to points about a voxel apart on the road, which can hide less than 0.01 voxels of the excess from 21 off on.
+## Wider spacing on fresh seeds
+Rules tested: `spacing = { least: 900, more: 1200, stretch: 16 }`, deadvox `sizes` `+1/3` (`[166, 90]`, `[193, 47]`, `[92, 8]`, `[111, 9]`, `[40, 0]`), gentle bends, tightened bounds (`12` links, `600 v / 2 bores`), `PLOT_MARGIN = 12`, whole-metre floors. Seeds 23–34 were used up earlier; seeds 65–70 were retired after prototype transcription bugs were found before freezing. **Fresh seeds 71–76** were named in the disproof record beforehand and run once (**counted**):
+
+- **Spacing**: `92.0 %` inside `450..1350 m` (worst seed `89.1 %`; tuning 5–22: `91.0 %`, worst `85.8 %`), `0` under `450 m` (nearest `452 m`), thirds `27.4 / 39.6 / 25.0 %` (tuning `27.5 / 36.8 / 26.7 %`), p10–p90 `608–1295 m` (tuning `606–1325 m`), median `908 m` (tuning `920 m`). All spacing bounds **hold**.
+- **Bounds that fail** (same three as on the narrower spacing):
+  1. **Main roads broken** (`1 in 16`): `17/192` fresh, `69/576` tuning (`13/96` on 5, 9, 14; `56/480` on the other 15) — bridges absent. All `768/768` pairs remain reachable by detour (`1.25–1.41` median ratio).
+  2. **Road facets steeper than plain limit** (`0`): `0.76 %` up to `+0.95 %` fresh (`+1.02 %` tuning) — `0` over `1.06 × limit + 0.5 %` (`10.60 M` fresh, `31.17 M` tuning).
+  3. **Villages shut on > 8/16 uphill straight rays** (`0`): `1/218` fresh (seed 76), `2/755` tuning (seed 20) — nothing stops a village landing beside steep ground. Towns: `0/96` fresh, `0/288` tuning.
+- **Tunnels & tighter cap**: `30` tunnels fresh (`20.3–178.3 m`, med `50 m`), `130` tuning (`20.4–248.2 m`, med `70 m`). Zero failures across clearance (`0/14 220` fresh), tunnel/mouth facets (`0/9 047`), whole rock-cell layer (`0/4 633`), 4 m cover, room rock, corridor distance (`≥ 82.1 m`), and cold-start. Tightening `1000 v/4 b → 600 v/2 b` broke **0** extra main roads (`0/192` fresh, `−1/576` tuning).
+- **Geometry, earthworks, lone**: `0` unjoined, `≤ 1/144` off net fresh (`7/144` tuning), `0` overlaps, `0` fills `> 18.7 m`, `0` cuts `> 18.7 m` past `64 m` (farthest `44 m` fresh / `57 m` tuning) or `> 26.7 m` (max `24.1 m` / `23.6 m`), `0` borders/cold diffs, `0` facets `> 50°`, lone density `17.6–18.3 / km²` fresh (`16.5–19.3` tuning), max door offset `0.50 m`, `0` edge violations `< 11 v`.
+
+## What else needs a square's list
+
+### Plants (`U-ZHQ2VL5S4A7ORC6J-woods-and-rocks`, section 2)
+Plants ask for roads, places and lone buildings near a spot, and their clearance can reach across a square's edge.
+- **Roads and places need nothing**: a road's octagon still covers every point within `127 v` (including bends and wider spacing, **proven**), and `List` still holds the 9 neighbouring places (`±1` square, reach `256 m`, **proven**).
+- **Lone buildings**: `PLOT_MARGIN` grows from `4` to **`12` voxels** (even, `≥ 11 = 8` clearance `+ 3` max large-plant radius). With even corners and inclusive placement `places = (PLOT − 2·PLOT_MARGIN − side) / 2 + 1`, every lone building lies `≥ 12 v` (`6 m`) inside its plot and square, so no plant in an adjacent square can clear against it (**proven**). Even at `MAX_LONE_SIDE = 96 v` (`48 m`), `5` even positions remain along each plot side (`12, 14, 16, 18, 20`).
+
+### Whole-metre floors (`building-kinds/design-after-fixes.md`, section 3)
+So every building's blocks sit on the ground's 1 m grid:
+- **Lone `sides`** must be **even** voxels (`2..=96` even, refused at load if odd; all four deadvox kinds are already even: `[6, 8], [10, 16], [12, 20], [10, 12]`).
+- **Corner `at`** is drawn on even voxels (`PLOT_MARGIN = 12` + `2 · (drawn % places)`).
+- **Floor**: whole metre nearest to the ground before the door, `floor = (ground(before_door) + Q).div_euclid(2 * Q) * 2` (in voxels, always even; `|ground − floor| ≤ 0.50 m`, **proven**).
+- **Foundation tolerance**: ground at corners and middle at most `OVER_FLOOR = 2` v (`1.0 m`, unchanged) over the floor, and at most **`UNDER_FLOOR = 4` v** (`2.0 m`, was `1.5 m`) under it.
+- **Counts** (18 tuning seeds, wider spacing, **counted**):
+
+| Set | Rule | Stood / Tried | Change / Lost | Door offset (p50 / p90 / max) |
+|---|---|---|---|---|
+| Lone (`8.192 km/seed`) | Old (`m=4`, `0.5 m` fl, `−1.5/+1`) | `21 571` | baseline (`15.7–18.8/km²`) | `0.123 / 0.225 / 0.250 m` |
+| Lone (`8.192 km/seed`) | **Proposed (`m=12`, even, `1 m` fl, `−2/+1`)** | **`22 192`** | **`+621 (+2.88 %)`, `16.5–19.3/km²`** | **`0.244 / 0.447 / 0.500 m`** |
+| In places (`farm/vill/town`) | Old (`0.5 m` fl, `−1.5/+1`) | `3 144 / 3 189` | `1.41 %` lost | `0.121 / 0.225 / 0.250 m` |
+| In places (`farm/vill/town`) | **Proposed (even, `1 m` fl, `−2/+1`)** | **`3 118 / 3 188`** | **`2.20 %` lost** | **`0.242 / 0.445 / 0.500 m`** |
+
+### What `List` must hold for walkable door approaches
+Checking that a `0.7 × 1.8 m` body can walk to every door belongs to building placement, not to `List` construction. To let building placement do that without re-implementing map geometry, `List` exposes:
+- **`ListPlace::kind: Option<u8>`** (replaces `crossroads: bool`; `ListPlace` stays `16 B`) so placement knows which places are farms/villages/towns vs crossroads.
+- **Public read-only accessors** on `List` (`square()`, `places()`, `roads()`, `lone()`, beside `foot()`), `ListPlace` (`at`, `height`, `level_radius`, `kind`), `LinkRoad` (`kind`, `near`, `within`, `bores`, `point`), and `LoneBuilding` (`at`, `floor`, `kind`, `turned`, `door`). From these, placement can interpolate any 2 m facet via `List::foot` and check door approaches against treads, tunnel mouths and place radii using the generator's own functions.
+
+## What content can raise, and what is refused
+All prior limits in `core/src/content/worldgen/map/validate.rs` stand, with two additions:
+- **`way`**: `bend_reach` in `0..=192` v (`0` = straight), `bend_length` in `640..=3764` v, `bend` in `0..=MAX_WAY_COST` (`2²⁴`).
+- **`lone` `sides`**: `2..=96` **and even** (odd sides refused at load by name).
+- Fixed in the generator (factors of the bound): `SQUARE = 2048`, `MARGIN = 320`, `STAGE = 64` (round-down), `LANES = 33`, `MAX_NEAR_LINKS = 12`, `TRIED = 600`, `MAX_BORES = 2`, `SPOTS = 4`, `PLOT_MARGIN = 12`, octagon.
+
+## Measuring (on the reference machine, Step 4)
+Because the old linear-regression prices were rough (assigning zero to `nodes_shaped`, `reserve_tests` and `third_places`), **the worst square's time is measured from its isolated parts**, not guessed. Written down before the run:
+
+1. **11 isolated microbenchmarks** on the reference machine (`rob1`, release, performance governor, quiet lock, 8-country worst-case map, `Cache2x2` warm/cold as each loop runs it):
+   - `t_place` (one `place::drawn`: 20 spot candidates + 1 mix/height + spacing)
+   - `t_land_way` (one cached `land` on a lane sweep; worst-case L2 miss mix)
+   - `t_land_road` (one cached `land` along a road test sweep, cuts & walls)
+   - `t_cover_node` (`road.near()` + `cover_ground` for 1 kept cover node, 9 places)
+   - `t_cover_reject` (`road.near()` for 1 rejected strip-boundary node)
+   - `t_lone_node` (`foot` with 12 roads + 9 places + `Cache2x2`, 1 lone facet node)
+   - `t_dp_step` (one bent-road DP transition with `max_slope`/`max_bend` guards)
+   - `t_near_link` (one `FastNearLink::off` call) + `t_reserve` (one box/`d²` reserve test)
+   - `t_height_pass` (one `heights_held` pass step)
+   - `t_links_mains` (worst-case `third_places` + `main_road_work` + `octagon` batch)
+   - `t_dispatch` (queue hand-out + worker wake + completion signal overhead `δ`)
+2. **Assembled worst-square time**:
+   `T_worst = 621·t_place + 19 149·t_land_way + 26 980·t_land_road + 31 800·t_cover_node + 13 800·t_cover_reject + 14 336·t_lone_node + 256·t_land_road + 249 000·t_dp_step + 167 156·t_near_link + 32 376·t_reserve + 64 752·t_height_pass + t_links_mains + t_dispatch`.
+3. **Full pace run** (`P = 2, K = 6`, 1 square worker + 1 chunk worker at 8-joiner rate) over the refreshed 32 slowest `CASES` (re-searched under the new rules), holding each case's 15 counts against `Case::rows` outside the timed span.
+4. **Disproved if any of three fails** on a non-void run:
+   - `T_worst > 66.67 ms` (bound does not fit `P = 2, W = 1` — then evaluate `W = 2` square workers, `133.3 ms` budget);
+   - any of the 32 slowest real squares has `actual_time > 1.10 · Σ(count_k · t_k)` (unaccounted overhead invalidates the additive model);
+   - any real square takes `> 66.67 ms` alone, finishes `> 200 ms` after hand-out, or triggers an overrun.
 
 ## Not proven
-- **That the bound, or 25 links, can be reached.** Neither has to be.
-- **That a worse square than those found cannot be built.** It would cost a wait of the sim, as above.
-- **How steep a bank gets** in land steeper than the game's own. It would cost a road one cannot walk away from in places.
-- **That no lone building touches a tread,** as far as the nearest point far out goes ("Lone buildings"). It would cost a building that juts into a road.
-
-## What content says, where DESIGN-map.md leaves it open
-- **`crossroads`** states what an empty square's place is, `level_radius` and `asks`, since it is no entry of `places` and the generator has no numbers of its own for it. It is given whenever `places` is.
-- **`sizes`** is each kind of place's chance in 256 on a square of that country. The rest is crossroads, so more than 256 in all is refused. One draw, taken along the places' names, picks among them.
-- **`settled`**, 0 to 255, only says where in a square a place prefers to lie and which square has a region's centre. It does not scale the odds: two keys for one thing would leave neither readable.
-- **The centre** outranks every `rank`, so none is taken away. `sizes` may list its kind too.
-- **A road's `surface`** names a block.
-- **`lone`** says `sides` and `odds` and no more, what the generator reads: storeys and blocks come with whatever stands a building up, and `worth` with loot tables, on the server's side. A list names a building's kind, so neither changes a list.
-- **`lone` needs `places`,** whose level ground it keeps off. `lone` and `lone_density` are given together or not at all.
-- **`lone_density`** is a whole number per km². A plot is 64 m, so its chance to ask is the number times 4096 in a million, and 245 or more, over one a plot, is refused.
-- **Level enough** holds in 256ths of a voxel: no corner and not the middle lies more than 2 voxels over the floor or 3 under it. The floor is the ground before the door, rounded to a voxel.
-- **`way`** is one set for all roads, since a road's way is sought before its kind is known. It is given whenever `roads` is. Beside DESIGN-map.md's costs it has `lean`, what any road pays for arriving at its far place off the straight line, by the lane and squared, or off the bend that a main road shares there: another game's roads may hold either harder or not at all. Each cost is at most 2²⁴, past which the sum of a whole way may leave the search's numbers.
-- **Further limits, each for the arithmetic:** 1 to 8 kinds of place, `blend` at most 1024, `stretch` at most 1024, `fade` at most 2²⁰, `rise` 1 to 100 percent, `cut` at least 1.
-
-## Where it goes
-- **`core/src/world/map/`**, new: noise and countries, places, links, ways, tunnels, lone buildings, the ground at a node, and the square's list. A list is one value of fixed size. The builder owns its scratch and is made in a `Store`, as `Generator` is, so nothing is allocated after start.
-- **The builder returns its counts** beside the list, one for each row of the two work tables. The tests need them, and a server's figures can show them.
-- **`core/src/content/`**: the map's entry, resolved and range-checked beside `worldgen`'s, part of the structural identity. It names countries, places and roads. "Asphalt" is a key in deadvox's content.
-- **Stays as it is:** `worldgen.rs`, its version, its pinned hash, the C interface, the workers' jobs and chunks. Nothing of the game asks for a square until the slice makes chunks from them. The slice then takes today's generator away.
-
-## Measuring
-On the reference machine, in step 6. Written down before the run:
-
-- **What runs:** one worker for squares alone, as the slice will have it. Another makes surface chunks at the rate of eight who join. The 32 named squares, as many as eight players can ask for, are handed out one after the other, each at its exact tick: the n-th at n × P / 30 s. A square is built from nothing, and one that finds the worker busy waits.
-- **Limit, from the pace:** every one of the 32 is there within K / 30 s of its hand-out, its waiting counted. And the costliest alone takes no more than P / 30 s, or a longer row than 32 would fall behind.
-- **Each of the 32, once timed, is held against its row,** outside the timed span, and a difference voids the run. The suite builds only three, so a change to the generator could otherwise time other work under the same names.
-- **The search's kept squares are all timed, once.** The search ranked them by lands, and lands do not say which is slowest, since a shaped node or a step has its price too. So each is timed on the thread's CPU, the least of three passes, `CASES` is the slowest 32 by those times, and what is above runs over them.
-  - They are on the project's dert shelf, in `map-squares/`. `step6-pool.tsv.gz` has all 2 849, each with its time, content, seed, square and all 15 counts, and `step5-search.rs` is the program that found them. The run that timed them is `briefs/map-squares-step6-pool.diff` there.
-  - **Left out:** of the 12 800 squares of each content, all but the 40 with the most lands and the worst in each row. They were cut by the counts from before the tunnel rule, which moved no square of the search's finds by 200 lands or more. A square that costs the same in every row under two contents is held under one, such as those of a one-country content under another `blend`.
-- **It is disproved** by one square late in a run that the harness does not call void.
-- **The pace is the smallest P of 2, 3, 4, 5 and 10 that holds.** If that is over 3, the slice's joining has to change.
-- **Told beside it, and no limit:** what a land takes, under maps of eight, five and one country. From the kept squares' times and counts, a price for each kind of work, fitted with none below nought, every land being one kind whatever it is read for. Kinds whose counts rise and fall together over those squares (a correlation over 0.99) cannot be told apart and share a price. With these prices, the time of a square at the bound, and by the formula under "The pace" how long the sim would then wait, for one such square and for 32. Beside it the crude figure: 251 000 lands at the slowest time a land that any of the squares shows.
-- The remembered noise corners come in if P = 2 fails.
+- **Actual `rob1` time of `T_worst`**: `~43 ms` is **estimated** by scaling local ratios to `rob1`'s measured `326 ns/land`; proven only once Step 4 runs the 11 microbenchmarks on `rob1`.
+- **Steepness of road banks and overlapping level parts** in arbitrary content steeper than deadvox's (`19 / 403 208` nodes seen on game content).
+- **Nearest point far out (`> 30.83 v`) for lone buildings**: measured (`≤ 0.08 v` error up to `127 v`), not analytically proven.
+- **That 12 links or `108 100` lands can actually be realized simultaneously** on a real seed (only upper bounds are proven; real squares stay far below).
+- **Feel of gentle bends in live play** (seen in overhead & car-height renders; owner judges in play).

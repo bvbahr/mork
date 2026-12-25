@@ -32,20 +32,15 @@ Out:
 ## Context & constraints
 - The owner asked on 2026-12-24, in session, to drive "the map stuff in addition to the general looks". The slice's plan had nothing start before a body can move on facets. This part does not depend on how a body moves.
 - DESIGN-map.md of slice/faceted-ground is what is built. Its rules came from the owner's answers (sheet map-design) and from a sketch, which is kept on proto/map-layout and never merged. The sketch says the rules most exactly, but it checks no content, picks kinds by their position, and overflowed far out in its first form.
-- What is most likely wrong: the time of a square at the bound. Its work is bounded in DESIGN.md, and its time is only priced, roughly, from squares that do far less. For eight to join within the patience it has to fit into 100 ms on the reference machine, a third of what the pace allowed before.
+- What is most likely wrong: the estimated `~43 ms` worst-square time on the reference machine rests on scaling local primitive ratios to `rob1`'s `326 ns/land`, and is only proven once Step 4 runs the 11 isolated microbenchmarks there.
 - Bit-exact on every platform (D-276Z5EFVMZJ73CIW), nothing allocated after start (D-PSG42SGCEEZ762OS), and no game's word in the core (D-3POLEMZNRYHNLS6C).
 - It stays on a branch of its own until the slice lands, after the first version of bashing. Main's own generator is not touched.
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
 
 ## Next
-All six steps of PLAN.md are built, measured and reviewed. The pace is P = 2 and K = 6. The owner's walk over the map (2026-12-24, slice/faceted-ground, DESIGN-map.md on main) asks for more before this closes:
+The design for the owner's 2026-12-24 map-walk changes (gentle bends, wider spacing checked on fresh seeds 71–76, worst-square bound brought down from 251 000 to 108 100 lands to fit `P = 2, K = 6` at `≤ 66.67 ms`, plants' `PLOT_MARGIN = 12`, whole-metre floors, and `List` read-only accessors) is written in `DESIGN.md` and `PLAN.md`.
 
-- **gentle bends** on every kind of road in flat country, which changes the rule that lays a road's way;
-- **the wider spacing,** 450 to 1050 m and a third more places, with every figure taken anew on fresh seeds;
-- **a worst square that fits.** The owner wants no wait for a slow square, so the second criterion stays as it is written. What is shown today is the worst that a search found, 24 ms; one at the bound is priced at 185 to 297 ms. The bound has to come down until even that one is there in time;
-- floors on whole metres, and what plants need of a square's list.
-
-One design for all of these comes first (shelf, briefs/looks-map-squares-bends-design.md), then its review and a new PLAN.md. The branch lands with the slice, after the first version of bashing.
+Next: design review and owner calls (gentle bends pictures at `gpc21:/scratch/agent1/dert-scratch/mork/20261225T061343Z-169927d4-map-bends`, `TRIED = 600 v / MAX_BORES = 2`, `W = 2` reserve policy, and `DESIGN-map.md` row updates), then build Steps 0–4 of `PLAN.md` (starting by merging `main` into `task/map-squares`, ending with the 11-part isolated microbenchmark and pace run on `rob1`). The branch lands with the slice, after the first version of bashing.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
@@ -73,7 +68,7 @@ One design for all of these comes first (shelf, briefs/looks-map-squares-bends-d
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: a square's work is held by an octagon round each link, ties in an order that ends, and 500 m of tunnel a link, and why no shared store of roads
+- [ ] decision: a square's work is held by an octagon round each link, ties in an order that ends, 12 links / 300 m / 2 bores, and why no shared store of roads or per-square work cap
 - [ ] decision: a tunnel's rock is asked for as a whole layer of cells, which is proven at the nodes, and not as a thickness
 - [ ] learning: on a grid without an edge, breaking ties by plain numbers can leave places apart, since a chain of earlier links need not end
 - [ ] learning: the count of the dearest kind of work does not rank runs by time; to find the slowest inputs, time all that a search kept
