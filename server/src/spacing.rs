@@ -20,7 +20,7 @@ use crate::stats::SpacingStats;
 
 mod door;
 
-pub(crate) use door::to_a_door;
+pub(crate) use door::{DoorStep, to_a_door};
 
 /// How far past its minimum a push is felt, in minimums. A push falls linearly from a whole at no distance to
 /// nothing at this reach, so at the minimum it is a third strong (`1 - 1 / PUSH_REACH`), and a pair whose wishes

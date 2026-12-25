@@ -67,7 +67,7 @@ use crate::mobs::{
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::{SpacingTable, to_a_door};
+use crate::spacing::{DoorStep, SpacingTable, to_a_door};
 use crate::stages::{self, Laps, Stage, TickStages};
 use crate::stats::{ActorsTold, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
@@ -919,8 +919,9 @@ impl Sim {
                 && self.mobs.get(mob).is_some_and(|mob| mob.tier != Tier::Full)
             {
                 self.walk_reduced(mob);
-                // A change of tier, either way, starts its sample anew.
+                // A change of tier, either way, starts its sample and door memory anew.
                 *self.mobs.sample_mut(mob) = Sample::NONE;
+                *self.mobs.door_mut(mob) = DoorStep::NONE;
             }
         }
         shared.stats.reduced_walked(self.reduced.take_walked_mm());
@@ -1149,13 +1150,16 @@ impl Sim {
         // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
         // on giving it up.
         let target = hunt.and_then(|hunt| hunt.target);
-        let chasing = target.is_some();
+        let mut reset_sample = target.is_some_and(|t| mob_copy.target().is_none_or(|held| held.handle != t.handle));
+        if target.is_none() || reset_sample {
+            *self.mobs.door_mut(handle) = DoorStep::NONE;
+        }
         if let Some(target) = target {
             shared.stats.mob_hunting();
-            intent = self.pursuing(handle, kind, habitus, &state, intent, target.last_seen);
+            reset_sample |= self.pursuing(handle, kind, habitus, &state, &mut intent, target.last_seen);
         }
         let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
-        self.keep_step(handle, stepped, chasing);
+        self.keep_step(handle, stepped, target.is_some());
         let target = target?;
         let stepped = Stepped {
             habitus,
@@ -1166,7 +1170,7 @@ impl Sim {
             intent,
             place: target.last_seen,
             in_sight: senses.seen.is_some(),
-            new_target: mob_copy.target().is_none_or(|held| held.handle != target.handle),
+            reset_sample,
             held,
         };
         let mob_state = self.hunter_state(handle, &stepped, tick_hz);
@@ -1174,36 +1178,37 @@ impl Sim {
         Some(mob_state)
     }
 
-    /// What a pursuer's `wish` toward `place` comes to: with the push of its pack on it where its kind is spaced — or
-    /// unpushed through a door ahead, stepping along the wall to one where it finds no routes — and a jump where one
-    /// clears the step ahead.
+    /// Updates a pursuer's `intent` toward `place` and reports whether a new step to a door began this tick: with the
+    /// push of its pack on it where its kind is spaced — or unpushed through a door ahead, stepping along the wall to
+    /// one where it finds no routes — and a jump where one clears the step ahead.
     fn pursuing(
         &mut self,
         handle: ActorHandle,
         kind: u8,
         habitus: &MorkHabitus,
         state: &ActorState,
-        wish: MoveInput,
+        intent: &mut MoveInput,
         place: MorkPosition,
-    ) -> MoveInput {
-        let mut intent = wish;
+    ) -> bool {
+        let wish = *intent;
+        let mut began_door = false;
         if let Some(spacing) = self.spacing.as_mut() {
             // A kind that follows routes is told by them that a door is ahead; any other looks for one.
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
-            intent = spacing.separated(kind, handle.id, &state.position, intent, || {
+            let door = self.mobs.door_mut(handle);
+            let was_holding = door.is_holding();
+            *intent = spacing.separated(kind, handle.id, &state.position, wish, || {
                 routes.map_or_else(
-                    || {
-                        let [x, _, z] = state.position.to(&place);
-                        to_a_door(habitus, self.step_seconds, state, wish, [x, z], &self.residency)
-                    },
+                    || to_a_door(habitus, self.step_seconds, state, wish, &place, door, &self.residency),
                     |routes| routes.bound(usize::from(handle.id)).then_some(wish),
                 )
             });
+            began_door = !was_holding && door.is_holding();
         }
-        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, intent, &self.residency) {
+        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, *intent, &self.residency) {
             intent.jump = true;
         }
-        intent
+        began_door
     }
 
     /// Keeps what a step left of the mob `handle`, and tells the wander of one that is not chasing where it got to.
