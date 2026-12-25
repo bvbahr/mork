@@ -637,8 +637,8 @@ uint32_t terrain_most_pages(void)
 
 uint32_t terrain_page_bytes(void)
 {
-    /* The cull's copy, and the page's entry in the list of those that changed. */
-    return terrain_cull_page_bytes() + (uint32_t)sizeof(uint32_t);
+    /* The cull's copy, the page's entry in the list of those that changed, and its recorded level. */
+    return terrain_cull_page_bytes() + (uint32_t)sizeof(uint32_t) + (uint32_t)sizeof(uint8_t);
 }
 
 uint32_t terrain_chunk_bytes(void)
@@ -665,6 +665,10 @@ static void drop_store(TerrainRenderer *renderer)
     }
     free(renderer->changed);
     renderer->changed = nullptr;
+    free(renderer->page_levels);
+    renderer->page_levels = nullptr;
+    renderer->last_dirty_pages = 0;
+    renderer->last_upload_bytes = 0;
     terrain_cull_shutdown(&renderer->cull);
 }
 
@@ -681,7 +685,8 @@ static bool make_store(TerrainRenderer *renderer, const MorkSessionSpec *session
     }
     size_t drawn_bytes = (size_t)page_count * LISTED_BYTES;
     renderer->changed = malloc((size_t)page_count * sizeof *renderer->changed);
-    if (renderer->changed == nullptr) {
+    renderer->page_levels = calloc((size_t)page_count, sizeof *renderer->page_levels);
+    if (renderer->changed == nullptr || renderer->page_levels == nullptr) {
         fprintf(stderr, "terrain: no memory for the list of changed pages\n");
         return false;
     }
@@ -764,6 +769,7 @@ void terrain_shutdown(TerrainRenderer *renderer)
 {
     /* sg_shutdown releases every GPU resource; nothing outlives it. */
     free(renderer->changed);
+    free(renderer->page_levels);
     terrain_cull_shutdown(&renderer->cull);
     memset(renderer, 0, sizeof *renderer);
 }
@@ -816,7 +822,24 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
         return false;
     }
     uint32_t count = terrain.dirty_count;
+    renderer->last_dirty_pages = count;
+    renderer->last_upload_bytes = (uint64_t)count * (PAGE_BYTES + HEADER_BYTES);
     if (count > 0) {
+        uint32_t count_mask = (1u << MORK_PAGE_COUNT_BITS) - 1u;
+        for (uint32_t at = 0; at < count; at++) {
+            uint32_t page = terrain.dirty[at];
+            uint32_t word = (uint32_t)terrain.page_headers[(size_t)page * TERRAIN_HEADER_INTS + 3];
+            uint32_t page_quads = word & count_mask;
+            uint8_t lvl = 0;
+            if (page_quads > 0) {
+                uint32_t look = terrain.pages[(size_t)page * MORK_PAGE_QUADS * MORK_QUAD_WORDS + 1];
+                if ((look & (1u << 31)) == 0 && (look & (1u << 2)) == 0) {
+                    uint32_t raw = look & 3u;
+                    lvl = raw <= 2u ? (uint8_t)raw : 0u;
+                }
+            }
+            renderer->page_levels[page] = lvl;
+        }
         memcpy(renderer->changed, terrain.dirty, (size_t)count * sizeof *renderer->changed);
         qsort(renderer->changed, count, sizeof *renderer->changed, compare_pages);
     }
@@ -905,5 +928,63 @@ void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float a
         sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
         sg_draw(0, QUAD_VERTICES, (int)(passes[pass].runs * MORK_RUN_QUADS));
+    }
+}
+
+void terrain_level_stats(const TerrainRenderer *renderer, const Camera *camera, TerrainLevelStats out[3])
+{
+    for (int lvl = 0; lvl < 3; lvl++) {
+        out[lvl] = (TerrainLevelStats){ .min_ring = UINT32_MAX };
+    }
+    const TerrainCull *cull = &renderer->cull;
+    if (cull->page_count == 0) {
+        return;
+    }
+    uint32_t count_mask = (1u << MORK_PAGE_COUNT_BITS) - 1u;
+    const struct {
+        const uint32_t *runs;
+        uint32_t count;
+    } lists[] = {
+        { cull->drawn_runs, cull->drawn_count },
+        { cull->ladder_runs, cull->ladder_count },
+    };
+    for (size_t l = 0; l < sizeof lists / sizeof *lists; l++) {
+        for (uint32_t i = 0; i < lists[l].count; i++) {
+            uint32_t run_id = lists[l].runs[i];
+            uint32_t page = run_id / TERRAIN_PAGE_RUNS;
+            uint32_t run = run_id % TERRAIN_PAGE_RUNS;
+            if (page >= cull->page_count) {
+                continue;
+            }
+            uint8_t lvl = renderer->page_levels != nullptr ? renderer->page_levels[page] : 0;
+            if (lvl >= 3) {
+                lvl = 0;
+            }
+            const int32_t *header = &cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS];
+            uint32_t page_quads = (uint32_t)header[3] & count_mask;
+            uint32_t start = run * MORK_RUN_QUADS;
+            uint32_t quads = 0;
+            if (page_quads > start) {
+                uint32_t rem = page_quads - start;
+                quads = rem < MORK_RUN_QUADS ? rem : MORK_RUN_QUADS;
+            }
+            uint64_t farthest = 0;
+            for (int axis = 0; axis < 3; axis++) {
+                int64_t diff = (int64_t)header[axis] - camera->eye.chunk[axis];
+                uint64_t dist = (uint64_t)(diff < 0 ? -diff : diff);
+                if (dist > farthest) {
+                    farthest = dist;
+                }
+            }
+            uint32_t ring = farthest > UINT32_MAX ? UINT32_MAX : (uint32_t)farthest;
+            out[lvl].runs++;
+            out[lvl].quads += quads;
+            if (ring < out[lvl].min_ring) {
+                out[lvl].min_ring = ring;
+            }
+            if (ring > out[lvl].max_ring) {
+                out[lvl].max_ring = ring;
+            }
+        }
     }
 }

@@ -206,8 +206,16 @@ fn write_summary_lines(client_text: &str, on_work_timings: &[&str], out: &mut dy
 use std::io;
 
 fn is_headline_line(line: &str) -> bool {
-    const PREFIXES: &[&str] =
-        &["display: ", "window: ", "actors: ", "check: ", "walk moving: ", "walk stationary: ", "builds predicted: "];
+    const PREFIXES: &[&str] = &[
+        "display: ",
+        "window: ",
+        "actors: ",
+        "town-metrics: ",
+        "check: ",
+        "walk moving: ",
+        "walk stationary: ",
+        "builds predicted: ",
+    ];
     PREFIXES.iter().any(|prefix| line.starts_with(prefix))
 }
 

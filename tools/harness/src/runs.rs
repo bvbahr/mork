@@ -95,6 +95,7 @@ pub const TABLE: &[Run] = &[
     // Frame measurements.
     Run::measured_frames("frame", &frame_run::FRAME),
     Run::measured_frames("frame-unsynced", &frame_run::FRAME_UNSYNCED),
+    Run::measured_frames("town-walk", &frame_run::TOWN_WALK),
     Run::measured_frames("frame-players", &frame_run::FRAME_PLAYERS),
     Run::measured_frames("frame-eyes", &frame_run::FRAME_EYES),
     Run::measured_frames("frame-walk", &frame_run::FRAME_WALK),
@@ -151,6 +152,7 @@ pub const TABLE: &[Run] = &[
     Run::entry("trial-actors", true, true, false),
     Run::entry("trial-view", true, true, false),
     Run::entry("trial-players", true, false, false),
+    Run::entry("town-cost", true, true, false),
 ];
 
 /// Which slice of `TABLE` `harness runs` prints.
@@ -299,6 +301,7 @@ mod tests {
             "trial-actors",
             "trial-view",
             "trial-players",
+            "town-cost",
         ]);
         assert_eq!(scripts, classified, "a script run is classified here before it is added to the table");
 

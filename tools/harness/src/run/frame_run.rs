@@ -450,6 +450,7 @@ const BUILDER: &[&str] = &["--place-every", "21", "--break-every", "30"];
 // The windowed player walks the circle the first seat walks instead of building: it keeps the roof
 // under it and its eyes where the builder's look down at.
 const WALKER: &[&str] = &["--hold", "forward,turn-left", "--pace", "0.3"];
+const TOWN_RUNNER: &[&str] = &["--settle", "--hold", "forward"];
 // The walk gate wants the walk sent a word a tick, so that a visit has the replays it is judged by: at
 // least a tenth of them compared over the walk, a tenth being what a join's first second and the
 // circle's turns leave of a whole visit's ticks with room, and a path of at least a metre.
@@ -576,6 +577,21 @@ pub const FRAME_WALK: FrameRun = FrameRun {
     seats: PLAYERS_SEATS,
     client_args: WALKER,
     gates: RunGates::Walk,
+    ..BASE
+};
+
+/// Trial town walk (`task/town-cost`, U-WB2EKVRLZREYLTEB): settles the whole view distance first,
+/// then runs straight down Main Avenue at runner's pace (5 m/s) through the core.
+pub const TOWN_WALK: FrameRun = FrameRun {
+    set: "town-cost-m-full-walk",
+    length: STANDING,
+    sync: Sync::Unsynced,
+    shots: Shots::Eyes,
+    client_args: TOWN_RUNNER,
+    settle: true,
+    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+    gates: RunGates::Walk,
+    arguments: Arguments::TicksSet,
     ..BASE
 };
 
@@ -1507,6 +1523,19 @@ mod tests {
                     client_args: "--hold forward,turn-left --pace 0.3".into(),
                     gates: RunGates::Walk,
                     ..eyes("frame-eyes")
+                },
+            ),
+            (
+                "town-walk",
+                Spelled {
+                    sync: Sync::Unsynced,
+                    shots: Shots::Eyes,
+                    client_args: "--settle --hold forward".into(),
+                    settle: true,
+                    on_work: OnWork::Only(&["mesh-job", "worker-job"]),
+                    gates: RunGates::Walk,
+                    arguments: Arguments::TicksSet,
+                    ..Spelled::standing("town-cost-m-full-walk")
                 },
             ),
             (

@@ -55,8 +55,10 @@ typedef struct TerrainCull {
        (terrain.h). */
     uint32_t *drawn_runs;
     uint32_t drawn_count;
+    uint32_t drawn_quads;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
+    uint32_t ladder_quads;
     /* How many live pages the last cull examined: those of the sectors it may see. */
     uint32_t examined;
 } TerrainCull;
@@ -87,5 +89,7 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect);
 
 /* The runs last culled, both lists: what terrain's draws cost the GPU follows them. */
 uint32_t terrain_cull_runs(const TerrainCull *cull);
+/* The exact quads in the runs last culled, both lists. */
+uint32_t terrain_cull_quads(const TerrainCull *cull);
 
 #endif

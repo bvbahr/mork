@@ -151,17 +151,27 @@ static void list_runs(TerrainCull *cull, uint32_t seen, uint32_t starts[TERRAIN_
     }
     cull->drawn_count = 0;
     cull->ladder_count = 0;
+    cull->drawn_quads = 0;
+    cull->ladder_quads = 0;
+    uint32_t count_mask = (1u << MORK_PAGE_COUNT_BITS) - 1u;
     for (uint32_t at = 0; at < seen; at++) {
         const TerrainSeenPage *seen_page = &cull->seen_pages[cull->seen_order[at]];
         uint32_t page = seen_page->page, facing = seen_page->facing;
         uint32_t word = (uint32_t)cull->page_headers[(size_t)page * TERRAIN_HEADER_INTS + 3];
+        uint32_t page_quads = word & count_mask;
         bool ladders = (word & MORK_PAGE_LADDERS) != 0;
         uint32_t *runs = ladders ? cull->ladder_runs : cull->drawn_runs;
         uint32_t *count = ladders ? &cull->ladder_count : &cull->drawn_count;
+        uint32_t *quads = ladders ? &cull->ladder_quads : &cull->drawn_quads;
         uint32_t facings = word >> MORK_PAGE_COUNT_BITS;
         for (uint32_t run = 0; run < TERRAIN_PAGE_RUNS; run++) {
             if ((facings >> (run * MORK_FACES) & TERRAIN_FACINGS_MASK & facing) != 0) {
                 runs[(*count)++] = page * TERRAIN_PAGE_RUNS + run;
+                uint32_t start = run * MORK_RUN_QUADS;
+                if (page_quads > start) {
+                    uint32_t rem = page_quads - start;
+                    *quads += rem < MORK_RUN_QUADS ? rem : MORK_RUN_QUADS;
+                }
             }
         }
     }
@@ -235,4 +245,9 @@ void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect)
 uint32_t terrain_cull_runs(const TerrainCull *cull)
 {
     return cull->drawn_count + cull->ladder_count;
+}
+
+uint32_t terrain_cull_quads(const TerrainCull *cull)
+{
+    return cull->drawn_quads + cull->ladder_quads;
 }

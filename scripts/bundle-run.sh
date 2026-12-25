@@ -78,6 +78,7 @@ case "$run" in
     scenario-world) no_arguments "$@"; script=scenarios.sh; set -- world ;;
     frame) script=""; set -- run "$run" "$@" ;;
     frame-unsynced) script=""; set -- run "$run" "$@" ;;
+    town-walk) script=""; set -- run "$run" "$@" ;;
     frame-players | frame-eyes | frame-walk | frame-build | frame-beam | frame-beam-night | frame-beam-glow | frame-beams | frame-beams-coarse | frame-beam-near | frame-beam-glow-near) no_arguments "$@"; script=""; set -- run "$run" ;;
     crowd) script=""; set -- run "$run" "$@" ;;
     crowd-d128 | crowd-d128-night | crowd-d256 | crowd-d256-night | crowd-d256-near | crowd-d256-night-near | crowd-d256-night-near-lit | crowd-d256-night-near-lit-rough | crowd-d128-told) no_arguments "$@"; script=""; set -- run "$run" ;;
@@ -94,6 +95,7 @@ case "$run" in
     world) script=world.sh ;;
     # A trial a run, not one run with an argument, as deploy keeps one log folder a unit and run.
     trial-actors | trial-view | trial-players) no_arguments "$@"; script=trial.sh; set -- "${run#trial-}" ;;
+    town-cost) script=town-cost.sh ;;
 esac
 
 budget_run_display "$run"

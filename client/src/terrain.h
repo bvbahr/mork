@@ -68,8 +68,19 @@ typedef struct TerrainRenderer {
     float culled_aspect;
     /* The frame's changed pages, sorted so neighbours copy as one. */
     uint32_t *changed;
+    /* Each page's mesh level (0, 1, 2), recorded on upload for reporting. */
+    uint8_t *page_levels;
+    uint32_t last_dirty_pages;
+    uint64_t last_upload_bytes;
     TerrainLight light;
 } TerrainRenderer;
+
+typedef struct TerrainLevelStats {
+    uint32_t runs;
+    uint32_t quads;
+    uint32_t min_ring;
+    uint32_t max_ring;
+} TerrainLevelStats;
 
 /* Makes what draws terrain whatever a session's size, drawn as `view` says in the colours of `content`'s
    blocks, and as `check` says for the light check; it holds no pages yet. False, after saying why on stderr,
@@ -109,5 +120,8 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
 void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
                   const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
                   const BeamUniforms *beamed);
+
+/* Per-mesh-level (0, 1, 2) counts and chunk-ring distance range over the runs last culled. */
+void terrain_level_stats(const TerrainRenderer *renderer, const Camera *camera, TerrainLevelStats out[3]);
 
 #endif

@@ -149,6 +149,35 @@ static struct {
     uint64_t settle_refetches;
     uint64_t settle_column_refetches;
     uint64_t settle_digests_differing;
+    /* Trial metrics (`task/town-cost`): quads, runs, pages held/peak, worst-tick GPU upload and
+       network bytes, reset when a measured or settled window opens. */
+    struct {
+        uint32_t quads_last;
+        uint32_t quads_peak;
+        uint32_t runs_last;
+        uint32_t runs_peak;
+        uint32_t pages_live_last;
+        uint32_t pages_live_peak;
+        uint64_t out_of_pages_last;
+        uint32_t view_resident;
+        uint32_t view_meshed;
+        uint32_t view_chunks;
+        uint32_t near_resident;
+        uint32_t near_meshed;
+        uint32_t near_chunks;
+        MorkViewDistanceMetres view_m;
+        uint64_t upload_worst_frame_bytes;
+        uint64_t upload_worst_tick_bytes;
+        uint32_t upload_worst_tick_pages;
+        uint64_t cur_tick_upload_bytes;
+        uint32_t cur_tick_upload_pages;
+        uint64_t net_tx_worst_tick_bytes;
+        uint64_t net_rx_worst_tick_bytes;
+        bool have_tick;
+        uint64_t last_tick;
+        uint64_t last_net_tx;
+        uint64_t last_net_rx;
+    } town;
     int frames_after_done;
     /* Whether the shot --eyes asks for is saved, and when the player last asked for a build, in ms. */
     bool eyes_shot;
@@ -1223,7 +1252,10 @@ static void event(const sapp_event *event)
    or -1, the UI's screen as a click presses its button, and the last frame, once all is shown. */
 static void take_shots(int32_t viewpoint_ended)
 {
-    if (viewpoint_ended >= 0 && app.options.viewpoint_shots_dir != nullptr && !save_viewpoint_shot(viewpoint_ended)) {
+    bool defer_measured_shot = app.measure.stage != MEASURE_OFF && app.settings.view.viewpoint_count > 0
+                            && viewpoint_ended == (int32_t)app.settings.view.viewpoint_count - 1;
+    if (viewpoint_ended >= 0 && !defer_measured_shot && app.options.viewpoint_shots_dir != nullptr
+        && !save_viewpoint_shot(viewpoint_ended)) {
         app.shot_failed = true;
         sapp_request_quit();
     }
@@ -1304,6 +1336,119 @@ static void report_walk_prefixed(MorkCore *core, const char *prefix)
 
 /* Starts the frames' timings and the GPU's counts over at a frame's start, so that what follows holds no
    earlier frame: GPU results still pending are dropped, and the exit's figures count frames from here. */
+static void town_metrics_reset(void)
+{
+    memset(&app.town, 0, sizeof app.town);
+    app.terrain.last_dirty_pages = 0;
+    app.terrain.last_upload_bytes = 0;
+}
+
+static void town_metrics_step(const MorkView *view)
+{
+    if (view == nullptr || app.visit.stage != VISIT_LISTEN) {
+        return;
+    }
+    uint32_t runs = terrain_cull_runs(&app.terrain.cull);
+    uint32_t quads = terrain_cull_quads(&app.terrain.cull);
+    uint32_t pages = view->world.pages_live;
+    app.town.runs_last = runs;
+    if (runs > app.town.runs_peak) {
+        app.town.runs_peak = runs;
+    }
+    app.town.quads_last = quads;
+    if (quads > app.town.quads_peak) {
+        app.town.quads_peak = quads;
+    }
+    app.town.pages_live_last = pages;
+    if (pages > app.town.pages_live_peak) {
+        app.town.pages_live_peak = pages;
+    }
+    app.town.out_of_pages_last = view->workers.out_of_pages;
+    app.town.view_resident = view->world.view_distance_resident;
+    app.town.view_meshed = view->world.view_distance_meshed;
+    app.town.view_chunks = view->world.view_distance_chunks;
+    app.town.near_resident = view->world.near_resident;
+    app.town.near_meshed = view->world.near_meshed;
+    app.town.near_chunks = view->world.near_chunks;
+    app.town.view_m = view->view_distance_m;
+    uint64_t up_b = app.terrain.last_upload_bytes;
+    uint32_t up_p = app.terrain.last_dirty_pages;
+    app.terrain.last_upload_bytes = 0;
+    app.terrain.last_dirty_pages = 0;
+    if (up_b > app.town.upload_worst_frame_bytes) {
+        app.town.upload_worst_frame_bytes = up_b;
+    }
+    if (!app.town.have_tick) {
+        app.town.have_tick = true;
+        app.town.last_tick = view->last_server_tick;
+        app.town.cur_tick_upload_bytes = up_b;
+        app.town.cur_tick_upload_pages = up_p;
+        app.town.last_net_tx = view->link.bytes_sent;
+        app.town.last_net_rx = view->link.bytes_received;
+    } else if (view->last_server_tick == app.town.last_tick) {
+        app.town.cur_tick_upload_bytes += up_b;
+        app.town.cur_tick_upload_pages += up_p;
+    } else {
+        if (app.town.cur_tick_upload_bytes > app.town.upload_worst_tick_bytes) {
+            app.town.upload_worst_tick_bytes = app.town.cur_tick_upload_bytes;
+            app.town.upload_worst_tick_pages = app.town.cur_tick_upload_pages;
+        }
+        uint64_t d_tx = view->link.bytes_sent >= app.town.last_net_tx
+                      ? view->link.bytes_sent - app.town.last_net_tx
+                      : 0;
+        uint64_t d_rx = view->link.bytes_received >= app.town.last_net_rx
+                      ? view->link.bytes_received - app.town.last_net_rx
+                      : 0;
+        if (d_tx > app.town.net_tx_worst_tick_bytes) {
+            app.town.net_tx_worst_tick_bytes = d_tx;
+        }
+        if (d_rx > app.town.net_rx_worst_tick_bytes) {
+            app.town.net_rx_worst_tick_bytes = d_rx;
+        }
+        app.town.last_tick = view->last_server_tick;
+        app.town.cur_tick_upload_bytes = up_b;
+        app.town.cur_tick_upload_pages = up_p;
+        app.town.last_net_tx = view->link.bytes_sent;
+        app.town.last_net_rx = view->link.bytes_received;
+    }
+    if (app.town.cur_tick_upload_bytes > app.town.upload_worst_tick_bytes) {
+        app.town.upload_worst_tick_bytes = app.town.cur_tick_upload_bytes;
+        app.town.upload_worst_tick_pages = app.town.cur_tick_upload_pages;
+    }
+}
+
+static void town_metrics_report(const MorkView *view)
+{
+    (void)view;
+    printf("town-metrics: quads %" PRIu32 " (peak %" PRIu32 "), runs %" PRIu32 " (peak %" PRIu32
+           "), pages %" PRIu32 " (peak %" PRIu32 ", out_of_pages %" PRIu64 "), upload_worst_tick %" PRIu64
+           " B (%" PRIu32 " pages), upload_worst_frame %" PRIu64 " B, net_worst_tick tx %" PRIu64
+           " B rx %" PRIu64 " B, view %" PRIu32 "/%" PRIu32 "/%" PRIu32 " (near %" PRIu32 "/%" PRIu32 "/%" PRIu32
+           ")\n",
+           app.town.quads_last, app.town.quads_peak, app.town.runs_last, app.town.runs_peak,
+           app.town.pages_live_last, app.town.pages_live_peak, app.town.out_of_pages_last,
+           app.town.upload_worst_tick_bytes, app.town.upload_worst_tick_pages, app.town.upload_worst_frame_bytes,
+           app.town.net_tx_worst_tick_bytes, app.town.net_rx_worst_tick_bytes, app.town.view_resident,
+           app.town.view_meshed, app.town.view_chunks, app.town.near_resident, app.town.near_meshed,
+           app.town.near_chunks);
+    TerrainLevelStats levels[3];
+    terrain_level_stats(&app.terrain, &app.camera, levels);
+    printf("town-metrics: levels");
+    for (int lvl = 0; lvl < 3; lvl++) {
+        if (levels[lvl].runs == 0) {
+            printf(" L%d 0r/0q@none", lvl);
+        } else {
+            printf(" L%d %" PRIu32 "r/%" PRIu32 "q@%" PRIu32 "-%" PRIu32 "m", lvl, levels[lvl].runs,
+                   levels[lvl].quads, levels[lvl].min_ring * (uint32_t)MORK_CHUNK_EDGE_METRES,
+                   levels[lvl].max_ring * (uint32_t)MORK_CHUNK_EDGE_METRES);
+        }
+    }
+    const MorkViewDistanceMetres *vm = &app.town.view_m;
+    printf(" (coarse_beyond %" PRIu32 "/%" PRIu32 "m, view_m %" PRIu32 "/%" PRIu32 "m)\n",
+           vm->coarse_beyond[0], vm->coarse_beyond[1], vm->horizontal, vm->vertical);
+    fflush(stdout);
+}
+
 static void count_from_here(MorkCore *core)
 {
     if (mork_core_timings_clear(core) != MorkResult_Ok) {
@@ -1311,6 +1456,7 @@ static void count_from_here(MorkCore *core)
     }
     gpu_timer_restart();
     memset(&app.exposure, 0, sizeof app.exposure);
+    town_metrics_reset();
     app.counted_from = app.frames;
 }
 
@@ -1361,6 +1507,7 @@ static bool settle_frame_begin(MorkCore *core)
 static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
+    town_metrics_report(view);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     beam_exposure_report(&app.exposure);
@@ -1500,6 +1647,7 @@ static void frame(void)
     bool opened = measure_frame_begin(&app.measure, core, start);
     if (opened) {
         memset(&app.exposure, 0, sizeof app.exposure);
+        town_metrics_reset();
     }
     bool settled_opened = settle_frame_begin(core);
     bool rejoin_counts = rejoin_frame_begin(core);
@@ -1639,8 +1787,18 @@ static void frame(void)
     take_shots(shot);
     sg_commit();
     cpu_scope_end(core, MorkTiming_Frame, whole);
+    town_metrics_step(view);
+    MeasureStage before_measure = app.measure.stage;
     if (measure_frame_end(&app.measure, at_last_viewpoint(), view, terrain_cull_runs(&app.terrain.cull))) {
         report_window(core, view);
+        if (app.options.viewpoint_shots_dir != nullptr && app.settings.view.viewpoint_count > 0
+            && !save_viewpoint_shot((int32_t)app.settings.view.viewpoint_count - 1)) {
+            app.shot_failed = true;
+            sapp_request_quit();
+        }
+    } else if (before_measure != MEASURE_UNOPENED && app.measure.stage == MEASURE_UNOPENED
+               && app.options.viewpoint_shots_dir != nullptr && app.settings.view.viewpoint_count > 0) {
+        (void)save_viewpoint_shot((int32_t)app.settings.view.viewpoint_count - 1);
     }
 }
 
@@ -1659,6 +1817,7 @@ static void cleanup(void)
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {
+            town_metrics_report(view);
             /* The worker queue's pressure still covers the whole visit (core/src/workers.rs). */
             report_queue(&view->workers);
         }
