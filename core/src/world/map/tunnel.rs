@@ -662,9 +662,12 @@ impl Tunnels {
         })
     }
 
-    /// Plain reference implementation of `measure_mode`, kept for tests.
-    #[cfg(test)]
-    pub(super) fn measure_plain(&mut self, road: &LinkRoad) {
+    /// The length of the road's own line to each test: over each eighth of a stage no more than the mean of
+    /// its speeds at both ends, since its slope is linear between.
+    pub(super) fn measure_mode<const COUNT: bool>(&mut self, road: &LinkRoad, counts: &mut Counts) {
+        if self.measured {
+            return;
+        }
         let long = i64::from(road.len) / i64::from(road.stages) + 1;
         let speed = |j: usize| {
             let (_, slant) = road.offset(j as i64 * 4096 / TESTS);
@@ -674,33 +677,8 @@ impl Tunnels {
         for j in 1..=usize::from(road.stages) * TESTS as usize {
             let part = (speed(j - 1) + speed(j) + 2 * TESTS - 1) / (2 * TESTS);
             self.lengths[j] = self.lengths[j - 1] + part as i32;
-        }
-    }
-
-    /// The length of the road's own line to each test: over each eighth of a stage no more than the mean of
-    /// its speeds at both ends, since its slope is linear between.
-    pub(super) fn measure_mode<const COUNT: bool>(&mut self, road: &LinkRoad, counts: &mut Counts) {
-        if self.measured {
-            return;
-        }
-        let long = i64::from(road.len) / i64::from(road.stages) + 1;
-        let long2 = long * long;
-        let speed = |j: usize| {
-            let (_, slant) = road.offset(j as i64 * (4096 / TESTS));
-            noise::isqrt(long2 + slant * slant) + 1
-        };
-        self.lengths[0] = 0;
-        let mut prev = speed(0);
-        if COUNT {
-            counts.measure_speeds += 1;
-        }
-        for j in 1..=usize::from(road.stages) * TESTS as usize {
-            let cur = speed(j);
-            let part = (prev + cur + 2 * TESTS - 1) / (2 * TESTS);
-            self.lengths[j] = self.lengths[j - 1] + part as i32;
-            prev = cur;
             if COUNT {
-                counts.measure_speeds += 1;
+                counts.measure_speeds += 2;
             }
         }
         self.measured = true;
@@ -1266,54 +1244,5 @@ mod tests {
         }
         assert!(checked_tests > 1000, "too few real tunnel tests checked: {checked_tests}");
         check_synthetic_free_edges(&mut survey);
-    }
-
-    #[test]
-    fn fast_measure_matches_plain() {
-        let mut fast = Box::new(Tunnels::new());
-        let mut plain = Box::new(Tunnels::new());
-        let mut check_road = |road: &LinkRoad, label: &str| {
-            let mut counts = Counts::NONE;
-            fast.start_mode::<true>(&mut counts);
-            fast.measure_mode::<true>(road, &mut counts);
-            plain.measure_plain(road);
-            let tests = usize::from(road.stages) * TESTS as usize + 1;
-            assert_eq!(fast.lengths[..tests], plain.lengths[..tests], "measure mismatch on {label}");
-            assert_eq!(counts.measure_speeds, tests as u32, "measure_speeds count on {label}");
-        };
-
-        // Synthetic edge roads: shortest (4 stages, straight & steep zigzag) and longest (59 stages).
-        for &(stages, len, zigzag) in &[
-            (4u8, 256 * Q as i32, false),
-            (4u8, 256 * Q as i32, true),
-            (59u8, 3776 * Q as i32, false),
-            (59u8, 3776 * Q as i32, true),
-        ] {
-            let mut road = LinkRoad { len, stages, ..LinkRoad::NONE }.with_line();
-            if zigzag {
-                for i in 1..=usize::from(stages) {
-                    road.side[i] = match i % 4 {
-                        1 | 3 => 2,
-                        2 => 4,
-                        _ => 0,
-                    };
-                }
-            }
-            check_road(&road, &format!("synth stages={stages} zigzag={zigzag}"));
-        }
-
-        // All real roads across CASES[..3].
-        let mut checked = 0usize;
-        for case in &CASES[..3] {
-            let map = case.content.map();
-            let (mut builder, mut list) =
-                (Box::new(crate::world::map::Builder::new()), Box::new(crate::world::map::List::new()));
-            builder.build_uncounted(&map, case.seed, case.square, &mut list);
-            for road in &list.roads[..list.road_count] {
-                check_road(road, &format!("case {:?} {:?}", case.square, road.ends));
-                checked += 1;
-            }
-        }
-        assert!(checked >= 9, "too few real roads checked: {checked}");
     }
 }

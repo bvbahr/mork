@@ -694,7 +694,6 @@ fn shortfall_note(name: &str) -> &'static str {
         }
         "mouth_checks" => "no real-square call checked a mouth with bores > 0",
         "links_looked" => "stage-mid culling scans links once per visited stage instead of once per test",
-        "measure_speeds" => "measure_mode reuses previous speed (tests + 1 instead of 2 * tests)",
         "link_tests" => "no real-square free_mode link test captured",
         _ => "left at real-square count without restructuring generator",
     }
