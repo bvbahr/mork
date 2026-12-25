@@ -24,6 +24,7 @@ mod fall_tests;
 mod pairs;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod patches;
+mod questions;
 #[cfg(test)]
 mod raised_tests;
 mod reach;
@@ -43,8 +44,14 @@ mod walk_tests;
 
 pub use cells::{Cells, Gathered, MOST_CELLS, REPLAY_SWEEPS, TooLarge};
 pub use chunk::{ChunkGround, Mark, NODES};
+pub use questions::{
+    bears, fits, held_to_speeds, ladder_seen, overlaps_solid, reach_columns, rests, stand, stepping_mode, tried,
+};
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
-pub use step::{Purpose, Refused, Watch, jump_clears, overlaps, replay, rests_on, step, step_jumping};
+pub use step::{
+    Purpose, Refused, Watch, jump_clears, overlaps, replay, replay_actor, rests_on, step, step_actor, step_jumping,
+    step_jumping_actor,
+};
 pub use sweep::{Face, Limit, Sweep};
 
 /// Units to a metre.

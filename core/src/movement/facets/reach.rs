@@ -135,6 +135,18 @@ impl Reach {
         out
     }
 
+    /// The habitus this reach was built from.
+    #[must_use]
+    pub const fn habitus(&self) -> &MorkHabitus {
+        &self.habitus
+    }
+
+    /// The slope limit this reach was built from.
+    #[must_use]
+    pub const fn limit(&self) -> Limit {
+        self.limit
+    }
+
     /// The most cells a tick of the kind gathers.
     #[must_use]
     pub fn most_cells(&self) -> usize {

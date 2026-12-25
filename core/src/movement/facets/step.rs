@@ -1307,15 +1307,15 @@ fn may_jump(reach: &Reach, state: &ActorState, input: MoveInput) -> bool {
 
 /// What a tick sets out to do: the body where it is, the velocity it takes on and the way that is in whole units.
 #[derive(Clone, Copy)]
-struct Aim {
-    body: Aabb,
-    velocity: [f32; 3],
-    way: [i32; 2],
-    rise: i32,
+pub(super) struct Aim {
+    pub(super) body: Aabb,
+    pub(super) velocity: [f32; 3],
+    pub(super) way: [i32; 2],
+    pub(super) rise: i32,
 }
 
 impl Aim {
-    fn of(reach: &Reach, state: &ActorState, input: MoveInput) -> Self {
+    pub(super) fn of(reach: &Reach, state: &ActorState, input: MoveInput) -> Self {
         let (habitus, dt) = (&reach.habitus, reach.dt);
         let mut velocity = walking(habitus, dt, state, input);
         reach.hold(&mut velocity, state.grounded, input.jump);
@@ -1351,6 +1351,46 @@ pub fn rests_on(cells: &mut Cells, reach: &Reach, position: &MorkPosition, groun
 pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
     !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
+}
+
+/// One tick of an actor of `reach`'s kind on faceted ground in whichever movement mode `state` and `input` ask for
+/// (walking, climbing ladders, flying, or flying through blocks): `movement::step` for faceted ground.
+#[must_use]
+pub fn step_actor(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &(impl Ground + crate::movement::Ladders),
+) -> ActorState {
+    step(cells, reach, state, input, ground, &mut ())
+}
+
+/// Replays `inputs` from `state` through [`step_actor`] under `REPLAY_SWEEPS` total sweeps, a look counted as one.
+/// Returns `None` and throws the replay away whole when `inputs` ask for more than `REPLAY_SWEEPS` sweeps;
+/// `cells.sweeps()` holds the total sweeps made across the replay.
+#[must_use]
+pub fn replay_actor(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    inputs: impl IntoIterator<Item = MoveInput>,
+    ground: &(impl Ground + crate::movement::Ladders),
+) -> Option<ActorState> {
+    replay(cells, reach, state, inputs, ground, &mut ())
+}
+
+/// [`step_actor`] for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
+/// step's own walk when walking grounded.
+#[must_use]
+pub fn step_jumping_actor(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &(impl Ground + crate::movement::Ladders),
+) -> ActorState {
+    step_jumping(cells, reach, state, input, ground, &mut ())
 }
 
 #[cfg(test)]
