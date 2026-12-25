@@ -31,7 +31,8 @@
 //! it. It is held to the same spacing and door checks, and each of it arrives within the seconds the owner gave a
 //! pack at a door (`MOST_SECONDS_AT_A_DOOR`), from each of the places across they named (`SHIFTS_M`). One hunter
 //! alone is held to the course's bound, its L the straight line from the pack's middle to the player, less the
-//! reach. The same pack goes at an unbroken wall, where every push stays.
+//! reach. The same pack goes at an unbroken wall, where every push stays. Hunters that slide along a wall to a player
+//! who stands by it past its door are not turned back to the door.
 use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -605,6 +606,52 @@ fn a_straight_pack_of_eight_passes_a_door_on_its_way_within_the_owners_seconds_k
         assert!(pack.unreconciled.is_empty(), "{shift_m} m across: unreconciled ticks {:?}", pack.unreconciled);
         assert!(pack.most_reads <= pack.reads_bound, "{shift_m} m across: {} reads in a tick", pack.most_reads);
     }
+}
+
+#[test]
+fn a_pack_along_a_wall_to_a_player_past_its_door_is_not_turned_back_to_the_door() {
+    let mut arena = Arena::open_with(|options| {
+        options.content.world.nav_work_per_tick = Some(QUICK);
+        customize_kinds(
+            options,
+            [(SPACED_STEERER, |kind: &mut KindContent| {
+                kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
+            })],
+        );
+    });
+    let at = boundary_offset(&arena);
+    let west_face = (voxels(at) - 1.5) * VOXEL_METRES;
+    // South of the door's far edge, and nearer the wall than a hunter's middle can be, so that the wish of one that
+    // slides along the wall leans into it.
+    let door_end = (voxels(*GAP.end()) + 0.5) * VOXEL_METRES;
+    let player = arena.add_player(0, west_face - 0.31, door_end + 2.5);
+    arena.settle();
+    wall_with_a_gap(&mut arena, at, GAP);
+    let place = arena.sim.actors.get(player).expect("the player").state.position;
+    let mobs: Vec<ActorHandle> =
+        [0.0, 0.5, 1.0, 1.5].map(|north| arena.add_mob(SPACED_STEERER, west_face - 0.6, 1.5 - north)).into();
+    for &mob in &mobs {
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+    }
+    let wall = standing_voxel(&arena, [at, 1, 0]);
+    let mut spared_past = 0;
+    for tick in 1..=LIMIT_TICKS {
+        arena.step_tick();
+        for (member, &mob) in mobs.iter().enumerate() {
+            let state = arena.sim.actors.get(mob).expect("mob").state;
+            if relative(&state.position, &wall)[1] > door_end && spared_from(&arena, mob).is_some() {
+                spared_past += 1;
+                // Below nothing by more than what rounding leaves of a velocity brought to rest.
+                assert!(
+                    state.velocity[2] >= -1e-3,
+                    "member {member} turns back to the door at tick {tick}: {} m/s south",
+                    state.velocity[2]
+                );
+            }
+        }
+    }
+    assert!(spared_past > 0, "some member past the door was at it and pushed");
 }
 
 #[test]

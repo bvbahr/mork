@@ -1186,7 +1186,7 @@ impl Sim {
     ) -> MoveInput {
         let mut intent = wish;
         if let Some(spacing) = self.spacing.as_mut() {
-            // A kind that follows routes is told by them that a door is ahead; any other looks for one, and steps to it.
+            // A kind that follows routes is told by them that a door is ahead; any other looks for one.
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             intent = spacing.separated(kind, handle.id, &state.position, intent, || {
                 routes.map_or_else(

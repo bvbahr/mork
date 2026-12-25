@@ -1,7 +1,7 @@
 //! The door a hunter that finds no routes steps to (D-RKBGQLEFAYO4LGIZ). No route says that it goes there, so it looks
 //! along the wall that stops it: two bodies pushed apart across a lane, or a pack behind one, would otherwise hold it
-//! at the mouth. It goes sideways into the opening, for one that goes on wishing at its goal has less and less
-//! sideways wish as it nears the door's line. A wall with no opening keeps the push.
+//! at the mouth. One the wall holds goes sideways into the opening, for one that goes on wishing at its goal has less
+//! and less sideways wish as it nears the door's line. A wall with no opening keeps the push.
 
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{ActorState, FULL_INPUT, MoveInput, Solids, heading_sin_cos, overlaps_solid, wish_direction};
@@ -16,12 +16,17 @@ const OPENING_REACH_M: f32 = 1.0;
 /// takes from any direction, so that no facing sends the walker off the wall.
 const PRESS: f32 = 1.0;
 
-/// The move that takes the walker in `state` to a door, facing as `wish` has it: `None` unless it is stopped along an
-/// axis it wishes to go, by a wall that has, within reach along it, an opening one lane wide that the body fits: room
-/// for one body and not for two abreast, as deep as the body is long, and with a free way to it along the wall. The
-/// move is along that wall at full pace to the nearest such opening; of two as near, that in the wall across x, and
-/// the one at the lower coordinate, which the first step makes the nearer. A walker no faster into its wall than
-/// twice what a step presses is stopped by it, so that one a step's press is still taking up to the wall goes on.
+/// The move of the walker in `state` at a door, facing as `wish` has it: `None` unless it is stopped along an axis it
+/// wishes to go, by a wall that has, within reach along it, an opening one lane wide that the body fits: room for one
+/// body and not for two abreast, as deep as the body is long, and with a free way to it along the wall. One whose wish
+/// across that wall is at least its wish along it is held by the wall, and steps along it at full pace to the nearest
+/// such opening; of two as near, that in the wall across x, and the one at the lower coordinate, which the first step
+/// makes the nearer. Any other goes by its `wish`, so that one sliding along a wall is not turned back to a door it
+/// has passed.
+///
+/// A walker no faster into its wall than twice what a step presses is taken as stopped, so that one a step's press is
+/// still taking up to the wall goes on. A held walker clear of its wall is faster than that a tick after it sets off
+/// or turns about, whether of itself or out of a push that held it.
 ///
 /// At most 1,230 voxels are read for a body of 0.7 m across and 1.8 m high: on each of two axes 45 for what stops
 /// it, 30 for the wall's face, 30 for the sides and through of each of 6 openings and 360 for the ways to them. That
@@ -36,8 +41,9 @@ pub(crate) fn to_a_door(
     let full = f32::from(FULL_INPUT);
     let pressed = 2.0 * PRESS / full * habitus.walk_speed;
     let [wish_x, wish_z] = wish_direction(wish);
+    let mut at_door = false;
     let mut nearest: Option<(f32, [f32; 2])> = None;
-    for (axis, along, toward) in [(0, 2, wish_x), (2, 0, wish_z)] {
+    for (axis, along, toward, beside) in [(0, 2, wish_x, wish_z), (2, 0, wish_z, wish_x)] {
         if toward == 0.0 || !(0.0..=pressed).contains(&(state.velocity[axis] * toward.signum())) {
             continue;
         }
@@ -46,16 +52,17 @@ pub(crate) fn to_a_door(
         if !state.position.moved(by).is_some_and(|there| overlaps_solid(habitus, &there, solids)) {
             continue;
         }
-        if let Some((off, side)) = opening(habitus, state, toward > 0.0, [axis, along], solids)
-            && nearest.is_none_or(|(least, _)| off < least)
-        {
+        let Some((off, side)) = opening(habitus, state, toward > 0.0, [axis, along], solids) else { continue };
+        at_door = true;
+        // The wall holds one whose wish it takes the larger part of; any other slides along it by its wish.
+        if toward.abs() >= beside.abs() && nearest.is_none_or(|(least, _)| off < least) {
             let mut way = [0.0; 2];
             way[along / 2] = side * full;
             way[axis / 2] = PRESS.copysign(toward);
             nearest = Some((off, way));
         }
     }
-    let (_, [x, z]) = nearest?;
+    let Some((_, [x, z])) = nearest else { return at_door.then_some(wish) };
     let (sin, cos) = heading_sin_cos(wish.yaw);
     Some(MoveInput { forward: quantised(x * sin + z * cos), strafe: quantised(x * cos - z * sin), ..wish })
 }
@@ -94,8 +101,9 @@ fn opening(
     let (fits, two_abreast) = (voxels(2.0 * habitus.radius), voxels(4.0 * habitus.radius));
     let reach = voxels(OPENING_REACH_M);
     let mut nearest: Option<(f32, f32)> = None;
-    for width in fits..two_abreast {
-        for from in -reach - width..=reach + 1 {
+    // By place and then by width, so that of two as near the lower is the one found first.
+    for from in -reach - two_abreast..=reach + 1 {
+        for width in (fits..two_abreast).filter(|width| from >= -reach - width) {
             #[allow(clippy::cast_precision_loss)] // a few voxels
             let (low, high) = (from as f32, (from + width) as f32);
             let off = (low - middle).max(middle - high) * VOXEL_METRES;

@@ -7,9 +7,9 @@
 //! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
 //! through one another and players are not pushed. At a passage one lane wide the push is left out (`moved`): a
 //! pursuer bound for such a passage and pushed by the pack goes by its wish alone where it has a route there, and
-//! else steps into the passage as `door` finds it, for two pursuers pressing into one lane would otherwise hold each
-//! other at its mouth; its push is still read, and counted as spared. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and
-//! every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
+//! else by what `door` gives at it, for two pursuers pressing into one lane would otherwise hold each other at its
+//! mouth; its push is still read, and counted as spared. Nothing here allocates after `SpacingTable::of`
+//! (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, SpacingContent};

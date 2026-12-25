@@ -295,9 +295,59 @@ fn a_walker_in_a_corner_steps_along_the_wall_that_has_the_nearer_opening() {
 }
 
 #[test]
+#[allow(clippy::cast_precision_loss)] // tenths of a voxel
+fn a_walker_that_slides_along_a_wall_is_not_turned_back_to_a_door_it_has_passed() {
+    let habitus = body();
+    // The door is up z from nothing: the walker is past it, its wish leading on and a little into the wall.
+    let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
+    // Degrees from square into the wall, and voxels off it: touching, and up to half a metre.
+    for degrees in [45.5_f32, 50.0, 60.0, 70.0, 80.0, 85.0, 89.0, 89.9] {
+        for off in 0..=9 {
+            // At rest across the wall, as one that touches it is, and as slow toward it as is taken for stopped.
+            for across in [0.0, 0.02] {
+                let slant = degrees.to_radians();
+                let yaw = yaw_from_radians(slant.cos().atan2(slant.sin()));
+                let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
+                let mut state = standing(10.0 - CLEAR - off as f32 / 10.0, 6.5);
+                state.velocity = [across, 0.0, habitus.walk_speed * slant.sin()];
+                let by = to_a_door(&habitus, &state, wish, &Ground(solid));
+                assert!(by.is_none_or(|by| by == wish), "{degrees} degrees, 0.{off} off, {across} across: {by:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn of_two_openings_as_near_a_body_that_fits_two_widths_steps_to_the_lower() {
+    // 1.2 m across: an opening of three voxels holds it, and one of four, which two abreast do not fit.
+    let habitus = MorkHabitus { radius: 0.6, ..body() };
+    let state = standing(10.0 - 1.202, 10.0);
+    // The wider opening down z and the narrower up it, each a voxel from the walker's middle.
+    let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(5..9).contains(&z) && !(11..14).contains(&z);
+    let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
+    let by = to_a_door(&habitus, &state, wish, &Ground(solid)).expect("a door in reach");
+    assert!(wish_direction(by)[1] < 0.0, "to the lower: {:?}", wish_direction(by));
+}
+
+#[test]
+fn a_step_to_a_door_keeps_the_facing_of_the_wish() {
+    let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
+    let wish = MoveInput { yaw: 16000, forward: FULL_INPUT, ..MoveInput::default() };
+    let by = to_a_door(&body(), &standing(10.0 - CLEAR, 2.2), wish, &Ground(solid)).expect("a door in reach");
+    assert_ne!(by, wish, "it steps");
+    assert_eq!(by.yaw, wish.yaw);
+}
+
+/// A walker that faces the wall no further than it steps, from a stand and from sliding away at full pace. From a
+/// stand it gains on the opening on every tick; from sliding away, on every tick after those its acceleration needs
+/// to turn it about.
+#[test]
 #[allow(clippy::cast_precision_loss)] // a few voxels and degrees, and a sign
-fn a_walker_that_steps_gains_on_the_opening_on_every_tick_until_it_fits_however_it_faces_the_wall() {
+fn a_walker_that_steps_gains_on_the_opening_on_every_tick_once_it_has_turned_about() {
     let (habitus, dt) = (body(), step_seconds(30));
+    // Ticks until a velocity of full pace away has become one toward the opening.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few ticks
+    let turning = (habitus.walk_speed / (habitus.ground_acceleration * dt)).floor() as u32;
     // The wall across x or across z, before the walker or behind, with the opening up or down it from the walker.
     for (across, sign, side) in [0, 2].into_iter().flat_map(|a| [(a, 1, 1), (a, 1, -1), (a, -1, 1), (a, -1, -1)]) {
         let along = 2 - across;
@@ -306,26 +356,32 @@ fn a_walker_that_steps_gains_on_the_opening_on_every_tick_until_it_fits_however_
         let solid = move |voxel: [i32; 3]| {
             voxel[1] <= 0 || mirrored(voxel[across], sign) == WALL && !(4..6).contains(&mirrored(voxel[along], side))
         };
-        // How far the walker stands off the wall, in voxels: touching it, and a step short of the next voxel.
-        for gap in [0.0, 0.6] {
-            for degrees in (-85..=85).step_by(2) {
+        // How far the walker stands off the wall, in voxels: touching it, and a step short of the next voxel. And
+        // where it starts along it, and at what pace away from the opening: from a stand, and nearer and sliding.
+        for (gap, (from, away)) in
+            [0.0, 0.6].into_iter().flat_map(|gap| [(gap, (2.2, 0.0)), (gap, (3.2, habitus.walk_speed))])
+        {
+            for degrees in (-45..=45).step_by(3) {
                 let slant = (degrees as f32).to_radians();
                 let mut toward = [0.0; 3];
                 (toward[across], toward[along]) = (sign as f32 * slant.cos(), side as f32 * slant.sin());
                 let yaw = yaw_from_radians(toward[0].atan2(toward[2]));
                 let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
                 let mut place = [0.0; 3];
-                (place[across], place[along]) = (sign as f32 * (10.0 - CLEAR - gap), side as f32 * 2.2);
+                (place[across], place[along]) = (sign as f32 * (10.0 - CLEAR - gap), side as f32 * from);
                 let mut state = standing(place[0], place[2]);
+                state.velocity[along] = -side as f32 * away;
+                let turning = if away > 0.0 { turning } else { 0 };
                 // How far short of the opening's middle the walker is, in voxels.
                 let short = |state: &ActorState| 5.0 - side as f32 * voxels_of(state)[along / 2];
-                let course = format!("across {across} {sign}, opening {side}, {gap} off, {degrees} degrees");
+                let course =
+                    format!("across {across} {sign}, opening {side}, {gap} off, {away} away, {degrees} degrees");
                 let mut ticks = 0;
                 while let Some(by) = to_a_door(&habitus, &state, wish, &Ground(solid)) {
                     let was = short(&state);
                     state = step(&habitus, dt, &state, by, &Ground(solid));
                     ticks += 1;
-                    assert!(short(&state) < was, "{course}: no gain on tick {ticks}");
+                    assert!(ticks <= turning || short(&state) < was, "{course}: no gain on tick {ticks}");
                     assert!(ticks < 30, "{course}: never fits");
                 }
                 // A body 0.7 m wide fits an opening of 1 m within 0.15 m of its middle, 0.3 of a voxel.
