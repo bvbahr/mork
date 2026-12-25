@@ -40,8 +40,7 @@ pub trait Watch {
     fn swept(&mut self, _why: Purpose, _body: &Aabb, _axis: Axis, _by: i32, _found: Sweep) {}
     /// A look of whether a body is borne, which is told of as one sweep too and costs another thing.
     fn looked(&mut self) {}
-    /// A turn of a fall or the way of a climb that moved a body with its feet raised, and whether that move met
-    /// something.
+    /// A raised piece of a fall or the raised way of a climb, and whether that move met something.
     fn raised(&mut self, _met: bool) {}
     /// A part of a walk that rose over a slope, by where the feet were and where they came to.
     fn lifted(&mut self, _from: [i32; 3], _to: [i32; 3]) {}

@@ -285,7 +285,8 @@ fn a_diagonal_walk_goes_up_a_gully() {
     }
 }
 
-/// A fall's turn needs more lift than a low body can give by drawing up its feet, and the whole body takes the rest.
+/// A body of 0.4 m slides in a fall as one of 1.8 m does; one of 0.11 m takes shorter pieces bounded by a quarter of
+/// its height, staying within 64 units where no corner parts them and matching footing on creases.
 #[test]
 fn a_fall_slides_a_low_body_as_it_slides_a_tall_one() {
     for (k, f) in [

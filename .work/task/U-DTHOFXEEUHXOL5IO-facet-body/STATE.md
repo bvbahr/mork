@@ -39,7 +39,7 @@ Out:
 
 
 ## Next
-**Step 4, under the owner's new limits: 50 µs a player's step, 500 µs a replay of 12, no second margin** (DESIGN.md, "Cost limits"). Its design is cut anew after the review and the check of its fixes (`step4-review.md` and `step4-check.md` in `/opt/coding/share/mork/facet-body/`), and tried in throwaway code. There is no third review of it: 4a is built next, from DESIGN.md's "The fall and its question", and the code review goes by the same findings. **Criterion 1 is open for falls** until 4a is in: a fall passes a gap too low for the body, and seeds 71 and 73 leave one that never stands.
+**Step 4a (a fall in pieces) is built; step 4b (the step up) is next,** under the owner's limits: 50 µs a player's step, 500 µs a replay of 12, no second margin (DESIGN.md, "Cost limits"). Step 4a closes criterion 1 for falls: a turned fall asks full height all along its way and no longer passes a gap too low for the body, and seeds 71 and 73 come to stand. Criterion 1 remains open for the step up and edited-ground seams until 4b is in.
 
 **For the owner to say: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** (DESIGN.md, section 3, with what each answer opens.) Two such blocks on gentle ground hold a body today. The design says no and leaves them held.
 
@@ -196,6 +196,21 @@ Sweeps, from a throwaway test on both patches at 30 Hz, speed reached at once, 3
 | turn, not free | 306 to 712 | 1,385 to 1,850 | 2,357 |
 
 On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there).
+
+**Step 4a as built** (`b8a926a29`, `fd5239377`, `2e16e2da9`, `movement/facets/step.rs`, `cells.rs`, `fall_tests.rs`, `raised_tests.rs`).
+
+- *Section 12's 19 rows for 4a:* all pass, and each named fault was seen red alone (Row 8's fault — dropping the rest of a fall where it leaves its faces — stays green alone because `!gentle(way)` ends the fall first; removing both together reproduces the step-3b hang).
+- *Sweeps at p99 by `facet_step::bench`* (`MORK_FACET_PASSES=1`), before (`822b1a0e3`) / 4a, with none and with today's stand-in (stops on the patches with none: 80 step, 880 replay):
+
+| before / 4a (none; with today's stand-in) | rough | rough strewn | calm | calm strewn | gully | pressed |
+|---|---|---|---|---|---|---|
+| a player's step | 75 / **76** (81 / 82) | 75 / **75** (81 / 81) | 75 / **75** (81 / 81) | 71 / **72** (77 / 78) | 1,028 / **772** | 4 / **4** (9 / 9) |
+| a replay of 12 | 858 / **861** (930 / 933) | 837 / **845** (907 / 915) | 801 / **808** (872 / 880) | 778 / **776** (850 / 848) | 9,648 / **7,248** | 45 / **45** (108 / 108) |
+| a hunter's turn | 47 / **45** (53 / 51) | 49 / **47** (54 / 53) | 45 / **45** (51 / 51) | 41 / **40** (47 / 46) | 1,028 / **772** | 9 / **9** (15 / 15) |
+
+- *All facet tests at 300 times, seeds 71 and 73, assertions on:* `92 passed; 0 failed` on both seeds (161.1 s and 154.9 s; `U-DTHOFXEEUHXOL5IO-step4a-300x-{71,73}.txt` in scratch), including `bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs` (previously failing on both), `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit`, `rough_falls_in_parts_mostly_agree_within_a_centimetre` (960,000 falls), and `small_bodies_on_roofed_creases_never_invert_or_overlift_feet` (3,744 runs). No overlap, no rise without footing, no read past reach, no inverted box, no look/fall disagreement.
+- *Walks in pairs on the twelve already-used seeds* (`1, 7, 11, 23, 31, 47, 2, 3, 5, 13, 17, 19`, 38,400 walks, assertions on; `37, 41, 43, 53, 59, 61` unrun; `U-DTHOFXEEUHXOL5IO-step4a-pairs.txt`): today's step beside 4a: way 342,358 / 342,336 m; half a metre or more further 184, behind 243; for good where the other gets on [47, 69] (player [26, 51], zombie_1 [21, 18]); before a cube or cut alone [12, 2] (player [9, 0], zombie_1 [3, 2]); before neither [4, 0]; shut in [610, 605], in doubt [0, 0], held fast [0, 0].
+- *Added test-seconds:* 0.58 s across the 18 added/unignored tests in nextest (0.57 s net of `a_turn_given_up_costs_no_way_sideways`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

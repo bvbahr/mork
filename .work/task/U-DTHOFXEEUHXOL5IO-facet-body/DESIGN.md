@@ -77,7 +77,7 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 *Alternatives.* Sampling points of the box is cheaper but passes thin slivers and edges, and no density of samples is a proof. Sweeping along the slanted path, or a general convex solver, needs divisions and tolerances, and tolerances are what makes a body stick or sink. A capsule or a single foot point changes what fits through a gap and says nothing of the box, which is what this task has to show.
 
-## 2. Standing (built in step 2; a fall's way in step 4)
+## 2. Standing (built in step 2; a fall's way in step 4a)
 
 **A body is borne where the way it would slide is no steeper than the limit.** One rule for a facet, a wedge, a gully and a groove along a wall. It asks place and ground alone, never speed or the length of a tick. The step sets `grounded` by it, a jump needs it and a mob's promotion asks nothing else, so the three cannot disagree (L-6FAJBNIF3TNMU2FA is what happens when they can). A jump goes by what the tick before found under the body, as in today's game (`walking` in `core/src/movement.rs`), so a block taken away in between gives one jump more.
 
@@ -87,49 +87,22 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 **How it is asked.** A sweep down that meets a cube, a cut or a facet within the limit settles it, and a sweep already made that did so is not made again. If what is under the body is only steep, it is let down by 1/64 m and turned along what it meets. A frictionless slide down a line at angle *a* sinks by sin² *a* of the fall, so the body is borne when it lies on something and sinks no more than sin² 50° = 0.587 of it.
 
-### The fall and its question (step 4a)
+### The fall and its question (built in step 4a)
 
-**The whole body goes down the line in straight pieces, each so short that its staircase of lift, way and drop stays within a grain of the line.** Sweeps go along axes, so a slanted way is a staircase, and all that matters is how far it strays. **A body stands or comes down; there is no third case.** The rest of this part is written to be built from. Lengths are whole units of 2⁻²⁰ m, a division rounds down where nothing else is said, and *n* is the way out of a face, *n_y* > 0 for one that looks up.
+**The whole body goes down the line in straight pieces, each so short that its staircase of lift, way and drop stays within a grain of the line.** Sweeps go along axes, so a slanted way is a staircase, and all that matters is how far it strays. **A body stands or comes down; there is no third case.** The tick's fall and the question of bearing share the same loop (`Walker::fall` and `Walker::piece` in `step.rs`), over at most three held faces (`slide.rs`).
 
-*The way W* is the fall's projection onto what the held faces leave open, as `slide.rs` has it: one face, the line two share, or none. Three faces are held at most, a fourth takes the oldest's place, and *S* = W·W.
+- *Grain and piece size:* a fall begins at 1/64 m so it begins as the question does, grows fourfold up to 1/16 m whenever a piece spends at least an eighth of itself (a longer grain would meet a roof the line passes under), and never strays by more than a quarter of the body's height so half of the lowest body (0.1 m) stays clear to ask with. Where cutting a piece to fit its room leaves no unit down, the least piece moves one unit on each axis the line goes along, keeping steep slots (up to 89.96 degrees) descending instead of hanging.
+- *Roofs and the question in doubt:* the whole body lifts by what the staircase needs, except that under a roof the feet alone may make up at most 1/1024 m (1,024 units) over the head — refusing any gap more than a millimetre too low for the body — and at the fine grain (1/1024 m) the feet go first by up to that crawl so a touching roof does not wedge a body in a steep slot. When a coarser piece is stopped, a one-unit probe with the head lowered to the line checks whether only a raised head met the obstacle; if free, the face is not held and the grain drops to 1/1024 m, passing hung ledges that fit without forgiving higher faces that lean alike.
+- *Faces, stops and what is left:* when nothing is under the body the rest falls straight instead of being dropped, and held faces are forgotten once it falls clear by more than 4 units or when the way stops more than 16 units from where faces were last held anew (keeping falls in parts consistent and letting bodies under low roofs come to stand). When a piece is stopped mid-way, both axes and the drop keep the same share — projected onto an upward-leaning face's plane — so the free axis does not stray off the line; a piece that would end higher is undone, as footing is read from how far the body sank. All pieces of a fall together stay within max(F/2, 1/64 m) + 2 on each axis, which section 7's reach counts on.
+- *Work bounds:* the question ends after 8 pieces or once it has sunk past the limit; a tick's fall ends after 8 consecutive pieces that spend under an eighth of themselves (preventing thousands of sweeps on a level edge) or past the tick's 384-sweep cap once one piece is made (section 8).
 
-**The fall by F.** The tick asks it with its own way down, the question with 1/64 m (16,384). First a sweep down by F. The body *lies on something* if that met anything within 2 units, which a rounded slide may leave under it. What is left of F is then turned. Until nothing is left, and for the question only while the body has sunk no more than sin² 50° of 1/64 m (9,614 units), this is asked over and over, in this order:
+**What bears the body.** The question answers yes if the body lies on something within 2 units (a rounded slide's slack) and one of these holds:
 
-1. *Is the work out?* The question has made 8 pieces; or a tick's fall has made 8 on end that got nowhere, or has made one and the tick is past its cap (section 8). Then it *ran out* and ends.
-2. *Is nothing under the body?* The rest falls straight. If that went more than 4 units, the held faces are forgotten. Where it meets nothing the fall is over, otherwise go on with what it met.
-3. *Does what is under it bear by itself* (a cube, a cut, a facet within the limit, ground not held)? The fall is over.
-4. *Hold that face and take W.* If there is none, or it is no steeper than the limit: the fall is over if the body is within 16 units, on every axis, of where it last began to hold faces. Otherwise one of them may lie behind it by now, so all are forgotten and it goes on from 1 with the same face under it.
-5. *Make a piece,* as below. If none can be made, it ran out.
-6. *Set the grain.* It begins at 1/64 m, so that a fall begins as the question does. A piece that spent an eighth of itself or more makes it four times as long, up to 1/16 m; any other *got nowhere*. A piece in doubt makes it 1/1024 m (1,024), the *fine grain*. A longer grain than 1/16 m would find a roof that the line passes under.
-7. *Is it wedged?* The body has not moved, there is no new face and no doubt: the fall is over, and it did not run out. A body that has moved goes on with what it came down on, or with nothing under it; one that has not goes on with the same face.
+- *it did not get one unit lower* (a level edge or a roof step with no unit of room);
+- *it did not run out, and sank by no more than sin² 50° of 1/64 m* (work that ran out is no footing by itself, or near-vertical steep slots bear);
+- *it ran out, sank by no more than that, moved along x or z, and the way it got (with 16 units of rounding slack over eight pieces) is no steeper than the limit* (gentle edges on strewn ground where the question exhausts its pieces).
 
-**How a piece is measured.** Of a length *p*, first all that is left:
-
-- it comes down by *drop* = p · W_y² / S and goes along by *a_i* = p · |W_y| · W_i / S on x and z, rounded away from zero, or it would never leave the face;
-- *lift(a)* is the most, over the held faces that look up, of Σ max(0, −n_i · a_i) / n_y + 2, and 0 where that sum is 0. The axes go one after the other, so either alone may enter a face the two together run along. The 2 are for the quotient and for the place, which are both rounded;
-- the staircase lies *off* the line by the greater of lift and drop.
-
-**How it is cut.** To a room *r*: p becomes p · max(0, r − play) / off, where play = lift of one unit along each axis, + 1, as the rounding of *a* may add that much. **If that leaves no unit down, the least piece is taken instead:** one unit along each axis W goes, down by |W_y| / max(|W_x|, |W_z|) but at least 1 and at most what is left and a quarter of the body's height; it spends drop · S / W_y², rounded up, and at most what is left. Its lift is what these units need, with no play taken off.
-
-1. If it is off by more than the grain, or than a quarter of the body's height, it is cut to the lesser of the two. With a quarter up and a quarter down, half of the lowest body is left to ask with. If its lift is still over the quarter there is no piece.
-2. The whole body is swept up by the lift. **At the fine grain the feet alone go first, by up to 1,024, and the whole body only by the rest,** so that the head stays where the line has it.
-3. Under a roof the feet alone may make up 1,024 of what is missing. If that is not enough, the piece is cut to what the sweep got + 1,024, off now being its lift. If its lift still does not fit, the body goes back down and there is no piece. So a gap is refused where it is lower than the body by more than a millimetre.
-
-**How it is made.**
-
-1. *Along x, then z.* All pieces of one fall together go no further from its start than max(F/2, 1/64 m) + 2 on each axis, which the reach counts on.
-2. *If something stops it,* both axes and the drop keep the same share, or the free axis would take the body off its line: what the stopped axis got of its *a*. Where the face met looks up, it comes nearer as the body sinks, so the share is where the way down reaches its plane: with *m* the way got so far, ℓ = n_x m_x + n_z m_z and d = n_x a_x − n_y · drop + n_z a_z, it is ℓ / d if d < ℓ < 0. The body goes back to its lifted place and along both axes by their shares.
-3. *The question in doubt.* If the grain is not the fine one and lift or drop is over 1,024, what stopped it may only be in the way of a raised head. Before the body goes back, it is asked one unit further with the top of its head where the line has it, at its height when the piece began less the share of the drop. If that is free, the piece is in doubt and the face is not held. Otherwise it is.
-4. *Down* by the share of the drop and the lift. A piece that would end higher than it began is undone and spends nothing, and what the sweep down met is held: footing is read from how far a body sank.
-5. *It spends* p · sunk / drop, sunk being at most the drop, and nothing where it did not sink or had no drop.
-
-**What bears the body.** The question answers yes if the body lies on something and one of these holds, asked in this order:
-
-- *it did not get one unit lower.* It lies on a level edge, or is wedged as far as whole units can tell, and is at rest;
-- *it did not run out, and sank by no more than 9,614;*
-- *it ran out, sank by no more than that, and the way it got is no steeper than the limit:* along by what it went on x and z, not 0 on both, and down by what it sank + 16, the rounding of eight pieces. Work that ran out is no footing by itself.
-
-**The tick.** A walker asks first where it stands, and falls if it is not borne. After a fall it asks where that ended. If the answer is no, and a fall of 1/64 m or more lay on something at its start and got no unit lower, the body goes back to that start and is asked there. If it is not borne there either, the tick takes the question's own way as its fall, and asks at its end. **So a tick that falls as far as the question reaches ends borne or at least one unit lower:** a question that says no has got lower itself.
+**The tick.** After a fall of 1/64 m or more that lay on something at its start and got no unit lower, if the end is not borne the body goes back to that start, asks bearing there, and if still not borne takes the question's own 1/64 m fall. **So a tick that falls as far as the question reaches ends borne or at least one unit lower:** a question that says no has got lower itself.
 
 **What the trial showed,** in slots of two faces of 70 to 89.99 degrees, with a roof 0 to 0.1 m over the head and with none, at 10 to 1000 Hz: every tick without footing ended lower. Where the slot's line goes down at 49 degrees the body stands. At 54.7 it stands only where one unit along each axis has no room, from faces of 89.96 degrees on and under a roof that all but touches its head. Without the feet first at the fine grain it stood under every step of such a roof, between faces of 70 degrees too.
 
