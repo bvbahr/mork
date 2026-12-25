@@ -316,17 +316,20 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
 
   function lathe(rawStations, mat, {
     axisY = 0, axisX = 0, sides = 10, angleOffset, flutes = null,
-    hollowBore = null, endMat = mat, bevelDeg = 22, partName = currentPart,
+    hollowBore = null, endMat = mat, bevelDeg = 22, rot = null, pivot = null, partName = currentPart,
   } = {}) {
     const stations = rawStations.map((s) => (Array.isArray(s) ? { z: s[0], r: s[1] } : s));
     const N = flutes ? flutes.count * 2 : sides;
     const off = angleOffset ?? (N % 4 === 0 ? 0.5 : 0);
     const isAnnular = stations.some((s) => (s.rInner ?? 0) > 0);
+    const zMid = 0.5 * (stations[0].z + stations.at(-1).z);
+    const pv = pivot ?? [axisX, axisY, zMid];
+    const xf = (p) => rotatePoint(p, rot, pv);
 
     const makeRing = (z, r, fluted = false) => Array.from({ length: N }, (_, k) => {
       const a = ((k + off) / N) * 2 * Math.PI;
       const rad = fluted && flutes && (k % 2 === 1) ? r - flutes.depth : r;
-      return [axisX + Math.cos(a) * rad, axisY + Math.sin(a) * rad, z];
+      return xf([axisX + Math.cos(a) * rad, axisY + Math.sin(a) * rad, z]);
     });
 
     const outerRings = stations.map((s) => makeRing(s.z, s.r, Boolean(s.fluted)));
@@ -383,7 +386,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     } else {
       // Rear solid cap (fan to center — always valid even for fluted profiles).
       const z0 = stations[0].z;
-      const c0 = [axisX, axisY, z0];
+      const c0 = xf([axisX, axisY, z0]);
       for (let k = 0; k < N; k++) {
         const next = (k + 1) % N;
         faces.push({ points: [c0, outerRings[0][next], outerRings[0][k]], role: 'end', mat: endMat });
@@ -405,7 +408,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
         const lipRing = makeRing(zEnd, rLip, false);
         const crownRing = makeRing(zEnd + dir * crownChamfer, rInner, false);
         const backRing = makeRing(zEnd + dir * depth, rInner, false);
-        const cBack = [axisX, axisY, zEnd + dir * depth];
+        const cBack = xf([axisX, axisY, zEnd + dir * depth]);
 
         for (let k = 0; k < N; k++) {
           const next = (k + 1) % N;
@@ -419,7 +422,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
           faces.push({ points: [backRing[k], backRing[next], cBack], role: 'cavity', mat: boreMat });
         }
       } else {
-        const c1 = [axisX, axisY, zEnd];
+        const c1 = xf([axisX, axisY, zEnd]);
         for (let k = 0; k < N; k++) {
           const next = (k + 1) % N;
           faces.push({ points: [c1, outerRings[last][k], outerRings[last][next]], role: 'end', mat: endMat });
@@ -427,8 +430,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       }
     }
 
-    const zMid = 0.5 * (stations[0].z + stations.at(-1).z);
-    emitSolid(faces, mat, { partName, refCenter: [axisX, axisY, zMid] });
+    emitSolid(faces, mat, { partName, refCenter: xf([axisX, axisY, zMid]) });
   }
 
   // --- Primitive 2: Watertight Open-Top U-Channel Revolved Solid (Corncob Forend) ---
@@ -1048,14 +1050,14 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       const role = b > 0 && r !== 1 ? 'bevel' : 'body';
       for (let i = 0; i < n; i++) {
         const next = (i + 1) % n;
-        faces.push({ points: [layers[r][i], layers[r][next], layers[r + 1][next], layers[r + 1][i]], role, mat });
+        faces.push({ points: [layers[r + 1][i], layers[r + 1][next], layers[r][next], layers[r][i]], role, mat });
       }
     }
     const cLo = [lo, midY, midZ], cHi = [hi, midY, midZ];
     for (let i = 0; i < n; i++) {
       const next = (i + 1) % n;
-      faces.push({ points: [cLo, layers[0][next], layers[0][i]], role: 'body', mat });
-      faces.push({ points: [cHi, layers.at(-1)[i], layers.at(-1)[next]], role: 'body', mat });
+      faces.push({ points: [layers[0][i], layers[0][next], cLo], role: 'body', mat });
+      faces.push({ points: [layers.at(-1)[next], layers.at(-1)[i], cHi], role: 'body', mat });
     }
     emitSolid(faces, mat, { partName, refCenter: [0.5 * (lo + hi), midY, midZ] });
   }

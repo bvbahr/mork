@@ -9,6 +9,9 @@ import { holds, rack } from './arms.mjs';
 import {
   REM870_SPEC, REM870_STYLIZED_SPEC, rem870Bench, rem870CompareBench, rem870Holds, rem870MatrixHolds,
 } from './rem870.mjs';
+import {
+  M16A2_SPEC, m16a2Bench, m16a2DisplayStand, m16a2Holds,
+} from './m16a2.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -147,6 +150,19 @@ const SCENES = {
       placed.push([clothes.farmHand([rows], { torch: false, hold, handStyle }), at, farmerX[i], 12.0, 34]);
     });
     return placed;
+  },
+  /** Blueprint 1:1 USGI Colt M16A2 showcase: unobstructed 360-deg cradle, 3-row wall, Soldier aimed & Farm Hand low-ready. */
+  m16a2() {
+    const h = m16a2Holds({ spec: M16A2_SPEC, handStyle: 'refined', gunScale: 1.0 });
+    const aim = h['m16a2, aimed'];
+    const low = h['m16a2, low'];
+    return [
+      unlit(),
+      [m16a2DisplayStand(), 0, -5.8, 16.5, 0],
+      [m16a2Bench(), 0, -1.5, 14.0, 0],
+      [clothes.soldier([aim.rows], { torch: false, hold: aim.hold, handStyle: 'refined' }), stance(aim.rows), 2.4, 14.0, 44],
+      [clothes.farmHand([low.rows], { torch: false, hold: low.hold, handStyle: 'refined' }), stance(low.rows), 4.6, 12.0, 34],
+    ];
   },
 };
 
