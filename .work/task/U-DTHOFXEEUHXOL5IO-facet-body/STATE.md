@@ -39,9 +39,9 @@ Out:
 
 
 ## Next
-**Step 4a (a fall in pieces) is built; step 4b (the step up) is next,** under the owner's limits: 50 µs a player's step, 500 µs a replay of 12, no second margin (DESIGN.md, "Cost limits"). Step 4a closes criterion 1 for falls: a turned fall asks full height all along its way and no longer passes a gap too low for the body, and seeds 71 and 73 come to stand. Criterion 1 remains open for the step up and edited-ground seams until 4b is in.
+**Step 4b (the step up) is built; the run on the reference machine (`mise run deploy U-DTHOFXEEUHXOL5IO world --ignored --exact facet_step::bench`) is next before 4c,** under the owner's limits: 1.3 ms for 256 hunters over today's, 50 µs a player's step, 500 µs a replay of 12, and 3 ms for the greatest fastest-of-5 long replay of 5,200 sweeps, with no second margin (DESIGN.md, "Cost limits"). Step 4b proves criterion 2 for the player and all mobs under 28° (except hanging blocks A and B with the owner) and closes criterion 1 for edited-ground seams, stepped 2 m tunnels, low roofs over rims, and the calm overhang. Criterion 1 remains open for 4c's gully walk cap, step 5 (ladders, flight, mode questions), and step 6 (edit agreement).
 
-**For the owner to say: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** (DESIGN.md, section 3, with what each answer opens.) Two such blocks on gentle ground hold a body today. The design says no and leaves them held. Asked on 2026-12-25: sheet `hanging-blocks/hanging-blocks.ask.json` on the shelf, question `hanging`. Step 4b is built with no; another answer changes the level of a cube over air, that one line and its tests.
+**For the owner to say: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** (DESIGN.md, section 3, with what each answer opens.) Two such blocks on gentle ground hold a body today. The design says no and leaves them held. Asked on 2026-12-25: sheet `hanging-blocks/hanging-blocks.ask.json` on the shelf, question `hanging`. Step 4b is built with no (`cube_level` in `cells.rs` isolates that one rule and its tests); another answer changes that one rule and its tests. Note: DESIGN.md's section 3 states a player's jump clears Block B at 1.33 m (continuous `v² / 2g`), whereas discrete 30 Hz `movement::walking` / `jump_apex_y` subtracts gravity on the jump tick and reaches 1.20 m (< 1.27 m).
 
 **Open, for slice/faceted-ground:**
 - a crowd in a gully: 256 hunters there still take some 44 ms a tick with the cap (DESIGN.md, section 8);
@@ -211,6 +211,46 @@ On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there
 - *All facet tests at 300 times, seeds 71 and 73, assertions on:* `93 passed; 0 failed` on both seeds (110.1 s and 107.7 s; `U-DTHOFXEEUHXOL5IO-step4a-fixes-300x-{71,73}.txt` in scratch), including `bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs`, `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit`, `rough_falls_in_parts_mostly_agree_within_a_centimetre` (873,504 and 873,248 of 960,000 within 1 cm), and `small_bodies_on_roofed_creases_never_invert_or_overlift_feet` (4,320 runs, feet up at most 1,024 units). No overlap, no rise without footing, no read past reach, no inverted box, no look/fall disagreement.
 - *Walks in pairs on the twelve already-used seeds* (`1, 7, 11, 23, 31, 47, 2, 3, 5, 13, 17, 19`, 38,400 walks, assertions on; `37, 41, 43, 53, 59, 61` unrun; `U-DTHOFXEEUHXOL5IO-step4a-pairs.txt`): today's step beside 4a: way 342,358 / 342,336 m; half a metre or more further 184, behind 243; for good where the other gets on [47, 69] (player [26, 51], zombie_1 [21, 18]); before a cube or cut alone [12, 2] (player [9, 0], zombie_1 [3, 2]); before neither [4, 0]; shut in [610, 605], in doubt [0, 0], held fast [0, 0].
 - *Added test-seconds:* 0.51 s across the 19 added/unignored tests in serial nextest (`-j 1`).
+
+**Step 4b as built** (`2f2ac6831`, `fbc3f7ebb`, `28d273fde`, `movement/facets/{cells,depth,reach,step,step_tests,sweep}.rs`, `server/tests/world.rs`).
+
+- *Section 12's 13 rows for 4b:* all pass, and every named fault (15 in all) was first seen red individually (`cells::tests`, `step_tests.rs`). Two `reach_tests` (`a_jump_is_asked_from_each_layer_up_to_its_apex`, `a_state_on_the_ground_brings_no_rise_to_read_past_its_room_with`) were raised to two-voxel blocks as PLAN.md names.
+- *Full tables by hand* across `player`, `bogling`, `gorehorn`, `zombie_1` (`U-DTHOFXEEUHXOL5IO-step4b-{ones,lines}-{rough,calm}.{txt,err}` in scratch), range over the four kinds beside the trial's (DESIGN.md, section 3):
+
+| 4b (trial) | under 12° | 12–28° | over 28° |
+|---|---|---|---|
+| one block stood on, rough | 100 % (100 %) | 99.93–99.94 % (99.9 %) | 97.48–97.56 % (97.5–97.6 %) |
+| one block stood on, calm | 100 % (100 %) | 100 % (100 %) | 98.79–98.93 % (98.8–98.9 %) |
+| two blocks stood on, both | 0 % (0) | 0 % (0) | 0 % (0) |
+| two blocks, lower gone, both | 0 % (0) | 0 % (0) | 0 % (0) |
+| row of ones, slid along, rough | 100 % (100 %) | 100 % (100 %) | 99.43–100 % (99.4–100 %) |
+| row of ones, slid along, calm | 100 % (100 %) | 100 % (100 %) | 100 % (100 %) |
+| row of twos, rough | 0.35–0.69 % (0.3–0.7 %) | 1.14–6.01 % (1.1–6.0 %) | 8.11–10.10 % (8.1–10.1 %) |
+| row of twos, calm | 0–0.35 % (0–0.4 %) | 0–2.25 % (0–2.3 %) | 3.29–5.57 % (3.3–5.6 %) |
+| hole one deep left, rough | 99.57–99.83 % (99.6–99.8 %) | 98.67–99.19 % (98.7–99.2 %) | 80.69–85.82 % (80.7–85.3 %) |
+| hole one deep left, calm | 99.92–100 % (99.9–100 %) | 99.84–99.89 % (99.8–99.9 %) | 89.03–90.98 % (89.0–90.5 %) |
+| hole two deep left, rough | 5.54–7.27 % (5.5–7.3 %) | 9.47–12.93 % (9.5–12.9 %) | 23.08–25.57 % (23.1–25.6 %) |
+| hole two deep left, calm | 0.25–0.68 % (0.3–0.7 %) | 6.04–9.21 % (6.0–9.2 %) | 22.78–26.76 % (22.8–26.8 %) |
+
+  - *Invariants across all runs:* 0 steps from level 0 or below onto level 2, 0 level disagreements between the step and independent voxel/field checks, 0 reads past reach, 0 overlaps after any step. Unmade fixtures: 21/case in rough `ones`, 6/case in calm `ones`, 0/case in `lines`.
+  - *Slope lifts onto level 2:* 2 in all (both in rough `ones` 1-high, both `<= 62.5 mm` along the slope onto flush tops): `bogling` 38,182 units (36.41 mm) from `[75916902, -9999654, 231746711]` to `[75916902, -9961472, 231703838]`; `zombie_1` 45,589 units (43.48 mm) from `[75916902, -10007061, 231787721]` to `[75916902, -9961472, 231732730]`.
+  - *Every single-block miss under 28°* (0 on calm; 3 approaches × 4 kinds = 12 on rough, ONLY hanging blocks A and B, 0 others):
+    - **Block B** `[118, -28, 313]` from `(-1, 0)`: placed against `[117, -28, 313]` face `[1, 0, 0]` (`sliver=false`), column filled middles `[y=-31:#- y=-30:#- y=-29:.- y=-28:.W y=-27:.- y=-26:.-]`, bore `Facet([-869, -1092, -15], 38.5°)`, blocked by `Cube([6, 4, 9])`, block lean 25.5°, body lean 22.3–23.0°, refused `High` (rise ~1.27 m > 1.0 m), last 5 ticks standing at `[59.8..60.0, -14.773..-14.77, 156.75]`.
+    - **Block A** `[-127, 20, 437]` from `(-1, 0)`: placed against `[-127, 20, 438]` face `[0, 0, -1]` (`sliver=false`), column filled middles `[y=17:#- y=18:#- y=19:.- y=20:.W y=21:.- y=22:.-]`, bore `Facet([482, -741, 214], 35.4°)`, blocked by `Cube([1, 4, 5])`, block lean 24.4°, body lean 23.5–23.6°, refused `Count(0, 2, 86,320..419,713)` (rise 0.08–0.40 m), last 5 ticks standing at `[-62.7..-62.5, 10.1..10.418, 218.75]`.
+    - **Block A** `[-127, 20, 437]` from `(0, 1)`: same block, placement, column and `Cube([1, 4, 5])`, bore `Facet([482, -1354, 214], 21.3°)`, block lean 24.4°, body lean 24.9–25.3°, refused `Count(0, 2, 688,854..763,508)` (rise 0.66–0.73 m), last 5 ticks standing at `[-63.25, 9.772..9.843, 218.0..218.2]`.
+- *Sweeps at p99 by `facet_step::bench`* (`MORK_FACET_PASSES=1`, `U-DTHOFXEEUHXOL5IO-step4b-bench.txt`), 4a (no stand-in) / 4b (real step up, no stand-in; stops on patches: 93 step / 1,048 replay, untouched 80 / 880):
+
+| 4a / 4b | rough | rough strewn | calm | calm strewn | gully | pressed |
+|---|---|---|---|---|---|---|
+| a player's step | 76 / **76** | 75 / **86** | 75 / **75** | 72 / **78** | 772 / **772** | 4 / **4** |
+| a replay of 12 | 861 / **861** | 845 / **963** | 808 / **808** | 776 / **835** | 7,248 / **5,200** | 45 / **48** |
+| a hunter's turn | 45 / **45** | 47 / **52** | 45 / **45** | 40 / **44** | 772 / **772** | 9 / **10** |
+
+  - Untouched patches report `step up 0.0/0/0` and `level asks 0.0/0/0`; strewn replays report `step up` 15.7/108/120 (rough) and 19.4/120/129 (calm), `level asks` 9.3/102/168 (rough) and 11.7/168/216 (calm).
+  - *Long replays (5,200 sweeps, 16 bodies × 5 runs on each place):* every body reaches exactly 5,200 sweeps with `outside == 0` and returns `None`; whole steps min/p50/max: rough 255/589/671, rough strewn 233/642/1,105, calm 260/491/631, calm strewn 177/604/1,119, gully 8/8/9. Greatest fastest-of-5 on gpc21 (non-authoritative): 2,403.1 µs (`rough strewn`, body 6). Reference-machine command: `mise run deploy U-DTHOFXEEUHXOL5IO world --ignored --exact facet_step::bench`.
+- *All facet tests at 300 times, seeds 71 and 73, assertions on:* `110 passed; 0 failed; 1 ignored` on both seeds (`125.83 s` and `111.91 s`; `U-DTHOFXEEUHXOL5IO-step4b-300x-{71,73}.txt`).
+- *Walks in pairs on the twelve already-used seeds* (`1, 7, 11, 23, 31, 47, 2, 3, 5, 13, 17, 19`, 38,400 walks, assertions on; `37, 41, 43, 53, 59, 61` unrun; `U-DTHOFXEEUHXOL5IO-step4b-pairs.txt`): today's step beside 4b: way `340,194 / 371,281 m` (+31,087 m; untouched rows identical to 4a; strewn rows +18.0 to +25.5 %); half a metre or more further 7,472, behind 504; held up `[14,941, 12,159]`, only in step's 317; for good where the other gets on `[3,489, 94]` (player `[1,878, 75]`, zombie_1 `[1,611, 19]`), before a cube or cut alone `[2,810, 0]`, before neither `[23, 1]` (the step's 1 is seed 7 `rough strewn zombie_1`, the mid-air jump case PLAN.md 4d already notes); shut in `[396, 315]`, in doubt `[185, 0]` (today's 185 are 1-deep holes 4b walks out of), held fast `[0, 0]`.
+- *Added test-seconds:* 0.33 s across the 17 newly added tests in serial `cargo test -- --test-threads=1` (within the ~0.7 test-seconds budget).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

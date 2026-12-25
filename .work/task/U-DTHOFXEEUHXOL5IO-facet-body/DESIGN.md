@@ -122,9 +122,9 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 
 **A walking body follows the ground down,** by at most 1/16 m at a time, after each part of each leg. Put down only once a tick, it was off the ground in 51 of 60 ticks of a diagonal walk down 40 degrees. Where nothing is found within 1/16 m the leg is cut to the way the steepest bearing slope falls 1/16 m and asked once more, and if nothing is there either the body falls. A rising body moves along y first, as its wish to leave the ground comes before where it goes.
 
-## 3. The step up (expected; step 4)
+## 3. The step up (built in step 4b)
 
-**The rule.** Every floor has a level: how many voxels it was built above the natural ground of its column, or dug below it. Only voxels *whose middle the field fills* count as natural ground, so slivers never count. The level is asked of the voxels under the feet, and the first row that fits is the only one:
+**The rule.** Every floor has a level: how many voxels it was built above the natural ground of its column, or dug below it (`Cells::levels` in `cells.rs`). Only voxels *whose middle the field fills* count as natural ground, so slivers never count. The level is asked of the voxels under the feet (each voxel looked up once within the reach), and the first row that fits is the only one:
 
 | The voxel under the feet | Level |
 |---|---|
@@ -135,23 +135,18 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 | a whole cube not filled by the field, on a voxel the field fills | 1 |
 | any other whole cube | 2 |
 
-2 and −2 stand for two or more. It makes no difference whether a filled voxel is still natural or was dug and put back: a hole two deep whose lower voxel is put back is at −1. Where the voxels under the feet differ, a body stands on the lowest and steps to the highest.
+2 and −2 stand for two or more; a refilled natural voxel counts as filled again. Where the voxels under the feet differ, a body stands on the lowest and steps to the highest (a mixed rim or stair tread otherwise leaks onto level 2).
 
-A walking body that is blocked, and that the slope rule does not carry on, steps up once a tick, onto something that bears it, if one of these holds:
+A walking body that is blocked, and that the slope rule does not carry on, steps up once a tick onto something that bears it (`Walker::step_up` in `step.rs`), if one of these holds:
 
-1. **By the count:** the level rises by exactly one from a floor at −1, 0 or 1, and the rise is under two voxels. This needs a content `step_height` of a voxel or more. A kind whose content sets less is not to climb a cube, and stays so.
-2. **By the height:** the rise is at most `step_height`, and the floor it stands on, the floor it goes to or what blocks it is a cube or a cut. Not from the ground or below it onto a floor at 2: two are a wall.
+1. **By the count:** the level rises by exactly one from −1, 0 or 1, the rise is under two voxels, and content's `step_height` is at least a voxel (kinds with a lower `step_height` do not climb a cube).
+2. **By the height:** the rise is at most `step_height`, the floor stood on, the floor stepped to or the blocking face is a cube or a cut, and the body is not stepping from level 0 or below onto level 2 (two are a wall).
 
 From natural ground onto natural ground over a natural facet there is no step, only a slope.
 
-**What lies ahead is felt for with the feet,** by section 5's rule for raised moves. The feet are raised to just under two voxels, or to `step_height` for a kind that has less than a voxel. They go along by up to 1/16 m and come down. The head rises only by what the step gives, and has to have room for that on both sides of the riser and over it. A body too low for its feet alone, which reach three quarters of its height, is raised whole by the rest. So it is four sweeps, or five for a low body, and one where the feet go nowhere, as before a wall of two. The question below comes on top.
-
-**What bears the body after a step is asked of the body,** by section 2's question at its full box, and not read off the one face the feet came down on. That face can be steep where the body stands in a crease of two, and such a step used to be refused though a jump onto the same place ends standing. A flat face settles it with no sweep.
-
-**When the levels are asked:**
-
-- *A step up:* once the feet have come down on something higher, and before the head's room and what bears the body, as they cost less than those. They are up to 18 voxels for the base set's boxes, on both sides together, and each voxel's field and mark are looked up once. Where no voxel within reach is marked nothing is asked at all, not even the sweeps, as natural ground has no step.
-- *A slope's lift, a fall and the way down:* never. A slope's lift rises no faster than the limit, by at most 1/16 m a part, and is kept only where the body is borne, so it goes nowhere that a wall stands in the way. In all the tables two such lifts ended on a cube that counts as 2, both by 45 mm and less along the slope, onto a top that lay flush with the ground. To refuse them would hold a body before a floor it can already see over. (PLAN.md had every lift asked.)
+- *Feet first and head room:* following section 5, the feet feel ahead by up to 1/16 m at just under two voxels (or `step_height` when under a voxel), raising the whole body by the rest when three quarters of its height is not enough (a 0.8 m body climbing a single block). The head rises only by the step's actual height and must clear both sides of the riser and the sweep over it (stepped tunnels and low roofs over rims).
+- *Bearing:* asked of the full body at the landing by section 2's question, not read off the one face the feet met (a hole one deep onto a gentle crease of two steep faces bears a jump and must bear a step).
+- *When the levels are asked:* skipped altogether when no cell within reach is marked (`Cells::marked`), so untouched ground makes neither level reads nor step sweeps; asked after the feet land higher and before head room and bearing, since voxel lookups cost less than sweeps. Never asked on a slope's lift, fall or way down: in all tables only two slope lifts ended on level 2 (at most 45 mm onto flush tops).
 
 **When the owner is asked again** (the decision's own stop): a single block on gentle ground that holds a body with no facet past the limit in the way. There is no other exception, and a high share of successes is no licence for the rest. **There are such blocks, so the owner is asked.** Three approaches of some 6,000 for each body, at two blocks, both on the rough field at 24 to 26 degrees of lean. The prototype had met the same three. Both blocks hang over air beside a bank, as a block is placed against a side and need not stand on anything:
 
@@ -246,7 +241,7 @@ The last thing that stopped them was a facet past the limit on all of the calm g
 
 A walking body keeps its level speed uphill, as it does on steps today, so at 50 degrees it moves 1.56 times as fast along the ground.
 
-## 5. Tunnels, roofs, edges and gaps (expected; steps 2, 3b and 4)
+## 5. Tunnels, roofs, edges and gaps (built in steps 2, 3b, 4a and 4b)
 
 A roof is a facet that faces down, met by the same sweeps: it stops a jump, limits a lift, and is a wall to the head.
 
@@ -267,7 +262,7 @@ A roof is a facet that faces down, met by the same sweeps: it stops a jump, limi
 
 *Checked:* on untouched ground none of 12,000 roaming bodies ended where it could not leave. On ground strewn with pits 1.5 m deep, 14 players and 1,113 mobs did. A probe along the four axes found no side of theirs open or lower than their jump, which does not prove them shut in.
 
-*Open cases:* a stepped tunnel, and the trial's own cave and overhang.
+*Open cases:* the trial's rough cave (a stepped 2 m tunnel, a 0.65 m rim under a 2.5 m roof, and the calm patch's overhang are tested in step 4b).
 
 ## 6. Numbers
 
@@ -328,7 +323,7 @@ What a tick reads past the box:
 
 **The base set, at 30 Hz,** in cells walking, falling and rising: every kind takes 3 by 4 by 3, 4 by 4 by 4 and 3 by 3 by 3. The falling one is the most that fits the 64 cells, and it is the half of the terminal speed that decides it.
 
-**The ground counts what is asked past the bound:** outside is solid in play and fails a test. Only sweeps and overlaps read the ground so far. Step 4's level and flag reads go through the same bound.
+**The ground counts what is asked past the bound:** outside is solid in play and fails a test. Sweeps, overlaps, level reads (`Cells::natural`) and cell-flag reads (`Cells::marked`) all go through the same bound, and `Reach::room` keeps room up to `y + 2` for bodies under 0.25 m so level queries never reach past it.
 
 **What a kind has to be to walk on facets** is one function, `facets::walks_on_facets`: its step's cells fit, they lie within the chunk held around a body, its walk and every mode's speed move it at every heading (section 6), and its first fall is a whole unit. Each refusal names the entry and what is wrong. No kind walks on facets today, so nothing calls it at load: **slice/faceted-ground does.** `StepBox` and what the server waits for take the same box there.
 
@@ -387,7 +382,7 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 - *What it does not do:* make the gully cheap. A step there is still some 170 µs, and 256 hunters in it some 44 ms (80 in the last run). Most of that is the question whether the body is borne, after each part. **This stays open,** for slice/faceted-ground's own measuring.
 - *One walk in the gully is held by it:* zombie_1, 1.5 mm to spare, turned between the two sides in every tick, creeps by 5 units a tick where the walk without the cap goes on at 4,000 sweeps and more. A case of its own in 4c (PLAN.md).
 
-**A long replay is bounded by its work: it has 5,200 sweeps and not one more.** 3 ms are 5,217 at the dearest price, and they hold for any frame. Once the sweeps are made, every further one of that replay answers at once that nothing is free, and a look that the body is borne, so the step it is in ends without more work. The replay is then thrown away as a whole, and the client shows the server's word, as it does today where the base is too far behind. The cap's counter counts them. Only the replay asks for this: the server's step has the cap and nothing else.
+**A long replay is bounded by its work: 5,200 sweeps and not one more** (built in step 4b, `facets::replay`). 3 ms are 5,217 sweeps at the dearest price, holding any frame under the budget; once 5,200 sweeps are spent, further sweeps and looks stop immediately without reading the ground, the whole replay returns `None` so the client shows the server's word, and the replay's shared `Cells` counter is cleared on exit. Only `replay` sets this bound; the server's single-tick step does not.
 
 - *When it is reached.* In the trial none of 14,400 replays went over. On the patches one in a hundred is thrown away after 112 to 126 whole steps or fewer, on dug ground after 53, and the shortest of all after 22. The base set's lead of 15 takes 1,671 sweeps at the most. In the gully 12 whole steps fit in, which is what a client at 250 ms replays: beyond that it shows the server's word.
 - *For slice/faceted-ground to decide:* whether content's longest lead and the limit on stale input stay as they are, now that a replay may be given up before either.
@@ -430,7 +425,7 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 | Read every question that ran out of pieces as not borne | a rule | bodies on an edge at 5 degrees go without footing for up to 14 ticks | not kept: answered by the way it got |
 | Give a piece up where its share of the fall comes to no unit, and leave a body that then neither stands nor sinks as it is | two rules | bodies hang between faces of 89.95 degrees and under a step of a roof | not kept: the least piece, and not one unit lower bears |
 | Leave a replay's last step an allowance, 4,600 sweeps and the step that passes them | the answer "nothing is free" in the sweep | a bound that holds by the dearest step seen, not for any | not kept: 5,200 and no more |
-| Step up with the feet, and read the levels before the body is asked for (section 3) | two sweeps of six, and nearly every reading of levels | none | step 4 |
+| Step up with the feet, and read the levels before the body is asked for (section 3) | two sweeps of six, and nearly every reading of levels | none | step 4b, built |
 | Read the levels at every lift, a slope's too | nothing | up to 18 voxels a part, to refuse two lifts in all the tables, which no wall was in the way of | not built |
 | Count a hanging cube as one, or go by its height (section 3) | nothing: it is there for the blocks that hold a body | a block hung one voxel up is walked onto | not built; the owner is asked |
 | Break a tick off at 384 sweeps (above) | the gully's step from thousands of sweeps to 388 | a tick that reaches it is short of its way | step 4 |
