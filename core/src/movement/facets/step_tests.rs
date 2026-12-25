@@ -991,6 +991,41 @@ fn low_step_height_does_not_get_the_count_rule() {
         "low step_height missed 0.25 m cube: {:?}",
         metres(&end2)
     );
+
+    // Count-rule boundary: 0.5 and the two adjacent f32 values beside it on a 0.725 m single block (exceeds 0.5 m,
+    // so only kinds eligible for the count rule climb it).
+    let mut tall_one = under(|_, _| 0.55); // 0.275 m ground -> cube at y = 1 (top 1.0 m) has rise 0.725 m
+    fill_marks(&mut tall_one, [4, 1, 2], [20, 2, 6], Some(Mark::Whole));
+    assert_eq!(own_level(&tall_one, [4, 1, 4]), 1);
+    for (step_height, should_climb) in [(0.5_f32.next_down(), false), (0.5_f32, true), (0.5_f32.next_up(), true)] {
+        let h = MorkHabitus { step_height, ..player() };
+        assert!(h.validate().is_ok());
+        let mut w = World::new(&tall_one, h, 30);
+        let (end, spy) = walk_checked(&mut w, &tall_one, lie(&tall_one, &h, [1.2, 2.0, 2.0]), ahead(16_384), 40);
+        if should_climb {
+            assert!(
+                !spy.stepped.is_empty() && metres(&end)[1] > 0.99,
+                "step_height={step_height:?} should get count rule and climb 0.725 m block: pos {:?}",
+                metres(&end)
+            );
+        } else {
+            assert!(
+                spy.stepped.is_empty() && metres(&end)[0] < 2.0,
+                "step_height={step_height:?} (< 0.5) must not get count rule: pos {:?}",
+                metres(&end)
+            );
+        }
+    }
+    // 0.5_f32.next_down() still travels its rounded step_height (0.5 m) by height.
+    let near_half = MorkHabitus { step_height: 0.5_f32.next_down(), ..player() };
+    let mut w_half = World::new(&cube, near_half, 30);
+    let (end_half, spy_half) =
+        walk_checked(&mut w_half, &cube, lie(&cube, &near_half, [1.2, 2.0, 2.0]), ahead(16_384), 40);
+    assert!(
+        !spy_half.stepped.is_empty() && metres(&end_half)[0] > 2.0,
+        "0.5_f32.next_down() should still climb a 0.5 m cube by its rounded travel height: {:?}",
+        metres(&end_half)
+    );
 }
 
 /// Rows of one and of two cubes pressed on at 45 degrees, on level ground and on a 40-degree downhill slope.

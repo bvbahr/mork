@@ -5,7 +5,7 @@
 use super::{Aabb, BodyBox, CELL, Limit, METRE, MOST_CELLS, VOXEL};
 use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
 use crate::movement::{MAX_JUMP_NEIGHBOURHOOD_M, fastest_across, fastest_up, jump_apex_y, step_seconds};
-use crate::world::coords::CHUNK_EDGE_METRES;
+use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// The most a body rises, or follows the ground down, in one part of a leg.
 pub(super) const PART: i32 = METRE / 16;
@@ -142,6 +142,12 @@ impl Reach {
         usize::try_from(self.cells.map(count).into_iter().max().unwrap_or(0)).unwrap_or(usize::MAX)
     }
 
+    /// Whether content's own `step_height` entitles this kind to the block-counting rule: decided before rounding to
+    /// grid units, so a value just under one voxel keeps the height rule alone.
+    pub(super) fn counts_blocks(&self) -> bool {
+        self.habitus.step_height >= VOXEL_METRES
+    }
+
     /// The kind's step height in grid units, rounded once to the nearest unit.
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a few metres at most")]
     pub(super) fn step_height(&self) -> i32 {
@@ -155,10 +161,13 @@ impl Reach {
         let run = way[0].saturating_abs().saturating_add(way[1].saturating_abs());
         // What the step up feels for and reads: under two voxels for a kind that steps by the count, and the voxels
         // about the floors it steps from and to. A kind with no step height reads none of it.
-        let (stepped, level) = match self.step_height() {
-            ..=0 => (0, 0),
-            height if height < VOXEL => (height, VOXEL),
-            _ => (2 * VOXEL, VOXEL),
+        let step = self.step_height();
+        let (stepped, level) = if step <= 0 {
+            (0, 0)
+        } else if self.counts_blocks() {
+            (2 * VOXEL, VOXEL)
+        } else {
+            (step, VOXEL)
         };
         // A floor's level asks up to two voxels over the feet (middle at 1.5 voxels); a very short body reaches above
         // its head to read that.

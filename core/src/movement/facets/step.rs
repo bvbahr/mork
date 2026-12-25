@@ -234,17 +234,30 @@ pub(super) struct Walker<'a, W> {
     why: Purpose,
     /// The kind's step height in grid units.
     step: i32,
+    /// Whether content's `step_height` entitles this kind to the block-counting rule.
+    counts: bool,
     /// Whether this tick has already kept a step up.
     stepped: bool,
 }
 
 impl<'a, W: Watch> Walker<'a, W> {
     pub(super) fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
-        Self { cells, watch, body, rests: false, asked: None, on: None, why: Purpose::Walk, step: 0, stepped: false }
+        Self {
+            cells,
+            watch,
+            body,
+            rests: false,
+            asked: None,
+            on: None,
+            why: Purpose::Walk,
+            step: 0,
+            counts: false,
+            stepped: false,
+        }
     }
 
     fn steps(cells: &'a Cells, watch: &'a mut W, body: Aabb, reach: &Reach) -> Self {
-        Self { step: reach.step_height(), ..Self::new(cells, watch, body) }
+        Self { step: reach.step_height(), counts: reach.counts_blocks(), ..Self::new(cells, watch, body) }
     }
 
     #[cfg(test)]
@@ -885,7 +898,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         if step <= 0 {
             return None;
         }
-        let most = if step < VOXEL { step } else { 2 * VOXEL - 1 };
+        let most = if self.counts { 2 * VOXEL - 1 } else { step };
         let (start, stood) = (self.at(), self.on);
         let from = start.body;
         let a = axis as usize;
@@ -935,7 +948,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         let Some((_, there)) = self.cells.levels(&over, || self.watch.asked()) else {
             return no(self, Refused::Unknown);
         };
-        let by_count = step >= VOXEL && there - here == 1 && (-1..=1).contains(&here) && rise < 2 * VOXEL;
+        let by_count = self.counts && there - here == 1 && (-1..=1).contains(&here) && rise < 2 * VOXEL;
         let by_height = if by_count {
             false
         } else {
