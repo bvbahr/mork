@@ -17,6 +17,8 @@ mod cells;
 mod chunk;
 mod depth;
 #[cfg(test)]
+mod fall_tests;
+#[cfg(test)]
 mod pairs;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod patches;

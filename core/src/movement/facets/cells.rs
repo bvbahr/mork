@@ -10,6 +10,8 @@ use crate::world::ChunkPos;
 
 /// The most cells a box may take. A walking body's reach of 3 by 5 by 3 fits.
 pub const MOST_CELLS: usize = 64;
+/// The cap on a tick's sweeps, a look counted as one: the smallest round number ordinary ground does not reach.
+pub(super) const CAP: u32 = 384;
 
 const CELL_SPAN: i32 = CELL / VOXEL;
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of cells")]
@@ -75,6 +77,8 @@ pub struct Cells {
     pub(super) outside: core::cell::Cell<u32>,
     /// Sweeps and looks made since the last step or question began.
     pub(super) sweeps: core::cell::Cell<u32>,
+    /// The cap on a tick's sweeps; tests may lift it to ask what happens without it.
+    pub(super) cap: u32,
 }
 
 impl Cells {
@@ -84,7 +88,16 @@ impl Cells {
         let within = Aabb { low: [0; 3], high: [0; 3] };
         let outside = core::cell::Cell::new(0);
         let sweeps = core::cell::Cell::new(0);
-        Self { limit, low: [0; 3], size: [0; 3], held: [Cell::default(); MOST_CELLS], within, outside, sweeps }
+        Self {
+            limit,
+            low: [0; 3],
+            size: [0; 3],
+            held: [Cell::default(); MOST_CELLS],
+            within,
+            outside,
+            sweeps,
+            cap: CAP,
+        }
     }
 
     /// Lets nothing past `bounds`, which lie within what was gathered, be read until the next gathering.
@@ -103,6 +116,11 @@ impl Cells {
     #[must_use]
     pub fn sweeps(&self) -> u32 {
         self.sweeps.get()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_cap(&mut self, cap: u32) {
+        self.cap = cap;
     }
 
     /// Gathers the cells that `bounds`, measured from chunk `origin`, takes a part of.

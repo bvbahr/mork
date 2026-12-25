@@ -167,7 +167,7 @@ fn foam_of(seed: u64, mut held: impl FnMut() -> bool) -> Store {
 }
 
 /// The foam with rooms dug into it, of 2 to 6 voxels a side, where natural ground is met from the side it was cut.
-fn warren(seed: u64) -> Store {
+pub(super) fn warren(seed: u64) -> Store {
     let mut store = foam(seed);
     let mut r = Rng(seed.rotate_left(17) | 1);
     for _ in 0..600 {

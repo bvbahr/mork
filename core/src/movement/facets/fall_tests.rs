@@ -1,0 +1,615 @@
+//! Grounds and cases for a fall turned in pieces (DESIGN.md, sections 2, 8 and 12, step 4a).
+
+#![allow(
+    clippy::cast_possible_truncation,
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::manual_midpoint,
+    reason = "made-up grounds and starts a few metres wide"
+)]
+
+use super::patches::{ROUGH, Store};
+use super::raised_tests::{FORMS, block, feet, unturned};
+use super::reach::PROBE;
+use super::step::Walker;
+use super::tests::{Rng, ground_of, scale, seed};
+use super::walk_tests::{LIMIT, World, metres, player, position, under};
+use super::*;
+use crate::actors::position::MorkPosition;
+use crate::content::MorkHabitus;
+use crate::movement::{ActorState, MoveInput};
+use crate::world::ChunkPos;
+
+/// The slot's body radius: 5/16 m, whole units.
+const SLOT_RADIUS: f64 = 0.3125;
+
+/// Counts sweeps by purpose and checks that no swept box is inverted or draws its feet up past a crawl over its head.
+#[derive(Default)]
+struct Tally {
+    falls: u32,
+    asks: u32,
+    inverted: u32,
+    short: i32,
+    tall: i32,
+}
+
+impl Watch for Tally {
+    fn swept(&mut self, why: Purpose, body: &Aabb, _: Axis, by: i32, _: Sweep) {
+        self.falls += u32::from(why == Purpose::Fall);
+        self.asks += u32::from(why == Purpose::Borne);
+        let tall = body.high[1] - body.low[1];
+        self.inverted += u32::from(tall <= 0);
+        if self.tall == 0 {
+            self.tall = tall;
+        }
+        // Doubt probes lower the head for a single-unit ask; every piece sweep keeps feet within 1,024 of head.
+        if matches!(why, Purpose::Fall | Purpose::Borne) && by.abs() > 1 {
+            self.short = self.short.max(self.tall - tall);
+        }
+    }
+}
+
+/// Runs a `Walker` fall from `body` in `parts` without stepping horizontally, stopping if borne.
+fn walker_fall(ground: &Store, body: Aabb, parts: &[i32], extra_down: i32, extra_side: i32) -> [i32; 3] {
+    let mut cells = Cells::new(LIMIT);
+    let mut bounds = body;
+    for i in [0, 2] {
+        (bounds.low[i], bounds.high[i]) = (bounds.low[i] - extra_side, bounds.high[i] + extra_side);
+    }
+    (bounds.low[1], bounds.high[1]) = (bounds.low[1] - extra_down, bounds.high[1] + METRE / 4);
+    cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("a few cells");
+    cells.confine(bounds);
+    let mut watch = ();
+    let mut walker = Walker::new(&cells, &mut watch, body);
+    for &part in parts {
+        if walker.is_borne() {
+            break;
+        }
+        walker.falls(part);
+    }
+    assert_eq!(cells.outside(), 0, "read past bounds");
+    walker.low()
+}
+
+/// Two steep faces `h = s (|x - z| - 2 r) - c (x + z)` in voxels, with optional stairs of cubes as a roof at `top`.
+fn slot_of(s: f64, c: f64, radius: f64, top: Option<f64>) -> Store {
+    let k = if s <= 4.0 {
+        1.0
+    } else if s <= 2900.0 {
+        64.0
+    } else {
+        128.0
+    };
+    let mut ground = ground_of([-1; 3], [1; 3], |[x, y, z]| (s * ((x - z).abs() - 4.0 * radius) - c * (x + z) - y) / k);
+    if let Some(top) = top {
+        for x in -10..10 {
+            for z in -10..10 {
+                let under = (top - 2.0 * c * f64::from(x.max(z))).ceil() as i32;
+                for y in under..under + 3 {
+                    if (-16..16).contains(&y) {
+                        ground.set_mark([x, y, z], Some(Mark::Whole));
+                    }
+                }
+            }
+        }
+    }
+    ground
+}
+
+/// Section 12's slot: radius 5/16 m, optional roof at `top = 4`, returning the store and the height that just fits.
+fn slot(s: f64, c: f64, roofed: bool) -> (Store, f64) {
+    let top = 4.0;
+    (slot_of(s, c, SLOT_RADIUS, roofed.then_some(top)), (top - 4.0 * SLOT_RADIUS * c) / 2.0)
+}
+
+struct Alone {
+    grounded: u32,
+    hung: u32,
+    least: i32,
+    inverted: u32,
+    short: i32,
+}
+
+/// Lets a body go at rest for `ticks`, checking no overlap or read past reach and recording footing and drops.
+fn alone(ground: &Store, habitus: &MorkHabitus, from: [f32; 3], hz: u32, ticks: u32) -> Option<Alone> {
+    let reach = Reach::of(habitus, hz, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+    let mut state = ActorState { position: position(from), ..ActorState::default() };
+    if overlaps(&mut cells, habitus, &state.position, ground) {
+        return None;
+    }
+    let mut out = Alone { grounded: 0, hung: 0, least: i32::MAX, inverted: 0, short: 0 };
+    for tick in 0..ticks {
+        let mut watch = Tally::default();
+        let next = step(&mut cells, &reach, &state, MoveInput::neutral(), ground, &mut watch);
+        assert_eq!(cells.outside(), 0, "read past reach at tick {tick}");
+        assert!(!overlaps(&mut cells, habitus, &next.position, ground), "overlaps at tick {tick}");
+        let sank = -(state.position.to(&next.position)[1] * METRE as f32).round() as i32;
+        if tick >= 10 {
+            out.least = out.least.min(sank);
+        }
+        out.grounded += u32::from(next.grounded);
+        out.hung += u32::from(!next.grounded && sank <= 0);
+        out.inverted += watch.inverted;
+        out.short = out.short.max(watch.short);
+        state = next;
+    }
+    Some(out)
+}
+
+/// Row 3: a ledge hung from the gully's roof lets bodies that fit pass and holds one 25 mm too tall.
+#[test]
+fn a_hung_ledge_in_a_gully_passes_only_bodies_that_fit() {
+    let met = 1.1875;
+    let mut asked = 0;
+    for form in FORMS {
+        let mut ground = under(|x, z| {
+            let [x, z] = unturned([x, z], form);
+            2.5 - x - z + 2.0 * (x - z).abs()
+        });
+        for x in -8..16 {
+            for z in -8..16 {
+                for y in 4..8 {
+                    block(&mut ground, [x, z], y, form);
+                }
+                if x >= 3 && z >= 3 {
+                    block(&mut ground, [x, z], 3, form);
+                }
+            }
+        }
+        for (height, passes) in [(1.35, true), (1.37, true), (1.40, false)] {
+            let habitus = MorkHabitus { radius: 0.3125, height, ..player() };
+            let mut world = World::new(&ground, habitus, 10);
+            let fast = 10.0 * 1.125 - habitus.gravity / 10.0;
+            let start = ActorState {
+                position: position(feet([1.125, 1.125], 0.25, form)),
+                velocity: [0.0, -fast, 0.0],
+                ..ActorState::default()
+            };
+            if overlaps(&mut world.cells, &habitus, &start.position, &ground) {
+                continue;
+            }
+            asked += 1;
+            let states = world.run(start, MoveInput::neutral(), 1.0);
+            let on = |state: &ActorState| {
+                let [x, _, z] = metres(state);
+                let [x, z] = unturned([f64::from(x), f64::from(z)], form);
+                x.midpoint(z)
+            };
+            let first = on(&states[0]);
+            let end = states.last().expect("ticks");
+            let case = format!("form {form}, height {height}");
+            if passes {
+                assert!(on(end) > met + 0.5, "{case}: held at {}, end {end:?}", on(end));
+            } else {
+                assert!(states.iter().all(|s| on(s) <= met + 1e-3), "{case}: passed to {}", on(end));
+                assert!(first > met - 0.02, "{case}: held short of ledge at {first}");
+                assert!(end.grounded || metres(end)[1] < metres(&states[0])[1], "{case}: hangs at {end:?}");
+            }
+        }
+    }
+    assert!(asked >= 12, "{asked}");
+}
+
+/// Row 4: a higher face that leans like the one slid along still narrows the gap under a roof.
+#[test]
+fn a_higher_face_that_leans_alike_still_stops_a_tall_body() {
+    let cases = [
+        (0.0, true, 1.444, true),
+        (0.0, true, 1.600, true),
+        (0.0, true, 1.675, true),
+        (0.0, true, 1.695, true),
+        (0.0, true, 1.725, false),
+        (0.25, false, 1.800, true),
+        (0.25, true, 1.444, true),
+        (0.25, true, 1.464, true),
+        (0.25, true, 1.494, false),
+        (0.25, true, 1.675, false),
+    ];
+    for (more, roofed, height, passes) in cases {
+        let mut ground = ground_of([-1, -3, -1], [1, 3, 1], |[x, y, z]| {
+            2.0 * x.abs() - 2.0 * z + if x >= 0.0 { 2.0 * more * (z / 4.0).clamp(0.0, 1.0) } else { 0.0 } - y
+        });
+        if roofed {
+            for k in -15..15 {
+                for x in -6..6 {
+                    for y in 0..6 {
+                        ground.set_mark([x, -2 * k + 7 + y, k], Some(Mark::Whole));
+                    }
+                }
+            }
+        }
+        for hz in [10, 30] {
+            let habitus = MorkHabitus { radius: 0.3, height, ..player() };
+            let mut world = World::new(&ground, habitus, hz);
+            let z = -5.0 + 0.15;
+            let mut state = ActorState { position: position([0.0, 1.2 - 2.0 * z + 0.02, z]), ..ActorState::default() };
+            assert!(!overlaps(&mut world.cells, &habitus, &state.position, &ground), "clear at start");
+            for _ in 0..2 * hz {
+                state = world.step(&state, MoveInput::neutral());
+                if metres(&state)[2] > 5.0 {
+                    break;
+                }
+            }
+            let end_z = metres(&state)[2];
+            let case = format!("more {more}, roof {roofed}, height {height}, {hz} Hz");
+            if passes {
+                assert!(!state.grounded && end_z > 2.5, "{case}: stopped at z {end_z} grounded {}", state.grounded);
+            } else {
+                assert!(state.grounded && end_z < 2.25, "{case}: passed to z {end_z} grounded {}", state.grounded);
+            }
+        }
+    }
+}
+
+/// Row 5: a 1 m fall at once and in eight parts agree within 4 mm on planes, creases and off a slope's end.
+#[test]
+fn made_falls_in_parts_agree_within_four_millimetres() {
+    let plane = under(|x, _| 6.0 - 2.0 * x);
+    let crease = under(|x, z| 6.0 + 2.0 * (x - 2.0).abs() - 2.0 * z);
+    let end = under(|x, _| if x <= 2.0 { 6.0 - 2.0 * x } else { -4.0 });
+    let mut worst = 0.0_f64;
+    for (name, ground) in [("plane", &plane), ("crease", &crease), ("end", &end)] {
+        for at in 0..8 {
+            let start = [METRE + at * METRE / 9 + 7, 7 * METRE, METRE / 2 + at * 1013];
+            let mut cells = Cells::new(LIMIT);
+            let body = BodyBox::new(0.3, 1.8).at(start);
+            let mut bounds = body;
+            bounds.low[1] -= 5 * METRE;
+            cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("few");
+            let fell = cells.sweep(&body, Axis::Y, -5 * METRE);
+            let body = body.moved(Axis::Y, fell.moved);
+            let whole = walker_fall(ground, body, &[METRE], 2 * METRE, METRE);
+            let parts = walker_fall(ground, body, &[METRE / 8; 8], 2 * METRE, METRE);
+            let apart = (0..3).map(|i| f64::from(whole[i] - parts[i]).powi(2)).sum::<f64>().sqrt() / f64::from(METRE);
+            worst = worst.max(apart);
+            assert!(apart <= 0.004, "{name} {at}: {apart:.4} m apart ({whole:?} vs {parts:?})");
+        }
+    }
+    println!("made falls in parts: worst {worst:.4} m");
+}
+
+/// Row 6: 3,200 random 1 m falls on rough ground, at once vs in eight parts, agree within 1 cm at least 2,400 times.
+#[test]
+fn rough_falls_in_parts_mostly_agree_within_a_centimetre() {
+    let mut r = Rng(seed(4004));
+    let (mut total, mut within) = (0, 0);
+    for _ in 0..400 * scale() {
+        let salt = r.next();
+        let ground = ground_of([-1, -1, -1], [2, 2, 2], move |[x, y, z]| {
+            let mut own = Rng(salt ^ ((x as i64 as u64) << 32 ^ (z as i64 as u64 & 0xffff_ffff)) | 1);
+            own.next();
+            4.0 + f64::from(own.to(80)) / 8.0 - y
+        });
+        for _ in 0..8 {
+            let box_ = BodyBox::new(0.3, 1.8);
+            let mut cells = Cells::new(LIMIT);
+            let at = [r.to(6 * METRE) + METRE, 9 * METRE, r.to(6 * METRE) + METRE];
+            let body = box_.at(at);
+            let mut bounds = body;
+            bounds.low[1] -= 9 * METRE;
+            cells.gather(&ground, ChunkPos::new(0, 0, 0), &bounds).expect("few");
+            let fell = cells.sweep(&body, Axis::Y, -9 * METRE);
+            let body = body.moved(Axis::Y, fell.moved);
+            let whole = walker_fall(&ground, body, &[METRE], 2 * METRE, METRE);
+            let parts = walker_fall(&ground, body, &[METRE / 8; 8], 2 * METRE, METRE);
+            let apart = (0..3).map(|i| f64::from(whole[i] - parts[i]).powi(2)).sum::<f64>().sqrt() / f64::from(METRE);
+            total += 1;
+            within += i32::from(apart <= 0.01);
+        }
+    }
+    println!("rough falls in parts: {within} of {total} within 1 cm");
+    assert!(within >= 2_400 * scale(), "only {within} of {total} within 1 cm");
+}
+
+/// Row 7: a 3 m fall off a slope's end onto a second slope with a block on it gets past the block and over 2 m down.
+#[test]
+fn a_fall_off_a_slope_onto_a_second_slope_and_block_falls_on() {
+    let mut ground = under(|x, _| {
+        if x <= 2.0 {
+            6.0 - 2.0 * x
+        } else if x < 6.0 {
+            1.0 - 2.0 * (x - 2.0)
+        } else {
+            -8.0
+        }
+    });
+    for y in -6..4 {
+        for z in 0..2 {
+            ground.set_mark([4, y, z], Some(Mark::Whole));
+        }
+    }
+    let mut least_drop = f64::INFINITY;
+    for at in [0.2_f32, 0.5, 0.9, 1.3] {
+        let body = BodyBox::new(0.3, 1.8).at([
+            (0.7 * METRE as f32) as i32,
+            (3.2 * METRE as f32) as i32,
+            (at * METRE as f32) as i32,
+        ]);
+        let end = walker_fall(&ground, body, &[3 * METRE], 4 * METRE, 2 * METRE);
+        let dropped = f64::from(body.low[1] - end[1]) / f64::from(METRE);
+        least_drop = least_drop.min(dropped);
+        assert!(dropped > 2.0, "at {at}: dropped only {dropped:.3} m (end {end:?})");
+    }
+    println!("slope end + block: least drop {least_drop:.3} m");
+}
+
+/// Row 9: in an open slot, 54.7 degrees slides without ever standing, and 49 degrees always stands.
+#[test]
+fn an_open_slot_parts_steep_from_gentle_up_to_near_vertical_sides() {
+    let mut least = i32::MAX;
+    for s in [80.0, 200.0, 600.0, 900.0, 1000.0] {
+        let (steep, tall) = slot(s, 1.0, false);
+        let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, height: tall as f32, ..player() };
+        let from = [-0.9375_f32, 2.0 * 0.9375, -0.9375];
+        let t = alone(&steep, &habitus, from, 30, 40).expect("clear");
+        assert_eq!(t.grounded, 0, "54.7 slot s {s}: grounded {} of 40", t.grounded);
+        assert!(t.least > 9_000, "54.7 slot s {s}: least drop {} units", t.least);
+        least = least.min(t.least);
+
+        let (gentle, tall) = slot(s, 0.8125, false);
+        let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, height: tall as f32, ..player() };
+        let from = [-0.9375_f32, 2.0 * 0.8125 * 0.9375, -0.9375];
+        let t = alone(&gentle, &habitus, from, 30, 40).expect("clear");
+        assert_eq!(t.grounded, 40, "49.0 slot s {s}: grounded {} of 40", t.grounded);
+    }
+    println!("open 54.7 slot: least drop {least} units");
+}
+
+/// Row 10: the least piece keeps a body descending under a roof even when scaling leaves no unit down.
+#[test]
+fn the_least_piece_keeps_a_roofed_steep_slot_falling() {
+    let mut least = i32::MAX;
+    for s in [900.0, 1000.0] {
+        for spare in [66, 1024] {
+            let (ground, tall) = slot(s, 1.0, true);
+            let height = (tall - f64::from(spare) / f64::from(METRE)) as f32;
+            let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, height, ..player() };
+            let from = [-0.9375_f32, 2.0 * 0.9375, -0.9375];
+            let t = alone(&ground, &habitus, from, 30, 40).expect("clear");
+            assert_eq!(t.grounded, 0, "s {s}, spare {spare}: grounded {} of 40", t.grounded);
+            assert!(t.least >= 75, "s {s}, spare {spare}: least drop {} units", t.least);
+            least = least.min(t.least);
+        }
+    }
+    println!("least piece roofed slot: least drop {least} units");
+}
+
+/// Row 11: at the fine grain the feet rise first, so a body under a touching roof still slides down a steep slot.
+#[test]
+fn the_feet_first_at_fine_grain_keeps_a_roofed_slot_falling() {
+    let mut least = i32::MAX;
+    for s in [2.0, 80.0, 600.0] {
+        for spare in [0, 66] {
+            let (ground, tall) = slot(s, 1.0, true);
+            let height = (tall - f64::from(spare) / f64::from(METRE)) as f32;
+            let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, height, ..player() };
+            let from = [-0.9375_f32, 2.0 * 0.9375, -0.9375];
+            let t = alone(&ground, &habitus, from, 30, 40).expect("clear");
+            assert_eq!(t.grounded, 0, "s {s}, spare {spare}: grounded {} of 40", t.grounded);
+            assert_eq!(t.hung, 0, "s {s}, spare {spare}: hung {} of 40", t.hung);
+            assert!(t.least > 0, "s {s}, spare {spare}: least drop {} units", t.least);
+            least = least.min(t.least);
+        }
+    }
+    println!("feet first roofed slot: least drop {least} units");
+}
+
+/// Row 12: when not even one unit lower fits under a touching roof step, the body stands rather than hanging.
+#[test]
+fn not_one_unit_lower_bears_under_a_roof_step() {
+    for past in [1, 40, 200] {
+        let (ground, tall) = slot(2000.0, 1.0, true);
+        let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, height: tall as f32, ..player() };
+        let at = -0.5 - SLOT_RADIUS + f64::from(past) / f64::from(METRE);
+        let from = [at as f32, (-2.0 * at) as f32, at as f32];
+        let t = alone(&ground, &habitus, from, 30, 40).expect("clear");
+        assert_eq!(t.grounded, 40, "past {past}: grounded {} of 40, hung {}", t.grounded, t.hung);
+    }
+}
+
+/// Row 14: on edges of the strewn rough patch where the question runs out of pieces along a gentle way, the body stands.
+#[test]
+fn an_exhausted_question_whose_way_is_gentle_still_bears() {
+    let ground = ROUGH.store(true);
+    let reach = Reach::of(&player(), 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+    for (chunk, offset, velocity, yaw) in [
+        ([3, -1, 24], [0.300_000_2, 3.740_001_7, 6.921_587], [0.0, -8.800_001, -3.490_165_5], 41_093),
+        ([4, -1, 25], [6.198_906, 7.227_746, 6.231_839], [0.185_473_25, 0.0, 4.996_558_7], 387),
+        ([2, -1, 24], [4.532_153, 2.387_679, 4.884_163], [-1.6, -6.400_001, -3.166_404_7], 41_999),
+    ] {
+        let state = ActorState {
+            position: MorkPosition { chunk, offset },
+            velocity,
+            grounded: velocity[1] == 0.0,
+            yaw,
+            ..ActorState::default()
+        };
+        let next =
+            step(&mut cells, &reach, &state, MoveInput { forward: 127, yaw, ..MoveInput::neutral() }, &ground, &mut ());
+        assert!(next.grounded, "edge {chunk:?}: not grounded ({next:?})");
+    }
+}
+
+/// Row 15: small bodies on diagonal creases under a descending roof never invert a swept box or draw feet past 1,024.
+#[test]
+fn small_bodies_on_roofed_creases_never_invert_or_overlift_feet() {
+    let (mut runs, mut short) = (0, 0);
+    // At suite scale run a compact grid covering shallow to near-vertical slots; scaled runs sweep the full set.
+    let slopes: &[f64] =
+        if scale() > 1 { &[2.0, 3.0, 5.0, 10.0, 20.0, 60.0, 200.0, 1200.0] } else { &[2.0, 10.0, 200.0] };
+    let steps = if scale() > 1 { 12 } else { 3 };
+    for &s in slopes {
+        for c in [1.0, 2.0] {
+            if c >= s {
+                continue;
+            }
+            for room in [0.12_f64, 0.17, 0.27] {
+                for (spare, roofed) in [(0.02, false), (0.02, true), (0.012, true), (0.005, true)] {
+                    let r = (1.0 - 2.0 * room) / 4.0 / c;
+                    let ground = slot_of(s, c, r, roofed.then_some(1.0));
+                    let height = (room - spare) as f32;
+                    let habitus = MorkHabitus { radius: r as f32, height, ..player() };
+                    for hz in [10, 30] {
+                        for n in 0..steps {
+                            let at = -1.1 + f64::from(n * (12 / steps)) * 0.1137;
+                            let from = [at as f32, (-2.0 * c * at + 0.004) as f32, at as f32];
+                            let Some(t) = alone(&ground, &habitus, from, hz, 15) else { continue };
+                            runs += 1;
+                            assert_eq!(
+                                t.inverted, 0,
+                                "inverted box: s {s} c {c} height {height} spare {spare} roof {roofed} {hz} Hz at {at}"
+                            );
+                            assert!(
+                                t.short <= 1_024,
+                                "feet up {} > 1024: s {s} c {c} height {height} spare {spare} roof {roofed} {hz} Hz at {at}",
+                                t.short
+                            );
+                            short = short.max(t.short);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("small bodies: {runs} runs, feet up at most {short} units");
+    assert!(runs >= 300, "{runs}");
+}
+
+/// Row 16: the question ends once it has sunk past the limit, keeping a pressed tick on rough ground cheap.
+#[test]
+fn a_question_that_has_sunk_too_far_ends_promptly() {
+    let ground = ROUGH.store(false);
+    let pressed = ActorState {
+        position: MorkPosition { chunk: [3, -2, 25], offset: [7.359_161_4, 7.004_661_6, 0.729_785_9] },
+        velocity: [-4.665_137, 0.0, 1.799_027_9],
+        grounded: true,
+        yaw: 52_991,
+        ..ActorState::default()
+    };
+    let mut cells = Cells::new(LIMIT);
+    let mut watch = Tally::default();
+    let input = MoveInput { forward: 127, yaw: pressed.yaw, ..MoveInput::neutral() };
+    let _ = step(&mut cells, &Reach::of(&player(), 30, LIMIT), &pressed, input, &ground, &mut watch);
+    println!("pressed rough patch: asking {} sweeps", watch.asks);
+    assert!(watch.asks <= 32, "asking took {} sweeps (> 32)", watch.asks);
+}
+
+/// Rows 17 and 19: in an 89.96-degree slot, the question ends after 8 pieces and the fall ends at the cap.
+#[test]
+fn an_89_96_degree_slot_bounds_its_question_and_its_fall() {
+    let (ground, _) = slot(1000.0, 1.0, false);
+    let habitus = MorkHabitus { radius: SLOT_RADIUS as f32, ..player() };
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+    let mut state = ActorState { position: position([-0.9375, 2.0 * 0.9375, -0.9375]), ..ActorState::default() };
+    let (mut asks, mut falls) = (0, 0);
+    for _ in 0..20 {
+        let mut watch = Tally::default();
+        state = step(&mut cells, &reach, &state, MoveInput::neutral(), &ground, &mut watch);
+        asks = asks.max(watch.asks);
+        falls = falls.max(watch.falls);
+    }
+    println!("slot 89.96: most asking {asks}, most falling {falls}");
+    assert!(asks <= 120, "asking took {asks} sweeps (> 120)");
+    assert!(falls <= 900, "falling took {falls} sweeps (> 900)");
+}
+
+/// Row 18: a fall onto a level edge of the strewn patch ends after 8 pieces that get nowhere, even without a cap.
+#[test]
+fn a_fall_onto_a_level_edge_ends_without_the_cap() {
+    let ground = ROUGH.store(true);
+    let reach = Reach::of(&player(), 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+    cells.set_cap(u32::MAX);
+    let mut state = ActorState {
+        position: MorkPosition { chunk: [4, -1, 25], offset: [2.013_729, 6.237_319, 3.199_999_8] },
+        velocity: [-1.791_422_1, -3.200_000_3, 0.0],
+        yaw: 61_714,
+        ..ActorState::default()
+    };
+    let mut most = 0;
+    for _ in 0..12 {
+        let mut watch = Tally::default();
+        state = step(
+            &mut cells,
+            &reach,
+            &state,
+            MoveInput { forward: 127, yaw: 61_714, ..MoveInput::neutral() },
+            &ground,
+            &mut watch,
+        );
+        most = most.max(watch.falls);
+    }
+    println!("strewn edge uncapped: most falling {most} sweeps");
+    assert!(most <= 70, "falling took {most} sweeps (> 70)");
+}
+
+/// Row 8: bodies left alone under low roofs on the salts from seeds 71 and 73 either stand or sink every tick.
+#[test]
+fn low_roof_salts_of_seeds_71_and_73_come_to_stand() {
+    // Reconstruct the exact RNG state right before the two salts from seeds 71 and 73.
+    let mut found = 0;
+    for (seed_val, target_salt) in [(71_u64, 43_991_598_109_912_u64), (73_u64, 40_754_310_238_348_u64)] {
+        let mut r = Rng(seed_val);
+        let mut state_before = None;
+        for _ in 0..3_000_000 {
+            let before = r.0;
+            if r.next() == target_salt {
+                state_before = Some(before);
+                break;
+            }
+        }
+        let before = state_before.expect("target salt in seed stream");
+        let mut r = Rng(before);
+        let salt = r.next();
+        assert_eq!(salt, target_salt);
+        let at = |x: f64, z: f64, k: u64| {
+            let n = salt ^ (k << 56) ^ ((x as i64 as u64) << 20) ^ (z as i64 as u64);
+            (n.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 54) as f64 / 1024.0
+        };
+        let mut ground = ground_of([-2; 3], [2; 3], |[x, y, z]| {
+            let floor = 3.0 * at(x, z, 1) - 1.5;
+            (floor - y).max(y - (floor + 4.0 + 4.0 * at(x, z, 2)))
+        });
+        for _ in 0..120 {
+            let [x, y, z] = [r.to(24), r.to(4), r.to(24)];
+            ground.set_mark([x - 12, y + 3, z - 12], Some(Mark::Whole));
+        }
+        for habitus in [player(), super::walk_tests::kind("zombie_1")] {
+            let mut world = World::new(&ground, habitus, 30);
+            for _ in 0..12 {
+                let from = [r.to(100) as f32 / 10.0 - 5.0, 0.8, r.to(100) as f32 / 10.0 - 5.0];
+                let mut state = ActorState { position: position(from), ..ActorState::default() };
+                if overlaps(&mut world.cells, &habitus, &state.position, &ground) {
+                    continue;
+                }
+                state = *world.run(state, MoveInput::neutral(), 1.0).last().expect("ticks");
+                for _ in 0..4 {
+                    let yaw = r.to(65_536) as u16;
+                    state = *world.run(state, super::walk_tests::ahead(yaw), 0.5).last().expect("ticks");
+                }
+                let mut prev = state;
+                for tick in 0..60 {
+                    let next = world.step(&prev, MoveInput::neutral());
+                    let sank = -(prev.position.to(&next.position)[1] * METRE as f32).round() as i32;
+                    let fall_tick = prev.velocity[1] <= 0.0
+                        && -(crate::movement::walking(&habitus, 1.0 / 30.0, &prev, MoveInput::neutral())[1] / 30.0
+                            * METRE as f32) as i32
+                            >= PROBE;
+                    if fall_tick {
+                        assert!(
+                            next.grounded || sank > 0,
+                            "seed {seed_val} salt {salt} tick {tick}: neither borne nor lower ({prev:?} -> {next:?})"
+                        );
+                    }
+                    prev = next;
+                }
+                assert!(prev.grounded, "seed {seed_val} salt {salt}: hangs at {prev:?}");
+                found += 1;
+            }
+        }
+    }
+    assert!(found >= 2, "{found}");
+}
