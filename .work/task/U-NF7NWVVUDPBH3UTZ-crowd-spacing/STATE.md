@@ -28,7 +28,9 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this, so the owner's question on it waits for this change.
 
 ## Next
-The fix round is done (10885dc45, pushed) and the reviewer looks at those fixes only (shelf, briefs/crowd-spacing-fixes-review.md). The walking half holds at three starts of five, so whether it is good enough is the owner's to say: they play the crowd since 2026-12-25 (:7792), with the figures beside it. If it is too close for them, a stronger push is next (weight 6 or 8, see Evidence), which changes how a zombie moves and so is theirs to look at too. It merges after the straight walk.
+The one fix round is spent, and the verification (shelf, briefs/crowd-spacing-fixes-review-result.md) leaves a medium open in the walking course: a hunter that stalls outside the crowd counts as arrived once the player walks up to it. So the work is split. The rule lands with the standing course alone. The walking course waits on the branch task/crowd-walking (10885dc45), and becomes a piece of its own, with its own review, once the owner has judged the walking crowd: it must see arrival at a place the player's walk does not bring nearer, and hold at every start it claims. This unit stays open until then.
+
+A throwaway count of the hunters that stay far from the walking player's leg settles whether the walking figures below stand. They say the walking half holds at three starts of five, so whether it is good enough is the owner's to say: they play the crowd since 2026-12-25 (:7792), with the figures beside it. If it is too close for them, a stronger push is next (weight 6 or 8, see Evidence), which changes how a zombie moves and so is theirs to look at too. It merges after the straight walk.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
