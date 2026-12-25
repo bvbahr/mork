@@ -23,6 +23,9 @@ mod climb_tests;
 mod depth;
 #[cfg(test)]
 mod fall_tests;
+mod flight;
+#[cfg(test)]
+mod flight_tests;
 #[cfg(test)]
 mod pairs;
 #[cfg(any(test, feature = "test-hooks"))]

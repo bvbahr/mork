@@ -3,6 +3,7 @@
 //! move is a sweep, so the body never overlaps the ground. Walking only: ladders and flight are not here.
 
 use super::climb::{self, RunTops};
+use super::flight;
 use super::reach::{PART, PROBE, Reach, Tick, units};
 use super::slide::{Faces, Normal};
 use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, REPLAY_SWEEPS, Sweep, VOXEL};
@@ -32,7 +33,7 @@ const EXHAUSTED_SLACK: i32 = 16;
 /// A piece that spends at least one of this many of itself grows the grain; any other got nowhere.
 const GAIN_SHARE: i64 = 8;
 #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of voxels")]
-const CHUNK: i32 = EDGE as i32 * VOXEL;
+pub(super) const CHUNK: i32 = EDGE as i32 * VOXEL;
 
 /// Told of what a step does, for tests and counts. Places are in units from the low corner of the chunk the body
 /// began the step in.
@@ -1442,14 +1443,20 @@ pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPositio
     !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
 }
 
-/// Walks one tick with ladder run tops bearing downward sweeps. Does not reset `cells.sweeps`.
-fn step_walk_actor(
+/// Steps one non-climbing tick (fly-through, flight, or walk with ladder tops). Does not reset `cells.sweeps`.
+fn step_motion_actor(
     cells: &mut Cells,
     reach: &Reach,
     state: &ActorState,
     input: MoveInput,
     ground: &(impl Ground + Ladders),
 ) -> ActorState {
+    if let Some(part) = reach.habitus.fly_through().filter(|_| state.mode == MorkMovementMode::FlyThrough) {
+        return flight::fly_through(reach, part, state, input);
+    }
+    if let Some(part) = reach.habitus.flight().filter(|_| state.mode == MorkMovementMode::Fly) {
+        return flight::fly(cells, reach, part, state, input, ground);
+    }
     let aim = Aim::of(reach, state, input);
     if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
         return stays(state, input);
@@ -1478,7 +1485,7 @@ pub fn step_actor(
             climb::Outcome::Released(next) => current = next,
         }
     }
-    step_walk_actor(cells, reach, &current, input, ground)
+    step_motion_actor(cells, reach, &current, input, ground)
 }
 
 /// Replays `inputs` from `state` through [`step_actor`] under `REPLAY_SWEEPS` total sweeps, a look counted as one.
@@ -1540,11 +1547,11 @@ pub fn step_jumping_actor(
         }
     }
     if input.jump || !may_jump(reach, &current, input) {
-        return step_walk_actor(cells, reach, &current, input, ground);
+        return step_motion_actor(cells, reach, &current, input, ground);
     }
     let aim = Aim::of(reach, &current, input);
     if aim.way == [0; 2] {
-        return step_walk_actor(cells, reach, &current, input, ground);
+        return step_motion_actor(cells, reach, &current, input, ground);
     }
     if !gather(cells, ground, current.position.chunk, reach.bounds(&aim.body, aim.tick(true, reach.apex))) {
         return stays(&current, input);
