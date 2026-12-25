@@ -49,10 +49,30 @@ fn walls() -> Option<&'static Walls> {
     *WALLS
 }
 
+/// `MORK_LOOK_ROOF_OFFSET=1`: shifts the farmhouse's roof and gables up by 1 voxel (0.5 m) so that
+/// every roof course falls half a metre off the 1 m coarse cells (trial step 3).
+#[allow(clippy::disallowed_methods, reason = "the look study's trial switch, on a branch that is never merged")]
+fn roof_offset() -> bool {
+    static OFFSET: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_ROOF_OFFSET").is_some_and(|v| v != "0"));
+    *OFFSET
+}
+
+/// The farmhouse origin in world voxels (`[51, -8.5, 159] m`).
+const FARMHOUSE_BASE: [i32; 3] = [102, -17, 318];
+
 /// The building's block at `v`, or `None` where it leaves the terrain alone or the content has no such block.
 pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId> {
     let walls = walls()?;
-    let [x, y, z] = [v.x - walls.low[0], v.y - walls.low[1], v.z - walls.low[2]];
+    let mut vy = v.y;
+    if roof_offset()
+        && (std::ptr::eq(walls, &cells::FARMHOUSE_STEPS) || std::ptr::eq(walls, &cells::FARMHOUSE_SLANTS))
+        && v.x < FARMHOUSE_BASE[0] + 8
+        && vy >= FARMHOUSE_BASE[1] + 8
+    {
+        vy -= 1;
+    }
+    let [x, y, z] = [v.x - walls.low[0], vy - walls.low[1], v.z - walls.low[2]];
     let [width, height, depth] = walls.size;
     if !(0..width).contains(&x) || !(0..height).contains(&y) || !(0..depth).contains(&z) {
         return None;
@@ -71,5 +91,10 @@ pub(crate) fn top(x: i32, z: i32) -> Option<i32> {
     let walls = walls()?;
     let [width, height, depth] = walls.size;
     let over = (walls.low[0]..walls.low[0] + width).contains(&x) && (walls.low[2]..walls.low[2] + depth).contains(&z);
-    over.then_some(walls.low[1] + height - 1)
+    let extra = i32::from(
+        roof_offset()
+            && (std::ptr::eq(walls, &cells::FARMHOUSE_STEPS) || std::ptr::eq(walls, &cells::FARMHOUSE_SLANTS))
+            && x < FARMHOUSE_BASE[0] + 8,
+    );
+    over.then_some(walls.low[1] + height - 1 + extra)
 }

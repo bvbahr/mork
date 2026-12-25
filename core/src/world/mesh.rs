@@ -503,7 +503,7 @@ impl Mesher {
             own => CENTRE + (own - 1) * grid.edge..CENTRE + own * grid.edge,
         };
         for (y, z, x) in (0..around).flat_map(|y| (0..around).flat_map(move |z| (0..around).map(move |x| (y, z, x)))) {
-            self.cells.push(Cell::of(volume, [span(x), span(y), span(z)]));
+            self.cells.push(Cell::of(volume, &[span(x), span(y), span(z)], level == 1));
         }
         for (axis, ua, va) in AXES {
             for positive in [false, true] {
@@ -511,6 +511,9 @@ impl Mesher {
                     self.coarse_slice(volume, grid, (axis, ua, va), positive, layer, out);
                 }
             }
+        }
+        if level == 1 {
+            self.coarse_slants(grid, out);
         }
         if !self.plain {
             finish::tones(volume, out);
@@ -542,10 +545,32 @@ impl Mesher {
                 let own_at = c[0] + around * (c[2] + around * c[1]);
                 let front_at = own_at.wrapping_add_signed(normal);
                 let (own, front) = (self.cells[own_at], self.cells[front_at]);
-                let hidden = if front_is_outside { front.hides(own.block) } else { front.block != AIR };
-                if own.block == AIR || hidden {
+                if own.block == AIR {
                     continue;
                 }
+                let front_cover = coarse_cover(front, face ^ 1, front_is_outside, own.block);
+                let slant = if let Some(facing) = own.slant {
+                    match coarse_cover(own, face, false, own.block) {
+                        Cover::Empty => continue,
+                        Cover::Full => {
+                            if front_cover == Cover::Full {
+                                continue;
+                            }
+                            0
+                        }
+                        Cover::Half(f) => {
+                            if front_cover == Cover::Full || front_cover == Cover::Half(f) {
+                                continue;
+                            }
+                            if facing.direction().1 { 5 } else { 6 }
+                        }
+                    }
+                } else {
+                    if front_cover == Cover::Full {
+                        continue;
+                    }
+                    0
+                };
                 let mut lit = front.light;
                 if !own.full && brighter(own.light, lit) != lit {
                     let cell = [c[0] - 1, c[1] - 1, c[2] - 1];
@@ -562,9 +587,77 @@ impl Mesher {
                         seen.into_iter().filter(|(_, open)| *open).fold(lit, |light, (q, _)| brighter(light, q.light));
                     Corner { light, ao }
                 };
-                let corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
+                let mut corners = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(corner);
+                if slant == 6 {
+                    corners[2] = corners[if axis == 0 { 3 } else { 1 }];
+                }
                 let origin = grid.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                out.push(Quad::new(grid, origin, face, (grid.edge, grid.edge), own.block, corners));
+                let quad = Quad::new(grid, origin, face, (grid.edge, grid.edge), own.block, corners);
+                out.push(if slant != 0 { quad.with_slant(slant) } else { quad });
+            }
+        }
+    }
+
+    /// Emits diagonal 1 m slope quads for every `level == 1` cell whose eight voxels form an exact
+    /// 1 m slope (`Cell::slant`).
+    fn coarse_slants(&self, grid: Grid, out: &mut Vec<Quad>) {
+        let around = grid.cells + 2;
+        let step = [1, around * around, around].map(usize::cast_signed);
+        for cy in 0..grid.cells {
+            for cz in 0..grid.cells {
+                for cx in 0..grid.cells {
+                    let own_at = (cx + 1) + around * ((cz + 1) + around * (cy + 1));
+                    let own = self.cells[own_at];
+                    let Some(facing) = own.slant else {
+                        continue;
+                    };
+                    let (f_axis, f_pos) = facing.direction();
+                    let front_step = if f_pos { -step[f_axis] } else { step[f_axis] };
+                    let side_axis = if f_axis == 2 { 0 } else { 2 };
+                    let above_at = own_at.wrapping_add_signed(step[1]);
+                    let front_at = own_at.wrapping_add_signed(front_step);
+                    let diag_at = above_at.wrapping_add_signed(front_step);
+                    let slant_code = 1 + facing.index();
+                    let corners = [(-1isize, -1isize), (1, -1), (1, 1), (-1, 1)].map(|(cu, cv)| {
+                        let (high, side_dir) = match slant_code {
+                            1 => (cu > 0, cv),
+                            2 => (cv > 0, cu),
+                            3 => (cu < 0, cv),
+                            _ => (cv < 0, cu),
+                        };
+                        let (base_at, other_at) = if high { (above_at, front_at) } else { (front_at, above_at) };
+                        let base = self.cells[base_at];
+                        let other = self.cells[other_at];
+                        let side = self.cells[base_at.wrapping_add_signed(side_dir * step[side_axis])];
+                        let base_solid = base.block != AIR;
+                        let side_solid = side.block != AIR;
+                        let mut light = brighter(
+                            own.light,
+                            if !base_solid {
+                                base.light
+                            } else if other.block == AIR {
+                                other.light
+                            } else {
+                                self.cells[diag_at].light
+                            },
+                        );
+                        if !side_solid {
+                            light = brighter(light, side.light);
+                        }
+                        let ao = if base_solid {
+                            u8::from(!side_solid)
+                        } else if side_solid {
+                            2
+                        } else {
+                            3
+                        };
+                        Corner { light, ao }
+                    });
+                    let origin = [cx * grid.edge, cy * grid.edge, cz * grid.edge];
+                    out.push(
+                        Quad::new(grid, origin, 3, (grid.edge, grid.edge), own.block, corners).with_slant(slant_code),
+                    );
+                }
             }
         }
     }
@@ -632,7 +725,29 @@ impl Grid {
     }
 }
 
-/// A cell of a coarse mesh: a cube of voxels drawn as one block.
+/// How much of its face `face` a coarse cell covers against the neighbour cell on that side.
+fn coarse_cover(cell: Cell, face: usize, outside: bool, own_block: MorkBlockId) -> Cover {
+    if cell.block == AIR {
+        return Cover::Empty;
+    }
+    if let Some(facing) = cell.slant {
+        let (f_axis, f_pos) = facing.direction();
+        let back_face = 2 * f_axis + usize::from(f_pos);
+        if face == 2 || face == back_face {
+            Cover::Full
+        } else if face / 2 != 1 && face / 2 != f_axis {
+            Cover::Half(facing)
+        } else {
+            Cover::Empty
+        }
+    } else if !outside || cell.hides(own_block) {
+        Cover::Full
+    } else {
+        Cover::Empty
+    }
+}
+
+/// A cell of a coarse mesh: a cube of voxels drawn as one block, or at `level == 1` an exact 1 m slope.
 #[derive(Clone, Copy)]
 struct Cell {
     /// The block the cell is drawn as: its topmost opaque one, which is what is seen of far ground
@@ -645,21 +760,71 @@ struct Cell {
     full: bool,
     /// The brightest light among the voxels of the cell that light passes.
     light: u8,
+    /// When `level == 1` and the cell's voxels form an exact 1 m slope, its facing.
+    slant: Option<Facing>,
 }
 
 impl Cell {
+    /// Checks whether a `level == 1` cell (2×2×2, or a 1×2×2 / 2×2×1 chunk-border slice along a
+    /// slope's ridge axis) forms an exact 1 m slope: for every ridge slice, lower-back is an opaque
+    /// cube, lower-front and upper-back are matching slants of the same facing and kind, and
+    /// upper-front is air.
+    fn detect_slope(volume: &LightVolume, [xs, ys, zs]: &[Range<usize>; 3]) -> Option<(Facing, MorkBlockId)> {
+        if ys.len() != 2 {
+            return None;
+        }
+        let y0 = ys.start;
+        for shape in super::block::MORK_SHAPE_SLANT_FIRST..=super::block::MORK_SHAPE_SLANT_LAST {
+            let facing = Facing::of_slant_shape(shape)?;
+            let (f_axis, f_pos) = facing.direction();
+            let (slope_span, side_span) = if f_axis == 2 { (zs, xs) } else { (xs, zs) };
+            if slope_span.len() != 2 || side_span.is_empty() {
+                continue;
+            }
+            let (back, front) =
+                if f_pos { (slope_span.start + 1, slope_span.start) } else { (slope_span.start, slope_span.start + 1) };
+            let mut slant_block = None;
+            let mut ok = true;
+            for s in side_span.clone() {
+                let at = |y: usize, f: usize| {
+                    let (x, z) = if f_axis == 2 { (s, f) } else { (f, s) };
+                    volume_index(x, y, z)
+                };
+                let lb = at(y0, back);
+                let lf = at(y0, front);
+                let ub = at(y0 + 1, back);
+                let uf = at(y0 + 1, front);
+                let lb_cube = volume.opaque(lb) && volume.slant(lb).is_none();
+                let lf_slant = volume.slant(lf) == Some(facing);
+                let ub_slant = volume.slant(ub) == Some(facing);
+                let uf_air = volume.id(uf) == AIR;
+                if !(lb_cube && lf_slant && ub_slant && uf_air) {
+                    ok = false;
+                    break;
+                }
+                let id = volume.id(lf);
+                if volume.id(ub) != id || slant_block.is_some_and(|prev| prev != id) {
+                    ok = false;
+                    break;
+                }
+                slant_block = Some(id);
+            }
+            if ok && let Some(id) = slant_block {
+                return Some((facing, id));
+            }
+        }
+        None
+    }
+
     /// The cell of the volume's voxels within `spans`, along x, y and z.
-    fn of(volume: &LightVolume, [xs, ys, zs]: [Range<usize>; 3]) -> Self {
+    fn of(volume: &LightVolume, spans: &[Range<usize>; 3], allow_slope: bool) -> Self {
+        let [xs, ys, zs] = spans;
         let first = volume.id(volume_index(xs.start, ys.start, zs.start));
-        let mut cell = Self { block: AIR, uniform: true, full: true, light: 0 };
+        let mut cell = Self { block: AIR, uniform: true, full: true, light: 0, slant: None };
         let mut topmost_opaque = None;
         let mut topmost = None;
-        for (y, z, x) in ys.rev().flat_map(|y| {
-            zs.clone().flat_map({
-                let xs = &xs;
-                move |z| xs.clone().map(move |x| (y, z, x))
-            })
-        }) {
+        for (y, z, x) in ys.clone().rev().flat_map(|y| zs.clone().flat_map(move |z| xs.clone().map(move |x| (y, z, x))))
+        {
             let voxel = volume_index(x, y, z);
             let block = if volume.ladder(voxel).is_some() { AIR } else { volume.id(voxel) };
             let opaque = volume.opaque(voxel);
@@ -674,6 +839,10 @@ impl Cell {
             }
         }
         cell.block = topmost_opaque.or(topmost).unwrap_or(AIR);
+        if allow_slope && let Some((facing, slant_block)) = Self::detect_slope(volume, spans) {
+            cell.slant = Some(facing);
+            cell.block = slant_block;
+        }
         cell
     }
 
