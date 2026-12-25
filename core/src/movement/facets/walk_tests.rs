@@ -519,7 +519,7 @@ pub(super) fn touching(
 
 /// The facets of the ground within reach of the box, by how they grow: so many units past its low and its high side
 /// of each axis.
-fn within_sides(
+pub(super) fn within_sides(
     cells: &mut Cells,
     ground: &Store,
     habitus: &MorkHabitus,
@@ -550,7 +550,7 @@ fn within_sides(
 }
 
 /// The facets a body that stands where it was asked to walk toward `yaw` may stand for.
-fn standing_at(
+pub(super) fn standing_at(
     cells: &mut Cells,
     ground: &Store,
     habitus: &MorkHabitus,

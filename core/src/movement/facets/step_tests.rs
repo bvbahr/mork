@@ -10,9 +10,13 @@
 )]
 
 use super::patches::{CALM, Patch, ROUGH, Store};
+use super::reach::PART;
 use super::tests::ground_of;
-use super::walk_tests::{LIMIT, World, ahead, kind, lie, metres, player, position, striding, tan, under};
+use super::walk_tests::{
+    LIMIT, World, ahead, kind, lie, metres, player, position, standing_at, striding, tan, under, within_sides,
+};
 use super::*;
+use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
 use crate::movement::{ActorState, MoveInput};
 use crate::world::ChunkPos;
@@ -475,9 +479,10 @@ fn hanging_blocks_a_and_b_are_held() {
     }
 }
 
-/// Known single-block misses by `(patch, block, (dx, dz))`. None on these gentle patch columns; hanging blocks A and B
-/// are tested explicitly in `hanging_blocks_a_and_b_are_held`.
-const KNOWN_PATCH_MISSES: &[(&str, [i32; 3], (i32, i32))] = &[];
+/// Known single-block misses by `(patch, block, (dx, dz))`: hanging blocks A and B of DESIGN.md section 3 (outside the
+/// 64x64 patches; their strips are tested in `hanging_blocks_a_and_b_are_held`).
+const KNOWN_PATCH_MISSES: &[(&str, [i32; 3], (i32, i32))] =
+    &[("rough", [-127, 20, 437], (-1, 0)), ("rough", [-127, 20, 437], (0, 1)), ("rough", [118, -28, 313], (-1, 0))];
 
 fn gentle_patch_columns(patch: &Patch) -> Vec<[i32; 3]> {
     let base = patch.store(false);
@@ -501,7 +506,102 @@ fn gentle_patch_columns(patch: &Patch) -> Vec<[i32; 3]> {
     columns
 }
 
-fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (u32, u32, u32, u32, u32) {
+/// Horizontal distance from `bx`'s leading face to `cube`'s near face along `(dx, dz)`, and whether `bx` overlaps
+/// `cube` on the perpendicular horizontal axis.
+fn gap_to_cube(bx: &Aabb, cube: [i32; 3], dx: i32, dz: i32) -> (i32, bool) {
+    let (axis, sign) = if dx != 0 { (0, dx) } else { (2, dz) };
+    let cross = 2 - axis;
+    let gap = if sign > 0 { cube[axis] * VOXEL - bx.high[axis] } else { bx.low[axis] - (cube[axis] + 1) * VOXEL };
+    let aligned = bx.low[cross] < (cube[cross] + 1) * VOXEL && bx.high[cross] > cube[cross] * VOXEL;
+    (gap, aligned)
+}
+
+/// Whether the field itself (without consulting what the step reported) has a facet past `LIMIT` on top of `block`
+/// around the landing box reached from `s` along `(dx, dz)`.
+fn steep_at_block_landing(
+    cells: &mut Cells,
+    store: &Store,
+    habitus: &MorkHabitus,
+    s: &ActorState,
+    block: [i32; 3],
+    dx: i32,
+    dz: i32,
+) -> bool {
+    let bx = state_box(habitus, s);
+    let width = bx.high[0] - bx.low[0];
+    let stride = PART.min(width);
+    let landing_feet = [
+        i32::midpoint(bx.low[0], bx.high[0]) + dx * stride,
+        (block[1] + 1) * VOXEL,
+        i32::midpoint(bx.low[2], bx.high[2]) + dz * stride,
+    ];
+    let landing = ActorState {
+        position: MorkPosition {
+            chunk: landing_feet.map(|c| c.div_euclid(CHUNK_UNITS)),
+            offset: landing_feet.map(|c| c.rem_euclid(CHUNK_UNITS) as f32 / METRE as f32),
+        },
+        ..*s
+    };
+    within_sides(cells, store, habitus, &landing, [[2; 3]; 2]).iter().any(|&g| !LIMIT.holds(g))
+}
+
+#[derive(Default, Debug)]
+struct SingleBlockCounts {
+    /// Starts `drop_onto` placed onto the ground.
+    dropped: u32,
+    /// Not getting there: dropped onto uphill ground already at or above the block's top.
+    started_above: u32,
+    /// Walked onto and stood on the single block.
+    stood_on: u32,
+    /// Held at a known hanging-block exception (A or B, by patch, block, and side).
+    held_known: u32,
+    /// Held before the block or at its landing by a facet past `LIMIT` found in the field itself.
+    held_steep: u32,
+}
+
+impl SingleBlockCounts {
+    fn add(&mut self, other: &Self) {
+        self.dropped += other.dropped;
+        self.started_above += other.started_above;
+        self.stood_on += other.stood_on;
+        self.held_known += other.held_known;
+        self.held_steep += other.held_steep;
+    }
+
+    fn accounted(&self) -> u32 {
+        self.started_above + self.stood_on + self.held_known + self.held_steep
+    }
+}
+
+#[derive(Default, Debug)]
+struct TwoBlockCounts {
+    /// Starts `drop_onto` placed onto the ground.
+    dropped: u32,
+    /// Not getting there: dropped onto uphill ground already at or above the stack's top.
+    started_above: u32,
+    /// Stood on the two-block stack (must stay 0).
+    stood_on: u32,
+    /// Reached the two-block wall (`gap == 0` and aligned) and stayed held by it.
+    held_wall: u32,
+    /// Held before the stack by a facet past `LIMIT` found in the field itself.
+    held_steep: u32,
+}
+
+impl TwoBlockCounts {
+    fn add(&mut self, other: &Self) {
+        self.dropped += other.dropped;
+        self.started_above += other.started_above;
+        self.stood_on += other.stood_on;
+        self.held_wall += other.held_wall;
+        self.held_steep += other.held_steep;
+    }
+
+    fn accounted(&self) -> u32 {
+        self.started_above + self.stood_on + self.held_wall + self.held_steep
+    }
+}
+
+fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (SingleBlockCounts, TwoBlockCounts) {
     let block = [col[0], col[1] + 1, col[2]];
     let top = [col[0], col[1] + 2, col[2]];
     let mut one_store = patch.store(false);
@@ -511,10 +611,12 @@ fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (u32, u32, u32, u3
     two_store.set_mark(col, Some(Mark::Whole));
     two_store.set_mark(block, Some(Mark::Whole));
     two_store.set_mark(top, Some(Mark::Whole));
-    if own_level(&one_store, block) != 1 || own_level(&two_store, top) != 2 {
-        return (0, 0, 0, 0, 0);
-    }
-    let (mut one_met, mut one_ok, mut one_explained, mut two_met, mut two_ok) = (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
+    assert_eq!(own_level(&one_store, block), 1, "{}: column {col:?} single block not level 1", patch.name);
+    assert_eq!(own_level(&two_store, top), 2, "{}: column {col:?} two-block stack not level 2", patch.name);
+
+    let mut probe_cells = Cells::new(LIMIT);
+    let mut one = SingleBlockCounts::default();
+    let mut two = TwoBlockCounts::default();
     for name in KINDS {
         let habitus = kind(name);
         for (dx, dz, yaw) in FOUR_SIDES {
@@ -523,74 +625,96 @@ fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (u32, u32, u32, u3
                 (col[1] + 6) as f32 * VOXEL_METRES,
                 (col[2] as f32 + 0.5 - dz as f32 * 2.2) * VOXEL_METRES,
             ];
-            if let Some(start) = drop_onto(&one_store, &habitus, start_m)
-                .filter(|s| state_box(&habitus, s).low[1] < (block[1] + 1) * VOXEL)
-            {
-                let mut w = World::new(&one_store, habitus, 30);
-                let (mut s, mut hit, mut ok, mut last_steep) = (start, false, false, false);
-                let mut last_refused = Vec::new();
-                let mut last_ended = Vec::new();
-                for _ in 0..36 {
-                    let (next, spy) = walk_checked(&mut w, &one_store, s, ahead(yaw), 1);
-                    s = next;
-                    hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_))) || !spy.stepped.is_empty();
-                    last_steep = spy.refused.contains(&Refused::Steep)
-                        || spy.ended.iter().any(|f| matches!(f, Face::Facet(g) if !LIMIT.holds(*g)));
-                    last_refused = spy.refused;
-                    last_ended = spy.ended;
-                    if stands_on(&one_store, &habitus, &s, block) {
-                        ok = true;
-                        break;
+            if let Some(start) = drop_onto(&one_store, &habitus, start_m) {
+                one.dropped += 1;
+                if state_box(&habitus, &start).low[1] >= (block[1] + 1) * VOXEL {
+                    one.started_above += 1;
+                } else {
+                    let mut w = World::new(&one_store, habitus, 30);
+                    let (mut s, mut ok) = (start, false);
+                    for _ in 0..36 {
+                        let (next, _) = walk_checked(&mut w, &one_store, s, ahead(yaw), 1);
+                        s = next;
+                        if stands_on(&one_store, &habitus, &s, block) {
+                            ok = true;
+                            break;
+                        }
                     }
-                }
-                // Every landing is counted whether or not the walk touched the block beforehand.
-                one_ok += u32::from(ok);
-                if hit || ok {
-                    one_met += 1;
-                    if !ok {
-                        let known = KNOWN_PATCH_MISSES.contains(&(patch.name, block, (dx, dz)));
-                        assert!(
-                            known || last_steep,
-                            "{}: unexplained single-block miss at {block:?} side ({dx},{dz}) for {name}: \
-                             pos {:?}, last ended {last_ended:?}, last refused {last_refused:?}",
-                            patch.name,
-                            metres(&s),
-                        );
-                        one_explained += 1;
+                    if ok {
+                        one.stood_on += 1;
+                    } else {
+                        let bx = state_box(&habitus, &s);
+                        let (gap, aligned) = gap_to_cube(&bx, block, dx, dz);
+                        let at_block = gap == 0 && aligned;
+                        if at_block && KNOWN_PATCH_MISSES.contains(&(patch.name, block, (dx, dz))) {
+                            one.held_known += 1;
+                        } else if (!at_block
+                            && standing_at(&mut probe_cells, &one_store, &habitus, &s, yaw)
+                                .iter()
+                                .any(|&g| !LIMIT.holds(g)))
+                            || (at_block
+                                && steep_at_block_landing(&mut probe_cells, &one_store, &habitus, &s, block, dx, dz))
+                        {
+                            one.held_steep += 1;
+                        } else {
+                            panic!(
+                                "unexplained single-block miss on {} at {block:?} side ({dx},{dz}) for {name}: \
+                                 gap={:.3}m aligned={aligned} feet={:?}",
+                                patch.name,
+                                gap as f32 / METRE as f32,
+                                metres(&s),
+                            );
+                        }
                     }
                 }
             }
-            if let Some(start) = drop_onto(&two_store, &habitus, start_m)
-                .filter(|s| state_box(&habitus, s).low[1] < (top[1] + 1) * VOXEL)
-            {
-                let mut w = World::new(&two_store, habitus, 30);
-                let (mut s, mut hit, mut climbed) = (start, false, false);
-                for _ in 0..36 {
-                    let (next, spy) = walk_checked(&mut w, &two_store, s, ahead(yaw), 1);
-                    s = next;
-                    hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_)));
-                    if stands_on(&two_store, &habitus, &s, top) {
-                        climbed = true;
-                        break;
+            if let Some(start) = drop_onto(&two_store, &habitus, start_m) {
+                two.dropped += 1;
+                if state_box(&habitus, &start).low[1] >= (top[1] + 1) * VOXEL {
+                    two.started_above += 1;
+                } else {
+                    let mut w = World::new(&two_store, habitus, 30);
+                    let (mut s, mut climbed) = (start, false);
+                    for _ in 0..36 {
+                        let (next, _) = walk_checked(&mut w, &two_store, s, ahead(yaw), 1);
+                        s = next;
+                        if stands_on(&two_store, &habitus, &s, top) {
+                            climbed = true;
+                            break;
+                        }
+                    }
+                    if climbed {
+                        two.stood_on += 1;
+                    } else {
+                        let bx = state_box(&habitus, &s);
+                        let (gap, aligned) = gap_to_cube(&bx, top, dx, dz);
+                        if gap == 0 && aligned {
+                            two.held_wall += 1;
+                        } else if standing_at(&mut probe_cells, &two_store, &habitus, &s, yaw)
+                            .iter()
+                            .any(|&g| !LIMIT.holds(g))
+                        {
+                            two.held_steep += 1;
+                        } else {
+                            panic!(
+                                "unexplained two-block stop on {} at {top:?} side ({dx},{dz}) for {name}: \
+                                 gap={:.3}m aligned={aligned} feet={:?}",
+                                patch.name,
+                                gap as f32 / METRE as f32,
+                                metres(&s),
+                            );
+                        }
                     }
                 }
-                // Every landing onto a two-block stack is counted and fails, even without prior contact.
-                two_ok += u32::from(climbed);
-                assert!(
-                    !climbed,
-                    "{}: climbed two-block stack at {top:?} side ({dx},{dz}) for {name} (hit={hit}): pos {:?}",
-                    patch.name,
-                    metres(&s),
-                );
-                two_met += u32::from(hit);
             }
         }
     }
-    (one_met, one_ok, one_explained, two_met, two_ok)
+    (one, two)
 }
 
-/// Compact patch tables on ROUGH and CALM for all four kinds, plus a coplanar level-1-beside-level-2 landing that
-/// fails if levels are read from the single voxel the sweep met instead of all voxels under the feet.
+/// Compact patch tables on ROUGH and CALM for all four kinds, accounting for every start dropped onto the ground, plus
+/// a coplanar level-1-beside-level-2 landing that fails if levels are read from the single voxel the sweep met instead
+/// of all voxels under the feet.
 #[test]
 fn both_patches_step_single_blocks_and_never_step_onto_two() {
     // Coplanar top at y = 2 * VOXEL (1.0 m) where a level-1 cube sits beside a level-2 cube.
@@ -619,24 +743,21 @@ fn both_patches_step_single_blocks_and_never_step_onto_two() {
 
     // Patch tables on ROUGH and CALM: single blocks and stacked twos across gentle columns (< 28 deg), all four kinds.
     for patch in [&ROUGH, &CALM] {
-        let (mut one_met, mut one_ok, mut one_explained, mut two_met, mut two_ok) = (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
-        for col in gentle_patch_columns(patch) {
-            let (om, oo, oe, tm, to) = check_patch_column_blocks(patch, col);
-            one_met += om;
-            one_ok += oo;
-            one_explained += oe;
-            two_met += tm;
-            two_ok += to;
+        let columns = gentle_patch_columns(patch);
+        let attempts = u32::try_from(columns.len() * KINDS.len() * FOUR_SIDES.len()).expect("a few starts");
+        let (mut one, mut two) = (SingleBlockCounts::default(), TwoBlockCounts::default());
+        for col in columns {
+            let (c1, c2) = check_patch_column_blocks(patch, col);
+            one.add(&c1);
+            two.add(&c2);
         }
-        assert!(one_met >= 100, "{}: only {one_met} single-block approaches", patch.name);
-        assert!(two_met >= 100, "{}: only {two_met} two-block approaches", patch.name);
-        assert_eq!(
-            one_ok + one_explained,
-            one_met,
-            "{}: single blocks stood on {one_ok} + explained misses {one_explained} != {one_met}",
-            patch.name
-        );
-        assert_eq!(two_ok, 0, "{}: stood on {two_ok}/{two_met} two-block stacks", patch.name);
+        assert_eq!(one.dropped, attempts, "{}: some single-block starts failed drop_onto", patch.name);
+        assert_eq!(two.dropped, attempts, "{}: some two-block starts failed drop_onto", patch.name);
+        assert_eq!(one.accounted(), one.dropped, "{}: single-block accounting mismatch: {one:?}", patch.name);
+        assert_eq!(two.accounted(), two.dropped, "{}: two-block accounting mismatch: {two:?}", patch.name);
+        assert!(one.stood_on >= 100, "{}: only {} single-block walks stood on the block", patch.name, one.stood_on);
+        assert!(two.held_wall >= 100, "{}: only {} two-block walks reached the wall", patch.name, two.held_wall);
+        assert_eq!(two.stood_on, 0, "{}: stood on {}/{} two-block stacks", patch.name, two.stood_on, two.dropped);
     }
 }
 

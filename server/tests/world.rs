@@ -4376,7 +4376,7 @@ mod facet_step {
 
     /// The bench's ring-bounded long replay stops at `REPLAY_RING` (512) inputs on a wall-pressed body (where
     /// unbounded inputs spend > 1,000 steps to reach 5,200 sweeps) while still hitting 5,200 sweeps in 8–9 steps in
-    /// the gully, and `step_overhead` recovers per-step cost and sweeps base from equal-sweep samples.
+    /// the gully, and `step_overhead` fits a linear slope and intercept through equal-sweep samples.
     #[test]
     fn ring_bounded_long_replays_cap_steps_at_replay_ring_and_measure_step_overhead() {
         let (slope, base) = step_overhead(&[(10, 1_520_000), (210, 1_920_000), (1_010, 3_520_000)]);
@@ -4503,8 +4503,9 @@ mod facet_step {
         long_replays(&places[..LONG_PLACES], &casts[..LONG_PLACES], passes.clamp(16, LONG_REPLAYS), &mut cells);
     }
 
-    /// Ordinary least squares of equal-sweep replay time (ns) against whole steps: returns `(per_step_ns, base_ns)`
-    /// where `time_ns ≈ base_ns + per_step_ns * whole_steps`.
+    /// Ordinary least squares of equal-sweep replay time (ns) against whole steps: returns `(slope_ns, base_ns)`
+    /// where `time_ns ≈ base_ns + slope_ns * whole_steps`. Because the sweep mix changes along each walk, this is a
+    /// linear fit across the replays rather than an isolated per-step measurement.
     fn step_overhead(samples: &[(u32, i128)]) -> (f64, f64) {
         #[allow(clippy::cast_precision_loss)] // counts <= 320, times under a second
         let (n, mean_x, mean_y) = {
@@ -4534,7 +4535,7 @@ mod facet_step {
 
     /// Long replays on the patches and in the gully, timed `LONG_RUNS` times each (fastest counts):
     /// 1) Unbounded in input count, run until all `REPLAY_SWEEPS` sweeps are spent: told with each replay's whole
-    ///    steps and the per-step non-sweep overhead across all replays, held to no limit.
+    ///    steps and a linear time-vs-steps fit across the replays, held to no limit.
     /// 2) Bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first), the longest a client can
     ///    ask for: its greatest fastest-of-5 is held to `LONG_LIMIT` (3 ms).
     fn long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
@@ -4542,8 +4543,8 @@ mod facet_step {
         ring_bounded_long_replays(places, casts, count, cells);
     }
 
-    /// Unbounded-input long replays ended by `REPLAY_SWEEPS`, told with whole steps and per-step overhead, held to no
-    /// limit.
+    /// Unbounded-input long replays ended by `REPLAY_SWEEPS`, told with whole steps and a linear time-vs-steps fit,
+    /// held to no limit.
     fn unbounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
         let mut greatest: (i128, &str, usize, u32) = (0, "", 0, 0);
         let mut all_samples: Vec<(u32, i128)> = Vec::with_capacity(places.len() * count);
@@ -4593,7 +4594,7 @@ mod facet_step {
                 String::new()
             } else {
                 let (per_step_ns, base_ns) = step_overhead(&place_samples);
-                format!("; step overhead {:.2} us/step (sweeps base {:.1} us)", per_step_ns / 1000.0, base_ns / 1000.0)
+                format!("; linear fit {:.2} us/step (intercept {:.1} us)", per_step_ns / 1000.0, base_ns / 1000.0)
             };
             fastest.sort_unstable();
             steps_taken.sort_unstable();
@@ -4622,7 +4623,7 @@ mod facet_step {
         println!(
             "facet-step bench [{}]: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs): \
              greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps), held to no limit; \
-             step overhead over {} replays: {:.2} us/step ({REPLAY_SWEEPS} sweeps base {:.1} us, {:.1} ns/sweep)",
+             linear fit over {} replays: {:.2} us/step (intercept {:.1} us, {:.1} ns/sweep)",
             thread_cpu::CLOCK,
             ns_to_us(greatest.0),
             greatest.1,
