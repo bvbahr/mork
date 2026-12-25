@@ -74,17 +74,18 @@ A building's chunks are never drawn coarser than 1 m: at 2 m a wall of 3 m ends 
 
 **A far face takes its block from the outer half of its cell.** Today floors and inner walls show as stripes on the outside (*counted*: 48 to 980 cells a kind).
 
+**A town fits, so the kinds, their rooms and how densely they stand can stay as they are** (L-DGMFRUBAOGZIK6KN). As bare blocks on flat ground, 72 buildings leave terrain and sky some 3 ms of their 7. That room is not free: trim, cracks, the new light, plants and the ground's own slopes all want it, and a town's edge with hills behind it was not measured. If they ask for more than there is, half the buildings give back 0.8 ms on a walk, and rooms left out beyond 48 m give 0.3 there and 0.5 to one who stands. So the rooms go first, which nobody sees, and the buildings only after.
+
 ## 6. What is open, and who settles it
 
 | Open | Why it is not settled | Where |
 |---|---|---|
-| Whether a town fits the frame at all | Some 150,000 faces lie near a town's middle, five times today's (*counted* by whole buildings), and terrain has 7 ms. It can overturn the kinds, the density or how walls are drawn, so it comes before any detail | task/town-cost |
 | The format of a plan | The example and the counting program were two formats: hinges, open leaves, bulkheads and turns stood in one and not in the other, so its "no errors" says nothing about what content would hold | task/building-plans |
 | Whether bodies get through | The program tried links between chosen spots and not the step the game uses, which has no ladders on facets yet | task/building-plans |
 | The pitched roof | Steps under flat slates hide feet and the block one digs. Slanted blocks touch the step, the ray, light, sight, the far mesh and a mod's blocks, and none of it was worked out | task/roof-shape |
 | A window block on its own, or with a missing neighbour | Its bars have no wall to take a direction from | with the covers, after building-plans |
 | Doors in use | Section 4's list | its own unit, once bashing is on main |
 
-The pictures for the owner, one place of each size near and far, by day and by night, come when the first four are settled. Two questions go with them: the first five kinds, and whether every building can be entered even if that means fewer of them.
+The pictures for the owner, one place of each size near and far, by day and by night, come when the first three are settled. Two questions go with them: the first five kinds, and whether every building can be entered even if that means fewer of them.
 
 **No stopgap on today's plots** (the owner: "we shall not do stop gap measures"). Plans and covers are built and tested on their own. They come into a world once, with the new map's generator.

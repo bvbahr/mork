@@ -33,7 +33,7 @@ Out:
 - The step on facets has no ladders and no step up onto blocks yet (task/facet-body, steps 4b and 5), so the third criterion waits for those.
 
 ## Next
-Waits for task/town-cost: a town that does not fit changes the kinds or their walls. Then a planner settles the format on five whole plans.
+Waits for a free slot. Then a planner settles the format on five whole plans. The kinds and their rooms stand: a town of them fits the frame (slice/buildings, DESIGN.md, section 5).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

@@ -43,6 +43,7 @@ Out:
 
 ## Evidence
 - Criterion 1, in part: which kinds, and how one is placed on facets, stood both reviews (shelf, `building-kinds/design-review.md` and `design-check.md`). How content describes one is open.
+- Criterion 2, in part: what a town of bare blocks costs to draw, on the reference machine: at most 3.97 ms of terrain's 7 (trial/town-cost; shelf, `town-cost/rob1-summary.txt`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
