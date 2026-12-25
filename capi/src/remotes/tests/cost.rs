@@ -75,8 +75,9 @@ impl Mix {
     }
 }
 
-/// Runs the walkers, told as `mix` has it, and prints the frames' cost.
-fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, mix: Mix) {
+/// Runs the walkers, told as `mix` has it, and prints the frames' cost. When `placed` is true, every frame looks back
+/// as though a block was just put down.
+fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, mix: Mix, placed: bool) {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let habitus = shared.actors().habitus_table();
     let hunt = shared.actors().hunt_table();
@@ -108,6 +109,9 @@ fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, mix: Mix) {
                 told[slot].silent = u64::from(tick - heard[slot]);
             }
         }
+        if placed {
+            remotes.placed_at(u64::from(frame) + 1);
+        }
         let before = ground.asked.get();
         let started = thread_cpu::used();
         if ticked {
@@ -128,9 +132,10 @@ fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, mix: Mix) {
     remotes.follow(rigs, table, &[], u64::from(FRAMES), u16::MAX, Some(&ground));
     frames.sort_unstable();
     let at = |percent: usize| frames[(frames.len() - 1) * percent / 100].as_micros();
+    let look_back = if placed { ", look back every frame" } else { "" };
     println!(
-        "easing cost [{}]: {WALKERS} walkers, words {}; a frame p50 {} us, p99 {} us, max {} us; most words {} in a \
-         frame, its worst {} us; {} voxels asked a frame",
+        "easing cost [{}]: {WALKERS} walkers, words {}{look_back}; a frame p50 {} us, p99 {} us, max {} us; most \
+         words {} in a frame, its worst {} us; {} voxels asked a frame",
         thread_cpu::CLOCK,
         mix.named(),
         at(50),
@@ -149,7 +154,8 @@ fn easing_cost() {
     let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
     with_tables_of(u32::from(WALKERS), |rigs, table, _, _| {
         for mix in [Mix::Spread, Mix::OneTick, Mix::Heard] {
-            run(rigs, table, kind, mix);
+            run(rigs, table, kind, mix, false);
         }
+        run(rigs, table, kind, Mix::Heard, true);
     });
 }

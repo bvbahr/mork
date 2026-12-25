@@ -242,26 +242,82 @@ impl Carry {
         Self { offset, rise, grounded, stepped: true, ..Self::default() }
     }
 
-    /// Drops the parts from the first that ends ahead of a body at `body`, metres from where the actor was told, and
-    /// inside the ground as it is now, to be walked again from the one before. What the body has passed stays: ground
-    /// put behind it draws it nowhere.
+    /// Whether the ground lets the box move straight from `from` to `to` without stopping at a solid voxel (or a
+    /// ladder's top on the way down): rising goes before moving across so a body mid-ease up a step clears it, and
+    /// falling goes after so one leaving a ledge clears the edge.
+    fn clear_slide<S: Solids + Ladders>(collider: &Collider<'_, S>, from: [f32; 3], to: [f32; 3]) -> bool {
+        let [dx, dy, dz] = [0, 1, 2].map(|axis| to[axis] - from[axis]);
+        let mut at = from;
+        if dy > 0.0 && collider.fall(&mut at, dy) {
+            return false;
+        }
+        if !collider.clear_across(at, dx, dz) {
+            return false;
+        }
+        at[0] += dx;
+        at[2] += dz;
+        !(dy < 0.0 && collider.fall(&mut at, dy))
+    }
+
+    /// Drops the parts from the first that ends inside the ground as it is now and has not been passed by a body at
+    /// `body`, metres from where the actor was told, with its carry at `part` and `left` of its horizontal gap left
+    /// after a carry's time, to be walked again from the one before.
+    ///
+    /// A filled part is passed when the ground lets the body travel from `body` along the rest of its eased way to a
+    /// later clear part without stopping: ground put behind the body draws it nowhere, while a block between where it
+    /// is drawn and where it is going stops it, however far off its line it is drawn.
     fn go_back<S: Solids + Ladders>(
         &mut self,
         (terrain, habitus): (&S, &MorkHabitus),
         state: &ActorState,
         seconds: f32,
         body: [f32; 3],
+        part: f32,
+        left: f32,
     ) {
-        if !self.stepped {
+        if !self.stepped || self.walked == 0 {
             return;
         }
         let collider = Collider::of(habitus, state.position.chunk, terrain);
         let from = state.position.offset;
         let place = |end: [f32; 3]| [0, 1, 2].map(|axis| from[axis] + end[axis]);
-        let [x, _, z] = state.velocity;
-        let filled =
-            |end: &[f32; 3]| (end[0] - body[0]) * x + (end[2] - body[2]) * z > 0.0 && collider.overlaps(place(*end));
-        let Some(first) = self.ends[..self.walked].iter().position(filled) else { return };
+        let at_body = place(body);
+        let goal = self.at(part);
+        let gap = [body[0] - goal[0], 0.0, body[2] - goal[2]];
+        let eased = |k: usize| {
+            #[allow(clippy::cast_precision_loss)] // a handful of parts
+            let ahead = ((k + 1) as f32 / STRIDES as f32 - part).max(0.0);
+            let share = left.powf(ahead);
+            let end = self.ends[k];
+            place([end[0] + gap[0] * share, end[1], end[2] + gap[2] * share])
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let start = ((part.max(0.0) * STRIDES as f32 + PART_ROUNDING).floor() as usize).min(self.walked);
+        let mut cur = at_body;
+        let mut hit = None;
+        for k in start..self.walked {
+            let next = eased(k);
+            if !Self::clear_slide(&collider, cur, next) || (k + 1 < self.walked && collider.overlaps(next)) {
+                hit = Some(k);
+                break;
+            }
+            cur = next;
+        }
+        let last = place(self.ends[self.walked - 1]);
+        if hit.is_none() && (!Self::clear_slide(&collider, cur, last) || collider.overlaps(last)) {
+            hit = Some(self.walked - 1);
+        }
+        let Some(hit) = hit else { return };
+        let mut first = None;
+        for i in (0..self.walked).rev() {
+            let end = place(self.ends[i]);
+            if collider.overlaps(end) {
+                first = Some(i);
+            } else if i < hit && Self::clear_slide(&collider, at_body, end) {
+                break;
+            }
+        }
+        let Some(first) = first else { return };
         self.walked = first;
         let end = self.end();
         self.offset = place(end);
@@ -953,11 +1009,13 @@ impl<'a> Remotes<'a> {
         let carry_seconds = self.carry_seconds();
         let tick = self.tick_length();
         let turn = 1.0 - LEFT_AFTER_A_TURN.powf(dt / carry_seconds);
+        let fast_left = (-self.easing.blend_per_second * carry_seconds).exp();
         for remote in self.entries[..self.reach].iter_mut().flatten() {
             // A frame that begins before the carry's end is carried whole, by a part of the way at most; a beginning
             // short of the end by what the frames' times are out by in adding up is at it.
             #[allow(clippy::cast_precision_loss)] // a handful of parts
             let (out_by, longest) = (PART_ROUNDING / STRIDES as f32, PARTS as f32 / STRIDES as f32);
+            let was_age = remote.age;
             if remote.age < carry_seconds * (1.0 - out_by) {
                 remote.age = (remote.age + dt).min(carry_seconds * longest);
             }
@@ -981,7 +1039,15 @@ impl<'a> Remotes<'a> {
                 && let Some(ground) = ground
                 && let Ok(body) = table.position_of(remote.handle)
             {
-                remote.carry.go_back(ground, &remote.told, carry_seconds, remote.told.position.to(&body));
+                let left = if remote.in_turn && !remote.own { LEFT_AFTER_A_TURN } else { fast_left };
+                remote.carry.go_back(
+                    ground,
+                    &remote.told,
+                    carry_seconds,
+                    remote.told.position.to(&body),
+                    was_age / carry_seconds,
+                    left,
+                );
             }
             remote.carry.walk_to(ground, &remote.told, carry_seconds, asked / carry_seconds);
             let Some(goal) = shown.or_else(|| goal(&remote.told, &remote.carry, remote.age, carry_seconds)) else {

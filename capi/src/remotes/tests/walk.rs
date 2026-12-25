@@ -689,12 +689,240 @@ fn a_block_put_right_before_a_walker_stops_it() {
     }
 }
 
+/// A flat floor at y = 0 and one solid axis-aligned box spanning `x`, `y` and `z`.
+struct SolidBox {
+    x: [f32; 2],
+    y: [f32; 2],
+    z: [f32; 2],
+}
+
+impl SolidBox {
+    const fn wall(axis: usize, span: [f32; 2]) -> Self {
+        let all = [f32::MIN, f32::MAX];
+        if axis == 0 { Self { x: span, y: [0.0, 10.0], z: all } } else { Self { x: all, y: [0.0, 10.0], z: span } }
+    }
+}
+
+impl Solids for SolidBox {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        let base = origin().voxel();
+        #[allow(clippy::cast_precision_loss)] // voxels a few chunks off
+        let middle = |v: i32, b: i32| (v - b) as f32 * VOXEL_METRES + VOXEL_METRES / 2.0;
+        let (x, y, z) = (middle(voxel[0], base[0]), middle(voxel[1], base[1]), middle(voxel[2], base[2]));
+        y < 0.0
+            || ((self.x[0]..self.x[1]).contains(&x)
+                && (self.y[0]..self.y[1]).contains(&y)
+                && (self.z[0]..self.z[1]).contains(&z))
+    }
+}
+
+impl Ladders for SolidBox {
+    fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+        None
+    }
+}
+
+fn told_walker(id: u16, kind: u8, at: [f32; 3], velocity: [f32; 3]) -> ToldActor {
+    let position = origin().moved(at).expect("near");
+    let state = ActorState { position, velocity, grounded: true, ..ActorState::default() };
+    ToldActor { wire: ActorWire { id, incarnation: 1, kind, state, ..ActorWire::default() }, silent: 0 }
+}
+
+/// Runs a walker drawn off its line by `off_line` along the axis perpendicular to `axis`, walking diagonally after one
+/// frame at `fps` into a wall (`thin` one-voxel or thick) facing `axis` 6 cm before the told front.
+#[allow(clippy::too_many_arguments)]
+fn check_off_line_wall(
+    rigs: &Rigs<'_>,
+    table: &mut Table<'_>,
+    kind: u8,
+    habitus: &MorkHabitus,
+    id: u16,
+    fps: u16,
+    axis: usize,
+    sign: f32,
+    other_sign: f32,
+    off_line: f32,
+    component_speed: f32,
+    thin: bool,
+) {
+    let open = ground(Route::Steady);
+    let other = 2 - axis;
+    let dt = 1.0 / f32::from(fps);
+    let contact = FACE_X - sign * habitus.radius;
+    let mut told_at = [4.0, 0.001, 4.0];
+    told_at[axis] = contact - sign * 0.06;
+    let mut drawn_at = told_at;
+    drawn_at[other] += other_sign * off_line;
+    let mut velocity = [0.0; 3];
+    velocity[axis] = sign * component_speed;
+    velocity[other] = other_sign * component_speed;
+    let span = match (sign > 0.0, thin) {
+        (true, false) => [FACE_X, f32::MAX],
+        (false, false) => [f32::MIN, FACE_X],
+        (true, true) => [FACE_X, FACE_X + VOXEL_METRES],
+        (false, true) => [FACE_X - VOXEL_METRES, FACE_X],
+    };
+    let built = SolidBox::wall(axis, span);
+    let mut remotes = eased_with(SHIPPED_EASING, HZ);
+    // Put the drawn body off-line along the other axis, then tell the diagonal walk a floor interval on.
+    remotes.follow(rigs, table, &[told_walker(id, kind, drawn_at, [0.0; 3])], 1, OWN, Some(&open));
+    remotes.follow(rigs, table, &[told_walker(id, kind, told_at, velocity)], 16, OWN, Some(&open));
+    let start = origin().to(&table.position_of(entry(&remotes, id).handle).expect("drawn"));
+    assert!(
+        (start[axis] - told_at[axis]).abs() < 1e-4 && (start[other] - drawn_at[other]).abs() < 1e-4,
+        "slot {id}: body was snapped instead of staying off its line: {start:?}",
+    );
+    remotes.advance(table, dt, false, Some(&open));
+    table.pump(rigs, dt, CAMERA, None).expect("pumps");
+    let before = origin().to(&table.position_of(entry(&remotes, id).handle).expect("drawn"))[axis];
+    assert!(
+        (before - contact) * sign <= 0.0,
+        "slot {id} at {fps} (axis {axis}, sign {sign}): in the block's place before it was built",
+    );
+    remotes.placed_at(1);
+    let mut farthest = (before - contact) * sign;
+    for _ in 0..fps {
+        remotes.advance(table, dt, false, Some(&built));
+        table.pump(rigs, dt, CAMERA, None).expect("pumps");
+        let at = origin().to(&table.position_of(entry(&remotes, id).handle).expect("drawn"))[axis];
+        farthest = farthest.max((at - contact) * sign);
+    }
+    remotes.follow(rigs, table, &[], 17, OWN, Some(&open));
+    assert!(
+        farthest <= SKIN,
+        "slot {id} at {fps} (axis {axis}, sign {sign}, other {other_sign}, thin {thin}): {farthest} m into the block",
+    );
+}
+
+/// A walker of slot `id` moving diagonally at 3 m/s, drawn 0.4 m ahead of its told place along the other horizontal
+/// axis and level with it along `axis`: after one frame at `fps`, a wall facing `axis` is put 6 cm before the told
+/// front. Never drawn farther into the block than `SKIN`.
+#[test]
+fn a_block_put_before_an_off_line_walker_stops_it() {
+    with_zombie(|rigs, table, kind, habitus| {
+        let slanted = 3.0 * std::f32::consts::FRAC_1_SQRT_2;
+        // The reviewer's case first.
+        check_off_line_wall(rigs, table, kind, habitus, 7, 60, 0, 1.0, 1.0, 0.4, slanted, false);
+        for id in 0..8 {
+            for fps in [60_u16, 144] {
+                for axis in [0, 2] {
+                    for sign in [1.0, -1.0] {
+                        for other_sign in [1.0, -1.0] {
+                            check_off_line_wall(
+                                rigs, table, kind, habitus, id, fps, axis, sign, other_sign, 0.4, slanted, false,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        // Thin one-voxel wall with the body far enough off-line (1.4 m) that the cached carry already reaches clear
+        // ground past the wall.
+        for (axis, sign) in [(0, 1.0_f32), (0, -1.0), (2, 1.0), (2, -1.0)] {
+            check_off_line_wall(rigs, table, kind, habitus, 7, 60, axis, sign, 1.0, 1.4, 3.0, true);
+        }
+        // A one-voxel pillar on the carry's line while the body is 1.4 m off-line and the cached carry already ends
+        // clear past the pillar: easing curves toward the carry, so the pillar must still be respected.
+        let open = ground(Route::Steady);
+        let pillar = SolidBox { x: [10.5, 11.0], y: [0.0, 10.0], z: [3.0, 3.5] };
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        remotes.follow(rigs, table, &[told_walker(7, kind, [10.0, 0.001, 4.4], [0.0; 3])], 1, OWN, Some(&open));
+        remotes.follow(rigs, table, &[told_walker(7, kind, [10.0, 0.001, 3.0], [2.8, 0.0, 2.8])], 16, OWN, Some(&open));
+        remotes.advance(table, 1.0 / 60.0, false, Some(&open));
+        table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+        remotes.placed_at(1);
+        for frame in 0..60 {
+            remotes.advance(table, 1.0 / 60.0, false, Some(&pillar));
+            table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+            let pos = table.position_of(entry(&remotes, 7).handle).expect("drawn");
+            assert!(
+                !Collider::of(habitus, pos.chunk, &pillar).overlaps(pos.offset),
+                "pillar frame {frame}: drawn inside pillar at {:?}",
+                origin().to(&pos),
+            );
+        }
+        remotes.follow(rigs, table, &[], 17, OWN, Some(&open));
+        // A single 0.5 m step placed on flat ground ahead of a walker makes it climb onto the step instead of passing
+        // through it at floor height.
+        let step_block = Ground(vec![below(0.0), [[FACE_X, FACE_X + VOXEL_METRES], [0.0, VOXEL_METRES]]]);
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        let start = [FACE_X - habitus.radius - 0.15, 0.001, 4.0];
+        remotes.follow(rigs, table, &[told_walker(7, kind, start, [3.0, 0.0, 0.0])], 1, OWN, Some(&open));
+        remotes.advance(table, 1.0 / 60.0, false, Some(&open));
+        table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+        remotes.placed_at(1);
+        let mut climbed = 0.0_f32;
+        for _ in 0..30 {
+            remotes.advance(table, 1.0 / 60.0, false, Some(&step_block));
+            table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+            climbed = climbed.max(origin().to(&table.position_of(entry(&remotes, 7).handle).expect("drawn"))[1]);
+        }
+        remotes.follow(rigs, table, &[], 2, OWN, Some(&open));
+        assert!(climbed > 0.35, "did not climb onto the new step block: max y {climbed}");
+    });
+}
+
 #[test]
 fn a_block_put_behind_a_walker_does_not_draw_it_back() {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
+    let habitus = *shared.actors().habitus_table().of(kind).expect("its habitus");
+    // Told at 5.6 m, walked 26 frames at 60 Hz (1.3 m) to 6.9 m: the voxel [6.0, 6.5] is clear of both ends and fills
+    // the part of the way already walked between them.
+    let told = 5.6;
+    let built = Ground(vec![below(0.0), [[6.0, 6.5], [0.0, 10.0]]]);
+    let overlaps_at = |x: f32| {
+        let pos = origin().moved([x, 0.001, 4.0]).expect("near");
+        Collider::of(&habitus, pos.chunk, &built).overlaps(pos.offset)
+    };
+    assert!(!overlaps_at(told), "told place must be clear of the slab");
+    assert!(overlaps_at(told + 0.1), "first walked part must be filled by the slab");
     for id in 0..8 {
-        let at = 6.0 + 3.0 / 60.0;
-        let slabs = vec![below(0.0), [[at - 1.0, at - 0.36], [0.0, 10.0]]];
-        let [at, least, ..] = built_before(id, 1.0 / 60.0, 6.0, 4, None, &Ground(slabs));
+        let [at, least, ..] = built_before(id, 1.0 / 60.0, told, 26, None, &built);
+        assert!(!overlaps_at(at), "slot {id}: body at {at} m must be past the slab");
         assert!(least >= at - 1e-3, "slot {id}: drawn back {} m", at - least);
     }
+    // A block behind the body AND a new wall ahead of it stops the walker at the front wall without pulling it back to
+    // the rear block.
+    let double = Ground(vec![below(0.0), [[6.0, 6.5], [0.0, 10.0]], [[7.5, f32::MAX], [0.0, 10.0]]]);
+    let front_contact = 7.5 - habitus.radius;
+    for id in 0..8 {
+        let [at, least, farthest, _] = built_before(id, 1.0 / 60.0, told, 26, None, &double);
+        assert!(least >= at - 1e-3, "double wall slot {id}: drawn back {} m", at - least);
+        assert!(
+            farthest <= front_contact + SKIN,
+            "double wall slot {id}: {} m into front wall",
+            farthest - front_contact
+        );
+    }
+    // A body drawn 0.4 m ahead of its carry (still walking away from the slab behind it) is not pulled back through the
+    // slab even though the carry's current point still overlaps it.
+    with_zombie(|rigs, table, kind, _| {
+        let open = ground(Route::Steady);
+        let wire = |x: f32, vx: f32| {
+            let position = origin().moved([x, 0.001, 4.0]).expect("near");
+            let state = ActorState { position, velocity: [vx, 0.0, 0.0], grounded: true, ..ActorState::default() };
+            ToldActor { wire: ActorWire { id: 0, incarnation: 1, kind, state, ..ActorWire::default() }, silent: 0 }
+        };
+        let mut remotes = eased_with(SHIPPED_EASING, HZ);
+        remotes.follow(rigs, table, &[wire(8.0, 0.0)], 1, OWN, Some(&open));
+        remotes.follow(rigs, table, &[wire(told, 3.0)], 29, OWN, Some(&open));
+        let mut at = 0.0_f32;
+        for _ in 0..18 {
+            remotes.advance(table, 1.0 / 60.0, false, Some(&open));
+            table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+            at = origin().to(&table.position_of(entry(&remotes, 0).handle).expect("drawn"))[0];
+        }
+        assert!(!overlaps_at(at), "ahead body at {at} m must be past the slab");
+        assert!(overlaps_at(told + 18.0 / 60.0 * 3.0), "carry point must still be in the slab");
+        remotes.placed_at(1);
+        let mut least = at;
+        for _ in 0..60 {
+            remotes.advance(table, 1.0 / 60.0, false, Some(&built));
+            table.pump(rigs, 1.0 / 60.0, CAMERA, None).expect("pumps");
+            least = least.min(origin().to(&table.position_of(entry(&remotes, 0).handle).expect("drawn"))[0]);
+        }
+        remotes.follow(rigs, table, &[], 30, OWN, Some(&open));
+        assert!(least >= at - 1e-3, "ahead body drawn back {} m", at - least);
+    });
 }

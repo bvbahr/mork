@@ -359,6 +359,73 @@ impl<S: Solids> Collider<'_, S> {
         Self::layers(position[Y] - below, position[Y] + above).any(|layer| self.blocked_at(position, Y, layer))
     }
 
+    /// Whether the column `(lx, lz)` holds a solid voxel inside the box's vertical span at `y`.
+    fn column_blocked(&self, y: f32, lx: i32, lz: i32) -> bool {
+        let (below, above) = self.reach(Y);
+        Self::layers(y - below, y + above).any(|ly| {
+            let voxel =
+                [self.origin[X].wrapping_add(lx), self.origin[Y].wrapping_add(ly), self.origin[Z].wrapping_add(lz)];
+            self.solids.solid(voxel)
+        })
+    }
+
+    /// Whether the box at `from` reaches `[from[0] + dx, from[1], from[2] + dz]` along the straight horizontal
+    /// segment without crossing into a solid voxel.
+    ///
+    /// Every newly entered voxel layer along X and Z is checked in the order the segment reaches it, at the box's
+    /// position on the segment when it enters that layer.
+    #[must_use]
+    pub fn clear_across(&self, from: [f32; 3], dx: f32, dz: f32) -> bool {
+        let span = |axis: usize, delta: f32| {
+            if delta == 0.0 {
+                return None;
+            }
+            let (below, above) = self.reach(axis);
+            let at = from[axis];
+            let (first, last, dir, face) = if delta > 0.0 {
+                (self.ends(axis, at).1 + 1, self.ends(axis, at + delta).1, 1, above - SKIN)
+            } else {
+                (self.ends(axis, at).0 - 1, self.ends(axis, at + delta).0, -1, -(below - SKIN))
+            };
+            let active = if dir > 0 { first <= last } else { first >= last };
+            active.then_some((first, last, dir, face, delta))
+        };
+        let crossing = |axis: usize, (layer, _, dir, face, delta): (i32, i32, i32, f32, f32)| {
+            let edge = layer_start(if dir > 0 { layer } else { layer + 1 });
+            ((edge - face - from[axis]) / delta).clamp(0.0, 1.0)
+        };
+        let mut x = span(X, dx);
+        let mut z = span(Z, dz);
+        while x.is_some() || z.is_some() {
+            let (tx, tz) = (x.map(|s| crossing(X, s)), z.map(|s| crossing(Z, s)));
+            let pick_x = match (tx, tz) {
+                (Some(tx), Some(tz)) => tx <= tz,
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            let (axis, cur, t) = if pick_x {
+                (X, x.expect("picked a live x"), tx.unwrap_or(0.0))
+            } else {
+                (Z, z.expect("picked a live z"), tz.unwrap_or(0.0))
+            };
+            let at = [from[X] + dx * t, from[Y], from[Z] + dz * t];
+            if self.blocked_at(at, axis, cur.0) {
+                return false;
+            }
+            // When both leading faces cross a boundary at the same instant, float rounding can leave the other axis a
+            // hair short of the corner voxel that both faces enter together.
+            if let (Some(tx), Some(tz), Some(xs), Some(zs)) = (tx, tz, x, z) {
+                let gap = if pick_x { (tz - tx) * dz.abs() } else { (tx - tz) * dx.abs() };
+                if gap <= 1e-5 && self.column_blocked(from[Y], xs.0, zs.0) {
+                    return false;
+                }
+            }
+            let next = (cur.0 != cur.1).then_some((cur.0 + cur.2, cur.1, cur.2, cur.3, cur.4));
+            if pick_x { x = next } else { z = next }
+        }
+        true
+    }
+
     /// Moves along `axis` by `delta` metres from `position`, stopping at the first solid face;
     /// whether it was stopped.
     pub fn slide(&self, position: &mut [f32; 3], axis: usize, delta: f32) -> bool {
@@ -2234,6 +2301,37 @@ mod tests {
         );
         let last = climbing.last().expect("steps");
         assert!(last.grounded && (height(last) - (FLOOR_Y + SKIN)).abs() < 1e-3, "and lands on the floor");
+    }
+
+    #[test]
+    fn clear_across_follows_the_straight_diagonal_in_both_directions() {
+        let mut scene = floor();
+        // One solid pillar at voxel (8, 8..=11, 8), spanning [4.0, 4.5] in X and Z.
+        scene.solid.push(([8, 8, 8], [8, 11, 8]));
+        let hab = habitus();
+        let collider = Collider::of(&hab, [0, 0, 0], &scene);
+        let y = FLOOR_Y + SKIN;
+        // A diagonal that passes straight through the pillar is blocked in both directions and on both mirror sides.
+        assert!(!collider.clear_across([3.0, y, 3.0], 2.5, 2.5));
+        assert!(!collider.clear_across([5.5, y, 5.5], -2.5, -2.5));
+        assert!(!collider.clear_across([3.0, y, 5.5], 2.5, -2.5));
+        assert!(!collider.clear_across([5.5, y, 3.0], -2.5, 2.5));
+        // A diagonal whose corner barely clips the pillar is caught, even where an L-step (X then Z) would sidestep it.
+        let r = hab.radius;
+        let start = [4.0 - r - 0.15, y, 4.0 - r - 0.15];
+        assert!(!collider.clear_across(start, 0.30, 0.30));
+        // A simultaneous X and Z boundary entry into the corner voxel is caught.
+        let before_corner = [4.0 - r - 0.25, y, 4.0 - r - 0.25];
+        assert!(!collider.clear_across(before_corner, 0.50, 0.50));
+        // A diagonal passing clear of the pillar's expanded box [4.0 - r, 4.5 + r] succeeds in both directions.
+        let clear = [4.0 - r - 0.05, y, 4.5 + r + 0.05];
+        assert!(collider.clear_across(clear, -0.5, 0.5));
+        assert!(collider.clear_across([clear[0] - 0.5, y, clear[2] + 0.5], 0.5, -0.5));
+        // Passing strictly outside the corner by 2 cm along one side clears it symmetrically.
+        let miss_z = [4.0 - r - 0.20, y, 4.5 + r + 0.02];
+        assert!(collider.clear_across(miss_z, 1.0, 0.0));
+        let miss_x = [4.5 + r + 0.02, y, 4.0 - r - 0.20];
+        assert!(collider.clear_across(miss_x, 0.0, 1.0));
     }
 
     /// One digest, FNV-1a over the little-endian bytes, of what must come out the same on every host
