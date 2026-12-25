@@ -4,12 +4,15 @@ use crate::content::{Identified, Structural};
 use crate::identity::IdentityHasher;
 use crate::world::worldgen::{MorkShape, MorkSteppedGround};
 
+mod map;
 mod resolve;
 mod validate;
 
-/// `worldgen.json`: which block fills each of worldgen's roles, and the numbers its shapes are
-/// sized by (D-4E4CXEBLW34HYYGO). Peer-shared and wholly structural: a client generates the
-/// chunks nobody has edited, so its terrain must be the server's.
+pub use map::*;
+
+/// `worldgen.json`: which block fills each of worldgen's roles, the numbers its shapes are
+/// sized by (D-4E4CXEBLW34HYYGO), and the map. Peer-shared and wholly structural: a client generates
+/// the chunks nobody has edited, so its terrain must be the server's.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct WorldgenContent {
@@ -18,6 +21,7 @@ pub struct WorldgenContent {
     /// A bench's ground (`MorkSteppedGround`); none when left out.
     #[serde(default)]
     pub stepped: MorkSteppedGround,
+    pub map: Option<MapContent>,
 }
 
 /// Each role names a block by its key; one block may fill several.
@@ -45,10 +49,14 @@ impl RolesContent {
 
 impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { roles, shape, stepped } = self;
+        let Self { roles, shape, stepped, map } = self;
         let MorkSteppedGround { x, z, reach, floor, tile, flat_x, flat_z, flat_reach } = *stepped;
         for number in [x, z, reach, floor, tile, flat_x, flat_z, flat_reach] {
             into.u32(number.cast_unsigned());
+        }
+        into.u32(u32::from(map.is_some()));
+        if let Some(map) = map {
+            map.feed(into);
         }
         roles.single().iter().for_each(|(_, name)| into.text(name));
         into.text(&roles.ladder);
@@ -75,4 +83,4 @@ impl Identified for WorldgenContent {
 }
 
 #[cfg(test)]
-mod tests;
+pub(in crate::content) mod tests;
