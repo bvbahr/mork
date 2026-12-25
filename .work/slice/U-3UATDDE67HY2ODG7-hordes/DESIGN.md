@@ -2,7 +2,7 @@
 
 A zombie that no player is near becomes part of a **horde**: one line in a table, that says what kind they are, how many, and where. The line goes on moving. When a player comes near, zombies come out of it again, out of that player's sight, and keep to it. The core has no word for zombies, so in code a horde gets a neutral name.
 
-Figures marked *est.* are reckoned and not measured. "Costs" says which run settles them. "Reads" are single looks at a voxel of the ground. "The reach" is how far sideways the server tells a player of others: 96 m in the base game's content.
+Figures marked *est.* are reckoned and not measured. "Costs" says which run settles them. "Reads" are single looks at a voxel of the ground. "The reach" is how far sideways the server tells a player of others. It is one setting of the server's content (`world.interest`), the same for every player and apart from how far they see the land: 96 m in the base game. Wherever 96, 160 or 224 m is written here, it is the reach, the reach and 64 m, and the reach and 128 m.
 
 ## In short
 - A horde is a kind, a count, a place and where it is going. It walks straight at half a metre a second, rests, and goes on. It reads no ground, so nothing stops it.
@@ -23,13 +23,13 @@ A line in a fixed table: its number, its kind, how many are folded in it, its pl
 **Against a line for every zombie:** 2,048 lines, some 16 to 24 KB, would keep each one's place in the crowd. Nobody has seen that crowd since it folded, so nobody could tell.
 
 ### What content says
-- *Of the server:* how many hordes (64), how many zombies in them all (2,048), the most in one (128). The distances (160 and 224 m), how near a horde has to be for folding into it (64 m), the wait before folding (60 s), the ground for one body (4 m²), how far from the horde's place one may come out (8 m, after 10 s 32 m), and how far from changed ground (16 m, or nought for no such rule).
+- *Of the server:* how many hordes (64), how many zombies in them all (2,048), the most in one (128). What coming out and folding add to the reach (64 and 128 m), so that a server with another reach needs no other change and the rule cannot fall behind it. How near a horde has to be for folding into it (64 m), the wait before folding (60 s), the ground for one body (4 m²), how far from the horde's place one may come out (8 m, after 10 s 32 m), and how far from changed ground (16 m, or nought for no such rule).
 - *Of the kind:* its horde's pace, how long it rests, and how far from home it goes.
 
 Refused at load, by name:
 - seeds that could pass the table or the sum, at their largest
-- coming out so near that even the widest spots could lie in the reach: 160 − 32 has to be more than 96
-- folding nearer than 160 + 64. Then a zombie that folds could land in a horde that is just coming out
+- coming out so near that even the widest spots could lie in the reach: the 64 m it adds have to be more than the 32
+- folding nearer than coming out and the 64 m within which a horde takes one in: the 128 m it adds have to be at least 64 + 64. Otherwise a zombie that folds could land in a horde that is just coming out
 - a kind with this entry that does not wander, since it could not keep to its horde
 
 ## How it moves
@@ -120,7 +120,7 @@ The generator says at which heights ground may bear something at a spot. There t
 Content names them: a kind, how many hordes, the least and most in one, the area about the start, and how far from the start they keep. A horde may be given its place instead, as the demo's first is. The rest is drawn from the **secret** seed and the horde's number, so no client can work out where they are (D-FM5HROUS7T3JWQNK).
 
 - **The area** is a square of 4 km about the start, since the world has no end. Land beyond it holds none.
-- **How full.** Reckoned for a straight walk at 5 m/s, with hordes that stand still. It is an average and not a promise:
+- **How full.** The owner took the second line. Reckoned for a straight walk at 5 m/s, with hordes that stand still. It is an average and not a promise:
 
   | Hordes | Of | Area | Zombies, about | One in reach every *est.* |
   |---|---|---|---|---|
@@ -188,7 +188,7 @@ Beside L512 (504 zombies and 8 players), whose tick was 2.2 to 2.4 ms at its slo
 |---|---|---|
 | Ground checked "against held blocks", tops of columns as candidates | The world's ground itself | Far zombies read it without loaded chunks since the owner's word of 2026-12-22. Tops are roofs |
 | "Regional" hordes, "density per region" | A horde has a place. Seeds have a number and an area | There are no regions in the code, and the world has no end |
-| Unseen by field of view and line of sight | Outside every player's reach | "Out of sight", question 1 |
+| Unseen by field of view and line of sight | Outside every player's reach | "Out of sight", and the owner's first answer |
 | Outside a player's "volume" | Two distances and a wait | "Folding" |
 | 512 live | 256 bodies in any world one can play, 512 in the measured crowd | A client that draws refuses more (D-PAK4L33SHA4XJCYR) |
 
@@ -227,7 +227,7 @@ In the world scenario, end to end:
 - **joining beside live zombies.** They are drawn wherever they stand. What is judged is that none of them came out within the reach of the one who joined
 
 ## What is most likely wrong
-- **The live table fills.** 248 zombies for eight players far apart are 31 each. Part of a horde of 48 then passes unseen. Smaller hordes or a shorter wait before folding would help.
+- **The live table fills.** 248 zombies for eight players far apart are 31 each. Part of a horde of 48 then passes unseen, and most of one of 96, the largest the owner chose. One player alone still meets it whole. Smaller hordes or a shorter wait before folding would help.
 - **Zombies held up.** A live one walks straight and slides along what it meets. In a closed yard, a room or a pit it stays when its horde goes on, and is live as long as a player is near. How many that are is *not tried*. If it were 2 in 100 each time they come out, the model has 29 to 209 of 248 held up after a month about a player who never leaves. The report counts live ones farther than 64 m from their horde. If they add up, the smallest cure is that such a one, outside every reach, may begin a line of its own nearer than 224 m.
 - **A pit, a pen or a siege ends for those that fold,** once everyone has been gone for a minute: their horde walks on, through the walls. So a player alone and besieged, on a server that runs on, can find them gone after logging in again. It comes with folding itself. One that finds no room, with its horde gone on, no line free and none near with room, stays live and stays there.
 - **Small hordes add up.** Each group left behind takes a line. If they fill the table, the smallest cure is that a small one joins the next it comes to rest beside.
@@ -239,31 +239,15 @@ In the world scenario, end to end:
 
 **Cornerstones:** none stands in the way. The table is fixed at load, and when it is full that is counted and nothing grows (D-PSG42SGCEEZ762OS).
 
-## For the owner
-Four choices. The first option is what we recommend.
+## The owner's answers
+Given on 2026-12-25 on the sheet drive-calls/2026-12-24-hordes/hordes.ask.json of the shelf, which keeps what was offered beside them.
 
-**1. Where may a zombie come out?** A zombie must never appear before your eyes.
-- **a. Only outside every player's reach, more than 96 m away. Recommended.** It holds on any hill, at any hour, with any camera. The price: join or respawn in the middle of a horde, and nobody new is near you at first. So on a shared server, a player who is alone can mostly shake off a siege by logging out for more than a minute. Only a zombie that finds no horde with room stays where it is.
-- b. Also nearer, behind hills and walls, whichever way you look. A town you log into has its zombies in the next street. It is one more step to build, and the dearest part of all. Now and then one could be seen through a gap, and a camera behind you may see over the wall.
-- c. As you approved it: like b, and also in the open outside your field of view. One could then stand right behind you out of nowhere.
+1. **Where may a zombie come out?** Only outside every player's reach (`beyond-96`), with the comment "96 is variable though ; i.e. what's the visibility range on the server?". So every distance is stated from the reach the server's content sets, and none by itself. The price they took: join or respawn in the middle of a horde, and nobody new is near you at first, so a player who is alone on a shared server can mostly shake off a siege by logging out for more than a minute.
+2. **A horde that comes upon you and does not notice you** walks on (`walks-on`). Hiding works, and zombies do not gather about somebody who stays at home. One that is caught in a yard stays there.
+3. **They go** from place to place: towns, villages, farms (`places`). Until the new map is there, and where no place is near, to random points about their home.
+4. **How many:** 20 hordes of 8 to 96 over 4 by 4 km (`twenty-large`), rarer and larger than the 40 we recommended. It is content, for new worlds.
 
-We build *a* first in any case, so you can play it and add *b* afterwards.
-
-**2. A horde on its way comes upon you and does not notice you. What does it do?**
-- **a. It walks on, and is gone after some minutes. Recommended.** The world has a life of its own, and hiding works. It also keeps zombies from gathering about somebody who stays at home. They walk straight on and slide along what they meet. They do not find a way round a house, so one that is caught in a yard stays there.
-- b. It stops where it came out, and mills about until you leave. Simpler. But every horde that passes stays, until no more can come out.
-
-**3. Where do hordes go?**
-- **a. From place to place: towns, villages, farms. Recommended.** You learn where they are likely to be. Until the new map is there, and where no place is near, to random points about their home.
-- b. Always to random points about their home, on the new map as well. Then towns and farms do not draw them.
-- c. Slowly towards players. More fights, and nowhere is quiet. That belongs with noise and night, in survival-loop.
-
-**4. How many?** All of it is content and can be changed later, for new worlds.
-- **a. 40 hordes of 8 to 48, over 4 by 4 km. Recommended.** About 1,100 zombies. On average you meet one about every 7 minutes on foot.
-- b. 20 hordes of 8 to 96. Rarer and larger, one about every 15 minutes.
-- c. 40 hordes of 8 to 48 over 2 by 2 km. One about every 2 minutes. None starts farther than about 1 km from the start, though they may walk beyond it.
-
-**Not asked, but good to know:**
+**Not asked, and told to them with the questions:**
 - They stand in a demo set at first. The base game gets them when zombies can hurt you.
 - A world one can play has 256 bodies at most, as you ruled: 248 zombies beside 8 players.
 - None comes out within 16 m of ground that anybody changed. In a very wide yard, whose middle nobody ever touched, one can.
