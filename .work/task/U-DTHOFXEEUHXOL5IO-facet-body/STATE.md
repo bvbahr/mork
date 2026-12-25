@@ -45,7 +45,7 @@ Out:
 
 **Open, for slice/faceted-ground:**
 - a crowd in a gully: 256 hunters there still take some 44 ms a tick with the cap (DESIGN.md, section 8);
-- in such a gully a replay's 5,200 sweeps are 12 steps, so past 250 ms the client shows the server's word there;
+- in such a gully a replay's 5,200 sweeps hold 8 to 9 whole steps without step 4c's tick cap (12 steps in the trial with 4c's 384-sweep cap), so past roughly 250 ms there the client shows the server's word;
 - whether content's longest lead and the limit on stale input stay as they are, now that a replay is bounded by its work.
 
 The six seeds 37, 41, 43, 53, 59 and 61 stay unrun until step 4's code is done; nobody has run them.

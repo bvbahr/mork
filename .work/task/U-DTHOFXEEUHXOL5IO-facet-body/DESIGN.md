@@ -384,7 +384,7 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 
 **A long replay is bounded by its work: 5,200 sweeps and not one more** (built in step 4b, `facets::replay`). 3 ms are 5,217 sweeps at the dearest price, holding any frame under the budget; once 5,200 sweeps are spent, further sweeps and looks stop immediately without reading the ground, the whole replay returns `None` so the client shows the server's word, and the replay's shared `Cells` counter is cleared on exit. Only `replay` sets this bound; the server's single-tick step does not.
 
-- *When it is reached.* In the trial none of 14,400 replays went over. On the patches one in a hundred is thrown away after 112 to 126 whole steps or fewer, on dug ground after 53, and the shortest of all after 22. The base set's lead of 15 takes 1,671 sweeps at the most. In the gully 12 whole steps fit in, which is what a client at 250 ms replays: beyond that it shows the server's word.
+- *When it is reached.* In the trial none of 14,400 replays went over. On the patches one in a hundred is thrown away after 112 to 126 whole steps or fewer, on dug ground after 53, and the shortest of all after 22. The base set's lead of 15 takes 1,671 sweeps at the most. In the gully 8 to 9 whole steps fit in without step 4c's tick cap (12 whole steps in the trial with 4c's 384-sweep cap, which is what a client at 250 ms replays): beyond that it shows the server's word.
 - *For slice/faceted-ground to decide:* whether content's longest lead and the limit on stale input stay as they are, now that a replay may be given up before either.
 
 | Choice | Saves | Costs | Verdict |
