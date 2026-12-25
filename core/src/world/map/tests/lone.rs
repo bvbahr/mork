@@ -109,6 +109,7 @@ fn a_building_stands_over_a_tunnel_only_as_far_in_as_it_would_stand_off_the_road
     // Two lanes a stage aslant: the point of the road nearest a spot beside it lies farther in than the spot.
     let mut road = LinkRoad { axis: [1024, 0], len: (1024 * Q) as i32, stages: 16, ..LinkRoad::NONE }.with_line();
     road.side[..17].copy_from_slice(&[0, 0, 0, 0, 1, 3, 5, 7, 8, 8, 7, 5, 3, 1, 0, 0, 0]);
+    road.finish_aabb();
     (road.bores[0], road.bored) = ([4 << 12, 9 << 12], 1);
     let (long, middle) = (6, [314, 73]);
     let near = road.near(middle.map(|at| at * Q)).expect("by the road");

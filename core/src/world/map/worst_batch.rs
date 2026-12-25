@@ -1041,6 +1041,7 @@ impl Plan {
                     .with_line();
                     let mut dummy = Counts::NONE;
                     routing.way_mode::<false>(&line, &map.way.expect("way"), first, last, &mut road.side, &mut dummy);
+                    road.finish_aabb();
                     let radius = places.map(|p| survey.places.level_radius(p.kind));
                     let tests = survey.sample_cut_lands_mode::<false>(&line, &road, radius, &mut routing);
                     let mut station_land = [0i32; STATIONS];
@@ -1126,6 +1127,7 @@ impl Plan {
                             seen.insert(road.ends);
                             road.start =
                                 [0, 1].map(|i| i32::try_from(i64::from(road.start[i]) + shift[i]).expect("shift"));
+                            road.finish_aabb();
                             list.roads[list.road_count] = road;
                             list.road_count += 1;
                         }
@@ -1467,6 +1469,7 @@ impl Plan {
         }
         .with_line();
         routing.way_mode::<false>(&line, &costs, first, last, &mut road.side, &mut dummy);
+        road.finish_aabb();
         lp.add(|s| &mut s.ways, t0);
 
         let t0 = (lp.clock)();

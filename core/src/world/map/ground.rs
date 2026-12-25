@@ -8,7 +8,7 @@
 //! cut before it still gives way, and the bore is cut out of the depth itself.
 
 use super::list::ListPlace;
-use super::noise::{Source, Uncached};
+use super::noise::{self, Source, Uncached};
 use super::road::{LinkRoad, Near};
 use super::tunnel::COVER;
 use super::{BORE_CROWN, BORE_SIDE, List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
@@ -178,8 +178,18 @@ impl Shaping {
             inside: 0,
         };
         for place in places {
-            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
-            let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
+            let dx = spot[0] - i64::from(place.at[0]);
+            let dz = spot[1] - i64::from(place.at[1]);
+            let radius = i64::from(place.level_radius) * Q;
+            let limit = radius + PLACE_REACH;
+            if dx.abs() >= limit || dz.abs() >= limit {
+                continue;
+            }
+            let d2 = dx * dx + dz * dz;
+            if d2 >= limit * limit {
+                continue;
+            }
+            let band = (noise::isqrt_small(d2) - radius).max(0);
             let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
                 continue;
             };
@@ -264,7 +274,9 @@ pub(super) fn foot_with<'a>(
 ) -> Foot {
     let mut shaping = Shaping::from_places(spot, places);
     for road in roads {
-        if let Some(near) = road.near(spot) {
+        if road.in_aabb(spot)
+            && let Some(near) = road.near(spot)
+        {
             shaping.apply_road(map, road, near);
         }
     }
@@ -303,3 +315,151 @@ impl List {
 
 /// The level part reaches past a cell's diagonal of nodes.
 const _: () = assert!(TREAD_MARGIN * TREAD_MARGIN > 2 * NODE * NODE);
+
+#[cfg(test)]
+mod tests {
+    use super::super::costliest::CASES;
+    use super::super::lone::MAX_LONE_SIDE;
+    use super::super::noise::NoiseCache;
+    use super::super::{Builder, SIDE_LANES};
+    use super::*;
+
+    fn check_place_cull_edges(map: &Map, seed: u64, corner: [i64; 2]) {
+        for crossroads in [false, true] {
+            let place = ListPlace {
+                at: [1024 * Q as i32, -512 * Q as i32],
+                height: 40 * Q as i32,
+                level_radius: 96,
+                crossroads,
+            };
+            let limit = i64::from(place.level_radius) * Q + PLACE_REACH;
+            let mut offsets = vec![
+                [0, 0],
+                [limit - 1, 0],
+                [limit, 0],
+                [limit + 1, 0],
+                [-limit + 1, 0],
+                [-limit, 0],
+                [0, limit - 1],
+                [0, -limit],
+                [limit, limit],
+            ];
+            for dx in [limit / 3, limit / 2, limit * 7 / 10, limit - 1] {
+                let dz = (limit * limit - dx * dx).isqrt();
+                for sgn_x in [-1, 1] {
+                    for sgn_z in [-1, 1] {
+                        for d in [dz - 1, dz, dz + 1] {
+                            offsets.push([sgn_x * dx, sgn_z * d]);
+                        }
+                    }
+                }
+            }
+            for [dx, dz] in offsets {
+                let spot = [i64::from(place.at[0]) + dx, i64::from(place.at[1]) + dz];
+                let world = [corner[0] + spot[0].div_euclid(Q), corner[1] + spot[1].div_euclid(Q)];
+                let want = foot_plain(map, seed, world, spot, std::iter::once(&place), &[]);
+                assert_eq!(foot_with(&mut Uncached, map, seed, world, spot, std::iter::once(&place), &[]), want);
+            }
+        }
+    }
+
+    #[test]
+    fn aabb_and_place_cull_match_plain() {
+        let case = &CASES[2];
+        let map = case.content.map();
+        let (mut builder, mut list) = (Builder::new(), List::new());
+        builder.build(&map, case.seed, case.square, &mut list);
+        let corner = case.square.map(|n| n * SQUARE);
+        let places = &list.places[..list.place_count];
+        let roads = &list.roads[..list.road_count];
+
+        check_place_cull_edges(&map, case.seed, corner);
+
+        let mut test_roads = roads.to_vec();
+        let mut extreme = LinkRoad {
+            start: [200 * Q as i32, -300 * Q as i32],
+            axis: [-1100, 970],
+            len: ((1100 * 1100 + 970 * 970) * Q * Q).isqrt() as i32,
+            stages: 23,
+            ..LinkRoad::NONE
+        }
+        .with_line();
+        for s in 1..23 {
+            let most = (2 * s.min(23 - s) as i64).min(SIDE_LANES) as i8;
+            extreme.side[s] = if s < 12 { most } else { -most };
+        }
+        extreme.finish_aabb();
+        test_roads.push(extreme);
+
+        for road in &test_roads {
+            let [x0, x1, z0, z1] = road.aabb.map(|v| i64::from(v) * Q);
+            for step in 0..=40_i64 {
+                let x = x0 - 64 * Q + (x1 - x0 + 128 * Q) * step / 40;
+                let z = z0 - 64 * Q + (z1 - z0 + 128 * Q) * step / 40;
+                for spot in [[x0 - 1, z], [x1 + 1, z], [x, z0 - 1], [x, z1 + 1]] {
+                    assert!(!road.in_aabb(spot));
+                    assert!(
+                        road.near(spot).is_none_or(|n| n.away > ROAD_REACH * Q),
+                        "road shaped outside aabb at {spot:?}, aabb={:?}",
+                        road.aabb
+                    );
+                }
+            }
+            for i in 0..200_i64 {
+                let h = noise::draw(911, i as u64, [i64::from(road.aabb[0]), i64::from(road.aabb[2])]);
+                let sx = x0 - 512 * Q + (h as i64).rem_euclid(x1 - x0 + 1024 * Q);
+                let sz = z0 - 512 * Q + ((h >> 32) as i64).rem_euclid(z1 - z0 + 1024 * Q);
+                if !road.in_aabb([sx, sz]) {
+                    assert!(road.near([sx, sz]).is_none_or(|n| n.away > ROAD_REACH * Q));
+                }
+            }
+        }
+
+        let mut cache = NoiseCache::new();
+        cache.reset_seed(case.seed);
+        for gx in (0..=SQUARE).step_by(32) {
+            for gz in (0..=SQUARE).step_by(32) {
+                let world = [corner[0] + gx, corner[1] + gz];
+                let spot = [gx * Q, gz * Q];
+                assert_eq!(
+                    foot_with(&mut cache, &map, case.seed, world, spot, places.iter(), roads),
+                    foot_plain(&map, case.seed, world, spot, places.iter(), roads)
+                );
+                for long in [2, 32, MAX_LONE_SIDE] {
+                    let mut dummy = super::super::Counts::NONE;
+                    assert_eq!(
+                        list.clear_mode::<false>(&map, [gx, gz], long, &mut dummy),
+                        list.clear_plain(&map, [gx, gz], long)
+                    );
+                }
+            }
+        }
+        for road in roads {
+            for vx in [
+                i64::from(road.aabb[0]) - 1,
+                i64::from(road.aabb[0]),
+                i64::from(road.aabb[1]),
+                i64::from(road.aabb[1]) + 1,
+            ] {
+                for vz in [
+                    i64::from(road.aabb[2]) - 1,
+                    i64::from(road.aabb[2]),
+                    i64::from(road.aabb[3]),
+                    i64::from(road.aabb[3]) + 1,
+                ] {
+                    let world = [corner[0] + vx, corner[1] + vz];
+                    let spot = [vx * Q, vz * Q];
+                    assert_eq!(
+                        foot_with(&mut cache, &map, case.seed, world, spot, places.iter(), roads),
+                        foot_plain(&map, case.seed, world, spot, places.iter(), roads)
+                    );
+                    let mut dummy = super::super::Counts::NONE;
+                    assert_eq!(
+                        list.clear_mode::<false>(&map, [vx, vz], MAX_LONE_SIDE, &mut dummy),
+                        list.clear_plain(&map, [vx, vz], MAX_LONE_SIDE)
+                    );
+                }
+            }
+        }
+    }
+}

@@ -3,7 +3,7 @@
 //! corner, so they fit 32 bits wherever the square lies, and products take 64.
 
 use super::noise::{self, Recip};
-use super::{LANE, MAX_BORES, Q, SIDE_LANES, STATIONS};
+use super::{LANE, MAX_BORES, Q, ROAD_REACH, SIDE_LANES, STATIONS};
 
 /// Precomputed Barrett multipliers `floor((2^64 - 1) / s)` for stage counts `1..STATIONS`.
 const INV_STAGES: [u64; STATIONS] = {
@@ -28,6 +28,9 @@ pub(super) struct LinkRoad {
     pub len: i32,
     /// Precomputed Barrett multiplier `u64::MAX / len as u64` for exact division by `len`.
     pub inv_len: u64,
+    /// Tight voxel bounding box `[min_x, max_x, min_z, max_z]` around every spot with
+    /// `near.away <= ROAD_REACH * Q`, from the square's corner.
+    pub aabb: [i16; 4],
     pub stages: u8,
     /// Its kind, by its index in `Map::roads`.
     pub kind: u8,
@@ -68,6 +71,7 @@ impl LinkRoad {
         axis: [0; 2],
         len: 0,
         inv_len: 0,
+        aabb: [1, -1, 1, -1],
         stages: 0,
         kind: 0,
         main: false,
@@ -77,10 +81,62 @@ impl LinkRoad {
         bored: 0,
     };
 
-    /// Populates derived line divisors (`inv_len`) from `self.len`.
+    /// Populates derived line divisors (`inv_len`) and voxel bounding box (`aabb`).
     pub fn with_line(mut self) -> Self {
         self.inv_len = Recip::new(self.len as u64).mult();
+        self.finish_aabb();
         self
+    }
+
+    /// Tight voxel bounding box `[min_x, max_x, min_z, max_z]` around every spot with
+    /// `near.away <= ROAD_REACH * Q`.
+    ///
+    /// Proof from the spline's limits: for `t in [0, whole]`, the quadratic B-spline `(on(t), off(t))`
+    /// has non-negative basis weights summing to `2^25` (at the end half-stages `i = 0, f >= 2048` and
+    /// `i = stages, g >= 2048`, substituting `control(-1) = 2*s_0 - s_1` and
+    /// `control(stages + 1) = 2*s_n - s_{n-1}` still leaves non-negative weights on the two real end
+    /// stations), so `(on(t), off(t))` stays in the convex hull of station points
+    /// `(i * chord / stages, side[i] * LANE * Q)` up to `< 1` unit of floor rounding. Any spot with
+    /// `near.away <= ROAD_REACH * Q` has `sqrt(da^2 + dc^2) < ROAD_REACH * Q + 1`, and inverting the
+    /// orthogonal projection `(along, across)` scales distances by `chord / L <= 1`, so its `(x, z)`
+    /// stays within `ROAD_REACH * Q + 1` plus `< 1` voxel of integer rounding of the station hull.
+    /// Padding the station hull by `ROAD_REACH + 2` voxels guarantees nothing outside `aabb` has
+    /// `near.away <= ROAD_REACH * Q`, so `ground::foot` and `lone::clear_mode` are unchanged.
+    pub fn finish_aabb(&mut self) {
+        let [ax, az] = self.axis.map(i64::from);
+        let [sx, sz] = self.start.map(i64::from);
+        let chord = i64::from(self.len);
+        let inv_chord = self.inv_chord();
+        let inv_stages = self.inv_stages();
+        let (mut min_x, mut max_x, mut min_z, mut max_z) = (i64::MAX, i64::MIN, i64::MAX, i64::MIN);
+        for i in 0..=usize::from(self.stages) {
+            let on = inv_stages.div_u64((i as u64) * (chord as u64)) as i64;
+            let off = i64::from(self.side[i]) * LANE * Q;
+            let px = sx + inv_chord.div_euclid_i64((ax * on - az * off) * Q);
+            let pz = sz + inv_chord.div_euclid_i64((az * on + ax * off) * Q);
+            min_x = min_x.min(px);
+            max_x = max_x.max(px);
+            min_z = min_z.min(pz);
+            max_z = max_z.max(pz);
+        }
+        let pad = (ROAD_REACH + 2) * Q;
+        let to_i16 = |v: i64| i16::try_from(v).expect("a road's bounding box fits i16 voxels");
+        self.aabb = [
+            to_i16((min_x - pad).div_euclid(Q)),
+            to_i16((max_x + pad + Q - 1).div_euclid(Q)),
+            to_i16((min_z - pad).div_euclid(Q)),
+            to_i16((max_z + pad + Q - 1).div_euclid(Q)),
+        ];
+    }
+
+    /// Whether `spot` (in 256ths from the square's corner) lies inside the road's shaping box.
+    #[inline]
+    pub fn in_aabb(&self, spot: [i64; 2]) -> bool {
+        debug_assert!(self.aabb[0] <= self.aabb[1] && self.aabb[2] <= self.aabb[3]);
+        spot[0] >= i64::from(self.aabb[0]) * Q
+            && spot[0] <= i64::from(self.aabb[1]) * Q
+            && spot[1] >= i64::from(self.aabb[2]) * Q
+            && spot[1] <= i64::from(self.aabb[3]) * Q
     }
 
     #[inline]
@@ -324,6 +380,7 @@ mod tests {
                     r.side[s] = ((s as i64 * 5) % 13 - 6) as i8;
                     r.height[s] = (s as i32 - 10) * 1200;
                 }
+                r.finish_aabb();
             }
             roads.push(r);
         }

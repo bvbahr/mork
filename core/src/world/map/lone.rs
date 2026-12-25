@@ -172,6 +172,24 @@ impl List {
         self.clear_mode::<false>(map, middle, long, &mut counts)
     }
 
+    #[cfg(test)]
+    pub(super) fn clear_plain(&self, map: &Map, middle: [i64; 2], long: i64) -> bool {
+        let spot = middle.map(|at| at * Q);
+        let off_places = self.places[..self.place_count].iter().all(|place| {
+            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+            let keep = (i64::from(place.level_radius) + long) * Q;
+            dx * dx + dz * dz > keep * keep
+        });
+        off_places
+            && self.roads[..self.road_count].iter().all(|road| {
+                road.near(spot).is_none_or(|near| {
+                    let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
+                    let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
+                    road.within(road.abreast(spot)) > OVER_TUNNEL.max(keep) * Q || near.away > keep * Q
+                })
+            })
+    }
+
     pub(super) fn clear_mode<const COUNT: bool>(
         &self,
         map: &Map,
@@ -187,22 +205,24 @@ impl List {
             if COUNT {
                 counts.lone_clear_places += 1;
             }
-            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+            let dx = spot[0] - i64::from(place.at[0]);
+            let dz = spot[1] - i64::from(place.at[1]);
             let keep = (i64::from(place.level_radius) + long) * Q;
-            dx * dx + dz * dz > keep * keep
+            dx.abs() > keep || dz.abs() > keep || dx * dx + dz * dz > keep * keep
         });
         off_places
             && self.roads[..self.road_count].iter().all(|road| {
                 if COUNT {
                     counts.lone_clear_roads += 1;
                 }
-                road.near(spot).is_none_or(|near| {
-                    let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
-                    let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
-                    // Over a tunnel it is the middle itself that is far enough in, so that every mouth and the
-                    // open road past it lie as far off along the link as a road beside the building would have to.
-                    road.within(road.abreast(spot)) > OVER_TUNNEL.max(keep) * Q || near.away > keep * Q
-                })
+                !road.in_aabb(spot)
+                    || road.near(spot).is_none_or(|near| {
+                        let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
+                        let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
+                        // Over a tunnel it is the middle itself that is far enough in, so that every mouth and the
+                        // open road past it lie as far off along the link as a road beside the building would have to.
+                        road.within(road.abreast(spot)) > OVER_TUNNEL.max(keep) * Q || near.away > keep * Q
+                    })
             })
     }
 

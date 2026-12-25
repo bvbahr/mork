@@ -308,6 +308,7 @@ fn the_nearest_point_holds_in_the_cover_s_strip() {
     let mut road =
         LinkRoad { axis: [long as i16, 0], len: (long * Q) as i32, stages: stages as u8, ..LinkRoad::NONE }.with_line();
     road.side[..side.len()].copy_from_slice(&side);
+    road.finish_aabb();
     let off = |x: f64| {
         let control = |i: i64| match usize::try_from(i) {
             Err(_) => f64::from(2 * side[0] - side[1]) * LANE as f64,
