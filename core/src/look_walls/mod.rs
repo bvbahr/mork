@@ -58,19 +58,44 @@ fn roof_offset() -> bool {
     *OFFSET
 }
 
+/// `MORK_LOOK_ROOF_HOLES=1`: breaks the same three 1 m-wide through-holes in both the stepped and
+/// slanted farmhouse roofs (eave, ridge, and gable edge), removing cubes and slants over them.
+#[allow(clippy::disallowed_methods, reason = "the look study's trial switch, on a branch that is never merged")]
+fn roof_holes() -> bool {
+    static HOLES: std::sync::LazyLock<bool> =
+        std::sync::LazyLock::new(|| std::env::var_os("MORK_LOOK_ROOF_HOLES").is_some_and(|v| v != "0"));
+    *HOLES
+}
+
+/// Whether farmhouse-local voxel `(i, j, k)` lies in one of the three 1 m through-holes (eave,
+/// ridge, or `-x` gable edge).
+fn in_roof_hole(i: i32, j: i32, k: i32) -> bool {
+    let in_xy = ((-4..=-3).contains(&i) && (4..=5).contains(&k))
+        || ((0..=1).contains(&i) && (0..=1).contains(&k))
+        || ((-8..=-7).contains(&i) && (2..=3).contains(&k));
+    if !in_xy {
+        return false;
+    }
+    let d = if k >= 0 { k } else { -1 - k };
+    j >= (12 - d).max(8)
+}
+
 /// The farmhouse origin in world voxels (`[51, -8.5, 159] m`).
 const FARMHOUSE_BASE: [i32; 3] = [102, -17, 318];
 
 /// The building's block at `v`, or `None` where it leaves the terrain alone or the content has no such block.
 pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId> {
     let walls = walls()?;
+    let is_roof_trial = std::ptr::eq(walls, &cells::FARMHOUSE_STEPS) || std::ptr::eq(walls, &cells::FARMHOUSE_SLANTS);
     let mut vy = v.y;
-    if roof_offset()
-        && (std::ptr::eq(walls, &cells::FARMHOUSE_STEPS) || std::ptr::eq(walls, &cells::FARMHOUSE_SLANTS))
-        && v.x < FARMHOUSE_BASE[0] + 8
-        && vy >= FARMHOUSE_BASE[1] + 8
-    {
+    if roof_offset() && is_roof_trial && v.x < FARMHOUSE_BASE[0] + 8 && vy >= FARMHOUSE_BASE[1] + 8 {
         vy -= 1;
+    }
+    if roof_holes()
+        && is_roof_trial
+        && in_roof_hole(v.x - FARMHOUSE_BASE[0], vy - FARMHOUSE_BASE[1], v.z - FARMHOUSE_BASE[2])
+    {
+        return None;
     }
     let [x, y, z] = [v.x - walls.low[0], vy - walls.low[1], v.z - walls.low[2]];
     let [width, height, depth] = walls.size;
