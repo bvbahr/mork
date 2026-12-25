@@ -38,7 +38,7 @@ Out:
 - Never-darker (D-DN5S2O3ILYK6OQWP), what fog may do (D-UHPLHWSKSBGO7K5L), the night's curve (D-POPK6KKQKG2YHS3Z) and its floor (D-XYRAJCMSOPZD7246) stand. A part of the look that cannot keep one of them goes to the owner and is not built round it.
 
 ## Next
-DESIGN.md is the design of a trial that is not merged. First the timers, then the trial, once the cracks' drawing is on main. Its pictures and its build carry the questions under "For the owner". What lands after it is thought out in CARRIED.md, and each step gets a short design and a review of its own. mork-lead-1 is told which lines of the terrain's shader it means to change, since the cracks are being drawn there.
+DESIGN.md is the design of a trial that is not merged. First the timers, which wait on nothing since the cracks' drawing is on main (dbffe653e), then the trial, which waits for the rougher shadows on zombies (task/rough-crowd, the owner's `shadow-way`). Its pictures and its build carry the questions under "For the owner". What lands after it is thought out in CARRIED.md, and each step gets a short design and a review of its own. mork-lead-1 is told which lines of the terrain's shader it means to change, since the cracks are drawn there.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

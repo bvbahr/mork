@@ -4,7 +4,7 @@ The trial is designed in DESIGN.md. What is thought out for the steps after it i
 
 ## Pinned
 - **The build from before the unit** is `6ab033418`. Pictures, contrast and the played night are compared with it.
-- **For all timings** the old build is the commit that brings the cracks to main, since the trial starts from there and `6ab033418` has no crack runs. It is written here before the first run: *not landed yet*.
+- **For all timings** the old build is the commit of main that the trial starts from, since `6ab033418` has no crack runs. The cracks came with `dbffe653e`; the horde's rougher shadows on zombies are still to come (task/rough-crowd), and with them the start is written here, before the first run.
 - **The scenes** of the pictures and of the night are written on the pinned build and committed before the first shot. The trial changes only the values this unit moves.
 
 ## 1. Timers
@@ -14,8 +14,8 @@ The span around terrain and sky, the sky's own, and the window's pass. They come
 
 ## 2. The trial, not merged
 **Conditions before its first run:**
-- The cracks are on main, and the trial's branch starts there.
-- `frame-cracks-wall` and `frame-cracks-scattered` are entries of the harness's table of runs (`tools/harness/src/runs.rs`) and of the bundle's script (`scripts/bundle-run.sh`). That comes with the cracks.
+- The rougher shadows are on main, and the trial's branch starts there. The cracks and their two runs are there since 2026-12-25.
+- Terrain is drawn by three pipelines since the cracks, and the chunks with a damaged block have their own (D-ZS43UVPNS5JBWJAV). The light goes into what all three share, and a picture with a cracked wall in it shows that no border is seen between them.
 - The timers are in both builds.
 - The sets that do not exist yet are written: the picture that is mostly sky, the window of 1080 lines, and the shipped view with the crowd by night.
 
