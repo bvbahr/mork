@@ -575,7 +575,7 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 4b | a sill one up and two up, and one under too low a roof; stairs of blocks with treads of one and two voxels; one block beside two; a rim that is part ground and part block, met on either side; out of a pit of one and of two | the lowest of the floor ahead taken, or the highest of the floor under the body |
 | 4b | out of a hole one deep onto a rim that is a gentle crease of two steep faces, its line up by 0, 0.1 and 0.5: stepped, and stands | what bears the body read off the one face |
 | 4b | untouched ground asks no level and makes no sweep for a step up | the mark of the cells near not asked |
-| 4b | a body of 0.8 m gets onto one block | the whole body's share of the lift left out |
+| 4b | a validated 1 m body with a 0.5 m step gets onto one block at 0.725 and 0.90 m, and not onto two | the step's feet raise held to three quarters of the body's height |
 | 4c | a tick that reaches the cap keeps its speed and its parts, and ends clear and borne or falling as any other | the way that is left taken for stopped |
 | 4c | up the gully to a wall across it, with an opening beside the wall: out by it, with the cap | the count kept from one tick to the next |
 | 4c | walks on the patches, untouched and strewn, once with the cap and once without: place, speed, footing and the jump's answer are the same in every tick, and no tick reaches 384. The trial had 361 | a cap of 256; a look not counted |

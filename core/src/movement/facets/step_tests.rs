@@ -715,23 +715,61 @@ fn untouched_ground_asks_no_level_and_makes_no_step_sweep() {
     }
 }
 
-/// A body of 0.8 m gets onto one block (rise exceeds 3/4 of height).
+/// A validated 1 m body with a 0.5 m step gets onto one block at 0.725 m and 0.90 m rise, and not onto two.
 #[test]
-fn a_body_of_0_8_m_gets_onto_one_block() {
-    let short = MorkHabitus { height: 0.8, ..player() };
-    // Flat ground at 0.275 m (0.55 voxels -> y = 0 filled); block ledge at x >= 4, y = 1 has top 1.0 m (rise 0.725 m > 0.6 m = 3/4 * 0.8).
+fn a_body_of_1_m_gets_onto_one_block_and_not_onto_two() {
+    let body = MorkHabitus { height: 1.0, eye_height: 0.8, step_height: 0.5, ..player() };
+    assert!(body.validate().is_ok());
+    assert!(body.validate_against_tick(30).is_ok());
+    assert!(walks_on_facets("one_metre", &body, 30, LIMIT).is_ok());
+
+    // 1) Single block at 0.725 m rise (flat ground at 0.275 m, level-1 ledge topping at 1.0 m).
     let mut flat = under(|_, _| 0.55);
     fill_marks(&mut flat, [4, 1, 2], [20, 2, 6], Some(Mark::Whole));
     assert_eq!(own_level(&flat, [4, 1, 4]), 1);
-    let start = lie(&flat, &short, [1.2, 2.0, 2.0]);
-    assert!(1.0 - metres(&start)[1] > 0.70, "rise must exceed feet share (0.6 m): {}", 1.0 - metres(&start)[1]);
-    let mut w = World::new(&flat, short, 30);
+    let start = lie(&flat, &body, [1.2, 2.0, 2.0]);
+    assert!((1.0 - metres(&start)[1] - 0.725).abs() < 0.01, "rise: {}", 1.0 - metres(&start)[1]);
+    let mut w = World::new(&flat, body, 30);
     let (end, spy) = walk_checked(&mut w, &flat, start, ahead(16_384), 40);
     assert!(
         !spy.stepped.is_empty() && metres(&end)[1] > 0.99,
-        "0.8 m body missed 0.725 m block: pos {:?}, refused {:?}",
+        "1 m body missed 0.725 m block: pos {:?}, refused {:?}",
         metres(&end),
         spy.refused
+    );
+
+    // 2) Single block at 0.90 m rise (> 3/4 of body height): x <= 4 flat at 0.10 m, x > 4 rises so [4, 0, z] is
+    // filled and cube [4, 1, z] (top 1.0 m) is level 1.
+    let mut tall_one =
+        ground_of([-1; 3], [3; 3], |[x, y, _]| if x <= 4.0 { 0.20 - y } else { 0.20 + 0.90 * (x - 4.0) - y });
+    fill_marks(&mut tall_one, [4, 1, 2], [20, 2, 6], Some(Mark::Whole));
+    assert_eq!(store_natural(&tall_one, [4, 0, 4]), (true, None), "[4, 0, 4] filled by slope");
+    assert_eq!(own_level(&tall_one, [4, 1, 4]), 1);
+    let start2 = lie(&tall_one, &body, [1.2, 2.0, 2.0]);
+    assert!((1.0 - metres(&start2)[1] - 0.90).abs() < 0.01, "rise: {}", 1.0 - metres(&start2)[1]);
+    let mut w2 = World::new(&tall_one, body, 30);
+    let (end2, spy2) = walk_checked(&mut w2, &tall_one, start2, ahead(16_384), 40);
+    assert!(
+        !spy2.stepped.is_empty() && metres(&end2)[1] > 0.99,
+        "1 m body missed 0.90 m single block: pos {:?}, refused {:?}",
+        metres(&end2),
+        spy2.refused
+    );
+
+    // 3) Two blocks at the same 0.90 m rise (level 2): refused.
+    let mut two = under(|_, _| 0.20);
+    fill_marks(&mut two, [4, 0, 2], [6, 2, 6], Some(Mark::Whole));
+    assert_eq!(store_natural(&two, [4, 0, 4]), (false, Some(Mark::Whole)));
+    assert_eq!(own_level(&two, [4, 1, 4]), 2);
+    let start3 = lie(&two, &body, [1.2, 2.0, 2.0]);
+    assert!((1.0 - metres(&start3)[1] - 0.90).abs() < 0.01);
+    let mut w3 = World::new(&two, body, 30);
+    let (end3, spy3) = walk_checked(&mut w3, &two, start3, ahead(16_384), 40);
+    assert!(
+        !stands_on(&two, &body, &end3, [4, 1, 4]) && spy3.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))),
+        "1 m body climbed two blocks at 0.90 m: pos {:?}, refused {:?}",
+        metres(&end3),
+        spy3.refused
     );
 }
 
@@ -939,9 +977,7 @@ fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
     assert!(low_body.validate().is_ok());
     assert!(low_body.validate_against_tick(30).is_ok());
     assert!(walks_on_facets("low_body", &low_body, 30, LIMIT).is_ok());
-    let mut dug = ground_of([-1, -1, -1], [2, 2, 2], |[x, y, _]| {
-        if x <= 0.0 { 0.7 - y } else { 0.7 - 1.45 * x - y }
-    });
+    let mut dug = ground_of([-1, -1, -1], [2, 2, 2], |[x, y, _]| if x <= 0.0 { 0.7 - y } else { 0.7 - 1.45 * x - y });
     fill_marks(&mut dug, [-2, -1, 2], [1, 0, 6], Some(Mark::Nothing));
     assert_eq!(store_natural(&dug, [-1, -2, 4]), (true, None));
     assert_eq!(store_natural(&dug, [-1, -1, 4]), (true, Some(Mark::Nothing)));
@@ -1186,9 +1222,8 @@ fn low_roofs_dug_tunnels_and_the_overhang() {
 
     // Same geometry with a flat natural ceiling ~1 cm lower (2.9897 m = 5.9794 voxels) in cell y = 4..8 for x >= 4,
     // dug open on x < 4 so the lintel still starts only ahead of the riser.
-    let mut low_lintel = ground_of([-1, 0, -1], [3, 2, 2], |[x, y, z]| {
-        if y <= 4.0 { floor_depth([x, y, z]) } else { 98.0 / 256.0 }
-    });
+    let mut low_lintel =
+        ground_of([-1, 0, -1], [3, 2, 2], |[x, y, z]| if y <= 4.0 { floor_depth([x, y, z]) } else { 98.0 / 256.0 });
     fill_marks(&mut low_lintel, [-16, 4, -16], [4, 8, 16], Some(Mark::Nothing)); // clear above x < 4
     fill_marks(&mut low_lintel, [4, 3, 2], [6, 4, 6], Some(Mark::Whole));
     assert_eq!(own_level(&low_lintel, [4, 3, 4]), 1);
