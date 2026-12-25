@@ -28,7 +28,8 @@ function fit(mesh, radius) {
   const k = Math.min(1, radius / reach);
   for (const at of verticesOf(mesh)) {
     vertices[at] = (vertices[at] - middle[0]) * k;
-    vertices[at + 1] *= k;
+    // It loses less height than width: the study's rocks are clusters, and shrunk whole they are lost in the grass.
+    vertices[at + 1] *= Math.min(1, k * 1.6);
     vertices[at + 2] = (vertices[at + 2] - middle[1]) * k;
   }
   // Its underside reaches deep, out of sight on level ground, so that on a slope its downhill side does not float.

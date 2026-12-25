@@ -2280,6 +2280,8 @@ void look_frame(const Camera *camera, const SkyUniforms *sky)
     if (getenv("MORK_LOOK_TORCH") != nullptr) {
         const float held[4] = { 0.25f, -0.3f, 0.0f, 13 };
         memcpy(u->torch, held, sizeof held);
+        /* The ground takes it too, as it takes the study's torch in its cave: a lab's camera has no player. */
+        u->more[3] = 2;
     }
     if (look_field_on()) {
         /* A torch lights a tunnel as the study's lit its cave, and nothing by day in the open. */
