@@ -54,7 +54,7 @@ pub(super) struct LoneBuilding {
     /// Its low corner, from the square's, in voxels.
     pub at: [u16; 2],
     /// The height of its floor, in voxels.
-    pub floor: i32,
+    pub floor: i16,
     /// Its kind, by its index in `LoneKinds::sides`.
     pub kind: u8,
     /// Its kind's sides lie the other way round.
@@ -156,7 +156,7 @@ impl List {
             };
             Some(LoneBuilding {
                 at: at.map(|at| at as u16),
-                floor: i32::try_from(floor).expect("a height of the world"),
+                floor: i16::try_from(floor).expect("a height of the world"),
                 kind: kind as u8,
                 turned,
                 door,

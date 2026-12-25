@@ -9,7 +9,7 @@
 
 use super::list::ListPlace;
 use super::noise::{Source, Uncached};
-use super::road::LinkRoad;
+use super::road::{LinkRoad, Near};
 use super::tunnel::COVER;
 use super::{BORE_CROWN, BORE_SIDE, List, Map, NODE, Q, ROAD_REACH, SQUARE, TREAD_MARGIN};
 
@@ -157,41 +157,43 @@ pub(super) fn foot_plain<'a>(
     Foot { ground, bores: through, bored: count as u8 }
 }
 
-/// Same as `foot`, reading noise through `src` and deferring country/land work until `inside` and
-/// `rough` are known so road treads skip `country`/`land` and `rough == 0` skips bumps/push.
-pub(super) fn foot_with<'a>(
-    src: &mut impl Source,
-    map: &Map,
-    seed: u64,
-    [x, z]: [i64; 2],
-    spot: [i64; 2],
-    places: impl Iterator<Item = &'a ListPlace>,
-    roads: &[LinkRoad],
-) -> Foot {
-    let mut banks = Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) };
-    let (mut through, mut count) = ([Bore::default(); BORES_HERE], 0);
-    // How much of the bumps and the push is left, in 256ths.
-    let mut rough = 256;
-    for place in places {
-        let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
-        let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
-        let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
-            continue;
+struct Shaping {
+    banks: Banks,
+    through: [Bore; BORES_HERE],
+    count: usize,
+    rough: i64,
+    level: i64,
+    inside: i64,
+}
+
+impl Shaping {
+    #[inline]
+    fn from_places<'a>(spot: [i64; 2], places: impl Iterator<Item = &'a ListPlace>) -> Self {
+        let mut out = Self {
+            banks: Banks { floor: (i64::MIN, 0), roof: (i64::MAX, 0) },
+            through: [Bore::default(); BORES_HERE],
+            count: 0,
+            rough: 256,
+            level: 0,
+            inside: 0,
         };
-        // Level where nothing else says so; a settled place keeps a little of its land's shape.
-        let slack = if place.crossroads { 0 } else { Q * 3 / 2 };
-        // The bank steepens as it goes.
-        banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q) + steeper, band);
-        rough = rough.min(64 + band / 128);
+        for place in places {
+            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+            let band = ((dx * dx + dz * dz).isqrt() - i64::from(place.level_radius) * Q).max(0);
+            let Some(steeper) = steepening((band - PLACE_GENTLE).max(0), PLACE_REACH - PLACE_GENTLE) else {
+                continue;
+            };
+            // Level where nothing else says so; a settled place keeps a little of its land's shape.
+            let slack = if place.crossroads { 0 } else { Q * 3 / 2 };
+            // The bank steepens as it goes.
+            out.banks.hold(place.height.into(), slack + band / 4 + band * band / (256 * Q) + steeper, band);
+            out.rough = out.rough.min(64 + band / 128);
+        }
+        out
     }
-    // Over the roads on whose level part the spot lies: their heights, each weighed by how far inside that
-    // part's edge the spot is, and the sum of those weights. At one road's edge the other's height so
-    // holds, and no step is left there.
-    let (mut level, mut inside) = (0, 0);
-    for road in roads {
-        let Some(near) = road.near(spot) else {
-            continue;
-        };
+
+    #[inline]
+    fn apply_road(&mut self, map: &Map, road: &LinkRoad, near: Near) {
         let kind = &map.roads[usize::from(road.kind)];
         let core = (kind.half_width + TREAD_MARGIN) * Q;
         let band = (near.away - core).max(0);
@@ -200,49 +202,89 @@ pub(super) fn foot_with<'a>(
         // there on the road does nothing, its bore neither.
         let gentle = kind.cut * Q * 3 / 2;
         let Some(steeper) = steepening((band - gentle).max(0), ROAD_REACH * Q - core - gentle) else {
-            continue;
+            return;
         };
         let lift = band * 2 / 3 + steeper;
         let within = road.within(near.stage);
         if within >= 0 {
-            through[count] = Bore {
+            self.through[self.count] = Bore {
                 floor: near.height as i32,
                 wall: (WALL * (near.away - (kind.half_width + BORE_SIDE) * Q)) as i32,
             };
-            count += 1;
+            self.count += 1;
             // Over the tunnel the land is its own. Close behind a mouth it still gives way to the cut
             // before it, as far as the tunnel's cover allows.
             let cover = (BORE_CROWN + COVER + 2) * Q;
-            banks.cap(near.height + lift.max(cover) + within * 2 / 3, band);
-            rough = rough.min((band + within) * 256 / gentle);
-            continue;
+            self.banks.cap(near.height + lift.max(cover) + within * 2 / 3, band);
+            self.rough = self.rough.min((band + within) * 256 / gentle);
+            return;
         }
-        banks.hold(near.height, lift, band);
+        self.banks.hold(near.height, lift, band);
         // The bumps come back over the length the bank may have, or bank and push together would be too
         // steep to walk.
-        rough = rough.min(band * 256 / gentle);
+        self.rough = self.rough.min(band * 256 / gentle);
         if band == 0 {
             // The edge itself weighs one, so that it divides.
             let weight = core - near.away + 1;
-            level += near.height * weight;
-            inside += weight;
+            self.level += near.height * weight;
+            self.inside += weight;
         }
     }
-    let ground = if rough > 0 {
-        let mix = map.foot_mix_with(src, seed, x, z);
-        let base = if inside > 0 {
-            level.div_euclid(inside)
+
+    #[inline]
+    fn finish(self, src: &mut impl Source, map: &Map, seed: u64, [x, z]: [i64; 2]) -> Foot {
+        let ground = if self.rough > 0 {
+            let mix = map.foot_mix_with(src, seed, x, z);
+            let base = if self.inside > 0 {
+                self.level.div_euclid(self.inside)
+            } else {
+                let [o0, o1, o2, _] = mix.octaves;
+                self.banks.over(Map::land_from_parts(src, mix.base, [o0, o1, o2], seed, x, z))
+            };
+            base + ((Map::small_with(src, mix.octaves[3], mix.push, seed, x, z) * self.rough) >> 8)
+        } else if self.inside > 0 {
+            self.level.div_euclid(self.inside)
         } else {
-            let [o0, o1, o2, _] = mix.octaves;
-            banks.over(Map::land_from_parts(src, mix.base, [o0, o1, o2], seed, x, z))
+            self.banks.over(map.land_with(src, seed, x, z))
         };
-        base + ((Map::small_with(src, mix.octaves[3], mix.push, seed, x, z) * rough) >> 8)
-    } else if inside > 0 {
-        level.div_euclid(inside)
-    } else {
-        banks.over(map.land_with(src, seed, x, z))
-    };
-    Foot { ground, bores: through, bored: count as u8 }
+        Foot { ground, bores: self.through, bored: self.count as u8 }
+    }
+}
+
+/// Same as `foot`, reading noise through `src` and deferring country/land work until `inside` and
+/// `rough` are known so road treads skip `country`/`land` and `rough == 0` skips bumps/push.
+pub(super) fn foot_with<'a>(
+    src: &mut impl Source,
+    map: &Map,
+    seed: u64,
+    world: [i64; 2],
+    spot: [i64; 2],
+    places: impl Iterator<Item = &'a ListPlace>,
+    roads: &[LinkRoad],
+) -> Foot {
+    let mut shaping = Shaping::from_places(spot, places);
+    for road in roads {
+        if let Some(near) = road.near(spot) {
+            shaping.apply_road(map, road, near);
+        }
+    }
+    shaping.finish(src, map, seed, world)
+}
+
+/// Same as `foot_with` for a single road whose `near` was already found by `tunnel::strip_mode`.
+pub(super) fn foot_with_near<'a>(
+    src: &mut impl Source,
+    (map, seed): (&Map, u64),
+    world: [i64; 2],
+    spot: [i64; 2],
+    places: impl Iterator<Item = &'a ListPlace>,
+    road: &LinkRoad,
+    near: Near,
+) -> Foot {
+    debug_assert_eq!(road.near(spot), Some(near));
+    let mut shaping = Shaping::from_places(spot, places);
+    shaping.apply_road(map, road, near);
+    shaping.finish(src, map, seed, world)
 }
 
 impl List {

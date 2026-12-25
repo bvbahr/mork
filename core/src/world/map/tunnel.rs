@@ -281,9 +281,9 @@ pub(super) fn covers(
     road: &LinkRoad,
     kind: &Road,
     bore: [i64; 2],
-    ground: impl FnMut([i64; 2]) -> i64,
+    mut ground: impl FnMut([i64; 2]) -> i64,
 ) -> (u32, u32, bool) {
-    let (looked, grounds, _, _, holds) = covers_mode::<true>(road, kind, bore, ground);
+    let (looked, grounds, _, _, holds) = covers_mode::<true>(road, kind, bore, |at, _| ground(at));
     (looked, grounds, holds)
 }
 
@@ -291,7 +291,7 @@ pub(super) fn covers_mode<const COUNT: bool>(
     road: &LinkRoad,
     kind: &Road,
     bore: [i64; 2],
-    mut ground: impl FnMut([i64; 2]) -> i64,
+    mut ground: impl FnMut([i64; 2], Near) -> i64,
 ) -> (u32, u32, u32, u32, bool) {
     let room = (kind.half_width + BORE_SIDE) * Q;
     let mut grounds = 0u32;
@@ -303,7 +303,7 @@ pub(super) fn covers_mode<const COUNT: bool>(
         if COUNT {
             grounds += 1;
         }
-        let ground = ground(at);
+        let ground = ground(at, near);
         if !behind {
             return ground >= near.height;
         }
@@ -777,8 +777,9 @@ impl Tunnels {
         let kind = &survey.map.roads[usize::from(road.kind)];
         let (map, seed, square) = (survey.map, survey.seed, survey.square);
         let noise = &mut survey.asked.noise;
-        let (looked, grounds, cols, advances, holds) =
-            covers_mode::<COUNT>(road, kind, bore, |at| self.ground_with(noise, map, seed, square, road, at));
+        let (looked, grounds, cols, advances, holds) = covers_mode::<COUNT>(road, kind, bore, |at, near| {
+            self.ground_with(noise, (map, seed), square, road, at, near)
+        });
         if COUNT {
             let counts = &mut survey.asked.counts;
             counts.nodes_looked += looked;
@@ -794,22 +795,34 @@ impl Tunnels {
     /// and the nine places round the node's own square make of it. No other road reaches it.
     #[cfg(test)]
     pub(super) fn ground(&self, map: &super::Map, seed: u64, square: Square, road: &LinkRoad, at: [i64; 2]) -> i64 {
-        self.ground_with(&mut super::noise::Uncached, map, seed, square, road, at)
+        let world = [0, 1].map(|i| square[i] * SQUARE + at[i]);
+        let own = world.map(|at| at.div_euclid(SQUARE));
+        let places = self.places_round(own);
+        super::ground::foot_with(
+            &mut super::noise::Uncached,
+            map,
+            seed,
+            world,
+            at.map(|at| at * Q),
+            places,
+            std::slice::from_ref(road),
+        )
+        .ground
     }
 
     fn ground_with(
         &self,
         src: &mut impl super::noise::Source,
-        map: &super::Map,
-        seed: u64,
+        (map, seed): (&super::Map, u64),
         square: Square,
         road: &LinkRoad,
         at: [i64; 2],
+        near: Near,
     ) -> i64 {
         let world = [0, 1].map(|i| square[i] * SQUARE + at[i]);
         let own = world.map(|at| at.div_euclid(SQUARE));
         let places = self.places_round(own);
-        super::ground::foot_with(src, map, seed, world, at.map(|at| at * Q), places, std::slice::from_ref(road)).ground
+        super::ground::foot_with_near(src, (map, seed), world, at.map(|at| at * Q), places, road, near).ground
     }
 }
 

@@ -118,6 +118,16 @@ impl Recip {
     pub(super) const ONE: Self = Self { d: 1, m: u64::MAX };
 
     #[inline]
+    pub(super) const fn from_parts(d: u64, m: u64) -> Self {
+        Self { d, m }
+    }
+
+    #[inline]
+    pub(super) const fn mult(self) -> u64 {
+        self.m
+    }
+
+    #[inline]
     pub(super) fn new(d: u64) -> Self {
         debug_assert!(d > 0);
         Self { d, m: u64::MAX / d }

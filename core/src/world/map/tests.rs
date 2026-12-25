@@ -347,7 +347,8 @@ fn digest(middle: Square) -> u64 {
         let mut nodes: Vec<[i64; 2]> =
             (0..=4).flat_map(|i| (0..=4).map(move |k| [i * SQUARE / 4, k * SQUARE / 4])).collect();
         for road in &list.roads[..list.road_count] {
-            numbers.extend(road.ends.into_iter().chain([road.start, road.axis]).flatten().map(i64::from));
+            numbers
+                .extend(road.ends.into_iter().chain([road.start, road.axis.map(i32::from)]).flatten().map(i64::from));
             numbers.extend([road.len, road.stages.into(), road.kind.into(), road.main.into()].map(i64::from));
             numbers.extend(road.side.map(i64::from));
             numbers.extend(road.height.map(i64::from));

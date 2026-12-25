@@ -328,15 +328,17 @@ impl Survey<'_> {
         self.sample_way_lands_mode::<COUNT>(&line, routing);
         let corner = self.square.map(|n| n * super::SQUARE);
         let narrow = |n: i64| i32::try_from(n).expect("a road of a square's list lies near it");
+        let narrow_axis = |n: i64| i16::try_from(n).expect("a link's axis fits i16");
         let mut road = LinkRoad {
             ends: ends.map(|end| end.map(narrow)),
             start: [0, 1].map(|i| narrow((a.at[i] - corner[i]) * Q)),
-            axis: line.axis.map(narrow),
+            axis: line.axis.map(narrow_axis),
             len: narrow(line.len),
             stages: line.stages as u8,
             main,
             ..LinkRoad::NONE
-        };
+        }
+        .with_line();
         let costs = self.map.way.expect("a map with roads says what their ways cost");
         routing.way_mode::<COUNT>(&line, &costs, first, last, &mut road.side, &mut self.asked.counts);
 
@@ -414,7 +416,7 @@ mod tests {
         let mut routing = Routing::new();
         routing.land = [[0; LANES]; STATIONS];
         routing.land[15][row(0)] = -100 * Q as i32;
-        let mut road = LinkRoad { len: 1920 * Q as i32, stages: 30, ..LinkRoad::NONE };
+        let mut road = LinkRoad { len: 1920 * Q as i32, stages: 30, ..LinkRoad::NONE }.with_line();
         let mut counts = Counts::NONE;
         assert!(routing.profile_mode::<true>(&mut road, 22, [0, 0], [0, 0], Some(32 * Q), &mut counts));
         assert_eq!(i64::from(road.height[15]), -76 * Q);

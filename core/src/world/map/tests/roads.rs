@@ -254,7 +254,7 @@ fn level_parts_that_overlap_blend_their_heights() {
     let map = roaded();
     let mut list = List::new();
     let apart = 10 * Q;
-    for (i, (axis, height)) in [([1000, 0], 0), ([1000, 250], apart)].into_iter().enumerate() {
+    for (i, (axis, height)) in [([1000i16, 0], 0), ([1000, 250], apart)].into_iter().enumerate() {
         let [x, z] = axis.map(i64::from);
         list.roads[i] = LinkRoad {
             start: [1000 * Q as i32; 2],
@@ -263,7 +263,8 @@ fn level_parts_that_overlap_blend_their_heights() {
             stages: 16,
             height: [height as i32; STATIONS],
             ..LinkRoad::NONE
-        };
+        }
+        .with_line();
     }
     list.road_count = 2;
     // Across the two, 64 voxels out: the first alone, then both over 10 voxels or so, then the second alone.
@@ -304,7 +305,8 @@ fn the_nearest_point_holds_in_the_cover_s_strip() {
     let (stage, side) = (61, [0i8, 2, 4, 5, 5, 4, 2, 0, -1, -1, 0]);
     let stages = side.len() - 1;
     let long = stage * stages as i64;
-    let mut road = LinkRoad { axis: [long as i32, 0], len: (long * Q) as i32, stages: stages as u8, ..LinkRoad::NONE };
+    let mut road =
+        LinkRoad { axis: [long as i16, 0], len: (long * Q) as i32, stages: stages as u8, ..LinkRoad::NONE }.with_line();
     road.side[..side.len()].copy_from_slice(&side);
     let off = |x: f64| {
         let control = |i: i64| match usize::try_from(i) {

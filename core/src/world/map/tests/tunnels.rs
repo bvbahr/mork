@@ -213,7 +213,8 @@ fn the_cover_reads_the_ground_that_the_list_will_have() {
         bores: [[4096, 9 * 4096], [0; 2], [0; 2], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
-    };
+    }
+    .with_line();
     (list.roads[0], list.road_count) = (road, 1);
     let mut survey = Survey::new(&map, 5, [0, 0], &mut asked).expect("places");
     tunnels.load(&mut survey, [[0, 0], [1, 0]]);
@@ -284,7 +285,8 @@ fn the_cover_asks_for_a_whole_layer_of_rock_round_the_room() {
         bores: [[2 * 4096, 14 * 4096], [0; 2], [0; 2], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
-    };
+    }
+    .with_line();
     let mut asked = Asked::new();
     let mut tunnels = Box::new(Tunnels::new());
     let holds = [19, 20, 21].map(|height| {
@@ -310,7 +312,8 @@ fn a_bore_does_nothing_from_where_its_road_does_nothing() {
         bores: [[0, 16 * 4096], [0; 2], [0; 2], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
-    };
+    }
+    .with_line();
     list.road_count = 1;
     let depth = |out: i64| list.foot(&map, 5, 1512, 1000 + out).depth(-600) / Q;
     assert_eq!((depth(126), depth(130)), (600, 625));
@@ -329,7 +332,8 @@ fn a_mouth_s_floor_is_not_under_the_road() {
         bores: [[2 * 4096, 14 * 4096], [0; 2], [0; 2], [0; 2]],
         bored: 1,
         ..LinkRoad::NONE
-    };
+    }
+    .with_line();
     let map = roaded();
     // The mouth is at x 328, and so are its nodes.
     let holds = |node: i64| {
@@ -416,7 +420,8 @@ fn no_node_at_a_mouth_is_lost_to_a_rounding() {
         stages: 16,
         kind: 2,
         ..LinkRoad::NONE
-    };
+    }
+    .with_line();
     for from in (4096..20000).step_by(97) {
         let bore = [from, from + 4096];
         let mut walked = BTreeSet::new();

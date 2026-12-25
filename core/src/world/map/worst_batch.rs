@@ -1028,15 +1028,17 @@ impl Plan {
                         (0, 0)
                     };
                     survey.sample_way_lands_mode::<false>(&line, &mut routing);
+                    let narrow_axis = |n: i64| i16::try_from(n).expect("axis fits i16");
                     let mut road = LinkRoad {
                         ends: ends.map(|e| e.map(narrow)),
                         start: [0, 1].map(|i| narrow((places[0].at[i] - corner[i]) * Q)),
-                        axis: line.axis.map(narrow),
+                        axis: line.axis.map(narrow_axis),
                         len: narrow(line.len),
                         stages: line.stages as u8,
                         main,
                         ..LinkRoad::NONE
-                    };
+                    }
+                    .with_line();
                     let mut dummy = Counts::NONE;
                     routing.way_mode::<false>(&line, &map.way.expect("way"), first, last, &mut road.side, &mut dummy);
                     let radius = places.map(|p| survey.places.level_radius(p.kind));
@@ -1453,15 +1455,17 @@ impl Plan {
 
         let t0 = (lp.clock)();
         survey.sample_way_lands_mode::<false>(&line, routing);
+        let narrow_axis = |n: i64| i16::try_from(n).expect("axis fits i16");
         let mut road = LinkRoad {
             ends: ends.map(|end| end.map(narrow)),
             start: [0, 1].map(|i| narrow((a.at[i] - corner[i]) * Q)),
-            axis: line.axis.map(narrow),
+            axis: line.axis.map(narrow_axis),
             len: narrow(line.len),
             stages: line.stages as u8,
             main,
             ..LinkRoad::NONE
-        };
+        }
+        .with_line();
         routing.way_mode::<false>(&line, &costs, first, last, &mut road.side, &mut dummy);
         lp.add(|s| &mut s.ways, t0);
 
