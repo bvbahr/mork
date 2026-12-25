@@ -20,7 +20,7 @@ use super::links::partners_mode;
 use super::list::ListPlace;
 use super::road::LinkRoad;
 use super::route::{HELD, Line, Routing};
-use super::tunnel::{CallCapture, NearLink, Sought, Tunnels, set_capture_link, with_capture};
+use super::tunnel::{CLEAR, CallCapture, NearLink, Sought, Tunnels, set_capture_link, with_capture};
 use super::{
     Asked, Axis, Counts, LANES, List, MAX_BLEND, MAX_BORES, MAX_FADE, MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_SIDE, MOVES,
     Map, NearLinks, Place, Q, Rect, SQUARE, STATIONS, Square, Start, Survey, TESTS, WayCosts,
@@ -693,6 +693,7 @@ fn shortfall_note(name: &str) -> &'static str {
             "real squares reach cover_lands cap in fewer tries; bore_of not restructured"
         }
         "mouth_checks" => "no real-square call checked a mouth with bores > 0",
+        "links_looked" => "stage-mid culling scans links once per visited stage instead of once per test",
         "link_tests" => "no real-square free_mode link test captured",
         _ => "left at real-square count without restructuring generator",
     }
@@ -1953,14 +1954,16 @@ impl Plan {
             record_makeup(TimingSlot::MakeupMouthChecks, "mouth_checks", t0, c, acc, &mut timer);
         }
 
-        // 5. link_tests (`STEP_3_SIMPLE` only): `NearLink::off` on distinct real `(NearLink, point)` pairs.
+        // 5. link_tests: `NearLink::off_at_least` on distinct real `(NearLink, point)` pairs.
         let t0 = timer.as_mut().and_then(|t| t.start());
         if prep.link_test_calls > 0 {
             let (mut c, mut acc) = (Counts::NONE, 0i64);
             for i in 0..prep.link_test_calls {
                 let (nl_idx, pt) = prep.link_test_args[i % prep.link_test_args.len()];
                 let nl = &prep.unique_links[nl_idx as usize];
-                acc = acc.wrapping_add(black_box(nl.off([i64::from(pt[0]), i64::from(pt[1])])));
+                acc = acc.wrapping_add(i64::from(black_box(
+                    nl.off_at_least([i64::from(pt[0]), i64::from(pt[1])], CLEAR * Q),
+                )));
                 if COUNT {
                     c.link_tests += 1;
                 }

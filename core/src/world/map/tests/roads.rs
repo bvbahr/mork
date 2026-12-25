@@ -544,7 +544,6 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
         "third_places",
         "main_road_work",
         "heights_held",
-        "links_looked",
         "link_tests",
         "reserve_tests",
         "resets",
@@ -592,6 +591,12 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
         assert_eq!(counts_diff(&prep.report.total_counts, &prep.report.whole_counts), prep.report.makeup_counts);
     }
 
+    assert!(
+        step3.report.total_counts.links_looked >= step3.report.targets.counts.links_looked,
+        "step 3 links_looked fell short ({} < {})",
+        step3.report.total_counts.links_looked,
+        step3.report.targets.counts.links_looked
+    );
     // Counted (inside `prepare`) vs uncounted identity and zero allocations (`STEP_3_SIMPLE` exercises all
     // five whole phases and all five Option C make-ups, including `link_tests`).
     let before = mork_test_support::thread_allocations();

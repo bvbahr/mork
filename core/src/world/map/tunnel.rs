@@ -8,11 +8,12 @@
 use std::cell::RefCell;
 
 use super::list::ListPlace;
+use super::noise::{self, Recip};
 use super::road::{LinkRoad, Near};
 use super::route::{HELD, Line, UNHELD};
 use super::{
     BORE_CROWN, BORE_SIDE, Counts, LANE, MARGIN, MAX_BORES, MAX_HALF_WIDTH, NODE, Place, Q, Rect, Road, SIDE_LANES,
-    SQUARE, Square, Survey, TESTS,
+    SQUARE, STATIONS, Square, Survey, TESTS,
 };
 
 /// The rock over the crown from a mouth's middle on, and beside the bore, in voxels.
@@ -43,34 +44,47 @@ const PLACES: usize = 7 * 6;
 /// The most links between the squares whose links they keep off, 9 by 8: the links make a plane graph
 /// without triangles, which has at most twice as many as its places, less four.
 pub(super) const NEAR: usize = 2 * 9 * 8 - 4;
+/// 64-bit words per per-stage near-link bitmask (`192 >= NEAR = 140`, claiming no cap below `NEAR`).
+const STAGE_WORDS: usize = 3;
+const _: () = assert!(NEAR <= STAGE_WORDS * 64 && STATIONS - 1 <= 64);
 
 /// Another link near a tunnel, by its straight line: its first place from the square's corner and the way
-/// to its second, in voxels.
+/// to its second, in voxels, with its own precomputed divisors for fast corridor checks.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct NearLink {
     pub at: [i32; 2],
-    pub axis: [i32; 2],
+    pub axis: [i16; 2],
     /// The length of that, in 256ths, and of one of its stages.
     len: i32,
     stage: i32,
+    /// `isqrt(stage^2 + (2 * LANE * Q)^2)`, precomputed once per near link.
+    slant_div: i32,
+    /// Precomputed Barrett multiplier `u64::MAX / len as u64`.
+    inv_len: u64,
 }
 
 impl NearLink {
-    const NONE: Self = Self { at: [0; 2], axis: [0; 2], len: 0, stage: 0 };
+    const NONE: Self = Self { at: [0; 2], axis: [0; 2], len: 0, stage: 0, slant_div: 1, inv_len: 0 };
 
     pub(super) fn of(line: &Line, corner: [i64; 2]) -> Self {
         let narrow = |n: i64| i32::try_from(n).expect("a link near a square's roads lies near it");
+        let narrow_axis = |n: i64| i16::try_from(n).expect("a link's axis fits i16");
+        let long = line.len / line.stages as i64;
+        let open = 2 * LANE * Q;
+        let slant_div = noise::isqrt(long * long + open * open);
         Self {
             at: [0, 1].map(|i| narrow(line.start[i] - corner[i])),
-            axis: line.axis.map(narrow),
+            axis: line.axis.map(narrow_axis),
             len: narrow(line.len),
-            stage: narrow(line.len / line.stages as i64),
+            stage: narrow(long),
+            slant_div: narrow(slant_div),
+            inv_len: Recip::new(line.len as u64).mult(),
         }
     }
 
-    /// At least how far a point, in 256ths from the square's corner, lies off everything the link's road may
-    /// have for its middle; 0 or less inside.
-    pub(super) fn off(&self, point: [i64; 2]) -> i64 {
+    /// Plain reference implementation of `off`, kept for tests.
+    #[cfg(test)]
+    pub(super) fn off_plain(&self, point: [i64; 2]) -> i64 {
         let from = [0, 1].map(|i| point[i] - i64::from(self.at[i]) * Q);
         let [x, z] = self.axis.map(i64::from);
         let (len, long) = (i64::from(self.len), i64::from(self.stage));
@@ -80,6 +94,50 @@ impl NearLink {
         let open = 2 * LANE * Q;
         let slant = |s: i64| (across * long - s * open) / (long * long + open * open).isqrt();
         (across - SIDE_LANES * LANE * Q).max(-along).max(along - len).max(slant(along)).max(slant(len - along))
+    }
+
+    /// At least how far a point, in 256ths from the square's corner, lies off everything the link's road may
+    /// have for its middle; 0 or less inside.
+    #[cfg(test)]
+    pub(super) fn off(&self, point: [i64; 2]) -> i64 {
+        let fx = point[0] - i64::from(self.at[0]) * Q;
+        let fz = point[1] - i64::from(self.at[1]) * Q;
+        let (x, z) = (i64::from(self.axis[0]), i64::from(self.axis[1]));
+        let (len, long) = (i64::from(self.len), i64::from(self.stage));
+        let inv = Recip::from_parts(len as u64, self.inv_len);
+        let along = inv.div_euclid_i64((fx * x + fz * z) * Q);
+        let across = inv.div_euclid_i64((fz * x - fx * z) * Q).abs();
+        let open = 2 * LANE * Q;
+        let slant = (across * long - along.min(len - along) * open) / i64::from(self.slant_div);
+        (across - SIDE_LANES * LANE * Q).max(-along).max(along - len).max(slant)
+    }
+
+    /// Bit-exact predicate `self.off(point) >= limit` for `limit > 0`, short-circuiting on the
+    /// along-axis and across-axis box checks before any division, and evaluating the end-taper slant
+    /// without division (`num / d >= limit <=> num >= limit * d` for `d > 0, limit > 0`).
+    #[inline]
+    pub(super) fn off_at_least(&self, point: [i64; 2], limit: i64) -> bool {
+        debug_assert!(limit > 0);
+        let fx = point[0] - i64::from(self.at[0]) * Q;
+        let fz = point[1] - i64::from(self.at[1]) * Q;
+        let (x, z) = (i64::from(self.axis[0]), i64::from(self.axis[1]));
+        let len = i64::from(self.len);
+        // `floor(num / len) <= -limit <=> num < (1 - limit) * len`,
+        // `floor(num / len) >= len + limit <=> num >= (len + limit) * len`.
+        let num_along = (fx * x + fz * z) * Q;
+        if num_along < (1 - limit) * len || num_along >= (len + limit) * len {
+            return true;
+        }
+        let num_across = (fz * x - fx * z) * Q;
+        let side_limit = SIDE_LANES * LANE * Q + limit;
+        if num_across >= side_limit * len || num_across < (1 - side_limit) * len {
+            return true;
+        }
+        let inv = Recip::from_parts(len as u64, self.inv_len);
+        let along = inv.div_euclid_i64(num_along);
+        let across = inv.div_euclid_i64(num_across).abs();
+        let (long, open) = (i64::from(self.stage), 2 * LANE * Q);
+        across * long - along.min(len - along) * open >= limit * i64::from(self.slant_div)
     }
 }
 
@@ -106,6 +164,10 @@ pub(super) struct Tunnels {
     /// The road's own length from its first place to each test, in 256ths.
     pub(super) lengths: [i32; HELD],
     measured: bool,
+    /// Per-stage bitmask of `links[..link_count]` that can lie within `CLEAR` of any test in the stage;
+    /// bit `s` of `stage_ready` marks `stage_mask[s]` as populated for the current link.
+    stage_mask: [[u64; STAGE_WORDS]; STATIONS - 1],
+    stage_ready: u64,
     /// The tunnel this link has tried so far, in 256ths of a voxel.
     tried: i64,
 }
@@ -427,13 +489,15 @@ impl Tunnels {
             alone: [0; HELD],
             lengths: [0; HELD],
             measured: false,
+            stage_mask: [[0; STAGE_WORDS]; STATIONS - 1],
+            stage_ready: 0,
             tried: 0,
         }
     }
 
     /// Forgets the last link.
     pub(super) fn start_mode<const COUNT: bool>(&mut self, counts: &mut Counts) {
-        (self.loaded, self.measured, self.tried) = (false, false, 0);
+        (self.loaded, self.measured, self.tried, self.stage_ready) = (false, false, 0, 0);
         self.walls = [i32::MAX; HELD];
         self.alone = [0; HELD];
         if COUNT {
@@ -473,6 +537,7 @@ impl Tunnels {
             }
         }
         self.loaded = true;
+        self.stage_ready = 0;
     }
 
     /// The nine places round `square`, which lies between a link's ends.
@@ -484,12 +549,76 @@ impl Tunnels {
         })
     }
 
+    /// Builds the bitmask of `links[..link_count]` that can lie within `CLEAR` of any test in `stage`
+    /// (`8*stage..=8*stage+8`).
+    ///
+    /// Proof: `measure_mode` upper-bounds each eighth-stage's continuous curve length by the trapezoidal
+    /// rule on convex speed with `+1` rounding slack, so every test `p` in `8*stage..=8*stage+8` lies
+    /// within Euclidean distance `half_arc + 4` of `mid = road.point((8*stage + 4) * 512)`. Each term of
+    /// `NearLink::off` has Lipschitz constant `< (1 + 1/len_link) * (1 + 1/8192)` plus `< 3` units of
+    /// floor rounding, so `off(mid) >= CLEAR * Q + half_arc + 4 * Q` guarantees `off(p) >= CLEAR * Q`
+    /// for every test in the stage.
+    fn build_stage_mask<const COUNT: bool>(&mut self, road: &LinkRoad, stage: usize, counts: &mut Counts) {
+        let j0 = stage * TESTS as usize;
+        let jm = j0 + (TESTS as usize / 2);
+        let j1 = j0 + TESTS as usize;
+        let mid = road.point(jm as i64 * (4096 / TESTS));
+        let half_arc = i64::from((self.lengths[j1] - self.lengths[jm]).max(self.lengths[jm] - self.lengths[j0]));
+        let limit = CLEAR * Q + half_arc + 4 * Q;
+        let mut mask = [0u64; STAGE_WORDS];
+        for (i, link) in self.links[..self.link_count].iter().enumerate() {
+            if !link.off_at_least(mid, limit) {
+                mask[i / 64] |= 1u64 << (i % 64);
+            }
+        }
+        if COUNT {
+            counts.links_looked += self.link_count as u32;
+        }
+        self.stage_mask[stage] = mask;
+        self.stage_ready |= 1u64 << stage;
+    }
+
+    /// Plain reference implementation of `free_mode`, kept for tests.
+    #[cfg(test)]
+    pub(super) fn free_plain(&self, point: [i64; 2]) -> bool {
+        let square = point.map(|at| at.div_euclid(SQUARE * Q));
+        let near = |end: [i32; 2], axis: [i16; 2]| {
+            (0..2).all(|i| {
+                let end = i64::from(end[i]) + i64::from(axis[i]);
+                (end.div_euclid(SQUARE) - square[i]).abs() <= 3
+            })
+        };
+        let links = self.links[..self.link_count]
+            .iter()
+            .filter(|link| near(link.at, [0; 2]) && near(link.at, link.axis))
+            .all(|link| link.off_plain(point) >= CLEAR * Q);
+        let holds = self.rect.squares().count();
+        links
+            && self.places[..holds].iter().all(|place| {
+                let Some(reserve) = reserve(place) else {
+                    return true;
+                };
+                let [dx, dz] = [0, 1].map(|i| i64::from(place.at[i]) - point[i]);
+                (dx * dx + dz * dz).isqrt() >= (reserve + FOOTPRINT + BETWEEN) * Q
+            })
+    }
+
     /// Whether a tunnel's middle may be at `point`, in 256ths from the square's corner: no other link's
     /// corridor with its banks and no place's reserve within its footprint. A link that comes so near has
     /// both ends within three squares of the point's, so at most the links between 7 by 7 squares are held.
-    pub(super) fn free_mode<const COUNT: bool>(&self, survey: &mut Survey, point: [i64; 2]) -> bool {
+    pub(super) fn free_mode<const COUNT: bool>(
+        &mut self,
+        survey: &mut Survey,
+        road: &LinkRoad,
+        j: usize,
+        point: [i64; 2],
+    ) -> bool {
+        let stage = (j / TESTS as usize).min(usize::from(road.stages) - 1);
+        if (self.stage_ready >> stage) & 1 == 0 {
+            self.build_stage_mask::<COUNT>(road, stage, &mut survey.asked.counts);
+        }
         let square = point.map(|at| at.div_euclid(SQUARE * Q));
-        let near = |end: [i32; 2], axis: [i32; 2]| {
+        let near = |end: [i32; 2], axis: [i16; 2]| {
             (0..2).all(|i| {
                 let end = i64::from(end[i]) + i64::from(axis[i]);
                 (end.div_euclid(SQUARE) - square[i]).abs() <= 3
@@ -499,38 +628,38 @@ impl Tunnels {
         if COUNT {
             counts.free_calls += 1;
         }
-        let mut looked = 0u32;
-        let links = self.links[..self.link_count]
-            .iter()
-            .inspect(|_| {
-                if COUNT {
-                    looked += 1;
+        let mask = self.stage_mask[stage];
+        for (word_idx, mut bits) in mask.into_iter().enumerate() {
+            let base = word_idx * 64;
+            while bits != 0 {
+                let bit = bits.trailing_zeros() as usize;
+                bits &= bits - 1;
+                let link = &self.links[base + bit];
+                if !(near(link.at, [0; 2]) && near(link.at, link.axis)) {
+                    continue;
                 }
-            })
-            .filter(|link| near(link.at, [0; 2]) && near(link.at, link.axis))
-            .all(|link| {
                 if COUNT {
                     counts.link_tests += 1;
                     #[cfg(any(test, feature = "test-hooks"))]
                     record_link_call(*link, point);
                 }
-                link.off(point) >= CLEAR * Q
-            });
-        if COUNT {
-            counts.links_looked += looked;
-        }
-        let holds = self.rect.squares().count();
-        links
-            && self.places[..holds].iter().all(|place| {
-                let Some(reserve) = reserve(place) else {
-                    return true;
-                };
-                if COUNT {
-                    counts.reserve_tests += 1;
+                if !link.off_at_least(point, CLEAR * Q) {
+                    return false;
                 }
-                let [dx, dz] = [0, 1].map(|i| i64::from(place.at[i]) - point[i]);
-                (dx * dx + dz * dz).isqrt() >= (reserve + FOOTPRINT + BETWEEN) * Q
-            })
+            }
+        }
+        let holds = ((self.rect.high[0] - self.rect.low[0] + 1) * (self.rect.high[1] - self.rect.low[1] + 1)) as usize;
+        self.places[..holds].iter().all(|place| {
+            let Some(reserve) = reserve(place) else {
+                return true;
+            };
+            if COUNT {
+                counts.reserve_tests += 1;
+            }
+            let [dx, dz] = [0, 1].map(|i| i64::from(place.at[i]) - point[i]);
+            let limit = (reserve + FOOTPRINT + BETWEEN) * Q;
+            dx.abs() >= limit || dz.abs() >= limit || dx * dx + dz * dz >= limit * limit
+        })
     }
 
     /// The length of the road's own line to each test: over each eighth of a stage no more than the mean of
@@ -623,7 +752,8 @@ impl Tunnels {
                 && (over - height < MOUTH * Q || {
                     if self.alone[j] == 0 {
                         let point = road.point(t);
-                        self.alone[j] = 1 + u8::from(self.free_mode::<COUNT>(survey, point));
+                        let free = self.free_mode::<COUNT>(survey, road, j, point);
+                        self.alone[j] = 1 + u8::from(free);
                     }
                     self.alone[j] == 2
                 });
@@ -902,4 +1032,217 @@ fn record_cover_call(road: &LinkRoad, bore: [i64; 2]) {
             cap.cover_calls.push((link, *road, bore));
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::map::costliest::CASES;
+    use crate::world::map::route::Routing;
+    use crate::world::map::{Asked, NearLinks};
+
+    fn check_near_link(link: &NearLink, seed: u64) {
+        let [ax, az] = link.axis.map(i64::from);
+        let [atx, atz] = link.at.map(|v| i64::from(v) * Q);
+        let (len, long, open, sdiv) =
+            (i64::from(link.len), i64::from(link.stage), 2 * LANE * Q, i64::from(link.slant_div));
+        // Point from (along, across) in link frame, exact up to rounding.
+        let at_frame = |along: i64, across: i64| -> [i64; 2] {
+            [atx + ((ax * along - az * across) / len), atz + ((az * along + ax * across) / len)]
+        };
+        let limits = [1, CLEAR * Q, CLEAR * Q + 10_000];
+        let mut points: Vec<[i64; 2]> = Vec::new();
+        for &lim in &limits {
+            // Start end, far end, and both parallel corridor walls.
+            for d in [-2, -1, 0, 1, 2] {
+                points.push(at_frame(-lim + d, 0));
+                points.push(at_frame(len + lim + d, 0));
+                let side = SIDE_LANES * LANE * Q + lim + d;
+                points.push(at_frame(len / 2, side));
+                points.push(at_frame(len / 2, -side));
+            }
+            // Both slanted end-tapers on both sides of the axis.
+            for &s in &[0, len / 8, len / 4, len / 2, 3 * len / 4, len] {
+                let crit = (s * open + lim * sdiv) / long;
+                for d in [-3, -1, 0, 1, 3] {
+                    points.push(at_frame(s, crit + d));
+                    points.push(at_frame(s, -(crit + d)));
+                    points.push(at_frame(len - s, crit + d));
+                    points.push(at_frame(len - s, -(crit + d)));
+                }
+            }
+        }
+        // Extreme world's-end-scale relative coordinates and drawn points.
+        for &big in &[-10_000 * Q, -1, 0, 1, 10_000 * Q] {
+            points.push([big, -big]);
+            points.push([big, big]);
+        }
+        for i in 0..120_i64 {
+            let h0 = noise::draw(seed, 901, [i, 0]) as i64;
+            let h1 = noise::draw(seed, 902, [i, 1]) as i64;
+            let dx = (h0.rem_euclid(4096 * Q)) - 2048 * Q;
+            let dz = (h1.rem_euclid(4096 * Q)) - 2048 * Q;
+            points.push([atx + dx, atz + dz]);
+        }
+        for pt in points {
+            let want = link.off_plain(pt);
+            assert_eq!(link.off(pt), want, "off mismatch at {pt:?}");
+            for &lim in &limits {
+                assert_eq!(
+                    link.off_at_least(pt, lim),
+                    want >= lim,
+                    "off_at_least({pt:?}, {lim}) mismatch (off={want})"
+                );
+            }
+        }
+    }
+
+    fn check_synthetic_free_edges(survey: &mut Survey) {
+        let mut road = LinkRoad {
+            ends: [[0, 0], [3, 0]],
+            start: [0, 0],
+            axis: [1920, 0],
+            len: 1920 * Q as i32,
+            stages: 30,
+            ..LinkRoad::NONE
+        }
+        .with_line();
+        // Curved road swinging ±2 lanes/stage to maximize half_arc and test tight stage-mask boundaries.
+        for i in 1..=30 {
+            road.side[i] = match i % 8 {
+                1 | 7 => 2,
+                2 | 6 => 4,
+                3 | 5 => 6,
+                4 => 8,
+                _ => 0,
+            };
+        }
+        road.finish_aabb();
+        let mut tunnels = Box::new(Tunnels::new());
+        let mut counts = Counts::NONE;
+        tunnels.start_mode::<false>(&mut counts);
+        tunnels.rect = Rect { low: [-1, -1], high: [1, 1] };
+        tunnels.loaded = true;
+        tunnels.measure_mode::<false>(&road, &mut counts);
+
+        // Place synthetic NearLinks at exact CLEAR * Q ± 1 from stage start, midpoint, and last test.
+        let targets = [
+            road.point(8 * 512),      // stage 1 start
+            road.point(12 * 512),     // stage 1 mid
+            road.point(15 * 512),     // stage 1 last
+            road.point(30 * 8 * 512), // final stage endpoint j = stages * 8
+        ];
+        let mut n = 0usize;
+        for pt in targets {
+            let base_x = pt[0] / Q;
+            for delta in [-1_i64, 0, 1] {
+                let target_z = pt[1] + (SIDE_LANES * LANE * Q + CLEAR * Q + delta);
+                let line = Line::between([base_x - 256, target_z / Q], [base_x + 256, target_z / Q]);
+                let mut nl = NearLink::of(&line, [0, 0]);
+                // Shift `at[1]` within 1 voxel so point hits exact boundary around CLEAR * Q.
+                nl.at[1] = (target_z.div_euclid(Q)) as i32;
+                tunnels.links[n] = nl;
+                n += 1;
+            }
+        }
+        tunnels.link_count = n;
+
+        // Place synthetic reserves at exact limit^2 ± 1, axis edges, both signs, and a crossroads.
+        let p_test = road.point(4 * 512);
+        let lim = (48 + 128 + FOOTPRINT + BETWEEN) * Q;
+        let places_cfg: [(i64, i64, bool); 9] = [
+            (lim - 1, 0, false),
+            (lim, 0, false),
+            (lim + 1, 0, false),
+            (0, -(lim - 1), false),
+            (0, -lim, false),
+            (0, -(lim + 1), false),
+            // Diagonal: floor(sqrt(dx^2 + dz^2)) == lim - 1 vs lim.
+            (lim * 3 / 5, lim * 4 / 5, false),
+            (lim * 3 / 5 - 1, lim * 4 / 5, false),
+            (0, 0, true), // crossroads has no reserve
+        ];
+        for (slot, (dx, dz, crossroads)) in tunnels.places.iter_mut().zip(places_cfg) {
+            *slot = ListPlace {
+                at: [(p_test[0] + dx) as i32, (p_test[1] + dz) as i32],
+                height: 0,
+                level_radius: 48,
+                crossroads,
+            };
+        }
+
+        // Check in reverse order (including j = stages * 8) to exercise lazy stage mask in any order.
+        let tests = usize::from(road.stages) * TESTS as usize + 1;
+        for j in (0..tests).rev() {
+            let pt = road.point(j as i64 * 512);
+            assert_eq!(
+                tunnels.free_mode::<false>(survey, &road, j, pt),
+                tunnels.free_plain(pt),
+                "synthetic free_mode mismatch at j={j}"
+            );
+        }
+    }
+
+    #[test]
+    fn fast_free_and_near_link_match_plain() {
+        // Synthetic links across all orientations, lengths (4..=59 stages), and coordinates.
+        let synth = [
+            Line::between([0, 0], [1024, 0]),
+            Line::between([0, 0], [-1024, 0]),
+            Line::between([0, 0], [0, -1024]),
+            Line::between([-500, 700], [1300, -650]),
+            Line::between([100, 100], [356, 228]),
+            Line::between([-10_000, 9_000], [-6_224, 9_000]),
+        ];
+        for (i, line) in synth.iter().enumerate() {
+            check_near_link(&NearLink::of(line, [0, 0]), 500 + i as u64);
+        }
+
+        // Real links and every tunnel test on CASES[2] (full load_mode + measure_mode + free_mode).
+        let case = &CASES[2];
+        let map = case.content.map();
+        let (mut asked, mut near, mut routing, mut tunnels) =
+            (Box::new(Asked::new()), NearLinks::NONE, Box::new(Routing::new()), Box::new(Tunnels::new()));
+        let mut survey = Survey::new(&map, case.seed, case.square, &mut asked).expect("places");
+        survey.near_links(&mut near);
+        let costs = map.way.expect("way");
+        let corner = case.square.map(|n| n * SQUARE);
+        let mut checked_links = 0usize;
+        let mut checked_tests = 0usize;
+        for &ends in near.as_slice() {
+            let places = ends.map(|sq| survey.place(sq));
+            let line = Line::between(places[0].at, places[1].at);
+            survey.sample_way_lands_mode::<false>(&line, &mut routing);
+            let mut road = LinkRoad {
+                ends: ends.map(|e| e.map(|v| v as i32)),
+                start: [0, 1].map(|i| ((places[0].at[i] - corner[i]) * Q) as i32),
+                axis: line.axis.map(|v| v as i16),
+                len: line.len as i32,
+                stages: line.stages as u8,
+                ..LinkRoad::NONE
+            }
+            .with_line();
+            let mut dummy = Counts::NONE;
+            routing.way_mode::<false>(&line, &costs, 0, 0, &mut road.side, &mut dummy);
+            tunnels.start_mode::<false>(&mut dummy);
+            tunnels.load_mode::<false>(&mut survey, ends);
+            tunnels.measure_mode::<false>(&road, &mut dummy);
+            if checked_links < 6 && tunnels.link_count > 0 {
+                check_near_link(&tunnels.links[0], 700 + checked_links as u64);
+                checked_links += 1;
+            }
+            let tests = line.stages * TESTS as usize + 1;
+            for j in 0..tests {
+                let pt = road.point(j as i64 * (4096 / TESTS));
+                assert_eq!(
+                    tunnels.free_mode::<false>(&mut survey, &road, j, pt),
+                    tunnels.free_plain(pt),
+                    "real free_mode mismatch on {ends:?} j={j}"
+                );
+                checked_tests += 1;
+            }
+        }
+        assert!(checked_tests > 1000, "too few real tunnel tests checked: {checked_tests}");
+        check_synthetic_free_edges(&mut survey);
+    }
 }
