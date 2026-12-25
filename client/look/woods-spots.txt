@@ -6,7 +6,7 @@ copse	1498	-1071	0	a copse of leaf trees in farmland.
 cut	-2532	-2785	-38	the deepest cut near the start, about 9 m: no tree on the road or in the cut at its edge.
 tunnel	-477	4204	46	the mouth of a tunnel: nothing stands before it or on the road into it.
 shack	840	4050	49	a shack 7.5 m from the edge of its square, wood on both sides: nothing within 4 m of its walls.
-slope	3840	-9088	0	a wooded slope of 18 degrees rising ahead: what hides whom, looking up and down it.
+slope	3592	-8696	0	a wooded slope of 19 degrees rising ahead, a person standing 15 m and one 40 m up it: what hides them?
 gullies	-1792	-10112	0	gullies country at 11 to 13 degrees of relief: compare hills, crags and mountains.
 crags	-3584	-8704	0	crags country at 11 to 13 degrees of relief: rocks where it is steep.
 mountains	-5888	-5888	0	mountain country at 11 to 13 degrees of relief: thinner wood, many rocks.
