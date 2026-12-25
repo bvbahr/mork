@@ -331,68 +331,144 @@ fn one_and_two_blocks_across_twelve_heights_and_four_sides() {
     assert!(spy.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))), "refused by count: {:?}", spy.refused);
 }
 
-/// Hanging blocks A (bridging a trough) and B (on a bank's side, 0.5 m of air under it) count as level 2 and stay
-/// held for every kind.
+/// Hanging blocks A (bridging a trough, high side 0.08–0.40 m and low side 0.66–0.73 m) and B (on a bank's side,
+/// 0.5 m of air under it, top 1.27 m over the feet) count as level 2 and stay held to a walk for every kind. From
+/// each side that stopped a walk, the real walk and jump at 30 Hz (apex 1.20 m player, 0.65 m bogling/zombie_1,
+/// 0.27 m gorehorn) clears only A's high side for every kind and A's low side for the player; no kind jumps onto B.
 #[test]
 fn hanging_blocks_a_and_b_are_held() {
-    // Block A: bridges a trough with air under it ([6, 0, z] open), cube at [6, 1, z] (top 1.0 m, level 2).
-    // Cell borders lie at x = 4 and x = 8, so the field drops linearly from 1.6 at x = 4 to -0.6 at x = 8:
-    // at x = 5.5 the ground is at 0.775 (y = 0 filled), while at x = 6.5 it is at 0.225 (y = 0 unfilled).
+    // Block A at [4, 1, 2..6] (top 1.0 m) hangs over open air [4, 0, 2..6] (field at x = 4.5 is 0.4625 < 0.5).
+    // High side (x < 4, walking +X): slope 0.65 (33 deg) puts gorehorn at 0.13 m rise, bogling/zombie_1 at 0.325 m,
+    // and player at 0.39 m. Low side (x > 5, walking -X): gentle slope puts all four kinds at 0.71–0.73 m rise.
     let mut a_ground = ground_of([-1; 3], [3; 3], |[x, y, _]| {
-        if x <= 4.0 {
-            1.6 - y
-        } else if x <= 8.0 {
-            -0.6 - y
-        } else {
-            0.6 - y
-        }
+        let h = if x <= 4.0 { 0.44 + 0.65 * (4.0 - x) } else { 0.44 + 0.045 * (x - 4.0) };
+        h - y
     });
-    fill_marks(&mut a_ground, [6, 1, 2], [7, 2, 6], Some(Mark::Whole));
-    assert_eq!(store_natural(&a_ground, [6, 0, 4]), (false, None), "Block A hangs over air");
-    assert_eq!(store_natural(&a_ground, [6, 1, 4]), (false, Some(Mark::Whole)));
-    assert_eq!(own_level(&a_ground, [6, 1, 4]), 2, "Block A counts as level 2");
+    fill_marks(&mut a_ground, [4, 1, 2], [5, 2, 6], Some(Mark::Whole));
+    assert_eq!(store_natural(&a_ground, [4, 0, 4]), (false, None), "Block A hangs over air");
+    assert_eq!(store_natural(&a_ground, [4, 1, 4]), (false, Some(Mark::Whole)));
+    assert_eq!(own_level(&a_ground, [4, 1, 4]), 2, "Block A counts as level 2");
 
-    // Block B: hangs on a bank's side with 0.5 m of air under it, top 1.27 m over the feet.
-    // Flat floor at -0.27 m (-0.54 voxels) on x <= 4; [4, 0, z] and [4, 1, z] open air; cube at [4, 1, z] (top 1.0 m)
-    // has 0.5 m of air ([4, 0, z]) under it and top 1.0 - (-0.27) = 1.27 m over the feet.
+    // Block B at [4, 1, 2..6] (top 1.0 m) hangs on a bank's side with 0.5 m of air ([4, 0, z]) under it, top 1.27 m
+    // over the feet on x <= 4 (-0.27 m = -0.54 voxels).
     let mut b_ground =
         ground_of([-1; 3], [2; 3], |[x, y, _]| if x <= 4.0 { -0.54 - y } else { -0.54 + 0.2 * (x - 4.0) - y });
     fill_marks(&mut b_ground, [4, 1, 2], [5, 2, 6], Some(Mark::Whole));
     assert_eq!(store_natural(&b_ground, [4, 0, 4]), (false, None), "Block B has 0.5 m of air under it");
     assert_eq!(own_level(&b_ground, [4, 1, 4]), 2, "Block B counts as level 2");
 
-    for name in KINDS {
-        let habitus = kind(name);
-        // Approach Block A from the high side (x < 3.0 m, walking +X): feet ~0.6 m, rise ~0.4 m <= step_height.
-        let s_a = lie(&a_ground, &habitus, [2.3, 2.5, 2.25]);
-        assert!(metres(&s_a)[1] > 0.45 && metres(&s_a)[1] < 0.90, "Block A high side height: {:?}", metres(&s_a));
-        let mut wa = World::new(&a_ground, habitus, 30);
-        let (end_a, spy_a) = walk_checked(&mut wa, &a_ground, s_a, ahead(16_384), 40);
-        assert!(!stands_on(&a_ground, &habitus, &end_a, [6, 1, 4]), "{name} climbed Block A");
-        assert!(
-            spy_a.ended.iter().any(|f| matches!(f, Face::Cube([6, 1, _]))),
-            "{name} never met Block A: {:?}",
-            spy_a.ended
-        );
+    // Run a real walk and jump from the stopped state: jump on tick 0, holding forward across the arc (also check
+    // landing on the block when releasing forward once above it, since a fast player vaults clean over a 0.5 m cube).
+    let jump_onto = |ground: &Store, habitus: MorkHabitus, stopped: ActorState, yaw: u16, cube: [i32; 3]| {
+        let fwd = ahead(yaw);
+        let jmp = MoveInput { jump: true, ..fwd };
+        let top_y = (cube[1] + 1) * VOXEL;
 
-        // Approach Block B (+X, rise 1.27 m > 2 voxels).
+        let mut w_hold = World::new(ground, habitus, 30);
+        let mut s_hold = stopped;
+        let mut landed_hold = false;
+        let mut vaulted_hold = false;
+        for t in 0..45 {
+            let (next, _) = walk_checked(&mut w_hold, ground, s_hold, if t == 0 { jmp } else { fwd }, 1);
+            s_hold = next;
+            if stands_on(ground, &habitus, &s_hold, cube) {
+                landed_hold = true;
+                break;
+            }
+            let bx = state_box(&habitus, &s_hold);
+            let past = (yaw == 16_384 && bx.low[0] >= (cube[0] + 1) * VOXEL)
+                || (yaw == 49_152 && bx.high[0] <= cube[0] * VOXEL);
+            if s_hold.grounded && past {
+                vaulted_hold = true;
+                break;
+            }
+        }
+
+        let mut w_aim = World::new(ground, habitus, 30);
+        let mut s_aim = stopped;
+        let mut landed_aim = false;
+        for t in 0..45 {
+            let bx = state_box(&habitus, &s_aim);
+            let over = bx.low[0] < (cube[0] + 1) * VOXEL && bx.high[0] > cube[0] * VOXEL && bx.low[1] >= top_y;
+            let input = if t == 0 {
+                jmp
+            } else if over {
+                MoveInput::neutral()
+            } else {
+                fwd
+            };
+            let (next, _) = walk_checked(&mut w_aim, ground, s_aim, input, 1);
+            s_aim = next;
+            if stands_on(ground, &habitus, &s_aim, cube) {
+                landed_aim = true;
+                break;
+            }
+        }
+
+        let mut cells = Cells::new(LIMIT);
+        let reach = Reach::of(&habitus, 30, LIMIT);
+        let clears = jump_clears(&mut cells, &reach, &stopped, fwd, ground, &mut ());
+        (clears, landed_hold, vaulted_hold, landed_aim)
+    };
+
+    for (name, clears_a_high, clears_a_low, clears_b) in [
+        ("player", true, true, false),
+        ("bogling", true, false, false),
+        ("gorehorn", true, false, false),
+        ("zombie_1", true, false, false),
+    ] {
+        let habitus = kind(name);
+
+        // 1) Block A, high side (+X): walk stops at rise 0.13–0.39 m; every kind jumps onto/over A.
+        let s_ah = lie(&a_ground, &habitus, [1.3, 2.5, 2.25]);
+        let mut wah = World::new(&a_ground, habitus, 30);
+        let (stop_ah, spy_ah) = walk_checked(&mut wah, &a_ground, s_ah, ahead(16_384), 40);
+        let rise_ah = 1.0 - metres(&stop_ah)[1];
+        assert!(rise_ah > 0.08 && rise_ah < 0.42, "{name} Block A high side rise {rise_ah:.3} m");
+        assert!(!stands_on(&a_ground, &habitus, &stop_ah, [4, 1, 4]), "{name} walked onto Block A high side");
+        assert!(
+            spy_ah.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
+            "{name} never met Block A high side: {:?}",
+            spy_ah.ended
+        );
+        let (clears, hold, vaulted, aimed) = jump_onto(&a_ground, habitus, stop_ah, 16_384, [4, 1, 4]);
+        assert_eq!(clears, clears_a_high, "{name} jump_clears on Block A high side");
+        assert_eq!(aimed, clears_a_high, "{name} aimed jump on Block A high side");
+        assert_eq!(hold || vaulted, clears_a_high, "{name} full-forward jump on Block A high side");
+
+        // 2) Block A, low side (-X): walk stops at rise 0.71–0.73 m; only player jumps onto A.
+        let s_al = lie(&a_ground, &habitus, [3.3, 2.5, 2.25]);
+        let mut wal = World::new(&a_ground, habitus, 30);
+        let (stop_al, spy_al) = walk_checked(&mut wal, &a_ground, s_al, ahead(49_152), 40);
+        let rise_al = 1.0 - metres(&stop_al)[1];
+        assert!(rise_al > 0.66 && rise_al < 0.76, "{name} Block A low side rise {rise_al:.3} m");
+        assert!(!stands_on(&a_ground, &habitus, &stop_al, [4, 1, 4]), "{name} walked onto Block A low side");
+        assert!(
+            spy_al.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
+            "{name} never met Block A low side: {:?}",
+            spy_al.ended
+        );
+        let (clears, hold, vaulted, aimed) = jump_onto(&a_ground, habitus, stop_al, 49_152, [4, 1, 4]);
+        assert_eq!(clears, clears_a_low, "{name} jump_clears on Block A low side");
+        assert_eq!(hold, clears_a_low, "{name} full-forward jump on Block A low side");
+        assert_eq!(aimed, clears_a_low, "{name} aimed jump on Block A low side");
+        assert!(!vaulted, "{name} should not vault over Block A low side");
+
+        // 3) Block B (+X, rise 1.27 m > player's 1.20 m jump): walk stops and no kind jumps onto B.
         let s_b = lie(&b_ground, &habitus, [1.3, 1.5, 2.25]);
         assert!((1.0 - metres(&s_b)[1] - 1.27).abs() < 0.01, "Block B rise: {}", 1.0 - metres(&s_b)[1]);
         let mut wb = World::new(&b_ground, habitus, 30);
-        let (end_b, spy_b) = walk_checked(&mut wb, &b_ground, s_b, ahead(16_384), 40);
-        assert!(!stands_on(&b_ground, &habitus, &end_b, [4, 1, 4]), "{name} climbed Block B");
+        let (stop_b, spy_b) = walk_checked(&mut wb, &b_ground, s_b, ahead(16_384), 40);
+        assert!(!stands_on(&b_ground, &habitus, &stop_b, [4, 1, 4]), "{name} walked onto Block B");
         assert!(
             spy_b.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
             "{name} never met Block B: {:?}",
             spy_b.ended
         );
+        let (clears, hold, vaulted, aimed) = jump_onto(&b_ground, habitus, stop_b, 16_384, [4, 1, 4]);
+        assert_eq!(clears, clears_b, "{name} jump_clears on Block B");
+        assert!(!hold && !vaulted && !aimed, "{name} unexpectedly jumped onto Block B");
     }
-    // Confirm player's and mob's jump clear Block A (0.20..0.40 m rise).
-    let p = player();
-    let s_a = lie(&a_ground, &p, [3.0 - p.radius - 0.02, 2.5, 2.25]);
-    let mut cells = Cells::new(LIMIT);
-    let reach = Reach::of(&p, 30, LIMIT);
-    assert!(jump_clears(&mut cells, &reach, &s_a, ahead(16_384), &a_ground, &mut ()), "player jump clears Block A");
 }
 
 /// Compact patch tables on ROUGH and CALM for all four kinds, plus a coplanar level-1-beside-level-2 landing that

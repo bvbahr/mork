@@ -160,7 +160,7 @@ From natural ground onto natural ground over a natural facet there is no step, o
 ```
 
 - *Block A* bridges a small trough. The voxel below it is open, so it stands on no filled voxel and counts as a second one, though its top is 0.08 to 0.40 m over the feet from one side and 0.66 to 0.73 m from the other.
-- *Block B* sticks to a bank's side. Its top is higher over the feet than two voxels, so no count lets a body up. A player's jump of 1.33 m clears it, and a mob's of 0.75 m does not.
+- *Block B* sticks to a bank's side. Its top is 1.27 m over the feet, higher than two voxels, so no count lets a body up. At 30 Hz a player's jump reaches 1.20 m, a bogling's or zombie_1's 0.65 m, and a gorehorn's 0.27 m, so no kind jumps onto B from where the walk stopped it.
 
 **The question: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** What each answer frees, and what it opens besides. The other case is a block that hangs one voxel up, as when the lower of two is taken out. Its shares are of all approaches, over the player and three mobs:
 
@@ -171,7 +171,7 @@ From natural ground onto natural ground over a natural facet there is no step, o
 | yes, as one block like any other | A from both sides: two | rough 99.9–100 % / 99.9–100 %; calm 100 % / 100 % |
 | yes, and it may be higher than two voxels as well | all three | as the row above, and higher ones. Not tried |
 
-Two blocks that stand on each other stay a wall under every answer. *Recommended: no.* A jump gets a player onto either block and a mob onto A. A yes opens shelves and sills to a walk, for three approaches of some 6,000.
+Two blocks that stand on each other stay a wall under every answer. *Recommended: no.* At 30 Hz a jump gets a player onto A from both sides (0.40 m and 0.73 m rise; 1.20 m jump), gets bogling, zombie_1 (0.65 m jump) and gorehorn (0.27 m jump) onto A only from its high side (0.08 to 0.32 m rise, not its 0.66 to 0.71 m low side), and gets no kind onto B (1.27 m rise) from where the walk stopped it. A yes opens shelves and sills to a walk, for three approaches of some 6,000.
 
 **What the trial showed,** with the real step on the patches' own fields, walking straight, no jump, as a range over the player and three mobs. The degrees are the land's lean without its noise.
 
@@ -192,7 +192,7 @@ Two blocks that stand on each other stay a wall under every answer. *Recommended
 - *No step was given from the ground or below onto a second block.* The tables work out both sides' levels from the marks and the field by themselves, and agree with the step on every one it gave. The rule is asked of steps alone: every row of twos that was got onto was got onto along the slope, with no step in it.
 - *Made by hand,* all as the rule says: a sill one block up is passed where the room over it is enough, and two up it is a wall. Stairs of blocks are walked up, one a tick, on treads of one voxel and of two. On a rim that is part ground and part block, the block is stepped onto only from where the count lets the highest of it. A hole one deep whose rim is a gentle crease of two steep faces is left, which the one face's answer refused. That holds along the crease's middle: 5 cm beside it the feet come down on one steep side, which bears nobody, and the step is refused.
 - Contact is what stopped the step's own leg, or a probe after the tick. The tests go by the first alone.
-- That a jump gets out of the holes one deep that hold a walk is inferred.
+- *Jumping out of holes one deep that hold a walk* (checked with the real walk and jump on both fields): under 28° a jump frees almost all of the player's (33 of 36 on rough, 3 of 5 on calm; the remaining 5 sit behind steep rims), most of bogling's and zombie_1's (30–31 of 43 on rough, 3 of 6 on calm; rims steep or over their 0.65 m jump), and few of gorehorn's (8–10 of 61 on rough, 1 of 8 on calm; its 0.27 m jump does not clear most one-deep rims). Over 28°, 74–75 % of the player's, 59–65 % of bogling's and zombie_1's, and 13–15 % of gorehorn's escape.
 
 *Alternatives.* No single step height does it: in the first round 0.6 m failed 27 to 31 % of single blocks, and 0.75 m still failed 3 to 7 % and let 3 to 7 % of twos through (not rerun). Counting as if the ground were cubes: natural ground itself climbs a voxel every other step at 27 degrees, so a block on a slope counts as two. Levelling the ground round a placed block changes what the owner said yes to.
 
