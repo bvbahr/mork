@@ -10,8 +10,6 @@ success_criteria:
   - 'A mob beyond the players'' 16 m reach moves instead of freezing, and its promotion to the full tier passes the support and clearance checks against held blocks: a module test covers a top over a cave, a non-solid opaque top and a gap too low for zombie_1, and the scenario counts promotions moved or held back'
   - Tiers and staggering follow tick, id and position only and replay identically on the same build
   - With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s
-awaiting: owner
-awaiting_since: 2026-12-25
 ---
 
 # slice/tiers
@@ -34,14 +32,14 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-Hold: The owner plays the pack at a door: `door-step-look` and `last-one-at-the-wall`, drive-calls/2026-12-25-door-play/door-play.ask.json on the shelf. Every merge in the horde follows it.
-
 agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). In this order:
 1. task/straight-walk 9a3ffd6a4, DESIGN-straight.md's step 3, the horde's zombie without routes: built and reviewed, with the owner's step to a door (section 4). It waits for the owner to play it and answer drive-calls/2026-12-25-door-play/door-play.ask.json. Their first answer (2026-12-25) was that the demo showed nothing: a pit lay before that door. So it is played, together with task/crowd-spacing (U-NF7NWVVUDPBH3UTZ), built on top, in a place laid for it: level, a wall of 1 m to see over, a door in it, eight zombies behind.
    - `door-step-look`: `looks-right` merges it, `change-something` mends it first, `creep-after-all` takes the step out and puts the limit at 10 s.
-   - `last-one-at-the-wall`, found there: the last of the eight, pushed by nobody, stays at the wall beside the door in 15 of 34 plays with the player up to 1 m off the door's line (briefs/door-play-sweep-built.txt on the shelf). `step-too` has it step as well, with which all eight pass in all 34 (door-play-sweep-change.txt): the door is asked for also where the push is none, with tests, a review and a run of the pursuit of 256 before the merge. `only-when-pushed` leaves it.
+     Open: on 2026-12-25 the owner answered the other question of the sheet and left this one with their words on the first demo, so it is no yes, and nothing merges before it is one.
+   - `last-one-at-the-wall` = `step-too` (the owner, 2026-12-25): the last of the eight, pushed by nobody, stayed at the wall beside the door in 15 of 34 plays with the player up to 1 m off the door's line (briefs/door-play-sweep-built.txt on the shelf), and with this all eight pass in all 34 (door-play-sweep-change.txt). So the door is asked for also where the push is none. It is being built on task/straight-walk (briefs/door-step-alone.md on the shelf); then its review, the sweep of 34 again, the pursuit of 256 on the reference machine, and the change brought up through task/crowd-spacing and task/crowd-at-rest.
    - The servers are on the build host: :7791 as built, :7793 with that change.
-   
+
+
    At the merge, mend the comment in server/src/sim/pack.rs on how many pairs drift apart (briefs/door-step-touch-result.md on the shelf), and record the decision on the step (relates to D-4CAVBY52XNUR55NB and D-RKBGQLEFAYO4LGIZ).
 2. The owner's question on the pursuit of 256, whose new walls stop fewer than the 32 hunters asked in most runs: they could not say without seeing how the walls stand to the zombies. They have the sheet with pictures since 2026-12-25, drive-calls/2026-12-25-walls/walls.ask.json, `stopped-by-new-walls`: `at-least-two` puts `BLOCKED_LEAST` (server/tests/support/world/pursuit.rs) at 2, `look-every-step` reads obstructions on every tick and is proved by five runs first, `walls-between` changes the run. With task/crowd-spacing the walls stop 26, 22 and 29 on a build host and 43 on the reference machine. Until they answer the 32 stands and the check fails in most runs. No further layout of walls is tried: over 48 worlds none of three gives 32 in every world.
 3. DESIGN-straight.md's step 5, then PLAN.md's step 9.
