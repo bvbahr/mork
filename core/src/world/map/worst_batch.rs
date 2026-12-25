@@ -225,7 +225,7 @@ pub(super) const fn work_caps(spec: CapSpec) -> Counts {
         walk_tests: tests * roads,
         mouth_checks: tests * roads * 2 * 2 * bores,
         bore_runs: links * roads * bores,
-        bore_grow_steps: links * roads * ((HELD as u32 - 1) + bores + bores * 5),
+        bore_grow_steps: links * roads * ((HELD as u32 - 1) + bores + bores * 5 + bores * 2),
         bore_tries: links * roads * bores * 2,
         cover_rejected: links * roads * bores * 2,
         bores_rejected: links * roads,

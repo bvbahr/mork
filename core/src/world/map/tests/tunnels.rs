@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::road::{LinkRoad, Near};
 use super::super::tunnel::{
     BEFORE, LEAST, STRIP_REACH, TRIED, TRY_COLS_BASE_NUM, TRY_COLS_DEN, TRY_KEPT_BASE, TRY_KEPT_PER_V, TRY_LOOKED_BASE,
-    TRY_LOOKED_PER_V, Tunnels, Walk, bore_of, covers, covers_mode, strip, strip_mode,
+    TRY_LOOKED_PER_V, Tunnels, Walk, bore_of, covers, covers_mode, has_room_cell, strip, strip_mode,
 };
 use super::roads::{built, roads};
 use super::*;
@@ -357,7 +357,7 @@ fn bores_of(deep: &[([i64; 2], Option<i64>)], cuts: &[i64]) -> Option<Vec<[i64; 
         let Some((run, needs)) = run.and_then(|run| run.must.map(|needs| (run, needs))) else {
             return Some(());
         };
-        let bore = bore_of([run.low, run.high], needs, long, 500 * Q, &mut 0, |_| true)?;
+        let bore = bore_of([run.low, run.high], needs, long, 500 * Q, &mut 0, |_| true, |_| true)?;
         bores.push(bore.map(|t| t / step));
         Some(())
     };
@@ -523,7 +523,7 @@ fn a_tunnel_has_its_ground_to_itself() {
 fn a_tunnel_of_just_18_m_stands() {
     let step = 4096 / TESTS;
     let long = |from: i64, to: i64| (to - from) / step * 9 * Q;
-    let bore = |high: i64| bore_of([0, high * step], (step, step), long, 500 * Q, &mut 0, |_| true);
+    let bore = |high: i64| bore_of([0, high * step], (step, step), long, 500 * Q, &mut 0, |_| true, |_| true);
     assert_eq!(bore(4), Some([0, 4 * step]));
     assert_eq!(bore(3), None);
     // With tests 8 voxels apart the shortest has five, 40 voxels. The first try reaches over all six and
@@ -531,7 +531,7 @@ fn a_tunnel_of_just_18_m_stands() {
     let long = |from: i64, to: i64| (to - from) / step * 8 * Q;
     let mut tried = (TRIED - 93) * Q;
     let holds = |bore| bore != [0, 6 * step];
-    let shorter = bore_of([0, 6 * step], (3 * step, 3 * step), long, 500 * Q, &mut tried, holds);
+    let shorter = bore_of([0, 6 * step], (3 * step, 3 * step), long, 500 * Q, &mut tried, |_| true, holds);
     assert_eq!(shorter, Some([0, 5 * step]));
 }
 
@@ -712,4 +712,298 @@ fn a_cover_try_keeps_its_per_length_bounds() {
     }
 
     assert!(checked >= 750);
+}
+
+/// Independent whole-room-cell check over the bore's full bounding box (matching
+/// `a_tunnel_is_closed_round_its_room_and_floored_as_the_tread_is` without scanning only 6 by 6).
+fn room_cell_by_box(road: &LinkRoad, half: i64, bore: [i32; 2]) -> bool {
+    let reach = half + BORE_SIDE + 8;
+    let (mut low, mut high) = ([i64::MAX; 2], [i64::MIN; 2]);
+    for t in (bore[0]..=bore[1]).step_by(512).chain([bore[1]]) {
+        let spot = road.point(t.into());
+        for i in 0..2 {
+            low[i] = low[i].min(spot[i] / Q);
+            high[i] = high[i].max(spot[i] / Q);
+        }
+    }
+    let lo_n = [0, 1].map(|i| (low[i] - reach).div_euclid(NODE));
+    let hi_n = [0, 1].map(|i| (high[i] + reach).div_euclid(NODE));
+    let nx = (hi_n[0] - lo_n[0] + 1) as usize;
+    let nz = (hi_n[1] - lo_n[1] + 1) as usize;
+    let mut grid = vec![[i64::MAX, i64::MIN]; nx * nz];
+    for iz in 0..nz {
+        let z = (lo_n[1] + iz as i64) * NODE;
+        for ix in 0..nx {
+            let x = (lo_n[0] + ix as i64) * NODE;
+            if let Some(near) = road.near([x * Q, z * Q])
+                && near.away <= (half + BORE_SIDE) * Q
+                && inside(road, bore, &near) >= 14 * Q
+            {
+                grid[iz * nx + ix] = [level(near.height + NODE * Q - 1), level(near.height + BORE_CROWN * Q)];
+            }
+        }
+    }
+    for iz in 0..nz.saturating_sub(1) {
+        for ix in 0..nx.saturating_sub(1) {
+            let c =
+                [grid[iz * nx + ix], grid[iz * nx + ix + 1], grid[(iz + 1) * nx + ix], grid[(iz + 1) * nx + ix + 1]];
+            if c.iter().all(|&[fl, _]| fl != i64::MAX) {
+                let floor = c.iter().map(|&[fl, _]| fl).max().unwrap_or(0);
+                if c.iter().all(|&[_, tp]| floor + NODE <= tp) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
+/// Continuous arc length in voxels of `road` between `from_t` and `to_t` (quadratic spline in `f64`).
+fn true_bore_length(road: &LinkRoad, [from_t, to_t]: [i64; 2]) -> f64 {
+    let stages = usize::from(road.stages);
+    let len_v = f64::from(road.len) / Q as f64;
+    let whole = road.whole() as f64;
+    let ctrl = |i: i64| -> f64 {
+        let last = stages as i64;
+        let lane = if i < 0 {
+            2 * i64::from(road.side[0]) - i64::from(road.side[1])
+        } else if i > last {
+            2 * i64::from(road.side[stages]) - i64::from(road.side[stages - 1])
+        } else {
+            i64::from(road.side[i as usize])
+        };
+        (lane * LANE) as f64
+    };
+    let pos = |t: f64| -> [f64; 2] {
+        let along = t * len_v / whole;
+        let s = t / 4096.0 + 0.5;
+        let i = s.floor() as i64;
+        let f = s - i as f64;
+        let g = 1.0 - f;
+        let across = 0.5 * (ctrl(i - 1) * g * g + ctrl(i) * (1.0 + 2.0 * f * g) + ctrl(i + 1) * f * f);
+        [along, across]
+    };
+    let sub = 32usize;
+    let mut prev = pos(from_t as f64);
+    let mut total = 0.0;
+    for k in 1..=sub {
+        let t = from_t as f64 + (to_t - from_t) as f64 * (k as f64 / sub as f64);
+        let cur = pos(t);
+        total += (cur[0] - prev[0]).hypot(cur[1] - prev[1]);
+        prev = cur;
+    }
+    total
+}
+
+/// Lawful steep-slanted (`+2` lanes/stage, up to 27.7°) road for `len_vox` at `angle` with `rise_pct` climb.
+fn steep_ramp_road(len_vox: i64, angle: f64, phase: [i32; 2], rise_pct: i64) -> LinkRoad {
+    let ax = (len_vox as f64 * angle.cos()).round() as i16;
+    let az = (len_vox as f64 * angle.sin()).round() as i16;
+    let len = ((i64::from(ax) * i64::from(ax) + i64::from(az) * i64::from(az)) * Q * Q).isqrt();
+    let stages = ((len / Q + STAGE / 2) / STAGE).max(4) as usize;
+    let moves: Vec<i8> = match stages {
+        10 => vec![2, 2, 2, 1, 0, -1, -2, -2, -1, -1],
+        11 => vec![2, 2, 2, 2, 1, 0, -1, -2, -2, -2, -2],
+        12 => vec![2, 2, 2, 2, 1, 0, -1, -1, -2, -2, -2, -1],
+        28 => vec![2, 2, 2, 2, 2, 2, 1, 0, -1, -2, -2, -2, -2, -2, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+        _ => panic!("unexpected stages {stages} for len_vox {len_vox}"),
+    };
+    let mut road = lawful_road([ax, az], [phase[0] * Q as i32, phase[1] * Q as i32], &moves);
+    let stage_rise = (len / stages as i64 * rise_pct / 100) as i32;
+    for i in 1..=stages {
+        road.height[i] = road.height[i - 1] + stage_rise;
+    }
+    road.finish_aabb();
+    road
+}
+
+/// Every accepted bore has a whole lattice cell of room: tested on 27.7°-slanted, 22%-climbing 36-voxel
+/// bores (where `measure >= 36` alone lets bores without a cell through), and on `bore_of`'s bounded
+/// +2-test growth, no-duplicate-ask, and no-debit-on-missing-room rules. Also checks whether any bore
+/// let through by `has_room_cell` has true arc length under 36 voxels by more than rounding.
+#[test]
+fn every_bore_has_a_whole_cell_of_room() {
+    let step = 4096 / TESTS;
+    let mut tunnels = Box::new(Tunnels::new());
+    let mut room = [[[0i32; 2]; 6]; 6];
+    let mut dummy = Counts::NONE;
+    let (mut cases, mut missing_without_check, mut repaired) = (0usize, 0usize, 0usize);
+    let (mut sub36_exact, mut sub36_past_rounding, mut min_true_len) = (0usize, 0usize, f64::MAX);
+
+    for &len_vox in &[671i64, 672, 1800] {
+        for &hw in &[4i64, 7] {
+            for ang_i in 0..16 {
+                let ang = f64::from(ang_i) * std::f64::consts::FRAC_PI_2 / 16.0;
+                for px in 0..4i32 {
+                    for pz in 0..4i32 {
+                        let road = steep_ramp_road(len_vox, ang, [px, pz], MAX_TUNNEL_RISE);
+                        tunnels.start_mode::<false>(&mut dummy);
+                        tunnels.measure_mode::<false>(&road, &mut dummy);
+                        let long = |a: i64, b: i64| {
+                            i64::from(tunnels.lengths[(b * TESTS / 4096) as usize])
+                                - i64::from(tunnels.lengths[(a * TESTS / 4096) as usize])
+                        };
+                        let start_j = usize::from(road.stages / 5).max(1) * TESTS as usize;
+                        let low = start_j as i64 * step;
+                        let high = (start_j + 12) as i64 * step;
+                        let must = (low, low);
+                        let grown_bore = [low, high];
+                        let unchecked =
+                            bore_of([low, high], must, long, 500 * Q, &mut 0, |_| true, |b| b != grown_bore)
+                                .expect("unchecked short bore");
+                        cases += 1;
+                        if !has_room_cell(&mut room, &road, hw, unchecked) {
+                            missing_without_check += 1;
+                        }
+                        let mut asked = Vec::new();
+                        let checked = bore_of(
+                            [low, high],
+                            must,
+                            long,
+                            500 * Q,
+                            &mut 0,
+                            |b| {
+                                assert!(!asked.contains(&b), "asked {b:?} twice");
+                                asked.push(b);
+                                has_room_cell(&mut room, &road, hw, b)
+                            },
+                            |b| b != grown_bore,
+                        )
+                        .expect("repaired short bore within <= 2 tests");
+                        assert!(asked.len() <= 4, "asked {} times (> 4)", asked.len());
+                        assert!(has_room_cell(&mut room, &road, hw, checked));
+                        if checked != unchecked || (px == 0 && pz == 0) {
+                            assert!(
+                                room_cell_by_box(&road, hw, checked.map(|t| t as i32)),
+                                "accepted bore {checked:?} lacks a whole cell of room"
+                            );
+                        }
+                        if checked != unchecked {
+                            repaired += 1;
+                            let extra = ((checked[1] - checked[0]) - (unchecked[1] - unchecked[0])) / step;
+                            assert!((1..=2).contains(&extra), "unexpected extra steps {extra}");
+                        }
+                        let tlen = true_bore_length(&road, checked);
+                        min_true_len = min_true_len.min(tlen);
+                        if tlen < LEAST as f64 {
+                            sub36_exact += 1;
+                        }
+                        if tlen < LEAST as f64 - 0.1 {
+                            sub36_past_rounding += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    assert_eq!(cases, 1_536);
+    assert!(missing_without_check > 0 && repaired == missing_without_check);
+    assert_eq!(sub36_exact, 0, "{sub36_exact} bores fell under 36 v (min {min_true_len})");
+    assert_eq!(
+        sub36_past_rounding, 0,
+        "{sub36_past_rounding} bores fell under 36 v past rounding (min {min_true_len})"
+    );
+    check_borderline_bore_lengths(&mut tunnels, &mut room);
+    check_bore_of_room_rules();
+}
+
+/// Borderline length scan (640..=736 v across all lattice phases on level axis-aligned wide roads and
+/// climbing askew narrow roads): verifies no bore let through by `has_room_cell` has true arc length
+/// under 36 v (so `lower_bore_length` decides no case).
+fn check_borderline_bore_lengths(tunnels: &mut Tunnels, room: &mut [[[i32; 2]; 6]; 6]) {
+    let step = 4096 / TESTS;
+    let mut dummy = Counts::NONE;
+    let (mut sub36_exact, mut sub36_past_rounding, mut min_true_len) = (0usize, 0usize, f64::MAX);
+    for px in 0..4i32 {
+        for &(ang, rise_pct, hw) in &[(0.0, 0, MAX_HALF_WIDTH), (0.37, MAX_TUNNEL_RISE, 4)] {
+            for len_vox in 640..=736i64 {
+                if px > 0 && len_vox > 675 {
+                    continue;
+                }
+                let road = steep_ramp_road(len_vox, ang, [px, 2], rise_pct);
+                tunnels.start_mode::<false>(&mut dummy);
+                tunnels.measure_mode::<false>(&road, &mut dummy);
+                let start_j = usize::from(road.stages / 5).max(1) * TESTS as usize;
+                for d in 1..=6usize {
+                    let bore = [start_j as i64 * step, (start_j + d) as i64 * step];
+                    let up = i64::from(tunnels.lengths[start_j + d] - tunnels.lengths[start_j]);
+                    if up >= LEAST * Q && has_room_cell(room, &road, hw, bore) {
+                        let tlen = true_bore_length(&road, bore);
+                        min_true_len = min_true_len.min(tlen);
+                        if tlen < LEAST as f64 {
+                            sub36_exact += 1;
+                        }
+                        if tlen < LEAST as f64 - 0.1 {
+                            sub36_past_rounding += 1;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(sub36_exact, 0, "{sub36_exact} borderline bores fell under 36 v (min {min_true_len})");
+    assert_eq!(
+        sub36_past_rounding, 0,
+        "{sub36_past_rounding} borderline bores fell under 36 v past rounding (min {min_true_len})"
+    );
+}
+
+/// Unit rules of `bore_of` with `has_room`: no debit or cover try without a room cell, bounded +2-test
+/// growth of `short`, and no duplicate asks or re-tries when `short` grows into `grown`.
+fn check_bore_of_room_rules() {
+    let step = 4096 / TESTS;
+    // 1. A bore without a room cell is not tried and does not debit `tried`.
+    let long9 = |from: i64, to: i64| (to - from) / step * 9 * Q;
+    let (mut tried, mut holds_calls) = (0i64, 0usize);
+    let mut asked_never = Vec::new();
+    let none = bore_of(
+        [0, 10 * step],
+        (5 * step, 5 * step),
+        long9,
+        500 * Q,
+        &mut tried,
+        |b| {
+            assert!(!asked_never.contains(&b), "asked {b:?} twice");
+            asked_never.push(b);
+            false
+        },
+        |_| {
+            holds_calls += 1;
+            true
+        },
+    );
+    assert_eq!((none, tried, holds_calls, asked_never.len()), (None, 0, 0, 4));
+    // `short` grew by at most two tests, one at a time, after reaching 4 tests (36 v).
+    assert_eq!(asked_never[0], [0, 10 * step]);
+    assert_eq!(asked_never[1], [3 * step, 7 * step]);
+    assert_eq!(asked_never[2], [2 * step, 7 * step]);
+    assert_eq!(asked_never[3], [2 * step, 8 * step]);
+
+    // 2. When `short` grows into `grown` (already asked), `grown` is not asked a second time,
+    //    nor re-tried if it already failed cover.
+    let (mut tried, mut holds_calls) = (0i64, 0usize);
+    let mut asked_dup = Vec::new();
+    let res = bore_of(
+        [2 * step, 7 * step],
+        (5 * step, 5 * step),
+        long9,
+        500 * Q,
+        &mut tried,
+        |b| {
+            assert!(!asked_dup.contains(&b), "asked {b:?} twice");
+            asked_dup.push(b);
+            b == [2 * step, 7 * step]
+        },
+        |_| {
+            holds_calls += 1;
+            false
+        },
+    );
+    // `grown` = [2, 7] asked & tried once (45 v debited); `short` starts [3, 7] (asked, false),
+    // grows 1 step to [2, 7] == `grown` (cached, not asked or tried again).
+    assert_eq!(
+        (res, tried, holds_calls, asked_dup),
+        (None, 45 * Q, 1, vec![[2 * step, 7 * step], [3 * step, 7 * step]])
+    );
 }

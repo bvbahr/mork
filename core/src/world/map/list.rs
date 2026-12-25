@@ -252,8 +252,10 @@ pub struct Builder {
     tunnels: Tunnels,
 }
 
-/// The cap of task/map-squares on a worker's scratch: a builder, and on the stack beside it the places round
-/// a square while its partners are sought and a place's main roads while its lean is worked out.
+/// The cap of task/map-squares on a worker's scratch: a builder (which holds `Tunnels`'s 288-byte
+/// 6 by 6 room-cell scan scratch, keeping it off the stack), and on the stack beside it 324 bytes for
+/// the places round a square while its partners are sought and a place's main roads while its lean is
+/// worked out.
 const _: () = assert!(size_of::<Builder>() + 24 * size_of::<[i32; 2]>() + size_of::<([[i32; 2]; 16], u16)>() <= 61_494);
 
 impl Builder {

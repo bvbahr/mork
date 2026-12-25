@@ -282,6 +282,9 @@ pub(super) struct Tunnels {
     stage_ready: u64,
     /// The tunnel this link has tried so far, in 256ths of a voxel.
     tried: i64,
+    /// Scratch for `has_room_cell`: `[floor, top]` voxel levels for the 6 by 6 nodes round a bore's
+    /// middle (`[i32::MAX, i32::MIN]` outside the room), kept in `Builder` rather than on the stack.
+    room: [[[i32; 2]; 6]; 6],
 }
 
 /// The link a tunnel is sought for.
@@ -356,10 +359,49 @@ impl Walk {
     }
 }
 
+/// Whether `bore` holds a whole `NODE × NODE` lattice cell of room: four corners with
+/// `near.away <= (half_width + BORE_SIDE) * Q` and `inside >= 14 * Q` that share at least `NODE`
+/// voxels of air between their highest floor and lowest crown. Scans the 6 by 6 nodes round the
+/// bore's middle using `room` scratch and reads no land.
+pub(super) fn has_room_cell(room: &mut [[[i32; 2]; 6]; 6], road: &LinkRoad, half_width: i64, bore: [i64; 2]) -> bool {
+    let mid = road.point((bore[0] + bore[1]) / 2);
+    let base = mid.map(|v| v.div_euclid(NODE * Q) * NODE);
+    let reach = (half_width + BORE_SIDE) * Q;
+    for (ix, row) in room.iter_mut().enumerate() {
+        let nx = (base[0] + (ix as i64 - 2) * NODE) * Q;
+        for (iz, slot) in row.iter_mut().enumerate() {
+            let nz = (base[1] + (iz as i64 - 2) * NODE) * Q;
+            *slot = match road.near([nx, nz]) {
+                Some(near) if near.away <= reach && road.inside(bore, near.stage) >= 14 * Q => {
+                    let floor = (near.height + NODE * Q - 1).div_euclid(NODE * Q) * NODE;
+                    let top = (near.height + BORE_CROWN * Q).div_euclid(NODE * Q) * NODE;
+                    [floor as i32, top as i32]
+                }
+                _ => [i32::MAX, i32::MIN],
+            };
+        }
+    }
+    for ix in 0..5 {
+        for iz in 0..5 {
+            let c = [room[ix][iz], room[ix + 1][iz], room[ix][iz + 1], room[ix + 1][iz + 1]];
+            if c.iter().all(|&[fl, _]| fl != i32::MAX) {
+                let floor = c.iter().map(|&[fl, _]| fl).max().unwrap_or(i32::MAX);
+                let top = c.iter().map(|&[_, tp]| tp).min().unwrap_or(i32::MIN);
+                if i64::from(floor) + NODE <= i64::from(top) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// The bore of a run of tests from `low` to `high` that has to hold `must`, or `None` where neither try
 /// holds. It first reaches as far to both sides as the run and `most` allow, since a mouth is best where
-/// the cut before it is shallow, and then as little as it may. `long` is the road's own length between
-/// two `t`, and `tried` what the link has tried, which each try is added to before `holds` tests it.
+/// the cut before it is shallow, and then as little as it may (growing by at most two extra tests, one at
+/// a time, if the shortest candidate lacks a whole room cell). A bore without a room cell is not tried,
+/// and no bore is asked for a room cell twice. `long` is the road's own length between two `t`, and `tried`
+/// what the link has tried, which each try is added to before `holds` tests it.
 #[cfg(test)]
 pub(super) fn bore_of(
     bounds: [i64; 2],
@@ -367,20 +409,34 @@ pub(super) fn bore_of(
     long: impl Fn(i64, i64) -> i64,
     limit: i64,
     tried: &mut i64,
-    holds: impl FnMut([i64; 2]) -> bool,
+    mut has_room: impl FnMut([i64; 2]) -> bool,
+    mut holds: impl FnMut([i64; 2]) -> bool,
 ) -> Option<[i64; 2]> {
     let mut counts = Counts::NONE;
-    bore_of_mode::<false>(bounds, must, long, limit, tried, &mut counts, holds)
+    bore_of_mode::<false, ()>(
+        bounds,
+        must,
+        long,
+        limit,
+        tried,
+        &mut counts,
+        &mut (),
+        |(), bore| has_room(bore),
+        |(), bore| holds(bore),
+    )
 }
 
-pub(super) fn bore_of_mode<const COUNT: bool>(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bore_of_mode<const COUNT: bool, S>(
     [low, high]: [i64; 2],
     (first, last): (i64, i64),
     long: impl Fn(i64, i64) -> i64,
     most: i64,
     tried: &mut i64,
     counts: &mut Counts,
-    mut holds: impl FnMut([i64; 2]) -> bool,
+    state: &mut S,
+    mut has_room: impl FnMut(&mut S, [i64; 2]) -> bool,
+    mut holds: impl FnMut(&mut S, [i64; 2]) -> bool,
 ) -> Option<[i64; 2]> {
     if COUNT {
         counts.bore_runs += 1;
@@ -410,39 +466,93 @@ pub(super) fn bore_of_mode<const COUNT: bool>(
             }
         }
     };
-    // A test at a time, one side and then the other, until it is long enough.
-    let short = {
-        let (mut from, mut to) = (first, last);
-        while long(from, to) < shortest && (from > low || to < high) {
+    let mut asked_grown: Option<([i64; 2], bool)> = None;
+    let grown_len = long(grown[0], grown[1]);
+    if grown_len >= shortest && grown_len <= most && *tried + grown_len <= allowed {
+        let ok = has_room(state, grown);
+        asked_grown = Some((grown, ok));
+        if ok {
+            *tried += grown_len;
             if COUNT {
-                counts.bore_grow_steps += 1;
+                counts.bore_tries += 1;
             }
-            if from > low {
-                from -= step;
+            if holds(state, grown) {
+                return Some(grown);
             }
-            if to < high && long(from, to) < shortest {
-                to += step;
+            if COUNT {
+                counts.cover_rejected += 1;
             }
         }
-        [from, to]
-    };
-    for [from, to] in [grown, short] {
+    }
+    // A test at a time, one side and then the other, until it is long enough, then at most two more
+    // single-test steps if it still lacks a whole cell of room.
+    let (mut from, mut to) = (first, last);
+    while long(from, to) < shortest && (from > low || to < high) {
+        if COUNT {
+            counts.bore_grow_steps += 1;
+        }
+        if from > low {
+            from -= step;
+        }
+        if to < high && long(from, to) < shortest {
+            to += step;
+        }
+    }
+    let mut short_ok = false;
+    for extra in 0..=2 {
+        let bore = [from, to];
         let length = long(from, to);
         if length < shortest || length > most || *tried + length > allowed {
-            continue;
+            break;
         }
+        let ok = match asked_grown {
+            Some((asked, result)) if asked == bore => result,
+            _ => has_room(state, bore),
+        };
+        if ok {
+            short_ok = true;
+            break;
+        }
+        if extra == 2 || !grow_one(&mut from, &mut to, low, high, step, extra == 0) {
+            break;
+        }
+        if COUNT {
+            counts.bore_grow_steps += 1;
+        }
+    }
+    let short = [from, to];
+    if short_ok && asked_grown != Some((short, true)) {
+        let length = long(short[0], short[1]);
         *tried += length;
         if COUNT {
             counts.bore_tries += 1;
         }
-        if holds([from, to]) {
-            return Some([from, to]);
+        if holds(state, short) {
+            return Some(short);
         }
         if COUNT {
             counts.cover_rejected += 1;
         }
     }
     None
+}
+
+fn grow_one(from: &mut i64, to: &mut i64, low: i64, high: i64, step: i64, left_first: bool) -> bool {
+    if left_first && *from > low {
+        *from -= step;
+        true
+    } else if !left_first && *to < high {
+        *to += step;
+        true
+    } else if *from > low {
+        *from -= step;
+        true
+    } else if *to < high {
+        *to += step;
+        true
+    } else {
+        false
+    }
 }
 
 /// Whether ground as `ground` reads it, at a node in voxels from the square's corner, covers the bore that
@@ -604,6 +714,7 @@ impl Tunnels {
             stage_mask: [[0; STAGE_WORDS]; STATIONS - 1],
             stage_ready: 0,
             tried: 0,
+            room: [[[0; 2]; 6]; 6],
         }
     }
 
@@ -650,15 +761,6 @@ impl Tunnels {
         }
         self.loaded = true;
         self.stage_ready = 0;
-    }
-
-    /// The nine places round `square`, which lies between a link's ends.
-    fn places_round(&self, square: Square) -> impl Iterator<Item = &ListPlace> {
-        let wide = self.rect.high[0] - self.rect.low[0] + 1;
-        Rect::neighbours(square).squares().map(move |near| {
-            debug_assert!(self.rect.holds(near));
-            &self.places[((near[1] - self.rect.low[1]) * wide + near[0] - self.rect.low[0]) as usize]
-        })
     }
 
     /// Builds the bitmask of `links[..link_count]` that can lie within `CLEAR` of any test in `stage`
@@ -962,8 +1064,7 @@ impl Tunnels {
 
     /// The road's own length from `from` to `to`, both `t` of tests.
     fn long(&self, from: i64, to: i64) -> i64 {
-        let at = |t: i64| i64::from(self.lengths[(t * TESTS / 4096) as usize]);
-        at(to) - at(from)
+        long_of(&self.lengths, from, to)
     }
 
     /// Gives a run that has to be bored its bore. False where it may have none.
@@ -975,19 +1076,24 @@ impl Tunnels {
         if slot == MAX_BORES {
             return false;
         }
-        let mut tried = self.tried;
+        let half_width = survey.map.roads[usize::from(road.kind)].half_width;
+        let Self { places, rect, lengths, room, tried, .. } = self;
+        let rect = *rect;
+        let mut tried_now = *tried;
         let mut bore_counts = Counts::NONE;
-        let found = bore_of_mode::<COUNT>(
+        let found = bore_of_mode::<COUNT, LinkRoad>(
             [run.low, run.high],
             needs,
-            |a, b| self.long(a, b),
+            |a, b| long_of(lengths, a, b),
             most,
-            &mut tried,
+            &mut tried_now,
             &mut bore_counts,
-            |bore| {
+            road,
+            |road, bore| has_room_cell(room, road, half_width, bore),
+            |road, bore| {
                 road.bores[slot] = bore.map(|t| t as i32);
                 road.bored = slot as u8 + 1;
-                let holds = self.covered_mode::<COUNT>(survey, road, bore);
+                let holds = covered_with::<COUNT>(places, rect, survey, road, bore);
                 road.bored = slot as u8;
                 holds
             },
@@ -999,7 +1105,7 @@ impl Tunnels {
             counts.bore_tries += bore_counts.bore_tries;
             counts.cover_rejected += bore_counts.cover_rejected;
         }
-        self.tried = tried;
+        *tried = tried_now;
         road.bored += u8::from(found.is_some());
         found.is_some()
     }
@@ -1008,25 +1114,7 @@ impl Tunnels {
     /// second.
     #[cfg(test)]
     pub(super) fn covered(&self, survey: &mut Survey, road: &LinkRoad, bore: [i64; 2]) -> bool {
-        self.covered_mode::<{ super::COUNT_DEFAULT }>(survey, road, bore)
-    }
-
-    pub(super) fn covered_mode<const COUNT: bool>(&self, survey: &mut Survey, road: &LinkRoad, bore: [i64; 2]) -> bool {
-        let kind = &survey.map.roads[usize::from(road.kind)];
-        let (map, seed, square) = (survey.map, survey.seed, survey.square);
-        let noise = &mut survey.asked.noise;
-        let (looked, grounds, cols, advances, holds) = covers_mode::<COUNT>(road, kind, bore, |at, near| {
-            self.ground_with(noise, (map, seed), square, road, at, near)
-        });
-        if COUNT {
-            let counts = &mut survey.asked.counts;
-            counts.nodes_looked += looked;
-            counts.cover_lands += grounds;
-            counts.nodes_shaped += grounds;
-            counts.strip_cols += cols;
-            counts.strip_advances += advances;
-        }
-        holds
+        covered_with::<{ super::COUNT_DEFAULT }>(&self.places, self.rect, survey, road, bore)
     }
 
     /// The ground at the node `at` voxels from the square's corner, as the cover reads it: what `road`
@@ -1035,7 +1123,7 @@ impl Tunnels {
     pub(super) fn ground(&self, map: &super::Map, seed: u64, square: Square, road: &LinkRoad, at: [i64; 2]) -> i64 {
         let world = [0, 1].map(|i| square[i] * SQUARE + at[i]);
         let own = world.map(|at| at.div_euclid(SQUARE));
-        let places = self.places_round(own);
+        let places = places_round_of(&self.places, self.rect, own);
         super::ground::foot_with(
             &mut super::noise::Uncached,
             map,
@@ -1047,21 +1135,46 @@ impl Tunnels {
         )
         .ground
     }
+}
 
-    fn ground_with(
-        &self,
-        src: &mut impl super::noise::Source,
-        (map, seed): (&super::Map, u64),
-        square: Square,
-        road: &LinkRoad,
-        at: [i64; 2],
-        near: Near,
-    ) -> i64 {
+fn long_of(lengths: &[i32; HELD], from: i64, to: i64) -> i64 {
+    let at = |t: i64| i64::from(lengths[(t * TESTS / 4096) as usize]);
+    at(to) - at(from)
+}
+
+fn places_round_of(places: &[ListPlace; PLACES], rect: Rect, square: Square) -> impl Iterator<Item = &ListPlace> {
+    let wide = rect.high[0] - rect.low[0] + 1;
+    Rect::neighbours(square).squares().map(move |near| {
+        debug_assert!(rect.holds(near));
+        &places[((near[1] - rect.low[1]) * wide + near[0] - rect.low[0]) as usize]
+    })
+}
+
+fn covered_with<const COUNT: bool>(
+    places: &[ListPlace; PLACES],
+    rect: Rect,
+    survey: &mut Survey,
+    road: &LinkRoad,
+    bore: [i64; 2],
+) -> bool {
+    let kind = &survey.map.roads[usize::from(road.kind)];
+    let (map, seed, square) = (survey.map, survey.seed, survey.square);
+    let noise = &mut survey.asked.noise;
+    let (looked, grounds, cols, advances, holds) = covers_mode::<COUNT>(road, kind, bore, |at, near| {
         let world = [0, 1].map(|i| square[i] * SQUARE + at[i]);
         let own = world.map(|at| at.div_euclid(SQUARE));
-        let places = self.places_round(own);
-        super::ground::foot_with_near(src, (map, seed), world, at.map(|at| at * Q), places, road, near).ground
+        let around = places_round_of(places, rect, own);
+        super::ground::foot_with_near(noise, (map, seed), world, at.map(|at| at * Q), around, road, near).ground
+    });
+    if COUNT {
+        let counts = &mut survey.asked.counts;
+        counts.nodes_looked += looked;
+        counts.cover_lands += grounds;
+        counts.nodes_shaped += grounds;
+        counts.strip_cols += cols;
+        counts.strip_advances += advances;
     }
+    holds
 }
 
 /// Captures actual generator calls made during counted (`COUNT = true`) worst-batch calibration.
