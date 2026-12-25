@@ -31,13 +31,15 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - Block damage comes here from survival-loop.
 
 ## Next
-- **Step 2** (task/bash-zombies ff2e5e7a, never pushed) is built, reviewed and verified, and waits to merge after the straight walk (slice/tiers), which waits for the owner's answers.
+- **Step 2** (task/bash-zombies ff2e5e7a, never pushed) is built, reviewed and verified, and waits to merge after the straight walk (slice/tiers), which gets the owner's answers on doors first.
 - **Step 3** (task/bash-swings 47858199, stacked on it, never pushed) is built and reviewed, has passed its runs on the reference machine, and waits to merge after step 2. The merge also brings D-N6QU5CUSP5XM562R (its ref becomes `core/src/protocol.rs#LastDeed`), D-WVI7RZ4E2DOVIKAN and D-PLHL4VJV6T22U665 up to date.
 - **Step 4** (task/bash-above f0135758, stacked on step 3, never pushed) is built and reviewed, and waits to merge after step 3.
 - **Step 5**, the gate, is taken on the merged result.
 - **Step 6**, cracks: planned and reviewed (DESIGN.md section 6; the shelf's `briefs/cracks-plan.md`). Its first part, how cracks are told and held, is built and reviewed (task/bash-cracks 8310923e, stacked on step 4, never pushed), and waits to merge after the gate; the second, how they are drawn, is built and reviewed (task/bash-cracks-drawn 5f486acf1, stacked on it, never pushed), holds its budget on the reference machine, and waits to merge after it.
 
-With the owner: how strong the cracks look (question crack-look on the shelf's drive-calls/2026-12-24-cracks/cracks.ask.json); bolder is content alone, a light edge is a change of the shader and new cost runs. And whether a zombie may hit the wall beside an open door (question wall-beside-a-door on the shelf's drive-calls/2026-12-24-door/door.ask.json, figures in briefs/door-wall-figures.txt and briefs/door-nearing-figures.txt); the answer is built here.
+With the owner: how strong the cracks look (question crack-look on the shelf's drive-calls/2026-12-24-cracks/cracks.ask.json); bolder is content alone, a light edge is a change of the shader and new cost runs.
+
+Settled: a zombie may hit the wall beside an open door while it is still getting to it, like whatever else holds it up, so nothing is built to spare it (the owner, 2026-12-24, the shelf's drive-calls/2026-12-24-door, wall-beside-a-door = let-them). Some damage beside doors is the price, and it can add up as packs come.
 
 ## Evidence
 - Step 1, 2026-12-24 (task/bash-toughness 819c53ef): every block states its toughness or `null`, and the damage table is a module only its tests call. For criterion 3, a thousand hits at a block's threshold leave it whole. Check, analysis and the suite (2,291) passed. Reviewed by astra (shelf `briefs/bash-toughness-review-result.md`): the table is sound; one medium point, that `"toughness": [80, 4]` loads by position. It was merged with that open, since the load read its other entries so too. Mended there by task/content-lists (68908630).
