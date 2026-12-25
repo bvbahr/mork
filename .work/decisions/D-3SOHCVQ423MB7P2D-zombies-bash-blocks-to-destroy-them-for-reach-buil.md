@@ -5,6 +5,9 @@ date: 2026-12-15
 read_if:
   - you add zombie bashing, block damage against actors' reach, or bash edges in navigation
 refs:
+  - server/src/sim/bashing.rs#bash_target
+  - server/src/sim/bashing.rs#break_due
+  - server/src/sim/damage.rs#Damage
 ---
 
 # D-3SOHCVQ423MB7P2D Zombies bash blocks to destroy them for reach, built on block damage right after slice/tiers
@@ -24,4 +27,4 @@ Amended by D-4CAVBY52XNUR55NB (owner, 2026-12-23): bashing and the block damage 
 - A destroyed block is an edit of the shared world, under the same rules for every actor (D-PEN2IMC2LDAPWBO2), so navigation replans around its result as it does any edit.
 
 ## Consequences
-- Until then nobody breaks through: the horde's zombie is stopped by a closed wall.
+- A closed wall holds the horde's zombie for as long as its toughness lasts, and no longer for good.

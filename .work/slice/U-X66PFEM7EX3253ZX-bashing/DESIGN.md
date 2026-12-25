@@ -82,7 +82,7 @@ These are starting numbers for one hit a second, and arithmetic, not play. A cro
 **Breaking** is `set_voxel` to air, so saving, light, far mobs standing there and the word to clients follow as for any edit. A tick's breaks are made together, once its mobs have stepped (section 1). At most `breaks_per_tick`, 4 to start; the room for a tick's edits and the smallest outbox grow by it. `set_voxel` is told the cause (player, desk or bash) and each is counted; clients are not told. If the store of edited chunks is full, the block stays and it is counted.
 
 ### 5. Keeping at it, and changes of tier
-A zombie forgets a player it neither sees nor hears after 5 s, and a brick takes one zombie 8. So **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The owner wants the 5 s tried much higher, about 60; the rule stays, since stone holds one zombie for three minutes. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count.
+A zombie forgets a player it neither sees nor hears after `hunt.give_up_s`. That was 5 s when this was designed, where a brick takes one zombie 8, so **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The shipped zombie remembers for 60 s now, by their wish; the rule stays, since stone holds one zombie for three minutes. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count.
 
 | | Near to far | Far to near | Restart |
 |---|---|---|---|

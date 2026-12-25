@@ -84,9 +84,9 @@ The owner's spacing criterion stays, and a straight pack is held to it as a rout
 **The last of eight reaches the player within 8 s** (the owner, the same sheet, time-at-a-door = round-number). The number is a round one above what was measured, 5.1 to 7.6 s from five starting places. It catches a later change that slows a pack; whether it is fast enough is judged in play. It takes the place of 5.6 s, which was reckoned for a pack with routes.
 
 ### 5. Where each hunter stands
-One definition, used for counting here and to start bashing in the next slice.
+One definition, used for counting here and to start bashing in slice/bashing, whose section 3 is why states 2 and 4 are as they are.
 
-**The sample.** Each hunter keeps a place and a tick. Whenever it is `stuck_m` or more from that place, across, the sample becomes here and now. It is *stuck* once the sample is `stuck_s` old. The sample is kept only while the hunter is trying to get on (states 5 to 7): it starts anew after a tick in any other state, with a new target, and on a change of tier. Otherwise one that has stood at a player would count as stuck from the tick its player left, and would bash at once. It starts anew as well when a step to a door begins, so that a hunter that has long stood at a wall is not taken for stuck while it walks to a door just opened beside it. It steps to no door twice, so this cannot keep one from being stuck for good.
+**The sample.** Each hunter keeps a place and a tick. Whenever it is `stuck_m` or more from that place, across, the sample becomes here and now. It is *stuck* once the sample is `stuck_s` old. The sample is kept only while the hunter is trying to get on (states 5 to 7, and 2 for one farther than 0.25 m from its place across, which its pack holds there): it starts anew after a tick in any other state, with a new target, and on a change of tier. Otherwise one that has stood at a player would count as stuck from the tick its player left, and would bash at once. It starts anew as well when a step to a door begins, so that a hunter that has long stood at a wall is not taken for stuck while it walks to a door just opened beside it. It steps to no door twice, so this cannot keep one from being stuck for good.
 
 **An obstruction** is read in the tick it is used, never kept. Ground that is not loaded reads as solid, so it can be one too: whoever hits an obstruction asks first that there is a block (D-7ZSMOGYIDFXYGOEJ). It is:
 - for a hunter not at a player (state 3), the solid blocks its body overlaps, laid into it: they hold it whatever lies ahead, also with nothing ahead of it at all. Such a hunter is *buried*, and evidence that a wall stops the hunters' way leaves it out; or
@@ -98,10 +98,10 @@ One definition, used for counting here and to start bashing in the next slice.
 | | State | When |
 |---|---|---|
 | 1 | in the air | not on the ground |
-| 2 | under or over its place | within 0.25 m of it across, and more than its step height above or below it |
-| 3 | at a player | within reach of the remembered place of a player in sight, with no block on the line to it and none ahead. One in its body changes nothing here: it has what it came for |
-| 4 | at an empty place | within 0.25 m of where it last saw or heard one it no longer sees |
-| 5 | blocked | stuck, with an obstruction |
+| 2 | under or over its place | within 0.25 m of it across, and more than its step height above or below it. Not one with an open way down to it, which has not arrived. Nor one that would be at a player by 3 with no block in its body. A *stuck* one is in this state too when it is only within its reach of the place across, has no obstruction, and something lies between |
+| 3 | at a player | within reach of the remembered place of a player in sight, with no block on the line to it and none ahead. One in its body changes nothing here, since it has what it came for, unless it stands under or over the player (2 and 5) |
+| 4 | at an empty place | within 0.25 m of where it last saw or heard one it no longer sees, and with no open way down to it |
+| 5 | blocked | stuck, with an obstruction; over an open way down with a block in its body, at once |
 | 6 | stuck unobstructed | stuck, with none. Its pack's push can do it, and so can a speed against its wish that dies out: the count says that no block holds it, not what does |
 | 7 | on its way | the rest |
 
