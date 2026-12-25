@@ -2,8 +2,8 @@
 //! asked for each chunk once. What lies outside what was gathered, or in a chunk that is not held, counts as solid,
 //! and is told apart from the ground.
 
-use super::chunk::ChunkGround;
-use super::depth::{Shape, filled, meeting};
+use super::chunk::{ChunkGround, Mark};
+use super::depth::{self, Shape, filled, meeting};
 use super::sweep::{Face, Limit};
 use super::{Aabb, CELL, CHUNK_CELLS, Ground, VOXEL};
 use crate::world::ChunkPos;
@@ -105,8 +105,8 @@ impl Cells {
         self.within = bounds;
     }
 
-    /// How many sweeps and overlaps asked past what may be read, ever: a step that does has declared too short a
-    /// reach.
+    /// How many sweeps, overlaps, and cell queries asked past what may be read, ever: a step that does has declared
+    /// too short a reach.
     #[must_use]
     pub fn outside(&self) -> u32 {
         self.outside.get()
@@ -204,6 +204,124 @@ impl Cells {
         Aabb { low: self.low.map(|c| c * CELL), high: std::array::from_fn(|i| (self.low[i] + self.size[i]) * CELL) }
     }
 
+    /// Whether any cell that `region` meets has a voxel marked dug or whole, or `region` reaches past what may be
+    /// read.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub(super) fn marked(&self, region: &Aabb) -> bool {
+        if (0..3).any(|i| region.high[i] <= region.low[i]) {
+            return false;
+        }
+        let within = self.within;
+        if (0..3).any(|i| region.low[i] < within.low[i] || region.high[i] > within.high[i]) {
+            self.outside.set(self.outside.get().saturating_add(1));
+            return true;
+        }
+        let low = region.low.map(|c| c.div_euclid(CELL));
+        let high = region.high.map(|c| (c - 1).div_euclid(CELL));
+        for z in low[2]..=high[2] {
+            for y in low[1]..=high[1] {
+                for x in low[0]..=high[0] {
+                    let cell = &self.held[self.slot([x, y, z])];
+                    if cell.dug | cell.whole != 0 {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether the field fills `voxel`'s middle and its mark, where `voxel` is in voxels from the gathered chunk. A
+    /// voxel whose middle lies past what may be read counts as solid natural ground and is counted.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub(super) fn natural(&self, voxel: [i32; 3]) -> (bool, Option<Mark>) {
+        let middle = voxel.map(|c| c * VOXEL + VOXEL / 2);
+        let within = self.within;
+        if (0..3).any(|i| middle[i] < within.low[i] || middle[i] >= within.high[i]) {
+            self.outside.set(self.outside.get().saturating_add(1));
+            return (true, None);
+        }
+        let at = voxel.map(|c| c.div_euclid(CELL_SPAN));
+        let cell = &self.held[self.slot(at)];
+        let within_cell = voxel.map(|c| c.rem_euclid(CELL_SPAN));
+        let bit = within_cell[0] + CELL_SPAN * (within_cell[2] + CELL_SPAN * within_cell[1]);
+        let mark = if cell.dug >> bit & 1 != 0 {
+            Some(Mark::Nothing)
+        } else if cell.whole >> bit & 1 != 0 {
+            Some(Mark::Whole)
+        } else {
+            None
+        };
+        let filled = match cell.kind {
+            Kind::Unread | Kind::Solid => true,
+            Kind::Open => false,
+            Kind::Mixed => depth::of(&cell.shape, within_cell.map(|c| c * VOXEL + VOXEL / 2)) > 0,
+        };
+        (filled, mark)
+    }
+
+    /// The level of a floor whose top voxel is `voxel`: how many voxels it was built above the natural ground of its
+    /// column, or dug below it, clipped to −2..=2. `of` is `voxel`'s own field and mark, looked up once by the caller.
+    fn level(&self, voxel: [i32; 3], (filled, mark): (bool, Option<Mark>), asked: &mut impl FnMut()) -> i32 {
+        if filled {
+            let mut dug = |up: i32| {
+                asked();
+                self.natural([voxel[0], voxel[1] + up, voxel[2]]) == (true, Some(Mark::Nothing))
+            };
+            return if !dug(1) {
+                0
+            } else if !dug(2) {
+                -1
+            } else {
+                -2
+            };
+        }
+        if mark != Some(Mark::Whole) {
+            return 0;
+        }
+        asked();
+        cube_level(self.natural([voxel[0], voxel[1] - 1, voxel[2]]))
+    }
+
+    /// The lowest and highest floor levels under `body`'s feet. Feet between voxel planes rest on natural ground, so
+    /// no voxel is asked.
+    #[cfg_attr(not(test), allow(dead_code))]
+    #[must_use]
+    pub(super) fn levels(&self, body: &Aabb, mut asked: impl FnMut()) -> (i32, i32) {
+        if body.low[1].rem_euclid(VOXEL) != 0 {
+            return (0, 0);
+        }
+        let y = body.low[1].div_euclid(VOXEL) - 1;
+        let (low, high) = (body.low.map(|c| c.div_euclid(VOXEL)), body.high.map(|c| (c - 1).div_euclid(VOXEL)));
+        let mut out: Option<(i32, i32)> = None;
+        for z in low[2]..=high[2] {
+            for x in low[0]..=high[0] {
+                let voxel = [x, y, z];
+                asked();
+                let of = self.natural(voxel);
+                if of.1 == Some(Mark::Nothing) {
+                    continue;
+                }
+                if of.1.is_none() {
+                    let mut under = Aabb { low: voxel.map(|c| c * VOXEL), high: voxel.map(|c| (c + 1) * VOXEL) };
+                    under.low[1] = under.high[1] - 1;
+                    for i in [0, 2] {
+                        (under.low[i], under.high[i]) =
+                            (under.low[i].max(body.low[i]), under.high[i].min(body.high[i]));
+                    }
+                    if !self.overlaps(&under) {
+                        continue;
+                    }
+                }
+                let k = self.level(voxel, of, &mut asked);
+                out = Some(out.map_or((k, k), |(a, b)| (a.min(k), b.max(k))));
+            }
+        }
+        out.unwrap_or((0, 0))
+    }
+
     /// Calls `f` with every piece that `region` may share volume with. The region lies within the gathered space.
     #[inline]
     pub(super) fn each_piece<'a>(&'a self, region: &Aabb, mut f: impl FnMut(Piece<'a>)) {
@@ -298,5 +416,173 @@ impl Cells {
                 }
             }
         }
+    }
+}
+
+/// Level of a whole cube whose own middle the field does not fill, from the voxel right under it.
+/// A block with nothing under it counts as 2 so hanging blocks over air stay held, rather than letting a walk climb
+/// shelves and sills.
+fn cube_level(under: (bool, Option<Mark>)) -> i32 {
+    if under.0 { 1 } else { 2 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::patches::Store;
+    use super::super::tests::ground_of;
+    use super::super::walk_tests::LIMIT;
+    use super::*;
+    use crate::movement::facets::METRE;
+
+    fn gather(ground: &Store, bounds: Aabb) -> Cells {
+        let mut cells = Cells::new(LIMIT);
+        let held = cells.gather(ground, ChunkPos::new(0, 0, 0), &bounds).expect("fits");
+        assert_eq!(held, Gathered::Whole);
+        cells.confine(bounds);
+        cells
+    }
+
+    fn box_at(low: [i32; 3], high: [i32; 3]) -> Aabb {
+        Aabb { low, high }
+    }
+
+    #[test]
+    fn natural_agrees_with_chunks_across_borders_and_counts_outside() {
+        let mut ground = ground_of([-1; 3], [2; 3], |[x, y, z]| 1.3 + 0.25 * x - 0.15 * z - y);
+        ground.set_mark([0, 1, 0], Some(Mark::Nothing));
+        ground.set_mark([-1, 2, -1], Some(Mark::Whole));
+        ground.set_mark([3, 0, 4], Some(Mark::Whole));
+        let bounds = box_at([-2 * VOXEL; 3], [6 * VOXEL; 3]);
+        let cells = gather(&ground, bounds);
+        for y in -2_i32..6 {
+            for z in -2_i32..6 {
+                for x in -2_i32..6 {
+                    let v = [x, y, z];
+                    let chunk = ground
+                        .chunk(ChunkPos::new(x.div_euclid(16), y.div_euclid(16), z.div_euclid(16)))
+                        .expect("chunk");
+                    let within = v.map(|c| usize::try_from(c.rem_euclid(16)).expect("in chunk"));
+                    assert_eq!(cells.natural(v), (chunk.filled(within), chunk.mark(within)), "voxel {v:?}");
+                }
+            }
+        }
+        assert_eq!(cells.outside(), 0);
+        // Past the confined box, both natural and marked count as outside.
+        assert_eq!(cells.natural([6, 0, 0]), (true, None));
+        assert_eq!(cells.outside(), 1);
+        assert!(cells.marked(&box_at([-2 * VOXEL; 3], [6 * VOXEL + 1; 3])));
+        assert_eq!(cells.outside(), 2);
+    }
+
+    #[test]
+    fn marked_reads_cell_flags_within_bounds() {
+        let mut ground = ground_of([-1; 3], [2; 3], |[_, y, _]| -y);
+        let bounds = box_at([0; 3], [2 * CELL; 3]);
+        let untouched = gather(&ground, bounds);
+        assert!(!untouched.marked(&box_at([VOXEL; 3], [3 * VOXEL; 3])));
+        assert_eq!(untouched.outside(), 0);
+
+        ground.set_mark([5, 1, 2], Some(Mark::Whole));
+        let with_cube = gather(&ground, bounds);
+        assert!(!with_cube.marked(&box_at([0; 3], [CELL; 3])), "unmarked cell");
+        assert!(with_cube.marked(&box_at([CELL, 0, 0], [2 * CELL, CELL, CELL])), "marked cell");
+        assert_eq!(with_cube.outside(), 0);
+    }
+
+    #[test]
+    fn levels_follow_the_table_and_read_each_voxel_once() {
+        // Natural ground at 0.65 m (1.3 voxels): y <= 0 filled, y = 1 sliver (unfilled at middle 0.75 m).
+        let mut ground = ground_of([-1; 3], [2; 3], |[_, y, _]| 1.3 - y);
+        // Dug 1-deep (y = 0, 1 dug) at x = 0, z = 0 -> floor at y = -1 is -1.
+        ground.set_mark([0, 1, 0], Some(Mark::Nothing));
+        ground.set_mark([0, 0, 0], Some(Mark::Nothing));
+        // Dug 2-deep (y = -1, 0, 1 dug) at x = 1, z = 0 -> floor at y = -2 is -2.
+        for y in -1..=1 {
+            ground.set_mark([1, y, 0], Some(Mark::Nothing));
+        }
+        // Dug 2-deep with lower voxel (y = -1) put back at x = 2, z = 0 -> floor at y = -1 is -1.
+        for y in 0..=1 {
+            ground.set_mark([2, y, 0], Some(Mark::Nothing));
+        }
+        ground.set_mark([2, -1, 0], Some(Mark::Whole));
+        // Sliver dug alone at x = 3, z = 0 -> floor at y = 0 is still 0 (sliver not filled).
+        ground.set_mark([3, 1, 0], Some(Mark::Nothing));
+        // Single cube at [0, 1, 2] over filled y = 0 -> level 1.
+        ground.set_mark([0, 1, 2], Some(Mark::Whole));
+        // Double cube at [1, 1..=2, 2] -> top at y = 2 is level 2.
+        ground.set_mark([1, 1, 2], Some(Mark::Whole));
+        ground.set_mark([1, 2, 2], Some(Mark::Whole));
+        // Hanging cube at [2, 2, 2] over open air y = 1 -> level 2.
+        ground.set_mark([2, 2, 2], Some(Mark::Whole));
+
+        let bounds = box_at([-CELL; 3], [2 * CELL; 3]);
+        let cells = gather(&ground, bounds);
+        let stand_on = |v: [i32; 3]| {
+            let low = [v[0] * VOXEL + VOXEL / 4, (v[1] + 1) * VOXEL, v[2] * VOXEL + VOXEL / 4];
+            box_at(low, [low[0] + VOXEL / 2, low[1] + METRE, low[2] + VOXEL / 2])
+        };
+
+        // 1-deep hole -> -1 (reads v, v+1, v+2 = 3 lookups).
+        let mut reads = 0;
+        assert_eq!(cells.levels(&stand_on([0, -1, 0]), || reads += 1), (-1, -1));
+        assert_eq!(reads, 3);
+        // 2-deep hole -> -2 (3 lookups).
+        reads = 0;
+        assert_eq!(cells.levels(&stand_on([1, -2, 0]), || reads += 1), (-2, -2));
+        assert_eq!(reads, 3);
+        // 2-deep refilled by 1 -> -1 (3 lookups).
+        reads = 0;
+        assert_eq!(cells.levels(&stand_on([2, -1, 0]), || reads += 1), (-1, -1));
+        assert_eq!(reads, 3);
+        // Sliver dug alone -> 0 (reads v, v+1 = 2 lookups).
+        reads = 0;
+        assert_eq!(cells.levels(&stand_on([3, 0, 0]), || reads += 1), (0, 0));
+        assert_eq!(reads, 2);
+        // Single cube -> 1 (reads v once, then v-1 = 2 lookups, not 3).
+        reads = 0;
+        assert_eq!(cells.levels(&stand_on([0, 1, 2]), || reads += 1), (1, 1));
+        assert_eq!(reads, 2);
+        // Second cube -> 2 (2 lookups).
+        reads = 0;
+        assert_eq!(cells.levels(&stand_on([1, 2, 2]), || reads += 1), (2, 2));
+        assert_eq!(reads, 2);
+        // Hanging cube over air -> 2 (2 lookups).
+        reads = 0;
+        assert_eq!(cells.levels(&stand_on([2, 2, 2]), || reads += 1), (2, 2));
+        assert_eq!(reads, 2);
+        // Spanning [0, 2, 2] (air) and [1, 2, 2] (level 2): air is skipped so level is (2, 2).
+        let spanning = box_at(
+            [VOXEL / 2, 3 * VOXEL, 2 * VOXEL + VOXEL / 4],
+            [3 * VOXEL / 2, 3 * VOXEL + METRE, 2 * VOXEL + 3 * VOXEL / 4],
+        );
+        assert_eq!(cells.levels(&spanning, || {}), (2, 2));
+        // Mixed floor of natural ground (level 0) beside a single cube (level 1):
+        // x <= 4 is flat at height 2 voxels (y = 1 top at 2 * VOXEL); x > 4 drops by 1.5 voxels per voxel so
+        // [4, 0, 0] is filled at middle 0.5 (h = 1.25) while [4, 1, 0] is not filled at middle 1.5 (h = 1.25).
+        let mut rim =
+            ground_of([-1; 3], [2; 3], |[x, y, _]| if x <= 4.0 { 2.0 - y } else { 2.0 - 1.5 * (x - 4.0) - y });
+        let sliver_cells = gather(&rim, bounds);
+        assert_eq!(sliver_cells.natural([4, 1, 0]), (false, None), "sliver at [4, 1, 0] is not filled at its middle");
+        // Without a cube at [4, 1, 0], the sliver reaches 2 * VOXEL at x = 4 and gives level 0 (row 4 of the table).
+        let on_sliver =
+            box_at([4 * VOXEL, 2 * VOXEL, VOXEL / 4], [4 * VOXEL + VOXEL / 2, 2 * VOXEL + METRE, 3 * VOXEL / 4]);
+        assert_eq!(sliver_cells.levels(&on_sliver, || {}), (0, 0), "sliver facet is level 0");
+
+        rim.set_mark([4, 1, 0], Some(Mark::Whole));
+        let rim_cells = gather(&rim, bounds);
+        assert_eq!(rim_cells.natural([3, 1, 0]), (true, None));
+        assert_eq!(rim_cells.natural([3, 2, 0]), (false, None));
+        assert_eq!(rim_cells.natural([4, 0, 0]), (true, None));
+        assert_eq!(rim_cells.natural([4, 1, 0]), (false, Some(Mark::Whole)));
+        let mixed = box_at(
+            [3 * VOXEL + VOXEL / 2, 2 * VOXEL, VOXEL / 4],
+            [4 * VOXEL + VOXEL / 2, 2 * VOXEL + METRE, 3 * VOXEL / 4],
+        );
+        assert_eq!(rim_cells.levels(&mixed, || {}), (0, 1), "lowest and highest across mixed floor");
+        // Between voxel planes: returns (0, 0) with zero lookups.
+        reads = 0;
+        assert_eq!(rim_cells.levels(&mixed.moved(super::super::Axis::Y, 1), || reads += 1), (0, 0));
+        assert_eq!(reads, 0);
+        assert_eq!((cells.outside(), sliver_cells.outside(), rim_cells.outside()), (0, 0, 0));
     }
 }

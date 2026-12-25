@@ -154,6 +154,10 @@ impl Reach {
             height if height < VOXEL => (height, VOXEL),
             _ => (2 * VOXEL, VOXEL),
         };
+        // A floor's level asks up to two voxels over the feet (middle at 1.5 voxels); a very short body reaches above
+        // its head to read that.
+        let body_height = BodyBox::new(self.habitus.radius, self.habitus.height).height;
+        let level_above = if level > 0 { (VOXEL + VOXEL / 2 - body_height).max(level) } else { 0 };
         // What goes sideways of a fall: a face at an angle turns sin * cos of the fall sideways, half of it at most.
         let slid = fall / 2;
         if grounded && rise <= 0 {
@@ -166,7 +170,7 @@ impl Reach {
                 // The fall, the way down at the limit, and the voxel under the floor with the floor's own.
                 below: fall.saturating_add(climb).saturating_add(SHORT_PARTS * PART + 2 * level + MARGIN),
                 // The way up at the limit, then the step from there; or the jump's apex, felt for before the walk.
-                above: climb.saturating_add(stepped + level).max(apex).max(fall).saturating_add(MARGIN),
+                above: climb.saturating_add(stepped + level_above).max(apex).max(fall).saturating_add(MARGIN),
             }
         } else {
             Room {

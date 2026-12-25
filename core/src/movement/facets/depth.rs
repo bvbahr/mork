@@ -45,6 +45,20 @@ pub(super) fn at(cell: &[i32; 8], place: [i32; 3]) -> i64 {
     (0..3).fold(i64::from(cell[0]) * i64::from(CELL), |sum, i| sum + i64::from(grows[i]) * i64::from(place[i]))
 }
 
+/// The depth, times `CELL`, at `place` within a cell of `shape`.
+#[cfg_attr(not(test), allow(dead_code))]
+#[inline]
+pub(super) fn of(shape: &Shape, place: [i32; 3]) -> i64 {
+    let t = (0..TETRAHEDRA)
+        .find(|&t| {
+            let [a, b, c] = axes(t);
+            place[a] >= place[b] && place[b] >= place[c]
+        })
+        .expect("every place is in one of the tetrahedra");
+    let grows = shape.grows[t];
+    (0..3).fold(i64::from(shape.low_depth) * i64::from(CELL), |sum, i| sum + i64::from(grows[i]) * i64::from(place[i]))
+}
+
 /// The tetrahedra that `clip` has a place in, a bit each.
 #[inline]
 pub(super) fn meeting(clip: &Aabb) -> u32 {
