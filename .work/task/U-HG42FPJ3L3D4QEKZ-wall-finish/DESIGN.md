@@ -108,7 +108,9 @@ draw a whole metre wherever half of one is filled. So a wall that ends inside a 
 above it, from 55 m away at the measured view and 79 m at the shipped one (*measured* in the trial, plain walls as
 much as finished ones). The farmhouse lost its door and most of its windows there too; moved by half a metre it kept
 them, with windows still partly filled. Openings on whole metres would cure that as well. It is a rule for whoever
-lays out a building, not for the mesh, and the farmhouse the generator lays has to follow it.
+lays out a building, not for the mesh, and the farmhouse the generator lays has to follow it. Whole metres do not
+help where a far cell is 2 m: a wall of 3 m still ends at 4 m there. So a building's chunks are never drawn coarser
+than 1 m, which is the mesh's part (slice/buildings, DESIGN.md, "Far off").
 
 ## 5. The smallest trial
 
