@@ -32,7 +32,8 @@
 //! pack at a door (`MOST_SECONDS_AT_A_DOOR`), from each of the places across they named (`SHIFTS_M`). One hunter
 //! alone is held to the course's bound, its L the straight line from the pack's middle to the player, less the
 //! reach. The same pack goes at an unbroken wall, where every push stays. Hunters that slide along a wall to a player
-//! who stands by it past its door are not turned back to the door.
+//! who stands by it past its door are not turned back to the door. A pair beside a door goes through it to a player
+//! who stands beyond the wall and aside, and neither turns back from the door.
 use mork_core::content::KindContent;
 use mork_core::world::coords::VOXEL_METRES;
 
@@ -652,6 +653,66 @@ fn a_pack_along_a_wall_to_a_player_past_its_door_is_not_turned_back_to_the_door(
         }
     }
     assert!(spared_past > 0, "some member past the door was at it and pushed");
+}
+
+#[test]
+fn a_pack_beside_a_door_goes_through_it_to_a_player_who_stands_beyond_the_wall_aside() {
+    // The door down the axis from the pack and the player up it, and both the other way round.
+    for side in [1.0_f32, -1.0] {
+        let mut arena = Arena::open_with(|options| {
+            options.content.world.nav_work_per_tick = Some(QUICK);
+            customize_kinds(
+                options,
+                [(SPACED_STEERER, |kind: &mut KindContent| {
+                    kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
+                })],
+            );
+        });
+        let at = boundary_offset(&arena);
+        let (west_face, east_face) = ((voxels(at) - 1.5) * VOXEL_METRES, (voxels(at) + 0.5) * VOXEL_METRES);
+        let mirrored = |south: f32| lane_m(&GAP) + side * (south - lane_m(&GAP));
+        // About 45 degrees off the wall as seen from beside the door, on the side away from it.
+        let player = arena.add_player(0, east_face + 1.5, mirrored(-1.5));
+        arena.settle();
+        wall_with_a_gap(&mut arena, at, GAP);
+        let place = arena.sim.actors.get(player).expect("the player").state.position;
+        // A pair that stays within each other's push until both are through, for one that nothing pushes goes by its
+        // wish.
+        let mobs: Vec<ActorHandle> =
+            [1.3, 1.9].map(|south| arena.add_mob(SPACED_STEERER, west_face - 0.45, mirrored(south))).into();
+        for &mob in &mobs {
+            arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+                Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+        }
+        let kind_number = arena.sim.actors.get(mobs[0]).expect("mob").kind;
+        let radius = arena.shared.options.habitus_table.of(kind_number).expect("habitus").radius;
+        // How far a middle is, along the wall, from where the body fits the door.
+        let half = f32::midpoint(voxels(*GAP.end()) - voxels(*GAP.start()), 1.0) * VOXEL_METRES - radius;
+        let short = |south: f32| ((south - lane_m(&GAP)).abs() - half).max(0.0);
+        let wall = standing_voxel(&arena, [at, 1, 0]);
+        let (mut nearest, mut through) = ([None::<f32>; 2], [false; 2]);
+        for tick in 1..=LIMIT_TICKS {
+            arena.step_tick();
+            for (member, &mob) in mobs.iter().enumerate() {
+                let here = arena.sim.actors.get(mob).expect("mob").state.position;
+                let [east, south] = relative(&here, &wall);
+                through[member] |= east > east_face - voxels(at) * VOXEL_METRES + radius;
+                if through[member] || spared_from(&arena, mob).is_none() && nearest[member].is_none() {
+                    continue;
+                }
+                let off = short(south);
+                if let Some(least) = nearest[member] {
+                    // The slack is what a hunter still travels as it turns about.
+                    assert!(
+                        off <= least + 0.1,
+                        "side {side}: member {member} turns away from the door at tick {tick}, {off} m off it after {least}"
+                    );
+                }
+                nearest[member] = Some(nearest[member].map_or(off, |least| least.min(off)));
+            }
+        }
+        assert_eq!(through, [true; 2], "side {side}: every one gets through");
+    }
 }
 
 #[test]

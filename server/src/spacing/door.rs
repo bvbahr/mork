@@ -1,7 +1,7 @@
 //! The door a hunter that finds no routes steps to (D-RKBGQLEFAYO4LGIZ). No route says that it goes there, so it looks
 //! along the wall that stops it: two bodies pushed apart across a lane, or a pack behind one, would otherwise hold it
-//! at the mouth. One the wall holds goes sideways into the opening, for one that goes on wishing at its goal has less
-//! and less sideways wish as it nears the door's line. A wall with no opening keeps the push.
+//! at the mouth. One whose goal is past the wall goes sideways into the opening, for one that goes on wishing at its
+//! goal has less and less sideways wish as it nears the door's line. A wall with no opening keeps the push.
 
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{ActorState, FULL_INPUT, MoveInput, Solids, heading_sin_cos, overlaps_solid, wish_direction};
@@ -18,15 +18,16 @@ const PRESS: f32 = 1.0;
 
 /// The move of the walker in `state` at a door, facing as `wish` has it: `None` unless it is stopped along an axis it
 /// wishes to go, by a wall that has, within reach along it, an opening one lane wide that the body fits: room for one
-/// body and not for two abreast, as deep as the body is long, and with a free way to it along the wall. One whose wish
-/// across that wall is at least its wish along it is held by the wall, and steps along it at full pace to the nearest
-/// such opening; of two as near, that in the wall across x, and the one at the lower coordinate, which the first step
-/// makes the nearer. Any other goes by its `wish`, so that one sliding along a wall is not turned back to a door it
-/// has passed.
+/// body and not for two abreast, as deep as the body is long, and with a free way to it along the wall. One whose
+/// `goal`, an offset from it in metres along x and z, lies past that wall's face steps along the wall at full pace to
+/// the nearest such opening; of two as near, that in the wall across x, and the one at the lower coordinate, which the
+/// first step makes the nearer. Any other goes by its `wish`, so that one sliding along a wall to a goal on its own
+/// side is not turned back to a door it has passed. Its way along the wall turns the wish but moves no goal across the
+/// face, so a step does not undo itself.
 ///
 /// A walker no faster into its wall than twice what a step presses is taken as stopped, so that one a step's press is
-/// still taking up to the wall goes on. A held walker clear of its wall is faster than that a tick after it sets off
-/// or turns about, whether of itself or out of a push that held it.
+/// still taking up to the wall goes on. One that walks within a degree of parallel to a wall, a little off it, is that
+/// slow too, and may step before it touches.
 ///
 /// At most 1,230 voxels are read for a body of 0.7 m across and 1.8 m high: on each of two axes 45 for what stops
 /// it, 30 for the wall's face, 30 for the sides and through of each of 6 openings and 360 for the ways to them. That
@@ -36,6 +37,7 @@ pub(crate) fn to_a_door(
     habitus: &MorkHabitus,
     state: &ActorState,
     wish: MoveInput,
+    goal: [f32; 2],
     solids: &impl Solids,
 ) -> Option<MoveInput> {
     let full = f32::from(FULL_INPUT);
@@ -43,7 +45,7 @@ pub(crate) fn to_a_door(
     let [wish_x, wish_z] = wish_direction(wish);
     let mut at_door = false;
     let mut nearest: Option<(f32, [f32; 2])> = None;
-    for (axis, along, toward, beside) in [(0, 2, wish_x, wish_z), (2, 0, wish_z, wish_x)] {
+    for (axis, along, toward) in [(0, 2, wish_x), (2, 0, wish_z)] {
         if toward == 0.0 || !(0.0..=pressed).contains(&(state.velocity[axis] * toward.signum())) {
             continue;
         }
@@ -52,10 +54,11 @@ pub(crate) fn to_a_door(
         if !state.position.moved(by).is_some_and(|there| overlaps_solid(habitus, &there, solids)) {
             continue;
         }
-        let Some((off, side)) = opening(habitus, state, toward > 0.0, [axis, along], solids) else { continue };
+        let Some(Opening { face, off, side }) = opening(habitus, state, toward > 0.0, [axis, along], solids) else {
+            continue;
+        };
         at_door = true;
-        // The wall holds one whose wish it takes the larger part of; any other slides along it by its wish.
-        if toward.abs() >= beside.abs() && nearest.is_none_or(|(least, _)| off < least) {
+        if (goal[axis / 2] - face) * toward > 0.0 && nearest.is_none_or(|(least, _)| off < least) {
             let mut way = [0.0; 2];
             way[along / 2] = side * full;
             way[axis / 2] = PRESS.copysign(toward);
@@ -67,8 +70,18 @@ pub(crate) fn to_a_door(
     Some(MoveInput { forward: quantised(x * sin + z * cos), strafe: quantised(x * cos - z * sin), ..wish })
 }
 
+/// An opening in a wall ahead, in metres as the walker sees it.
+struct Opening {
+    /// The offset across the wall from the walker to the wall's near face.
+    face: f32,
+    /// How far the walker's middle is outside the opening.
+    off: f32,
+    /// Which way along the wall the opening's middle lies, as a sign.
+    side: f32,
+}
+
 /// The nearest such opening within reach along `along` in the wall ahead of the walker across `axis`, up it where
-/// `up_axis`: how far the walker's middle is outside it, in metres, and which way along the wall its middle lies.
+/// `up_axis`.
 #[allow(clippy::cast_possible_truncation)] // a few voxels of a body or of the reach
 fn opening(
     habitus: &MorkHabitus,
@@ -76,7 +89,7 @@ fn opening(
     up_axis: bool,
     [axis, along]: [usize; 2],
     solids: &impl Solids,
-) -> Option<(f32, f32)> {
+) -> Option<Opening> {
     let voxels = |metres: f32| (metres / VOXEL_METRES).ceil() as i32;
     let here = state.position.voxel();
     // The walker's middle on an axis, or its feet, in voxels from the low face of the voxel they are in.
@@ -121,5 +134,7 @@ fn opening(
             }
         }
     }
-    nearest
+    #[allow(clippy::cast_precision_loss)] // a few voxels
+    let face = ((face + i32::from(!up_axis)) as f32 - within(axis)) * VOXEL_METRES;
+    nearest.map(|(off, side)| Opening { face, off, side })
 }

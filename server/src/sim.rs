@@ -1150,9 +1150,9 @@ impl Sim {
         // on giving it up.
         let target = hunt.and_then(|hunt| hunt.target);
         let chasing = target.is_some();
-        if chasing {
+        if let Some(target) = target {
             shared.stats.mob_hunting();
-            intent = self.pursuing(handle, kind, habitus, &state, intent);
+            intent = self.pursuing(handle, kind, habitus, &state, intent, target.last_seen);
         }
         let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
         self.keep_step(handle, stepped, chasing);
@@ -1174,8 +1174,8 @@ impl Sim {
         Some(mob_state)
     }
 
-    /// What a pursuer's `wish` comes to: with the push of its pack on it where its kind is spaced, and a jump where
-    /// one clears the step ahead.
+    /// What a pursuer's `wish` toward `place` comes to: with the push of its pack on it where its kind is spaced, and
+    /// a jump where one clears the step ahead.
     fn pursuing(
         &mut self,
         handle: ActorHandle,
@@ -1183,6 +1183,7 @@ impl Sim {
         habitus: &MorkHabitus,
         state: &ActorState,
         wish: MoveInput,
+        place: MorkPosition,
     ) -> MoveInput {
         let mut intent = wish;
         if let Some(spacing) = self.spacing.as_mut() {
@@ -1190,7 +1191,10 @@ impl Sim {
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             intent = spacing.separated(kind, handle.id, &state.position, intent, || {
                 routes.map_or_else(
-                    || to_a_door(habitus, state, wish, &self.residency),
+                    || {
+                        let [x, _, z] = state.position.to(&place);
+                        to_a_door(habitus, state, wish, [x, z], &self.residency)
+                    },
                     |routes| routes.bound(usize::from(handle.id)).then_some(wish),
                 )
             });
