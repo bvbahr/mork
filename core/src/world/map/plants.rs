@@ -48,6 +48,9 @@ pub struct Lists {
 pub struct Woods {
     pub grow: [Grow; 5],
     pub lists: [Lists; 5],
+    /// Round 3: rocks, dead share and treeline belong to the nearest country (only wood cover blends), and
+    /// rocks ramp from 8° to 25° instead of 12° to 30°.
+    pub mended: bool,
 }
 
 mod content {
@@ -102,6 +105,7 @@ pub const FIRST_WOODS: Woods = Woods {
         /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
     ],
     lists: content::FIRST,
+    mended: false,
 };
 
 /// The second round's.
@@ -114,6 +118,20 @@ pub const WOODS: Woods = Woods {
         /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
     ],
     lists: content::SECOND,
+    mended: false,
+};
+
+/// The third round's: rocks where it is steep, no spill across country borders, no lifted crowns.
+pub const ROUND3_WOODS: Woods = Woods {
+    grow: [
+        /* crags */ Grow { edge: 188, thick: 110, lone: 2, rock: 24, steep: 232, dead: 50, line: 2000 },
+        /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
+        /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
+        /* mountains */ Grow { edge: 146, thick: 130, lone: 10, rock: 34, steep: 90, dead: 160, line: 170 },
+        /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
+    ],
+    lists: content::SECOND,
+    mended: true,
 };
 
 /// The trial's kinds.
@@ -247,6 +265,21 @@ impl Map {
         let ramp = ((wood(seed, x, z) - g.edge * Q) * 256 / (8 * Q)).clamp(0, 256);
         (g.lone + (g.thick - g.lone) * ramp / 256, g)
     }
+
+    /// Round 3: wood cover (`edge`, `thick`, `lone`) blends by country shares; rocks, dead share and treeline are
+    /// the nearest country's own. Returns `(tree chance of 256, numbers, nearest country)`.
+    pub fn grows_mended(&self, seed: u64, numbers: &[Grow; 5], x: i64, z: i64) -> (i64, Grow, usize) {
+        let (shares, whole, nearest) = self.shares(seed, x, z);
+        let blend = |of: fn(&Grow) -> i64| {
+            shares.iter().zip(numbers).map(|(&share, grow)| share * of(grow)).sum::<i64>() / whole
+        };
+        let mut g = numbers[nearest];
+        g.edge = blend(|g| g.edge);
+        g.thick = blend(|g| g.thick);
+        g.lone = blend(|g| g.lone);
+        let ramp = ((wood(seed, x, z) - g.edge * Q) * 256 / (8 * Q)).clamp(0, 256);
+        (g.lone + (g.thick - g.lone) * ramp / 256, g, nearest)
+    }
 }
 
 /// The height and the steepness, in 256ths of a voxel and 1024ths, of the facet of the ground the spot `at` lies
@@ -281,10 +314,10 @@ pub fn rise(list: &List, map: &Map, seed: u64, at: [i64; 2], reach: i64) -> i64 
 }
 
 impl List {
-    /// Whether the body of `drawn` yields to a place, a road or a lone building of the list.
-    fn yields(&self, map: &Map, drawn: &Drawn) -> bool {
-        let keep = (CLEAR_OF_BUILT + if drawn.large { LARGE_RADIUS } else { SMALL_RADIUS }) * Q;
-        let spot = [0, 1].map(|i| drawn.at[i] - self.square[i] * SQUARE * Q);
+    /// Whether a body at `at` (in 256ths of a voxel) of size `large` yields to a place, road or lone building.
+    pub fn yields_spot(&self, map: &Map, at: [i64; 2], large: bool) -> bool {
+        let keep = (CLEAR_OF_BUILT + if large { LARGE_RADIUS } else { SMALL_RADIUS }) * Q;
+        let spot = [0, 1].map(|i| at[i] - self.square[i] * SQUARE * Q);
         let on_place = self.places[..self.place_count].iter().any(|place| {
             let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
             let off = i64::from(place.level_radius) * Q + keep;
@@ -310,21 +343,31 @@ impl List {
         on_place || on_road || by_walls
     }
 
+    /// Whether the body of `drawn` yields to a place, a road or a lone building of the list.
+    fn yields(&self, map: &Map, drawn: &Drawn) -> bool {
+        self.yields_spot(map, drawn.at, drawn.large)
+    }
+
     /// The plant of `cell`, a number along x and along z in the world's cells, which lies in the list's square.
     pub fn plant(&self, map: &Map, seed: u64, woods: &Woods, cell: [i64; 2]) -> Option<Plant> {
         let me = stands_free(seed, cell)?;
         let [x, z] = me.at.map(|at| at.div_euclid(Q));
-        let (tree, g) = map.grows(seed, &woods.grow, x, z);
+        let (tree, g, nearest) = if woods.mended {
+            map.grows_mended(seed, &woods.grow, x, z)
+        } else {
+            let (tree, g) = map.grows(seed, &woods.grow, x, z);
+            (tree, g, map.country(seed, x, z).nearest)
+        };
         let (height, steep) = facet(self, map, seed, me.at);
-        // In 1024ths, 25 and 40 degrees are 477 and 859.
+        // In 1024ths, 8, 12, 25, 30, 40 and 50 degrees are 144, 218, 477, 591, 859 and 1220.
         let tree = tree * fade(steep, 477, 859) * fade(height, g.line * Q, (g.line + 60) * Q) / 256;
-        // 12, 30 and 50 degrees are 218, 591 and 1220.
-        let rocks = if steep >= 1220 { 0 } else { g.rock * 256 + g.steep * (256 - fade(steep, 218, 591)) };
+        let (rock_from, rock_to) = if woods.mended { (144, 477) } else { (218, 591) };
+        let rocks = if steep >= 1220 { 0 } else { g.rock * 256 + g.steep * (256 - fade(steep, rock_from, rock_to)) };
         let rocks = rocks * (65536 - tree) / 65536;
         if me.want >= tree + rocks || self.yields(map, &me) {
             return None;
         }
-        let lists = &woods.lists[map.country(seed, x, z).nearest];
+        let lists = &woods.lists[nearest];
         let size = usize::from(me.large);
         let kind = if me.want >= tree {
             pick(lists.rocks[size], me.kind)

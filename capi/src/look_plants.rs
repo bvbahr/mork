@@ -1,15 +1,15 @@
 //! The trees and rocks of the map trial (task/woods-and-rocks, on a branch that is never merged) for the client:
 //! one column of chunks at a time, by the rule of `mork_core::world::map::plants`, from the seed `MORK_LOOK_SEED`
-//! names. `MORK_LOOK_WOOD` changes the numbers: `first` for the first round's numbers and lists, `third` for a third
-//! of the wooded hills under wood in place of half, `sparse` for a tree every 7.5 m there in place of 5.5 m. One
-//! thread calls it.
+//! names. `MORK_LOOK_WOOD` changes the numbers: `first` for the first round's numbers and lists, `round3` for the
+//! mended rule (rocks on slopes, no spill across countries, no lifted crowns), `third` for a third of the wooded
+//! hills under wood in place of half, `sparse` for a tree every 7.5 m there in place of 5.5 m. One thread calls it.
 #![allow(clippy::pedantic, clippy::disallowed_methods, reason = "a trial on a branch that is never merged")]
 
 use std::sync::LazyLock;
 
 use mork_core::look_map;
 use mork_core::world::map::SQUARE;
-use mork_core::world::map::plants::{FIRST_WOODS, PLANT_KINDS, WOODS, Woods, rise};
+use mork_core::world::map::plants::{FIRST_WOODS, PLANT_KINDS, ROUND3_WOODS, WOODS, Woods, rise};
 
 /// A plant for the client.
 #[repr(C)]
@@ -32,7 +32,11 @@ const HILLS: usize = 4;
 
 static NUMBERS: LazyLock<Woods> = LazyLock::new(|| {
     let wood = std::env::var("MORK_LOOK_WOOD").unwrap_or_default();
-    let mut woods = if wood == "first" { FIRST_WOODS } else { WOODS };
+    let mut woods = match wood.as_str() {
+        "first" => FIRST_WOODS,
+        "round3" => ROUND3_WOODS,
+        _ => WOODS,
+    };
     match wood.as_str() {
         "third" => woods.grow[HILLS].edge = 139,
         "sparse" => woods.grow[HILLS].thick = 110,
@@ -62,7 +66,7 @@ pub unsafe extern "C" fn mork_look_plants(x: i32, z: i32, reach: *const f32, out
     let mut count = 0;
     for plant in built.list.column_plants(map, *SEED, &NUMBERS, column).into_iter().flatten() {
         let of = |n: i64| n as f64 / 256.0;
-        let far = (f64::from(reach[plant.kind as usize]) * 256.0) as i64;
+        let far = if NUMBERS.mended { 0 } else { (f64::from(reach[plant.kind as usize]) * 256.0) as i64 };
         let risen = if far > 0 { rise(&built.list, map, *SEED, plant.at, far) } else { 0 };
         let plant = MorkLookPlant {
             x: of(plant.at[0]),

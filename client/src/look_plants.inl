@@ -198,7 +198,7 @@ static bool plants_load(const char *path)
         });
         const char *wood = getenv("MORK_LOOK_WOOD");
         plants.study_pines = wood != nullptr && strcmp(wood, "study-pines") == 0;
-        bool first_round = wood != nullptr && strcmp(wood, "first") == 0;
+        bool no_lift = wood != nullptr && (strcmp(wood, "first") == 0 || strcmp(wood, "round3") == 0);
         for (int kind = 0; kind < PLANT_KINDS; kind++) {
             for (int form = 0; form < PLANT_FORMS; form++) {
                 float reach = 0;
@@ -207,7 +207,7 @@ static bool plants_load(const char *path)
                 /* The kinds from PineLow to Dead and from Crook to Snag are the trees. */
                 bool tree = kind < 5 || (kind >= 9 && kind < 12);
                 bool lifts = tree && form == PLANT_FULL && isfinite(plants.meshes[kind][form].crown)
-                          && !first_round && !(plants.study_pines && kind < PLANT_PINES);
+                          && !no_lift && !(plants.study_pines && kind < PLANT_PINES);
                 if (lifts) {
                     plants.reach[kind] = 2 * reach;
                 }
