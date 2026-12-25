@@ -1,0 +1,17 @@
+---
+created: 2026-12-25
+---
+
+# B-BPDRBGJ422BY7RGN Each kind of country gets more of its own to know it by
+
+## Why
+The owner walked the woods' trial on 2026-12-25 and can tell the five kinds of country apart by their trees and rocks, but only "sufficiently distinct" and "for now": it "does need continued work to make more featureful and distinct". Trees and loose rocks alone carry the difference today.
+
+## Done-when
+- Each kind of country has something to find that no other has, beyond its mix of trees and rocks
+- The owner has walked all five and says that each has a character of its own
+
+## Notes
+What changes the relief or where things with a body stand is part of a world: made after the first real worlds, it starts them anew. So look at it before the generator's numbers are frozen (task/map-squares), and sort out then what can come later. Outcrops of 3 m and more were left out of the woods' design for that reason.
+
+Starts from task/woods-and-rocks' design and `trial/woods`. The ground's colours and small growth without a body (milestone/own-art) help too and freeze nothing.

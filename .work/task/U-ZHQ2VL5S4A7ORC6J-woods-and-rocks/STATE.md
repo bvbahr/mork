@@ -9,8 +9,6 @@ success_criteria:
   - A reviewed design says by what rule trees, bushes and rocks stand in each kind of country from the seed alone, what they stop and hide, what a player can do to them, and what they cost client and server
   - Pictures from the map trial show every kind of country dressed by that rule, on foot and from a road, near and far, by day and by night, and the owner has said what they think of them
   - What the generator and the drawing have to build is written down as work of its own
-awaiting: owner
-awaiting_since: 2026-12-25
 ---
 
 # task/woods-and-rocks
@@ -33,17 +31,15 @@ Out:
 
 ## Context & constraints
 - The owner, 2026-12-23: gentle ground with steep regions to find (D-EMEOATUI2UBTABFN); faceted shapes, toned down (D-CY5FH4CY3BX7P2ZV); country, places and roads by the seed (D-TE7AWNQDQ62GY3AB).
-- The owner has seen no picture of the mix. Pictures come before the build.
 - Terrain has 4 % to spare at the shipped view (B-4DRR7ZRHKC6N355G), and the new light wants that room too. So what woods cost has to be paid from somewhere that is named.
 - A zombie walks straight at what has its attention and finds no way round (D-4CAVBY52XNUR55NB).
-- The map walk is with the owner now (task/map-walk). Its branch and what they run from it stay as they are.
 
 ## Next
-Hold: The owner walks the trial and answers five questions: sheet woods-and-rocks/woods-and-rocks.ask.json on the shelf
-
 DESIGN.md is written and reviewed. What the last check left open is settled in its text by the lead: the rule to the bit is a program on the shelf, and the points on obstacles are carried whole to a design of their own.
 
-1. DESIGN.md takes the trial's second round, with what the owner says:
+The owner has walked the trial and answered on 2026-12-25 (DESIGN.md, section 7): wood as shown, bare trunks, the countries distinct enough to go on, every trunk stops a car, and zombies and players both break trees and rocks from the start.
+
+1. DESIGN.md takes the trial's second round:
    - crags and mountains with lists of trees and rocks of their own, and the table's new numbers, counted by the design's own procedure
    - rocks thick where it is steep and few elsewhere: in the trial's crags they lie nearly everywhere, which section 6 names as a failure
    - rocks that do not spill into the next country: the blended numbers give the hills three times the rocks they had
@@ -65,4 +61,5 @@ DESIGN.md is written and reviewed. What the last check left open is settled in i
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
 - [ ] decision: plants come from the seed and are not stored; a world keeps only which of them are gone
+- [ ] decision: trees have bare trunks, and zombies and players both break trees and rocks from the start (the owner, 2026-12-25)
 - [ ] learning: a crowd that walks straight sticks on square trunks and flows past round ones

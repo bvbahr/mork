@@ -94,7 +94,7 @@ These numbers are part of a world, like its relief: changed later, they move tre
 | round, the walker taken as a circle too | 36 s | 0 to 6, the longest 1.4 s | 0 |
 | square, like blocks | 36 to 38 s | 73 to 136 | 1 to 25 |
 
-**Digging and removal.** A plant is gone when the ground it stands on is dug away, by whomever: a tree may not hang in the air. From the first day a world keeps a record of which plants are gone, and everyone asks it. So felling can come later without starting worlds anew.
+**Breaking and removal.** Zombies break a plant that bars their way, slowly, as they do blocks, and players break any they choose, both from the start (section 7). Else a boulder could keep a player safe for ever. A plant is also gone when the ground it stands on is dug away, by whomever: a tree may not hang in the air. From the first day a world keeps a record of which plants are gone, and everyone asks it. What felling takes and gives can then come later without starting worlds anew.
 
 ### To be answered by the design of the obstacles
 It is shown to the horde's lead before anything is built. H and M are the numbers of the review (shelf, `woods-and-rocks/design-review.md`), and that design answers its points as they stand there. What follows is each in short.
@@ -106,6 +106,7 @@ It is shown to the horde's lead before anything is built. H and M are the number
 - **H7** How a removal reaches all: which voxel holds the plant up, in the same tick as the dig, also when a zombie breaks that voxel or the ground under it is left hanging; saved, sent again if lost, known to one who joins or comes back later, undone with a refused dig, and seen by ways, sight and light; and that who stood on it falls.
 - **H8** That there is always room for a dig that is allowed, however many trees were felled before: a world may be set to 65,536 edited chunks (`core/src/content/server.rs:57`, `:781`). One day cannot stand for four plants of a column.
 - **H9** One rule for what a trunk closes to sight and beams. No set of voxels does it both without gaps and no wider than a thin trunk wherever it stands, so either the picture and the sim may differ by a bound that is said, or the body itself is met exactly. It holds for sight (`core/src/world/perception.rs:351`), for both levels of a beam (`core/src/world/cone.rs:203–218`) and for the light the picture never falls under, and is made anew when a plant goes. Shots and the building aim meet the exact body (`core/src/build.rs:293`).
+- **Breaking** (from the owner's answer, not the review) What a plant withstands and from whom; how a zombie comes to strike one and how a player does without a tool; where its damage is kept, how it is shown and what is sent of it, beside the damage of blocks and the cracks that show it.
 - **M6** How to try it as a whole, small, before the generator's numbers are frozen, and that plants stop nobody until movement near and far, removal, sight and drawing agree.
 
 ## 4. How it is drawn
@@ -157,8 +158,10 @@ On the reference machine, as pairs with and without plants. The first two can us
 | Making a column, and the client picking what to draw | reported |
 | Near and far mobs in a hill wood, walking and looking for a player through its trunks, the whole tick, replay, downlink | the tick's 8 ms, the far tier's 1 ms, 500 kbit/s; delay and distance walked are reported too |
 
-## 7. For the owner, with the pictures
-1. **How much wood?** *Recommended:* half of the wooded hills, a tree every seven steps, as the start for the pictures. Half of the looks there end within 43 m, but a person at 40 m is hidden wholly only one time in three. Denser hides better, and costs more to draw.
-2. **Which trees?** *Recommended:* pines and dead ones, and one leaf tree for farmland, so that the countries differ. Their trunks are bare up to head height, so that nobody seems hidden by boughs a zombie looks through.
-3. **Does every tree stop a car?** *Recommended:* yes, for now. Thick wood is then closed to cars off the road. What a crash does is still open.
-4. **May trees and rocks be broken, and by whom?** If zombies cannot, a player can be safe for ever behind a boulder or on top of it. *Recommended:* zombies break those that bar their way, slowly, as they do blocks. Players at first remove one only by digging away the ground under it; felling trees and breaking rocks for what they give come with the survival loop. None grows back.
+## 7. What the owner said to the pictures
+On 2026-12-25, having been shown the trial's second round (shelf, `woods-and-rocks/woods-and-rocks.ask.json`):
+1. **How much wood:** as in the trial. Half of the wooded hills, a tree every seven steps.
+2. **Which trees:** bare trunks, so that what looks like cover mostly is cover.
+3. **The countries can be told apart:** yes, enough to go on. "It does need continued work to make more featureful and distinct, but for now, it sufficiently distinct." That work goes on beside this task (backlog).
+4. **Cars:** every trunk stops one, for now. What a crash does to the car is still open.
+5. **Who breaks trees and rocks:** zombies and players, both from the start. Here the owner goes further than was recommended, which was zombies alone at first. Tools, and what felling gives, can come later. None grows back.
