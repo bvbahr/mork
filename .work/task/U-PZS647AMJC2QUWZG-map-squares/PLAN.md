@@ -13,8 +13,8 @@ The order changes too: what is most likely to fail is a worst square's time, so 
 | 0b. A count of every loop, and the worst batch over the generator's own calls, measured early on the reference machine (**Built** and measured; its check's points mended in 1a) | 1, 2: zero-cost `const COUNT: bool` 56-field `Counts` + mended `PROOFS.md` §1 (24 rows, 15 616-square probe); real-squares `worst_batch` (`STEP_3` and `STEP_3_SIMPLE`, `W = 1` plan and `W = 2` reserve) + chunk-only control + suite test |
 | 1a. Speedups that change no bit (**Built** and measured) | Mended batch; 4 kept bit-exact speedups + cap-priced `lone_near` (`184 320` full projections, `cb867164e`); both `STEP_3` (`43.29 ms`) and `STEP_3_SIMPLE` (`48.82 ms`) fit `66.67 ms` on `W = 1` on the reference machine, so only `MAX_NEAR_LINKS = 12` is needed for time |
 | 1a′. The proofs that are then still needed (**Built** and reviewed) | 2 (`MAX_NEAR_LINKS = 12`; joint sums, `S_cull ≤ 20`, and the cover bound are not forced by time since `STEP_3_SIMPLE` fits) |
-| 1b. Tunnel limits (**next**) | 3 (or 4,600 kept a link), 7, the 576 bytes of the room's scan |
-| 2. Bends and wider spacing | 8 (with lost and gained roads by pair), the cost's assertion |
+| 1b. Tunnel limits (**Built**) | 3, 7, room-scan scratch (`288 B` in `Builder`, `0` stack): per-try cover bounds (`L/4 + 15.25`, `4 L + 25`, `5 L + 75`) tested on `strip`/`covers` + `const` link sums (`333 / 2 700 / 3 900`), `has_room_cell` (`+2` max growth, no duplicate asks, `lower_bore_length` omitted after 0 sub-36v bores), `TRIED = 600` / `MAX_BORES = 2`, `116 017` lands, `room_checks <= 288`, `List = 7 160 B <= 7 352`, `Builder + 324 = 54 612 B <= 61 494`, 0/576 newly broken main roads at both spacings |
+| 2. Bends and wider spacing (**next**) | 8 (with lost and gained roads by pair), the cost's assertion |
 | 3. Plants, floors, one list | the work of `accept`: the bound is for the map's own choice alone, and placing buildings counts its own |
 | 4. The last batch and the pace | 1, on the finished rules |
 
@@ -71,13 +71,13 @@ The steps as the design had them. Where the section above says otherwise, it hol
    - The list falls to 10,240 bytes or less, which slice/faceted-ground's table of squares counts on.
    - Tests: the certificate takes the place of the old link bound's second, and the step adds no more than half a second to the suite.
 
-1b. **Lower tunnel limits and a room in every bore (intentional world change)** (**next**).
-   - The caps on a cover come first and are held for one try by its length `L` in voxels (`L/4 + 15.25` columns, `4 L + 25` kept, `5 L + 75` looked at), then summed over the tries a link may make by a `const` assertion. The `4 600` and `6 500` of today are a test's numbers for one bore of 1,000 voxels, and a link may make many short tries, each with two ends.
-   - `has_room_cell` in `bore_of`: `6 × 6` nodes round the bore's middle, no lands, and `short` grows by at most two tests. `lower_bore_length` is not built unless a test finds a bore it alone would stop: in the prototype it stopped none of 1,536.
-   - `TRIED` `1000 → 600` v and `MAX_BORES` `4 → 2`. The pinned hashes, `CASES[..3]` rows and any `SET` square that lost its tunnel are taken anew.
-   - **Caps:** `116 017` lands (`33 120` covers, `18 688` lone), `51 552` `nodes_shaped`, `46 800` `nodes_looked`, `24` bores, the room's checks as a row of their own, `size_of::<List>() ≤ 10 240`, `Builder + 324 ≤ 61 494`.
-   - Disproved by six or more newly broken main roads of the 576 of seeds 5 to 22, at today's spacing or the wider one, counted by pair, or by a village that loses its last road.
-   - Tests, at most `0.3 s`.
+1b. **Lower tunnel limits and a room in every bore (intentional world change)** (**Built**).
+   - Per-try cover bounds (`cols <= L/4 + 15.25`, `kept <= 4 L + 25`, `looked <= 5 L + 75` for measured length `L` in voxels) tested directly on `strip_mode` and `covers_mode` across 792 worst lawful bores (`36..600 v`, `a_cover_try_keeps_its_per_length_bounds`), summed by `const` assertions in `tunnel::link_cover_bounds` / `worst_batch.rs` (`333 <= 370` cols, `2 700 <= 2 760` kept, `3 900 <= 3 900` looked).
+   - `has_room_cell` in `bore_of_mode`: scans `6 × 6` lattice nodes round the bore's middle using `288 B` `Tunnels::room` scratch in `Builder` (`0` stack growth, `0` land reads); a bore without a whole cell of room is not tried or debited, `short` grows at most `+2` single-test steps, and no bore is asked twice (`<= 4` checks/`bore_of`, `<= 288` checks/square, `Counts::room_checks`, `TimingSlot::MakeupRoomChecks`). Tested on 1,536 extreme `27.7° / 36 v` bores (`every_bore_has_a_whole_cell_of_room`; seen red without the check; `+1` step repairs all 149 failing cases); `lower_bore_length` was not built because 0 accepted bores fell below `36.0 v` (`min_true_len = 36.5843 v`).
+   - `TRIED` `1000 → 600` v and `MAX_BORES` `4 → 2`; Step 1b removed from `Targets::NOT_IN_BATCH` and `worst_batch` cover/way squares refreshed for the lower cover cap. Pinned hashes (`0x48f9_305b_3f90_d6b7`, `0xd02b_f030_d2c0_8f2e`, `0x09b1_441c_678e_6539`) and `CASES[..3]` rows refreshed; all eight `tests/tunnels.rs::SET` squares kept their tunnels and documented roles unchanged.
+   - **Caps:** `116 017` lands (`33 120` covers, `18 688` lone; only lone ground-nodes remain between `TODAY` and `STEP_3`), `51 552` `nodes_shaped`, `46 800` `nodes_looked`, `24` bores, `room_checks <= 288`, `bore_grow_steps <= 17 568`, `resets <= 133 197`, `size_of::<List>() = 7 160 <= 7 352`, `Builder + 324 = 54 612 <= 61 494`.
+   - Paired ablation on seeds `5..=22` (`576` main-road pairs, `8 712` squares/spacing): `0` newly broken / `0` gained main roads at both today's spacing (`59 → 59`) and wider spacing (`61 → 61`), `0` villages lost their last road, and `0 / 16 707` diffs on squares without a tunnel before and after.
+   - Tests: `0.055 s` + `0.059 s` (`0.114 s` solo; `0.053 s` + `0.104 s` solo in `--profile suite`; `world::map` `1.125 → 1.154 s`, `+0.029 s`, within `0.3 s`).
 
 2. **Gentle bends (with chord-grade yield) and wider-spacing content.**
    - Keep `STAGE = 64` round-nearest (`STATIONS = 60`, `HELD = 473`), switch `LinkRoad::side` to `[i16; 60]` (`SUB = 16`), store `bow/shift/frac/slot_at` inside `Routing` (`0` added stack bytes), implement `chord_max_grade_pm` (`7` chord `land` reads, `80..150 ‰` linear yield), Way 3 `shift + frac` C-arch (`pad = 2`), DP `max_slope`/`max_bend` guards, linear-capped `eff_bend` cost, and `best_cost < FAR / 2` terminal check before reading `from`.
@@ -102,7 +102,7 @@ The steps as the design had them. Where the section above says otherwise, it hol
 **What the slice still owes:** one dedicated square worker (`W = 1`, or `W = 2` if Step 4 triggers the reserve) beside chunk workers, giving joiners six chunks a tick, and the slice's 8-joiner server gate.
 
 ## Verification
-- *Bound*: Step 1a′'s certificate (`12` links, `most_asked`), Step 1b's cover and room checks, and `under_caps` at every step (`138 097 → 116 017` lands, then plain products over 12 links for what steps 2 and 3 change; `10 240 B` list, `61 494 B` scratch, `0` allocs).
+- *Bound*: Step 1a′'s certificate (`12` links, `most_asked`), Step 1b's per-try cover and room checks, and `under_caps` at every step (`116 017` lands today, then plain products over 12 links for what steps 2 and 3 change; `7 352 B` list today / `10 240 B` at Step 3, `61 494 B` scratch, `0` allocs).
 - *Bends*: Step 2's radius/slope/octagon/symmetry/no-arch/DP tests; flat-farmland look unchanged from approved stills.
 - *Content*: one refused load test per new key (`bend_reach`, `bend_length`, `bend`, odd `lone.sides`).
 - *Plants & floors*: Step 3's `tests/lone.rs` checks (`≥ 12 v` margin, even `at`/`floor`, `[-2.0, +1.0] m`, `≤ 0.50 m` door, `≤ 14` nodes/spot, reject-`spot=0` single-list handoff).
