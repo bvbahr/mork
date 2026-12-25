@@ -42,7 +42,7 @@ pub const MORK_SHAPE_LADDER_FIRST: u8 = 1;
 pub const MORK_SHAPE_LADDER_LAST: u8 = 4;
 pub const MORK_MAX_WALLS: usize = 4;
 /// How many kinds of block the look study's buildings are made of.
-pub const MORK_LOOK_WALL_KINDS: usize = 9;
+pub const MORK_LOOK_WALL_KINDS: usize = 10;
 /// The most actors a session's table may be declared for, the crowd and the server's actors together.
 pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;

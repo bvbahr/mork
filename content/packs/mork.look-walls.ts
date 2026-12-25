@@ -28,4 +28,5 @@ export default {
   concrete: wall(0x8b887d, { panel: [3, 6], rows: [1, 1], tone_percent: 7, dirt: 0x5f594c, dirt_percent: 40 }),
   wash: wall(0x9b978a, { panel: [3, 5], rows: [1, 2], tone_percent: 6, dirt: 0x726a5a, dirt_percent: 10 }),
   blue_paint: wall(0x4d6274, { panel: [3, 6], rows: [2, 2], tone_percent: 10, dirt: 0x6d6a5e, dirt_percent: 25 }),
+  slate: wall(0x4d5054, { panel: [2, 3], rows: [1, 1], tone_percent: 13, dirt: 0x5c5a45, dirt_percent: 18, slide_mm: 0 }),
 };

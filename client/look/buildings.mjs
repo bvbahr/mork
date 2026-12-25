@@ -48,6 +48,8 @@ const kind = (paint, { run = [2, 5], course = [1, 2], upright = false, slide = 0
 
 /** Where the world holds a building's walls as real blocks, its model is `bare`: everything but them. */
 let bare = false;
+/** When set (`'steps'` or `'slants'`), the farmhouse's roof is blocks and its model drops the roof, gables and gutter. */
+let roofMode = null;
 /** What the last building's `lay` held, for the world's blocks (walls.mjs). */
 let laid;
 
@@ -484,14 +486,32 @@ function farmhouse({ lit }) {
   seed('farmhouse');
   const teal = stuff(0x50706c, { shift: 0.12, dirt: 0x7b7563, soiled: () => 0.25 });
   const slate = stuff(0x4d5054, { shift: 0.13, dirt: 0x5c5a45, soiled: () => 0.18 });
+  slate.made = 'slate';
   const paper = stuff(0x8a7f66, { shift: 0.10 });
   const base = kind(stone, { run: [1, 3], course: [1, 1], chip: 0.06 }), wall = kind(plaster, { run: [3, 6], course: [1, 2] });
   const stack = kind(brick, { run: [1, 2], course: [1, 1], slide: 0.03, chip: 0.05 }), planks = kind(timber, { run: [1, 3] });
+  const roofBlock = kind(slate, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
   const b = blocks();
   b.fill(base, [-4, 4], [-1, 0.5], [-3, 3]);
   b.ring(base, [-4, 4], [0.5, 1], [-3, 3]);
-  b.ring(wall, [-4, 4], [1, 4.5], [-3, 3]);
-  b.fill(wall, [-3.5, 3.5], [3.5, 4.5], [-2.5, 2.5]); // The loft's floor, and the loft, which nobody sees.
+  if (roofMode === null) {
+    b.ring(wall, [-4, 4], [1, 4.5], [-3, 3]);
+    b.fill(wall, [-3.5, 3.5], [3.5, 4.5], [-2.5, 2.5]); // The loft's floor, and the loft, which nobody sees.
+  } else {
+    b.ring(wall, [-4, 4], [1, 4.0], [-3, 3]);
+    b.fill(wall, [-3.5, 3.5], [3.5, 4.0], [-2.5, 2.5]); // Hollow loft above y = 4.0 m.
+    for (let d = 0; d < 6; d++) {
+      const topY = (13 - d) * GRID;
+      for (const z of [[d * GRID, (d + 1) * GRID], [-(d + 1) * GRID, -d * GRID]]) {
+        if (topY > 4.0) {
+          b.fill(wall, [-4, -3.5], [4.0, topY], z);
+          b.fill(wall, [3.5, 4], [4.0, topY], z);
+        }
+        b.fill(roofBlock, [-4, 4], [topY, topY + GRID], z);
+        if (d < 5) b.fill(roofBlock, [-3.5, 3.5], [topY - GRID, topY], z);
+      }
+    }
+  }
   b.fill(stack, [4, 5], [-1, 3], [-2, 0]);
   b.fill(stack, [4, 5], [3, 8.5], [-1.5, -0.5]);
   b.fill(planks, [-0.5, 3.5], [-1, 0.5], [3, 4.5]);
@@ -499,9 +519,10 @@ function farmhouse({ lit }) {
   const entry = b.opening('+z', 3, 0.5, 0.5, 1, 2);
   const front = b.opening('+z', 3, -2.25, 1.5, 1.5, 1.5, { light: 0 }), porch = b.opening('+z', 3, 2.5, 1.5, 1, 1.5, { light: 0 });
   const left = b.opening('-x', -4, 0, 1.5, 1, 1.5, { light: 0 }), backs = [-2, 1.75].map((x, i) => b.opening('-z', -3, x, 1.5, i ? 1.5 : 1, 1.5, { light: 0 }));
+  const loftWin = roofMode === null ? null : b.opening('-x', -4, 0, 5, 1, 1, { light: 0 });
   b.scar('+z', 3, -3.35, 1.55, 1.0, 1.3, brick); b.scar('+z', 3, -0.75, 3.75, 1.1, 0.6, brick);
   b.scar('-x', -4, 1.9, 1.7, 1.3, 1.5, brick); b.scar('-x', -4, -2.2, 3.8, 1.3, 0.9, brick); b.scar('-z', -3, -0.2, 1.5, 1.5, 1.0, brick); b.scar('+x', 4, 1.9, 2.6, 1.2, 1.4, brick);
-  b.streak('+z', 3, -2.6, 1.45, 0.35, 0.8); b.streak('+z', 3, -1.8, 1.45, 0.22, 0.5); b.streak('+z', 3, -3.9, 4.5, 0.35, 2.2, damp); b.streak('-z', -3, 2.0, 1.45, 0.5, 0.8); b.streak('-x', -4, 0.25, 1.45, 0.4, 0.8);
+  b.streak('+z', 3, -2.6, 1.45, 0.35, 0.8); b.streak('+z', 3, -1.8, 1.45, 0.22, 0.5); b.streak('+z', 3, -3.9, roofMode === null ? 4.5 : 4.0, 0.35, roofMode === null ? 2.2 : 1.7, damp); b.streak('-z', -3, 2.0, 1.45, 0.5, 0.8); b.streak('-x', -4, 0.25, 1.45, 0.4, 0.8);
   b.lay();
 
   // Indoors: a table with a chair knocked over by it, and a stove against the back wall.
@@ -512,22 +533,26 @@ function farmhouse({ lit }) {
   box([1.5, 1.0, -2.0], [0.42, 0.5, 0.36], iron2); drum([1.5, 1.4, -2.05], 0.10, 2.2, 6, iron2);
 
   // The roof: its deck, a solid under the slates that also closes the gables, and the ridge sagging between them.
-  const top = 7.5, out = 4.55, sagged = (x) => 0.24 * Math.cos(Math.PI / 2 * Math.min(Math.abs(x) / out, 1));
-  const slope = (s) => (u, v) => { const x = lerp(-out, out, u); return [x, lerp(3.92, top, v) - sagged(x) * (0.35 + 0.65 * v), s * lerp(3.6, 0, v)]; };
-  loft([-3.96, -2, 0, 2, 3.96].map((x) => [[x, 4.40, 3.02], [x, top - 0.08 - sagged(x), 0], [x, 4.40, -3.02]]), STATIC, deck);
-  roofing(slope(1), { rows: 5, cols: 7, paint: slate, gone: [[2, 1], [1, 1]], mended: [[3, 5], [2, 5]], other: tin });
-  roofing(slope(-1), { rows: 5, cols: 7, paint: slate, gone: [[3, 4]], mended: [[1, 2]], other: tin });
-  ridge([-out, top + 0.16, 0], [out, top + 0.16, 0], 6, 0.24, slate, 0.24);
-  // A board nailed over the hole in the front.
-  for (const v of [0.34, 0.50]) beam(add(slope(1)(0.10, v), [0, 0.13, 0.10]), add(slope(1)(0.31, v + 0.02), [0, 0.13, 0.10]), 0.05, 0.22, boarding, { up: [0, 1, -1] });
-  for (const [yaw, x] of [[-90, -4], [90, 4]]) {
-    fit({ by: [x, 0, 0], yaw }, () => {
-      boards(-3.0, 3.0, 4.42, (z) => top - 0.12 - Math.abs(z) * 0.985, bleached, { peaks: [0] });
-      box([0, 4.40, 0.06], [3.08, 0.10, 0.06], bleached);
-      for (const s of [-1, 1]) beam([s * 3.68, 3.80, 0.48], [0, top - 0.02, 0.48], 0.09, 0.26, bleached, { up: [s, 1, 0] });
-    });
+  if (roofMode === null) {
+    const top = 7.5, out = 4.55, sagged = (x) => 0.24 * Math.cos(Math.PI / 2 * Math.min(Math.abs(x) / out, 1));
+    const slope = (s) => (u, v) => { const x = lerp(-out, out, u); return [x, lerp(3.92, top, v) - sagged(x) * (0.35 + 0.65 * v), s * lerp(3.6, 0, v)]; };
+    loft([-3.96, -2, 0, 2, 3.96].map((x) => [[x, 4.40, 3.02], [x, top - 0.08 - sagged(x), 0], [x, 4.40, -3.02]]), STATIC, deck);
+    roofing(slope(1), { rows: 5, cols: 7, paint: slate, gone: [[2, 1], [1, 1]], mended: [[3, 5], [2, 5]], other: tin });
+    roofing(slope(-1), { rows: 5, cols: 7, paint: slate, gone: [[3, 4]], mended: [[1, 2]], other: tin });
+    ridge([-out, top + 0.16, 0], [out, top + 0.16, 0], 6, 0.24, slate, 0.24);
+    // A board nailed over the hole in the front.
+    for (const v of [0.34, 0.50]) beam(add(slope(1)(0.10, v), [0, 0.13, 0.10]), add(slope(1)(0.31, v + 0.02), [0, 0.13, 0.10]), 0.05, 0.22, boarding, { up: [0, 1, -1] });
+    for (const [yaw, x] of [[-90, -4], [90, 4]]) {
+      fit({ by: [x, 0, 0], yaw }, () => {
+        boards(-3.0, 3.0, 4.42, (z) => top - 0.12 - Math.abs(z) * 0.985, bleached, { peaks: [0] });
+        box([0, 4.40, 0.06], [3.08, 0.10, 0.06], bleached);
+        for (const s of [-1, 1]) beam([s * 3.68, 3.80, 0.48], [0, top - 0.02, 0.48], 0.09, 0.26, bleached, { up: [s, 1, 0] });
+      });
+    }
+    window({ by: [-3.93, 5.1, 0], yaw: -90, wide: 0.9, high: 1.0 }, { set: 0.0, sill: bleached, lintel: bleached, nailed: 0 });
+  } else {
+    window(loftWin, { sill: bleached, lintel: bleached, nailed: 0 });
   }
-  window({ by: [-3.93, 5.1, 0], yaw: -90, wide: 0.9, high: 1.0 }, { set: 0.0, sill: bleached, lintel: bleached, nailed: 0 });
 
   // Chimney: a cap knocked askew, and one pot of two.
   box([4.5, 8.52, -1.0], [0.62, 0.09, 0.62], concrete, [0, 2, 1.5]);
@@ -557,9 +582,11 @@ function farmhouse({ lit }) {
   steps(0.5, 4.5, 1.3, 0.5, 2, timber);
   // A bench under the porch window, and firewood stacked by the wall.
   box([2.5, 0.92, 3.42], [0.62, 0.04, 0.20], boarding, [0, 1, 0]); for (const x of [2.05, 2.95]) box([x, 0.70, 3.42], [0.05, 0.20, 0.17], boarding);
-  // The gutter, come loose at its left end, and its downpipe.
-  gutter([3.9, 3.86, 3.72], [-0.4, 3.84, 3.72]); gutter([-0.5, 3.86, 3.72], [-4.35, 3.55, 3.80]);
-  pipe([[4.2, 3.85, 3.72], [4.16, 3.6, 3.60], [4.08, 3.35, 3.12], [4.08, 0.7, 3.12], [4.10, 0.5, 3.30]], 0.06, 5, iron);
+  // The gutter, come loose at its left end, and its downpipe: omitted when the overhanging roof model is gone.
+  if (roofMode === null) {
+    gutter([3.9, 3.86, 3.72], [-0.4, 3.84, 3.72]); gutter([-0.5, 3.86, 3.72], [-4.35, 3.55, 3.80]);
+    pipe([[4.2, 3.85, 3.72], [4.16, 3.6, 3.60], [4.08, 3.35, 3.12], [4.08, 0.7, 3.12], [4.10, 0.5, 3.30]], 0.06, 5, iron);
+  }
   return finish({ height: -0.01, reach: 1.2 });
 }
 
@@ -1099,15 +1126,17 @@ const PIECES = { 'wire fence': wireFence, 'plank fence': plankFence, 'sandbag wa
 
 /** The buildings, 16 m apart in a row, and after them the yard pieces, 5 m apart. `lit` lights three windows from inside, for
     the night: the farmhouse's, the checkpoint's and one of the command block's. `only` names the ones to make. */
-function buildings({ lit = false, only, walled } = {}) {
+function buildings({ lit = false, only, walled, roof = null } = {}) {
   stance(pose('Idle_Loop', 0));
   const models = {}, show = [];
   let x = 0;
   for (const [set, apart] of [[HOUSES, 16], [PIECES, 5]]) for (const [name, make] of Object.entries(set)) {
     if (only !== undefined && !only.includes(name)) continue;
     bare = name === walled;
+    roofMode = name === walled ? roof : null;
     models[name] = make({ lit });
     bare = false;
+    roofMode = null;
     show.push([models[name], 0, x, 0, 0, 0]);
     x += apart;
   }
@@ -1117,9 +1146,11 @@ function buildings({ lit = false, only, walled } = {}) {
 /** The cells the building `name` fills, as [at, the name of what fills it]: at is [i, j, k] in half metres from the
     building's own origin. A soiled foot is its own block: the lowest two metres of plaster, and of stone the course at
     the ground and what lies under it. */
-function cellsOf(name) {
+function cellsOf(name, { roof = null } = {}) {
   stance(pose('Idle_Loop', 0));
+  roofMode = roof;
   HOUSES[name]({ lit: false });
+  roofMode = null;
   const walls = laid.map(([at, paint]) => {
     const made = NAMES.get(paint) ?? paint.made;
     return [at, at[1] < (FOOT[made] ?? -Infinity) ? `soiled_${made}` : made];

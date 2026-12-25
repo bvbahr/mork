@@ -59,8 +59,8 @@ const SCENES = {
       ...people.map(([name, build, yaw], i) => [...holding(build, name), 13 + (i - 2) * 1.5, i % 2 ? 13.4 : 14, yaw]),
     ];
   },
-  rural({ night = false, walled } = {}) {
-    const { models: m } = buildings({ lit: night, only: ['farmhouse', 'barn', 'plank fence', 'power pole'], walled });
+  rural({ night = false, walled, roof = null } = {}) {
+    const { models: m } = buildings({ lit: night, only: ['farmhouse', 'barn', 'plank fence', 'power pole'], walled, roof });
     return [
       [...torchBearer(), 3.4, 6.2, -20],
       [m.farmhouse, 0, -7.5, -2, 14],
@@ -153,14 +153,15 @@ export function squared(scene) {
   return { building, origin, floor: GROUND + up, theta, point };
 }
 
-/** A scene by its name; `-night` in it is the scene with its lamps and windows lit, and `-blocks` the scene squared
-    and its building bare of walls, for the world's blocks to stand in. */
+/** A scene by its name; `-night` in it is the scene with its lamps and windows lit, `-blocks` the scene squared
+    and its building bare of walls, and `-roof` bare of roof too, for the world's roof blocks to stand in. */
 export function yard(name) {
   stance(pose('Idle_Loop', 0));
   const [scene, ...flags] = name.split('-');
-  const square = flags.includes('blocks') ? squared(scene) : undefined;
+  const roof = flags.includes('roof') ? 'steps' : null;
+  const square = flags.includes('blocks') || roof !== null ? squared(scene) : undefined;
   const c = Math.cos(YAW * Math.PI / 180), s = Math.sin(YAW * Math.PI / 180);
-  const things = SCENES[scene]({ night: flags.includes('night'), walled: square?.building });
+  const things = SCENES[scene]({ night: flags.includes('night'), walled: square?.building, roof });
   const show = things.map(([mesh, at, right, ahead, yaw = 0, lift = 0, floor]) => {
     let place = [MIDDLE[0] + c * right + s * ahead, MIDDLE[1] - s * right + c * ahead], turned = YAW + yaw;
     if (square !== undefined) {

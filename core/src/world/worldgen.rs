@@ -29,7 +29,7 @@ const PLOT_SHIFT: u32 = 7;
 pub const MORK_MAX_WALLS: usize = 4;
 
 /// How many kinds of block the look study's two buildings are made of (`crate::look_walls`).
-pub const MORK_LOOK_WALL_KINDS: usize = 9;
+pub const MORK_LOOK_WALL_KINDS: usize = 10;
 
 /// What terrain is made of and how its shapes are sized, resolved from content
 /// (D-4E4CXEBLW34HYYGO): the block that fills each of worldgen's roles, and the shape numbers.

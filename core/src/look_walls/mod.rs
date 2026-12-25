@@ -18,6 +18,7 @@ pub(crate) const NAMES: [&str; MORK_LOOK_WALL_KINDS] = [
     "mork.look-walls:concrete",
     "mork.look-walls:wash",
     "mork.look-walls:blue_paint",
+    "mork.look-walls:slate",
 ];
 
 /// One building's cells, a box of voxels from `low`: a digit a cell, x fastest, then z, then y; 0 leaves the
@@ -35,6 +36,7 @@ fn walls() -> Option<&'static Walls> {
         std::env::var_os("MORK_LOOK_GENTLE").filter(|v| v == "yard")?;
         match std::env::var("MORK_LOOK_WALLS").ok()?.as_str() {
             "farmhouse" => Some(&cells::FARMHOUSE),
+            "farmhouse-steps" => Some(&cells::FARMHOUSE_STEPS),
             "garage" => Some(&cells::GARAGE),
             _ => None,
         }
@@ -50,7 +52,12 @@ pub(crate) fn block(worldgen: &MorkWorldgen, v: VoxelPos) -> Option<MorkBlockId>
     if !(0..width).contains(&x) || !(0..height).contains(&y) || !(0..depth).contains(&z) {
         return None;
     }
-    let code = usize::from(walls.cells[usize::try_from((y * depth + z) * width + x).ok()?] - b'0');
+    let byte = walls.cells[usize::try_from((y * depth + z) * width + x).ok()?];
+    let code = match byte {
+        b'0'..=b'9' => usize::from(byte - b'0'),
+        b'a'..=b'z' => 10 + usize::from(byte - b'a'),
+        _ => return None,
+    };
     worldgen.look_walls.get(code.checked_sub(1)?).copied().filter(|&id| id != AIR)
 }
 
