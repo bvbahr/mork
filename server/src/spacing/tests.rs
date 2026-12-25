@@ -4,7 +4,9 @@ use std::cell::Cell;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MIN_SEPARATION_M, MorkHabitus, SpacingContent};
-use mork_core::movement::{ActorState, FULL_INPUT, Ladders, MoveInput, Solids, step, step_seconds, wish_direction};
+use mork_core::movement::{
+    ActorState, FULL_INPUT, Ladders, MoveInput, SKIN, Solids, step, step_seconds, wish_direction,
+};
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
@@ -217,7 +219,7 @@ fn gives_way(aside: f32, risen: f32, solid: impl Fn([i32; 3]) -> bool) -> bool {
     let state = ActorState { position, ..ActorState::default() };
     // A quarter turn faces east, into the wall.
     let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
-    to_a_door(&habitus, &state, wish, AHEAD, &Ground(solid)).is_some()
+    to_a_door(&habitus, step_seconds(30), &state, wish, AHEAD, &Ground(solid)).is_some()
 }
 
 /// A walker's body, as the tests below take it.
@@ -247,7 +249,7 @@ fn door_way(state: &ActorState, toward: [f32; 2], solids: impl Fn([i32; 3]) -> b
     let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
     // A goal 10 m off the way the walker faces, past any wall here that it faces.
     let goal = toward.map(|part| 10.0 * part);
-    to_a_door(&body(), state, wish, goal, &Ground(solids)).map(wish_direction)
+    to_a_door(&body(), step_seconds(30), state, wish, goal, &Ground(solids)).map(wish_direction)
 }
 
 #[test]
@@ -315,7 +317,7 @@ fn a_walker_is_turned_back_to_a_door_it_has_passed_only_by_a_goal_past_the_walls
         // the opening, its wish leading on and a little into the wall.
         for degrees in [0.0_f32, 20.0, 45.0, 60.0, 80.0, 89.0, 89.9] {
             for off in 0..=9 {
-                // At rest across the wall, as one that touches it is, and as slow toward it as is taken for stopped.
+                // At rest across the wall, as one that touches it is, and slow toward it.
                 for slow in [0.0, 0.02] {
                     let slant = degrees.to_radians();
                     let mut toward = [0.0; 3];
@@ -333,14 +335,16 @@ fn a_walker_is_turned_back_to_a_door_it_has_passed_only_by_a_goal_past_the_walls
                         let far = (CLEAR + off as f32 / 10.0) * VOXEL_METRES + past;
                         let mut goal = [0.0; 3];
                         (goal[across], goal[along]) = (sign as f32 * far, side as f32 * far * slant.tan());
-                        to_a_door(&habitus, &state, wish, [goal[0], goal[2]], &Ground(solid))
+                        to_a_door(&habitus, step_seconds(30), &state, wish, [goal[0], goal[2]], &Ground(solid))
                     };
                     let course =
                         format!("across {across} {sign}, opening {side}, {degrees} degrees, 0.{off} off, {slow}");
                     let short = by(-0.01);
                     assert!(short.is_none_or(|by| by == wish), "{course}, short of the face: {short:?}");
                     let past = by(0.01);
-                    assert!(past.is_some_and(|by| by != wish), "{course}, past the face: {past:?}");
+                    let steps = past.is_some_and(|by| by != wish);
+                    // Off the wall it has stopped against nothing, however slow toward it.
+                    assert!(if off == 0 { steps } else { past.is_none() }, "{course}, past the face: {past:?}");
                 }
             }
         }
@@ -355,7 +359,7 @@ fn of_two_openings_as_near_a_body_that_fits_two_widths_steps_to_the_lower() {
     // The wider opening down z and the narrower up it, each a voxel from the walker's middle.
     let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(5..9).contains(&z) && !(11..14).contains(&z);
     let wish = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
-    let by = to_a_door(&habitus, &state, wish, AHEAD, &Ground(solid)).expect("a door in reach");
+    let by = to_a_door(&habitus, step_seconds(30), &state, wish, AHEAD, &Ground(solid)).expect("a door in reach");
     assert!(wish_direction(by)[1] < 0.0, "to the lower: {:?}", wish_direction(by));
 }
 
@@ -363,9 +367,37 @@ fn of_two_openings_as_near_a_body_that_fits_two_widths_steps_to_the_lower() {
 fn a_step_to_a_door_keeps_the_facing_of_the_wish() {
     let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
     let wish = MoveInput { yaw: 16000, forward: FULL_INPUT, ..MoveInput::default() };
-    let by = to_a_door(&body(), &standing(10.0 - CLEAR, 2.2), wish, AHEAD, &Ground(solid)).expect("a door in reach");
+    let state = standing(10.0 - CLEAR, 2.2);
+    let by = to_a_door(&body(), step_seconds(30), &state, wish, AHEAD, &Ground(solid)).expect("a door in reach");
     assert_ne!(by, wish, "it steps");
     assert_eq!(by.yaw, wish.yaw);
+}
+
+#[test]
+fn only_a_walker_that_touches_the_wall_steps() {
+    let habitus = body();
+    let solid = |[x, y, z]: [i32; 3]| y <= 0 || x == WALL && !(4..6).contains(&z);
+    let walk = habitus.walk_speed;
+    let near_parallel = 89.5_f32.to_radians();
+    // Degrees from square into the wall that the wish has, and the velocity across the wall and along it.
+    for (how, degrees, across, along) in [
+        ("at rest", 0.0_f32, 0.0, 0.0),
+        ("setting off", 0.0, 0.02, 0.0),
+        ("turning about along the wall", 45.0, 0.0, -walk),
+        ("turning about toward it", 0.0, -0.02, 0.0),
+        ("walking near parallel", 89.5, walk * near_parallel.cos(), walk * near_parallel.sin()),
+    ] {
+        let slant = degrees.to_radians();
+        let yaw = yaw_from_radians(slant.cos().atan2(slant.sin()));
+        let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
+        // Metres clear of the wall: touching it, as a step rests a body, and from a few millimetres off.
+        for clear in [SKIN, 0.005, 0.01, 0.1, 0.25, 0.45, 0.5] {
+            let mut state = standing(10.0 - (habitus.radius + clear) / VOXEL_METRES, 6.5);
+            state.velocity = [across, 0.0, along];
+            let by = to_a_door(&habitus, step_seconds(30), &state, wish, AHEAD, &Ground(solid));
+            assert_eq!(by.is_some_and(|by| by != wish), clear == SKIN, "{how}, {clear} m clear: {by:?}");
+        }
+    }
 }
 
 /// A walker that wishes on every tick at a goal that stands still beyond the wall, from square past the opening to far
@@ -386,35 +418,33 @@ fn a_walker_that_steps_gains_on_the_opening_on_every_tick_once_it_has_turned_abo
         let solid = move |voxel: [i32; 3]| {
             voxel[1] <= 0 || mirrored(voxel[across], sign) == WALL && !(4..6).contains(&mirrored(voxel[along], side))
         };
-        // How far the walker stands off the wall, in voxels: touching it, and a step short of the next voxel. And
-        // where it starts along it, and at what pace away from the opening: from a stand, and nearer and sliding.
-        for (gap, (from, away)) in
-            [0.0, 0.6].into_iter().flat_map(|gap| [(gap, (2.2, 0.0)), (gap, (3.2, habitus.walk_speed))])
-        {
-            // Voxels past the wall's far face, and along the wall from the opening's middle.
-            for (past, aside) in [0.1_f32, 1.0, 6.0, 20.0]
-                .into_iter()
-                .flat_map(|past| [-60.0_f32, -20.0, -6.0, -1.0, 0.0, 1.0, 6.0, 20.0, 60.0].map(|aside| (past, aside)))
+        // Where the walker, touching the wall, starts along it, and at what pace away from the opening: from a stand,
+        // and nearer and sliding.
+        for (from, away) in [(2.2, 0.0), (3.2, habitus.walk_speed)] {
+            // Voxels past the wall's far face, and along the wall from the opening's middle: the last square on from
+            // where the walker starts.
+            let asides = [-60.0_f32, -20.0, -6.0, -1.0, 0.0, 1.0, 6.0, 20.0, 60.0, from - 5.0];
+            for (past, aside) in
+                [0.1_f32, 1.0, 6.0, 20.0].into_iter().flat_map(|past| asides.map(|aside| (past, aside)))
             {
                 let mut goal = [0.0; 3];
                 (goal[across], goal[along]) = (sign as f32 * (11.0 + past), side as f32 * (5.0 + aside));
                 let mut place = [0.0; 3];
-                (place[across], place[along]) = (sign as f32 * (10.0 - CLEAR - gap), side as f32 * from);
+                (place[across], place[along]) = (sign as f32 * (10.0 - CLEAR), side as f32 * from);
                 let mut state = standing(place[0], place[2]);
                 state.velocity[along] = -side as f32 * away;
                 let turning = if away > 0.0 { turning } else { 0 };
                 // How far short of the opening's middle the walker is, in voxels.
                 let short = |state: &ActorState| 5.0 - side as f32 * voxels_of(state)[along / 2];
-                let course = format!(
-                    "across {across} {sign}, opening {side}, {gap} off, {away} away, goal {past} past and {aside} aside"
-                );
+                let course =
+                    format!("across {across} {sign}, opening {side}, {away} away, goal {past} past and {aside} aside");
                 let mut ticks = 0;
                 loop {
                     let [x, z] = voxels_of(&state);
                     let offset = [goal[0] - x, goal[2] - z].map(|part| part * VOXEL_METRES);
                     let yaw = yaw_from_radians(offset[0].atan2(offset[1]));
                     let wish = MoveInput { yaw, forward: FULL_INPUT, ..MoveInput::default() };
-                    let Some(by) = to_a_door(&habitus, &state, wish, offset, &Ground(solid)) else { break };
+                    let Some(by) = to_a_door(&habitus, dt, &state, wish, offset, &Ground(solid)) else { break };
                     let was = short(&state);
                     state = step(&habitus, dt, &state, by, &Ground(solid));
                     ticks += 1;
@@ -449,7 +479,7 @@ fn the_move_to_a_door_reads_no_more_voxels_than_it_says() {
                 for state in [state, standing(10.0 - CLEAR, 10.0 - CLEAR - part)] {
                     reads.set(0);
                     let wish = MoveInput { yaw: 8192, forward: FULL_INPUT, ..MoveInput::default() };
-                    to_a_door(&body(), &state, wish, [10.0, 10.0], &Ground(solid));
+                    to_a_door(&body(), step_seconds(30), &state, wish, [10.0, 10.0], &Ground(solid));
                     most = most.max(reads.get());
                 }
             }

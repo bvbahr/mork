@@ -677,9 +677,9 @@ fn a_pack_beside_a_door_goes_through_it_to_a_player_who_stands_beyond_the_wall_a
         wall_with_a_gap(&mut arena, at, GAP);
         let place = arena.sim.actors.get(player).expect("the player").state.position;
         // A pair that stays within each other's push until both are through, for one that nothing pushes goes by its
-        // wish.
+        // wish. Most pairs drift apart at the wall and do not.
         let mobs: Vec<ActorHandle> =
-            [1.3, 1.9].map(|south| arena.add_mob(SPACED_STEERER, west_face - 0.45, mirrored(south))).into();
+            [1.4, 2.05].map(|south| arena.add_mob(SPACED_STEERER, west_face - 0.7, mirrored(south))).into();
         for &mob in &mobs {
             arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
                 Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });

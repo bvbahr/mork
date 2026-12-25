@@ -1193,7 +1193,7 @@ impl Sim {
                 routes.map_or_else(
                     || {
                         let [x, _, z] = state.position.to(&place);
-                        to_a_door(habitus, state, wish, [x, z], &self.residency)
+                        to_a_door(habitus, self.step_seconds, state, wish, [x, z], &self.residency)
                     },
                     |routes| routes.bound(usize::from(handle.id)).then_some(wish),
                 )

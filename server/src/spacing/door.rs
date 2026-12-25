@@ -4,7 +4,9 @@
 //! goal has less and less sideways wish as it nears the door's line. A wall with no opening keeps the push.
 
 use mork_core::content::MorkHabitus;
-use mork_core::movement::{ActorState, FULL_INPUT, MoveInput, Solids, heading_sin_cos, overlaps_solid, wish_direction};
+use mork_core::movement::{
+    ActorState, FULL_INPUT, MoveInput, SKIN, Solids, heading_sin_cos, overlaps_solid, wish_direction,
+};
 use mork_core::world::coords::VOXEL_METRES;
 
 use super::quantised;
@@ -16,18 +18,17 @@ const OPENING_REACH_M: f32 = 1.0;
 /// takes from any direction, so that no facing sends the walker off the wall.
 const PRESS: f32 = 1.0;
 
-/// The move of the walker in `state` at a door, facing as `wish` has it: `None` unless it is stopped along an axis it
-/// wishes to go, by a wall that has, within reach along it, an opening one lane wide that the body fits: room for one
+/// The move of the walker in `state` at a door, facing as `wish` has it: `None` unless it touches, across an axis it
+/// wishes to go, a wall that has, within reach along it, an opening one lane wide that the body fits: room for one
 /// body and not for two abreast, as deep as the body is long, and with a free way to it along the wall. One whose
 /// `goal`, an offset from it in metres along x and z, lies past that wall's face steps along the wall at full pace to
-/// the nearest such opening; of two as near, that in the wall across x, and the one at the lower coordinate, which the
-/// first step makes the nearer. Any other goes by its `wish`, so that one sliding along a wall to a goal on its own
-/// side is not turned back to a door it has passed. Its way along the wall turns the wish but moves no goal across the
-/// face, so a step does not undo itself.
+/// the nearest such opening; of two as near, that in the wall across x, and the one at the lower coordinate. Any other
+/// goes by its `wish`, so that one sliding along a wall to a goal on its own side is not turned back to a door it has
+/// passed. Its way along the wall turns the wish but moves no goal across the face, so a step does not undo itself.
 ///
-/// A walker no faster into its wall than twice what a step presses is taken as stopped, so that one a step's press is
-/// still taking up to the wall goes on. One that walks within a degree of parallel to a wall, a little off it, is that
-/// slow too, and may step before it touches.
+/// It touches a wall it would be in if it went on by two `SKIN`s and what a step presses into its wall in a tick of
+/// `dt` seconds: a step rests a body it stops a skin off the face, the test for what is in a body's way leaves out a
+/// skin of the body, and the tick's press covers one that a step's own press is about to bring to rest there.
 ///
 /// At most 1,230 voxels are read for a body of 0.7 m across and 1.8 m high: on each of two axes 45 for what stops
 /// it, 30 for the wall's face, 30 for the sides and through of each of 6 openings and 360 for the ways to them. That
@@ -35,22 +36,23 @@ const PRESS: f32 = 1.0;
 /// all.
 pub(crate) fn to_a_door(
     habitus: &MorkHabitus,
+    dt: f32,
     state: &ActorState,
     wish: MoveInput,
     goal: [f32; 2],
     solids: &impl Solids,
 ) -> Option<MoveInput> {
     let full = f32::from(FULL_INPUT);
-    let pressed = 2.0 * PRESS / full * habitus.walk_speed;
+    let touch = 2.0 * SKIN + PRESS / full * habitus.walk_speed * dt;
     let [wish_x, wish_z] = wish_direction(wish);
     let mut at_door = false;
     let mut nearest: Option<(f32, [f32; 2])> = None;
     for (axis, along, toward) in [(0, 2, wish_x), (2, 0, wish_z)] {
-        if toward == 0.0 || !(0.0..=pressed).contains(&(state.velocity[axis] * toward.signum())) {
+        if toward == 0.0 {
             continue;
         }
         let mut by = [0.0; 3];
-        by[axis] = VOXEL_METRES.copysign(toward);
+        by[axis] = touch.copysign(toward);
         if !state.position.moved(by).is_some_and(|there| overlaps_solid(habitus, &there, solids)) {
             continue;
         }
