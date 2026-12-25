@@ -918,11 +918,12 @@ export function rem870Holds(gunScale = 1.15, spec = REM870_SPEC) {
 /** The holds of the 2x2 study. The refined cells tune how the hands lie and how the soldier leans over the sights; the default ones
     keep the stance that `held` was set by eye with. */
 export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', gunScale = 1.0 } = {}) {
-  const refined = handStyle === 'refined', size = gunScale / 1000, { receiver, forend, frontSight, grasp: { low, aimed }, gripOriginMm: [, gy, gz] } = spec;
+  const refined = handStyle === 'refined', size = gunScale / 1000, { receiver, forend, frontSight, rearSight, grasp: { low, aimed }, gripOriginMm: [, gy, gz] } = spec;
   // What the refined palms lie on: the receiver's wall, and the forend's underside from where the left hand takes it.
   const wall = Math.max(...receiver.stations.map((s) => s.halfWidth)) * size, foot = spec.leftHandLocalM[1] * gunScale - (forend.axisY - forend.outerR - gy) * size;
-  // Where the arch behind the receiver ends and its flat top begins, which the eye looks along.
-  const { z: flat } = receiver.stations.find(({ z }) => z !== undefined);
+  // The eye looks through the ghost ring; without one over the bead, from where the arch behind the receiver ends and its flat top
+  // begins.
+  const [sightY, sightZ] = rearSight ? [rearSight.ring.axisY, rearSight.ring.z0] : [frontSight.bead.y, receiver.stations.find(({ z }) => z !== undefined).z];
   const bladed = { spine_01: [2, -14, 0], spine_02: [4, -14, 0], spine_03: [4, -12, 0], neck_01: [6, 14, 0], Head: [4, 22, -10] };
   return {
     'rem870, low': holdRem870({
@@ -945,7 +946,7 @@ export function rem870MatrixHolds({ spec = REM870_SPEC, handStyle = 'default', g
       aim: [0, 0, 0],
       elbow: [-0.85, -0.95, -0.20],
       // The refined elbow hangs lower, so that the upper arm's sleeve does not come between the butt and the shoulder.
-      ...(refined && { ...sighted(aimed, [(frontSight.bead.y - gy) * size, (flat - gz) * size]), elbow: [-1, -0.70, -0.20], ...aimed.right, fist: add(aimed.right.fist, [0, wall, 0]) }),
+      ...(refined && { ...sighted(aimed, [(sightY - gy) * size, (sightZ - gz) * size]), elbow: [-1, -0.70, -0.20], ...aimed.right, fist: add(aimed.right.fist, [0, wall, 0]) }),
       left: {
         fingers: [-0.50, 0.25, 0.83], thumb: [0.8, 0.2, 0.5], off: 0.074, far: 0.092, curl: [70, 60],
         ...(refined && { ...aimed.left, off: foot + aimed.left.off }),
