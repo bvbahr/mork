@@ -33,15 +33,88 @@ pub struct Grow {
     pub line: i64,
 }
 
-/// The countries' numbers, in the order of the countries' names. It stands for content.
-pub const GROW: [Grow; 5] = [
-    /* crags */ Grow { edge: 152, thick: 150, lone: 10, rock: 5, steep: 40, dead: 60, line: 2000 },
-    /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
-    /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
-    /* mountains */ Grow { edge: 146, thick: 170, lone: 6, rock: 6, steep: 55, dead: 50, line: 170 },
-    /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
-];
-const FARMLAND: usize = 1;
+/// What one country's plants are picked from by the cell's `kind` draw of 256: each kind with the draw it takes
+/// all below.
+pub type Weights = &'static [(i64, PlantKind)];
+
+/// One country's lists: of live trees and of rocks, in small cells and in large, and its dead tree.
+pub struct Lists {
+    pub trees: [Weights; 2],
+    pub dead: PlantKind,
+    pub rocks: [Weights; 2],
+}
+
+/// The countries' numbers and lists, both in the order of the countries' names. It stands for content.
+pub struct Woods {
+    pub grow: [Grow; 5],
+    pub lists: [Lists; 5],
+}
+
+mod content {
+    use super::PlantKind::{self, *};
+    use super::{Lists, Weights};
+
+    const LEAF: [Weights; 2] = [&[(256, Leaf)], &[(256, Leaf)]];
+    const PINES: [Weights; 2] = [&[(201, PineMid), (256, PineLow)], &[(256, PineTall)]];
+    const ROCKS: [Weights; 2] = [&[(128, RockMid), (256, RockLow)], &[(128, Boulder), (256, RockHigh)]];
+    /// Rocks that stand over the grass tufts.
+    const STONES: [Weights; 2] = [&[(128, StoneLow), (256, StoneHigh)], &[(128, Block), (256, RockHigh)]];
+
+    const fn lists(trees: [Weights; 2], dead: PlantKind, rocks: [Weights; 2]) -> Lists {
+        Lists { trees, dead, rocks }
+    }
+
+    /// The first round's: one list of rocks for all, and pines but in farmland.
+    pub const FIRST: [Lists; 5] = [
+        lists(PINES, Dead, ROCKS),
+        lists(LEAF, Dead, ROCKS),
+        lists(PINES, Dead, ROCKS),
+        lists(PINES, Dead, ROCKS),
+        lists(PINES, Dead, ROCKS),
+    ];
+
+    pub const SECOND: [Lists; 5] = [
+        // Crags: great blocks, and few pines, none tall.
+        lists(
+            [&[(128, PineLow), (256, PineMid)], &[(256, PineMid)]],
+            Dead,
+            [&[(128, StoneLow), (256, StoneHigh)], &[(150, Block), (256, Tor)]],
+        ),
+        lists(LEAF, Dead, STONES),
+        lists(PINES, Dead, STONES),
+        // Mountains: low, thin, crooked and dead trees, and rocks of every size.
+        lists(
+            [&[(150, Crook), (256, Spire)], &[(150, Crook), (256, Spire)]],
+            Snag,
+            [&[(85, RockLow), (170, StoneLow), (256, StoneHigh)], &[(128, Block), (256, RockHigh)]],
+        ),
+        lists(PINES, Dead, STONES),
+    ];
+}
+
+/// The first round of the trial's.
+pub const FIRST_WOODS: Woods = Woods {
+    grow: [
+        /* crags */ Grow { edge: 152, thick: 150, lone: 10, rock: 5, steep: 40, dead: 60, line: 2000 },
+        /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
+        /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
+        /* mountains */ Grow { edge: 146, thick: 170, lone: 6, rock: 6, steep: 55, dead: 50, line: 170 },
+        /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
+    ],
+    lists: content::FIRST,
+};
+
+/// The second round's.
+pub const WOODS: Woods = Woods {
+    grow: [
+        /* crags */ Grow { edge: 170, thick: 150, lone: 4, rock: 40, steep: 60, dead: 50, line: 2000 },
+        /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
+        /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
+        /* mountains */ Grow { edge: 146, thick: 140, lone: 10, rock: 16, steep: 80, dead: 110, line: 170 },
+        /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
+    ],
+    lists: content::SECOND,
+};
 
 /// The trial's kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -56,14 +129,36 @@ pub enum PlantKind {
     RockMid,
     RockHigh,
     Boulder,
+    Crook,
+    Spire,
+    Snag,
+    StoneLow,
+    StoneHigh,
+    Block,
+    Tor,
 }
 
-pub const PLANT_KINDS: usize = 9;
+pub const PLANT_KINDS: usize = 16;
 
 impl PlantKind {
     pub fn is_tree(self) -> bool {
-        matches!(self, Self::PineLow | Self::PineMid | Self::PineTall | Self::Leaf | Self::Dead)
+        matches!(
+            self,
+            Self::PineLow
+                | Self::PineMid
+                | Self::PineTall
+                | Self::Leaf
+                | Self::Dead
+                | Self::Crook
+                | Self::Spire
+                | Self::Snag
+        )
     }
+}
+
+/// The kind a list gives for a draw of 256.
+fn pick(list: Weights, draw: i64) -> PlantKind {
+    list.iter().find(|(below, _)| draw < *below).unwrap_or(&list[list.len() - 1]).1
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -166,6 +261,25 @@ pub fn facet(list: &List, map: &Map, seed: u64, at: [i64; 2]) -> (i64, i64) {
     (a + (u * first + v * second).div_euclid(NODE * Q), (u * u + v * v).isqrt())
 }
 
+/// How much higher than at the spot `at` the ground is at most within `reach` of it, both in 256ths of a voxel:
+/// what a tree on a slope lifts its crown by. Points outside the list's square are taken at its edge.
+pub fn rise(list: &List, map: &Map, seed: u64, at: [i64; 2], reach: i64) -> i64 {
+    const WAYS: [[i64; 2]; 8] =
+        [[256, 0], [181, 181], [0, 256], [-181, 181], [-256, 0], [-181, -181], [0, -256], [181, -181]];
+    let low = list.square.map(|n| n * SQUARE * Q);
+    let height = |spot: [i64; 2]| {
+        facet(list, map, seed, [0, 1].map(|i| spot[i].clamp(low[i], low[i] + SQUARE * Q - 1))).0
+    };
+    let foot = height(at);
+    let mut most = 0;
+    for way in WAYS {
+        for share in [1, 2] {
+            most = most.max(height([0, 1].map(|i| at[i] + way[i] * reach * share / 512)) - foot);
+        }
+    }
+    most
+}
+
 impl List {
     /// Whether the body of `drawn` yields to a place, a road or a lone building of the list.
     fn yields(&self, map: &Map, drawn: &Drawn) -> bool {
@@ -197,10 +311,10 @@ impl List {
     }
 
     /// The plant of `cell`, a number along x and along z in the world's cells, which lies in the list's square.
-    pub fn plant(&self, map: &Map, seed: u64, numbers: &[Grow; 5], cell: [i64; 2]) -> Option<Plant> {
+    pub fn plant(&self, map: &Map, seed: u64, woods: &Woods, cell: [i64; 2]) -> Option<Plant> {
         let me = stands_free(seed, cell)?;
         let [x, z] = me.at.map(|at| at.div_euclid(Q));
-        let (tree, g) = map.grows(seed, numbers, x, z);
+        let (tree, g) = map.grows(seed, &woods.grow, x, z);
         let (height, steep) = facet(self, map, seed, me.at);
         // In 1024ths, 25 and 40 degrees are 477 and 859.
         let tree = tree * fade(steep, 477, 859) * fade(height, g.line * Q, (g.line + 60) * Q) / 256;
@@ -210,32 +324,21 @@ impl List {
         if me.want >= tree + rocks || self.yields(map, &me) {
             return None;
         }
-        let kind = if me.want < tree {
-            if me.kind < g.dead {
-                PlantKind::Dead
-            } else if map.country(seed, x, z).nearest == FARMLAND {
-                PlantKind::Leaf
-            } else if me.large {
-                PlantKind::PineTall
-            } else if me.kind > 200 {
-                PlantKind::PineLow
-            } else {
-                PlantKind::PineMid
-            }
+        let lists = &woods.lists[map.country(seed, x, z).nearest];
+        let size = usize::from(me.large);
+        let kind = if me.want >= tree {
+            pick(lists.rocks[size], me.kind)
+        } else if me.kind < g.dead {
+            lists.dead
         } else {
-            match (me.large, me.kind < 128) {
-                (true, true) => PlantKind::Boulder,
-                (true, false) => PlantKind::RockHigh,
-                (false, true) => PlantKind::RockMid,
-                (false, false) => PlantKind::RockLow,
-            }
+            pick(lists.trees[size], me.kind)
         };
         Some(Plant { at: me.at, height, kind, large: me.large, look: me.look })
     }
 
     /// The plants of the column of 16 voxels `column`, which lies in the list's square: one for each of its four
     /// cells.
-    pub fn column_plants(&self, map: &Map, seed: u64, numbers: &[Grow; 5], column: [i64; 2]) -> [Option<Plant>; 4] {
-        [0, 1, 2, 3].map(|i| self.plant(map, seed, numbers, [column[0] * 2 + i % 2, column[1] * 2 + i / 2]))
+    pub fn column_plants(&self, map: &Map, seed: u64, woods: &Woods, column: [i64; 2]) -> [Option<Plant>; 4] {
+        [0, 1, 2, 3].map(|i| self.plant(map, seed, woods, [column[0] * 2 + i % 2, column[1] * 2 + i / 2]))
     }
 }

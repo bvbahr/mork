@@ -3,11 +3,14 @@
 //! ```text
 //! MORK_LOOK_MAP=1 cargo run --release --example look_plants -- <content>/look-map check
 //! MORK_LOOK_MAP=1 cargo run --release --example look_plants -- <content>/look-map woods
+//! MORK_LOOK_MAP=1 cargo run --release --example look_plants -- <content>/look-map boughs <plants.bin>
 //! MORK_LOOK_MAP=1 cargo run --release --example look_plants -- <content>/look-map at <x> <z>
 //! ```
 //!
 //! `check` holds the rule's promises against distances measured apart from it, and counts plants a hectare.
-//! `woods` counts the hills' wood under other numbers. `at` prints what stands about a spot.
+//! `woods` counts the hills' wood under other numbers. `boughs` counts how often boughs alone hide a person on a
+//! slope, with the crowns as the models have them and lifted. `like`, `plan` and `edges` find and dump what the
+//! trial's pictures are made of. `at` prints what stands about a spot.
 #![allow(clippy::pedantic, clippy::float_arithmetic, reason = "a trial's tool, never merged")]
 
 use std::collections::{BTreeMap, HashMap};
@@ -16,7 +19,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering::Relaxed};
 
 use mork_core::content::SharedContent;
 use mork_core::look_map;
-use mork_core::world::map::plants::{CELL, GROW, Grow, Plant, wood};
+use mork_core::world::map::plants::{CELL, FIRST_WOODS, PLANT_KINDS, PlantKind, Plant, WOODS, Woods, rise, wood};
 use mork_core::world::map::{Builder, List, Map, SQUARE, Square};
 
 /// The seed `play.sh`'s server takes; `dense` asks others too, as the design's counts did.
@@ -39,7 +42,7 @@ fn country_at(x: i64, z: i64) -> usize {
     map().country(seed(), x, z).nearest
 }
 
-fn plants_of(list: &List, numbers: &[Grow; 5], square: Square) -> Vec<([i64; 2], Plant)> {
+fn plants_of(list: &List, numbers: &Woods, square: Square) -> Vec<([i64; 2], Plant)> {
     let mut out = Vec::new();
     let low = square.map(|n| n * CELLS);
     for dz in 0..CELLS {
@@ -180,7 +183,7 @@ fn check() {
     let mut least_pair = [f64::INFINITY; 2];
     for &(_, square) in &squares {
         let list = built(square);
-        let plants = plants_of(&list, &GROW, square);
+        let plants = plants_of(&list, &WOODS, square);
         // The plants of the eight squares round it, near its border, for the pairs that cross it.
         let mut all: HashMap<[i64; 2], Plant> = plants.iter().cloned().collect();
         let low = square.map(|n| n * CELLS);
@@ -197,7 +200,7 @@ fn check() {
                         let inside = |c: i64, n: i64| c.div_euclid(CELLS) == n;
                         if inside(cell[0], near[0])
                             && inside(cell[1], near[1])
-                            && let Some(p) = other.plant(map(), seed(), &GROW, cell)
+                            && let Some(p) = other.plant(map(), seed(), &WOODS, cell)
                         {
                             all.insert(cell, p);
                         }
@@ -263,10 +266,10 @@ fn corners() {
         for [qx, qz] in [[0, 0], [-1, 0], [0, -1], [-1, -1]] {
             let square = [sx + qx, sz + qz];
             let column = [sx * SQUARE / 16 + qx, sz * SQUARE / 16 + qz];
-            let with = built(square).column_plants(map(), seed(), &GROW, column);
+            let with = built(square).column_plants(map(), seed(), &WOODS, column);
             for i in 0..4 {
                 let cell = [column[0] * 2 + i as i64 % 2, column[1] * 2 + i as i64 / 2];
-                let alone = built(square).plant(map(), seed(), &GROW, cell);
+                let alone = built(square).plant(map(), seed(), &WOODS, cell);
                 cells += 1;
                 differ += u32::from(alone != with[i]);
                 plants += u32::from(alone.is_some());
@@ -287,7 +290,7 @@ struct Tally {
     high_cells: [u64; 2],
 }
 
-fn tally(numbers: &[Grow; 5], squares: &[Square]) -> [Tally; 5] {
+fn tally(numbers: &Woods, squares: &[Square]) -> [Tally; 5] {
     let mut out = [Tally::default(); 5];
     for &square in squares {
         let list = built(square);
@@ -297,7 +300,7 @@ fn tally(numbers: &[Grow; 5], squares: &[Square]) -> [Tally; 5] {
                 let cell = [low[0] + dx, low[1] + dz];
                 let [x, z] = [0, 1].map(|i| cell[i] * CELL + CELL / 2);
                 let country = country_at(x, z);
-                let (_, g) = map().grows(seed(), numbers, x, z);
+                let (_, g) = map().grows(seed(), &numbers.grow, x, z);
                 // Where the rule wants a wood: from half way between open and full.
                 let under = usize::from(wood(seed(), x, z) >= g.edge * 256 + UNDER.load(Relaxed) * 8);
                 let t = &mut out[country];
@@ -351,8 +354,14 @@ fn per_ha(n: u64, cells: u64) -> f64 {
 
 fn densities() {
     let squares = spread(None, 8);
-    println!("densities over {} squares:", squares.len());
-    for (c, t) in tally(&GROW, &squares).iter().enumerate() {
+    for (name, woods) in [("first round", &FIRST_WOODS), ("second round", &WOODS)] {
+        println!("{name}, densities over {} squares:", squares.len());
+        densities_of(woods, &squares);
+    }
+}
+
+fn densities_of(woods: &Woods, squares: &[Square]) {
+    for (c, t) in tally(woods, squares).iter().enumerate() {
         let all = t.cells[0] + t.cells[1];
         println!(
             "  {:9} {:6.0} ha, under wood {:2.0} %; trees/ha inside {:3.0}, outside {:4.1}, over all {:3.0}; rocks/ha \
@@ -382,8 +391,8 @@ fn densities() {
 fn woods() {
     let squares = spread(Some(4), 8);
     for (edge, thick) in [(112, 235), (139, 235), (142, 235), (112, 115), (112, 106), (112, 100)] {
-        let mut numbers = GROW;
-        (numbers[4].edge, numbers[4].thick) = (edge, thick);
+        let mut numbers = WOODS;
+        (numbers.grow[4].edge, numbers.grow[4].thick) = (edge, thick);
         let t = tally(&numbers, &squares)[4];
         println!(
             "edge {edge} thick {thick}: under wood {:.0} %, trees/ha inside {:.0}",
@@ -400,7 +409,7 @@ fn at(x: i64, z: i64) {
         for dx in -10..=10 {
             let cell = [x.div_euclid(CELL) + dx, z.div_euclid(CELL) + dz];
             let square = cell.map(|c| c.div_euclid(CELLS));
-            if let Some(p) = built(square).plant(map(), seed(), &GROW, cell) {
+            if let Some(p) = built(square).plant(map(), seed(), &WOODS, cell) {
                 *kinds.entry(format!("{:?}", p.kind)).or_insert(0) += 1;
                 let [px, pz] = spot(&p);
                 if (px - x as f64).hypot(pz - z as f64) < 40.0 {
@@ -461,6 +470,425 @@ fn shots(file: &str, folder: &str) {
     }
 }
 
+/// Chances for the checks' places: the same each run.
+struct Dice(u64);
+
+impl Dice {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        self.0
+    }
+
+    fn under(&mut self, n: i64) -> i64 {
+        (self.next() % n as u64) as i64
+    }
+}
+
+/// The lists, ground and plants asked for so far. Spots here are metres, `[x, z]`.
+#[derive(Default)]
+struct Land {
+    lists: HashMap<Square, Box<List>>,
+    nodes: HashMap<[i64; 2], i64>,
+    plants: HashMap<[i64; 2], Option<Plant>>,
+    /// Whether the plants asked for are the first round's.
+    first: bool,
+}
+
+impl Land {
+    fn list(&mut self, square: Square) -> &List {
+        self.lists.entry(square).or_insert_with(|| built(square))
+    }
+
+    /// The ground's height, metres, on the facet the spot lies on.
+    fn ground(&mut self, [x, z]: [f64; 2]) -> f64 {
+        let (vx, vz) = (x * 2.0, z * 2.0);
+        let [nx, nz] = [vx, vz].map(|v| (v / 4.0).floor() as i64 * 4);
+        let (f, g) = (vx - nx as f64, vz - nz as f64);
+        let mut node = |dx: i64, dz: i64| {
+            let at = [nx + dx * 4, nz + dz * 4];
+            if let Some(&height) = self.nodes.get(&at) {
+                return height as f64 / 512.0;
+            }
+            let height = self.list(at.map(|c| c.div_euclid(SQUARE))).foot(map(), seed(), at[0], at[1]).ground;
+            self.nodes.insert(at, height);
+            height as f64 / 512.0
+        };
+        let (a, c) = (node(0, 0), node(1, 1));
+        let (b, first, second) = if f >= g { (node(1, 0), f, g) } else { (node(0, 1), g, f) };
+        a + ((b - a) * first + (c - b) * second) / 4.0
+    }
+
+    fn plant(&mut self, cell: [i64; 2]) -> Option<Plant> {
+        if let Some(&plant) = self.plants.get(&cell) {
+            return plant;
+        }
+        let square = cell.map(|c| c.div_euclid(CELLS));
+        let woods = if self.first { &FIRST_WOODS } else { &WOODS };
+        let plant = self.list(square).plant(map(), seed(), woods, cell);
+        self.plants.insert(cell, plant);
+        plant
+    }
+}
+
+/// A kind's full model as plants.bin holds it, and what the client reads from it.
+struct Model {
+    /// Its triangles in metres about its foot, and whether each is of a bough.
+    triangles: Vec<([[f64; 3]; 3], bool)>,
+    /// The lowest height of its boughs, and how far they and all of it go from its axis.
+    crown: f64,
+    boughs: f64,
+    reach: f64,
+}
+
+fn models(path: &str) -> Vec<Model> {
+    let bytes = std::fs::read(path).expect("plants.bin is read");
+    let floats: Vec<f32> = bytes.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+    let [vertices, bones, poses, placed] = [0, 1, 2, 3].map(|i| floats[i] as usize);
+    let figures = &floats[4 + vertices * 14 + bones * poses * 12..];
+    let mut out: Vec<Model> =
+        (0..PLANT_KINDS).map(|_| Model { triangles: Vec::new(), crown: f64::INFINITY, boughs: 0.0, reach: 0.0 }).collect();
+    for figure in figures.chunks_exact(9).take(placed) {
+        let [first, count, kind, form] = [figure[0], figure[1], figure[3], figure[4]].map(|n| n as usize);
+        if form != 0 {
+            continue;
+        }
+        let model = &mut out[kind];
+        for t in 0..count / 3 {
+            let mut points = [[0.0; 3]; 3];
+            let mut bough = false;
+            for (i, point) in points.iter_mut().enumerate() {
+                let v = &floats[4 + (first + t * 3 + i) * 14..][..14];
+                *point = [f64::from(v[0]), f64::from(v[1]), f64::from(v[2])];
+                let away = point[0].hypot(point[2]);
+                model.reach = model.reach.max(away);
+                if v[1] > 1.0 && (v[7] > v[6] || away > 0.5) {
+                    bough = true;
+                    model.crown = model.crown.min(point[1]);
+                    model.boughs = model.boughs.max(away);
+                }
+            }
+            model.triangles.push((points, bough));
+        }
+    }
+    out
+}
+
+const TREES: [PlantKind; 8] = [
+    PlantKind::PineLow,
+    PlantKind::PineMid,
+    PlantKind::PineTall,
+    PlantKind::Leaf,
+    PlantKind::Dead,
+    PlantKind::Crook,
+    PlantKind::Spire,
+    PlantKind::Snag,
+];
+
+/// The triangles of `plant` as the client draws it, in the world's metres; `lifted` raises its crown.
+fn drawn_triangles(land: &mut Land, model: &Model, plant: &Plant, lifted: bool) -> Vec<([[f64; 3]; 3], bool)> {
+    let foot = [plant.at[0] as f64 / 512.0, plant.height as f64 / 512.0, plant.at[1] as f64 / 512.0];
+    let turn = f64::from(plant.look >> 6) / 1024.0 * std::f64::consts::TAU;
+    let size = 1.0 - 0.12 * f64::from(plant.look & 63) / 63.0;
+    let (s, c) = turn.sin_cos();
+    let mut lift = 0.0;
+    if lifted && TREES.contains(&plant.kind) {
+        let square = plant.at.map(|at| at.div_euclid(256).div_euclid(SQUARE));
+        let far = (2.0 * model.boughs * 256.0) as i64;
+        let risen = rise(land.list(square), map(), seed(), plant.at, far) as f64 / 512.0;
+        lift = (risen + 2.2 - model.crown * size).max(0.0);
+    }
+    model
+        .triangles
+        .iter()
+        .map(|&(points, bough)| {
+            let points = points.map(|[x, y, z]| {
+                let raised = lift * ((y - 0.4) / (model.crown - 0.4)).clamp(0.0, 1.0);
+                [
+                    foot[0] + size * (c * x + s * z),
+                    foot[1] + size * y + if lift > 0.0 { raised } else { 0.0 },
+                    foot[2] + size * (c * z - s * x),
+                ]
+            });
+            (points, bough)
+        })
+        .collect()
+}
+
+/// Whether the segment from `from` to `to` passes through the triangle.
+fn pierces(from: [f64; 3], to: [f64; 3], [a, b, c]: [[f64; 3]; 3]) -> bool {
+    let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
+    let dot = |p: [f64; 3], q: [f64; 3]| p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+    let cross = |p: [f64; 3], q: [f64; 3]| {
+        [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]]
+    };
+    let (way, e1, e2) = (sub(to, from), sub(b, a), sub(c, a));
+    let p = cross(way, e2);
+    let whole = dot(e1, p);
+    if whole.abs() < 1e-12 {
+        return false;
+    }
+    let s = sub(from, a);
+    let u = dot(s, p) / whole;
+    let q = cross(s, e1);
+    let v = dot(way, q) / whole;
+    let t = dot(e2, q) / whole;
+    u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t > 0.0 && t < 1.0
+}
+
+/// Whether boughs alone hide a person of 1.8 m standing at `person` from an eye 1.6 m over `eye`, wholly and
+/// mostly, of 27 lines to them: what the ground, trunks and rocks stop is not the boughs'. `None` where a trunk or
+/// rock stands on either of them.
+fn hidden(land: &mut Land, models: &[Model], eye: [f64; 2], person: [f64; 2], lifted: bool) -> Option<[bool; 2]> {
+    let along = [person[0] - eye[0], person[1] - eye[1]];
+    let long = along[0].hypot(along[1]);
+    let side = [-along[1] / long, along[0] / long];
+    let from = [eye[0], land.ground(eye) + 1.6, eye[1]];
+    let low = [0, 1].map(|i| ((eye[i].min(person[i]) - 5.0) / 4.0).floor() as i64);
+    let high = [0, 1].map(|i| ((eye[i].max(person[i]) + 5.0) / 4.0).floor() as i64);
+    let mut near = Vec::new();
+    for cz in low[1]..=high[1] {
+        for cx in low[0]..=high[0] {
+            let Some(plant) = land.plant([cx, cz]) else { continue };
+            let model = &models[plant.kind as usize];
+            let at = [plant.at[0] as f64 / 512.0, plant.at[1] as f64 / 512.0];
+            // A tree's trunk is what stands in the way of a person, however large its cell's body.
+            let body = if plant.large && !plant.kind.is_tree() { 1.5 } else { 0.5 };
+            for end in [eye, person] {
+                if (at[0] - end[0]).hypot(at[1] - end[1]) < body + 0.3 {
+                    return None;
+                }
+            }
+            let (off, _) = off_segment(at, eye, person);
+            if off < model.reach + 0.3 {
+                near.extend(drawn_triangles(land, model, &plant, lifted));
+            }
+        }
+    }
+    let feet = land.ground(person);
+    // The lines the ground, trunks and rocks leave open, and those of them a bough stops.
+    let (mut open, mut only_boughs) = (0, 0);
+    for across in [-0.2, 0.0, 0.2] {
+        for step in 0..9 {
+            let height = 0.1 + 1.65 * f64::from(step) / 8.0;
+            let to = [person[0] + side[0] * across, feet + height, person[1] + side[1] * across];
+            let steps = (long / 0.25).ceil() as i64;
+            let ground = (2..steps - 1).any(|i| {
+                let t = i as f64 / steps as f64;
+                let spot = [from[0] + (to[0] - from[0]) * t, from[2] + (to[2] - from[2]) * t];
+                land.ground(spot) > from[1] + (to[1] - from[1]) * t
+            });
+            if ground || near.iter().any(|&(triangle, bough)| !bough && pierces(from, to, triangle)) {
+                continue;
+            }
+            open += 1;
+            only_boughs += u32::from(near.iter().any(|&(triangle, bough)| bough && pierces(from, to, triangle)));
+        }
+    }
+    // Wholly, or three quarters and more of a person at least half in the open without the boughs.
+    Some([open > 0 && only_boughs == open, open >= 14 && only_boughs * 4 >= open * 3])
+}
+
+/// How often boughs alone hide a person on the wooded hills' slopes, with the crowns as they are and lifted.
+fn boughs(path: &str) {
+    let models = models(path);
+    for kind in TREES {
+        let model = &models[kind as usize];
+        println!("{kind:?}: boughs from {:.2} m, to {:.2} m from the trunk", model.crown, model.boughs);
+    }
+    let squares = spread(Some(4), 40);
+    let each = 1500;
+    let mut land = Land::default();
+    let mut dice = Dice(0x9e37_79b9_7f4a_7c15);
+    for slope in [10.0f64, 18.0, 25.0] {
+        for far in [12.0f64, 25.0, 40.0] {
+            let mut places: Vec<([f64; 2], [f64; 2])> = Vec::new();
+            let mut tries = 0;
+            while places.len() < each && tries < 4_000_000 {
+                tries += 1;
+                let square = squares[dice.under(squares.len() as i64) as usize];
+                let voxel = [0, 1].map(|i| square[i] * SQUARE + 200 + dice.under(SQUARE - 400));
+                let low = voxel.map(|v| v as f64 / 2.0);
+                let in_wood = |v: [i64; 2]| {
+                    let (_, g) = map().grows(seed(), &WOODS.grow, v[0], v[1]);
+                    wood(seed(), v[0], v[1]) >= g.edge * 256 + 128 * 8 && country_at(v[0], v[1]) == 4
+                };
+                if !in_wood(voxel) {
+                    continue;
+                }
+                // Up the slope from the low end, as the ground round it falls.
+                let gradient = [
+                    land.ground([low[0] + 4.0, low[1]]) - land.ground([low[0] - 4.0, low[1]]),
+                    land.ground([low[0], low[1] + 4.0]) - land.ground([low[0], low[1] - 4.0]),
+                ];
+                let steep = gradient[0].hypot(gradient[1]);
+                if (steep / 8.0).atan().to_degrees() < slope - 4.0 {
+                    continue;
+                }
+                let high = [0, 1].map(|i| low[i] + gradient[i] / steep * far);
+                let rises = ((land.ground(high) - land.ground(low)) / far).atan().to_degrees();
+                if (rises - slope).abs() > 2.5 || !in_wood(high.map(|m| (m * 2.0) as i64)) {
+                    continue;
+                }
+                places.push((low, high));
+            }
+            for (name, up) in [("up", true), ("down", false)] {
+                let (mut n, mut before, mut after) = (0u32, [0u32; 2], [0u32; 2]);
+                for &(low, high) in &places {
+                    let (eye, person) = if up { (low, high) } else { (high, low) };
+                    let Some(was) = hidden(&mut land, &models, eye, person, false) else { continue };
+                    let is = hidden(&mut land, &models, eye, person, true).expect("the same ends");
+                    n += 1;
+                    for i in 0..2 {
+                        before[i] += u32::from(was[i]);
+                        after[i] += u32::from(is[i]);
+                    }
+                }
+                let share = |k: u32| 100.0 * f64::from(k) / f64::from(n.max(1));
+                println!(
+                    "slope {slope:2.0} deg, {far:2.0} m, looking {name:4}: {n:4} places, boughs alone hide wholly {} \
+                     ({:.1} %) then {} ({:.1} %), three quarters {} ({:.1} %) then {} ({:.1} %)",
+                    before[0],
+                    share(before[0]),
+                    after[0],
+                    share(after[0]),
+                    before[1],
+                    share(before[1]),
+                    after[1],
+                    share(after[1])
+                );
+            }
+        }
+    }
+}
+
+/// Spots of `country` where the ground's mean slope over 64 m is 11 to 13 degrees, one to a square.
+fn like(country: usize, most: usize) {
+    let mut land = Land::default();
+    let mut dice = Dice(0x2545_f491_4f6c_dd1d ^ country as u64);
+    let mut taken: Vec<Square> = Vec::new();
+    for square in spread(Some(country), 60) {
+        for _ in 0..60 {
+            let voxel = [0, 1].map(|i| square[i] * SQUARE + 200 + dice.under(SQUARE - 400));
+            let at = voxel.map(|v| v as f64 / 2.0);
+            let mut sum = 0.0;
+            for i in -4..=4 {
+                for j in -4..=4 {
+                    let p = [at[0] + f64::from(i) * 8.0, at[1] + f64::from(j) * 8.0];
+                    let dx = (land.ground([p[0] + 2.0, p[1]]) - land.ground([p[0] - 2.0, p[1]])) / 4.0;
+                    let dz = (land.ground([p[0], p[1] + 2.0]) - land.ground([p[0], p[1] - 2.0])) / 4.0;
+                    sum += dx.hypot(dz).atan().to_degrees();
+                }
+            }
+            let mean = sum / 81.0;
+            let same = [[-64, -64], [64, -64], [-64, 64], [64, 64]]
+                .into_iter()
+                .all(|[x, z]| country_at(voxel[0] + x, voxel[1] + z) == country);
+            if (11.0..=13.0).contains(&mean) && same {
+                println!("{} {} {} {}", NAMES[country], voxel[0], voxel[1], dice.under(360));
+                taken.push(square);
+                break;
+            }
+        }
+        if taken.len() == most {
+            break;
+        }
+    }
+}
+
+/// The plan of a square kilometre of hills from above, for the drawing of it: the trees under each of three
+/// numbers, the roads' treads and the places.
+fn plan(x: i64, z: i64) {
+    const WIDE: i64 = 2000;
+    let square = [x, z].map(|c| c.div_euclid(SQUARE));
+    let list = built(square);
+    let inside = |p: [f64; 2]| p[0] >= x as f64 && p[0] < (x + WIDE) as f64 && p[1] >= z as f64 && p[1] < (z + WIDE) as f64;
+    let mut third = WOODS;
+    third.grow[4].edge = 139;
+    let mut sparse = WOODS;
+    sparse.grow[4].thick = 110;
+    for (i, numbers) in [WOODS, third, sparse].iter().enumerate() {
+        for dz in 0..WIDE / CELL {
+            for dx in 0..WIDE / CELL {
+                let cell = [x.div_euclid(CELL) + dx, z.div_euclid(CELL) + dz];
+                let of = cell.map(|c| c.div_euclid(CELLS));
+                let held;
+                let list = if of == square {
+                    &list
+                } else {
+                    held = built(of);
+                    &held
+                };
+                if let Some(p) = list.plant(map(), seed(), numbers, cell)
+                    && p.kind.is_tree()
+                    && inside(spot(&p))
+                {
+                    let [px, pz] = spot(&p);
+                    println!("t {i} {:.1} {:.1}", px - x as f64, pz - z as f64);
+                }
+            }
+        }
+    }
+    for dz in -1..=1 {
+        for dx in -1..=1 {
+            let near = built([square[0] + dx, square[1] + dz]);
+            for route in near.routes() {
+                let half = map().roads[route.kind].half_width;
+                for pair in route.points.windows(2) {
+                    let [a, b] = [pair[0].0, pair[1].0].map(|p| [p[0] as f64 / 256.0 - x as f64, p[1] as f64 / 256.0 - z as f64]);
+                    println!("r {:.1} {:.1} {:.1} {:.1} {half} {}", a[0], a[1], b[0], b[1], u8::from(pair[0].2));
+                }
+            }
+            if let Some(place) = near.own_place() {
+                println!("p {} {} {}", place.at[0] - x, place.at[1] - z, place.level_radius);
+            }
+        }
+    }
+}
+
+/// Spots in the square of `x`, `z` in the open, from which the wood between 30 and 130 m ahead differs most
+/// between half and a third under wood.
+fn edges(x: i64, z: i64) {
+    let square = [x, z].map(|c| c.div_euclid(SQUARE));
+    let list = built(square);
+    let mut third = WOODS;
+    third.grow[4].edge = 139;
+    let trees = |numbers: &Woods| -> Vec<[f64; 2]> {
+        plants_of(&list, numbers, square).iter().filter(|(_, p)| p.kind.is_tree()).map(|(_, p)| spot(p)).collect()
+    };
+    let (half, less) = (trees(&WOODS), trees(&third));
+    let mut found = Vec::new();
+    for sz in (square[1] * SQUARE + 300..(square[1] + 1) * SQUARE - 300).step_by(48) {
+        for sx in (square[0] * SQUARE + 300..(square[0] + 1) * SQUARE - 300).step_by(48) {
+            if country_at(sx, sz) != 4 {
+                continue;
+            }
+            for heading in (0..360).step_by(30) {
+                let (s, c) = f64::from(heading).to_radians().sin_cos();
+                let count = |of: &[[f64; 2]], from: f64, to: f64| {
+                    of.iter()
+                        .filter(|p| {
+                            let d = [p[0] - sx as f64, p[1] - sz as f64];
+                            let ahead = d[0] * s + d[1] * c;
+                            let aside = (d[0] * c - d[1] * s).abs();
+                            ahead > from * 2.0 && ahead < to * 2.0 && aside < ahead * 0.7
+                        })
+                        .count() as i64
+                };
+                if count(&half, 0.0, 30.0) <= 2 {
+                    let (a, b) = (count(&half, 30.0, 110.0), count(&less, 30.0, 110.0));
+                    found.push((a - b, a, b, sx, sz, heading));
+                }
+            }
+        }
+    }
+    found.sort_by_key(|f| std::cmp::Reverse(f.0 * 100 / (f.1 + 10)));
+    for f in found.iter().take(12) {
+        println!("half {} third {} from {} {} heading {}", f.1, f.2, f.3, f.4, f.5);
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [content, what, rest @ ..] = args.as_slice() else { panic!("look_plants <content> check|woods|at ..") };
@@ -488,6 +916,26 @@ fn main() {
                 at(x, z);
             }
         }
-        other => panic!("check, woods or at, not {other}"),
+        "boughs" => boughs(&rest[0]),
+        // One pair of ends in metres, to hold the count against a picture of them.
+        "see" => {
+            let models = models(&rest[0]);
+            let n: Vec<f64> = rest[1..].iter().map(|n| n.parse().expect("metres")).collect();
+            for first in [true, false] {
+                let mut land = Land { first, ..Land::default() };
+                for lifted in [false, true] {
+                    let hidden = hidden(&mut land, &models, [n[0], n[1]], [n[2], n[3]], lifted);
+                    println!("first round's plants {first}, lifted {lifted}: boughs alone hide {hidden:?}");
+                }
+            }
+        }
+        "like" => {
+            for country in [0, 3, 4] {
+                like(country, rest.first().map_or(8, |n| n.parse().expect("a number")));
+            }
+        }
+        "plan" => plan(rest[0].parse().expect("a voxel"), rest[1].parse().expect("a voxel")),
+        "edges" => edges(rest[0].parse().expect("a voxel"), rest[1].parse().expect("a voxel")),
+        other => panic!("check, woods, boughs, like, plan, edges or at, not {other}"),
     }
 }

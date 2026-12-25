@@ -4,7 +4,11 @@
    MORK_LOOK_PLANTS (look/plants.mjs writes them). MORK_LOOK_WOOD=study-pines draws the study's own pines.
    MORK_LOOK_FEET prints, with each build of the ground, how far the feet are from the drawn ground. */
 
-enum { PLANT_KINDS = 9, PLANT_FORMS = 4, PLANT_PINES = 3 };
+enum { PLANT_KINDS = 16, PLANT_FORMS = 4, PLANT_PINES = 3 };
+/* On a slope a tree's crown is lifted until its lowest boughs stand this high over the ground uphill of it, its
+   trunk drawn out from LIFT_FROM up. Metres. */
+constexpr float CROWN_CLEAR = 2.2f;
+constexpr float LIFT_FROM = 0.4f;
 enum { PLANT_FULL, PLANT_FAR, PLANT_STUDY, PLANT_STUDY_FAR };
 /* The columns kept, by their place modulo this: more than the view is wide. */
 constexpr int PLANT_SIDE = 64;
@@ -24,13 +28,17 @@ typedef struct PlantColumn {
 typedef struct PlantAt {
     float place[4];
     float size;
+    /* How far the crown is raised, metres, and the mesh's height from which all of it is. */
+    float lift, crown;
 } PlantAt;
 
 static struct {
     bool on, study_pines, feet, stale;
     sg_pipeline pipeline;
     sg_buffer vertices, instances;
-    struct { int first, count; } meshes[PLANT_KINDS][PLANT_FORMS];
+    struct { int first, count; float crown; } meshes[PLANT_KINDS][PLANT_FORMS];
+    /* How far each kind's boughs go from its trunk, voxels, or 0 for a kind that lifts none. */
+    float reach[PLANT_KINDS];
     struct { int first, count; } drawn[PLANT_KINDS][PLANT_FORMS];
     PlantColumn *columns;
     PlantAt *kept, *sorted;
@@ -47,7 +55,7 @@ static const char *const PLANT_VS =
     "layout(location = 1) in vec3 normal;\n"
     "layout(location = 2) in vec4 colour;\n"
     "layout(location = 3) in vec4 place;\n"
-    "layout(location = 4) in float size;\n"
+    "layout(location = 4) in vec3 size_lift;\n"
     "SPAN out vec3 v_seen;\n"
     "SPAN out vec3 v_normal;\n"
     "SPAN out vec4 v_colour;\n"
@@ -57,7 +65,8 @@ static const char *const PLANT_VS =
     "void main() {\n"
     "  float c = cos(place.w), s = sin(place.w);\n"
     "  mat3 yaw = mat3(c, 0.0, -s, 0.0, 1.0, 0.0, s, 0.0, c);\n"
-    "  v_seen = yaw * (position * size) + place.xyz;\n"
+    "  v_seen = yaw * (position * size_lift.x) + place.xyz;\n"
+    "  if (size_lift.y > 0.0) v_seen.y += size_lift.y * clamp((position.y - 0.4) / (size_lift.z - 0.4), 0.0, 1.0);\n"
     "  v_middle = v_seen;\n"
     "  v_normal = yaw * normal;\n"
     "  v_colour = colour;\n"
@@ -86,7 +95,7 @@ static bool plants_pipeline(bool facets)
             [1] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "normal" },
             [2] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "colour" },
             [3] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "place" },
-            [4] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "size" },
+            [4] = { .base_type = SG_SHADERATTRBASETYPE_FLOAT, .glsl_name = "size_lift" },
         },
         .uniform_blocks = {
             [0] = { .stage = SG_SHADERSTAGE_VERTEX, .size = 16 * sizeof(float),
@@ -116,7 +125,7 @@ static bool plants_pipeline(bool facets)
                 [1] = { .offset = offsetof(FigureVertex, normal), .format = SG_VERTEXFORMAT_FLOAT3 },
                 [2] = { .offset = offsetof(FigureVertex, colour), .format = SG_VERTEXFORMAT_FLOAT4 },
                 [3] = { .buffer_index = 1, .offset = offsetof(PlantAt, place), .format = SG_VERTEXFORMAT_FLOAT4 },
-                [4] = { .buffer_index = 1, .offset = offsetof(PlantAt, size), .format = SG_VERTEXFORMAT_FLOAT },
+                [4] = { .buffer_index = 1, .offset = offsetof(PlantAt, size), .format = SG_VERTEXFORMAT_FLOAT3 },
             },
         },
         .sample_count = look_samples(),
@@ -127,6 +136,23 @@ static bool plants_pipeline(bool facets)
         .label = "look plant pipeline",
     });
     return sg_query_pipeline_state(plants.pipeline) == SG_RESOURCESTATE_VALID;
+}
+
+/* The lowest height of a mesh's boughs, and into `reach` how far they go from its axis, metres. Boughs are what
+   is over a metre up and green, or farther out than a small body. */
+static float plant_boughs(const FigureVertex *mesh, int first, int count, float *reach)
+{
+    float lowest = INFINITY;
+    *reach = 0;
+    for (int i = first; i < first + count; i++) {
+        const FigureVertex *v = &mesh[i];
+        float out = hypotf(v->position[0], v->position[2]);
+        if (v->position[1] > 1 && (v->colour[1] > v->colour[0] || out > 0.5f)) {
+            lowest = fminf(lowest, v->position[1]);
+            *reach = fmaxf(*reach, out);
+        }
+    }
+    return lowest;
 }
 
 static bool plants_load(const char *path)
@@ -172,6 +198,21 @@ static bool plants_load(const char *path)
         });
         const char *wood = getenv("MORK_LOOK_WOOD");
         plants.study_pines = wood != nullptr && strcmp(wood, "study-pines") == 0;
+        bool first_round = wood != nullptr && strcmp(wood, "first") == 0;
+        for (int kind = 0; kind < PLANT_KINDS; kind++) {
+            for (int form = 0; form < PLANT_FORMS; form++) {
+                float reach = 0;
+                plants.meshes[kind][form].crown =
+                    plant_boughs(mesh, plants.meshes[kind][form].first, plants.meshes[kind][form].count, &reach);
+                /* The kinds from PineLow to Dead and from Crook to Snag are the trees. */
+                bool tree = kind < 5 || (kind >= 9 && kind < 12);
+                bool lifts = tree && form == PLANT_FULL && isfinite(plants.meshes[kind][form].crown)
+                          && !first_round && !(plants.study_pines && kind < PLANT_PINES);
+                if (lifts) {
+                    plants.reach[kind] = 2 * reach;
+                }
+            }
+        }
         plants.feet = getenv("MORK_LOOK_FEET") != nullptr;
         plants.on = true;
     } else {
@@ -188,7 +229,7 @@ static PlantColumn *plant_column(int x, int z)
     PlantColumn *column = &plants.columns[(z & (PLANT_SIDE - 1)) * PLANT_SIDE + (x & (PLANT_SIDE - 1))];
     if (!column->filled || column->x != x || column->z != z) {
         *column = (PlantColumn){ .x = x, .z = z, .filled = true };
-        column->count = mork_look_plants(x, z, column->plants);
+        column->count = mork_look_plants(x, z, plants.reach, column->plants);
     }
     return column;
 }
@@ -232,7 +273,13 @@ static void plants_take(const Camera *camera)
                 }
                 float turn = (float)(plant->look >> 6) / 1024 * 6.2831853f;
                 float size = 1 - 0.12f * (float)(plant->look & 63) / 63;
-                plants.kept[count] = (PlantAt){ { from[0], from[1], from[2], turn }, size };
+                /* One height for both forms, from the full one's boughs, so that the switch does not jump. */
+                float lift = plants.reach[plant->kind] > 0
+                    ? fmaxf(plant->rise / 2 + CROWN_CLEAR - plants.meshes[plant->kind][PLANT_FULL].crown * size, 0)
+                    : 0;
+                float crown = plants.meshes[plant->kind][form].crown;
+                plants.kept[count] = (PlantAt){ { from[0], from[1], from[2], turn }, size, lift,
+                                                lift > 0 ? fmaxf(crown, LIFT_FROM + 1) : 0 };
                 plants.of[count] = (uint8_t)(plant->kind * PLANT_FORMS + form);
                 of_each[plants.of[count]]++;
                 count++;

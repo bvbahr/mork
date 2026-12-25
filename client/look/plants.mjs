@@ -6,9 +6,13 @@
 // The kinds are the core's (`PlantKind`), the forms full, far and, for the pines, the study's own trunks in both.
 import { STATIC, add, block, carve, cross, facet, finish, hull, linear, loft, random, scale, seed, stuff, unit, sub, vertices } from './modelling.mjs';
 
-const KINDS = ['pine low', 'pine mid', 'pine tall', 'leaf', 'dead', 'rock low', 'rock mid', 'rock high', 'boulder'];
+const KINDS = [
+  'pine low', 'pine mid', 'pine tall', 'leaf', 'dead', 'rock low', 'rock mid', 'rock high', 'boulder',
+  'crooked pine', 'thin pine', 'snag', 'stone low', 'stone high', 'block', 'tor',
+];
 /** The radius of each kind's body, metres: what its trunk, or all of a rock, stays within. */
-const BODY = [0.5, 0.5, 1.5, 0.5, 0.5, 0.5, 0.5, 1.5, 1.5];
+const BODY = [0.5, 0.5, 1.5, 0.5, 0.5, 0.5, 0.5, 1.5, 1.5, 0.5, 0.5, 0.5, 0.5, 0.5, 1.5, 1.5];
+const isTree = (kind) => kind < 5 || (kind >= 9 && kind < 12);
 const FULL = 0, FAR = 1, STUDY = 2, STUDY_FAR = 3;
 
 /** The floats of `mesh`'s vertices, 14 each. */
@@ -35,6 +39,23 @@ function fit(mesh, radius) {
   // Its underside reaches deep, out of sight on level ground, so that on a slope its downhill side does not float.
   const under = -Math.min(...verticesOf(mesh).map((at) => vertices[at + 1]));
   for (const at of verticesOf(mesh)) if (vertices[at + 1] < 0) vertices[at + 1] *= Math.max(1, radius * 0.7 / under);
+  return mesh;
+}
+/** Makes a rock stand `height` over the ground, and lie within `radius` of its middle, both ways stretched. */
+function stretch(mesh, radius, height) {
+  const { low, high } = bounds(mesh), middle = [(low[0] + high[0]) / 2, (low[2] + high[2]) / 2];
+  const reach = Math.max(...verticesOf(mesh).map((at) => Math.hypot(vertices[at] - middle[0], vertices[at + 2] - middle[1])));
+  const k = radius / reach, up = height / high[1], down = radius * 0.7 / -low[1];
+  for (const at of verticesOf(mesh)) {
+    vertices[at] = (vertices[at] - middle[0]) * k;
+    vertices[at + 1] *= vertices[at + 1] < 0 ? down : up;
+    vertices[at + 2] = (vertices[at + 2] - middle[1]) * k;
+  }
+  return mesh;
+}
+/** Lightens `mesh`, so that a stone is told from the ground it lies on. */
+function pale(mesh, by) {
+  for (const at of verticesOf(mesh)) for (let k = 6; k < 9; k++) vertices[at + k] *= by;
   return mesh;
 }
 /** The farthest `mesh` reaches from its axis between the heights `from` and `to`. */
@@ -149,6 +170,56 @@ function leaf(tall) {
   return finish({ height: -tall, reach: tall * 0.15, dark: 0.55, floor: false });
 }
 
+/** A trunk of rings `[height, aside along x, wide]`, which may bend. */
+const bent = (colour, path, sides = 5) => loft(path.map(([y, x, wide]) => ring(y, wide, sides, 0.3, [x, 0])), STATIC, colour);
+/** A tier of a mountain pine: an uneven skirt about the trunk at `x`, its tips `droop` under `low`. */
+function skirt(x, low, high, wide, droop, turn) {
+  const green = stuff(0x4a5138, { shift: 0.18, dirt: 0x5e5740, soiled: () => 0.25 }), under = stuff(0x2b3024, { shift: 0.1 });
+  const rim = Array.from({ length: 7 }, (_, k) => {
+    const angle = turn + k / 7 * 2 * Math.PI, out = wide * (k % 2 ? 0.45 : 0.75 + 0.45 * random());
+    return [x + Math.cos(angle) * out, low - droop * random(), Math.sin(angle) * out];
+  });
+  const top = [x, high, 0], heart = [x, low + 0.1, 0];
+  rim.forEach((p, k) => {
+    const next = rim[(k + 1) % rim.length];
+    facet([next, p, top].reverse(), STATIC, green({ at: p }));
+    facet([p, next, heart].reverse(), STATIC, under({ at: p }));
+  });
+}
+/** A low pine bent by the wind, with a few ragged tiers high on its trunk. */
+function crooked() {
+  seed('crooked');
+  bent(stuff(0x574a3e, { shift: 0.2 }), [[-0.3, 0, 0.2], [0.3, 0, 0.13], [1.4, 0.2, 0.11], [2.5, -0.06, 0.09], [3.5, 0.32, 0.06], [4.5, 0.12, 0.02]]);
+  skirt(0.0, 2.75, 3.5, 1.25, 0.2, 0.4);
+  skirt(0.28, 3.45, 4.1, 0.95, 0.15, 2.1);
+  skirt(0.18, 4.05, 4.8, 0.6, 0.1, 4.0);
+  return finish({ height: -4.8, reach: 1.2, floor: false });
+}
+/** A thin pine, a spire of small tiers. */
+function thin() {
+  seed('thin');
+  bent(stuff(0x51453a, { shift: 0.2 }), [[-0.3, 0, 0.18], [0.3, 0, 0.11], [3.0, 0.03, 0.08], [6.2, 0, 0.02]]);
+  for (let i = 0; i < 6; i++) skirt(0, 2.6 + i * 0.64, 3.45 + i * 0.66, 0.72 - i * 0.085, 0.12, i * 2.4);
+  return finish({ height: -6.8, reach: 0.8, floor: false });
+}
+/** The limbs of the low dead tree, each from and to and how thick. */
+const SNAG_LIMBS = [[[0.12, 2.5, 0], [1.0, 3.3, 0.2], 0.09], [[-0.02, 2.9, 0], [-0.8, 3.9, 0.3], 0.08], [[0.2, 3.4, 0], [0.6, 4.1, -0.6], 0.06]];
+const limb = (colour, from, to, wide) => {
+  const way = unit(sub(to, from)), u = unit(cross(way, [0.1, 1, 0.3])), v = cross(way, u);
+  const at = (p, w) => [0, 1, 2].map((k) => add(p, add(scale(u, w * Math.cos(k * 2.1)), scale(v, w * Math.sin(k * 2.1)))));
+  loft([at(from, wide), at(to, wide * 0.3)], STATIC, () => colour, { ends: [false, 0] });
+};
+/** A low dead tree, broken off and leaning. */
+function snag() {
+  seed('snag');
+  const bark = stuff(0x6e665a, { shift: 0.2, dirt: 0x453c32, soiled: () => 0.3 });
+  bent(bark, [[-0.3, 0, 0.3], [0.3, 0, 0.18], [1.5, 0.22, 0.15], [2.7, 0.05, 0.12], [3.9, 0.28, 0.08], [4.4, 0.24, 0.05]]);
+  for (const [from, to, wide] of SNAG_LIMBS) limb(bark({ at: from }), from, to, wide);
+  return finish({ height: -4.4, reach: 0.5, floor: false });
+}
+/** A rock of one chipped block of the look study's: its sides, to be stretched to what it has to be. */
+const stoneBlock = (rockFacet, name, planes) => rockFacet(name, 1, [{ planes, turn: [0, 0, 0], chips: 4 }]);
+
 export function plants(_, figures) {
   const { kit: { pineFacet, deadFacet, rockFacet }, models } = figures();
   const stone = (name) => models[name];
@@ -197,10 +268,35 @@ export function plants(_, figures) {
     put(kind, FULL, fit(mesh, BODY[kind]));
     put(kind, FAR, farRock(mesh, BODY[kind]));
   });
+  // The second round's trees of the mountains.
+  [crooked(), thin()].forEach((mesh, i) => {
+    put(9 + i, FULL, mesh);
+    put(9 + i, FAR, farTree(mesh, 2.55));
+  });
+  const low = snag();
+  put(11, FULL, low);
+  {
+    const bark = colourOf(low, any);
+    trunk(bark, 4.4, 0.18);
+    for (const [from, to, wide] of SNAG_LIMBS.slice(0, 2)) limb(bark, from, to, wide * 1.4);
+    put(11, FAR, finish({ height: -4.4, reach: 0.5, floor: false }));
+  }
+  // Its stones: small ones that stand over the grass tufts, great blocks and a tor.
+  const sides = (h, a, b, c, d) => [[[0.25, 1, 0.1], h], [[1, 0.15, 0.1], a], [[-1, 0.2, 0], b], [[0.1, 0.12, 1], c], [[0, 0.15, -1], d], [[0.75, 0.4, 0.75], a * 1.2], [[-0.7, 0.5, -0.7], b * 1.2]];
+  [
+    [12, 0.55, 0.7, sides(0.62, 0.52, 0.55, 0.46, 0.5)],
+    [13, 0.55, 1.0, sides(0.9, 0.4, 0.45, 0.42, 0.38)],
+    [14, 1.5, 2.5, sides(0.7, 0.52, 0.5, 0.48, 0.5)],
+    [15, 1.5, 3.5, sides(1.2, 0.45, 0.5, 0.42, 0.4)],
+  ].forEach(([kind, radius, height, planes]) => {
+    const mesh = pale(stretch(stoneBlock(rockFacet, KINDS[kind], planes), radius, height), 1.35);
+    put(kind, FULL, mesh);
+    put(kind, FAR, farRock(mesh, radius));
+  });
   // What the design asks of a model, held here.
   for (const { kind, form, mesh } of meshes) {
     const { low, high } = bounds(mesh);
-    const tree = kind < 5;
+    const tree = isTree(kind);
     const within = BODY[kind] === 1.5 && !tree ? 1.5 : 0.5;
     const reach = tree ? reachIn(mesh, 0.6, 2.4) : reachIn(mesh, low[1], high[1]);
     const bare = form === FULL || form === FAR;
