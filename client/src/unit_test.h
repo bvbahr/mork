@@ -54,6 +54,8 @@ void gpu_errors_checks(void);
 /* A rejoin refused, out of time or declined, and what ends a visit's wait for its view, over a made-up core
    (visit_test.c). */
 void visit_checks(void);
+/* The cracks' lines: kept stage to stage, across every face, meeting at a block's edges (crack_pattern_test.c). */
+void crack_pattern_checks(void);
 /* The bytes the made-up ledger of visit_test.c has frozen, less those it has been told are freed. */
 uint64_t unit_test_frozen_bytes(void);
 

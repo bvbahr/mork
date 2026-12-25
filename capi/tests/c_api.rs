@@ -15,11 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
+use mork_capi::cracks::{MORK_CRACKS_SHOWN, MorkCrack};
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
 use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, MorkViewBound};
 use mork_capi::profile::{MorkProfileCause, PROFILES};
 use mork_capi::settings::{
-    MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
+    MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_CRACK_STAGES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText,
+    MorkUiSettings,
 };
 #[cfg(feature = "test-inputs")]
 use mork_capi::state::CoreApi;
@@ -39,9 +41,10 @@ use mork_capi::{
     mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_keep_view_settings,
     mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
     mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_shutdown, mork_core_timing_line,
-    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_view_settings_fault,
-    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_show_cracks, mork_core_shutdown,
+    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_view_settings_fault, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved,
+    mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -1468,6 +1471,29 @@ fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
     pump_until(core, "the block to come back", |view| view.session == MorkSessionState::Absent);
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
+/// A list of cracks past the most shown, or with a stage that is none, is refused before the world is
+/// asked for: a list within both bounds gets `BadState` here, where none is held.
+#[test]
+fn cracks_past_the_most_shown_or_of_no_stage_are_refused() {
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let crack = |stage| MorkCrack { voxel: [0; 3], stage };
+    let show = |cracks: &[MorkCrack]| {
+        let count = u32::try_from(cracks.len()).expect("a short list");
+        // SAFETY: the handle is live, and `cracks` holds `count`.
+        unsafe { mork_core_show_cracks(core, cracks.as_ptr(), count) }
+    };
+    let last = u8::try_from(MORK_CRACK_STAGES).expect("a stage is a byte");
+    assert_eq!(show(&[crack(1), crack(last)]), MorkResult::BadState, "no session");
+    assert_eq!(show(&[crack(1), crack(0)]), MorkResult::BadArgument, "no stage 0");
+    assert_eq!(show(&[crack(last + 1)]), MorkResult::BadArgument, "a stage past the last");
+    assert_eq!(show(&[crack(1); MORK_CRACKS_SHOWN]), MorkResult::BadState, "the most shown");
+    assert_eq!(show(&[crack(1); MORK_CRACKS_SHOWN + 1]), MorkResult::BadArgument, "one more");
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 

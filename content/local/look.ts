@@ -31,6 +31,15 @@ export default {
       side: { colour: [0, 0, 0], opacity_percent: 10 },
     },
   },
+  // The cracks of a damaged block, over every block alike, by stage.
+  cracks: {
+    colour: [8, 6, 5],
+    stages: [
+      { opacity_percent: 80, width_mm: 14, density_percent: 8 },
+      { opacity_percent: 88, width_mm: 20, density_percent: 45 },
+      { opacity_percent: 95, width_mm: 30, density_percent: 100 },
+    ],
+  },
   window_colours: {
     text: opaque([255, 255, 255]),
     border: edge,

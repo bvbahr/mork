@@ -91,6 +91,12 @@ pub enum RunGates {
     Framed,
     /// `Framed`, and in every frame of the window a beam lit a share of the framing's nearest band.
     Lit,
+    /// In no frame the client drew a cracked run.
+    Uncracked,
+    /// In every frame the client drew cracked runs of at least `chunks` chunks, with all the cracks it holds.
+    Cracked {
+        chunks: u64,
+    },
 }
 
 /// The words a run takes after its name.
@@ -323,6 +329,69 @@ pub const COARSE_LOOK_48: FrameRun =
 pub const COARSE_LOOK_32: FrameRun =
     FrameRun { set: "coarse-look-32", length: Length::Ticks(1200), seats: &[IDLE], ..BASE };
 
+// The look of the cracks (content/sets/cracks-look.ts), for the owner to judge: the client gives its own
+// table the cracks, blocks by voxel and stage, three rows of the building's brick, glass and concrete, one
+// each of dirt and of rising ground, and a ladder with the wall behind it. The seat holds the glowstick,
+// which the night run's content makes the lamp they are seen by.
+const CRACKS_SHOWN_AT: &[&str] = &[
+    "--cracks",
+    "-71,12,-83,1;-71,12,-81,2;-71,12,-79,3;-71,14,-83,1;-71,14,-79,2;-71,14,-75,3;\
+     -71,18,-83,1;-71,18,-81,2;-71,18,-79,3;\
+     -78,-8,-66,1;-78,-8,-64,2;-78,-8,-62,3;-69,-5,-74,1;-67,-3,-74,2;-65,-2,-74,3;\
+     -73,12,-74,1;-72,14,-74,2;-73,16,-74,3;-72,12,-73,1;-73,14,-73,2;-72,16,-73,3",
+];
+/// By night the building's cracks are a storey (8 voxels) higher, within the roof's lamp.
+const CRACKS_SHOWN_AT_NIGHT: &[&str] = &[
+    "--cracks",
+    "-71,20,-83,1;-71,20,-81,2;-71,20,-79,3;-71,22,-83,1;-71,22,-79,2;-71,22,-75,3;\
+     -71,26,-83,1;-71,26,-81,2;-71,26,-79,3;\
+     -78,-8,-66,1;-78,-8,-64,2;-78,-8,-62,3;-69,-5,-74,1;-67,-3,-74,2;-65,-2,-74,3;\
+     -73,20,-74,1;-72,22,-74,2;-73,24,-74,3;-72,20,-73,1;-73,22,-73,2;-72,24,-73,3",
+];
+const GLOWSTICK: &[&str] = &["--hand", "0"];
+pub const CRACKS_LOOK: FrameRun = FrameRun {
+    set: "cracks-look",
+    length: Length::Ticks(1200),
+    seats: &[GLOWSTICK],
+    client_args: CRACKS_SHOWN_AT,
+    ..BASE
+};
+pub const CRACKS_LOOK_NIGHT: FrameRun =
+    FrameRun { set: "cracks-look-night", client_args: CRACKS_SHOWN_AT_NIGHT, ..CRACKS_LOOK };
+
+/// 64 cracks on the wall that fills cracks-wall.content.ts's view, every other block of it, each at the last stage,
+/// whose pattern is the dearest to draw.
+const CRACKS_WALL_AT: &[&str] = &[
+    "--cracks",
+    "-71,14,-88,3;-71,14,-86,3;-71,14,-84,3;-71,14,-82,3;-71,14,-80,3;-71,14,-78,3;-71,14,-76,3;\
+     -71,14,-74,3;-71,15,-87,3;-71,15,-85,3;-71,15,-83,3;-71,15,-81,3;-71,15,-79,3;-71,15,-77,3;\
+     -71,15,-75,3;-71,15,-73,3;-71,16,-88,3;-71,16,-86,3;-71,16,-84,3;-71,16,-82,3;-71,16,-80,3;\
+     -71,16,-78,3;-71,16,-76,3;-71,16,-74,3;-71,17,-87,3;-71,17,-85,3;-71,17,-83,3;-71,17,-81,3;\
+     -71,17,-79,3;-71,17,-77,3;-71,17,-75,3;-71,17,-73,3;-71,18,-88,3;-71,18,-86,3;-71,18,-84,3;\
+     -71,18,-82,3;-71,18,-80,3;-71,18,-78,3;-71,18,-76,3;-71,18,-74,3;-71,19,-87,3;-71,19,-85,3;\
+     -71,19,-83,3;-71,19,-81,3;-71,19,-79,3;-71,19,-77,3;-71,19,-75,3;-71,19,-73,3;-71,20,-88,3;\
+     -71,20,-86,3;-71,20,-84,3;-71,20,-82,3;-71,20,-80,3;-71,20,-78,3;-71,20,-76,3;-71,20,-74,3;\
+     -71,21,-87,3;-71,21,-85,3;-71,21,-83,3;-71,21,-81,3;-71,21,-79,3;-71,21,-77,3;-71,21,-75,3;\
+     -71,21,-73,3",
+];
+
+/// 64 cracks, each in a chunk of its own at its top voxel (local height 15) with air over it, so that the chunk above
+/// has a grid too: ground of the base world (terrain seed 1618033988749) under cracks-scattered.content.ts's view.
+const CRACKS_SCATTERED_AT: &[&str] = &[
+    "--cracks",
+    "-122,15,-123,3;-123,15,-104,3;-136,15,-104,3;-137,15,-119,3;-102,15,-118,3;-110,15,-104,3;\
+     -118,15,-94,3;-119,15,-133,3;-137,31,-91,3;-138,15,-135,3;-152,31,-104,3;-154,15,-120,3;\
+     -106,31,-94,3;-109,15,-137,3;-151,31,-89,3;-156,-1,-138,3;-114,31,-69,3;-119,-1,-152,3;\
+     -140,-1,-147,3;-167,-1,-121,3;-170,15,-106,3;-83,15,-102,3;-86,-33,-122,3;-102,15,-68,3;\
+     -104,-1,-153,3;-152,31,-156,3;-153,-17,-72,3;-162,-1,-136,3;-175,15,-86,3;-84,15,-89,3;\
+     -85,-17,-136,3;-120,31,-58,3;-129,-1,-171,3;-136,15,-53,3;-167,-1,-72,3;-169,15,-150,3;\
+     -184,15,-119,3;-189,15,-105,3;-76,-1,-103,3;-78,-33,-123,3;-82,-17,-153,3;-101,-1,-56,3;\
+     -103,-1,-167,3;-152,-17,-59,3;-153,31,-162,3;-183,15,-85,3;-184,15,-136,3;-72,-17,-136,3;\
+     -72,-17,-89,3;-164,-1,-56,3;-174,-1,-171,3;-183,15,-148,3;-184,31,-74,3;-70,-1,-78,3;\
+     -80,-17,-152,3;-81,-17,-166,3;-87,-17,-51,3;-119,-17,-186,3;-138,-17,-189,3;-201,15,-104,3;\
+     -201,15,-120,3;-56,-33,-120,3;-58,-33,-104,3;-104,-1,-43,3",
+];
+
 /// The visit of the standing frame: enough frames at any refresh rate for the 99th percentile to
 /// rest on more than a handful.
 pub const STANDING_TICKS: u64 = 600;
@@ -476,7 +545,8 @@ const LINK_IMPAIRED: &[&str] = &["--link-latency-ms", "50", "--link-loss-permill
 /// The standing frame, `frame [ticks [content set]]`: one long visit in the windowed client, drawing
 /// what the client draws today, on the display's refresh. Another set, such as figures-shown and
 /// figures-off, is the same run on other content.
-pub const FRAME: FrameRun = FrameRun { set: "base", length: STANDING, arguments: Arguments::TicksSet, ..BASE };
+pub const FRAME: FrameRun =
+    FrameRun { set: "base", length: STANDING, gates: RunGates::Uncracked, arguments: Arguments::TicksSet, ..BASE };
 
 /// The standing frame while the player builds, `dig [ticks]`: its client plays its player's part and
 /// breaks and places blocks as fast as a player clicks (some eight builds a second), so that the
@@ -623,6 +693,26 @@ pub const FRAME_BEAM_GLOW: FrameRun = FrameRun { client_args: BUILDER_WIELDING_G
 pub const FRAME_BEAM_NEAR: FrameRun = FrameRun { set: "frame-eyes-near", ..FRAME_BEAM };
 pub const FRAME_BEAM_GLOW_NEAR: FrameRun = FrameRun { set: "frame-eyes-near", ..FRAME_BEAM_GLOW };
 pub const FRAME_BEAMS: FrameRun = FrameRun { seats: BEAMS_SEATS, ..FRAME_BEAM };
+/// Cracks on one wall filling the picture at the measured view (`content/sets/cracks-wall.content.ts`), the client
+/// filling its own table. It fails unless every frame drew cracked runs with all 64 cracks in the grids.
+pub const FRAME_CRACKS_WALL: FrameRun = FrameRun {
+    set: "cracks-wall",
+    length: Length::Window,
+    sync: Sync::Unsynced,
+    client_args: CRACKS_WALL_AT,
+    gates: RunGates::Cracked { chunks: 1 },
+    ..BASE
+};
+/// `FRAME_CRACKS_WALL`'s wall with no crack: what the cracks' cost is measured against.
+pub const FRAME_WALL: FrameRun = FrameRun { client_args: &[], gates: RunGates::Uncracked, ..FRAME_CRACKS_WALL };
+/// `FRAME_CRACKS_WALL` with each crack in a chunk of its own (`content/sets/cracks-scattered.content.ts`): every frame
+/// must draw cracked runs of at least 64 chunks.
+pub const FRAME_CRACKS_SCATTERED: FrameRun = FrameRun {
+    set: "cracks-scattered",
+    client_args: CRACKS_SCATTERED_AT,
+    gates: RunGates::Cracked { chunks: 64 },
+    ..FRAME_CRACKS_WALL
+};
 pub const FRAME_BEAMS_COARSE: FrameRun = FrameRun { set: "frame-eyes-coarse", ..FRAME_BEAMS };
 
 /// Content-derived hang guards for a frame run.
@@ -946,6 +1036,8 @@ fn run_gates(def: &FrameRun, visit: &Visit, layout: &Layout, client_log: &Path, 
         }
         RunGates::Build => frame_gates::build(&report),
         RunGates::BuildsAsked => frame_gates::builds_asked(&report, out),
+        RunGates::Uncracked => frame_gates::uncracked(&report),
+        RunGates::Cracked { chunks } => frame_gates::cracked(&report, chunks),
         RunGates::Drawn(expected) => frame_gates::drawn(&report, expected),
         RunGates::Framed | RunGates::Lit => {
             let client = read_client(&layout.content_dir(&visit.set)?)?;
@@ -1089,9 +1181,11 @@ mod tests {
         }
     }
 
-    /// The runs that are evidence of the doll: no light check, so no `Check`, and each its own set.
-    fn evidence_runs() -> [ExpectedRun; 3] {
+    /// The runs that are evidence to be looked at: no light check, so no `Check`, and each its own set.
+    fn evidence_runs() -> [ExpectedRun; 5] {
         [
+            row("cracks-look", "cracks-look", 1200, &[GLOWSTICK], CRACKS_SHOWN_AT, None),
+            row("cracks-look-night", "cracks-look-night", 1200, &[GLOWSTICK], CRACKS_SHOWN_AT_NIGHT, None),
             row("pitch", "pitch", 300, &[&["--pitch", "0.2"], &["--pitch", "0"], &["--pitch", "-0.2"]], &[], None),
             row(
                 "walkers",
@@ -1456,6 +1550,13 @@ mod tests {
             ..Spelled::standing(set)
         };
         let eyes = |set| Spelled { shots: Shots::Eyes, ..players(set) };
+        let cracks = |set, args: &[&str], chunks| Spelled {
+            length: Length::Window,
+            sync: Sync::Unsynced,
+            client_args: args.join(" "),
+            gates: RunGates::Cracked { chunks },
+            ..Spelled::standing(set)
+        };
         let builder = "--place-every 21 --break-every 30";
         let beam = |set, hand: &str| Spelled {
             client_args: format!("--hand {hand} {builder}"),
@@ -1464,7 +1565,13 @@ mod tests {
         };
         let beams = |set| Spelled { seats: shell_seats(|_, seat| format!("{seat} --hand 1")), ..beam(set, "1") };
         let expected = [
-            ("frame", Spelled { arguments: Arguments::TicksSet, ..Spelled::standing("base") }),
+            (
+                "frame",
+                Spelled { arguments: Arguments::TicksSet, gates: RunGates::Uncracked, ..Spelled::standing("base") },
+            ),
+            ("frame-wall", Spelled { gates: RunGates::Uncracked, ..cracks("cracks-wall", &[], 1) }),
+            ("frame-cracks-wall", cracks("cracks-wall", CRACKS_WALL_AT, 1)),
+            ("frame-cracks-scattered", cracks("cracks-scattered", CRACKS_SCATTERED_AT, 64)),
             ("crowd-d128", workload("trial-crowd-d128", &[])),
             ("crowd-d256", workload("trial-crowd-d256", &[])),
             ("crowd-d128-night", workload("trial-crowd-d128-night", &[""])),

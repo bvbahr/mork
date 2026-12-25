@@ -45,6 +45,7 @@ use std::time::Duration;
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::table::{MorkActorMesh, MorkActorsView, MorkFirstPersonEye};
 use mork_core::content::{CacheNotes, MorkSessionTuning};
+use mork_core::crack_grids::MorkCrackGrids;
 use mork_core::folders;
 use mork_core::identity::{MorkContentIdentity, build_id_text};
 use mork_core::metrics::MorkSummary;
@@ -57,6 +58,7 @@ use mork_core::world::cone::MorkBounds;
 
 use crate::actors::{Actors, ContentFailure, MorkContent};
 use crate::beams::MorkBeams;
+use crate::cracks::{MORK_CRACKS_SHOWN, MorkCrack};
 use crate::lights::MorkLightSlots;
 use crate::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use crate::profile::MorkProfileCause;
@@ -1596,6 +1598,55 @@ pub unsafe extern "C" fn mork_core_terrain(core: *mut MorkCore, out: *mut MorkTe
 pub unsafe extern "C" fn mork_core_terrain_taken(core: *mut MorkCore) -> MorkResult {
     // SAFETY: the caller guarantees the handle.
     unsafe { enter(core, CoreApi::terrain_taken) }
+}
+
+/// Fills `out` with the cracks to draw (`MorkCrackGrids`): the chunks with a cracked voxel and their
+/// grids, from the cracks the server has told of and no predicted build writes. Grid 0 and the grids
+/// past the chunks' are left as they were. `MorkResult_BadState` while no session's world is held.
+/// Bounded synchronous work, which allocates nothing.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `out` null or an initialised
+/// `MorkCrackGrids`, as zeroed memory is, that nothing else reads or writes during the call.
+#[must_use = "an error means `out` was not written"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_crack_grids(core: *mut MorkCore, out: *mut MorkCrackGrids) -> MorkResult {
+    // SAFETY: the caller guarantees the handle, and `out` null or initialised and its own.
+    unsafe {
+        enter(core, |api| match out.as_mut() {
+            Some(out) => api.crack_grids(out),
+            None => MorkResult::BadArgument,
+        })
+    }
+}
+
+/// Takes the `count` cracks of `cracks` into the client's table as if the server had told of them now,
+/// for a measurement or a shot, which fills the table itself. One of a chunk not held is passed over.
+/// Like any other, each is gone once it has not been given again for a while.
+/// `MorkResult_BadArgument`, and none taken, for a `count` over `MORK_CRACKS_SHOWN` or a stage
+/// outside 1 to `MORK_CRACK_STAGES`; `MorkResult_BadState` while no session's world is held.
+///
+/// # Safety
+/// `core` must be null or a handle from `mork_core_init`; `cracks` null or valid for `count` reads.
+#[must_use = "an error means no crack was taken"]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mork_core_show_cracks(
+    core: *mut MorkCore,
+    cracks: *const MorkCrack,
+    count: u32,
+) -> MorkResult {
+    // SAFETY: the caller guarantees the handle, and `cracks` null or valid for `count` reads.
+    unsafe {
+        enter(core, |api| {
+            if count == 0 {
+                return MorkResult::Ok;
+            }
+            if cracks.is_null() || count as usize > MORK_CRACKS_SHOWN {
+                return MorkResult::BadArgument;
+            }
+            api.show_cracks(std::slice::from_raw_parts(cracks, count as usize))
+        })
+    }
 }
 
 /// The light slots (`MorkLightSlots`), stored in `out`: each actor's published carried light and

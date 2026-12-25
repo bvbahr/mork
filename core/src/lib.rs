@@ -11,6 +11,8 @@ pub mod build;
 pub mod clock;
 pub mod content;
 #[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+pub mod crack_grids;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod cracks;
 mod draft;
 mod fifo;

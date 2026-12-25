@@ -7,13 +7,13 @@ use std::path::Path;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
-    BlockMarkContent, ClientLocal, ClientUi, ContentError, CrosshairContent, DevtoolsContent, MS_PER_SECOND,
-    MorkDebugText, MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning,
-    MorkViewOffers, MouseContent, OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent, UiLookContent,
-    ViewContent, WindowColoursContent,
+    BlockMarkContent, ClientLocal, ClientUi, ContentError, CrackStageContent, CracksContent, CrosshairContent,
+    DevtoolsContent, MS_PER_SECOND, MorkDebugText, MorkMemoryBudget, MorkProfiling, MorkPumpLimits, MorkRemoteEasing,
+    MorkSessionTuning, MorkViewOffers, MouseContent, OPAQUE_UI_PERCENT, StartFailure, TextContent, UiColourContent,
+    UiLookContent, ViewContent, WindowColoursContent,
 };
 use mork_core::movement::MorkMovementMode;
-use mork_core::protocol::Decline;
+use mork_core::protocol::{CRACK_STAGES, Decline};
 use mork_core::world::light::MAX_LIGHT;
 
 use crate::state::MorkDecline;
@@ -553,6 +553,7 @@ pub struct MorkUiLook {
     pub visit_complete_colour: [f32; 3],
     pub visit_failed_colour: [f32; 3],
     pub crosshair: MorkCrosshair,
+    pub cracks: MorkCrackLook,
     pub window_colours: MorkWindowColours,
     /// The opacity a window or a button that cannot be pressed is drawn at, of what it would be.
     pub disabled_opacity: f32,
@@ -585,6 +586,42 @@ pub struct MorkBlockMark {
     pub outline_px: f32,
     /// The tint over the side aimed at, its opacity last.
     pub side: [f32; 4],
+}
+
+/// How cracks in damaged blocks are drawn (`content::CracksContent`).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkCrackLook {
+    /// The colour the lines darken a block to, sRGB.
+    pub colour: [f32; 3],
+    /// The first stage's first.
+    pub stages: [MorkCrackStage; MORK_CRACK_STAGES],
+}
+
+/// A stage's lines: their opacity and the share of the pattern's lines drawn, each from 0 to 1, and
+/// their width in metres.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorkCrackStage {
+    pub opacity: f32,
+    pub width_m: f32,
+    pub density: f32,
+}
+
+/// The stages a cracked block shows.
+pub const MORK_CRACK_STAGES: usize = 3;
+const _: () = assert!(MORK_CRACK_STAGES == CRACK_STAGES as usize);
+
+impl MorkCrackLook {
+    #[expect(clippy::cast_precision_loss, reason = "the content bounds each figure to an f32's exact range")]
+    fn from_content(content: &CracksContent) -> Self {
+        let stage = |stage: CrackStageContent| MorkCrackStage {
+            opacity: opacity(stage.opacity_percent),
+            width_m: stage.width_mm as f32 / 1000.0,
+            density: stage.density_percent as f32 / 100.0,
+        };
+        Self { colour: srgb(content.colour), stages: content.stages.map(stage) }
+    }
 }
 
 /// The colours of a UI window's parts besides its backing (`content::WindowColoursContent`), each
@@ -704,6 +741,7 @@ impl MorkUiLook {
             visit_complete_colour: srgb(content.visit_complete_colour),
             visit_failed_colour: srgb(content.visit_failed_colour),
             crosshair: MorkCrosshair::from_content(&content.crosshair),
+            cracks: MorkCrackLook::from_content(&content.cracks),
             window_colours: MorkWindowColours::from_content(&content.window_colours),
             disabled_opacity: opacity(content.disabled_opacity_percent),
         }
