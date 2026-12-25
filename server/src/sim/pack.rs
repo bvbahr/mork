@@ -38,10 +38,12 @@
 //! The crowd (`crowd`) is what a pack of eight cannot show, since each of eight reads all the others: thirty-two
 //! straight hunters round one player in the open, held to the pack's share for every pair.
 use mork_core::content::KindContent;
+use mork_core::movement::FULL_INPUT;
 use mork_core::world::coords::VOXEL_METRES;
 
 use crate::block::test_shared;
 
+use super::hearing::drive;
 use super::pursuit::{NAVIGATOR, QUICK, STEERER, boundary_offset, remember_at, standing_voxel, wall_with_a_gap};
 use super::tests::*;
 use super::*;
@@ -745,6 +747,9 @@ const CROWD: usize = 32;
 const RING_M: f32 = 6.0;
 /// The leg the walking player goes to and fro along, about where the ring was drawn: the pursuit's players'.
 const LEG_M: f32 = 5.0;
+/// The facings along the leg, in the steps of a `MoveInput`'s yaw.
+const EAST: u16 = 1 << 14;
+const WEST: u16 = 3 << 14;
 /// How long a crowd that has arrived is graded.
 const GRADED_S: u64 = 10;
 /// What two of a pile stand within.
@@ -758,11 +763,15 @@ struct Crowding {
     pile: usize,
     /// The most candidates read in one tick.
     most_reads: u64,
+    /// The members that had not come to the player by the deadline.
+    late: Vec<usize>,
 }
 
-/// `CROWD` straight hunters round one player who stands, or walks to and fro. They have arrived by the tick a pack's
-/// course would bound one of them to: 1.5 × L / `walk_speed` + 2 s, L the ring's radius less the reach. Both are
-/// fixed by where they start, and they are graded from that tick for `GRADED_S`.
+/// `CROWD` straight hunters round one player who stands, or walks to and fro by their inputs, turning back at each end
+/// of the leg. Each is to arrive by the tick a pack's course would bound one of them to: 1.5 × L / `walk_speed` + 2 s,
+/// L the ring's radius less the reach. To arrive is to have been within the reach of the player, plus the radius of the
+/// disc the crowd fills at its minimum in the closest packing, for that is as near as the last of it can stand. All of
+/// it is fixed by where they start, and they are graded from that tick for `GRADED_S`.
 fn crowd(walking: bool) -> Crowding {
     let mut arena = Arena::open_with(|options| {
         // The set's players and the crowd.
@@ -791,22 +800,35 @@ fn crowd(walking: bool) -> Crowding {
     let tick_hz = arena.shared.options.content.tick_hz;
     let hz = f32::from(u16::try_from(tick_hz).expect("a rate"));
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // some seconds of ticks
-    let arrived = (1.5 * (RING_M - habitus.reach) / habitus.walk_speed * hz + 2.0 * hz).ceil() as u64;
-    let stride_m = arena.shared.options.habitus_table.player().walk_speed / hz;
-    let mut outcome = Crowding { pairs: Pairs::default(), pile: 0, most_reads: 0 };
+    let deadline = (1.5 * (RING_M - habitus.reach) / habitus.walk_speed * hz + 2.0 * hz).ceil() as u64;
+    // In the closest packing each takes a hexagon of √3/2 × minimum².
+    let count = f32::from(u8::try_from(CROWD).expect("a few"));
+    let disc_m = (count * 3.0_f32.sqrt() / 2.0 * minimum_m * minimum_m / std::f32::consts::PI).sqrt();
+    let near_m = habitus.reach + disc_m;
+    let middle = arena.standing_at(0.0, 0.0).position;
+    let (mut yaw, mut ends) = (EAST, [0.0_f32; 2]);
+    let mut arrived = [false; CROWD];
+    let mut outcome = Crowding { pairs: Pairs::default(), pile: 0, most_reads: 0, late: Vec::new() };
     let mut reads = arena.stats().spacing.candidates;
-    for tick in 1..=arrived + GRADED_S * u64::from(tick_hz) {
+    for tick in 1..=deadline + GRADED_S * u64::from(tick_hz) {
         if walking {
-            // A triangle wave from the middle: out half a leg, then whole legs back and forth.
-            let half = LEG_M / 2.0;
-            let walked = f32::from(u16::try_from(tick).expect("a few ticks")) * stride_m;
-            let x = half - ((walked + half).rem_euclid(2.0 * LEG_M) - LEG_M).abs();
-            let position = arena.standing_at(x, 0.0).position;
-            arena.sim.actors.get_mut(player).expect("the player").state.position = position;
+            let x = middle.to(&arena.sim.actors.get(player).expect("the player").state.position)[0];
+            ends = [ends[0].min(x), ends[1].max(x)];
+            if x.abs() >= LEG_M / 2.0 {
+                yaw = if x > 0.0 { WEST } else { EAST };
+            }
+            drive(&arena, 0, yaw, FULL_INPUT, None);
         }
         arena.step_tick();
         let now = arena.stats().spacing.candidates;
-        if tick >= arrived {
+        if tick <= deadline {
+            let prey = arena.sim.actors.get(player).expect("the player").state.position;
+            for (member, &mob) in mobs.iter().enumerate() {
+                let here = arena.sim.actors.get(mob).expect("mob").state.position;
+                arrived[member] |= distance(&here, &prey) <= near_m;
+            }
+        }
+        if tick >= deadline {
             outcome.most_reads = outcome.most_reads.max(now - reads);
             let places: Vec<_> =
                 mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
@@ -821,6 +843,8 @@ fn crowd(walking: bool) -> Crowding {
         }
         reads = now;
     }
+    outcome.late = (0..CROWD).filter(|&member| !arrived[member]).collect();
+    assert!(!walking || ends[0] <= -LEG_M / 2.0 && ends[1] >= LEG_M / 2.0, "the player walked the whole leg: {ends:?}");
     outcome
 }
 
@@ -839,6 +863,7 @@ fn a_crowd_of_thirty_two_round_a_player_keeps_the_packs_spacing() {
         );
     }
     for (what, outcome) in &crowds {
+        assert!(outcome.late.is_empty(), "{what}: the members {:?} had not arrived", outcome.late);
         let (share, pair) = outcome.pairs.worst();
         assert!(
             share <= MOST_CLOSE,

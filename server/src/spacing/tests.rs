@@ -99,7 +99,7 @@ fn a_pile_of_more_than_the_candidates_comes_apart_and_the_same_way_every_time() 
         .max()
         .expect("a pile");
     // Those that all read the same others are pushed as one and stay as one.
-    assert!(u64::try_from(most).expect("a few") <= CANDIDATES, "{most} within 0.25 m of one");
+    assert_eq!(most, 1, "{most} within 0.25 m of one");
     assert_eq!(scattered(), places, "the same on every run");
 }
 
