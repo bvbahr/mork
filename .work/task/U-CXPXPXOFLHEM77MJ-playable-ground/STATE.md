@@ -36,7 +36,7 @@ Out:
 - The branch task/new-ground is main with task/facet-body and task/map-squares merged in.
 
 ## Next
-Its plan, cut so that several can build side by side.
+Review Commit 0 (the seam in `PLAN.md`), land it on `task/new-ground`, then run Lines A (world & server), B (client mesh & drawing) and C (prediction, digging & building) in parallel to the first playable build.
 
 ## Evidence
 

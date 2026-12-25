@@ -1,0 +1,86 @@
+# Plan: playable faceted ground (`task/playable-ground`)
+
+## Settled decisions
+
+1. **New ground beside old.** `base.content.ts` already carries `worldgen.map` (inherited by ~25 sets), so switching on `map.is_some()` would alter existing sets and break tests. Instead add `faceted: bool` (default `false`, validated to require `map.is_some()`, hashed in `WorldgenContent::feed_structural`) to `WorldgenContent` and `MorkWorldgen` (`u8`). Non-faceted sets stay bit-for-bit unchanged; only the new set sets `faceted: true` (and `ramp_cap = 0`). The two diverge at six sites: worldgen (`Generator` + `PointReader`), `ChunkGround` storage beside chunks (`Residency`, `Replica`), body step/queries (`sim.rs`, `actors.rs`, `predict.rs`, `remotes.rs`), aim/build (`build.rs`), meshing (`mesh.rs`, `terrain.c`), and multi-voxel edit dispatch. *Throwaway:* the `faceted` flag and branch (deleted with old worldgen and `world/slope/` before main); saves touching 25 sets now.
+2. **Squares.** Hide squares behind concrete `MapSquares` with `with_square<R>(&self, sq: Square, f: impl FnOnce(&BuiltSquare) -> R) -> Option<R>` — the zero-copy scoped borrow `task/square-table` (`CARRIED.md`) needs so callers never clone a 7.3 KiB `List` and already handle `Option`. MVP fills it with `OnDemand` (`RwLock<HashMap<Square, Arc<BuiltSquare>>>`, heap-allocated `Builder` to stay off worker stacks; `BuiltSquare` pairs `List` with deterministic stand-in `Vec<House>`). *Wrong thread:* a 20 ms square build on the server sim thread drops a full tick and rubberbands all actors; on the client render/API thread it freezes 1–2 frames. Therefore squares build only on generation/core worker threads and spawn squares pre-build before tick 0. *Throwaway:* `OnDemand` map inside `MapSquares`; saves blocking MVP on `task/square-table`.
+3. **Voxel word (`D-WAOXUGTAMGD2HA2M`).** Unchanged 16-bit `Voxel`: `RampMode::Default` = unmarked natural ground (sampled block or `AIR`), `(AIR, Off)` = `Mark::Nothing` (dug ground, cleared sliver, house interior), `(block, Off)` = `Mark::Whole` (placed block, ground made whole by placing, house solid/ladder). Written by generator (natural + houses), player dig/place, and mob bash. **Zero** wire, save codec, chunk-hash, or `Replica` slot changes (`MapContent` + `faceted` already sit in structural identity).
+4. **Multi-voxel edits (<=7 voxels across chunk borders).** `Build` stays 1 `VoxelPos` + `Look` on the wire; both sides call pure `build::plan_faceted` for deterministic `[Option<VoxelEdit>; 7]`. Server pre-checks all targets (bounds, held, store room) before mutating any, then commits all edits in one tick (same for mob bashing so mobs clear slivers). *MVP cut:* keep `BuildOutcome` reporting the primary chunk's single `version` while `predict::Builds::Entry` overlays all <=7 edits across <=4 chunks. *Rare fault:* if a cross-border edit (~1/8 of faces) drops a neighbour's `Edits` packet (2% loss -> ~0.25% of edits) while the primary lands, the neighbour shows a stale sliver for ~1–2 s until `Digests` heals it. *Throwaway:* single-version retirement in `Builds`; saves wire protocol churn in MVP.
+5. **Mesh (`mesh.rs` + `terrain.c`).** Widen `Quad([u32; 3])` to `Quad([u32; 4])` (`MORK_QUAD_WORDS = 4`, GPU pages 855 MiB <= 1 GiB assert). Built cubes and ladders keep words `0..3` unchanged (`w3 = 0`) across `PLAIN`, `CRACKED`, `LADDERS`. Facet/cut triangles reuse `SLOPED` bit (`w1` bit 31) and `face` (`w1` bits 28..30, for crack UV projection); the remaining 124 bits pack cell index (6b), 3 vertices × 3 coords × 9b (1/64-voxel cell-relative `0..=256`, exact across borders), block (11b), 3×8b smooth light, and `cut` (1b) = 123b. Drawn via the same 4-vertex strip (`v3 = v2` degenerate); VS computes exact flat normal `cross(p1-p0, p2-p0)` and reuses `INTERIOR` shading, while `Quad::facings()` returns all 1..3 non-zero sign bits of that normal so `pages.rs` and `terrain_cull.c` need zero changes and never back-face cull a visible slope. *Draw distance:* 64 cells/chunk emit only ~40–80 natural tris, so facets render at cell resolution out to full view while buildings use existing coarse cubes. *Borders:* `ChunkGround` holds 5×5×5 nodes (0 neighbours for natural facets); cuts and light reuse `MeshJob`'s existing 6/27 neighbours. *Trial `shape.rs` fix:* drop `HashMap` welds, `f64`, ear-clipping, and per-polygon `Vec`s; skip `solid`/`open` cells by bitmask, clip convex tet faces on stack `[ [f32; 3]; 12 ]` arrays, fan-triangulate straight into `Mesher` scratch (zero heap allocs, `D-PSG42SGCEEZ762OS`).
+6. **Light, sky, sight, sound, hunts.** *Keep reading sampled voxels (right enough for MVP):* `sky.rs` (`column_top`, tunnels dark inside), `light.rs` + carried lights + `cone.rs` (<=0.5 m step near steep banks), `perception.rs` (<=0.25 m crest peek), `hearing.rs` (pure distance), `nav/graph.rs` (voxel walkability + near mobs take `facets::step`). *Must change:* player/near-mob step/spawn/rejoin/promote (`facets::*`), aim/dig/place (`facets::ray` — note: **no shooting exists on main**; `facets::ray` will serve it too), far mobs `PointReader` (`reduced.rs`), `Mesher::has_faces` (sliver-only chunks), and `bashing.rs` sliver clearing.
+
+## Commit 0 — The seam (small, reviewed before Lines A/B/C branch)
+Files: `core/src/world/map/{mod,list,road,lone}.rs`, `core/src/content/worldgen*.rs`, `core/src/world/ground.rs` (new), `core/src/build.rs`, `core/src/world/mesh.rs`, `core/src/replica.rs` (`chunk_ground` stub), `capi/src/ffi.rs` (`MORK_QUAD_WORDS = 4` + regen).
+```rust
+// core/src/content/worldgen.rs
+// WorldgenContent { pub faceted: bool, .. } ; MorkWorldgen { pub faceted: u8, .. }
+impl MorkWorldgen { pub const fn is_faceted(&self) -> bool; }
+// core/src/world/map/{mod,list,road,lone}.rs
+pub struct OnRoad { pub kind: usize, pub away: i64, pub height: i64 }
+pub struct PlaceSpot { pub at: Spot, pub height: i64, pub level_radius: i64, pub crossroads: bool }
+pub struct LoneSpot { pub at: Spot, pub sides: [i64; 2], pub before: Spot, pub floor: i64, pub door: u8 }
+impl List {
+    pub fn tread(&self, map: &Map, x: i64, z: i64) -> Option<OnRoad>;
+    pub fn own_place(&self) -> Option<PlaceSpot>;
+    pub fn lone_buildings(&self, map: &Map) -> impl Iterator<Item = LoneSpot> + '_;
+}
+// core/src/world/ground.rs
+pub struct House { pub min: [i32; 2], pub size: [i32; 2], pub base: i32, pub storeys: i32, pub door: u8, pub hash: u64 }
+pub struct BuiltSquare { pub list: List, pub houses: Vec<House> }
+#[derive(Clone)] pub struct MapSquares(/* Arc<OnDemand> */);
+impl MapSquares {
+    pub fn new(map: Map, seed: u64) -> Self;
+    pub fn with_square<R>(&self, sq: Square, f: impl FnOnce(&BuiltSquare) -> R) -> Option<R>;
+    pub fn warm(&self, sq: Square); // pre-builds square synchronously (startup/spawn only)
+}
+pub fn chunk_nodes(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos) -> [i16; facets::NODES]; // clamped i16
+pub fn chunk_ground_from(nodes: [i16; facets::NODES], blocks: &Blocks) -> ChunkGround;
+pub fn generate_map_chunk(wg: &MorkWorldgen, map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos, out: &mut Blocks) -> ChunkGround;
+pub fn map_column_top(wg: &MorkWorldgen, map: &Map, sq: &BuiltSquare, seed: u64, x: i32, z: i32, opaque: impl Fn(MorkBlockId) -> bool) -> i32;
+// core/src/build.rs
+pub struct VoxelEdit { pub at: VoxelPos, pub voxel: Voxel }
+pub struct EditPlan { pub edits: [Option<VoxelEdit>; 7], pub len: u8 }
+pub fn aim_faceted(h: &MorkHabitus, t: &MorkBlockTable, feet: &MorkPosition, look: Look, ground: &impl facets::Ground, voxel: impl Fn(VoxelPos) -> Option<Voxel>) -> Option<Aim>;
+pub fn plan_faceted<'a>(h: &MorkHabitus, t: &MorkBlockTable, build: Build, actor: &ActorState, ground: &impl facets::Ground, voxel: impl Fn(VoxelPos) -> Option<Voxel>, actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>) -> Result<EditPlan, Denied>;
+// core/src/world/mesh.rs & replica.rs
+pub struct Quad(pub [u32; 4]);
+impl Quad { pub fn facet(cell: [usize; 3], verts: [[u16; 3]; 3], block: MorkBlockId, face: usize, lights: [u8; 3], cut: bool) -> Self; }
+impl Mesher { pub fn mesh_faceted(&mut self, vol: &LightVolume, ground: &ChunkGround, adj: [Option<&ChunkGround>; 6], out: &mut [Quad]) -> Result<usize, Full>; }
+impl Replica { pub fn chunk_ground(&self, at: ChunkPos) -> Option<&ChunkGround>; }
+```
+*Commit 0 bodies:* map accessors real; `generate_map_chunk`/`aim_faceted`/`plan_faceted`/`mesh_faceted` simple/stubbed; existing `Quad` constructors set `w3 = 0`. `mise run check` stays green on all main sets.
+
+## Parallel lines (suite budget: < 1.5 s added total; no new `servers.txt` entries; `mise run check` green per commit)
+
+### Line A — World & Server
+- **A1 (Map chunks & columns):** `core/src/world/ground.rs`, `core/src/world/worldgen{,/reader}.rs`. Implement `MapSquares`, `chunk_nodes` (25-column `Foot` cache, `i16` clamp), `generate_map_chunk` (sampled voxels, surface/subsurface/rock from `worldgen.roles`, road treads from `Map::roads`, open tunnels, stand-in houses with `Off` marks per `look_map.rs`), `map_column_top`, and `PointReader` map path. *Try:* unit dump of chunk nodes + houses. *Tests (~0.2 s):* `chunk_nodes` matches `Foot::depth` across chunk borders; tunnel bore is open & house interior is `(AIR, Off)`. *Risk:* `i64`->`i16` depth overflow or house door/floor height mismatch vs `Foot`.
+- **A2 (Server residency & generation):** `server/src/{residency.rs,generation.rs,storage.rs,desk.rs,sim.rs}` (wiring only). Store `ChunkGround` beside resident chunks (`impl facets::Ground`), feed `Option<MapSquares>` to generation workers + `SkyStore` + `ChunkStore`, warm spawn squares before tick 0, update `ChunkGround` marks on `edit` and rebuild from `chunk_ground_from` on disk load. *Try:* start `mork-server --content new-ground`, client connects (voxel view). *Tests (~0.2 s):* `Residency` refreshes `ChunkGround` mark bits on edit; saved dug/built chunk reloads identical `ChunkGround` on rejoin. *Risk:* `Builder` (61 KiB) placed on worker stack -> heap-box it; stale `ChunkGround` after edit.
+- **A3 (Server body, mobs & multi-edit):** `server/src/{actors.rs,sim.rs,sim/bashing.rs,sim/reduced.rs,residency/step_box.rs}`. Switch `spawn_state`, `rejoin_state`, mob promotion (`promote` checks `facets::overlaps`/`rests_on`), `step_player` (walk via `facets::step`, climb/fly keep fallback until `task/facet-body` merges in), `step_mob` (`step_jumping`), `reduced.rs` (`PointReader`), atomic multi-voxel `Sim::build` (`plan_faceted`), and `bashing.rs` sliver clear. *Try:* walk, jump, dig, build, save/rejoin, and get chased on server. *Tests (~0.3 s):* server multi-voxel dig clears owned slivers atomically; far-mob `reduced` height matches `ChunkGround` surface. *Risk:* spawn/rejoin `overlaps` loop failing on steep road bank; mob promotion drop.
+- **A4 (Content set & launcher):** `content/sets/new-ground.content.ts`, `scripts/play-new-ground.sh`, `mise.toml`. Overlay `base` with `faceted: true`, `ramp_cap: 0`, spawn on a scenic road near village + tunnel, zombies nearby; one command builds, serves, opens 1 or 2 clients (`--player-dir` per client). *Try:* `mise run play-new-ground 2`. *Tests (~0.1 s):* `mise run check` validates `new-ground` pack. *Risk:* spawn coordinates landing inside a stand-in house -> pick open road spot from `spots.rs` logic.
+
+### Line B — Client Mesh & Drawing
+- **B1 (4-word `Quad` & shader):** `core/src/world/mesh.rs`, `client/src/terrain.c`. Implement `Quad::facet` bit-packing, `Quad::facings` returning all 1..3 normal sign bits (keeps `pages.rs` & `terrain_cull.c` unchanged), and `terrain.c` VS unpacking (`FACET` branch: 9b coords -> cell+chunk pos, `cross` normal, smooth light, crack UV on `cut`). *Try:* synthetic facet triangle renders lit in client. *Tests (~0.1 s):* `Quad::facet` round-trips coords/block/lights/face & `facings` bits; `static_assert` GPU budget passes. *Risk:* winding order flipped (back-face culled) or crack UV orientation on vertical cuts.
+- **B2 (Facet mesher & client `ChunkGround`):** `core/src/world/mesh/facets.rs` (new), `core/src/world/mesh.rs`, `core/src/{replica.rs,workers.rs,session.rs}`, `capi/src/state.rs`. Port `look_ground/shape.rs` to zero-alloc stack-clipped cell mesher (`mesh_faceted` + `has_faces` sliver check); attach `MapSquares` in `CoreApi`/`Workers` (dropped cleanly on `end_session`, never raw-leaked inside `Session` arena), build `ChunkGround` on core workers, store in `Replica`, update marks on chunk edits/overlays. *Try:* **FIRST MOMENT TO LOOK (with A1+A2+A4+B1+B2)** — walk/fly over roads, tunnels, and stand-in houses in faceted terrain! *Tests (~0.3 s):* zero-alloc facet mesh emits closed surface with no cracks across cell/chunk borders; sliver-only chunk passes `has_faces`. *Risk:* T-junction pinholes where marked voxel meets unmarked cell (mitigate: clip at exact 1/64 grid) or `ChunkGround` missing when worker races `Replica` edit.
+- **B3 (Aim outline & pipelines polish):** `client/src/block_mark.c`, `core/src/world/mesh/facets.rs`. Ensure highlight box, cracks on cut faces, and ladders beside facets draw cleanly without z-fighting. *Try:* aim at sloped ground, dug cuts, and ladders. *Tests (~0.0 s):* manual visual check + `mise run check`. *Risk:* `block_mark` clipped inside steep slope (keep existing voxel wireframe for MVP).
+
+### Line C — Body in Prediction, Digging & Building
+- **C1 (Facet ray & edit rules):** `core/src/movement/facets/ray.rs` (new), `core/src/build.rs`. Exact ray-vs-tet/cube hit (`aim_faceted`) + `plan_faceted` (port `look_ground/rules.rs`: dig + <=6 owned slivers, place + <=2 unmarked filled voxels, actor-overlap check via `facets::overlaps`). *Try:* unit ray hits match drawn facets. *Tests (~0.2 s):* ray hits slope + sliver + tunnel roof; dig clears slivers & place makes natural ground whole across chunk border. *Risk:* ray/mesh disagreement on `depth == 0` tie (both strictly use `i16` `ChunkGround`, `depth > 0`).
+- **C2 (Client prediction on facets):** `core/src/predict{,.rs,/view.rs}`, `capi/src/walking.rs`. Implement `facets::Ground` on `ReplicaTerrain`/`Overlaid`; `Predictor` uses `facets::step` (matching server A3), `aim_faceted`, and `plan_faceted`. *Try:* walk/jump on faceted ground with zero server correction rubberband. *Tests (~0.1 s):* server & client `facets::step` produce identical feet on sloped chunk. *Risk:* `Replica` chunk absent during early prediction -> hold velocity as today.
+- **C3 (Multi-voxel build prediction & remotes):** `core/src/predict/{builds.rs,view.rs}`, `capi/src/{walking.rs,remotes.rs}`. Widen `Builds::Entry` to `[Option<VoxelEdit>; 7]`, apply mark overlays to `ChunkGround` in `Overlaid` + `sync_overlays` (up to 4 chunks), retire on primary chunk version; wire `remotes.rs` `carry_fallen` to `facets::Ground`. *Try:* dig/place across chunk border with instant visual + zero flicker for 2 players. *Tests (~0.1 s):* predicted 7-voxel border dig overlays and retires cleanly. *Risk:* overlay chunk missing in `Replica` -> skip gracefully, remesh on arrival.
+
+## Coordination, visuals hook-in & performance guards
+- **First moment one can look:** after **A1 + A2 + A4 + B1 + B2** (standing/flying in `play-new-ground` seeing roads, tunnels, houses, even before A3/C1–C3).
+- **Shared files:** `ground.rs` (C0 sigs, Line A impl); `build.rs` (C0 sigs, Line C impl, Line A calls); `replica.rs` (C0 stub, Line B owns storage, Line C reads); `capi/src/state.rs` (Line B `session_begin`/`end`, Line C `aim`/`pump`).
+- **Next-version visuals hook-in:** haze & sun shadows -> `client/src/terrain.c` FS + `sky.c`; rough-hewn cuts -> `mesh/facets.rs` vertex perturbation before 1/64 quantize; trees/rocks -> `BuiltSquare` placement + instanced pass; models/zombie -> asset pack + `actors_render.c`.
+- **Likely slow paths (counts & cheap fixes):** (1) 20 ms first square on hot thread -> build on workers + warm spawn; (2) `List::foot` called 125×/chunk -> compute `5×5 = 25` columns once/chunk (5× less work); (3) `tread` per voxel (4096/chunk) -> query only exposed surface columns (<=256/chunk); (4) heavily dug chunks (~3k tris) -> skip `solid`/`open` cells via bitmasks & enforce `MAX_QUADS`.
+
+## Before main
+- Squares table & pace (`task/square-table`): hitch or unbounded RAM on long walks -> `task/square-table`.
+- Worst square & map step 1b fixes: 20+ ms square spikes & edge-case layouts -> `task/map-squares`.
+- Gully, long runs, edit agreement, body gate & ladders/flight on facets: steep gully snags, rare edit drift, climb/fly parity -> `task/facet-body`.
+- Horde measured runs (ask horde lead) & `nav` walkability on facets: mobs pick routes a steep facet refuses -> `slice/horde`.
+- Terrain 7 ms budget with cracks & lamps (`D-CBCY4M2MH23FPM7A`): 4-word `Quad` adds 33% SSBO bandwidth -> `slice/faceted-ground`.
+- Multi-chunk `BuildOutcome` wire atomicity: ~0.25% cross-border edits under 2% loss show ~1 s sliver until digest repair -> `slice/faceted-ground`.
+- Light, `perception` & `cone` against facets vs sampled voxels: <=0.5 m light leak or crest sight peek -> `slice/faceted-ground`.
+- Delete `faceted` seam flag, old worldgen, and `world/slope/`: temporary dual-path code -> `slice/faceted-ground`.
+- Next-version visuals (haze, sun shadows, rough-hewn cuts, trees, models, new zombie): plain stand-in look only -> look/visuals units.
