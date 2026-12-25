@@ -221,14 +221,14 @@ export const AKM_SPEC = {
       halfWidth: 15.8,
       bevel: 1.0,
       outline: [
-        [-24.0, 10.5], [42.0, 10.5], [42.0, 34.0], [34.0, 38.2], [-24.0, 38.2],
+        [-22.0, 10.5], [42.0, 10.5], [42.0, 34.0], [34.0, 38.2], [-22.0, 38.2],
       ],
     },
     // Twin left & right protective hinge ears flanking the tangent leaf (|x| >= 7.5 mm, wide clear of sightline!).
     earX: 10.0,
     earHalfWidth: 2.5,
     earOutline: [
-      [-23.0, 33.0], [41.5, 33.0], [41.5, 39.0], [37.0, 44.5], [27.0, 45.2], [20.0, 43.0], [10.0, 44.8], [-2.0, 41.0], [-23.0, 39.5],
+      [-22.0, 33.0], [41.5, 33.0], [41.5, 39.0], [37.0, 44.5], [27.0, 45.2], [20.0, 43.0], [10.0, 44.8], [-2.0, 41.0], [-22.0, 39.5],
     ],
     // Right-side (-x) gas-tube locking lever on the RSB flank.
     gasLever: {
@@ -267,17 +267,17 @@ export const AKM_SPEC = {
     // Oval magazine stabilization dimples stamped inward on BOTH sides (-x and +x).
     dimple: ovalZY(-80.0, -10.5, 10.5, 4.7, 8),
     dimpleBack: { x: [13.0, 14.3], y: [-16.5, -4.5], z: [-92.0, -68.0] },
-    // Trunnion & FCG axis rivets (authentic Soviet AKM pattern matching Armémuseum right & left profiles).
+    // Trunnion & FCG axis rivets (calibrated directly to Armémuseum right & left plates; 35 mm hammer-to-trigger spacing).
     rivets: [
       { z: -12.0, y: 4.5, r: 2.5, sides: 6 },
       { z: -28.0, y: 4.5, r: 2.5, sides: 6 },
-      { z: -20.0, y: -16.0, r: 2.4, sides: 6 },
-      { z: -102.0, y: 0.5, r: 2.1, sides: 6 },
-      { z: -104.0, y: -22.0, r: 2.4, sides: 6 },
-      { z: -124.0, y: -13.0, r: 2.8, sides: 6 },
-      { z: -156.0, y: -18.5, r: 2.8, sides: 6 },
-      { z: -214.0, y: -8.5, r: 2.5, sides: 6 },
-      { z: -238.0, y: 5.0, r: 2.6, sides: 6 },
+      { z: -57.0, y: -12.0, r: 2.4, sides: 6 },
+      { z: -114.0, y: -7.0, r: 2.0, sides: 6 },
+      { z: -116.0, y: -16.0, r: 2.4, sides: 6 },
+      { z: -132.0, y: -15.5, r: 2.8, sides: 6 },
+      { z: -167.0, y: -18.0, r: 2.8, sides: 6 },
+      { z: -214.0, y: -8.0, r: 2.5, sides: 6 },
+      { z: -238.0, y: 4.5, r: 2.6, sides: 6 },
     ],
     rivetProtrude: 1.2,
   },
@@ -304,23 +304,23 @@ export const AKM_SPEC = {
       { z: -222.0, yScale: 1.00, wScale: 1.00, portOpen: false },
       { z: -102.0, yScale: 1.00, wScale: 1.00, portOpen: false },
       { z: -98.0, yScale: 1.00, wScale: 1.00, portOpen: true },
-      { z: -25.0, yScale: 1.00, wScale: 1.00, portOpen: true },
-      { z: -21.0, yScale: 0.94, wScale: 0.96, portOpen: true },
+      { z: -24.0, yScale: 1.00, wScale: 1.00, portOpen: true },
+      { z: -20.0, yScale: 0.94, wScale: 0.96, portOpen: true },
     ],
     releaseButton: { x: [-5.0, 5.0], y: [14.5, 21.5], z: [-251.5, -240.0], bevel: 0.9 },
   },
 
   // Right-side (-x) ONLY: bolt carrier, sculpted hooked charging handle, and long stamped AKM safety/selector lever.
   rightControls: {
-    boltCarrier: { x: [-16.2, -9.5], y: [13.0, 23.5], z: [-99.0, -22.0], bevel: 1.1 },
-    // Sculpted hooked charging handle lofted along -x from the bolt carrier out to x = -36.8 mm.
+    boltCarrier: { x: [-16.2, -9.5], y: [13.0, 23.5], z: [-99.0, -21.5], bevel: 1.1 },
+    // Sculpted hooked charging handle lofted along -x from the bolt carrier out to x = -36.8 mm (z = -31.6..-22.3 mm).
     chargingHandle: {
       rings: [
-        { x: -13.5, cy: 18.0, cz: -38.0, ry: 4.0, rz: 4.6 },
-        { x: -20.5, cy: 17.8, cz: -38.2, ry: 3.3, rz: 4.3 },
-        { x: -28.5, cy: 19.6, cz: -38.8, ry: 3.3, rz: 4.5 },
-        { x: -34.8, cy: 22.8, cz: -39.2, ry: 3.5, rz: 4.8 },
-        { x: -36.8, cy: 24.4, cz: -39.5, ry: 2.3, rz: 3.3 },
+        { x: -13.5, cy: 18.0, cz: -26.5, ry: 4.0, rz: 4.2 },
+        { x: -20.5, cy: 17.8, cz: -26.7, ry: 3.3, rz: 4.0 },
+        { x: -28.5, cy: 19.6, cz: -27.0, ry: 3.3, rz: 4.2 },
+        { x: -34.8, cy: 22.8, cz: -27.3, ry: 3.5, rz: 4.3 },
+        { x: -36.8, cy: 24.4, cz: -27.5, ry: 2.3, rz: 3.0 },
       ],
       sides: 6,
     },
@@ -426,28 +426,28 @@ export const AKM_SPEC = {
     leanDeg: 70, // steeper Soviet AKM pistol grip angle (~16-20 deg from vertical)
   },
 
-  // 11. Laminated birch AKM fixed buttstock (straighter AKM comb + smooth wrist + steel buttplate + bottom rear swivel).
+  // 11. Laminated birch AKM fixed buttstock (measured Armémuseum comb & wrist dip + steel buttplate + bottom rear swivel).
   stock: {
     stations: [
       { z: -246.0, yTop: 10.5, yBot: -33.5, topW: 12.2, upperW: 15.6, lowerW: 15.4, botW: 12.2 },
-      { z: -265.0, yTop: 7.5, yBot: -41.5, topW: 11.6, upperW: 15.2, lowerW: 14.8, botW: 11.8 },
-      { z: -295.0, yTop: 3.2, yBot: -49.5, topW: 11.2, upperW: 15.0, lowerW: 14.6, botW: 11.4 },
-      { z: -328.0, yTop: 2.2, yBot: -57.5, topW: 11.6, upperW: 15.8, lowerW: 15.4, botW: 12.0 },
-      { z: -370.0, yTop: 3.2, yBot: -68.0, topW: 12.4, upperW: 17.2, lowerW: 16.8, botW: 12.8 },
-      { z: -430.0, yTop: 4.2, yBot: -83.0, topW: 13.2, upperW: 18.4, lowerW: 18.0, botW: 13.6 },
-      { z: -481.5, yTop: 4.8, yBot: -95.0, zBotShift: -3.5, topW: 13.6, upperW: 19.2, lowerW: 18.8, botW: 14.2 },
+      { z: -260.0, yTop: 8.5, yBot: -37.5, topW: 11.6, upperW: 15.2, lowerW: 14.8, botW: 11.8 },
+      { z: -290.0, yTop: 1.0, yBot: -46.5, topW: 11.2, upperW: 14.8, lowerW: 14.4, botW: 11.4 },
+      { z: -318.0, yTop: -4.5, yBot: -54.5, topW: 11.2, upperW: 15.2, lowerW: 14.8, botW: 11.6 },
+      { z: -345.0, yTop: 0.2, yBot: -61.0, topW: 12.0, upperW: 16.4, lowerW: 16.0, botW: 12.4 },
+      { z: -410.0, yTop: 0.7, yBot: -78.0, topW: 13.0, upperW: 18.0, lowerW: 17.6, botW: 13.4 },
+      { z: -481.5, yTop: 1.0, yBot: -93.5, zBotShift: -3.5, topW: 13.6, upperW: 19.2, lowerW: 18.8, botW: 14.2 },
     ],
     buttplate: [
-      { z: -480.0, yTop: 5.1, yBot: -95.3, zBotShift: -3.5, topW: 13.8, upperW: 19.5, lowerW: 19.1, botW: 14.4 },
-      { z: -484.5, yTop: 4.8, yBot: -95.5, zBotShift: -4.5, topW: 13.8, upperW: 19.6, lowerW: 19.2, botW: 14.4 },
+      { z: -480.0, yTop: 1.3, yBot: -93.8, zBotShift: -3.5, topW: 13.8, upperW: 19.5, lowerW: 19.1, botW: 14.4 },
+      { z: -484.5, yTop: 1.0, yBot: -94.0, zBotShift: -4.5, topW: 13.8, upperW: 19.6, lowerW: 19.2, botW: 14.4 },
       // Rearmost tip hits z = -485.0 + (-5.0) = -490.0 mm (exact OAL = 880.0 mm!)
-      { z: -485.0, yTop: 2.2, yBot: -93.0, zBotShift: -5.0, topW: 11.4, upperW: 16.8, lowerW: 16.4, botW: 12.0 },
+      { z: -485.0, yTop: -1.5, yBot: -91.5, zBotShift: -5.0, topW: 11.4, upperW: 16.8, lowerW: 16.4, botW: 12.0 },
     ],
-    trapdoor: { halfWidth: 8.2, y: [-56.0, -22.0], z: [-487.5, -482.5], tiltDeg: 3.0 },
+    trapdoor: { halfWidth: 8.2, y: [-58.0, -24.0], z: [-488.0, -483.0], tiltDeg: 3.0 },
     // Bottom-mounted AKM rear sling swivel near the toe of the buttstock.
     swivel: {
-      mount: { x: [-5.8, 5.8], y: [-89.5, -79.5], z: [-440.0, -418.0], bevel: 0 },
-      pivot: [-430.0, -88.0],
+      mount: { x: [-5.8, 5.8], y: [-86.5, -76.5], z: [-440.0, -418.0], bevel: 0 },
+      pivot: [-430.0, -85.0],
       dir: [-12.0, -16.0],
       loop: [[5.5, 0], [12.8, 8.5], [7.2, 17.5]],
       wireR: 1.55,
@@ -803,10 +803,13 @@ export function buildAkm({ spec = AKM_SPEC, scale: gunScale = 1.0, bone = STATIC
 
 // --- Continuous Sightline Audit ---
 
+/** Aimed eye relief behind the rear tangent U-notch (mm and metres); shared by `auditAkmSightline` and `akmHolds`. */
+const AKM_EYE_RELIEF_MM = 235, AKM_EYE_RELIEF = AKM_EYE_RELIEF_MM / 1000;
+
 /** Audits the line of sight along the AKM tangent rear U-notch to the front sight post tip after `finish` culling.
     Both `rear_notch` shoulders and `front_post` tip must sit flush at `sights.y` with zero ray/corridor hits and
     a crisp open U-notch (`notchMm` reports the nearest distance from the sightline to the U-notch walls/floor). */
-export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeReliefMm = 80 } = {}) {
+export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeReliefMm = AKM_EYE_RELIEF_MM } = {}) {
   const from = vertices.length, sights = ['rear_notch', 'front_post'], laid = [], left = sights.map(() => []), walls = [];
   const inMm = (p) => p.map((v, k) => v * 1000 + spec.gripOriginMm[k]);
   try {
@@ -842,6 +845,7 @@ export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeRelief
   const [apart, notchRim] = [walls, left[0]].map((tris) => tris.map((tri) => segmentToTriangle(eye, end, tri)));
   const within = (distances, mm) => distances.filter((d) => !(d > mm)).length;
   const found = {
+    eyeReliefMm,
     sightRadiusMm: front.at[2] - rear.at[2],
     rearHeightMm: rear.heightMm,
     frontHeightMm: front.heightMm,
@@ -869,8 +873,8 @@ export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeRelief
 
 const PALM = { bare: 0.022, gloved: 0.026 };
 const FIST_HALF = 0.020;
-// Soldier right eye in the aimed stance; AKM tangent rear sight sits forward over the trunnion (~235 mm eye relief).
-const AIMED_EYE = [-0.123, 1.579, 0.237], AKM_EYE_RELIEF = 0.235;
+// Soldier right eye in the aimed stance; AKM tangent rear sight sits forward over the trunnion (`AKM_EYE_RELIEF_MM` mm).
+const AIMED_EYE = [-0.123, 1.579, 0.237];
 
 /** Half-width of the Bakelite pistol grip at height `y` (gunsmith mm). */
 function gripHalfAt({ rings }, y) {
