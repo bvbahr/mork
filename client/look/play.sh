@@ -9,8 +9,8 @@
 #   rural-blocks, rural-night-blocks, utility-blocks
 #              the farmhouse or the garage as real blocks to break and build on, its models on them. The blocks have
 #              their finish; with MORK_LOOK_PLAIN=1 they are drawn plain.
-#   rural-roof-steps
-#              the farmhouse with its roof of slate blocks in steps, bare of the model's roof.
+#   rural-roof-steps, rural-roof-slants
+#              the farmhouse with its roof of slate blocks in steps or slanted, bare of the model's roof.
 # The server is this script's own, on a port of the loopback, and ends with the window. Its world and the player are
 # kept from one time to the next in the build's folder, one for each <what>.
 set -euo pipefail
@@ -33,8 +33,8 @@ case "$what" in
     *)
         scene=$what
         case "$what" in
-            rural-roof-steps) scene=rural-roof ;;
-            rural-night-roof-steps) scene=rural-night-roof ;;
+            rural-roof-steps|rural-roof-slants) scene=rural-roof ;;
+            rural-night-roof-steps|rural-night-roof-slants) scene=rural-night-roof ;;
         esac
         export MORK_LOOK_GENTLE=yard MORK_LOOK_FIGURES=$PWD/client/look/scenes/$scene.bin
         MORK_LOOK+=,actor,trees
@@ -43,6 +43,7 @@ case "$what" in
         case "$what" in
             rural*-blocks) export MORK_LOOK_WALLS=farmhouse ;;
             rural*-roof-steps) export MORK_LOOK_WALLS=farmhouse-steps ;;
+            rural*-roof-slants) export MORK_LOOK_WALLS=farmhouse-slants ;;
             utility*-blocks) export MORK_LOOK_WALLS=garage ;;
         esac
         ;;

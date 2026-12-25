@@ -40,9 +40,13 @@ pub const MORK_SHAPE_CUBE: u8 = 0;
 pub const MORK_SHAPE_LADDER_FIRST: u8 = 1;
 /// `MorkBlock::shape` of a ladder facing 3.
 pub const MORK_SHAPE_LADDER_LAST: u8 = 4;
+/// `MorkBlock::shape` of a slanted block facing 0; the others follow, to `MORK_SHAPE_SLANT_LAST`.
+pub const MORK_SHAPE_SLANT_FIRST: u8 = 5;
+/// `MorkBlock::shape` of a slanted block facing 3.
+pub const MORK_SHAPE_SLANT_LAST: u8 = 8;
 pub const MORK_MAX_WALLS: usize = 4;
 /// How many kinds of block the look study's buildings are made of.
-pub const MORK_LOOK_WALL_KINDS: usize = 10;
+pub const MORK_LOOK_WALL_KINDS: usize = 14;
 /// The most actors a session's table may be declared for, the crowd and the server's actors together.
 pub const MORK_MAX_DRAWN_ACTORS: u32 = 4096;
 pub const MORK_MAX_VIEWPOINTS: usize = 8;
@@ -88,6 +92,8 @@ const _: () = {
     assert!(MORK_SHAPE_CUBE == mork_core::world::block::MORK_SHAPE_CUBE);
     assert!(MORK_SHAPE_LADDER_FIRST == mork_core::world::block::MORK_SHAPE_LADDER_FIRST);
     assert!(MORK_SHAPE_LADDER_LAST == mork_core::world::block::MORK_SHAPE_LADDER_LAST);
+    assert!(MORK_SHAPE_SLANT_FIRST == mork_core::world::block::MORK_SHAPE_SLANT_FIRST);
+    assert!(MORK_SHAPE_SLANT_LAST == mork_core::world::block::MORK_SHAPE_SLANT_LAST);
     assert!(MORK_MAX_WALLS == mork_core::world::worldgen::MORK_MAX_WALLS);
     assert!(MORK_LOOK_WALL_KINDS == mork_core::world::worldgen::MORK_LOOK_WALL_KINDS);
     assert!(MORK_MAX_DRAWN_ACTORS == mork_core::content::MAX_DRAWN_ACTORS);

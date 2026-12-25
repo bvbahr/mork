@@ -444,6 +444,11 @@ impl<S: Store> LightVolume<S> {
         Facing::of_shape(self.shapes[v])
     }
 
+    /// The facing of the slanted block at `v`, if one is there.
+    pub fn slant(&self, v: usize) -> Option<Facing> {
+        Facing::of_slant_shape(self.shapes[v])
+    }
+
     pub fn light(&self, v: usize) -> Light {
         self.flood.light(v)
     }

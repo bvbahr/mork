@@ -28,6 +28,13 @@ pub const MORK_SHAPE_LADDER_FIRST: u8 = 1;
 /// `MorkBlock::shape` of a ladder facing 3.
 pub const MORK_SHAPE_LADDER_LAST: u8 = 4;
 
+/// `MorkBlock::shape` of a slanted block facing 0 (full vertical back on +z, slope down toward -z);
+/// the other facings follow, to `MORK_SHAPE_SLANT_LAST`.
+pub const MORK_SHAPE_SLANT_FIRST: u8 = 5;
+
+/// `MorkBlock::shape` of a slanted block facing 3.
+pub const MORK_SHAPE_SLANT_LAST: u8 = 8;
+
 /// A ladder's facing: the way a climber on it faces, toward its wall, in quarter turns of yaw from +z toward +x.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Facing(u8);
@@ -42,9 +49,28 @@ impl Facing {
         }
     }
 
+    /// The facing of a block of shape `shape` (`MorkBlock::shape`), if it is a slanted block.
+    pub const fn of_slant_shape(shape: u8) -> Option<Self> {
+        if shape >= MORK_SHAPE_SLANT_FIRST && shape <= MORK_SHAPE_SLANT_LAST {
+            Some(Self(shape - MORK_SHAPE_SLANT_FIRST))
+        } else {
+            None
+        }
+    }
+
     /// The shape of a ladder block of this facing (`MorkBlock::shape`).
     pub const fn shape(self) -> u8 {
         MORK_SHAPE_LADDER_FIRST + self.0
+    }
+
+    /// The shape of a slanted block of this facing (`MorkBlock::shape`).
+    pub const fn slant_shape(self) -> u8 {
+        MORK_SHAPE_SLANT_FIRST + self.0
+    }
+
+    /// Quarter turns of yaw from +z toward +x, 0 to 3.
+    pub const fn index(self) -> u8 {
+        self.0
     }
 
     /// The axis the facing lies along, x 0 or z 2, and whether it points the axis's positive way.
@@ -85,6 +111,11 @@ impl MorkBlock {
         Facing::of_shape(self.shape).is_some()
     }
 
+    /// Whether the block is a slanted half-cube, whatever its facing.
+    pub fn is_slant(&self) -> bool {
+        Facing::of_slant_shape(self.shape).is_some()
+    }
+
     /// Fails with the reason when the block cannot be in a world: a flag that is neither 0 nor 1,
     /// a level past the brightest, light shut inside an opaque block, a shape that is none, or a ladder
     /// that is solid or opaque, as the climber has to enter its voxel and light and sight pass through it. The reason names the
@@ -98,7 +129,7 @@ impl MorkBlock {
         if opaque != 0 && emission > 0 {
             return Err(format!("emission {emission} would never leave it, as it is opaque"));
         }
-        between("shape", shape, MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_LAST)?;
+        between("shape", shape, MORK_SHAPE_CUBE, MORK_SHAPE_SLANT_LAST)?;
         if self.is_ladder() && (opaque != 0 || solid != 0) {
             return Err(format!(
                 "a ladder must be neither opaque nor solid, and this is opaque {opaque}, solid {solid}"
@@ -179,6 +210,11 @@ impl MorkBlockTable {
     /// The facing of the block if it is a ladder; an id past the palette is no block and no ladder.
     pub fn ladder(&self, id: MorkBlockId) -> Option<Facing> {
         self.knows(id).then(|| Facing::of_shape(self.shape(id))).flatten()
+    }
+
+    /// The facing of the block if it is a slanted half-cube; an id past the palette is no block.
+    pub fn slant(&self, id: MorkBlockId) -> Option<Facing> {
+        self.knows(id).then(|| Facing::of_slant_shape(self.shape(id))).flatten()
     }
 
     /// Whether the block stops an actor; an id past the palette is no block and stops nothing.

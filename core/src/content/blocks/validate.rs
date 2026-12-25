@@ -2,10 +2,10 @@ use super::{BlockContent, BlockShape, BlocksContent};
 use crate::content::{Content, SharedFile, between, validate_entry_key};
 use crate::world::block::{MAX_SLIDE_MM, MORK_BLOCK_KINDS, MorkBlock};
 
-/// Only a whole, opaque cube has faces to finish; the sizes are blocks of one chunk.
+/// Only a whole, opaque cube or slanted half-cube has faces to finish; the sizes are blocks of one chunk.
 fn finish(block: &BlockContent) -> Result<(), String> {
     let Some(finish) = block.finish else { return Ok(()) };
-    if !block.opaque || block.shape != BlockShape::Cube {
+    if !block.opaque || !matches!(block.shape, BlockShape::Cube | BlockShape::Slant) {
         return Err("only a whole, opaque cube may state a finish".to_owned());
     }
     for (name, [least, most]) in [("finish panel", finish.panel), ("finish rows", finish.rows)] {

@@ -19,6 +19,10 @@ pub(crate) const NAMES: [&str; MORK_LOOK_WALL_KINDS] = [
     "mork.look-walls:wash",
     "mork.look-walls:blue_paint",
     "mork.look-walls:slate",
+    "mork.look-walls:slate_slant_pz",
+    "mork.look-walls:slate_slant_px",
+    "mork.look-walls:slate_slant_nz",
+    "mork.look-walls:slate_slant_nx",
 ];
 
 /// One building's cells, a box of voxels from `low`: a digit a cell, x fastest, then z, then y; 0 leaves the
@@ -37,6 +41,7 @@ fn walls() -> Option<&'static Walls> {
         match std::env::var("MORK_LOOK_WALLS").ok()?.as_str() {
             "farmhouse" => Some(&cells::FARMHOUSE),
             "farmhouse-steps" => Some(&cells::FARMHOUSE_STEPS),
+            "farmhouse-slants" => Some(&cells::FARMHOUSE_SLANTS),
             "garage" => Some(&cells::GARAGE),
             _ => None,
         }

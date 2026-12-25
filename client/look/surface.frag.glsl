@@ -91,13 +91,22 @@ vec3 look_built(vec3 base, float layer, vec3 p, uint axis, vec3 out_of, float aw
 /* The terrain's drawn colour. `light` is v_light. */
 vec3 look_terrain(vec4 curve, vec4 fog, vec3 seen, vec3 base, float layer, uint face, vec3 light, float carried) {
   if (layer < 2.5) { return look_ground_drawn(curve, fog, seen, light, carried); }
+  uint slant = face >> 3;
+  face &= 7u;
   uint axis = face >> 1;
   vec3 n = vec3(0.0);
-  n[axis] = (face & 1u) == 1u ? 1.0 : -1.0;
+  if (slant >= 1u && slant <= 4u) {
+    const float s = 0.70710678;
+    n = slant == 1u ? vec3(0.0, s, -s) : slant == 2u ? vec3(-s, s, 0.0) : slant == 3u ? vec3(0.0, s, s) : vec3(s, s, 0.0);
+  } else {
+    n[axis] = (face & 1u) == 1u ? 1.0 : -1.0;
+  }
   /* A built block's corners never move, so its pattern is laid by the place itself. */
   vec3 p = seen * 2.0 + look_eye.xyz;
   p.xz -= 512.0 * floor(p.xz / 512.0);
-  p[axis] = floor(p[axis] + 0.5);
+  if (slant == 0u || slant >= 5u) {
+    p[axis] = floor(p[axis] + 0.5);
+  }
   /* A block that states a finish has its own colour, muted as the study's models of it are (figure.frag.glsl). */
   float grey = dot(base, vec3(0.30, 0.59, 0.11));
   vec3 albedo = layer > 9.5 ? mix(vec3(grey), base, T_figure_colour) * T_figure_tint * T_figure_much

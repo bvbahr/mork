@@ -4,7 +4,7 @@ use serde::Deserialize;
 
 use crate::content::{Identified, Structural, validate_entry_key};
 use crate::identity::IdentityHasher;
-use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST, MorkBlockId, MorkFinish};
+use crate::world::block::{MORK_SHAPE_CUBE, MORK_SHAPE_LADDER_FIRST, MORK_SHAPE_SLANT_FIRST, MorkBlockId, MorkFinish};
 
 mod table;
 mod validate;
@@ -28,6 +28,8 @@ pub enum BlockShape {
     Cube,
     /// A panel on a wall, climbed; it takes the four facings.
     Ladder,
+    /// Half a cube cut along a 45-degree diagonal from lower outer edge to upper inner edge; four facings.
+    Slant,
 }
 
 /// One block as content writes it, before a ladder is told into its facings.
@@ -70,10 +72,19 @@ impl TryFrom<BTreeMap<String, BlockContent>> for BlocksContent {
                     .zip(FACING_SUFFIXES)
                     .map(|(shape, suffix)| (facing_key(name, suffix), shape))
                     .collect(),
+                BlockShape::Slant => (MORK_SHAPE_SLANT_FIRST..)
+                    .zip(FACING_SUFFIXES)
+                    .map(|(shape, suffix)| (facing_key(name, suffix), shape))
+                    .collect(),
             };
             for (key, shape) in facings {
-                if block.shape == BlockShape::Ladder && written.contains_key(&key) {
-                    return Err(format!("block {key} is both an entry and a facing of ladder {name}"));
+                if block.shape != BlockShape::Cube && written.contains_key(&key) {
+                    let kind = match block.shape {
+                        BlockShape::Ladder => "ladder",
+                        BlockShape::Slant => "slant",
+                        BlockShape::Cube => unreachable!(),
+                    };
+                    return Err(format!("block {key} is both an entry and a facing of {kind} {name}"));
                 }
                 blocks.insert(key, ExpandedBlock { block: *block, shape });
             }

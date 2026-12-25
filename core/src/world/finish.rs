@@ -42,7 +42,7 @@ impl Finisher {
             }
         }
         for quad in quads {
-            if !paint(volume, quad) {
+            if !paint(volume, quad) || quad.slant() != 0 {
                 continue;
             }
             let (_, ua, va) = AXES[quad.face() / 2];
@@ -71,10 +71,10 @@ fn paint(volume: &LightVolume, quad: &mut Quad) -> bool {
     // The block the face is of: a face that looks up an axis lies on its block's far plane.
     let axis = quad.face() / 2;
     let mut block = world(volume, quad.origin());
-    if quad.face() % 2 == 1 {
+    if quad.face() % 2 == 1 && !quad.is_slope() {
         block[axis] -= 1;
     }
-    let panel = panel(&finish, i32::from(quad.block()), quad.face(), block);
+    let panel = panel(&finish, i32::from(quad.block()), quad.face(), quad.slant(), block);
     let tone = 1 + hash(&[panel, 1]) % 7;
     let soiled = hash(&[panel, 2]) % 100 < u32::from(finish.dirt_percent);
     let dirt = if soiled { 1 + hash(&[panel, 3]) % 3 } else { 0 };
@@ -84,11 +84,12 @@ fn paint(volume: &LightVolume, quad: &mut Quad) -> bool {
 
 /// The panel of a block's face, as a number of its place: rows by world height, the same all round, and joints
 /// along each row that follow from the row, the side, the plane and the kind.
-fn panel(finish: &MorkFinish, kind: i32, face: usize, block: [i32; 3]) -> i32 {
+fn panel(finish: &MorkFinish, kind: i32, face: usize, slant: u8, block: [i32; 3]) -> i32 {
     let [x, y, z] = block;
     let axis = face / 2;
     let (mut along, mut up) = match axis {
         0 => (z, y),
+        1 if slant == 2 || slant == 4 => (z, x),
         1 => (x, z),
         _ => (x, y),
     };
@@ -124,7 +125,11 @@ fn slide(volume: &LightVolume, at: [usize; 3]) -> Slide {
     let mut amplitude = u8::MAX;
     for (c, full) in full.iter_mut().enumerate() {
         let cell: [usize; 3] = std::array::from_fn(|i| CENTRE + at[i] + (c >> i & 1) - 1);
-        let id = volume.id(volume_index(cell[0], cell[1], cell[2]));
+        let v = volume_index(cell[0], cell[1], cell[2]);
+        if volume.slant(v).is_some() {
+            return [0; 3];
+        }
+        let id = volume.id(v);
         if id == AIR {
             // Over ground, the ground's surface may pass through the cell.
             let below = volume_index(cell[0], cell[1] - 1, cell[2]);

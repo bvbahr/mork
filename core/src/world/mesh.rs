@@ -30,7 +30,8 @@ pub const MAX_QUADS: usize = VOLUME * 6;
 /// One quad, packed into three words the client's shader unpacks:
 /// - `0`: corner 0's chunk-local position, x, y and z 5 bits each, the face 3 bits (in
 ///   `-x, +x, -y, +y, -z, +z` order), and its width and height less one, 4 bits each; then
-///   `LADDER_BIT` and `RUNGS_ALONG_Z_BIT`.
+///   `LADDER_BIT`, `RUNGS_ALONG_Z_BIT`, and a 3-bit slant code in bits 28..30 (0 for a regular quad,
+///   1..=4 for a diagonal slope by facing, 5 or 6 for a slant's triangular cut side).
 /// - `1`: the block, 6 bits; its panel's tone, 3 bits (0 for none, 1 to 7 from darkest to palest) and
 ///   dirt, 2 bits (0 for clean); then each corner's ambient occlusion, 2 bits each from bit 16 (0
 ///   darkest, 3 open), then the steps coarser than every voxel its mesh was made at, 8 bits (0 for every
@@ -55,6 +56,9 @@ pub(crate) const LADDER_BIT: u32 = 1 << 26;
 /// Says a ladder face's rungs lie along z, else along x: across the ladder, which a top's own axes
 /// do not tell.
 const RUNGS_ALONG_Z_BIT: u32 = 1 << 27;
+
+/// Bit shift of the 3-bit slant code in word 0 (0 when `SLID_BIT` is set).
+const SLANT_SHIFT: u32 = 28;
 
 /// Says a face's corners slide, so that its size is one voxel and its level 0.
 pub(crate) const SLID_BIT: u32 = 1 << 31;
@@ -92,6 +96,40 @@ impl Quad {
     fn of_ladder(self, facing: Facing) -> Self {
         let along_z = if rungs_axis(facing) == 2 { RUNGS_ALONG_Z_BIT } else { 0 };
         Self([self.0[0] | LADDER_BIT | along_z, self.0[1], self.0[2]])
+    }
+
+    /// The quad tagged with a slant code (1..=4 for a diagonal slope, 5 or 6 for a cut side).
+    fn with_slant(self, code: u8) -> Self {
+        debug_assert!(!self.is_slid() && code <= 6);
+        Self([self.0[0] | u32::from(code) << SLANT_SHIFT, self.0[1], self.0[2]])
+    }
+
+    /// The quad's slant code (0 for regular faces and slid quads, 1..=4 for slopes, 5..=6 for cut sides).
+    pub fn slant(self) -> u8 {
+        if self.is_slid() {
+            return 0;
+        }
+        (self.0[0] >> SLANT_SHIFT & 7) as u8
+    }
+
+    /// Whether the quad is a slanted block's diagonal slope.
+    pub fn is_slope(self) -> bool {
+        (1..=4).contains(&self.slant())
+    }
+
+    /// The 6-bit mask of axis facings that may see this quad (`session::page_header`): a diagonal
+    /// slope faces both `+y` and its open horizontal front.
+    pub fn facing_mask(self) -> u32 {
+        let slant = self.slant();
+        if (1..=4).contains(&slant) {
+            let facing =
+                Facing::of_slant_shape(super::block::MORK_SHAPE_SLANT_FIRST + slant - 1).expect("a valid slant code");
+            let (axis, pos) = facing.direction();
+            let front_face = 2 * axis + usize::from(!pos);
+            (1 << 3) | (1 << front_face)
+        } else {
+            1 << self.face()
+        }
     }
 
     /// Whether the quad is a ladder's face, which the client draws apart (`session::page_header`).
@@ -212,10 +250,50 @@ impl Default for Mesher {
 /// The volume index step along each axis.
 const STEP: [isize; 3] = [1, (SIDE * SIDE) as isize, SIDE as isize];
 
-/// Whether the face of `voxel`'s cube towards `front` is seen: a ladder has none.
-fn shows(volume: &LightVolume, voxel: usize, front: usize) -> bool {
+/// How much of its face `face` a voxel covers against the neighbour on that side.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Cover {
+    Empty,
+    Full,
+    Half(Facing),
+}
+
+fn cover(volume: &LightVolume, voxel: usize, face: usize) -> Cover {
+    if let Some(facing) = volume.slant(voxel) {
+        let (f_axis, f_pos) = facing.direction();
+        let back_face = 2 * f_axis + usize::from(f_pos);
+        if face == 2 || face == back_face {
+            Cover::Full
+        } else if face / 2 != 1 && face / 2 != f_axis {
+            Cover::Half(facing)
+        } else {
+            Cover::Empty
+        }
+    } else if volume.opaque(voxel) {
+        Cover::Full
+    } else {
+        Cover::Empty
+    }
+}
+
+/// Whether face `face` of `voxel` toward `front` is seen, and if so its slant code (0 for a full
+/// square, 5 or 6 for a slanted block's triangular cut side). A ladder has no cube faces.
+fn shows(volume: &LightVolume, voxel: usize, front: usize, face: usize) -> Option<u8> {
     let block = volume.id(voxel);
-    block != AIR && volume.ladder(voxel).is_none() && !volume.opaque(front) && volume.id(front) != block
+    if block == AIR || volume.ladder(voxel).is_some() {
+        return None;
+    }
+    let front_cover = cover(volume, front, face ^ 1);
+    if let Some(facing) = volume.slant(voxel) {
+        match cover(volume, voxel, face) {
+            Cover::Empty => None,
+            Cover::Full => (front_cover != Cover::Full).then_some(0),
+            Cover::Half(f) => (front_cover != Cover::Full && front_cover != Cover::Half(f))
+                .then_some(if facing.direction().1 { 5 } else { 6 }),
+        }
+    } else {
+        (front_cover != Cover::Full && volume.id(front) != block).then_some(0)
+    }
 }
 
 /// The axis a ladder's rungs lie along: across it, level.
@@ -257,11 +335,12 @@ impl Mesher {
         (0..VOLUME).any(|i| {
             let (x, y, z) = local_xyz(i);
             let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
-            // A ladder always draws its panel.
+            // A ladder always draws its panel, and a slant always draws its slope.
             volume.ladder(voxel).is_some()
-                || STEP.iter().any(|&step| {
-                    shows(volume, voxel, voxel.wrapping_add_signed(step))
-                        || shows(volume, voxel, voxel.wrapping_sub_signed(step))
+                || volume.slant(voxel).is_some()
+                || (0..6).any(|face| {
+                    let step = if face % 2 == 1 { STEP[face / 2] } else { -STEP[face / 2] };
+                    shows(volume, voxel, voxel.wrapping_add_signed(step), face).is_some()
                 })
         })
     }
@@ -277,10 +356,64 @@ impl Mesher {
                 }
             }
         }
+        Self::slants(volume, out);
         if !self.plain {
             self.finisher.near(volume, out);
         }
         Self::ladders(volume, out);
+    }
+
+    /// The centre chunk's slanted blocks' diagonal slopes. Each sits on the block's low corner as a
+    /// `+y` quad whose uphill edge the shader lifts by the cell edge, lit from the open space in
+    /// front of and above each edge so that adjacent slants share exact corner light.
+    fn slants(volume: &LightVolume, out: &mut Vec<Quad>) {
+        for i in 0..VOLUME {
+            let (x, y, z) = local_xyz(i);
+            let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
+            let Some(facing) = volume.slant(voxel) else {
+                continue;
+            };
+            let block = volume.id(voxel);
+            let (f_axis, f_pos) = facing.direction();
+            let front_step = if f_pos { -STEP[f_axis] } else { STEP[f_axis] };
+            let side_axis = if f_axis == 2 { 0 } else { 2 };
+            let above = voxel.wrapping_add_signed(STEP[1]);
+            let front = voxel.wrapping_add_signed(front_step);
+            let diag = above.wrapping_add_signed(front_step);
+            let slant_code = 1 + facing.index();
+            // Face 3 (+y): u = z (axis 2), v = x (axis 0), corners (-1,-1),(1,-1),(1,1),(-1,1).
+            let lit = [(-1isize, -1isize), (1, -1), (1, 1), (-1, 1)].map(|(cu, cv)| {
+                let (high, side_dir) = match slant_code {
+                    1 => (cu > 0, cv),
+                    2 => (cv > 0, cu),
+                    3 => (cu < 0, cv),
+                    _ => (cv < 0, cu),
+                };
+                let (base, other) = if high { (above, front) } else { (front, above) };
+                let base_opaque = volume.opaque(base);
+                let side_v = base.wrapping_add_signed(side_dir * STEP[side_axis]);
+                let side_opaque = volume.opaque(side_v);
+                let mut light = if !base_opaque {
+                    volume.light(base)
+                } else if !volume.opaque(other) {
+                    volume.light(other)
+                } else {
+                    volume.light(diag)
+                };
+                if !side_opaque {
+                    light = brighter(light, volume.light(side_v));
+                }
+                let ao = if base_opaque {
+                    u8::from(!side_opaque)
+                } else if side_opaque {
+                    2
+                } else {
+                    3
+                };
+                Corner { light, ao }
+            });
+            out.push(Quad::new(Grid::FINE, [x, y, z], 3, (1, 1), block, lit).with_slant(slant_code));
+        }
     }
 
     /// The centre chunk's ladders. Each draws a panel where the face of the wall it faces would be,
@@ -329,12 +462,16 @@ impl Mesher {
                 c[va] += v;
                 let voxel = volume_index(c[0], c[1], c[2]);
                 let front = voxel.wrapping_add_signed(normal);
-                if !shows(volume, voxel, front) {
+                let Some(slant) = shows(volume, voxel, front, face) else {
                     continue;
+                };
+                let mut lit = corners(volume, front, (STEP[ua], STEP[va]));
+                if slant == 6 {
+                    lit[2] = lit[if axis == 0 { 3 } else { 1 }];
                 }
-                let lit = corners(volume, front, (STEP[ua], STEP[va]));
                 let origin = Grid::FINE.origin(axis, layer + usize::from(positive), (ua, u), (va, v));
-                out.push(Quad::new(Grid::FINE, origin, face, (1, 1), volume.id(voxel), lit));
+                let quad = Quad::new(Grid::FINE, origin, face, (1, 1), volume.id(voxel), lit);
+                out.push(if slant != 0 { quad.with_slant(slant) } else { quad });
             }
         }
     }

@@ -23,7 +23,7 @@ typedef struct FacetFace {
     uint32_t quad, slot;
     uint32_t corners[4];
     uint32_t facets[2];
-    uint8_t face, level, made;
+    uint8_t face, level, made, slant;
 } FacetFace;
 
 /* The words of a quad: where its four corners are drawn (`placed`), and two for the facet of each of its two

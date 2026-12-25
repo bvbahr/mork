@@ -246,17 +246,33 @@ static bool weld(const MorkTerrain *terrain, const uint8_t *made)
                 if (words[0] >> 26 & 1 || ground.corner_count + 4 > ground.corner_room) {
                     continue;
                 }
+                uint8_t slant = (words[0] >> 31) != 0 ? 0 : (uint8_t)(words[0] >> 28 & 7);
                 FacetFace *face = &ground.faces[ground.face_count++];
                 *face = (FacetFace){ .quad = quad, .face = (uint8_t)(words[0] >> 15 & 7),
-                                     .level = (uint8_t)look_quad_level(words), .made = made[look_quad_block(words)] };
+                                     .level = (uint8_t)look_quad_level(words), .made = made[look_quad_block(words)],
+                                     .slant = slant };
                 int axis = face->face >> 1;
+                int32_t wide = look_quad_size(words, 0), high = look_quad_size(words, 1);
                 for (int k = 0; k < 4; k++) {
                     int32_t at[3];
                     for (int i = 0; i < 3; i++) {
                         at[i] = header[i] * MORK_CHUNK_EDGE_VOXELS + (int32_t)(words[0] >> (5 * i) & 31);
                     }
-                    at[(axis + 1) % 3] += k == 1 || k == 2 ? look_quad_size(words, 0) : 0;
-                    at[(axis + 2) % 3] += k >= 2 ? look_quad_size(words, 1) : 0;
+                    at[(axis + 1) % 3] += k == 1 || k == 2 ? wide : 0;
+                    at[(axis + 2) % 3] += k >= 2 ? high : 0;
+                    if (slant >= 1 && slant <= 4) {
+                        bool raise = (slant == 1 && (k == 1 || k == 2)) || (slant == 2 && (k == 2 || k == 3))
+                                  || (slant == 3 && (k == 0 || k == 3)) || (slant == 4 && (k == 0 || k == 1));
+                        at[1] += raise ? wide : 0;
+                    } else if (slant == 5) {
+                        if ((axis == 0 && k == 1) || (axis == 2 && k == 3)) {
+                            at[1] -= axis == 0 ? wide : high;
+                        }
+                    } else if (slant == 6) {
+                        if (k == 2) {
+                            at[1] -= axis == 0 ? wide : high;
+                        }
+                    }
                     face->corners[k] = corner_of(at, face->level);
                 }
                 for (int k = 0; k < 4; k++) {
@@ -731,6 +747,13 @@ static bool own_normal(const FacetFace *face, int t, float n[3])
 static void faced(const FacetFace *face, int t, float n[3])
 {
     if (face->made == FACET_BUILT) {
+        if (face->slant >= 1 && face->slant <= 4) {
+            constexpr float S = 0.70710678f;
+            n[0] = face->slant == 2 ? -S : face->slant == 4 ? S : 0;
+            n[1] = S;
+            n[2] = face->slant == 1 ? -S : face->slant == 3 ? S : 0;
+            return;
+        }
         n[0] = n[1] = n[2] = 0;
         n[face->face >> 1] = face->face & 1 ? 1 : -1;
         return;

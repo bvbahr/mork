@@ -559,7 +559,7 @@ pub fn page_header(pos: ChunkPos, quads: &[Quad]) -> PageHeader {
     assert!(quads.iter().all(|quad| quad.is_ladder() == ladders), "a page holds ladders' faces alone or none");
     let count = u32::try_from(quads.len()).expect("a page's quads");
     let word = quads.chunks(RUN_QUADS).enumerate().fold(count, |word, (run, quads)| {
-        let facings = quads.iter().fold(0u32, |facings, quad| facings | 1 << quad.face());
+        let facings = quads.iter().fold(0u32, |facings, quad| facings | quad.facing_mask());
         word | facings << (PAGE_COUNT_BITS as usize + run * FACES)
     });
     let word = if ladders { word | PAGE_LADDERS } else { word };

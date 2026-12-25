@@ -487,10 +487,14 @@ function farmhouse({ lit }) {
   const teal = stuff(0x50706c, { shift: 0.12, dirt: 0x7b7563, soiled: () => 0.25 });
   const slate = stuff(0x4d5054, { shift: 0.13, dirt: 0x5c5a45, soiled: () => 0.18 });
   slate.made = 'slate';
+  const slateSlantNz = Object.assign((info) => slate(info), { made: 'slate_slant_nz' });
+  const slateSlantPz = Object.assign((info) => slate(info), { made: 'slate_slant_pz' });
   const paper = stuff(0x8a7f66, { shift: 0.10 });
   const base = kind(stone, { run: [1, 3], course: [1, 1], chip: 0.06 }), wall = kind(plaster, { run: [3, 6], course: [1, 2] });
   const stack = kind(brick, { run: [1, 2], course: [1, 1], slide: 0.03, chip: 0.05 }), planks = kind(timber, { run: [1, 3] });
   const roofBlock = kind(slate, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
+  const roofSlantNz = kind(slateSlantNz, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
+  const roofSlantPz = kind(slateSlantPz, { run: [2, 3], course: [1, 1], slide: 0, chip: 0 });
   const b = blocks();
   b.fill(base, [-4, 4], [-1, 0.5], [-3, 3]);
   b.ring(base, [-4, 4], [0.5, 1], [-3, 3]);
@@ -502,13 +506,14 @@ function farmhouse({ lit }) {
     b.fill(wall, [-3.5, 3.5], [3.5, 4.0], [-2.5, 2.5]); // Hollow loft above y = 4.0 m.
     for (let d = 0; d < 6; d++) {
       const topY = (13 - d) * GRID;
-      for (const z of [[d * GRID, (d + 1) * GRID], [-(d + 1) * GRID, -d * GRID]]) {
+      for (const [z, slantKind] of [[[d * GRID, (d + 1) * GRID], roofSlantNz], [[-(d + 1) * GRID, -d * GRID], roofSlantPz]]) {
         if (topY > 4.0) {
           b.fill(wall, [-4, -3.5], [4.0, topY], z);
           b.fill(wall, [3.5, 4], [4.0, topY], z);
         }
         b.fill(roofBlock, [-4, 4], [topY, topY + GRID], z);
         if (d < 5) b.fill(roofBlock, [-3.5, 3.5], [topY - GRID, topY], z);
+        if (roofMode === 'slants') b.fill(slantKind, [-4, 4], [topY + GRID, topY + 2 * GRID], z);
       }
     }
   }
