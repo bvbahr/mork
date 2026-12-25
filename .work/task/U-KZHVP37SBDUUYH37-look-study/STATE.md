@@ -88,6 +88,7 @@ All of it can be played from a checkout of task/look-ground (f7287379): `mise ru
 
   So the look with its models is not too dear by itself. **It has no room for the worst crowd:** 3.6 ms for zombies close by at night and 4.95 for lit ones (L-D3L6HAIUY6JI3WGC) make some 15 to 16 with the torch's view, and the cracks come on top. A crowd by day from 38 m, 1.28 ms, fits. These sums are worked out, not measured. The clearing is easy ground too: at the four viewpoints of round two the look took 10.8 to 11.4 without models.
   The models are the study's, each drawn whole in every frame, also when it is behind the camera.
+- 2026-12-25, the owner (branch study/rem870 at 93376cfd4, reviewed read-only by astra): confirmed C4 (refined hand treatment + stylized firearm cross-sections at 1.0x length, keeping 1:1 blueprint specs as dimensional reference) as the firearm direction (D-JRN5GJ7WUTY6N7QR); next reference is the M16A2.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
