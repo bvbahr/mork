@@ -4,6 +4,9 @@
 //! What a tunnel keeps off, other links' corridors and places' reserves, follows from the places alone:
 //! no road's way or height is in it, so every square finds the same without its neighbours' roads.
 
+#[cfg(any(test, feature = "test-hooks"))]
+use std::cell::RefCell;
+
 use super::list::ListPlace;
 use super::road::{LinkRoad, Near};
 use super::route::{HELD, Line, UNHELD};
@@ -43,7 +46,7 @@ pub(super) const NEAR: usize = 2 * 9 * 8 - 4;
 
 /// Another link near a tunnel, by its straight line: its first place from the square's corner and the way
 /// to its second, in voxels.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct NearLink {
     pub at: [i32; 2],
     pub axis: [i32; 2],
@@ -101,7 +104,7 @@ pub(super) struct Tunnels {
     /// Whether a tunnel is alone at each test: 0 where not asked, else 1 for no and 2 for yes.
     alone: [u8; HELD],
     /// The road's own length from its first place to each test, in 256ths.
-    lengths: [i32; HELD],
+    pub(super) lengths: [i32; HELD],
     measured: bool,
     /// The tunnel this link has tried so far, in 256ths of a voxel.
     tried: i64,
@@ -508,6 +511,8 @@ impl Tunnels {
             .all(|link| {
                 if COUNT {
                     counts.link_tests += 1;
+                    #[cfg(any(test, feature = "test-hooks"))]
+                    record_link_call(*link, point);
                 }
                 link.off(point) >= CLEAR * Q
             });
@@ -694,13 +699,23 @@ impl Tunnels {
 
     /// Whether a mouth of `road` lies within `BEFORE` of the test at `t`, along the road.
     pub(super) fn near_a_mouth_mode<const COUNT: bool>(&self, road: &LinkRoad, t: i64, checked: &mut u32) -> bool {
+        #[cfg(any(test, feature = "test-hooks"))]
+        let before = if COUNT { *checked } else { 0 };
         let mut mouths = road.bores[..usize::from(road.bored)].iter().flatten();
-        mouths.any(|&mouth| {
+        let hit = mouths.any(|&mouth| {
             if COUNT {
                 *checked += 1;
             }
             self.long(t, mouth.into()).abs() <= BEFORE * Q
-        })
+        });
+        #[cfg(any(test, feature = "test-hooks"))]
+        if COUNT {
+            let delta = *checked - before;
+            if delta > 0 {
+                record_mouth_call(road, &self.lengths, t, delta);
+            }
+        }
+        hit
     }
 
     /// The road's own length from `from` to `to`, both `t` of tests.
@@ -755,6 +770,10 @@ impl Tunnels {
     }
 
     pub(super) fn covered_mode<const COUNT: bool>(&self, survey: &mut Survey, road: &LinkRoad, bore: [i64; 2]) -> bool {
+        #[cfg(any(test, feature = "test-hooks"))]
+        if COUNT {
+            record_cover_call(road, bore);
+        }
         let kind = &survey.map.roads[usize::from(road.kind)];
         let (map, seed, square) = (survey.map, survey.seed, survey.square);
         let (looked, grounds, cols, advances, holds) =
@@ -778,4 +797,82 @@ impl Tunnels {
         let places = self.places_round(own);
         super::ground::foot(map, seed, world, at.map(|at| at * Q), places, std::slice::from_ref(road)).ground
     }
+}
+
+/// Captures actual generator calls made during counted (`COUNT = true`) worst-batch calibration and
+/// profile preparation. Compiled out of `COUNT = false` instantiations and normal builds.
+#[cfg(any(test, feature = "test-hooks"))]
+#[derive(Default)]
+pub(super) struct CallCapture {
+    pub mouth_calls: Vec<(LinkRoad, Box<[i32; HELD]>, i64, u32)>,
+    pub link_calls: Vec<(NearLink, [i32; 2])>,
+    pub cover_calls: Vec<(usize, LinkRoad, [i64; 2])>,
+    pub current_link: usize,
+    pub want_mouths: bool,
+    pub want_links: bool,
+    pub want_covers: bool,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+thread_local! {
+    static CAPTURE: RefCell<Option<CallCapture>> = const { RefCell::new(None) };
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) fn with_capture<R>(cap: CallCapture, f: impl FnOnce() -> R) -> (R, CallCapture) {
+    struct Guard(Option<CallCapture>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            CAPTURE.with(|slot| *slot.borrow_mut() = self.0.take());
+        }
+    }
+    let prev = CAPTURE.with(|slot| slot.borrow_mut().replace(cap));
+    let _guard = Guard(prev);
+    let result = f();
+    let taken = CAPTURE.with(|slot| slot.borrow_mut().take()).expect("active capture");
+    (result, taken)
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+pub(super) fn set_capture_link(idx: usize) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut() {
+            cap.current_link = idx;
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn record_mouth_call(road: &LinkRoad, lengths: &[i32; HELD], t: i64, delta: u32) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && cap.want_mouths
+        {
+            cap.mouth_calls.push((*road, Box::new(*lengths), t, delta));
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn record_link_call(link: NearLink, point: [i64; 2]) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && cap.want_links
+        {
+            let pt = point.map(|v| i32::try_from(v).expect("tunnel test point fits i32"));
+            cap.link_calls.push((link, pt));
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn record_cover_call(road: &LinkRoad, bore: [i64; 2]) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && cap.want_covers
+        {
+            let link = cap.current_link;
+            cap.cover_calls.push((link, *road, bore));
+        }
+    });
 }

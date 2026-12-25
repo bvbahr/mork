@@ -20,7 +20,7 @@ use super::links::partners_mode;
 use super::list::ListPlace;
 use super::road::LinkRoad;
 use super::route::{HELD, Line, Routing};
-use super::tunnel::{NearLink, Sought, Tunnels};
+use super::tunnel::{CallCapture, NearLink, Sought, Tunnels, set_capture_link, with_capture};
 use super::{
     Asked, Axis, Counts, LANES, List, MAX_BLEND, MAX_BORES, MAX_FADE, MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_SIDE, MOVES,
     Map, NearLinks, Place, Q, Rect, SQUARE, STATIONS, Square, Start, Survey, TESTS, WayCosts,
@@ -252,7 +252,7 @@ impl Targets {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TimingSlot {
     SurveyAndMains,
-    CoverLay,
+    ThreeWholeLays,
     WayAndCutLay,
     WallAndBoreLoop,
     LoneBuildings,
@@ -266,7 +266,7 @@ pub enum TimingSlot {
 impl TimingSlot {
     pub const ALL: [Self; 10] = [
         Self::SurveyAndMains,
-        Self::CoverLay,
+        Self::ThreeWholeLays,
         Self::WayAndCutLay,
         Self::WallAndBoreLoop,
         Self::LoneBuildings,
@@ -281,7 +281,7 @@ impl TimingSlot {
     pub const fn name(self) -> &'static str {
         match self {
             Self::SurveyAndMains => "phase: survey & mains",
-            Self::CoverLay => "phase: cover lay",
+            Self::ThreeWholeLays => "phase: 3 whole lays",
             Self::WayAndCutLay => "phase: way & cut lay",
             Self::WallAndBoreLoop => "phase: wall & bore loop",
             Self::LoneBuildings => "phase: lone buildings",
@@ -291,6 +291,25 @@ impl TimingSlot {
             Self::MakeupMouthChecks => "makeup: mouth_checks",
             Self::MakeupLinkTests => "makeup: link_tests",
         }
+    }
+}
+
+/// Profile-only CPU split of `TimingSlot::ThreeWholeLays` by sub-phase (never called in timed runs).
+///
+/// cbindgen:ignore
+#[derive(Clone, Copy, Debug, Default)]
+pub struct WholeLaySplit {
+    pub ways: Duration,
+    pub cuts: Duration,
+    pub walls_and_bores: Duration,
+    pub covers: Duration,
+    pub places: Duration,
+}
+
+impl WholeLaySplit {
+    #[must_use]
+    pub fn total(self) -> Duration {
+        self.ways + self.cuts + self.walls_and_bores + self.covers + self.places
     }
 }
 
@@ -673,6 +692,8 @@ fn shortfall_note(name: &str) -> &'static str {
         "bore_tries" | "cover_rejected" => {
             "real squares reach cover_lands cap in fewer tries; bore_of not restructured"
         }
+        "mouth_checks" => "no real-square call checked a mouth with bores > 0",
+        "link_tests" => "no real-square free_mode link test captured",
         _ => "left at real-square count without restructuring generator",
     }
 }
@@ -749,8 +770,18 @@ pub struct Prepared {
     mouth_roads: Vec<(usize, LinkRoad)>,
     mouth_args: Vec<(usize, i64)>,
     mouth_calls: usize,
-    link_test_args: Vec<(NearLink, [i64; 2])>,
+    unique_links: Vec<NearLink>,
+    link_test_args: Vec<(u32, [i32; 2])>,
     link_test_calls: usize,
+}
+
+type CapturedMouth = (LinkRoad, Box<[i32; HELD]>, i64, u32);
+
+struct MouthPool {
+    tunnels: Vec<Box<Tunnels>>,
+    roads: Vec<(usize, LinkRoad)>,
+    args: Vec<(usize, i64)>,
+    gains: Vec<u32>,
 }
 
 struct CachedLay {
@@ -760,30 +791,23 @@ struct CachedLay {
     natural_roads: usize,
     counts: Counts,
     digest: u64,
+    mouth_calls: Vec<CapturedMouth>,
+    link_calls: Vec<(NearLink, [i32; 2])>,
 }
 
 struct WallGeom {
     asked: Box<Asked>,
     links: Vec<WallLink>,
     natural_links: usize,
-    link_pairs: Vec<(NearLink, [i64; 2])>,
 }
 
 struct CachedWall {
     ws: WallSquare,
-    link_pairs: Vec<(NearLink, [i64; 2])>,
     counts: Counts,
     digest: u64,
     laid_roads: usize,
-}
-
-struct CoverPhase {
-    squares: Vec<CachedLaySquare>,
-    mouth_tunnels: Vec<Box<Tunnels>>,
-    mouth_roads: Vec<(usize, LinkRoad)>,
-    mouth_args: Vec<(usize, i64)>,
-    mouth_gains: Vec<u32>,
-    bored_road_in_cover: bool,
+    mouth_calls: Vec<CapturedMouth>,
+    link_calls: Vec<(NearLink, [i32; 2])>,
 }
 
 #[derive(Clone)]
@@ -813,6 +837,29 @@ pub struct Plan {
     wall_geom_cache: BTreeMap<(u64, Square), WallGeom>,
     wall_cache: BTreeMap<(MapId, u64, Square), CachedWall>,
     lone_cache: Option<LoneCache>,
+}
+
+struct PhaseAcc {
+    squares: Vec<SquareInfo>,
+    whole_counts: Counts,
+    digest: u64,
+    raw_mouths: Vec<CapturedMouth>,
+    raw_links: Vec<(NearLink, [i32; 2])>,
+}
+
+struct LayProfile<'a> {
+    cover_calls: &'a [(usize, LinkRoad, [i64; 2])],
+    split: &'a mut WholeLaySplit,
+    digest: &'a mut u64,
+    clock: &'a mut dyn FnMut() -> Option<Duration>,
+}
+
+impl LayProfile<'_> {
+    fn add(&mut self, slot: impl FnOnce(&mut WholeLaySplit) -> &mut Duration, t0: Option<Duration>) {
+        if let (Some(a), Some(b)) = (t0, (self.clock)()) {
+            *slot(self.split) += b.saturating_sub(a);
+        }
+    }
 }
 
 impl Plan {
@@ -860,10 +907,25 @@ impl Plan {
         if !self.lay_cache.contains_key(&key) {
             let (asked, natural_links) = self.build_asked(case);
             let sq = CachedLaySquare { case, asked };
-            let (counts, digest) = self.run_cached_lay::<true>(&sq);
+            let cap = CallCapture { want_mouths: true, want_links: true, ..CallCapture::default() };
+            let ((counts, digest), mut captured) = with_capture(cap, || self.run_cached_lay::<true>(&sq));
+            captured.link_calls.sort_unstable();
+            captured.link_calls.dedup();
             let list = Box::new(self.scratch.list);
             let natural_roads = list.road_count;
-            self.lay_cache.insert(key, CachedLay { sq, list, natural_links, natural_roads, counts, digest });
+            self.lay_cache.insert(
+                key,
+                CachedLay {
+                    sq,
+                    list,
+                    natural_links,
+                    natural_roads,
+                    counts,
+                    digest,
+                    mouth_calls: captured.mouth_calls,
+                    link_calls: captured.link_calls,
+                },
+            );
         }
         &self.lay_cache[&key]
     }
@@ -945,8 +1007,8 @@ impl Plan {
             if !self.wall_geom_cache.contains_key(&geom_key) {
                 let map = &self.maps[case.map as usize];
                 let (mut asked, mut near) = (Box::new(Asked::new()), NearLinks::NONE);
-                let (mut routing, mut tunnels) = (Box::new(Routing::new()), Box::new(Tunnels::new()));
-                let (mut links, mut link_pairs) = (Vec::new(), Vec::new());
+                let mut routing = Box::new(Routing::new());
+                let mut links = Vec::new();
                 let (corner, narrow) = (case.square.map(|n| n * SQUARE), |n: i64| i32::try_from(n).expect("near"));
                 let mut survey = Survey::new_mode::<false>(map, case.seed, case.square, &mut asked).expect("places");
                 survey.near_links_mode::<false>(&mut near);
@@ -979,15 +1041,6 @@ impl Plan {
                     routing.way_mode::<false>(&line, &map.way.expect("way"), first, last, &mut road.side, &mut dummy);
                     let radius = places.map(|p| survey.places.level_radius(p.kind));
                     let tests = survey.sample_cut_lands_mode::<false>(&line, &road, radius, &mut routing);
-                    tunnels.start_mode::<false>(&mut dummy);
-                    tunnels.load_mode::<false>(&mut survey, ends);
-                    if tunnels.link_count > 0 && tests > 16 {
-                        for step_idx in (8..tests).step_by(24) {
-                            let pt = road.point(step_idx as i64 * 4096 / TESTS);
-                            let nl = tunnels.links[(step_idx / 24 + links.len() * 7) % tunnels.link_count];
-                            link_pairs.push((nl, pt));
-                        }
-                    }
                     let mut station_land = [0i32; STATIONS];
                     for (i, slot) in station_land.iter_mut().enumerate().take(line.stages + 1) {
                         *slot = routing.land[i][(i64::from(road.side[i]) + (LANES / 2) as i64) as usize];
@@ -1005,14 +1058,26 @@ impl Plan {
                     });
                 }
                 let natural_links = near.as_slice().len();
-                self.wall_geom_cache.insert(geom_key, WallGeom { asked, links, natural_links, link_pairs });
+                self.wall_geom_cache.insert(geom_key, WallGeom { asked, links, natural_links });
             }
             let g = &self.wall_geom_cache[&geom_key];
             let ws =
                 WallSquare { case, asked: g.asked.clone(), links: g.links.clone(), natural_links: g.natural_links };
-            let link_pairs = g.link_pairs.clone();
-            let (counts, digest, laid_roads) = self.run_wall_square::<true>(&ws);
-            self.wall_cache.insert(key, CachedWall { ws, link_pairs, counts, digest, laid_roads });
+            let cap = CallCapture { want_mouths: true, want_links: true, ..CallCapture::default() };
+            let ((counts, digest, laid_roads), mut captured) = with_capture(cap, || self.run_wall_square::<true>(&ws));
+            captured.link_calls.sort_unstable();
+            captured.link_calls.dedup();
+            self.wall_cache.insert(
+                key,
+                CachedWall {
+                    ws,
+                    counts,
+                    digest,
+                    laid_roads,
+                    mouth_calls: captured.mouth_calls,
+                    link_calls: captured.link_calls,
+                },
+            );
         }
         &self.wall_cache[&key]
     }
@@ -1073,46 +1138,57 @@ impl Plan {
         self.lone_cache.as_ref().expect("lone cache")
     }
 
-    fn prepare_cover_phase(
-        &mut self,
-        cover_list: &[RealCase],
-        squares: &mut Vec<SquareInfo>,
-        whole_counts: &mut Counts,
-        digest: &mut u64,
-    ) -> CoverPhase {
-        let (mut cover_squares, mut mouth_tunnels, mut mouth_roads, mut mouth_args, mut mouth_gains) =
-            (Vec::with_capacity(cover_list.len()), Vec::new(), Vec::new(), Vec::new(), Vec::new());
-        let mut bored_road_in_cover = false;
-        for &case in cover_list {
-            let cl = self.ensure_lay(case);
-            squares.push(SquareInfo::of("cover", case, cl.natural_links, Some(cl.natural_roads), None));
-            add_counts(whole_counts, &cl.counts);
-            *digest = mix(*digest, cl.digest as i64);
-            let (sq, list) = (cl.sq.clone(), cl.list.clone());
-            for r_idx in 0..list.road_count {
-                let road = list.roads[r_idx];
-                if road.bored == 0 {
-                    continue;
-                }
-                bored_road_in_cover = true;
-                let (mut tun, mut dummy) = (Box::new(Tunnels::new()), Counts::NONE);
-                tun.measure_mode::<false>(&road, &mut dummy);
-                let (tun_idx, road_idx) = (mouth_tunnels.len(), mouth_roads.len());
-                for j in 0..=usize::from(road.stages) * TESTS as usize {
-                    let t = j as i64 * 4096 / TESTS;
-                    if road.within(t) < 0 {
-                        let mut checked = 0u32;
-                        black_box(tun.near_a_mouth_mode::<true>(&road, t, &mut checked));
-                        mouth_args.push((road_idx, t));
-                        mouth_gains.push(checked);
-                    }
-                }
-                mouth_tunnels.push(tun);
-                mouth_roads.push((tun_idx, road));
+    /// Deduplicates captured `near_a_mouth_mode` calls preserving each call's exact captured
+    /// `(road.bores, road.bored, lengths, t)` state.
+    fn build_mouth_pool(raw: &[CapturedMouth]) -> MouthPool {
+        let mut seen = BTreeSet::new();
+        let mut tun_idx_by_len: BTreeMap<[i32; HELD], usize> = BTreeMap::new();
+        let mut road_idx_by_key: BTreeMap<(usize, [[i32; 2]; MAX_BORES], u8), usize> = BTreeMap::new();
+        let (mut tunnels, mut roads, mut args, mut gains) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+        for (road, lengths, t, gain) in raw {
+            let key = (road.bores, road.bored, **lengths, *t);
+            if !seen.insert(key) {
+                continue;
             }
-            cover_squares.push(sq);
+            let tun_idx = *tun_idx_by_len.entry(**lengths).or_insert_with(|| {
+                let idx = tunnels.len();
+                let mut tun = Box::new(Tunnels::new());
+                tun.lengths = **lengths;
+                tunnels.push(tun);
+                idx
+            });
+            let road_idx = *road_idx_by_key.entry((tun_idx, road.bores, road.bored)).or_insert_with(|| {
+                let idx = roads.len();
+                roads.push((tun_idx, *road));
+                idx
+            });
+            args.push((road_idx, *t));
+            gains.push(*gain);
         }
-        CoverPhase { squares: cover_squares, mouth_tunnels, mouth_roads, mouth_args, mouth_gains, bored_road_in_cover }
+        MouthPool { tunnels, roads, args, gains }
+    }
+
+    /// Deduplicates captured `free_mode` `(NearLink, point)` calls into an indexed table so
+    /// `unique_links` stays compact while every distinct real call appears once.
+    fn build_link_pool(mut raw: Vec<(NearLink, [i32; 2])>) -> (Vec<NearLink>, Vec<(u32, [i32; 2])>) {
+        raw.sort_unstable();
+        raw.dedup();
+        let mut unique_links = Vec::new();
+        let mut link_args = Vec::with_capacity(raw.len());
+        let mut prev: Option<(NearLink, u32)> = None;
+        for (nl, pt) in raw {
+            let idx = match prev {
+                Some((last, idx)) if last == nl => idx,
+                _ => {
+                    let idx = u32::try_from(unique_links.len()).expect("unique links fit u32");
+                    unique_links.push(nl);
+                    prev = Some((nl, idx));
+                    idx
+                }
+            };
+            link_args.push((idx, pt));
+        }
+        (unique_links, link_args)
     }
 
     fn blend_and_fade_active(&self, squares: &[SquareInfo]) -> bool {
@@ -1129,56 +1205,89 @@ impl Plan {
         })
     }
 
-    /// Prepares the real-square phases, captures distinct real make-up arguments, calibrates call counts,
-    /// and verifies every witness and isolation invariant.
-    #[must_use]
-    pub fn prepare(&mut self, targets: &Targets) -> Prepared {
-        let all_maps_valid = validate_all_maps().is_ok();
-        let sc = self.ensure_survey_cache().clone();
-        let mut squares = sc.infos;
-        let (mut whole_counts, mut digest) = (sc.counts, mix(OFFSET_BASIS, sc.digest as i64));
-
-        let (cover_list, way_list, wall_list): (&[RealCase], &[RealCase], &[RealCase]) = match targets.kind {
-            TableKind::Step3 => (&COVER_CASES_STEP3, &WAY_CASES_STEP3, &WALL_CASES[..13]),
-            TableKind::Step3Simple => (&COVER_CASES_SIMPLE, &WAY_CASES_SIMPLE, &WALL_CASES),
-        };
-        let cover = self.prepare_cover_phase(cover_list, &mut squares, &mut whole_counts, &mut digest);
-
-        let mut way_squares = Vec::with_capacity(way_list.len());
-        for &case in way_list {
+    fn collect_lay_phase(
+        &mut self,
+        phase: &'static str,
+        list: &[RealCase],
+        acc: &mut PhaseAcc,
+    ) -> (Vec<CachedLaySquare>, bool) {
+        let (mut out, mut bored_seen) = (Vec::with_capacity(list.len()), false);
+        for &case in list {
             let cl = self.ensure_lay(case);
-            squares.push(SquareInfo::of("way+cut", case, cl.natural_links, Some(cl.natural_roads), None));
-            add_counts(&mut whole_counts, &cl.counts);
-            digest = mix(digest, cl.digest as i64);
-            way_squares.push(cl.sq.clone());
+            acc.squares.push(SquareInfo::of(phase, case, cl.natural_links, Some(cl.natural_roads), None));
+            add_counts(&mut acc.whole_counts, &cl.counts);
+            acc.digest = mix(acc.digest, cl.digest as i64);
+            bored_seen |= cl.list.roads[..cl.list.road_count].iter().any(|r| r.bored > 0);
+            acc.raw_mouths.extend(cl.mouth_calls.iter().cloned());
+            acc.raw_links.extend_from_slice(&cl.link_calls);
+            out.push(cl.sq.clone());
         }
+        (out, bored_seen)
+    }
 
-        let (mut wall_squares, mut link_test_args) = (Vec::with_capacity(wall_list.len()), Vec::new());
-        for &case in wall_list {
+    fn collect_wall_phase(&mut self, list: &[RealCase], acc: &mut PhaseAcc) -> Vec<WallSquare> {
+        let mut out = Vec::with_capacity(list.len());
+        for &case in list {
             let cw = self.ensure_wall(case);
-            squares.push(SquareInfo::of("wall+bore", case, cw.ws.natural_links, Some(cw.laid_roads), None));
-            add_counts(&mut whole_counts, &cw.counts);
-            digest = mix(digest, cw.digest as i64);
-            link_test_args.extend_from_slice(&cw.link_pairs);
-            wall_squares.push(cw.ws.clone());
+            acc.squares.push(SquareInfo::of("wall+bore", case, cw.ws.natural_links, Some(cw.laid_roads), None));
+            add_counts(&mut acc.whole_counts, &cw.counts);
+            acc.digest = mix(acc.digest, cw.digest as i64);
+            acc.raw_mouths.extend(cw.mouth_calls.iter().cloned());
+            acc.raw_links.extend_from_slice(&cw.link_calls);
+            out.push(cw.ws.clone());
         }
+        out
+    }
 
+    fn collect_lone_phase(&mut self, acc: &mut PhaseAcc) -> (Vec<LoneSquare>, bool) {
         let lc = self.ensure_lone_cache().clone();
-        let mut lone_squares = Vec::with_capacity(lc.entries.len());
+        let mut out = Vec::with_capacity(lc.entries.len());
         for (ls, l_counts, l_digest) in lc.entries {
-            squares.push(SquareInfo::of(
+            acc.squares.push(SquareInfo::of(
                 "lone",
                 ls.case,
                 ls.natural_links,
                 Some(ls.natural_roads),
                 Some(ls.list.road_count),
             ));
-            add_counts(&mut whole_counts, &l_counts);
-            digest = mix(digest, l_digest as i64);
-            lone_squares.push(ls);
+            add_counts(&mut acc.whole_counts, &l_counts);
+            acc.digest = mix(acc.digest, l_digest as i64);
+            out.push(ls);
         }
+        (out, lc.neutral)
+    }
 
-        let blend_and_fade_active = self.blend_and_fade_active(&squares);
+    /// Prepares the real-square phases, captures distinct real make-up arguments, calibrates call counts,
+    /// and verifies every witness and isolation invariant.
+    #[must_use]
+    pub fn prepare(&mut self, targets: &Targets) -> Prepared {
+        let all_maps_valid = validate_all_maps().is_ok();
+        let sc = self.ensure_survey_cache().clone();
+        let mut acc = PhaseAcc {
+            squares: sc.infos,
+            whole_counts: sc.counts,
+            digest: mix(OFFSET_BASIS, sc.digest as i64),
+            raw_mouths: Vec::new(),
+            raw_links: Vec::new(),
+        };
+        let (cover_list, way_list, wall_list): (&[RealCase], &[RealCase], &[RealCase]) = match targets.kind {
+            TableKind::Step3 => (&COVER_CASES_STEP3, &WAY_CASES_STEP3, &WALL_CASES[..13]),
+            TableKind::Step3Simple => (&COVER_CASES_SIMPLE, &WAY_CASES_SIMPLE, &WALL_CASES),
+        };
+        let (cover_squares, bored_road_in_cover) = self.collect_lay_phase("3lays", cover_list, &mut acc);
+        let (way_squares, _) = self.collect_lay_phase("way+cut", way_list, &mut acc);
+        let wall_squares = self.collect_wall_phase(wall_list, &mut acc);
+        let (lone_squares, lone_neutral) = self.collect_lone_phase(&mut acc);
+        let mouths = Self::build_mouth_pool(&acc.raw_mouths);
+        let (unique_links, link_test_args) = Self::build_link_pool(acc.raw_links);
+        let blend_and_fade_active = self.blend_and_fade_active(&acc.squares);
+        let whole_counts = acc.whole_counts;
+        let tc = targets.counts;
+        let link_test_calls = if link_test_args.is_empty() {
+            0
+        } else {
+            usize::try_from(tc.link_tests.saturating_sub(whole_counts.link_tests)).expect("u32")
+        };
         let prep = Prepared {
             report: Report {
                 targets: *targets,
@@ -1186,13 +1295,13 @@ impl Plan {
                 makeup_counts: Counts::NONE,
                 total_counts: Counts::NONE,
                 digest: 0,
-                squares,
+                squares: acc.squares,
                 witnesses: Witnesses {
                     checks: [
                         ("all_maps_valid", all_maps_valid),
                         ("blend_and_fade_active", blend_and_fade_active),
-                        ("bored_road_in_cover", cover.bored_road_in_cover),
-                        ("lone_padding_neutral", lc.neutral),
+                        ("bored_road_in_cover", bored_road_in_cover),
+                        ("lone_padding_neutral", lone_neutral),
                         ("", false),
                         ("", false),
                         ("", false),
@@ -1204,38 +1313,31 @@ impl Plan {
             },
             survey_seek_windows: sc.seek_windows,
             survey_asked: sc.asked,
-            cover_squares: cover.squares,
+            cover_squares,
             way_squares,
             wall_squares,
             lone_squares,
             partner_args: sc.partner_args,
-            partner_calls: calls_for(
-                &sc.partner_gains,
-                targets.counts.third_places.saturating_sub(whole_counts.third_places),
-            ),
+            partner_calls: calls_for(&sc.partner_gains, tc.third_places.saturating_sub(whole_counts.third_places)),
             window_scan_args: sc.window_scan_args,
             window_scan_calls: calls_for(
                 &sc.window_scan_gains,
-                targets.counts.window_scans.saturating_sub(whole_counts.window_scans),
+                tc.window_scans.saturating_sub(whole_counts.window_scans),
             ),
             centre_scan_args: sc.centre_scan_args,
             centre_scan_calls: calls_for(
                 &sc.centre_scan_gains,
-                targets.counts.centre_scans.saturating_sub(whole_counts.centre_scans),
+                tc.centre_scans.saturating_sub(whole_counts.centre_scans),
             ),
-            mouth_tunnels: cover.mouth_tunnels,
-            mouth_roads: cover.mouth_roads,
-            mouth_args: cover.mouth_args,
-            mouth_calls: calls_for(
-                &cover.mouth_gains,
-                targets.counts.mouth_checks.saturating_sub(whole_counts.mouth_checks),
-            ),
+            mouth_tunnels: mouths.tunnels,
+            mouth_roads: mouths.roads,
+            mouth_args: mouths.args,
+            mouth_calls: calls_for(&mouths.gains, tc.mouth_checks.saturating_sub(whole_counts.mouth_checks)),
+            unique_links,
             link_test_args,
-            link_test_calls: usize::try_from(targets.counts.link_tests.saturating_sub(whole_counts.link_tests))
-                .expect("u32"),
+            link_test_calls,
         };
-
-        self.finalize_prepared(prep, digest)
+        self.finalize_prepared(prep, acc.digest)
     }
 
     fn finalize_prepared(&mut self, mut prep: Prepared, mut digest: u64) -> Prepared {
@@ -1288,6 +1390,169 @@ impl Plan {
         std::array::from_fn(|i| (TimingSlot::ALL[i], times[i]))
     }
 
+    fn capture_cover_tries(&mut self, sq: &CachedLaySquare) -> Vec<(usize, LinkRoad, [i64; 2])> {
+        let cap = CallCapture { want_covers: true, ..CallCapture::default() };
+        let ((), captured) = with_capture(cap, || {
+            let (map, s) = (&self.maps[sq.case.map as usize], &mut *self.scratch);
+            s.asked = *sq.asked;
+            s.asked.counts = Counts::NONE;
+            let mut survey = Survey {
+                map,
+                places: map.places.as_ref().expect("places"),
+                seed: sq.case.seed,
+                square: sq.case.square,
+                asked: &mut s.asked,
+            };
+            survey.near_links_mode::<true>(&mut s.near);
+            for (link_idx, &ends) in s.near.as_slice().iter().enumerate() {
+                set_capture_link(link_idx);
+                black_box(survey.lay_mode::<true>(&mut s.routing, &mut s.tunnels, ends));
+            }
+        });
+        captured.cover_calls
+    }
+
+    fn profile_one_link(
+        survey: &mut Survey<'_>,
+        routing: &mut Routing,
+        tunnels: &mut Tunnels,
+        ends: [Square; 2],
+        link_idx: usize,
+        lp: &mut LayProfile<'_>,
+    ) -> Option<LinkRoad> {
+        let (corner, narrow) = (survey.square.map(|n| n * SQUARE), |n: i64| i32::try_from(n).expect("near"));
+        let (map, costs, mut dummy) = (survey.map, survey.map.way.expect("way"), Counts::NONE);
+
+        let t0 = (lp.clock)();
+        let main = survey.is_main_mode::<false>(ends[0], ends[1]);
+        let places = ends.map(|p| survey.place_mode::<false>(p));
+        let wanted = if main {
+            survey.places.centre.and_then(|c| c.joined_by)
+        } else {
+            places.iter().filter_map(|p| survey.places.asks(p.kind)).min()
+        };
+        let Some(wanted) = wanted else {
+            lp.add(|s| &mut s.places, t0);
+            return None;
+        };
+        let [a, b] = places;
+        let line = Line::between(a.at, b.at);
+        let (first, last) = if main {
+            (survey.lean_mode::<false>(ends[0], ends[1]), survey.lean_mode::<false>(ends[1], ends[0]))
+        } else {
+            (0, 0)
+        };
+        lp.add(|s| &mut s.places, t0);
+
+        let t0 = (lp.clock)();
+        survey.sample_way_lands_mode::<false>(&line, routing);
+        let mut road = LinkRoad {
+            ends: ends.map(|end| end.map(narrow)),
+            start: [0, 1].map(|i| narrow((a.at[i] - corner[i]) * Q)),
+            axis: line.axis.map(narrow),
+            len: narrow(line.len),
+            stages: line.stages as u8,
+            main,
+            ..LinkRoad::NONE
+        };
+        routing.way_mode::<false>(&line, &costs, first, last, &mut road.side, &mut dummy);
+        lp.add(|s| &mut s.ways, t0);
+
+        let t0 = (lp.clock)();
+        let radius = places.map(|p| survey.places.level_radius(p.kind));
+        let tests = survey.sample_cut_lands_mode::<false>(&line, &road, radius, routing);
+        lp.add(|s| &mut s.cuts, t0);
+
+        let t0 = (lp.clock)();
+        tunnels.start_mode::<false>(&mut dummy);
+        let (heights, mut laid) = ([a.height, b.height], None);
+        for (kind, wish) in map.roads.iter().enumerate().skip(wanted) {
+            road.kind = kind as u8;
+            road.clear_bores();
+            if routing.profile_mode::<false>(&mut road, wish.rise, heights, radius, None, &mut dummy)
+                && routing.within_cut_mode::<false>(&road, tests, wish.cut * Q, &mut dummy)
+            {
+                laid = Some(road);
+                break;
+            }
+            if wish.tunnel != 0
+                && routing.profile_mode::<false>(&mut road, wish.rise, heights, radius, Some(wish.cut * Q), &mut dummy)
+            {
+                let sought = Sought { line: &line, under: &routing.under[..tests], places, radius, ends };
+                if tunnels.bore_mode::<false>(survey, &sought, &mut road) {
+                    laid = Some(road);
+                    break;
+                }
+            }
+        }
+        let wb_plus_covers = t0.zip((lp.clock)()).map_or(Duration::ZERO, |(a, b)| b.saturating_sub(a));
+
+        let t0 = (lp.clock)();
+        for &(c_link, ref road_try, bore) in lp.cover_calls {
+            if c_link == link_idx {
+                *lp.digest =
+                    mix(*lp.digest, i64::from(black_box(tunnels.covered_mode::<false>(survey, road_try, bore))));
+            }
+        }
+        let covers_here = t0.zip((lp.clock)()).map_or(Duration::ZERO, |(a, b)| b.saturating_sub(a));
+        lp.split.covers += covers_here;
+        lp.split.walls_and_bores += wb_plus_covers.saturating_sub(covers_here);
+        laid
+    }
+
+    fn profile_one_whole_lay(&mut self, sq: &CachedLaySquare, lp: &mut LayProfile<'_>) {
+        let (map, s) = (&self.maps[sq.case.map as usize], &mut *self.scratch);
+        let t0 = (lp.clock)();
+        s.asked = *sq.asked;
+        (s.list.square, s.list.place_count, s.list.road_count, s.list.lone_count) = (sq.case.square, 0, 0, 0);
+        let mut survey = Survey {
+            map,
+            places: map.places.as_ref().expect("places"),
+            seed: sq.case.seed,
+            square: sq.case.square,
+            asked: &mut s.asked,
+        };
+        survey.near_links_mode::<false>(&mut s.near);
+        lp.add(|sp| &mut sp.places, t0);
+
+        for (link_idx, &ends) in s.near.as_slice().iter().enumerate() {
+            if let Some(road) = Self::profile_one_link(&mut survey, &mut s.routing, &mut s.tunnels, ends, link_idx, lp)
+            {
+                s.list.roads[s.list.road_count] = road;
+                s.list.road_count += 1;
+            }
+        }
+
+        let t0 = (lp.clock)();
+        s.list.roads[..s.list.road_count].sort_unstable_by_key(|road| (Reverse(road.kind), road.ends));
+        let (corner, places) = (sq.case.square.map(|n| n * SQUARE), map.places.as_ref().expect("places"));
+        for near_sq in Rect::neighbours(sq.case.square).squares() {
+            s.list.places[s.list.place_count] = ListPlace::of(&survey.place_mode::<false>(near_sq), places, corner);
+            s.list.place_count += 1;
+        }
+        lp.add(|sp| &mut sp.places, t0);
+        black_box(&s.list);
+    }
+
+    /// Profile-only sub-phase breakdown of `TimingSlot::ThreeWholeLays` (never called in timed runs):
+    /// splits the three whole squares into `ways`, `cuts`, `walls_and_bores`, `covers`, and `places`
+    /// using the exact `COUNT = false` generator functions.
+    pub fn profile_three_whole_lays(
+        &mut self,
+        prep: &Prepared,
+        mut clock: impl FnMut() -> Option<Duration>,
+    ) -> WholeLaySplit {
+        let (mut split, mut digest) = (WholeLaySplit::default(), OFFSET_BASIS);
+        for sq in &prep.cover_squares {
+            let cover_calls = self.capture_cover_tries(sq);
+            let mut lp =
+                LayProfile { cover_calls: &cover_calls, split: &mut split, digest: &mut digest, clock: &mut clock };
+            self.profile_one_whole_lay(sq, &mut lp);
+        }
+        black_box(digest);
+        split
+    }
+
     /// Times `batch_size` `land()` reads in the adversarial 8-country `blend = 1024` + active `start`-fade map.
     pub fn one_land_batch(&self, batch: u32, batch_size: u32) -> i64 {
         let map = &self.maps[MapId::CoverHw7_180 as usize];
@@ -1316,7 +1581,8 @@ impl Plan {
             t.record(TimingSlot::SurveyAndMains, t0);
         }
 
-        for (slot, list) in [(TimingSlot::CoverLay, &prep.cover_squares), (TimingSlot::WayAndCutLay, &prep.way_squares)]
+        for (slot, list) in
+            [(TimingSlot::ThreeWholeLays, &prep.cover_squares), (TimingSlot::WayAndCutLay, &prep.way_squares)]
         {
             let t0 = timer.as_mut().and_then(|t| t.start());
             for sq in list {
@@ -1393,6 +1659,7 @@ impl Plan {
                 0
             };
             s.tunnels.load_mode::<COUNT>(&mut survey, ends);
+            black_box(&s.tunnels);
             digest = mix(digest, p0.height ^ p1.height ^ lean ^ s.tunnels.link_count as i64);
         }
         for sq in Rect::neighbours(case.square).squares() {
@@ -1673,8 +1940,9 @@ impl Plan {
         if prep.link_test_calls > 0 {
             let (mut c, mut acc) = (Counts::NONE, 0i64);
             for i in 0..prep.link_test_calls {
-                let (ref nl, pt) = prep.link_test_args[i % prep.link_test_args.len()];
-                acc = acc.wrapping_add(black_box(nl.off(pt)));
+                let (nl_idx, pt) = prep.link_test_args[i % prep.link_test_args.len()];
+                let nl = &prep.unique_links[nl_idx as usize];
+                acc = acc.wrapping_add(black_box(nl.off([i64::from(pt[0]), i64::from(pt[1])])));
                 if COUNT {
                     c.link_tests += 1;
                 }

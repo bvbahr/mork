@@ -16,7 +16,9 @@ use mork_core::world::ChunkPos;
 use mork_core::world::chunk::air;
 use mork_core::world::coords::SHIFT;
 use mork_core::world::map::costliest::{CASES, Case, Content};
-use mork_core::world::map::worst_batch::{Plan as WorstPlan, Prepared as WorstPrepared, RowKind, Targets, TimingSlot};
+use mork_core::world::map::worst_batch::{
+    Plan as WorstPlan, Prepared as WorstPrepared, RowKind, Targets, TimingSlot, WholeLaySplit,
+};
 use mork_core::world::map::{Builder, List, Map};
 use mork_core::world::worldgen::{Generator, surface_height};
 use mork_test_support::wall::percentile;
@@ -343,6 +345,7 @@ fn bench() {
 
 struct PacedDone {
     due: Instant,
+    began: Instant,
     digest: u64,
     cpu: Duration,
 }
@@ -368,8 +371,8 @@ enum WorkerReply {
     Prepared { slot: usize, prepared: Box<WorstPrepared> },
     Flushed,
     Done { digest: u64, cpu: Duration },
-    FlushStats { delayed: usize, max_flush: Duration },
-    Profiled(Box<[(TimingSlot, Duration); 10]>),
+    FlushStats { flush_delayed: usize, square_overran: usize, max_flush: Duration },
+    Profiled { phases: Box<[(TimingSlot, Duration); 10]>, whole_lays: WholeLaySplit },
     Lands(Vec<Duration>),
 }
 
@@ -379,7 +382,9 @@ struct BatchStats {
     chunks: [u64; 3],
     span: Duration,
     flush_delayed: usize,
+    square_overran: usize,
     max_flush: Duration,
+    max_queue_wait: Duration,
 }
 
 fn flush_cold(buf: &mut [u8]) {
@@ -397,7 +402,7 @@ fn worst_worker(cmd_rx: &mpsc::Receiver<WorkerCmd>, reply_tx: &mpsc::Sender<Work
     // Touch every page with a non-zero pattern at startup so the OS backs all 32 MiB with physical RAM.
     let mut flush_buf: Vec<u8> =
         (0..COLD_FLUSH_BYTES).map(|i| i.to_le_bytes()[0].wrapping_mul(131).wrapping_add(17)).collect();
-    let (mut flush_delayed, mut max_flush) = (0usize, Duration::ZERO);
+    let (mut flush_delayed, mut square_overran, mut max_flush) = (0usize, 0usize, Duration::ZERO);
     for cmd in cmd_rx {
         match cmd {
             WorkerCmd::Prepare(targets) => {
@@ -418,33 +423,39 @@ fn worst_worker(cmd_rx: &mpsc::Receiver<WorkerCmd>, reply_tx: &mpsc::Sender<Work
                 reply_tx.send(WorkerReply::Done { digest, cpu }).expect("reply done");
             }
             WorkerCmd::RunPaced { slot, due, flush_after, next_due, done_tx } => {
+                let began = Instant::now(); // wall: measure
                 let cpu = thread_cpu::used();
                 let digest = plan.run_uncounted(&prepared_slots[slot]);
                 let cpu = cpu_since(cpu);
                 std::hint::black_box(digest);
-                done_tx.send(PacedDone { due, digest, cpu }).expect("send paced done");
+                done_tx.send(PacedDone { due, began, digest, cpu }).expect("send paced done");
+                let f0 = Instant::now(); // wall: measure
+                if next_due.is_some_and(|nd| f0 > nd) {
+                    square_overran += 1;
+                }
                 if flush_after {
-                    let f0 = Instant::now(); // wall: measure
                     flush_cold(&mut flush_buf);
                     let f1 = Instant::now(); // wall: measure
                     let dt = f1.saturating_duration_since(f0); // wall: measure
                     if dt > max_flush {
                         max_flush = dt;
                     }
-                    if next_due.is_some_and(|nd| f1 > nd) {
+                    // Count only flushes whose worker's square finished in time and whose flush crossed `next_due`.
+                    if next_due.is_some_and(|nd| f0 <= nd && f1 > nd) {
                         flush_delayed += 1;
                     }
                 }
             }
             WorkerCmd::TakeFlushStats => {
                 reply_tx
-                    .send(WorkerReply::FlushStats { delayed: flush_delayed, max_flush })
+                    .send(WorkerReply::FlushStats { flush_delayed, square_overran, max_flush })
                     .expect("reply flush stats");
-                (flush_delayed, max_flush) = (0, Duration::ZERO);
+                (flush_delayed, square_overran, max_flush) = (0, 0, Duration::ZERO);
             }
             WorkerCmd::Profile(slot) => {
-                let times = plan.profile_phases(&prepared_slots[slot], thread_cpu::used);
-                reply_tx.send(WorkerReply::Profiled(Box::new(times))).expect("reply profiled");
+                let phases = plan.profile_phases(&prepared_slots[slot], thread_cpu::used);
+                let whole_lays = plan.profile_three_whole_lays(&prepared_slots[slot], thread_cpu::used);
+                reply_tx.send(WorkerReply::Profiled { phases: Box::new(phases), whole_lays }).expect("reply profiled");
             }
             WorkerCmd::OneLand => {
                 let mut times = Vec::with_capacity(BATCHES as usize);
@@ -515,12 +526,15 @@ fn run_one_worker(
         chunks: chunk_stats,
         span,
         flush_delayed: 0,
+        square_overran: 0,
         max_flush: Duration::ZERO,
+        max_queue_wait: Duration::ZERO,
     }
 }
 
 /// Runs two square workers in turn, handed out every 66.67 ms (2/30 s), each with its own builder and 32 MiB
 /// cold store, timed from hand-out to answer, beside the chunk worker (design reserve, W = 2).
+/// When `flush_between` is false, flushes once at start and never between runs (warm control, no verdict).
 fn run_two_workers(
     txs: [&mpsc::Sender<WorkerCmd>; 2],
     rxs: [&mpsc::Receiver<WorkerReply>; 2],
@@ -528,6 +542,7 @@ fn run_two_workers(
     slots: [usize; 2],
     expected_digest: u64,
     runs: usize,
+    flush_between: bool,
 ) -> BatchStats {
     // 2 warmups (one per worker), then synchronous cold flushes on both workers before the timed schedule.
     for w in 0..2 {
@@ -550,6 +565,7 @@ fn run_two_workers(
     let mut walls = Vec::with_capacity(runs);
     let mut cpus = Vec::with_capacity(runs);
     let mut intervals = Vec::with_capacity(runs);
+    let mut max_queue_wait = Duration::ZERO;
     let pace = ticks(ONE_WORKER_BUDGET_TICKS);
     let worker_gap = ticks(TWO_WORKER_BUDGET_TICKS);
     let t0 = Instant::now(); // wall: measure
@@ -566,7 +582,7 @@ fn run_two_workers(
                     .send(WorkerCmd::RunPaced {
                         slot: slots[w],
                         due,
-                        flush_after: has_next,
+                        flush_after: flush_between && has_next,
                         next_due: has_next.then(|| due + worker_gap),
                         done_tx: done_tx.clone(),
                     })
@@ -577,6 +593,10 @@ fn run_two_workers(
             let reply = done_rx.recv().expect("recv paced done");
             let done = Instant::now(); // wall: measure
             assert_eq!(reply.digest, expected_digest, "W=2 batch digest differed from calibration");
+            let qwait = reply.began.saturating_duration_since(reply.due); // wall: measure
+            if qwait > max_queue_wait {
+                max_queue_wait = qwait;
+            }
             walls.push(done.saturating_duration_since(reply.due)); // wall: measure
             cpus.push(reply.cpu);
             intervals.push((reply.due, done));
@@ -585,13 +605,16 @@ fn run_two_workers(
     });
 
     // Wait for any trailing post-run flush and collect flush stats from both workers.
-    let (mut flush_delayed, mut max_flush) = (0usize, Duration::ZERO);
+    let (mut flush_delayed, mut square_overran, mut max_flush) = (0usize, 0usize, Duration::ZERO);
     for w in 0..2 {
         txs[w].send(WorkerCmd::TakeFlushStats).expect("send take flush stats");
-        let WorkerReply::FlushStats { delayed, max_flush: mf } = rxs[w].recv().expect("recv flush stats") else {
+        let WorkerReply::FlushStats { flush_delayed: fd, square_overran: so, max_flush: mf } =
+            rxs[w].recv().expect("recv flush stats")
+        else {
             panic!("unexpected reply to TakeFlushStats");
         };
-        flush_delayed += delayed;
+        flush_delayed += fd;
+        square_overran += so;
         if mf > max_flush {
             max_flush = mf;
         }
@@ -609,11 +632,18 @@ fn run_two_workers(
         chunks: chunk_stats,
         span,
         flush_delayed,
+        square_overran,
         max_flush,
+        max_queue_wait,
     }
 }
 
-fn print_calibration_and_profile(label: &str, prep: &WorstPrepared, profile: &[(TimingSlot, Duration); 10]) {
+fn print_calibration_and_profile(
+    label: &str,
+    prep: &WorstPrepared,
+    profile: &[(TimingSlot, Duration); 10],
+    whole_lays: WholeLaySplit,
+) {
     assert!(prep.report.witnesses.all_held(), "{label}: witnesses failed: {:?}", prep.report.witnesses.failures());
     for sq in &prep.report.squares {
         match (sq.natural_roads, sq.padded_roads) {
@@ -680,23 +710,46 @@ fn print_calibration_and_profile(label: &str, prep: &WorstPrepared, profile: &[(
         "total (whole + makeups)",
         ms(total_cpu)
     );
+    println!(
+        "map-squares worst-batch: {label}: 3 whole lays split (separate run): \
+         ways {:.2} ms, cuts {:.2} ms, walls & bores {:.2} ms, covers {:.2} ms, places {:.2} ms (sum {:.2} ms CPU)",
+        ms(whole_lays.ways),
+        ms(whole_lays.cuts),
+        ms(whole_lays.walls_and_bores),
+        ms(whole_lays.covers),
+        ms(whole_lays.places),
+        ms(whole_lays.total()),
+    );
 }
 
 fn print_run_stats(label: &str, mode: &str, stats: &BatchStats, runs: usize) {
     let [ticks_made, behind, chunk_cpu] = stats.chunks;
     #[allow(clippy::cast_precision_loss)]
     let chunk_ms = chunk_cpu as f64 / ticks_made.max(1) as f64 / 1e6;
-    let extra = if mode == "W=2" {
-        format!("; post-run flush delayed {} hand-outs (max flush {:.2} ms)", stats.flush_delayed, ms(stats.max_flush))
-    } else {
-        String::new()
+    let flush_desc = match mode {
+        "W=2 no-flush" => {
+            format!("warm runs (initial {} MiB flush only, no verdict)", COLD_FLUSH_BYTES / (1024 * 1024))
+        }
+        _ => format!("cold runs ({} MiB flush)", COLD_FLUSH_BYTES / (1024 * 1024)),
+    };
+    let extra = match mode {
+        "W=2" => format!(
+            "; flush delayed {} hand-outs (square on time), square overran {} (max flush {:.2} ms, max queue wait {:.2} ms)",
+            stats.flush_delayed,
+            stats.square_overran,
+            ms(stats.max_flush),
+            ms(stats.max_queue_wait),
+        ),
+        "W=2 no-flush" => {
+            format!("; square overran {} (max queue wait {:.2} ms)", stats.square_overran, ms(stats.max_queue_wait))
+        }
+        _ => String::new(),
     };
     println!(
-        "map-squares worst-batch: {label} ({mode}): {runs} cold runs ({} MiB flush): \
+        "map-squares worst-batch: {label} ({mode}): {runs} {flush_desc}: \
          wall median {:.2} ms, p99 {:.2} ms, slowest {:.2} ms; \
          CPU median {:.2} ms, p99 {:.2} ms, slowest {:.2} ms; \
          overlapping chunks behind {behind} of {ticks_made} ticks ({chunk_ms:.2} ms CPU/tick){extra}",
-        COLD_FLUSH_BYTES / (1024 * 1024),
         ms(stats.wall[0]),
         ms(stats.wall[1]),
         ms(stats.wall[2]),
@@ -709,12 +762,21 @@ fn print_run_stats(label: &str, mode: &str, stats: &BatchStats, runs: usize) {
 fn print_verdict(label: &str, mode: &str, budget: Duration, stats: &BatchStats, control: [u64; 3]) {
     let [ticks_made, behind, _] = stats.chunks;
     let [ctrl_made, ctrl_behind, _] = control;
-    let chunk_disproved = behind > ctrl_behind;
-    let fits = stats.wall[2] <= budget && !chunk_disproved;
+    if ctrl_behind > 0 {
+        println!(
+            "map-squares worst-batch: {label} ({mode}): VERDICT: NOT KNOWN \
+             (chunk-only control had {ctrl_behind} of {ctrl_made} late ticks; \
+             slowest wall {:.2} ms vs {:.2} ms; overlapping chunks behind {behind}/{ticks_made})",
+            ms(stats.wall[2]),
+            ms(budget),
+        );
+        return;
+    }
+    let fits = stats.wall[2] <= budget && behind == 0;
     if fits {
         println!(
             "map-squares worst-batch: {label} ({mode}): VERDICT: FITS \
-             (slowest wall {:.2} ms <= {:.2} ms; overlapping chunks behind {behind}/{ticks_made}, control {ctrl_behind}/{ctrl_made})",
+             (slowest wall {:.2} ms <= {:.2} ms; overlapping chunks behind 0/{ticks_made}, control 0/{ctrl_made})",
             ms(stats.wall[2]),
             ms(budget),
         );
@@ -723,9 +785,9 @@ fn print_verdict(label: &str, mode: &str, budget: Duration, stats: &BatchStats, 
         if stats.wall[2] > budget {
             why.push(format!("slowest wall {:.2} ms > {:.2} ms", ms(stats.wall[2]), ms(budget)));
         }
-        if chunk_disproved {
+        if behind > 0 {
             why.push(format!(
-                "{behind} of {ticks_made} overlapping chunk ticks late vs {ctrl_behind} of {ctrl_made} in chunk-only control"
+                "{behind} of {ticks_made} overlapping chunk ticks late vs 0 of {ctrl_made} in chunk-only control"
             ));
         }
         println!("map-squares worst-batch: {label} ({mode}): VERDICT: DISPROVED ({})", why.join("; "));
@@ -745,6 +807,27 @@ fn print_one_land_cost(cmd_tx: &mpsc::Sender<WorkerCmd>, reply_rx: &mpsc::Receiv
     );
 }
 
+fn run_chunk_only_control(chunks: &Chunks, results: &[(&str, BatchStats, BatchStats)], runs: usize) -> [u64; 3] {
+    let min_ctrl = ticks(ONE_WORKER_BUDGET_TICKS) * u32::try_from(runs).expect("runs");
+    let max_ctrl = ticks(ONE_WORKER_BUDGET_TICKS * 3) * u32::try_from(runs).expect("runs");
+    let ctrl_dur =
+        results.iter().flat_map(|(_, s1, s2)| [s1.span, s2.span]).max().unwrap_or(min_ctrl).clamp(min_ctrl, max_ctrl);
+    let ctrl_start = Instant::now(); // wall: measure
+    std::thread::sleep(ctrl_dur); // wall: pace
+    let ctrl_end = Instant::now(); // wall: measure
+    chunks.drain_past(ctrl_end);
+    let control = chunks.overlapping(&[(ctrl_start, ctrl_end)]);
+    let [ctrl_made, ctrl_behind, ctrl_cpu] = control;
+    #[allow(clippy::cast_precision_loss)]
+    let ctrl_ms = ctrl_cpu as f64 / ctrl_made.max(1) as f64 / 1e6;
+    println!(
+        "map-squares worst-batch: chunk-only control ({:.2} s): behind {ctrl_behind} of {ctrl_made} ticks \
+         ({ctrl_ms:.2} ms CPU/tick)",
+        ctrl_dur.as_secs_f64()
+    );
+    control
+}
+
 /// Runs the real-squares worst batch for `STEP_3` and `STEP_3_SIMPLE` on one worker (`66.67 ms`) and
 /// two workers at once (`133.33 ms`, design reserve), beside a 6-chunk/tick worker and a matched
 /// chunk-only control. Judged on the reference machine (`rob1`), never on a loaded build host.
@@ -760,7 +843,8 @@ fn worst_batch() {
     println!(
         "map-squares worst-batch [{}]: {WORST_WARMUP} warmups + {runs} cold runs ({} MiB flush) beside \
          6 chunks/tick; W=1 disproved if slowest > {:.2} ms, W=2 (hand-out every {:.2} ms) disproved if \
-         slowest > {:.2} ms, or any overlapping chunk is late that is not late in chunk-only control",
+         slowest > {:.2} ms, or any overlapping chunk is late (chunk-only control must have 0 late ticks, \
+         else NOT KNOWN)",
         thread_cpu::CLOCK,
         COLD_FLUSH_BYTES / (1024 * 1024),
         ms(one_budget),
@@ -788,10 +872,10 @@ fn worst_batch() {
                 assert_eq!(prep0.report.digest, prep1.report.digest, "{label}: workers diverged");
 
                 ask_a.send(WorkerCmd::Profile(slot0)).expect("send profile");
-                let WorkerReply::Profiled(profile) = hear_a.recv().expect("recv profile") else {
+                let WorkerReply::Profiled { phases, whole_lays } = hear_a.recv().expect("recv profile") else {
                     panic!("unexpected reply to Profile");
                 };
-                print_calibration_and_profile(label, &prep0, &profile);
+                print_calibration_and_profile(label, &prep0, &phases, whole_lays);
 
                 let stats_1w = run_one_worker(&ask_a, &hear_a, &chunks, slot0, prep0.report.digest, runs);
                 print_run_stats(label, "W=1", &stats_1w, runs);
@@ -803,8 +887,20 @@ fn worst_batch() {
                     [slot0, slot1],
                     prep0.report.digest,
                     runs,
+                    true,
                 );
                 print_run_stats(label, "W=2", &stats_2w, runs);
+
+                let stats_2w_warm = run_two_workers(
+                    [&ask_a, &ask_b],
+                    [&hear_a, &hear_b],
+                    &chunks,
+                    [slot0, slot1],
+                    prep0.report.digest,
+                    runs,
+                    false,
+                );
+                print_run_stats(label, "W=2 no-flush", &stats_2w_warm, runs);
 
                 results.push((label, stats_1w, stats_2w));
             }
@@ -831,30 +927,9 @@ fn worst_batch() {
         w1_res.expect("worker 1 exited cleanly");
 
         // Chunk-only control of matched length with zero square workers running (Finding 6).
-        let min_ctrl = ticks(ONE_WORKER_BUDGET_TICKS) * u32::try_from(runs).expect("runs");
-        let max_ctrl = ticks(ONE_WORKER_BUDGET_TICKS * 3) * u32::try_from(runs).expect("runs");
-        let ctrl_dur = results
-            .iter()
-            .flat_map(|(_, s1, s2)| [s1.span, s2.span])
-            .max()
-            .unwrap_or(min_ctrl)
-            .clamp(min_ctrl, max_ctrl);
-        let ctrl_start = Instant::now(); // wall: measure
-        std::thread::sleep(ctrl_dur); // wall: pace
-        let ctrl_end = Instant::now(); // wall: measure
-        chunks.drain_past(ctrl_end);
-        let control = chunks.overlapping(&[(ctrl_start, ctrl_end)]);
+        let control = run_chunk_only_control(&chunks, &results, runs);
         stop.store(true, Relaxed);
         making.join().expect("chunk worker exited cleanly");
-
-        let [ctrl_made, ctrl_behind, ctrl_cpu] = control;
-        #[allow(clippy::cast_precision_loss)]
-        let ctrl_ms = ctrl_cpu as f64 / ctrl_made.max(1) as f64 / 1e6;
-        println!(
-            "map-squares worst-batch: chunk-only control ({:.2} s): behind {ctrl_behind} of {ctrl_made} ticks \
-             ({ctrl_ms:.2} ms CPU/tick)",
-            ctrl_dur.as_secs_f64()
-        );
         for (label, stats_1w, stats_2w) in &results {
             print_verdict(label, "W=1", one_budget, stats_1w, control);
             print_verdict(label, "W=2", two_budget, stats_2w, control);
