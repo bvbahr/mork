@@ -191,6 +191,53 @@ function splitQuad([a, b, c, d], refCenter) {
   return dAC <= dBD ? [[a, b, c], [a, c, d]] : [[a, b, d], [b, c, d]];
 }
 
+/** Triangles over the flat region of `loops`, lists of indices into `at` (the outline counter-clockwise, then its
+    holes clockwise): ears cut fattest first, then edges flipped until no sliver can be bettered, so that a face
+    is lit as evenly as its shape allows. */
+function triangulate(at, loops) {
+  const side = (a, b, c) => (at[b][0] - at[a][0]) * (at[c][1] - at[a][1]) - (at[b][1] - at[a][1]) * (at[c][0] - at[a][0]);
+  const far = (a, b) => Math.hypot(at[a][0] - at[b][0], at[a][1] - at[b][1]);
+  const crosses = (a, b, c, d) => new Set([a, b, c, d]).size === 4 && side(a, b, c) * side(a, b, d) < 0 && side(c, d, a) * side(c, d, b) < 0;
+  const rims = loops.flatMap((loop) => loop.map((a, i) => [a, loop[(i + 1) % loop.length]]));
+  let line = [...loops[0]];
+  for (const hole of loops.slice(1)) {
+    const [, i, j] = line.flatMap((a, i) => hole.map((b, j) => [far(a, b), i, j])).sort((p, q) => p[0] - q[0])
+      .find(([, i, j]) => !rims.some(([c, d]) => crosses(line[i], hole[j], c, d)));
+    line = [...line.slice(0, i + 1), ...hole.slice(j), ...hole.slice(0, j + 1), ...line.slice(i)];
+  }
+  const angle = (a, b, c) => { const u = [at[a][0] - at[b][0], at[a][1] - at[b][1]], v = [at[c][0] - at[b][0], at[c][1] - at[b][1]]; return Math.atan2(Math.abs(u[0] * v[1] - u[1] * v[0]), u[0] * v[0] + u[1] * v[1]); };
+  const thin = (a, b, c) => Math.min(angle(a, b, c), angle(b, c, a), angle(c, a, b));
+  const found = [];
+  while (line.length > 3) {
+    let best = -1, most = 0;
+    line.forEach((b, i) => {
+      const a = line.at(i - 1), c = line[(i + 1) % line.length];
+      if (side(a, b, c) <= 1e-9 || thin(a, b, c) <= most) return;
+      if (line.some((p) => ![a, b, c].includes(p) && side(a, b, p) >= 0 && side(b, c, p) >= 0 && side(c, a, p) >= 0)) return;
+      best = i; most = thin(a, b, c);
+    });
+    if (best < 0) throw new Error('gunsmith: an outline crosses itself');
+    found.push([line.at(best - 1), line[best], line[(best + 1) % line.length]]);
+    line.splice(best, 1);
+  }
+  found.push(line);
+  const held = new Set(rims.map(([a, b]) => `${a},${b}`));
+  for (let round = 0, moved = true; moved && round < 100; round++) {
+    moved = false;
+    for (let i = 0; i < found.length; i++) {
+      for (let k = 0; k < 3; k++) {
+        const [a, b, c] = [found[i][k], found[i][(k + 1) % 3], found[i][(k + 2) % 3]];
+        const j = held.has(`${a},${b}`) ? -1 : found.findIndex((t) => t.includes(a) && t.includes(b) && !t.includes(c));
+        if (j < 0) continue;
+        const d = found[j].find((p) => p !== a && p !== b);
+        if (side(c, a, d) <= 1e-9 || side(d, b, c) <= 1e-9 || angle(a, c, b) + angle(a, d, b) <= Math.PI + 1e-6) continue;
+        found[i] = [c, a, d]; found[j] = [d, b, c]; moved = true;
+      }
+    }
+  }
+  return found;
+}
+
 // --- Gunsmith Datum Builder ---
 
 /** Creates a blueprint-driven firearm builder in gunsmith mm. */
@@ -246,8 +293,9 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     try { return fn(); } finally { currentPart = prev; }
   }
 
-  /** Verifies outward CCW winding, positive non-zero volume & strict 2-manifoldness in mm, then emits thin:false facets. */
-  function emitSolid(rawFaces, defaultMat, { partName = currentPart, layer = 0, refCenter = null, allowOpen = false, strict = true } = {}) {
+  /** Verifies outward CCW winding, positive non-zero volume & strict 2-manifoldness in mm, then emits thin:false facets.
+      `inward`: the faces are wound from inside, as of a primitive whose stations run toward the butt. */
+  function emitSolid(rawFaces, defaultMat, { partName = currentPart, layer = 0, refCenter = null, allowOpen = false, strict = true, inward = false } = {}) {
     if (rawFaces.length === 0) return;
 
     // Normalize non-planar / non-convex quads into clean triangles while keeping planar convex quads intact.
@@ -264,6 +312,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       }
     }
 
+    if (inward) for (const f of faces) f.points = [...f.points].reverse();
     const vol6 = signedVolume6(faces);
     const zeroVolume = Math.abs(vol6) < 1e-3;
     const flipped = vol6 < 0;
@@ -303,7 +352,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       const nLen = Math.hypot(...nRaw);
       if (nLen < 1e-4) continue;
       const n = scale(nRaw, 1 / nLen);
-      const atMm = mean(ptsMm);
+      const atMm = f.atMm ?? mean(ptsMm);
       const mat = f.mat ?? defaultMat;
       const colour = typeof mat === 'function' ? mat({ atMm, n, role: f.role ?? 'body', meta: f.meta ?? {} }) : mat;
       const ptsM = ptsMm.map(mmToM);
@@ -428,7 +477,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     }
 
     const zMid = 0.5 * (stations[0].z + stations.at(-1).z);
-    emitSolid(faces, mat, { partName, refCenter: [axisX, axisY, zMid] });
+    emitSolid(faces, mat, { partName, refCenter: [axisX, axisY, zMid], inward: stations[0].z > stations.at(-1).z });
   }
 
   // --- Primitive 2: Watertight Open-Top U-Channel Revolved Solid (Corncob Forend) ---
@@ -817,7 +866,7 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     }
 
     const zMid = 0.5 * (stations[0].z + stations.at(-1).z);
-    emitSolid(faces, mat, { partName, refCenter: [0, -70, zMid] });
+    emitSolid(faces, mat, { partName, refCenter: [0, -70, zMid], inward: stations[0].z > stations.at(-1).z });
   }
 
   // --- Primitive 5: Swept Beveled Strip along a 2D [z, y] Path ---
@@ -1048,16 +1097,171 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
       const role = b > 0 && r !== 1 ? 'bevel' : 'body';
       for (let i = 0; i < n; i++) {
         const next = (i + 1) % n;
-        faces.push({ points: [layers[r][i], layers[r][next], layers[r + 1][next], layers[r + 1][i]], role, mat });
+        faces.push({ points: [layers[r + 1][i], layers[r + 1][next], layers[r][next], layers[r][i]], role, mat });
       }
     }
     const cLo = [lo, midY, midZ], cHi = [hi, midY, midZ];
     for (let i = 0; i < n; i++) {
       const next = (i + 1) % n;
-      faces.push({ points: [cLo, layers[0][next], layers[0][i]], role: 'body', mat });
-      faces.push({ points: [cHi, layers.at(-1)[i], layers.at(-1)[next]], role: 'body', mat });
+      faces.push({ points: [layers[0][i], layers[0][next], cLo], role: 'body', mat });
+      faces.push({ points: [layers.at(-1)[next], layers.at(-1)[i], cHi], role: 'body', mat });
     }
     emitSolid(faces, mat, { partName, refCenter: [0.5 * (lo + hi), midY, midZ] });
+  }
+
+  // --- Primitive 7: Concave Plate along X (Frames, Sights, Carry Handles) ---
+
+  /** A plate of any simple [z, y] outline with through `holes`, `halfWidth` to each side of `x`, its rim mitred by
+      `bevel` and those of its holes by `holeBevel`. A vertex is [z, y, halfWidth?] or { z, y, w, floor, sill }: a run of vertices with a `floor` height
+      carries a channel `channelHalf` to each side of `x` down to it, open at a neighbour marked `sill` and
+      run out to nothing at a plain one. */
+  function plateX(outline, mat, {
+    x = 0, halfWidth, holes = [], bevel: rimBevel = 0, holeBevel = 0, channelHalf = 0, partName = currentPart,
+  }) {
+    const loops = [outline, ...holes].map((loop, li) => {
+      const read = loop.map((v) => (Array.isArray(v) ? { z: v[0], y: v[1], w: v[2] } : v));
+      const area2 = read.reduce((s, p, i) => { const q = read[(i + 1) % read.length]; return s + p.z * q.y - q.z * p.y; }, 0);
+      return (area2 > 0) === (li === 0) ? read : read.reverse();
+    });
+    const ids = [], faces = [], capLoops = [];
+    for (const [li, loop] of loops.entries()) {
+      const n = loop.length, bevel = li === 0 ? rimBevel : holeBevel;
+      const inward = loop.map((p, i) => {
+        const q = loop[(i + 1) % n], len = Math.hypot(q.z - p.z, q.y - p.y);
+        return [(p.y - q.y) / len, (q.z - p.z) / len];
+      });
+      const verts = loop.map((p, i) => {
+        const a = inward.at(i - 1), c = inward[i], k = bevel / Math.max(1 + a[0] * c[0] + a[1] * c[1], 0.5);
+        const w = p.w ?? halfWidth, rim = w - bevel;
+        const at = (dx, y = p.y) => [x + dx, y, p.z];
+        const t = Math.min(channelHalf, rim);
+        const cut = p.floor !== undefined ? [at(-rim), at(-t), at(-t, p.floor), at(t, p.floor), at(t), at(rim)]
+          : p.sill ? [at(-rim), at(-t), at(-t), at(t), at(t), at(rim)]
+            : [at(-rim), at(-rim), at(-rim), at(rim), at(rim), at(rim)];
+        const small = [p.y + (a[1] + c[1]) * k, p.z + (a[0] + c[0]) * k];
+        return { cut, line: p.sill ? [at(-rim), at(-t), at(t), at(rim)] : [at(-rim), at(rim)], channel: p.floor !== undefined, lo: [x - w, ...small], hi: [x + w, ...small] };
+      });
+      for (let i = 0; i < n; i++) {
+        const p = verts[i], q = verts[(i + 1) % n];
+        if (p.channel || q.channel) {
+          for (let j = 0; j < 5; j++) faces.push({ points: [p.cut[j], p.cut[j + 1], q.cut[j + 1], q.cut[j]], mat });
+        } else {
+          faces.push({ points: [...p.line, ...[...q.line].reverse()], mat });
+        }
+        if (bevel > 0) {
+          faces.push({ points: [p.lo, p.line[0], q.line[0], q.lo], role: 'bevel', mat });
+          faces.push({ points: [p.line.at(-1), p.hi, q.hi, q.line.at(-1)], role: 'bevel', mat });
+        }
+      }
+      capLoops.push(verts.map((v) => ids.push(v) - 1));
+    }
+    const flat = ids.map(({ lo }) => [lo[2], lo[1]]);
+    const middle = mean(ids.map(({ lo }) => lo));
+    for (const [a, b, c] of triangulate(flat, capLoops)) {
+      faces.push({ points: [ids[a].lo, ids[b].lo, ids[c].lo], mat, atMm: middle });
+      faces.push({ points: [ids[c].hi, ids[b].hi, ids[a].hi], mat, atMm: [2 * x - middle[0], middle[1], middle[2]] });
+    }
+    emitSolid(faces, mat, { partName });
+  }
+
+  // --- Primitive 8: Ring Loft (Magazines, Grips, Oriented Spindles, Bent Wire) ---
+
+  /** The solid between `rings` of as many points each, in either winding. `roleOf(segment, side)` and
+      `matOf(segment, side)` paint its walls. A flat convex end is one face. */
+  function loftRings(rings, mat, { roleOf = () => 'body', matOf = () => mat, capMat = mat, closed = false, partName = currentPart } = {}) {
+    const n = rings[0].length, segments = closed ? rings.length : rings.length - 1;
+    const faces = [];
+    for (let i = 0; i < segments; i++) {
+      const a = rings[i], b = rings[(i + 1) % rings.length];
+      for (let k = 0; k < n; k++) {
+        const next = (k + 1) % n;
+        faces.push({ points: [a[k], a[next], b[next], b[k]], role: roleOf(i, k), mat: matOf(i, k) });
+      }
+    }
+    if (!closed) {
+      for (const [ring, first] of [[rings[0], true], [rings.at(-1), false]]) {
+        const normal = unit(facing(ring)), side = unit(sub(ring[1], ring[0])), up = cross(normal, side);
+        const flat = ring.map((p) => [dot(sub(p, ring[0]), side), dot(sub(p, ring[0]), up)]);
+        const turn = (k) => { const [a, b, c] = [flat.at(k - 1), flat[k], flat[(k + 1) % n]]; return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]); };
+        const whole = flat.every((_, k) => turn(k) > 1e-6) && ring.every((p) => Math.abs(dot(sub(p, ring[0]), normal)) < 0.02);
+        const parts = whole ? [ring.map((_, k) => k)] : triangulate(flat, [ring.map((_, k) => k)]);
+        for (const part of parts) {
+          const points = part.map((k) => ring[k]);
+          faces.push({ points: first ? points.reverse() : points, role: 'end', mat: capMat, atMm: mean(ring) });
+        }
+      }
+    }
+    if (signedVolume6(faces) < 0) for (const f of faces) f.points.reverse();
+    emitSolid(faces, mat, { partName, refCenter: closed ? null : mean(rings.flat()) });
+  }
+
+  /** A lathe about any line: `stations` { t, r, role?, mat? } lie `t` along `dir` from `from`. */
+  function spindle(stations, mat, { from, dir, sides = 8, partName = currentPart }) {
+    const axis = unit(dir), side = unit(Math.abs(axis[1]) < 0.9 ? cross([0, 1, 0], axis) : cross([1, 0, 0], axis)), up = cross(axis, side);
+    const rings = stations.map(({ t, r }) => Array.from({ length: sides }, (_, k) => {
+      const a = ((k + 0.5) / sides) * 2 * Math.PI;
+      return add(add(from, scale(axis, t)), add(scale(side, Math.cos(a) * r), scale(up, Math.sin(a) * r)));
+    }));
+    loftRings(rings, mat, { roleOf: (i) => stations[i + 1].role ?? 'body', matOf: (i) => stations[i + 1].mat ?? mat, partName });
+  }
+
+  /** Round wire of radius `r` bent through the 3D points of `path`, which lies in the plane square to `normal`. */
+  function wire(path, r, mat, { normal, sides = 4, closed = false, partName = currentPart }) {
+    const out = unit(normal), count = path.length;
+    const rings = path.map((p, i) => {
+      const before = closed ? path.at(i - 1) : path[Math.max(i - 1, 0)], after = closed ? path[(i + 1) % count] : path[Math.min(i + 1, count - 1)];
+      const inTo = Math.hypot(...sub(p, before)) > 1e-6 ? unit(sub(p, before)) : unit(sub(after, p));
+      const onTo = Math.hypot(...sub(after, p)) > 1e-6 ? unit(sub(after, p)) : inTo;
+      const way = unit(add(inTo, onTo)), side = scale(cross(out, way), 1 / Math.max(dot(way, inTo), 0.5));
+      return Array.from({ length: sides }, (_, k) => {
+        const a = ((k + 0.5) / sides) * 2 * Math.PI;
+        return add(p, add(scale(out, Math.cos(a) * r), scale(side, Math.sin(a) * r)));
+      });
+    });
+    loftRings(rings, mat, { closed, partName });
+  }
+
+  // --- Primitive 9: Celled Tube (Vented Handguards, Slotted Muzzle Devices) ---
+
+  /** A tube of `outer` rings, each of as many [x, y, z], its cell (i, k) the wall from ring i to i + 1 and point k
+      to k + 1. `pocket(i, k)` sinks a cell so far toward the axis at `axisY`. With `inner` rings, which run beside
+      the last of the outer ones, the front is open and `open(i, k)` cuts a cell right through to the bore. */
+  function celledTube(outer, mat, {
+    inner = [], open = () => false, pocket = () => 0, roleOf = () => 'body', cutMat = mat, boreMat = darkCavity(), frontRole = 'end', axisY = 0, partName = currentPart,
+  } = {}) {
+    const n = outer[0].length, from = outer.length - inner.length, faces = [];
+    const walls = (top, low, wallMat) => top.forEach((p, j) => {
+      const next = (j + 1) % top.length;
+      faces.push({ points: [p, top[next], low[next], low[j]], mat: wallMat });
+    });
+    const cellOf = (rings, i, k) => [rings[i][k], rings[i][(k + 1) % n], rings[i + 1][(k + 1) % n], rings[i + 1][k]];
+    for (let i = 0; i + 1 < outer.length; i++) {
+      for (let k = 0; k < n; k++) {
+        const cell = cellOf(outer, i, k), deep = pocket(i, k);
+        if (i >= from && inner.length > 0) {
+          const bore = cellOf(inner, i - from, k);
+          if (open(i, k)) { walls(cell, bore, cutMat); continue; }
+          faces.push({ points: bore.reverse(), role: 'cavity', mat: boreMat });
+        }
+        if (deep > 0) {
+          const middle = mean(cell), way = unit([-middle[0], axisY - middle[1], 0]);
+          const low = cell.map((p) => add(p, scale(way, deep)));
+          walls(cell, low, cutMat);
+          faces.push({ points: low, role: 'cavity', mat: boreMat });
+        } else faces.push({ points: cell, role: roleOf(i, k), mat });
+      }
+    }
+    const lid = (ring, role, lidMat, flip) => faces.push({ points: flip ? [...ring].reverse() : ring, role, mat: lidMat });
+    lid(outer[0], 'end', mat, true);
+    if (inner.length === 0) lid(outer.at(-1), 'end', mat, false);
+    else {
+      lid(inner[0], 'cavity', boreMat, false);
+      for (let k = 0; k < n; k++) {
+        const next = (k + 1) % n;
+        faces.push({ points: [outer.at(-1)[k], outer.at(-1)[next], inner.at(-1)[next], inner.at(-1)[k]], role: frontRole, mat });
+      }
+    }
+    emitSolid(faces, mat, { partName, refCenter: mean(outer.flat()) });
   }
 
   /** Faceted sphere/dome (for brass sight beads, pommels, studs). */
@@ -1127,6 +1331,11 @@ export function createGun({ name = 'firearm', gripOriginMm = [0, 0, 0], scale: g
     cylinderY,
     boxMm,
     prismX,
+    plateX,
+    loftRings,
+    spindle,
+    wire,
+    celledTube,
     sphere,
     stats,
     mmToM,
