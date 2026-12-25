@@ -10,7 +10,7 @@ use mork_core::movement::{
 use mork_core::world::block::Facing;
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
-use super::{Crowd, Push, Spacing, joined, moved, to_a_door};
+use super::{Crowd, Push, Spacing, SpacingTable, joined, moved, to_a_door};
 use crate::block::test_shared;
 use crate::mobs::yaw_from_radians;
 
@@ -404,6 +404,94 @@ fn a_pair_pushed_apart_is_damped_on_its_first_step_and_settles_to_rest() {
         }
     }
     assert!(late_speed < 0.03, "the pair settled instead of oscillating: peak speed {late_speed:.4} m/s");
+}
+
+#[test]
+fn a_saturated_push_scales_its_stiffness_by_the_same_factor() {
+    let spacing = hunter_spacing();
+    let mut crowd = Crowd::new(16, spacing.distance_m);
+    let here = at(0.0, 0.0);
+    // Single neighbour at 0.25 m (share = 2/3 <= 1): stiffness stays unscaled at 1.0 along x.
+    crowd.clear();
+    crowd.join(0, here);
+    crowd.join(1, at(0.25, 0.0));
+    let single = crowd.push(0, &here, &spacing);
+    assert!((single.stiffness[0] - 1.0).abs() < 1e-5, "unsaturated stiffness stays 1.0: {single:?}");
+
+    // Four neighbours at 0.15 m east (each share = 0.8, raw length = 3.2 > 1.0): raw clamps to 1.0 and stiffness
+    // scales by 1.0 / 3.2 so dense scrums are not overdamped against a capped push.
+    crowd.clear();
+    crowd.join(0, here);
+    for id in 1..=4 {
+        crowd.join(id, at(0.15, 0.0));
+    }
+    let crowded = crowd.push(0, &here, &spacing);
+    let expected_stiffness = 4.0 / (4.0 * (1.0 - 0.15 / spacing.distance_m));
+    assert!((crowded.raw[0] + 1.0).abs() < 1e-5 && crowded.raw[1].abs() < 1e-5, "clamped push: {crowded:?}");
+    assert!(
+        (crowded.stiffness[0] - expected_stiffness).abs() < 1e-4,
+        "stiffness scaled with push saturation: got {}, want {expected_stiffness}",
+        crowded.stiffness[0]
+    );
+}
+
+#[test]
+fn excess_forward_push_along_a_wall_does_not_crush_the_sideways_step() {
+    // Hunter pressed against a south wall wishing WSW (10° south of west) while pushed west by neighbours on the same
+    // wall line: radial clamping of `wish + 4 * raw` would stay south (+z, into the wall), while axis-then-unit
+    // clamping caps excess forward speed to 1.0 and lets the sideways step turn north (-z) away from the wall.
+    let spacing = hunter_spacing();
+    let angle = (-0.985_f32).atan2(0.174);
+    let wish = MoveInput { yaw: yaw_from_radians(angle), forward: FULL_INPUT, ..MoveInput::default() };
+    let out = joined(wish, [0.0, 0.0], bare([-1.0, 0.0]), &spacing);
+    let dir = wish_direction(out);
+    assert!(dir[1] < -0.3, "expected northward escape off the south wall, got {dir:?} ({out:?})");
+}
+
+#[test]
+fn a_blocked_hunter_carries_its_commanded_move_across_ticks_and_resets_when_skipped() {
+    let actors = test_shared().actors();
+    let hunt = actors.hunt_table();
+    let habitus = actors.habitus_table();
+    let kind = (0..=u8::MAX).find(|&k| hunt.spacing(k).is_some()).expect("a spaced kind");
+    let mut table = SpacingTable::of(&hunt, &habitus, step_seconds(30), 8).expect("spaced table");
+
+    // Hunter 0 at (0, 0) pushed west by three fellows at 0.55 m (unsaturated `|raw| = 0.80 <= 1.0`, `J_xx = 3.0`),
+    // wishing SW into a south wall, with post-collision velocity zeroed every tick as a wall does.
+    let here = at(0.0, 0.0);
+    let fellows = [at(0.55, 0.0), at(0.55, 0.0), at(0.55, 0.0)];
+    let state = ActorState { position: here, grounded: true, ..ActorState::default() };
+    let wish =
+        MoveInput { yaw: yaw_from_radians((-0.807_f32).atan2(0.591)), forward: FULL_INPUT, ..MoveInput::default() };
+    let step_blocked = |table: &mut SpacingTable| {
+        table.gather();
+        table.join(kind, 0, &here);
+        for (i, place) in fellows.iter().enumerate() {
+            table.join(kind, u16::try_from(i + 1).expect("few"), place);
+        }
+        table.separated(kind, 0, &state, wish, || None)
+    };
+
+    let first = step_blocked(&mut table);
+    assert!(
+        wish_direction(first)[1] > 0.0,
+        "tick 1 from zero velocity starts damped toward the wall: {:?}",
+        wish_direction(first)
+    );
+    let mut latest = first;
+    for _ in 0..4 {
+        latest = step_blocked(&mut table);
+    }
+    assert!(
+        wish_direction(latest)[1] < 0.0,
+        "carrying last commanded move clears the wall even with zero post-step velocity: {:?}",
+        wish_direction(latest)
+    );
+
+    // Skipping a gather resets carried state back to post-step velocity (`state.velocity = [0, 0]`).
+    table.gather();
+    let after_skip = step_blocked(&mut table);
+    assert_eq!(after_skip, first, "skipping a tick resets carried move to state.velocity");
 }
 
 /// The offset to a goal well past a wall east of the walker.

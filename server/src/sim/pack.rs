@@ -43,7 +43,7 @@ use mork_core::content::{HearingContent, KindContent};
 use mork_core::movement::FULL_INPUT;
 use mork_core::world::coords::VOXEL_METRES;
 
-use crate::block::test_shared;
+use crate::block::{test_block as block, test_shared};
 
 use super::hearing::drive;
 use super::pursuit::{NAVIGATOR, QUICK, STEERER, boundary_offset, remember_at, standing_voxel, wall_with_a_gap};
@@ -1169,4 +1169,96 @@ fn a_crowd_that_follows_routes_comes_to_rest() {
     );
     assert!(share <= MOST_CLOSE, "the pair {pair:?} was nearer than the minimum on {share:.3} of its ticks");
     assert!(restless <= MOST_CLOSE, "routed member {member} stayed restless on {restless:.3} of its ticks");
+}
+
+/// A two-voxel dead-end pocket open to the north, with a continuous west wall and a player beyond the walls to the
+/// south-west. Over `RUN_S` seconds, returns `(longest_spell_ticks, stuck_pair_seconds, spared)` for pairs staying
+/// within `PILE_M`, counting spells of at least `STUCK_S` seconds.
+fn pocket_course(player_offset: [f32; 2], starts: &[[f32; 2]]) -> (u32, f32, u64) {
+    const RUN_S: u64 = 6;
+    const STUCK_S: u32 = 3;
+    let mut arena = Arena::open_with(|options| {
+        customize_kinds(
+            options,
+            [(SPACED_STEERER, |kind: &mut KindContent| {
+                kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
+            })],
+        );
+    });
+    let player = arena.add_player(0, player_offset[0], player_offset[1]);
+    arena.settle();
+    let (cx, cz) = arena.centre;
+    let mut wall = |dx: i32, dz: i32| {
+        for dy in 1..=4 {
+            let _ = arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + dy, cz + dz), block("stone"), &arena.shared);
+        }
+    };
+    // West wall runs north past the pocket so hunters cannot walk round it; south wall seals the back; east wall
+    // closes a one-voxel-deep, two-voxel-wide pocket open to the north-east (one voxel deep is no door).
+    for dz in -8..=3 {
+        wall(-1, dz);
+    }
+    for dx in -1..=4 {
+        wall(dx, 2);
+        wall(dx, 3);
+    }
+    for dz in 1..=3 {
+        wall(2, dz);
+        wall(3, dz);
+    }
+    let place = arena.sim.actors.get(player).expect("the player").state.position;
+    let mobs: Vec<ActorHandle> = starts.iter().map(|&[x, z]| arena.add_mob(SPACED_STEERER, x, z)).collect();
+    for &mob in &mobs {
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts").target =
+            Some(Target { handle: player, last_seen: place, ticks_unseen: 0 });
+    }
+    let tick_hz = arena.shared.options.content.tick_hz;
+    let stuck_ticks = STUCK_S * tick_hz;
+    let mut open = vec![0_u32; mobs.len() * (mobs.len() - 1) / 2];
+    let (mut longest, mut stuck_pair_ticks) = (0_u32, 0_u32);
+    for _ in 0..RUN_S * u64::from(tick_hz) {
+        arena.step_tick();
+        let places: Vec<_> = mobs.iter().map(|&mob| arena.sim.actors.get(mob).expect("mob").state.position).collect();
+        let mut pair = 0;
+        for a in 0..places.len() {
+            for b in a + 1..places.len() {
+                if distance(&places[a], &places[b]) <= PILE_M {
+                    open[pair] += 1;
+                    longest = longest.max(open[pair]);
+                    if open[pair] == stuck_ticks {
+                        stuck_pair_ticks += stuck_ticks;
+                    } else if open[pair] > stuck_ticks {
+                        stuck_pair_ticks += 1;
+                    }
+                } else {
+                    open[pair] = 0;
+                }
+                pair += 1;
+            }
+        }
+    }
+    let hz = f32::from(u16::try_from(tick_hz).expect("a rate"));
+    let stuck_s = f32::from(u16::try_from(stuck_pair_ticks).expect("a few ticks")) / hz;
+    (longest, stuck_s, arena.stats().spacing.spared)
+}
+
+#[test]
+fn hunters_in_a_wall_pocket_do_not_stay_inside_one_another() {
+    // Four hunters at a SW angle into the pocket, and three at a flatter WSW angle. Neither may spend a spell of
+    // three seconds or more within PILE_M of a fellow, and a dead-end pocket never triggers the door bypass.
+    let cases = [
+        ("pocket1-4-sw", [-2.4, 2.25], [[0.11, 0.39], [0.37, 0.39], [0.38, 0.39], [0.39, 0.39]].as_slice()),
+        ("pocket2-3-wsw", [-4.0, 1.2], [[0.11, 0.39], [0.25, 0.39], [0.39, 0.39]].as_slice()),
+    ];
+    let results = cases.map(|(name, player_offset, starts)| (name, pocket_course(player_offset, starts)));
+    for (name, (longest, stuck_s, spared)) in &results {
+        println!("{name}: longest spell {longest} ticks, stuck pair-seconds (>=3s) {stuck_s:.2}, spared {spared}");
+    }
+    for (name, (longest, stuck_s, spared)) in results {
+        assert_eq!(spared, 0, "{name}: a dead-end pocket is no door");
+        assert!(
+            stuck_s <= 0.0,
+            "{name}: {stuck_s:.2} stuck pair-seconds (longest spell {longest} ticks within {PILE_M} m)"
+        );
+    }
 }

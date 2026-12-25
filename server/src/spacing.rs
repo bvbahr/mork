@@ -5,13 +5,16 @@
 //! neighbours', in a fixed order, up to the kind's candidates in all: a pack in one bucket costs pursuers ×
 //! candidates reads, not pursuers squared.
 //!
-//! Beside the summed push away from nearby neighbours, each active neighbour adds its unit axis (`dir · dirᵀ`) to a
-//! symmetric 2×2 stiffness tensor. `joined` steps from the pursuer's current velocity toward `wish + weight * push`
-//! implicitly along those neighbour axes (`(I + g J)⁻¹`, with one-tick spring gain `g = weight * walk_speed * dt /
-//! distance_m`): this damps velocity changes along the push axes so a dense crowd settles instead of oscillating,
-//! while hunters moving together feel no drag and motion across the line to a neighbour stays undamped. Only a
-//! pursuer at full chase speed is kept from backing up, and a move past unit length is scaled back radially so it
-//! keeps its direction. The push is soft: actors still pass through one another and players are not pushed.
+//! Beside the summed push away from nearby neighbours (clamped to a whole wish, with stiffness scaled by the same
+//! factor when saturated), each active neighbour adds its unit axis (`dir · dirᵀ`) to a symmetric 2×2 stiffness
+//! tensor. `joined` steps from the pursuer's last commanded move (falling back to post-step velocity when it was not
+//! spaced on the prior tick) toward `wish + weight * push` implicitly along those neighbour axes (`(I + g J)⁻¹`, with
+//! one-tick spring gain `g = weight * walk_speed * dt / distance_m`): this damps velocity changes along the push axes
+//! so a dense crowd settles instead of oscillating, keeps a wall that zeroes post-step velocity from freezing the
+//! step, leaves hunters moving together free of drag, and leaves motion across the line to a neighbour undamped. Only
+//! a pursuer at full chase speed is kept from backing up; each facing-frame axis is held to one walk speed before
+//! scaling to unit length, so excess forward push along a wall cannot crush the sideways step that clears it. The
+//! push is soft: actors still pass through one another and players are not pushed.
 //!
 //! At a passage one lane wide the push is left out (`moved`): a pursuer bound for such a passage and pushed by the
 //! pack goes by its wish alone where it has a route there, and else by what `door` gives at it, for two pursuers
@@ -120,6 +123,11 @@ impl SpacingTable {
         }
     }
 
+    /// Drops any carried move for slot `id` when its actor leaves, so a later occupant of the slot never inherits it.
+    pub(crate) fn forget(&mut self, id: u16) {
+        self.crowd.forget(id);
+    }
+
     /// `wish`, the move mob `id` of `kind` in `state` wants, with the push of the pack's others joined to it; or,
     /// where the pack pushes it and it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, so
     /// that the pack queues at the door by place and goes through it in file. `bound` is asked only of one pushed.
@@ -136,7 +144,9 @@ impl SpacingTable {
         };
         let push = self.crowd.push(id, &state.position, &spacing);
         let door = (push.raw != [0.0, 0.0]).then(bound).flatten();
-        let (input, spared) = moved(wish, [state.velocity[0], state.velocity[2]], push, &spacing, door);
+        let velocity = self.crowd.carried(id, spacing.walk_speed, [state.velocity[0], state.velocity[2]]);
+        let (input, spared) = moved(wish, velocity, push, &spacing, door);
+        self.crowd.remember(id, input);
         if spared {
             self.spared += 1;
             #[cfg(test)]
@@ -164,6 +174,12 @@ impl SpacingTable {
     pub(crate) fn spared(&self, id: u16) -> bool {
         self.spared_ids.contains(&id)
     }
+
+    /// The horizontal velocity `joined` would start from for `id` on this gather step.
+    #[cfg(test)]
+    pub(crate) fn carried(&self, id: u16, walk_speed: f32, fallback: [f32; 2]) -> [f32; 2] {
+        self.crowd.carried(id, walk_speed, fallback)
+    }
 }
 
 /// An empty list of a bucket, and the end of one.
@@ -180,6 +196,13 @@ pub(crate) struct Push {
     pub(crate) stiffness: [f32; 3],
 }
 
+/// A pursuer's last commanded horizontal velocity (normalised by walk speed) and the gather step it was recorded on.
+#[derive(Clone, Copy, Default)]
+struct LastMove {
+    step: u32,
+    velocity: [f32; 2],
+}
+
 /// Where pursuers stand, bucketed by grid cell, for one tick.
 pub(crate) struct Crowd {
     /// The grid cell's edge, in metres: the farthest any kind pushes, so that a push is read from a bucket's
@@ -191,6 +214,10 @@ pub(crate) struct Crowd {
     next: Box<[u16]>,
     /// Where each pursuer stood when it joined.
     places: Box<[MorkPosition]>,
+    /// Each pursuer's last commanded move, so a wall blocking post-step velocity does not freeze the implicit step.
+    last: Box<[LastMove]>,
+    /// The gather count, incremented on every `clear` (never zero once started).
+    step: u32,
     /// The candidates read since the crowd was made.
     reads: u64,
 }
@@ -203,6 +230,8 @@ impl Crowd {
             heads: vec![NONE; Self::buckets(actors)].into_boxed_slice(),
             next: vec![NONE; actors].into_boxed_slice(),
             places: vec![MorkPosition::default(); actors].into_boxed_slice(),
+            last: vec![LastMove::default(); actors].into_boxed_slice(),
+            step: 0,
             reads: 0,
         }
     }
@@ -214,7 +243,8 @@ impl Crowd {
     }
 
     pub(crate) fn bytes(actors: usize) -> usize {
-        Self::buckets(actors) * size_of::<u16>() + actors * size_of::<u16>() + actors * size_of::<MorkPosition>()
+        Self::buckets(actors) * size_of::<u16>()
+            + actors * (size_of::<u16>() + size_of::<MorkPosition>() + size_of::<LastMove>())
     }
 
     /// Empties the grid, for a tick's pursuers to join. The links go too: `push` follows that of a pursuer which
@@ -222,6 +252,43 @@ impl Crowd {
     pub(crate) fn clear(&mut self) {
         self.heads.fill(NONE);
         self.next.fill(NONE);
+        self.step = self.step.wrapping_add(1);
+        if self.step == 0 {
+            self.step = 1;
+            self.last.fill(LastMove::default());
+        }
+    }
+
+    /// Drops the carried move of slot `id`.
+    fn forget(&mut self, id: u16) {
+        self.last[usize::from(id)] = LastMove::default();
+    }
+
+    /// The horizontal velocity (in metres a second) that `joined` starts from for `id`: its commanded move from the
+    /// previous tick when `id` was spaced then, else `fallback`.
+    fn carried(&self, id: u16, walk_speed: f32, fallback: [f32; 2]) -> [f32; 2] {
+        let last = self.last[usize::from(id)];
+        if self.step > 1 && last.step == self.step - 1 {
+            [last.velocity[0] * walk_speed, last.velocity[1] * walk_speed]
+        } else {
+            fallback
+        }
+    }
+
+    /// Records the commanded move `input` for `id` on this tick, in world axes normalised by walk speed.
+    fn remember(&mut self, id: u16, input: MoveInput) {
+        let (sin, cos) = heading_sin_cos(input.yaw);
+        let full = f32::from(FULL_INPUT);
+        let forward = f32::from(input.forward) / full;
+        let strafe = f32::from(input.strafe) / full;
+        let mut vx = forward * sin + strafe * cos;
+        let mut vz = forward * cos - strafe * sin;
+        let speed = vx.hypot(vz);
+        if speed > 1.0 {
+            vx /= speed;
+            vz /= speed;
+        }
+        self.last[usize::from(id)] = LastMove { step: self.step, velocity: [vx, vz] };
     }
 
     /// Adds pursuer `id` at `place`, first in its bucket.
@@ -255,12 +322,13 @@ impl Crowd {
 
     /// The push on pursuer `id` at `place`, in metres east and south, unweighted, alongside the symmetric 2x2 radial
     /// stiffness tensor (`sum dir * dir^T`) of its active neighbours: each of the others within `spacing`'s distance
-    /// adds, away from it, the share of the distance still between them and its unit axis to the stiffness tensor. At
-    /// most `spacing`'s candidates are read: first the bucket of `place`, the pursuer's own, from the one after it
-    /// round to the one before it, then the neighbouring buckets in a fixed order, each in the reverse of the order
-    /// they joined. So each of a bucket that holds more than the candidates reads others than its fellows do and is
-    /// pushed its own way, which brings a pile apart. A pair that stands at one point is pushed apart along a
-    /// direction the pair's ids make, each from the other.
+    /// adds, away from it, the share of the distance still between them and its unit axis to the stiffness tensor.
+    /// When the summed push exceeds a whole wish, both push and stiffness are scaled by the same factor so dense
+    /// scrums do not overdamp a capped push. At most `spacing`'s candidates are read: first the bucket of `place`,
+    /// the pursuer's own, from the one after it round to the one before it, then the neighbouring buckets in a fixed
+    /// order, each in the reverse of the order they joined. So each of a bucket that holds more than the candidates
+    /// reads others than its fellows do and is pushed its own way, which brings a pile apart. A pair that stands at
+    /// one point is pushed apart along a direction the pair's ids make, each from the other.
     pub(crate) fn push(&mut self, id: u16, place: &MorkPosition, spacing: &Spacing) -> Push {
         let [cell_x, cell_z] = self.cell(place);
         let own = self.bucket([cell_x, cell_z]);
@@ -306,7 +374,9 @@ impl Crowd {
         self.reads += read as u64;
         let length = push[0].hypot(push[1]);
         if length > MOST_PUSH {
-            push = [push[0] / length * MOST_PUSH, push[1] / length * MOST_PUSH];
+            let scale = MOST_PUSH / length;
+            push = [push[0] * scale, push[1] * scale];
+            stiffness = [stiffness[0] * scale, stiffness[1] * scale, stiffness[2] * scale];
         }
         Push { raw: push, stiffness }
     }
@@ -340,11 +410,12 @@ fn away_from(
     Some((direction, share))
 }
 
-/// `wish` with `push` joined to it for a pursuer currently moving at horizontal `velocity`: steps from `velocity`
-/// toward `wish + weight * push` implicitly along the neighbours' stiffness tensor `J` (`(I + g J) Δu = target -
-/// prev`), damping velocity changes along the push axes so a crowd settles rather than oscillating while hunters
-/// moving together feel no drag and motion across the line to a neighbour stays undamped. Keeps the wish's yaw and
-/// projects the result back into its facing frame.
+/// `wish` with `push` joined to it, stepping from horizontal `velocity` (the pursuer's last commanded move in metres
+/// a second, or its post-step velocity when not spaced on the prior tick) toward `wish + weight * push` implicitly
+/// along the neighbours' stiffness tensor `J` (`(I + g J) Δu = target - prev`): damps velocity changes along the push
+/// axes so a crowd settles rather than oscillating while hunters moving together feel no drag and motion across the
+/// line to a neighbour stays undamped. Keeps the wish's yaw, projects back into its facing frame, and holds each axis
+/// to one walk speed before scaling to unit length.
 pub(crate) fn joined(wish: MoveInput, velocity: [f32; 2], push: Push, spacing: &Spacing) -> MoveInput {
     let damped = spacing.gain > 0.0 && push.stiffness != [0.0, 0.0, 0.0];
     if spacing.weight <= 0.0 || (!damped && push.raw == [0.0, 0.0]) {
@@ -354,7 +425,7 @@ pub(crate) fn joined(wish: MoveInput, velocity: [f32; 2], push: Push, spacing: &
     let full = f32::from(FULL_INPUT);
     let forward = f32::from(wish.forward) / full;
     let strafe = f32::from(wish.strafe) / full;
-    // Target move (wish + weighted push) and current velocity, both in world axes scaled by walk speed.
+    // Target move (wish + weighted push) and prior velocity, both in world axes scaled by walk speed.
     let target_x = forward * sin + strafe * cos + spacing.weight * push.raw[0];
     let target_z = forward * cos - strafe * sin + spacing.weight * push.raw[1];
     let [prev_x, prev_z] = if spacing.walk_speed > 0.0 {
@@ -374,16 +445,18 @@ pub(crate) fn joined(wish: MoveInput, velocity: [f32; 2], push: Push, spacing: &
     let move_z = prev_z + (-off * diff_x + diag_x * diff_z) / det;
     // Project back into the wish's facing frame.
     let u_ahead = move_x * sin + move_z * cos;
-    let mut aside = move_x * cos - move_z * sin;
     // Only a pursuer at full chase speed is kept from backing up; one braking near its reach can still yield.
-    let mut ahead = if wish.forward == FULL_INPUT { u_ahead.max(0.0) } else { u_ahead };
-    // Scale radially to unit length so an over-unit move keeps its solved direction instead of turning toward an axis.
+    let floor = if wish.forward == FULL_INPUT { 0.0 } else { -1.0 };
+    // Hold each facing-frame axis to one walk speed before scaling to unit length, so excess forward push along a
+    // wall cannot crush the sideways step that clears it.
+    let mut ahead = u_ahead.clamp(floor, 1.0);
+    let mut aside = (move_x * cos - move_z * sin).clamp(-1.0, 1.0);
     let speed = ahead.hypot(aside);
     if speed > 1.0 {
         ahead /= speed;
         aside /= speed;
     }
-    let axis = |share: f32| quantised(share.clamp(-1.0, 1.0) * full);
+    let axis = |share: f32| quantised(share * full);
     MoveInput { forward: axis(ahead), strafe: axis(aside), ..wish }
 }
 

@@ -1452,6 +1452,9 @@ impl Sim {
             return Err(DespawnMobError::StaleHandle);
         }
         self.mobs.remove(handle);
+        if let Some(spacing) = self.spacing.as_mut() {
+            spacing.forget(handle.id);
+        }
         self.actors.despawn(handle);
         Ok(())
     }
