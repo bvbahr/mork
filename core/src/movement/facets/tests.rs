@@ -128,7 +128,7 @@ fn solid_at(ground: &Store, p: [i32; 3]) -> bool {
 }
 
 /// Ground of random depths: roofs, pinches and pockets everywhere, with cubes and holes strewn in it.
-fn foam(seed: u64) -> Store {
+pub(super) fn foam(seed: u64) -> Store {
     foam_of(seed, || true)
 }
 

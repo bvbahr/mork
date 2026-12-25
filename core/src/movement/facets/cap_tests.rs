@@ -150,7 +150,7 @@ impl Watch for PhaseWatch {
 
 /// The bench's gully: floor `y = x + |z - 2|` m under a roof `y = x + 4` m, with 1.5 mm spare for a body of radius
 /// 0.25 m. Covers `cx` in `cx_low..cx_high` along the diagonal band `cy in cx - 1..=cx + 2`, `cz in -1..=1`.
-fn gully_band(cx_low: i32, cx_high: i32) -> Store {
+pub(super) fn gully_band(cx_low: i32, cx_high: i32) -> Store {
     let field = |[x, y, z]: [f64; 3]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0));
     let count = usize::try_from((cx_high - cx_low) * 4 * 3).expect("positive chunk count");
     let mut store = Store::new(count);
@@ -171,7 +171,7 @@ fn gully_band(cx_low: i32, cx_high: i32) -> Store {
     store
 }
 
-fn narrow_habitus(base: MorkHabitus) -> MorkHabitus {
+pub(super) fn narrow_habitus(base: MorkHabitus) -> MorkHabitus {
     MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, terminal_speed: 30.0, ..base }
 }
 
@@ -1139,7 +1139,14 @@ fn capped_walks_compared() {
 /// Builds a gully store with side slope `side_deg` and crease line slope `line_deg`, crease at `z = 2.0 m`,
 /// vertical base `y0`, and parallel roof at `y_floor(x, 2) + roof_offset` using `floor.max(roof)` (the same
 /// field shape as `gully_band`).
-fn probe_gully_store(side_deg: i32, line_deg: i32, y0: f64, roof_offset: f64, cx_low: i32, cx_high: i32) -> Store {
+pub(super) fn probe_gully_store(
+    side_deg: i32,
+    line_deg: i32,
+    y0: f64,
+    roof_offset: f64,
+    cx_low: i32,
+    cx_high: i32,
+) -> Store {
     let a = f64::from(line_deg).to_radians().tan();
     let b = f64::from(side_deg).to_radians().tan();
     let field = |[xm, ym, zm]: [f64; 3]| {
@@ -1267,7 +1274,7 @@ fn body_stands_here(cells: &mut Cells, reach: &Reach, store: &Store, starts: &[[
     })
 }
 
-fn calibrate_gully_roof(
+pub(super) fn calibrate_gully_roof(
     cells: &mut Cells,
     hab: &MorkHabitus,
     side_deg: i32,
@@ -1743,4 +1750,1459 @@ fn gully_held_probe() {
     println!("  total standing held_4s cases: {}", standing_cases.len());
     let picked = pick_held_followup(&standing_cases);
     run_held_followup(&picked);
+}
+
+fn gully_habitus_spare(base: MorkHabitus, spare_mm: f64) -> MorkHabitus {
+    if (spare_mm - 1.5).abs() < 1e-6 {
+        narrow_habitus(base)
+    } else {
+        MorkHabitus { radius: 0.25, height: (3.25 - spare_mm / 1000.0) as f32, terminal_speed: 30.0, ..base }
+    }
+}
+
+/// Temporary diagnostic for Answer-2 §1: Is the 1.5 mm held walk the walk's and not the cap's?
+#[test]
+#[ignore = "temporary diagnostic for Answer-2 section 1"]
+fn diag_a2_sec1_walk_vs_cap() {
+    let ground = gully_band(-2, 14);
+    let habitus = narrow_habitus(kind("zombie_1"));
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let yaw: u16 = 13_124;
+    let input = ahead(yaw);
+    let start = ActorState {
+        position: position([5.1215, 5.62151, 2.0]),
+        velocity: [0.0; 3],
+        grounded: true,
+        yaw: 0,
+        ..ActorState::default()
+    };
+    let mut cells = Cells::new(LIMIT);
+    let mut state = start;
+    let mut last_cap: Option<(u32, ActorState, u32)> = None;
+    let mut cap_ticks = Vec::new();
+    for tick in 0..900_u32 {
+        state = step_jumping(&mut cells, &reach, &state, input, &ground, &mut ());
+        let sw = cells.sweeps();
+        if sw >= CAP {
+            cap_ticks.push((tick, sw));
+            last_cap = Some((tick, state, sw));
+        }
+    }
+    let total_m = way_along(yaw, &start, &state);
+    println!("A2-SEC1 initial 30s capped: total_m={total_m:.4} m, capped_ticks={cap_ticks:?}");
+    let (last_tick, post_cap, last_sw) = last_cap.expect("expected at least one tick reaching CAP");
+    println!(
+        "A2-SEC1 post_cap after tick {last_tick} ({last_sw} sw): pos={:?} vel={:?} grounded={}",
+        metres(&post_cap),
+        post_cap.velocity,
+        post_cap.grounded
+    );
+
+    let mut c_cap = Cells::new(LIMIT);
+    let mut c_uncap = Cells::new(LIMIT);
+    c_uncap.set_cap(u32::MAX);
+    let (mut s_cap, mut s_uncap) = (post_cap, post_cap);
+    let (mut diff_ticks, mut max_unit_diff, mut max_sw_cap, mut max_sw_uncap) = (0_u32, 0_i32, 0_u32, 0_u32);
+    for tick in 0..900_u32 {
+        s_cap = step_jumping(&mut c_cap, &reach, &s_cap, input, &ground, &mut ());
+        s_uncap = step_jumping(&mut c_uncap, &reach, &s_uncap, input, &ground, &mut ());
+        max_sw_cap = max_sw_cap.max(c_cap.sweeps());
+        max_sw_uncap = max_sw_uncap.max(c_uncap.sweeps());
+        if s_cap != s_uncap {
+            if diff_ticks < 5 {
+                println!(
+                    "  DIFF tick {tick}: cap_sw={} uncap_sw={} cap={:?} uncap={:?}",
+                    c_cap.sweeps(),
+                    c_uncap.sweeps(),
+                    metres(&s_cap),
+                    metres(&s_uncap)
+                );
+            }
+            diff_ticks += 1;
+            let d = s_cap.position.to(&s_uncap.position);
+            for c in d {
+                max_unit_diff = max_unit_diff.max((c.abs() * METRE as f32).round() as i32);
+            }
+        }
+    }
+    let cap_m = way_along(yaw, &post_cap, &s_cap);
+    let uncap_m = way_along(yaw, &post_cap, &s_uncap);
+    println!(
+        "A2-SEC1 30s from post_cap: cap_m={cap_m:.6} m uncap_m={uncap_m:.6} m delta={:.6} m | \
+         diff_ticks={diff_ticks} max_unit_diff={max_unit_diff} max_sw_cap={max_sw_cap} max_sw_uncap={max_sw_uncap}",
+        uncap_m - cap_m
+    );
+}
+
+/// Temporary diagnostic for Answer-2 §3: side opening across 10, 20, 50, 200 mm, capped and uncapped.
+#[test]
+#[ignore = "temporary diagnostic for Answer-2 section 3"]
+fn diag_a2_sec3_side_opening() {
+    let mut ground = gully_band(0, 3);
+    for y in 6..22 {
+        for z in 0..15 {
+            ground.set_mark([10, y, z], Some(Mark::Whole));
+        }
+    }
+    for x in 8..10 {
+        for y in 8..19 {
+            for z in 2..15 {
+                ground.set_mark([x, y, z], Some(Mark::Nothing));
+            }
+        }
+    }
+    let mut failures = 0_u32;
+    for spare_mm in [10.0_f64, 20.0, 50.0, 200.0] {
+        let habitus = gully_habitus_spare(player(), spare_mm);
+        let reach = Reach::of(&habitus, 30, LIMIT);
+        let mut probe = Cells::new(LIMIT);
+        let gap = find_gully_gap(&mut probe, &habitus, &ground, 1.0, 1.500_01);
+        println!("=== A2-SEC3 spare={spare_mm:.1}mm (measured gap={gap:?}) ===");
+        for uncapped in [false, true] {
+            let mut cells = Cells::new(LIMIT);
+            if uncapped {
+                cells.set_cap(u32::MAX);
+            }
+            for yaw in [14_000_u16, 12_000, 10_000, 8_192, 6_000] {
+                let mut state =
+                    ActorState { position: position([1.0, 1.500_01, 2.0]), grounded: true, ..ActorState::default() };
+                let input = ahead(yaw);
+                let (mut dear, mut max_sw, mut out) = (0_u32, 0_u32, None);
+                for tick in 0..400_u32 {
+                    state = step(&mut cells, &reach, &state, input, &ground, &mut ());
+                    let sw = cells.sweeps();
+                    max_sw = max_sw.max(sw);
+                    dear += u32::from(sw >= CAP);
+                    if metres(&state)[2] > 5.0 {
+                        out = Some(tick);
+                        break;
+                    }
+                }
+                if out.is_none() {
+                    failures += 1;
+                }
+                println!(
+                    "  spare={spare_mm:5.1}mm uncap={uncapped:<5} yaw={yaw:5}: out={out:?} dear={dear:3} max_sw={max_sw:3} end={:?}",
+                    metres(&state)
+                );
+            }
+        }
+    }
+    println!("A2-SEC3 total failures across 4 spares x 5 yaws x 2 modes: {failures}");
+
+    // Also test lower caps at 20 mm spare to see where ticks reach the cap on all 5 headings while exiting.
+    let habitus = gully_habitus_spare(player(), 20.0);
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    println!("=== A2-SEC3 20mm cap sweep ===");
+    for test_cap in [32_u32, 48, 64, 80, 96, 128] {
+        let mut cells = Cells::new(LIMIT);
+        cells.set_cap(test_cap);
+        let mut summary = Vec::new();
+        for yaw in [14_000_u16, 12_000, 10_000, 8_192, 6_000] {
+            let mut state =
+                ActorState { position: position([1.0, 1.500_01, 2.0]), grounded: true, ..ActorState::default() };
+            let input = ahead(yaw);
+            let (mut dear, mut max_sw, mut out) = (0_u32, 0_u32, None);
+            for tick in 0..400_u32 {
+                state = step(&mut cells, &reach, &state, input, &ground, &mut ());
+                let sw = cells.sweeps();
+                max_sw = max_sw.max(sw);
+                dear += u32::from(sw >= test_cap);
+                if metres(&state)[2] > 5.0 {
+                    out = Some(tick);
+                    break;
+                }
+            }
+            summary.push(format!("{yaw}:{out:?}/d={dear}/m={max_sw}"));
+        }
+        println!("  cap={test_cap:3}: {}", summary.join("  "));
+    }
+}
+
+/// Temporary diagnostic for Answer-2 §2 part A: 720 bench gully walks across spares, 4s and 30s.
+#[test]
+#[ignore = "temporary diagnostic for Answer-2 section 2 bench gully"]
+fn diag_a2_sec2_bench_gully() {
+    #[allow(clippy::disallowed_methods, reason = "diagnostic tag")]
+    let tag = std::env::var("MORK_DIAG_TAG").unwrap_or_else(|_| "new".to_owned());
+    #[allow(clippy::disallowed_methods, reason = "diagnostic spares")]
+    let spares: Vec<f64> = std::env::var("MORK_DIAG_SPARES")
+        .unwrap_or_else(|_| "1.5,10,20,50,200".to_owned())
+        .split(',')
+        .map(|s| s.trim().parse().expect("spare"))
+        .collect();
+    let seeds = [1_u64, 7, 11, 23, 31, 47];
+    let ground = gully_band(-22, 24);
+    let ground_ref = &ground;
+
+    for spare_mm in spares {
+        let mut results: [Vec<(u32, bool, u64, u32, u16, f64, f64, f64, f64, u32, u32)>; 2] = [Vec::new(), Vec::new()];
+        for (v_idx, uncapped) in [false, true].into_iter().enumerate() {
+            let jobs: Vec<(bool, u64)> =
+                [true, false].into_iter().flat_map(|p| seeds.into_iter().map(move |s| (p, s))).collect();
+            let rows: Vec<Vec<(u32, bool, u64, u32, u16, f64, f64, f64, f64, u32, u32)>> =
+                std::thread::scope(|scope| {
+                    let handles: Vec<_> = jobs
+                        .into_iter()
+                        .enumerate()
+                        .map(|(job_i, (is_player, seed_val))| {
+                            scope.spawn(move || {
+                                let base_h = if is_player { player() } else { kind("zombie_1") };
+                                let hab = gully_habitus_spare(base_h, spare_mm);
+                                let reach = Reach::of(&hab, 30, LIMIT);
+                                let mut cells = Cells::new(LIMIT);
+                                if uncapped {
+                                    cells.set_cap(u32::MAX);
+                                }
+                                let mut rng = Rng(seed_val.wrapping_mul(0x9e37_79b9).wrapping_add(11));
+                                let mut out = Vec::with_capacity(60);
+                                for walk_idx in 0..60_u32 {
+                                    let start_x = -2.0 + (walk_idx % 16) as f32 * 0.5 + rng.to(1000) as f32 / 4000.0;
+                                    let from = [start_x, start_x + 0.500_01, 2.0];
+                                    let yaw = rng.to(65_536) as u16;
+                                    let start = ActorState {
+                                        position: position(from),
+                                        grounded: true,
+                                        ..ActorState::default()
+                                    };
+                                    assert!(
+                                        !overlaps(&mut cells, &hab, &start.position, ground_ref),
+                                        "overlap at start spare={spare_mm} seed={seed_val} walk={walk_idx}"
+                                    );
+                                    let input = ahead(yaw);
+                                    let (mut s, mut s89, mut s119, mut s869) = (start, start, start, start);
+                                    let (mut cap_ticks, mut max_sw) = (0_u32, 0_u32);
+                                    for tick in 0..900_u32 {
+                                        s = probe_step(&mut cells, &reach, &s, input, ground_ref, is_player);
+                                        let sw = cells.sweeps();
+                                        max_sw = max_sw.max(sw);
+                                        cap_ticks += u32::from(sw >= CAP);
+                                        assert_eq!(
+                                            cells.outside(),
+                                            0,
+                                            "outside spare={spare_mm} seed={seed_val} walk={walk_idx} tick={tick}"
+                                        );
+                                        if tick == 89 {
+                                            s89 = s;
+                                        } else if tick == 119 {
+                                            s119 = s;
+                                        } else if tick == 869 {
+                                            s869 = s;
+                                        }
+                                    }
+                                    let on4 = way_along(yaw, &start, &s119);
+                                    let last4 = way_along(yaw, &s89, &s119);
+                                    let on30 = way_along(yaw, &start, &s);
+                                    let last30 = way_along(yaw, &s869, &s);
+                                    out.push((
+                                        job_i as u32 * 60 + walk_idx,
+                                        is_player,
+                                        seed_val,
+                                        walk_idx,
+                                        yaw,
+                                        on4,
+                                        last4,
+                                        on30,
+                                        last30,
+                                        cap_ticks,
+                                        max_sw,
+                                    ));
+                                }
+                                out
+                            })
+                        })
+                        .collect();
+                    handles.into_iter().map(|h| h.join().expect("thread")).collect()
+                });
+            let flat: Vec<_> = rows.into_iter().flatten().collect();
+            let path = format!(
+                "/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-gully720-{tag}-{spare_mm:.1}-{}.txt",
+                if uncapped { "uncap" } else { "cap" }
+            );
+            let mut text = String::new();
+            for r in &flat {
+                use std::fmt::Write;
+                let _ = writeln!(
+                    text,
+                    "{} {} {} {} {} {:.6} {:.6} {:.6} {:.6} {} {}",
+                    r.0, r.1 as u8, r.2, r.3, r.4, r.5, r.6, r.7, r.8, r.9, r.10
+                );
+            }
+            std::fs::write(&path, text).expect("write gully720");
+            results[v_idx] = flat;
+        }
+        let (cap, uncap) = (&results[0], &results[1]);
+        let mut h4 = 0_u32;
+        let mut h30_from4 = 0_u32;
+        let mut h30_all = 0_u32;
+        let mut stall4_c = 0_u32;
+        let mut stall4_u = 0_u32;
+        let mut stall30_c = 0_u32;
+        let mut stall30_u = 0_u32;
+        let mut mov4_u = 0_u32;
+        let mut mov30_u = 0_u32;
+        let mut max_c = 0_u32;
+        let mut max_u = 0_u32;
+        for (c, u) in cap.iter().zip(uncap.iter()) {
+            max_c = max_c.max(c.10);
+            max_u = max_u.max(u.10);
+            stall4_c += u32::from(c.6 < 0.05);
+            stall4_u += u32::from(u.6 < 0.05);
+            stall30_c += u32::from(c.8 < 0.05);
+            stall30_u += u32::from(u.8 < 0.05);
+            mov4_u += u32::from(u.6 > 0.25);
+            mov30_u += u32::from(u.8 > 0.25);
+            let is_h4 = c.6 < 0.05 && u.6 > 0.25;
+            let is_h30 = c.8 < 0.05 && u.8 > 0.25;
+            if is_h4 {
+                h4 += 1;
+                if is_h30 {
+                    h30_from4 += 1;
+                }
+                if spare_mm >= 10.0 || h4 <= 25 {
+                    println!(
+                        "  HELD({tag} {spare_mm:.1}mm) id={} p={} s={} w={} yaw={}: \
+                         4s=({:.3},{:.3}) last4=({:.4},{:.3}) 30s=({:.3},{:.3}) last30=({:.4},{:.3}) cap_t={}",
+                        c.0, c.1, c.2, c.3, c.4, c.5, u.5, c.6, u.6, c.7, u.7, c.8, u.8, c.9
+                    );
+                }
+            }
+            if is_h30 {
+                h30_all += 1;
+            }
+        }
+        println!(
+            "A2-SEC2-GULLY tag={tag} spare={spare_mm:5.1}mm: held_4s={h4}/720 held_30s(from4)={h30_from4} \
+             held_30s(all)={h30_all} | stall4(c={stall4_c},u={stall4_u}) mov4_u={mov4_u} | \
+             stall30(c={stall30_c},u={stall30_u}) mov30_u={mov30_u} | max_sw(c={max_c},u={max_u})"
+        );
+    }
+}
+
+/// Temporary diagnostic for Answer-2 §2 part B: all probe grounds >= 10 mm for 30 s.
+#[test]
+#[ignore = "temporary diagnostic for Answer-2 section 2 probe 30s"]
+fn diag_a2_sec2_probe_30s() {
+    #[allow(clippy::disallowed_methods, reason = "diagnostic tag")]
+    let tag = std::env::var("MORK_DIAG_TAG").unwrap_or_else(|_| "new".to_owned());
+    #[allow(clippy::disallowed_methods, reason = "diagnostic mode")]
+    let uncapped = std::env::var("MORK_DIAG_UNCAP").is_ok_and(|v| v == "1");
+    let jobs: Vec<(bool, i32, i32)> = [true, false]
+        .into_iter()
+        .flat_map(|p| [30, 45, 60].into_iter().flat_map(move |s| [0, 15, 30, 45].into_iter().map(move |l| (p, s, l))))
+        .collect();
+    let all_lines: Vec<Vec<String>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .into_iter()
+            .enumerate()
+            .map(|(g_idx, (is_player, side_deg, line_deg))| {
+                scope.spawn(move || {
+                    let hab = if is_player { player() } else { kind("zombie_1") };
+                    let reach = Reach::of(&hab, 30, LIMIT);
+                    let a = f64::from(line_deg).to_radians().tan();
+                    let b = f64::from(side_deg).to_radians().tan();
+                    let mut cells = Cells::new(LIMIT);
+                    let mut cal_cells = Cells::new(LIMIT);
+                    cal_cells.set_cap(u32::MAX);
+                    if uncapped {
+                        cells.set_cap(u32::MAX);
+                    }
+                    let mut lines = Vec::new();
+                    for (s_idx, spare_mm) in [10.0_f64, 20.0, 50.0, 100.0, 200.0].into_iter().enumerate() {
+                        let (y0, off, _, _, x_min) =
+                            calibrate_gully_roof(&mut cal_cells, &hab, side_deg, line_deg, spare_mm);
+                        let big = probe_gully_store(side_deg, line_deg, y0, off, -22, 24);
+                        let xs = if line_deg == 0 || (line_deg == 45 && side_deg != 60) {
+                            [1.1215_f64, 3.6215_f64]
+                        } else {
+                            [x_min, x_min + 2.5]
+                        };
+                        let starts: Vec<[f32; 3]> = xs
+                            .into_iter()
+                            .filter_map(|x| {
+                                let y_est = (y0 + a * x + (a + b) * f64::from(hab.radius)) as f32;
+                                find_gully_gap(&mut cal_cells, &hab, &big, x as f32, y_est)
+                                    .map(|(fy, _)| [x as f32, fy, 2.0])
+                            })
+                            .collect();
+                        let stands = body_stands_here(&mut cal_cells, &reach, &big, &starts);
+                        let row_id = g_idx * 5 + s_idx;
+                        for (st_i, &p) in starts.iter().enumerate() {
+                            let start = ActorState { position: position(p), grounded: true, ..ActorState::default() };
+                            for h_idx in 0..64_u16 {
+                                let yaw = h_idx * 1024;
+                                let input = ahead(yaw);
+                                let (mut s, mut s869) = (start, start);
+                                let mut max_sw = 0_u32;
+                                for tick in 0..900_u32 {
+                                    s = probe_step(&mut cells, &reach, &s, input, &big, is_player);
+                                    max_sw = max_sw.max(cells.sweeps());
+                                    if tick == 869 {
+                                        s869 = s;
+                                    }
+                                }
+                                let on30 = way_along(yaw, &start, &s);
+                                let last30 = way_along(yaw, &s869, &s);
+                                lines.push(format!(
+                                    "{row_id} {} {side_deg} {line_deg} {spare_mm:.1} {} {} {yaw} {on30:.6} {last30:.6} {max_sw}",
+                                    is_player as u8, stands as u8, st_i * 64 + usize::from(h_idx)
+                                ));
+                            }
+                        }
+                    }
+                    lines
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("probe30s thread")).collect()
+    });
+    let path = format!(
+        "/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-probe30s-{tag}-{}.txt",
+        if uncapped { "uncap" } else { "cap" }
+    );
+    let body = all_lines.into_iter().flatten().collect::<Vec<_>>().join("\n") + "\n";
+    let count = body.lines().count();
+    std::fs::write(&path, body).expect("write probe30s");
+    println!("A2-SEC2-PROBE30S wrote {count} walks to {path}");
+}
+
+fn pct99(sorted: &[u32]) -> u32 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    sorted[((sorted.len() - 1) * 99) / 100]
+}
+
+fn fnv_u64(h: &mut u64, v: u64) {
+    *h ^= v;
+    *h = h.wrapping_mul(0x1000_0000_01b3);
+}
+
+fn hash_tick(h1: &mut u64, h2: &mut u64, st: &ActorState, jc: bool) {
+    for c in st.position.chunk {
+        fnv_u64(h1, c as u64);
+    }
+    for o in st.position.offset {
+        fnv_u64(h1, u64::from(o.to_bits()));
+    }
+    for v in st.velocity {
+        fnv_u64(h2, u64::from(v.to_bits()));
+    }
+    fnv_u64(h2, u64::from(st.grounded) | (u64::from(jc) << 1));
+}
+
+/// Step 6: Point 1 (baseline-standing vs newly-standing), The Wish (probe grounds step & replay-12),
+/// Point 2 (1.5 mm failed vs 20 mm), and Answer-2 §2 part B comparison against base uncapped 30s.
+#[test]
+#[ignore = "temporary Step 6 diagnostic: Point 1, Wish, Point 2, and probe30s compare"]
+fn diag_step6_p1_wish_p2() {
+    // 1. Point 1 + Wish across all 168 probe rows
+    let jobs: Vec<(bool, i32, i32)> = [true, false]
+        .into_iter()
+        .flat_map(|p| [30, 45, 60].into_iter().flat_map(move |s| [0, 15, 30, 45].into_iter().map(move |l| (p, s, l))))
+        .collect();
+    struct GroundWish {
+        side_deg: i32,
+        line_deg: i32,
+        rows: Vec<ProbeCellRow>,
+        step_sw: Vec<u32>,
+        rep12_sw: Vec<u32>,
+        not_lower: u32,
+        overlaps_end: u32,
+    }
+    let ground_results: Vec<GroundWish> = std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .into_iter()
+            .map(|(is_player, side_deg, line_deg)| {
+                scope.spawn(move || {
+                    let rows = probe_one_ground(is_player, side_deg, line_deg);
+                    let hab = if is_player { player() } else { kind("zombie_1") };
+                    let reach = Reach::of(&hab, 30, LIMIT);
+                    let a = f64::from(line_deg).to_radians().tan();
+                    let b = f64::from(side_deg).to_radians().tan();
+                    let mut c = Cells::new(LIMIT);
+                    let mut cal = Cells::new(LIMIT);
+                    cal.set_cap(u32::MAX);
+                    let mut step_sw = Vec::new();
+                    let mut rep12_sw = Vec::new();
+                    let mut not_lower = 0_u32;
+                    let mut overlaps_end = 0_u32;
+                    for row in &rows {
+                        if !row.stands {
+                            continue;
+                        }
+                        let (y0, off, _, _, x_min) =
+                            calibrate_gully_roof(&mut cal, &hab, side_deg, line_deg, row.spare_mm);
+                        let store = probe_gully_store(side_deg, line_deg, y0, off, -5, 7);
+                        let xs = if line_deg == 0 || (line_deg == 45 && side_deg != 60) {
+                            [1.1215_f64, 3.6215_f64]
+                        } else {
+                            [x_min, x_min + 2.5]
+                        };
+                        for x in xs {
+                            let y_est = (y0 + a * x + (a + b) * f64::from(hab.radius)) as f32;
+                            let Some((fy, _)) = find_gully_gap(&mut cal, &hab, &store, x as f32, y_est) else {
+                                continue;
+                            };
+                            let start = ActorState {
+                                position: position([x as f32, fy, 2.0]),
+                                grounded: true,
+                                ..ActorState::default()
+                            };
+                            for h_idx in 0..64_u16 {
+                                let input = ahead(h_idx * 1024);
+                                let mut s = start;
+                                for tick in 0..120_u32 {
+                                    let prev_y = metres(&s)[1];
+                                    let prev_vy = s.velocity[1];
+                                    let next = probe_step(&mut c, &reach, &s, input, &store, is_player);
+                                    step_sw.push(c.sweeps());
+                                    if !next.grounded && prev_vy <= -0.8 && metres(&next)[1] >= prev_y {
+                                        not_lower += 1;
+                                    }
+                                    if tick % 12 == 0 {
+                                        let _ = replay(&mut c, &reach, &s, [input; 12], &store, &mut ());
+                                        rep12_sw.push(c.sweeps());
+                                    }
+                                    s = next;
+                                }
+                                if overlaps(&mut c, &hab, &s.position, &store) {
+                                    overlaps_end += 1;
+                                }
+                            }
+                        }
+                    }
+                    GroundWish { side_deg, line_deg, rows, step_sw, rep12_sw, not_lower, overlaps_end }
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("p1 wish thread")).collect()
+    });
+
+    let mut base_ge = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut base_lt = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut new_ge = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut new_lt = (0_u32, 0_u32, 0_u32, 0_u32);
+    let mut total_not_lower = 0_u32;
+    let mut total_overlaps = 0_u32;
+    for gw in &ground_results {
+        total_not_lower += gw.not_lower;
+        total_overlaps += gw.overlaps_end;
+        for r in &gw.rows {
+            if !r.stands {
+                continue;
+            }
+            let is_base = !(r.side_deg == 45 && r.line_deg == 45 && (r.is_player || r.spare_mm >= 10.0));
+            let acc = match (is_base, r.spare_mm >= 10.0) {
+                (true, true) => &mut base_ge,
+                (true, false) => &mut base_lt,
+                (false, true) => &mut new_ge,
+                (false, false) => &mut new_lt,
+            };
+            acc.0 += r.held_4s;
+            acc.1 += r.walks;
+            acc.2 += r.walkable_uncap;
+            acc.3 += r.held_30s;
+            for c in &r.cases {
+                println!(
+                    "  P1-HELD({}): {} s={} l={} spare={:.1} yaw={} last4=[{:.3},{:.3}] last30=[{:.3},{:.3}] still30={}",
+                    if is_base { "base" } else { "new" },
+                    if c.is_player { "player" } else { "zombie_1" },
+                    c.side_deg,
+                    c.line_deg,
+                    c.spare_mm,
+                    c.yaw,
+                    c.last_4s[0],
+                    c.last_4s[1],
+                    c.last_30s[0],
+                    c.last_30s[1],
+                    c.still_held_30s
+                );
+            }
+        }
+    }
+    println!("\n=== STEP 6 POINT 1 (standing grounds: baseline vs newly standing) ===");
+    println!(
+        "  BASE >=10mm: held={}/{} (walkable={}, held_30s={}) [bound: 0]",
+        base_ge.0, base_ge.1, base_ge.2, base_ge.3
+    );
+    println!(
+        "  BASE < 10mm: held={}/{} ({:.3}% all, {:.3}% of {} walkable, held_30s={}) [bound: <=1.000%]",
+        base_lt.0,
+        base_lt.1,
+        100.0 * f64::from(base_lt.0) / f64::from(base_lt.1.max(1)),
+        100.0 * f64::from(base_lt.0) / f64::from(base_lt.2.max(1)),
+        base_lt.2,
+        base_lt.3
+    );
+    println!(
+        "  NEW  >=10mm: held={}/{} (walkable={}, held_30s={}) [bound: 0]",
+        new_ge.0, new_ge.1, new_ge.2, new_ge.3
+    );
+    println!(
+        "  NEW  < 10mm: held={}/{} ({:.3}% all, {:.3}% of {} walkable, held_30s={}) [bound: <=1.000%]",
+        new_lt.0,
+        new_lt.1,
+        100.0 * f64::from(new_lt.0) / f64::from(new_lt.1.max(1)),
+        100.0 * f64::from(new_lt.0) / f64::from(new_lt.2.max(1)),
+        new_lt.2,
+        new_lt.3
+    );
+    println!("  probe_not_lower={total_not_lower} probe_overlaps_end={total_overlaps}");
+
+    println!("\n=== STEP 6 THE WISH: PROBE GROUNDS SWEEPS (standing rows, capped ticks) ===");
+    for side_deg in [30, 45, 60] {
+        for line_deg in [0, 15, 30, 45] {
+            let mut st_r = 0_u32;
+            let mut ovcap = 0_u32;
+            let mut max_uc = 0_u32;
+            let mut max_c = 0_u32;
+            let mut s_all = Vec::new();
+            let mut r_all = Vec::new();
+            for gw in &ground_results {
+                if gw.side_deg == side_deg && gw.line_deg == line_deg {
+                    for r in &gw.rows {
+                        if r.stands {
+                            st_r += 1;
+                            ovcap += r.over_cap_walks;
+                            max_uc = max_uc.max(r.max_uncap_sweeps);
+                            max_c = max_c.max(r.max_cap_sweeps);
+                        }
+                    }
+                    s_all.extend_from_slice(&gw.step_sw);
+                    r_all.extend_from_slice(&gw.rep12_sw);
+                }
+            }
+            s_all.sort_unstable();
+            r_all.sort_unstable();
+            let s_mean = s_all.iter().map(|&x| f64::from(x)).sum::<f64>() / (s_all.len().max(1) as f64);
+            let r_mean = r_all.iter().map(|&x| f64::from(x)).sum::<f64>() / (r_all.len().max(1) as f64);
+            println!(
+                "  s={side_deg:2}° l={line_deg:2}° | {st_r:2}/14 ovcap={ovcap:3} max_uc={max_uc:4} max_c={max_c:3} | \
+                 step {s_mean:5.1}/{:3}/{:3} | rep12 {r_mean:6.1}/{:4}/{:4}",
+                pct99(&s_all),
+                s_all.last().copied().unwrap_or(0),
+                pct99(&r_all),
+                r_all.last().copied().unwrap_or(0),
+            );
+        }
+    }
+
+    // 2. Point 2: bench held walk (1.5 mm failed, 20 mm kept) + player 60/15 200mm
+    println!("\n=== STEP 6 POINT 2: BENCH HELD WALK (30s) ===");
+    let ground = gully_band(-2, 14);
+    for spare_mm in [1.5_f64, 10.0, 20.0] {
+        let hab = gully_habitus_spare(kind("zombie_1"), spare_mm);
+        let reach = Reach::of(&hab, 30, LIMIT);
+        let yaw = 13_124_u16;
+        let input = ahead(yaw);
+        let start = ActorState { position: position([5.1215, 5.62151, 2.0]), grounded: true, ..ActorState::default() };
+        let run = |uncap: bool| {
+            let mut c = Cells::new(LIMIT);
+            if uncap {
+                c.set_cap(u32::MAX);
+            }
+            let mut s = start;
+            let mut sw = Vec::with_capacity(900);
+            for _ in 0..900 {
+                s = step_jumping(&mut c, &reach, &s, input, &ground, &mut ());
+                sw.push(c.sweeps());
+            }
+            sw.sort_unstable();
+            let mean = sw.iter().map(|&x| f64::from(x)).sum::<f64>() / 900.0;
+            (way_along(yaw, &start, &s), mean, pct99(&sw), *sw.last().unwrap())
+        };
+        let (cm, cmean, cp99, cmax) = run(false);
+        let (um, umean, up99, umax) = run(true);
+        println!(
+            "  spare={spare_mm:4.1}mm: cap={cm:.3}m uncap={um:.3}m ratio={:.3} | \
+             cap_sw={cmean:.1}/{cp99}/{cmax} uncap_sw={umean:.1}/{up99}/{umax}",
+            if um.abs() > 1e-6 { cm / um } else { 0.0 }
+        );
+    }
+    // Player 60/15 200mm yaw=48128 (30s)
+    {
+        let hab = player();
+        let reach = Reach::of(&hab, 30, LIMIT);
+        let mut cal = Cells::new(LIMIT);
+        let (y0, off, _, _, _) = calibrate_gully_roof(&mut cal, &hab, 60, 15, 200.0);
+        let big = probe_gully_store(60, 15, y0, off, -22, 24);
+        let yaw = 48_128_u16;
+        let input = ahead(yaw);
+        let start =
+            ActorState { position: position([2.35, 1.229444, 2.0]), grounded: true, ..ActorState::default() };
+        let run = |uncap: bool| {
+            let mut c = Cells::new(LIMIT);
+            if uncap {
+                c.set_cap(u32::MAX);
+            }
+            let mut s = start;
+            let mut sw = Vec::with_capacity(900);
+            for _ in 0..900 {
+                s = step(&mut c, &reach, &s, input, &big, &mut ());
+                sw.push(c.sweeps());
+            }
+            sw.sort_unstable();
+            let mean = sw.iter().map(|&x| f64::from(x)).sum::<f64>() / 900.0;
+            (way_along(yaw, &start, &s), mean, pct99(&sw), *sw.last().unwrap())
+        };
+        let (cm, cmean, cp99, cmax) = run(false);
+        let (um, umean, up99, umax) = run(true);
+        println!(
+            "  player 60/15 200mm yaw=48128: cap={cm:.3}m uncap={um:.3}m ratio={:.3} | \
+             cap_sw={cmean:.1}/{cp99}/{cmax} uncap_sw={umean:.1}/{up99}/{umax}",
+            cm / um.max(1e-6)
+        );
+    }
+}
+
+/// Step 6: Answer-2 §2 part B comparison of `new` probe 30s against saved `base` uncapped 30s.
+#[test]
+#[ignore = "temporary Step 6 diagnostic: compare probe30s new vs base uncap"]
+fn diag_step6_probe30s_compare() {
+    let base_text = std::fs::read_to_string(
+        "/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-probe30s-base-uncap.txt",
+    )
+    .expect("read base probe30s");
+    let new_text = std::fs::read_to_string(
+        "/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-probe30s-new-cap.txt",
+    )
+    .expect("read new probe30s");
+    let parse = |line: &str| {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        (
+            p[0].parse::<usize>().unwrap(),
+            p[1].parse::<u8>().unwrap(),
+            p[2].parse::<i32>().unwrap(),
+            p[3].parse::<i32>().unwrap(),
+            p[4].parse::<f64>().unwrap(),
+            p[5].parse::<u8>().unwrap() != 0,
+            p[6].parse::<usize>().unwrap(),
+            p[7].parse::<u16>().unwrap(),
+            p[8].parse::<f64>().unwrap(),
+            p[9].parse::<f64>().unwrap(),
+        )
+    };
+    for only_base_standing in [true, false] {
+        let (mut total, mut moved_base, mut lt_half_all, mut gt_2x_all, mut lt_half_mov, mut gt_2x_mov) =
+            (0_u32, 0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
+        let mut lt_examples = Vec::new();
+        let mut gt_examples = Vec::new();
+        for (bl, nl) in base_text.lines().zip(new_text.lines()) {
+            let b = parse(bl);
+            let n = parse(nl);
+            assert_eq!((b.0, b.6, b.7), (n.0, n.6, n.7));
+            if only_base_standing && !b.5 {
+                continue;
+            }
+            if !only_base_standing && !n.5 {
+                continue;
+            }
+            total += 1;
+            let (bd, nd) = (b.8, n.8);
+            if bd > 0.05 && nd < 0.5 * bd {
+                lt_half_all += 1;
+                if lt_examples.len() < 8 {
+                    lt_examples.push(format!(
+                        "p={} s={} l={} sp={:.0} yaw={} base={bd:.2}m new={nd:.2}m",
+                        b.1, b.2, b.3, b.4, b.7
+                    ));
+                }
+            }
+            if (bd > 0.05 && nd > 2.0 * bd) || (bd <= 0.05 && nd > 0.25) {
+                gt_2x_all += 1;
+                if gt_examples.len() < 8 {
+                    gt_examples.push(format!(
+                        "p={} s={} l={} sp={:.0} yaw={} base={bd:.2}m new={nd:.2}m",
+                        b.1, b.2, b.3, b.4, b.7
+                    ));
+                }
+            }
+            if bd > 0.5 {
+                moved_base += 1;
+                if nd < 0.5 * bd {
+                    lt_half_mov += 1;
+                }
+                if nd > 2.0 * bd {
+                    gt_2x_mov += 1;
+                }
+            }
+        }
+        println!(
+            "A2-SEC2-PROBE30S ({}): total={total} (base>0.5m: {moved_base}) | \
+             <0.5x: {lt_half_all} (of base>0.5m: {lt_half_mov}) | \
+             >2x: {gt_2x_all} (of base>0.5m: {gt_2x_mov})",
+            if only_base_standing { "base-standing 14080" } else { "all-standing 15360" }
+        );
+        println!("  <0.5x samples: {lt_examples:?}");
+        println!("  >2x   samples: {gt_examples:?}");
+    }
+}
+
+/// Step 6: Point 3 (19,200 patch walks vs base + ridge-borne audit), Point 4 + Reachability audit, Point 5 invariants.
+#[test]
+#[ignore = "temporary Step 6 diagnostic: Points 3, 4, 5 and reachability"]
+fn diag_step6_p3_p4_p5() {
+    use super::fall_tests::{end_within_reach, slow_reference};
+    use super::step::Walker;
+    use super::tests::{foam, warren};
+
+    // --- PART A: Point 3 (19,200 patch walks) + Point 5 walk invariants ---
+    let base_bytes =
+        std::fs::read("/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-p3-base.bin").expect("p3 base");
+    assert_eq!(base_bytes.len(), 19_200 * 16);
+    let seeds = [1_u64, 7, 11, 23, 31, 47];
+    let stores_p3 = [ROUGH.store(false), ROUGH.store(true), CALM.store(false), CALM.store(true)];
+    let patch_meta = [(&ROUGH, "rough_u"), (&ROUGH, "rough_st"), (&CALM, "calm_u"), (&CALM, "calm_st")];
+    let jobs: Vec<(usize, u64, bool)> = (0..4)
+        .flat_map(|pi| seeds.into_iter().flat_map(move |s| [true, false].into_iter().map(move |p| (pi, s, p))))
+        .collect();
+    assert_eq!(jobs.len(), 48);
+
+    struct P3JobRes {
+        diff_walks: Vec<(usize, usize, u64, bool, u32)>,
+        not_lower: u32,
+        overlaps_end: u32,
+        steep_borne_ticks: u32,
+    }
+    let p3_res: Vec<P3JobRes> = std::thread::scope(|scope| {
+        let handles: Vec<_> = jobs
+            .iter()
+            .enumerate()
+            .map(|(job_i, &(pi, seed_v, is_player))| {
+                let store = &stores_p3[pi];
+                let (patch, _) = patch_meta[pi];
+                let base_ref = &base_bytes;
+                scope.spawn(move || {
+                    let hab = if is_player { player() } else { kind("zombie_1") };
+                    let reach = Reach::of(&hab, 30, LIMIT);
+                    let mut cells = Cells::new(LIMIT);
+                    let mut rng = Rng(seed_v.wrapping_mul(0x9e37_79b9).wrapping_add(pi as u64 * 17 + is_player as u64));
+                    let [ox, oy, oz] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
+                    let mut diff_walks = Vec::new();
+                    let mut not_lower = 0_u32;
+                    let mut overlaps_end = 0_u32;
+                    let mut steep_borne_ticks = 0_u32;
+                    for w in 0..400_u32 {
+                        let walk_id = job_i * 400 + w as usize;
+                        let from = [
+                            ox + 8.0 + rng.to(10_000) as f32 / 10_000.0 * 16.0,
+                            oy + patch.height as f32 * VOXEL_METRES,
+                            oz + 8.0 + rng.to(10_000) as f32 / 10_000.0 * 16.0,
+                        ];
+                        let yaw = rng.to(65_536) as u16;
+                        let mut st = ActorState { position: position(from), grounded: false, ..ActorState::default() };
+                        let (mut h1, mut h2) = (0xcbf2_9ce4_8422_2325_u64, 0x8422_2325_cbf2_9ce4_u64);
+                        for tick in 0..120_u32 {
+                            let inp = ahead(yaw.wrapping_add(((tick / 30) * 3000) as u16));
+                            let prev_y = metres(&st)[1];
+                            let prev_vy = st.velocity[1];
+                            let jc = jump_clears(&mut cells, &reach, &st, inp, store, &mut ());
+                            let next = step(&mut cells, &reach, &st, inp, store, &mut ());
+                            if !next.grounded && prev_vy <= -0.8 && metres(&next)[1] >= prev_y {
+                                not_lower += 1;
+                            }
+                            if next.grounded {
+                                let feet = next.position.offset.map(|m| (m * METRE as f32).round() as i32);
+                                let bb = BodyBox::new(hab.radius, hab.height).at(feet);
+                                let lb = Reach::looked(&bb);
+                                if cells
+                                    .gather(
+                                        store,
+                                        ChunkPos::new(
+                                            next.position.chunk[0],
+                                            next.position.chunk[1],
+                                            next.position.chunk[2],
+                                        ),
+                                        &lb,
+                                    )
+                                    .is_ok()
+                                {
+                                    cells.confine(lb);
+                                    if matches!(cells.sweep(&bb, Axis::Y, -3).met, Some(Face::Facet(g)) if !LIMIT.holds(g))
+                                    {
+                                        steep_borne_ticks += 1;
+                                    }
+                                }
+                            }
+                            hash_tick(&mut h1, &mut h2, &next, jc);
+                            st = next;
+                        }
+                        if overlaps(&mut cells, &hab, &st.position, store) {
+                            overlaps_end += 1;
+                        }
+                        let off = walk_id * 16;
+                        let bh1 = u64::from_le_bytes(base_ref[off..off + 8].try_into().unwrap());
+                        let bh2 = u64::from_le_bytes(base_ref[off + 8..off + 16].try_into().unwrap());
+                        if h1 != bh1 || h2 != bh2 {
+                            diff_walks.push((walk_id, pi, seed_v, is_player, w));
+                        }
+                    }
+                    P3JobRes { diff_walks, not_lower, overlaps_end, steep_borne_ticks }
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().expect("p3 thread")).collect()
+    });
+    let all_diffs: Vec<_> = p3_res.iter().flat_map(|r| r.diff_walks.iter().copied()).collect();
+    let p3_nl: u32 = p3_res.iter().map(|r| r.not_lower).sum();
+    let p3_ov: u32 = p3_res.iter().map(|r| r.overlaps_end).sum();
+    let p3_sb: u32 = p3_res.iter().map(|r| r.steep_borne_ticks).sum();
+    println!(
+        "\n=== STEP 6 POINT 3: 19,200 PATCH WALKS ===\n  \
+         diff_walks={}/19200 | not_lower={p3_nl} overlaps_end={p3_ov} steep_borne_ticks={p3_sb}",
+        all_diffs.len()
+    );
+    for d in all_diffs.iter().take(40) {
+        println!(
+            "  P3-DIFF walk_id={} patch={} seed={} kind={} w={}",
+            d.0,
+            patch_meta[d.1].1,
+            d.2,
+            if d.3 { "player" } else { "zombie_1" },
+            d.4
+        );
+    }
+    if !all_diffs.is_empty() {
+        let ids: Vec<String> = all_diffs.iter().map(|d| d.0.to_string()).collect();
+        std::fs::write(
+            "/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-p3-diff-ids.txt",
+            ids.join("\n") + "\n",
+        )
+        .expect("write diff ids");
+    }
+
+    // --- PART B: Point 4 + Reachability Audit (base vs new vs slow_reference) ---
+    let p4_text =
+        std::fs::read_to_string("/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-p4-base.txt")
+            .expect("read p4 base");
+    let s_rdug = dug_store(&ROUGH, 1);
+    let s_cdug = dug_store(&CALM, 1);
+    let s_gully = gully_band(-2, 14);
+    let mut cal_c = Cells::new(LIMIT);
+    let (y60_15, o60_15, _, _, _) = calibrate_gully_roof(&mut cal_c, &player(), 60, 15, 200.0);
+    let s_g60_15 = probe_gully_store(60, 15, y60_15, o60_15, -5, 7);
+    let (y30_45, o30_45, _, _, _) = calibrate_gully_roof(&mut cal_c, &kind("zombie_1"), 30, 45, 50.0);
+    let s_g30_45 = probe_gully_store(30, 45, y30_45, o30_45, -5, 7);
+    let (y60_45, o60_45, _, _, _) = calibrate_gully_roof(&mut cal_c, &kind("zombie_1"), 60, 45, 20.0);
+    let s_g60_45 = probe_gully_store(60, 45, y60_45, o60_45, -5, 7);
+    let s_f10 = foam(10);
+    let s_f11 = foam(11);
+    let s_f12 = foam(12);
+    let s_w1 = warren(1);
+    let s_w2 = warren(2);
+    let s_w3 = warren(3);
+    let p4_stores: [&Store; 16] = [
+        &stores_p3[0],
+        &stores_p3[1],
+        &stores_p3[2],
+        &stores_p3[3],
+        &s_rdug,
+        &s_cdug,
+        &s_gully,
+        &s_g60_15,
+        &s_g30_45,
+        &s_g60_45,
+        &s_f10,
+        &s_f11,
+        &s_f12,
+        &s_w1,
+        &s_w2,
+        &s_w3,
+    ];
+    let habs = [player(), kind("zombie_1"), narrow_habitus(kind("zombie_1"))];
+    let box_of = |hi: usize, low: [i32; 3]| {
+        let bb = BodyBox::new(habs[hi].radius, habs[hi].height).at([0, 0, 0]);
+        Aabb {
+            low,
+            high: [low[0] + bb.high[0] - bb.low[0], low[1] + bb.high[1] - bb.low[1], low[2] + bb.high[2] - bb.low[2]],
+        }
+    };
+
+    #[derive(Default)]
+    struct CatStat {
+        total: u32,
+        base_settled_same: u32,
+        base_settled_diff_ref_new: u32,
+        base_settled_diff_ref_base: u32,
+        base_ran_out: u32,
+        ro_same_ref_ok: u32,
+        ro_same_ref_bad: u32,
+        ro_diff_ref_new: u32,
+        ro_diff_ref_base: u32,
+        base_reach_v: u32,
+        new_reach_v: u32,
+        new_borne_ref_steep: u32,
+        patch_ridge_borne_new: u32,
+    }
+    let mut stats: [CatStat; 4] = Default::default();
+    let cat_names = ["patches", "dug", "gullies", "random(foam+warren)"];
+    let mut bad_examples = Vec::new();
+    let mut rock_spots: Vec<(usize, usize, [i32; 3], [i32; 3])> = Vec::new();
+
+    for (line_i, line) in p4_text.lines().enumerate() {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        let cat: usize = p[0].parse().unwrap();
+        let si: usize = p[1].parse().unwrap();
+        let hi: usize = p[2].parse().unwrap();
+        let ch = [p[3].parse().unwrap(), p[4].parse().unwrap(), p[5].parse().unwrap()];
+        let low = [p[6].parse().unwrap(), p[7].parse().unwrap(), p[8].parse().unwrap()];
+        let b_borne = p[9] == "1";
+        let b_ro = p[10] == "1";
+        let b_touched = p[11] == "1";
+        let b_aside = [p[12].parse::<i32>().unwrap(), p[13].parse::<i32>().unwrap()];
+        let b_sank: i32 = p[14].parse().unwrap();
+
+        let bb = box_of(hi, low);
+        let mut c = Cells::new(LIMIT);
+        c.gather(p4_stores[si], ChunkPos::new(ch[0], ch[1], ch[2]), &Reach::looked(&bb)).expect("g");
+        c.confine(Reach::looked(&bb));
+        let n_borne = Walker::new(&c, &mut (), bb).is_borne();
+        let n_end = Walker::new(&c, &mut (), bb).probe_end();
+
+        let st = &mut stats[cat];
+        st.total += 1;
+        if !b_borne && b_touched && !end_within_reach(b_aside, b_sank, 64) {
+            st.base_reach_v += 1;
+        }
+        if !n_borne
+            && let Some((ax, sk)) = n_end
+            && !end_within_reach(ax, sk, 64)
+        {
+            st.new_reach_v += 1;
+        }
+        if n_borne && rock_spots.len() < 2000 && line_i % 5 == 0 {
+            rock_spots.push((si, hi, ch, low));
+        }
+
+        if n_borne != b_borne || b_ro {
+            let r = slow_reference(&c, bb);
+            if !b_ro {
+                if n_borne == b_borne {
+                    st.base_settled_same += 1;
+                } else if r.borne == n_borne {
+                    st.base_settled_diff_ref_new += 1;
+                    if cat == 0 && n_borne && !b_borne {
+                        st.patch_ridge_borne_new += 1;
+                    }
+                } else {
+                    st.base_settled_diff_ref_base += 1;
+                    if bad_examples.len() < 15 {
+                        bad_examples.push(format!(
+                            "SETTLED-FAIL cat={} si={si} hi={hi} ch={ch:?} low={low:?} base={b_borne} new={n_borne} ref={}/{} n_end={n_end:?}",
+                            cat_names[cat], r.borne, r.sank
+                        ));
+                    }
+                }
+            } else {
+                st.base_ran_out += 1;
+                if n_borne == b_borne {
+                    if r.borne == n_borne {
+                        st.ro_same_ref_ok += 1;
+                    } else {
+                        st.ro_same_ref_bad += 1;
+                    }
+                } else if r.borne == n_borne {
+                    st.ro_diff_ref_new += 1;
+                } else {
+                    st.ro_diff_ref_base += 1;
+                    if bad_examples.len() < 15 {
+                        bad_examples.push(format!(
+                            "RO-DIFF-REF-BASE cat={} si={si} hi={hi} ch={ch:?} low={low:?} base={b_borne} new={n_borne} ref={}/{} n_end={n_end:?}",
+                            cat_names[cat], r.borne, r.sank
+                        ));
+                    }
+                }
+            }
+            if n_borne && !r.borne {
+                st.new_borne_ref_steep += 1;
+            }
+        } else {
+            st.base_settled_same += 1;
+        }
+    }
+
+    println!("\n=== STEP 6 POINT 4 & REACHABILITY AUDIT ===");
+    for (ci, st) in stats.iter().enumerate() {
+        println!(
+            "  {:<20}: total={:6} | settled(same={:6}, diff_ref_new={:4}, diff_ref_base={:3}) | \
+             ran_out={:5} (same_ok={:4}, same_bad={:3}, diff_ref_new={:4}, diff_ref_base={:3}) | \
+             reach_v(base={:4}, new={:3}) | new_borne_ref_steep={:3} patch_ridge={:3}",
+            cat_names[ci],
+            st.total,
+            st.base_settled_same,
+            st.base_settled_diff_ref_new,
+            st.base_settled_diff_ref_base,
+            st.base_ran_out,
+            st.ro_same_ref_ok,
+            st.ro_same_ref_bad,
+            st.ro_diff_ref_new,
+            st.ro_diff_ref_base,
+            st.base_reach_v,
+            st.new_reach_v,
+            st.new_borne_ref_steep,
+            st.patch_ridge_borne_new
+        );
+    }
+    for ex in &bad_examples {
+        println!("  {ex}");
+    }
+
+    // --- PART C: Point 5 rocking to and fro at rest (60 idle ticks across grounded poses) ---
+    let mut rocked = 0_u32;
+    let mut rock_checked = 0_u32;
+    let mut rock_overlaps = 0_u32;
+    for &(si, hi, ch, low) in &rock_spots {
+        let hab = &habs[hi];
+        let reach = Reach::of(hab, 30, LIMIT);
+        let bb = box_of(hi, low);
+        let feet = [i32::midpoint(bb.low[0], bb.high[0]), bb.low[1], i32::midpoint(bb.low[2], bb.high[2])];
+        let pos = crate::movement::MorkPosition { chunk: ch, offset: feet.map(|c| c as f32 / METRE as f32) };
+        let mut c = Cells::new(LIMIT);
+        let mut st = ActorState { position: pos, grounded: true, ..ActorState::default() };
+        let mut prev_pos = st.position;
+        let mut last_dir = [0_i8; 3];
+        let mut flips = 0_u32;
+        for t in 0..60_u32 {
+            st = step(&mut c, &reach, &st, MoveInput::neutral(), p4_stores[si], &mut ());
+            if t >= 10 {
+                let d = prev_pos.to(&st.position);
+                for ax in 0..3 {
+                    let sgn = if d[ax] > 1e-6 {
+                        1
+                    } else if d[ax] < -1e-6 {
+                        -1
+                    } else {
+                        0
+                    };
+                    if sgn != 0 && last_dir[ax] != 0 && sgn != last_dir[ax] {
+                        flips += 1;
+                    }
+                    if sgn != 0 {
+                        last_dir[ax] = sgn;
+                    }
+                }
+            }
+            prev_pos = st.position;
+        }
+        if overlaps(&mut c, hab, &st.position, p4_stores[si]) {
+            rock_overlaps += 1;
+        }
+        rock_checked += 1;
+        if flips > 0 {
+            rocked += 1;
+            if rocked <= 5 {
+                println!("  ROCKED si={si} hi={hi} ch={ch:?} low={low:?} flips={flips}");
+            }
+        }
+    }
+    println!("\n=== STEP 6 POINT 5 ROCKING AT REST ===\n  checked={rock_checked} rocked={rocked} overlaps={rock_overlaps}");
+}
+
+#[test]
+#[ignore = "temporary deep bug inspector for Step 6 failures"]
+fn diag_inspect_bugs() {
+    use super::fall_tests::slow_reference;
+    use super::step::Walker;
+    use super::tests::{foam, warren};
+    use std::collections::BTreeSet;
+
+    struct PrintWatch(Vec<String>);
+    impl Watch for PrintWatch {
+        fn swept(&mut self, why: Purpose, body: &Aabb, axis: Axis, by: i32, found: Sweep) {
+            self.0.push(format!(
+                "  sw[{:02}] {:?} low={:?} h={} {:?} by={} -> moved={} met={:?}",
+                self.0.len(),
+                why,
+                body.low,
+                body.high[1] - body.low[1],
+                axis,
+                by,
+                found.moved,
+                found.met
+            ));
+        }
+        fn looked(&mut self) {
+            self.0.push(format!("  sw[{:02}] LOOKED", self.0.len()));
+        }
+    }
+
+    let stores_p3 = [ROUGH.store(false), ROUGH.store(true), CALM.store(false), CALM.store(true)];
+    let patch_meta = [(&ROUGH, "rough_u"), (&ROUGH, "rough_st"), (&CALM, "calm_u"), (&CALM, "calm_st")];
+    let s_rdug = dug_store(&ROUGH, 1);
+    let s_cdug = dug_store(&CALM, 1);
+    let s_gully = gully_band(-2, 14);
+    let mut cal_c = Cells::new(LIMIT);
+    let (y60_15, o60_15, _, _, _) = calibrate_gully_roof(&mut cal_c, &player(), 60, 15, 200.0);
+    let s_g60_15 = probe_gully_store(60, 15, y60_15, o60_15, -5, 7);
+    let (y30_45, o30_45, _, _, _) = calibrate_gully_roof(&mut cal_c, &kind("zombie_1"), 30, 45, 50.0);
+    let s_g30_45 = probe_gully_store(30, 45, y30_45, o30_45, -5, 7);
+    let (y60_45, o60_45, _, _, _) = calibrate_gully_roof(&mut cal_c, &kind("zombie_1"), 60, 45, 20.0);
+    let s_g60_45 = probe_gully_store(60, 45, y60_45, o60_45, -5, 7);
+    let s_f10 = foam(10);
+    let s_f11 = foam(11);
+    let s_f12 = foam(12);
+    let s_w1 = warren(1);
+    let s_w2 = warren(2);
+    let s_w3 = warren(3);
+    let p4_stores: [&Store; 16] = [
+        &stores_p3[0],
+        &stores_p3[1],
+        &stores_p3[2],
+        &stores_p3[3],
+        &s_rdug,
+        &s_cdug,
+        &s_gully,
+        &s_g60_15,
+        &s_g30_45,
+        &s_g60_45,
+        &s_f10,
+        &s_f11,
+        &s_f12,
+        &s_w1,
+        &s_w2,
+        &s_w3,
+    ];
+    let habs = [player(), kind("zombie_1"), narrow_habitus(kind("zombie_1"))];
+    let box_of = |hi: usize, low: [i32; 3]| {
+        let bb = BodyBox::new(habs[hi].radius, habs[hi].height).at([0, 0, 0]);
+        Aabb {
+            low,
+            high: [low[0] + bb.high[0] - bb.low[0], low[1] + bb.high[1] - bb.low[1], low[2] + bb.high[2] - bb.low[2]],
+        }
+    };
+
+    // 1. ALL new reach_v poses + ALL RO-DIFF-REF-BASE + same_bad poses across ALL 32,159 P4 poses
+    println!("=== REMAINING P4 ANOMALIES (reach_v, RO-DIFF-REF-BASE, RO-SAME-BAD) ===");
+    let p4_text =
+        std::fs::read_to_string("/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-p4-base.txt")
+            .expect("p4 base");
+    let mut seen: BTreeSet<(usize, usize, usize, [i32; 3], [i32; 3])> = BTreeSet::new();
+    for line in p4_text.lines() {
+        let p: Vec<&str> = line.split_whitespace().collect();
+        let cat: usize = p[0].parse().unwrap();
+        let si: usize = p[1].parse().unwrap();
+        let hi: usize = p[2].parse().unwrap();
+        let ch = [p[3].parse().unwrap(), p[4].parse().unwrap(), p[5].parse().unwrap()];
+        let low = [p[6].parse().unwrap(), p[7].parse().unwrap(), p[8].parse().unwrap()];
+        let b_borne = p[9] == "1";
+        let b_ro = p[10] == "1";
+        let bb = box_of(hi, low);
+        let mut c = Cells::new(LIMIT);
+        c.gather(p4_stores[si], ChunkPos::new(ch[0], ch[1], ch[2]), &Reach::looked(&bb)).expect("g");
+        c.confine(Reach::looked(&bb));
+        let n_borne = Walker::new(&c, &mut (), bb).is_borne();
+        let n_end = Walker::new(&c, &mut (), bb).probe_end();
+        let reach_bad = !n_borne && n_end.is_some_and(|(a, s)| !super::fall_tests::end_within_reach(a, s, 64));
+        let need_ref = reach_bad || b_ro || n_borne != b_borne;
+        if !need_ref {
+            continue;
+        }
+        let r = slow_reference(&c, bb);
+        let is_bad = reach_bad || (n_borne && !r.borne) || (!b_ro && n_borne != b_borne && r.borne != n_borne) || (b_ro && r.borne != n_borne);
+        if is_bad && seen.insert((cat, si, hi, ch, low)) {
+            let tag = if reach_bad {
+                "REACH-V"
+            } else if b_ro && n_borne == b_borne {
+                "RO-SAME-BAD"
+            } else if b_ro {
+                "RO-DIFF-REF-BASE"
+            } else {
+                "SETTLED-BAD"
+            };
+            let mut pw = PrintWatch(Vec::new());
+            let _ = Walker::new(&c, &mut pw, bb).is_borne();
+            println!(
+                "  {tag} cat={cat} si={si} hi={hi} ch={ch:?} low={low:?} base={b_borne}(ro={b_ro}) \
+                 new={n_borne} ref={}/{} n_end={n_end:?} sw={}",
+                r.borne,
+                r.sank,
+                pw.0.len()
+            );
+            for l in &pw.0 {
+                println!("  {l}");
+            }
+        }
+    }
+    println!("Total unique anomalies={}", seen.len());
+    return;
+
+    // 2. P1 3 held walks: detailed trace around divergence & why capped stopped
+    println!("\n=== P1 3 HELD WALKS DETAILED ===");
+    for &(is_player, side_deg, line_deg, spare_mm, yaw) in &[
+        (true, 60, 15, 10.0, 26_624_u16),
+        (false, 30, 45, 50.0, 22_528),
+        (false, 30, 45, 50.0, 20_480),
+    ] {
+        let hab = if is_player { player() } else { kind("zombie_1") };
+        let reach = Reach::of(&hab, 30, LIMIT);
+        let a = f64::from(line_deg).to_radians().tan();
+        let b = f64::from(side_deg).to_radians().tan();
+        let mut c = Cells::new(LIMIT);
+        c.set_cap(u32::MAX);
+        let (y0, off, _, _, x_min) = calibrate_gully_roof(&mut c, &hab, side_deg, line_deg, spare_mm);
+        let store = probe_gully_store(side_deg, line_deg, y0, off, -5, 7);
+        let xs = if line_deg == 0 || (line_deg == 45 && side_deg != 60) {
+            [1.1215_f64, 3.6215_f64]
+        } else {
+            [x_min, x_min + 2.5]
+        };
+        for (si_idx, x) in xs.into_iter().enumerate() {
+            let y_est = (y0 + a * x + (a + b) * f64::from(hab.radius)) as f32;
+            let Some((fy, _)) = find_gully_gap(&mut c, &hab, &store, x as f32, y_est) else { continue };
+            let start = ActorState { position: position([x as f32, fy, 2.0]), grounded: true, ..ActorState::default() };
+            let mut cells = [Cells::new(LIMIT), Cells::new(LIMIT)];
+            cells[1].set_cap(u32::MAX);
+            let mut both = [start, start];
+            let mut late = [start, start];
+            let mut first_ov = None;
+            let mut first_diff = None;
+            let mut traces = Vec::new();
+            for t in 0..120_u32 {
+                let mut by_why = [[0_u32; 7]; 2];
+                for v in 0..2 {
+                    struct WhyCount([u32; 7]);
+                    impl Watch for WhyCount {
+                        fn swept(&mut self, why: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+                            self.0[why as usize] += 1;
+                        }
+                    }
+                    let mut wc = WhyCount([0; 7]);
+                    both[v] = if is_player {
+                        step(&mut cells[v], &reach, &both[v], ahead(yaw), &store, &mut wc)
+                    } else {
+                        step_jumping(&mut cells[v], &reach, &both[v], ahead(yaw), &store, &mut wc)
+                    };
+                    by_why[v] = wc.0;
+                }
+                if t == 89 {
+                    late = both;
+                }
+                if first_ov.is_none() && (cells[0].sweeps() >= 384 || cells[1].sweeps() >= 384) {
+                    first_ov = Some(t);
+                }
+                if first_diff.is_none() && both[0].position != both[1].position {
+                    first_diff = Some(t);
+                }
+                if cells[0].sweeps() >= 250 || cells[1].sweeps() >= 250 || t == 119 {
+                    traces.push(format!(
+                        "  t={t:3}: sw=[{:3},{:3}] c_why(W/F/C/B/Fa/J)={:?} u_why={:?} c_pos={:?} u_pos={:?}",
+                        cells[0].sweeps(),
+                        cells[1].sweeps(),
+                        &by_why[0][..6],
+                        &by_why[1][..6],
+                        metres(&both[0]),
+                        metres(&both[1])
+                    ));
+                }
+            }
+            let l4 = [way_along(yaw, &late[0], &both[0]), way_along(yaw, &late[1], &both[1])];
+            if l4[1] >= 0.05 && l4[0] < 0.05 {
+                println!(
+                    "--- P1 {} s={side_deg} l={line_deg} sp={spare_mm} yaw={yaw} si={si_idx} first_ov={first_ov:?} first_diff={first_diff:?} l4={l4:?} ---",
+                    if is_player { "player" } else { "zombie_1" }
+                );
+                for tr in traces.iter().take(25) {
+                    println!("{tr}");
+                }
+                if let Some(dt) = first_ov.or(first_diff) {
+                    let mut st = start;
+                    let mut c1 = Cells::new(LIMIT);
+                    c1.set_cap(u32::MAX);
+                    for t in 0..=dt {
+                        if t == dt {
+                            let mut pw = PrintWatch(Vec::new());
+                            st = if is_player {
+                                step(&mut c1, &reach, &st, ahead(yaw), &store, &mut pw)
+                            } else {
+                                step_jumping(&mut c1, &reach, &st, ahead(yaw), &store, &mut pw)
+                            };
+                            println!("  DUMP uncapped t={dt} ({} sweeps, showing 0..160):", pw.0.len());
+                            for l in pw.0.iter().take(160) {
+                                println!("  {l}");
+                            }
+                        } else {
+                            st = probe_step(&mut c1, &reach, &st, ahead(yaw), &store, is_player);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // 3. P3 detailed trace of wid = 7, 25, 91, 145, 212, 359
+    println!("\n=== P3 DETAILED TRACE (wid 7, 25, 91, 145, 212, 359) ===");
+    let trace_txt =
+        std::fs::read_to_string("/scratch/agent1/mork/facet-body/U-DTHOFXEEUHXOL5IO-step4c2-build-p3-trace-base.txt")
+            .expect("read trace");
+    let seeds = [1_u64, 7, 11, 23, 31, 47];
+    let jobs: Vec<(usize, u64, bool)> = (0..4)
+        .flat_map(|pi| seeds.into_iter().flat_map(move |s| [true, false].into_iter().map(move |p| (pi, s, p))))
+        .collect();
+    let mut by_walk: std::collections::BTreeMap<usize, Vec<(u32, [i32; 3], [u32; 3], [u32; 3], bool, bool)>> =
+        std::collections::BTreeMap::new();
+    for l in trace_txt.lines() {
+        let p: Vec<&str> = l.split_whitespace().collect();
+        let wid: usize = p[0].parse().unwrap();
+        if ![7, 25, 91, 145, 212, 359].contains(&wid) {
+            continue;
+        }
+        let tick: u32 = p[1].parse().unwrap();
+        let ch = [p[2].parse().unwrap(), p[3].parse().unwrap(), p[4].parse().unwrap()];
+        let off = [p[5].parse().unwrap(), p[6].parse().unwrap(), p[7].parse().unwrap()];
+        let vel = [p[8].parse().unwrap(), p[9].parse().unwrap(), p[10].parse().unwrap()];
+        let g = p[11] == "1";
+        let jc = p[12] == "1";
+        by_walk.entry(wid).or_default().push((tick, ch, off, vel, g, jc));
+    }
+    for (wid, rows) in by_walk {
+        let job_i = wid / 400;
+        let target_w = (wid % 400) as u32;
+        let (pi, seed_v, is_player) = jobs[job_i];
+        let store = &stores_p3[pi];
+        let (patch, pname) = patch_meta[pi];
+        let hab = if is_player { player() } else { kind("zombie_1") };
+        let reach = Reach::of(&hab, 30, LIMIT);
+        let mut cells = Cells::new(LIMIT);
+        let mut rng = Rng(seed_v.wrapping_mul(0x9e37_79b9).wrapping_add(pi as u64 * 17 + is_player as u64));
+        let [ox, oy, oz] = patch.origin.map(|c| c as f32 * VOXEL_METRES);
+        for w in 0..=target_w {
+            let from = [
+                ox + 8.0 + rng.to(10_000) as f32 / 10_000.0 * 16.0,
+                oy + patch.height as f32 * VOXEL_METRES,
+                oz + 8.0 + rng.to(10_000) as f32 / 10_000.0 * 16.0,
+            ];
+            let yaw = rng.to(65_536) as u16;
+            if w != target_w {
+                continue;
+            }
+            let mut st = ActorState { position: position(from), grounded: false, ..ActorState::default() };
+            for &(tick, bch, boff, bvel, bg, bjc) in &rows {
+                let inp = ahead(yaw.wrapping_add(((tick / 30) * 3000) as u16));
+                let jc = jump_clears(&mut cells, &reach, &st, inp, store, &mut ());
+                let mut pw = PrintWatch(Vec::new());
+                let next = step(&mut cells, &reach, &st, inp, store, &mut pw);
+                let nch = next.position.chunk;
+                let noff = next.position.offset.map(f32::to_bits);
+                let nvel = next.velocity.map(f32::to_bits);
+                if (nch, noff, nvel, next.grounded, jc) != (bch, boff, bvel, bg, bjc) {
+                    let bpos = crate::movement::MorkPosition { chunk: bch, offset: boff.map(f32::from_bits) };
+                    println!(
+                        "\n--- P3 wid={wid} {pname} t={tick} prev_g={} prev_v={:?} | b_g={bg} n_g={} | \
+                         b_pos={:?} n_pos={:?} ---",
+                        st.grounded,
+                        st.velocity,
+                        next.grounded,
+                        bpos.to(&next.position),
+                        metres(&next)
+                    );
+                    for l in pw.0.iter().filter(|s| s.contains("Fall") || s.contains("Borne") || s.contains("LOOKED")).take(30) {
+                        println!("{l}");
+                    }
+                    break;
+                }
+                st = next;
+            }
+        }
+    }
 }

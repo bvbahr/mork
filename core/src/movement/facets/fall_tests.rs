@@ -8,12 +8,14 @@
     reason = "made-up grounds and starts a few metres wide"
 )]
 
+use super::cap_tests::{calibrate_gully_roof, gully_band, narrow_habitus, probe_gully_store};
 use super::patches::{ROUGH, Store};
 use super::raised_tests::{FORMS, block, feet, unturned};
 use super::reach::{PART, PROBE};
+use super::slide::{Faces, Normal};
 use super::step::Walker;
-use super::tests::{Rng, ground_of, scale, seed};
-use super::walk_tests::{LIMIT, World, metres, player, position, under};
+use super::tests::{Rng, foam, ground_of, scale, seed};
+use super::walk_tests::{LIMIT, World, kind, metres, player, position, under};
 use super::*;
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
@@ -783,4 +785,512 @@ fn low_roof_salts_of_seeds_71_and_73_come_to_stand() {
     let start = ActorState { position: position([-0.75, 1.5, -0.75]), ..ActorState::default() };
     assert!(!overlaps(&mut world.cells, &habitus, &start.position, &made), "made low-roof start clear");
     settle(&mut world, &habitus, start, "made low-roof slot");
+}
+
+/// Result of the independent slow reference for the bearing question over `PROBE` (`1/64 m`).
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RefBorne {
+    pub(super) borne: bool,
+    pub(super) touched: bool,
+    pub(super) sank: i32,
+    pub(super) end: Aabb,
+}
+
+fn ref_normal(face: Face, axis: Axis, up: bool) -> Normal {
+    if let Face::Facet(grows) = face
+        && grows != [0; 3]
+    {
+        return grows.map(|c| -c);
+    }
+    let mut out = [0; 3];
+    out[axis as usize] = if up { -1 } else { 1 };
+    out
+}
+
+fn ref_bears(limit: Limit, face: Face) -> bool {
+    match face {
+        Face::Cube(_) | Face::Cut | Face::Unread => true,
+        Face::Facet(grows) => limit.holds(grows),
+    }
+}
+
+fn ref_little(limit: Limit, sank: i32) -> bool {
+    let sq = limit.squared_tangent();
+    i64::from(sank) * (65_536 + sq) <= i64::from(PROBE) * sq
+}
+
+fn ref_dot(a: [i64; 3], b: [i64; 3]) -> i128 {
+    (0..3).map(|i| i128::from(a[i]) * i128::from(b[i])).sum()
+}
+
+fn ref_steepest_way(normals: &[Normal]) -> Option<[i64; 3]> {
+    if normals.len() <= 3 {
+        let mut faces = Faces::default();
+        for &n in normals {
+            faces.add(n);
+        }
+        return faces.way();
+    }
+    let clears_all = |w: [i64; 3]| normals.iter().all(|&n| ref_dot(n.map(i64::from), w) >= 0);
+    if clears_all([0, -1, 0]) {
+        return Some([0, -1, 0]);
+    }
+    let mut best: Option<[i64; 3]> = None;
+    let mut consider = |w: [i64; 3]| {
+        if w[1] >= 0 || !clears_all(w) {
+            return;
+        }
+        let better = match best {
+            None => true,
+            Some(prev) => {
+                let sq = |v: [i64; 3]| {
+                    (v[0] as f64)
+                        .mul_add(v[0] as f64, (v[1] as f64).mul_add(v[1] as f64, (v[2] as f64) * (v[2] as f64)))
+                };
+                let s_new = (w[1] as f64 * w[1] as f64) / sq(w);
+                let s_old = (prev[1] as f64 * prev[1] as f64) / sq(prev);
+                s_new > s_old
+            }
+        };
+        if better {
+            best = Some(w);
+        }
+    };
+    for i in 0..normals.len() {
+        let mut f1 = Faces::default();
+        f1.add(normals[i]);
+        if let Some(w) = f1.way() {
+            consider(w);
+        }
+        for j in (i + 1)..normals.len() {
+            let mut f2 = Faces::default();
+            f2.add(normals[i]);
+            f2.add(normals[j]);
+            if let Some(w) = f2.way() {
+                consider(w);
+            }
+        }
+    }
+    best
+}
+
+fn ref_slid(way: [i64; 3], len: i32) -> (i32, [i32; 2]) {
+    let sq: i128 = way.iter().map(|&c| i128::from(c) * i128::from(c)).sum();
+    let down = i128::from(-way[1]);
+    let drop = i32::try_from(i128::from(len) * down * down / sq).expect("drop");
+    let away = |of: i128| ((of.abs() + sq - 1) / sq) * of.signum();
+    let across = [0, 2].map(|i| i32::try_from(away(i128::from(len) * down * i128::from(way[i]))).expect("across"));
+    (drop, across)
+}
+
+fn ref_lift(normals: &[Normal], across: [i32; 2]) -> i64 {
+    normals.iter().filter(|n| n[1] > 0).fold(0_i64, |over, n| {
+        let into: i64 =
+            [(n[0], across[0]), (n[2], across[1])].map(|(c, by)| (-i64::from(c) * i64::from(by)).max(0)).iter().sum();
+        let need = if into == 0 { 0 } else { into / i64::from(n[1]) + 2 };
+        over.max(need)
+    })
+}
+
+/// Independent slow reference for the bearing question: 64 equal parts of `PROBE` (`1/64 m`).
+/// Shares nothing with `Walker::fall` or `Walker::piece` except `Cells::sweep` and `Faces::way`: at each part it
+/// probes anew what the body touches below, to all four sides, and overhead, takes the steepest allowed way, moves by
+/// lift + X + Z + drop (ducking under a roof that the way leaves behind and verifying full height at landing), and
+/// sums the sink.
+pub(super) fn slow_reference(cells: &Cells, body: Aabb) -> RefBorne {
+    const ROUNDING: i32 = 2;
+    const TOUCH: i32 = ROUNDING + 1;
+    const PARTS: i32 = 64;
+    const STEP: i32 = PROBE / PARTS;
+    const CRAWL: i32 = METRE / 1024;
+
+    let first = cells.sweep(&body, Axis::Y, -TOUCH);
+    let Some(under0) = first.met else {
+        return RefBorne { borne: false, touched: false, sank: PROBE, end: body };
+    };
+    let top = body.low[1];
+    let mut cur = body.moved(Axis::Y, first.moved);
+    if ref_bears(cells.limit, under0) {
+        let sank = top - cur.low[1];
+        return RefBorne { borne: ref_little(cells.limit, sank), touched: true, sank, end: cur };
+    }
+    let tall = body.high[1] - body.low[1];
+    let quarter = tall / 4;
+    let mut left = PROBE + first.moved;
+
+    for _iter in 0..512 {
+        if left <= 0 {
+            break;
+        }
+        let mut normals: Vec<Normal> = Vec::with_capacity(8);
+        let mut push_n = |n: Normal| {
+            if !normals.contains(&n) {
+                normals.push(n);
+            }
+        };
+        let below = cells.sweep(&cur, Axis::Y, -TOUCH);
+        if let Some(f) = below.met {
+            if below.moved == 0 && ref_bears(cells.limit, f) {
+                break;
+            }
+            push_n(ref_normal(f, Axis::Y, false));
+        }
+        for (axis, dir) in [(Axis::X, -1), (Axis::X, 1), (Axis::Z, -1), (Axis::Z, 1), (Axis::Y, 1)] {
+            let s = cells.sweep(&cur, axis, dir * TOUCH);
+            if let Some(f) = s.met {
+                push_n(ref_normal(f, axis, dir > 0));
+            }
+        }
+
+        let mut part = left.min(STEP);
+        let mut progressed = false;
+        for _retry in 0..6 {
+            let Some(way) = ref_steepest_way(&normals).filter(|&w| w[1] < 0) else {
+                left = 0;
+                progressed = true;
+                break;
+            };
+            if way == [0, -1, 0] {
+                let s = cells.sweep(&cur, Axis::Y, -part);
+                if s.moved < 0 {
+                    cur = cur.moved(Axis::Y, s.moved);
+                    left = (left + s.moved).max(0);
+                    progressed = true;
+                    break;
+                }
+                if let Some(f) = s.met {
+                    let n = ref_normal(f, Axis::Y, false);
+                    if !normals.contains(&n) {
+                        normals.push(n);
+                        continue;
+                    }
+                }
+                break;
+            }
+            let (mut drop, mut across) = ref_slid(way, part);
+            let mut raise = ref_lift(&normals, across);
+            if raise > i64::from(quarter) {
+                let scale_len = ((i128::from(part) * i128::from(quarter)) / i128::from(raise)).max(1) as i32;
+                part = scale_len;
+                (drop, across) = ref_slid(way, part);
+                raise = ref_lift(&normals, across);
+                if raise > i64::from(quarter) {
+                    break;
+                }
+            }
+            let raise_i = raise as i32;
+            let whole = if raise_i > 0 { cells.sweep(&cur, Axis::Y, raise_i).moved } else { 0 };
+            if raise_i > whole + CRAWL {
+                let room = (whole + CRAWL).max(1);
+                part = ((i128::from(part) * i128::from(room)) / i128::from(raise_i)).max(1) as i32;
+                (drop, across) = ref_slid(way, part);
+                raise = ref_lift(&normals, across);
+                if raise > i64::from(whole + CRAWL) {
+                    break;
+                }
+            }
+            let raise_i = raise as i32;
+            let head_up = raise_i.min(whole);
+            let mut lifted = cur.moved(Axis::Y, head_up);
+            lifted.low[1] = cur.low[1] + raise_i;
+            if lifted.high[1] <= lifted.low[1] {
+                break;
+            }
+
+            let mut duck = 0_i32;
+            let mut moved;
+            let mut stopped;
+            let mut hit_normal;
+            loop {
+                moved = [0; 2];
+                stopped = None;
+                hit_normal = None;
+                let mut b = lifted;
+                b.high[1] -= duck;
+                let mut retry_duck = false;
+                for (i, axis) in [Axis::X, Axis::Z].into_iter().enumerate() {
+                    let by = across[i];
+                    if by == 0 {
+                        continue;
+                    }
+                    let s = cells.sweep(&b, axis, by);
+                    b = b.moved(axis, s.moved);
+                    moved[i] = s.moved;
+                    let Some(f) = s.met else { continue };
+                    let against = ref_normal(f, axis, by > 0);
+                    if duck == 0 && raise_i == 0 && against[1] < 0 {
+                        let clears = ref_dot(
+                            against.map(i64::from),
+                            [i64::from(across[0]), -i64::from(drop), i64::from(across[1])],
+                        ) >= 0;
+                        if clears {
+                            let into: i64 = [(against[0], across[0]), (against[2], across[1])]
+                                .map(|(c, d)| (-i64::from(c) * i64::from(d)).max(0))
+                                .iter()
+                                .sum();
+                            let need = i32::try_from(into / i64::from(-against[1]) + 2).unwrap_or(i32::MAX);
+                            if need > 0 && need <= drop && lifted.high[1] - need > lifted.low[1] {
+                                duck = need;
+                                retry_duck = true;
+                                break;
+                            }
+                        }
+                    }
+                    let (mut gone, mut of) = (i128::from(s.moved.abs()), i128::from(by.abs().max(1)));
+                    if against[1] > 0 {
+                        let [x, y, z] = against.map(i128::from);
+                        let level = x * i128::from(moved[0]) + z * i128::from(moved[1]);
+                        let down = x * i128::from(across[0]) - y * i128::from(drop) + z * i128::from(across[1]);
+                        if level < 0 && down < level {
+                            (gone, of) = (-level, -down);
+                        }
+                    }
+                    let share = |w: i32| (i128::from(w) * gone / of) as i32;
+                    let mut b2 = lifted;
+                    b2.high[1] -= duck;
+                    let mx = cells.sweep(&b2, Axis::X, share(across[0])).moved;
+                    b2 = b2.moved(Axis::X, mx);
+                    let mz = cells.sweep(&b2, Axis::Z, share(across[1])).moved;
+                    moved = [mx, mz];
+                    stopped = Some((share(drop), gone, of));
+                    hit_normal = Some(against);
+                    break;
+                }
+                if !retry_duck {
+                    break;
+                }
+            }
+
+            let due = stopped.map_or(drop, |(sd, _, _)| sd);
+            let mut b = lifted.moved(Axis::X, moved[0]).moved(Axis::Z, moved[1]);
+            b.high[1] -= duck;
+            let mut down = cells.sweep(&b, Axis::Y, -(due + raise_i));
+            b = b.moved(Axis::Y, down.moved);
+
+            // An early landing during the drop means the straight diagonal met a new upward face before the end of
+            // the horizontal move; pull the piece back to that plane intersection so it does not vault a crease.
+            let mut sunk = cur.low[1] - b.low[1];
+            if due > 0
+                && sunk < due - ROUNDING
+                && let Some(f) = down.met
+            {
+                let hit_n = ref_normal(f, Axis::Y, false);
+                if hit_n[1] > 0 && !normals.contains(&hit_n) {
+                    let [nx, ny, nz] = hit_n.map(i128::from);
+                    let h0 = -(nx * i128::from(moved[0]) - ny * i128::from(sunk) + nz * i128::from(moved[1]));
+                    let rate = -(nx * i128::from(moved[0]) - ny * i128::from(due) + nz * i128::from(moved[1]));
+                    if rate > 0 && h0 < rate {
+                        if h0 <= 0 {
+                            normals.push(hit_n);
+                            continue;
+                        }
+                        let mx = (i128::from(moved[0]) * h0 / rate) as i32;
+                        let mz = (i128::from(moved[1]) * h0 / rate) as i32;
+                        let sd = (i128::from(due) * h0 / rate) as i32;
+                        let mut b2 = lifted;
+                        b2.high[1] -= duck;
+                        let rmx = cells.sweep(&b2, Axis::X, mx).moved;
+                        b2 = b2.moved(Axis::X, rmx);
+                        let rmz = cells.sweep(&b2, Axis::Z, mz).moved;
+                        b2 = b2.moved(Axis::Z, rmz);
+                        down = cells.sweep(&b2, Axis::Y, -(sd + raise_i));
+                        b = b2.moved(Axis::Y, down.moved);
+                        moved = [rmx, rmz];
+                        sunk = cur.low[1] - b.low[1];
+                    }
+                }
+            }
+
+            // Check full height at landing when head was lower than feet+tall (ducked or feet-first lift).
+            let need_top = b.low[1] + tall;
+            if need_top > b.high[1] {
+                let gap = need_top - b.high[1];
+                let mut head = b;
+                head.low[1] = b.high[1] - 1;
+                let up = cells.sweep(&head, Axis::Y, gap);
+                if up.moved < gap {
+                    if let Some(f) = up.met {
+                        let n = ref_normal(f, Axis::Y, true);
+                        if !normals.contains(&n) {
+                            normals.push(n);
+                            continue;
+                        }
+                    }
+                    if part > 1 {
+                        part /= 2;
+                        continue;
+                    }
+                    break;
+                }
+            }
+
+            if b.low[1] > cur.low[1] || (b.low == cur.low) {
+                let mut added = false;
+                if let Some(n) = hit_normal
+                    && !normals.contains(&n)
+                {
+                    normals.push(n);
+                    added = true;
+                }
+                if let Some(f) = down.met {
+                    let n = ref_normal(f, Axis::Y, false);
+                    if !normals.contains(&n) {
+                        normals.push(n);
+                        added = true;
+                    }
+                }
+                if added {
+                    continue;
+                }
+                break;
+            }
+
+            cur = Aabb { low: b.low, high: [b.high[0], b.low[1] + tall, b.high[2]] };
+            let landed_held = down.met.is_some_and(|f| normals.contains(&ref_normal(f, Axis::Y, false)));
+            let work_spent = if sunk > 0 && landed_held {
+                let dp2 = i128::from(moved[0]) * i128::from(moved[0])
+                    + i128::from(sunk) * i128::from(sunk)
+                    + i128::from(moved[1]) * i128::from(moved[1]);
+                ((dp2 + i128::from(sunk) - 1) / i128::from(sunk)).min(i128::from(part)) as i32
+            } else {
+                0
+            };
+            let spent = if drop > 0 {
+                if sunk == 0 {
+                    0
+                } else {
+                    let frac =
+                        ((i128::from(part) * i128::from(sunk)) / i128::from(drop)).clamp(1, i128::from(part)) as i32;
+                    frac.max(work_spent).min(part)
+                }
+            } else if let Some((_, gone, of)) = stopped {
+                ((i128::from(part) * gone) / of.max(1)).clamp(1, i128::from(part)) as i32
+            } else {
+                part
+            };
+            if spent == 0 {
+                if let Some(n) = hit_normal
+                    && !normals.contains(&n)
+                {
+                    normals.push(n);
+                    continue;
+                }
+                break;
+            }
+            left = (left - spent).max(0);
+            progressed = true;
+            break;
+        }
+        if !progressed {
+            break;
+        }
+    }
+    let sank = top - cur.low[1];
+    RefBorne { borne: ref_little(cells.limit, sank), touched: true, sank, end: cur }
+}
+
+/// Cauchy-Schwarz reachability check for a "not borne" fall over `PROBE`: any path of total pull `<= PROBE` ending
+/// at `(aside, sank)` satisfies `aside^2 + sank^2 <= PROBE * sank` (with small slack for per-piece integer rounding).
+pub(super) fn end_within_reach(aside: [i32; 2], sank: i32, slack: i32) -> bool {
+    if sank <= 0 {
+        return false;
+    }
+    let dp2 = i128::from(aside[0]) * i128::from(aside[0])
+        + i128::from(aside[1]) * i128::from(aside[1])
+        + i128::from(sank) * i128::from(sank);
+    dp2 <= i128::from(PROBE + slack) * i128::from(sank)
+}
+
+/// Checks both the slow reference and `Walker::is_borne` against the hand arithmetic on the six places (the trial's
+/// five disputed places from `step4c2-counts.txt` part 3, with 3.1 corrected to borne per the box-ridge geometry at
+/// `x = 2` cells, plus `warren(1)` for the `level >= 0` case), asserting Cauchy-Schwarz reachability on every
+/// "not borne" answer.
+#[test]
+fn slow_reference_and_walker_match_hand_arithmetic_on_the_six_places() {
+    let box_at = |hab: &MorkHabitus, low: [i32; 3]| {
+        let bb = BodyBox::new(hab.radius, hab.height).at([0, 0, 0]);
+        Aabb {
+            low,
+            high: [low[0] + bb.high[0] - bb.low[0], low[1] + bb.high[1] - bb.low[1], low[2] + bb.high[2] - bb.low[2]],
+        }
+    };
+    let ask =
+        |label: &str, store: &Store, hab: &MorkHabitus, chunk: [i32; 3], low: [i32; 3]| -> (RefBorne, bool, u32) {
+            let body = box_at(hab, low);
+            let mut cells = Cells::new(LIMIT);
+            cells.gather(store, ChunkPos::new(chunk[0], chunk[1], chunk[2]), &Reach::looked(&body)).expect("gather");
+            cells.confine(Reach::looked(&body));
+            assert!(!cells.overlaps(&body), "{label}: start overlaps at chunk={chunk:?} low={low:?}");
+            let res = slow_reference(&cells, body);
+            assert_eq!(cells.outside(), 0, "{label}: slow_reference read past reach");
+            assert!(!cells.overlaps(&res.end), "{label}: slow_reference ended overlapping");
+            if !res.borne && res.touched {
+                let aside = [res.end.low[0] - body.low[0], res.end.low[2] - body.low[2]];
+                assert!(
+                    end_within_reach(aside, res.sank, 64),
+                    "{label}: reference not-borne ended past reach at {low:?}: aside={aside:?} sank={}",
+                    res.sank
+                );
+            }
+            cells.sweeps.set(0);
+            let got = Walker::new(&cells, &mut (), body).is_borne();
+            let sw = cells.sweeps();
+            assert_eq!(cells.outside(), 0, "{label}: walker read past reach");
+            assert_eq!(got, res.borne, "{label}: walker ({got}, {sw} sw) != reference ({res:?})");
+            if !got && let Some((aside, sank)) = Walker::new(&cells, &mut (), body).probe_end() {
+                assert!(
+                    end_within_reach(aside, sank, 64),
+                    "{label}: walker not-borne ended past reach at {low:?}: aside={aside:?} sank={sank}",
+                );
+            }
+            (res, got, sw)
+        };
+
+    // 3.1 foam(10): n2 ends at x = 2 cells inside the box, leaving ridge [0, 958, -1138] (49.91°) and crease with n1
+    // at 36.5° -> BORNE (sink <= 5,786).
+    let (r31, _, _) = ask("3.1 foam(10)", &foam(10), &player(), [1, 1, 2], [4_129_000, 7_222_726, 4_205_369]);
+    assert!(r31.borne && r31.sank <= 6_000, "3.1 foam(10) expected borne <= 6000, got {r31:?}");
+
+    // 3.2 zombie_1 on 30°/45° 50mm spare: 52.5° facet under 45° roof -> NOT borne (way leaves roof behind).
+    {
+        let hab = kind("zombie_1");
+        let mut c = Cells::new(LIMIT);
+        let (y0, off, _, _, _) = calibrate_gully_roof(&mut c, &hab, 30, 45, 50.0);
+        let store = probe_gully_store(30, 45, y0, off, -5, 7);
+        for low in [[1_010_708, 1_748_647, 1_638_147], [1_232_982, 1_970_955, 1_638_105]] {
+            let (r32, _, _) = ask("3.2 roof", &store, &hab, [0, 0, 0], low);
+            assert!(!r32.borne && r32.sank > 9_614, "3.2 {low:?} expected not borne, got {r32:?}");
+        }
+    }
+
+    // 3.3 bench's hunter, 1,565 and 1,538 units off middle of y = x + |z - 2| -> BORNE (8,192 + d/2).
+    {
+        let hab = narrow_habitus(kind("zombie_1"));
+        let store = gully_band(-2, 14);
+        for (low, d) in [([5_142_661, 5_930_658, 1_833_443], 1_565), ([5_130_162, 5_918_132, 1_836_546], 1_538)] {
+            let (r33, _, _) = ask("3.3 bench hunter", &store, &hab, [0, 0, 0], low);
+            let hand = 8_192 + d / 2;
+            assert!(r33.borne && (r33.sank - hand).abs() <= 16, "3.3 d={d} expected borne near {hand}, got {r33:?}");
+        }
+    }
+
+    // 3.4 foam(11), 59.6° and 55.4° -> BORNE (joint 46.4°, ~8,581 units).
+    let (r34, _, _) = ask("3.4 foam(11)", &foam(11), &player(), [0, 0, 1], [7_189_410, 2_215_794, 976_769]);
+    assert!(r34.borne && (r34.sank - 8_581).abs() <= 64, "3.4 expected borne near 8581, got {r34:?}");
+
+    // 3.5 player on 60°/15° 200mm spare: 4.17° crease -> BORNE (almost level).
+    {
+        let hab = player();
+        let mut c = Cells::new(LIMIT);
+        let (y0, off, _, _, _) = calibrate_gully_roof(&mut c, &hab, 60, 15, 200.0);
+        let store = probe_gully_store(60, 15, y0, off, -5, 7);
+        let (r35, _, _) = ask("3.5 4.17deg", &store, &hab, [-1, -1, 0], [-54_796, 6_957_131, 1_800_664]);
+        assert!(r35.borne && r35.sank <= 256, "3.5 expected borne near level, got {r35:?}");
+    }
+
+    // 3.6 warren(1), touching both 56.4° and 54.9° sides of a 44.3° gentle gully where X moves away from the second
+    // side so Z meets it with `level >= 0` -> BORNE (~7,968 units).
+    let (r36, _, _) =
+        ask("3.6 warren(1)", &super::tests::warren(1), &player(), [1, 1, 1], [1_152_872, 510_890, 5_992_225]);
+    assert!(r36.borne && (r36.sank - 7_968).abs() <= 64, "3.6 warren(1) expected borne near 7968, got {r36:?}");
 }
