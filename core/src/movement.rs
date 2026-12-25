@@ -25,6 +25,7 @@ use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, MAX_Y, MIN_Y, VOXEL_METRES};
 mod climb;
 #[cfg(test)]
 mod edge_tests;
+pub mod facets;
 
 pub(crate) use climb::rows_read;
 
