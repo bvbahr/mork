@@ -50,10 +50,11 @@ pub enum Carried {
     Builds,
     /// The tick's number.
     Tick,
+    Cracks,
 }
 
 impl Carried {
-    pub const ALL: [Self; 5] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick];
+    pub const ALL: [Self; 6] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick, Self::Cracks];
 
     fn of(datagram: &[u8]) -> Option<Self> {
         match Tag::from_byte(*datagram.first()?)? {
@@ -62,6 +63,7 @@ impl Carried {
             Tag::Digests | Tag::ColumnDigests => Some(Self::Digests),
             Tag::Builds => Some(Self::Builds),
             Tag::Tick => Some(Self::Tick),
+            Tag::Cracks => Some(Self::Cracks),
             _ => None,
         }
     }
@@ -72,6 +74,7 @@ impl Carried {
             Self::Edits => "edits",
             Self::Digests => "digests",
             Self::Builds => "builds",
+            Self::Cracks => "cracks",
             Self::Tick => "tick",
         }
     }

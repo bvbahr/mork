@@ -32,7 +32,11 @@
 //!   (`edits`): the voxels or tops, the version the run reaches and the hash of the state there
 //!   folded to 32 bits (`fold_check`). A tick's edits take one datagram unless the room or the
 //!   offset its places are told by runs out. A client acts on a section once it has the whole of
-//!   it, skips what it already holds of it and checks the hash once, at its end.
+//!   it, skips what it already holds of it and checks the hash once, at its end. A `Cracks`
+//!   (`cracks`) holds how far damaged blocks of the client's chunks are cracked, each with the
+//!   version of its chunk it was read at, at most one datagram a tick. The server says it again and
+//!   again while the damage lasts and never says that it is gone: a client drops a crack it has not
+//!   heard of for a while, and one whose block it hears edited.
 //!
 //! Versioned state is the truth and datagrams are hints: a client that misses an `Edits` learns of
 //! it from the next section that does not follow what it holds, or from a digest, whose hashes are
@@ -77,8 +81,12 @@ use crate::world::sky::{ColumnState, MAX_HEIGHTS_BYTES};
 use crate::world::slope::MAX_RUN;
 use crate::world::store::ChunkState;
 
+mod cracks;
 mod edits;
 
+pub use cracks::{
+    CRACK_STAGES, CRACKS_A_MESSAGE, CrackWord, MAX_CRACKS_BYTES, cracks_in, digests_given_way, encode_cracks,
+};
 pub use edits::{
     ChunkEntry, ChunkSection, ColumnEntry, ColumnSection, EditsEncoder, EditsRecord, MAX_SECTION_EDITS,
     chunk_section_bytes, column_section_bytes, edits_in, fold_check,
@@ -98,8 +106,9 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// voxel is in them and the hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 16] = [
+const PROTOCOL_SOURCES: [&[u8]; 17] = [
     include_bytes!("protocol.rs"),
+    include_bytes!("protocol/cracks.rs"),
     include_bytes!("protocol/edits.rs"),
     include_bytes!("told.rs"),
     include_bytes!("world/codec.rs"),
@@ -820,6 +829,13 @@ pub enum Message {
     },
     /// A tick's edits (`edits`), as `edits_in` reads them.
     Edits(Vec<EditsRecord>),
+    /// How far some damaged blocks are cracked as of `tick` (`cracks`), as `cracks_in` reads them,
+    /// their chunks told from `origin`.
+    Cracks {
+        tick: u64,
+        origin: ChunkPos,
+        cracks: Vec<CrackWord>,
+    },
     Digests(Vec<ChunkDigest>),
     ColumnDigests(Vec<ColumnDigest>),
     /// Part 0 of a tick's actors, with the client's own state: every record in it is the actor's whole
@@ -883,6 +899,7 @@ pub enum Tag {
     Builds = 24,
     ActorsPart = 25,
     Edits = 26,
+    Cracks = 27,
 }
 
 impl Tag {
@@ -912,6 +929,7 @@ impl Tag {
             Self::Builds,
             Self::ActorsPart,
             Self::Edits,
+            Self::Cracks,
         ]
         .into_iter()
         .find(|tag| *tag as u8 == byte)
@@ -938,6 +956,8 @@ impl Tag {
             Self::ChunkState => CHUNK_POS_BYTES + STATE_BYTES + 4,
             // The origin and the two section counts; what follows them is a datagram's to bound.
             Self::Edits => CHUNK_POS_BYTES + 2,
+            // The tick and the origin; the runs after them end with the datagram.
+            Self::Cracks => 8 + CHUNK_POS_BYTES,
         }
     }
 
@@ -973,8 +993,9 @@ impl Tag {
                 let count = usize::from(*body.first()?);
                 (count <= MAX_BUILD_OUTCOMES).then_some(count * BUILD_OUTCOME_BYTES)
             }
-            // Only a datagram carries one (`edits_in`), so no stream can say what follows.
-            Self::Edits => None,
+            // Only a datagram carries either (`edits_in`, `cracks_in`), so no stream can say what
+            // follows.
+            Self::Edits | Self::Cracks => None,
             Self::SharedContent => {
                 let len = u32::from_le_bytes(body.get(..SHARED_CONTENT_LEN_BYTES)?.try_into().ok()?);
                 usize::try_from(len).ok().filter(|len| *len <= MAX_SHARED_CONTENT_BYTES)
@@ -1765,6 +1786,7 @@ impl Message {
             Self::ChunkState { .. } => Tag::ChunkState,
             Self::Tick { .. } => Tag::Tick,
             Self::Edits(_) => Tag::Edits,
+            Self::Cracks { .. } => Tag::Cracks,
             Self::Digests(_) => Tag::Digests,
             Self::Refused { .. } => Tag::Refused,
             Self::WantColumn { .. } => Tag::WantColumn,
@@ -1792,6 +1814,7 @@ impl Message {
             }
             Self::Builds(outcomes) => return encode_builds(out, outcomes),
             Self::Edits(records) => return edits::encode_records(out, records),
+            Self::Cracks { tick, origin, cracks } => return encode_cracks(out, *tick, *origin, cracks),
             Self::SharedContent { payload } => {
                 encode_shared_content_header(out, payload.len());
                 return out.put_slice(payload);
@@ -1809,7 +1832,8 @@ impl Message {
             | Self::Actors { .. }
             | Self::ActorsPart { .. }
             | Self::Builds(_)
-            | Self::Edits(_) => {}
+            | Self::Edits(_)
+            | Self::Cracks { .. } => {}
             Self::WantColumn { column } | Self::UnwantColumn { column } => put_column(out, *column),
             Self::Unwant { pos } => put_pos(out, *pos),
             Self::ColumnState { column, state, payload } => {
@@ -1972,6 +1996,10 @@ impl Message {
             Tag::Refused => Self::Refused { pos: reader.pos()?, reason: Refusal::from_byte(reader.u8()?)? },
             Tag::Tick => Self::Tick { tick: reader.u64()? },
             Tag::Edits => return Some(Self::Edits(edits_in(bytes)?.collect())),
+            Tag::Cracks => {
+                let (tick, origin, cracks) = cracks_in(bytes)?;
+                return Some(Self::Cracks { tick, origin, cracks: cracks.collect() });
+            }
             Tag::Digests => {
                 let count = usize::from(reader.u8()?);
                 if count > MAX_DIGESTS {
@@ -2243,6 +2271,7 @@ mod tests {
             Message::Refused { pos: pos(), reason: Refusal::TooManyFollowed },
             Message::Tick { tick: 7 },
             Message::Edits(edits_of_both_kinds()),
+            Message::Cracks { tick: u64::MAX, origin: ChunkPos::new(0, 0, 0), cracks: cracks_apart() },
             Message::Digests(vec![ChunkDigest { pos: pos(), state }; MAX_DIGESTS]),
             Message::Digests(Vec::new()),
             Message::WantColumn { column: column() },
@@ -2276,6 +2305,12 @@ mod tests {
 
     fn column() -> ColumnPos {
         ColumnPos::new(-3, i32::MAX)
+    }
+
+    /// The most cracks a message carries, each in a chunk of its own, up to the offsets' ends.
+    fn cracks_apart() -> Vec<CrackWord> {
+        let chunks = [-128, -1, 0, 1, 2, 3, 4, 127].map(|x| ChunkPos::new(x, 0, 0));
+        chunks.map(|chunk| CrackWord { at: chunk.voxel(4095), stage: CRACK_STAGES, version: u32::MAX }).to_vec()
     }
 
     /// A chunk section of two edits and a column section of two changes, each at its bounds.
@@ -2349,8 +2384,9 @@ mod tests {
             let bytes = message.encode();
             let tag = Tag::from_byte(bytes[0]).expect("a known tag");
             let body = &bytes[1..];
-            // Only a datagram carries `Edits`, so no stream asks its tag how much follows.
-            if tag == Tag::Edits {
+            // Only a datagram carries `Edits` or `Cracks`, so no stream asks their tags how much
+            // follows.
+            if matches!(tag, Tag::Edits | Tag::Cracks) {
                 assert_eq!(tag.trailing_len(body), None);
                 continue;
             }
@@ -3431,7 +3467,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 11_501_771_512_841_967_897, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 4_018_972_286_473_991_606, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a
@@ -3463,6 +3499,7 @@ mod tests {
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let layout = [
             "protocol.rs",
+            "protocol/cracks.rs",
             "protocol/edits.rs",
             "told.rs",
             "world/codec.rs",

@@ -148,6 +148,18 @@ pub struct ToldTick {
     /// The bytes the client's actors took of the tick's.
     pub bytes: u32,
     pub left: Left,
+    pub cracks: Cracks,
+}
+
+/// What one tick told one client of cracked blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cracks {
+    /// The cracks sent.
+    pub told: u8,
+    /// The chunks they were of.
+    pub chunks: u8,
+    /// Whether the blocks to tell of were chosen anew.
+    pub chose: bool,
 }
 
 /// What one tick's records left a client waiting for, by what the actors were ranked by on that tick: judged here, as

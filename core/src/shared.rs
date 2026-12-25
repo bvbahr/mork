@@ -17,7 +17,7 @@ use crate::movement::{MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveI
 use crate::net::MorkFailure;
 use crate::net::trust::{Fingerprint, Offer, Verdict};
 use crate::protocol::{
-    ActorWire, ActorsHeader, BuildOutcome, Decline, Departure, EditsRecord, MorkDeclineDetail, Part, Refusal,
+    ActorWire, ActorsHeader, BuildOutcome, CrackWord, Decline, Departure, EditsRecord, MorkDeclineDetail, Part, Refusal,
 };
 use crate::ring::Ring;
 use crate::world::sky::ColumnState;
@@ -157,6 +157,11 @@ pub enum Event {
     },
     /// A piece of an `Edits` datagram: a section's head, then its entries, each a record.
     Edits(EditsRecord),
+    /// One crack of a `Cracks` datagram, said as of the server tick `tick`.
+    Crack {
+        tick: u64,
+        word: CrackWord,
+    },
     /// What the server says a chunk is now, to be compared with what the client holds.
     Digest {
         pos: ChunkPos,

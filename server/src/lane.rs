@@ -13,8 +13,9 @@ use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, Departure, EditsEncoder, MAX_DATAGRAM_BYTES,
-    Message, Part, Refusal, encode_actors, encode_actors_part, encode_builds, encode_column_digests, encode_digests,
+    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, CrackWord, Departure, EditsEncoder,
+    MAX_DATAGRAM_BYTES, Message, Part, Refusal, encode_actors, encode_actors_part, encode_builds,
+    encode_column_digests, encode_cracks, encode_digests,
 };
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
@@ -87,6 +88,11 @@ impl Datagram {
     /// An `ActorsPart` message, a later part of the tick `tick`, with the actors and departures that fit its datagram.
     pub(crate) fn of_actors_part(tick: u64, part: Part, actors: &[ActorWire], departures: &[Departure]) -> Self {
         Self::encoded(|out| encode_actors_part(out, tick, part, actors, departures))
+    }
+
+    /// A `Cracks` message of `cracks` as of `tick`, their chunks told from `origin`.
+    pub(crate) fn of_cracks(tick: u64, origin: ChunkPos, cracks: &[CrackWord]) -> Self {
+        Self::encoded(|out| encode_cracks(out, tick, origin, cracks))
     }
 
     /// A `Builds` message of at most `MAX_BUILD_OUTCOMES` build outcomes.

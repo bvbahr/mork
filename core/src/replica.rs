@@ -35,6 +35,8 @@ use std::time::Duration;
 mod beams;
 mod check;
 mod collision;
+#[cfg(test)]
+mod crack_tests;
 mod lights;
 mod queue;
 mod shown;
@@ -52,10 +54,14 @@ use shown::{BuildingPhase, NO_SHOWN, ShownState};
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
 use crate::content::{MAX_HELD_CHANGES_PER_PUMP, MAX_PREDICTED_BUILDS, MorkPumpLimits, RAMPS_OPEN};
+use crate::cracks::{Crack, CrackTable};
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
-use crate::protocol::{ChunkEntry, ChunkSection, ColumnSection, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check};
+use crate::predict::Builds;
+use crate::protocol::{
+    ChunkEntry, ChunkSection, ColumnSection, CrackWord, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check,
+};
 use crate::session::{
     ApiSide, ColumnJob, ColumnMode, EDIT_RECORDS, Job, JobKind, LIGHT_SLOTS, MAX_RUN_EDITS, MeshJob, MorkSessionSpec,
     NO_SLOT, OverlayVoxel, PageHeader, SlotState, Task, TopsChanged,
@@ -919,6 +925,8 @@ pub struct Replica {
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
     /// player aims at, which a build aimed before it shows is judged against the old world by.
     edits_shown: &'static Histogram,
+    /// The cracks in damaged blocks the server has told of.
+    cracks: CrackTable,
 }
 
 /// Why a chunk is not meshed now.
@@ -981,7 +989,28 @@ impl Replica {
             stats: MorkWorldStats::default(),
             staged: Staged::Nothing,
             edits_shown,
+            cracks: CrackTable::new(),
         }
+    }
+
+    /// Takes a crack said as of the server tick `tick`, for a player in the voxel `from`. One of a
+    /// chunk not held as the server had it then is refused, whether the client is behind the server
+    /// or ahead of the word.
+    pub fn on_crack(&mut self, tick: u64, word: CrackWord, from: VoxelPos) {
+        if self.is_current_at(word.at.chunk(), word.version) {
+            self.cracks.take(word, tick, from);
+        }
+    }
+
+    /// Drops the cracks the server has said no more of by its tick `now` for `CRACK_TICKS`.
+    pub fn expire_cracks(&mut self, now: u64) {
+        self.cracks.expire(now);
+    }
+
+    /// The cracks to show: all held but those of blocks a predicted build of `builds` writes, which
+    /// show again if the build is refused.
+    pub fn cracks_shown<'a>(&'a self, builds: &'a Builds) -> impl Iterator<Item = Crack> + 'a {
+        self.cracks.iter().filter(|crack| builds.written(crack.at, || self.heard_version(crack.at.chunk())).is_none())
     }
 
     /// What the replica holds and has done. What is within the view distance is counted as chunks
@@ -1069,6 +1098,7 @@ impl Replica {
         }
         self.tables.by_pos.remove(pos);
         self.tables.places[index] = None;
+        self.cracks.drop_chunk(pos);
         // A chunk let go within the view distance is one a walk may have gone past: it starts over.
         if let Some(within) = &mut self.within
             && within.holds(pos)
@@ -1537,7 +1567,9 @@ impl Replica {
             | Event::Closed
             | Event::Replaced
             | Event::Forgotten
-            | Event::Failed(_) => {}
+            | Event::Failed(_)
+            // Whoever knows where the player stands says so with it (`on_crack`).
+            | Event::Crack { .. } => {}
         }
     }
 
@@ -1651,6 +1683,7 @@ impl Replica {
                     self.on_chunk_section(section, &entries[..len]);
                     let first = section.last - (u32::from(section.count) - 1);
                     for (&(index, voxel), version) in entries[..len].iter().zip(first..=section.last) {
+                        self.cracks.drop_edited(section.pos.voxel(usize::from(index)), version);
                         taken(&ChunkEntry { pos: section.pos, version, index, voxel });
                     }
                 }
@@ -2040,6 +2073,8 @@ impl Replica {
 
     fn ask_full(&mut self, index: usize) {
         let pos = self.tables.entries[index].pos;
+        // What is held of the chunk is in doubt, and so is what was said of its blocks.
+        self.cracks.drop_chunk(pos);
         if self.shared.send_command(Command::Want { pos, full: true }) {
             self.tables.entries[index].ask = Ask::Owed;
             self.stats.refetches += 1;
@@ -2537,6 +2572,9 @@ impl Replica {
                 }
                 let loose = &mut self.tables.entries[index].loose;
                 self.tables.loose_edits.forget_loose(loose, |version| version <= state.version);
+                if matches!(job.kind, JobKind::Install | JobKind::Generate) {
+                    self.cracks.drop_chunk(job.pos);
+                }
                 self.recount(index);
                 let now = clock::now_ns();
                 for queued in self.tables.edits.iter(inflight.run) {
@@ -2757,7 +2795,7 @@ pub(crate) mod tests {
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
-    fn wanting() -> Replica {
+    pub(super) fn wanting() -> Replica {
         let mut replica = replica();
         replica.want(ChunkPos::new(0, 0, 0)).expect("room");
         replica
@@ -3777,7 +3815,7 @@ pub(crate) mod tests {
     }
 
     /// The server's next edit of the chunk at `ORIGIN`, of the voxel at `at`, taken by `blocks`.
-    fn next_edit(blocks: &mut Blocks, version: u32, at: VoxelPos) -> EditEvent {
+    pub(super) fn next_edit(blocks: &mut Blocks, version: u32, at: VoxelPos) -> EditEvent {
         let voxel = other(blocks[at.index()]);
         blocks[at.index()] = voxel;
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
@@ -3922,7 +3960,7 @@ pub(crate) mod tests {
         replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state)
     }
 
-    fn along_x(x: u32) -> VoxelPos {
+    pub(super) fn along_x(x: u32) -> VoxelPos {
         VoxelPos::new(i32::try_from(x % 8).expect("small"), i32::try_from(x / 8).expect("small"), 0)
     }
 
@@ -4131,7 +4169,7 @@ pub(crate) mod tests {
     }
 
     /// A replica holding the chunk at version 1, and the worker.
-    fn holding_one() -> (Replica, Box<Blocks>, &'static Pool, std::thread::JoinHandle<()>) {
+    pub(super) fn holding_one() -> (Replica, Box<Blocks>, &'static Pool, std::thread::JoinHandle<()>) {
         let (mut replica, mut blocks, pool, worker) = holding_origin();
         replica.hear_edit(next_edit(&mut blocks, 1, along_x(1)));
         let state = chunk_at(1, &blocks);
@@ -4199,7 +4237,7 @@ pub(crate) mod tests {
     }
 
     /// Sends the whole chunk at `version` and waits for it to be held.
-    fn repair(replica: &mut Replica, version: u32, blocks: &Blocks) {
+    pub(super) fn repair(replica: &mut Replica, version: u32, blocks: &Blocks) {
         let state = chunk_at(version, blocks);
         send_chunk(replica, state, blocks);
         advance_until(replica, "the repair", |replica| held_at(replica, state));

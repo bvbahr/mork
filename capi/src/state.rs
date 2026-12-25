@@ -2254,6 +2254,9 @@ impl CoreApi {
         self.walk_report.observe(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
+        if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+            replica.expire_cracks(self.view.last_server_tick);
+        }
         self.clock.hear(self.view.last_server_tick);
         self.view.clock_tick = self.clock.tick();
         self.view.sky = self.sky();
@@ -2484,6 +2487,10 @@ impl CoreApi {
         match &mut self.replica {
             Some(replica) => match event {
                 Event::Edits(record) => replica.on_edits(record, |edit| self.walking.hear(edit)),
+                Event::Crack { tick, word } => {
+                    let [x, y, z] = self.view.player.position.voxel();
+                    replica.on_crack(tick, word, VoxelPos::new(x, y, z));
+                }
                 event => replica.on_event(event),
             },
             None => {

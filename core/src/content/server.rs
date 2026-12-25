@@ -7,7 +7,7 @@ use super::{
     between, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::duration_ticks;
-use crate::protocol::MAX_DIGESTS;
+use crate::protocol::{MAX_CRACKS_BYTES, MAX_DIGESTS, digests_given_way};
 use crate::told::budget::{Budget, BudgetFault};
 use crate::told::{self, ToldBound};
 use crate::world::coords::WORLD_HEIGHT_METRES;
@@ -60,8 +60,8 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
 /// The datagrams a tick sends a client besides its actors' parts and its edits: its tick, its build outcomes, its
-/// digests and its column digests.
-pub const DATAGRAMS_BESIDE_ACTORS: u32 = 4;
+/// cracks, its digests and its column digests.
+pub const DATAGRAMS_BESIDE_ACTORS: u32 = 5;
 
 /// The most actors a server's table holds; a slot's number is sixteen bits on the wire.
 pub const MAX_SERVER_ACTORS: u32 = 1 << 14;
@@ -722,8 +722,9 @@ impl ServerContent {
         self.validate_bashing(actors)
     }
 
-    /// Fails with the reason when a kind of `actors` bashes and `world.bash` is not stated, or `capacity.outbox`
-    /// does not hold the edits of the blocks a tick's hits may break.
+    /// Fails with the reason when a kind of `actors` bashes and `world.bash` is not stated, `capacity.outbox`
+    /// does not hold the edits of the blocks a tick's hits may break, or a tick has fewer digests than the cracks
+    /// of damaged blocks take the room of.
     pub fn validate_bashing(&self, actors: &ActorsContent) -> Result<(), String> {
         if !actors.bashes() {
             return Ok(());
@@ -736,7 +737,9 @@ impl ServerContent {
             self.capacity.outbox,
             self.config().min_outbox().saturating_add(bash.breaks_per_tick),
             MAX_QUEUE_DEPTH,
-        )
+        )?;
+        let cracks = u32::try_from(digests_given_way(MAX_CRACKS_BYTES)).expect("a few digests");
+        between("world.digests_per_tick", self.world.digests_per_tick, cracks, MAX_DIGESTS_PER_TICK)
     }
 
     /// Fails with the reason when `world.look_every_ticks` is longer than a hunting kind of `actors` remembers a
@@ -1024,8 +1027,8 @@ mod tests {
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
         assert!(
-            checked("outbox", 12) && !checked("outbox", 11),
-            "the defaults' two parts, four others and one for each of six edits"
+            checked("outbox", 13) && !checked("outbox", 12),
+            "the defaults' two parts, five others and one for each of six edits"
         );
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
@@ -1202,7 +1205,7 @@ mod tests {
     fn bashing_is_stated_where_a_kind_bashes_with_each_value_bounded_and_room_in_the_outbox_for_its_breaks() {
         let stated = r#"{"damaged_blocks": 8, "breaks_per_tick": 4, "damage_lasts_s": 60}"#;
         let load = |bash: &str| {
-            let world = world(1, 1, 1, 1).replace(r#""mobs": {}"#, &format!(r#""bash": {bash}, "mobs": {{}}"#));
+            let world = world(1, 1, 4, 1).replace(r#""mobs": {}"#, &format!(r#""bash": {bash}, "mobs": {{}}"#));
             server(30, 5000, &world)
         };
         let mut bashing = test_shared().actors().clone();
@@ -1229,14 +1232,21 @@ mod tests {
             assert!(load(&bash.to_string()).is_err_and(|why| why.contains(name)), "{name} stated");
         }
 
-        // The floor for this content is 12 datagrams, and 4 more for the edits of the blocks a tick's hits break.
+        // The floor for this content is 13 datagrams, and 4 more for the edits of the blocks a tick's hits break.
         let mut content = load(stated).expect("bashing stated");
-        content.capacity.outbox = 16;
+        content.capacity.outbox = 17;
         assert_eq!(content.validate_bashing(&bashing), Ok(()));
-        content.capacity.outbox = 15;
+        content.capacity.outbox = 16;
         let refused = content.validate_bashing(&bashing).expect_err("no room for the breaks");
         assert!(refused.contains("capacity.outbox"), "{refused}");
         assert_eq!(content.validate_bashing(&none_bashes), Ok(()), "where none bashes, none is needed");
+
+        // A tick's cracks take the room of four digests, so there are four for them to take.
+        content.capacity.outbox = 17;
+        content.world.digests_per_tick = 3;
+        let refused = content.validate_bashing(&bashing).expect_err("fewer digests than cracks take");
+        assert!(refused.contains("world.digests_per_tick"), "{refused}");
+        assert_eq!(content.validate_bashing(&none_bashes), Ok(()), "where none bashes, there are no cracks");
     }
 
     #[test]
@@ -1248,12 +1258,12 @@ mod tests {
             let capacity = CAPACITY.replace(r#""outbox": 16"#, &format!(r#""outbox": {outbox}"#));
             server_with(&capacity, 30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
         };
-        // Beside the parts: the four other datagrams and one for each of the desk's four edits and two players' builds.
-        assert!(outbox(4, 600, 11).is_ok() && outbox(4, 600, 10).is_err(), "one part");
-        assert!(outbox(16, 1536, 12).is_ok() && outbox(16, 1536, 11).is_err(), "two parts");
-        let content = outbox(16, 2400, 13).expect("three parts and the ten others");
-        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 13));
-        assert!(outbox(16, 2400, 12).is_err());
+        // Beside the parts: the five other datagrams and one for each of the desk's four edits and two players' builds.
+        assert!(outbox(4, 600, 12).is_ok() && outbox(4, 600, 11).is_err(), "one part");
+        assert!(outbox(16, 1536, 13).is_ok() && outbox(16, 1536, 12).is_err(), "two parts");
+        let content = outbox(16, 2400, 14).expect("three parts and the eleven others");
+        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 14));
+        assert!(outbox(16, 2400, 13).is_err());
     }
 
     #[test]

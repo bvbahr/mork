@@ -9,7 +9,7 @@
 
 mod support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Once;
 use std::time::Duration;
 
@@ -26,7 +26,7 @@ use mork_core::world::block::AIR;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
-use mork_server::stats::EditCause;
+use mork_server::stats::{Carried, EditCause};
 use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, SpawnMobError, threads};
 use mork_test_support::wall::{HangGuard, report, rise};
 use mork_test_support::{
@@ -1019,6 +1019,23 @@ fn exercise_a_siege(server: &Server, clients: &mut [ScriptedClient]) {
             }
         }
     }
+    // The player holds the chunks of the glass, so that it is told of the cracks in it.
+    let glazed: BTreeSet<[i32; 3]> = [mx + 4, mx + 5]
+        .into_iter()
+        .flat_map(|x| [my, my + 5].into_iter().flat_map(move |y| (mz - 4..=mz + 8).map(move |z| (x, y, z))))
+        .map(|(x, y, z)| VoxelPos::new(x, y, z).chunk())
+        .map(|chunk| [chunk.x, chunk.y, chunk.z])
+        .collect();
+    let asked: Vec<ChunkPos> = glazed
+        .into_iter()
+        .map(|[x, y, z]| ChunkPos::new(x, y, z))
+        .filter(|&chunk| clients[0].held(chunk).is_none())
+        .collect();
+    for &chunk in &asked {
+        clients[0].want(chunk);
+    }
+    let held = u32::try_from(asked.len()).expect("a few chunks") + clients[0].view().world.chunks_resident;
+    clients[0].pump_until("the chunks of the glass", |view| view.world.chunks_resident == held);
     let mut stand = |ticks| pump_ticks(clients, ticks, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
     let before = server.stats();
     // Facing west, to the player, whom each sees through the glass and walks at until it stops them.
@@ -1027,6 +1044,10 @@ fn exercise_a_siege(server: &Server, clients: &mut [ScriptedClient]) {
         .map(|aside| server.spawn_mob(kind, mx + 9, mz + aside, -90.0).expect("a hunter spawns").handle)
         .collect();
     let bash = EditCause::Bash as usize;
+    let cracks = || -> u64 {
+        server.datagram_bytes_by_player().iter().map(|(_, carried)| carried[Carried::Cracks as usize]).sum()
+    };
+    let cracks_before = cracks();
     wait_for(
         "the hunters to hit the glass and break some of it",
         || {
@@ -1035,8 +1056,12 @@ fn exercise_a_siege(server: &Server, clients: &mut [ScriptedClient]) {
         },
         |stats| stats.bash_hits > before.bash_hits && stats.edits_by_cause[bash] > before.edits_by_cause[bash],
     );
+    assert!(cracks() > cracks_before, "and the cracks of the glass to be told, on the ticks measured");
     for hunter in hunters {
         server.despawn_mob(hunter).expect("a hunter despawns");
+    }
+    for chunk in asked {
+        clients[0].unwant(chunk);
     }
 }
 

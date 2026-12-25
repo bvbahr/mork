@@ -29,7 +29,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
     ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, Deed, EditsEncoder, ExactBody,
     MAX_DIGESTS, MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes,
-    told_position,
+    digests_given_way, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -69,7 +69,7 @@ use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::{DoorStep, SpacingTable, to_a_door};
-use crate::stages::{self, Laps, Stage, TickStages, ToldTick};
+use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
 use crate::stats::{ActorsTold, EditCause, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
@@ -206,6 +206,8 @@ struct Client {
     pilot: Pilot,
     /// The actors the client is told of, and the schedule that keeps them.
     sender: Sender,
+    /// The damaged blocks the client is told of.
+    cracks: CrackSet,
 }
 
 /// How many chunks and columns one client may follow at most.
@@ -250,6 +252,7 @@ impl Client {
             character: None,
             pilot: Pilot::new(input_room),
             sender: Sender::new(most.told, most.expiry_ticks, most.close_turn_ticks, most.actors),
+            cracks: CrackSet::new(),
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
@@ -283,6 +286,7 @@ impl Client {
         self.seat = Seat::Vacant;
         self.actor = None;
         self.sender.reset();
+        self.cracks.clear();
         self.character = None;
         self.pilot.reset();
         self.len = 0;
@@ -2132,7 +2136,7 @@ impl Sim {
     }
 
     /// Puts the tick's number, unless `announce_tick` did, any active build outcomes, the actors in the client's
-    /// interest, and its digests and column digests in its outbox.
+    /// interest, the cracks of its turn, and its digests and column digests in its outbox.
     fn tell(&mut self, seat: usize, shared: &Shared, tick: u64, tick_datagram: Option<&Datagram>) {
         let client = &mut self.clients[seat];
         if client.seat != Seat::Occupied {
@@ -2150,6 +2154,7 @@ impl Sim {
                 queued = true;
             }
         }
+        let mut cracked = SentCracks::default();
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
             let (mobs, hunted) = (&self.mobs, own);
@@ -2196,11 +2201,18 @@ impl Sim {
                 };
                 queued |= send(lane, shared, &datagram);
             }
+            if let Some(bashing) = &self.bashing {
+                let [x, y, z] = own_state.position.voxel();
+                let turn = ((seat as u64, self.ran), tick, VoxelPos::new(x, y, z));
+                cracked = send_cracks(turn, &bashing.damage, &self.store, client, lane, shared);
+                queued |= cracked.queued;
+            }
             self.laps.told += 1;
             if let Some(recording) = self.laps.recording() {
                 let bytes = u32::try_from(plan.layout.bytes).expect("a tick's bytes");
                 let left = client.sender.left(tick, &self.actors, &self.interest, &plan.layout, &self.outbox);
-                shared.stats.keep_told(recording, ToldTick { tick, own: own.id, bytes, left });
+                let told = ToldTick { tick, own: own.id, bytes, left, cracks: cracked.cracks };
+                shared.stats.keep_told(recording, told);
             }
             shared.stats.actors_told(ActorsTold {
                 in_interest: plan.in_interest,
@@ -2212,7 +2224,10 @@ impl Sim {
                 repeated: plan.repeated,
             });
         }
+        // Cracks take the room of digests, so that a tick sends no more payload for telling them; the
+        // envelope of their datagram comes on top.
         let per_tick = shared.options.content.world.digests_per_tick as usize;
+        let per_tick = per_tick.saturating_sub(digests_given_way(cracked.bytes));
         let count = client.next_digests(per_tick, &self.store, &mut self.digests);
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
@@ -2456,6 +2471,48 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
     queued
 }
 
+/// What `send_cracks` sent a client.
+#[derive(Default)]
+struct SentCracks {
+    /// Whether a datagram was queued.
+    queued: bool,
+    /// The bytes of it, whether or not the outbox held it.
+    bytes: usize,
+    cracks: Cracks,
+}
+
+/// Puts the cracks of its turn in the outbox of `client`, whose player stands at `at`, if it has any:
+/// `turn` is its seat and the sim's ticks run, then the tick's number.
+fn send_cracks(
+    (turn, tick, at): ((u64, u64), u64, VoxelPos),
+    damage: &damage::Damage,
+    store: &ChunkStore,
+    client: &mut Client,
+    lane: &Lane,
+    shared: &Shared,
+) -> SentCracks {
+    let telling = client.cracks.tell(
+        turn,
+        at,
+        damage,
+        |chunk| client.index.get(chunk).is_some(),
+        |chunk| store.edited_state(chunk).map_or(0, |state| state.version),
+    );
+    let words = telling.words();
+    let (mut queued, mut bytes) = (false, 0);
+    if !words.is_empty() {
+        let datagram = Datagram::of_cracks(tick, at.chunk(), words);
+        bytes = datagram.as_slice().len();
+        queued = send(lane, shared, &datagram);
+    }
+    let cracks = Cracks {
+        told: u8::try_from(words.len()).expect("a turn's cracks"),
+        chunks: u8::try_from(telling.chunks()).expect("a turn's chunks"),
+        chose: telling.chose,
+    };
+    SentCracks { queued, bytes, cracks }
+}
+
 /// Puts a datagram in the client's outbox. A full outbox drops it, counted: what a lost datagram
 /// leaves out, the digests make good.
 fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
@@ -2469,6 +2526,9 @@ fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
 }
 
 mod damage;
+
+mod cracks;
+use cracks::CrackSet;
 
 mod bashing;
 use bashing::Bashing;
@@ -2528,7 +2588,7 @@ mod tests {
 
     use mork_core::actors::position::MorkPosition;
     use mork_core::build::{BuildKind, Denied, Look, aim_from, eyes};
-    use mork_core::content::BashContent;
+    use mork_core::content::{BashContent, Toughness};
     use mork_core::movement::{Action, MorkMovementMode, MoveInput, reach_columns};
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
@@ -2565,6 +2625,34 @@ mod tests {
     struct Walked {
         actors: [ActorState; 5],
         walls: Vec<(MorkBlockId, u32)>,
+        /// The `Cracks` the player's client, which follows the walls' chunks, was sent.
+        cracks: Vec<Vec<u8>>,
+    }
+
+    /// The voxels of a wall across each of the two hunters' ways, three voxels on: the first walks along x,
+    /// the second along z.
+    fn walls_ahead(sim: &Sim, hunters: [ActorHandle; 2]) -> Vec<VoxelPos> {
+        hunters
+            .iter()
+            .enumerate()
+            .flat_map(|(hunter, &handle)| {
+                let [x, y, z] = sim.actors.get(handle).expect("a mob").state.position.voxel();
+                (0..6).flat_map(move |up| {
+                    (-3..=3).map(move |across| {
+                        let [ahead_x, ahead_z] = if hunter == 0 { [3, across] } else { [across, 3] };
+                        VoxelPos::new(x + ahead_x, y + up, z + ahead_z)
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// The `Cracks` in the first client's outbox, which is emptied.
+    fn cracks_sent(shared: &Shared) -> Vec<Vec<u8>> {
+        std::iter::from_fn(|| shared.lanes[0].outbox.pop())
+            .map(|datagram| datagram.as_slice().to_vec())
+            .filter(|bytes| mork_core::protocol::cracks_in(bytes).is_some())
+            .collect()
     }
 
     impl std::ops::Index<usize> for Walked {
@@ -2624,20 +2712,10 @@ mod tests {
         let height = &mut sim.actors.get_mut(faller.handle).expect("a mob").state;
         (height.position, height.grounded) = (height.position.moved([0.0, 20.0, 0.0]).expect("in the world"), false);
         let [x, y, z] = wanderer.position.voxel();
-        // A brick wall across each hunter's way, three voxels on.
-        let walls: Vec<VoxelPos> = hunters
-            .iter()
-            .enumerate()
-            .flat_map(|(hunter, &handle)| {
-                let [x, y, z] = sim.actors.get(handle).expect("a mob").state.position.voxel();
-                (0..6).flat_map(move |up| {
-                    (-3..=3).map(move |across| {
-                        let [ahead_x, ahead_z] = if hunter == 0 { [3, across] } else { [across, 3] };
-                        VoxelPos::new(x + ahead_x, y + up, z + ahead_z)
-                    })
-                })
-            })
-            .collect();
+        let walls = walls_ahead(&sim, hunters);
+        for at in &walls {
+            sim.clients[0].follow(at.chunk()).expect("follow chunk");
+        }
         let mut states = Vec::new();
         let mut due_loads = 0;
         shared.loads.with_builder(building, test_worldgen(), seed, &shared.options.blocks, |on_load| {
@@ -2666,12 +2744,13 @@ mod tests {
                     }
                 }
                 sim.run_tick(&shared, tick);
-                while shared.lanes[0].outbox.pop().is_some() {}
+                let cracks = cracks_sent(&shared);
                 let walkers = [actor, hunters[0], hunters[1], wanderer.handle, faller.handle];
                 let damage = &sim.bashing.as_ref().expect("the hunters bash").damage;
                 states.push(Walked {
                     actors: walkers.map(|of| sim.actors.get(of).expect("stays").state),
                     walls: walls.iter().map(|&at| (sim.store.voxel(at).block(), damage.taken(at, sim.ran))).collect(),
+                    cracks,
                 });
                 while let Some(job) = shared.jobs.take() {
                     let Job::Load { slot } = job else {
@@ -2720,6 +2799,7 @@ mod tests {
         assert_eq!(late_stats.steps_stalled, early_stats.steps_stalled);
         assert!(early.iter().any(|tick| tick.walls.iter().any(|&(_, taken)| taken > 0)), "a wall is damaged");
         assert!(early_stats.edits_by_cause[EditCause::Bash as usize] > 0, "and broken, to be the same through");
+        assert!(early.iter().any(|tick| !tick.cracks.is_empty()), "and cracks told, to be the same");
         assert_eq!(late, early, "tick for tick");
     }
 
@@ -5719,12 +5799,15 @@ mod tests {
     fn a_tick_with_every_datagram_and_the_most_edits_drops_nothing_at_min_outbox() {
         use mork_core::protocol::Tag;
 
-        let rest = [Tag::Builds, Tag::Actors, Tag::ActorsPart, Tag::Digests, Tag::ColumnDigests].map(Some);
         for (tick_first, bashing) in [(false, false), (true, false), (false, true), (true, true)] {
             let (tags, edits) = a_full_tick_tags(tick_first, bashing);
             let told = iter::repeat_n(Some(Tag::Edits), edits);
             // Sent first, the tick's number leads what the tick's work queues after it: the early send in `run_tick`.
             let tick = iter::once(Some(Tag::Tick));
+            // There are cracks where blocks take damage, after the tick's edits and before its digests.
+            let cracks = bashing.then_some(Some(Tag::Cracks));
+            let rest = [Tag::Builds, Tag::Actors, Tag::ActorsPart].map(Some).into_iter();
+            let rest = rest.chain(cracks).chain([Tag::Digests, Tag::ColumnDigests].map(Some));
             let expected: Vec<_> = if tick_first {
                 tick.chain(told).chain(rest).collect()
             } else {
@@ -5832,8 +5915,8 @@ mod tests {
         let breaks = Bashing::breaks(&options.content, &options.hunt_table);
         assert_eq!(breaks > 0, bashing, "hits break blocks only where a kind bashes");
         let edits = tick_edits(&options.content, &options.hunt_table);
-        let least = u32::try_from(edits).expect("few") + 6;
-        assert_eq!(options.content.capacity.outbox, least, "the edits, two parts of the tick and four beside");
+        let least = u32::try_from(edits).expect("few") + 7;
+        assert_eq!(options.content.capacity.outbox, least, "the edits, two parts of the tick and five beside");
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let seed = options.content.world.terrain_seed;
         let state =
@@ -5851,6 +5934,13 @@ mod tests {
             while let Some(Job::Load { slot }) = shared.jobs.take() {
                 shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
             }
+        }
+
+        // So that the client's cracks are chosen on the tick judged below, and it has its turn.
+        while bashing && !cracks::chooses(0, sim.ran) {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
         }
 
         let feet = sim.actors.get(actor).expect("actor").state.position;
@@ -5881,6 +5971,12 @@ mod tests {
         // ColumnDigests alongside Tick, Builds and Actors.
         sim.clients[0].follow(ground.chunk()).expect("follow chunk");
         sim.clients[0].follow_column(ground.chunk().column()).expect("follow column");
+        // A block of that chunk, not the one built at, is damaged.
+        if let Some(bashing) = &mut sim.bashing {
+            let beside = ground.chunk().voxel((ground.index() + 1) % mork_core::world::coords::VOLUME);
+            let toughness = Some(Toughness { threshold: 0, durability: 100 });
+            assert_eq!(bashing.damage.hit(beside, 1, toughness, sim.ran), damage::Hit::Damaged);
+        }
 
         let eye = eyes(options.habitus_table.player(), &feet).expect("in world");
         let centre = MorkPosition::of_voxel_centre([ground.x, ground.y, ground.z]);
@@ -5904,6 +6000,108 @@ mod tests {
             .map(|datagram| datagram.as_slice().first().copied().and_then(Tag::from_byte))
             .collect();
         (tags, edits)
+    }
+
+    #[test]
+    fn a_block_whose_chunk_is_let_go_between_the_choice_and_the_turn_is_not_told() {
+        let mut options = test_options(|_| {});
+        customize_hunter(&mut options, |kind| {
+            kind.bash = Some(BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let home = state.position.chunk;
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let chunks = [0, 1].map(|n| ChunkPos::new(home[0] + n, home[1], home[2]));
+        let [let_go, kept] = chunks.map(|chunk| chunk.voxel(1));
+        for at in [let_go, kept] {
+            sim.clients[0].follow(at.chunk()).expect("follow chunk");
+            let toughness = Some(Toughness { threshold: 0, durability: 100 });
+            let damage = &mut sim.bashing.as_mut().expect("the hunter bashes").damage;
+            assert_eq!(damage.hit(at, 40, toughness, 0), damage::Hit::Damaged);
+        }
+        // Both are chosen on the first tick run and told in its turn; the next choice is eight ticks on.
+        let told = |sim: &mut Sim, tick| {
+            sim.run_tick(&shared, tick);
+            let seed = options.content.world.terrain_seed;
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+            let sent = cracks_sent(&shared);
+            let words = sent.iter().flat_map(|bytes| mork_core::protocol::cracks_in(bytes).expect("cracks").2);
+            words.map(|word| word.at).collect::<Vec<_>>()
+        };
+        assert_eq!(told(&mut sim, 1), [let_go, kept]);
+        sim.clients[0].unfollow(let_go.chunk());
+        let after: Vec<_> = (2..=8).flat_map(|tick| told(&mut sim, tick)).collect();
+        assert_eq!(after, [kept; 3], "three turns before the next choice");
+    }
+
+    #[test]
+    fn a_ticks_cracks_take_the_room_of_digests_also_of_ground_the_sim_does_not_hold() {
+        const PER_TICK: usize = 8;
+        let full_batch = 2 + 24 * PER_TICK;
+        // No digest to give way, a batch shorter than a tick's, and a full one.
+        for edited in [0, 2, 20] {
+            let mut options = test_options(|content| {
+                content.world.digests_per_tick = u32::try_from(PER_TICK).expect("few");
+                content.world.desk_requests_per_tick = 32;
+                content.world.max_edited_chunks = 32;
+                content.capacity.outbox = 64;
+            });
+            customize_hunter(&mut options, |kind| {
+                kind.bash = Some(BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+            });
+            let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+            let state =
+                spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                    .expect("room to stand");
+            let home = state.position.chunk;
+            let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+            (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+            // Far off and high up, where no ground is held for anyone.
+            let chunk = |n: i32| ChunkPos::new(home[0] + 40 + n, home[1] + 30, home[2]);
+            for n in 0..edited {
+                sim.clients[0].follow(chunk(n)).expect("follow chunk");
+                assert!(sim.edit(chunk(n).voxel(0), block("brick"), &shared).expect("edits").is_some());
+            }
+            sim.clients[0].follow(chunk(0)).expect("follow chunk");
+            let toughness = Some(Toughness { threshold: 0, durability: 100 });
+            let damage = &mut sim.bashing.as_mut().expect("the hunter bashes").damage;
+            for index in 1..=8 {
+                assert_eq!(damage.hit(chunk(0).voxel(index), 40, toughness, 0), damage::Hit::Damaged);
+            }
+            let mut with_cracks = 0;
+            for tick in 1..=16 {
+                sim.run_tick(&shared, tick);
+                let seed = options.content.world.terrain_seed;
+                while let Some(Job::Load { slot }) = shared.jobs.take() {
+                    shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+                }
+                let (mut bytes, mut digests, mut cracks) = (0, 0, 0);
+                while let Some(datagram) = shared.lanes[0].outbox.pop() {
+                    match Message::decode(datagram.as_slice()) {
+                        Some(Message::Digests(told)) => {
+                            (bytes, digests) = (bytes + datagram.as_slice().len(), told.len());
+                        }
+                        Some(Message::Cracks { cracks: told, .. }) => {
+                            assert!(told.iter().all(|crack| crack.stage == 2), "{told:?}");
+                            assert!(told.iter().all(|crack| crack.version == u32::from(edited > 0)), "{told:?}");
+                            (bytes, cracks) = (bytes + datagram.as_slice().len(), datagram.as_slice().len());
+                        }
+                        _ => {}
+                    }
+                }
+                with_cracks += usize::from(cracks > 0);
+                assert!(bytes <= full_batch, "{edited} edited, tick {tick}: {bytes} bytes");
+                let left = PER_TICK - cracks.div_ceil(24);
+                assert_eq!(digests, left.min(usize::try_from(edited).expect("few")), "tick {tick}: {cracks} of cracks");
+            }
+            assert_eq!(with_cracks, 8, "a turn every second tick, each with cracks");
+        }
     }
 
     /// A stranger knocking on the tick the sole seat's player leaves waits at the gate instead of

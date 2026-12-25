@@ -13,6 +13,7 @@ use mork_core::movement::{SKIN, duration_ticks};
 use mork_core::world::coords::ChunkPos;
 use mork_core::world::perception::Verdict;
 use mork_core::world::worldgen::block_at;
+use mork_server::stages::ToldTick;
 use mork_server::{EditAsked, PerceptionState, SpawnedMob};
 
 use super::pursuit::{check_queued_burst, grid_columns};
@@ -303,6 +304,32 @@ fn check_fifths(name: &str, ticks: &[&TickStages], hunters: usize, floors_of_wor
         .filter(|tick| MobState::ALL.into_iter().map(|state| tick.states.of(state)).sum::<u64>() != hunters as u64)
         .count();
     checks.check(name, unaccounted == 0, || format!("{unaccounted} ticks did not account for {hunters} hunters"));
+}
+
+/// Checks under `name` that each client of `own`, the clients' actors, was told cracks in nine of ten of its turns
+/// over the ticks `of`, one turn every second tick run whether or not a message came of it, and reports what a turn
+/// carried. Over an odd number of ticks half the seats have one turn more than the others: the larger number is
+/// counted for all, so that the check errs toward voiding a run.
+fn check_cracks(name: &str, of: &[&TickStages], told: &[ToldTick], own: &[u16], checks: &mut Checks) {
+    let ticks: BTreeSet<u64> = of.iter().map(|tick| tick.tick).collect();
+    let turns = (of.len() as u64).div_ceil(2);
+    let (mut cracks, mut chunks, mut choices) = (0, 0, 0);
+    for &own in own {
+        let mut had = 0;
+        for told in told.iter().filter(|told| told.own == own && ticks.contains(&told.tick)) {
+            had += u64::from(told.cracks.told > 0);
+            cracks += u64::from(told.cracks.told);
+            chunks += u64::from(told.cracks.chunks);
+            choices += u64::from(told.cracks.chose);
+        }
+        checks.check(name, turns > 0 && had * 10 >= turns * 9, || {
+            format!("the client of actor {own} was told cracks in {had} of its {turns} turns: the run is void")
+        });
+    }
+    let turns = turns * own.len() as u64;
+    report(&format!("{name}.cracks.a_turn"), per(cracks, turns), "cracks");
+    report(&format!("{name}.cracks.chunks_a_turn"), per(chunks, turns), "chunks");
+    report(&format!("{name}.cracks.choices"), choices, "choices");
 }
 
 /// Checks under `name` that the players' builds landed over the `window` ticks between two readings, and says how
@@ -793,6 +820,11 @@ impl<'a> Besieged<'a> {
         self.check_where_the_hunters_ended(NAME, log, checks);
         let ticks: Vec<&TickStages> = log.ticks().iter().collect();
         check_fifths(NAME, &ticks, HUNTERS, true, checks);
+        let own: [u16; PLAYERS] = std::array::from_fn(|n| actor_of(&mut self.crowd.players[n]));
+        for fifth in 0..FIFTHS {
+            let of = &ticks[ticks.len() * fifth / FIFTHS..ticks.len() * (fifth + 1) / FIFTHS];
+            check_cracks(&format!("{NAME}.fifth{}", fifth + 1), of, log.told(), &own, checks);
+        }
         checks.check(NAME, self.breached == 0, || {
             format!("a ring was breached, seen on {} frames: the run is void", self.breached)
         });

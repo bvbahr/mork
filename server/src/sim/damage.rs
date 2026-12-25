@@ -5,6 +5,9 @@
 //! The entries are a list in the order of their last hit, so that the ones worn off, and the one a
 //! full table gives up, are at its head, and an index by voxel finds one without a scan, which every
 //! hit and every choice of a block to hit would otherwise pay over the whole table.
+//!
+//! How far a block is cracked is kept from its hit, when its durability is known: a client is told of
+//! walls that no one stands near, whose block the sim holds no more.
 
 use mork_core::content::Toughness;
 use mork_core::world::VoxelPos;
@@ -13,11 +16,22 @@ use mork_core::world::table::VoxelTable;
 /// No node: the end of a list.
 const NONE: u32 = u32::MAX;
 
+/// The stages of damage a block shows, each as much of its durability as the next.
+const STAGES: u64 = 3;
+
+/// The stage of a block that has `taken` of its `durability` and still stands.
+fn stage_of(taken: u32, durability: u32) -> u8 {
+    let through = u64::from(taken) * STAGES / u64::from(durability);
+    u8::try_from(1 + through).expect("a standing block has taken less than its durability")
+}
+
 /// A damaged block, or a free place in the table.
 #[derive(Clone, Copy)]
 struct Node {
     at: VoxelPos,
     taken: u32,
+    /// How far it is cracked, from 1 to `STAGES`.
+    stage: u8,
     /// The tick of the last hit that did damage.
     last: u64,
     /// The one hit before this one.
@@ -57,6 +71,7 @@ impl Damage {
             .map(|next| Node {
                 at: VoxelPos { x: 0, y: 0, z: 0 },
                 taken: 0,
+                stage: 0,
                 last: 0,
                 older: NONE,
                 newer: if next < places { next } else { NONE },
@@ -91,34 +106,50 @@ impl Damage {
             return Hit::Broken;
         }
         let node = held.unwrap_or_else(|| self.take(at));
-        self.append(node, taken, tick);
+        self.append(node, taken, stage_of(taken, durability), tick);
         Hit::Damaged
     }
 
     /// The damage the block at `at` has in `tick`, 0 for a whole one.
     pub(crate) fn taken(&self, at: VoxelPos, tick: u64) -> u32 {
-        self.index
-            .get(at)
-            .map(|node| self.nodes[node as usize])
-            .filter(|node| !self.worn_off(node.last, tick))
-            .map_or(0, |node| node.taken)
+        self.held(at, tick).map_or(0, |node| node.taken)
+    }
+
+    /// The stage the block at `at` shows in `tick`; `None` for a whole one.
+    pub(crate) fn stage(&self, at: VoxelPos, tick: u64) -> Option<u8> {
+        self.held(at, tick).map(|node| node.stage)
+    }
+
+    /// The blocks that have damage in `tick`, in the order of their last hit.
+    pub(crate) fn damaged(&self, tick: u64) -> impl Iterator<Item = VoxelPos> {
+        self.live(tick).map(|node| node.at)
     }
 
     /// The damage the blocks from `low` to `high`, both among them, have between them in `tick`.
     pub(crate) fn taken_within(&self, low: VoxelPos, high: VoxelPos, tick: u64) -> u64 {
-        let held = (self.oldest != NONE).then_some(self.oldest);
-        std::iter::successors(held, |&node| {
+        self.live(tick)
+            .filter(|node| {
+                let VoxelPos { x, y, z } = node.at;
+                (low.x..=high.x).contains(&x) && (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z)
+            })
+            .map(|node| u64::from(node.taken))
+            .sum()
+    }
+
+    /// The node of the block at `at`, where its damage has not worn off by `tick`.
+    fn held(&self, at: VoxelPos, tick: u64) -> Option<Node> {
+        self.index.get(at).map(|node| self.nodes[node as usize]).filter(|node| !self.worn_off(node.last, tick))
+    }
+
+    /// The nodes whose damage has not worn off by `tick`, oldest hit first.
+    fn live(&self, tick: u64) -> impl Iterator<Item = Node> {
+        let first = (self.oldest != NONE).then_some(self.oldest);
+        std::iter::successors(first, |&node| {
             let newer = self.nodes[node as usize].newer;
             (newer != NONE).then_some(newer)
         })
         .map(|node| self.nodes[node as usize])
-        .filter(|node| {
-            let VoxelPos { x, y, z } = node.at;
-            (low.x..=high.x).contains(&x) && (low.y..=high.y).contains(&y) && (low.z..=high.z).contains(&z)
-        })
-        .filter(|node| !self.worn_off(node.last, tick))
-        .map(|node| u64::from(node.taken))
-        .sum()
+        .filter(move |node| !self.worn_off(node.last, tick))
     }
 
     /// Forgets the damage at `at`, whose voxel is no longer the block that took it.
@@ -181,10 +212,10 @@ impl Damage {
     }
 
     /// Puts a node that is out of the list at its newest end.
-    fn append(&mut self, node: u32, taken: u32, tick: u64) {
+    fn append(&mut self, node: u32, taken: u32, stage: u8, tick: u64) {
         let older = self.newest;
         let entry = &mut self.nodes[node as usize];
-        (entry.taken, entry.last, entry.older, entry.newer) = (taken, tick, older, NONE);
+        (entry.taken, entry.stage, entry.last, entry.older, entry.newer) = (taken, stage, tick, older, NONE);
         match older {
             NONE => self.oldest = node,
             _ => self.nodes[older as usize].newer = node,
@@ -257,6 +288,29 @@ mod tests {
         assert_eq!(damage.taken(at(2), 300), 0);
         damage.hit(at(2), 10, WALL, 301);
         assert_eq!(damage.taken(at(2), 301), 10);
+    }
+
+    #[test]
+    fn a_block_shows_the_third_of_its_durability_it_has_taken() {
+        let mut damage = Damage::new(4, LASTS);
+        let stage = |damage: &mut Damage, x, strength, durability| {
+            let toughness = Some(Toughness { threshold: 0, durability });
+            assert_eq!(damage.hit(at(x), strength, toughness, 0), Hit::Damaged);
+            damage.stage(at(x), 0)
+        };
+        // Thirds of 30 are 10 and 20; each block's hits add up.
+        for (strength, shown) in [(1, 1), (8, 1), (1, 2), (9, 2), (1, 3), (9, 3)] {
+            assert_eq!(stage(&mut damage, 1, strength, 30), Some(shown), "after {strength} more");
+        }
+        // Where the thirds are no whole numbers, 10's are 3.33 and 6.67.
+        for (x, taken, shown) in [(2, 3, 1), (3, 4, 2), (4, 7, 3)] {
+            assert_eq!(stage(&mut damage, x, taken, 10), Some(shown), "{taken} of 10");
+        }
+        // At the largest numbers, one below the durability.
+        damage.clear(at(1));
+        assert_eq!(stage(&mut damage, 1, u32::MAX - 1, u32::MAX), Some(3));
+        assert_eq!(damage.stage(at(1), LASTS), None, "what wore off shows nothing");
+        assert_eq!(damage.stage(at(9), 0), None, "nor does a whole block");
     }
 
     #[test]

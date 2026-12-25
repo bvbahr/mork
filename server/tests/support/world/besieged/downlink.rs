@@ -502,6 +502,10 @@ impl<'a> Gathered<'a> {
         let judged = self.judged();
         let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| judged.contains(&tick.tick)).collect();
         check_fifths(NAME, &ticks, HUNTERS, false, checks);
+        for (at, fifth) in self.fifths.iter().enumerate() {
+            let of: Vec<&TickStages> = ticks.iter().copied().filter(|tick| fifth.ticks.contains(&tick.tick)).collect();
+            check_cracks(&format!("{NAME}.fifth{}", at + 1), &of, log.told(), &self.own, checks);
+        }
         self.check_breaks(&ticks, checks);
         self.check_skipped(log, checks);
         for (at, fifth) in self.fifths.iter().enumerate() {
