@@ -200,8 +200,8 @@ That the new step comes to a pit which today's passes by is no fault. The two pa
 **The gap that a fall passes though it is too low goes to step 4** (the parent, 2026-12-24). It is the review's first finding: a fall's turn goes with the feet drawn up, and between its start and its end nothing asks whether the whole body fits. The mending is not closed. It forgives a second face that only leans like the one slid along, refuses a gap that fits, and gives up half a fall. It had its one round, so it comes out and the other five stay.
 
 - *Why it waits:* it takes a fall down a crease between cubes and under a roof, and the body still ends where it has room. What a step costs does not hang on it, and that is what the owner is asked next. Step 4 raises a body half a metre beside blocks and needs the same question answered.
-- *What step 4 has to answer:* the way of the turn is a straight line along the faces slid along, and the whole body has to fit all along it. The gully of the review stands ready as a test. Beside it: the same with a body of 1.5 m that fits, a second face that leans alike and stands higher, and a fall that is told in parts and has to come as far in the tick as one that is not.
-- *Until then* criterion 1 is open for falls, and STATE.md says so.
+- *What answers it:* the whole body goes down the line in short pieces (DESIGN.md, section 2), built in 4a. The body of 1.5 m that was to fit in the review's gully does not: the cubes leave 0.5 m and it is 0.625 m wide. A hung ledge takes that gully's place in the tests.
+- *Until 4a is built* criterion 1 is open for falls, and STATE.md says so.
 
 **Two faults that only the long run meets come before the reference run** (the parent, 2026-12-24). On seeds 71 and 73 a body left alone under a low roof never comes to stand, and one on calm ground stands with no facet past the limit told. Both are there before the review's mending too. The seeds of the earlier long runs had met neither. Each is traced first: to the commit it came in with, and to whether the step or the test's question is wrong. One that an existing rule should have covered is mended with a test of its own. One that asks for a new rule comes back to the parent, as a rule added late is what step 3b was cut down for.
 
@@ -243,8 +243,8 @@ On strewn rough ground both are past the stop with nothing standing in. The 30 a
 - *There is no second margin.* Over either, the task stops and the owner is asked again.
 
 *What has to be shown beside these two, and stops as they do:*
-- *A long replay under 3 ms.* Twelve is a sample. The base content lets an input lead by 15 ticks, silence of the server adds to that, and the ring takes 512. At a step's p99 on strewn rough ground, 3 ms are some 83 steps, not three seconds. DESIGN.md promised replays of the most that content allows and the bench has none, so step 4's first run gets them. If they are over, a replay gets a longest length, past which the client shows the server's word.
-- *The gully's cap.* It keeps a step under 50 µs there and not 30. At 0.575 µs a sweep, the dearest of this run's by the rule of step 3, that is some 87 sweeps, and ordinary ground goes to 220. By that rule the cap is then the smallest that ordinary ground does not reach, so a step in the gully stays dearer than 50. What it costs, and that no ordinary walk is cut short, is shown before step 4 ends. In the run as it is, 256 hunters in the gully take 80 ms.
+- *A long replay under 3 ms.* Twelve is a sample. The base content lets an input lead by 15 ticks, silence of the server adds to that, and the ring takes 512. At a step's p99 on strewn rough ground, 3 ms are some 83 steps, not three seconds. By the count a replay of the most that content allows is several times over, so a replay gets a longest length, 64 steps, past which the client shows the server's word (DESIGN.md, section 8). Step 4's run times that one.
+- *The gully's cap.* It keeps a step under 50 µs there and not 30. At 0.575 µs a sweep, the dearest of this run's by the rule of step 3, that is some 87 sweeps, and ordinary ground goes to 220. By that rule the cap is then the smallest that ordinary ground does not reach, 256 (DESIGN.md, section 8), so a step in the gully stays dearer than 50. In the run as it is, 256 hunters in the gully take 80 ms, and with the cap some 32 by the count: four of the tick's budgets still.
 - *The whole on one machine,* before any of this comes to main (slice/faceted-ground): the siege (5.06 ms today, some 6.2 with the hunters' 0.88 and eight players' 0.27 added), the pursuit beside edits (5.57, some 6.7), and a client that plays on the machine that hosts eight. The sums foretell no p99.
 
 *A replay only where the server disagrees* would take most replays away and leave the dearest as it is. It belongs to the callers and not to this task (slice/faceted-ground).
@@ -255,19 +255,31 @@ On strewn rough ground both are past the stop with nothing standing in. The 30 a
 
 ## 4. The step that counts
 
-Levels by the naturally filled middles, the two ways up, and feeling for what lies ahead. DESIGN.md's section 3.
+DESIGN.md's section 2 for a fall's way, section 3 for the step up, section 8 for the cap and the long replay. A throwaway trial has run all of it (`/opt/coding/share/mork/facet-body/step4-trial.diff`). The code is written anew from the design, with its tests. The small steps come in this order, each one or two commits, and each test is seen red on its fault.
 
-**It takes step 3b's rule for raised moves:** the feet alone go up, and the levels are read only where they found something to stand on. Its cost is counted from the first commit, against what step 3b's run leaves.
+**4a. A fall in pieces.** It comes first, as it stands alone and closes criterion 1 for falls.
+- *Builds:* the fall's turn in short pieces of the whole body, the question in doubt, the rest that falls straight, the two bounds on its cost.
+- *Tests:* section 12's marked 4a, and seeds 71 and 73 at 300 times. `a_turn_given_up_costs_no_way_sideways` asks for what no longer happens: its body now stands after a centimetre. It gets a new case or goes.
+- *Stops it:* a constructed case not met; a body that neither stands nor sinks as section 2 says; a p99 on a patch over 80 sweeps for a step or 880 for a replay, with nothing standing in. The trial had 75 and 857.
 
-**The condition for going ahead over a limit:** the first commit in which the counted step is whole is timed on the reference machine, against 1.3 ms, 500 µs and 50 µs and with nothing standing in. Over a limit there stops step 4. It is not left to step 7, as by then all of step 4 would rest on it.
-
-A climb up a slope can set the body onto a cube already, so the counted step has to look at every lift, those of a slope too.
-
+**4b. The step up.** First what a cell says of its marks and its field, with the levels; then the step itself.
+- *Builds:* section 3's rule in the walk, and the bench without its stand-ins. The bench also gets replays of 15, 30 and 64 steps, which take the place of a stand-in's runs.
+- *Tests:* section 12's marked 4b, with the tables. Two of `reach_tests` jump at a cube that is now stepped onto and need a higher one: `a_jump_is_asked_from_each_layer_up_to_its_apex` and `a_state_on_the_ground_brings_no_rise_to_read_past_its_room_with`.
 - *Proves or changes:* criterion 2, for the player and for each mob's box and speed.
-- *Tests:* section 12's for step 4.
-- *Records:* the face each block was placed against, the filled middles of its column, what bore the body, the slopes there, the contact as the step's own sweep reported it, and every lift with its levels, slope lifts too. Also whether the fixture could be made, how many approaches there were, and the last ticks of every miss.
-- *Passes:* on land under 28 degrees at least 99 % of single blocks stood on, on each patch, and no lift given from the ground onto a second block. Each miss is listed with its reason. The 99 % is no licence for the rest.
-- *Stops, and the owner is asked again with the case:* a single block on gentle ground that holds a body with no facet past the limit in the way. There are no exceptions. The prototype met three such approaches of some 6,000 for each body, so this is likely, and the records above are what the owner will need.
+- *Records:* of every miss the face the block was placed against, the filled middles of its column, what bore the body, the slopes there, what refused the step and its last ticks; how many fixtures could not be made; every slope's lift that ends on a second block.
+- *Passes:* on land under 28 degrees at least 99 % of single blocks stood on, on each patch, and no step from the ground onto a second block. Each miss is listed.
+- *Stops it:* a single block on gentle ground that holds a body with no facet past the limit in the way, other than the two DESIGN.md names; a step onto a second block; a read past the reach.
+
+**Then the run on the reference machine, before anything further.** This is the first commit with the counted step whole. It is held to 1.3 ms, 500 µs and 50 µs with nothing standing in. Over one of them step 4 stops and the owner is asked again. Foretold are some 36 µs a step, 370 a replay and 0.92 ms for the hunters. A step over 40 µs or a replay over 410 disproves that and is explained before 4c, though it stops nothing by itself. The replay of 64 steps is held to 3 ms at p99.
+
+**4c. The gully's cap,** at 256 sweeps a tick.
+- *Tests:* section 12's marked 4c. The bench's gully is counted and timed again.
+- *Stops it:* a line of the tables or of the pairs that comes out otherwise with the cap; a tick of the bench's patches that reaches it. Then the parent weighs a higher one.
+
+**4d. The six fresh seeds and the long runs.** The pairs on 37, 41, 43, 53, 59 and 61, once. All facet tests at 300 times. The records in STATE.md, and what the owner is to feel.
+- *Stops it:* a body held fast; a stop for good beside neither a cube, a cut nor a facet past the limit.
+
+**The two blocks that hold a body go to the owner now,** with DESIGN.md's drawing (section 3). 4a waits for nothing. 4b waits for the answer only in the line that says what a hanging cube counts as.
 
 ## 5. The questions beside the step, ladders and flight
 
