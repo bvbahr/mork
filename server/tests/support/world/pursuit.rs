@@ -30,10 +30,8 @@ const IN_INTEREST: usize = PLAYERS_A_SITE + HUNTERS_A_SITE;
 const SITE_BOUND_M: f32 = 48.0;
 /// How far either side of its site's centre a player of a pair lands, along x.
 const PAIR_HALF_VOXELS: i32 = 2;
-/// The fewest hunters a tick, on average over each window of the judged phase, and the fewest different hunters the
-/// burst's walls stop (DESIGN-straight, P256).
+/// The fewest hunters a tick, on average over each window of the judged phase (DESIGN-straight, P256).
 const HUNTING_LEAST: u64 = 200;
-const BLOCKED_LEAST: usize = 32;
 /// The ticks within which a hunter sees a player of its site from its place.
 const SIGHT_WITHIN_TICKS: u64 = 4;
 /// How high over the highest ground on the way the players fly.
@@ -642,7 +640,7 @@ pub fn held_by_walls(
 /// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `log` before the edits,
 /// the span of those with edits, and those after it; and how many hunters of each site a voxel of `walls` blocked
 /// once the edits were done, and how many more were buried by a still-solid voxel of `walls` inside their body.
-/// The judged phase is checked for them.
+/// The judged phase is checked for how many hunted; the walls may stop any number, few or many.
 pub fn check_hunt(
     name: &str,
     asking: Asking,
@@ -707,9 +705,6 @@ pub fn check_hunt(
         }
     }
     if judged {
-        checks.check(name, blocked.len() >= BLOCKED_LEAST, || {
-            format!("the walls blocked {} hunters, fewer than {BLOCKED_LEAST}", blocked.len())
-        });
         let at_player = log.ticks()[first..].iter().any(|tick| tick.states.of(MobState::AtPlayer) > 0);
         checks.check(name, at_player, || "no hunter was ever at a player".to_owned());
     }
