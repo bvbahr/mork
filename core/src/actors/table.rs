@@ -650,11 +650,22 @@ impl<'a> Table<'a> {
     /// sooner (`compose::attack_clip_time`); one already under way starts over.
     /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
-        if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
+        self.play_attack(handle, windup_seconds, 0.0)
+    }
+
+    /// As `start_attack`, for an attack that began `elapsed_seconds` ago: one past its clip's end plays nothing.
+    pub fn play_attack(
+        &mut self,
+        handle: MorkActorHandle,
+        windup_seconds: f32,
+        elapsed_seconds: f64,
+    ) -> Result<(), ActorError> {
+        let windup_is_one = (0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds);
+        if !(windup_is_one && elapsed_seconds.is_finite() && elapsed_seconds >= 0.0) {
             return Err(ActorError::BadArgument);
         }
         if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
-            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: 0.0 });
+            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: elapsed_seconds });
         }
         Ok(())
     }

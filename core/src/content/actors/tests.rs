@@ -1,4 +1,5 @@
 use super::*;
+use crate::actors::table::MORK_MAX_WINDUP_SECONDS;
 use crate::content::AssetsContent;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
@@ -747,10 +748,10 @@ fn bash_requires_hunt_and_each_of_its_values_is_stated_and_bounded() {
             .to_string(),
         )
     };
-    let fine = serde_json::json!({ "strength": 10, "interval_s": 1.0 });
+    let fine = serde_json::json!({ "strength": 10, "interval_s": 1.0, "windup_s": 0.5 });
     assert!(kind(fine.clone(), true).is_ok_and(|actors| actors.bashes() && actors.hunt_table().bashes()));
     assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("bash requires hunt")));
-    for name in ["strength", "interval_s"] {
+    for name in ["strength", "interval_s", "windup_s"] {
         let mut missing = fine.clone();
         missing.as_object_mut().expect("an object").remove(name);
         assert!(kind(missing, true).is_err_and(|why| why.contains(name)), "{name} stated");
@@ -765,13 +766,25 @@ fn bash_requires_hunt_and_each_of_its_values_is_stated_and_bounded() {
         ("strength", serde_json::json!(MAX_TOUGHNESS + 1)),
         ("interval_s", serde_json::json!(0.0)),
         ("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+        ("windup_s", serde_json::json!(0.0)),
+        ("windup_s", serde_json::json!(1.01)),
     ] {
         assert!(changed(name, value.clone()).is_err_and(|why| why.contains(name)), "{name} {value}");
     }
     assert!(changed("strength", serde_json::json!(MAX_TOUGHNESS)).is_ok());
     assert!(changed("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S)).is_ok());
+    assert!(changed("windup_s", serde_json::json!(1.0)).is_ok(), "a wind-up may take the whole interval");
+    let slow = |windup_s: f32| {
+        let mut slow = fine.clone();
+        (slow["interval_s"], slow["windup_s"]) = (serde_json::json!(MAX_BASH_INTERVAL_S), serde_json::json!(windup_s));
+        kind(slow, true)
+    };
+    assert!(slow(MORK_MAX_WINDUP_SECONDS).is_ok(), "the longest wind-up a client shows");
+    assert!(slow(MORK_MAX_WINDUP_SECONDS + 0.01).is_err_and(|why| why.contains("windup_s")));
     assert!(changed("reach", serde_json::json!(1.0)).is_err(), "an entry states only what a hit reads");
-    let short = changed("interval_s", serde_json::json!(0.01)).expect("positive");
+    let mut brief = fine.clone();
+    (brief["interval_s"], brief["windup_s"]) = (serde_json::json!(0.01), serde_json::json!(0.01));
+    let short = kind(brief, true).expect("positive");
     assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("bash.interval_s")));
     assert_eq!(short.validate_against_tick(100), Ok(()));
 }
@@ -794,9 +807,14 @@ fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
         actors.kinds.get_mut("mork.bestiary:zombie_1").expect("the base zombie").bash = bash;
         identity(&actors)
     };
-    let hard = with(Some(BashContent { strength: 10, interval_s: 1.0 }));
+    let base_bash = BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 };
+    let hard = with(Some(base_bash));
     assert_ne!(with(None).0, hard.0);
-    for retuned in [BashContent { strength: 11, interval_s: 1.0 }, BashContent { strength: 10, interval_s: 2.0 }] {
+    for retuned in [
+        BashContent { strength: 11, ..base_bash },
+        BashContent { interval_s: 2.0, ..base_bash },
+        BashContent { windup_s: 0.25, ..base_bash },
+    ] {
         let retuned = with(Some(retuned));
         assert_eq!(retuned.0, hard.0);
         assert_ne!(retuned.1, hard.1);

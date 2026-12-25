@@ -55,8 +55,9 @@ export default {
       // value to tune in play.
       hunt: { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 },
       // A hit a second that is over every block's threshold, so that no wall of the base game holds for good, and
-      // low enough that stone takes a lone zombie many times what a lamp does.
-      bash: { strength: 10, interval_s: 1.0 },
+      // low enough that stone takes a lone zombie many times what a lamp does. The wind-up is how far into its clip the
+      // model's attack hits, so that a swing is seen from its first key and lands as it looks to.
+      bash: { strength: 10, interval_s: 1.0, windup_s: 0.45 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
       // the others it reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4
       // is what holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on

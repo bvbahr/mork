@@ -18,7 +18,7 @@ use mork_core::content::{
     ToughnessTable, WanderTable, WieldedLights,
 };
 use mork_core::net::server::Listener;
-use mork_core::net::trust::Credential;
+use mork_core::net::trust::{Credential, Fingerprint};
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
@@ -39,7 +39,7 @@ use crate::mobs::MobIdle;
 use crate::session::serve_session;
 use crate::sim::Sim;
 use crate::stages::StageLog;
-use crate::stats::ServerStats;
+use crate::stats::{Carried, ServerStats};
 use crate::threads;
 
 /// How long a stopping server waits for its tasks.
@@ -328,6 +328,12 @@ impl Server {
     /// The damage hits have left on the blocks from `low` to `high`, both among them, at the sim's next tick.
     pub fn damage_within(&self, low: VoxelPos, high: VoxelPos) -> u64 {
         self.shared.desk.damage_within(low, high)
+    }
+
+    /// The payload bytes of the datagrams queued to each seated player's seat since the server started, by what they
+    /// carry, without the envelope `ServerStats::datagram_bytes` charges each.
+    pub fn datagram_bytes_by_player(&self) -> Vec<(Fingerprint, [u64; Carried::ALL.len()])> {
+        self.shared.lanes.iter().filter_map(Lane::carried).collect()
     }
 
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.

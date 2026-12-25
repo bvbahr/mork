@@ -1151,6 +1151,7 @@ mod scenario {
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
     use support::world::besieged::Besieged;
+    use support::world::besieged::downlink::Gathered;
     use support::world::pursuit::{Asking, Pursuers};
 
     use super::*;
@@ -1183,6 +1184,7 @@ mod scenario {
         match alone.as_deref() {
             Some("routes") => support::hunt_by_routes(),
             Some("b256") => support::choose_content("besieged"),
+            Some("r256.besieged") => support::choose_content("besieged-downlink"),
             _ => {}
         }
         report_block();
@@ -1328,8 +1330,8 @@ mod scenario {
     }
 
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// or `r256` for the data limit's worlds; or `routes` or `b256`, which only such a run takes, each on content of
-    /// its own, which a process has one of. Such a run is no measurement of the scenario.
+    /// or `r256` for the data limit's worlds; or `routes`, `b256` or `r256.besieged`, which only such a run takes,
+    /// each on content of its own, which a process has one of. Such a run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1339,6 +1341,7 @@ mod scenario {
             "r256" => data_limit(&mut checks),
             "routes" => routes(&mut checks),
             "b256" => besieged(&mut checks),
+            "r256.besieged" => besieged_downlink(&mut checks),
             other => panic!("{ALONE} names no group of phases: {other}"),
         }
         checks.print();
@@ -1373,6 +1376,19 @@ mod scenario {
             measured(&server, name, || siege.besiege(volume, world::MEASURED.hunt));
         });
         siege.report(&log, volume, checks);
+        drop(siege);
+        server.stop();
+    }
+
+    /// R256 besieging, the downlink (`support::world::besieged::downlink`), on a server of its own.
+    fn besieged_downlink(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut siege = phase("r256.besieged.raise", || Gathered::raise(&server));
+        let name = "r256.besieged";
+        let log = world::pursuit::recorded(&server, name, checks, || {
+            phase(name, || siege.besiege(world::MEASURED.hunt));
+        });
+        siege.report(&log, checks);
         drop(siege);
         server.stop();
     }

@@ -3,6 +3,8 @@
 //! players; this module holds their kind parameters, brain state, per-tick light cache, verdict
 //! table and perception scratch.
 
+use std::num::NonZeroU64;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
 use mork_core::movement::{FULL_INPUT, MoveInput, duration_ticks, step_seconds};
@@ -421,6 +423,9 @@ pub(crate) struct HuntState {
     pub(crate) target: Option<Target>,
     /// The sim's tick from which it may hit a block again, whatever its tier or target does between.
     pub(crate) hit_from: u64,
+    /// The sim's tick the swing it has under way lands on. Nothing of the hit is kept with it: all that a hit goes by
+    /// is asked again then.
+    pub(crate) swing_lands: Option<NonZeroU64>,
 }
 
 /// What a mob carries beyond its `Actor` entry, a part for each mechanism its kind has: its resolved sight
@@ -450,6 +455,7 @@ impl Mob {
             give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz),
             target: None,
             hit_from: 0,
+            swing_lands: None,
         });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
         Self { sight, hunt, wander, idle: MobIdle::default(), tier, ready: false }

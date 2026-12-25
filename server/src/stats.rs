@@ -21,7 +21,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
-use crate::stages::{Obstruction, Pursued, StageLog, TickStages};
+use crate::stages::{Obstruction, Pursued, StageLog, TickStages, ToldTick};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
@@ -990,6 +990,18 @@ impl Counters {
         }
     }
 
+    /// Keeps `told` of a tick that began in `recording`, as `keep_stages` keeps the tick: without waiting.
+    pub(crate) fn keep_told(&self, recording: u64, told: ToldTick) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep_told(told);
+        }
+    }
+
     /// Counts a target's light made: `reused` says its world light was kept, not flooded again.
     pub(crate) fn target_lit(&self, reused: bool) {
         let counter = if reused { &self.world_light_reuses } else { &self.world_light_floods };
@@ -1034,10 +1046,13 @@ impl Counters {
         self.builds_refused.fetch_add(u64::from(builds), Relaxed);
     }
 
-    pub(crate) fn datagram_queued(&self, datagram: &[u8]) {
+    /// Counts `datagram` in the totals, with its envelope, and in `seat`'s own without: a connection's datagrams share
+    /// packets, so only their payloads are parts of what it carried.
+    pub(crate) fn datagram_queued(&self, datagram: &[u8], seat: &[AtomicU64; Carried::ALL.len()]) {
         if let Some(carried) = Carried::of(datagram) {
             let charged = datagram.len() + DATAGRAM_ENVELOPE_BYTES;
             self.datagram_bytes[carried as usize].fetch_add(charged as u64, Relaxed);
+            seat[carried as usize].fetch_add(datagram.len() as u64, Relaxed);
         }
     }
 

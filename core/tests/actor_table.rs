@@ -22,9 +22,10 @@ use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{ActorLodLevel, ActorPoseRate, SharedContent};
+use mork_core::protocol::LONGEST_DEED_CLIP_SECONDS;
 use mork_core::thread_cpu;
 use mork_test_support::wall::percentile;
-use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
+use mork_test_support::{CountingAllocator, Scratch as Folder, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -697,6 +698,58 @@ fn an_attack_runs_its_clip_and_ends() {
     // The clip starts at hit_at - windup and runs to its end.
     let expected = ((attack.duration - (hit_at - 0.3)) * 60.0).round() as i32;
     assert!((attacking - expected).abs() <= 1, "attacked {attacking} frames, expected {expected}");
+}
+
+/// An attack played from part way in is as one that has run that long: it ends that much sooner, and one past its
+/// clip's end plays nothing.
+#[test]
+fn an_attack_played_part_way_in_goes_on_from_there() {
+    let mut loaded = Loaded::new(2);
+    let (rigs, mut table) = loaded.open(2);
+    let (kind, humanoid) = first_mob(&rigs);
+    let [told, late] = [0, 1].map(|_| table.spawn(&rigs, kind, 9, FAR, 0.0).expect("room"));
+    table.start_attack(told, 0.3).expect("a live actor");
+    for _ in 0..30 {
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    table.play_attack(late, 0.3, 30.0 / 64.0).expect("a live actor");
+    for _ in 0..30 {
+        assert_eq!(mob_input(&table, &rigs, late).attack_wait, mob_input(&table, &rigs, told).attack_wait);
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    table.play_attack(late, 0.3, humanoid.attack.duration + 0.3).expect("a live actor");
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    assert_eq!(mob_input(&table, &rigs, late).attack_cooldown, None);
+    for elapsed in [-0.1, f64::NAN, f64::INFINITY] {
+        assert_eq!(table.play_attack(late, 0.3, elapsed), Err(ActorError::BadArgument));
+    }
+}
+
+/// A mob's attack clip plays whole at every tick rate a server runs: one as long as a swing's age is told for loads,
+/// and one a millisecond longer is refused.
+#[test]
+fn a_mobs_attack_clip_longer_than_an_age_is_told_for_is_refused() {
+    let mob = files()
+        .into_iter()
+        .find_map(|files| match files {
+            KindFiles::Mob(mob) if mob.name == "shambler" => Some(mob),
+            _ => None,
+        })
+        .expect("the shambler, whose clips name one attack");
+    let lasting = |seconds: f64| {
+        let scratch = Folder::new("mob-attack-span");
+        let text = std::fs::read_to_string(&mob.clips).expect("the clips");
+        let mut clips: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let attack = clips["standing"]["attack"].as_object_mut().expect("the attack");
+        attack.remove("durationRealSeconds");
+        attack.insert("durationSimSeconds".into(), seconds.into());
+        let changed = scratch.path().join("changed.clips.json");
+        std::fs::write(&changed, clips.to_string()).expect("the copy");
+        Rigs::footprint(&[KindFiles::Mob(MobFiles { clips: changed, ..mob.clone() })], &[])
+    };
+    lasting(LONGEST_DEED_CLIP_SECONDS).expect("as long as the age is told for");
+    let error = lasting(LONGEST_DEED_CLIP_SECONDS + 0.001).expect_err("refused").to_string();
+    assert!(error.contains("an attack of 65.536 s, longer than the 65.535 s"), "{error}");
 }
 
 /// A mob's attack, flinch and head yaw, which the C API takes for every kind (B-TMKXP2T44GQ4IJ27), do not reach a

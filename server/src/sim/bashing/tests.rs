@@ -1,5 +1,6 @@
 use mork_core::content::{BashContent, ServerBashContent, SharedContent};
 use mork_core::movement::overlaps_solid;
+use mork_core::protocol::{ActorWire, Deed, LastDeed, Message};
 use mork_core::world::block::AIR;
 use mork_core::world::coords::{ChunkPos, VOXEL_METRES, VoxelPos};
 use mork_core::world::store::{SavedChunk, generated_chunk};
@@ -21,12 +22,25 @@ const WALL_X: i32 = 2;
 const BEHIND: f32 = 1.65;
 const SHORT_OF_IT: f32 = 0.3;
 
-/// An arena whose hunters bash with `strength` every `interval_s`, its server's bounds as `tune` leaves them.
-fn bashing_with(strength: u32, interval_s: f32, tune: impl FnOnce(&mut ServerBashContent)) -> Arena {
+/// The wind-up of a test hunter's swing: six ticks at 30 Hz, and no longer than its interval.
+const WINDUP_S: f32 = 0.2;
+const WINDUP: u64 = 6;
+
+fn bash_of(strength: u32, interval_s: f32) -> BashContent {
+    BashContent { strength, interval_s, windup_s: WINDUP_S.min(interval_s) }
+}
+
+/// An arena whose hunters bash as `bash` says, its server's bounds as `tune` leaves them.
+fn arena_of(bash: BashContent, tune: impl FnOnce(&mut ServerBashContent)) -> Arena {
     Arena::open_with(|options| {
-        customize_hunter(options, |hunter| hunter.bash = Some(BashContent { strength, interval_s }));
+        customize_hunter(options, |hunter| hunter.bash = Some(bash));
         tune(options.content.world.bash.as_mut().expect("the test content bounds bashing"));
     })
+}
+
+/// An arena whose hunters bash with `strength` every `interval_s`, its server's bounds as `tune` leaves them.
+fn bashing_with(strength: u32, interval_s: f32, tune: impl FnOnce(&mut ServerBashContent)) -> Arena {
+    arena_of(bash_of(strength, interval_s), tune)
 }
 
 fn bashing(strength: u32, interval_s: f32) -> Arena {
@@ -188,18 +202,37 @@ fn a_hunter_that_slides_off_the_wall_that_held_it_hits_at_most_once_within_its_f
 fn a_hunter_held_at_a_wall_and_moved_to_and_fro_each_tick_hits_once_each_interval() {
     let (mut arena, player, mob) = at_a_wall(bashing(1, 1.0), block("brick"));
     let first = step_to_hit(&mut arena, 60);
-    let mut hit_on = Vec::new();
+    let (mut began_on, mut hit_on) = (Vec::new(), Vec::new());
     for tick in 0..90 {
         // A place to one side and then the other, so that each step takes it two centimetres along the wall, as the
         // push of a pack does.
         remember_at(&mut arena, mob, player, [6, 1, if tick % 2 == 0 { 2 } else { -3 }]);
         let (moved, now, dealt) = moved_and_hit(&mut arena, mob);
         assert!((0.015..0.03).contains(&moved) && now == Blocked, "moved {moved} m, {now:?}");
+        if swung(&arena, mob) == Some(arena.sim.ran) {
+            began_on.push(arena.sim.ran - first);
+        }
         if dealt > 0 {
             hit_on.push(arena.sim.ran - first);
         }
     }
-    assert_eq!(hit_on, [30, 60, 90]);
+    assert_eq!((began_on, hit_on), (vec![30 - WINDUP, 60 - WINDUP, 90 - WINDUP], vec![30, 60, 90]));
+}
+
+#[test]
+fn a_swing_whose_hunter_slides_away_before_it_lands_misses() {
+    // The zombie's wind-up, long enough that a hunter set off as it begins is no longer blocked at its end.
+    let slow = BashContent { windup_s: 0.45, ..bash_of(1, 1.0) };
+    let (mut arena, player, mob) = at_a_wall(arena_of(slow, |_| {}), block("brick"));
+    let began = step_to_swing(&mut arena, mob, 60);
+    let held = position(&arena, mob);
+    remember_at(&mut arena, mob, player, [4, 1, 8]);
+    while arena.sim.ran < began + 14 {
+        arena.step_tick();
+    }
+    let [dx, _, dz] = held.to(&position(&arena, mob));
+    assert!(dx.hypot(dz) > 0.3, "it slid away, {} m", dx.hypot(dz));
+    assert_eq!((hits(&arena), damaged(&arena, 12)), (0, vec![]));
 }
 
 #[test]
@@ -507,27 +540,213 @@ fn a_siege_goes_on_over_the_reach_and_back_and_ends_if_its_memory_does_out_there
     assert_eq!(hits(&arena), 2);
 }
 
+/// Hunters at a wall of glass that a hit breaks, `count` of them side by side and swinging in step, where a tick may
+/// break one block.
+fn in_step_at_glass<const N: usize>(interval_s: f32) -> (Arena, [ActorHandle; N]) {
+    let arena = bashing_with(20, interval_s, |bounds| bounds.breaks_per_tick = 1);
+    let (mut arena, player, first) = at_a_wall(arena, block("glass"));
+    let mut mobs = [first; N];
+    for (mob, across) in mobs.iter_mut().skip(1).zip([-2.0, 2.0]) {
+        *mob = arena.add_mob(HUNTER, SHORT_OF_IT, across);
+        #[allow(clippy::cast_possible_truncation)] // a few voxels
+        remember_at(&mut arena, *mob, player, [6, 1, (across * 2.0) as i32]);
+    }
+    (arena, mobs)
+}
+
+fn step_until(arena: &mut Arena, tick: u64) {
+    while arena.sim.ran < tick {
+        arena.step_tick();
+    }
+}
+
 #[test]
 fn a_tick_breaks_no_more_than_its_cap_and_the_rest_break_in_the_ticks_after() {
-    let arena = bashing_with(20, 2.0, |bounds| bounds.breaks_per_tick = 1);
-    let (mut arena, player, _) = at_a_wall(arena, block("glass"));
-    for across in [-2.0, 2.0] {
-        let mob = arena.add_mob(HUNTER, SHORT_OF_IT, across);
-        #[allow(clippy::cast_possible_truncation)] // a few voxels
-        remember_at(&mut arena, mob, player, [6, 1, (across * 2.0) as i32]);
+    let (mut arena, mobs) = in_step_at_glass::<3>(0.5);
+    let landed = step_to_hit(&mut arena, 60);
+    for waited in 0..3 {
+        step_until(&mut arena, landed + waited);
+        let made = usize::try_from(waited + 1).expect("a few");
+        assert_eq!((hits(&arena), broken(&arena, 12).len()), (waited + 1, made), "one a tick, {waited} ticks on");
     }
-    let mut ticks = Vec::new();
-    for _ in 0..40 {
-        let before = arena.stats().edits_by_cause[EditCause::Bash as usize];
-        arena.step_tick();
-        let made = arena.stats().edits_by_cause[EditCause::Bash as usize] - before;
-        assert!(made <= 1, "one a tick");
-        if made > 0 {
-            ticks.push(arena.sim.ran);
+    for mob in mobs {
+        assert_eq!(swung(&arena, mob), Some(landed - WINDUP), "no new swing while one waits");
+    }
+    // The next of each lands an interval after the tick its last did land on, so the three stay a tick apart.
+    for (mob, waited) in mobs.into_iter().zip(0..) {
+        step_until(&mut arena, landed + waited + 15 - WINDUP);
+        assert_eq!(swung(&arena, mob), Some(landed + waited + 15 - WINDUP), "{waited} ticks behind");
+    }
+    step_until(&mut arena, landed + 14);
+    assert_eq!(hits(&arena), 3, "no hunter's two hits are closer than the interval");
+    for waited in 0..3 {
+        step_until(&mut arena, landed + 15 + waited);
+        assert_eq!(hits(&arena), 4 + waited, "{waited} ticks behind");
+    }
+}
+
+#[test]
+fn a_waiting_swing_whose_hunter_is_no_longer_blocked_misses_and_deals_nothing_later() {
+    // An interval longer than the 15 ticks a hunter takes to be blocked again, so that it is what holds the next back.
+    let (mut arena, [_, second]) = in_step_at_glass::<2>(1.0);
+    let landed = step_to_hit(&mut arena, 60);
+    let held = arena.sim.actors.get(second).expect("mob").state;
+    let airborne = &mut arena.sim.actors.get_mut(second).expect("mob").state;
+    (airborne.position, airborne.grounded) = (held.position.moved([0.0, 0.3, 0.0]).expect("in world"), false);
+    arena.step_tick();
+    assert_eq!(hits(&arena), 1, "asked again on the next tick, and missed");
+    arena.sim.actors.get_mut(second).expect("mob").state = held;
+    // The pane on its line, four voxels to the side.
+    let its_own = |arena: &Arena| broken(arena, 12).iter().filter(|&&(_, at)| at == -4).count();
+    let began = step_to_swing(&mut arena, second, 60);
+    assert_eq!(began, landed + 1 + 30 - WINDUP, "an interval after the tick it was last asked on");
+    step_until(&mut arena, began + WINDUP - 1);
+    assert_eq!(its_own(&arena), 0, "nothing of the missed swing is left to deal");
+    step_until(&mut arena, began + WINDUP + 1);
+    assert_eq!(its_own(&arena), 1, "its next swing deals");
+}
+
+#[test]
+fn a_swing_that_waits_with_a_windup_of_the_whole_interval_is_neither_lost_nor_doubled() {
+    let (mut arena, [first, second]) = in_step_at_glass::<2>(WINDUP_S);
+    let landed = step_to_hit(&mut arena, 60);
+    assert_eq!(hits(&arena), 1);
+    assert_eq!(swung(&arena, second), Some(landed - WINDUP), "none begins while one waits");
+    step_until(&mut arena, landed + 1);
+    assert_eq!(hits(&arena), 2, "the swing that waited");
+    assert_eq!(swung(&arena, first), Some(landed + 1));
+    step_until(&mut arena, landed + 2);
+    assert_eq!(swung(&arena, second), Some(landed + 2), "after the pane it broke is gone");
+    for (tick, dealt) in [(6, 2), (7, 3), (8, 4)] {
+        step_until(&mut arena, landed + tick);
+        assert_eq!(hits(&arena), dealt, "{tick} ticks on");
+    }
+}
+
+/// The record of `mob` among what the client of seat 0 receives of the next tick.
+fn received(arena: &mut Arena, mob: ActorHandle) -> Option<ActorWire> {
+    arena.tick += 1;
+    arena.sim.run_tick(&arena.shared, arena.tick);
+    let outbox = &arena.shared.lanes[0].outbox;
+    let mut found = None;
+    while let Some(datagram) = outbox.pop() {
+        if let Some(Message::Actors { actors, .. } | Message::ActorsPart { actors, .. }) =
+            Message::decode(datagram.as_slice())
+        {
+            found = found.or_else(|| actors.into_iter().find(|actor| actor.id == mob.id));
         }
     }
-    assert_eq!(ticks, [ticks[0], ticks[0] + 1, ticks[0] + 2], "each due hit dealt the first tick there is room");
-    assert_eq!((hits(&arena), broken(&arena, 12).len()), (3, 3), "a hit with no room was not remembered");
+    found
+}
+
+#[test]
+fn a_client_receives_a_swing_in_the_tick_it_begins_though_its_hunter_is_not_told_every_tick() {
+    let mut arena = Arena::open_with(|options| {
+        customize_hunter(options, |hunter| hunter.bash = Some(bash_of(10, 1.0)));
+        // One place for every tick, which the other player takes.
+        options.content.world.told.others_every_tick = 1;
+        // No word is old enough to repeat: what comes between turns comes for a swing.
+        options.content.world.told.close_turn_ticks = 1000;
+    });
+    let player = arena.add_player(0, BEHIND, 0.0);
+    let _ = arena.add_player(1, BEHIND, 0.5);
+    arena.settle();
+    wall(&mut arena, 12, block("brick"));
+    let mob = arena.add_mob(HUNTER, SHORT_OF_IT, 0.0);
+    remember_at(&mut arena, mob, player, [4, 1, 0]);
+
+    let mut unheard = 0;
+    for _ in 0..90 {
+        let record = received(&mut arena, mob);
+        unheard += u32::from(record.is_none());
+        if swung(&arena, mob) == Some(arena.sim.ran) {
+            let told = record.expect("told in the tick the swing begins").last_deed;
+            assert_eq!(told, Some(LastDeed::aged(Deed::Bash, 0)));
+            assert!(unheard > 0, "the hunter waits for a turn or a repeat");
+            let heard = arena.sim.ran;
+            assert_eq!(step_to_hit(&mut arena, 60), heard + WINDUP, "the client has the whole wind-up to see it");
+            return;
+        }
+    }
+    panic!("no swing");
+}
+
+/// The tick the swing `mob` was last told began, `None` before its first.
+fn swung(arena: &Arena, mob: ActorHandle) -> Option<u64> {
+    let done = arena.sim.actors.get(mob).expect("mob").last_deed?;
+    assert_eq!(done.deed, Deed::Bash);
+    Some(done.tick)
+}
+
+/// Steps until `mob` begins a swing it had not, within `limit` ticks; the tick it is told to have begun.
+fn step_to_swing(arena: &mut Arena, mob: ActorHandle, limit: u64) -> u64 {
+    let before = swung(arena, mob);
+    for _ in 0..limit {
+        arena.step_tick();
+        if swung(arena, mob) != before {
+            let began = swung(arena, mob).expect("a swing");
+            assert_eq!(began, arena.sim.ran, "told on the tick it begins");
+            return began;
+        }
+    }
+    panic!("no swing within {limit} ticks");
+}
+
+#[test]
+fn a_swing_is_told_as_it_begins_and_hits_a_windup_later() {
+    let (mut arena, _, mob) = at_a_wall(bashing(10, 1.0), block("brick"));
+    let began = step_to_swing(&mut arena, mob, 60);
+    assert_eq!(hits(&arena), 0, "nothing is dealt as a swing begins");
+    assert_eq!(step_to_hit(&mut arena, 60), began + WINDUP);
+    assert_eq!(step_to_swing(&mut arena, mob, 60), began + 30, "the next an interval after the first");
+    assert_eq!(step_to_hit(&mut arena, 60), began + 30 + WINDUP);
+}
+
+#[test]
+fn a_swing_whose_hunter_is_not_blocked_as_it_lands_misses_and_the_next_keeps_the_interval() {
+    let (mut arena, _, mob) = at_a_wall(bashing(10, 1.0), block("brick"));
+    let began = step_to_swing(&mut arena, mob, 60);
+    while arena.sim.ran < began + WINDUP - 1 {
+        arena.step_tick();
+    }
+    let held = arena.sim.actors.get(mob).expect("mob").state;
+    let airborne = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
+    (airborne.position, airborne.grounded) = (held.position.moved([0.0, 0.3, 0.0]).expect("in world"), false);
+    assert_eq!(state(&mut arena), InAir);
+    assert_eq!(arena.sim.ran, began + WINDUP);
+    assert_eq!((hits(&arena), damaged(&arena, 12)), (0, vec![]));
+
+    arena.sim.actors.get_mut(mob).expect("mob").state = held;
+    assert_eq!(step_to_swing(&mut arena, mob, 60), began + 30, "a swing that missed counts to the interval");
+    assert_eq!(step_to_hit(&mut arena, 60), began + 30 + WINDUP);
+}
+
+#[test]
+fn a_windup_of_the_whole_interval_begins_the_next_swing_as_one_lands_but_none_at_a_block_due_to_break() {
+    let (mut arena, _, mob) = at_a_wall(bashing(10, WINDUP_S), block("brick"));
+    let first = step_to_hit(&mut arena, 60);
+    assert_eq!(swung(&arena, mob), Some(first), "the next begins on the tick one lands");
+    assert_eq!(step_to_hit(&mut arena, 60), first + WINDUP);
+
+    let (mut arena, _, mob) = at_a_wall(bashing(1000, WINDUP_S), block("glass"));
+    let first = step_to_hit(&mut arena, 60);
+    assert_eq!(broken(&arena, 12).len(), 1);
+    assert_eq!(swung(&arena, mob), Some(first - WINDUP), "none at the pane that hit broke");
+}
+
+#[test]
+fn a_hunter_that_turns_far_loses_the_swing_under_way() {
+    // A wind-up of the whole interval, 18 ticks, so that the swing would still be to land after the 15 a hunter takes
+    // to be stuck again; and both short of the two seconds the test hunter remembers its target for.
+    let slow = BashContent { windup_s: 0.6, ..bash_of(10, 0.6) };
+    let (mut arena, _, mob) = at_a_wall(arena_of(slow, |_| {}), block("brick"));
+    let began = step_to_swing(&mut arena, mob, 60);
+    far(&mut arena, mob);
+    assert_eq!(state(&mut arena), Far);
+    near(&mut arena, mob);
+    assert_eq!(step_to_swing(&mut arena, mob, 60), began + 18);
+    assert_eq!(hits(&arena), 0, "the swing it was far in dealt nothing");
+    assert_eq!(step_to_hit(&mut arena, 60), began + 36);
 }
 
 #[test]
@@ -575,7 +794,7 @@ fn a_full_damage_table_forgets_the_block_hit_longest_ago_and_counts_it() {
 #[test]
 fn a_block_a_full_store_keeps_stays_and_each_refusal_is_counted() {
     let mut arena = Arena::bare_with(|options| {
-        customize_hunter(options, |hunter| hunter.bash = Some(BashContent { strength: 1_000_000, interval_s: 0.5 }));
+        customize_hunter(options, |hunter| hunter.bash = Some(bash_of(1_000_000, 0.5)));
     });
     // Deep in the ground, a corridor that ends at a chunk's edge, so the rock at its end is as generated.
     let end = boundary_offset(&arena);
@@ -629,7 +848,7 @@ fn a_pack_breaks_in(count: usize, thick: i32, shift: [f32; 2], after: u32) {
             options,
             [(SPACED, |kind: &mut mork_core::content::KindContent| {
                 *kind = zombie.clone();
-                kind.bash = Some(BashContent { strength: 40, interval_s: 0.2 });
+                kind.bash = Some(bash_of(40, 0.2));
             })],
         );
     });

@@ -1,5 +1,6 @@
 //! Kill the whole serving process, not a substitute publisher. Stage a seated actor before
 //! launch. Control scheduler samples and writer barriers, not the tick or the stop decision.
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::{Barrier, OnceLock};
 
@@ -316,7 +317,7 @@ fn a_restart_keeps_a_block_hits_broke_and_no_damage() {
     let brick = test_block("brick");
     let bashing = |options: &mut ServerOptions| {
         customize_hunter(options, |hunter| {
-            hunter.bash = Some(mork_core::content::BashContent { strength: 10, interval_s: 1.0 });
+            hunter.bash = Some(mork_core::content::BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
         });
     };
     let toughness = test_shared().toughness()[usize::from(brick)];
@@ -336,6 +337,7 @@ fn a_restart_keeps_a_block_hits_broke_and_no_damage() {
     let brain = sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts");
     brain.target = Some(Target { handle: mob, last_seen: position, ticks_unseen: 0 });
     brain.hit_from = 100;
+    brain.swing_lands = NonZeroU64::new(80);
     let _ = sim.mobs.sample_mut(mob).stood_for(&position, 50, 0.15);
     sim.capture(&mut file, 0, Cut::default());
     file.publish().expect("published");
@@ -344,7 +346,7 @@ fn a_restart_keeps_a_block_hits_broke_and_no_damage() {
     let (_, mut block) = open_with(folder, bashing);
     let mob = only_mob(&block.sim);
     let brain = block.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts");
-    assert_eq!((brain.target, brain.hit_from), (None, 0));
+    assert_eq!((brain.target, brain.hit_from, brain.swing_lands), (None, 0, None));
     // A sample begun anew has stood for no tick, however far on it is asked.
     let position = block.sim.actors.get(mob).expect("mob").state.position;
     assert_eq!(block.sim.mobs.sample_mut(mob).stood_for(&position, 1000, 0.15), 0);

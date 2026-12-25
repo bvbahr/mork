@@ -1128,7 +1128,7 @@ fn a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_a
         incarnation: 0,
         kind: 0,
         state: ActorState { yaw, pitch, ..ActorState::default() },
-        last_build: None,
+        last_deed: None,
         chasing: false,
         wielded: 0,
     };
@@ -1589,7 +1589,7 @@ fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
             grounded: true,
             ..ActorState::default()
         },
-        last_build: None,
+        last_deed: None,
         chasing: false,
         wielded,
     };

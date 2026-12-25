@@ -139,6 +139,32 @@ pub struct TickStages {
     pub states: MobStates,
 }
 
+/// What one tick told one client of the actors.
+#[derive(Clone, Copy, Debug)]
+pub struct ToldTick {
+    pub tick: u64,
+    /// The actor id of the client's own player.
+    pub own: u16,
+    /// The bytes the client's actors took of the tick's.
+    pub bytes: u32,
+    pub left: Left,
+}
+
+/// What one tick's records left a client waiting for, by what the actors were ranked by on that tick: judged here, as
+/// what a client never hears, and whom a mob hunted between two words, cannot be told from its side.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Left {
+    /// Whether another actor's record would still have gone into the tick without a part more: where none would, a
+    /// word due early waits.
+    pub room: bool,
+    /// The near players and close hunters whose last deed the client has not been told of.
+    pub waiting: u16,
+    /// How many ticks ago the oldest of those deeds began.
+    pub oldest: u32,
+    /// The close hunters that began a swing on this tick.
+    pub swings: u16,
+}
+
 /// A mob that has wanted a route: since when, and since when it has been given one.
 #[derive(Clone, Copy, Debug)]
 pub struct Pursuit {
@@ -157,6 +183,7 @@ pub struct StageLog {
     pursuits: Box<[Option<Pursuit>]>,
     obstructions: Vec<Obstruction>,
     obstructions_dropped: u64,
+    told: Vec<ToldTick>,
 }
 
 /// A mob that wants a route at a tick, and whether it has been given one.
@@ -171,15 +198,34 @@ impl StageLog {
             pursuits: vec![None; actors].into_boxed_slice(),
             obstructions: Vec::with_capacity(Self::obstruction_room(ticks, actors)),
             obstructions_dropped: 0,
+            told: Vec::new(),
         }
     }
 
-    /// The bytes `new` takes from the heap.
-    pub(crate) fn bytes(ticks: usize, actors: usize) -> usize {
+    /// With room besides for what each of `clients` clients is told on each of `ticks` ticks.
+    pub(crate) fn telling(mut self, ticks: usize, clients: usize) -> Self {
+        self.told = Vec::with_capacity(ticks * clients);
+        self
+    }
+
+    /// The bytes `new` and `telling` take from the heap.
+    pub(crate) fn bytes(ticks: usize, actors: usize, clients: usize) -> usize {
         let actors = if ticks == 0 { 0 } else { actors };
         ticks * size_of::<TickStages>()
             + actors * size_of::<Option<Pursuit>>()
             + Self::obstruction_room(ticks, actors) * size_of::<Obstruction>()
+            + ticks * clients * size_of::<ToldTick>()
+    }
+
+    /// What the clients were told on the ticks kept, as far as the room for it goes.
+    pub fn told(&self) -> &[ToldTick] {
+        &self.told
+    }
+
+    pub(crate) fn keep_told(&mut self, told: ToldTick) {
+        if self.told.len() < self.told.capacity() {
+            self.told.push(told);
+        }
     }
 
     #[allow(clippy::cast_possible_truncation)] // a small constant
@@ -196,6 +242,7 @@ impl StageLog {
         self.pursuits.fill(None);
         self.obstructions.clear();
         self.obstructions_dropped = 0;
+        self.told.clear();
     }
 
     /// The obstructions of the hunters blocked on the ticks of `OBSTRUCTIONS_EVERY`, oldest first, as far as the

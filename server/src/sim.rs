@@ -27,8 +27,9 @@ use mork_core::movement::{
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, EditsEncoder, ExactBody, MAX_DIGESTS,
-    MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes, told_position,
+    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, Deed, EditsEncoder, ExactBody,
+    MAX_DIGESTS, MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes,
+    told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -48,7 +49,7 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::ServerOptions;
 use crate::actors::{
-    Actor, ActorHandle, ActorTable, Built, Interest, NoSlot, Reach, Stance, rejoin_state, spawn_mob_state, spawn_state,
+    Actor, ActorHandle, ActorTable, Done, Interest, NoSlot, Reach, Stance, rejoin_state, spawn_mob_state, spawn_state,
 };
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
@@ -68,7 +69,7 @@ use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
 use crate::spacing::{DoorStep, SpacingTable, to_a_door};
-use crate::stages::{self, Laps, Stage, TickStages};
+use crate::stages::{self, Laps, Stage, TickStages, ToldTick};
 use crate::stats::{ActorsTold, EditCause, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
@@ -1111,7 +1112,7 @@ impl Sim {
         };
         let mob_state = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
         self.note_obstructions(shared, tick, handle, mob_state, &stepped);
-        self.bash(shared, handle, kind, &stepped, mob_state);
+        self.bash(shared, handle, kind, &stepped, mob_state, tick);
         Some(mob_state)
     }
 
@@ -1886,7 +1887,7 @@ impl Sim {
                 actor.wielded = wielded;
             }
             if let Some(build) = built {
-                actor.last_build = Some(Built { kind: build.kind(), tick });
+                actor.last_deed = Some(Done { deed: Deed::Build(build.kind()), tick });
             }
         }
         if let Some(noise) = shared.options.hearing_table.noise()
@@ -2196,6 +2197,11 @@ impl Sim {
                 queued |= send(lane, shared, &datagram);
             }
             self.laps.told += 1;
+            if let Some(recording) = self.laps.recording() {
+                let bytes = u32::try_from(plan.layout.bytes).expect("a tick's bytes");
+                let left = client.sender.left(tick, &self.actors, &self.interest, &plan.layout, &self.outbox);
+                shared.stats.keep_told(recording, ToldTick { tick, own: own.id, bytes, left });
+            }
             shared.stats.actors_told(ActorsTold {
                 in_interest: plan.in_interest,
                 told: plan.told,
@@ -2455,7 +2461,7 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
 fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     let sent = lane.outbox.push(*datagram);
     if sent {
-        shared.stats.datagram_queued(datagram.as_slice());
+        shared.stats.datagram_queued(datagram.as_slice(), &lane.datagram_bytes);
     } else {
         shared.stats.outbox_dropped();
     }
@@ -2586,7 +2592,7 @@ mod tests {
                 pause_max_s: 1.0,
                 radius_m: 4.0,
             });
-            hunter.bash = Some(BashContent { strength: 40, interval_s: 0.2 });
+            hunter.bash = Some(BashContent { strength: 40, interval_s: 0.2, windup_s: 0.1 });
         });
         let load_ticks = u64::from(options.content.world.load_ticks);
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
@@ -2785,8 +2791,8 @@ mod tests {
             self.sim.actors.get(self.actors[0]).expect("the actor stays").state
         }
         /// Each player's last build that changed the world.
-        fn last_builds(&self) -> Vec<Option<Built>> {
-            self.actors.iter().map(|&actor| self.sim.actors.get(actor).expect("the actor stays").last_build).collect()
+        fn last_builds(&self) -> Vec<Option<Done>> {
+            self.actors.iter().map(|&actor| self.sim.actors.get(actor).expect("the actor stays").last_deed).collect()
         }
 
         /// The voxel `up` and `along` x from the one under the first player's feet.
@@ -3271,7 +3277,7 @@ mod tests {
         assert_eq!(builders.applied(), (1, 0));
         assert_eq!(builders.stats().denied_for(Denied::Empty), 1, "the second found nothing to break");
         // Only the build that changed the world is the one its player is seen to make.
-        let broke = Some(Built { kind: BuildKind::Break, tick: builders.tick });
+        let broke = Some(Done { deed: Deed::Build(BuildKind::Break), tick: builders.tick });
         let mut seen = builders.last_builds();
         seen.sort_unstable_by_key(Option::is_some);
         assert_eq!(seen, [None, broke], "one player broke the ground, and the other is seen to build nothing");
@@ -3285,7 +3291,7 @@ mod tests {
         assert_eq!(builders.stats().denied_for(Denied::Taken), 1, "the second found the voxel taken");
 
         // Where one of them stands, and a block farther than either reaches.
-        let placed = Some(Built { kind: BuildKind::Place, tick: builders.tick });
+        let placed = Some(Done { deed: Deed::Build(BuildKind::Place), tick: builders.tick });
         let seen = builders.last_builds();
         assert!(seen.contains(&placed) && seen.iter().all(Option::is_some), "the placer is seen to place: {seen:?}");
         let far = at(&builders, 0, 40);
@@ -5819,7 +5825,9 @@ mod tests {
             content.capacity.outbox = content.min_outbox() + if bashing { breaks } else { 0 };
         });
         if bashing {
-            customize_hunter(&mut options, |kind| kind.bash = Some(BashContent { strength: 10, interval_s: 1.0 }));
+            customize_hunter(&mut options, |kind| {
+                kind.bash = Some(BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+            });
         }
         let breaks = Bashing::breaks(&options.content, &options.hunt_table);
         assert_eq!(breaks > 0, bashing, "hits break blocks only where a kind bashes");

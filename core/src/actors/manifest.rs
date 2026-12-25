@@ -18,7 +18,7 @@ use serde::Deserialize;
 
 use super::files;
 use super::rig::LoadError;
-use crate::content::{Content, DollContent, DollsContent, KindModel, SharedContent};
+use crate::content::{ActorsContent, Content, DollContent, DollsContent, KindModel, SharedContent};
 
 /// The manifest's file name, in the release and beside the asset packs the asset tool unpacks.
 pub const MANIFEST_FILE: &str = "manifest.json";
@@ -241,10 +241,11 @@ impl Manifest {
     }
 
     /// What each kind of `shared` is drawn as, in the order the kinds are numbered, the first that is not
-    /// found named with its model; and whether `dolls.json` covers the dolls: a doll has its entry and a mob
-    /// none. Which kinds are dolls is the manifest's to say, so this is the one place it is judged, for the
-    /// asset tool's fetch and the client's load alike. A `dolls.json` that does not cover the release's dolls is
-    /// the shared content's fault (`LoadError::Unusable`); a model's fault is as `resolve` says.
+    /// found named with its model; whether `dolls.json` covers the dolls: a doll has its entry and a mob
+    /// none; and that no doll bashes, as a doll shows no swing. Which kinds are dolls is the manifest's to say,
+    /// so this is the one place it is judged, for the asset tool's fetch and the client's load alike. A
+    /// `dolls.json` that does not cover the release's dolls, or a doll that bashes, is the shared content's
+    /// fault (`LoadError::Unusable`); a model's fault is as `resolve` says.
     pub fn kinds<'a>(&'a self, shared: &SharedContent) -> Result<Vec<Drawn<'a>>, LoadError> {
         let dolls = &shared.dolls().kinds;
         shared
@@ -255,6 +256,13 @@ impl Manifest {
                 let drawn =
                     self.resolve(&kind.model).map_err(|error| error.prefixed(format_args!("actor kind {key}")))?;
                 let unusable = |why: String| Err(LoadError::unusable(format!("{}: {why}", DollsContent::FILE)));
+                if matches!(drawn, Drawn::Doll(_)) && kind.bash.is_some() {
+                    return Err(LoadError::unusable(format!(
+                        "{}: actor kind {key} has bash, and its model {} is a doll, which shows no swing",
+                        ActorsContent::FILE,
+                        kind.model
+                    )));
+                }
                 match (&drawn, dolls.contains_key(key)) {
                     (Drawn::Mob(_), true) => unusable(format!("actor kind {key} is not a doll")),
                     (Drawn::Doll(_), false) => unusable(format!("doll kind {key} has no entry")),
@@ -556,6 +564,22 @@ mod tests {
         no_entry.dolls.kinds.remove(&doll);
         let refused = manifest.kinds(&no_entry).expect_err("a doll without one");
         assert_eq!(refused.why(), format!("dolls.json: doll kind {doll} has no entry"));
+    }
+
+    #[test]
+    fn a_kind_that_bashes_and_is_drawn_as_a_doll_is_refused() {
+        let manifest = Manifest::parse(MANIFEST).expect("parses");
+        let (mut shared, mob) = a_mob_and_dolls();
+        let bash = Some(crate::content::BashContent { strength: 1, interval_s: 1.0, windup_s: 0.5 });
+        shared.actors.kinds.get_mut(&mob).expect("the mob").bash = bash;
+        assert!(manifest.kinds(&shared).is_ok(), "a mob shows its swing");
+        let doll = shared.actors.kinds.keys().nth(1).expect("the test set has two kinds").clone();
+        shared.actors.kinds.get_mut(&doll).expect("the doll").bash = bash;
+        let refused = manifest.kinds(&shared).expect_err("a doll that bashes");
+        assert_eq!(
+            refused.why(),
+            format!("actors.json: actor kind {doll} has bash, and its model q/player is a doll, which shows no swing")
+        );
     }
 
     #[test]

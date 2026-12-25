@@ -98,7 +98,10 @@ impl Shared {
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
             loads: Loads::new(capacity.loads_in_flight as usize),
-            stats: Counters::with_stage_room(StageLog::new(options.stage_ticks as usize, capacity.actors as usize)),
+            stats: Counters::with_stage_room(
+                StageLog::new(options.stage_ticks as usize, capacity.actors as usize)
+                    .telling(options.stage_ticks as usize, capacity.players as usize),
+            ),
             saves: crate::storage::writer::Exchange::default(),
             stopping: AtomicBool::new(false),
             stopped: Notify::new(),
@@ -120,7 +123,7 @@ impl Shared {
             + Desk::bytes(capacity.operator_requests as usize)
             + Jobs::bytes(answers + capacity.loads_in_flight as usize)
             + Loads::bytes(capacity.loads_in_flight as usize)
-            + StageLog::bytes(stage_ticks as usize, capacity.actors as usize)
+            + StageLog::bytes(stage_ticks as usize, capacity.actors as usize, capacity.players as usize)
     }
 
     pub(crate) fn is_stopping(&self) -> bool {

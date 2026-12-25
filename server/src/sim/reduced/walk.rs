@@ -176,6 +176,10 @@ impl Sim {
         let mut over = false;
         // One that is due and was not served stands until it is.
         let due = matches!(mob.tier, Tier::Standing { ask_at, .. } if ask_at <= ran);
+        // A mob of this tier hits nothing: a swing it had under way is lost.
+        if let Some(hunt) = mob.hunt.as_mut() {
+            hunt.swing_lands = None;
+        }
         // A target gone, or unseen for as long as the mob holds one, ends the way towards it this tick.
         if let Some(hunt) = mob.hunt.as_mut()
             && let Some(ref mut target) = hunt.target

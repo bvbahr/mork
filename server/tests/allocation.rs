@@ -999,7 +999,7 @@ fn start_server_that_bashes(change: impl FnOnce(ServerContent) -> ServerContent)
     }
     let actors = folder.path().join("actors.json");
     let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&actors).expect("read")).expect("JSON");
-    json["kinds"][BASHER]["bash"] = serde_json::json!({ "strength": 5, "interval_s": 0.2 });
+    json["kinds"][BASHER]["bash"] = serde_json::json!({ "strength": 5, "interval_s": 0.2, "windup_s": 0.1 });
     std::fs::write(&actors, json.to_string()).expect("written");
     support::start_server_in(folder.path(), |content| change(ServerContent { tick_hz: TICK_HZ, ..content })).server
 }

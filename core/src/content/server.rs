@@ -1208,7 +1208,7 @@ mod tests {
         let mut bashing = test_shared().actors().clone();
         let none_bashes = bashing.clone();
         bashing.kinds.get_mut("mork.test:hunter").expect("a test kind").bash =
-            Some(crate::content::BashContent { strength: 1, interval_s: 1.0 });
+            Some(crate::content::BashContent { strength: 1, interval_s: 1.0, windup_s: 1.0 });
 
         let without = server(30, 5000, &world(1, 1, 1, 1)).expect("content with no bashing");
         assert_eq!(without.validate_bashing(&none_bashes), Ok(()));

@@ -3144,7 +3144,7 @@ mod tests {
                 state: ActorState { position, grounded: true, ..ActorState::default() },
                 wielded: 0,
                 chasing: false,
-                last_build: None,
+                last_deed: None,
             };
             // A header that tells no exact base of its own tells the actor's.
             let exact = if header.exact == ExactBody::default() { ExactBody::of(&wire.state) } else { header.exact };

@@ -5,6 +5,7 @@ use super::{
     MIN_DOOR_AGAIN_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent,
     SpacingContent, WANDER_ARRIVAL_M, WanderContent,
 };
+use crate::actors::table::MORK_MAX_WINDUP_SECONDS;
 use crate::content::{
     AssetsContent, Content, MAX_TOUGHNESS, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name,
     within,
@@ -204,6 +205,15 @@ impl BashContent {
         within("strength", self.strength, MAX_TOUGHNESS)?;
         if !(self.interval_s > 0.0 && self.interval_s <= MAX_BASH_INTERVAL_S) {
             return Err(format!("interval_s {} is outside (0, {MAX_BASH_INTERVAL_S}]", self.interval_s));
+        }
+        // A longer wind-up than the interval would hold the next swing back past it, and than the client's longest
+        // could not be shown.
+        let longest = self.interval_s.min(MORK_MAX_WINDUP_SECONDS);
+        if !(self.windup_s > 0.0 && self.windup_s <= longest) {
+            return Err(format!(
+                "windup_s {} is outside (0, {longest}], the interval_s and {MORK_MAX_WINDUP_SECONDS} s bounding it",
+                self.windup_s
+            ));
         }
         Ok(())
     }

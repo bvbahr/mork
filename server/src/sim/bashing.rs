@@ -6,15 +6,24 @@
 //! The blocks a tick's hits break become air only once its last mob has stepped, so that all of them step, look and
 //! hit on the same ground: a player's light is worked out once a tick, and a wall gone between two mobs' looks would
 //! leave the later one judging the light from before by the walls from after. A block due to break is not hit again.
+//!
+//! A hit ends a swing that is told from its start, so that the player it hunts can see it coming. The swing holds no
+//! hit: what the hit goes by is asked again when it lands, so that nothing done to the hunter or the wall meanwhile
+//! needs undoing.
+//! A swing that only the tick's cap on breaks holds back lands in the next tick: were it a miss, hunters that swing
+//! in step would stay in step, and the last of them would wait as long as those before it have walls to break.
+
+use std::num::NonZeroU64;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, ServerBashContent, ServerConfig, Toughness, ToughnessTable};
 use mork_core::movement::{duration_ticks, overlaps_solid};
+use mork_core::protocol::Deed;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::AIR;
 use mork_core::world::voxel::PLAYER_WORK;
 
-use crate::actors::ActorHandle;
+use crate::actors::{ActorHandle, Done};
 use crate::block::Shared;
 use crate::mobs::LAST_SEEN_ARRIVAL_M;
 use crate::residency::Residency;
@@ -111,10 +120,12 @@ fn way_to_hit(stepped: &Stepped<'_>, ground: &Residency) -> Option<MorkPosition>
 }
 
 impl Sim {
-    /// Deals the hit the hunter `handle` of `kind` is due after a step that left it in `state`, if any: one blocked and
-    /// due to hit again. How far the one tick moved it does not count, as the push of its pack moves a held hunter to
-    /// and fro. A hit on a block already due to break, or one that would break a block more than a tick may, is not
-    /// dealt, and not remembered.
+    /// Goes on with the bashing of the hunter `handle` of `kind` after a step on the tick `tick` that left it in
+    /// `state`. One blocked and with a block to hit begins a swing a wind-up before it may hit again. How far the one
+    /// tick moved it does not count, as the push of its pack moves a held hunter to and fro. On the tick a swing lands
+    /// all of that is asked again, and the hit is dealt on the block found then; a swing that finds none misses, and
+    /// leaves nothing behind. One whose hit the tick has no room to break a block for lands in the next tick instead,
+    /// and no swing begins while it waits.
     pub(super) fn bash(
         &mut self,
         shared: &Shared,
@@ -122,39 +133,72 @@ impl Sim {
         kind: u8,
         stepped: &Stepped<'_>,
         state: MobState,
+        tick: u64,
     ) {
         let Some(bash) = shared.options.hunt_table.bash(kind) else { return };
         if state != MobState::Blocked {
             return;
         }
         let ran = self.ran;
-        if self.mobs.get(handle).and_then(|mob| mob.hunt).is_none_or(|hunt| ran < hunt.hit_from) {
+        let tick_hz = shared.options.content.tick_hz;
+        let windup = duration_ticks(bash.windup_s, tick_hz);
+        let Some(hunt) = self.mobs.get(handle).and_then(|mob| mob.hunt) else { return };
+        let lands = hunt.swing_lands.is_some_and(|at| at.get() == ran);
+        // Swings so begun are at least an interval apart where they land, whether they hit or miss, and so are their
+        // hits: a swing that waits for room takes the next one with it.
+        let due_again = ran + windup >= hunt.hit_from;
+        if !lands && !due_again {
             return;
         }
         let Some(at) = self.bash_target(stepped, bash.strength) else { return };
-        let toughness = self.toughness_at(at);
-        let Some(bashing) = self.bashing.as_mut() else { return };
-        let breaks = toughness.is_some_and(|Toughness { threshold, durability }| {
-            bash.strength > threshold && bashing.damage.taken(at, ran).saturating_add(bash.strength) >= durability
-        });
-        if bashing.due.contains(&at) || (breaks && bashing.due.len() >= bashing.breaks_per_tick as usize) {
+        if lands && !self.hit(shared, handle, at, bash.strength) {
+            if let Some(hunt) = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()) {
+                hunt.swing_lands = NonZeroU64::new(ran + 1);
+                hunt.hit_from += 1;
+            }
             return;
         }
+        // No swing at a block that is about to be air.
+        if due_again && self.bashing.as_ref().is_some_and(|bashing| !bashing.due.contains(&at)) {
+            if let Some(hunt) = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()) {
+                hunt.swing_lands = NonZeroU64::new(ran + windup);
+                hunt.hit_from = ran + windup + duration_ticks(bash.interval_s, tick_hz);
+            }
+            if let Some(actor) = self.actors.get_mut(handle) {
+                actor.last_deed = Some(Done { deed: Deed::Bash, tick });
+            }
+        }
+    }
+
+    /// Deals a hit of `strength` by the hunter `handle` on the block at `at`, unless that block is already due to
+    /// break. `false` when the hit is not dealt only because it would break one block more than a tick may.
+    fn hit(&mut self, shared: &Shared, handle: ActorHandle, at: VoxelPos, strength: u32) -> bool {
+        let ran = self.ran;
+        let toughness = self.toughness_at(at);
+        let Some(bashing) = self.bashing.as_mut() else { return true };
+        if bashing.due.contains(&at) {
+            return true;
+        }
+        let breaks = toughness.is_some_and(|Toughness { threshold, durability }| {
+            strength > threshold && bashing.damage.taken(at, ran).saturating_add(strength) >= durability
+        });
+        if breaks && bashing.due.len() >= bashing.breaks_per_tick as usize {
+            return false;
+        }
         let forgotten = bashing.damage.dropped();
-        let hit = bashing.damage.hit(at, bash.strength, toughness, ran);
+        let hit = bashing.damage.hit(at, strength, toughness, ran);
         shared.stats.bash_damage_forgotten(bashing.damage.dropped() - forgotten);
         if hit == Hit::Broken {
             bashing.due.push(at);
         }
         shared.stats.bash_hit();
         self.laps.bashes.hits += 1;
-        if let Some(hunt) = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()) {
-            hunt.hit_from = ran + duration_ticks(bash.interval_s, shared.options.content.tick_hz);
-            // Hits that get somewhere keep its target; the place it remembers stays.
-            if let Some(target) = hunt.target.as_mut().filter(|_| hit != Hit::Nothing) {
-                target.ticks_unseen = 0;
-            }
+        // Hits that get somewhere keep its target; the place it remembers stays.
+        let target = self.mobs.get_mut(handle).and_then(|mob| mob.hunt.as_mut()?.target.as_mut());
+        if let Some(target) = target.filter(|_| hit != Hit::Nothing) {
+            target.ticks_unseen = 0;
         }
+        true
     }
 
     /// Makes air of the blocks this tick's hits broke, once every mob has stepped.

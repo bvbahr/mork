@@ -38,11 +38,12 @@
 //! it from the next section that does not follow what it holds, or from a digest, whose hashes are
 //! whole, and asks for the chunk or the column again, and one that misses a part of a tick's actors
 //! has the actor's next word, which is the actor's whole state again, never a change of it, its
-//! last build among it: its kind and how many ticks ago it took effect, so that a lost part loses
-//! no build. An actor leaves the told set by a departure stamped with its own tick, or by expiry
-//! (`told`), never by silence in a part. Inputs are reliable and ordered as well:
-//! they are few and small, and one that arrived out of order or not at all would be a different
-//! walk. A message is a tag byte
+//! last deed among it, a build or a mob's swing at a block: which and how many ticks ago it took
+//! effect or began, so that a later word makes good a lost one, unless a later deed has replaced
+//! it. An actor leaves the told set by a departure stamped with its own tick, or by expiry
+//! (`told`), never by silence in a part. Inputs are reliable and ordered as well: they are few
+//! and small, and one that arrived out of order or not at all would be a different walk. A
+//! message is a tag byte
 //! and a body whose length the tag fixes, followed by trailing bytes whose length some bodies
 //! state and the tag bounds (`Tag::trailing_len`).
 //!
@@ -246,7 +247,7 @@ const ACTION_GRAB: u8 = 1;
 const ACTION_LET_GO: u8 = 2;
 
 /// One actor in an `Actors`: its id, kind and flags, its chunk, its offset and velocity in
-/// fixed point, its facing and its pitch, its last build's kind (with its chase bit) and age, and the item it wields.
+/// fixed point, its facing and its pitch, its last deed's kind (with its chase bit) and age, and the item it wields.
 pub const ACTOR_BYTES: usize = 2 + 1 + 1 + CHUNK_POS_BYTES + 3 * 2 + 3 * 2 + 2 + 2 + 1 + 2 + 1;
 
 /// The most actors one `Actors` (a tick's part 0) carries: what fits a datagram beside its header.
@@ -544,39 +545,49 @@ pub struct ActorWire {
     /// Its kind, a number among the actors content's.
     pub kind: u8,
     pub state: ActorState,
-    /// The last build it made, `None` until it has made one.
-    pub last_build: Option<LastBuild>,
+    /// The last thing it did that others see done, `None` until it has done one.
+    pub last_deed: Option<LastDeed>,
     /// Whether it is chasing a target, a mob's stance which a client cannot infer from the state; it rides in the
-    /// last build's kind byte (D-WVI7RZ4E2DOVIKAN).
+    /// last deed's kind byte (D-WVI7RZ4E2DOVIKAN).
     pub chasing: bool,
     /// The item it wields, a number among the items content's, 0 for an empty hand: state, told
     /// every frame, so that every client sees what each actor carries.
     pub wielded: u8,
 }
 
-/// An actor's last build as the wire tells it: state, not an event (D-X64KZJS6PXJEYSZI), so that a client that
-/// missed the snapshot of the tick it landed on learns of it from the next, as far into it as it is.
+/// What an actor did that others see it do.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub struct LastBuild {
-    pub kind: BuildKind,
-    /// Ticks since it took effect, 0 on its own tick; from `u16::MAX` on it stays there (`ticks`).
+pub enum Deed {
+    Build(BuildKind),
+    /// A mob's swing at a block that stops it, aged from its start: whether it hits is not known yet.
+    Bash,
+}
+
+/// An actor's last deed as the wire tells it: state, not an event (D-X64KZJS6PXJEYSZI), so that a client that
+/// missed the snapshot of the tick it took effect or began on learns of it from the next, as far into it as it is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct LastDeed {
+    pub deed: Deed,
+    /// Ticks since a build took effect or a swing began, 0 on its own tick; from `u16::MAX` on it stays there
+    /// (`ticks`).
     pub age: u16,
 }
 
-/// The longest a build's clip may play, in seconds, for its age to be told to its end at the fastest tick rate a
-/// server runs: a saturated age says only that the build is long past, so no clip that plays may outlast it. A doll
-/// whose action clip is longer is refused at load (`actors::doll`).
+/// The longest a deed's clip may play, in seconds, for its age to be told to its end at the fastest tick rate a
+/// server runs: a saturated age says only that the deed is long past, so no clip that plays may outlast it. A doll
+/// whose action clip is longer is refused at load (`actors::doll`), and a mob whose attack clip is
+/// (`actors::rigs`).
 #[allow(clippy::cast_precision_loss)] // small whole numbers
-pub const LONGEST_BUILD_CLIP_SECONDS: f64 = u16::MAX as f64 / MAX_TICK_HZ as f64;
+pub const LONGEST_DEED_CLIP_SECONDS: f64 = u16::MAX as f64 / MAX_TICK_HZ as f64;
 
-impl LastBuild {
-    /// A build of `kind` that took effect `ticks` ago, its age saturating.
-    pub fn aged(kind: BuildKind, ticks: u64) -> Self {
-        Self { kind, age: u16::try_from(ticks).unwrap_or(u16::MAX) }
+impl LastDeed {
+    /// `deed`, `ticks` old, its age saturating.
+    pub fn aged(deed: Deed, ticks: u64) -> Self {
+        Self { deed, age: u16::try_from(ticks).unwrap_or(u16::MAX) }
     }
 
-    /// Ticks since it took effect; `None` once its age has saturated, which says only that it is long past: past the
-    /// end of any clip a doll may play for it (`LONGEST_BUILD_CLIP_SECONDS`).
+    /// Its age in ticks; `None` once it has saturated, which says only that it is long past: past the end of any clip
+    /// that may play for it (`LONGEST_DEED_CLIP_SECONDS`).
     pub const fn ticks(self) -> Option<u16> {
         if self.age < u16::MAX { Some(self.age) } else { None }
     }
@@ -1062,18 +1073,19 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// An actor's last build, `None` within when it has none, and whether it is chasing; with no build, its age must
-    /// be zeroed, and a bit of the kind byte that is neither the chase's nor the build's is malformed.
-    fn last_build(&mut self) -> Option<(Option<LastBuild>, bool)> {
+    /// An actor's last deed, `None` within when it has none, and whether it is chasing; with no deed, its age must
+    /// be zeroed, and a bit of the kind byte that is neither the chase's nor the deed's is malformed.
+    fn last_deed(&mut self) -> Option<(Option<LastDeed>, bool)> {
         let (byte, age) = (self.u8()?, self.u16()?);
         let chasing = byte & CHASE_FLAG != 0;
-        let last_build = match byte & !CHASE_FLAG {
+        let deed = match byte & !CHASE_FLAG {
             NO_BUILD => (age == 0).then_some(None)?,
-            BREAK => Some(LastBuild { kind: BuildKind::Break, age }),
-            PLACE => Some(LastBuild { kind: BuildKind::Place, age }),
+            BREAK => Some(Deed::Build(BuildKind::Break)),
+            PLACE => Some(Deed::Build(BuildKind::Place)),
+            BASH => Some(Deed::Bash),
             _ => return None,
         };
-        Some((last_build, chasing))
+        Some((deed.map(|deed| LastDeed { deed, age }), chasing))
     }
 
     /// A held intent: what the bits that are not its keys and its steps left hold is zero, and the steps left are
@@ -1187,13 +1199,13 @@ impl<'a> Reader<'a> {
         for value in &mut velocity {
             *value = velocity_of_steps(self.i16()?);
         }
-        let (yaw, pitch, (last_build, chasing), wielded) = (self.u16()?, self.pitch()?, self.last_build()?, self.u8()?);
+        let (yaw, pitch, (last_deed, chasing), wielded) = (self.u16()?, self.pitch()?, self.last_deed()?, self.u8()?);
         let position = MorkPosition { chunk, offset };
         let grounded = flags & GROUNDED_FLAG != 0;
         let mode = MorkMovementMode::of(((flags & MODE_MASK) >> MODE_SHIFT).into())?;
         let incarnation = flags >> INCARNATION_SHIFT;
         let state = ActorState { position, velocity, grounded, yaw, pitch, mode, ..ActorState::default() };
-        Some(ActorWire { id, incarnation, kind, state, last_build, chasing, wielded })
+        Some(ActorWire { id, incarnation, kind, state, last_deed, chasing, wielded })
     }
 
     fn u32(&mut self) -> Option<u32> {
@@ -1322,19 +1334,28 @@ fn mode_byte(mode: MorkMovementMode) -> u8 {
 /// An input's build: what it does, its voxel, the block it places and the look it was aimed along.
 /// What a build does not name is carried zeroed, so that an input's length is the tag's.
 const BUILD_BYTES: usize = 1 + 3 * 4 + 2 + 3 * 2;
-/// What a build does, as an input's build and an actor's last build both code it.
+/// What a build does, as an input's build and an actor's last deed both code it.
 const NO_BUILD: u8 = 0;
 const BREAK: u8 = 1;
 const PLACE: u8 = 2;
-/// The top bit of an actor's last build kind byte: the actor is chasing (D-WVI7RZ4E2DOVIKAN). Its other five idle
+/// A swing at a block, which an actor's last deed alone may be: an input asks for builds only.
+const BASH: u8 = 3;
+/// The top bit of an actor's last deed kind byte: the actor is chasing (D-WVI7RZ4E2DOVIKAN). Its other five idle
 /// bits stay zero.
 const CHASE_FLAG: u8 = 1 << 7;
-const _: () = assert!(PLACE < CHASE_FLAG, "a build's tag leaves the chase bit idle");
+const _: () = assert!(BASH < CHASE_FLAG, "a deed's tag leaves the chase bit idle");
 
 const fn build_tag(kind: BuildKind) -> u8 {
     match kind {
         BuildKind::Break => BREAK,
         BuildKind::Place => PLACE,
+    }
+}
+
+const fn deed_tag(deed: Deed) -> u8 {
+    match deed {
+        Deed::Build(kind) => build_tag(kind),
+        Deed::Bash => BASH,
     }
 }
 
@@ -1492,7 +1513,7 @@ fn put_actor(out: &mut impl BufMut, actor: &ActorWire) {
     }
     out.put_u16_le(actor.state.yaw);
     out.put_i16_le(actor.state.pitch);
-    let (kind, age) = actor.last_build.map_or((NO_BUILD, 0), |last| (build_tag(last.kind), last.age));
+    let (kind, age) = actor.last_deed.map_or((NO_BUILD, 0), |last| (deed_tag(last.deed), last.age));
     out.put_u8(kind | if actor.chasing { CHASE_FLAG } else { 0 });
     out.put_u16_le(age);
     out.put_u8(actor.wielded);
@@ -2083,12 +2104,14 @@ mod tests {
         }
     };
 
-    /// An actor whose every number is one the wire holds exactly; its last build is none, a break or a placing, by id.
+    /// An actor whose every number is one the wire holds exactly; its last deed is none, a placing, a break or a
+    /// swing, by id.
     fn actor(id: u16) -> ActorWire {
-        let last_build = match id % 3 {
+        let last_deed = match id % 4 {
             0 => None,
-            1 => Some(LastBuild { kind: BuildKind::Place, age: u16::MAX }),
-            _ => Some(LastBuild { kind: BuildKind::Break, age: 0 }),
+            1 => Some(LastDeed { deed: Deed::Build(BuildKind::Place), age: u16::MAX }),
+            2 => Some(LastDeed { deed: Deed::Build(BuildKind::Break), age: 0 }),
+            _ => Some(LastDeed { deed: Deed::Bash, age: 3 }),
         };
         let position = MorkPosition { chunk: [-3, 7, i32::MAX], offset: [0.0, 3.5, 65535.0 / 8192.0] };
         ActorWire {
@@ -2104,7 +2127,7 @@ mod tests {
                 mode: MorkMovementMode::Fly,
                 ..ActorState::default()
             },
-            last_build,
+            last_deed,
             chasing: id % 2 == 1,
             wielded: u8::MAX,
         }
@@ -2195,7 +2218,11 @@ mod tests {
             },
             actors_of(actors_header(), vec![actor(1); MAX_ACTORS]),
             actors_of(ActorsHeader::default(), Vec::new()),
-            Message::Actors { header: actors_header(), actors: vec![actor(2); 3], departures: departures(u64::MAX) },
+            Message::Actors {
+                header: actors_header(),
+                actors: vec![actor(2), actor(3), actor(2)],
+                departures: departures(u64::MAX),
+            },
             Message::ActorsPart {
                 tick: u64::MAX,
                 part: Part { index: 15, last: 15 },
@@ -3076,11 +3103,11 @@ mod tests {
         }
     }
 
-    /// An actor's last build is none, a break or a placing, and none has no age: its three bytes, kind and age,
-    /// before the item it wields, named here by value. Every byte value 0..=255 is checked: only the three build
-    /// tags, with or without the top chase bit, decode, and a missing build accepts only age 0.
+    /// An actor's last deed is none, a break, a placing or a bash, and none has no age: its three bytes, kind and age,
+    /// before the item it wields, named here by value. Every byte value 0..=255 is checked: only the four deed
+    /// tags, with or without the top chase bit, decode, and a missing deed accepts only age 0.
     #[test]
-    fn an_actor_s_last_build_that_is_not_one_is_refused() {
+    fn an_actor_s_last_deed_that_is_not_one_is_refused() {
         let base = actors_of(ActorsHeader::default(), vec![actor(0)]).encode();
         let at = base.len() - 4;
         let check = |byte: u8, age: u16| {
@@ -3089,12 +3116,14 @@ mod tests {
             bytes[at..at + 3].copy_from_slice(&[byte, low, high]);
             let decoded = actors_in(&bytes).map(|(_, records)| {
                 let heard = records.actors().next().expect("one");
-                (heard.last_build, heard.chasing)
+                (heard.last_deed, heard.chasing)
             });
+            let told = |deed| Some((Some(LastDeed { deed, age }), byte & 0x80 != 0));
             let expected = match byte {
                 0x00 | 0x80 => (age == 0).then_some((None, byte & 0x80 != 0)),
-                0x01 | 0x81 => Some((Some(LastBuild { kind: BuildKind::Break, age }), byte & 0x80 != 0)),
-                0x02 | 0x82 => Some((Some(LastBuild { kind: BuildKind::Place, age }), byte & 0x80 != 0)),
+                0x01 | 0x81 => told(Deed::Build(BuildKind::Break)),
+                0x02 | 0x82 => told(Deed::Build(BuildKind::Place)),
+                0x03 | 0x83 => told(Deed::Bash),
                 _ => None,
             };
             assert_eq!(decoded, expected, "byte {byte:#04x} age {age}");
@@ -3103,33 +3132,37 @@ mod tests {
             check(byte, 0);
             check(byte, 1);
         }
-        for byte in [0x00, 0x01, 0x02, 0x80, 0x81, 0x82] {
+        for byte in [0x00, 0x01, 0x02, 0x03, 0x80, 0x81, 0x82, 0x83] {
             check(byte, 65_534);
             check(byte, u16::MAX);
         }
     }
 
-    /// The chase stance is the top bit of the last build's kind byte, beside any build or none, and the bit alone
-    /// tells it: the same record told chasing and not differs in that one byte and in the bit.
+    /// The chase stance is the top bit of the last deed's kind byte, beside any deed or none, and the bit alone
+    /// tells it: the same record told chasing and not differs in that one byte and in the bit. No deed, a swing
+    /// among them, makes the record any longer.
     #[test]
-    fn an_actor_s_chase_stance_rides_the_top_bit_of_its_last_build_s_kind_byte() {
-        for last_build in [
+    fn an_actor_s_chase_stance_rides_the_top_bit_of_its_last_deed_s_kind_byte() {
+        let mut length = None;
+        for last_deed in [
             None,
-            Some(LastBuild { kind: BuildKind::Break, age: 7 }),
-            Some(LastBuild::aged(BuildKind::Place, u64::MAX)),
+            Some(LastDeed { deed: Deed::Build(BuildKind::Break), age: 7 }),
+            Some(LastDeed::aged(Deed::Build(BuildKind::Place), u64::MAX)),
+            Some(LastDeed { deed: Deed::Bash, age: 13 }),
         ] {
             let told = |chasing| {
-                let one = ActorWire { last_build, chasing, ..actor(0) };
+                let one = ActorWire { last_deed, chasing, ..actor(0) };
                 actors_of(ActorsHeader::default(), vec![one]).encode()
             };
             let (calm, chasing) = (told(false), told(true));
+            assert_eq!(calm.len(), *length.get_or_insert(calm.len()), "{last_deed:?}: the record's length");
             let differing: Vec<usize> = (0..calm.len()).filter(|&at| calm[at] != chasing[at]).collect();
-            assert_eq!(differing, [calm.len() - 4], "{last_build:?}: one byte");
-            assert_eq!(chasing[calm.len() - 4], calm[calm.len() - 4] | 0x80, "{last_build:?}: the top bit");
+            assert_eq!(differing, [calm.len() - 4], "{last_deed:?}: one byte");
+            assert_eq!(chasing[calm.len() - 4], calm[calm.len() - 4] | 0x80, "{last_deed:?}: the top bit");
             for (bytes, expected) in [(&calm, false), (&chasing, true)] {
                 let (_, records) = actors_in(bytes).expect("decodes");
                 let heard = records.actors().next().expect("one");
-                assert_eq!((heard.last_build, heard.chasing), (last_build, expected), "{last_build:?}");
+                assert_eq!((heard.last_deed, heard.chasing), (last_deed, expected), "{last_deed:?}");
             }
         }
     }
@@ -3164,17 +3197,18 @@ mod tests {
     }
 
     #[test]
-    fn a_last_build_s_age_saturates() {
+    fn a_last_deed_s_age_saturates() {
+        let broke = Deed::Build(BuildKind::Break);
         for (ticks, age) in
             [(0, 0), (1, 1), (255, 255), (256, 256), (65_535, 65_535), (65_536, 65_535), (u64::MAX, 65_535)]
         {
-            assert_eq!(LastBuild::aged(BuildKind::Break, ticks), LastBuild { kind: BuildKind::Break, age }, "{ticks}");
+            assert_eq!(LastDeed::aged(broke, ticks), LastDeed { deed: broke, age }, "{ticks}");
         }
-        assert_eq!(LastBuild::aged(BuildKind::Place, 65_534).ticks(), Some(65_534), "told to the last tick before it");
-        assert_eq!(LastBuild::aged(BuildKind::Place, 65_535).ticks(), None, "a saturated age says only long past");
-        // At the fastest rate a server ticks, the last age told is within a tick of the longest clip a doll may play.
+        assert_eq!(LastDeed::aged(Deed::Bash, 65_534).ticks(), Some(65_534), "told to the last tick before it");
+        assert_eq!(LastDeed::aged(Deed::Bash, 65_535).ticks(), None, "a saturated age says only long past");
+        // At the fastest rate a server ticks, the last age told is within a tick of the longest clip a deed may play.
         let last_told = f64::from(u16::MAX - 1) / f64::from(MAX_TICK_HZ);
-        assert!(LONGEST_BUILD_CLIP_SECONDS - last_told <= 1.0 / f64::from(MAX_TICK_HZ) + 1e-12);
+        assert!(LONGEST_DEED_CLIP_SECONDS - last_told <= 1.0 / f64::from(MAX_TICK_HZ) + 1e-12);
     }
 
     #[test]
@@ -3200,6 +3234,9 @@ mod tests {
         let end = nowhere.len();
         nowhere[end - 6..].fill(0);
         assert_eq!(Message::decode(&nowhere), None, "a build that looks nowhere");
+        let mut swinging = input(breaking);
+        swinging[end - BUILD_BYTES] = BASH;
+        assert_eq!(Message::decode(&swinging), None, "an input asks for builds only");
     }
 
     #[test]
@@ -3394,7 +3431,7 @@ mod tests {
         heights[AREA - 1] = MAX_Y - 1;
         encode_heights(&heights, &mut bytes);
         let pinned = bytes.into_iter().fold(OFFSET_BASIS, fnv1a_step);
-        assert_eq!(pinned, 871_761_860_148_010_703, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
+        assert_eq!(pinned, 11_501_771_512_841_967_897, "the wire changed: re-pin, which moves PROTOCOL_DIGEST");
     }
 
     /// A message defined otherwise in the protocol's source is another digest, while how a

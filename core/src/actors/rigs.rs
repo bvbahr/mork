@@ -14,6 +14,7 @@ use super::lod::{self, Lods};
 use super::manifest::{KindFiles, MobFiles};
 use super::rig::{Body, Humanoid, LoadError, positive};
 use crate::content::{ActorLodLevel, ActorPoseRate, within};
+use crate::protocol::LONGEST_DEED_CLIP_SECONDS;
 
 /// The most bones a rig may have. A palette row holds as many transforms as the loaded rig with the
 /// most bones (`Rigs::max_bones`).
@@ -101,6 +102,13 @@ impl<'a> Kind<'a> {
         };
         if humanoid.attack.hit_at.is_none() {
             return Err(LoadError::Broken(format!("{name}: the attack states no hitAtSimSeconds")));
+        }
+        let attack_seconds = humanoid.attack.duration;
+        if attack_seconds > LONGEST_DEED_CLIP_SECONDS {
+            return Err(LoadError::Broken(format!(
+                "{name}: an attack of {attack_seconds} s, longer than the {LONGEST_DEED_CLIP_SECONDS} s a swing's age \
+                 is told for at the fastest tick rate"
+            )));
         }
         let stride_metres = positive(format_args!("{name}: the walk's strideMetres"), stride_metres)?;
         let cycles = positive(format_args!("{name}: the walk's cycles"), cycles)?;

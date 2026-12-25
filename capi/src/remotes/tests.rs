@@ -15,7 +15,7 @@ use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
 use mork_core::build::BuildKind;
 use mork_core::content::SharedContent;
 use mork_core::movement::{Collider, MAX_PITCH, MorkMovementMode, SKIN, pitch_radians};
-use mork_core::protocol::{ActorsHeader, Departure, LastBuild, Part, ToldFlags, actors_in, encode_actors};
+use mork_core::protocol::{ActorsHeader, Departure, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
 const OWN: u16 = 99;
@@ -45,11 +45,13 @@ fn eased_with(easing: MorkRemoteEasing, tick_hz: u32) -> Remotes<'static> {
 fn made(allowance: usize, easing: MorkRemoteEasing, tick_hz: u32) -> Remotes<'static> {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let habitus = shared.actors().habitus_table();
-    let bytes =
-        Arena::measure(|arena| Remotes::new(arena, SLOTS, allowance, Easing::new(easing), &habitus, tick_hz).map(drop))
-            .expect("the footprint measures");
+    let hunt = shared.actors().hunt_table();
+    let bytes = Arena::measure(|arena| {
+        Remotes::new(arena, SLOTS, allowance, Easing::new(easing), &habitus, &hunt, tick_hz).map(drop)
+    })
+    .expect("the footprint measures");
     let block = Box::leak(Box::new(OwnedBlock::new(bytes)));
-    Remotes::new(&block.arena(), SLOTS, allowance, Easing::new(easing), &habitus, tick_hz)
+    Remotes::new(&block.arena(), SLOTS, allowance, Easing::new(easing), &habitus, &hunt, tick_hz)
         .expect("the block is the footprint")
 }
 
@@ -174,13 +176,13 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
             incarnation: 0,
             kind,
             state: ActorState::default(),
-            last_build: None,
+            last_deed: None,
             chasing: false,
             wielded: 1,
         };
         let mut state = ActorState { position: CAMERA, ..ActorState::default() };
         let (breaking, placing) = (BuildKind::Break, BuildKind::Place);
-        let built = |kind, age| Some(LastBuild { kind, age });
+        let built = |kind, age| Some(LastDeed { deed: Deed::Build(kind), age });
         // A build lands at tick 1, a snapshot is lost, and one at tick 6 is told after its clip is over; a placing
         // lands at tick 7 under a pitch, and its saturated age at the end says it is long past.
         let stream = [
@@ -197,11 +199,11 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
         ];
         let (mut airborne, mut turned, mut pitched) = (false, false, false);
         let mut struck = Vec::new();
-        for (tick, (velocity, grounded, yaw, pitch, last_build)) in (0u64..).zip(stream) {
+        for (tick, (velocity, grounded, yaw, pitch, last_deed)) in (0u64..).zip(stream) {
             state = ActorState { velocity, grounded, yaw, pitch, ..state };
             // The hand changes now and then, an empty one among them.
             let wielded = u8::try_from(tick / 3).expect("a short stream");
-            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_build, chasing: false, wielded };
+            let remote = ActorWire { id: 1, incarnation: 0, kind, state, last_deed, chasing: false, wielded };
             let bytes = snapshot(tick, &[own, remote]);
             assert_eq!(receive(&mut left, rigs, a, &bytes), Some(own.state));
             assert_eq!(receive(&mut right, rigs, b, &bytes), Some(own.state));
@@ -230,13 +232,14 @@ fn separate_replicas_keep_the_same_presentation_through_a_snapshot_stream() {
                 assert_eq!(doll.pitch, f64::from(pitch_radians(pitch)), "the pitch heard at tick {tick}");
                 pitched |= doll.pitch != 0.0;
                 // Anchored to the age told, and played on by frame time.
-                let expected = last_build.and_then(|last| {
+                let expected = last_deed.and_then(|last| {
+                    let Deed::Build(built) = last.deed else { unreachable!("the stream builds only") };
                     let seconds = f64::from(last.ticks()?) / f64::from(TICK_HZ) + f64::from(frame) / 60.0;
                     let span = match &rigs.kinds[usize::from(kind)].figure {
-                        Figure::Doll(doll) => doll.clips.action(last.kind).span,
+                        Figure::Doll(doll) => doll.clips.action(built).span,
                         Figure::Mob { .. } => unreachable!("a doll"),
                     };
-                    (seconds < span).then_some(last.kind)
+                    (seconds < span).then_some(built)
                 });
                 assert_eq!(doll.action.map(|action| action.kind), expected, "the build played at tick {tick}");
                 if let Some(Action { kind, seconds, cut: None }) = doll.action {
@@ -276,7 +279,7 @@ fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_i
             incarnation: 0,
             kind,
             state,
-            last_build: Some(LastBuild { kind: BuildKind::Break, age: last_told }),
+            last_deed: Some(LastDeed { deed: Deed::Build(BuildKind::Break), age: last_told }),
             chasing: false,
             wielded: 0,
         };
@@ -300,7 +303,7 @@ fn a_strike_told_as_its_age_nears_its_limit_plays_on_through_lost_snapshots_to_i
         advance(&mut remotes, rigs, table, dt);
         assert_eq!(playing(table), None, "and over with its clip");
         // Told again, with the age it saturated at: long past, nothing plays.
-        actor.last_build = Some(LastBuild { kind: BuildKind::Break, age: u16::MAX });
+        actor.last_deed = Some(LastDeed { deed: Deed::Build(BuildKind::Break), age: u16::MAX });
         receive(&mut remotes, rigs, table, &snapshot(2, &[actor]));
         advance(&mut remotes, rigs, table, 0.0);
         assert_eq!(playing(table), None);
@@ -316,7 +319,7 @@ fn a_reused_actor_id_resets_motion_and_an_empty_snapshot_removes_it() {
             incarnation: 0,
             kind,
             state: ActorState { position: CAMERA, velocity: [2.0, 3.0, -4.0], ..ActorState::default() },
-            last_build: None,
+            last_deed: None,
             chasing: false,
             wielded: 2,
         };
@@ -355,7 +358,7 @@ fn the_server_s_actors_take_no_more_rows_than_the_allowance_and_a_freed_one_is_t
             incarnation: 0,
             kind,
             state: ActorState { position: CAMERA, ..ActorState::default() },
-            last_build: None,
+            last_deed: None,
             chasing: false,
             wielded: 0,
         };
@@ -384,7 +387,7 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
     with_tables(|rigs, table, other, kind| {
         let mut remotes = eased(TICK_HZ);
         let state = ActorState { position: CAMERA, velocity: [0.0, 0.0, 3.0], grounded: true, ..ActorState::default() };
-        let mut own = ActorWire { id: OWN, incarnation: 0, kind, state, last_build: None, chasing: false, wielded: 0 };
+        let mut own = ActorWire { id: OWN, incarnation: 0, kind, state, last_deed: None, chasing: false, wielded: 0 };
         assert_eq!(receive(&mut remotes, rigs, table, &snapshot(1, &[own])), Some(own.state));
         let handle = remotes.own().expect("the own actor has an entry");
         advance(&mut remotes, rigs, table, 0.05);
@@ -417,7 +420,7 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.0)), "at the first judgement");
         from_its_eyes(&mut remotes, table, 0.0625);
         // The server's echo on the own actor is never played, and a Landed outcome lets the strike play on.
-        own.last_build = Some(LastBuild { kind: BuildKind::Break, age: 2 });
+        own.last_deed = Some(LastDeed { deed: Deed::Build(BuildKind::Break), age: 2 });
         let applied =
             |tick, seq| ActorsHeader { tick, applied_seq: seq, applied_tick: tick, ..ActorsHeader::default() };
         receive(&mut remotes, rigs, table, &told(applied(4, 1), &[own]));
@@ -425,7 +428,7 @@ fn the_own_actor_is_drawn_stands_where_told_from_its_eyes_and_strikes_at_the_cli
         from_its_eyes(&mut remotes, table, 0.0625);
         assert_eq!(playing(table), Some(Action::playing(BuildKind::Break, 0.125)), "not started again");
         // Nor does a strike told of the own actor that this client did not start, say on rejoining.
-        own.last_build = Some(LastBuild { kind: BuildKind::Place, age: 0 });
+        own.last_deed = Some(LastDeed { deed: Deed::Build(BuildKind::Place), age: 0 });
         receive(&mut remotes, rigs, table, &snapshot(5, &[own]));
         from_its_eyes(&mut remotes, table, 0.05);
         assert_eq!(playing(table).map(|action| action.kind), Some(BuildKind::Break));
@@ -608,7 +611,7 @@ fn a_remote_that_teleports_is_drawn_where_told_at_once_and_one_that_walks_is_eas
                 incarnation: 1,
                 kind,
                 state: at(metres),
-                last_build: None,
+                last_deed: None,
                 chasing: false,
                 wielded: 0,
             };
@@ -657,7 +660,7 @@ fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
             ..ActorState::default()
         };
         let idle =
-            ActorWire { id: 7, incarnation: 1, kind, state: standing, last_build: None, chasing: false, wielded: 0 };
+            ActorWire { id: 7, incarnation: 1, kind, state: standing, last_deed: None, chasing: false, wielded: 0 };
         receive(&mut remotes, rigs, table, &snapshot(1, &[idle]));
         advance(&mut remotes, rigs, table, 1.0 / 60.0);
         let handle = entry(&remotes, 7).handle;
@@ -679,6 +682,82 @@ fn a_told_mob_kind_is_spawned_as_a_mob_figure_and_walks_while_moving() {
     });
 }
 
+/// The number of the base content's zombie, which bashes, and the wind-up it states.
+fn zombie() -> (u8, f32) {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the base zombie");
+    (kind, shared.actors().hunt_table().bash(kind).expect("it bashes").windup_s)
+}
+
+/// A word of the actor `id` of `kind`, standing at the camera, its last deed `deed` `age` ticks old.
+fn doing(id: u16, kind: u8, deed: Deed, age: u16) -> ActorWire {
+    let state = ActorState { position: CAMERA, grounded: true, ..ActorState::default() };
+    let last_deed = Some(LastDeed { deed, age });
+    ActorWire { id, incarnation: 1, kind, state, last_deed, chasing: false, wielded: 0 }
+}
+
+/// How long the attack the mob of `id` plays has run, and its wind-up; `None` where it plays none.
+fn attack(remotes: &Remotes, rigs: &Rigs<'_>, table: &Table<'_>, id: u16) -> Option<(f64, f64)> {
+    let input = table.input_of(rigs, entry(remotes, id).handle).expect("drawn");
+    let FigureInput::Mob(mob) = input.figure else { panic!("a mob: {input:?}") };
+    mob.attack_cooldown.zip(mob.attack_wait).map(|(cooldown, wait)| (cooldown - wait, mob.attack_windup_seconds))
+}
+
+#[test]
+fn a_mob_told_a_swing_plays_its_attack_from_the_age_told_and_once() {
+    with_tables(|rigs, table, _, _| {
+        let (kind, windup) = zombie();
+        let mut remotes = eased(TICK_HZ);
+        let word = |tick, age| snapshot(tick, &[doing(7, kind, Deed::Bash, age)]);
+        let played = |remotes: &Remotes, table: &Table<'_>| {
+            let (elapsed, told_windup) = attack(remotes, rigs, table, 7).expect("an attack");
+            assert_eq!(told_windup.to_bits(), f64::from(windup).to_bits(), "the wind-up its content states");
+            elapsed
+        };
+        // The table is given its times in f32.
+        let near = |elapsed: f64, want: f64| assert!((elapsed - want).abs() < 1e-6, "{elapsed} s in, not {want}");
+        receive(&mut remotes, rigs, table, &word(10, 4));
+        near(played(&remotes, table), 4.0 / f64::from(TICK_HZ));
+        let dt = 1.0 / 64.0;
+        advance(&mut remotes, rigs, table, dt);
+        let on = 4.0 / f64::from(TICK_HZ) + f64::from(dt);
+        near(played(&remotes, table), on);
+        // Words that tell the same swing again, their ages a tick and three on, leave it as it plays.
+        receive(&mut remotes, rigs, table, &word(11, 5));
+        near(played(&remotes, table), on);
+        receive(&mut remotes, rigs, table, &word(13, 7));
+        near(played(&remotes, table), on);
+        advance(&mut remotes, rigs, table, 2.0);
+        assert_eq!(attack(&remotes, rigs, table, 7), None, "over with its clip");
+        receive(&mut remotes, rigs, table, &word(14, 8));
+        assert_eq!(attack(&remotes, rigs, table, 7), None, "and not begun again by a word that tells it");
+        receive(&mut remotes, rigs, table, &word(30, 0));
+        near(played(&remotes, table), 0.0);
+        // A word two ticks old when it is heard is that much further in.
+        let silent = ToldActor { wire: doing(7, kind, Deed::Bash, 1), silent: 2 };
+        remotes.follow(rigs, table, &[silent], 62, OWN, None::<&Voxels>);
+        near(played(&remotes, table), 3.0 / f64::from(TICK_HZ));
+    });
+}
+
+#[test]
+fn a_swing_long_past_or_told_to_a_doll_and_a_build_told_to_a_mob_play_nothing() {
+    with_tables_of(3, |rigs, table, _, doll| {
+        let (kind, _) = zombie();
+        let mut remotes = eased(TICK_HZ);
+        let actors = [
+            doing(1, kind, Deed::Bash, u16::MAX),
+            doing(2, kind, Deed::Build(BuildKind::Break), 0),
+            doing(3, doll, Deed::Bash, 0),
+        ];
+        receive(&mut remotes, rigs, table, &snapshot(100_000, &actors));
+        assert_eq!(attack(&remotes, rigs, table, 1), None, "a saturated age");
+        assert_eq!(attack(&remotes, rigs, table, 2), None, "a build");
+        let input = table.input_of(rigs, entry(&remotes, 3).handle).expect("drawn");
+        assert!(matches!(input.figure, FigureInput::Doll(ref doll) if doll.action.is_none()), "{input:?}");
+    });
+}
+
 /// A told chase bit chooses the aggravated stance's clip at rest: its weight cross-fades to 1 while the mob is told
 /// chasing, shifting its composed palette off a calm replica driven in lockstep, and fades back to 0 and an equal
 /// palette once it is told not.
@@ -693,7 +772,7 @@ fn a_mob_told_chasing_takes_the_aggravated_stance_and_leaves_it_when_told_not() 
         let mut right = eased(TICK_HZ);
         let standing = ActorState { position: CAMERA, grounded: true, ..ActorState::default() };
         let actor =
-            |chasing| ActorWire { id: 7, incarnation: 1, kind, state: standing, last_build: None, chasing, wielded: 0 };
+            |chasing| ActorWire { id: 7, incarnation: 1, kind, state: standing, last_deed: None, chasing, wielded: 0 };
         let stance = |remotes: &Remotes, table: &Table<'_>| {
             let input = table.input_of(rigs, entry(remotes, 7).handle).expect("mob input");
             let FigureInput::Mob(mob) = input.figure else { panic!("a mob figure") };

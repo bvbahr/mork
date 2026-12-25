@@ -65,10 +65,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   where you are. Step out of its sight and it goes to where it last saw you, and gives up after the minute it
   remembers, unless it hears your steps, landings or building (each within its own radius of it, set in the content),
   which turn it toward where you made them. Shut the door with blocks and it breaks its way in: a zombie hits the
-  block that stops it until it gives, and hits that get somewhere keep it at it. How hard and how often a kind hits
-  is its `bash` (`content/packs/mork.bestiary.ts`), what a block stands up to is its `toughness` (`content/packs`),
-  and what a server holds for it is `world.bash` (`content/local/server.ts`). The zombie is the only one, and like
-  the horde it is placed only when the server makes a new world.
+  block that stops it until it gives, and hits that get somewhere keep it at it. It swings before it hits, though you
+  may see the swing of a zombie that is far off or after someone else only partway through, or not at all. How hard
+  and how often a kind hits and how long it winds up is its `bash` (`content/packs/mork.bestiary.ts`), what a block
+  stands up to is its `toughness` (`content/packs`), and what a server holds for it is `world.bash`
+  (`content/local/server.ts`). The zombie is the only one, and like the horde it is placed only when the server makes
+  a new world.
 - **The pack.** A server of the `demo-pack` set (`content/sets/demo-pack.content.ts`) is the doorway's ground and
   spawn with eight zombies in two rows of four, a voxel apart, south of the door. They aim to keep half a metre from
   one another as they go, and spread to surround you instead of arriving as one body. At a door one lane wide they

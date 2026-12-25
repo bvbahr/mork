@@ -65,7 +65,7 @@ pub struct KindContent {
     pub bash: Option<BashContent>,
 }
 
-/// A kind's bashing: what each of its hits takes off a block, and how often it can hit.
+/// A kind's bashing: what each of its hits takes off a block, how often it can hit and how long it winds up.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct BashContent {
@@ -74,6 +74,9 @@ pub struct BashContent {
     pub strength: u32,
     /// The least seconds between one actor's hits, in `(0, MAX_BASH_INTERVAL_S]` and at least one server tick.
     pub interval_s: f32,
+    /// The seconds from a swing's start, which its age is told from, to the hit it deals, in `(0, interval_s]` and
+    /// at most `MORK_MAX_WINDUP_SECONDS`: the time a player told of it at once has to see it coming.
+    pub windup_s: f32,
 }
 
 /// A kind's hearing: how far a hearer takes a noise, as a share of the noise's own radius.
@@ -304,9 +307,10 @@ impl Identified for ActorsContent {
                 into.f32(*pause_max_s);
                 into.f32(*radius_m);
             }
-            if let Some(BashContent { strength, interval_s }) = bash {
+            if let Some(BashContent { strength, interval_s, windup_s }) = bash {
                 into.u32(*strength);
                 into.f32(*interval_s);
+                into.f32(*windup_s);
             }
         }
     }

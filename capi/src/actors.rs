@@ -26,7 +26,7 @@ use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::BuildKind;
 use mork_core::content::{
     ActorLodLevel, ActorPoseRate, CacheNotes, ClientContent, ClientReferences, ContentCache, ContentOrigin,
-    CrowdFraming, Local, MorkHabitusTable, SharedContent, WieldedLights,
+    CrowdFraming, HuntTable, Local, MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
 use mork_core::movement::{ActorState, Ladders, Solids};
@@ -228,12 +228,13 @@ impl ContentFiles {
         let content = arena.place(MorkContent::of(&self.shared, &self.references, load))?;
         let day = arena.place(self.shared.time().day())?;
         let lights = arena.place(self.shared.items().wielded_lights())?;
+        let hunt = arena.place(self.shared.actors().hunt_table())?;
         let rigs = self
             .kinds
             .as_deref()
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
-        Ok(Held { content, day, lights, rigs, origin: self.origin, framing: self.framing })
+        Ok(Held { content, day, lights, hunt, rigs, origin: self.origin, framing: self.framing })
     }
 }
 
@@ -299,6 +300,8 @@ struct Held<'a> {
     content: &'a MorkContent,
     day: &'a Day,
     lights: &'a WieldedLights,
+    /// How each kind hunts, which the server's actors are drawn by.
+    hunt: &'a HuntTable,
     rigs: Option<Rigs<'a>>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
@@ -459,7 +462,8 @@ impl Actors {
         spec: &MorkSessionSpec,
         announcement: &MorkAnnouncement,
     ) -> Result<(usize, usize), MorkResult> {
-        let content = self.content().ok_or(MorkResult::BadState)?;
+        let held = self.content.as_ref().ok_or(MorkResult::BadState)?;
+        let content = held.content;
         if content.identity != announcement.content {
             return Err(MorkResult::OtherContent);
         }
@@ -470,8 +474,8 @@ impl Actors {
         let rigs = self.rigs().ok_or(MorkResult::BadState)?;
         let actors = Arena::measure(|arena| {
             Self::lay(arena, drawn, rigs, 1)?;
-            Remotes::new(arena, announcement.actors as usize, drawn.remotes as usize, self.easing, &content.habitus, 1)
-                .map(drop)
+            let (slots, allowance) = (announcement.actors as usize, drawn.remotes as usize);
+            Remotes::new(arena, slots, allowance, self.easing, &content.habitus, held.hunt, 1).map(drop)
         })
         .map_err(|_| MorkResult::BadArgument)?;
         Ok((world, world + actors))
@@ -539,6 +543,7 @@ impl Actors {
             drawn.remotes as usize,
             self.easing,
             &content.content.habitus,
+            content.hunt,
             tick_hz,
         )
         .expect("the block was checked to fit the remotes");
