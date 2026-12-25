@@ -715,7 +715,7 @@ fn untouched_ground_asks_no_level_and_makes_no_step_sweep() {
     }
 }
 
-/// A body of 0.8 m gets onto one block (both when rise exceeds 3/4 of height and when rise exceeds full height).
+/// A body of 0.8 m gets onto one block (rise exceeds 3/4 of height).
 #[test]
 fn a_body_of_0_8_m_gets_onto_one_block() {
     let short = MorkHabitus { height: 0.8, ..player() };
@@ -732,23 +732,6 @@ fn a_body_of_0_8_m_gets_onto_one_block() {
         "0.8 m body missed 0.725 m block: pos {:?}, refused {:?}",
         metres(&end),
         spy.refused
-    );
-
-    // Gentle slope rising from 0.10 m at x <= 4 to 0.50 m at x = 4..8 so [4, 0, z] is filled and [4, 1, z] is level 1
-    // (top 1.0 m): at x = 1.2 m, ground is 0.10 m, so rise = 0.90 m > full height 0.80 m.
-    let mut taller_rise =
-        ground_of([-1; 3], [3; 3], |[x, y, _]| if x <= 4.0 { 0.20 - y } else { 0.20 + 0.90 * (x - 4.0) - y });
-    fill_marks(&mut taller_rise, [4, 1, 2], [20, 2, 6], Some(Mark::Whole));
-    assert_eq!(store_natural(&taller_rise, [4, 0, 4]), (true, None), "[4, 0, 4] is filled by the slope");
-    assert_eq!(own_level(&taller_rise, [4, 1, 4]), 1);
-    let start2 = lie(&taller_rise, &short, [1.2, 2.0, 2.0]);
-    assert!(1.0 - metres(&start2)[1] > 0.85, "rise must exceed body height 0.8 m: {}", 1.0 - metres(&start2)[1]);
-    let mut w2 = World::new(&taller_rise, short, 30);
-    let (end2, spy2) = walk_checked(&mut w2, &taller_rise, start2, ahead(16_384), 40);
-    assert!(
-        !spy2.stepped.is_empty() && metres(&end2)[1] > 0.99,
-        "0.8 m body missed 0.90 m single block (rise > body height): {:?}",
-        metres(&end2)
     );
 }
 
@@ -1003,6 +986,70 @@ fn low_roofs_dug_tunnels_and_the_overhang() {
     let (e19, spy19) = walk_checked(&mut w19, &rim, s19, ahead(16_384), 40);
     assert!(metres(&e19)[1] < 0.1, "1.9 m body squeezed under 2.5 m roof: {:?}", metres(&e19));
     assert!(spy19.refused.contains(&Refused::Roof));
+
+    // 1b) Asymmetric lintel ONLY ahead: 1 m body with 0.5 m step height on ground at 1.8125 m (falling at slope 0.375
+    // beyond the riser on cell border x = 4), stepping onto a level-1 cube topping at 2.0 m (rise 0.1875 m, landing
+    // head at 3.0 m). A lintel at 3.0 m ahead alone fits exactly; 1 cm lower (2.99 m) refuses by roof.
+    let one_metre = MorkHabitus { height: 1.0, eye_height: 0.8, step_height: 0.5, ..player() };
+    assert!(one_metre.validate().is_ok());
+    assert!(one_metre.validate_against_tick(30).is_ok());
+    assert!(walks_on_facets("one_metre", &one_metre, 30, LIMIT).is_ok());
+    let floor_depth = |[x, y, _]: [f64; 3]| {
+        if x <= 4.0 { 3.625 - y } else { 3.625 - 0.375 * (x - 4.0) - y }
+    };
+    let mut fit_lintel = ground_of([-1, 0, -1], [3, 2, 2], floor_depth);
+    fill_marks(&mut fit_lintel, [4, 3, 2], [6, 4, 6], Some(Mark::Whole)); // level-1 cube top at 2.0 m
+    fill_marks(&mut fit_lintel, [4, 6, 2], [6, 7, 6], Some(Mark::Whole)); // lintel at 3.0 m, ahead only
+    assert_eq!(store_natural(&fit_lintel, [4, 2, 4]), (true, None));
+    assert_eq!(store_natural(&fit_lintel, [4, 3, 4]), (false, Some(Mark::Whole)));
+    assert_eq!(own_level(&fit_lintel, [4, 3, 4]), 1);
+    let start_fit = lie(&fit_lintel, &one_metre, [1.4, 2.5, 2.0]);
+    assert!((metres(&start_fit)[1] - 1.8125).abs() < 1e-4, "floor height: {:?}", metres(&start_fit));
+    let mut wf = World::new(&fit_lintel, one_metre, 30);
+    let (mut s_fit, mut stood_fit, mut stepped_fit) = (start_fit, false, false);
+    for _ in 0..30 {
+        let (next, spy) = walk_checked(&mut wf, &fit_lintel, s_fit, ahead(16_384), 1);
+        stepped_fit |= spy.stepped.iter().any(|&(_, _, here, there)| here == 0 && there == 1);
+        s_fit = next;
+        if stands_on(&fit_lintel, &one_metre, &s_fit, [4, 3, 4]) {
+            stood_fit = true;
+            break;
+        }
+    }
+    assert!(stood_fit && stepped_fit, "1 m body refused exact-fit lintel ahead: pos {:?}", metres(&s_fit));
+
+    // Same geometry with a flat natural ceiling ~1 cm lower (2.9897 m = 5.9794 voxels) in cell y = 4..8 for x >= 4,
+    // dug open on x < 4 so the lintel still starts only ahead of the riser.
+    let mut low_lintel = ground_of([-1, 0, -1], [3, 2, 2], |[x, y, z]| {
+        if y <= 4.0 { floor_depth([x, y, z]) } else { 98.0 / 256.0 }
+    });
+    fill_marks(&mut low_lintel, [-16, 4, -16], [4, 8, 16], Some(Mark::Nothing)); // clear above x < 4
+    fill_marks(&mut low_lintel, [4, 3, 2], [6, 4, 6], Some(Mark::Whole));
+    assert_eq!(own_level(&low_lintel, [4, 3, 4]), 1);
+    let start_low = lie(&low_lintel, &one_metre, [1.4, 2.5, 2.0]);
+    assert!((metres(&start_low)[1] - 1.8125).abs() < 1e-4);
+    // Confirm the ceiling lies ~1 cm below 3.0 m over the cube and is open over the start.
+    {
+        let mut cells = Cells::new(LIMIT);
+        let probe_over = Aabb {
+            low: [4 * VOXEL + 100, 4 * VOXEL, 4 * VOXEL],
+            high: [4 * VOXEL + VOXEL / 2, 4 * VOXEL + METRE - 20_000, 4 * VOXEL + VOXEL / 2],
+        };
+        let mut bounds = probe_over;
+        bounds.high[1] += METRE;
+        cells.gather(&low_lintel, ChunkPos::new(0, 0, 0), &bounds).expect("ceiling cells");
+        let up = cells.sweep(&probe_over, Axis::Y, METRE);
+        let roof_m = (probe_over.high[1] + up.moved) as f32 / METRE as f32;
+        assert!((roof_m - 2.9897).abs() < 0.002, "expected lintel at ~2.99 m, got {roof_m:.4} m");
+    }
+    let mut wl_low = World::new(&low_lintel, one_metre, 30);
+    let (end_low, spy_low) = walk_checked(&mut wl_low, &low_lintel, start_low, ahead(16_384), 30);
+    assert!(
+        !stands_on(&low_lintel, &one_metre, &end_low, [4, 3, 4]) && spy_low.refused.contains(&Refused::Roof),
+        "1 m body did not refuse 1 cm lower lintel: pos {:?}, refused {:?}",
+        metres(&end_low),
+        spy_low.refused
+    );
 
     // 2) Dug tunnel 2 m high: level passes; stepped up by 1 voxel refuses 1.8 m (room on lower side is 1.5 m).
     let mut level_tunnel = under(|_, _| 12.0);

@@ -886,9 +886,10 @@ impl<'a, W: Watch> Walker<'a, W> {
         let most = if step < VOXEL { step } else { 2 * VOXEL - 1 };
         let (start, stood) = (self.at(), self.on);
         let from = start.body;
-        let stride = left.clamp(-PART, PART);
-        let mut near = from;
         let a = axis as usize;
+        let width = from.high[a] - from.low[a];
+        let stride = left.clamp(-PART.min(width), PART.min(width));
+        let mut near = from;
         near.low[a] += stride.min(0);
         near.high[a] += stride.max(0);
         near.low[1] = from.low[1] - VOXEL;
@@ -903,17 +904,21 @@ impl<'a, W: Watch> Walker<'a, W> {
             walker.watch.refused(why);
             None
         };
+        // Content holds `step_height <= height / 2`, so every kind that counts blocks is at least 1 m tall and one
+        // that does not lifts at most half its height: raising the feet alone up to one unit under the head always
+        // leaves a clear upper slice inside `from`, so no preliminary whole-body lift is needed.
         let tall = from.high[1] - from.low[1];
-        let feet = most.min(tall * 3 / 4);
-        let whole = self.go(Axis::Y, most - feet).moved;
-        let raised = feet + whole;
-        self.body.low[1] += feet;
+        let raise = most.min(tall - 1);
+        if raise <= 0 {
+            return None;
+        }
+        self.body.low[1] += raise;
         self.rests = false;
         let along = self.go(axis, stride).moved;
         if along == 0 {
-            return no(self, if whole < most - feet { Refused::Roof } else { Refused::High });
+            return no(self, Refused::High);
         }
-        let down = self.go(Axis::Y, -raised);
+        let down = self.go(Axis::Y, -raise);
         if self.cells.replay_exhausted() {
             return no(self, Refused::High);
         }
@@ -946,11 +951,9 @@ impl<'a, W: Watch> Walker<'a, W> {
         if !by_count && !by_height {
             return no(self, Refused::Count(here, there, rise));
         }
-        // Check room above `from.high[1] + whole` on both sides of the riser and over it: what lies below that
-        // was already swept clear at `from` by `whole` and at `over` by `down`, avoiding false hits on the riser
-        // itself when a short body rises past its own height.
-        let need = rise - whole;
-        if need > 0 && self.headroom(from.moved(Axis::Y, whole), axis, (0, along), need).moved < need {
+        // Check room over the head on both sides of the riser and across it for the actual rise; the volume below
+        // `from.high[1]` was already swept clear at `from` and across the riser by `along` and `down`.
+        if self.headroom(from, axis, (0, along), rise).moved < rise {
             return no(self, Refused::Roof);
         }
         // What bears the body after a step is asked at its full box, not read off the single face the feet met.
