@@ -418,6 +418,36 @@ fn at(x: i64, z: i64) {
     }
 }
 
+/// The ground's height at a place in voxels, in metres.
+fn height(x: f64, z: f64) -> f64 {
+    let [x, z] = [x.round() as i64, z.round() as i64];
+    built([x, z].map(|c| c.div_euclid(SQUARE))).foot(map(), seed(), x, z).ground as f64 / 512.0
+}
+
+/// The lab's `shot` lines for `file`'s lines of `name x z heading [aim] [up]`: from eye height at a place in voxels,
+/// along the heading in degrees, at the ground `aim` metres ahead plus eye height (20 where none is given), the eye
+/// `up` metres higher (0).
+fn shots(file: &str, folder: &str) {
+    for line in std::fs::read_to_string(file).expect("the list is read").lines() {
+        let words: Vec<&str> = line.split_whitespace().collect();
+        let Some((name, numbers)) = words.split_first() else { continue };
+        let numbers: Vec<f64> = numbers.iter().map(|n| n.parse().expect("a number")).collect();
+        let (x, z, heading) = (numbers[0], numbers[1], numbers[2].to_radians());
+        let aim = numbers.get(3).copied().unwrap_or(20.0);
+        let up = numbers.get(4).copied().unwrap_or(0.0);
+        let ahead = [x + 2.0 * aim * heading.sin(), z + 2.0 * aim * heading.cos()];
+        println!(
+            "shot {folder}/{name}.png {:.2} {:.2} {:.2} {:.2} {:.2} {:.2}",
+            x / 2.0,
+            height(x, z) + 1.6 + up,
+            z / 2.0,
+            ahead[0] / 2.0,
+            height(ahead[0], ahead[1]) + 1.6,
+            ahead[1] / 2.0
+        );
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [content, what, rest @ ..] = args.as_slice() else { panic!("look_plants <content> check|woods|at ..") };
@@ -426,6 +456,7 @@ fn main() {
     match what.as_str() {
         "check" => check(),
         "woods" => woods(),
+        "shots" => shots(&rest[0], &rest[1]),
         // The counts over more ground: the design's seeds, and each definition of "under wood" by `UNDER`.
         "dense" => {
             for under in [0, 128, 256] {

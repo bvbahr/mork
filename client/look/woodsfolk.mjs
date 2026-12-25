@@ -1,0 +1,14 @@
+// Two people on the wooded slope of the trial of task/woods-and-rocks (never merged), to see what hides them:
+//
+//   node client/look/figures.mjs <UAL1_Standard.glb> client/look/scenes/woodsfolk.bin --stage woodsfolk
+//
+// They stand on the drawn ground 15 and 40 m ahead of the spot `slope` of woods-spots.txt, on the line it looks along.
+import { pose, stance } from './modelling.mjs';
+import { survivorFacet } from './people.mjs';
+import { poses } from './modelling.mjs';
+
+export function woodsfolk() {
+  const at = stance(pose('Idle_Loop', 0.4));
+  const person = survivorFacet([poses[at]], { torch: false });
+  return { models: { person }, show: [[person, at, 1920, -4529, 180, 0], [person, at, 1920, -4504, 180, 0]] };
+}

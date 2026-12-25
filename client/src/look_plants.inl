@@ -36,6 +36,8 @@ static struct {
     PlantAt *kept, *sorted;
     uint8_t *of;
     float radius;
+    /* The eye, in voxels of the world. */
+    double eye[2];
     int total, triangles, draws, most_triangles;
 } plants = { .radius = 184 };
 
@@ -129,7 +131,7 @@ static bool plants_pipeline(bool facets)
 
 static bool plants_load(const char *path)
 {
-    if (path == nullptr) {
+    if (path == nullptr || *path == '\0') {
         return true;
     }
     FILE *file = fopen(path, "rb");
@@ -201,6 +203,10 @@ static void plants_take(const Camera *camera)
     int reach = (int)ceilf(plants.radius / edge) + 1;
     int count = 0;
     int of_each[PLANT_KINDS * PLANT_FORMS] = {};
+    for (int k = 0; k < 2; k++) {
+        int i = k * 2;
+        plants.eye[k] = 2 * ((double)camera->eye.chunk[i] * edge + (double)camera->eye.offset[i]);
+    }
     for (int dz = -reach; dz <= reach; dz++) {
         for (int dx = -reach; dx <= reach; dx++) {
             float nearest = hypotf(fmaxf((float)abs(dx) - 1, 0), fmaxf((float)abs(dz) - 1, 0)) * edge;
@@ -347,24 +353,31 @@ static void plants_feet(void)
         }
     }
     static float gaps[PLANT_SIDE * PLANT_SIDE * 4];
-    int found = 0, over = 0, under = 0;
-    float highest = 0, lowest = 0;
-    for (int slot = 0; slot < PLANT_SIDE * PLANT_SIDE; slot++) {
-        for (uint32_t i = 0; plants.columns[slot].filled && i < plants.columns[slot].count; i++) {
-            if (drawn[slot * 4 + (int)i] <= NO_FLOOR) {
-                continue;
+    /* Near the eye the ground is drawn whole; farther out it is drawn coarse, which the design lets lie off a foot. */
+    static const struct { const char *name; double within; } BANDS[] = { { "within 48 m", 96 }, { "all", 1e9 } };
+    for (size_t band = 0; band < sizeof BANDS / sizeof *BANDS; band++) {
+        int found = 0, over = 0, under = 0;
+        float highest = 0, lowest = 0;
+        for (int slot = 0; slot < PLANT_SIDE * PLANT_SIDE; slot++) {
+            for (uint32_t i = 0; plants.columns[slot].filled && i < plants.columns[slot].count; i++) {
+                const MorkLookPlant *plant = &plants.columns[slot].plants[i];
+                if (drawn[slot * 4 + (int)i] <= NO_FLOOR
+                    || hypot(plant->x - plants.eye[0], plant->z - plants.eye[1]) > BANDS[band].within) {
+                    continue;
+                }
+                float gap = ((float)plant->y - drawn[slot * 4 + (int)i]) / 2;
+                gaps[found++] = fabsf(gap);
+                highest = fmaxf(highest, gap);
+                lowest = fminf(lowest, gap);
+                over += gap > 0.15f;
+                under += gap < -0.5f;
             }
-            float gap = ((float)plants.columns[slot].plants[i].y - drawn[slot * 4 + (int)i]) / 2;
-            gaps[found++] = fabsf(gap);
-            highest = fmaxf(highest, gap);
-            lowest = fminf(lowest, gap);
-            over += gap > 0.15f;
-            under += gap < -0.5f;
         }
+        qsort(gaps, (size_t)found, sizeof *gaps, plants_by_size);
+        printf("look: feet of %d plants %s against the drawn ground: median %.3f m off, highest %.3f m over "
+               "(%d over 0.15), lowest %.3f m under (%d under 0.5)\n",
+               found, BANDS[band].name, found > 0 ? (double)gaps[found / 2] : 0.0, (double)highest, over,
+               (double)-lowest, under);
     }
-    qsort(gaps, (size_t)found, sizeof *gaps, plants_by_size);
-    printf("look: feet of %d plants against the drawn ground: median %.3f m off, highest %.3f m over (%d over 0.15), "
-           "lowest %.3f m under (%d under 0.5)\n",
-           found, found > 0 ? (double)gaps[found / 2] : 0.0, (double)highest, over, (double)-lowest, under);
     fflush(stdout);
 }

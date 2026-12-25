@@ -67,6 +67,7 @@ case "$what" in
         [ -n "$line" ] || { echo "play: no spot $where; see play.sh $what list" >&2 && exit 2; }
         IFS=$'\t' read -r _ x z heading sees <<< "$line"
         echo "$where: $sees"
+        [ "$what" != woods ] || echo "WASD walk, mouse looks, Escape frees the mouse; F12, then F flies. play.sh woods list names other spots."
         ;;
 esac
 # Asked of mise each time: a shell that came from another checkout may hold that one's.
