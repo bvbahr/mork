@@ -17,7 +17,7 @@ use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
 use super::*;
 use crate::block::{test_block, test_shared};
 
-const ROOM: Room = Room { chunks: 2, characters: 2, slots: 3, mobs: 2, herds: HerdRoom::NONE };
+const ROOM: Room = Room { chunks: 2, characters: 2, slots: 3, mobs: 2, herds: HerdRoom::NONE, tick_hz: 30 };
 const OLD: Cut = Cut { game_ms: 123, stopped_at: None };
 const NEW: Cut = Cut { game_ms: 456, stopped_at: Some(0) };
 const PLACES: [VoxelPos; 2] = [VoxelPos::new(33, 100, -1), VoxelPos::new(-7, 100, 0)];
@@ -131,8 +131,8 @@ fn a_save_with_no_such_mode_is_refused() {
     let folder = dir.path();
     save_marked(folder, [RampMode::On(15), RampMode::Off]);
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    // The first chunk's words follow the header of 77 bytes and the chunk's position and version.
-    let at = 77 + 16 + 2 * PLACES[0].index();
+    // The first chunk's words follow the header of 81 bytes and the chunk's position and version.
+    let at = 81 + 16 + 2 * PLACES[0].index();
     let word = Voxel::new(test_block("stone"), RampMode::On(15)).expect("it fits").bits();
     assert_eq!(bytes[at..at + 2], word.to_le_bytes(), "the marked voxel");
     // The mode after the last there is.
@@ -423,7 +423,7 @@ fn the_complete_image_is_pinned_to_its_format() {
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
-    assert_eq!((format, body.len(), hash), (4, 8820, 0x1de8_4fcc_e923_6f4c));
+    assert_eq!((format, body.len(), hash), (4, 8824, 0x26cb_ec07_f983_1232));
     assert_eq!(trailer, hash.to_le_bytes());
 }
 
@@ -583,7 +583,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     let path = folder.join("world.save");
     let shared = test_shared();
     let slots = shared.items().spawn_kit().slots();
-    let room = Room { chunks: 2, characters: 2, slots, mobs: 2, herds: HerdRoom::NONE };
+    let room = Room { chunks: 2, characters: 2, slots, mobs: 2, herds: HerdRoom::NONE, tick_hz: 30 };
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("the test set's hunter");
     let stone = test_block("stone");
     let structural = MorkContentIdentity::of(shared).structural;
@@ -685,7 +685,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     }
 
     // Truncations inside header, chunk section, character section, mob section and trailer.
-    let header_len = stopped_flag_at + 9 + 20; // flag + stamp + 4 section counts + next_herd_id
+    let header_len = stopped_flag_at + 9 + 24; // flag + stamp + 4 section counts + next_herd_id + tick_hz
     let chunk_bytes = 16 + size_of::<mork_core::world::chunk::Blocks>();
     let char_bytes = 32 + 24 + 2 + 8 + 168 * 2 + slots + 1;
     let mob_bytes = 1 + 24 + 12 + 1 + 2 + 2 + 4 + 4;
@@ -909,8 +909,14 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
 
     let shared = herding_test_shared();
     let slots = shared.items().spawn_kit().slots();
-    let room =
-        Room { chunks: 2, characters: 2, slots, mobs: 4, herds: HerdRoom { herds: 2, members: 20, per_herd: 12 } };
+    let room = Room {
+        chunks: 2,
+        characters: 2,
+        slots,
+        mobs: 4,
+        herds: HerdRoom { herds: 2, members: 20, per_herd: 12 },
+        tick_hz: 30,
+    };
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
     let steerer = shared.actors().kind_number("mork.test:steerer").expect("steerer");
     let crawler = shared.actors().kind_number("mork.test:crawler").expect("crawler without herd");
@@ -1025,11 +1031,16 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
         refuse(&encode(&img), room, "has no herd entry");
     }
 
-    // Broken: duplicate herd id.
+    // Broken: duplicate herd id, and herd ids out of ascending order.
     {
         let mut img = valid_image();
         img.herds.rows[1].id = id1;
         refuse(&encode(&img), room, "duplicate herd id 3");
+    }
+    {
+        let mut img = valid_image();
+        img.herds.rows.swap(0, 1);
+        refuse(&encode(&img), room, "herd id 3 is out of order after 8");
     }
     // Broken: herd id == next_id and herd id > next_id.
     for next in [8_u32, 7_u32] {
@@ -1043,6 +1054,13 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
         bytes[73..77].copy_from_slice(&0_u32.to_le_bytes());
         resign(&mut bytes);
         refuse(&bytes, room, "invalid next herd id: 0");
+    }
+    // Broken: saved tick_hz == 0 or > MAX_TICK_HZ in header (offset 77..81).
+    for bad_hz in [0_u32, mork_core::content::MAX_TICK_HZ + 1] {
+        let mut bytes = baseline.clone();
+        bytes[77..81].copy_from_slice(&bad_hz.to_le_bytes());
+        resign(&mut bytes);
+        refuse(&bytes, room, &format!("invalid saved tick_hz {bad_hz}"));
     }
     // Broken: herd id == 0 in herd record.
     {
@@ -1095,4 +1113,91 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
         img.herds.rows[0].quiet_ticks = MAX_HERD_QUIET_TICKS + 1;
         refuse(&encode(&img), room, "herd quiet_ticks is out of bounds");
     }
+}
+
+#[test]
+fn herd_durations_scale_across_tick_rates_stay_exact_at_same_rate_and_clamp_at_bounds() {
+    use crate::block::herding_test_shared;
+    use crate::sim::herds::{Herd, HerdId, HerdPos, MAX_HERD_QUIET_TICKS, MAX_HERD_REST_TICKS, SearchProgress};
+    use std::num::NonZeroU32;
+
+    let shared = herding_test_shared();
+    let slots = shared.items().spawn_kit().slots();
+    let room_at = |tick_hz: u32| Room {
+        chunks: 2,
+        characters: 2,
+        slots,
+        mobs: 2,
+        herds: HerdRoom { herds: 4, members: 32, per_herd: 16 },
+        tick_hz,
+    };
+    let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
+    let make_herd = |id: u32, rest_ticks: u32, wait_ticks: u32, quiet_ticks: u32| Herd {
+        place: HerdPos::from_metres(10, 20),
+        home: HerdPos::from_metres(10, 20),
+        goal: HerdPos::from_metres(10, 20),
+        id: HerdId::new(NonZeroU32::new(id).expect("non-zero")),
+        trips: 1,
+        rest_ticks,
+        wait_ticks,
+        search: SearchProgress { spot: 3, turn: 1 },
+        quiet_ticks,
+        folded: 5,
+        kind: hunter,
+    };
+
+    // Save at 30 Hz: herd 1 holds 10 s (300 ticks) on all three timers; herd 2 tests rounding.
+    let dir = Scratch::new("world-herds-rate");
+    let (mut file, mut store) = WorldFile::open(dir.path(), shared, room_at(30), seeds).expect("create");
+    let h1 = make_herd(1, 300, 300, 300);
+    let h2 = make_herd(2, 1, 2, 4);
+    file.image.herds.next_id = NonZeroU32::new(3).expect("non-zero");
+    file.image.herds.rows.extend_from_slice(&[h1, h2]);
+    file.capture(&mut store, Cut::default());
+    file.publish().expect("save 30 Hz");
+    drop((file, store));
+
+    // Same rate (30 Hz): durations come back identically.
+    let (same, _) = WorldFile::open(dir.path(), shared, room_at(30), existing).expect("reopen 30 Hz");
+    assert_eq!(same.image.herds.rows, [h1, h2]);
+    drop(same);
+
+    let ticks = |h: &Herd| (h.rest_ticks, h.wait_ticks, h.quiet_ticks);
+
+    // Faster rate (60 Hz): 10 s becomes 600 ticks; saving again writes 60 Hz so reopening at 30 Hz returns 300.
+    let (fast, _) = WorldFile::open(dir.path(), shared, room_at(60), existing).expect("reopen 60 Hz");
+    assert_eq!(ticks(&fast.image.herds.rows[0]), (600, 600, 600));
+    assert_eq!(ticks(&fast.image.herds.rows[1]), (2, 4, 8));
+    let dir_fast = Scratch::new("world-herds-rate-resave");
+    fs::copy(dir.path().join(COMMITTED), dir_fast.path().join(COMMITTED)).expect("copy");
+    drop(fast);
+    let (mut resaved, _) = WorldFile::open(dir_fast.path(), shared, room_at(60), existing).expect("open 60 Hz");
+    resaved.publish().expect("republish at 60 Hz");
+    drop(resaved);
+    let (back, _) = WorldFile::open(dir_fast.path(), shared, room_at(30), existing).expect("reopen at 30 Hz");
+    assert_eq!(ticks(&back.image.herds.rows[0]), (300, 300, 300));
+    drop(back);
+
+    // Slower non-integer ratio (30 Hz -> 20 Hz): exact 200 and nearest rounding (2/3->1, 4/3->1, 8/3->3).
+    let (slow, _) = WorldFile::open(dir.path(), shared, room_at(20), existing).expect("reopen 20 Hz");
+    assert_eq!(ticks(&slow.image.herds.rows[0]), (200, 200, 200));
+    assert_eq!(ticks(&slow.image.herds.rows[1]), (1, 1, 3));
+    drop(slow);
+
+    // Scaling up near ceilings clamps at bounds rather than overflowing or exceeding them.
+    let dir_cap = Scratch::new("world-herds-rate-clamp");
+    let (mut file, mut store) = WorldFile::open(dir_cap.path(), shared, room_at(30), seeds).expect("create cap");
+    file.image.herds.next_id = NonZeroU32::new(2).expect("non-zero");
+    file.image.herds.rows.push(make_herd(1, MAX_HERD_REST_TICKS, u32::MAX - 5, MAX_HERD_QUIET_TICKS));
+    file.capture(&mut store, Cut::default());
+    file.publish().expect("save cap");
+    drop((file, store));
+
+    let (mut clamped, _) = WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("reopen clamped");
+    assert_eq!(clamped.image.herds.rows[0].rest_ticks, MAX_HERD_REST_TICKS);
+    assert_eq!(clamped.image.herds.rows[0].wait_ticks, u32::MAX);
+    assert_eq!(clamped.image.herds.rows[0].quiet_ticks, MAX_HERD_QUIET_TICKS);
+    clamped.publish().expect("clamped save remains valid");
+    drop(clamped);
+    WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("clamped save reloads");
 }

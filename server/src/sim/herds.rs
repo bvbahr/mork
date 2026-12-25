@@ -16,7 +16,7 @@ use std::num::NonZeroU32;
 
 use mork_core::content::{
     HerdSeed, HerdSeedArea, HerdSeedPlacement, HerdTable, MAX_HERD_REST_S, MAX_HERD_WAIT_S, MAX_TICK_HZ, ServerConfig,
-    ServerHerdsConfig, ServerPlayersContent,
+    ServerHerdsContent, ServerPlayersContent,
 };
 use mork_core::movement::duration_ticks;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, VOXELS_PER_METRE};
@@ -54,7 +54,7 @@ const _: () = assert!(HERD_UNITS_PER_METRE % VOXELS_PER_METRE as i64 == 0);
 const _: () = assert!(VOXEL_UM % 2 == 0);
 
 /// Unique, never-reused identifier of a herd line (`1..=u32::MAX`). Encoded as `0` for `None` on
-/// live mob save records, and gives `Option<Herd>` its niche so `size_of::<Option<Herd>>() == size_of::<Herd>()`.
+/// live mob save records, giving `Option<HerdId>` the same 4-byte size as `HerdId`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub(crate) struct HerdId(NonZeroU32);
 
@@ -134,12 +134,13 @@ impl SearchProgress {
 }
 
 /// One line in the fixed herd table: 79 bytes on disk (little-endian, packed), 80 bytes in memory
-/// (1 byte tail padding; `Option<Herd>` uses `HerdId`'s `NonZeroU32` niche and is also 80 bytes).
+/// (1 byte tail padding).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Herd {
     /// Current horizontal place in micrometres.
     pub(crate) place: HerdPos,
-    /// Horizontal home anchor in micrometres (where the herd was seeded or split off).
+    /// Horizontal home anchor in micrometres (where it was seeded, where an unherded mob began it,
+    /// or the old herd's home when members left behind start a new line).
     pub(crate) home: HerdPos,
     /// Current travel destination in micrometres (`goal == place` while resting).
     pub(crate) goal: HerdPos,
@@ -168,7 +169,6 @@ impl Herd {
 }
 
 const _: () = assert!(size_of::<Herd>() == 80);
-const _: () = assert!(size_of::<Option<Herd>>() == 80);
 
 /// Deterministic per-herd PRNG stream (splitmix64), seeded solely from the world's `secret_seed`,
 /// the herd's never-reused `id`, and its `trip` number.
@@ -254,18 +254,19 @@ fn draw_in_area(stream: &mut HerdStream, origin: HerdPos, area: HerdSeedArea) ->
     HerdPos { x: origin.x + dx, z: origin.z + dz }
 }
 
-/// Fixed-capacity table of herds, sized from `world.herds.max_herds` at load.
+/// Fixed-capacity table of herds, sized from `world.herds.max_herds` at load. Lines lie
+/// contiguously in creation (strictly ascending `HerdId`) order with no gaps; removing a line
+/// shifts trailing lines down without allocating, so table order never depends on restarts.
 pub(crate) struct Herds {
-    slots: Box<[Option<Herd>]>,
-    len: usize,
+    rows: Vec<Herd>,
     next_id: NonZeroU32,
-    limits: ServerHerdsConfig,
+    limits: ServerHerdsContent,
 }
 
 impl Herds {
     /// What `content` states for herds where a kind of `herd` takes part; `None` where no kind
     /// does, so a server with none allocates and spends nothing for it.
-    pub(crate) fn limits(content: &ServerConfig, herd: &HerdTable) -> Option<ServerHerdsConfig> {
+    pub(crate) fn limits(content: &ServerConfig, herd: &HerdTable) -> Option<ServerHerdsContent> {
         herd.any().then(|| content.world.herds.expect("the load requires world.herds where a kind has herd"))
     }
 
@@ -274,20 +275,15 @@ impl Herds {
     }
 
     pub(crate) fn bytes(content: &ServerConfig, herd: &HerdTable) -> usize {
-        Self::limits(content, herd).map_or(0, |limits| limits.max_herds as usize * size_of::<Option<Herd>>())
+        Self::limits(content, herd).map_or(0, |limits| limits.max_herds as usize * size_of::<Herd>())
     }
 
-    pub(crate) fn new(limits: ServerHerdsConfig) -> Self {
-        Self {
-            slots: vec![None; limits.max_herds as usize].into_boxed_slice(),
-            len: 0,
-            next_id: NonZeroU32::MIN,
-            limits,
-        }
+    pub(crate) fn new(limits: ServerHerdsContent) -> Self {
+        Self { rows: Vec::with_capacity(limits.max_herds as usize), next_id: NonZeroU32::MIN, limits }
     }
 
     pub(crate) fn len(&self) -> usize {
-        self.len
+        self.rows.len()
     }
 
     #[cfg(test)]
@@ -295,19 +291,20 @@ impl Herds {
         self.next_id
     }
 
+    #[cfg(test)]
     pub(crate) fn iter(&self) -> impl Iterator<Item = &Herd> {
-        self.slots.iter().filter_map(Option::as_ref)
+        self.rows.iter()
     }
 
     pub(crate) fn get(&self, id: HerdId) -> Option<&Herd> {
-        self.slots.iter().filter_map(Option::as_ref).find(|herd| herd.id == id)
+        self.rows.iter().find(|herd| herd.id == id)
     }
 
-    /// Removes the herd line with `id` when its last member (folded and live) is gone.
+    /// Removes the herd line with `id` when its last member (folded and live) is gone, shifting
+    /// trailing lines down without allocating to keep creation order intact.
     pub(crate) fn remove(&mut self, id: HerdId) -> bool {
-        if let Some(slot) = self.slots.iter_mut().find(|slot| slot.is_some_and(|herd| herd.id == id)) {
-            *slot = None;
-            self.len -= 1;
+        if let Some(at) = self.rows.iter().position(|herd| herd.id == id) {
+            self.rows.remove(at);
             true
         } else {
             false
@@ -316,7 +313,7 @@ impl Herds {
 
     /// Total members currently folded across all active herds.
     pub(crate) fn folded_total(&self) -> u32 {
-        self.iter().map(|herd| u32::from(herd.folded)).sum()
+        self.rows.iter().map(|herd| u32::from(herd.folded)).sum()
     }
 
     fn take_next_id(&mut self) -> HerdId {
@@ -326,14 +323,14 @@ impl Herds {
     }
 
     fn insert(&mut self, herd: Herd) {
+        assert!(self.rows.len() < self.rows.capacity(), "herd table full");
+        assert!(self.rows.last().is_none_or(|last| herd.id > last.id), "herd id {} must follow last id", herd.id.get());
         assert!(u32::from(herd.folded) <= self.limits.max_per_herd, "herd folded count exceeds max_per_herd");
         assert!(
             self.folded_total() + u32::from(herd.folded) <= self.limits.max_members,
             "herd members exceed max_members"
         );
-        let slot = self.slots.iter_mut().find(|slot| slot.is_none()).expect("herd table full");
-        *slot = Some(herd);
-        self.len += 1;
+        self.rows.push(herd);
     }
 
     /// Populates a new world's herds from `seeds` in sorted-key order, drawing each herd's count,
@@ -384,21 +381,15 @@ impl Herds {
     /// Copies the live table and `next_id` into `out` without allocating.
     pub(crate) fn capture(&self, out: &mut SavedHerds) {
         out.rows.clear();
+        out.rows.extend_from_slice(&self.rows);
         out.next_id = self.next_id;
-        for herd in self.iter() {
-            out.rows.push(*herd);
-        }
     }
 
-    /// Restores the table and `next_id` from a validated save image.
+    /// Restores the table and `next_id` from a validated save image without allocating.
     pub(crate) fn restore(&mut self, saved: &SavedHerds) {
-        assert!(saved.rows.len() <= self.slots.len(), "saved herds exceed table capacity");
-        self.slots.fill(None);
-        self.len = 0;
-        for (slot, &herd) in self.slots.iter_mut().zip(saved.rows.iter()) {
-            *slot = Some(herd);
-            self.len += 1;
-        }
+        assert!(saved.rows.len() <= self.rows.capacity(), "saved herds exceed table capacity");
+        self.rows.clear();
+        self.rows.extend_from_slice(&saved.rows);
         self.next_id = saved.next_id;
     }
 }
@@ -454,6 +445,10 @@ mod tests {
         let options = herding_test_options(|content| {
             content.players.spawn_x = 14;
             content.players.spawn_z = -22;
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 34;
+            herds.max_per_herd = 48;
+            herds.max_members = 1251;
         });
         let limits = options.content.world.herds.expect("herds");
         let hunter = hunter_kind();
@@ -579,9 +574,21 @@ mod tests {
         // nothing sent to clients (including terrain_seed) determines herd placement.
         let dir_t1 = Scratch::new("herds-terrain-1");
         let dir_t2 = Scratch::new("herds-terrain-2");
-        let mut opt1 = herding_test_options(|content| content.world.terrain_seed = 111);
+        let set_limits = |content: &mut ServerConfig| {
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 8;
+            herds.max_per_herd = 24;
+            herds.max_members = 100;
+        };
+        let mut opt1 = herding_test_options(|content| {
+            content.world.terrain_seed = 111;
+            set_limits(content);
+        });
         opt1.secret_seed = 9999;
-        let mut opt2 = herding_test_options(|content| content.world.terrain_seed = 222);
+        let mut opt2 = herding_test_options(|content| {
+            content.world.terrain_seed = 222;
+            set_limits(content);
+        });
         opt2.secret_seed = 9999;
         let spawn = MobSpawn {
             kind: hunter,
@@ -612,7 +619,10 @@ mod tests {
         file1.publish().expect("publish");
         drop((file1, block1));
 
-        let mut reopen_opt = herding_test_options(|content| content.world.terrain_seed = 333);
+        let mut reopen_opt = herding_test_options(|content| {
+            content.world.terrain_seed = 333;
+            set_limits(content);
+        });
         reopen_opt.secret_seed = 12345;
         let (file_re, block_re) = open_world(dir_t1.path(), &reopen_opt, &[], &seeds_b);
         assert!(!file_re.created);
@@ -672,7 +682,7 @@ mod tests {
 
         // Now split herd 1 into 14 folded + 2 live (14 + 2 == 16 == max_per_herd, sum == 64 == max_members).
         let herd_one = HerdId::new(NonZeroU32::new(1).expect("non-zero"));
-        block.sim.herds.as_mut().expect("herds").slots[0].as_mut().expect("slot 0").folded = 14;
+        block.sim.herds.as_mut().expect("herds").rows[0].folded = 14;
         let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
         for offset in [0, 4] {
             let spawned = block.sim.spawn_mob(&block.shared, hunter, sx + offset, sz, 0.0).expect("spawn");
@@ -691,7 +701,12 @@ mod tests {
     fn herd_line_lives_while_any_member_is_folded_or_live_and_dies_when_last_live_despawns() {
         let hunter = hunter_kind();
         let dir = Scratch::new("herds-liveness");
-        let options = herding_test_options(|_| {});
+        let options = herding_test_options(|content| {
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 4;
+            herds.max_per_herd = 4;
+            herds.max_members = 8;
+        });
         let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
         let seeds = [
             HerdSeed {
@@ -711,7 +726,7 @@ mod tests {
         let id_a = HerdId::new(NonZeroU32::new(1).expect("non-zero"));
         let id_b = HerdId::new(NonZeroU32::new(2).expect("non-zero"));
         // Herd A: 0 folded + 2 live. Herd B: 1 folded + 1 live.
-        block.sim.herds.as_mut().expect("herds").slots[0].as_mut().expect("slot 0").folded = 0;
+        block.sim.herds.as_mut().expect("herds").rows[0].folded = 0;
         let first_a = block.sim.spawn_mob(&block.shared, hunter, sx, sz, 0.0).expect("a1").handle;
         let second_a = block.sim.spawn_mob(&block.shared, hunter, sx + 4, sz, 0.0).expect("a2").handle;
         let only_b = block.sim.spawn_mob(&block.shared, hunter, sx + 8, sz, 0.0).expect("b1").handle;
@@ -763,5 +778,81 @@ mod tests {
         let final_stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
         assert_eq!(final_stats.herds, HerdStats { herds: 1, folded: 1, live: 0 });
         assert!(final_stats.to_string().contains("herds: 1 lines, 1 folded, 0 live"));
+    }
+
+    #[test]
+    fn removing_middle_herd_and_inserting_keeps_id_order_across_save_and_restore() {
+        let hunter = hunter_kind();
+        let options = herding_test_options(|content| {
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 4;
+            herds.max_per_herd = 8;
+            herds.max_members = 32;
+        });
+        let seeds = [
+            HerdSeed {
+                kind: hunter,
+                min_count: 2,
+                max_count: 2,
+                placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: 10, z_m: 0 }),
+            },
+            HerdSeed {
+                kind: hunter,
+                min_count: 3,
+                max_count: 3,
+                placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: 20, z_m: 0 }),
+            },
+            HerdSeed {
+                kind: hunter,
+                min_count: 4,
+                max_count: 4,
+                placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m: 30, z_m: 0 }),
+            },
+        ];
+        let add_fourth = |herds: &mut Herds| {
+            let id = herds.take_next_id();
+            let place = HerdPos::from_metres(40, 0);
+            herds.insert(Herd {
+                place,
+                home: place,
+                goal: place,
+                id,
+                trips: 0,
+                rest_ticks: 50,
+                wait_ticks: 0,
+                search: SearchProgress::ZERO,
+                quiet_ticks: 0,
+                folded: 5,
+                kind: hunter,
+            });
+        };
+
+        // Path A: three lines -> remove middle (id 2) -> add new line (id 4), without saving.
+        let dir_a = Scratch::new("herds-order-live");
+        let (_file_a, mut block_a) = open_world(dir_a.path(), &options, &[], &seeds);
+        let id_mid = HerdId::new(NonZeroU32::new(2).expect("non-zero"));
+        let allocs = thread_allocations();
+        {
+            let herds_a = block_a.sim.herds.as_mut().expect("herds");
+            assert!(herds_a.remove(id_mid));
+            add_fourth(herds_a);
+        }
+        assert_eq!(thread_allocations(), allocs, "remove and insert allocate nothing");
+        let live_order: Vec<Herd> = block_a.sim.herds.as_ref().expect("herds").iter().copied().collect();
+        let live_ids: Vec<u32> = live_order.iter().map(|h| h.id.get()).collect();
+        assert_eq!(live_ids, [1, 3, 4]);
+
+        // Path B: three lines -> remove middle (id 2) -> save & restore -> add new line (id 4).
+        let dir_b = Scratch::new("herds-order-saved");
+        let (mut file_b, mut block_b) = open_world(dir_b.path(), &options, &[], &seeds);
+        assert!(block_b.sim.herds.as_mut().expect("herds").remove(id_mid));
+        block_b.sim.capture(&mut file_b, 0, Cut::default());
+        file_b.publish().expect("publish");
+        drop((file_b, block_b));
+
+        let (_file_b2, mut block_b2) = open_world(dir_b.path(), &options, &[], &[]);
+        add_fourth(block_b2.sim.herds.as_mut().expect("herds"));
+        let restored_order: Vec<Herd> = block_b2.sim.herds.as_ref().expect("herds").iter().copied().collect();
+        assert_eq!(restored_order, live_order, "table order must match with and without a restart");
     }
 }

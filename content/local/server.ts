@@ -87,8 +87,8 @@ export default {
       fold_after_s: 60,
       body_area_m2: 4,
       edited_margin_m: 16,
-      seeds: {} as Record<string, unknown>,
     },
+    herd_seeds: {} as Record<string, unknown>,
     mobs: {} as Record<string, unknown>,
   },
   players: {

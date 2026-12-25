@@ -334,6 +334,10 @@ mod tests {
         let content = herding_test_options(|content| {
             content.capacity.characters = 4;
             content.players.keep_character_after_s = KEEP_AFTER;
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 4;
+            herds.max_per_herd = 20;
+            herds.max_members = 40;
         })
         .content;
         let folder = Scratch::new("operator-herds");

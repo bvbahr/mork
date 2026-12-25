@@ -518,7 +518,7 @@ mod tests {
         let h_payload = herding_test_shared().payload();
         let before_block = declared_by(&herding, h_payload.len());
         let after_block = declared_by(&herding_more, h_payload.len());
-        assert_eq!(after_block - before_block, 10 * size_of::<Option<Herd>>());
+        assert_eq!(after_block - before_block, 10 * size_of::<Herd>());
         let before = thread_live_bytes();
         let block = Block::allocate(&herding_more, h_payload, &[]);
         let taken = usize::try_from(thread_live_bytes() - before).expect("allocated");
@@ -542,6 +542,6 @@ mod tests {
             h_payload.len(),
             herding_more.stage_ticks,
         );
-        assert_eq!(full_after - full_before, 10 * (size_of::<Option<Herd>>() + size_of::<Herd>()));
+        assert_eq!(full_after - full_before, 10 * 2 * size_of::<Herd>());
     }
 }

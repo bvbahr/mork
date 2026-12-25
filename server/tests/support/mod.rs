@@ -2099,9 +2099,8 @@ fn serve_under(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
-    content.validate_against_actors(served.actors()).expect("a scenario runs on content a server would load");
-    let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
-    let herd_seeds = content.resolve_herd_seeds(served.actors()).expect("herd seeds resolve");
+    let (spawns, herd_seeds) =
+        content.resolve_against_actors(served.actors()).expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen,
         content: content.config(),

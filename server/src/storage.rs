@@ -59,6 +59,7 @@ pub(crate) struct Room {
     slots: usize,
     mobs: usize,
     herds: HerdRoom,
+    tick_hz: u32,
 }
 
 impl Room {
@@ -69,6 +70,7 @@ impl Room {
             slots,
             mobs: content.capacity.mob_room(),
             herds: HerdRoom::of(content, has_herds),
+            tick_hz: content.tick_hz,
         }
     }
 
@@ -104,6 +106,7 @@ pub(crate) struct Image {
     pub(crate) characters: SavedCharacters,
     pub(crate) mobs: Vec<SavedMob>,
     pub(crate) herds: SavedHerds,
+    tick_hz: u32,
     structural: u64,
     seeds: Seeds,
     cut: Cut,
@@ -121,6 +124,7 @@ impl Image {
             characters: SavedCharacters::new(room.characters, room.slots),
             mobs: Vec::with_capacity(room.mobs),
             herds: SavedHerds::new(room.herds.herds),
+            tick_hz: room.tick_hz,
             structural,
             seeds,
             cut: Cut::default(),
