@@ -337,11 +337,10 @@ impl Survey<'_> {
             stages: line.stages as u8,
             main,
             ..LinkRoad::NONE
-        }
-        .with_line();
+        };
         let costs = self.map.way.expect("a map with roads says what their ways cost");
         routing.way_mode::<COUNT>(&line, &costs, first, last, &mut road.side, &mut self.asked.counts);
-        road.finish_aabb();
+        let mut road = road.with_line();
 
         let radius = places.map(|place| content.level_radius(place.kind));
         let tests = self.sample_cut_lands_mode::<COUNT>(&line, &road, radius, routing);

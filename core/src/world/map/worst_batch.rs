@@ -1058,11 +1058,10 @@ impl Plan {
                         stages: line.stages as u8,
                         main,
                         ..LinkRoad::NONE
-                    }
-                    .with_line();
+                    };
                     let mut dummy = Counts::NONE;
                     routing.way_mode::<false>(&line, &map.way.expect("way"), first, last, &mut road.side, &mut dummy);
-                    road.finish_aabb();
+                    let road = road.with_line();
                     let radius = places.map(|p| survey.places.level_radius(p.kind));
                     let tests = survey.sample_cut_lands_mode::<false>(&line, &road, radius, &mut routing);
                     let mut station_land = [0i32; STATIONS];
@@ -1494,10 +1493,9 @@ impl Plan {
             stages: line.stages as u8,
             main,
             ..LinkRoad::NONE
-        }
-        .with_line();
+        };
         routing.way_mode::<false>(&line, &costs, first, last, &mut road.side, &mut dummy);
-        road.finish_aabb();
+        let mut road = road.with_line();
         lp.add(|s| &mut s.ways, t0);
 
         let t0 = (lp.clock)();
