@@ -17,6 +17,9 @@ use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 mod cap_tests;
 mod cells;
 mod chunk;
+mod climb;
+#[cfg(test)]
+mod climb_tests;
 mod depth;
 #[cfg(test)]
 mod fall_tests;

@@ -2,12 +2,13 @@
 //! followed down, the step up onto a block or out of a hole, the slide down and along a face, a jump and a fall. Every
 //! move is a sweep, so the body never overlaps the ground. Walking only: ladders and flight are not here.
 
+use super::climb::{self, RunTops};
 use super::reach::{PART, PROBE, Reach, Tick, units};
 use super::slide::{Faces, Normal};
 use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, REPLAY_SWEEPS, Sweep, VOXEL};
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
-use crate::movement::{ActorState, MorkMovementMode, MoveInput, walking};
+use crate::movement::{ActorState, Ladders, MorkMovementMode, MoveInput, walking};
 use crate::world::ChunkPos;
 use crate::world::coords::EDGE;
 
@@ -21,7 +22,7 @@ const CRAWL: i32 = METRE / 1024;
 /// The most pieces the question of bearing makes, and the most pieces on end a tick's fall may make that get nowhere.
 const TURNS: usize = 8;
 /// The units a slide's rounding may leave between a body and the face it lies on.
-const ROUNDING: i32 = 2;
+pub(super) const ROUNDING: i32 = 2;
 /// A straight fall past this forgets the faces held before it, as they may no longer lie beside the body.
 const FELL_CLEAR: i32 = 4;
 /// Within this on every axis of where faces were last held anew, a stopped way means the body is wedged there.
@@ -94,12 +95,12 @@ pub enum Purpose {
 
 /// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
 #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a chunk is 2^23 units")]
-fn feet_of(position: &MorkPosition) -> [i32; 3] {
+pub(super) fn feet_of(position: &MorkPosition) -> [i32; 3] {
     position.offset.map(|metres| (metres * METRE as f32).round() as i32)
 }
 
 #[allow(clippy::cast_precision_loss, reason = "within a chunk, so exact in f32")]
-fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> MorkPosition {
+pub(super) fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> MorkPosition {
     MorkPosition {
         chunk: std::array::from_fn(|i| chunk[i].wrapping_add(feet[i].div_euclid(CHUNK))),
         offset: feet.map(|c| c.rem_euclid(CHUNK) as f32 / METRE as f32),
@@ -219,10 +220,31 @@ struct PieceMade {
     under: Option<Face>,
 }
 
-pub(super) struct Walker<'a, W> {
+/// Ladder run tops that bear a body coming down onto them, or nothing (`NoTops`) for solid-only walks.
+pub(super) trait Tops: Copy {
+    const ACTIVE: bool;
+
+    /// If a ladder run top catches a downward sweep of `body` by `by` (negative) at or above `moved`, returns the
+    /// stopped movement `>= moved`.
+    fn stop_down(self, cells: &Cells, body: &Aabb, by: i32, moved: i32) -> Option<i32>;
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct NoTops;
+
+impl Tops for NoTops {
+    const ACTIVE: bool = false;
+
+    fn stop_down(self, _cells: &Cells, _body: &Aabb, _by: i32, _moved: i32) -> Option<i32> {
+        None
+    }
+}
+
+pub(super) struct Walker<'a, W, T = NoTops> {
     cells: &'a Cells,
     watch: &'a mut W,
     body: Aabb,
+    tops: T,
     /// The box lies against a face under it that bears it by itself, so no sweep has to ask.
     rests: bool,
     /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the
@@ -240,12 +262,23 @@ pub(super) struct Walker<'a, W> {
     stepped: bool,
 }
 
-impl<'a, W: Watch> Walker<'a, W> {
+impl<'a, W: Watch> Walker<'a, W, NoTops> {
     pub(super) fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
+        Self::with_tops(cells, watch, body, NoTops)
+    }
+
+    fn steps(cells: &'a Cells, watch: &'a mut W, body: Aabb, reach: &Reach) -> Self {
+        Self::steps_with_tops(cells, watch, body, reach, NoTops)
+    }
+}
+
+impl<'a, W: Watch, T: Tops> Walker<'a, W, T> {
+    pub(super) fn with_tops(cells: &'a Cells, watch: &'a mut W, body: Aabb, tops: T) -> Self {
         Self {
             cells,
             watch,
             body,
+            tops,
             rests: false,
             asked: None,
             on: None,
@@ -256,8 +289,8 @@ impl<'a, W: Watch> Walker<'a, W> {
         }
     }
 
-    fn steps(cells: &'a Cells, watch: &'a mut W, body: Aabb, reach: &Reach) -> Self {
-        Self { step: reach.step_height(), counts: reach.counts_blocks(), ..Self::new(cells, watch, body) }
+    fn steps_with_tops(cells: &'a Cells, watch: &'a mut W, body: Aabb, reach: &Reach, tops: T) -> Self {
+        Self { step: reach.step_height(), counts: reach.counts_blocks(), ..Self::with_tops(cells, watch, body, tops) }
     }
 
     #[cfg(test)]
@@ -364,7 +397,16 @@ impl<'a, W: Watch> Walker<'a, W> {
         }
     }
 
-    fn go(&mut self, axis: Axis, by: i32) -> Sweep {
+    pub(super) fn go(&mut self, axis: Axis, by: i32) -> Sweep {
+        self.go_inner(axis, by, true)
+    }
+
+    /// Like [`Walker::go`], but ignores ladder run tops: used by `step_up` and climbing sweeps.
+    pub(super) fn go_solid(&mut self, axis: Axis, by: i32) -> Sweep {
+        self.go_inner(axis, by, false)
+    }
+
+    fn go_inner(&mut self, axis: Axis, by: i32, with_tops: bool) -> Sweep {
         if by == 0 {
             return Sweep { moved: 0, met: None };
         }
@@ -372,7 +414,16 @@ impl<'a, W: Watch> Walker<'a, W> {
             self.rests = true;
             return Sweep { moved: 0, met: Some(Face::Unread) };
         }
-        let found = self.cells.sweep(&self.body, axis, by);
+        let mut found = self.cells.sweep(&self.body, axis, by);
+        if with_tops
+            && T::ACTIVE
+            && axis == Axis::Y
+            && by < 0
+            && let Some(stop) = self.tops.stop_down(self.cells, &self.body, by, found.moved)
+            && (stop > found.moved || found.met.is_none_or(|face| !self.bears(face)))
+        {
+            found = Sweep { moved: stop, met: Some(Face::Cut) };
+        }
         self.watch.swept(self.why, &self.body, axis, by, found);
         self.body = self.body.moved(axis, found.moved);
         self.rests &= found.moved == 0;
@@ -394,9 +445,29 @@ impl<'a, W: Watch> Walker<'a, W> {
         (self.body, self.rests) = (at.body, at.rests);
     }
 
-    fn feet(&self) -> [i32; 3] {
+    pub(super) fn feet(&self) -> [i32; 3] {
         let [x, z] = [0, 2].map(|i| i32::midpoint(self.body.low[i], self.body.high[i]));
         [x, self.body.low[1], z]
+    }
+
+    /// Climbs a bearing upward-facing facet encountered during a ladder pull, by at most one `PART`'s horizontal run
+    /// (keeping all sweeps within `MARGIN` of the box) and never above `ceiling_y`. Returns `(moved, stopped)`.
+    pub(super) fn climb_pull(&mut self, axis: Axis, left: i32, under: Face, ceiling_y: i32) -> (i32, bool) {
+        let tangent = self.cells.limit.tangent().max(1);
+        let max_way = narrow(((i128::from(PART) << 16) / i128::from(tangent)).min(i32::MAX.into()));
+        let want = left.clamp(-max_way, max_way);
+        if want == 0 {
+            return (0, true);
+        }
+        let before = self.at();
+        let mut parts = 1;
+        let climbed = self.climb(axis, want, under, &mut parts);
+        if self.body.low[1] > ceiling_y {
+            self.back(before);
+            return (0, true);
+        }
+        let stopped = climbed.along != want && climbed.stop.is_some();
+        (climbed.along, stopped)
     }
 
     /// Whether this tick has reached its sweep cap.
@@ -631,7 +702,7 @@ impl<'a, W: Watch> Walker<'a, W> {
     /// Whether something bears the body where it is: what is right under it, or, where that alone is too steep, that it
     /// cannot slide down from rest. The one answer for standing, jumping and promotion, and it asks no speed and no
     /// tick. Sweeps: `<= 68` (`3` look + `65` `slides_little`), or `<= 67` when `self.on` matches `self.body`.
-    fn borne(&mut self) -> bool {
+    pub(super) fn borne(&mut self) -> bool {
         if self.rests || self.cells.replay_exhausted() {
             return true;
         }
@@ -652,7 +723,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         #[cfg(debug_assertions)]
         if !self.cells.replay_exhausted() {
             let (counted, left) = (self.cells.sweeps.get(), self.cells.replay_left.replace(u32::MAX));
-            let fall = Walker::new(self.cells, &mut (), at.body).slides_little();
+            let fall = Walker::with_tops(self.cells, &mut (), at.body, self.tops).slides_little();
             self.cells.replay_left.set(left);
             self.cells.sweeps.set(counted);
             assert_eq!(borne, fall, "the look and the turned fall differ at {:?}", at.body);
@@ -725,6 +796,9 @@ impl<'a, W: Watch> Walker<'a, W> {
         self.watch.looked();
         self.watch.swept(self.why, &self.body, Axis::Y, -drop, Sweep { moved: -drop, met: None });
         if filled & 0b011 != 0 {
+            return None;
+        }
+        if T::ACTIVE && self.tops.stop_down(self.cells, &end, -drop, -drop).is_some() {
             return None;
         }
         self.body = end;
@@ -950,7 +1024,7 @@ impl<'a, W: Watch> Walker<'a, W> {
         if along == 0 {
             return no(self, Refused::High);
         }
-        let down = self.go(Axis::Y, -feet_up);
+        let down = self.go_solid(Axis::Y, -feet_up);
         if self.cells.replay_exhausted() {
             return no(self, Refused::High);
         }
@@ -978,7 +1052,7 @@ impl<'a, W: Watch> Walker<'a, W> {
                         Some((body, face)) if body == from => flat(face),
                         _ => {
                             self.back(start);
-                            let met = self.go(Axis::Y, -1).met;
+                            let met = self.go_solid(Axis::Y, -1).met;
                             self.back(start);
                             met.is_some_and(flat)
                         }
@@ -993,8 +1067,9 @@ impl<'a, W: Watch> Walker<'a, W> {
             return no(self, Refused::Roof);
         }
         // What bears the body after a step is asked at its full box, not read off the single face the feet met.
-        (self.body, self.rests) = (over, self.bears(on));
-        self.on = Some((over, on));
+        let bears_on = self.bears(on);
+        (self.body, self.rests) = (over, bears_on);
+        self.on = (!T::ACTIVE || bears_on).then_some((over, on));
         if !self.borne() || self.cells.replay_exhausted() {
             return no(self, Refused::Steep);
         }
@@ -1163,7 +1238,7 @@ fn held_off(velocity: &mut [f32; 3], faces: &Faces) {
 }
 
 /// Gathers the cells of `bounds`, and lets nothing past them be read.
-fn gather(cells: &mut Cells, ground: &impl Ground, chunk: [i32; 3], bounds: Aabb) -> bool {
+pub(super) fn gather(cells: &mut Cells, ground: &impl Ground, chunk: [i32; 3], bounds: Aabb) -> bool {
     let origin = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
     let held = cells.gather(ground, origin, &bounds).is_ok();
     if held {
@@ -1334,7 +1409,7 @@ impl Aim {
 }
 
 /// The state of an actor whose tick cannot be made.
-fn stays(state: &ActorState, input: MoveInput) -> ActorState {
+pub(super) fn stays(state: &ActorState, input: MoveInput) -> ActorState {
     ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state }
 }
 
@@ -1347,10 +1422,40 @@ pub fn rests_on(cells: &mut Cells, reach: &Reach, position: &MorkPosition, groun
     gather(cells, ground, position.chunk, Reach::looked(&body)) && Walker::new(cells, &mut (), body).borne()
 }
 
+/// Whether an actor of `reach`'s kind at `position` rests on solid bearing ground or a ladder run's top.
+pub(super) fn rests_with_ladders(
+    cells: &mut Cells,
+    reach: &Reach,
+    position: &MorkPosition,
+    ground: &(impl Ground + Ladders),
+) -> bool {
+    cells.sweeps.set(0);
+    let habitus = &reach.habitus;
+    let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
+    gather(cells, ground, position.chunk, Reach::looked(&body))
+        && Walker::with_tops(cells, &mut (), body, RunTops::new(position.chunk, ground)).borne()
+}
+
 /// Whether the box of an actor of `habitus` at `position` overlaps the ground, or ground that is not held.
 pub fn overlaps(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, ground: &impl Ground) -> bool {
     let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(position));
     !gather(cells, ground, position.chunk, body) || cells.overlaps(&body)
+}
+
+/// Walks one tick with ladder run tops bearing downward sweeps. Does not reset `cells.sweeps`.
+fn step_walk_actor(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &(impl Ground + Ladders),
+) -> ActorState {
+    let aim = Aim::of(reach, state, input);
+    if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
+        return stays(state, input);
+    }
+    let tops = RunTops::new(state.position.chunk, ground);
+    Walker::steps_with_tops(cells, &mut (), aim.body, reach, tops).tick(aim, state, input).0
 }
 
 /// One tick of an actor of `reach`'s kind on faceted ground in whichever movement mode `state` and `input` ask for
@@ -1361,9 +1466,19 @@ pub fn step_actor(
     reach: &Reach,
     state: &ActorState,
     input: MoveInput,
-    ground: &(impl Ground + crate::movement::Ladders),
+    ground: &(impl Ground + Ladders),
 ) -> ActorState {
-    step(cells, reach, state, input, ground, &mut ())
+    debug_assert_eq!(cells.limit, reach.limit);
+    cells.sweeps.set(0);
+    let entered = climb::enter(cells, reach, state, input, ground);
+    let mut current = entered.state;
+    if current.mode == MorkMovementMode::Climb {
+        match climb::hold(cells, reach, &entered, input, ground) {
+            climb::Outcome::Climbing(next) => return next,
+            climb::Outcome::Released(next) => current = next,
+        }
+    }
+    step_walk_actor(cells, reach, &current, input, ground)
 }
 
 /// Replays `inputs` from `state` through [`step_actor`] under `REPLAY_SWEEPS` total sweeps, a look counted as one.
@@ -1375,9 +1490,33 @@ pub fn replay_actor(
     reach: &Reach,
     state: &ActorState,
     inputs: impl IntoIterator<Item = MoveInput>,
-    ground: &(impl Ground + crate::movement::Ladders),
+    ground: &(impl Ground + Ladders),
 ) -> Option<ActorState> {
-    replay(cells, reach, state, inputs, ground, &mut ())
+    struct Guard<'a>(&'a mut Cells);
+    impl Drop for Guard<'_> {
+        fn drop(&mut self) {
+            self.0.replay_left.set(u32::MAX);
+            self.0.replay_exhausted.set(false);
+        }
+    }
+    cells.replay_left.set(REPLAY_SWEEPS);
+    cells.replay_exhausted.set(false);
+    let mut current = *state;
+    let mut total = 0_u32;
+    let exhausted = {
+        let guard = Guard(cells);
+        for input in inputs {
+            let next = step_actor(guard.0, reach, &current, input, ground);
+            total = total.saturating_add(guard.0.sweeps.get());
+            if guard.0.replay_exhausted() {
+                break;
+            }
+            current = next;
+        }
+        guard.0.replay_exhausted()
+    };
+    cells.sweeps.set(total);
+    (!exhausted).then_some(current)
 }
 
 /// [`step_actor`] for a walker that jumps where a jump gets it past what stops its walk, answering the jump out of the
@@ -1388,9 +1527,41 @@ pub fn step_jumping_actor(
     reach: &Reach,
     state: &ActorState,
     input: MoveInput,
-    ground: &(impl Ground + crate::movement::Ladders),
+    ground: &(impl Ground + Ladders),
 ) -> ActorState {
-    step_jumping(cells, reach, state, input, ground, &mut ())
+    debug_assert_eq!(cells.limit, reach.limit);
+    cells.sweeps.set(0);
+    let entered = climb::enter(cells, reach, state, input, ground);
+    let mut current = entered.state;
+    if current.mode == MorkMovementMode::Climb {
+        match climb::hold(cells, reach, &entered, input, ground) {
+            climb::Outcome::Climbing(next) => return next,
+            climb::Outcome::Released(next) => current = next,
+        }
+    }
+    if input.jump || !may_jump(reach, &current, input) {
+        return step_walk_actor(cells, reach, &current, input, ground);
+    }
+    let aim = Aim::of(reach, &current, input);
+    if aim.way == [0; 2] {
+        return step_walk_actor(cells, reach, &current, input, ground);
+    }
+    if !gather(cells, ground, current.position.chunk, reach.bounds(&aim.body, aim.tick(true, reach.apex))) {
+        return stays(&current, input);
+    }
+    let tops = RunTops::new(current.position.chunk, ground);
+    let mut watch = ();
+    let mut walker = Walker::steps_with_tops(cells, &mut watch, aim.body, reach, tops);
+    let (afoot, blocked) = walker.tick(aim, &current, input);
+    if !walker.clears(aim.body, aim.way, reach.apex, blocked) {
+        return afoot;
+    }
+    let jumps = MoveInput { jump: true, ..input };
+    walker.back(At { body: aim.body, rests: false });
+    walker.asked = None;
+    walker.on = None;
+    walker.stepped = false;
+    walker.tick(Aim::of(reach, &current, jumps), &current, jumps).0
 }
 
 #[cfg(test)]

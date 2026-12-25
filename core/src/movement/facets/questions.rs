@@ -4,8 +4,9 @@
 
 use std::ops::Range;
 
+use super::climb;
 use super::reach::Reach;
-use super::step::{Aim, overlaps, rests_on};
+use super::step::{Aim, overlaps, rests_with_ladders};
 use super::{BodyBox, Cells, Ground, VOXEL};
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
@@ -30,7 +31,7 @@ pub fn fits(cells: &mut Cells, habitus: &MorkHabitus, position: &MorkPosition, g
 /// [`super::step_actor`] would find it: `movement::rests_on` for faceted ground.
 #[must_use]
 pub fn rests(cells: &mut Cells, reach: &Reach, position: &MorkPosition, ground: &(impl Ground + Ladders)) -> bool {
-    rests_on(cells, reach, position, ground)
+    rests_with_ladders(cells, reach, position, ground)
 }
 
 /// Whether something bears an actor of `reach`'s kind in `state`: solid bearing ground or a ladder run's top when
@@ -79,8 +80,8 @@ pub fn tried(reach: &Reach, state: &ActorState, input: MoveInput) -> [f32; 3] {
 /// The facing of the ladder an actor of `habitus` told as `state` climbs, read from `ladders` for an onlooker who is
 /// told only its mode: `movement::ladder_seen` for faceted ground (no skin).
 #[must_use]
-pub fn ladder_seen(_habitus: &MorkHabitus, _state: &ActorState, _ladders: &impl Ladders) -> Option<Facing> {
-    None
+pub fn ladder_seen(habitus: &MorkHabitus, state: &ActorState, ladders: &impl Ladders) -> Option<Facing> {
+    climb::seen(habitus, state, ladders)
 }
 
 /// The voxel columns either side of its own that the box of an actor of `habitus` centred in a voxel column reaches

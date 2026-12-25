@@ -4,7 +4,9 @@
 
 use super::{Aabb, BodyBox, CELL, Limit, METRE, MOST_CELLS, VOXEL};
 use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
-use crate::movement::{MAX_JUMP_NEIGHBOURHOOD_M, fastest_across, fastest_up, jump_apex_y, step_seconds};
+use crate::movement::{
+    MAX_JUMP_NEIGHBOURHOOD_M, fastest_across, fastest_down, fastest_up, jump_apex_y, rows_read, step_seconds,
+};
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
 
 /// The most a body rises, or follows the ground down, in one part of a leg.
@@ -36,8 +38,20 @@ pub(super) fn units(speed: f32, dt: f32) -> i32 {
 /// The most speed a body keeps along x and along z off the ground: the fastest it takes itself in any mode, as a
 /// change of mode carries the velocity over, or half its fall, which is the most a slide turns a fall from rest into.
 /// A slide that goes on for longer would turn nearly all of it, and is held here.
-fn level_speed(habitus: &MorkHabitus) -> f32 {
+pub(super) fn level_speed(habitus: &MorkHabitus) -> f32 {
     fastest_across(habitus).max(habitus.terminal_speed / 2.0)
+}
+
+/// Eye height of `habitus` in grid units, rounded once to the nearest unit.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a body is a few metres tall")]
+pub(super) fn eye_units(habitus: &MorkHabitus) -> i32 {
+    (habitus.eye_height * METRE as f32).round() as i32
+}
+
+/// A reach distance in metres, rounded up to whole grid units.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a reach of metres")]
+pub(super) fn reach_units(metres: f32) -> i32 {
+    (metres * METRE as f32).ceil() as i32
 }
 
 /// What a tick is about to do, as far as its reads go by it.
@@ -123,14 +137,9 @@ impl Reach {
         }
         out.most = most;
         out.ray = habitus.climbing().map(|_| {
-            #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a reach of metres")]
-            let metres = |m: f32| (m * METRE as f32).ceil() as i32;
-            let MorkHabitus { reach, eye_height, height, .. } = *habitus;
-            Ray {
-                sideways: metres(reach),
-                below: metres((reach - eye_height).max(0.0)),
-                above: metres((eye_height + reach - height).max(0.0)),
-            }
+            let eye = eye_units(habitus);
+            let reach_u = reach_units(habitus.reach);
+            Ray { sideways: reach_u, below: (reach_u - eye).max(0), above: (eye + reach_u - body.height).max(0) }
         });
         out
     }
@@ -230,6 +239,43 @@ impl Reach {
         Aabb { low: body.low.map(|c| c - MARGIN), high: body.high.map(|c| c + MARGIN) }
     }
 
+    /// The box of voxels the ladder ray from a body with box `body` may read, or `None` for a kind that does not
+    /// climb.
+    pub(super) fn ray_bounds(&self, body: &Aabb) -> Option<Aabb> {
+        let ray = self.ray?;
+        let feet_x = i32::midpoint(body.low[0], body.high[0]);
+        let feet_z = i32::midpoint(body.low[2], body.high[2]);
+        Some(Aabb {
+            low: [feet_x - ray.sideways, body.low[1] - ray.below, feet_z - ray.sideways],
+            high: [feet_x + ray.sideways, body.high[1] + ray.above, feet_z + ray.sideways],
+        })
+    }
+
+    /// The box of voxels ladder rung queries for a body with box `body` may read, or `None` for a kind that does not
+    /// climb.
+    pub(super) fn rung_bounds(&self, body: &Aabb) -> Option<Aabb> {
+        let part = self.habitus.climbing()?;
+        let reach_u = reach_units(part.reach);
+        let rows = rows_read(part, self.dt);
+        let below = reach_u.max((rows + 1) * VOXEL + super::step::ROUNDING);
+        let above = reach_u.max((rows + 1) * VOXEL - (body.high[1] - body.low[1]));
+        Some(Aabb {
+            low: [body.low[0] - reach_u, body.low[1] - below, body.low[2] - reach_u],
+            high: [body.high[0] + reach_u, body.high[1] + above, body.high[2] + reach_u],
+        })
+    }
+
+    /// Holds an airborne, climbing or flying velocity to what the reach is worked out from: at most `level_speed`
+    /// along x and z, and within `[-fastest_down, fastest_up]` along y.
+    pub(super) fn hold_air(&self, velocity: &mut [f32; 3]) {
+        let habitus = &self.habitus;
+        let across = level_speed(habitus);
+        for axis in [0, 2] {
+            velocity[axis] = velocity[axis].clamp(-across, across);
+        }
+        velocity[1] = velocity[1].clamp(-fastest_down(habitus), fastest_up(habitus));
+    }
+
     /// Holds a velocity to what the reach is worked out from: a walker on the ground goes at most as fast as it
     /// walks, falls by one tick's gravity and rises only by the jump it `jumps`, and off it keeps at most
     /// `level_speed` along each axis. A rise a state on the ground brings along would take the room of a fall's
@@ -302,6 +348,33 @@ pub fn walks_on_facets(kind: &str, habitus: &MorkHabitus, tick_hz: u32, limit: L
             f64::from(past_feet) / f64::from(METRE),
             held / METRE
         ));
+    }
+    if let Some(ray) = reach.ray {
+        let ray_low = ray.sideways.max(ray.below);
+        let ray_high = ray.sideways.max(ray.above + body.height);
+        // Feet lie in 0..CHUNK, so a high-side extent of `held + 1` still ends inside chunk `+STEP_REACH_CHUNKS`.
+        if ray_low > held || ray_high > held + 1 {
+            let far = ray_low.max(ray_high);
+            return Err(format!(
+                "{kind}: its ladder ray reads {} m from its feet, past the {} m of chunk held around it",
+                f64::from(far) / f64::from(METRE),
+                held / METRE
+            ));
+        }
+    }
+    if let Some(part) = habitus.climbing() {
+        let reach_u = reach_units(part.reach);
+        let rows = rows_read(part, dt);
+        let rung_past = (body.radius + reach_u)
+            .max(reach_u.max((rows + 1) * VOXEL + super::step::ROUNDING))
+            .max((body.height + reach_u).max((rows + 1) * VOXEL));
+        if rung_past > held {
+            return Err(format!(
+                "{kind}: its ladder reach reads {} m from its feet, past the {} m of chunk held around it",
+                f64::from(rung_past) / f64::from(METRE),
+                held / METRE
+            ));
+        }
     }
     Ok(reach)
 }
