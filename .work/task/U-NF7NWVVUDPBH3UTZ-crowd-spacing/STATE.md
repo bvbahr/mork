@@ -30,7 +30,7 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 ## Next
 The one fix round is spent, and the verification (shelf, briefs/crowd-spacing-fixes-review-result.md) leaves a medium open in the walking course: a hunter that stalls outside the crowd counts as arrived once the player walks up to it. So the work is split. The rule lands with the standing course alone (d751a2eac, pushed, gates passed). The walking course waits on the branch task/crowd-walking (10885dc45), and becomes a piece of its own, with its own review, once the owner has judged the walking crowd: it must see arrival at a place the player's walk does not bring nearer, and hold at every start it claims. This unit stays open until then.
 
-The walking half holds at three starts of five, so whether it is good enough is the owner's to say: they play the crowd since 2026-12-25 (:7792), with the figures beside it. If it is too close for them, a stronger push is next (weight 6 or 8, see Evidence), which changes how a zombie moves and so is theirs to look at too. It merges after the straight walk.
+The walking half holds at three starts of five, so whether it is good enough is the owner's to say: they play the crowd since 2026-12-25 (:7792), with the figures beside it, and the same crowd at twice the push (:7794, `separation_weight` 8 in place of 4), which changes how a zombie moves. A throwaway run gives the figures of both, and says whether the pack's courses hold at 6 and 8. It merges after the straight walk.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
