@@ -9,7 +9,9 @@ import { holds, rack } from './arms.mjs';
 import {
   REM870_SPEC, REM870_STYLIZED_SPEC, rem870Bench, rem870CompareBench, rem870Holds, rem870MatrixHolds,
 } from './rem870.mjs';
-import { m16a2Bench, m16a2DisplayStand, m16a2Holds } from './m16a2.mjs';
+import {
+  M16A2_SPEC, M16A2_STYLIZED_SPEC, m16a2Bench, m16a2CompareBench, m16a2DisplayStand, m16a2Holds,
+} from './m16a2.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
@@ -162,6 +164,24 @@ const SCENES = {
       [m16a2Bench(), 0, 0, 14, 0],
       [...holding(clothes.farmHand, 'm16a2, low'), 2.6, 14.1, 56],
       [...holding(clothes.soldier, 'm16a2, aimed'), 4.6, 13.9, 44],
+    ];
+  },
+  /** C4 stylized M16A2 study: freestanding 360° C4 stand, 1:1 vs C4 compare bench, and side-by-side Soldier & Farm Hand holds. */
+  'm16a2-c4'() {
+    const refH = m16a2Holds({ spec: M16A2_SPEC, gunScale: 1.0 });
+    const c4H = m16a2Holds({ spec: M16A2_STYLIZED_SPEC, gunScale: 1.0 });
+    const holdOne = (h, build, name) => {
+      const { rows, hold } = h[name], at = stance(rows);
+      return [build([rows], { torch: false, hold, handStyle: 'refined' }), at];
+    };
+    return [
+      unlit(),
+      [m16a2DisplayStand({ spec: M16A2_STYLIZED_SPEC, gunScale: 1.0 }), 0, -5.5, 15.5, 90],
+      [m16a2CompareBench({ gunScale: 1.0 }), 0, 0, 14.0, 0],
+      [...holdOne(refH, clothes.soldier, 'm16a2, aimed'), 3.2, 14.2, 44],
+      [...holdOne(c4H, clothes.soldier, 'm16a2, aimed'), 4.9, 14.2, 44],
+      [...holdOne(refH, clothes.farmHand, 'm16a2, low'), 8.4, 14.2, 50],
+      [...holdOne(c4H, clothes.farmHand, 'm16a2, low'), 10.1, 14.2, 50],
     ];
   },
 };
