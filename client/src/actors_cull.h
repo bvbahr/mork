@@ -82,9 +82,11 @@ typedef struct ActorsStore {
     /* The frame's visible actors, as they are written to the buffers. */
     MorkPlacement *seen_placements;
     ActorInstance *seen_instances;
-    /* Of those, the boxes the core judges the beams' walks to, and what it says. */
+    /* Of those, the figures the core judges the beams' walks to, and what it says: the beams proved clear, and
+       from what height. */
     MorkBounds *seen_bounds;
     uint32_t *seen_proven;
+    float *seen_above;
 } ActorsStore;
 
 /* What each slot of the table adds to a store. */

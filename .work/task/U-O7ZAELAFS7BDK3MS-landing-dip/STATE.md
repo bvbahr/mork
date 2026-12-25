@@ -8,6 +8,8 @@ created: 2026-12-23
 success_criteria:
   - 'An actor whose last word was told in the air is never drawn below the ground the client holds under it: a test in capi''s remotes tells a fall, then nothing until the landing, and fails without the fix'
   - What is drawn of an actor told standing, climbing or flying is as before
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # task/landing-dip
@@ -20,12 +22,14 @@ In: how the client carries a falling actor on between the server's words.
 Out: what the server tells and how often; predicting other actors (D-RCY6ZJRXVPRCO5TQ); the easing itself.
 
 ## Context & constraints
-- The server's falls end on the ground. The client carries an actor on at its last told velocity for up to `carry_ms` with no look at the ground (`capi/src/remotes.rs#goal`), so a word told just above the ground takes the body below it until the next word.
-- It is on main already, for any actor told in turn. task/tiers-walk, whose far mobs walk off edges, makes it common.
+- The cause, before c4b67715: the server's falls end on the ground, but the client carried an actor on at its last told velocity for up to `carry_ms` with no look at the ground, so a word told just above the ground took the body below it until the next word. Any actor told in turn had it; far mobs, which walk off edges, made it common.
+- "Under it" in the first criterion is under the actor, at the place carried on from the server's word, not under the drawn body. The body lags behind, so its height may take it through a platform its actor has passed, or down inside a wall its actor fell beside. Two tests hold it to that on purpose: a body held by the ground it meets itself was tried twice and stopped on ground the actor never touched.
 - The held world may be asked: a client may use what it is told and the blocks it holds.
 - What the client does not hold reads as solid, so a fall there waits where it was last told until the next word. Accepted: that ground is not drawn either.
 
 ## Next
+Hold: The owner looks at zombies dropping off a ledge, on the demo at :7777 of the build host.
+
 Merged on main. The owner looks at a ledge drop again, on the demo rebuilt from main; then this closes.
 
 ## Evidence

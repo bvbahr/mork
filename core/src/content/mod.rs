@@ -37,6 +37,7 @@ mod habitus;
 mod items;
 mod keys;
 mod local;
+mod named;
 mod player_text;
 mod reach;
 mod server;
@@ -184,7 +185,7 @@ mod sealed {
 pub trait Local: Content<Kind = LocalFile> + InLoad<Load: sealed::PeerLoad> {
     /// Parses `text` as this file and validates it.
     fn parse(text: &str) -> Result<Self, String> {
-        let content: Self = serde_json::from_str(text).map_err(|error| error.to_string())?;
+        let content: Self = named::read(text).map_err(|error| error.to_string())?;
         content.validate()?;
         Ok(content)
     }

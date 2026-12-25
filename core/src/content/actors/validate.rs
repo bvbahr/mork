@@ -1,13 +1,16 @@
 use super::{
-    ActorsContent, HearingContent, HuntContent, KindContent, KindModel, MAX_DROP_LIMIT_M, MAX_EDGE_COST,
-    MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M, MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS,
-    MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent,
-    SightContent, SpacingContent, WANDER_ARRIVAL_M, WanderContent,
+    ActorsContent, BashContent, HearingContent, HuntContent, KindContent, KindModel, MAX_BASH_INTERVAL_S,
+    MAX_DOOR_AGAIN_M, MAX_DOOR_REACH_M, MAX_DROP_LIMIT_M, MAX_EDGE_COST, MAX_SEPARATION_CANDIDATES, MAX_SEPARATION_M,
+    MAX_SEPARATION_WEIGHT, MAX_SIGHT_METRES, MAX_SQUEEZE_CELLS, MAX_WANDER_PAUSE_S, MAX_WANDER_RADIUS_M,
+    MIN_DOOR_AGAIN_M, MIN_SEPARATION_M, MORK_MAX_ACTOR_KINDS, NavigationContent, NoiseContent, SightContent,
+    SpacingContent, WANDER_ARRIVAL_M, WanderContent,
 };
+use crate::actors::table::MORK_MAX_WINDUP_SECONDS;
 use crate::content::{
-    AssetsContent, Content, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name, within,
+    AssetsContent, Content, MAX_TOUGHNESS, MorkHabitus, SharedFile, between, validate_entry_key, validate_file_name,
+    within,
 };
-use crate::movement::duration_ticks;
+use crate::movement::{duration_ticks, step_seconds};
 use crate::world::light::MAX_LIGHT;
 use crate::world::slope::reach::{RampCap, run_allowed};
 
@@ -46,6 +49,7 @@ impl HuntContent {
         if !(self.give_up_s.is_finite() && self.give_up_s > 0.0) {
             return Err(format!("give_up_s {} is not positive", self.give_up_s));
         }
+        positive("arrive_m", self.arrive_m)?;
         positive("stuck_s", self.stuck_s)?;
         if self.stuck_s >= self.give_up_s {
             return Err(format!("stuck_s {} is not under give_up_s {}", self.stuck_s, self.give_up_s));
@@ -53,8 +57,13 @@ impl HuntContent {
         positive("stuck_m", self.stuck_m)
     }
 
-    /// Fails for a `stuck_m` the kind cannot walk in `stuck_s`: every hunter would then be stuck.
+    /// Fails for an `arrive_m` past `habitus.reach` (a hunter cannot count as at a remembered place farther off
+    /// than its own reach, keeping `at_under_or_over` inside `near_under_or_over`), or a `stuck_m` the kind cannot
+    /// walk in `stuck_s` (every hunter would then be stuck).
     pub fn validate_against_habitus(&self, habitus: &MorkHabitus) -> Result<(), String> {
+        if self.arrive_m > habitus.reach {
+            return Err(format!("arrive_m {} is past habitus.reach {}", self.arrive_m, habitus.reach));
+        }
         let walked = habitus.walk_speed * self.stuck_s;
         if self.stuck_m >= walked {
             return Err(format!(
@@ -65,12 +74,23 @@ impl HuntContent {
         Ok(())
     }
 
+    /// Fails when a hunt timer is shorter than one tick at `tick_hz`, or when `arrive_m` is under what the kind
+    /// walks in a tick: `steer_towards` stops within `arrive_m` and walks at full pace outside it, so requiring a
+    /// whole tick's walk leaves room to spare for position rounding and keeps a hunter from stepping across the
+    /// place and back for ever.
     #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)] // tick_hz <= MAX_TICK_HZ (1000) is exact in f32
-    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+    pub fn validate_against_tick(&self, habitus: &MorkHabitus, tick_hz: u32) -> Result<(), String> {
         for (name, seconds) in [("give_up_s", self.give_up_s), ("stuck_s", self.stuck_s)] {
             if seconds * (tick_hz as f32) < 1.0 {
                 return Err(format!("hunt.{name} {seconds} is below one tick at {tick_hz} Hz"));
             }
+        }
+        let step = habitus.walk_speed * step_seconds(tick_hz);
+        if self.arrive_m < step {
+            return Err(format!(
+                "hunt.arrive_m {} is under the {step} m the kind walks in a tick at {tick_hz} Hz",
+                self.arrive_m
+            ));
         }
         Ok(())
     }
@@ -90,7 +110,17 @@ impl SpacingContent {
                 self.separation_weight
             ));
         }
-        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)
+        between("separation_candidates", self.separation_candidates, 1, MAX_SEPARATION_CANDIDATES)?;
+        if !(self.door_reach_m.is_finite() && (0.0..=MAX_DOOR_REACH_M).contains(&self.door_reach_m)) {
+            return Err(format!("door_reach_m {} is outside [0, {MAX_DOOR_REACH_M}]", self.door_reach_m));
+        }
+        if !(self.door_again_m.is_finite() && (MIN_DOOR_AGAIN_M..=MAX_DOOR_AGAIN_M).contains(&self.door_again_m)) {
+            return Err(format!(
+                "door_again_m {} is outside [{MIN_DOOR_AGAIN_M}, {MAX_DOOR_AGAIN_M}]",
+                self.door_again_m
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -187,6 +217,33 @@ impl WanderContent {
     }
 }
 
+impl BashContent {
+    pub fn validate(&self) -> Result<(), String> {
+        within("strength", self.strength, MAX_TOUGHNESS)?;
+        if !(self.interval_s > 0.0 && self.interval_s <= MAX_BASH_INTERVAL_S) {
+            return Err(format!("interval_s {} is outside (0, {MAX_BASH_INTERVAL_S}]", self.interval_s));
+        }
+        // A longer wind-up than the interval would hold the next swing back past it, and than the client's longest
+        // could not be shown.
+        let longest = self.interval_s.min(MORK_MAX_WINDUP_SECONDS);
+        if !(self.windup_s > 0.0 && self.windup_s <= longest) {
+            return Err(format!(
+                "windup_s {} is outside (0, {longest}], the interval_s and {MORK_MAX_WINDUP_SECONDS} s bounding it",
+                self.windup_s
+            ));
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::float_arithmetic, clippy::cast_precision_loss)] // tick_hz <= MAX_TICK_HZ (1000) is exact in f32
+    pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
+        if self.interval_s * (tick_hz as f32) < 1.0 {
+            return Err(format!("bash.interval_s {} is below one tick at {tick_hz} Hz", self.interval_s));
+        }
+        Ok(())
+    }
+}
+
 impl KindContent {
     pub fn validate(&self) -> Result<(), String> {
         self.habitus.validate()?;
@@ -218,6 +275,12 @@ impl KindContent {
             }
             hearing.validate().map_err(|why| format!("hearing.{why}"))?;
         }
+        if let Some(bash) = &self.bash {
+            if self.hunt.is_none() {
+                return Err("bash requires hunt".to_owned());
+            }
+            bash.validate().map_err(|why| format!("bash.{why}"))?;
+        }
         if let Some(noise) = &self.noise {
             noise.validate().map_err(|why| format!("noise.{why}"))?;
         }
@@ -231,19 +294,23 @@ impl KindContent {
 
 impl ActorsContent {
     /// Fails with the reason when a kind's actors cannot be held to the chunks around them at
-    /// `tick_hz` (`MorkHabitus::validate_against_tick`), when a kind's hunt gives up in less than
-    /// one tick, or when a kind's wander pauses in less than one tick or leaves no goal room past
+    /// `tick_hz` (`MorkHabitus::validate_against_tick`), when a kind's hunt gives up or declares
+    /// itself stuck in less than one tick or its `arrive_m` is under a tick's walk, or
+    /// when a kind's wander pauses in less than one tick or leaves no goal room past
     /// `WANDER_ARRIVAL_M`; the first that cannot is named by its key.
     pub fn validate_against_tick(&self, tick_hz: u32) -> Result<(), String> {
         self.kinds.iter().try_for_each(|(key, kind)| {
             kind.habitus.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             if let Some(hunt) = &kind.hunt {
-                hunt.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
+                hunt.validate_against_tick(&kind.habitus, tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             }
             if let Some(wander) = &kind.wander {
                 wander
                     .validate_against_tick(&kind.habitus, tick_hz)
                     .map_err(|why| format!("actor kind {key}: {why}"))?;
+            }
+            if let Some(bash) = &kind.bash {
+                bash.validate_against_tick(tick_hz).map_err(|why| format!("actor kind {key}: {why}"))?;
             }
             Ok(())
         })

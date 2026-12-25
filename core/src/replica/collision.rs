@@ -105,6 +105,16 @@ impl Replica {
         entry.heard_version()
     }
 
+    /// Whether the chunk held of `pos` is what the server told (`Entry::is_current`), and that at
+    /// `version`: edits heard and not yet drawn are counted.
+    pub fn is_current_at(&self, pos: ChunkPos, version: u32) -> bool {
+        !self.ending
+            && self
+                .entry_of(pos)
+                .map(|index| &self.tables.entries[index])
+                .is_some_and(|entry| entry.is_current() && entry.server.is_some_and(|word| word.version == version))
+    }
+
     /// The voxel a prediction reads at `at`: what the chunk held and the edits heard of it make, where
     /// that is the server's own word (`Entry::is_current`), the world's edge where there is no world,
     /// and `Unready` for anything else, which the prediction treats as a reason to show the server's

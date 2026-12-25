@@ -29,5 +29,6 @@ int main(void)
     block_mark_checks();
     gpu_errors_checks();
     visit_checks();
+    crack_pattern_checks();
     return check_summary("unit-test", "");
 }

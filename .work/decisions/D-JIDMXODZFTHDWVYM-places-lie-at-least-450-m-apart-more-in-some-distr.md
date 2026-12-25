@@ -21,7 +21,7 @@ The owner, 2026-12-23 (sheet map-design):
 - houses = few: "the calibration to consider is _what_ types of POIs are they? Eg. a simple little cattle shack in the middle of nowhere gives a nice feeling of breaking the monotony while still not being especially valuable".
 
 What follows from it:
-- No place lies nearer than 450 m to the next. Each district has a spacing of its own, and two places need the greater of their two. Where they lie closer, content's rank says which one stays.
+- No two places with something in them lie nearer than 450 m to each other. Each district has a spacing of its own, and two of them need the greater of their two. Where they lie closer, content's rank says which one stays; the other becomes an empty crossroads. A crossroads keeps no distance, and it is never dropped, since the roads' graph needs one place in every square.
 - Lone buildings are kinds of their own in content, simple and of little worth. They are not small places.
 
 ## Why

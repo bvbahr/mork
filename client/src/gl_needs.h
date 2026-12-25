@@ -13,14 +13,14 @@ constexpr int GL_NEEDS_MINOR = 3;
 /* The storage blocks a world shader reads in its vertex and in its fragment stage: GL 4.3 lets an
    implementation offer none in either (tools/harness/tests/checkout/uniforms.rs counts the shaders'). */
 constexpr int GL_NEEDS_VERTEX_BLOCKS = 3;
-constexpr int GL_NEEDS_FRAGMENT_BLOCKS = 2;
+constexpr int GL_NEEDS_FRAGMENT_BLOCKS = 3;
 /* One past the highest storage binding a world shader names (terrain.c holds the two together). */
-constexpr int GL_NEEDS_BINDINGS = 5;
+constexpr int GL_NEEDS_BINDINGS = 6;
 /* The uniform components a world shader declares outside blocks in its vertex and in its fragment stage, the
    most of any program's; GL 4.3 promises 1,024 of each, fewer than the fragment stages declare
    (tools/harness/tests/checkout/uniforms.rs counts the shaders'). */
 constexpr int GL_NEEDS_VERTEX_COMPONENTS = 32;
-constexpr int GL_NEEDS_FRAGMENT_COMPONENTS = 1284;
+constexpr int GL_NEEDS_FRAGMENT_COMPONENTS = 1300;
 
 typedef struct GlCaps {
     /* Whether a first context, of any version, could be made at all. */

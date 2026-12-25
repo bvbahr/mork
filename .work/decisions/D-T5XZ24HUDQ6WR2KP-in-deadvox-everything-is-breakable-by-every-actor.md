@@ -7,6 +7,7 @@ read_if:
   - you add an AI behaviour or make enemies smarter
 refs:
   - core/src/build.rs
+  - server/src/sim/bashing.rs
 ---
 
 # D-T5XZ24HUDQ6WR2KP In deadvox, everything is breakable by every actor, and enemies are dumb

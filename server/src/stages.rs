@@ -19,9 +19,15 @@ use crate::stats::MobStates;
 /// The ticks, by the sim's numbers, on which the obstructions of blocked hunters are kept: as far apart as a hunter
 /// stands before it counts as stuck (`stuck_s`, 0.5 s at 30 Hz), as rarer readings miss hunters between two.
 pub(crate) const OBSTRUCTIONS_EVERY: u64 = 15;
-/// The room for obstructions on each of those ticks, a mob of all there is room for: a wall stops a body with some
-/// voxels at once, and few of the mobs are stopped on one tick.
-const OBSTRUCTIONS_A_MOB: usize = 3;
+/// The room for obstructions on each of those ticks, a mob of all there is room for. A hunter's body (0.7 m wide,
+/// 1.8 m tall on 0.5 m voxels) touches at most 3 × 3 × 5 = 45 voxels (36 on a floor). Because a buried hunter
+/// (`held`) stands with zero velocity, `obstructions` can log its own body (up to 45), two shifted probes when it
+/// wishes diagonally (up to 2 × 45) and one block in line of sight (up to 1): at most 136 entries on a sampled tick
+/// (45 from the body alone). Among 256 hunters, 3 a mob (768) bears only 17 buried from body overlaps alone and 5 at
+/// the 136-entry worst case, whereas pursuit runs have seen up to 42 buried alongside hunters stopped at walls; 32 a
+/// mob (8,192) bears 60 worst-case buried (182 from body overlaps alone), or 42 with 2,480 entries left for the
+/// stopped hunters.
+const OBSTRUCTIONS_A_MOB: usize = 32;
 
 /// A solid block in the way of a blocked hunter, as it was read on the tick.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -102,6 +108,13 @@ pub struct EditCounts {
     pub changed: u32,
 }
 
+/// What one tick's mobs did to blocks: the hits they dealt, and the blocks those hits made air of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BashCounts {
+    pub hits: u32,
+    pub breaks: u32,
+}
+
 /// One tick's figures.
 #[derive(Clone, Copy, Debug)]
 pub struct TickStages {
@@ -119,8 +132,49 @@ pub struct TickStages {
     /// The clients the tick told of their actors.
     pub told: u32,
     pub edits: EditCounts,
+    pub bashes: BashCounts,
+    /// The edited chunks the world's store held at the tick's end.
+    pub edited_chunks: u32,
     /// The mobs of the tick by where each stood.
     pub states: MobStates,
+}
+
+/// What one tick told one client of the actors.
+#[derive(Clone, Copy, Debug)]
+pub struct ToldTick {
+    pub tick: u64,
+    /// The actor id of the client's own player.
+    pub own: u16,
+    /// The bytes the client's actors took of the tick's.
+    pub bytes: u32,
+    pub left: Left,
+    pub cracks: Cracks,
+}
+
+/// What one tick told one client of cracked blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cracks {
+    /// The cracks sent.
+    pub told: u8,
+    /// The chunks they were of.
+    pub chunks: u8,
+    /// Whether the blocks to tell of were chosen anew.
+    pub chose: bool,
+}
+
+/// What one tick's records left a client waiting for, by what the actors were ranked by on that tick: judged here, as
+/// what a client never hears, and whom a mob hunted between two words, cannot be told from its side.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Left {
+    /// Whether another actor's record would still have gone into the tick without a part more: where none would, a
+    /// word due early waits.
+    pub room: bool,
+    /// The near players and close hunters whose last deed the client has not been told of.
+    pub waiting: u16,
+    /// How many ticks ago the oldest of those deeds began.
+    pub oldest: u32,
+    /// The close hunters that began a swing on this tick.
+    pub swings: u16,
 }
 
 /// A mob that has wanted a route: since when, and since when it has been given one.
@@ -141,6 +195,7 @@ pub struct StageLog {
     pursuits: Box<[Option<Pursuit>]>,
     obstructions: Vec<Obstruction>,
     obstructions_dropped: u64,
+    told: Vec<ToldTick>,
 }
 
 /// A mob that wants a route at a tick, and whether it has been given one.
@@ -155,15 +210,34 @@ impl StageLog {
             pursuits: vec![None; actors].into_boxed_slice(),
             obstructions: Vec::with_capacity(Self::obstruction_room(ticks, actors)),
             obstructions_dropped: 0,
+            told: Vec::new(),
         }
     }
 
-    /// The bytes `new` takes from the heap.
-    pub(crate) fn bytes(ticks: usize, actors: usize) -> usize {
+    /// With room besides for what each of `clients` clients is told on each of `ticks` ticks.
+    pub(crate) fn telling(mut self, ticks: usize, clients: usize) -> Self {
+        self.told = Vec::with_capacity(ticks * clients);
+        self
+    }
+
+    /// The bytes `new` and `telling` take from the heap.
+    pub(crate) fn bytes(ticks: usize, actors: usize, clients: usize) -> usize {
         let actors = if ticks == 0 { 0 } else { actors };
         ticks * size_of::<TickStages>()
             + actors * size_of::<Option<Pursuit>>()
             + Self::obstruction_room(ticks, actors) * size_of::<Obstruction>()
+            + ticks * clients * size_of::<ToldTick>()
+    }
+
+    /// What the clients were told on the ticks kept, as far as the room for it goes.
+    pub fn told(&self) -> &[ToldTick] {
+        &self.told
+    }
+
+    pub(crate) fn keep_told(&mut self, told: ToldTick) {
+        if self.told.len() < self.told.capacity() {
+            self.told.push(told);
+        }
     }
 
     #[allow(clippy::cast_possible_truncation)] // a small constant
@@ -180,6 +254,7 @@ impl StageLog {
         self.pursuits.fill(None);
         self.obstructions.clear();
         self.obstructions_dropped = 0;
+        self.told.clear();
     }
 
     /// The obstructions of the hunters blocked on the ticks of `OBSTRUCTIONS_EVERY`, oldest first, as far as the
@@ -246,6 +321,7 @@ pub(crate) struct Laps {
     pub(crate) cpu: [Duration; Stage::COUNT],
     pub(crate) routes: RouteAges,
     pub(crate) edits: EditCounts,
+    pub(crate) bashes: BashCounts,
     pub(crate) told: u32,
 }
 
@@ -314,6 +390,8 @@ mod tests {
             lit: 0,
             told: 0,
             edits: EditCounts::default(),
+            bashes: BashCounts::default(),
+            edited_chunks: 0,
             states: MobStates::default(),
         }
     }

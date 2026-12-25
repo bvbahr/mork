@@ -19,7 +19,7 @@ The owner, 2026-12-23, on the sheet look-ground (ground = facets, steep = 50, cu
 - The facets are the real ground: natural ground is walked on, shot at and dug where it is seen.
 - What is dug and built stays on the half-metre grid.
 - Natural ground is walked up to 50 degrees, by players and zombies alike. That is where to start; the number is easy to change.
-- Dug ground looks rough-hewn: drawn corners move by up to about 10 cm, and what is solid does not. Placed blocks are drawn square.
+- Dug ground looks rough-hewn: drawn corners move by up to about 10 cm, and what is solid does not. Placed blocks are drawn square. Amended by the owner, 2026-12-25, on the sheet building-blocks (placed = yes): a block whose content gives it a finish has the slanting painted borders of that finish wherever it stands, placed by a player or laid by the generator, so that a repair does not show. Its shape stays square; the border is up to 7 cm off the block that breaks, and the aim mark shows the true one.
 - How a body moves over facets is proved first, in low tunnels above all, before any of slice/ramps' work is removed.
 - "we should spike vehicles on the ground. Can we use rapier?": a car is tried on it with Rapier. That spike is not the engine decision (milestone/vehicles).
 - "we need to fix the ground left hanging in its own slice": U-NKRKKR4ZQKDC7326.

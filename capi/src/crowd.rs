@@ -12,6 +12,8 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{ActorError, MorkActorHandle, MorkPlacement, Table};
 use mork_core::content::{CROWD_WALK_REACH_M, CrowdFraming, MORK_MAX_ACTOR_KINDS};
+use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::worldgen::MorkSteppedGround;
 
 #[cfg(test)]
 mod tests;
@@ -42,6 +44,8 @@ const FLINCH_EVERY: (f32, f32) = (2.5, 5.0);
 const PHASE: (f32, f32) = (0.0, 10.0);
 
 const PI: f32 = std::f32::consts::PI;
+/// Metres either way of an actor's middle that its feet reach over stepped ground.
+const FOOT: f32 = 0.25;
 
 /// A stable stream of uniform numbers in [0, 1), one per actor.
 fn uniform(state: &mut u32) -> f32 {
@@ -333,6 +337,24 @@ impl<'a> Crowd<'a> {
         actors
             .binary_search_by_key(&handle.slot, |placed| placed.handle.slot)
             .is_ok_and(|at| actors[at].handle.generation == handle.generation)
+    }
+
+    /// Puts the actor at `at`, if it is one of the crowd's and on `ground`, on top of the highest of it under its
+    /// feet; any other stays as high as it was (`Table::pump_standing`).
+    pub(crate) fn stand_on(&self, ground: &MorkSteppedGround, handle: MorkActorHandle, at: &mut MorkPosition) {
+        if !self.is_ours(handle) {
+            return;
+        }
+        let under = [-FOOT, FOOT]
+            .into_iter()
+            .flat_map(|x| [-FOOT, FOOT].map(|z| [x, z]))
+            .filter_map(|[x, z]| at.moved([x, 0.0, z]))
+            .filter_map(|foot| ground.top(foot.voxel()[0], foot.voxel()[2]))
+            .max();
+        let Some(top) = under else { return };
+        // The feet stand on the voxel's upper face.
+        let feet = MorkPosition::of_voxel_centre([0, top + 1, 0]);
+        (at.chunk[1], at.offset[1]) = (feet.chunk[1], feet.offset[1] - VOXEL_METRES / 2.0);
     }
 
     /// Tells every actor what to do over the next `dt` seconds, from where the last pump placed them.

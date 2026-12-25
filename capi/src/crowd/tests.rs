@@ -184,6 +184,32 @@ fn a_glance_turns_the_head_to_the_camera_from_the_body() {
 }
 
 #[test]
+fn a_crowd_stands_on_the_stepped_ground_under_its_feet() {
+    with_table(64, 1, |rigs, table, crowd, mob| {
+        crowd.stand(table, rigs, 64, Some(mob), &CORNER, None).expect("room");
+        let [x, _, z] = CORNER.voxel();
+        // Its floor a voxel under the crowd's plane, as content lays it, over the grid's near part.
+        let ground = MorkSteppedGround { x, z, reach: 24, floor: -1, tile: 4, ..MorkSteppedGround::default() };
+        let mut stand = |handle, at: &mut MorkPosition| crowd.stand_on(&ground, handle, at);
+        table.pump_standing(rigs, 0.0, CORNER, None, Some(&mut stand)).expect("a pump");
+        let (mut off, mut low, mut high) = (0, 0, 0);
+        for Placed { handle, .. } in crowd.actors() {
+            let at = table.position_of(*handle).expect("a live actor");
+            let [vx, vy, vz] = at.voxel();
+            let Some(top) = ground.top(vx, vz) else {
+                off += 1;
+                continue;
+            };
+            assert!(vy > top, "no feet in the ground under its middle: {vy} on {top}");
+            assert!(vy <= 1, "no higher than a step");
+            assert_eq!(at.offset[1] % VOXEL_METRES, 0.0, "on a voxel's face");
+            (low, high) = (low + i32::from(vy == 0), high + i32::from(vy == 1));
+        }
+        assert!(off > 0 && low > 0 && high > 0, "{off} off the ground, {low} low, {high} raised");
+    });
+}
+
+#[test]
 fn attacks_and_flinches_start_on_their_phases() {
     with_table(32, 1, |rigs, table, crowd, mob| {
         crowd.stand(table, rigs, 32, Some(mob), &CORNER, None).expect("room");

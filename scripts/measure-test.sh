@@ -848,7 +848,7 @@ fi
 if [ "\$1" = x ] && [ "\$2" = -- ]; then
     shift 2
     export MORK_MEASURE_LOCK='$measuring/measure.lock'
-    export TEST_OTHERS_PERCENT="\${TEST_HARNESS_BUILD_OTHERS:-100}"
+    export TEST_OTHERS_PERCENT="\${TEST_HARNESS_BUILD_OTHERS:-1000}"
     export TEST_QUIET_WAIT_SECONDS=60
     export MORK_STAMP_SYS='$work/cpus-performance'
     export TEST_REAL_HARNESS='$real_harness'
@@ -925,7 +925,8 @@ if [ "$waited" != yes ] || [ "$status" -ne 1 ] || ! grep -qxF "the suite at $mea
 fi
 # --harness-build measures an older commit (which predates suite-measure.sh) in a temporary worktree
 # and target dir, records a stamp against that worktree, judges void conditions, and leaves the
-# measuring checkout clean.
+# measuring checkout clean. Its limit on other processes is one no host reaches: the run lasts a few clock ticks,
+# over which a busy host's share reads above 100 %.
 status=0
 env PATH="$deploying/bin:$PATH" MORK_OUT="$measuring/out" MORK_SUITE_HOST=target MORK_SUITE_DIR=suite \
     "$measuring/checkout/scripts/suite-measure.sh" --harness-build "$base_commit" > "$work/out" 2>&1 || status=$?
@@ -944,7 +945,7 @@ for label in \
 done
 for want in \
     "bootstrap $measured_commit" \
-    "wait-quiet wait-quiet harness build 100 60 $measuring/measure.lock" \
+    "wait-quiet wait-quiet harness build 1000 60 $measuring/measure.lock" \
     "build $base_commit build --quiet -p mork-harness" \
     "build $base_commit build --quiet -p mork-harness --release"; do
     grep -qxF -- "$want" "$measuring/cargo.log" \

@@ -3,16 +3,19 @@
 //! neither side ever waits for the other: a full queue is a policy, never a block.
 
 use std::pin::pin;
-use std::sync::atomic::Ordering::{AcqRel, Acquire, Release};
+use std::sync::atomic::Ordering::{AcqRel, Acquire, Relaxed, Release};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64};
 use std::sync::{Mutex, MutexGuard};
+
+use crate::stats::Carried;
 
 use mork_core::content::ServerCapacityContent;
 use mork_core::net::server::{Input, Ticker, Traffic};
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, Departure, EditsEncoder, MAX_DATAGRAM_BYTES,
-    Message, Part, Refusal, encode_actors, encode_actors_part, encode_builds, encode_column_digests, encode_digests,
+    ActorWire, ActorsHeader, BuildOutcome, ChunkDigest, ColumnDigest, CrackWord, Departure, EditsEncoder,
+    MAX_DATAGRAM_BYTES, Message, Part, Refusal, encode_actors, encode_actors_part, encode_builds,
+    encode_column_digests, encode_cracks, encode_digests,
 };
 use mork_core::ring::Spsc;
 use mork_core::world::chunk::{Blocks, air};
@@ -85,6 +88,11 @@ impl Datagram {
     /// An `ActorsPart` message, a later part of the tick `tick`, with the actors and departures that fit its datagram.
     pub(crate) fn of_actors_part(tick: u64, part: Part, actors: &[ActorWire], departures: &[Departure]) -> Self {
         Self::encoded(|out| encode_actors_part(out, tick, part, actors, departures))
+    }
+
+    /// A `Cracks` message of `cracks` as of `tick`, their chunks told from `origin`.
+    pub(crate) fn of_cracks(tick: u64, origin: ChunkPos, cracks: &[CrackWord]) -> Self {
+        Self::encoded(|out| encode_cracks(out, tick, origin, cracks))
     }
 
     /// A `Builds` message of at most `MAX_BUILD_OUTCOMES` build outcomes.
@@ -280,6 +288,8 @@ pub(crate) struct Lane {
     /// The player whose session has the seat, for as long as its task holds the lane: a client
     /// whose link died is still the holder until the sim supersedes its session.
     holder: Mutex<Option<Fingerprint>>,
+    /// The payload bytes of the datagrams queued to this seat's clients, by what they carry.
+    pub(crate) datagram_bytes: [AtomicU64; Carried::ALL.len()],
 }
 
 impl Lane {
@@ -298,7 +308,14 @@ impl Lane {
             superseding: Notify::new(),
             ticker: Mutex::new(None),
             holder: Mutex::new(None),
+            datagram_bytes: Default::default(),
         }
+    }
+
+    /// The seat's player and `datagram_bytes`, while the seat has a connection.
+    pub(crate) fn carried(&self) -> Option<(Fingerprint, [u64; Carried::ALL.len()])> {
+        let (holder, _) = self.traffic()?;
+        Some((holder, std::array::from_fn(|at| self.datagram_bytes[at].load(Relaxed))))
     }
 
     /// The bytes one lane allocates, itself and its queues and slots.

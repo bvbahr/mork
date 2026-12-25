@@ -15,7 +15,7 @@ refs:
 # D-2W3D3VATSZJSG4YY A mob is told chasing for as long as it holds a target
 
 ## Context
-The chase stance is the one thing a client cannot infer from an actor's state, and the owner wants it shown so a player can tell being hunted from being passed by (owner, 2026-12-11). It rides an idle bit of the last-build byte (D-WVI7RZ4E2DOVIKAN).
+The chase stance is the one thing a client cannot infer from an actor's state, and the owner wants it shown so a player can tell being hunted from being passed by (owner, 2026-12-11). It rides an idle bit of the last-deed byte (D-WVI7RZ4E2DOVIKAN).
 
 ## Decision
 A mob is told chasing while it holds a target, whether it sees it now or is walking to where it was last seen, and clear once it gives up or drops the target.

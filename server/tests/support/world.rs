@@ -36,6 +36,7 @@ use mork_server::stats::{Carried, HuntWord, MobState, ServerStats};
 use mork_server::{ActorHandle, SpawnMobError};
 use mork_test_support::wall::{HangGuard, Kbit, Laps, Spread, Stopwatch, Wall, report};
 
+pub mod besieged;
 pub mod pursuit;
 
 use super::{FloorWindows, PeakRate, ScriptedClient, busiest, report_uplink, start_server_staged, wait_for};

@@ -30,6 +30,7 @@ impl WorldgenContent {
             walls,
             wall_kinds: u32::try_from(self.roles.walls.len()).expect("validation held the walls to MORK_MAX_WALLS"),
             shape: self.shape,
+            stepped: self.stepped,
         })
     }
 }

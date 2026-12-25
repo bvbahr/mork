@@ -95,6 +95,13 @@ impl Beam {
         across * self.cos_half_angle - along * sine <= radius
     }
 
+    /// Whether the box from `low` to `high` comes within the range and may hold a point inside the angle.
+    fn looks_into(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        let apart: [f32; 3] =
+            std::array::from_fn(|axis| self.eye[axis].clamp(low[axis], high[axis].max(low[axis])) - self.eye[axis]);
+        apart.iter().map(|d| d * d).sum::<f32>() < self.range * self.range && self.meets(low, high)
+    }
+
     /// The light the beam gives `point`: its reach rounded down, so that a picture drawing it
     /// unrounded is never darker (D-DN5S2O3ILYK6OQWP), where the walk to it finds no voxel for
     /// which `opaque`, given world voxels, holds. An eye in an opaque voxel lights nothing.
@@ -226,6 +233,11 @@ const _: () = assert!(BLOCK_VOXELS.is_multiple_of(32), "a block's bits are whole
 /// How far the volume `OpacityBox::mark_clear` tests is widened, in voxels: more than a picture's point and
 /// walk, in `f32`, stray from the segments it stands for, or a tie steps past them.
 const CLEAR_MARGIN: f32 = 1.0 / 16.0;
+
+/// The heights over a figure's feet, in voxels, from which `OpacityBox::mark_clear` tries to prove it, lowest first,
+/// as the lower it holds the less of the figure walks: just over the margin, so that the ground stood on stays out;
+/// one voxel; and two, over ground a voxel higher beside the figure.
+const PROOF_FLOORS: [f32; 3] = [1.5 * CLEAR_MARGIN, 1.0, 2.0];
 
 /// The furthest from a beam's frame, in voxels on each axis, that a picture's place may lie for anything to be
 /// proved of it: an `f32` there is spaced 2⁻¹¹ voxels, so the sums with it stray far less than `CLEAR_MARGIN`.
@@ -409,21 +421,35 @@ impl OpacityBox<'_> {
         if (sub >> vox) & 1 != 0 { Cell::Opaque } else { Cell::Clear(1) }
     }
 
-    /// Sets bit `slot` of `masks[i]` where `beam`'s walk, through this box, to every point of `bounds[i]` is
-    /// clear, the bounds in metres from `at`; a picture need not walk the beam there. Bounds past its range or
-    /// outside its cone are not looked into, and are left as they are, as are those nothing is proved of: all of
-    /// them where `at` lies past `PROOF_REACH` of the beam's frame.
-    pub fn mark_clear(&self, slot: u32, beam: &Beam, at: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
+    /// Sets bit `slot` of `masks[i]` where `beam`'s walk, through this box, to every point of `standing[i]` from
+    /// some height up is clear; a picture need not walk the beam there. `standing[i]` holds a figure from its feet,
+    /// `low[1]`, in metres from `at`. The height is the lowest of `PROOF_FLOORS` over the feet that holds, and
+    /// `above[i]`, in the same metres, is raised to it: one height serves all the bits of a mask, the highest any of
+    /// its beams holds from, as a beam clear to all over a height is clear to all over a greater one. Figures past
+    /// the beam's range or outside its cone are not looked into, and are left as they are, as are those nothing is
+    /// proved of: all of them where `at` lies past `PROOF_REACH` of the beam's frame.
+    pub fn mark_clear(
+        &self,
+        slot: u32,
+        beam: &Beam,
+        at: &MorkPosition,
+        standing: &[MorkBounds],
+        masks: &mut [u32],
+        above: &mut [f32],
+    ) {
         let Some(from) = proof_from(beam.frame, at) else { return };
         let voxels = VOXELS_PER_METRE as f32;
-        for (bounds, mask) in bounds.iter().zip(masks) {
+        for ((bounds, mask), above) in standing.iter().zip(masks).zip(above) {
             let low: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.low[axis] * voxels);
             let high: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.high[axis] * voxels);
-            let apart: [f32; 3] =
-                std::array::from_fn(|axis| beam.eye[axis].clamp(low[axis], high[axis].max(low[axis])) - beam.eye[axis]);
-            let reached = apart.iter().map(|d| d * d).sum::<f32>() < beam.range * beam.range;
-            if reached && beam.meets(low, high) && self.clear_to(beam, low, high) {
+            let over = |floor: f32| [low[0], low[1] + floor, low[2]];
+            // The lowest floor's box holds the others: a beam that does not look into it is asked nothing of them.
+            if !beam.looks_into(over(PROOF_FLOORS[0]), high) {
+                continue;
+            }
+            if let Some(floor) = PROOF_FLOORS.into_iter().find(|&floor| self.clear_to(beam, over(floor), high)) {
                 *mask |= 1 << slot;
+                *above = above.max(bounds.low[1] + floor / voxels);
             }
         }
     }

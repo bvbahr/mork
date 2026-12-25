@@ -9,8 +9,8 @@ use mork_core::content::MorkHabitusTable;
 use mork_core::held::Held;
 use mork_core::movement::{ActorState, MorkMovementMode, step_seconds};
 use mork_core::predict::{
-    Base, Crowd, MorkBuildCounts, MorkBuildRollup, MorkPredictionCounts, Predictor, Rules, Schedule, Sent, Shown,
-    Stamp, Terrain,
+    Base, Builds, Crowd, MorkBuildCounts, MorkBuildRollup, MorkPredictionCounts, Predictor, Rules, Schedule, Sent,
+    Shown, Stamp, Terrain,
 };
 use mork_core::protocol::{ActorsHeader, BuildOutcome, ChunkEntry};
 use mork_core::replica::{ChunkHeld, Replica};
@@ -157,6 +157,11 @@ impl Walking {
     /// The attempt for `clock` (`Schedule::claim`).
     pub fn claim(&mut self, clock: u64, allowed: u32, tick_hz: u32, rtt_ns: Option<u64>) -> Stamp {
         self.schedule.claim(clock, allowed, tick_hz, rtt_ns)
+    }
+
+    /// The account of the predicted builds (`Predictor::builds`).
+    pub fn builds(&self) -> &Builds {
+        self.predictor.builds()
     }
 
     /// An input was queued, whoever stamped it.

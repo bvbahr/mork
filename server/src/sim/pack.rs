@@ -28,12 +28,15 @@
 //!
 //! The straight pack (DESIGN-straight section 4) finds no routes: two ranks of four abreast, the content's minimum
 //! apart, go at a player on the line of the door's lane, so that the outer ones have to slide along the wall into
-//! it. It is held to the same spacing and door checks, and each of it arrives within the seconds the owner gave a
-//! pack at a door (`MOST_SECONDS_AT_A_DOOR`), from each of the places across they named (`SHIFTS_M`). One hunter
+//! it. It is held to the same spacing and door checks (the owner's tenth, `MOST_CLOSE`), and each of it arrives within
+//! the seconds the owner gave a pack at a door (`MOST_SECONDS_AT_A_DOOR`), from each of our starting places across the
+//! lane (`SHIFTS_M`). One hunter
 //! alone is held to the course's bound, its L the straight line from the pack's middle to the player, less the
 //! reach. The same pack goes at an unbroken wall, where every push stays. Hunters that slide along a wall to a player
 //! who stands by it past its door are not turned back to the door, in a pack or alone. A pair or one alone beside a
-//! door goes through it to a player who stands beyond the wall and aside, and none turns back from the door.
+//! door goes through it to a player who stands beyond the wall and aside, and none turns back from the door. Hunters
+//! going opposite ways through one door, each held there after a player beyond the other, pass one another within the
+//! owner's seconds (`MOST_SECONDS_AT_A_DOOR`) and leave none in the lane.
 //!
 //! The crowd (`crowd`) is what a pack of eight cannot show, since each of eight reads all the others: thirty-two
 //! straight hunters round one standing player in the open, held to the pack's share for every pair.
@@ -71,9 +74,10 @@ const EAST_VOXELS: i32 = 8;
 const STRAIGHT_WEST_VOXELS: i32 = 10;
 /// The owner's number for the last of a straight pack through a door on its way, in seconds from setting off.
 const MOST_SECONDS_AT_A_DOOR: u64 = 8;
-/// The owner's starting places for it: the whole pack this far across, in metres.
-const SHIFTS_M: [f32; 5] = [-0.4, -0.2, 0.0, 0.2, 0.4];
-/// The share of a pair's ticks it may be nearer than the minimum.
+/// Seven starting places across the door's line, in metres: our sweep across the lane, including the shifts where an
+/// unpushed lane left pairs close.
+const SHIFTS_M: [f32; 7] = [-0.4, -0.32, -0.2, -0.18, 0.0, 0.2, 0.4];
+/// The owner's bound on the share of a pair's ticks it may be nearer than the minimum.
 const MOST_CLOSE: f32 = 0.10;
 /// The fewest ticks a pair is counted on before either member first enters the door zone: a metre's walk.
 const LEAST_APPROACH: u32 = 10;
@@ -1223,7 +1227,9 @@ fn a_hunter_stands_through_a_short_shuffle_behind_crossing_walls_and_follows_a_l
 }
 
 #[test]
-fn closing_an_opening_ends_a_step_and_pushes_across_a_step_do_not_move_it_off_its_opening() {
+fn closing_an_opening_ends_a_step_and_cross_pushes_act_only_in_the_lane() {
+    use mork_core::movement::SKIN;
+
     let kind_num = test_shared().actors().kind_number(SPACED_STEERER).expect("spaced steerer");
     let habitus = *test_shared().actors().habitus_table().of(kind_num).expect("habitus");
     let wall_with_door = |ix, iz| ix == 0 && (-10..=10).contains(&iz) && !(-1..=0).contains(&iz);
@@ -1253,16 +1259,25 @@ fn closing_an_opening_ends_a_step_and_pushes_across_a_step_do_not_move_it_off_it
         assert!(blocked, "hunter did not stand after its opening closed");
     }
 
-    // 2. Pushes across a hunter mid-step do not move it from its opening.
+    // 2. Until the hunter's leading edge is in the wall, cross-pushes are spared and nothing moves it away from its
+    // opening; once in the lane it may be pushed across, its body stays between the jambs, and it arrives.
     {
         let (mut arena, origin, player) = door_arena([3.25, 0.0], wall_with_door);
         let place = arena.sim.actors.get(player).expect("player").state.position;
-        // Door spans z in [-0.5, 0.5] (voxel-corner coords). Hunter A steps +z from -0.95; hunter B stands in +z at
-        // -0.45 so its separation push points strictly -z (against A's step) while A holds on.
+        // Relative to `origin` (voxel centre of [cx, floor_y + 1, cz]): the wall (ix == 0) spans x in [-0.25, 0.25]
+        // and the door (iz in -1..=0) spans z in [-0.75, 0.25]. Hunter A steps +z from -0.95 (voxel-corner coords);
+        // hunter B stands in +z at -0.45 so its separation push points strictly -z against A's step.
+        let near_face = -VOXEL_METRES / 2.0;
+        let far_face = VOXEL_METRES / 2.0;
+        let inside_threshold = near_face + 2.0 * SKIN;
+        let (jamb_low, jamb_high) = (-1.5 * VOXEL_METRES, 0.5 * VOXEL_METRES);
+
         let a = spawn_pursuer(&mut arena, player, [-0.351, -0.95]);
         let _b = spawn_pursuer(&mut arena, player, [-0.351, -0.45]);
         let mut spared_ticks = 0_u32;
-        let mut prev_z = origin.to(&arena.sim.actors.get(a).expect("a").state.position)[2];
+        let mut in_lane_ticks = 0_u32;
+        let mut pushed_across_in_lane = false;
+        let [mut prev_x, _, mut prev_z] = origin.to(&arena.sim.actors.get(a).expect("a").state.position);
         let mut entered_step = false;
         let mut arrived = false;
         for tick in 1..=180 {
@@ -1272,22 +1287,41 @@ fn closing_an_opening_ends_a_step_and_pushes_across_a_step_do_not_move_it_off_it
             let pos = arena.sim.actors.get(a).expect("a").state.position;
             let [x, _, z] = origin.to(&pos);
             if was_holding {
-                if spared_from(&arena, a).is_some() {
-                    spared_ticks += 1;
-                }
-                // Before entering the opening, a cross-push must not push A backwards away from it.
-                if x < -0.5 {
-                    assert!(z >= prev_z - 1e-4, "tick {tick}: cross-push moved A away from opening ({z} < {prev_z})");
+                let in_lane = prev_x + habitus.radius > inside_threshold;
+                if in_lane {
+                    in_lane_ticks += 1;
+                    assert!(spared_from(&arena, a).is_none(), "tick {tick}: push must not be spared in the lane");
+                    pushed_across_in_lane |= z < prev_z - 1e-4;
+                    if x - habitus.radius < far_face {
+                        assert!(
+                            z - habitus.radius >= jamb_low - SKIN - 1e-4
+                                && z + habitus.radius <= jamb_high + SKIN + 1e-4,
+                            "tick {tick}: body left the jambs in the lane (z={z}, radius={})",
+                            habitus.radius
+                        );
+                    }
+                } else {
+                    if spared_from(&arena, a).is_some() {
+                        spared_ticks += 1;
+                    }
+                    assert!(
+                        z >= prev_z - 1e-4,
+                        "tick {tick}: cross-push moved A away from opening before the lane ({z} < {prev_z})"
+                    );
                 }
             }
             entered_step |= holding;
-            prev_z = z;
+            (prev_x, prev_z) = (x, z);
             if distance(&pos, &place) <= habitus.reach {
                 arrived = true;
                 break;
             }
         }
         assert!(entered_step && spared_ticks > 0, "expected held step with cross-push spared (spared={spared_ticks})");
+        assert!(
+            in_lane_ticks > 0 && pushed_across_in_lane,
+            "expected cross-push in the lane (in_lane_ticks={in_lane_ticks}, pushed_across={pushed_across_in_lane})"
+        );
         assert!(arrived, "hunter A did not get through its opening under cross-pushes");
     }
 }
@@ -1416,5 +1450,100 @@ fn door_memory_is_cleared_on_new_target_no_target_tier_change_and_slot_reuse() {
         let reused = arena.add_mob(SPACED_STEERER, -2.0, -2.0);
         assert_eq!(reused.id, mob.id, "expected the freed slot to be reused");
         assert_eq!(*arena.sim.mobs.door_mut(reused), DoorStep::NONE, "reused slot must start with DoorStep::NONE");
+    }
+}
+
+#[test]
+fn hunters_going_opposite_ways_through_one_door_pass_one_another_within_the_owners_seconds() {
+    let kind_num = test_shared().actors().kind_number(SPACED_STEERER).expect("spaced steerer");
+    let habitus = *test_shared().actors().habitus_table().of(kind_num).expect("habitus");
+    let half = VOXEL_METRES / 2.0;
+
+    for (wall_label, thick_vox, west_face, east_face) in [("1-vox", 1_i32, 0.0_f32, 0.5_f32), ("2-vox", 2, -0.5, 0.5)] {
+        for per_side in [1_usize, 4] {
+            let mut arena = Arena::open_with(|options| {
+                customize_kinds(
+                    options,
+                    [(SPACED_STEERER, |kind: &mut KindContent| {
+                        kind.hunt.as_mut().expect("it hunts").give_up_s = 60.0;
+                    })],
+                );
+            });
+            let west_player = arena.add_player(0, west_face - 4.0 - half, -half);
+            let east_player = arena.add_player(1, east_face + 4.0 - half, -half);
+            arena.settle();
+            let (cx, cz) = arena.centre;
+            let wall_xs = if thick_vox == 1 { 0..=0 } else { -1..=0 };
+            for vx in wall_xs {
+                for vz in (-12..=12).filter(|vz| !(-1..=0).contains(vz)) {
+                    for dy in 1..=4 {
+                        let _ = arena.sim.edit(
+                            VoxelPos::new(cx + vx, arena.floor_y + dy, cz + vz),
+                            block("stone"),
+                            &arena.shared,
+                        );
+                    }
+                }
+            }
+            let origin = MorkPosition::of_voxel_centre([cx, arena.floor_y + 1, cz]);
+            let most = MOST_SECONDS_AT_A_DOOR * u64::from(arena.shared.options.content.tick_hz);
+            // Placed a little aside of the door (opening z in [-0.5, 0.5]) so every hunter hits the wall and is held.
+            let offsets: &[[f32; 2]] = match per_side {
+                1 => &[[0.50, 0.60]],
+                4 => &[[0.50, 0.60], [0.50, 1.10], [1.00, 0.60], [1.00, 1.10]],
+                _ => unreachable!(),
+            };
+            let west_mobs: Vec<_> = offsets
+                .iter()
+                .map(|&[dx, z]| spawn_pursuer(&mut arena, east_player, [west_face - habitus.radius - dx, z]))
+                .collect();
+            let east_mobs: Vec<_> = offsets
+                .iter()
+                .map(|&[dx, z]| spawn_pursuer(&mut arena, west_player, [east_face + habitus.radius + dx, z]))
+                .collect();
+            let mob_x =
+                |arena: &Arena, mob| origin.to(&arena.sim.actors.get(mob).expect("mob").state.position)[0] + half;
+
+            let (mut west_held, mut east_held) = (vec![false; per_side], vec![false; per_side]);
+            let (mut west_beyond, mut east_beyond) = (vec![None::<u64>; per_side], vec![None::<u64>; per_side]);
+            for tick in 1..=most {
+                arena.step_tick();
+                for (i, &mob) in west_mobs.iter().enumerate() {
+                    west_held[i] |= arena.sim.mobs.door_mut(mob).is_holding();
+                    if west_beyond[i].is_none() && mob_x(&arena, mob) - habitus.radius >= east_face {
+                        west_beyond[i] = Some(tick);
+                    }
+                }
+                for (i, &mob) in east_mobs.iter().enumerate() {
+                    east_held[i] |= arena.sim.mobs.door_mut(mob).is_holding();
+                    if east_beyond[i].is_none() && mob_x(&arena, mob) + habitus.radius <= west_face {
+                        east_beyond[i] = Some(tick);
+                    }
+                }
+            }
+            for (side, mobs, held, beyond, cleared) in [
+                ("west", &west_mobs, &west_held, &west_beyond, true),
+                ("east", &east_mobs, &east_held, &east_beyond, false),
+            ] {
+                for (i, &mob) in mobs.iter().enumerate() {
+                    let (x, holding) = (mob_x(&arena, mob), arena.sim.mobs.door_mut(mob).is_holding());
+                    let past = if cleared { x - habitus.radius >= east_face } else { x + habitus.radius <= west_face };
+                    assert!(
+                        held[i],
+                        "{wall_label} {per_side}v{per_side}: {side} hunter {i} was never held at the door"
+                    );
+                    assert!(
+                        beyond[i].is_some(),
+                        "{wall_label} {per_side}v{per_side}: {side} hunter {i} did not clear the wall within \
+                         {MOST_SECONDS_AT_A_DOOR}s (end x={x:.3}, holding={holding})"
+                    );
+                    assert!(
+                        past && !holding,
+                        "{wall_label} {per_side}v{per_side}: {side} hunter {i} still in or before the lane at end \
+                         (x={x:.3}, holding={holding})"
+                    );
+                }
+            }
+        }
     }
 }

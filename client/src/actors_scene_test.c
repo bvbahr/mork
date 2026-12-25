@@ -461,13 +461,14 @@ MorkResult mork_core_near_crowd_beamed(struct MorkCore *handle, const MorkPositi
     return MorkResult_Ok;
 }
 
-MorkResult mork_core_beams_clear(struct MorkCore *handle, const MorkPosition *camera, const MorkBounds *bounds,
-                                 uint32_t count, uint32_t *masks)
+MorkResult mork_core_beams_clear(struct MorkCore *handle, const MorkPosition *camera, const MorkBounds *standing,
+                                 uint32_t count, uint32_t *masks, float *above)
 {
     (void)handle;
     (void)camera;
-    (void)bounds;
+    (void)standing;
     memset(masks, 0, count * sizeof *masks);
+    memset(above, 0, count * sizeof *above);
     return MorkResult_Ok;
 }
 

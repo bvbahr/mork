@@ -19,7 +19,14 @@ enum {
     TERRAIN_PAGE_RUNS = MORK_PAGE_QUADS / MORK_RUN_QUADS,
     TERRAIN_HEADER_INTS = 4,
     TERRAIN_FACINGS_MASK = (1 << MORK_FACES) - 1,
+    /* A listed run of a chunk with cracks holds the chunk's grid (MorkCrackGrids) from this bit up,
+       above the run's own number. */
+    TERRAIN_GRID_SHIFT = 20,
 };
+
+static_assert((uint64_t)MORK_MAX_MESH_PAGES * TERRAIN_PAGE_RUNS <= (uint64_t)1 << TERRAIN_GRID_SHIFT,
+              "a run's number lies below its grid's");
+static_assert(MORK_CRACK_GRIDS <= 1 << (32 - TERRAIN_GRID_SHIFT), "a grid's number fits above it");
 
 /* How many rings of chunks around the camera's own culling orders the pages by: ring n holds the
    chunks n chunks from the camera's along the axis they are farthest along. They reach as far as
@@ -28,12 +35,13 @@ enum {
    reach, share the last ring and lose only their order among themselves. */
 enum { TERRAIN_RINGS = MORK_WORLD_HEIGHT_METRES / MORK_CHUNK_EDGE_METRES + 1 };
 
-/* A page the camera may see: its ring, and the facings of the faces in its chunk that may point at
-   the camera. */
+/* A page the camera may see: its ring, the facings of the faces in its chunk that may point at
+   the camera, and its chunk's grid of cracks, 0 for none. */
 typedef struct TerrainSeenPage {
     uint32_t page;
     uint32_t ring;
     uint32_t facing;
+    uint32_t grid;
 } TerrainSeenPage;
 
 typedef struct TerrainCull {
@@ -50,13 +58,21 @@ typedef struct TerrainCull {
        places in that list in order of ring, nearest first. */
     TerrainSeenPage *seen_pages;
     uint32_t *seen_order;
-    /* The runs drawn, as last culled, each a page's number times its runs plus the run's, and how
-       many: those of the pages of ladders' faces apart from the rest, as they are drawn apart
+    /* The chunks with cracks, in their positions' order, as last given (terrain_cull_crack). */
+    MorkCrackedChunk cracked_chunks[MORK_CRACKED_CHUNKS];
+    uint32_t cracked_chunk_count;
+    /* The runs drawn, as last culled, each a page's number times its runs plus the run's, with its
+       chunk's grid above (TERRAIN_GRID_SHIFT), and how many: those of the pages of ladders' faces
+       apart from the rest, and of the rest those of chunks with cracks apart, as each is drawn apart
        (terrain.h). */
     uint32_t *drawn_runs;
     uint32_t drawn_count;
+    uint32_t *cracked_runs;
+    uint32_t cracked_count;
     uint32_t *ladder_runs;
     uint32_t ladder_count;
+    /* How many chunks with cracks the runs last culled are of. */
+    uint32_t cracked_listed;
     /* How many live pages the last cull examined: those of the sectors it may see. */
     uint32_t examined;
 } TerrainCull;
@@ -74,18 +90,23 @@ uint32_t terrain_cull_chunk_bytes(void);
    for or do not add up. */
 bool terrain_cull_take(TerrainCull *cull, const MorkTerrain *terrain);
 
+/* Takes the `count` chunks with cracks, in their positions' order, at most MORK_CRACKED_CHUNKS, whose
+   runs the next culls list with their grids. */
+void terrain_cull_crack(TerrainCull *cull, const MorkCrackedChunk *chunks, uint32_t count);
+
 /* The box around `eye` of the chunk `chunk`, and of the sector whose lowest chunk is `sector`, as
    the cull tests them: every chunk's box lies inside its sector's as rounded, which the tests hold
    it to. */
 void terrain_chunk_box(const MorkPosition *eye, const int32_t chunk[3], float low[3], float high[3]);
 void terrain_sector_box(const MorkPosition *eye, const int32_t sector[3], float low[3], float high[3]);
 
-/* Lists in `drawn_runs`, and those of the pages of ladders' faces in `ladder_runs`, the runs of the
-   live pages whose chunk `camera` may see in a picture `aspect` times as wide as it is tall and that
-   hold a face that may point at it, nearest ring of chunks first. */
+/* Lists in `drawn_runs`, those of chunks with cracks in `cracked_runs` and those of the pages of
+   ladders' faces in `ladder_runs`, the runs of the live pages whose chunk `camera` may see in a
+   picture `aspect` times as wide as it is tall and that hold a face that may point at it, nearest
+   ring of chunks first, each in one list. */
 void terrain_cull_list(TerrainCull *cull, const Camera *camera, float aspect);
 
-/* The runs last culled, both lists: what terrain's draws cost the GPU follows them. */
+/* The runs last culled, every list: what terrain's draws cost the GPU follows them. */
 uint32_t terrain_cull_runs(const TerrainCull *cull);
 
 #endif

@@ -82,6 +82,9 @@ impl MorkFirstPersonEye {
 
 const FRAC_PI_2_F32: f32 = std::f32::consts::FRAC_PI_2;
 
+/// What knows better than an actor's walking does where it stands (`Table::pump_standing`).
+pub type Stand<'a> = &'a mut dyn FnMut(MorkActorHandle, &mut MorkPosition);
+
 /// The actor a pump draws as seen from its own eyes, and the eye it is seen from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FirstPerson {
@@ -326,9 +329,14 @@ impl MobState {
             input.attack_windup = 0f64.max(attack.windup_seconds - attack.elapsed);
             input.attack_windup_seconds = attack.windup_seconds;
             // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
+            // A wind-up longer than the clip's `hit_at` waits on the first pose until `windup - hit_at` has passed,
+            // so the clip reaches `hit_at` when the wind-up ends while `attack_windup` keeps the stance aggravated.
+            let hit_at = humanoid.attack.hit_at.expect("an attack clip states when it hits");
+            let wait = 0f64.max(attack.windup_seconds - hit_at);
+            let clip_elapsed = 0f64.max(attack.elapsed - wait);
             let cooldown = attack.windup_seconds + humanoid.attack.duration;
             input.attack_cooldown = Some(cooldown);
-            input.attack_wait = Some(cooldown - attack.elapsed);
+            input.attack_wait = Some(cooldown - clip_elapsed);
         }
         input
     }
@@ -643,15 +651,27 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
-    /// sooner (`compose::attack_clip_time`); one already under way starts over.
+    /// Starts an attack whose clip hits after `windup_seconds`, for any wind-up (a wind-up longer than the clip's
+    /// `hit_at` waits on its first pose until `windup_seconds - hit_at` has passed); one already under way starts
+    /// over.
     /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
-        if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
+        self.play_attack(handle, windup_seconds, 0.0)
+    }
+
+    /// As `start_attack`, for an attack that began `elapsed_seconds` ago: one past its clip's end plays nothing.
+    pub fn play_attack(
+        &mut self,
+        handle: MorkActorHandle,
+        windup_seconds: f32,
+        elapsed_seconds: f64,
+    ) -> Result<(), ActorError> {
+        let windup_is_one = (0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds);
+        if !(windup_is_one && elapsed_seconds.is_finite() && elapsed_seconds >= 0.0) {
             return Err(ActorError::BadArgument);
         }
         if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
-            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: 0.0 });
+            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: elapsed_seconds });
         }
         Ok(())
     }
@@ -699,13 +719,26 @@ impl<'a> Table<'a> {
     /// share a pump poses is even whichever slots they stand in (departures can empty a phase, so it is no bound on
     /// every pump). One with no held pose, a new actor or one that was near in the last pump, is posed at once,
     /// off its phase, as is everybody in the first pump.
-    #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
     pub fn pump(
         &mut self,
         rigs: &Rigs<'_>,
         dt: f32,
         camera: MorkPosition,
         first_person: Option<FirstPerson>,
+    ) -> Result<(), ActorError> {
+        self.pump_standing(rigs, dt, camera, first_person, None)
+    }
+
+    /// `pump`, with `stand` called for every actor once it has moved and before it is drawn, so that the view never
+    /// holds it anywhere `stand` would not put it.
+    #[allow(clippy::cast_possible_truncation)] // rows and slots are below the capacity, a u32
+    pub fn pump_standing(
+        &mut self,
+        rigs: &Rigs<'_>,
+        dt: f32,
+        camera: MorkPosition,
+        first_person: Option<FirstPerson>,
+        mut stand: Option<Stand<'_>>,
     ) -> Result<(), ActorError> {
         if !pump_arguments_valid(dt, camera, first_person.map(|it| it.eye)) {
             return Err(ActorError::BadArgument);
@@ -726,6 +759,9 @@ impl<'a> Table<'a> {
                 (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
             }
             actor.advance(&rigs.kinds[actor.kind], dt, eye.is_some());
+            if let Some(stand) = stand.as_mut() {
+                stand(MorkActorHandle { slot: slot as u32, generation: entry.generation }, &mut actor.position);
+            }
             let offset = camera.to(&actor.position);
             actor.level = rigs.level_at(actor.kind, offset);
             actor.far = eye.is_none() && rigs.is_far(offset);
