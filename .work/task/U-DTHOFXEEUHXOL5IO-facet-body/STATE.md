@@ -197,9 +197,9 @@ Sweeps, from a throwaway test on both patches at 30 Hz, speed reached at once, 3
 
 On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there).
 
-**Step 4a as built** (`b8a926a29`, `fd5239377`, `2e16e2da9`, `movement/facets/step.rs`, `cells.rs`, `fall_tests.rs`, `raised_tests.rs`).
+**Step 4a as built** (`b8a926a29`..`c6172959e`, `movement/facets/step.rs`, `cells.rs`, `fall_tests.rs`, `raised_tests.rs`).
 
-- *Section 12's 19 rows for 4a:* all pass, and each named fault was seen red alone (Row 8's fault — dropping the rest of a fall where it leaves its faces — stays green alone because `!gentle(way)` ends the fall first; removing both together reproduces the step-3b hang).
+- *Section 12's 20 rows for 4a:* all pass, and each named fault is caught alone — including plane (122 mm), sharp crease (116 mm vs 12 mm bound) and slope end (118 mm vs 4 mm bound) each alone in Row 5, slope end + block in Row 7 (2.123 m > 2.07 m, past `x = 3` m), dropping the rest of a fall alone in Row 8's made low-roof slot (salts 71 and 73 kept), `>= 75` units/tick in Row 11 (least 152), and the 1-in-360 plane at 0° for both `rests_on` and the tick fallback.
 - *Sweeps at p99 by `facet_step::bench`* (`MORK_FACET_PASSES=1`), before (`822b1a0e3`) / 4a, with none and with today's stand-in (stops on the patches with none: 80 step, 880 replay):
 
 | before / 4a (none; with today's stand-in) | rough | rough strewn | calm | calm strewn | gully | pressed |
@@ -208,9 +208,9 @@ On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there
 | a replay of 12 | 858 / **861** (930 / 933) | 837 / **845** (907 / 915) | 801 / **808** (872 / 880) | 778 / **776** (850 / 848) | 9,648 / **7,248** | 45 / **45** (108 / 108) |
 | a hunter's turn | 47 / **45** (53 / 51) | 49 / **47** (54 / 53) | 45 / **45** (51 / 51) | 41 / **40** (47 / 46) | 1,028 / **772** | 9 / **9** (15 / 15) |
 
-- *All facet tests at 300 times, seeds 71 and 73, assertions on:* `92 passed; 0 failed` on both seeds (161.1 s and 154.9 s; `U-DTHOFXEEUHXOL5IO-step4a-300x-{71,73}.txt` in scratch), including `bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs` (previously failing on both), `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit`, `rough_falls_in_parts_mostly_agree_within_a_centimetre` (960,000 falls), and `small_bodies_on_roofed_creases_never_invert_or_overlift_feet` (3,744 runs). No overlap, no rise without footing, no read past reach, no inverted box, no look/fall disagreement.
+- *All facet tests at 300 times, seeds 71 and 73, assertions on:* `93 passed; 0 failed` on both seeds (110.1 s and 107.7 s; `U-DTHOFXEEUHXOL5IO-step4a-fixes-300x-{71,73}.txt` in scratch), including `bodies_under_low_roofs_and_hanging_blocks_stay_clear_and_none_hangs`, `a_walk_on_calm_ground_stops_only_at_a_facet_past_the_limit`, `rough_falls_in_parts_mostly_agree_within_a_centimetre` (873,504 and 873,248 of 960,000 within 1 cm), and `small_bodies_on_roofed_creases_never_invert_or_overlift_feet` (4,320 runs, feet up at most 1,024 units). No overlap, no rise without footing, no read past reach, no inverted box, no look/fall disagreement.
 - *Walks in pairs on the twelve already-used seeds* (`1, 7, 11, 23, 31, 47, 2, 3, 5, 13, 17, 19`, 38,400 walks, assertions on; `37, 41, 43, 53, 59, 61` unrun; `U-DTHOFXEEUHXOL5IO-step4a-pairs.txt`): today's step beside 4a: way 342,358 / 342,336 m; half a metre or more further 184, behind 243; for good where the other gets on [47, 69] (player [26, 51], zombie_1 [21, 18]); before a cube or cut alone [12, 2] (player [9, 0], zombie_1 [3, 2]); before neither [4, 0]; shut in [610, 605], in doubt [0, 0], held fast [0, 0].
-- *Added test-seconds:* 0.58 s across the 18 added/unignored tests in nextest (0.57 s net of `a_turn_given_up_costs_no_way_sideways`).
+- *Added test-seconds:* 0.51 s across the 19 added/unignored tests in serial nextest (`-j 1`).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
