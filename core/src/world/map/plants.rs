@@ -57,8 +57,8 @@ mod content {
     const LEAF: [Weights; 2] = [&[(256, Leaf)], &[(256, Leaf)]];
     const PINES: [Weights; 2] = [&[(201, PineMid), (256, PineLow)], &[(256, PineTall)]];
     const ROCKS: [Weights; 2] = [&[(128, RockMid), (256, RockLow)], &[(128, Boulder), (256, RockHigh)]];
-    /// Rocks that stand over the grass tufts.
-    const STONES: [Weights; 2] = [&[(128, StoneLow), (256, StoneHigh)], &[(128, Block), (256, RockHigh)]];
+    /// Small rocks that stand over the grass tufts, and no great blocks: those are the crags' and mountains'.
+    const STONES: [Weights; 2] = [&[(128, StoneLow), (256, StoneHigh)], &[(128, Boulder), (256, RockHigh)]];
 
     const fn lists(trees: [Weights; 2], dead: PlantKind, rocks: [Weights; 2]) -> Lists {
         Lists { trees, dead, rocks }
@@ -107,10 +107,10 @@ pub const FIRST_WOODS: Woods = Woods {
 /// The second round's.
 pub const WOODS: Woods = Woods {
     grow: [
-        /* crags */ Grow { edge: 170, thick: 150, lone: 4, rock: 40, steep: 60, dead: 50, line: 2000 },
+        /* crags */ Grow { edge: 188, thick: 110, lone: 2, rock: 150, steep: 80, dead: 50, line: 2000 },
         /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
         /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
-        /* mountains */ Grow { edge: 146, thick: 140, lone: 10, rock: 16, steep: 80, dead: 110, line: 170 },
+        /* mountains */ Grow { edge: 146, thick: 130, lone: 10, rock: 34, steep: 90, dead: 160, line: 170 },
         /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
     ],
     lists: content::SECOND,

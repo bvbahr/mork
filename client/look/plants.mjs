@@ -189,17 +189,17 @@ function skirt(x, low, high, wide, droop, turn) {
 /** A low pine bent by the wind, with a few ragged tiers high on its trunk. */
 function crooked() {
   seed('crooked');
-  bent(stuff(0x574a3e, { shift: 0.2 }), [[-0.3, 0, 0.2], [0.3, 0, 0.13], [1.4, 0.2, 0.11], [2.5, -0.06, 0.09], [3.5, 0.32, 0.06], [4.5, 0.12, 0.02]]);
+  bent(stuff(0x857c6e, { shift: 0.2 }), [[-0.3, 0, 0.2], [0.3, 0, 0.13], [1.4, 0.2, 0.11], [2.5, -0.06, 0.09], [3.5, 0.32, 0.06], [4.5, 0.12, 0.02]]);
   skirt(0.0, 2.75, 3.5, 1.25, 0.2, 0.4);
   skirt(0.28, 3.45, 4.1, 0.95, 0.15, 2.1);
   skirt(0.18, 4.05, 4.8, 0.6, 0.1, 4.0);
   return finish({ height: -4.8, reach: 1.2, floor: false });
 }
-/** A thin pine, a spire of small tiers. */
+/** A thin pine starved of needles: a pale pole with a few small tiers, bare between them. */
 function thin() {
   seed('thin');
-  bent(stuff(0x51453a, { shift: 0.2 }), [[-0.3, 0, 0.18], [0.3, 0, 0.11], [3.0, 0.03, 0.08], [6.2, 0, 0.02]]);
-  for (let i = 0; i < 6; i++) skirt(0, 2.6 + i * 0.64, 3.45 + i * 0.66, 0.72 - i * 0.085, 0.12, i * 2.4);
+  bent(stuff(0x7b7365, { shift: 0.2 }), [[-0.3, 0, 0.18], [0.3, 0, 0.11], [3.0, 0.03, 0.08], [6.8, 0, 0.015]]);
+  [[2.6, 0.55], [3.9, 0.6], [5.0, 0.42], [5.8, 0.26]].forEach(([y, wide], i) => skirt(0, y, y + 0.55, wide, 0.12, i * 2.4));
   return finish({ height: -6.8, reach: 0.8, floor: false });
 }
 /** The limbs of the low dead tree, each from and to and how thick. */
@@ -212,13 +212,19 @@ const limb = (colour, from, to, wide) => {
 /** A low dead tree, broken off and leaning. */
 function snag() {
   seed('snag');
-  const bark = stuff(0x6e665a, { shift: 0.2, dirt: 0x453c32, soiled: () => 0.3 });
+  const bark = stuff(0xa39a8b, { shift: 0.2, dirt: 0x5a5044, soiled: () => 0.2 });
   bent(bark, [[-0.3, 0, 0.3], [0.3, 0, 0.18], [1.5, 0.22, 0.15], [2.7, 0.05, 0.12], [3.9, 0.28, 0.08], [4.4, 0.24, 0.05]]);
   for (const [from, to, wide] of SNAG_LIMBS) limb(bark({ at: from }), from, to, wide);
   return finish({ height: -4.4, reach: 0.5, floor: false });
 }
-/** A rock of one chipped block of the look study's: its sides, to be stretched to what it has to be. */
-const stoneBlock = (rockFacet, name, planes) => rockFacet(name, 1, [{ planes, turn: [0, 0, 0], chips: 4 }]);
+/** The far form of the second round's stones: six leaning sides and a top, so that it keeps the full one's width,
+    which the block of `farRock` cannot within a round body. */
+function farStone(mesh) {
+  const { low, high } = bounds(mesh), colour = colourOf(mesh, any);
+  const wide = (high[0] - low[0] + high[2] - low[2]) / 4;
+  loft([ring(low[1], wide, 6), ring(high[1] * 0.92, wide * 0.68, 6)], STATIC, () => colour, { ends: [false, 0] });
+  return finish({ height: -0.01, reach: wide, dark: 0.7 });
+}
 
 export function plants(_, figures) {
   const { kit: { pineFacet, deadFacet, rockFacet }, models } = figures();
@@ -282,16 +288,24 @@ export function plants(_, figures) {
     put(11, FAR, finish({ height: -4.4, reach: 0.5, floor: false }));
   }
   // Its stones: small ones that stand over the grass tufts, great blocks and a tor.
-  const sides = (h, a, b, c, d) => [[[0.25, 1, 0.1], h], [[1, 0.15, 0.1], a], [[-1, 0.2, 0], b], [[0.1, 0.12, 1], c], [[0, 0.15, -1], d], [[0.75, 0.4, 0.75], a * 1.2], [[-0.7, 0.5, -0.7], b * 1.2]];
+  // A slanted top over eight uneven sides, so that in plan it is nearly round and as wide as its body.
+  const sides = (top, out) => [[[0.25, 1, 0.1], top], ...out.map((far, i) => [[Math.cos(i * Math.PI / 4), 0.1 + 0.08 * (i % 3), Math.sin(i * Math.PI / 4)], far])];
+  const one = (top, out) => [{ planes: sides(top, out), chips: 4 }];
+  // A great one with two smaller leaning on it, so that it is a heap of rock and not a slab.
+  const heap = (top, out, high) => [
+    { planes: sides(top, out), chips: 5 },
+    { planes: sides(high, [0.28, 0.3, 0.26, 0.3, 0.27, 0.3, 0.28, 0.3]), by: [0.5, 0, 0.22], turn: [6, 30, -8], chips: 2 },
+    { planes: sides(high * 0.7, [0.24, 0.22, 0.26, 0.24, 0.22, 0.26, 0.24, 0.22]), by: [-0.42, 0, -0.4], turn: [-5, 70, 6], chips: 2 },
+  ];
   [
-    [12, 0.55, 0.7, sides(0.62, 0.52, 0.55, 0.46, 0.5)],
-    [13, 0.55, 1.0, sides(0.9, 0.4, 0.45, 0.42, 0.38)],
-    [14, 1.5, 2.5, sides(0.7, 0.52, 0.5, 0.48, 0.5)],
-    [15, 1.5, 3.5, sides(1.2, 0.45, 0.5, 0.42, 0.4)],
-  ].forEach(([kind, radius, height, planes]) => {
-    const mesh = pale(stretch(stoneBlock(rockFacet, KINDS[kind], planes), radius, height), 1.35);
+    [12, 0.55, 0.7, one(0.62, [0.52, 0.5, 0.48, 0.55, 0.5, 0.46, 0.52, 0.5])],
+    [13, 0.55, 1.0, one(0.9, [0.44, 0.4, 0.46, 0.42, 0.45, 0.4, 0.42, 0.44])],
+    [14, 1.5, 2.5, heap(0.75, [0.55, 0.5, 0.48, 0.56, 0.52, 0.47, 0.54, 0.5], 0.45)],
+    [15, 1.5, 4.0, heap(1.25, [0.46, 0.42, 0.5, 0.46, 0.44, 0.48, 0.42, 0.47], 0.6)],
+  ].forEach(([kind, radius, height, blocks]) => {
+    const mesh = pale(stretch(rockFacet(KINDS[kind], 1, blocks), radius, height), 1.35);
     put(kind, FULL, mesh);
-    put(kind, FAR, farRock(mesh, radius));
+    put(kind, FAR, farStone(mesh));
   });
   // What the design asks of a model, held here.
   for (const { kind, form, mesh } of meshes) {
