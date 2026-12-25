@@ -169,9 +169,10 @@ fn cubes(ground: &mut Store, low: [i32; 3], high: [i32; 3]) {
 /// A saved mob can be on the ground with a speed upward.
 #[test]
 fn a_state_on_the_ground_brings_no_rise_to_read_past_its_room_with() {
-    // A floor at 0.375 m, a cube ahead that ends at 0.5 m, and a roof at 3 m.
-    let mut ground = ground_of([-1; 3], [1; 3], |[_, y, _]| 0.75 - y);
-    cubes(&mut ground, [4, 0, -8], [8, 1, 8]);
+    // A floor at 0.375 m on x <= 2 m, dropping under a two-block wall (level 2, top 1.0 m) at x >= 2 m so a walk
+    // stops and must jump, and a roof at 3 m.
+    let mut ground = ground_of([-1; 3], [1; 3], |[x, y, _]| if x <= 4.0 { 0.75 - y } else { -4.0 - y });
+    cubes(&mut ground, [4, 0, -8], [8, 2, 8]);
     cubes(&mut ground, [-8, 6, -8], [8, 7, 8]);
     let habitus = kind("zombie_1");
     let reach = Reach::of(&habitus, 30, LIMIT);
@@ -184,7 +185,7 @@ fn a_state_on_the_ground_brings_no_rise_to_read_past_its_room_with() {
     let saved = ActorState { velocity: [0.0, 1.1, 0.0], ..still };
     let input = MoveInput { forward: 127, yaw: 16_384, ..MoveInput::neutral() };
     let asked = jump_clears(&mut cells, &reach, &saved, input, &ground, &mut ());
-    assert!(asked, "the cube is jumped");
+    assert!(asked, "the wall is jumped");
     let jumps = MoveInput { jump: true, ..input };
     let apart = step(&mut cells, &reach, &saved, jumps, &ground, &mut ());
     let shared = step_jumping(&mut cells, &reach, &saved, input, &ground, &mut ());
@@ -209,14 +210,14 @@ fn a_kind_let_through_is_promoted_within_its_reach() {
     assert_eq!(cells.outside(), 0, "read past the reach");
 }
 
-/// A riser of 0.5 m with a ceiling over it that begins where it does: the apex of the jump is too high to get in,
-/// and the height of the riser is not.
+/// A wall two voxels high (1.0 m) with a ceiling over it at 3.0 m: a 1.9 m body clears the wall at 1.0 m (head at
+/// 2.9 m) while its jump apex (1.2 m, head at 3.1 m) hits the ceiling.
 #[test]
 fn a_jump_is_asked_from_each_layer_up_to_its_apex() {
     let mut ground = ground_of([-1; 3], [1; 3], |[_, y, _]| -y);
-    cubes(&mut ground, [4, 0, -8], [8, 1, 8]);
-    cubes(&mut ground, [4, 5, -8], [8, 6, 8]);
-    let habitus = MorkHabitus { height: 1.8, jump_speed: 8.0, gravity: 24.0, ..player() };
+    cubes(&mut ground, [4, 0, -8], [8, 2, 8]);
+    cubes(&mut ground, [4, 6, -8], [8, 7, 8]);
+    let habitus = MorkHabitus { height: 1.9, jump_speed: 8.0, gravity: 24.0, ..player() };
     let reach = Reach::of(&habitus, 30, LIMIT);
     let mut cells = Box::new(Cells::new(LIMIT));
     let state = ActorState {

@@ -46,7 +46,6 @@ pub(super) fn at(cell: &[i32; 8], place: [i32; 3]) -> i64 {
 }
 
 /// The depth, times `CELL`, at `place` within a cell of `shape`.
-#[cfg_attr(not(test), allow(dead_code))]
 #[inline]
 pub(super) fn of(shape: &Shape, place: [i32; 3]) -> i64 {
     let t = (0..TETRAHEDRA)

@@ -142,6 +142,12 @@ impl Reach {
         usize::try_from(self.cells.map(count).into_iter().max().unwrap_or(0)).unwrap_or(usize::MAX)
     }
 
+    /// The kind's step height in grid units, rounded once to the nearest unit.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a few metres at most")]
+    pub(super) fn step_height(&self) -> i32 {
+        (self.habitus.step_height * METRE as f32).round() as i32
+    }
+
     /// What a tick reads past the box.
     fn room(&self, tick: Tick) -> Room {
         let Tick { way, rise, grounded, apex } = tick;
@@ -149,8 +155,8 @@ impl Reach {
         let run = way[0].saturating_abs().saturating_add(way[1].saturating_abs());
         // What the step up feels for and reads: under two voxels for a kind that steps by the count, and the voxels
         // about the floors it steps from and to. A kind with no step height reads none of it.
-        let (stepped, level) = match units(self.habitus.step_height, 1.0) {
-            0 => (0, 0),
+        let (stepped, level) = match self.step_height() {
+            ..=0 => (0, 0),
             height if height < VOXEL => (height, VOXEL),
             _ => (2 * VOXEL, VOXEL),
         };

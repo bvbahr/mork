@@ -1,6 +1,6 @@
 //! One tick of a walking body on faceted ground: what bears it, the two legs of its walk in their parts, the ground
-//! followed down, the slide down and along a face, a jump and a fall. Every move is a sweep, so the body never
-//! overlaps the ground. Walking only: ladders and flight are not here, and nothing steps up onto a cube.
+//! followed down, the step up onto a block or out of a hole, the slide down and along a face, a jump and a fall. Every
+//! move is a sweep, so the body never overlaps the ground. Walking only: ladders and flight are not here.
 
 use super::reach::{PART, PROBE, Reach, Tick, units};
 use super::slide::{Faces, Normal};
@@ -48,9 +48,30 @@ pub trait Watch {
     /// stood, or, where a climb of that one found another to have cut it short, that other. Not the faces of a climb's
     /// other tries.
     fn ended(&mut self, _face: Face) {}
+    /// A voxel's field and mark read while working out a floor's level.
+    fn asked(&mut self) {}
+    /// A step up that was kept: the body's box before and after, and the levels stepped from and to.
+    fn stepped(&mut self, _from: &Aabb, _to: &Aabb, _here: i32, _there: i32) {}
+    /// A step up that was tried and refused, and why.
+    fn refused(&mut self, _why: Refused) {}
 }
 
 impl Watch for () {}
+
+/// Why a tried step up was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// Even raised, the feet could not move forward over what blocked the walk.
+    High,
+    /// The raised feet came down no higher than where the body stood.
+    Flat,
+    /// The floor levels or rise did not satisfy the count or height rule: `(here, there, rise)`.
+    Count(i32, i32, i32),
+    /// Not enough room over the head on both sides of the riser and over it.
+    Roof,
+    /// What lies under the body at its full box after the step does not bear it.
+    Steep,
+}
 
 /// What a step makes a sweep for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,6 +86,8 @@ pub enum Purpose {
     Fall,
     /// Feeling whether a jump gets the body past what stops it.
     Jump,
+    /// Stepping up onto a higher floor.
+    Step,
 }
 
 /// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
@@ -207,11 +230,19 @@ pub(super) struct Walker<'a, W> {
     on: Option<(Aabb, Face)>,
     /// What the sweeps being made are for, as the watch is told.
     why: Purpose,
+    /// The kind's step height in grid units.
+    step: i32,
+    /// Whether this tick has already kept a step up.
+    stepped: bool,
 }
 
 impl<'a, W: Watch> Walker<'a, W> {
     pub(super) fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
-        Self { cells, watch, body, rests: false, asked: None, on: None, why: Purpose::Walk }
+        Self { cells, watch, body, rests: false, asked: None, on: None, why: Purpose::Walk, step: 0, stepped: false }
+    }
+
+    fn steps(cells: &'a Cells, watch: &'a mut W, body: Aabb, reach: &Reach) -> Self {
+        Self { step: reach.step_height(), ..Self::new(cells, watch, body) }
     }
 
     #[cfg(test)]
@@ -822,6 +853,90 @@ impl<'a, W: Watch> Walker<'a, W> {
         self.go(Axis::Y, need)
     }
 
+    /// Tries to step up over what blocked the walk along `axis`, at most once a tick. Returns how far along `axis` the
+    /// body moved when the step is kept.
+    fn step_up(&mut self, axis: Axis, left: i32, wall: Option<Face>) -> Option<i32> {
+        let step = self.step;
+        if step <= 0 {
+            return None;
+        }
+        let most = if step < VOXEL { step } else { 2 * VOXEL - 1 };
+        let (start, stood) = (self.at(), self.on);
+        let from = start.body;
+        let stride = left.clamp(-PART, PART);
+        let mut near = from;
+        let a = axis as usize;
+        near.low[a] += stride.min(0);
+        near.high[a] += stride.max(0);
+        near.low[1] = from.low[1] - VOXEL;
+        near.high[1] = from.low[1] + most.max(VOXEL) + 1;
+        // Natural ground has no step: where no nearby cell is marked, make neither sweeps nor level reads.
+        if !self.cells.marked(&near) {
+            return None;
+        }
+        let no = |walker: &mut Self, why: Refused| {
+            walker.back(start);
+            walker.on = stood;
+            walker.watch.refused(why);
+            None
+        };
+        let tall = from.high[1] - from.low[1];
+        let feet = most.min(tall * 3 / 4);
+        let whole = self.go(Axis::Y, most - feet).moved;
+        let raised = feet + whole;
+        self.body.low[1] += feet;
+        self.rests = false;
+        let along = self.go(axis, stride).moved;
+        if along == 0 {
+            return no(self, if whole < most - feet { Refused::Roof } else { Refused::High });
+        }
+        let down = self.go(Axis::Y, -raised);
+        let rise = self.body.low[1] - from.low[1];
+        let Some(on) = down.met.filter(|_| rise > 0) else {
+            return no(self, Refused::Flat);
+        };
+        let over = from.moved(axis, along).moved(Axis::Y, rise);
+        let (here, _) = self.cells.levels(&from, || self.watch.asked());
+        let (_, there) = self.cells.levels(&over, || self.watch.asked());
+        let by_count = step >= VOXEL && there - here == 1 && (-1..=1).contains(&here) && rise < 2 * VOXEL;
+        let by_height = if by_count {
+            false
+        } else {
+            let flat = |face: Face| matches!(face, Face::Cube(_) | Face::Cut);
+            rise <= step
+                && !(here <= 0 && there == 2)
+                && (flat(on)
+                    || wall.is_some_and(flat)
+                    || match stood {
+                        Some((body, face)) if body == from => flat(face),
+                        _ => {
+                            self.back(start);
+                            let met = self.go(Axis::Y, -1).met;
+                            self.back(start);
+                            met.is_some_and(flat)
+                        }
+                    })
+        };
+        if !by_count && !by_height {
+            return no(self, Refused::Count(here, there, rise));
+        }
+        // Check room above `from.high[1] + whole` on both sides of the riser and over it: what lies below that
+        // was already swept clear at `from` by `whole` and at `over` by `down`, avoiding false hits on the riser
+        // itself when a short body rises past its own height.
+        let need = rise - whole;
+        if need > 0 && self.headroom(from.moved(Axis::Y, whole), axis, (0, along), need).moved < need {
+            return no(self, Refused::Roof);
+        }
+        // What bears the body after a step is asked at its full box, not read off the single face the feet met.
+        (self.body, self.rests) = (over, self.bears(on));
+        self.on = Some((over, on));
+        if !self.borne() {
+            return no(self, Refused::Steep);
+        }
+        self.watch.stepped(&from, &over, here, there);
+        Some(along)
+    }
+
     /// Walks along one axis on the ground. What is left of the way, and what stops it. `loose` is set where the body
     /// comes off what bears it, from where on it goes straight.
     fn walk(&mut self, axis: Axis, by: i32, loose: &mut bool) -> (i32, Option<Face>) {
@@ -870,6 +985,16 @@ impl<'a, W: Watch> Walker<'a, W> {
                 }
                 // What cut its parts short is what stands in its way, and what it is turned along.
                 stop = climbed.stop.or(stop);
+            }
+            if !self.stepped && !*loose && left != 0 && stop.is_some() {
+                let was = std::mem::replace(&mut self.why, Purpose::Step);
+                let stepped = self.step_up(axis, left, stop);
+                self.why = was;
+                if let Some(along) = stepped {
+                    left -= along;
+                    self.stepped = true;
+                    continue;
+                }
             }
             if let Some(face) = stop {
                 self.watch.ended(face);
@@ -992,7 +1117,7 @@ pub fn step(
     if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
         return stays(state, input);
     }
-    Walker::new(cells, watch, aim.body).tick(aim, state, input).0
+    Walker::steps(cells, watch, aim.body, reach).tick(aim, state, input).0
 }
 
 /// Whether a walker of `reach`'s kind at `state`, going as `input` asks, is stopped by something that a jump gets it
@@ -1016,7 +1141,7 @@ pub fn jump_clears(
     if aim.way == [0; 2] || !gather(cells, ground, state.position.chunk, bounds) {
         return false;
     }
-    let mut walker = Walker::new(cells, watch, aim.body);
+    let mut walker = Walker::steps(cells, watch, aim.body, reach);
     let (_, blocked) = walker.advance(aim.way, aim.rise, aim.walks(state), &mut { aim.velocity });
     walker.clears(aim.body, aim.way, reach.apex, blocked)
 }
@@ -1045,7 +1170,7 @@ pub fn step_jumping(
     if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(true, reach.apex))) {
         return stays(state, input);
     }
-    let mut walker = Walker::new(cells, watch, aim.body);
+    let mut walker = Walker::steps(cells, watch, aim.body, reach);
     let (afoot, blocked) = walker.tick(aim, state, input);
     if !walker.clears(aim.body, aim.way, reach.apex, blocked) {
         return afoot;
@@ -1053,6 +1178,8 @@ pub fn step_jumping(
     let jumps = MoveInput { jump: true, ..input };
     walker.back(At { body: aim.body, rests: false });
     walker.asked = None;
+    walker.on = None;
+    walker.stepped = false;
     walker.tick(Aim::of(reach, state, jumps), state, jumps).0
 }
 

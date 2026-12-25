@@ -29,6 +29,8 @@ mod reach;
 mod reach_tests;
 mod slide;
 mod step;
+#[cfg(test)]
+mod step_tests;
 mod sweep;
 #[cfg(test)]
 mod tests;
@@ -40,7 +42,7 @@ mod walk_tests;
 pub use cells::{Cells, Gathered, MOST_CELLS, TooLarge};
 pub use chunk::{ChunkGround, Mark, NODES};
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
-pub use step::{Purpose, Watch, jump_clears, overlaps, rests_on, step, step_jumping};
+pub use step::{Purpose, Refused, Watch, jump_clears, overlaps, rests_on, step, step_jumping};
 pub use sweep::{Face, Limit, Sweep};
 
 /// Units to a metre.

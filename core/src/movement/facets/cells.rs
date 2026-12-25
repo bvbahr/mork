@@ -206,7 +206,6 @@ impl Cells {
 
     /// Whether any cell that `region` meets has a voxel marked dug or whole, or `region` reaches past what may be
     /// read.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub(super) fn marked(&self, region: &Aabb) -> bool {
         if (0..3).any(|i| region.high[i] <= region.low[i]) {
@@ -234,7 +233,6 @@ impl Cells {
 
     /// Whether the field fills `voxel`'s middle and its mark, where `voxel` is in voxels from the gathered chunk. A
     /// voxel whose middle lies past what may be read counts as solid natural ground and is counted.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub(super) fn natural(&self, voxel: [i32; 3]) -> (bool, Option<Mark>) {
         let middle = voxel.map(|c| c * VOXEL + VOXEL / 2);
@@ -287,7 +285,6 @@ impl Cells {
 
     /// The lowest and highest floor levels under `body`'s feet. Feet between voxel planes rest on natural ground, so
     /// no voxel is asked.
-    #[cfg_attr(not(test), allow(dead_code))]
     #[must_use]
     pub(super) fn levels(&self, body: &Aabb, mut asked: impl FnMut()) -> (i32, i32) {
         if body.low[1].rem_euclid(VOXEL) != 0 {
