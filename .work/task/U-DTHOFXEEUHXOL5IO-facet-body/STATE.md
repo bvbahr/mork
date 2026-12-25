@@ -41,7 +41,7 @@ Out:
 ## Next
 **Step 4a (a fall in pieces) is built; step 4b (the step up) is next,** under the owner's limits: 50 µs a player's step, 500 µs a replay of 12, no second margin (DESIGN.md, "Cost limits"). Step 4a closes criterion 1 for falls: a turned fall asks full height all along its way and no longer passes a gap too low for the body, and seeds 71 and 73 come to stand. Criterion 1 remains open for the step up and edited-ground seams until 4b is in.
 
-**For the owner to say: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** (DESIGN.md, section 3, with what each answer opens.) Two such blocks on gentle ground hold a body today. The design says no and leaves them held.
+**For the owner to say: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** (DESIGN.md, section 3, with what each answer opens.) Two such blocks on gentle ground hold a body today. The design says no and leaves them held. Asked on 2026-12-25: sheet `hanging-blocks/hanging-blocks.ask.json` on the shelf, question `hanging`. Step 4b is built with no; another answer changes the level of a cube over air, that one line and its tests.
 
 **Open, for slice/faceted-ground:**
 - a crowd in a gully: 256 hunters there still take some 44 ms a tick with the cap (DESIGN.md, section 8);
