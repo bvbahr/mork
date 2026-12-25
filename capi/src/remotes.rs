@@ -4,7 +4,8 @@
 //! through the frame that begins before then, as that word comes no sooner than a frame does; there it stops.
 //! What a word corrects is closed on the way, over that time for an actor told in turn, so that a step of the
 //! server is never seen as a jump. Its last build is anchored alike: each word says how many ticks ago it took
-//! effect, and the table plays it on from there by frame time until the next word.
+//! effect, and the table plays it on from there by frame time until the next word. A mob's swing is anchored to
+//! the tick it began, which the age gives, and started once: the words that tell it again would only make it jump.
 //!
 //! The way an actor walks on is asked of the ground the client holds, a part at a time as the carry comes to it
 //! (`Carry`): a wall stops it, a step is walked up and past an edge it falls. Ground is built right before a
@@ -47,9 +48,9 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
-use mork_core::content::{MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
+use mork_core::content::{HuntTable, MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
 use mork_core::movement::{ActorState, Collider, Ladders, MorkMovementMode, Solids, heading_radians, ladder_seen};
-use mork_core::protocol::{ActorWire, ActorsHeader, LastBuild};
+use mork_core::protocol::{ActorWire, ActorsHeader, Deed, LastDeed};
 use mork_core::told::floor_interval;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::VOXEL_METRES;
@@ -441,6 +442,8 @@ struct Remote {
     /// Where the player's own is shown once the core predicts it (`Remotes::show_own`); `told` until then. The step
     /// lag and the body's motion follow this pose, not the server's word, which comes after the climb was shown.
     shown: Option<ActorState>,
+    /// The server tick the last swing it was told of began, `None` before its first.
+    swung: Option<u64>,
     /// Whether it chases, as last told.
     chasing: bool,
     /// The ladder its body faces while it climbs: the player's own, the one it is shown holding; another's, the one
@@ -507,7 +510,9 @@ pub struct Remotes<'a> {
     easing: Easing,
     /// How each kind walks and flies, which tells a step up from a teleport.
     habitus: MorkHabitusTable,
-    /// Seconds a tick of the server takes, which a build's age is told in.
+    /// How each kind hunts, which tells how long a bashing kind's swing winds up.
+    hunt: HuntTable,
+    /// Seconds a tick of the server takes, which a deed's age is told in.
     tick_seconds: f64,
     /// The floor interval of the server (`told::floor_interval`): how many ticks it issues between one turn of a
     /// member of the floor and the next.
@@ -525,13 +530,14 @@ pub struct Remotes<'a> {
 
 impl<'a> Remotes<'a> {
     /// The entries for a server whose table holds `slots`, laid in `arena`, drawing at most `allowance` of its actors
-    /// at once, of the kinds `habitus` tells, from a server ticking at `tick_hz`.
+    /// at once, of the kinds `habitus` and `hunt` tell, from a server ticking at `tick_hz`.
     pub fn new(
         arena: &Arena<'a>,
         slots: usize,
         allowance: usize,
         easing: Easing,
         habitus: &MorkHabitusTable,
+        hunt: &HuntTable,
         tick_hz: u32,
     ) -> Result<Self, Full> {
         Ok(Self {
@@ -541,6 +547,7 @@ impl<'a> Remotes<'a> {
             round: 0,
             easing,
             habitus: *habitus,
+            hunt: *hunt,
             tick_seconds: 1.0 / f64::from(tick_hz),
             floor_ticks: u64::from(floor_interval(tick_hz)),
             expecting: 0,
@@ -795,6 +802,7 @@ impl<'a> Remotes<'a> {
             own: false,
             step,
             shown,
+            swung: None,
             chasing,
             ladder,
         });
@@ -872,10 +880,24 @@ impl<'a> Remotes<'a> {
             return put;
         }
         // A build whose age saturated is long past, and plays nothing; the word's own age is on it.
-        let action = wire.last_build.and_then(|last: LastBuild| {
-            Some(Action::playing(last.kind, f64::from(last.ticks()?) * tick_seconds + f64::from(age)))
+        let action = wire.last_deed.and_then(|last: LastDeed| {
+            let Deed::Build(kind) = last.deed else { return None };
+            Some(Action::playing(kind, f64::from(last.ticks()?) * tick_seconds + f64::from(age)))
         });
         let _ = table.set_action(remote.handle, action);
+        // A swing is played once, from as far in as its age puts it; one whose age saturated is long past.
+        if let Some(last @ LastDeed { deed: Deed::Bash, .. }) = wire.last_deed
+            && let Some(ticks) = last.ticks()
+            && let Some(bash) = self.hunt.bash(wire.kind)
+        {
+            let began = tick.saturating_sub(u64::from(ticks));
+            if remote.swung != Some(began) {
+                remote.swung = Some(began);
+                let elapsed = f64::from(ticks) * tick_seconds + f64::from(age);
+                // The handle is the table's own, and the content's wind-up and the age are finite.
+                let _ = table.play_attack(remote.handle, bash.windup_s, elapsed);
+            }
+        }
         let _ = table.set_wielded(remote.handle, wire.wielded);
         put
     }

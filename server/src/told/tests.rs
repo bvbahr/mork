@@ -1,9 +1,10 @@
 #![allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // small counts, and a random pick of a few
 
+use mork_core::protocol::Deed;
 use mork_core::told::expiry_ticks;
 
 use super::*;
-use crate::actors::{Actor, Reach, Stance};
+use crate::actors::{Actor, Done, Reach, Stance};
 
 const TICK_HZ: u32 = 30;
 const HORIZON_M: f32 = 1000.0;
@@ -61,6 +62,10 @@ struct Rig {
     /// The repeats of all ticks, and the turn's words that followed a repeat sooner than a turn.
     repeats: usize,
     soon_after_a_repeat: usize,
+    /// How many of a wandering crowd begin a swing each tick, none unless a test says so; and the ticks that left a
+    /// soon actor's swing for a later one.
+    swinging: usize,
+    waited: usize,
     /// What the schedule made of each tick: the kinds, the classes, the departures and the parts, the untold and the
     /// shed.
     schedule: Vec<Scheduled>,
@@ -116,6 +121,8 @@ impl Rig {
             last_word: vec![None; capacity],
             repeats: 0,
             soon_after_a_repeat: 0,
+            swinging: 0,
+            waited: 0,
             schedule: Vec::new(),
         }
     }
@@ -132,6 +139,29 @@ impl Rig {
     /// the nearest.
     fn crowd(&mut self, count: usize) -> Vec<ActorHandle> {
         (0..count).map(|index| self.spawn(0.1 + index as f32 * 0.02)).collect()
+    }
+
+    /// The actor of `handle` begins a swing in the tick the next plan is for.
+    fn swing(&mut self, handle: ActorHandle) {
+        let tick = self.tick;
+        self.table.get_mut(handle).expect("an actor").last_deed = Some(Done { deed: Deed::Bash, tick });
+    }
+
+    /// Whether the last tick told the actor of `handle`.
+    fn heard_last(&self, handle: ActorHandle) -> bool {
+        self.heard[usize::from(handle.id)] == Some(self.issued - 1)
+    }
+
+    /// The floor members among `handles` that nothing but a swing makes due in the next tick: their word is less
+    /// than a turn old and its class is another.
+    fn not_due(&self, handles: &[ActorHandle]) -> Vec<ActorHandle> {
+        let next = self.sender.served();
+        let fresh = |of: ActorHandle| self.tick - self.sender.sent[usize::from(of.id)] < u64::from(TURN);
+        handles
+            .iter()
+            .copied()
+            .filter(|&of| self.kind(of) == Kind::Floor && self.class_of(of) != next && fresh(of))
+            .collect()
     }
 
     fn spawn(&mut self, x: f32) -> ActorHandle {
@@ -233,7 +263,28 @@ impl Rig {
         let (parts, untold, shed) = (plan.layout.used, plan.untold, plan.shed);
         self.schedule.push(Scheduled { kind, class, departures: gone, parts, untold, shed });
         self.judge(tick, &plan, &told_now);
+        self.judge_left(tick, &plan);
         plan
+    }
+
+    /// Holds what the tick left waiting to what the client has heard, and to there being no room for it.
+    fn judge_left(&mut self, tick: u64, plan: &Plan) {
+        let left = self.sender.left(tick, &self.table, &self.interest, &plan.layout, &self.out);
+        let waiting = self
+            .interest
+            .soon()
+            .iter()
+            .filter(|&&id| {
+                let slot = usize::from(id);
+                let deed = self.table.occupant(id).and_then(|(_, actor)| actor.last_deed);
+                deed.is_some_and(|done| {
+                    self.heard[slot].is_none() || self.last_word[slot].is_none_or(|(at, _)| at < done.tick)
+                })
+            })
+            .count();
+        assert_eq!(usize::from(left.waiting), waiting, "tick {tick}: the deeds left waiting are counted");
+        assert!(!left.room || waiting == 0, "tick {tick}: {waiting} soon actors' deeds wait while the tick has room");
+        self.waited += usize::from(waiting > 0);
     }
 
     /// Holds the word of `slot` sent at `tick`, and whether it is a repeat: neither one of the every-tick ones nor
@@ -247,7 +298,12 @@ impl Rig {
             let age = tick - before;
             if repeat {
                 assert_eq!(self.sender.kind[slot], Kind::Floor, "tick {tick}: slot {slot} repeated off the floor");
-                assert!(age >= u64::from(TURN), "tick {tick}: slot {slot} repeated {age} ticks after its word");
+                let id = u16::try_from(slot).expect("a slot number fits");
+                let deed = self.table.occupant(id).and_then(|(_, actor)| actor.last_deed);
+                assert!(
+                    age >= u64::from(TURN) || deed.is_some_and(|done| done.tick > before),
+                    "tick {tick}: slot {slot} repeated {age} ticks after its word"
+                );
                 assert!(
                     self.interest.soon().iter().any(|&id| usize::from(id) == slot),
                     "tick {tick}: slot {slot} repeated, which nothing names"
@@ -672,6 +728,12 @@ fn wander(mut rig: Rig, seed: u64, crowd: usize, ticks: u64) -> Rig {
         if rig.tick == 220 {
             rig.horizon_m = HORIZON_M;
         }
+        for _ in 0..rig.swinging {
+            let swinger = crowd[(next() % crowd.len() as u64) as usize];
+            if rig.table.get(swinger).is_some() {
+                rig.swing(swinger);
+            }
+        }
         rig.step();
     }
     rig
@@ -731,6 +793,20 @@ fn hunted(seed: u64, close_hunter_m: f32) -> Rig {
 }
 
 #[test]
+fn no_soon_actor_s_swing_waits_for_a_later_tick_while_this_one_has_room() {
+    // Each step holds the tick to it. Few swings leave room on most ticks; many fill them.
+    for (seed, swinging) in [(0x9E37_79B9_7F4A_7C15, 1), (7, 8), (1234, 40)] {
+        let mut rig = Rig::new(120, 16, defaults_bytes());
+        rig.hunting = (0..120).map(|slot| slot % 2 == 0).collect();
+        rig.close_hunter_m = HORIZON_M;
+        rig.swinging = swinging;
+        let rig = wander(rig, seed, 90, 300);
+        assert!(rig.repeats > 100, "seed {seed}: the run repeats words: {}", rig.repeats);
+        assert!(swinging < 40 || rig.waited > 0, "seed {seed}: some swings find no room");
+    }
+}
+
+#[test]
 fn the_shorter_turn_leaves_the_schedule_as_it_is_and_opens_no_part() {
     for seed in [0x9E37_79B9_7F4A_7C15, 7, 1234] {
         // Each step holds the bytes to B, each told actor to its interval, and each repeat to its turn.
@@ -772,6 +848,61 @@ fn an_actor_no_class_has_room_for_is_not_told_by_a_repeat_that_has_room() {
         assert_eq!(rig.step().untold, 1);
     }
     assert!(rig.repeats > repeats, "while words are repeated");
+}
+
+#[test]
+fn a_close_floor_hunter_that_begins_a_swing_is_told_of_it_in_that_tick_and_a_far_one_in_its_turn() {
+    let mut rig = Rig::new(64, 16, defaults_bytes());
+    let crowd = rig.crowd(40);
+    let far = rig.spawn(CLOSE_M + 4.0);
+    rig.hunt(&crowd);
+    rig.hunt(&[far]);
+    rig.run(60);
+
+    let close = rig.not_due(&crowd)[0];
+    rig.swing(close);
+    rig.step();
+    assert!(rig.heard_last(close), "told less than a turn after its last word, for the swing");
+
+    while !rig.heard_last(far) {
+        rig.step();
+    }
+    rig.swing(far);
+    for _ in 1..rig.budget.interval() {
+        rig.step();
+        assert!(!rig.heard_last(far), "a far hunter keeps its turn");
+    }
+    rig.step();
+    assert!(rig.heard_last(far));
+}
+
+#[test]
+fn a_swing_with_no_room_is_told_in_the_next_tick_and_none_makes_a_tick_larger() {
+    let crowded = || {
+        let mut rig = Rig::new(272, 16, 1536);
+        let crowd = rig.crowd(255);
+        rig.hunt(&crowd[..100]);
+        rig.run(120);
+        (rig, crowd)
+    };
+    let ((mut without, _), (mut with, crowd)) = (crowded(), crowded());
+    let as_due = without.step();
+    assert!(as_due.repeated >= 3, "the tick has room for some repeats: {}", as_due.repeated);
+    // Three more than that room, none of them due but for its swing.
+    let swingers = with.not_due(&crowd[..100]);
+    let swingers = &swingers[..as_due.repeated + 3];
+    for &hunter in swingers {
+        with.swing(hunter);
+    }
+
+    let plan = with.step();
+    assert_eq!((plan.repeated, plan.layout.used), (as_due.repeated, as_due.layout.used), "no more records or parts");
+    assert_eq!(plan.layout.bytes, as_due.layout.bytes);
+    let waiting: Vec<_> = swingers.iter().copied().filter(|&hunter| !with.heard_last(hunter)).collect();
+    assert_eq!(waiting.len(), 3, "the swings come before the words that are only old");
+
+    with.step();
+    assert!(waiting.iter().all(|&hunter| with.heard_last(hunter)), "and in the next tick with room");
 }
 
 /// The longest wait between two words of the close hunters the floor holds, once a crowd of `others` with its

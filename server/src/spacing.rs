@@ -5,11 +5,11 @@
 //! its neighbours' in a fixed order, and at most the kind's candidates in all: a pack in one bucket costs pursuers ×
 //! candidates reads, not pursuers squared. The push joins a pursuer's own wish into the one `MoveInput`, in its
 //! facing's frame, so that it sidesteps and slows and never turns from what it faces. It is soft: actors still pass
-//! through one another and players are not pushed. At a passage one lane wide the push is left out (`moved`): a
-//! pursuer bound by its route for such a passage, pushed by the pack, goes by its wish alone, for two pursuers
-//! pressing into one lane would otherwise hold each other at its mouth; its push is still read, and counted as
-//! spared. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id
-//! and cell (D-276Z5EFVMZJ73CIW).
+//! through one another and players are not pushed. At a passage one lane wide (`moved`), a pursuer bound for such a
+//! passage goes unpushed by what `bound` gives — its wish where it has a route there, and else what `door` gives — so
+//! that two pursuers pressing into one lane do not hold each other at its mouth and a lone hunter stopped beside a door
+//! still steps into it; its push is still read, and counted as spared where the pack pushed it. Nothing here allocates
+//! after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, SpacingContent};
@@ -17,6 +17,10 @@ use mork_core::movement::{FULL_INPUT, MoveInput, heading_sin_cos};
 use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use crate::stats::SpacingStats;
+
+mod door;
+
+pub(crate) use door::{DoorStep, to_a_door};
 
 /// How far past its minimum a push is felt, in minimums. A push falls linearly from a whole at no distance to
 /// nothing at this reach, so at the minimum it is a third strong (`1 - 1 / PUSH_REACH`), and a pair whose wishes
@@ -33,6 +37,10 @@ pub(crate) struct Spacing {
     weight: f32,
     /// The most others read.
     candidates: usize,
+    /// How far along the wall that stops it a hunter without a route steps to a door, in metres.
+    door_reach_m: f32,
+    /// How far its goal must move before it forgets the doors it stepped to, in metres.
+    door_again_m: f32,
 }
 
 impl Spacing {
@@ -41,6 +49,8 @@ impl Spacing {
             distance_m: spacing.separation_m * PUSH_REACH,
             weight: spacing.separation_weight,
             candidates: usize::from(spacing.separation_candidates),
+            door_reach_m: spacing.door_reach_m,
+            door_again_m: spacing.door_again_m,
         }
     }
 }
@@ -97,22 +107,22 @@ impl SpacingTable {
         }
     }
 
-    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; by
-    /// its wish alone where it is `bound` by its route for a passage one lane wide and the pack pushes it, so that
-    /// the pack queues at the door by place and goes through it in file.
+    /// `wish`, the move mob `id` of `kind` at `position` wants, with the push of the pack's others joined to it; or,
+    /// where it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, whether others press behind
+    /// it or it is alone beside a door. Only a push that was left out is counted as spared.
     pub(crate) fn separated(
         &mut self,
         kind: u8,
         id: u16,
         position: &MorkPosition,
         wish: MoveInput,
-        bound: bool,
+        bound: impl FnOnce(&Spacing) -> Option<MoveInput>,
     ) -> MoveInput {
         let Some(spacing) = self.of_kind(kind).filter(|spacing| spacing.weight > 0.0) else {
             return wish;
         };
         let push = self.crowd.push(id, position, &spacing);
-        let (moved, spared) = moved(wish, push, spacing.weight, bound);
+        let (moved, spared) = moved(wish, push, spacing.weight, bound(&spacing));
         if spared {
             self.spared += 1;
             #[cfg(test)]
@@ -301,10 +311,14 @@ pub(crate) fn joined(wish: MoveInput, push: [f32; 2], weight: f32) -> MoveInput 
     MoveInput { forward: axis(ahead), strafe: axis(aside), ..wish }
 }
 
-/// What a pursuer moves by, and whether its push was left out: a pursuer bound for a passage one lane wide, pushed
-/// by the pack, moves by its wish alone (D-RKBGQLEFAYO4LGIZ); any other has the push joined to its wish.
-pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: bool) -> (MoveInput, bool) {
-    if bound && push != [0.0, 0.0] { (wish, true) } else { (joined(wish, push, weight), false) }
+/// What a pursuer moves by, and whether a push was left out: a pursuer `bound` for a passage one lane wide moves by
+/// what it is bound with, unpushed (D-RKBGQLEFAYO4LGIZ), so that a pack does not jam the mouth and one alone beside a
+/// door still steps into it; any other has the push joined to its wish. Only a non-zero push counts as spared.
+pub(crate) fn moved(wish: MoveInput, push: [f32; 2], weight: f32, bound: Option<MoveInput>) -> (MoveInput, bool) {
+    match bound {
+        Some(by) => (by, push != [0.0, 0.0]),
+        None => (joined(wish, push, weight), false),
+    }
 }
 
 #[allow(clippy::cast_possible_truncation)] // within `-FULL_INPUT..=FULL_INPUT`

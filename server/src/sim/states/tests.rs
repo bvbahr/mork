@@ -7,6 +7,7 @@ use super::super::pursuit::{NAVIGATOR, face, remember_at};
 use super::super::tests::*;
 use super::super::*;
 use crate::block::{test_block as block, test_shared};
+use crate::stages::OBSTRUCTIONS_EVERY;
 use crate::stats::MobState::{
     AtEmptyPlace, AtPlayer, Blocked, Far, HeldByPack, InAir, OnItsWay, UnderOrOver, WithoutTarget,
 };
@@ -152,7 +153,7 @@ fn at_its_place_across_the_height_says_under_or_over_from_an_empty_place() {
 }
 
 #[test]
-fn a_hunter_under_a_player_it_sees_within_reach_is_not_at_them() {
+fn a_hunter_under_a_player_it_sees_within_reach_with_nothing_between_is_at_them() {
     let (mut arena, player, _) = course(0.0, 0.0, false);
     let mut above = arena.standing_at(0.0, 0.0);
     above.position = above.position.moved([0.0, 1.0, 0.0]).expect("in world");
@@ -160,10 +161,10 @@ fn a_hunter_under_a_player_it_sees_within_reach_is_not_at_them() {
     for _ in 0..8 {
         arena.sim.actors.get_mut(player).expect("player").state = above;
         let now = state(&mut arena);
-        assert!(matches!(now, UnderOrOver | WithoutTarget), "{now:?}");
+        assert!(matches!(now, AtPlayer | WithoutTarget), "{now:?}");
     }
     arena.sim.actors.get_mut(player).expect("player").state = above;
-    assert_eq!(state(&mut arena), UnderOrOver);
+    assert_eq!(state(&mut arena), AtPlayer);
 }
 
 #[test]
@@ -192,6 +193,34 @@ fn moving_within_reach_behind_glass_it_is_on_its_way_and_then_blocked_and_at_the
     stays(&mut arena, Blocked, stuck);
     wall(&mut arena, GLASS_X, AIR);
     assert_eq!(state(&mut arena), AtPlayer);
+}
+
+#[test]
+fn the_log_takes_a_blocked_hunter_s_obstruction_from_ahead_and_from_the_line_to_a_player_within_reach() {
+    // Within reach of a player it walks at along the glass, nothing stops its step: the line alone finds the glass.
+    for (player_x, from, stops_it) in [(3.0, -0.5, true), (BEHIND, AT_THE_GLASS, false)] {
+        let mut arena = Arena::open_with(|options| options.stage_ticks = 100);
+        arena.add_player(0, player_x, 0.0);
+        arena.settle();
+        wall(&mut arena, GLASS_X, block("glass"));
+        let mob = arena.add_mob(HUNTER, from, 0.0);
+        assert!(arena.shared.stats.record_stages());
+        step_to(&mut arena, Blocked, &[WithoutTarget, OnItsWay], 90);
+        stays(&mut arena, Blocked, 2 * u32::try_from(OBSTRUCTIONS_EVERY).expect("a few ticks"));
+        let log = arena.shared.stats.take_stages().expect("recording");
+        let kept = log.obstructions();
+        let glass = arena.centre.0 + GLASS_X;
+        assert!(!kept.is_empty(), "from {from} m");
+        assert!(
+            kept.iter().all(|seen| seen.mob == mob && seen.voxel.x == glass && seen.tick % OBSTRUCTIONS_EVERY == 0),
+            "from {from} m: {kept:?}"
+        );
+        assert_eq!(kept.iter().any(|seen| seen.voxel.y == arena.floor_y + 1), stops_it, "from {from} m: {kept:?}");
+        // Blocked, it stands where it was left.
+        let at = arena.sim.actors.get(mob).expect("mob").state.position;
+        let last = kept.last().expect("one");
+        assert_eq!(last.body, at, "from {from} m");
+    }
 }
 
 #[test]
@@ -279,7 +308,10 @@ fn in_the_air_at_a_wall_it_is_in_the_air_and_it_is_stuck_anew_from_where_it_land
 
 #[test]
 fn a_hunter_a_block_in_its_body_holds_is_blocked() {
-    let (mut arena, player, mob) = course(0.0, 0.0, false);
+    let mut arena = Arena::open_with(|options| options.stage_ticks = 100);
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    let mob = arena.add_mob(HUNTER, 0.0, 0.0);
     let away = arena.standing_past_the_floor_at(-14.0, 0.0);
     arena.sim.actors.get_mut(player).expect("player").state = away;
     let place = remember_at(&mut arena, mob, player, [6, 1, 0]);
@@ -289,9 +321,22 @@ fn a_hunter_a_block_in_its_body_holds_is_blocked() {
     let [x, _, _] = position(&arena, mob).to(&place);
     assert!(x > 2.0, "far from its place still: {x} m");
     let (cx, cz) = arena.centre;
-    let _ = arena.sim.edit(VoxelPos::new(cx - 1, arena.floor_y + 1, cz), block("stone"), &arena.shared);
+    let held_voxel = VoxelPos::new(cx - 1, arena.floor_y + 1, cz);
+    let _ = arena.sim.edit(held_voxel, block("stone"), &arena.shared);
+    assert!(arena.shared.stats.record_stages());
     step_to(&mut arena, Blocked, &[OnItsWay], stuck + 1);
-    stays(&mut arena, Blocked, stuck);
+    stays(&mut arena, Blocked, stuck.max(2 * u32::try_from(OBSTRUCTIONS_EVERY).expect("a few ticks")));
+    let log = arena.shared.stats.take_stages().expect("recording");
+    assert_eq!(log.obstructions_dropped(), 0);
+    let kept = log.obstructions();
+    assert!(!kept.is_empty(), "the log holds the block that held the hunter");
+    let at = position(&arena, mob);
+    assert!(
+        kept.iter().all(|seen| {
+            seen.mob == mob && seen.voxel == held_voxel && seen.body == at && seen.tick % OBSTRUCTIONS_EVERY == 0
+        }),
+        "{kept:?}"
+    );
 }
 
 #[test]
@@ -406,4 +451,47 @@ fn a_hunter_its_pack_holds_is_held_by_it_and_not_blocked() {
     }
     states.sort_by_key(|&state| state as usize);
     assert_eq!(states, [AtPlayer, HeldByPack]);
+}
+
+#[test]
+fn a_hunter_uses_its_kinds_arrive_m_to_stop_and_judge_under_or_over() {
+    use mork_core::content::HuntContent;
+
+    let shared = test_shared();
+    let kind = shared.actors().kind_number(HUNTER).expect("hunter");
+    let habitus_table = shared.actors().habitus_table();
+    let habitus = habitus_table.of(kind).expect("habitus");
+    let ground = Residency::new(1, 1, 1, 1, (1, 1), 1, 1, &shared.blocks().table());
+    let at = MorkPosition::of_voxel_centre([0, 8, 0]);
+    let actor = ActorState { position: at, velocity: [0.0; 3], grounded: true, ..ActorState::default() };
+    let custom = 0.8;
+    let hunt = HuntContent { arrive_m: custom, ..shared.actors().hunt_table().of(kind).expect("it hunts") };
+
+    let same_level = at.moved([0.6, 0.0, 0.0]).expect("in world");
+    let farther = at.moved([0.9, 0.0, 0.0]).expect("in world");
+    let above = at.moved([0.6, 2.0, 0.0]).expect("in world");
+    let below_open = at.moved([0.6, -2.0, 0.0]).expect("in world");
+
+    // 0.6 m is past 0.25 m but within the kind's 0.8 m `arrive_m`.
+    assert_eq!(super::straight_to_remembered(habitus, custom, &actor, &same_level, &ground).forward, 0);
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &farther, &ground).forward, 0);
+    assert_eq!(super::straight_to_seen(habitus, custom, &actor, &above, &ground).forward, 0);
+    // Over an open way down within `arrive_m`, it walks on rather than stopping.
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &below_open, &ground).forward, 0);
+
+    let stepped = |place, arrive_m| super::Stepped {
+        habitus,
+        hunt: HuntContent { arrive_m, ..hunt },
+        tried: [0.0; 3],
+        after: actor,
+        intent: MoveInput::default(),
+        place,
+        in_sight: false,
+        reset_sample: false,
+        held: false,
+    };
+    assert_eq!(super::state_of(&stepped(same_level, custom), false, &ground), AtEmptyPlace);
+    assert_eq!(super::state_of(&stepped(same_level, 0.25), false, &ground), OnItsWay);
+    assert_eq!(super::state_of(&stepped(above, custom), false, &ground), UnderOrOver);
+    assert_eq!(super::state_of(&stepped(above, 0.25), false, &ground), OnItsWay);
 }

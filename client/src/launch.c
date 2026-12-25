@@ -89,6 +89,56 @@ static bool pitch_flag(int argc, char **argv, int *i, float *out)
     return true;
 }
 
+/* The four numbers of one crack, commas between, each within 32 bits: what follows them, or nullptr. */
+static const char *crack_numbers(const char *at, long long numbers[4])
+{
+    for (int number = 0; number < 4; number++) {
+        if (number > 0 && *at++ != ',') {
+            return nullptr;
+        }
+        char *end = nullptr;
+        errno = 0;
+        numbers[number] = strtoll(at, &end, 10);
+        if (errno != 0 || end == at || numbers[number] < INT32_MIN || numbers[number] > INT32_MAX) {
+            return nullptr;
+        }
+        at = end;
+    }
+    return at;
+}
+
+/* Cracks as --cracks takes them, `X,Y,Z,STAGE` each, a block and the stage it shows, from 1 to
+   MORK_CRACK_STAGES, semicolons between: at most as many as a player is shown. */
+static bool cracks_flag(int argc, char **argv, int *i, Options *options)
+{
+    const char *flag = argv[*i];
+    const char *text = flag_value(argc, argv, i);
+    if (text == nullptr) {
+        return false;
+    }
+    options->crack_count = 0;
+    for (const char *at = text;; at++) {
+        long long numbers[4] = {};
+        at = options->crack_count == MORK_CRACKS_SHOWN ? nullptr : crack_numbers(at, numbers);
+        if (at == nullptr || numbers[3] < 1 || numbers[3] > MORK_CRACK_STAGES) {
+            break;
+        }
+        options->cracks[options->crack_count++] = (MorkCrack){
+            .voxel = { (int32_t)numbers[0], (int32_t)numbers[1], (int32_t)numbers[2] },
+            .stage = (uint8_t)numbers[3],
+        };
+        if (*at == '\0') {
+            return true;
+        }
+        if (*at != ';') {
+            break;
+        }
+    }
+    fprintf(stderr, "%s needs at most %d cracks X,Y,Z,STAGE of stages 1 to %d, semicolons between, not '%s'\n", flag,
+            MORK_CRACKS_SHOWN, MORK_CRACK_STAGES, text);
+    return false;
+}
+
 /* A share of the way, above 0 and at most 1, as --pace takes it. */
 static bool pace_flag(int argc, char **argv, int *i, float *out)
 {
@@ -291,6 +341,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             if (!darken_flag(argc, argv, &i, &options->check_darken)) {
                 return false;
             }
+        } else if (strcmp(argv[i], "--cracks") == 0) {
+            if (!cracks_flag(argc, argv, &i, options)) {
+                return false;
+            }
         } else if (strcmp(argv[i], "--settle") == 0) {
             options->settle = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
@@ -305,7 +359,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY|stand[@FRAMES],...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] [--refuse-store (windowed)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--actors N] ADDRESS\n",
+                        "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--actors N] [--cracks X,Y,Z,STAGE;... (windowed)] ADDRESS\n",
                 argv[0]);
         return false;
     }

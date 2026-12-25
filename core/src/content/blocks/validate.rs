@@ -12,7 +12,7 @@ pub(crate) const RAMPS_OPEN: bool = false;
 
 /// The most a block's threshold or durability may be: far past any game's use, and low enough that
 /// damage summed in a `u32` cannot overflow before it breaks the block.
-const MAX_TOUGHNESS: u32 = 1_000_000;
+pub(crate) const MAX_TOUGHNESS: u32 = 1_000_000;
 
 impl Toughness {
     fn validate(self) -> Result<(), String> {

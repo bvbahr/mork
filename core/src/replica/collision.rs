@@ -114,6 +114,16 @@ impl Replica {
         entry.heard_version()
     }
 
+    /// Whether the chunk held of `pos` is what the server told (`Entry::is_current`), and that at
+    /// `version`: edits heard and not yet drawn are counted.
+    pub fn is_current_at(&self, pos: ChunkPos, version: u32) -> bool {
+        !self.ending
+            && self
+                .entry_of(pos)
+                .map(|index| &self.tables.entries[index])
+                .is_some_and(|entry| entry.is_current() && entry.server.is_some_and(|word| word.version == version))
+    }
+
     /// What `collision` reads of `chunk`, found once for the many voxels asked of one.
     pub(crate) fn chunk_collision(&self, chunk: ChunkPos) -> ChunkCollision<'_> {
         let found = if self.ending {

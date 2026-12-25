@@ -3,6 +3,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use super::{Content, ContentError, LocalFile, between, within};
+use crate::protocol::CRACK_STAGES;
 
 /// The largest UI script the client takes: the client holds its text, and compiles it once.
 pub const MORK_UI_SCRIPT_BYTES: usize = 64 * 1024;
@@ -97,8 +98,55 @@ pub struct UiLookContent {
     pub visit_complete_colour: [u8; 3],
     pub visit_failed_colour: [u8; 3],
     pub crosshair: CrosshairContent,
+    pub cracks: CracksContent,
     pub window_colours: WindowColoursContent,
     pub disabled_opacity_percent: u32,
+}
+
+/// The widest line of a crack, a fifth of a block: wider, a cracked block is a dark one.
+pub const MAX_CRACK_WIDTH_MM: u32 = 100;
+
+/// How cracks in damaged blocks are drawn: the colour their lines darken a block to, and how each stage
+/// draws them, the first first. A later stage keeps an earlier one's lines, so none of its figures is
+/// below the one before.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CracksContent {
+    pub colour: [u8; 3],
+    pub stages: [CrackStageContent; CRACK_STAGES as usize],
+}
+
+/// A stage's lines: how much of the crack's colour they lay over the block's, how wide they are, and the
+/// share of the pattern's lines the stage draws.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct CrackStageContent {
+    pub opacity_percent: u32,
+    pub width_mm: u32,
+    pub density_percent: u32,
+}
+
+impl CrackStageContent {
+    fn figures(&self) -> [(&'static str, u32, u32); 3] {
+        [
+            ("opacity_percent", self.opacity_percent, OPAQUE_UI_PERCENT),
+            ("width_mm", self.width_mm, MAX_CRACK_WIDTH_MM),
+            ("density_percent", self.density_percent, 100),
+        ]
+    }
+}
+
+impl CracksContent {
+    fn validate(&self) -> Result<(), String> {
+        let mut before = [1; 3];
+        for (stage, content) in self.stages.iter().enumerate() {
+            for ((name, value, most), least) in content.figures().into_iter().zip(&mut before) {
+                between(&format!("stages[{stage}].{name}"), value, *least, most)?;
+                *least = value;
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The longest crosshair glyph, with its NUL: a mark of a few characters, never a line of text.
@@ -244,6 +292,7 @@ impl UiLookContent {
         within("error_wrap_px", self.error_wrap_px, MAX_UI_LOOK_PX)?;
         between("space_px", self.space_px, 0, MAX_UI_LOOK_PX)?;
         self.crosshair.validate().map_err(|why| format!("crosshair.{why}"))?;
+        self.cracks.validate().map_err(|why| format!("cracks.{why}"))?;
         for (name, part) in self.window_colours.named() {
             between(&format!("window_colours.{name}.opacity_percent"), part.opacity_percent, 0, OPAQUE_UI_PERCENT)?;
         }
@@ -431,6 +480,50 @@ mod tests {
             values["look"]["crosshair"].as_object_mut().expect("the crosshair").remove("block_mark");
         });
         assert!(without.is_err(), "a mark left out is not a default");
+    }
+
+    #[test]
+    fn every_figure_of_the_cracks_look_is_given_and_in_bounds_and_no_stage_falls_below_the_one_before() {
+        let set = |stage: usize, figure: &str, value: u32| {
+            changed(|values| values["look"]["cracks"]["stages"][stage][figure] = value.into())
+        };
+        let refused = |stage: usize, figure: &str, value: u32, range: &str| {
+            let why = format!("look.cracks.stages[{stage}].{figure} {value} is outside {range}");
+            assert_eq!(set(stage, figure, value), Err(why));
+        };
+        let stages = changed(|_| {}).expect("the base UI content parses").look.cracks.stages;
+        for (figure, most) in
+            [("opacity_percent", OPAQUE_UI_PERCENT), ("width_mm", MAX_CRACK_WIDTH_MM), ("density_percent", 100)]
+        {
+            let held = stages.map(|stage| {
+                let found = stage.figures().into_iter().find(|&(name, ..)| name == figure);
+                found.expect("a figure of a stage").1
+            });
+            assert!(set(2, figure, most).is_ok());
+            refused(2, figure, most + 1, &format!("{}..={most}", held[1]));
+            refused(0, figure, 0, &format!("1..={most}"));
+            refused(1, figure, held[0] - 1, &format!("{}..={most}", held[0]));
+            for stage in 0..3 {
+                let without = changed(|values| {
+                    values["look"]["cracks"]["stages"][stage].as_object_mut().expect("a stage").remove(figure);
+                });
+                assert!(without.is_err(), "stage {stage} without {figure}");
+            }
+        }
+        for key in ["colour", "stages"] {
+            let without = changed(|values| {
+                values["look"]["cracks"].as_object_mut().expect("the cracks").remove(key);
+            });
+            assert!(without.is_err(), "the cracks without {key}");
+        }
+        let without = changed(|values| {
+            values["look"].as_object_mut().expect("the look").remove("cracks");
+        });
+        assert!(without.is_err(), "no look of cracks");
+        let two = changed(|values| {
+            values["look"]["cracks"]["stages"].as_array_mut().expect("the stages").pop();
+        });
+        assert!(two.is_err(), "a stage left out");
     }
 
     #[test]

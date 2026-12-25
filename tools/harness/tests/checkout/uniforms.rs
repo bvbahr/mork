@@ -45,6 +45,7 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
             (BEAMS, "beam_", BEAMS)
         }
         "SkyUniforms" => (SKY, "", desc),
+        "TerrainCracks" => (renderer, "crack_", desc),
         _ => (renderer, "", desc),
     };
     let mut slots = members.lines().filter(|line| line.contains("SG_UNIFORMTYPE_"));
@@ -60,6 +61,7 @@ fn check_block(block: &str, header: &str, renderer: &str, upload: &str) {
             ("float", "[4]") | ("Fog" | "LightCurve", "") => ("FLOAT4", "vec4", "", ""),
             ("float", "[8]") => ("FLOAT4", "vec4", "2", "[2]"),
             ("float", "[MORK_BLOCK_KINDS][4]") => ("FLOAT4", "vec4", "MORK_BLOCK_KINDS", "[KINDS]"),
+            ("float", "[MORK_CRACK_STAGES][4]") => ("FLOAT4", "vec4", "MORK_CRACK_STAGES", "[3]"),
             ("float" | "int32_t", "[MORK_LIGHT_SLOTS][4]") => {
                 let array = match prefix {
                     "carried_" => "[\" CARRIED_VALUE(MORK_LIGHT_SLOTS) \"]",
@@ -109,6 +111,7 @@ fn each_shader_takes_the_uniforms_in_the_layout_the_client_uploads() {
     let actors = include_str!("../../../../client/src/actors_render.h");
     check_block("TerrainPlacement", TERRAIN, TERRAIN, "SG_RANGE(placement)");
     check_block("TerrainLight", terrain, TERRAIN, "SG_RANGE(renderer->light)");
+    check_block("TerrainCracks", terrain, TERRAIN, "SG_RANGE(renderer->crack_look)");
     check_block("ActorUniforms", ACTORS, ACTORS, "SG_RANGE(uniforms)");
     check_block("ActorLighting", actors, ACTORS, "SG_RANGE(renderer->lighting)");
     for renderer in [TERRAIN, ACTORS] {
@@ -181,7 +184,7 @@ fn components(source: &str) -> usize {
             let size = match ty {
                 "float" | "int" | "vec4" | "ivec4" => 4,
                 "mat4" => 16,
-                "sampler2D" => 0,
+                "sampler2D" | "sampler2DArray" => 0,
                 _ => panic!("unknown uniform type: {declared}"),
             };
             let count = match declarator.split_once('[') {

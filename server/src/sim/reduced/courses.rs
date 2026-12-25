@@ -13,7 +13,7 @@ use super::checks::fill;
 use super::tests::{World, state, tier_of};
 use crate::actors::ActorHandle;
 use crate::block::{test_block as block, test_shared};
-use crate::mobs::{LAST_SEEN_ARRIVAL_M, Target, Tier, yaw_from_radians};
+use crate::mobs::{Target, Tier, yaw_from_radians};
 use crate::sim::pursuit::{NAVIGATOR, QUICK, STEERER};
 use crate::sim::tests::{Arena, customize_kinds};
 
@@ -227,16 +227,26 @@ struct Ran {
     highest: f32,
     /// The first tick it ended facing elsewhere than the place it heads for, as seen from where it began it.
     turned: Option<u32>,
+    /// The kind's arrival distance.
+    arrive_m: f32,
+    /// Metres the kind walks in one tick.
+    step_m: f32,
+    /// Braking coast in metres from full walk speed at `ground_acceleration`.
+    brake_m: f32,
 }
 
-/// Runs `course` with a hunter of `kind`, near a player or far from any.
-fn run(course: &Course, kind: &'static str, reach: Reach) -> Ran {
+/// Runs `course` with a hunter of `kind` (overriding `hunt.arrive_m` when `Some`), near a player or far from any.
+fn run(course: &Course, kind: &'static str, reach: Reach, arrive_m: Option<f32>) -> Ran {
     let mut arena = Arena::open_with(|options| {
         options.content.world.nav_work_per_tick = Some(QUICK);
         customize_kinds(
             options,
             [(kind, |kind: &mut KindContent| {
-                kind.hunt.as_mut().expect("it hunts").give_up_s = MEMORY_S;
+                let hunt = kind.hunt.as_mut().expect("it hunts");
+                hunt.give_up_s = MEMORY_S;
+                if let Some(arrive_m) = arrive_m {
+                    hunt.arrive_m = arrive_m;
+                }
                 // So that the player who keeps it near is never seen.
                 kind.sight.as_mut().expect("it sees").range_m = 0.1;
             })],
@@ -273,7 +283,12 @@ fn run(course: &Course, kind: &'static str, reach: Reach) -> Ran {
     }
     let held = arena.sim.mobs.get(mob).expect("mob").target();
     assert_eq!(held.map(|held| held.last_seen), Some(last_seen), "{}: it goes on knowing its place", course.name);
-    Ran { end: origin.to(&state(&arena, mob).position), highest, turned }
+    let kind_number = arena.sim.actors.get(mob).expect("mob").kind;
+    let habitus = arena.shared.options.habitus_table.of(kind_number).expect("a kind");
+    let arrive_m = arena.shared.options.hunt_table.of(kind_number).expect("it hunts").arrive_m;
+    let step_m = habitus.walk_speed * arena.sim.step_seconds;
+    let brake_m = (habitus.walk_speed * habitus.walk_speed) / (2.0 * habitus.ground_acceleration);
+    Ran { end: origin.to(&state(&arena, mob).position), highest, turned, arrive_m, step_m, brake_m }
 }
 
 fn inside(arena: &Arena, mob: ActorHandle) -> bool {
@@ -294,7 +309,7 @@ fn wrong(course: &Course, ran: &Ran) -> Option<String> {
         End::Presses(place) => apart(ran.end, place) <= WITHIN && ran.turned.is_none(),
         End::Arrives => {
             let [x, y, z] = std::array::from_fn(|axis| ran.end[axis] - course.goal[axis]);
-            x.hypot(z) <= LAST_SEEN_ARRIVAL_M && y.abs() <= WITHIN
+            x.hypot(z) <= ran.arrive_m && y.abs() <= WITHIN
         }
     };
     let climbed = ran.highest > course.start[1].max(course.goal[1]) + 0.05;
@@ -306,7 +321,7 @@ fn wrong(course: &Course, ran: &Ran) -> Option<String> {
 fn every_course_ends_as_its_row_says_near_a_player_and_far_from_any() {
     let mut failed = Vec::new();
     for course in COURSES {
-        let [near, far] = [Reach::Near, Reach::Far].map(|reach| run(course, STEERER, reach));
+        let [near, far] = [Reach::Near, Reach::Far].map(|reach| run(course, STEERER, reach, None));
         eprintln!("{}: near {:?}, far {:?}", course.name, near.end, far.end);
         for (tier, ran) in [("near", &near), ("far", &far)] {
             failed.extend(wrong(course, ran).map(|why| format!("{}, {tier}: {why}", course.name)));
@@ -318,10 +333,29 @@ fn every_course_ends_as_its_row_says_near_a_player_and_far_from_any() {
     assert!(failed.is_empty(), "{failed:#?}");
 }
 
+#[test]
+fn a_hunter_stops_at_its_kinds_arrive_m_near_a_player_and_far_from_any() {
+    let arrive_m = 0.8;
+    let clear = course("open ground", [6.25, 0.0], |_| {}, End::Arrives);
+    let [near, far] = [Reach::Near, Reach::Far].map(|reach| run(&clear, STEERER, reach, Some(arrive_m)));
+    for (tier, ran, brake) in [("near", &near, near.brake_m), ("far", &far, 0.0)] {
+        assert_eq!(wrong(&clear, ran), None, "{tier}");
+        let across = (ran.end[0] - clear.goal[0]).hypot(ran.end[2] - clear.goal[2]);
+        // The reduced tier stops the tick it comes within `arrive_m`; the full tier drops input then and coasts by at
+        // most its braking distance.
+        let floor = arrive_m - ran.step_m - brake;
+        assert!(
+            across <= arrive_m && across > floor,
+            "{tier}: ended {across} m from goal across, expected ({floor}, {arrive_m}]"
+        );
+    }
+    assert!(apart(near.end, far.end) <= WITHIN, "the tiers are {} apart", apart(near.end, far.end));
+}
+
 /// The control of the course whose door is not on the way: the door lets a body through.
 #[test]
 fn a_hunter_that_finds_routes_goes_round_to_the_door_that_is_not_on_its_way() {
     let course = Course { ends: End::Arrives, ..PASSED_BY };
-    let ran = run(&course, NAVIGATOR, Reach::Near);
+    let ran = run(&course, NAVIGATOR, Reach::Near, None);
     assert_eq!(wrong(&course, &ran), None);
 }

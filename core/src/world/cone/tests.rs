@@ -970,18 +970,9 @@ fn a_coarse_face_is_lit_by_the_brighter_of_its_sides_and_a_fine_one_by_its_front
     assert!(tried > 100, "sides that differ were tried: {tried}");
 }
 
-/// What `mark_clear` says of one box of bounds, given in voxels of the beam's frame.
+/// Whether every walk to the box from `low` to `high`, in voxels of the beam's frame, is proved clear.
 fn proved(held: &OpacityBox, beam: &Beam, low: [f32; 3], high: [f32; 3]) -> bool {
-    let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
-    let mut masks = [0];
-    held.mark_clear(
-        0,
-        beam,
-        &MorkPosition::default(),
-        &[MorkBounds { low: metres(low), high: metres(high) }],
-        &mut masks,
-    );
-    masks[0] == 1
+    beam.looks_into(low, high) && held.clear_to(beam, low, high)
 }
 
 /// A beam from the middle of voxel (8, 8, 8) looking along +z, and the box around it with `opaque` set, its voxels
@@ -1077,7 +1068,7 @@ fn a_place_past_the_proofs_reach_proves_nothing_whatever_its_chunk() {
         let back = -(chunks as f32 * chunk_metres + offset);
         let bounds = [MorkBounds { low: [back + 3.5, 3.5, 10.0], high: [back + 5.0, 5.0, 11.0] }];
         let mut masks = [0];
-        held.mark_clear(0, &lit, &at, &bounds, &mut masks);
+        held.mark_clear(0, &lit, &at, &bounds, &mut masks, &mut [bounds[0].low[1]]);
         masks[0] == 1
     };
     let edge = PROOF_REACH as i32 / EDGE as i32;
@@ -1089,15 +1080,88 @@ fn a_place_past_the_proofs_reach_proves_nothing_whatever_its_chunk() {
 }
 
 #[test]
-fn each_beam_marks_its_own_slot_by_its_own_box() {
+fn each_beam_marks_its_own_slot_and_the_height_is_one_that_holds_for_them_all() {
     let (lit, open, centre) = lit_scene([]);
     let (_, walled, _) = lit_scene((0..16).flat_map(|x| (0..16).map(move |y| [x, y, 14])));
+    // A bar across the way, under the eye: the lowest walks meet it.
+    let (_, barred, _) = lit_scene((0..16).flat_map(|x| (0..8).map(move |y| [x, y, 14])));
     let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
-    let bounds = [MorkBounds { low: metres([7.0, 7.0, 20.0]), high: metres([10.0, 10.0, 22.0]) }];
-    let mut masks = [0];
-    OpacityBox { words: &open, centre }.mark_clear(3, &lit, &MorkPosition::default(), &bounds, &mut masks);
-    OpacityBox { words: &walled, centre }.mark_clear(5, &lit, &MorkPosition::default(), &bounds, &mut masks);
+    let standing = [MorkBounds { low: metres([7.0, 7.0, 20.0]), high: metres([10.0, 11.0, 22.0]) }];
+    let at = MorkPosition::default();
+    let (mut masks, mut above) = ([0], [standing[0].low[1]]);
+    OpacityBox { words: &open, centre }.mark_clear(3, &lit, &at, &standing, &mut masks, &mut above);
+    assert_eq!(above[0], standing[0].low[1] + metres([PROOF_FLOORS[0]; 3])[0], "open, from the lowest");
+    OpacityBox { words: &walled, centre }.mark_clear(5, &lit, &at, &standing, &mut masks, &mut above);
     assert_eq!(masks, [1 << 3]);
+    OpacityBox { words: &barred, centre }.mark_clear(6, &lit, &at, &standing, &mut masks, &mut above);
+    assert_eq!(masks, [1 << 3 | 1 << 6]);
+    assert_eq!(above[0], standing[0].low[1] + metres([PROOF_FLOORS[1]; 3])[0], "from the barred beam's");
+    OpacityBox { words: &open, centre }.mark_clear(7, &lit, &at, &standing, &mut masks, &mut above);
+    assert_eq!(above[0], standing[0].low[1] + metres([PROOF_FLOORS[1]; 3])[0], "a lower one does not lower it");
+}
+
+/// Figures standing on stepped ground, on a ledge above the beam and beside a wall, lit from over them, from high
+/// over them and from below: whatever height `mark_clear` claims for one, the walk to any point of it from there up
+/// is clear.
+#[test]
+fn every_walk_to_a_figure_over_the_height_claimed_for_it_is_clear() {
+    let step = |x: i32, z: i32| mix(x >> 2, 0, z >> 2).is_multiple_of(3);
+    let stepped = |v: VoxelPos| v.y <= 3 || (v.y == 4 && step(v.x, v.z));
+    let ledge = |v: VoxelPos| stepped(v) || (v.z >= 20 && v.y <= 8);
+    let wall = |v: VoxelPos| stepped(v) || (v.x == 12 && v.z >= 14 && v.y <= 16);
+    let mut seed = 11u32;
+    let mut next = || {
+        seed = mix(i32::try_from(seed % 1_000_000).expect("small"), 17, 31);
+        f32::from(u16::try_from(seed % 65_536).expect("16 bits")) / 65_536.0
+    };
+    let scenes: [(&dyn Fn(VoxelPos) -> bool, f32); 4] =
+        [(&stepped, 8.5), (&stepped, 16.5), (&ledge, 6.5), (&wall, 8.5)];
+    for (scene, (opaque, eye_height)) in scenes.into_iter().enumerate() {
+        let mut proven = [0; PROOF_FLOORS.len()];
+        let mut unproved = 0;
+        let eye = [8.5, eye_height, 8.5];
+        let centre = VoxelPos::new(8, eye_height.floor() as i32, 8);
+        let words = built_of(centre, opaque);
+        let held = OpacityBox { words: &words, centre };
+        let lit = beam(WIDEST, ChunkPos::new(0, 0, 0), eye);
+        for _ in 0..1500 {
+            // The feet on top of the column they stand in, the box as wide as a figure with its arms out.
+            let (x, z) = (next() * 24.0 - 4.0, 12.0 + next() * 24.0);
+            let top = (0..16).rev().find(|&y| opaque(VoxelPos::new(x.floor() as i32, y, z.floor() as i32)));
+            let feet = top.map_or(0, |top| top + 1) as f32;
+            let half = 0.25 + next();
+            let height = 1.0 + next() * 3.0;
+            let (low, high) = ([x - half, feet, z - half], [x + half, feet + height, z + half]);
+            let metres = |at: [f32; 3]| at.map(|at| at / VOXELS_PER_METRE as f32);
+            let standing = [MorkBounds { low: metres(low), high: metres(high) }];
+            let (mut masks, mut above) = ([0], [standing[0].low[1]]);
+            let before = mork_test_support::thread_allocations();
+            held.mark_clear(0, &lit, &MorkPosition::default(), &standing, &mut masks, &mut above);
+            assert_eq!(mork_test_support::thread_allocations(), before, "proving allocated");
+            if masks[0] == 0 {
+                unproved += 1;
+                continue;
+            }
+            let claimed = above[0] * VOXELS_PER_METRE as f32;
+            let floor = PROOF_FLOORS.iter().position(|floor| (claimed - feet - floor).abs() < 0.01);
+            proven[floor.expect("a claim is one of the floors")] += 1;
+            for n in 0..72 {
+                // The corners of what is claimed first, then points within it, a third of them at its lowest.
+                let share: [f32; 3] = std::array::from_fn(|axis| match n {
+                    0..8 => f32::from((n >> axis) & 1 != 0),
+                    _ if axis == 1 && n % 3 == 0 => 0.0,
+                    _ => next(),
+                });
+                let from = [low[0], claimed, low[2]];
+                let point: [f32; 3] = std::array::from_fn(|axis| from[axis] + share[axis] * (high[axis] - from[axis]));
+                assert!(
+                    held.walk(lit.frame, Walk::new(lit.eye, point)),
+                    "scene {scene}: {point:?} from {eye:?}, claimed from {claimed}"
+                );
+            }
+        }
+        assert!(proven.iter().all(|&n| n > 10) && unproved > 10, "scene {scene}: {proven:?}, unproved {unproved}");
+    }
 }
 
 #[test]

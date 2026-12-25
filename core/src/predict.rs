@@ -595,6 +595,11 @@ impl Predictor {
         self.fence == 0 && self.cursor.is_some() && self.len < REPLAY_RING
     }
 
+    /// The account of the predicted builds, which what is drawn of a block they write asks.
+    pub fn builds(&self) -> &Builds {
+        &self.builds
+    }
+
     /// How many predicted builds are still tracked (pending, applied, or waiting for their chunk version).
     pub fn pending_builds(&self) -> usize {
         self.builds.len()

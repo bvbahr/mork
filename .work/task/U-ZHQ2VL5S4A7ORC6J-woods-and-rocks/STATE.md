@@ -1,0 +1,66 @@
+---
+phase: execute
+parent: U-5CYSGGUJYWKSCQW2
+owner:
+  - BR
+  - claude
+created: 2026-12-25
+success_criteria:
+  - A reviewed design says by what rule trees, bushes and rocks stand in each kind of country from the seed alone, what they stop and hide, what a player can do to them, and what they cost client and server
+  - Pictures from the map trial show every kind of country dressed by that rule, on foot and from a road, near and far, by day and by night, and the owner has said what they think of them
+  - What the generator and the drawing have to build is written down as work of its own
+---
+
+# task/woods-and-rocks
+
+## Purpose
+Give the new map its trees, bushes and rocks: without them a correct hill looks empty, and "wooded hills" is so far only a name. They have to be settled before the generator is built, since a world that gets them later starts anew.
+
+## Scope
+In:
+- where they stand: by country, slope and nearness to roads and places
+- what they are in play: for a body, a zombie, a car, a shot, a zombie's sight and a player who wants wood
+- how they are drawn from near to the end of the view, within the frame's budgets
+- a trial on the map walk's client for the owner's eyes, never merged
+
+Out:
+- the relief itself: designed in slice/faceted-ground's DESIGN-map.md, and built with its generator
+- the building of what is designed here: it goes with that generator, so that worlds start anew once
+- grass and small growth without a body: milestone/own-art's look of the ground
+- what wood or stone is worth, and tools for it: milestone/survival-loop
+
+## Context & constraints
+- The owner, 2026-12-23: gentle ground with steep regions to find (D-EMEOATUI2UBTABFN); faceted shapes, toned down (D-CY5FH4CY3BX7P2ZV); country, places and roads by the seed (D-TE7AWNQDQ62GY3AB).
+- Terrain has 4 % to spare at the shipped view (B-4DRR7ZRHKC6N355G), and the new light wants that room too. So what woods cost has to be paid from somewhere that is named.
+- A zombie walks straight at what has its attention and finds no way round (D-4CAVBY52XNUR55NB).
+
+## Next
+DESIGN.md holds the second round's lists, the owner's answers (section 7), the mended round-3 rule (steep-ground crag rocks, unblended rocks/dead/treeline with a ±15 m cell-local border offset, independent `dead` bits matching round-2 interior shares, unlifted slope crowns, fixed salts `900–903`), fresh 8-seed counts across all three rounds, the exact rule on the shelf (`woods-and-rocks/rule.rs.txt`), and the 5-step build order and persistent world contract (section 8).
+
+**The check of the third round did not close** (`woods-and-rocks/round-3-check.md`). It agrees with the rule. What it found open is in the trial's counting tool, and two gates that section 8 had lost, which are back. There is no further round on the trial: what the tool leaves unproven is a test of the generator's own code in section 8, step 2, with the same marks.
+
+1. The obstacles' design as work of its own (section 8, item 1), breaking by zombies and players included, shown to the horde's lead before any code once `task/facet-body`'s step is whole.
+2. The owner has the third round's pictures beside the second's (`woods-and-rocks/round-3/`). Unless they object, `MORK_LOOK_WOOD=round3` becomes the trial's default with the next change to it.
+
+## Evidence
+- The trial: `trial/woods` at `6fff852e9` (mended round 3 under `MORK_LOOK_WOOD=round3`, un-offset control under `MORK_LOOK_WOOD=round3-hard`; round 2 stays the default of `play.sh woods` from `0435ea392`, never merged). `client/look/play.sh woods list` names its places. Round-2 pictures and films: `woods-and-rocks/`; mended round-3 warm-day comparisons (7 PNGs): `woods-and-rocks/round-3/`; exact rule: `woods-and-rocks/rule.rs.txt`.
+- Rule & single-square evidence (`core/examples/woods_count.rs`, 8 seeds `1618033988749` and `5–11`, 16 regions, 144 squares, 151.0 km², `PLOT_MARGIN = 11`): 11,904,696 undirected near pairs (77,586 across 192 internal square borders, each plant queried from its own square's list), 0 too close (min 2.00 m small, 4.00 m with large); 87,081 plants within 16 m of those 192 seams checked against adjoining squares, giving 2,268 cross-square wall checks across 2,507 lone buildings (min clear 6.38 m, 0 violations), 0 place violations, and 0 adjoining-list yield violations (`adj.list.yields_spot`); 294,912 comparisons over the 292,608 border-strip cells of all 144 squares matched reversed-order vs forward and `column_plants` vs single-cell (0 differ). Round-2 rule parity was earlier checked step by step (`woods-and-rocks/sheet-review.md`).
+- Round-3 mends against pre-written falsification marks (8 seeds, 151.0 km²), as the trial's tool counts them. The raw run is `woods-and-rocks/count-of-round-3.txt`, made again at `6fff852e9` after the check, since the first was not kept; the figures here come out the same, but for the crowns' 17 %, which it does not count. The check found the border step, the spill and the hiding not proven by it (DESIGN.md, section 8):
+  - Approved interior shares preserved (independent `dead` draw `k >> 24 & 255`, live weights retuned; counted `>= 64 m` inside each country): max `|delta| = 1.62 pp` across dead shares and all live kinds `>= 10 %` (mark `<= 3 pp`; dead deltas within `±0.46 pp`). Mountains rocks restored to 95.3 small / 18.2 large per ha (`rock: 26`, `steep: 72`; round 2: 95.5 / 18.3). Gullies round-2 own-only control (`rock: 3`, `steep: 20`) gives 16.5 / 3.3 overall and 17.5 / 3.5 `>= 64 m` inside (vs 44.7 / 8.8 and 36.0 / 7.3 blended in round 2); round 3 gives 21.2 / 4.2. Hills guardrail: 49.9 % wood (0.0 %), 341.3 trees/ha (0.0 %), 5.4 m spacing (0.0 %), dead 12.5 → 12.2 %.
+  - Softened border transition (cell-local `±15 m` offset `k >> 32..39` for `nearest_country`; only wood cover blends): on `>= 25°` ground across crags/hills borders in 8 m strips (2.1–2.8 ha/strip), large rocks/ha step `4.2, 1.9, 5.3, 26.6, 40.5, 51.4, 62.3, 50.6` — max adjacent drop 21.4 (46.0 % of 46.4 diff, mark `<= 50 %`; without offset `9.8 → 59.0` = 106.0 %). Extra cost: 2.72 mean `climate` draws per 4-cell column (4 max).
+  - Crags rocks on slopes (`rock: 24`, `steep: 232`, 8–25° ramp rounding up; pure 2 m² facet areas): 25–45° (561.4 ha) vs `< 8°` (125.0 ha) large rocks/ha rose from 2.2× (48.3 vs 21.8) to 14.1× (65.0 vs 4.6; mark `>= 3×`); on 11–13° patches (110 patches, 45.1 ha) density-derived spacing is 18.9 m (27.9 large/ha, mark `<= 20 m`; round 2: 22.4 m). Mountains treeline (pure facet areas 1,337 / 423 / 183 ha): 64 / 32 / 0 trees/ha below 85 m, 85–115 m, `>= 115 m` (round 2: 64 / 49 / 18).
+  - No border spill (exact 2D EDT `>= 64 m` inside hills with 96 m halo, rock-only control): `+0.0 % / +0.0 %` on 5,006.0 ha overall (3.72 small, 0.71 large/ha) and 109.0 ha near crags (5.09, 0.87/ha) vs round 2 `+141.7 %` and `+588.4 % / +722.2 %` (mark `<= +10 %`); synthetic 15 % crag spill self-test caught (`+296.5 % / +295.5 %` overall, `+278.4 % / +352.6 %` near crags).
+  - Slope crowns unlifted: round-2 lifting reduced people hidden by boughs at 25 m by 17 % (mark: half) and is removed.
+- Visual checks at full size (`woods-and-rocks/round-3/`, warm day): `crags-warm-day.png` shows barer flat floors and richly studded steep flanks with matching foreground pines; `hills-beside-crags-warm-day.png` clears spilled crag boulders from the hills clearing; `mountains-warm-day.png` keeps the foreground ridge spire live and preserves the valley's live/dead mix (slightly fewer flat-ridge rocks; per-cell kind shuffle from independent `dead` bits); `gullies-warm-day.png` is noticeably barer of rocks than round 2 (which held spilled boulders) with the same sparse dead-heavy trees; `hill-wood-slope-warm-day.png` and `slope-people-uphill-warm-day.png` keep slopes open and both staged people at 15 and 40 m visible while near crowns sit ~0.8–1 m lower (at `(3592, -8696)` near the hills/mountains border, the `±15 m` offset swaps one foreground crooked pine to a hill pine); `steep-crossing-warm-day.png` replaces the hard rock cut-off on the steep border flank with a feathered transition.
+- Not measured: GPU/CPU timings on the reference machine. Section 4 thickest 102° 3-form views (actual kinds from `plants.bin`, per-kind `mid = full/2`, cameras saved in `DESIGN.md`): at 128 m, 36,900 tris in wooded hills (`s7 (9220, 9732) 120°`) and 31,100 in farmland; at 184 m, 54,400 in farmland (`s10 (-8572, -10236) 180°`, `leaf` far form is 47 tris) and 50,300 in hills (`s7 (9220, 9732) 90°`). Trial 360° 2-form bound (`FAR_BEYOND = 26 m`): 114,800 farmland, 107,600 hills.
+
+## Harvest
+<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
+     - [ ] decision: …   → record decision
+     - [ ] learning: …   → record learning
+     - [ ] backlog: …    → record backlog
+     - [ ] process: …    → retrospective (change the process, or drop it)
+-->
+- [ ] decision: plants come from the seed and are not stored; a world keeps only which of them are gone
+- [ ] decision: trees have bare trunks, and zombies and players both break trees and rocks from the start (the owner, 2026-12-25)
+- [ ] learning: a crowd that walks straight sticks on square trunks and flows past round ones

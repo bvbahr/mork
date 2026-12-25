@@ -3,12 +3,11 @@
 
 use std::iter;
 
-use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
 use mork_core::movement::{
     ActorState, Ladders, Solids, heading_sin_cos, overlaps_solid, reach_columns, rests_on, stand,
 };
-use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild};
+use mork_core::protocol::{ActorWire, Deed, INCARNATIONS, LastDeed};
 use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
@@ -22,8 +21,8 @@ pub(crate) struct Actor {
     /// Its kind's number in the actors content: the habitus it moves by and the model it is drawn as.
     pub(crate) kind: u8,
     pub(crate) state: ActorState,
-    /// The last build it made, `None` until it has made one: clients are told it as state, its age with it.
-    pub(crate) last_build: Option<Built>,
+    /// The last thing it did that others see done, `None` until it has: clients are told it as state, its age with it.
+    pub(crate) last_deed: Option<Done>,
     /// Whether it is chasing a target, which a mob's brain sets and clients are told as state; a player never is.
     pub(crate) chasing: bool,
     /// The item it wields, a number among the items content's, 0 for an empty hand: a player's is its
@@ -31,28 +30,28 @@ pub(crate) struct Actor {
     pub(crate) wielded: u8,
 }
 
-/// A build an actor made: what it did and the tick it took effect.
+/// A deed of an actor's: what it did and the tick its age counts from, a build's taking effect or a swing's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Built {
-    pub(crate) kind: BuildKind,
+pub(crate) struct Done {
+    pub(crate) deed: Deed,
     pub(crate) tick: u64,
 }
 
 impl Actor {
-    /// An actor of `kind` in `state` that has built nothing yet and wields nothing.
+    /// An actor of `kind` in `state` that has done nothing yet and wields nothing.
     pub(crate) const fn new(kind: u8, state: ActorState) -> Self {
-        Self { kind, state, last_build: None, chasing: false, wielded: 0 }
+        Self { kind, state, last_deed: None, chasing: false, wielded: 0 }
     }
 
     /// What clients are told of it at `tick`, as the id and incarnation of `handle`.
     pub(crate) fn wire(&self, handle: ActorHandle, tick: u64) -> ActorWire {
-        let last_build = self.last_build.map(|built| LastBuild::aged(built.kind, tick.saturating_sub(built.tick)));
+        let last_deed = self.last_deed.map(|done| LastDeed::aged(done.deed, tick.saturating_sub(done.tick)));
         ActorWire {
             id: handle.id,
             incarnation: handle.incarnation(),
             kind: self.kind,
             state: self.state,
-            last_build,
+            last_deed,
             chasing: self.chasing,
             wielded: self.wielded,
         }
@@ -506,6 +505,12 @@ impl Interest {
         &self.order[..self.soon]
     }
 
+    /// Whether the slot's actor was ranked as one that hunts the client's player.
+    pub(crate) fn hunts(&self, slot: u16) -> bool {
+        // As `rank` packs it: the tier above the nearness, both above the slot.
+        (self.of(slot).saturating_sub(1) >> (u16::BITS + NEARNESS_BITS)) == Rank::from(HUNTING_TIER)
+    }
+
     /// Ranks the actors for `own` by the distances of `reach`. `stance` says what an actor is to the client's player.
     pub(crate) fn rank(
         &mut self,
@@ -779,6 +784,9 @@ mod tests {
     fn soon_of(table: &ActorTable, own: ActorHandle, reach: Reach, stances: &[Stance]) -> (Vec<u16>, Vec<u16>) {
         let mut interest = Interest::new(table.capacity());
         interest.rank(table, own, reach, |handle| stances[usize::from(handle.id)]);
+        for &id in interest.order() {
+            assert_eq!(interest.hunts(id), stances[usize::from(id)] == Stance::Hunter, "slot {id}");
+        }
         (interest.soon().to_vec(), interest.order().to_vec())
     }
 
@@ -921,13 +929,13 @@ mod tests {
     }
 
     #[test]
-    fn an_actor_is_told_its_last_build_aged_to_the_tick_and_no_older_than_the_wire_says() {
+    fn an_actor_is_told_its_last_deed_aged_to_the_tick_and_no_older_than_the_wire_says() {
         let mut actor = walker(0.0);
-        assert_eq!(told(&actor, 9).last_build, None, "nothing built yet");
-        actor.last_build = Some(Built { kind: BuildKind::Place, tick: 100 });
+        assert_eq!(told(&actor, 9).last_deed, None, "nothing done yet");
+        actor.last_deed = Some(Done { deed: Deed::Bash, tick: 100 });
         for (tick, age) in [(100, 0), (101, 1), (355, 255), (65_634, 65_534), (65_635, 65_535), (u64::MAX, 65_535)] {
-            let last = told(&actor, tick).last_build;
-            assert_eq!(last, Some(LastBuild { kind: BuildKind::Place, age }), "at tick {tick}");
+            let last = told(&actor, tick).last_deed;
+            assert_eq!(last, Some(LastDeed { deed: Deed::Bash, age }), "at tick {tick}");
         }
     }
 

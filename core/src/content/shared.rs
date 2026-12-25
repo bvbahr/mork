@@ -12,7 +12,7 @@ use std::path::Path;
 
 use super::{
     ActorsContent, AssetsContent, BlocksContent, Content, ContentError, DollsContent, Identified, ItemsContent,
-    TimeContent, WorldgenContent, named,
+    TimeContent, ToughnessTable, WorldgenContent, named,
 };
 use crate::world::block::MorkBlockTable;
 use crate::world::worldgen::MorkWorldgen;
@@ -173,6 +173,11 @@ impl SharedContent {
     /// The palette by id.
     pub fn table(&self) -> MorkBlockTable {
         self.blocks.table()
+    }
+
+    /// Each block's toughness by id.
+    pub fn toughness(&self) -> ToughnessTable {
+        self.blocks.toughness_table()
     }
 
     /// Worldgen's roles as block ids, and its shape: what generating is handed.

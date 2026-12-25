@@ -8,6 +8,8 @@ created: 2026-12-23
 success_criteria:
   - 'An actor whose last word was told in the air is never drawn below the ground the client holds under it: a test in capi''s remotes tells a fall, then nothing until the landing, and fails without the fix'
   - What is drawn of an actor told standing, climbing or flying is as before
+awaiting: owner
+awaiting_since: 2026-12-25
 ---
 
 # task/landing-dip
@@ -26,6 +28,8 @@ Out: what the server tells and how often; predicting other actors (D-RCY6ZJRXVPR
 - What the client does not hold reads as solid, so a fall there waits where it was last told until the next word. Accepted: that ground is not drawn either.
 
 ## Next
+Hold: The owner looks at zombies dropping off a ledge, on the demo at :7777 of the build host.
+
 Merged on main. The owner looks at a ledge drop again, on the demo rebuilt from main; then this closes.
 
 ## Evidence

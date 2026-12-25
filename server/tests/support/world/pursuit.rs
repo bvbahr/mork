@@ -1,14 +1,17 @@
 //! P256 pursuit (the horde milestone's PLAN.md, Workloads): four sites 200 m apart, two players and 64 hunters at
 //! each, on a server of its own, and the edit burst laid as walls in the hunters' way.
 //!
-//! The walls are chosen from what the clients hold: across the line from each hunter to the player of its site nearest
-//! it, then in rings about the players.
+//! The walls are a grid of rooms fixed to each site's ground, open along the players' legs: a hunter in a room is
+//! held whichever way its player goes, and how many are does not hang on where the pack stood as the walls were
+//! chosen.
 
 use std::collections::{HashSet, VecDeque};
 
+use mork_core::content::MorkHabitus;
+use mork_core::movement::{Solids, overlaps_solid};
 use mork_core::world::perception::Verdict;
 use mork_core::world::worldgen::{block_at, column_top};
-use mork_server::stages::EditCounts;
+use mork_server::stages::{EditCounts, Obstruction};
 use mork_server::{EditAsked, PerceptionState, SpawnedMob};
 
 use super::*;
@@ -27,6 +30,10 @@ const IN_INTEREST: usize = PLAYERS_A_SITE + HUNTERS_A_SITE;
 const SITE_BOUND_M: f32 = 48.0;
 /// How far either side of its site's centre a player of a pair lands, along x.
 const PAIR_HALF_VOXELS: i32 = 2;
+/// The fewest hunters a tick, on average over each window of the judged phase, and the fewest different hunters the
+/// burst's walls stop (DESIGN-straight, P256).
+const HUNTING_LEAST: u64 = 200;
+const BLOCKED_LEAST: usize = 32;
 /// The ticks within which a hunter sees a player of its site from its place.
 const SIGHT_WITHIN_TICKS: u64 = 4;
 /// How high over the highest ground on the way the players fly.
@@ -36,9 +43,12 @@ const FLY_OVER_VOXELS: i32 = 24;
 const BURST_CALLERS: usize = 4;
 /// The layers over its column's ground a wall stands in.
 const WALL_VOXELS: i32 = 3;
-/// How far along the line from a hunter to its player its walls cross it, and how far to each side they reach.
-const WALL_ALONG: [f32; 3] = [0.5, 0.3, 0.7];
-const WALL_HALF_VOXELS: i32 = 2;
+/// The walls' grid: a column is in it where its x or its z, counted from its site's centre, is a multiple of the
+/// pitch, so rooms of 1.5 m between walls a voxel thick. It is laid this far from the centre on each axis, which is
+/// far more than a site's share takes, and leaves the ground open this far from a player's leg.
+const ROOM_PITCH_VOXELS: i32 = 4;
+const GRID_REACH_VOXELS: i32 = 48;
+const LEG_CLEAR_VOXELS: f32 = 2.0;
 /// The ground a site takes: of the columns within the hunters' ring of its centre, looked at every so many voxels,
 /// the least share, in percent, whose ground is so near the centre's. The world's hills and cliffs are steep, and
 /// below or above them a hunter does not see its players.
@@ -49,8 +59,6 @@ const GROUND_SHARE: usize = 50;
 /// those this many chunks apart, up to so many of those steps from it.
 const ORIGIN_STEP_CHUNKS: i32 = 5;
 const ORIGIN_STEPS: i32 = 8;
-/// The radii, in voxels, of the rings about a player that fill a site's walls up.
-const RINGS: RangeInclusive<i32> = 4..=48;
 
 /// A server for the pursuit: a desk that takes the burst's cap, with room for the burst's queued requests, and with
 /// room for the hunters and for the stages of `stage_ticks` ticks.
@@ -85,17 +93,19 @@ struct HomePace {
 }
 
 impl HomePace {
+    /// Where player `n`'s leg out from its home ends.
+    #[allow(clippy::cast_precision_loss)] // a pace
+    fn turning_place(&self, n: usize) -> MorkPosition {
+        let metres = crate::support::player_habitus().walk_speed * PACE_LEG_TICKS as f32 / TICK_HZ as f32;
+        let (sin, cos) = (std::f32::consts::TAU * n as f32 / PLAYERS as f32).sin_cos();
+        self.homes[n].moved([sin * metres, 0.0, cos * metres]).expect("in the world")
+    }
+
     /// Player `n` offers its input for the next tick, unless it has done so.
-    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a pace
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a heading
     fn step(&mut self, n: usize, player: &mut ScriptedClient) {
         let outward = (self.sent[n] / PACE_LEG_TICKS).is_multiple_of(2);
-        let target = if outward {
-            let metres = crate::support::player_habitus().walk_speed * PACE_LEG_TICKS as f32 / TICK_HZ as f32;
-            let (sin, cos) = (std::f32::consts::TAU * n as f32 / PLAYERS as f32).sin_cos();
-            self.homes[n].moved([sin * metres, 0.0, cos * metres]).expect("in the world")
-        } else {
-            self.homes[n]
-        };
+        let target = if outward { self.turning_place(n) } else { self.homes[n] };
         let [dx, _, dz] = player.player().position.to(&target);
         let heading = dx.atan2(dz).rem_euclid(std::f32::consts::TAU);
         let input = MoveInput {
@@ -370,33 +380,53 @@ impl<'a> Pursuers<'a> {
         }
     }
 
-    /// `volume` voxels of walls in the hunters' way, a site's share at each site and the sites in turn, none
-    /// in or beside a column an actor stands in.
+    /// `volume` voxels of walls in the hunters' way, a site's share at each site and the sites in turn: its grid of
+    /// rooms, open along its players' legs, none in or beside a column an actor stands in.
+    #[allow(clippy::cast_precision_loss)] // voxels of one site
     pub fn walls(&mut self, volume: usize) -> Vec<VoxelPos> {
-        let mut hunters: Vec<Vec<[i32; 3]>> = Vec::with_capacity(SITES);
-        let mut players: Vec<[i32; 3]> = Vec::with_capacity(PLAYERS);
+        let mut stood: HashSet<(i32, i32)> = HashSet::new();
         let kind = crate::support::hunting_kind();
         for (n, player) in self.crowd.players.iter_mut().enumerate() {
-            players.push(player.player().position.voxel());
+            let mut actors = vec![player.player().position.voxel()];
             if n % PLAYERS_A_SITE == 0 {
                 let (_, told) = player.told_actors();
                 let of_site = told.iter().filter(|(_, actor)| actor.kind == kind);
-                hunters.push(of_site.map(|(_, actor)| actor.state.position.voxel()).collect());
+                actors.extend(of_site.map(|(_, actor)| actor.state.position.voxel()));
             }
-        }
-        let mut stood: HashSet<(i32, i32)> = HashSet::new();
-        for [x, _, z] in players.iter().chain(hunters.iter().flatten()) {
-            for dx in -1..=1 {
-                stood.extend((-1..=1).map(|dz| (x + dx, z + dz)));
+            for [x, _, z] in actors {
+                for dx in -1..=1 {
+                    stood.extend((-1..=1).map(|dz| (x + dx, z + dz)));
+                }
             }
         }
         let share = volume.div_ceil(SITES);
-        let sites: Vec<Vec<VoxelPos>> = hunters
+        let sites: Vec<Vec<VoxelPos>> = self
+            .centres
             .iter()
-            .zip(players.chunks(PLAYERS_A_SITE))
-            .map(|(hunters, prey)| site_walls(hunters, prey, &stood, share))
+            .enumerate()
+            .map(|(site, &[cx, cz])| {
+                let in_voxels = |at: MorkPosition| {
+                    let [dx, _, dz] = MorkPosition::of_voxel_centre([cx, at.voxel()[1], cz]).to(&at);
+                    [(cx, dx), (cz, dz)].map(|(column, metres)| column as f32 + 0.5 + metres / VOXEL_METRES)
+                };
+                let legs: [[[f32; 2]; 2]; PLAYERS_A_SITE] = std::array::from_fn(|of_site| {
+                    let n = site * PLAYERS_A_SITE + of_site;
+                    [self.pace.homes[n], self.pace.turning_place(n)].map(in_voxels)
+                });
+                grid_columns([cx, cz], &legs)
+                    .into_iter()
+                    .filter(|&[x, z]| !stood.contains(&(x, z)))
+                    .flat_map(|[x, z]| post(x, z))
+                    .take(share)
+                    .collect()
+            })
             .collect();
         (0..share).flat_map(|at| sites.iter().filter_map(move |site| site.get(at).copied())).take(volume).collect()
+    }
+
+    /// The sites' centres, `[x, z]` in voxels.
+    pub fn centres(&self) -> [[i32; 2]; SITES] {
+        self.centres
     }
 
     /// The players pace for `ticks` while `voxels` are edited as `asking` says.
@@ -466,67 +496,42 @@ impl<'a> Pursuers<'a> {
         checks: &mut Checks,
     ) {
         let after = self.crowd.server.stats();
-        let cap = crate::support::laying_desk_requests_per_tick();
         let mut all = EditCounts::default();
-        let edited: Vec<&TickStages> = log.ticks().iter().filter(|tick| tick.edits.attempted > 0).collect();
+        let ticks: Vec<&TickStages> = log.ticks().iter().filter(|tick| tick.tick > before.last_tick()).collect();
+        let edited: Vec<&TickStages> = ticks.iter().copied().filter(|tick| tick.edits.attempted > 0).collect();
         for tick in &edited {
             let edits = tick.edits;
             all.attempted += edits.attempted;
             all.applied += edits.applied;
             all.changed += edits.changed;
             println!(
-                "{name}.tick {} attempted {} applied {} changed {} rebuilds {}+{} restarts {}+{} cpu_us {} \
-                 spin_us {}",
+                "{name}.tick {} attempted {} applied {} changed {} cpu_us {} spin_us {}",
                 tick.tick,
                 edits.attempted,
                 edits.applied,
                 edits.changed,
-                edits.rebuilds_by_edit,
-                edits.rebuilds_other,
-                edits.restarts_by_edit,
-                edits.restarts_other,
                 tick.busy_cpu.as_micros(),
                 tick.spin.as_micros(),
             );
         }
-        // The rebuilds an edit causes go on past the ticks that edit, so they are summed over all of the phase's.
-        for edits in log.ticks().iter().map(|tick| tick.edits) {
-            all.rebuilds_by_edit += edits.rebuilds_by_edit;
-            all.rebuilds_other += edits.rebuilds_other;
-            all.restarts_by_edit += edits.restarts_by_edit;
-            all.restarts_other += edits.restarts_other;
-        }
-        // Ticks one after another, so that a tick that took none counts as short too.
-        let at_edits = |tick: &TickStages| tick.edits.attempted > 0;
-        let short = match (log.ticks().iter().position(at_edits), log.ticks().iter().rposition(at_edits)) {
-            (Some(first), Some(last)) if last > first => {
-                log.ticks()[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
-            }
-            _ => 0,
-        };
-        for (figure, count) in [
-            ("edits.attempted", all.attempted),
-            ("edits.applied", all.applied),
-            ("edits.changed", all.changed),
-            ("rebuilds.by_edit", all.rebuilds_by_edit),
-            ("rebuilds.other", all.rebuilds_other),
-            ("restarts.by_edit", all.restarts_by_edit),
-            ("restarts.other", all.restarts_other),
-        ] {
+        let short = short_ticks(&ticks);
+        for (figure, count) in
+            [("edits.attempted", all.attempted), ("edits.applied", all.applied), ("edits.changed", all.changed)]
+        {
             report(&format!("{name}.{figure}"), count, "count");
         }
         report(&format!("{name}.edits.on"), edited.len() as u64, "ticks");
         report(&format!("{name}.edits.short"), short as u64, "ticks");
         // `short` looks between the first edit and the last: this takes in the whole phase, its ends too.
-        report(&format!("{name}.edits.off"), (log.ticks().len() - edited.len()) as u64, "ticks");
-        report_times(name, &log.ticks().iter().collect::<Vec<_>>());
+        report(&format!("{name}.edits.off"), (ticks.len() - edited.len()) as u64, "ticks");
+        report_times(name, &ticks);
         report_times(&format!("{name}.edits"), &edited);
         let counted = after.ticks - before.ticks;
         let client_ticks = after.actors_client_ticks - before.actors_client_ticks;
         let in_interest = after.actors_in_interest - before.actors_in_interest;
         report(&format!("{name}.hunters.active"), per(after.mobs_hunting - before.mobs_hunting, counted), "hunters");
         report(&format!("{name}.interest.within"), per(in_interest, client_ticks), "actors");
-        report_navigation(name, before, &after, counted);
+        report_pursuit(name, before, &after, counted);
         checks.check(name, in_interest == client_ticks * IN_INTEREST as u64, || {
             format!("{in_interest} actors within {client_ticks} client ticks' interest, not {IN_INTEREST} each")
         });
@@ -537,18 +542,176 @@ impl<'a> Pursuers<'a> {
         }
         // The judged phase alone: the others' figures are reported.
         if asking == Asking::Queued {
-            checks.check(name, all.changed as usize == voxels.len(), || {
-                format!("{} edits changed a voxel of the burst's {}", all.changed, voxels.len())
-            });
-            checks.check(name, short == 0, || format!("the desk was short of work on {short} ticks of its edits"));
-            // A client counts as told though its full outbox dropped what it was told, so none may be dropped.
             let dropped = after.datagrams_dropped - before.datagrams_dropped;
-            checks.check(name, dropped == 0, || format!("{dropped} datagrams dropped at a full outbox"));
-            // By the ticks' own figures, which the sim takes at its tick boundaries, and not by the server's counts,
-            // which are read while a tick runs.
-            let untold = log.ticks().iter().filter(|tick| tick.told as usize != PLAYERS).count();
-            checks.check(name, untold == 0, || format!("{untold} ticks did not tell all {PLAYERS} clients"));
+            check_queued_burst(name, &ticks, voxels.len(), dropped, checks);
         }
+    }
+}
+
+/// The ticks between the first of `ticks` with edits and the last whose desk took fewer than the laying desk's cap.
+fn short_ticks(ticks: &[&TickStages]) -> usize {
+    let cap = crate::support::laying_desk_requests_per_tick();
+    // Ticks one after another, so that a tick that took none counts as short too.
+    let at_edits = |tick: &&TickStages| tick.edits.attempted > 0;
+    match (ticks.iter().position(at_edits), ticks.iter().rposition(at_edits)) {
+        (Some(first), Some(last)) if last > first => {
+            ticks[first + 1..last].iter().filter(|tick| tick.edits.attempted < cap).count()
+        }
+        _ => 0,
+    }
+}
+
+/// Checks under `name` that a burst of `volume` voxels queued ahead (`Asking::Queued`) over `ticks` was the work a
+/// judged phase is to carry: each edit changed a voxel, the desk was short of work on no tick of it, none of the
+/// `dropped` datagrams was, and every tick told every player's client.
+pub fn check_queued_burst(name: &str, ticks: &[&TickStages], volume: usize, dropped: u64, checks: &mut Checks) {
+    let changed = ticks.iter().map(|tick| u64::from(tick.edits.changed)).sum::<u64>();
+    checks.check(name, changed == volume as u64, || format!("{changed} edits changed a voxel of the burst's {volume}"));
+    let short = short_ticks(ticks);
+    checks.check(name, short == 0, || format!("the desk was short of work on {short} ticks of its edits"));
+    // A client counts as told though its full outbox dropped what it was told, so none may be dropped.
+    checks.check(name, dropped == 0, || format!("{dropped} datagrams dropped at a full outbox"));
+    // By the ticks' own figures, which the sim takes at its tick boundaries, and not by the server's counts, which
+    // are read while a tick runs.
+    let untold = ticks.iter().filter(|tick| tick.told as usize != PLAYERS).count();
+    checks.check(name, untold == 0, || format!("{untold} ticks did not tell all {PLAYERS} clients"));
+}
+
+/// The server's stage log of `run`, checked under `name` to hold every tick run meanwhile. A tick under way as the
+/// log is started or taken belongs to neither side for sure: it may be counted as run and not be in the log, or be
+/// in the log and not yet counted, which is one tick at each end. The ticks' numbers may skip only the periods the
+/// server missed.
+pub fn recorded(server: &Server, name: &str, checks: &mut Checks, run: impl FnOnce()) -> StageLog {
+    let around = server.stats();
+    server.record_stages();
+    let started = server.stats();
+    run();
+    let ended = server.stats();
+    let log = server.take_stages().expect("kept");
+    let after = server.stats();
+    let kept = log.ticks().len() as u64;
+    let (least, most) = ((ended.ticks - started.ticks).saturating_sub(1), after.ticks - around.ticks + 1);
+    checks.check(name, (least..=most).contains(&kept), || {
+        format!("the log kept {kept} ticks of the {least} to {most} run")
+    });
+    let skipped: u64 = log.ticks().windows(2).map(|pair| pair[1].tick - pair[0].tick - 1).sum();
+    // No bound on the host's speed: each period a slow host misses adds one to both sides.
+    // wall: measure
+    let missed = after.missed_ticks - around.missed_ticks;
+    checks.check(name, skipped <= missed, || {
+        format!("the log's ticks skip {skipped} numbers where the server missed {missed}")
+    });
+    log
+}
+
+/// One voxel as the only solid ground, to ask whether a body overlaps it.
+struct Block(VoxelPos);
+
+impl Solids for Block {
+    fn solid(&self, [x, y, z]: [i32; 3]) -> bool {
+        VoxelPos::new(x, y, z) == self.0
+    }
+}
+
+/// Hunters, each as its site and its actor's id.
+pub type Hunters = HashSet<(usize, u16)>;
+
+/// The hunters that `obstructions` show blocked by a voxel of `walls` on a tick of `settled`: those the walls
+/// stopped, and apart from them those buried, whose recorded obstruction is itself a voxel of `walls` inside their
+/// body at any of those readings. Judging each reading by its own recorded voxel rather than the whole set laid by
+/// the burst avoids calling a hunter buried when it stands in a hole it broke through a wall.
+pub fn held_by_walls(
+    obstructions: &[Obstruction],
+    settled: &HashSet<u64>,
+    walls: &HashSet<VoxelPos>,
+    habitus: &MorkHabitus,
+    centres: [[i32; 2]; SITES],
+) -> [Hunters; 2] {
+    let site_of = |at: VoxelPos| {
+        let apart = |site: usize| (at.x - centres[site][0]).abs() + (at.z - centres[site][1]).abs();
+        (0..SITES).min_by_key(|&site| apart(site)).expect("a site")
+    };
+    let read = || obstructions.iter().filter(|seen| settled.contains(&seen.tick) && walls.contains(&seen.voxel));
+    let buried: HashSet<u16> =
+        read().filter(|seen| overlaps_solid(habitus, &seen.body, &Block(seen.voxel))).map(|seen| seen.mob.id).collect();
+    let (buried, stopped): (Hunters, Hunters) =
+        read().map(|seen| (site_of(seen.voxel), seen.mob.id)).partition(|(_, id)| buried.contains(id));
+    [stopped, buried]
+}
+
+/// Reports under `name` how many hunted in each of the phase's three windows: the ticks of `log` before the edits,
+/// the span of those with edits, and those after it; and how many hunters of each site a voxel of `walls` blocked
+/// once the edits were done, and how many more were buried by a still-solid voxel of `walls` inside their body.
+/// The judged phase is checked for them.
+pub fn check_hunt(
+    name: &str,
+    asking: Asking,
+    walls: &[VoxelPos],
+    log: &StageLog,
+    centres: [[i32; 2]; SITES],
+    checks: &mut Checks,
+) {
+    let edits = |tick: &TickStages| tick.edits.attempted > 0;
+    let (Some(first), Some(last)) = (log.ticks().iter().position(edits), log.ticks().iter().rposition(edits)) else {
+        panic!("{name}: no tick took an edit");
+    };
+    let windows: [(&str, Vec<&TickStages>); 3] = [
+        ("before", log.ticks()[..first].iter().collect()),
+        ("edits", log.ticks()[first..=last].iter().collect()),
+        ("after", log.ticks()[last + 1..].iter().collect()),
+    ];
+    let judged = asking == Asking::Queued;
+    for (window, ticks) in windows {
+        let count = ticks.len() as u64;
+        let of = |state| ticks.iter().map(|tick| tick.states.of(state)).sum::<u64>();
+        for state in MobState::ALL {
+            report(&format!("{name}.{window}.state.{}", state.name()), per(of(state), count), "mobs");
+        }
+        // Those of the full tier that hold a target.
+        let hunting = MobState::ALL
+            .into_iter()
+            .filter(|state| !matches!(state, MobState::Far | MobState::WithoutTarget))
+            .map(of)
+            .sum::<u64>();
+        report(&format!("{name}.{window}.hunting"), per(hunting, count), "hunters");
+        // The design compares the windows' CPU.
+        report_times(&format!("{name}.window.{window}"), &ticks);
+        if !judged {
+            continue;
+        }
+        checks.check(name, count > 0 && hunting >= HUNTING_LEAST * count, || {
+            format!("{hunting} hunter-ticks in the {count} ticks of `{window}`, under {HUNTING_LEAST} a tick")
+        });
+        let unaccounted = ticks
+            .iter()
+            .filter(|tick| MobState::ALL.into_iter().map(|state| tick.states.of(state)).sum::<u64>() != HUNTERS as u64)
+            .count();
+        checks.check(name, unaccounted == 0, || {
+            format!("{unaccounted} ticks of `{window}` did not account for {HUNTERS} hunters")
+        });
+    }
+    let dropped = log.obstructions_dropped();
+    checks.check(name, dropped == 0, || format!("the log had no room for {dropped} obstructions"));
+    let walls: HashSet<VoxelPos> = walls.iter().copied().collect();
+    // An obstruction is kept apart from its tick, so it counts only where the log kept both.
+    let settled: HashSet<u64> = log.ticks()[last + 1..].iter().map(|tick| tick.tick).collect();
+    let shared = crate::support::shared();
+    let habitus_table = shared.actors().habitus_table();
+    let habitus = habitus_table.of(crate::support::hunting_kind()).expect("the hunter's habitus");
+    let [blocked, buried] = held_by_walls(log.obstructions(), &settled, &walls, habitus, centres);
+    for (figure, hunters) in [("blocked_by_walls", &blocked), ("buried_by_walls", &buried)] {
+        report(&format!("{name}.{figure}"), hunters.len() as u64, "hunters");
+        for site in 0..SITES {
+            let of_site = hunters.iter().filter(|&&(at, _)| at == site).count();
+            report(&format!("{name}.{figure}.site{site}"), of_site as u64, "hunters");
+        }
+    }
+    if judged {
+        checks.check(name, blocked.len() >= BLOCKED_LEAST, || {
+            format!("the walls blocked {} hunters, fewer than {BLOCKED_LEAST}", blocked.len())
+        });
+        let at_player = log.ticks()[first..].iter().any(|tick| tick.states.of(MobState::AtPlayer) > 0);
+        checks.check(name, at_player, || "no hunter was ever at a player".to_owned());
     }
 }
 
@@ -570,43 +733,28 @@ fn report_times(name: &str, ticks: &[&TickStages]) {
     report_tail(name, ticks);
 }
 
-/// `share` voxels of one site's walls: across the line from each of its `hunters` to the player of `prey` nearest it,
-/// the hunters in turn, then in rings about the players; none in a column of `stood`, and no column twice.
-#[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels of one site
-fn site_walls(hunters: &[[i32; 3]], prey: &[[i32; 3]], stood: &HashSet<(i32, i32)>, share: usize) -> Vec<VoxelPos> {
-    let mut walls = Vec::with_capacity(share);
-    let mut columns = HashSet::new();
-    let mut raise = |x: i32, z: i32, walls: &mut Vec<VoxelPos>| {
-        if walls.len() < share && !stood.contains(&(x, z)) && columns.insert((x, z)) {
-            walls.extend(post(x, z));
-        }
-    };
-    for along in WALL_ALONG {
-        for &[x, _, z] in hunters {
-            let [to_x, _, to_z] =
-                *prey.iter().min_by_key(|[px, _, pz]| (px - x).pow(2) + (pz - z).pow(2)).expect("a player");
-            let (dx, dz) = ((to_x - x) as f32, (to_z - z) as f32);
-            let length = dx.hypot(dz);
-            if length < 1.0 {
-                continue;
-            }
-            for side in -WALL_HALF_VOXELS..=WALL_HALF_VOXELS {
-                let side = side as f32;
-                let at_x = x as f32 + dx * along - dz / length * side;
-                let at_z = z as f32 + dz * along + dx / length * side;
-                raise(at_x.round() as i32, at_z.round() as i32, &mut walls);
-            }
-        }
-    }
-    for radius in RINGS {
-        for &[x, _, z] in prey {
-            for at in -radius..radius {
-                for (dx, dz) in [(at, -radius), (radius, at), (-at, radius), (-radius, -at)] {
-                    raise(x + dx, z + dz, &mut walls);
-                }
-            }
-        }
-    }
-    walls.truncate(share);
-    walls
+/// How far `point` is from the line between the ends of `leg`, all `[x, z]` in voxels.
+fn from_leg([x, z]: [f32; 2], [[ax, az], [bx, bz]]: [[f32; 2]; 2]) -> f32 {
+    let (dx, dz) = (bx - ax, bz - az);
+    let along = (((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz).max(f32::MIN_POSITIVE)).clamp(0.0, 1.0);
+    (x - ax - along * dx).hypot(z - az - along * dz)
+}
+
+/// The columns, `[x, z]` in voxels, of the grid of walls about `centre` that stand clear of every one of `legs`,
+/// nearest a leg first. A leg's ends are in voxels too, a column's middle half a voxel on from its number.
+#[allow(clippy::cast_precision_loss)] // voxels of one site
+pub fn grid_columns([cx, cz]: [i32; 2], legs: &[[[f32; 2]; 2]]) -> Vec<[i32; 2]> {
+    let span = || -GRID_REACH_VOXELS..=GRID_REACH_VOXELS;
+    let mut columns: Vec<(f32, [i32; 2])> = span()
+        .flat_map(|dx| span().map(move |dz| [dx, dz]))
+        .filter(|at| at.iter().any(|at| at.rem_euclid(ROOM_PITCH_VOXELS) == 0))
+        .map(|[dx, dz]| {
+            let middle = [(cx + dx) as f32 + 0.5, (cz + dz) as f32 + 0.5];
+            let from = legs.iter().map(|&leg| from_leg(middle, leg)).fold(f32::INFINITY, f32::min);
+            (from, [cx + dx, cz + dz])
+        })
+        .filter(|&(from, _)| from > LEG_CLEAR_VOXELS)
+        .collect();
+    columns.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
+    columns.into_iter().map(|(_, column)| column).collect()
 }

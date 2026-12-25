@@ -7,7 +7,7 @@ use super::{
     between, columns_lighting, reach_chunks, validate_entry_key, within,
 };
 use crate::movement::duration_ticks;
-use crate::protocol::MAX_DIGESTS;
+use crate::protocol::{MAX_CRACKS_BYTES, MAX_DIGESTS, digests_given_way};
 use crate::told::budget::{Budget, BudgetFault};
 use crate::told::{self, ToldBound};
 use crate::world::coords::WORLD_HEIGHT_METRES;
@@ -60,8 +60,8 @@ pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
 /// The datagrams a tick sends a client besides its actors' parts and its edits: its tick, its build outcomes, its
-/// digests and its column digests.
-pub const DATAGRAMS_BESIDE_ACTORS: u32 = 4;
+/// cracks, its digests and its column digests.
+pub const DATAGRAMS_BESIDE_ACTORS: u32 = 5;
 
 /// The most actors a server's table holds; a slot's number is sixteen bits on the wire.
 pub const MAX_SERVER_ACTORS: u32 = 1 << 14;
@@ -118,6 +118,35 @@ pub const MAX_NAV_FIELD_BOX_SIDE: u32 = 9;
 
 /// The largest budget of work units a tick may give navigation (`ServerWorldContent::nav_work_per_tick`).
 pub const MAX_NAV_WORK_PER_TICK: u32 = 1 << 20;
+
+/// The most damaged blocks a server may remember at once: each is held whether it is used or not.
+pub const MAX_DAMAGED_BLOCKS: u32 = 1 << 16;
+
+/// The most blocks hits may break in one tick: each takes an edit's room in the tick and in every outbox.
+pub const MAX_BREAKS_PER_TICK: u32 = 256;
+
+/// The longest damage may last after the last hit that did any.
+pub const MAX_DAMAGE_LASTS_S: u32 = 86_400;
+
+/// What the server holds and spends for the kinds that bash (`KindContent::bash`).
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ServerBashContent {
+    /// The most blocks with damage at once; a new one past it takes the place of the one hit longest ago.
+    pub damaged_blocks: u32,
+    /// The most blocks hits break in one tick; a hit that would break one more is not dealt that tick.
+    pub breaks_per_tick: u32,
+    /// Seconds after the last hit that did damage until the block is whole again.
+    pub damage_lasts_s: u32,
+}
+
+impl ServerBashContent {
+    fn validate(&self) -> Result<(), String> {
+        within("damaged_blocks", self.damaged_blocks, MAX_DAMAGED_BLOCKS)?;
+        within("breaks_per_tick", self.breaks_per_tick, MAX_BREAKS_PER_TICK)?;
+        within("damage_lasts_s", self.damage_lasts_s, MAX_DAMAGE_LASTS_S)
+    }
+}
 
 /// One mob placed in the world at server start, keyed `<content pack>:<name>` in `world.mobs`
 /// (D-KXNRJ3JUHPPXMNEZ) and spawned in sorted-key order.
@@ -228,6 +257,7 @@ pub struct ServerWorldConfig {
     pub told: ServerToldContent,
     pub look_every_ticks: u32,
     pub nav_work_per_tick: Option<u32>,
+    pub bash: Option<ServerBashContent>,
 }
 
 impl ServerWorldConfig {
@@ -337,6 +367,9 @@ pub struct ServerWorldContent {
     /// the field build takes what is left, building the columns it asks for. Required where a kind navigates.
     #[serde(default)]
     pub nav_work_per_tick: Option<u32>,
+    /// Required where a kind bashes, and unused where none does.
+    #[serde(default)]
+    pub bash: Option<ServerBashContent>,
     /// Mobs placed in the world at start, keyed `<content pack>:<name>` and spawned in sorted-key
     /// order.
     pub mobs: BTreeMap<String, MobSpawnContent>,
@@ -364,6 +397,7 @@ impl ServerWorldContent {
             told: self.told,
             look_every_ticks: self.look_every_ticks,
             nav_work_per_tick: self.nav_work_per_tick,
+            bash: self.bash,
         }
     }
 
@@ -684,7 +718,28 @@ impl ServerContent {
     pub fn validate_against_actors(&self, actors: &ActorsContent) -> Result<(), String> {
         self.resolve_mob_spawns(actors).map(drop)?;
         self.validate_looks(actors)?;
-        self.validate_navigation(actors)
+        self.validate_navigation(actors)?;
+        self.validate_bashing(actors)
+    }
+
+    /// Fails with the reason when a kind of `actors` bashes and `world.bash` is not stated, `capacity.outbox`
+    /// does not hold the edits of the blocks a tick's hits may break, or a tick has fewer digests than the cracks
+    /// of damaged blocks take the room of.
+    pub fn validate_bashing(&self, actors: &ActorsContent) -> Result<(), String> {
+        if !actors.bashes() {
+            return Ok(());
+        }
+        let Some(bash) = self.world.bash else {
+            return Err("world.bash is required where an actor kind bashes".to_owned());
+        };
+        between(
+            "capacity.outbox",
+            self.capacity.outbox,
+            self.config().min_outbox().saturating_add(bash.breaks_per_tick),
+            MAX_QUEUE_DEPTH,
+        )?;
+        let cracks = u32::try_from(digests_given_way(MAX_CRACKS_BYTES)).expect("a few digests");
+        between("world.digests_per_tick", self.world.digests_per_tick, cracks, MAX_DIGESTS_PER_TICK)
     }
 
     /// Fails with the reason when `world.look_every_ticks` is longer than a hunting kind of `actors` remembers a
@@ -810,6 +865,7 @@ impl Content for ServerContent {
         )?;
         within("world.chunk_loads_per_tick", world.chunk_loads_per_tick, MAX_RESIDENT_CHUNKS)?;
         within("world.load_ticks", world.load_ticks, MAX_LOAD_TICKS)?;
+        world.bash.map_or(Ok(()), |bash| bash.validate().map_err(|why| format!("world.bash.{why}")))?;
         world.interest.validate().map_err(|why| format!("world.interest.{why}"))?;
         world.told.expiry_ticks(self.tick_hz).map_err(|bound| format!("world.told: {bound}"))?;
         let told = world.told.budget(self.tick_hz, capacity.actors).map_err(|fault| format!("world.told: {fault}"))?;
@@ -971,8 +1027,8 @@ mod tests {
         assert!(checked("joins_in_flight", MAX_PLAYERS) && !checked("joins_in_flight", MAX_PLAYERS + 1));
         assert!(checked("input_ring", MAX_QUEUE_DEPTH) && !checked("input_ring", MAX_QUEUE_DEPTH + 1));
         assert!(
-            checked("outbox", 12) && !checked("outbox", 11),
-            "the defaults' two parts, four others and one for each of six edits"
+            checked("outbox", 13) && !checked("outbox", 12),
+            "the defaults' two parts, five others and one for each of six edits"
         );
         assert!(checked("actors", 2) && !checked("actors", 1), "a player is an actor, so there are as many as players");
         assert!(checked("answers_in_flight", MAX_ANSWERS_IN_FLIGHT) && !checked("answers_in_flight", 0));
@@ -1146,6 +1202,54 @@ mod tests {
     }
 
     #[test]
+    fn bashing_is_stated_where_a_kind_bashes_with_each_value_bounded_and_room_in_the_outbox_for_its_breaks() {
+        let stated = r#"{"damaged_blocks": 8, "breaks_per_tick": 4, "damage_lasts_s": 60}"#;
+        let load = |bash: &str| {
+            let world = world(1, 1, 4, 1).replace(r#""mobs": {}"#, &format!(r#""bash": {bash}, "mobs": {{}}"#));
+            server(30, 5000, &world)
+        };
+        let mut bashing = test_shared().actors().clone();
+        let none_bashes = bashing.clone();
+        bashing.kinds.get_mut("mork.test:hunter").expect("a test kind").bash =
+            Some(crate::content::BashContent { strength: 1, interval_s: 1.0, windup_s: 1.0 });
+
+        let without = server(30, 5000, &world(1, 1, 1, 1)).expect("content with no bashing");
+        assert_eq!(without.validate_bashing(&none_bashes), Ok(()));
+        let refused = without.validate_bashing(&bashing).expect_err("a kind bashes");
+        assert!(refused.contains("world.bash is required"), "{refused}");
+
+        for (name, most) in [
+            ("damaged_blocks", MAX_DAMAGED_BLOCKS),
+            ("breaks_per_tick", MAX_BREAKS_PER_TICK),
+            ("damage_lasts_s", MAX_DAMAGE_LASTS_S),
+        ] {
+            let mut bash: serde_json::Value = serde_json::from_str(stated).expect("JSON");
+            for bad in [0, most + 1] {
+                bash[name] = bad.into();
+                assert!(load(&bash.to_string()).is_err_and(|why| why.contains(name)), "{name} {bad}");
+            }
+            bash.as_object_mut().expect("an object").remove(name);
+            assert!(load(&bash.to_string()).is_err_and(|why| why.contains(name)), "{name} stated");
+        }
+
+        // The floor for this content is 13 datagrams, and 4 more for the edits of the blocks a tick's hits break.
+        let mut content = load(stated).expect("bashing stated");
+        content.capacity.outbox = 17;
+        assert_eq!(content.validate_bashing(&bashing), Ok(()));
+        content.capacity.outbox = 16;
+        let refused = content.validate_bashing(&bashing).expect_err("no room for the breaks");
+        assert!(refused.contains("capacity.outbox"), "{refused}");
+        assert_eq!(content.validate_bashing(&none_bashes), Ok(()), "where none bashes, none is needed");
+
+        // A tick's cracks take the room of four digests, so there are four for them to take.
+        content.capacity.outbox = 17;
+        content.world.digests_per_tick = 3;
+        let refused = content.validate_bashing(&bashing).expect_err("fewer digests than cracks take");
+        assert!(refused.contains("world.digests_per_tick"), "{refused}");
+        assert_eq!(content.validate_bashing(&none_bashes), Ok(()), "where none bashes, there are no cracks");
+    }
+
+    #[test]
     fn the_outbox_holds_every_part_of_a_tick_of_actors_beside_the_other_datagrams() {
         let outbox = |others: u32, bytes: u32, outbox: u32| {
             let told = TOLD
@@ -1154,12 +1258,12 @@ mod tests {
             let capacity = CAPACITY.replace(r#""outbox": 16"#, &format!(r#""outbox": {outbox}"#));
             server_with(&capacity, 30, 5000, &world(1, 1, 1, 1).replace(TOLD, &told))
         };
-        // Beside the parts: the four other datagrams and one for each of the desk's four edits and two players' builds.
-        assert!(outbox(4, 600, 11).is_ok() && outbox(4, 600, 10).is_err(), "one part");
-        assert!(outbox(16, 1536, 12).is_ok() && outbox(16, 1536, 11).is_err(), "two parts");
-        let content = outbox(16, 2400, 13).expect("three parts and the ten others");
-        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 13));
-        assert!(outbox(16, 2400, 12).is_err());
+        // Beside the parts: the five other datagrams and one for each of the desk's four edits and two players' builds.
+        assert!(outbox(4, 600, 12).is_ok() && outbox(4, 600, 11).is_err(), "one part");
+        assert!(outbox(16, 1536, 13).is_ok() && outbox(16, 1536, 12).is_err(), "two parts");
+        let content = outbox(16, 2400, 14).expect("three parts and the eleven others");
+        assert_eq!((content.config().told_budget().parts(), content.config().min_outbox()), (3, 14));
+        assert!(outbox(16, 2400, 13).is_err());
     }
 
     #[test]

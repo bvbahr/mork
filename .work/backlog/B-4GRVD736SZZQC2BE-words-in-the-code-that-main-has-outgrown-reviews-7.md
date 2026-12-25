@@ -2,7 +2,7 @@
 created: 2026-12-23
 ---
 
-# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 91)
+# B-4GRVD736SZZQC2BE Words in the code that main has outgrown (reviews 77 to 93)
 
 ## Why
 Each tells a reader something the code no longer does.
@@ -19,11 +19,16 @@ Each tells a reader something the code no longer does.
 - server/src/sim.rs, on `step_mobs`: mobs are not all stepped in id order. After the players come the tiers, then the reduced tier's round of falls and checks, from the last one served, then the full tier in id order (83.1, 84.1; D-BN5TKHGKJBAZO7PI).
 - server/src/stats.rs, the `reduced:` line and `reduced_reads_most`: the most charged to the allowance in a tick, which leaves out the reads over held ground (83.3). `reduced_held_reads` counts those of checks as well as of falls (84.2).
 - tools/harness/src/frame_gates.rs, `none_left_out` as `lit` calls it: the error says the missing lit actors stand on the picture. The count is of the nearest band's actors whose middle a beam lights, wherever their feet are (85.2).
-- core/src/replica/queue.rs and core/src/session.rs, on the edit pools' capacities, with `MAX_RUN_EDITS` in core/src/protocol/edits.rs: they are counted in edits and full jobs, not in the heaviest ticks the rules allow. How many edits a tick can make to a chunk follows from the content's desk and player count, and one tick can fill more than a job (87.1).
+- core/src/replica/queue.rs and core/src/session.rs, on the edit pools' capacities, with `MAX_RUN_EDITS` in core/src/protocol/edits.rs: they are counted in edits and full jobs, not in the heaviest ticks the rules allow. How many edits a tick can make to a chunk follows from the content's desk, its player count and what hunters may break in a tick, and one tick can fill more than a job (87.1, 93).
 - server/src/stats.rs, `mobs_waiting` and `mobs_unwanted`: ticks a mob lacked a full step, for ground not held yet or for lying outside every player's reach. It may have walked on them (88.1; D-7ZSMOGYIDFXYGOEJ).
 - server/src/mobs.rs, `WAY_TICKS`, and server/src/sim/reduced.rs, `ASK_AGAIN_TICKS`: how long a way is and when the next turn is due, not the most between two turns, since the round may serve it later (88.3).
 - server/src/stats.rs, `mob_check_wait_longest_ticks` and `mob_check_waits`, and the `promotions:` line of the stop report: the longest wait of any mob due a reduced turn, most of which only clear a way. It belongs on the line of the turns; the two promotion counts stay apart (88.4).
-- server/tests/servers.txt, `world::scenario::world`: L512's world is named twice, and two are not named (90.5): P256's, which needs a laying desk with room for the requests queued ahead and four sites, and the one where the players build spread out, which needs ground nobody has dug and the players apart.
+- server/tests/servers.txt, `world::scenario::world`: L512's world is named twice, and two are not named (90.5): P256's, which needs a laying desk with room for the requests queued ahead and four sites, and the one where the players build spread out, which needs ground nobody has dug and the players apart. Nor are the three with content sets of their own, a process each: `routes`, `b256` and `r256.besieged` (93).
 - server/src/desk.rs, on `Inner::replies`, the message in `serve` and `a_callers_next_request_goes_to_the_next_tick`: a place is held by each request until its reply is taken, not one by each caller, and one answer a tick is what a caller that waits for each reply gets (90.1; D-6SOY4R5SXJMLFWWL).
 - server/src/sim/states.rs and server/src/stats.rs, `HeldByPack` and `held_by_pack` with their report line: the state is a stuck hunter with no block in its way, whoever or whatever holds it, so `stuck_unobstructed` (91.2; slice/tiers' DESIGN-straight.md, section 5).
 - core/src/world/slope/reach.rs, on `StepBox`, with server/src/residency/step_box.rs: the box takes in what moving reads, the step and the jump probe, not every way a mob's tick reads the world. What asks a hunter's obstruction reads outside it (91.3; D-7ZSMOGYIDFXYGOEJ).
+- server/src/sim/doorway.rs, on `SIGHT_TICKS`: the budget that bounds a first route on cold ground is the routing fixture's, not the shipped set's, which has none (92; D-4CAVBY52XNUR55NB).
+- server/src/sim/states.rs, its opening: an obstruction is not always a held block. Ground that is not loaded reads as solid and can be one (92; D-7ZSMOGYIDFXYGOEJ).
+- core/src/protocol.rs, the test `a_pitch_past_straight_up_or_down_is_refused`: the pitch comes before an actor's last deed, which need not be a build (93).
+- capi/src/remotes.rs, on `heard`: the frame's tick dates remote swings as well as builds (93).
+- core/src/content/actors.rs, on `HuntContent`: losing sight is not all that starts the count of `give_up_s`. Hearing its target and hits that do damage keep it at nothing (93).

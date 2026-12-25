@@ -1,5 +1,6 @@
 ---
 status: accepted
+importance: structural
 date: 2026-12-18
 read_if:
   - you change soft separation, pack arrival at a door, or hard collision between actors

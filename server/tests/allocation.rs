@@ -9,7 +9,7 @@
 
 mod support;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Once;
 use std::time::Duration;
 
@@ -17,6 +17,7 @@ use mork_capi::state::{MorkConnState, MorkResult};
 use mork_core::actors::position::MorkPosition;
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::build::Build;
+use mork_core::content::ServerContent;
 use mork_core::movement::MoveInput;
 use mork_core::net::test_peers::{join_and_stall, join_and_want, want_content};
 use mork_core::predict::REPLAY_RING;
@@ -25,10 +26,11 @@ use mork_core::world::block::AIR;
 use mork_core::world::perception::Verdict;
 use mork_core::world::sky::UNTOUCHED;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
-use mork_server::{ActorHandle, LAST_SEEN_ARRIVAL_M, PerceptionState, SpawnMobError, threads};
+use mork_server::stats::{Carried, EditCause};
+use mork_server::{ActorHandle, PerceptionState, SpawnMobError, threads};
 use mork_test_support::wall::{HangGuard, report, rise};
 use mork_test_support::{
-    CountingAllocator, Group, GroupNames, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
+    CountingAllocator, Group, GroupNames, Scratch, group_allocations, group_live_bytes, group_peak_bytes, name_groups,
     thread_allocations,
 };
 use support::Server;
@@ -528,9 +530,10 @@ fn hide_behind_corner(
     LossSnapshot { t_last_seen, t_lost, last_seen, t_h_lost, h_lost }
 }
 
-/// Proves the hunter moves from `loss.h_lost` to within `LAST_SEEN_ARRIVAL_M` of `loss.last_seen`
+/// Proves the hunter moves from `loss.h_lost` to within `arrive_m` of `loss.last_seen`
 /// before `give_up_ticks`, then stands still there through give-up and beyond without following
 /// hidden `c0`.
+#[allow(clippy::too_many_arguments)] // helper sharing the allocation hunt's handles and bounds
 fn assert_last_seen_arrival_and_stand(
     server: &Server,
     c0: &mut ScriptedClient,
@@ -538,6 +541,7 @@ fn assert_last_seen_arrival_and_stand(
     hunter_id: u16,
     loss: &LossSnapshot,
     dist_at_loss: f32,
+    arrive_m: f32,
     give_up_ticks: u64,
 ) {
     let (t_arrived, h_arrived) = wait_for(
@@ -546,7 +550,7 @@ fn assert_last_seen_arrival_and_stand(
             let _ = c1.view();
             c0.told_actor(hunter_id).filter(|&(t, _)| t > loss.t_h_lost).map(|(t, w)| (t, w.state.position))
         },
-        |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M),
+        |opt| opt.is_some_and(|(_, pos)| horiz_dist(&pos, &loss.last_seen) <= arrive_m),
     )
     .expect("hunter arrived at last_seen");
     // A mob increments ticks_unseen only when it steps, never for a skipped period, from 1 at the look that fails.
@@ -555,7 +559,7 @@ fn assert_last_seen_arrival_and_stand(
     assert!(arrived < give_up_ticks, "hunter arrived after {arrived} ticks, give-up at {give_up_ticks}");
     let moved_after_loss = horiz_dist(&loss.h_lost, &h_arrived);
     assert!(
-        moved_after_loss >= dist_at_loss - LAST_SEEN_ARRIVAL_M - 0.05,
+        moved_after_loss >= dist_at_loss - arrive_m - 0.05,
         "allocation hunt: hunter did not move from loss position toward last_seen \
          (moved {moved_after_loss:.2} m, dist_at_loss={dist_at_loss:.2} m)"
     );
@@ -574,8 +578,8 @@ fn assert_last_seen_arrival_and_stand(
     let (settled, h_stand) = after(arrived + 4, "allocation hunt: hunter settled at last_seen");
     assert!(settled < give_up_ticks, "hunter settled after {settled} ticks, give-up at {give_up_ticks}");
     assert!(
-        horiz_dist(&h_stand, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M,
-        "allocation hunt: hunter settled outside LAST_SEEN_ARRIVAL_M ({:.2} m)",
+        horiz_dist(&h_stand, &loss.last_seen) <= arrive_m,
+        "allocation hunt: hunter settled outside {arrive_m} m ({:.2} m)",
         horiz_dist(&h_stand, &loss.last_seen)
     );
 
@@ -586,8 +590,8 @@ fn assert_last_seen_arrival_and_stand(
         horiz_dist(&h_stand, &h_given_up)
     );
     assert!(
-        horiz_dist(&h_given_up, &loss.last_seen) <= LAST_SEEN_ARRIVAL_M,
-        "allocation hunt: hunter left LAST_SEEN_ARRIVAL_M by give-up ({:.2} m)",
+        horiz_dist(&h_given_up, &loss.last_seen) <= arrive_m,
+        "allocation hunt: hunter left {arrive_m} m by give-up ({:.2} m)",
         horiz_dist(&h_given_up, &loss.last_seen)
     );
 
@@ -614,7 +618,7 @@ fn exercise_a_crowd_told_in_parts(server: &Server, clients: &mut [ScriptedClient
         support::server_content().world.told.expiry_ticks(TICK_HZ).expect("the content's trace holds at this rate"),
     );
     let [mx, _, mz] = clients[0].player().position.voxel();
-    let (kind, mut retries, mut crowd) = (support::hunting_kind(), 0, Vec::new());
+    let (kind, mut retries, mut crowd) = (support::navigating_kind(), 0, Vec::new());
     let raised_at = server.stats().nav.tick;
     for place in 0..PLACES {
         // A voxel apart, half a metre: within the push of their kind, so that the pack has neighbours to read. They
@@ -712,7 +716,8 @@ fn establish_a_navigator_and_replan_it(
     [px, floor_y, pz]: [i32; 3],
 ) -> (ActorHandle, mork_server::stats::NavStats) {
     let nav_before = server.stats().nav;
-    let navigator = server.spawn_mob(support::hunting_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
+    let navigator =
+        server.spawn_mob(support::navigating_kind(), px + 9, pz + 1, -90.0).expect("navigator spawns").handle;
     let mut hold_still = || pump_ticks(clients, 1, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
     wait_for(
         "the navigator's first route",
@@ -755,7 +760,7 @@ fn establish_a_navigator_and_replan_it(
 /// Exercises the full hunting-mob lifecycle inside the counted allocation window: establishes a
 /// `Seen` verdict on `clients[0]`, observes the hunter closing in, deliberately breaks line of
 /// sight around a corner wall (`Hidden`), records the tick-qualified last-seen and loss positions,
-/// and verifies the hunter walks from its loss position to within `LAST_SEEN_ARRIVAL_M` of that
+/// and verifies the hunter walks from its loss position to within its kind's `arrive_m` of that
 /// last-seen point and stands still there through give-up.
 fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let pad = prepare_hunt_pad(server, clients);
@@ -776,7 +781,9 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
     let hunter_kind = actors.kind_number("mork.test:hunter").expect("hunter kind");
     let hunter_content = actors.kinds.get("mork.test:hunter").expect("hunter content");
     let hunter_reach = hunter_content.habitus.reach;
-    let give_up_s = hunter_content.hunt.as_ref().expect("hunter has hunt").give_up_s;
+    let hunt = hunter_content.hunt.as_ref().expect("hunter has hunt");
+    let arrive_m = hunt.arrive_m;
+    let give_up_s = hunt.give_up_s;
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
     let give_up_ticks = (give_up_s * TICK_HZ as f32).round().max(1.0) as u64;
 
@@ -819,8 +826,8 @@ fn exercise_hunt_lifecycle(server: &Server, clients: &mut [ScriptedClient]) {
         loss.t_last_seen
     );
 
-    // 4. Prove movement after loss, arrival within LAST_SEEN_ARRIVAL_M before give-up, and standing.
-    assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, give_up_ticks);
+    // 4. Prove movement after loss, arrival within the kind's `arrive_m` before give-up, and standing.
+    assert_last_seen_arrival_and_stand(server, c0, c1, hunter.id, &loss, dist_at_loss, arrive_m, give_up_ticks);
 
     let nav = server.stats().nav;
     assert!(
@@ -846,7 +853,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     registers(Group::Generation, threads::GENERATION);
     // The desk that lays, as the hunt's pad and walls are laid in the counted spans: a desk of twice
     // the capacity, under which the zero-allocation rule holds all the same.
-    let server = start_server_with(TICK_HZ, None, |mut content| {
+    let server = start_server_that_bashes(|mut content| {
         // The second seat stays beyond the hunter's sight even at its easternmost point.
         content.players.spawn_spacing_voxels = 40;
         // Room for the crowd the counted spans tell in parts: 29 others fill part 0 and the rest wait for the next.
@@ -887,6 +894,7 @@ fn steady_ticks_allocate_nothing_on_the_sim_and_generation_threads() {
     a_leave_and_a_join_that_reuse_a_seat_allocate_nothing_on_the_sim_and_generation_threads(&server, &mut clients);
     exercise_hunt_lifecycle(&server, &mut clients);
     exercise_a_crowd_told_in_parts(&server, &mut clients);
+    exercise_a_siege(&server, &mut clients);
     let (sim, generation) = {
         let after = owned_threads_allocations();
         (after.0 - before.0, after.1 - before.1)
@@ -954,7 +962,7 @@ fn steady_ticks_that_repeat_the_words_of_close_hunters_allocate_nothing_on_the_s
     let hunters: Vec<_> = [-2, 0, 2]
         .into_iter()
         .map(|aside| {
-            server.spawn_mob(support::hunting_kind(), mx + 4, mz + aside, -90.0).expect("a hunter spawns").handle
+            server.spawn_mob(support::navigating_kind(), mx + 4, mz + aside, -90.0).expect("a hunter spawns").handle
         })
         .collect();
     let mut stand =
@@ -976,6 +984,88 @@ fn steady_ticks_that_repeat_the_words_of_close_hunters_allocate_nothing_on_the_s
     assert_eq!((after.0 - before.0, after.1 - before.1), (0, 0), "a thread that owns the world allocated");
     for hunter in hunters {
         server.despawn_mob(hunter).expect("a hunter despawns");
+    }
+}
+
+/// The kind of the test set that the steady scenario makes bash: one none of its other spans spawns.
+const BASHER: &str = "mork.test:spaced_steerer";
+
+/// A server of the test set as compiled, but that its `BASHER` bashes, so that the steady scenario holds what
+/// bashing allocates and can lay siege.
+fn start_server_that_bashes(change: impl FnOnce(ServerContent) -> ServerContent) -> Server {
+    let folder = Scratch::new("bashing-set");
+    let compiled = mork_test_support::content::compiled("test");
+    for entry in std::fs::read_dir(&compiled).expect("the test set is compiled") {
+        let entry = entry.expect("an entry");
+        if entry.file_type().expect("a type").is_file() {
+            std::fs::copy(entry.path(), folder.path().join(entry.file_name())).expect("copied");
+        }
+    }
+    let actors = folder.path().join("actors.json");
+    let mut json: serde_json::Value = serde_json::from_slice(&std::fs::read(&actors).expect("read")).expect("JSON");
+    json["kinds"][BASHER]["bash"] = serde_json::json!({ "strength": 5, "interval_s": 0.2, "windup_s": 0.1 });
+    std::fs::write(&actors, json.to_string()).expect("written");
+    support::start_server_in(folder.path(), |content| change(ServerContent { tick_hz: TICK_HZ, ..content })).server
+}
+
+/// Hunters hit a wall of glass across their way to a player and break it, inside the counted allocation window:
+/// the hits, the damage table and the breaks allocate nothing.
+fn exercise_a_siege(server: &Server, clients: &mut [ScriptedClient]) {
+    let [mx, my, mz] = clients[0].player().position.voxel();
+    let kind = support::shared().actors().kind_number(BASHER).expect("a test kind");
+    let glass = support::shared().blocks().id("mork.test:glass").expect("the test set has glass");
+    // The hunt's corner wall comes down, and a wall of glass goes up: two voxels thick and higher than a head.
+    for z in mz - 4..=mz + 8 {
+        for y in my..=my + 5 {
+            server.edit(VoxelPos::new(mx + 2, y, z), AIR).expect("cleared");
+            for x in [mx + 4, mx + 5] {
+                server.edit(VoxelPos::new(x, y, z), glass).expect("laid");
+            }
+        }
+    }
+    // The player holds the chunks of the glass, so that it is told of the cracks in it.
+    let glazed: BTreeSet<[i32; 3]> = [mx + 4, mx + 5]
+        .into_iter()
+        .flat_map(|x| [my, my + 5].into_iter().flat_map(move |y| (mz - 4..=mz + 8).map(move |z| (x, y, z))))
+        .map(|(x, y, z)| VoxelPos::new(x, y, z).chunk())
+        .map(|chunk| [chunk.x, chunk.y, chunk.z])
+        .collect();
+    let asked: Vec<ChunkPos> = glazed
+        .into_iter()
+        .map(|[x, y, z]| ChunkPos::new(x, y, z))
+        .filter(|&chunk| clients[0].held(chunk).is_none())
+        .collect();
+    for &chunk in &asked {
+        clients[0].want(chunk);
+    }
+    let held = u32::try_from(asked.len()).expect("a few chunks") + clients[0].view().world.chunks_resident;
+    clients[0].pump_until("the chunks of the glass", |view| view.world.chunks_resident == held);
+    let mut stand = |ticks| pump_ticks(clients, ticks, |_, client| _ = client.walk_once_a_tick(MoveInput::default()));
+    let before = server.stats();
+    // Facing west, to the player, whom each sees through the glass and walks at until it stops them.
+    let hunters: Vec<_> = [0, 2, 4]
+        .into_iter()
+        .map(|aside| server.spawn_mob(kind, mx + 9, mz + aside, -90.0).expect("a hunter spawns").handle)
+        .collect();
+    let bash = EditCause::Bash as usize;
+    let cracks = || -> u64 {
+        server.datagram_bytes_by_player().iter().map(|(_, carried)| carried[Carried::Cracks as usize]).sum()
+    };
+    let cracks_before = cracks();
+    wait_for(
+        "the hunters to hit the glass and break some of it",
+        || {
+            stand(1);
+            server.stats()
+        },
+        |stats| stats.bash_hits > before.bash_hits && stats.edits_by_cause[bash] > before.edits_by_cause[bash],
+    );
+    assert!(cracks() > cracks_before, "and the cracks of the glass to be told, on the ticks measured");
+    for hunter in hunters {
+        server.despawn_mob(hunter).expect("a hunter despawns");
+    }
+    for chunk in asked {
+        clients[0].unwant(chunk);
     }
 }
 

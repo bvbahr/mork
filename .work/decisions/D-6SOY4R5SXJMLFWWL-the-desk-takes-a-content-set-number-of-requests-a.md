@@ -8,6 +8,7 @@ read_if:
 refs:
   - core/src/content/server.rs#ServerWorldContent
   - server/src/desk.rs#serve
+  - server/src/sim/bashing.rs#break_due
   - server/tests/world.rs#desk_edits
   - server/tests/world.rs#desk_spawns
 ---
@@ -19,6 +20,8 @@ The desk let one tick take every waiting edit, and roof ticks reached 160 ms on 
 
 ## Decision
 The desk takes requests a tick up to a budget in edits, `desk_requests_per_tick`, a content value, first in first out; the rest wait for the next tick. A request weighs one edit, except a mob spawn, which weighs the content value `desk_spawn_weight` (validated at load to lie within 1 and the budget). The desk takes requests while their weights fit and stops at the first that does not, so none is passed over. The sim serves the desk under one try-lock a tick, replying under that hold, so a tick takes only requests made before it began, and the sim never waits on the desk. A caller that waits for each reply before it asks again is therefore answered at most once a tick. One that asks edits ahead (`Server::ask_edit`) can have as many answered in a tick as the budget admits, so fairness between callers is by the order of their requests and not one each. Every request holds one of the desk's places until its reply is taken: the places are counted in requests outstanding, not in callers, and callers that together want more than there are, and take no reply meanwhile, wait for one another for ever. The base set's budget is 22, and a spawn weighs 21 of it. A tick of edits that each generate a fresh chunk may take 13 ms, a budget of its own (D-CBCY4M2MH23FPM7A).
+
+It bounds the desk alone. What hunters break comes on top, up to an allowance of its own (`world.bash.breaks_per_tick`), and so do players' builds, so whoever sizes a tick's edits or its outbox adds the three. A tick with breaks in it keeps the 8 ms: the 13 are the desk's.
 
 ## Why
 The tick budget holds whatever players do; a budget moves only where tick boundaries fall, so edit order, fairness and determinism are unchanged. A count cap treated a spawn as an edit, but a spawn's search for a standing place costs many edits, so a tick of failed spawns overran the tick on the reference machine. Weighting a spawn bounds the tick without a second limit, new memory, or fewer edits.

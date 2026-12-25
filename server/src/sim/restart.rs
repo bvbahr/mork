@@ -1,12 +1,17 @@
 //! Kill the whole serving process, not a substitute publisher. Stage a seated actor before
 //! launch. Control scheduler samples and writer barriers, not the tick or the stop decision.
+use std::num::NonZeroU64;
 use std::path::Path;
 use std::sync::{Barrier, OnceLock};
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::net::trust::Credential;
+use mork_core::world::block::AIR;
+use mork_core::world::voxel::PLAYER_WORK;
 use mork_test_support::Scratch;
 
+use super::damage::Hit;
+use super::tests::customize_hunter;
 use super::*;
 use crate::Server;
 use crate::block::{Block, test_block, test_options, test_shared};
@@ -291,6 +296,63 @@ fn restarts_agree_on_seeds_terrain_light_versions_and_the_clock() {
         sim.sky.heights(REMOVED.chunk().column()).is_none_or(|heights| heights[REMOVED.column_index()] < REMOVED.y),
         "light no longer stops at the removed roof"
     );
+}
+
+/// The one mob of `sim`.
+fn only_mob(sim: &Sim) -> crate::actors::ActorHandle {
+    let mut mobs = sim.actors.iter().filter(|(handle, _)| sim.mobs.is_mob(handle.id)).map(|(handle, _)| handle);
+    let mob = mobs.next().expect("a mob");
+    assert_eq!(mobs.next(), None, "one mob");
+    mob
+}
+
+/// A block hits broke is an edit like any other, which the save holds; the damage a block has taken is not saved,
+/// nor anything of the siege its hunter holds.
+#[test]
+fn a_restart_keeps_a_block_hits_broke_and_no_damage() {
+    const BROKEN: VoxelPos = VoxelPos::new(1, 100, -1);
+    const DAMAGED: VoxelPos = VoxelPos::new(2, 100, -1);
+    let dir = Scratch::new("restart-bashed");
+    let folder = dir.path();
+    let brick = test_block("brick");
+    let bashing = |options: &mut ServerOptions| {
+        customize_hunter(options, |hunter| {
+            hunter.bash = Some(mork_core::content::BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+        });
+    };
+    let toughness = test_shared().toughness()[usize::from(brick)];
+
+    let (mut file, mut block) = open_with(folder, bashing);
+    let sim = &mut block.sim;
+    for at in [BROKEN, DAMAGED] {
+        sim.edit(at, brick, &block.shared).expect("room").expect("laid");
+    }
+    let damage = &mut sim.bashing.as_mut().expect("a kind bashes").damage;
+    assert_eq!(damage.hit(DAMAGED, 10, toughness, 0), Hit::Damaged);
+    sim.set_voxel(BROKEN, AIR, PLAYER_WORK, EditCause::Bash, &block.shared).expect("room").expect("broken");
+    // A hunter in mid-siege: a target, a sample it has been stuck by, and a next hit to come.
+    let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("a test kind");
+    let mob = sim.spawn_mob(&block.shared, hunter, 8, 8, 0.0).expect("a place").handle;
+    let position = sim.actors.get(mob).expect("mob").state.position;
+    let brain = sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("it hunts");
+    brain.target = Some(Target { handle: mob, last_seen: position, ticks_unseen: 0 });
+    brain.hit_from = 100;
+    brain.swing_lands = NonZeroU64::new(80);
+    let _ = sim.mobs.sample_mut(mob).stood_for(&position, 50, 0.15);
+    sim.capture(&mut file, 0, Cut::default());
+    file.publish().expect("published");
+    drop((file, block));
+
+    let (_, mut block) = open_with(folder, bashing);
+    let mob = only_mob(&block.sim);
+    let brain = block.sim.mobs.get(mob).expect("mob").hunt.expect("it hunts");
+    assert_eq!((brain.target, brain.hit_from, brain.swing_lands), (None, 0, None));
+    // A sample begun anew has stood for no tick, however far on it is asked.
+    let position = block.sim.actors.get(mob).expect("mob").state.position;
+    assert_eq!(block.sim.mobs.sample_mut(mob).stood_for(&position, 1000, 0.15), 0);
+    let sim = &block.sim;
+    assert_eq!((sim.store.voxel(BROKEN).block(), sim.store.voxel(DAMAGED).block()), (AIR, brick));
+    assert_eq!(sim.bashing.as_ref().expect("a kind bashes").damage.taken(DAMAGED, 0), 0);
 }
 
 fn seeds_of(file: &WorldFile) -> (u64, u64) {

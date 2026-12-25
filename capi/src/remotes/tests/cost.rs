@@ -79,13 +79,15 @@ impl Mix {
 fn run(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, mix: Mix) {
     let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
     let habitus = shared.actors().habitus_table();
+    let hunt = shared.actors().hunt_table();
     let slots = usize::from(WALKERS);
     let easing = || Easing::new(SHIPPED_EASING);
-    let bytes = Arena::measure(|arena| Remotes::new(arena, slots, slots, easing(), &habitus, HZ).map(drop))
+    let bytes = Arena::measure(|arena| Remotes::new(arena, slots, slots, easing(), &habitus, &hunt, HZ).map(drop))
         .expect("the footprint measures");
     let mut block = OwnedBlock::new(bytes);
     let arena = block.arena();
-    let mut remotes = Remotes::new(&arena, slots, slots, easing(), &habitus, HZ).expect("the block is the footprint");
+    let mut remotes =
+        Remotes::new(&arena, slots, slots, easing(), &habitus, &hunt, HZ).expect("the block is the footprint");
     let ground = Counted { ground: Ground(vec![below(0.0)]), asked: std::cell::Cell::new(0) };
     let mut told: Vec<_> = (0..WALKERS).map(|id| ToldActor { wire: walker(kind, id, 0), silent: 0 }).collect();
     let mut heard = vec![0_u32; slots];

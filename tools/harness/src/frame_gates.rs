@@ -9,7 +9,10 @@ use std::io::Write;
 
 use serde_json::Value;
 
-use crate::report::{ClientReport, WindowReport};
+use crate::report::{ClientReport, CracksDrawn, WindowReport};
+
+/// The most cracks a client holds (`core/src/cracks.rs`).
+const CRACKS_HELD: u64 = 64;
 
 /// The rows a walk is charged in: the stamp and replay, the rebase, and the frame whole.
 const WALK_ROWS: [&str; 3] = ["pump", "actors-script", "frame"];
@@ -66,6 +69,46 @@ pub fn build(report: &ClientReport) -> Result<(), String> {
 pub fn builds_asked(report: &ClientReport, out: &mut dyn Write) -> Result<(), String> {
     let asked = report.builds_asked.ok_or("the client reported no `builds:` line")?;
     writeln!(out, "builds: {asked} asked of the server").map_err(|error| error.to_string())
+}
+
+/// What the client drew of cracks in every frame it counted: the measured window's, where one opened.
+fn cracks_drawn(report: &ClientReport) -> Result<CracksDrawn, String> {
+    let drawn = report.cracks_drawn.ok_or("the client reported no `cracks:` line")?;
+    match &report.window {
+        Some(WindowReport::Opened(window)) if window.frames != drawn.frames => Err(format!(
+            "the client counted its cracked runs over {} frames of a measured window of {}",
+            drawn.frames, window.frames
+        )),
+        _ => Ok(drawn),
+    }
+}
+
+/// What the standing frame must show, that terrain without cracks pays nothing for them: no frame drew a cracked run,
+/// nor held a crack in the grids, which is all a ladder's crack shows in, its runs not being counted.
+pub fn uncracked(report: &ClientReport) -> Result<(), String> {
+    let drawn = cracks_drawn(report)?;
+    for (what, most) in [("cracked runs", drawn.runs.1), ("cracks", drawn.cracks.1)] {
+        if most > 0 {
+            return Err(format!("the client drew {most} {what} in a frame of a run with no crack"));
+        }
+    }
+    Ok(())
+}
+
+/// What a run that times cracks must show: in every frame cracked runs drawn, of at least `chunks` chunks, and all the
+/// cracks a client holds in the grids.
+pub fn cracked(report: &ClientReport, chunks: u64) -> Result<(), String> {
+    let drawn = cracks_drawn(report)?;
+    for (what, fewest, least) in [
+        ("cracked runs", drawn.runs.0, 1),
+        ("cracked chunks", drawn.chunks.0, chunks),
+        ("cracks", drawn.cracks.0, CRACKS_HELD),
+    ] {
+        if fewest < least {
+            return Err(format!("a frame drew {fewest} {what}, fewer than {least}"));
+        }
+    }
+    Ok(())
 }
 
 /// That in no frame of its measured window the client left an actor on the picture out of what it submitted: the
@@ -571,5 +614,36 @@ mod tests {
             Err("the client reported no `builds:` line".to_owned())
         );
         assert_eq!(String::from_utf8(out).unwrap(), "");
+    }
+
+    #[test]
+    fn the_cracks_gates_read_the_clients_line_and_want_every_frame() {
+        let of = |line: &str| ClientReport::read(line).unwrap();
+        let none = of("cracks: 0 to 0 runs, 0 to 0 chunks, 0 to 0 cracks drawn over 90 frames");
+        let full = of("cracks: 2 to 300 runs, 64 to 90 chunks, 64 to 64 cracks drawn over 90 frames");
+        assert_eq!(uncracked(&none), Ok(()));
+        assert_eq!(cracked(&full, 64), Ok(()));
+        assert_eq!(uncracked(&full), Err("the client drew 300 cracked runs in a frame of a run with no crack".into()));
+        let ladder = of("cracks: 0 to 0 runs, 0 to 0 chunks, 0 to 1 cracks drawn over 90 frames");
+        assert_eq!(uncracked(&ladder), Err("the client drew 1 cracks in a frame of a run with no crack".into()));
+        for (line, why) in [
+            ("0 to 9 runs, 64 to 64 chunks, 64 to 64", "a frame drew 0 cracked runs, fewer than 1"),
+            ("9 to 9 runs, 63 to 64 chunks, 64 to 64", "a frame drew 63 cracked chunks, fewer than 64"),
+            ("9 to 9 runs, 64 to 64 chunks, 63 to 64", "a frame drew 63 cracks, fewer than 64"),
+        ] {
+            let report = of(&format!("cracks: {line} cracks drawn over 90 frames"));
+            assert_eq!(cracked(&report, 64), Err(why.to_owned()));
+        }
+        let missing = Err("the client reported no `cracks:` line".to_owned());
+        assert_eq!(uncracked(&ClientReport::default()), missing);
+        assert_eq!(cracked(&ClientReport::default(), 1), missing);
+        let short = of(
+            "window: 91 frames over 1000 ms, 91 fps\ncracks: 0 to 0 runs, 0 to 0 chunks, 0 to 0 cracks drawn over 90 frames",
+        );
+        assert_eq!(
+            uncracked(&short),
+            Err("the client counted its cracked runs over 90 frames of a measured window of 91".to_owned())
+        );
+        assert!(ClientReport::read("cracks: many").is_err(), "a line that does not read fails the run");
     }
 }

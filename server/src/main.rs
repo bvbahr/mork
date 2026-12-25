@@ -124,6 +124,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         listen,
         content,
         blocks: shared.table(),
+        toughness: shared.toughness(),
         worldgen: shared.worldgen(),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),

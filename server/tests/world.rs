@@ -1144,11 +1144,14 @@ fn viewer() {
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
+    use std::collections::HashSet;
     use std::ops::RangeInclusive;
 
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
+    use support::world::besieged::Besieged;
+    use support::world::besieged::downlink::Gathered;
     use support::world::pursuit::{Asking, Pursuers};
 
     use super::*;
@@ -1161,8 +1164,9 @@ mod scenario {
     const TICKS_FOR_A_P99: u64 = 1000;
     /// The span of an edit burst, long enough for its busiest player's rate to settle.
     const EDIT_BURST_TICKS: u64 = 300;
-    /// The pace between two phases of the pursuit, for its hunters to find their routes over the ground as it was.
-    const ROUTE_AGAIN_TICKS: u64 = 150;
+    /// The pace before each phase of the pursuit's edits, over the ground as it was: the window its burst's hunt is
+    /// compared with.
+    const BEFORE_BURST_TICKS: u64 = 150;
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
     const STAGE_TICKS: u32 = 10_000;
 
@@ -1175,8 +1179,16 @@ mod scenario {
             network: mork_server::threads::NETWORK,
             client_network: mork_capi::state::NET_THREADS,
         });
+        let alone = std::env::var(ALONE).ok();
+        // Its own content, chosen before anything reads it.
+        match alone.as_deref() {
+            Some("routes") => support::hunt_by_routes(),
+            Some("b256") => support::choose_content("besieged"),
+            Some("r256.besieged") => support::choose_content("besieged-downlink"),
+            _ => {}
+        }
         report_block();
-        if let Ok(alone) = std::env::var(ALONE) {
+        if let Some(alone) = alone {
             run_alone(&alone);
             return;
         }
@@ -1233,17 +1245,7 @@ mod scenario {
         // Each horde is spawned through the desk, held while the crowd paces among it (a spread horde's stands), and
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
-            let name = format!("hunt{count}");
-            // Kept from before the raising, where the hunters get their first routes.
-            server.record_stages();
-            let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
-            let (held, over) = measured_over(&server, &name, || {
-                hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks);
-            });
-            let log = server.take_stages().expect("kept");
-            horde.report_stages(&name, &log, over, held, &mut checks);
-            hunters.disperse_horde(horde, &name);
-            counted.push((name, held));
+            counted.push(hunt_horde(&server, &mut hunters, count, &mut checks));
         }
         hunters.leave();
         drop(hunters);
@@ -1297,8 +1299,39 @@ mod scenario {
         predict_build(checks);
     }
 
+    /// The phase `hunt<count>`: a concentrated horde of `count` raised about `hunters`, held and dispersed; its
+    /// name and the ticks its figures are of.
+    fn hunt_horde(server: &Server, hunters: &mut Crowd<'_>, count: usize, checks: &mut Checks) -> (String, u64) {
+        let name = format!("hunt{count}");
+        // Kept from before the raising, where hunters that navigate get their first routes.
+        server.record_stages();
+        let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
+        let (held, over) = measured_over(server, &name, || {
+            hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, checks);
+        });
+        let log = server.take_stages().expect("kept");
+        horde.report_stages(&name, &log, over, held, checks);
+        hunters.disperse_horde(horde, &name);
+        (name, held)
+    }
+
+    /// The routes' figures, reported and not judged: hunt32 on the set `routing`, whose hunter navigates.
+    fn routes(checks: &mut Checks) {
+        let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS);
+        let mut hunters = Crowd::start(&server, world::CROWD);
+        hunters.seat();
+        hunters.gather();
+        hunters.empty_hands();
+        let horde = world::HORDES.into_iter().min().expect("a horde");
+        hunt_horde(&server, &mut hunters, horde, checks);
+        hunters.leave();
+        drop(hunters);
+        server.stop();
+    }
+
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// or `r256` for the data limit's worlds. Such a run is no measurement of the scenario.
+    /// or `r256` for the data limit's worlds; or `routes`, `b256` or `r256.besieged`, which only such a run takes,
+    /// each on content of its own, which a process has one of. Such a run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1306,6 +1339,9 @@ mod scenario {
         match group {
             "p256" => phase("p256", || pursuit(&mut checks)),
             "r256" => data_limit(&mut checks),
+            "routes" => routes(&mut checks),
+            "b256" => besieged(&mut checks),
+            "r256.besieged" => besieged_downlink(&mut checks),
             other => panic!("{ALONE} names no group of phases: {other}"),
         }
         checks.print();
@@ -1328,6 +1364,35 @@ mod scenario {
         full.leave();
     }
 
+    /// B256, bashing's tick (`support::world::besieged`), on a server of its own: `b256.siege`, judged as every
+    /// phase of the tick is, and by each of its fifths.
+    fn besieged(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut siege = phase("b256.raise", || Besieged::raise(&server));
+        let volume = usize::try_from(roof::ROOF_EDGE * roof::ROOF_EDGE).expect("the roof's volume");
+        let name = "b256.siege";
+        // One recording over all that is reported, so that no tick of it is in none.
+        let log = world::pursuit::recorded(&server, name, checks, || {
+            measured(&server, name, || siege.besiege(volume, world::MEASURED.hunt));
+        });
+        siege.report(&log, volume, checks);
+        drop(siege);
+        server.stop();
+    }
+
+    /// R256 besieging, the downlink (`support::world::besieged::downlink`), on a server of its own.
+    fn besieged_downlink(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut siege = phase("r256.besieged.raise", || Gathered::raise(&server));
+        let name = "r256.besieged";
+        let log = world::pursuit::recorded(&server, name, checks, || {
+            phase(name, || siege.besiege(world::MEASURED.hunt));
+        });
+        siege.report(&log, checks);
+        drop(siege);
+        server.stop();
+    }
+
     /// P256, the horde milestone's pursuit (`support::world::pursuit`), on a server of its own: `p256.burst`, the
     /// roof's volume of edits laid as walls in the hunters' way, queued ahead at the laying desk's cap, is judged
     /// as every phase of the tick is. `p256.control` asks the same as the roof is laid, a thread for each request in
@@ -1339,21 +1404,25 @@ mod scenario {
         for (name, asking) in
             [("p256.burst", Asking::Queued), ("p256.control", Asking::Together), ("p256.every_tick", Asking::EveryTick)]
         {
-            // The hunters find their routes again, over ground as it was.
-            pursuers.pace(ROUTE_AGAIN_TICKS);
             pursuers.check_placement(name, checks);
-            let voxels = pursuers.walls(volume);
+            let mut asked = None;
+            // One log from the pace on, so that no tick up to the first edit is in none.
+            let log = world::pursuit::recorded(&server, name, checks, || {
+                pursuers.pace(BEFORE_BURST_TICKS);
+                let voxels = pursuers.walls(volume);
+                let before = server.stats();
+                let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
+                if asking == Asking::Queued {
+                    measured(&server, name, edit);
+                } else {
+                    phase(name, &mut edit);
+                }
+                asked = Some((voxels, before));
+            });
+            let (voxels, before) = asked.expect("the run lays the walls");
             checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
-            server.record_stages();
-            let before = server.stats();
-            let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
-            if asking == Asking::Queued {
-                measured(&server, name, edit);
-            } else {
-                phase(name, &mut edit);
-            }
-            let log = server.take_stages().expect("kept");
             pursuers.report(name, asking, &voxels, &before, &log, checks);
+            world::pursuit::check_hunt(name, asking, &voxels, &log, pursuers.centres(), checks);
             pursuers.check_placement(name, checks);
             pursuers.lift(&voxels);
         }
@@ -1782,6 +1851,102 @@ mod scenario {
         #[allow(clippy::cast_precision_loss)]
         let bytes_per_tick = builds_bytes as f64 / window_ticks.max(1) as f64;
         report("predict_build.builds_bytes_per_tick", bytes_per_tick, "bytes/tick");
+    }
+
+    /// Whether a square body of `radius` gets from `middle` to `far` from it on either axis without overlapping a
+    /// column of `walls`, all in tenths of a voxel, which it moves by.
+    fn gets_away(walls: &HashSet<[i32; 2]>, radius: i32, middle: [i32; 2], far: i32) -> bool {
+        let covered = |at: i32| (at - radius).div_euclid(10)..=(at + radius - 1).div_euclid(10);
+        let free = |[x, z]: [i32; 2]| covered(x).all(|x| covered(z).all(|z| !walls.contains(&[x, z])));
+        assert!(free(middle), "the body starts clear of the walls");
+        let mut seen = HashSet::from([middle]);
+        let mut next = vec![middle];
+        while let Some([x, z]) = next.pop() {
+            for to in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+                if free(to) && seen.insert(to) {
+                    if (to[0] - middle[0]).abs().max((to[1] - middle[1]).abs()) >= far {
+                        return true;
+                    }
+                    next.push(to);
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation)] // metres to tenths of a voxel
+    fn a_room_of_the_pursuit_grid_holds_a_hunter_though_a_column_of_its_walls_is_left_out() {
+        // Two players' legs as a site's pair walk them: from two voxels either side of its centre.
+        let legs = [[[-1.5, 0.5], [-1.5, 12.5]], [[2.5, 0.5], [10.5, 8.5]]];
+        let columns = world::pursuit::grid_columns([0, 0], &legs);
+        let grid: HashSet<[i32; 2]> = columns.iter().copied().collect();
+        assert_eq!(grid.len(), columns.len(), "a column comes twice");
+        assert!(!grid.contains(&[0, 8]) && !grid.contains(&[4, 2]), "a leg's ground is taken");
+        let kind = support::hunting_kind();
+        let radius_m = support::shared().actors().habitus_table().of(kind).expect("the hunter's habitus").radius;
+        let radius = (radius_m / VOXEL_METRES * 10.0).round() as i32;
+        // The room between the grid's lines at 16 and 20 either way, clear of both legs. To be 4 voxels from its
+        // middle is to be through a wall.
+        let (middle, away) = ([185, 185], 40);
+        let of_the_room: Vec<[i32; 2]> =
+            columns.iter().copied().filter(|at| at.iter().all(|at| (16..=20).contains(at))).collect();
+        assert_eq!(of_the_room.len(), 16, "the room's walls are whole");
+        assert!(!gets_away(&grid, radius, middle, away), "out of a whole room");
+        for &out in &of_the_room {
+            let mut gapped = grid.clone();
+            gapped.remove(&out);
+            assert!(!gets_away(&gapped, radius, middle, away), "out by the gap at {out:?}");
+        }
+        let mut wide = grid.clone();
+        assert!(wide.remove(&[18, 20]) && wide.remove(&[19, 20]));
+        assert!(gets_away(&wide, radius, middle, away), "a gap two columns wide lets it out");
+    }
+
+    #[test]
+    fn a_hunter_with_a_wall_inside_its_body_at_any_reading_is_buried_and_not_stopped() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_server::ActorHandle;
+        use mork_server::stages::Obstruction;
+
+        let habitus_table = support::shared().actors().habitus_table();
+        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        let wall = VoxelPos::new(0, 8, 0);
+        let wall_ahead = VoxelPos::new(-2, 8, 0);
+        let other = VoxelPos::new(9, 8, 9);
+        // A body about the middle of the column `x`: `wall` is inside it in column 0, and neither wall voxel is
+        // inside it in column 2; `wall_ahead` is outside a body in column 0 too.
+        let read = |tick, id, x, voxel| Obstruction {
+            tick,
+            mob: ActorHandle { id, generation: 1 },
+            voxel,
+            body: MorkPosition::of_voxel_centre([x, 8, 0]),
+        };
+        let obstructions = [
+            read(30, 1, 2, wall),
+            read(30, 2, 0, wall),
+            // Buried at a later reading by a wall voxel inside its body.
+            read(30, 3, 2, wall),
+            read(45, 3, 0, wall),
+            // Stopped by a wall at one reading, then standing where that wall's voxel was with a non-wall block
+            // in its way: the hole is not a solid block inside the body.
+            read(30, 4, 2, wall),
+            read(45, 4, 0, other),
+            // Standing where a wall's voxel was, stopped by another voxel of the wall ahead of it.
+            read(30, 6, 0, wall_ahead),
+            // Before the walls were done.
+            read(15, 1, 0, wall),
+            read(15, 5, 2, wall),
+        ];
+        let [stopped, buried] = world::pursuit::held_by_walls(
+            &obstructions,
+            &HashSet::from([30, 45]),
+            &HashSet::from([wall, wall_ahead]),
+            habitus,
+            [[0, 0], [400, 0], [0, 400], [400, 400]],
+        );
+        assert_eq!(stopped, HashSet::from([(0, 1), (0, 4), (0, 6)]));
+        assert_eq!(buried, HashSet::from([(0, 2), (0, 3)]));
     }
 
     #[test]

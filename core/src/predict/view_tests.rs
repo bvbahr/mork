@@ -7,6 +7,8 @@ use std::thread::JoinHandle;
 use super::view::Overlaid;
 use super::{Builds, Crowd, Judgement, Other, ReplicaTerrain};
 use crate::build::{Build, Look};
+use crate::crack_grids::tests::{empty, read};
+use crate::protocol::CrackWord;
 use crate::replica::tests::{
     ORIGIN, SPEC, advance_until, exhaust_edit_pool, generated_at_origin, hold_jobs, release_jobs, replica_and_pool,
     send_chunk, serve,
@@ -373,5 +375,34 @@ fn a_terrain_asked_across_two_chunks_answers_each_from_its_own() {
         assert_eq!(terrain.collision(at), told.replica.collision(at), "{at:?}");
     }
     assert_ne!(terrain.collision(here), terrain.collision(unheld), "the two differ");
+    told.end();
+}
+
+#[test]
+fn a_crack_marks_the_voxel_over_it_only_while_that_is_drawn_as_air() {
+    let told = Told::held();
+    let solid = |index: usize| told.blocks[index].block() != AIR;
+    let layer = 16 * 16;
+    let pairs = 0..told.blocks.len() - layer;
+    // A block with open air over it, and one under another block.
+    let open = pairs.clone().find(|&at| solid(at) && !solid(at + layer)).expect("a surface");
+    let buried = pairs.clone().find(|&at| solid(at) && solid(at + layer)).expect("ground");
+    let mut told = told;
+    for index in [open, buried] {
+        let word = CrackWord { at: position(index), stage: 2, version: told.version };
+        told.replica.on_crack(1, word, position(index));
+    }
+    let mut grids = empty();
+    let mut over = |builds: &Builds, index: usize| {
+        grids.fill_from(&told.replica, builds);
+        (read(&grids, position(index)), read(&grids, position(index + layer)))
+    };
+    assert_eq!((over(&Builds::new(), open), over(&Builds::new(), buried)), ((2, 2), (2, 0)), "as the server says");
+    assert_eq!(over(&pending(open + layer), open), (2, 0), "a block the player put there is no air");
+    let mut dug = Builds::new();
+    dug.open(1);
+    assert!(dug.insert(1, Build::Break { at: position(buried + layer), look: look() }, None));
+    dug.judge(1, Judgement::Landed);
+    assert_eq!(over(&dug, buried), (2, 2), "a block the player dug away is");
     told.end();
 }

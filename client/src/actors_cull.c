@@ -170,6 +170,7 @@ static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint
     LAY(store->seen_instances, slots);
     LAY(store->seen_bounds, slots);
     LAY(store->seen_proven, slots);
+    LAY(store->seen_above, slots);
     return at;
 }
 
