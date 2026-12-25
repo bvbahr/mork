@@ -9,7 +9,7 @@
     reason = "made-up grounds and positions a few metres wide"
 )]
 
-use super::patches::{CALM, ROUGH, Store};
+use super::patches::{CALM, Patch, ROUGH, Store};
 use super::tests::ground_of;
 use super::walk_tests::{LIMIT, World, ahead, kind, lie, metres, player, position, striding, tan, under};
 use super::*;
@@ -331,10 +331,68 @@ fn one_and_two_blocks_across_twelve_heights_and_four_sides() {
     assert!(spy.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))), "refused by count: {:?}", spy.refused);
 }
 
+fn jump_onto_block(
+    ground: &Store,
+    habitus: MorkHabitus,
+    stopped: ActorState,
+    yaw: u16,
+    cube: [i32; 3],
+) -> (bool, bool, bool, bool) {
+    let fwd = ahead(yaw);
+    let jmp = MoveInput { jump: true, ..fwd };
+    let top_y = (cube[1] + 1) * VOXEL;
+
+    let mut w_hold = World::new(ground, habitus, 30);
+    let mut s_hold = stopped;
+    let mut landed_hold = false;
+    let mut vaulted_hold = false;
+    for t in 0..45 {
+        let (next, _) = walk_checked(&mut w_hold, ground, s_hold, if t == 0 { jmp } else { fwd }, 1);
+        s_hold = next;
+        if stands_on(ground, &habitus, &s_hold, cube) {
+            landed_hold = true;
+            break;
+        }
+        let bx = state_box(&habitus, &s_hold);
+        let past =
+            (yaw == 16_384 && bx.low[0] >= (cube[0] + 1) * VOXEL) || (yaw == 49_152 && bx.high[0] <= cube[0] * VOXEL);
+        if s_hold.grounded && past {
+            vaulted_hold = true;
+            break;
+        }
+    }
+
+    let mut w_aim = World::new(ground, habitus, 30);
+    let mut s_aim = stopped;
+    let mut landed_aim = false;
+    for t in 0..45 {
+        let bx = state_box(&habitus, &s_aim);
+        let over = bx.low[0] < (cube[0] + 1) * VOXEL && bx.high[0] > cube[0] * VOXEL && bx.low[1] >= top_y;
+        let input = if t == 0 {
+            jmp
+        } else if over {
+            MoveInput::neutral()
+        } else {
+            fwd
+        };
+        let (next, _) = walk_checked(&mut w_aim, ground, s_aim, input, 1);
+        s_aim = next;
+        if stands_on(ground, &habitus, &s_aim, cube) {
+            landed_aim = true;
+            break;
+        }
+    }
+
+    let mut cells = Cells::new(LIMIT);
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let clears = jump_clears(&mut cells, &reach, &stopped, fwd, ground, &mut ());
+    (clears, landed_hold, vaulted_hold, landed_aim)
+}
+
 /// Hanging blocks A (bridging a trough, high side 0.08–0.40 m and low side 0.66–0.73 m) and B (on a bank's side,
 /// 0.5 m of air under it, top 1.27 m over the feet) count as level 2 and stay held to a walk for every kind. From
-/// each side that stopped a walk, the real walk and jump at 30 Hz (apex 1.20 m player, 0.65 m bogling/zombie_1,
-/// 0.27 m gorehorn) clears only A's high side for every kind and A's low side for the player; no kind jumps onto B.
+/// each side that stopped a walk, the real walk and jump at 30 Hz (apex 1.20 m `player`, 0.65 m `bogling`/`zombie_1`,
+/// 0.27 m `gorehorn`) clears only A's high side for every kind and A's low side for the player; no kind jumps onto B.
 #[test]
 fn hanging_blocks_a_and_b_are_held() {
     // Block A at [4, 1, 2..6] (top 1.0 m) hangs over open air [4, 0, 2..6] (field at x = 4.5 is 0.4625 < 0.5).
@@ -357,60 +415,6 @@ fn hanging_blocks_a_and_b_are_held() {
     assert_eq!(store_natural(&b_ground, [4, 0, 4]), (false, None), "Block B has 0.5 m of air under it");
     assert_eq!(own_level(&b_ground, [4, 1, 4]), 2, "Block B counts as level 2");
 
-    // Run a real walk and jump from the stopped state: jump on tick 0, holding forward across the arc (also check
-    // landing on the block when releasing forward once above it, since a fast player vaults clean over a 0.5 m cube).
-    let jump_onto = |ground: &Store, habitus: MorkHabitus, stopped: ActorState, yaw: u16, cube: [i32; 3]| {
-        let fwd = ahead(yaw);
-        let jmp = MoveInput { jump: true, ..fwd };
-        let top_y = (cube[1] + 1) * VOXEL;
-
-        let mut w_hold = World::new(ground, habitus, 30);
-        let mut s_hold = stopped;
-        let mut landed_hold = false;
-        let mut vaulted_hold = false;
-        for t in 0..45 {
-            let (next, _) = walk_checked(&mut w_hold, ground, s_hold, if t == 0 { jmp } else { fwd }, 1);
-            s_hold = next;
-            if stands_on(ground, &habitus, &s_hold, cube) {
-                landed_hold = true;
-                break;
-            }
-            let bx = state_box(&habitus, &s_hold);
-            let past = (yaw == 16_384 && bx.low[0] >= (cube[0] + 1) * VOXEL)
-                || (yaw == 49_152 && bx.high[0] <= cube[0] * VOXEL);
-            if s_hold.grounded && past {
-                vaulted_hold = true;
-                break;
-            }
-        }
-
-        let mut w_aim = World::new(ground, habitus, 30);
-        let mut s_aim = stopped;
-        let mut landed_aim = false;
-        for t in 0..45 {
-            let bx = state_box(&habitus, &s_aim);
-            let over = bx.low[0] < (cube[0] + 1) * VOXEL && bx.high[0] > cube[0] * VOXEL && bx.low[1] >= top_y;
-            let input = if t == 0 {
-                jmp
-            } else if over {
-                MoveInput::neutral()
-            } else {
-                fwd
-            };
-            let (next, _) = walk_checked(&mut w_aim, ground, s_aim, input, 1);
-            s_aim = next;
-            if stands_on(ground, &habitus, &s_aim, cube) {
-                landed_aim = true;
-                break;
-            }
-        }
-
-        let mut cells = Cells::new(LIMIT);
-        let reach = Reach::of(&habitus, 30, LIMIT);
-        let clears = jump_clears(&mut cells, &reach, &stopped, fwd, ground, &mut ());
-        (clears, landed_hold, vaulted_hold, landed_aim)
-    };
-
     for (name, clears_a_high, clears_a_low, clears_b) in [
         ("player", true, true, false),
         ("bogling", true, false, false),
@@ -420,55 +424,169 @@ fn hanging_blocks_a_and_b_are_held() {
         let habitus = kind(name);
 
         // 1) Block A, high side (+X): walk stops at rise 0.13–0.39 m; every kind jumps onto/over A.
-        let s_ah = lie(&a_ground, &habitus, [1.3, 2.5, 2.25]);
-        let mut wah = World::new(&a_ground, habitus, 30);
-        let (stop_ah, spy_ah) = walk_checked(&mut wah, &a_ground, s_ah, ahead(16_384), 40);
-        let rise_ah = 1.0 - metres(&stop_ah)[1];
-        assert!(rise_ah > 0.08 && rise_ah < 0.42, "{name} Block A high side rise {rise_ah:.3} m");
-        assert!(!stands_on(&a_ground, &habitus, &stop_ah, [4, 1, 4]), "{name} walked onto Block A high side");
+        let start_high = lie(&a_ground, &habitus, [1.3, 2.5, 2.25]);
+        let mut w_high = World::new(&a_ground, habitus, 30);
+        let (stop_high, spy_high) = walk_checked(&mut w_high, &a_ground, start_high, ahead(16_384), 40);
+        let rise_high = 1.0 - metres(&stop_high)[1];
+        assert!(rise_high > 0.08 && rise_high < 0.42, "{name} Block A high side rise {rise_high:.3} m");
+        assert!(!stands_on(&a_ground, &habitus, &stop_high, [4, 1, 4]), "{name} walked onto Block A high side");
         assert!(
-            spy_ah.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
+            spy_high.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
             "{name} never met Block A high side: {:?}",
-            spy_ah.ended
+            spy_high.ended
         );
-        let (clears, hold, vaulted, aimed) = jump_onto(&a_ground, habitus, stop_ah, 16_384, [4, 1, 4]);
+        let (clears, hold, vaulted, aimed) = jump_onto_block(&a_ground, habitus, stop_high, 16_384, [4, 1, 4]);
         assert_eq!(clears, clears_a_high, "{name} jump_clears on Block A high side");
         assert_eq!(aimed, clears_a_high, "{name} aimed jump on Block A high side");
         assert_eq!(hold || vaulted, clears_a_high, "{name} full-forward jump on Block A high side");
 
         // 2) Block A, low side (-X): walk stops at rise 0.71–0.73 m; only player jumps onto A.
-        let s_al = lie(&a_ground, &habitus, [3.3, 2.5, 2.25]);
-        let mut wal = World::new(&a_ground, habitus, 30);
-        let (stop_al, spy_al) = walk_checked(&mut wal, &a_ground, s_al, ahead(49_152), 40);
-        let rise_al = 1.0 - metres(&stop_al)[1];
-        assert!(rise_al > 0.66 && rise_al < 0.76, "{name} Block A low side rise {rise_al:.3} m");
-        assert!(!stands_on(&a_ground, &habitus, &stop_al, [4, 1, 4]), "{name} walked onto Block A low side");
+        let start_low = lie(&a_ground, &habitus, [3.3, 2.5, 2.25]);
+        let mut w_low = World::new(&a_ground, habitus, 30);
+        let (stop_low, spy_low) = walk_checked(&mut w_low, &a_ground, start_low, ahead(49_152), 40);
+        let rise_low = 1.0 - metres(&stop_low)[1];
+        assert!(rise_low > 0.66 && rise_low < 0.76, "{name} Block A low side rise {rise_low:.3} m");
+        assert!(!stands_on(&a_ground, &habitus, &stop_low, [4, 1, 4]), "{name} walked onto Block A low side");
         assert!(
-            spy_al.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
+            spy_low.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
             "{name} never met Block A low side: {:?}",
-            spy_al.ended
+            spy_low.ended
         );
-        let (clears, hold, vaulted, aimed) = jump_onto(&a_ground, habitus, stop_al, 49_152, [4, 1, 4]);
+        let (clears, hold, vaulted, aimed) = jump_onto_block(&a_ground, habitus, stop_low, 49_152, [4, 1, 4]);
         assert_eq!(clears, clears_a_low, "{name} jump_clears on Block A low side");
         assert_eq!(hold, clears_a_low, "{name} full-forward jump on Block A low side");
         assert_eq!(aimed, clears_a_low, "{name} aimed jump on Block A low side");
         assert!(!vaulted, "{name} should not vault over Block A low side");
 
         // 3) Block B (+X, rise 1.27 m > player's 1.20 m jump): walk stops and no kind jumps onto B.
-        let s_b = lie(&b_ground, &habitus, [1.3, 1.5, 2.25]);
-        assert!((1.0 - metres(&s_b)[1] - 1.27).abs() < 0.01, "Block B rise: {}", 1.0 - metres(&s_b)[1]);
-        let mut wb = World::new(&b_ground, habitus, 30);
-        let (stop_b, spy_b) = walk_checked(&mut wb, &b_ground, s_b, ahead(16_384), 40);
+        let start_b = lie(&b_ground, &habitus, [1.3, 1.5, 2.25]);
+        assert!((1.0 - metres(&start_b)[1] - 1.27).abs() < 0.01, "Block B rise: {}", 1.0 - metres(&start_b)[1]);
+        let mut w_b = World::new(&b_ground, habitus, 30);
+        let (stop_b, spy_b) = walk_checked(&mut w_b, &b_ground, start_b, ahead(16_384), 40);
         assert!(!stands_on(&b_ground, &habitus, &stop_b, [4, 1, 4]), "{name} walked onto Block B");
         assert!(
             spy_b.ended.iter().any(|f| matches!(f, Face::Cube([4, 1, _]))),
             "{name} never met Block B: {:?}",
             spy_b.ended
         );
-        let (clears, hold, vaulted, aimed) = jump_onto(&b_ground, habitus, stop_b, 16_384, [4, 1, 4]);
+        let (clears, hold, vaulted, aimed) = jump_onto_block(&b_ground, habitus, stop_b, 16_384, [4, 1, 4]);
         assert_eq!(clears, clears_b, "{name} jump_clears on Block B");
         assert!(!hold && !vaulted && !aimed, "{name} unexpectedly jumped onto Block B");
     }
+}
+
+/// Known single-block misses by `(patch, block, (dx, dz))`. None on these gentle patch columns; hanging blocks A and B
+/// are tested explicitly in `hanging_blocks_a_and_b_are_held`.
+const KNOWN_PATCH_MISSES: &[(&str, [i32; 3], (i32, i32))] = &[];
+
+fn gentle_patch_columns(patch: &Patch) -> Vec<[i32; 3]> {
+    let base = patch.store(false);
+    let [ox, oy, oz] = patch.origin;
+    let mut columns = Vec::new();
+    for z in (oz + 8..oz + 56).step_by(6) {
+        for x in (ox + 8..ox + 56).step_by(6) {
+            let Some(sy) = patch_surface(&base, x, z, oy, oy + patch.height) else { continue };
+            let Some(sx0) = patch_surface(&base, x - 2, z, oy, oy + patch.height) else { continue };
+            let Some(sx1) = patch_surface(&base, x + 2, z, oy, oy + patch.height) else { continue };
+            let Some(sz0) = patch_surface(&base, x, z - 2, oy, oy + patch.height) else { continue };
+            let Some(sz1) = patch_surface(&base, x, z + 2, oy, oy + patch.height) else { continue };
+            let slope = f64::hypot(f64::from(sx1 - sx0) / 4.0, f64::from(sz1 - sz0) / 4.0);
+            if slope.atan().to_degrees() < 24.0 {
+                columns.push([x, sy, z]);
+            }
+        }
+    }
+    columns.truncate(16);
+    assert!(columns.len() >= 10, "{}: too few gentle columns ({})", patch.name, columns.len());
+    columns
+}
+
+fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (u32, u32, u32, u32, u32) {
+    let block = [col[0], col[1] + 1, col[2]];
+    let top = [col[0], col[1] + 2, col[2]];
+    let mut one_store = patch.store(false);
+    one_store.set_mark(col, Some(Mark::Whole));
+    one_store.set_mark(block, Some(Mark::Whole));
+    let mut two_store = patch.store(false);
+    two_store.set_mark(col, Some(Mark::Whole));
+    two_store.set_mark(block, Some(Mark::Whole));
+    two_store.set_mark(top, Some(Mark::Whole));
+    if own_level(&one_store, block) != 1 || own_level(&two_store, top) != 2 {
+        return (0, 0, 0, 0, 0);
+    }
+    let (mut one_met, mut one_ok, mut one_explained, mut two_met, mut two_ok) = (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
+    for name in KINDS {
+        let habitus = kind(name);
+        for (dx, dz, yaw) in FOUR_SIDES {
+            let start_m = [
+                (col[0] as f32 + 0.5 - dx as f32 * 2.2) * VOXEL_METRES,
+                (col[1] + 6) as f32 * VOXEL_METRES,
+                (col[2] as f32 + 0.5 - dz as f32 * 2.2) * VOXEL_METRES,
+            ];
+            if let Some(start) = drop_onto(&one_store, &habitus, start_m)
+                .filter(|s| state_box(&habitus, s).low[1] < (block[1] + 1) * VOXEL)
+            {
+                let mut w = World::new(&one_store, habitus, 30);
+                let (mut s, mut hit, mut ok, mut last_steep) = (start, false, false, false);
+                let mut last_refused = Vec::new();
+                let mut last_ended = Vec::new();
+                for _ in 0..36 {
+                    let (next, spy) = walk_checked(&mut w, &one_store, s, ahead(yaw), 1);
+                    s = next;
+                    hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_))) || !spy.stepped.is_empty();
+                    last_steep = spy.refused.contains(&Refused::Steep)
+                        || spy.ended.iter().any(|f| matches!(f, Face::Facet(g) if !LIMIT.holds(*g)));
+                    last_refused = spy.refused;
+                    last_ended = spy.ended;
+                    if stands_on(&one_store, &habitus, &s, block) {
+                        ok = true;
+                        break;
+                    }
+                }
+                // Every landing is counted whether or not the walk touched the block beforehand.
+                one_ok += u32::from(ok);
+                if hit || ok {
+                    one_met += 1;
+                    if !ok {
+                        let known = KNOWN_PATCH_MISSES.contains(&(patch.name, block, (dx, dz)));
+                        assert!(
+                            known || last_steep,
+                            "{}: unexplained single-block miss at {block:?} side ({dx},{dz}) for {name}: \
+                             pos {:?}, last ended {last_ended:?}, last refused {last_refused:?}",
+                            patch.name,
+                            metres(&s),
+                        );
+                        one_explained += 1;
+                    }
+                }
+            }
+            if let Some(start) = drop_onto(&two_store, &habitus, start_m)
+                .filter(|s| state_box(&habitus, s).low[1] < (top[1] + 1) * VOXEL)
+            {
+                let mut w = World::new(&two_store, habitus, 30);
+                let (mut s, mut hit, mut climbed) = (start, false, false);
+                for _ in 0..36 {
+                    let (next, spy) = walk_checked(&mut w, &two_store, s, ahead(yaw), 1);
+                    s = next;
+                    hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_)));
+                    if stands_on(&two_store, &habitus, &s, top) {
+                        climbed = true;
+                        break;
+                    }
+                }
+                // Every landing onto a two-block stack is counted and fails, even without prior contact.
+                two_ok += u32::from(climbed);
+                assert!(
+                    !climbed,
+                    "{}: climbed two-block stack at {top:?} side ({dx},{dz}) for {name} (hit={hit}): pos {:?}",
+                    patch.name,
+                    metres(&s),
+                );
+                two_met += u32::from(hit);
+            }
+        }
+    }
+    (one_met, one_ok, one_explained, two_met, two_ok)
 }
 
 /// Compact patch tables on ROUGH and CALM for all four kinds, plus a coplanar level-1-beside-level-2 landing that
@@ -501,113 +619,14 @@ fn both_patches_step_single_blocks_and_never_step_onto_two() {
 
     // Patch tables on ROUGH and CALM: single blocks and stacked twos across gentle columns (< 28 deg), all four kinds.
     for patch in [&ROUGH, &CALM] {
-        let base = patch.store(false);
-        let [ox, oy, oz] = patch.origin;
-        let mut columns = Vec::new();
-        for z in (oz + 8..oz + 56).step_by(6) {
-            for x in (ox + 8..ox + 56).step_by(6) {
-                let Some(sy) = patch_surface(&base, x, z, oy, oy + patch.height) else { continue };
-                let Some(sx0) = patch_surface(&base, x - 2, z, oy, oy + patch.height) else { continue };
-                let Some(sx1) = patch_surface(&base, x + 2, z, oy, oy + patch.height) else { continue };
-                let Some(sz0) = patch_surface(&base, x, z - 2, oy, oy + patch.height) else { continue };
-                let Some(sz1) = patch_surface(&base, x, z + 2, oy, oy + patch.height) else { continue };
-                let slope = f64::hypot(f64::from(sx1 - sx0) / 4.0, f64::from(sz1 - sz0) / 4.0);
-                if slope.atan().to_degrees() < 24.0 {
-                    columns.push([x, sy, z]);
-                }
-            }
-        }
-        columns.truncate(16);
-        assert!(columns.len() >= 10, "{}: too few gentle columns ({})", patch.name, columns.len());
-
-        // Known single-block misses by (patch, block, (dx, dz)). None on these gentle patch columns; hanging blocks A
-        // and B are tested explicitly in `hanging_blocks_a_and_b_are_held`.
-        const KNOWN_MISSES: &[(&str, [i32; 3], (i32, i32))] = &[];
         let (mut one_met, mut one_ok, mut one_explained, mut two_met, mut two_ok) = (0_u32, 0_u32, 0_u32, 0_u32, 0_u32);
-        for &col in &columns {
-            let block = [col[0], col[1] + 1, col[2]];
-            let top = [col[0], col[1] + 2, col[2]];
-            let mut one_store = patch.store(false);
-            one_store.set_mark(col, Some(Mark::Whole));
-            one_store.set_mark(block, Some(Mark::Whole));
-            let mut two_store = patch.store(false);
-            two_store.set_mark(col, Some(Mark::Whole));
-            two_store.set_mark(block, Some(Mark::Whole));
-            two_store.set_mark(top, Some(Mark::Whole));
-            if own_level(&one_store, block) != 1 || own_level(&two_store, top) != 2 {
-                continue;
-            }
-            for name in KINDS {
-                let habitus = kind(name);
-                for (dx, dz, yaw) in FOUR_SIDES {
-                    let start_m = [
-                        (col[0] as f32 + 0.5 - dx as f32 * 2.2) * VOXEL_METRES,
-                        (col[1] + 6) as f32 * VOXEL_METRES,
-                        (col[2] as f32 + 0.5 - dz as f32 * 2.2) * VOXEL_METRES,
-                    ];
-                    if let Some(start) = drop_onto(&one_store, &habitus, start_m)
-                        .filter(|s| state_box(&habitus, s).low[1] < (block[1] + 1) * VOXEL)
-                    {
-                        let mut w = World::new(&one_store, habitus, 30);
-                        let (mut s, mut hit, mut ok, mut last_steep) = (start, false, false, false);
-                        let mut last_refused = Vec::new();
-                        let mut last_ended = Vec::new();
-                        for _ in 0..36 {
-                            let (next, spy) = walk_checked(&mut w, &one_store, s, ahead(yaw), 1);
-                            s = next;
-                            hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_))) || !spy.stepped.is_empty();
-                            last_steep = spy.refused.contains(&Refused::Steep)
-                                || spy.ended.iter().any(|f| matches!(f, Face::Facet(g) if !LIMIT.holds(*g)));
-                            last_refused = spy.refused;
-                            last_ended = spy.ended;
-                            if stands_on(&one_store, &habitus, &s, block) {
-                                ok = true;
-                                break;
-                            }
-                        }
-                        // Every landing is counted whether or not the walk touched the block beforehand.
-                        one_ok += u32::from(ok);
-                        if hit || ok {
-                            one_met += 1;
-                            if !ok {
-                                let known = KNOWN_MISSES.contains(&(patch.name, block, (dx, dz)));
-                                assert!(
-                                    known || last_steep,
-                                    "{}: unexplained single-block miss at {block:?} side ({dx},{dz}) for {name}: \
-                                     pos {:?}, last ended {last_ended:?}, last refused {last_refused:?}",
-                                    patch.name,
-                                    metres(&s),
-                                );
-                                one_explained += 1;
-                            }
-                        }
-                    }
-                    if let Some(start) = drop_onto(&two_store, &habitus, start_m)
-                        .filter(|s| state_box(&habitus, s).low[1] < (top[1] + 1) * VOXEL)
-                    {
-                        let mut w = World::new(&two_store, habitus, 30);
-                        let (mut s, mut hit, mut climbed) = (start, false, false);
-                        for _ in 0..36 {
-                            let (next, spy) = walk_checked(&mut w, &two_store, s, ahead(yaw), 1);
-                            s = next;
-                            hit |= spy.ended.iter().any(|f| matches!(f, Face::Cube(_)));
-                            if stands_on(&two_store, &habitus, &s, top) {
-                                climbed = true;
-                                break;
-                            }
-                        }
-                        // Every landing onto a two-block stack is counted and fails, even without prior contact.
-                        two_ok += u32::from(climbed);
-                        assert!(
-                            !climbed,
-                            "{}: climbed two-block stack at {top:?} side ({dx},{dz}) for {name} (hit={hit}): pos {:?}",
-                            patch.name,
-                            metres(&s),
-                        );
-                        two_met += u32::from(hit);
-                    }
-                }
-            }
+        for col in gentle_patch_columns(patch) {
+            let (om, oo, oe, tm, to) = check_patch_column_blocks(patch, col);
+            one_met += om;
+            one_ok += oo;
+            one_explained += oe;
+            two_met += tm;
+            two_ok += to;
         }
         assert!(one_met >= 100, "{}: only {one_met} single-block approaches", patch.name);
         assert!(two_met >= 100, "{}: only {two_met} two-block approaches", patch.name);
@@ -986,41 +1005,42 @@ fn hanging_slab_and_block_on_steep_ground_count_voxels_not_cubes() {
     );
 }
 
+struct MissingLayer<'a> {
+    store: &'a Store,
+    hide_cy: i32,
+}
+
+impl Ground for MissingLayer<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        (at.y != self.hide_cy).then(|| self.store.chunk(at)).flatten()
+    }
+}
+
+fn walk_on_seam(
+    ground: &impl Ground,
+    habitus: MorkHabitus,
+    mut state: ActorState,
+    yaw: u16,
+    ticks: usize,
+) -> (ActorState, Spy) {
+    let mut cells = Cells::new(LIMIT);
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut all = Spy::default();
+    for _ in 0..ticks {
+        let mut spy = Spy::default();
+        state = step(&mut cells, &reach, &state, ahead(yaw), ground, &mut spy);
+        assert_eq!(cells.outside(), 0, "read past reach on seam");
+        assert!(!overlaps(&mut cells, &habitus, &state.position, ground), "in ground after seam tick");
+        all.stepped.extend(spy.stepped);
+        all.refused.extend(spy.refused);
+    }
+    (state, all)
+}
+
 /// At a vertical chunk boundary, an unheld chunk below a cube or above a dug floor makes the floor level unknown and
 /// refuses the step up instead of manufacturing natural support or a shallower hole.
 #[test]
 fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
-    struct Missing<'a> {
-        store: &'a Store,
-        hide_cy: i32,
-    }
-    impl Ground for Missing<'_> {
-        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
-            (at.y != self.hide_cy).then(|| self.store.chunk(at)).flatten()
-        }
-    }
-
-    fn walk_on(
-        ground: &impl Ground,
-        habitus: MorkHabitus,
-        mut state: ActorState,
-        yaw: u16,
-        ticks: usize,
-    ) -> (ActorState, Spy) {
-        let mut cells = Cells::new(LIMIT);
-        let reach = Reach::of(&habitus, 30, LIMIT);
-        let mut all = Spy::default();
-        for _ in 0..ticks {
-            let mut spy = Spy::default();
-            state = step(&mut cells, &reach, &state, ahead(yaw), ground, &mut spy);
-            assert_eq!(cells.outside(), 0, "read past reach on seam");
-            assert!(!overlaps(&mut cells, &habitus, &state.position, ground), "in ground after seam tick");
-            all.stepped.extend(spy.stepped);
-            all.refused.extend(spy.refused);
-        }
-        (state, all)
-    }
-
     // 1) Cube at y = 0 (chunk cy = 0) over open y = -1 (chunk cy = -1), beside a floor at 0 m and one at 0.10 m.
     // Held cy = -1: level 2 -> refused. Unheld cy = -1: level unknown -> refused (must not fabricate support).
     for (label, floor_voxels) in [("floor at 0 m", 0.0_f64), ("floor at 0.10 m", 0.2_f64)] {
@@ -1033,7 +1053,7 @@ fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
 
         let habitus = player();
         let start = lie(&hanging, &habitus, [1.4, 1.0, 2.0]);
-        let (end_held, spy_held) = walk_on(&hanging, habitus, start, 16_384, 30);
+        let (end_held, spy_held) = walk_on_seam(&hanging, habitus, start, 16_384, 30);
         assert!(!stands_on(&hanging, &habitus, &end_held, [4, 0, 4]), "{label}: climbed hanging cube when held");
         assert!(
             spy_held.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))),
@@ -1041,8 +1061,8 @@ fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
             spy_held.refused
         );
 
-        let missing = Missing { store: &hanging, hide_cy: -1 };
-        let (end_unheld, spy_unheld) = walk_on(&missing, habitus, start, 16_384, 30);
+        let missing = MissingLayer { store: &hanging, hide_cy: -1 };
+        let (end_unheld, spy_unheld) = walk_on_seam(&missing, habitus, start, 16_384, 30);
         assert!(
             spy_unheld.stepped.is_empty() && !stands_on(&hanging, &habitus, &end_unheld, [4, 0, 4]),
             "{label}: climbed cube over unheld chunk cy = -1 (pos {:?}, stepped {:?})",
@@ -1062,14 +1082,14 @@ fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
     assert_eq!(own_level(&supported, [4, 0, 4]), 1);
     let habitus = player();
     let start_sup = lie(&supported, &habitus, [1.4, 1.0, 2.0]);
-    let (end_sup_held, spy_sup_held) = walk_on(&supported, habitus, start_sup, 16_384, 30);
+    let (end_sup_held, spy_sup_held) = walk_on_seam(&supported, habitus, start_sup, 16_384, 30);
     assert!(
         !spy_sup_held.stepped.is_empty() && metres(&end_sup_held)[1] > 0.49,
         "supported cube missed when held: {:?}",
         metres(&end_sup_held)
     );
-    let missing_sup = Missing { store: &supported, hide_cy: -1 };
-    let (end_sup_unheld, spy_sup_unheld) = walk_on(&missing_sup, habitus, start_sup, 16_384, 30);
+    let missing_lower = MissingLayer { store: &supported, hide_cy: -1 };
+    let (end_sup_unheld, spy_sup_unheld) = walk_on_seam(&missing_lower, habitus, start_sup, 16_384, 30);
     assert!(
         spy_sup_unheld.stepped.is_empty()
             && metres(&end_sup_unheld)[1] < 0.2
@@ -1095,15 +1115,15 @@ fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
     assert_eq!(own_level(&dug, [-1, -2, 4]), -1);
     let start_dug = lie(&dug, &low_body, [0.1, -0.45, 2.0]);
     assert!((metres(&start_dug)[1] - (-0.5)).abs() < 1e-4, "dug floor at -0.5 m: {:?}", metres(&start_dug));
-    let (end_dug_held, spy_dug_held) = walk_on(&dug, low_body, start_dug, 16_384, 30);
+    let (end_dug_held, spy_dug_held) = walk_on_seam(&dug, low_body, start_dug, 16_384, 30);
     assert!(
         !spy_dug_held.stepped.is_empty() && metres(&end_dug_held)[0] > 0.5,
         "low body failed to step out of dug floor when cy = 0 held: pos {:?}, refused {:?}",
         metres(&end_dug_held),
         spy_dug_held.refused
     );
-    let missing_up = Missing { store: &dug, hide_cy: 0 };
-    let (end_dug_unheld, spy_dug_unheld) = walk_on(&missing_up, low_body, start_dug, 16_384, 30);
+    let missing_upper = MissingLayer { store: &dug, hide_cy: 0 };
+    let (end_dug_unheld, spy_dug_unheld) = walk_on_seam(&missing_upper, low_body, start_dug, 16_384, 30);
     assert!(
         spy_dug_unheld.stepped.is_empty()
             && metres(&end_dug_unheld)[0] < 0.3
@@ -1277,29 +1297,8 @@ fn a_leg_of_1_m_climbs_one_cube_and_stops_at_two() {
     assert!(spy2.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))));
 }
 
-/// A rim of 0.65 m under a roof at 2.5 m (1.8 m passes, 1.9 m refused), a dug tunnel 2 m high (level passes,
-/// stepped refused for 1.8 m), and a step under the calm patch's overhang.
-#[test]
-fn low_roofs_dug_tunnels_and_the_overhang() {
-    // 1) Rim of 0.65 m under a roof at 2.5 m: 1.8 m fits (2.45 <= 2.5), 1.9 m does not (2.55 > 2.5).
-    // Also catches lifting the whole body to fixed voxel heights (0.5 m too low, 1.0 m hits the 2.5 m roof).
-    let mut rim = under(|_, _| 1.3); // 0.65 m
-    fill_marks(&mut rim, [0, 0, 2], [4, 2, 6], Some(Mark::Nothing)); // 1-deep hole at 0.0 m (level -1)
-    fill_marks(&mut rim, [0, 5, 1], [8, 6, 7], Some(Mark::Whole)); // roof bottom at 2.5 m
-    let p18 = MorkHabitus { height: 1.8, ..player() };
-    let p19 = MorkHabitus { height: 1.9, ..player() };
-    let s18 = lie(&rim, &p18, [1.25, 0.4, 2.0]);
-    let s19 = lie(&rim, &p19, [1.25, 0.4, 2.0]);
-    assert_eq!(own_levels(&rim, &state_box(&p18, &s18)), (-1, -1));
-    let mut w18 = World::new(&rim, p18, 30);
-    let (e18, _) = walk_checked(&mut w18, &rim, s18, ahead(16_384), 40);
-    assert!((metres(&e18)[1] - 0.65).abs() < 0.01, "1.8 m body missed 0.65 m rim under 2.5 m roof: {:?}", metres(&e18));
-    let mut w19 = World::new(&rim, p19, 30);
-    let (e19, spy19) = walk_checked(&mut w19, &rim, s19, ahead(16_384), 40);
-    assert!(metres(&e19)[1] < 0.1, "1.9 m body squeezed under 2.5 m roof: {:?}", metres(&e19));
-    assert!(spy19.refused.contains(&Refused::Roof));
-
-    // 1b) Asymmetric lintel ONLY ahead: 1 m body with 0.5 m step height on ground at 1.8125 m (falling at slope 0.375
+fn check_asymmetric_lintel() {
+    // Asymmetric lintel ONLY ahead: 1 m body with 0.5 m step height on ground at 1.8125 m (falling at slope 0.375
     // beyond the riser on cell border x = 4), stepping onto a level-1 cube topping at 2.0 m (rise 0.1875 m, landing
     // head at 3.0 m). A lintel at 3.0 m ahead alone fits exactly; 1 cm lower (2.99 m) refuses by roof.
     let one_metre = MorkHabitus { height: 1.0, eye_height: 0.8, step_height: 0.5, ..player() };
@@ -1361,6 +1360,31 @@ fn low_roofs_dug_tunnels_and_the_overhang() {
         metres(&end_low),
         spy_low.refused
     );
+}
+
+/// A rim of 0.65 m under a roof at 2.5 m (1.8 m passes, 1.9 m refused), a dug tunnel 2 m high (level passes,
+/// stepped refused for 1.8 m), and a step under the calm patch's overhang.
+#[test]
+fn low_roofs_dug_tunnels_and_the_overhang() {
+    // 1) Rim of 0.65 m under a roof at 2.5 m: 1.8 m fits (2.45 <= 2.5), 1.9 m does not (2.55 > 2.5).
+    // Also catches lifting the whole body to fixed voxel heights (0.5 m too low, 1.0 m hits the 2.5 m roof).
+    let mut rim = under(|_, _| 1.3); // 0.65 m
+    fill_marks(&mut rim, [0, 0, 2], [4, 2, 6], Some(Mark::Nothing)); // 1-deep hole at 0.0 m (level -1)
+    fill_marks(&mut rim, [0, 5, 1], [8, 6, 7], Some(Mark::Whole)); // roof bottom at 2.5 m
+    let p18 = MorkHabitus { height: 1.8, ..player() };
+    let p19 = MorkHabitus { height: 1.9, ..player() };
+    let s18 = lie(&rim, &p18, [1.25, 0.4, 2.0]);
+    let s19 = lie(&rim, &p19, [1.25, 0.4, 2.0]);
+    assert_eq!(own_levels(&rim, &state_box(&p18, &s18)), (-1, -1));
+    let mut w18 = World::new(&rim, p18, 30);
+    let (e18, _) = walk_checked(&mut w18, &rim, s18, ahead(16_384), 40);
+    assert!((metres(&e18)[1] - 0.65).abs() < 0.01, "1.8 m body missed 0.65 m rim under 2.5 m roof: {:?}", metres(&e18));
+    let mut w19 = World::new(&rim, p19, 30);
+    let (e19, spy19) = walk_checked(&mut w19, &rim, s19, ahead(16_384), 40);
+    assert!(metres(&e19)[1] < 0.1, "1.9 m body squeezed under 2.5 m roof: {:?}", metres(&e19));
+    assert!(spy19.refused.contains(&Refused::Roof));
+
+    check_asymmetric_lintel();
 
     // 2) Dug tunnel 2 m high: level passes; stepped up by 1 voxel refuses 1.8 m (room on lower side is 1.5 m).
     let mut level_tunnel = under(|_, _| 12.0);
@@ -1426,31 +1450,78 @@ fn low_roofs_dug_tunnels_and_the_overhang() {
     }
 }
 
+#[derive(Default)]
+struct SweepCounter {
+    sweeps: u32,
+    looks: u32,
+}
+
+impl Watch for SweepCounter {
+    fn swept(&mut self, _: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+        self.sweeps += 1;
+    }
+    fn looked(&mut self) {
+        self.looks += 1;
+    }
+}
+
+fn check_exact_5200_boundary(cells: &mut Cells, reach: &Reach, habitus: MorkHabitus) {
+    let flat = under(|_, _| 0.0);
+    let flat_start = lie(&flat, &habitus, [2.0, 2.0, 2.0]);
+    let mut exact_inputs = Vec::new();
+    let mut expected = flat_start;
+    let mut total = 0_u32;
+    while total < 5_200 {
+        let input = if 5_200 - total >= 2 {
+            ahead(if (exact_inputs.len() / 8) % 2 == 0 { 16_384 } else { 49_152 })
+        } else {
+            MoveInput::neutral()
+        };
+        let mut tick_watch = SweepCounter::default();
+        let next = step(cells, reach, &expected, input, &flat, &mut tick_watch);
+        assert!(
+            tick_watch.sweeps > 0 && total + tick_watch.sweeps <= 5_200,
+            "unexpected flat-ground tick cost {} at total {total}",
+            tick_watch.sweeps
+        );
+        total += tick_watch.sweeps;
+        expected = next;
+        exact_inputs.push(input);
+    }
+    assert_eq!(total, 5_200);
+    let mut exact_watch = SweepCounter::default();
+    let exact = replay(cells, reach, &flat_start, exact_inputs.iter().copied(), &flat, &mut exact_watch);
+    assert_eq!(exact, Some(expected), "replay ending on exactly 5,200 sweeps must be kept");
+    assert_eq!(exact_watch.sweeps, 5_200, "exact-5200 watch counted {} sweeps", exact_watch.sweeps);
+    assert_eq!(cells.sweeps(), 5_200, "exact-5200 counter reported {} sweeps", cells.sweeps());
+    assert_eq!(cells.outside(), 0, "exact-5200 replay read past reach");
+
+    let mut over_watch = SweepCounter::default();
+    let over = replay(
+        cells,
+        reach,
+        &flat_start,
+        exact_inputs.iter().copied().chain(std::iter::once(MoveInput::neutral())),
+        &flat,
+        &mut over_watch,
+    );
+    assert!(over.is_none(), "replay asking for more than 5,200 sweeps must be thrown away");
+    assert_eq!(over_watch.sweeps, 5_200, "over-5200 watch counted {} sweeps", over_watch.sweeps);
+    assert_eq!(cells.sweeps(), 5_200, "over-5200 counter reported {} sweeps", cells.sweeps());
+    assert_eq!(cells.outside(), 0, "over-5200 replay read past reach");
+}
+
 /// A replay in the gully and on dug ground, stepped on until it is thrown away: 5,200 sweeps and not one more by the
 /// test's own count, never reading past the reach, and returning `None` so the replay is discarded whole.
 #[test]
 fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
-    #[derive(Default)]
-    struct Counter {
-        sweeps: u32,
-        looks: u32,
-    }
-    impl Watch for Counter {
-        fn swept(&mut self, _: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
-            self.sweeps += 1;
-        }
-        fn looked(&mut self) {
-            self.looks += 1;
-        }
-    }
-
     // 1) Gully under a roof: `h = x + |z - 2|` m under roof `y = x + 4` m, 1.5 mm to spare.
     let gully = ground_of([-2, -3, -1], [4, 4, 2], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
     let narrow = MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, terminal_speed: 30.0, ..player() };
     let reach_g = walks_on_facets("gully_player", &narrow, 30, LIMIT).expect("fits");
     let start_g = ActorState { position: position([0.0, 0.50001, 2.0]), grounded: true, ..ActorState::default() };
     let mut cells = Cells::new(LIMIT);
-    let mut watch = Counter::default();
+    let mut watch = SweepCounter::default();
     let res = replay(&mut cells, &reach_g, &start_g, (0..500).map(|_| ahead(16_384)), &gully, &mut watch);
     assert!(res.is_none(), "gully replay was not thrown away");
     assert_eq!(watch.sweeps, 5_200, "gully watch counted {} sweeps", watch.sweeps);
@@ -1481,7 +1552,7 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
         })
     };
     // Short replay fits inside the budget and matches stepping tick by tick bit-for-bit.
-    let mut short_watch = Counter::default();
+    let mut short_watch = SweepCounter::default();
     let short = replay(&mut cells, &reach, &start_d, turning(8), &dug, &mut short_watch).expect("8 ticks fit");
     assert_eq!(cells.sweeps(), short_watch.sweeps);
     assert!(short_watch.sweeps < 5_200);
@@ -1492,7 +1563,7 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
     assert_eq!(short, by_step, "replay within budget differs from stepping tick by tick");
 
     // Long replay on dug ground runs out at exactly 5,200 sweeps and is thrown away whole.
-    let mut dug_watch = Counter::default();
+    let mut dug_watch = SweepCounter::default();
     let long = replay(&mut cells, &reach, &start_d, turning(4_000), &dug, &mut dug_watch);
     assert!(long.is_none(), "dug-ground replay was not thrown away");
     assert_eq!(dug_watch.sweeps, 5_200, "dug watch counted {} sweeps", dug_watch.sweeps);
@@ -1500,56 +1571,79 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
     assert_eq!(cells.outside(), 0, "dug-ground replay read past reach");
 
     // 3) Exact boundary: a replay ending on literally 5,200 sweeps is kept; asking for one sweep more throws it away.
-    let flat = under(|_, _| 0.0);
-    let flat_start = lie(&flat, &habitus, [2.0, 2.0, 2.0]);
-    let mut exact_inputs = Vec::new();
-    let mut expected = flat_start;
-    let mut total = 0_u32;
-    while total < 5_200 {
-        let input = if 5_200 - total >= 2 {
-            ahead(if (exact_inputs.len() / 8) % 2 == 0 { 16_384 } else { 49_152 })
-        } else {
-            MoveInput::neutral()
-        };
-        let mut tick_watch = Counter::default();
-        let next = step(&mut cells, &reach, &expected, input, &flat, &mut tick_watch);
-        assert!(
-            tick_watch.sweeps > 0 && total + tick_watch.sweeps <= 5_200,
-            "unexpected flat-ground tick cost {} at total {total}",
-            tick_watch.sweeps
-        );
-        total += tick_watch.sweeps;
-        expected = next;
-        exact_inputs.push(input);
-    }
-    assert_eq!(total, 5_200);
-    let mut exact_watch = Counter::default();
-    let exact = replay(&mut cells, &reach, &flat_start, exact_inputs.iter().copied(), &flat, &mut exact_watch);
-    assert_eq!(exact, Some(expected), "replay ending on exactly 5,200 sweeps must be kept");
-    assert_eq!(exact_watch.sweeps, 5_200, "exact-5200 watch counted {} sweeps", exact_watch.sweeps);
-    assert_eq!(cells.sweeps(), 5_200, "exact-5200 counter reported {} sweeps", cells.sweeps());
-    assert_eq!(cells.outside(), 0, "exact-5200 replay read past reach");
-
-    let mut over_watch = Counter::default();
-    let over = replay(
-        &mut cells,
-        &reach,
-        &flat_start,
-        exact_inputs.iter().copied().chain(std::iter::once(MoveInput::neutral())),
-        &flat,
-        &mut over_watch,
-    );
-    assert!(over.is_none(), "replay asking for more than 5,200 sweeps must be thrown away");
-    assert_eq!(over_watch.sweeps, 5_200, "over-5200 watch counted {} sweeps", over_watch.sweeps);
-    assert_eq!(cells.sweeps(), 5_200, "over-5200 counter reported {} sweeps", cells.sweeps());
-    assert_eq!(cells.outside(), 0, "over-5200 replay read past reach");
+    check_exact_5200_boundary(&mut cells, &reach, habitus);
 
     // After a thrown-away replay, an ordinary step matches one before it and is not stuck exhausted.
-    let mut after_watch = Counter::default();
+    let mut after_watch = SweepCounter::default();
     let after = step(&mut cells, &reach, &start_d, turning(1).next().expect("one"), &dug, &mut after_watch);
     let mut fresh = Cells::new(LIMIT);
     let expected = step(&mut fresh, &reach, &start_d, turning(1).next().expect("one"), &dug, &mut ());
     assert_eq!(after, expected, "step after thrown-away replay differs from a fresh step");
     assert_eq!(cells.sweeps(), after_watch.sweeps);
     assert!(cells.sweeps() > 0 && cells.outside() == 0);
+}
+
+/// A replay bounded by both `REPLAY_RING` (512 inputs) and `REPLAY_SWEEPS` (5,200 sweeps) stops at whichever comes
+/// first: a body pressed against a wall finishes all `REPLAY_RING` steps well inside 5,200 sweeps (where unbounded
+/// inputs run over 1,000 steps to spend 5,200 sweeps), while the gully still hits 5,200 sweeps in under 10 steps.
+#[test]
+fn a_ring_bounded_replay_stops_at_replay_ring_or_5200_sweeps() {
+    let ring = crate::predict::REPLAY_RING;
+    assert_eq!(ring, 512);
+    let habitus = player();
+    let reach = walks_on_facets("player", &habitus, 30, LIMIT).expect("fits");
+    let mut cells = Cells::new(LIMIT);
+
+    // 1) Body pressed against a 2-high wall (4 sweeps/step): unbounded inputs run > 1,000 steps to exhaust 5,200
+    // sweeps, whereas REPLAY_RING inputs finish inside 5,200 sweeps and return the exact stepped state.
+    let mut wall = under(|_, _| 0.0);
+    fill_marks(&mut wall, [4, 0, 0], [5, 2, 8], Some(Mark::Whole));
+    let start_w = lie(&wall, &habitus, [1.65, 2.0, 2.0]);
+    let mut unbounded_steps = 0_u32;
+    let unbounded = replay(
+        &mut cells,
+        &reach,
+        &start_w,
+        (0..4_000).map(|_| ahead(16_384)).inspect(|_| unbounded_steps += 1),
+        &wall,
+        &mut (),
+    );
+    assert!(unbounded.is_none());
+    assert_eq!(cells.sweeps(), 5_200);
+    assert!(unbounded_steps > 1_000, "wall replay took only {unbounded_steps} steps to spend 5,200 sweeps");
+
+    let mut ring_steps = 0_u32;
+    let bounded = replay(
+        &mut cells,
+        &reach,
+        &start_w,
+        (0..ring).map(|_| ahead(16_384)).inspect(|_| ring_steps += 1),
+        &wall,
+        &mut (),
+    );
+    let mut by_step = start_w;
+    for _ in 0..ring {
+        by_step = step(&mut cells, &reach, &by_step, ahead(16_384), &wall, &mut ());
+    }
+    assert_eq!(bounded, Some(by_step), "REPLAY_RING wall replay should complete inside 5,200 sweeps");
+    assert_eq!(ring_steps as usize, ring);
+
+    // 2) Gully under a roof: hits 5,200 sweeps first (in 8 to 9 whole steps), long before REPLAY_RING.
+    let gully = ground_of([-2, -3, -1], [4, 4, 2], |[x, y, z]| (x + (z - 4.0).abs() - y).max(y - (x + 8.0)));
+    let narrow = MorkHabitus { radius: 0.25, height: 3.25 - 1573.0 / METRE as f32, terminal_speed: 30.0, ..player() };
+    let reach_g = walks_on_facets("gully_player", &narrow, 30, LIMIT).expect("fits");
+    let start_g = ActorState { position: position([0.0, 0.50001, 2.0]), grounded: true, ..ActorState::default() };
+    let mut gully_steps = 0_u32;
+    let gully_res = replay(
+        &mut cells,
+        &reach_g,
+        &start_g,
+        (0..ring).map(|_| ahead(16_384)).inspect(|_| gully_steps += 1),
+        &gully,
+        &mut (),
+    );
+    assert!(gully_res.is_none());
+    assert_eq!(cells.sweeps(), 5_200);
+    let whole = gully_steps.saturating_sub(1);
+    assert!((8..=9).contains(&whole), "expected 8–9 whole gully steps before 5,200 sweeps, got {whole}");
 }

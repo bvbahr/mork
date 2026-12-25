@@ -3744,6 +3744,7 @@ mod facet_step {
         VOXEL, Watch, overlaps, replay, step, step_jumping, walks_on_facets,
     };
     use mork_core::movement::{ActorState, Ladders, Solids, jump_clears_step, step_seconds};
+    use mork_core::predict::REPLAY_RING;
     use mork_core::thread_cpu;
     use mork_core::world::block::Facing;
     use mork_core::world::table::PosTable;
@@ -4201,6 +4202,11 @@ mod facet_step {
         })
     }
 
+    /// Inputs for a client-length long replay, bounded by `REPLAY_RING`.
+    fn ring_long_inputs(start: Start) -> impl Iterator<Item = MoveInput> {
+        long_inputs(start).take(REPLAY_RING)
+    }
+
     fn old_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast) {
         match what {
             What::Pass => {
@@ -4368,6 +4374,80 @@ mod facet_step {
         assert!(all <= MEAN_CAP * steps, "{steps} steps took {all} sweeps");
     }
 
+    /// The bench's ring-bounded long replay stops at `REPLAY_RING` (512) inputs on a wall-pressed body (where
+    /// unbounded inputs spend > 1,000 steps to reach 5,200 sweeps) while still hitting 5,200 sweeps in 8–9 steps in
+    /// the gully, and `step_overhead` recovers per-step cost and sweeps base from equal-sweep samples.
+    #[test]
+    fn ring_bounded_long_replays_cap_steps_at_replay_ring_and_measure_step_overhead() {
+        let (slope, base) = step_overhead(&[(10, 1_520_000), (210, 1_920_000), (1_010, 3_520_000)]);
+        assert!((slope - 2_000.0).abs() < 1e-6, "per-step slope {slope} != 2000 ns");
+        assert!((base - 1_500_000.0).abs() < 1e-6, "sweeps base {base} != 1500000 ns");
+        let (flat_slope, flat_base) = step_overhead(&[(8, 1_400_000), (8, 1_600_000)]);
+        assert_eq!(flat_slope, 0.0);
+        assert!((flat_base - 1_500_000.0).abs() < 1e-6);
+
+        let one = |place: &Place, mut habitus: MorkHabitus| {
+            if place.narrow {
+                habitus.radius = 0.25;
+                habitus.height = 3.25 - 1573.0 / 1_048_576.0;
+                habitus.terminal_speed = 30.0;
+            }
+            let reach = walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered");
+            let mut cells = Cells::new(LIMIT);
+            let samples = walked(&place.starts[..1], |state, input| {
+                step(&mut cells, &reach, state, input, &place.store, &mut ())
+            });
+            (reach, samples[0].state, place.starts[0])
+        };
+
+        let player = support::shared().actors().player_habitus();
+        let wall = pressed();
+        let (wall_reach, wall_state, wall_start) = one(&wall, player);
+        let mut cells = Cells::new(LIMIT);
+
+        let mut steps = 0_u32;
+        let unbounded = replay(
+            &mut cells,
+            &wall_reach,
+            &wall_state,
+            long_inputs(wall_start).inspect(|_| steps += 1),
+            &wall.store,
+            &mut (),
+        );
+        assert!(unbounded.is_none());
+        assert_eq!(cells.sweeps(), 5_200);
+        assert!(steps > 1_000, "wall replay took only {steps} steps to spend 5,200 sweeps");
+
+        let mut steps = 0_u32;
+        let bounded = replay(
+            &mut cells,
+            &wall_reach,
+            &wall_state,
+            ring_long_inputs(wall_start).inspect(|_| steps += 1),
+            &wall.store,
+            &mut (),
+        );
+        assert!(bounded.is_some(), "ring-bounded wall replay should finish at REPLAY_RING inside 5,200 sweeps");
+        assert_eq!(steps as usize, REPLAY_RING);
+        assert!(cells.sweeps() < 5_200);
+
+        let gully_place = gully();
+        let (gully_reach, gully_state, gully_start) = one(&gully_place, player);
+        let mut steps = 0_u32;
+        let gully_end = replay(
+            &mut cells,
+            &gully_reach,
+            &gully_state,
+            ring_long_inputs(gully_start).inspect(|_| steps += 1),
+            &gully_place.store,
+            &mut (),
+        );
+        assert!(gully_end.is_none());
+        assert_eq!(cells.sweeps(), 5_200);
+        let whole = steps.saturating_sub(1);
+        assert!((8..=9).contains(&whole), "gully ring-bounded replay took {whole} whole steps");
+    }
+
     #[test]
     #[ignore = "a measurement, run by name through scripts/world.sh"]
     fn bench() {
@@ -4423,19 +4503,55 @@ mod facet_step {
         long_replays(&places[..LONG_PLACES], &casts[..LONG_PLACES], passes.clamp(16, LONG_REPLAYS), &mut cells);
     }
 
-    /// Long replays that run until all `REPLAY_SWEEPS` sweeps are made, on the patches and in the gully: each is
-    /// checked once for exact sweep count and reach, then timed `LONG_RUNS` times with its fastest time told, and the
-    /// greatest of these held to `LONG_LIMIT` (3 ms).
-    fn long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
-        let us = |ns: i128| {
-            #[allow(clippy::cast_precision_loss)] // under a second
-            let us = ns as f64 / 1000.0;
-            us
+    /// Ordinary least squares of equal-sweep replay time (ns) against whole steps: returns `(per_step_ns, base_ns)`
+    /// where `time_ns ≈ base_ns + per_step_ns * whole_steps`.
+    fn step_overhead(samples: &[(u32, i128)]) -> (f64, f64) {
+        #[allow(clippy::cast_precision_loss)] // counts <= 320, times under a second
+        let (n, mean_x, mean_y) = {
+            let n = samples.len() as f64;
+            let mean_x = samples.iter().map(|&(s, _)| f64::from(s)).sum::<f64>() / n;
+            let mean_y = samples.iter().map(|&(_, t)| t as f64).sum::<f64>() / n;
+            (n, mean_x, mean_y)
         };
-        let mut greatest: (i128, &str, usize) = (0, "", 0);
+        let (mut cov, mut var) = (0.0_f64, 0.0_f64);
+        for &(s, t) in samples {
+            let dx = f64::from(s) - mean_x;
+            #[allow(clippy::cast_precision_loss)] // times under a second
+            let dy = t as f64 - mean_y;
+            cov += dx * dy;
+            var += dx * dx;
+        }
+        let slope = if n > 1.0 && var > 0.0 { cov / var } else { 0.0 };
+        (slope, mean_y - slope * mean_x)
+    }
+
+    /// Converts nanoseconds (under a second) to microseconds for bench printing.
+    fn ns_to_us(ns: i128) -> f64 {
+        #[allow(clippy::cast_precision_loss)] // under a second
+        let us = ns as f64 / 1000.0;
+        us
+    }
+
+    /// Long replays on the patches and in the gully, timed `LONG_RUNS` times each (fastest counts):
+    /// 1) Unbounded in input count, run until all `REPLAY_SWEEPS` sweeps are spent: told with each replay's whole
+    ///    steps and the per-step non-sweep overhead across all replays, held to no limit.
+    /// 2) Bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first), the longest a client can
+    ///    ask for: its greatest fastest-of-5 is held to `LONG_LIMIT` (3 ms).
+    fn long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        unbounded_long_replays(places, casts, count, cells);
+        ring_bounded_long_replays(places, casts, count, cells);
+    }
+
+    /// Unbounded-input long replays ended by `REPLAY_SWEEPS`, told with whole steps and per-step overhead, held to no
+    /// limit.
+    fn unbounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let mut greatest: (i128, &str, usize, u32) = (0, "", 0, 0);
+        let mut all_samples: Vec<(u32, i128)> = Vec::with_capacity(places.len() * count);
         for (place, [_, player]) in places.iter().zip(casts) {
             let mut fastest = Vec::with_capacity(count);
             let mut steps_taken = Vec::with_capacity(count);
+            let mut place_samples = Vec::with_capacity(count);
+            let mut pairs = Vec::with_capacity(count);
             for body in 0..count {
                 let state = player.new[body * STATES].state;
                 let start = place.starts[body];
@@ -4448,7 +4564,8 @@ mod facet_step {
                     &mut watch,
                 );
                 assert!(end.is_none(), "{}: long replay body {body} did not reach {REPLAY_SWEEPS} sweeps", place.name);
-                steps_taken.push(steps.get().saturating_sub(1));
+                let whole = steps.get().saturating_sub(1);
+                steps_taken.push(whole);
 
                 let mut best = i128::MAX;
                 for _ in 0..LONG_RUNS {
@@ -4465,41 +4582,143 @@ mod facet_step {
                     best = best.min(took);
                 }
                 if best > greatest.0 {
-                    greatest = (best, &place.name, body);
+                    greatest = (best, &place.name, body, whole);
                 }
                 fastest.push(best);
+                place_samples.push((whole, best));
+                all_samples.push((whole, best));
+                pairs.push(format!("{:.1} ({whole})", ns_to_us(best)));
             }
-            let list: Vec<String> = fastest.iter().map(|&ns| format!("{:.1}", us(ns))).collect();
+            let overhead = if place.narrow {
+                String::new()
+            } else {
+                let (per_step_ns, base_ns) = step_overhead(&place_samples);
+                format!("; step overhead {:.2} us/step (sweeps base {:.1} us)", per_step_ns / 1000.0, base_ns / 1000.0)
+            };
             fastest.sort_unstable();
             steps_taken.sort_unstable();
             println!(
-                "facet-step bench [{}]: {}: long replays ({REPLAY_SWEEPS} sweeps), {count} x {LONG_RUNS} runs: \
-                 fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; whole steps min/p50/max {}/{}/{}",
+                "facet-step bench [{}]: {}: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs), \
+                 {count} x {LONG_RUNS} runs: fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; \
+                 whole steps min/p50/max {}/{}/{}{overhead}",
                 thread_cpu::CLOCK,
                 place.name,
-                us(fastest[0]),
-                us(percentile(&fastest, 0.50)),
-                us(percentile(&fastest, 0.99)),
-                us(*fastest.last().expect("long replays")),
+                ns_to_us(fastest[0]),
+                ns_to_us(percentile(&fastest, 0.50)),
+                ns_to_us(percentile(&fastest, 0.99)),
+                ns_to_us(*fastest.last().expect("long replays")),
                 steps_taken[0],
                 percentile(&steps_taken, 0.50),
                 steps_taken.last().expect("steps"),
             );
             println!(
-                "facet-step bench [{}]: {}: long replay fastest times (us): {}",
+                "facet-step bench [{}]: {}: long replay fastest times (us, whole steps): {}",
                 thread_cpu::CLOCK,
                 place.name,
-                list.join(", "),
+                pairs.join(", "),
+            );
+        }
+        let (all_per_step_ns, all_base_ns) = step_overhead(&all_samples);
+        println!(
+            "facet-step bench [{}]: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs): \
+             greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps), held to no limit; \
+             step overhead over {} replays: {:.2} us/step ({REPLAY_SWEEPS} sweeps base {:.1} us, {:.1} ns/sweep)",
+            thread_cpu::CLOCK,
+            ns_to_us(greatest.0),
+            greatest.1,
+            greatest.2,
+            greatest.3,
+            all_samples.len(),
+            all_per_step_ns / 1000.0,
+            all_base_ns / 1000.0,
+            all_base_ns / f64::from(REPLAY_SWEEPS),
+        );
+    }
+
+    /// Client-length long replays bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first),
+    /// held to `LONG_LIMIT` (3 ms).
+    fn ring_bounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let mut greatest: (i128, &str, usize, u32, u32) = (0, "", 0, 0, 0);
+        for (place, [_, player]) in places.iter().zip(casts) {
+            let mut fastest = Vec::with_capacity(count);
+            let mut steps_taken = Vec::with_capacity(count);
+            let mut pairs = Vec::with_capacity(count);
+            let (mut by_ring, mut by_sweeps) = (0_u32, 0_u32);
+            for body in 0..count {
+                let state = player.new[body * STATES].state;
+                let start = place.starts[body];
+                let mut watch = Count::default();
+                let steps = std::cell::Cell::new(0_u32);
+                let end = player.counted_replay(
+                    place,
+                    &state,
+                    ring_long_inputs(start).inspect(|_| steps.set(steps.get() + 1)),
+                    &mut watch,
+                );
+                let whole = if end.is_some() {
+                    by_ring += 1;
+                    assert_eq!(steps.get() as usize, REPLAY_RING, "{}: short ring count", place.name);
+                    steps.get()
+                } else {
+                    by_sweeps += 1;
+                    steps.get().saturating_sub(1)
+                };
+                let sweeps = watch.counted;
+                steps_taken.push(whole);
+
+                let mut best = i128::MAX;
+                for _ in 0..LONG_RUNS {
+                    let took = timed(|| {
+                        std::hint::black_box(replay(
+                            cells,
+                            &player.reach,
+                            &state,
+                            ring_long_inputs(start),
+                            &place.store,
+                            &mut (),
+                        ));
+                    });
+                    best = best.min(took);
+                }
+                if best > greatest.0 {
+                    greatest = (best, &place.name, body, whole, sweeps);
+                }
+                fastest.push(best);
+                pairs.push(format!("{:.1} ({whole})", ns_to_us(best)));
+            }
+            fastest.sort_unstable();
+            steps_taken.sort_unstable();
+            println!(
+                "facet-step bench [{}]: {}: long replays (<= {REPLAY_RING} steps, {REPLAY_SWEEPS} sweeps), \
+                 {count} x {LONG_RUNS} runs: fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; \
+                 whole steps min/p50/max {}/{}/{}; ended by ring {by_ring}, by sweeps {by_sweeps}",
+                thread_cpu::CLOCK,
+                place.name,
+                ns_to_us(fastest[0]),
+                ns_to_us(percentile(&fastest, 0.50)),
+                ns_to_us(percentile(&fastest, 0.99)),
+                ns_to_us(*fastest.last().expect("ring long replays")),
+                steps_taken[0],
+                percentile(&steps_taken, 0.50),
+                steps_taken.last().expect("steps"),
+            );
+            println!(
+                "facet-step bench [{}]: {}: ring-bounded long replay fastest times (us, whole steps): {}",
+                thread_cpu::CLOCK,
+                place.name,
+                pairs.join(", "),
             );
         }
         let verdict = if greatest.0 <= LONG_LIMIT { "within" } else { "over" };
         println!(
-            "facet-step bench [{}]: long replays ({REPLAY_SWEEPS} sweeps): greatest fastest-of-{LONG_RUNS} {:.1} us \
-             ({}, body {}), limit {} us: {verdict}",
+            "facet-step bench [{}]: long replays (<= {REPLAY_RING} steps, {REPLAY_SWEEPS} sweeps): \
+             greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps, {} sweeps), limit {} us: {verdict}",
             thread_cpu::CLOCK,
-            us(greatest.0),
+            ns_to_us(greatest.0),
             greatest.1,
             greatest.2,
+            greatest.3,
+            greatest.4,
             LONG_LIMIT / 1000,
         );
     }

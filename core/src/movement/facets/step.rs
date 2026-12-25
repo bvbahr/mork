@@ -923,17 +923,17 @@ impl<'a, W: Watch> Walker<'a, W> {
         // that does not lifts at most half its height: raising the feet alone up to one unit under the head always
         // leaves a clear upper slice inside `from`, so no preliminary whole-body lift is needed.
         let tall = from.high[1] - from.low[1];
-        let raise = most.min(tall - 1);
-        if raise <= 0 {
+        let feet_up = most.min(tall - 1);
+        if feet_up <= 0 {
             return None;
         }
-        self.body.low[1] += raise;
+        self.body.low[1] += feet_up;
         self.rests = false;
         let along = self.go(axis, stride).moved;
         if along == 0 {
             return no(self, Refused::High);
         }
-        let down = self.go(Axis::Y, -raise);
+        let down = self.go(Axis::Y, -feet_up);
         if self.cells.replay_exhausted() {
             return no(self, Refused::High);
         }

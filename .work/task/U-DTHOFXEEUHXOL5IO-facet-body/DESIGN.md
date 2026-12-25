@@ -148,7 +148,7 @@ From natural ground onto natural ground over a natural facet there is no step, o
 - *Bearing:* asked of the full body at the landing by section 2's question, not read off the one face the feet met (a hole one deep onto a gentle crease of two steep faces bears a jump and must bear a step).
 - *When the levels are asked:* skipped altogether when no cell within reach is marked (`Cells::marked`), so untouched ground makes neither level reads nor step sweeps; asked after the feet land higher and before head room and bearing, since voxel lookups cost less than sweeps. Never asked on a slope's lift, fall or way down: in all tables only two slope lifts ended on level 2 (at most 45 mm onto flush tops).
 
-**When the owner is asked again** (the decision's own stop): a single block on gentle ground that holds a body with no facet past the limit in the way. There is no other exception, and a high share of successes is no licence for the rest. **There are such blocks, so the owner is asked.** Three approaches of some 6,000 for each body, at two blocks, both on the rough field at 24 to 26 degrees of lean. The prototype had met the same three. Both blocks hang over air beside a bank, as a block is placed against a side and need not stand on anything:
+**Hanging blocks (settled: owner, sheet `hanging-blocks`, 2026-12-25).** The decision's own stop asked about any single block on gentle ground that holds a body with no facet past the limit in the way. Three approaches of some 6,000 for each body hit that case, at two blocks on the rough field at 24 to 26 degrees of lean (the prototype had met the same three). Both blocks hang over air beside a bank, as a block is placed against a side and need not stand on anything:
 
 ```
    A, counts as 2                         B, 1.27 m up
@@ -160,18 +160,9 @@ From natural ground onto natural ground over a natural facet there is no step, o
 ```
 
 - *Block A* bridges a small trough. The voxel below it is open, so it stands on no filled voxel and counts as a second one, though its top is 0.08 to 0.40 m over the feet from one side and 0.66 to 0.73 m from the other.
-- *Block B* sticks to a bank's side. Its top is 1.27 m over the feet, higher than two voxels, so no count lets a body up. At 30 Hz a player's jump reaches 1.20 m, a bogling's or zombie_1's 0.65 m, and a gorehorn's 0.27 m, so no kind jumps onto B from where the walk stopped it.
+- *Block B* sticks to a bank's side. Its top is 1.27 m over the feet, higher than two voxels, so no count lets a body up.
 
-**The question: does a block that hangs in the air, with nothing under it, count as a single block to be walked up?** What each answer frees, and what it opens besides. The other case is a block that hangs one voxel up, as when the lower of two is taken out. Its shares are of all approaches, over the player and three mobs:
-
-| Answer | Frees | That hanging block is walked up, under 12° / 12–28° |
-|---|---|---|
-| no | none of the three | never |
-| yes, where its top is no higher than `step_height` | A from its low side: one of the three | rough 16–27 % / 24–37 %; calm 3–8 % / 17–33 % |
-| yes, as one block like any other | A from both sides: two | rough 99.9–100 % / 99.9–100 %; calm 100 % / 100 % |
-| yes, and it may be higher than two voxels as well | all three | as the row above, and higher ones. Not tried |
-
-Two blocks that stand on each other stay a wall under every answer. *Recommended: no.* At 30 Hz a jump gets a player onto A from both sides (0.40 m and 0.73 m rise; 1.20 m jump), gets bogling, zombie_1 (0.65 m jump) and gorehorn (0.27 m jump) onto A only from its high side (0.08 to 0.32 m rise, not its 0.66 to 0.71 m low side), and gets no kind onto B (1.27 m rise) from where the walk stopped it. A yes opens shelves and sills to a walk, for three approaches of some 6,000.
+**The owner's answer: no — a block that hangs in the air, with nothing under it, counts as two and is not walked up.** Two blocks that stand on each other stay a wall; blocks A and B stay held as criterion 2's accepted exception. At 30 Hz a jump reaches 1.20 m (player), 0.65 m (bogling, zombie_1), and 0.27 m (gorehorn), getting a player onto A from both sides (0.40 m and 0.73 m rise), bogling, zombie_1 and gorehorn onto A only from its high side (0.08 to 0.32 m rise, not its 0.66 to 0.71 m side), and no kind onto B (1.27 m rise) from where the walk stopped it. The rejected alternatives (letting a hanging block count as one by height or unconditionally, which opens shelves and sills to a walk for three approaches of some 6,000) stand in section 8's table of what was not kept.
 
 **What the trial showed,** with the real step on the patches' own fields, walking straight, no jump, as a range over the player and three mobs. The degrees are the land's lean without its noise.
 
@@ -382,7 +373,7 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 - *What it does not do:* make the gully cheap. A step there is still some 170 µs, and 256 hunters in it some 44 ms (80 in the last run). Most of that is the question whether the body is borne, after each part. **This stays open,** for slice/faceted-ground's own measuring.
 - *One walk in the gully is held by it:* zombie_1, 1.5 mm to spare, turned between the two sides in every tick, creeps by 5 units a tick where the walk without the cap goes on at 4,000 sweeps and more. A case of its own in 4c (PLAN.md).
 
-**A long replay is bounded by its work: 5,200 sweeps and not one more** (built in step 4b, `facets::replay`). 3 ms are 5,217 sweeps at the dearest price, holding any frame under the budget; once 5,200 sweeps are spent, further sweeps and looks stop immediately without reading the ground, the whole replay returns `None` so the client shows the server's word, and the replay's shared `Cells` counter is cleared on exit. Only `replay` sets this bound; the server's single-tick step does not.
+**A long replay is bounded by its work: 5,200 sweeps and not one more** (built in step 4b, `facets::replay`). 3 ms are 5,217 sweeps at the dearest price, which holds any frame under the budget only with the client's input ring (`REPLAY_RING` in `core/src/predict.rs`, 512 inputs at the most any content may ask for, and 30 with the base set's lead) beside it: a body standing against a wall makes only 4 to 5 sweeps a step, so 5,200 sweeps without an input bound span over 1,100 steps whose per-step cell gathering pushes the worst strewn replays to 3.86 ms on the reference machine (`step4b-rob1.txt`). With `REPLAY_RING` beside the 5,200-sweep cap, whichever comes first ends the replay; once 5,200 sweeps are spent, further sweeps and looks stop immediately without reading the ground, the whole replay returns `None` so the client shows the server's word, and the replay's shared `Cells` counter is cleared on exit. Only `replay` sets this bound; the server's single-tick step does not.
 
 - *When it is reached.* In the trial none of 14,400 replays went over. On the patches one in a hundred is thrown away after 112 to 126 whole steps or fewer, on dug ground after 53, and the shortest of all after 22. The base set's lead of 15 takes 1,671 sweeps at the most. In the gully 8 to 9 whole steps fit in without step 4c's tick cap (12 whole steps in the trial with 4c's 384-sweep cap, which is what a client at 250 ms replays): beyond that it shows the server's word.
 - *For slice/faceted-ground to decide:* whether content's longest lead and the limit on stale input stay as they are, now that a replay may be given up before either.
@@ -427,7 +418,8 @@ Asking after a step up what bears the body, and not the one face, is 2 of a stre
 | Leave a replay's last step an allowance, 4,600 sweeps and the step that passes them | the answer "nothing is free" in the sweep | a bound that holds by the dearest step seen, not for any | not kept: 5,200 and no more |
 | Step up with the feet, and read the levels before the body is asked for (section 3) | two sweeps of six, and nearly every reading of levels | none | step 4b, built |
 | Read the levels at every lift, a slope's too | nothing | up to 18 voxels a part, to refuse two lifts in all the tables, which no wall was in the way of | not built |
-| Count a hanging cube as one, or go by its height (section 3) | nothing: it is there for the blocks that hold a body | a block hung one voxel up is walked onto | not built; the owner is asked |
+| Count a hanging cube as one where its top is no higher than `step_height` (section 3) | frees Block A from its low side (1 of 3 approaches) | walks onto a block hung one voxel up: rough 16–27 % / 24–37 % (under 12° / 12–28°), calm 3–8 % / 17–33 % | not kept (owner, 2026-12-25) |
+| Count a hanging cube as one like any other, or higher than two voxels too (section 3) | frees Block A from both sides (2 of 3; all 3 if higher too, not tried) | walks onto a block hung one voxel up: rough 99.9–100 % / 99.9–100 % (under 12° / 12–28°), calm 100 % / 100 %; opens shelves and sills | not kept (owner, 2026-12-25) |
 | Break a tick off at 384 sweeps (above) | the gully's step from thousands of sweeps to 388 | a tick that reaches it is short of its way | step 4 |
 | Break it off at 256 or less | a third more | ordinary ground reaches it: 361 sweeps on strewn ground | not kept |
 | Bound a long replay by its steps, 64 of them | nothing | the gully is past 3 ms after 14 | not kept: bounded by its work |
