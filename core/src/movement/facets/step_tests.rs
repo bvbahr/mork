@@ -1453,8 +1453,8 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
     let mut watch = Counter::default();
     let res = replay(&mut cells, &reach_g, &start_g, (0..500).map(|_| ahead(16_384)), &gully, &mut watch);
     assert!(res.is_none(), "gully replay was not thrown away");
-    assert_eq!(watch.sweeps, REPLAY_SWEEPS, "gully watch counted {} sweeps", watch.sweeps);
-    assert_eq!(cells.sweeps(), REPLAY_SWEEPS, "gully counter reported {} sweeps", cells.sweeps());
+    assert_eq!(watch.sweeps, 5_200, "gully watch counted {} sweeps", watch.sweeps);
+    assert_eq!(cells.sweeps(), 5_200, "gully counter reported {} sweeps", cells.sweeps());
     assert_eq!(cells.outside(), 0, "gully replay read past reach");
 
     // 2) Dug ground (rough patch strewn with dug holes and blocks): walk in a turning loop inside the patch until
@@ -1484,7 +1484,7 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
     let mut short_watch = Counter::default();
     let short = replay(&mut cells, &reach, &start_d, turning(8), &dug, &mut short_watch).expect("8 ticks fit");
     assert_eq!(cells.sweeps(), short_watch.sweeps);
-    assert!(short_watch.sweeps < REPLAY_SWEEPS);
+    assert!(short_watch.sweeps < 5_200);
     let mut by_step = start_d;
     for input in turning(8) {
         by_step = step(&mut cells, &reach, &by_step, input, &dug, &mut ());
@@ -1495,9 +1495,54 @@ fn a_replay_in_the_gully_and_on_dug_ground_stops_at_5200_sweeps() {
     let mut dug_watch = Counter::default();
     let long = replay(&mut cells, &reach, &start_d, turning(4_000), &dug, &mut dug_watch);
     assert!(long.is_none(), "dug-ground replay was not thrown away");
-    assert_eq!(dug_watch.sweeps, REPLAY_SWEEPS, "dug watch counted {} sweeps", dug_watch.sweeps);
-    assert_eq!(cells.sweeps(), REPLAY_SWEEPS, "dug counter reported {} sweeps", cells.sweeps());
+    assert_eq!(dug_watch.sweeps, 5_200, "dug watch counted {} sweeps", dug_watch.sweeps);
+    assert_eq!(cells.sweeps(), 5_200, "dug counter reported {} sweeps", cells.sweeps());
     assert_eq!(cells.outside(), 0, "dug-ground replay read past reach");
+
+    // 3) Exact boundary: a replay ending on literally 5,200 sweeps is kept; asking for one sweep more throws it away.
+    let flat = under(|_, _| 0.0);
+    let flat_start = lie(&flat, &habitus, [2.0, 2.0, 2.0]);
+    let mut exact_inputs = Vec::new();
+    let mut expected = flat_start;
+    let mut total = 0_u32;
+    while total < 5_200 {
+        let input = if 5_200 - total >= 2 {
+            ahead(if (exact_inputs.len() / 8) % 2 == 0 { 16_384 } else { 49_152 })
+        } else {
+            MoveInput::neutral()
+        };
+        let mut tick_watch = Counter::default();
+        let next = step(&mut cells, &reach, &expected, input, &flat, &mut tick_watch);
+        assert!(
+            tick_watch.sweeps > 0 && total + tick_watch.sweeps <= 5_200,
+            "unexpected flat-ground tick cost {} at total {total}",
+            tick_watch.sweeps
+        );
+        total += tick_watch.sweeps;
+        expected = next;
+        exact_inputs.push(input);
+    }
+    assert_eq!(total, 5_200);
+    let mut exact_watch = Counter::default();
+    let exact = replay(&mut cells, &reach, &flat_start, exact_inputs.iter().copied(), &flat, &mut exact_watch);
+    assert_eq!(exact, Some(expected), "replay ending on exactly 5,200 sweeps must be kept");
+    assert_eq!(exact_watch.sweeps, 5_200, "exact-5200 watch counted {} sweeps", exact_watch.sweeps);
+    assert_eq!(cells.sweeps(), 5_200, "exact-5200 counter reported {} sweeps", cells.sweeps());
+    assert_eq!(cells.outside(), 0, "exact-5200 replay read past reach");
+
+    let mut over_watch = Counter::default();
+    let over = replay(
+        &mut cells,
+        &reach,
+        &flat_start,
+        exact_inputs.iter().copied().chain(std::iter::once(MoveInput::neutral())),
+        &flat,
+        &mut over_watch,
+    );
+    assert!(over.is_none(), "replay asking for more than 5,200 sweeps must be thrown away");
+    assert_eq!(over_watch.sweeps, 5_200, "over-5200 watch counted {} sweeps", over_watch.sweeps);
+    assert_eq!(cells.sweeps(), 5_200, "over-5200 counter reported {} sweeps", cells.sweeps());
+    assert_eq!(cells.outside(), 0, "over-5200 replay read past reach");
 
     // After a thrown-away replay, an ordinary step matches one before it and is not stuck exhausted.
     let mut after_watch = Counter::default();
