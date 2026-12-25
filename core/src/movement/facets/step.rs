@@ -248,9 +248,26 @@ impl<'a, W: Watch> Walker<'a, W> {
         let (loose, blocked) = self.advance(aim.way, aim.rise, walks, &mut velocity);
         let grounded = velocity[1] <= 0.0 && {
             (walks && !loose && self.borne()) || {
+                let far = aim.rise.min(0).saturating_neg();
+                let start = self.at();
                 self.why = Purpose::Fall;
-                let fall = self.fall(aim.rise.min(0).saturating_neg(), false);
-                let borne = self.borne();
+                let mut fall = self.fall(far, false);
+                let mut borne = self.borne();
+                // A fall that reached the question's length, began on ground and got no lower tries the start again
+                // and, if not borne there either, takes the question's own way so the tick ends borne or lower.
+                if !borne && far >= PROBE && fall.touched && fall.sank == 0 {
+                    self.back(start);
+                    borne = self.borne();
+                    if !borne {
+                        self.why = Purpose::Fall;
+                        fall = self.fall(PROBE, true);
+                        borne = self.borne();
+                    }
+                }
+                debug_assert!(
+                    borne || far < PROBE || self.body.low[1] < start.body.low[1],
+                    "fall of {far} units ended neither borne nor lower"
+                );
                 if !borne {
                     held_off(&mut velocity, &fall.faces);
                 }

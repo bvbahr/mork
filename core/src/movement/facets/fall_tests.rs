@@ -408,6 +408,32 @@ fn not_one_unit_lower_bears_under_a_roof_step() {
     }
 }
 
+/// Row 13: a fall of 1/64 m or more that got no unit lower goes back to its start and takes the question's own way.
+#[test]
+fn a_fall_that_got_no_lower_takes_the_questions_own_way() {
+    let ground = super::tests::warren(1);
+    let reach = Reach::of(&player(), 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+    let state = ActorState {
+        position: MorkPosition { chunk: [1, 1, 1], offset: [1.399_463_7, 0.487_222_67, 6.014_631_3] },
+        velocity: [2.180_579_7, -0.800_000_1, 4.499_452_6],
+        yaw: 4707,
+        ..ActorState::default()
+    };
+    let next = step(
+        &mut cells,
+        &reach,
+        &state,
+        MoveInput { forward: 127, yaw: 4707, ..MoveInput::neutral() },
+        &ground,
+        &mut (),
+    );
+    let sank = -(state.position.to(&next.position)[1] * METRE as f32).round() as i32;
+    println!("question's own way: grounded {}, sank {sank} units", next.grounded);
+    assert!(next.grounded, "not grounded: sank {sank}, next {next:?}");
+    assert_eq!(sank, 10_520, "sank {sank} units (expected 10520)");
+}
+
 /// Row 14: on edges of the strewn rough patch where the question runs out of pieces along a gentle way, the body stands.
 #[test]
 fn an_exhausted_question_whose_way_is_gentle_still_bears() {
