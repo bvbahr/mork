@@ -10,9 +10,9 @@ The order changes too: what is most likely to fail is a worst square's time, so 
 | Step | What it closes of the check |
 |---|---|
 | 0. Merge main (**Built**) | Merged `origin/main`, held all map content structs to named fields + test, rebuilt content; pinned hashes unchanged |
-| 0b. A count of every loop, and the worst batch over the generator's own calls, measured early on the reference machine (**Built** and measured; what its check left open is mended in 1a) | 1, 2: zero-cost `const COUNT: bool` 56-field `Counts` + mended `PROOFS.md` §1 (24 rows, 15 616-square probe); real-squares `worst_batch` (`STEP_3` and `STEP_3_SIMPLE`, `W = 1` plan and `W = 2` reserve) + chunk-only control + suite test |
-| 1a. Speedups that change no bit (**next**) | none of its points; it decides which of 2 and 5 have to be proven |
-| 1a′. The proofs that are then still needed | 2 (its caps), 5 |
+| 0b. A count of every loop, and the worst batch over the generator's own calls, measured early on the reference machine (**Built** and measured; its check's points mended in 1a) | 1, 2: zero-cost `const COUNT: bool` 56-field `Counts` + mended `PROOFS.md` §1 (24 rows, 15 616-square probe); real-squares `worst_batch` (`STEP_3` and `STEP_3_SIMPLE`, `W = 1` plan and `W = 2` reserve) + chunk-only control + suite test |
+| 1a. Speedups that change no bit (**Built** and measured) | Mended batch; 4 kept bit-exact speedups + hardened batch (`f6d58c304`); both `STEP_3` (`35.22 ms`) and `STEP_3_SIMPLE` (`56.82 ms`) fit `66.67 ms` on `W = 1` on the reference machine, so only `MAX_NEAR_LINKS = 12` is needed for time |
+| 1a′. The proofs that are then still needed (**next**) | 2 (`MAX_NEAR_LINKS = 12`; joint sums, `S_cull ≤ 20`, and the cover bound are not forced by time since `STEP_3_SIMPLE` fits) |
 | 1b. Tunnel limits | 3 (or 4,600 kept a link), 7, the 576 bytes of the room's scan |
 | 2. Bends and wider spacing | 8 (with lost and gained roads by pair), the cost's assertion |
 | 3. Plants, floors, one list | the work of `accept`: the bound is for the map's own choice alone, and placing buildings counts its own |
@@ -31,6 +31,15 @@ It is worth knowing early because of what follows. The earlier `48–62 ms` figu
 
 That is the generator as it is, at the counts a later step is to have, and without any of the speedups. The check of the batch (`early-batch/fixes-check.md` there) left three points open. They move the sum by 4 ms at most, so the verdict stands: the generator is too slow by nearly half. They would matter to a batch that fits, so 1a mends them first. The proofs lower counts, and at these counts it is the price of each call that is too high: a land costs 405 ns by itself, of which much is square roots and divisions, and a node of a cover works out the same nearest point twice. So the speedups come first and alone, and the second worker or the pace goes to the owner only with the figures of what would be built.
 
+**What Step 1a said** (rob1, 2026-12-25, at `f6d58c304`, hardened batch; `early-batch/rob1-speedups-f6d58c304.txt`), median / p99 / slowest of 160 cold runs, `0` late chunks, `0` delayed flushes, one land `151 ns`:
+
+| Table | One worker, of 66.67 ms | Two workers, of 133.33 ms |
+|---|---|---|
+| step 3 | 33.29 / 34.95 / 35.22 | 33.82 / 35.66 / 36.10 |
+| step 3, simple proofs | 40.89 / 42.94 / 56.82 | 41.27 / 41.65 / 42.19 |
+
+Per-commit `step 3 (W = 1)` median / slowest on the reference machine: `d42da5e34` `111.70 / 120.90` → `b3e16844c` `68.91 / 75.53` → `c711ab296` `55.09 / 60.03` → `6339ba157` `31.67 / 33.56` (`d292b86b6` `31.16 / 33.80`, `-0.51 ms < 1 ms`, reverted in `e09753a8f`) → `f6d58c304` `33.29 / 35.22`. One worker holds for **both** tables, so Step 1a′ needs only the `12`-link proof for the time bound (the three harder proofs need not be built unless wanted).
+
 ## Steps
 The steps as the design had them. Where the section above says otherwise, it holds.
 
@@ -38,18 +47,17 @@ The steps as the design had them. Where the section above says otherwise, it hol
    - Merged `origin/main` (resolving `core/src/content/worldgen.rs` and `core/src/content/worldgen/validate.rs`), enforced named-field deserialization for every map content struct (`content::named::tests::every_struct_of_the_map_is_refused_as_a_list`), and rebuilt content (`scripts/content.sh`).
    - Caps unchanged (`251 000` lands, `25` links, `1000 v / 4 bores`); all pinned hashes and `CASES[..3]` rows unchanged.
 
-0b. **Count every loop and build the worst batch over the generator's own calls** (**Built**; real-squares fixes built, reference-machine run next).
+0b. **Count every loop and build the worst batch over the generator's own calls** (**Built** and measured; batch check's points mended in 1a).
    - Audited `Builder::build` through `country`/`noise` into `PROOFS.md` §1 (24 rows, marking the `25`-land place figure as a conservative charge of `17` lands + `4` countries + `1` room noise, reconciling `bore_grow_steps` and `lone_floor_points`, and recording `0` cap violations across `15 616` real-square runs), parameterized internal map functions on `const COUNT: bool` (`COUNT = false` in normal builds, zero runtime cost), expanded `Counts` to 56 fields separating `plots` and `lone_node_lands` (`lone_lands = plots + lone_node_lands`), and verified `build == build_uncounted` with zero allocations.
    - Rebuilt `core/src/world/map/worst_batch.rs` and `server/tests/world/map_squares.rs::worst_batch` (`--ignored --exact map_squares::worst_batch`) around real squares of lawful validated 8-country `blend = 1024` + active `start`-fade maps (zero hand-built or moved geometry), dropping Today's table and halving, and running `STEP_3` (`108 265` lands) and `STEP_3_SIMPLE` (`111 921` lands) within `+10 %` of target lands. Cheap non-land shortfalls (`third_places`, `window_scans`, `centre_scans`, `mouth_checks`, and `link_tests` in `STEP_3_SIMPLE`) are made up on distinct captured real arguments via `black_box` with verified zero growth on other rows and separate phase/make-up CPU profiles; rows that cannot be isolated without restructuring the generator are reported with their shortfall. Measures both one worker (`W = 1`, `66.67 ms` plan) and two workers (`W = 2`, `133.33 ms` reserve, hand-out every `66.67 ms`, each with its own builder and `32 MiB` cold store) beside 6 chunks/tick with exact overlapping tick attribution and a matched chunk-only control. Exhaustive map struct destructuring added to `every_struct_of_the_map_is_refused_as_a_list`.
 
-1a. **Speedups that change no bit of the world, and no cap.**
-   - First the batch is mended (its check's findings), since every speedup is judged by it.
-   - Then one commit a speedup, each measured by itself on the reference machine. One that takes less than 1 ms off step 3's table goes out again, unless a later one stands on it: a cache or a second way to the same number is something a reader has to follow for good.
-   - The pinned hashes stay, and so do the caps, so nothing has to be proven here but that a fast way gives what the plain one gives. The plain ones stay as test code where a test compares with them.
-   - Culling links by stage needs no cap of 20 for its memory: 80 links are a mask of 80 bits a stage. What it saves on a worst square is then counted, not proven.
-   - *Disproved if* step 3's table with one worker still passes 66.67 ms at the slowest of 160. Then it goes to the owner with the figures of both tables and both ways of running them.
+1a. **Speedups that change no bit of the world, and no cap** (**Built** and measured).
+   - Mended the batch (`d4ce1ab89`: deduplicated real-call capture for `mouth_checks`/`link_tests`, `black_box` after survey tunnel loads, `NOT KNOWN` on control late ticks, flush-delay vs overrun split + `W = 2` no-flush warm control, 3-whole-lays CPU split, two probe passes in `PROOFS.md`).
+   - Landed four bit-exact speedups, each in its own commit: `a12305026` (`NoiseCache` cell corners, exact `f64::sqrt` `isqrt`/`isqrt_small`, Barrett `Recip`, caller field & tread skipping), `b3e16844c` (`foot_with_near` cover hand-off + precomputed `LinkRoad` divisors, `i16` `axis`/`floor`), `c711ab296` (`LinkRoad::aabb` & squared-distance place cull), `6339ba157` (lazy `Tunnels::stage_mask` `u128`, `off_at_least`, squared-distance reserve cull). Reverted `d292b86b6` (`measure_mode` prev-speed reuse, `-0.51 ms < 1 ms` on the reference machine) in `e09753a8f`. Hardened the batch in `f6d58c304` (`LoneP950Flat` `octaves = [1, 1, 4, 3]`, `26 212` `lone_near` pad makeup calls, shared `NearLink::check_clear` in `link_tests`).
+   - All three pinned hashes and caps unchanged; `List = 12 344 B <= 12 560`, `Builder + 324 = 57 476 B <= 61 494`, `0` allocs; 5 plain-reference equivalence tests (`0.19 s` solo).
+   - *Verdict (rob1, 2026-12-25, `f6d58c304`):* **FITS** on one worker (`66.67 ms`) for both `step 3` (`35.22 ms` slowest) and `step 3, simple proofs` (`56.82 ms` slowest, `40.89 ms` median), with `0` late chunks.
 
-1a′. **The proofs that are then still needed (no change of the world).** Twelve links near a square is needed whatever comes out, since both tables stand on it. The joint sums, `S_cull ≤ 20` and the cover's bound only if the table with the simple proofs doesn't fit.
+1a′. **The proofs that are then still needed (no change of the world)** (**next**). Twelve links near a square is needed whatever comes out, since both tables stand on it. Because `step 3, simple proofs` already fits `66.67 ms` on one worker (`40.89 ms` median, `56.82 ms` slowest), the joint sums, `S_cull ≤ 20`, and the cover's bound are no longer forced by time.
    - **Certificates (before shrinking `NearLinks`):** keep the existing `PARTNERS` (16) and `MAX_LINK ≤ 3 764` assertions, add the exact 44-pair / 312-exclusion / weighted branch-and-bound test proving `MAX_NEAR_LINKS = 12` and round-nearest joint maxima (`676` stages, `5 420` tests, `19 248` way lanes), add the exact 8-gon `off_envelope` stage-mid culling test proving `S_cull ≤ 20` (`PROOFS.md` §4), and update `most_asked` (`[621, 388, 45, 22, 43]`, `survey.spot` pattern).
    - Shrink `MAX_NEAR_LINKS` (`25 → 12`), tighten `bore_origins` (`+2`, `NEAR = 80`), `bore_places` (`+1`, `PLACES = 20`, `SETTLED = 45`) and reserves (`+0`, `≤ 6`). Keep `TRIED = 1000`, `MAX_BORES = 4`, `STATIONS = 60`, `HELD = 473`, and `PLOT_MARGIN = 4`.
    - Separate `Counts::plots` (plot-country reads, `≤ 256`) from `Counts::lone_facet_lands` (`≤ 18 432` here) in `Counts`/`Case::rows`, and update `CASES[..3]` link/reserve/stage-cull rows for the new counters (pinned world hashes MUST stay identical!).
