@@ -37,8 +37,8 @@ pub(super) struct Stepped<'a> {
     pub(super) place: MorkPosition,
     /// Whether that target is a player it holds a sight of.
     pub(super) in_sight: bool,
-    /// Whether it took the target up on this tick.
-    pub(super) new_target: bool,
+    /// Whether the sample starts anew on this tick (a new target or the start of a door step).
+    pub(super) reset_sample: bool,
     /// Whether a block in its body held it where it was.
     pub(super) held: bool,
 }
@@ -46,10 +46,10 @@ pub(super) struct Stepped<'a> {
 impl Sim {
     /// The state of the hunter `handle` after its step, its sample kept up with it: it has one only while it is
     /// trying to get on, so that it is stuck no sooner than `stuck_s` after it set off. The sample also starts anew
-    /// with a new target, and on a change of tier (`walk_reduced_mobs`).
+    /// with a new target, when a step to a door begins, and on a change of tier (`walk_reduced_mobs`).
     pub(super) fn hunter_state(&mut self, handle: ActorHandle, stepped: &Stepped<'_>, tick_hz: u32) -> MobState {
         let sample = self.mobs.sample_mut(handle);
-        if stepped.new_target {
+        if stepped.reset_sample {
             *sample = Sample::NONE;
         }
         let stood = sample.stood_for(&stepped.after.position, self.ran, stepped.hunt.stuck_m);

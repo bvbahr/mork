@@ -16,11 +16,11 @@
 //! scaling to unit length, so excess forward push along a wall cannot crush the sideways step that clears it. The
 //! push is soft: actors still pass through one another and players are not pushed.
 //!
-//! At a passage one lane wide the push is left out (`moved`): a pursuer bound for such a passage and pushed by the
-//! pack goes by its wish alone where it has a route there, and else by what `door` gives at it, for two pursuers
-//! pressing into one lane would otherwise hold each other at its mouth; its push is still read, and counted as
-//! spared. Nothing here allocates after `SpacingTable::of` (D-PSG42SGCEEZ762OS) and every order is fixed by actor id
-//! and cell (D-276Z5EFVMZJ73CIW).
+//! At a passage one lane wide (`moved`), a pursuer bound for such a passage goes unpushed by what `bound` gives — its
+//! wish where it has a route there, and else what `door` gives — so that two pursuers pressing into one lane do not
+//! hold each other at its mouth and a lone hunter stopped beside a door still steps into it; its push is still read,
+//! and counted as spared where the pack pushed it. Nothing here allocates after `SpacingTable::of`
+//! (D-PSG42SGCEEZ762OS) and every order is fixed by actor id and cell (D-276Z5EFVMZJ73CIW).
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntTable, MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, SpacingContent};
@@ -31,7 +31,7 @@ use crate::stats::SpacingStats;
 
 mod door;
 
-pub(crate) use door::to_a_door;
+pub(crate) use door::{DoorStep, to_a_door};
 
 /// How far past its minimum a push is felt, in minimums. A push falls linearly from a whole at no distance to
 /// nothing at this reach, so at the minimum it is a third strong (`1 - 1 / PUSH_REACH`), and a pair whose wishes
@@ -129,8 +129,9 @@ impl SpacingTable {
     }
 
     /// `wish`, the move mob `id` of `kind` in `state` wants, with the push of the pack's others joined to it; or,
-    /// where the pack pushes it and it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, so
-    /// that the pack queues at the door by place and goes through it in file. `bound` is asked only of one pushed.
+    /// where it is `bound` for a passage one lane wide, the move `bound` gives, unpushed, so that a pack queues at the
+    /// door by place and goes through in file and one alone beside a door still steps into it. Only a push that was
+    /// left out is counted as spared.
     pub(crate) fn separated(
         &mut self,
         kind: u8,
@@ -143,9 +144,8 @@ impl SpacingTable {
             return wish;
         };
         let push = self.crowd.push(id, &state.position, &spacing);
-        let door = (push.raw != [0.0, 0.0]).then(bound).flatten();
         let velocity = self.crowd.carried(id, spacing.walk_speed, [state.velocity[0], state.velocity[2]]);
-        let (input, spared) = moved(wish, velocity, push, &spacing, door);
+        let (input, spared) = moved(wish, velocity, push, &spacing, bound());
         self.crowd.remember(id, input);
         if spared {
             self.spared += 1;
@@ -460,9 +460,9 @@ pub(crate) fn joined(wish: MoveInput, velocity: [f32; 2], push: Push, spacing: &
     MoveInput { forward: axis(ahead), strafe: axis(aside), ..wish }
 }
 
-/// What a pursuer moves by, and whether its push was left out: a pursuer bound for a passage one lane wide, pushed
-/// by the pack, moves by what it is `bound` with alone (D-RKBGQLEFAYO4LGIZ); any other has the push joined to its
-/// wish.
+/// What a pursuer moves by, and whether a push was left out: a pursuer `bound` for a passage one lane wide moves by
+/// what it is bound with, unpushed (D-RKBGQLEFAYO4LGIZ), so that a pack does not jam the mouth and one alone beside a
+/// door still steps into it; any other has the push joined to its wish. Only a non-zero push counts as spared.
 pub(crate) fn moved(
     wish: MoveInput,
     velocity: [f32; 2],
@@ -471,8 +471,8 @@ pub(crate) fn moved(
     bound: Option<MoveInput>,
 ) -> (MoveInput, bool) {
     match bound {
-        Some(by) if push.raw != [0.0, 0.0] => (by, true),
-        _ => (joined(wish, velocity, push, spacing), false),
+        Some(by) => (by, push.raw != [0.0, 0.0]),
+        None => (joined(wish, velocity, push, spacing), false),
     }
 }
 
