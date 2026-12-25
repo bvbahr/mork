@@ -39,22 +39,24 @@ Out:
 
 
 ## Next
-**Step 4c is next: first what the check of 4b left open, then the cap (PLAN.md, section 4).** Step 4b with its fixes ran on the reference machine at `9a7b2e7e3` and is within every limit (`/opt/coding/share/mork/facet-body/step4b-fixes-rob1.txt`): 256 hunters 0.843 of 1.3 ms, a player's step 39.0 of 50 µs, a replay of 12 at 375.9 of 500 µs, and the longest replay a client can ask for (512 inputs or 5,200 sweeps) 2.35 of 3 ms, on calm strewn ground. No step of the plan's stops was met: a step over 41 µs or a replay over 420 would have had to be explained first. Replays that go on past 512 inputs reach 3.83 ms, but no client can ask for one. The bench starts each long replay at its walk's first state, so the dearest stretch of 512 further along is not known. Step 4b closes criterion 2 for the player and all mobs under 28° (with hanging blocks A and B accepted as criterion 2's exception by the owner on 2026-12-25) and closes criterion 1 for edited-ground seams, stepped 2 m tunnels, low roofs over rims, and the calm overhang. Criterion 1 remains open for 4c's gully walk cap, step 5 (ladders, flight, mode questions), and step 6 (edit agreement).
+**Step 4d is next (PLAN.md, section 4), after the lead's review and reference-machine run of 4c and the owner's call on the 1 of 720 gully walks held by the cap.** Step 4c built the plain 384-sweep tick cap and closed what 4b's check left open (`25e07ceb9`, `e57c38b3a`, `4f1f61188`): all four patches and `pressed` match 4b's bench sweep counts to the last sweep, gully steps drop from `772` to `388` sweeps (`13` whole steps in a 5,200-sweep long replay), `0/19,200` patch walks part from uncapped, `3/9,600` dug walks part with `0` behind, and `117` facet tests pass at 300× on seeds 71 and 73 with debug assertions on. Both rules tried for the 1 held gully walk (seed 11, zombie_1, walk 30: `0.036 m` vs `28.066 m` in 30 s) missed their disproof marks and were removed; `held_gully_walk_gets_at_least_half_as_far_with_the_cap` stays `#[ignore]` awaiting the owner's call on whether it may stay. Criterion 1 remains open for that gully owner call, step 5 (ladders, flight, mode questions), and step 6 (edit agreement).
+
+Step 4b with its fixes ran on the reference machine at `9a7b2e7e3` and is within every limit (`/opt/coding/share/mork/facet-body/step4b-fixes-rob1.txt`): 256 hunters 0.843 of 1.3 ms, a player's step 39.0 of 50 µs, a replay of 12 at 375.9 of 500 µs, and the longest replay a client can ask for (512 inputs or 5,200 sweeps) 2.35 of 3 ms, on calm strewn ground. Step 4b closes criterion 2 for the player and all mobs under 28° (with hanging blocks A and B accepted as criterion 2's exception by the owner on 2026-12-25) and closes criterion 1 for edited-ground seams, stepped 2 m tunnels, low roofs over rims, and the calm overhang.
 
 **Settled (owner, sheet `hanging-blocks`, 2026-12-25): a block that hangs in the air, with nothing under it, counts as two and is not walked up.** That matches `cube_level` in `cells.rs` as built, so no code changed; hanging blocks A and B are criterion 2's accepted exception and no longer open (DESIGN.md, section 3). At 30 Hz a jump reaches 1.20 m (player), 0.65 m (bogling, zombie_1), and 0.27 m (gorehorn), so from where the walk stopped, a jump gets every mob onto A from its high side (0.08–0.32 m), only the player onto A from its low side (0.66–0.73 m), and no kind onto B (1.27 m). On the rough field itself (`U-DTHOFXEEUHXOL5IO-step4c-block-a-jumps.txt`), from A's high side a player who holds forward vaults clean over A at +0.800 m above its top and lands past it (`[-64.04, 9.78, 218.2]`), and releasing forward over A lands and stands on A (`aimed_on=true`).
 
 **Open, for slice/faceted-ground:**
 - a crowd in a gully: 256 hunters there still take some 44 ms a tick with the cap (DESIGN.md, section 8);
-- in such a gully a replay's 5,200 sweeps hold 8 to 9 whole steps without step 4c's tick cap (12 steps in the trial with 4c's 384-sweep cap), so past roughly 250 ms there the client shows the server's word;
+- in such a gully a replay's 5,200 sweeps hold 13 whole steps with step 4c's 384-sweep cap (8 to 9 without it, 12–13 in tests): beyond that the client shows the server's word;
 - whether content's longest lead and the limit on stale input stay as they are, now that a replay is bounded by its work.
 
-The six seeds 37, 41, 43, 53, 59 and 61 stay unrun until step 4's code is done; nobody has run them.
+The six seeds 37, 41, 43, 53, 59 and 61 stay unrun until step 4d; nobody has run them.
 
 **For the owner to feel, too:** a walk against steep pieces parts from today's by millimetres to centimetres a tick (step 3b). Now and then, pressed at an angle against ground too steep to climb, it stands still where one would expect to slide along: 33 walks of 38,400 in pairs with today's step, 58 with the new one, until one turns. Nobody has felt it, as nothing can be played yet.
 
 **For the owner to feel once the ground can be walked:** a body that lands faster than it walks brakes at once, where today it takes some ticks. A flier whose flight is revoked is the case in play.
 
-**A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. The step up does not change that, as nothing there is marked and a step needs room for the head too. The cap holds one more there: of 720 walks in the gully one creeps between the two sides where the walk without the cap goes on. That one is a case of its own in 4c (PLAN.md). To weigh against criterion 1.
+**A body can be held fast between a floor and a roof.** In the bench's gully, with 1.5 mm to spare, a body let fall 0.01 mm comes to rest 1.5 mm off the crease and against the roof, and walking moves it neither way: a climb has no room to begin. The step up does not change that, as nothing there is marked and a step needs room for the head too. The cap holds one more there: of 720 walks in the gully one (seed 11, zombie_1, walk 30, yaw 13124 from `[5.1215, 5.62151, 2.0]`) moves `0.036 m` in 30 s against `28.066 m` without the cap. Both rules tried in 4c missed their disproof bars and were removed; awaiting the owner's call on whether this 1 of 720 may stay (to weigh against criterion 1).
 
 **The worst sweep is 0.283 µs, over the bound of 0.19 and clear of the stop at 0.38** (PLAN.md, step 1). A hunter's turn of 15 pieces, as far mobs now walk, is far more sweeps than the count that decision rests on; step 3 weighs it.
 
@@ -262,6 +264,50 @@ On gpc21, `check`, `analysis` and `test` pass (the suite's time not judged there
 - *All facet tests at 300 times, seeds 71 and 73, assertions on:* `113 passed; 0 failed; 1 ignored` on both seeds (`131.58 s` and `131.95 s`; `U-DTHOFXEEUHXOL5IO-step4b-fixes-300x-{71,73}.txt`; grew from 110 after adding the vertical-seam, validated 1 m body, and `REPLAY_RING`-bounded replay tests).
 - *Walks in pairs on the twelve already-used seeds* (`1, 7, 11, 23, 31, 47, 2, 3, 5, 13, 17, 19`, 38,400 walks, assertions on; `37, 41, 43, 53, 59, 61` unrun; `U-DTHOFXEEUHXOL5IO-step4b-fixes-pairs.txt`): today's step beside 4b: way `340,194 / 371,281 m` (+31,087 m; untouched rows identical to 4a; strewn rows +18.0 to +25.5 %); half a metre or more further 7,472, behind 504; held up `[14,941, 12,159]`, only in step's 317; for good where the other gets on `[3,489, 94]` (player `[1,878, 75]`, zombie_1 `[1,611, 19]`), before a cube or cut alone `[2,810, 0]`, before neither `[23, 1]` (the step's 1 is seed 7 `rough strewn zombie_1`, the mid-air jump case PLAN.md 4d already notes); shut in `[396, 315]`, in doubt `[185, 0]` (today's 185 are 1-deep holes 4b walks out of), held fast `[0, 0]`.
 - *Added test-seconds:* 0.19 s across the 21 newly added tests in serial `cargo test -- --test-threads=1` (0.15 s across 20 core tests + 0.04 s for 1 server test; 0.36 s on an earlier loaded run; within the ~0.7 test-seconds budget).
+
+**Step 4c as built** (`25e07ceb9`, `e57c38b3a`, `4f1f61188`, `movement/facets/{mod,reach_tests,step,step_tests,cap_tests}.rs`, `server/tests/world.rs`; `core/src/movement.rs` untouched).
+
+- *Part 1 (4b fixes-check follow-up, `25e07ceb9`):*
+  - Kept patch table (`both_patches_step_single_blocks_and_never_step_onto_two`) accounts for every dropped start by named kind and verifies steepness directly from the field rather than the step's own refusal:
+    - `rough` (256 dropped): single `started_above=50, stood_on=206, held_known=0, held_steep=0`; two `started_above=9, stood_on=0, held_wall=247, held_steep=0`.
+    - `calm` (224 dropped): single `started_above=21, stood_on=203, held_known=0, held_steep=0`; two `started_above=0, stood_on=0, held_wall=224, held_steep=0`.
+  - Both required faults seen red: stopping 0.3 m short before the block (`unexplained single-block miss ... gap=0.300m`) and `bears` answering false for a level block (`unexplained single-block miss ... gap=0.000m`).
+  - Real-field Block A high-side jump (`U-DTHOFXEEUHXOL5IO-step4c-block-a-jumps.txt`): holding forward vaults +0.800 m over top and lands past; releasing forward over A lands and stands on A (`aimed_on=true`).
+  - Tightened DESIGN.md and STATE.md wording (1-jump vs repeated jumps, 512 bound vs ~30 expected, OLS fit vs gathering guess).
+- *Section 12's 5 rows for 4c (`cap_tests.rs`, literal `CAP = 384`):* every named fault first seen red alone:
+  - Row 1 (`a_capped_tick_keeps_speed_and_parts_and_ends_clear_and_settled`): grounded gully tick hits `>= 384` and `<= 800`, keeps parts and `velocity[0] == 9.0`, `ended == 0`, clear & grounded, `jump_clears == false`, `jump == 0`; falling 89.96° slot hits cap, clear, lower, ungrounded, `<= 800`. Faults red: way left taken for stopped (`capped tick asked for a jump (left: 2, right: 0)`); speed dropped on cap (`left: 0.0, right: 9.0`).
+  - Row 2 (`a_capped_walk_up_the_gully_exits_through_a_side_opening`): all 5 headings (`14_000..=6_000`, 13°–57° off gully line) exit past `z > 5.0` with capped ticks `<= 800`, 0 overlaps/rises/outside. Fault red (count kept across ticks): `yaw 14000: never exited through side opening`.
+  - Row 3 (`capped_and_uncapped_patch_walks_agree_every_tick_and_stay_below_cap`): pinned `calm strewn` player (`seed=23, walk=344, yaw=46757`, 360 sweeps / 19 looks at tick 15) plus `2 * scale()` random walks across all 4 patch grounds × player and `zombie_1` match bit-for-bit, all `< 384`. Faults red: `cells::CAP = 256` (`260 != 360` at tick 15); uncounted look (`117 != 123` at tick 14).
+  - Row 4 (`held_gully_walk_gets_at_least_half_as_far_with_the_cap`): `#[ignore]` pending owner call; verified red on plain 384 (`0.036 m` in 30 s vs `28.066 m` without cap).
+  - Row 5 (`step_counter_matches_watch_over_every_walk`): exact match across `step`, `jump_clears`, `step_jumping`, and `replay` on rough untouched, calm strewn, and capped gully (`looks > 0`). Fault red (uncounted look): `left: 37, right: 38`.
+  - Overshoot ceiling: `<= 800` sweeps (`+416` past 384: `<= 383` before crossing + `<= 72` in-flight + `<= 345` settling at any tick rate; `<= 659` / `+275` at 30 Hz), asserted on every tick; max observed `469` (`+85`).
+- *Held gully walk (seed 11, zombie_1, walk 30, yaw 13124; real start `[5.1215, 5.62151, 2.0]`):* plain 384 cap moves `0.036 m` in 30 s (`0.032 m` in 4 s) vs `28.066 m` (`3.707 m` in 4 s) without the cap. Two rules tried and removed after missing their disproof bars:
+  - Idea 1 (drop reversed round-1 axis past `CAP / 2`): `0.041 m` in 30 s (`0.033 m` in 4 s); parted `1/19,200` patch walks under cap (`calm strewn` player seed 11 walk 20 tick 80, 243 vs 260 sweeps) and `33/9,600` dug walks (`29` under cap, 0 behind); gully `718/720` parted, `1` behind.
+  - Narrowed corner rule (`grows[0]*wall[0] + grows[2]*wall[2] <= 0` in `round == 1`, `U-DTHOFXEEUHXOL5IO-step4c-option-a-narrowed.txt`): (1) FAIL walk 30 `5.127 m` in 30 s (`< 14.033 m`; uncapped+rule `28.066 m`); (2) PASS patches capped vs uncapped `0/19,200` parted; (3) PASS uncapped rule vs baseline patches `0` spoke ticks / `0` parted / `0` behind, dug `407` spoke ticks (`392` rough, `15` calm) / `14` parted (`12` rough, `2` calm) / `0` behind; (4) FAIL gully `3/720` behind (`> 1`: seed 1 walk 1 `0.164 vs 1.159 m` held; seed 11 walk 30 `0.684 vs 3.707 m`; seed 23 walk 38 `1.199 vs 1.833 m`); (5) PASS 0 brief stops (max `469`). Pinched tick-120 start `[5.155649, 5.6571417, 1.9985075]`, `vel=[2.855, 0, 0.922]` (30 s, not held): cap+rule `0.004 m`, uncap+rule `0.793 m`, uncap+base `0.008 m`.
+- *Capped vs uncapped walks by hand* (`MORK_CAPPED_SEEDS=1,7,11,23,31,47`, `--release`, `U-DTHOFXEEUHXOL5IO-step4c-compared.txt`, 0 overlaps/rises/outside/mismatches/overshoots):
+
+| ground | walks | ticks | ticks ≥ 384 | max uncap / cap | parted | behind | held |
+|---|---|---|---|---|---|---|---|
+| rough | 4,800 | 495,566 | 0 | 204 / 204 | 0 | 0 | 0 |
+| rough strewn | 4,800 | 523,289 | 0 | 359 / 359 | 0 | 0 | 0 |
+| calm | 4,800 | 503,446 | 0 | 189 / 189 | 0 | 0 | 0 |
+| calm strewn | 4,800 | 524,648 | 0 | 362 / 362 | 0 | 0 | 0 |
+| rough dug | 4,800 | 541,591 | 10 | 592 / 424 | 3 | 0 | 0 |
+| calm dug | 4,800 | 540,025 | 11 | 535 / 423 | 0 | 0 | 0 |
+| gully | 720 | 86,400 | 85,332 | 6,094 / 469 | 718 | 1 | 1 |
+
+  - Combined: patches `0/19,200` parted (`0` behind); dug `3/9,600` parted (`0` behind, `0` held); gully `718/720` parted (`1` behind: seed 11 zombie_1 walk 30).
+- *All facet tests at 300 times, seeds 71 and 73, debug assertions on* (`U-DTHOFXEEUHXOL5IO-step4c-300x-{71,73}.txt`): **`117 passed; 0 failed; 3 ignored`** on both (`232.01 s` and `183.62 s`; 3 ignored = `pairs`, `capped_walks_compared`, `held_gully_walk_gets_at_least_half_as_far_with_the_cap`).
+- *Sweeps at p99 by `facet_step::bench`* (`MORK_FACET_PASSES=64`, `--release`, `U-DTHOFXEEUHXOL5IO-step4c-bench.txt`), 4b / 4c:
+
+| 4b / 4c | rough | rough strewn | calm | calm strewn | gully | pressed |
+|---|---|---|---|---|---|---|
+| a player's step | 76 / **76** | 86 / **86** | 75 / **75** | 78 / **78** | 772 / **388** | 4 / **4** |
+| a replay of 12 | 861 / **861** | 963 / **963** | 808 / **808** | 835 / **835** | 5,200 / **4,656** | 48 / **48** |
+| a hunter's turn | 45 / **45** | 52 / **52** | 45 / **45** | 44 / **44** | 772 / **388** | 10 / **10** |
+
+  - All four patches and `pressed` match 4b to the last sweep. In the gully, mean/p99/most are `386.5/388/388` (step and hunter) and `4,638.0/4,656/4,656` (replay of 12); long replays fit `13/13/13` whole steps (min/p50/max, up from `8/8/9` in 4b; all 64 ended by sweeps in both unbounded and ring-bounded passes). Reference-machine run is the lead's after review.
+- *Added test-seconds:* `0.15 s` across the 4 active tests in `cap_tests::` (`--test-threads=1`, debug; within the `~0.5` test-seconds budget).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
