@@ -545,13 +545,13 @@ fn steep_at_block_landing(
     within_sides(cells, store, habitus, &landing, [[2; 3]; 2]).iter().any(|&g| !LIMIT.holds(g))
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 struct SingleBlockCounts {
     /// Starts `drop_onto` placed onto the ground.
     dropped: u32,
-    /// Not getting there: dropped onto uphill ground already at or above the block's top.
-    started_above: u32,
-    /// Walked onto and stood on the single block.
+    /// Started at or above the block's top and never came down below it before reaching it.
+    stayed_above: u32,
+    /// Approached from below (including starts from above that descended below the top) and stood on the block.
     stood_on: u32,
     /// Held at a known hanging-block exception (A or B, by patch, block, and side).
     held_known: u32,
@@ -562,24 +562,24 @@ struct SingleBlockCounts {
 impl SingleBlockCounts {
     fn add(&mut self, other: &Self) {
         self.dropped += other.dropped;
-        self.started_above += other.started_above;
+        self.stayed_above += other.stayed_above;
         self.stood_on += other.stood_on;
         self.held_known += other.held_known;
         self.held_steep += other.held_steep;
     }
 
     fn accounted(&self) -> u32 {
-        self.started_above + self.stood_on + self.held_known + self.held_steep
+        self.stayed_above + self.stood_on + self.held_known + self.held_steep
     }
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq)]
 struct TwoBlockCounts {
     /// Starts `drop_onto` placed onto the ground.
     dropped: u32,
-    /// Not getting there: dropped onto uphill ground already at or above the stack's top.
-    started_above: u32,
-    /// Stood on the two-block stack (must stay 0).
+    /// Started at or above the stack's top and never came down below it before reaching it.
+    stayed_above: u32,
+    /// Approached from below and stood on the two-block stack (must stay 0).
     stood_on: u32,
     /// Reached the two-block wall (`gap == 0` and aligned) and stayed held by it.
     held_wall: u32,
@@ -590,14 +590,14 @@ struct TwoBlockCounts {
 impl TwoBlockCounts {
     fn add(&mut self, other: &Self) {
         self.dropped += other.dropped;
-        self.started_above += other.started_above;
+        self.stayed_above += other.stayed_above;
         self.stood_on += other.stood_on;
         self.held_wall += other.held_wall;
         self.held_steep += other.held_steep;
     }
 
     fn accounted(&self) -> u32 {
-        self.started_above + self.stood_on + self.held_wall + self.held_steep
+        self.stayed_above + self.stood_on + self.held_wall + self.held_steep
     }
 }
 
@@ -620,10 +620,9 @@ fn check_single_block_walk(
         return;
     };
     one.dropped += 1;
-    if state_box(&walk.habitus, &start).low[1] >= (block[1] + 1) * VOXEL {
-        one.started_above += 1;
-        return;
-    }
+    let top_y = (block[1] + 1) * VOXEL;
+    let started_above = state_box(&walk.habitus, &start).low[1] >= top_y;
+    let mut went_below = !started_above;
     let (dx, dz, yaw) = walk.side;
     let mut w = World::new(store, walk.habitus, 30);
     let (mut s, mut ok) = (start, false);
@@ -634,6 +633,13 @@ fn check_single_block_walk(
             ok = true;
             break;
         }
+        if state_box(&walk.habitus, &s).low[1] < top_y {
+            went_below = true;
+        }
+    }
+    if !went_below {
+        one.stayed_above += 1;
+        return;
     }
     if ok {
         one.stood_on += 1;
@@ -650,8 +656,8 @@ fn check_single_block_walk(
         one.held_steep += 1;
     } else {
         panic!(
-            "unexplained single-block miss on {} at {block:?} side ({dx},{dz}) for {}: \
-             gap={:.3}m aligned={aligned} feet={:?}",
+            "unexplained single-block miss on {} at {block:?} side ({dx},{dz}) for {} \
+             (started_above={started_above}): gap={:.3}m aligned={aligned} feet={:?}",
             walk.patch.name,
             walk.name,
             gap as f32 / METRE as f32,
@@ -671,10 +677,9 @@ fn check_two_block_walk(
         return;
     };
     two.dropped += 1;
-    if state_box(&walk.habitus, &start).low[1] >= (top[1] + 1) * VOXEL {
-        two.started_above += 1;
-        return;
-    }
+    let top_y = (top[1] + 1) * VOXEL;
+    let started_above = state_box(&walk.habitus, &start).low[1] >= top_y;
+    let mut went_below = !started_above;
     let (dx, dz, yaw) = walk.side;
     let mut w = World::new(store, walk.habitus, 30);
     let (mut s, mut climbed) = (start, false);
@@ -685,6 +690,13 @@ fn check_two_block_walk(
             climbed = true;
             break;
         }
+        if state_box(&walk.habitus, &s).low[1] < top_y {
+            went_below = true;
+        }
+    }
+    if !went_below {
+        two.stayed_above += 1;
+        return;
     }
     if climbed {
         two.stood_on += 1;
@@ -698,8 +710,8 @@ fn check_two_block_walk(
         two.held_steep += 1;
     } else {
         panic!(
-            "unexplained two-block stop on {} at {top:?} side ({dx},{dz}) for {}: \
-             gap={:.3}m aligned={aligned} feet={:?}",
+            "unexplained two-block stop on {} at {top:?} side ({dx},{dz}) for {} \
+             (started_above={started_above}): gap={:.3}m aligned={aligned} feet={:?}",
             walk.patch.name,
             walk.name,
             gap as f32 / METRE as f32,
@@ -708,7 +720,7 @@ fn check_two_block_walk(
     }
 }
 
-fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (SingleBlockCounts, TwoBlockCounts) {
+fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> ([SingleBlockCounts; 4], [TwoBlockCounts; 4]) {
     let block = [col[0], col[1] + 1, col[2]];
     let top = [col[0], col[1] + 2, col[2]];
     let mut one_store = patch.store(false);
@@ -722,9 +734,9 @@ fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (SingleBlockCounts
     assert_eq!(own_level(&two_store, top), 2, "{}: column {col:?} two-block stack not level 2", patch.name);
 
     let mut probe_cells = Cells::new(LIMIT);
-    let mut one = SingleBlockCounts::default();
-    let mut two = TwoBlockCounts::default();
-    for name in KINDS {
+    let mut one = [SingleBlockCounts::default(); 4];
+    let mut two = [TwoBlockCounts::default(); 4];
+    for (k, name) in KINDS.iter().enumerate() {
         let habitus = kind(name);
         for side @ (dx, dz, _) in FOUR_SIDES {
             let start_m = [
@@ -733,8 +745,8 @@ fn check_patch_column_blocks(patch: &Patch, col: [i32; 3]) -> (SingleBlockCounts
                 (col[2] as f32 + 0.5 - dz as f32 * 2.2) * VOXEL_METRES,
             ];
             let walk = BlockWalk { patch, habitus, name, side, start_m };
-            check_single_block_walk(&walk, &one_store, &mut probe_cells, block, &mut one);
-            check_two_block_walk(&walk, &two_store, &mut probe_cells, top, &mut two);
+            check_single_block_walk(&walk, &one_store, &mut probe_cells, block, &mut one[k]);
+            check_two_block_walk(&walk, &two_store, &mut probe_cells, top, &mut two[k]);
         }
     }
     (one, two)
@@ -769,23 +781,57 @@ fn both_patches_step_single_blocks_and_never_step_onto_two() {
     assert!(!stands_on(&coplanar, &habitus, &end, [4, 1, 4]), "stepped onto coplanar level-2 cube");
     assert!(spy.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))), "refused 0 -> 2: {:?}", spy.refused);
 
-    // Patch tables on ROUGH and CALM: single blocks and stacked twos across gentle columns (< 28 deg), all four kinds.
-    for patch in [&ROUGH, &CALM] {
+    // Patch tables on ROUGH and CALM: single blocks and stacked twos across gentle columns (< 24 deg), all four kinds.
+    // The patches and column scan are fixed, so every kind's outcome counts are pinned exactly.
+    let expected = [
+        (
+            &ROUGH,
+            [
+                SingleBlockCounts { dropped: 64, stayed_above: 7, stood_on: 57, held_known: 0, held_steep: 0 },
+                SingleBlockCounts { dropped: 64, stayed_above: 11, stood_on: 53, held_known: 0, held_steep: 0 },
+                SingleBlockCounts { dropped: 64, stayed_above: 7, stood_on: 57, held_known: 0, held_steep: 0 },
+                SingleBlockCounts { dropped: 64, stayed_above: 7, stood_on: 57, held_known: 0, held_steep: 0 },
+            ],
+            [
+                TwoBlockCounts { dropped: 64, stayed_above: 0, stood_on: 0, held_wall: 64, held_steep: 0 },
+                TwoBlockCounts { dropped: 64, stayed_above: 1, stood_on: 0, held_wall: 63, held_steep: 0 },
+                TwoBlockCounts { dropped: 64, stayed_above: 1, stood_on: 0, held_wall: 63, held_steep: 0 },
+                TwoBlockCounts { dropped: 64, stayed_above: 1, stood_on: 0, held_wall: 63, held_steep: 0 },
+            ],
+        ),
+        (
+            &CALM,
+            [
+                SingleBlockCounts { dropped: 56, stayed_above: 2, stood_on: 54, held_known: 0, held_steep: 0 },
+                SingleBlockCounts { dropped: 56, stayed_above: 5, stood_on: 51, held_known: 0, held_steep: 0 },
+                SingleBlockCounts { dropped: 56, stayed_above: 2, stood_on: 54, held_known: 0, held_steep: 0 },
+                SingleBlockCounts { dropped: 56, stayed_above: 2, stood_on: 54, held_known: 0, held_steep: 0 },
+            ],
+            [
+                TwoBlockCounts { dropped: 56, stayed_above: 0, stood_on: 0, held_wall: 56, held_steep: 0 },
+                TwoBlockCounts { dropped: 56, stayed_above: 0, stood_on: 0, held_wall: 56, held_steep: 0 },
+                TwoBlockCounts { dropped: 56, stayed_above: 0, stood_on: 0, held_wall: 56, held_steep: 0 },
+                TwoBlockCounts { dropped: 56, stayed_above: 0, stood_on: 0, held_wall: 56, held_steep: 0 },
+            ],
+        ),
+    ];
+    for (patch, expected_one, expected_two) in expected {
         let columns = gentle_patch_columns(patch);
-        let attempts = u32::try_from(columns.len() * KINDS.len() * FOUR_SIDES.len()).expect("a few starts");
-        let (mut one, mut two) = (SingleBlockCounts::default(), TwoBlockCounts::default());
+        let mut one = [SingleBlockCounts::default(); 4];
+        let mut two = [TwoBlockCounts::default(); 4];
         for col in columns {
             let (c1, c2) = check_patch_column_blocks(patch, col);
-            one.add(&c1);
-            two.add(&c2);
+            for k in 0..4 {
+                one[k].add(&c1[k]);
+                two[k].add(&c2[k]);
+            }
         }
-        assert_eq!(one.dropped, attempts, "{}: some single-block starts failed drop_onto", patch.name);
-        assert_eq!(two.dropped, attempts, "{}: some two-block starts failed drop_onto", patch.name);
-        assert_eq!(one.accounted(), one.dropped, "{}: single-block accounting mismatch: {one:?}", patch.name);
-        assert_eq!(two.accounted(), two.dropped, "{}: two-block accounting mismatch: {two:?}", patch.name);
-        assert!(one.stood_on >= 100, "{}: only {} single-block walks stood on the block", patch.name, one.stood_on);
-        assert!(two.held_wall >= 100, "{}: only {} two-block walks reached the wall", patch.name, two.held_wall);
-        assert_eq!(two.stood_on, 0, "{}: stood on {}/{} two-block stacks", patch.name, two.stood_on, two.dropped);
+        for k in 0..4 {
+            assert_eq!(one[k].accounted(), one[k].dropped);
+            assert_eq!(two[k].accounted(), two[k].dropped);
+            assert_eq!(one[k], expected_one[k], "{} {} single-block counts", patch.name, KINDS[k]);
+            assert_eq!(two[k], expected_two[k], "{} {} two-block counts", patch.name, KINDS[k]);
+        }
     }
 }
 
