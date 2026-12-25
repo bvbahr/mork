@@ -47,6 +47,16 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     );
     let walled = |wall_kinds| MorkWorldgen { wall_kinds, ..resolved }.validate_against_blocks(&blocks.table());
     assert_eq!(walled(0), Err(format!("wall_kinds 0 is outside 1..={MORK_MAX_WALLS}")));
+    assert!(!resolved.is_faceted());
+    let faceted_no_map = WorldgenContent { faceted: true, map: None, ..base.clone() };
+    assert_eq!(faceted_no_map.validate(), Err("faceted is set without map".to_owned()));
+    let faceted_with_map = WorldgenContent { faceted: true, ..base.clone() };
+    assert_eq!(faceted_with_map.validate(), Ok(()));
+    assert!(faceted_with_map.resolve(blocks).expect("resolves").is_faceted());
+    assert_eq!(
+        MorkWorldgen { faceted: 2, ..resolved }.validate_against_blocks(&blocks.table()),
+        Err("faceted 2 is outside 0..=1".to_owned())
+    );
 }
 
 /// A map that names everything a map can, for each rule to break one thing of.

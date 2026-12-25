@@ -15,6 +15,9 @@ impl Content for WorldgenContent {
         self.roles.walls.iter().try_for_each(|name| validate_entry_key("worldgen role walls' block", name))?;
         self.shape.validate().map_err(|why| format!("shape.{why}"))?;
         self.stepped.validate().map_err(|why| format!("stepped.{why}"))?;
+        if self.faceted && self.map.is_none() {
+            return Err("faceted is set without map".to_owned());
+        }
         self.map.as_ref().map_or(Ok(()), |map| map.validate().map_err(|why| format!("map {why}")))
     }
 }

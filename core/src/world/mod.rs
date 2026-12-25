@@ -21,6 +21,7 @@ pub mod codec;
 pub mod cone;
 pub mod coords;
 pub mod day;
+pub mod ground;
 pub mod hash;
 pub mod light;
 pub mod map;

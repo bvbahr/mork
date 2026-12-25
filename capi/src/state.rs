@@ -201,7 +201,7 @@ pub const MORK_RUN_QUADS: usize = 16;
 pub const MORK_PAGE_COUNT_BITS: u32 = 7;
 pub const MORK_FACES: u32 = 6;
 pub const MORK_PAGE_LADDERS: u32 = 0x8000_0000;
-pub const MORK_QUAD_WORDS: usize = 3;
+pub const MORK_QUAD_WORDS: usize = 4;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
 pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
@@ -1398,6 +1398,11 @@ impl CoreApi {
     /// The held content, borrowed until it is released; `None` while none is.
     pub fn content(&self) -> Option<&'static MorkContent> {
         self.actors.content()
+    }
+
+    /// The held content's resolved map, if the content defines one.
+    pub fn content_map(&self) -> Option<&Arc<mork_core::world::map::Map>> {
+        self.actors.map()
     }
 
     /// The actors, while the core runs.

@@ -1214,6 +1214,7 @@ pub(super) struct CallCapture {
     pub want: u8,
 }
 
+/// cbindgen:ignore
 #[cfg(any(test, feature = "test-hooks"))]
 impl CallCapture {
     pub const MOUTHS: u8 = 1 << 0;

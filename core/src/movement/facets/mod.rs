@@ -42,7 +42,7 @@ mod today;
 mod walk_tests;
 
 pub use cells::{Cells, Gathered, MOST_CELLS, REPLAY_SWEEPS, TooLarge};
-pub use chunk::{ChunkGround, Mark, NODES};
+pub use chunk::{CELLS, ChunkGround, Mark, NODES, NODES_A_SIDE};
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
 pub use step::{Purpose, Refused, Watch, jump_clears, overlaps, replay, rests_on, step, step_jumping};
 pub use sweep::{Face, Limit, Sweep};

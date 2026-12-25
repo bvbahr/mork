@@ -1284,7 +1284,7 @@ mod carried_picture {
 
     /// The vertex `id` of `quad`'s strip, drawn by the ladders' pipeline or the other.
     pub(super) fn vertex(quad: Quad, id: usize, ladders: bool) -> Vertex {
-        let [shape, look, light] = quad.0;
+        let [shape, look, light, _] = quad.0;
         let face = look >> 28 & 7;
         let axis = (face >> 1) as usize;
         let sloped = !ladders && look & 1 << 31 != 0;
@@ -1440,10 +1440,10 @@ mod carried_picture {
     fn every_rise_stays_a_slope() {
         // The voxel (3, 2, 1), its face +y.
         let (voxel, facing) = (0x123, 3 << FACE_SHIFT);
-        let face = Quad([voxel, facing, 0]);
-        let ladder = Quad([voxel, facing | LADDER_BIT, 0]);
+        let face = Quad([voxel, facing, 0, 0]);
+        let ladder = Quad([voxel, facing | LADDER_BIT, 0, 0]);
         let bits = (0..28).map(|bit| 1u32 << bit).chain([(1 << 28) - 1]);
-        let bits = bits.map(|rises| Quad([voxel, SLOPED | facing | rises, 0]));
+        let bits = bits.map(|rises| Quad([voxel, SLOPED | facing | rises, 0, 0]));
         // And every mix of a few real rises, along either diagonal.
         let real = (0..5usize.pow(4)).flat_map(|n| {
             let rises = std::array::from_fn(|k| [0, 4, 40, 63, 64][n / 5usize.pow(k as u32) % 5]);
@@ -2426,7 +2426,7 @@ fn a_quad_keeps_what_it_was_made_of() {
     for level in 0..=COARSE_LEVELS {
         let edge = 1 << level;
         let quad = Quad::new(Grid::coarse(level), [12, 4, 8], 5, 1500, corners);
-        assert_eq!(quad.0, [0x31dd_c84c, 0x5000_0000 | level as u32, 0x007a_01f3]);
+        assert_eq!(quad.0, [0x31dd_c84c, 0x5000_0000 | level as u32, 0x007a_01f3, 0]);
         let made = (quad.origin(), quad.face(), quad.size(), quad.block(), quad.level());
         assert_eq!(made, ([12, 4, 8 + edge], 5, (edge, edge), 1500, level));
         assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
@@ -2463,7 +2463,7 @@ fn a_quad_keeps_what_it_was_made_of() {
         }
     };
     for (quad, [shape, field], face, strip) in sloped {
-        assert_eq!(quad.0, [shape, field, 0x007a_01f3], "{quad:?}");
+        assert_eq!(quad.0, [shape, field, 0x007a_01f3, 0], "{quad:?}");
         assert_eq!((quad.face(), quad.size(), quad.block(), quad.level()), (face, (1, 1), 1500, 0), "{quad:?}");
         assert_eq!((0..4).map(|k| quad.corner(k)).collect::<Vec<_>>(), corners);
         for (vertex, k) in read(quad, false).into_iter().zip(strip) {
@@ -2491,7 +2491,7 @@ fn a_quad_keeps_what_it_was_made_of() {
             let facing = Facing::of_shape(shape).expect("a ladder's shape");
             for (joined, joined_bits) in [([false, false], 0), ([true, false], 0x10), ([false, true], 0x20)] {
                 let ladder = plain.of_ladder(facing, joined);
-                assert_eq!(ladder.0, [plain.0[0], plain.0[1] | bits | joined_bits, plain.0[2]]);
+                assert_eq!(ladder.0, [plain.0[0], plain.0[1] | bits | joined_bits, plain.0[2], 0]);
                 assert_eq!(ladder.rungs_along(), Some(along));
                 let made = (ladder.origin(), ladder.face(), ladder.size(), ladder.block(), ladder.level());
                 assert_eq!(made, (origin, face, (1, 1), 300, 0));

@@ -31,6 +31,7 @@ pub use builds::{
     BuildReportLine, Builds, Cause, DENIED_REASONS, Entry, Judgement, MorkBuildCounts, MorkBuildRollup, State,
 };
 use view::Overlaid;
+pub use view::{MAX_PATCHED_GROUND_CHUNKS, PatchedGrounds};
 
 #[cfg(test)]
 mod build_tests;
@@ -204,6 +205,10 @@ pub trait Terrain: Solids + Ladders {
     fn has_shown_slot(&self, _chunk: ChunkPos) -> bool {
         true
     }
+    /// The resident faceted ground for `chunk`, or `None` when not held or on non-faceted worlds.
+    fn chunk_ground(&self, _chunk: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        None
+    }
 }
 
 /// One of the actors the player builds among, as the server last told of it.
@@ -298,6 +303,10 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
 
     fn has_shown_slot(&self, chunk: ChunkPos) -> bool {
         self.replica.can_show_chunk(chunk)
+    }
+
+    fn chunk_ground(&self, chunk: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        self.replica.chunk_ground(chunk)
     }
 }
 

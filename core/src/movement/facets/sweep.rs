@@ -24,6 +24,13 @@ pub enum Face {
 pub struct Limit(u32);
 
 impl Limit {
+    /// Default walking slope limit (50 degrees: squared tangent `93_080` in 65536ths), shared by
+    /// server stepping and client prediction.
+    #[must_use]
+    pub const fn walk() -> Self {
+        Self(93_080)
+    }
+
     /// None above `i32::MAX`: from there on, its product with the steepest gradient's square can be more than an `i64`
     /// holds.
     #[must_use]

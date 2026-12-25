@@ -87,7 +87,7 @@ impl Shared {
         // Made shared now, so that the clone of each answer allocates nothing.
         let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
         Self {
-            options: *options,
+            options: options.clone(),
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
@@ -278,6 +278,7 @@ pub(crate) fn options_of(
         blocks: shared.table(),
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
+        map: shared.map().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
@@ -334,7 +335,7 @@ mod tests {
     #[test]
     fn room_for_stages_is_in_the_declared_bytes_and_the_block_follows_it() {
         let plain = options(|_| {});
-        let staged = ServerOptions { stage_ticks: 100, ..plain };
+        let staged = ServerOptions { stage_ticks: 100, ..plain.clone() };
         let payload = test_shared().payload().len();
         let (without, with) = (declared_by(&plain, payload), declared_by(&staged, payload));
         assert!(with > without, "the room is in the bytes");
@@ -429,7 +430,7 @@ mod tests {
         let more = 2;
         let mut items = test_shared().items().clone();
         items.kit_slots += more;
-        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain };
+        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain.clone() };
         let more = usize::from(more);
         let payload = test_shared().payload().len();
         let (plain_bytes, other_bytes) = (declared_by(&plain, payload), declared_by(&other, payload));

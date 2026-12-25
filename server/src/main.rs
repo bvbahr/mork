@@ -27,6 +27,7 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
@@ -126,6 +127,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         blocks: shared.table(),
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
+        map: shared.map().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
@@ -250,10 +252,11 @@ fn main() -> ExitCode {
             options.stage_ticks
         )
     );
+    let listen = options.listen;
     let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {
         Ok(server) => server,
         Err(error) => {
-            eprintln!("mork-server: cannot start on {}: {error}", options.listen);
+            eprintln!("mork-server: cannot start on {listen}: {error}");
             return ExitCode::FAILURE;
         }
     };

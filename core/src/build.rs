@@ -6,9 +6,10 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;
-use crate::movement::ActorState;
+use crate::movement::{ActorState, facets};
 use crate::world::block::{AIR, MorkBlockId, MorkBlockTable};
 use crate::world::coords::{VOXEL_METRES, VoxelPos};
+use crate::world::voxel::Voxel;
 
 const HALF_VOXEL: f32 = VOXEL_METRES / 2.0;
 
@@ -302,6 +303,81 @@ pub fn aim(
         before = Some(at);
         side = Some(std::array::from_fn(|along| if along == axis { -step[axis] } else { 0 }));
     }
+}
+
+/// The most voxels one faceted build may change: the primary target plus up to 6 owned slivers on
+/// a dig, or the placed block plus up to 2 unmarked filled voxels made whole on a place.
+pub const MAX_EDIT_VOXELS: usize = 7;
+
+/// The most distinct chunks one faceted build may touch: a voxel and its 6 face neighbours span at
+/// most 4 chunks (its own plus at most one along each axis).
+pub const MAX_EDIT_CHUNKS: usize = 4;
+
+/// One voxel mutation emitted by [`plan_faceted`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct VoxelEdit {
+    pub at: VoxelPos,
+    pub voxel: Voxel,
+}
+
+/// Deterministic multi-voxel plan produced by [`plan_faceted`]: the first `len` slots of `edits`
+/// hold `Some(VoxelEdit)` (at most [`MAX_EDIT_VOXELS`], spanning at most [`MAX_EDIT_CHUNKS`]
+/// chunks); the remaining slots are `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct EditPlan {
+    pub edits: [Option<VoxelEdit>; MAX_EDIT_VOXELS],
+    pub len: u8,
+}
+
+impl EditPlan {
+    /// Iterates the planned edits in order.
+    pub fn iter(&self) -> impl Iterator<Item = VoxelEdit> + '_ {
+        self.edits[..usize::from(self.len)].iter().flatten().copied()
+    }
+
+    /// Whether the plan contains no edits.
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+}
+
+/// What an actor of `habitus` whose feet are at `feet` aims at along `look` on faceted ground
+/// (`ground`, with voxel words read by `voxel` and block flags from `table`).
+///
+/// Returns `None` when nothing solid or faceted is hit within `habitus.reach`, or if the ray
+/// enters an unheld chunk before hitting anything. `Aim::before` is `None` when the ray starts
+/// inside ground/solid or where `before` overlaps the actor's box.
+///
+/// Commit 0 stub: leaves out facet ray intersection and returns `None`; Line C replaces it.
+pub fn aim_faceted(
+    _habitus: &MorkHabitus,
+    _table: &MorkBlockTable,
+    _feet: &MorkPosition,
+    _look: Look,
+    _ground: &impl facets::Ground,
+    _voxel: impl Fn(VoxelPos) -> Option<Voxel>,
+) -> Option<Aim> {
+    None
+}
+
+/// Judges and expands `actor`'s `build` on faceted ground into up to [`MAX_EDIT_VOXELS`] atomic
+/// voxel writes (clearing owned slivers on dig; making unmarked natural ground whole on place).
+///
+/// Both server and client call this pure function so both apply identical edits across chunk
+/// borders. `voxel` returns `None` for voxels whose chunk is not held; `actors` yields every actor
+/// (including `actor` itself) to test against placement overlap.
+///
+/// Commit 0 stub: leaves out faceted rules and returns `Err(Denied::Unseen)`; Line C replaces it.
+pub fn plan_faceted<'a>(
+    _habitus: &MorkHabitus,
+    _table: &MorkBlockTable,
+    _build: Build,
+    _actor: &ActorState,
+    _ground: &impl facets::Ground,
+    _voxel: impl Fn(VoxelPos) -> Option<Voxel>,
+    _actors: impl Iterator<Item = (&'a MorkHabitus, &'a ActorState)>,
+) -> Result<EditPlan, Denied> {
+    Err(Denied::Unseen)
 }
 
 #[cfg(test)]

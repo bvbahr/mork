@@ -21,6 +21,9 @@ pub struct WorldgenContent {
     /// A bench's ground (`MorkSteppedGround`); none when left out.
     #[serde(default)]
     pub stepped: MorkSteppedGround,
+    /// Whether this set uses map-driven faceted ground (requires `map`); off by default.
+    #[serde(default)]
+    pub faceted: bool,
     pub map: Option<MapContent>,
 }
 
@@ -49,11 +52,12 @@ impl RolesContent {
 
 impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { roles, shape, stepped, map } = self;
+        let Self { roles, shape, stepped, faceted, map } = self;
         let MorkSteppedGround { x, z, reach, floor, tile, flat_x, flat_z, flat_reach } = *stepped;
         for number in [x, z, reach, floor, tile, flat_x, flat_z, flat_reach] {
             into.u32(number.cast_unsigned());
         }
+        into.u32(u32::from(*faceted));
         into.u32(u32::from(map.is_some()));
         if let Some(map) = map {
             map.feed(into);

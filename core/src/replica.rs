@@ -1493,6 +1493,14 @@ impl Replica {
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
     }
 
+    /// The faceted ground for resident chunk `at`, or `None` when not held or on non-faceted
+    /// worlds.
+    ///
+    /// Commit 0 stub: always returns `None`; Line B owns per-slot `ChunkGround` storage.
+    pub fn chunk_ground(&self, _at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        None
+    }
+
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
     /// as the server judges by it: the newest edit heard of the voxel ahead of the chunk held, which
     /// has it only once a job builds it in. `None` where the client holds no chunk.

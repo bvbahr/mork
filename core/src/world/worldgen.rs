@@ -58,6 +58,9 @@ pub struct MorkWorldgen {
     pub shape: MorkShape,
     /// Ground laid over the seed's for a bench to stand its crowd on; none in play.
     pub stepped: MorkSteppedGround,
+    /// Non-zero (1) when this set uses map-driven faceted ground; 0 for the existing voxel ground.
+    /// Crosses the C API as `uint8_t`, 0 or 1.
+    pub faceted: u8,
 }
 
 /// Ground of one-voxel steps, in voxels: within `reach` of (`x`, `z`) on either axis, each square of `tile` voxels a
@@ -174,11 +177,20 @@ impl MorkShape {
 }
 
 impl MorkWorldgen {
+    /// Whether this set generates and plays on map-driven faceted ground.
+    pub const fn is_faceted(&self) -> bool {
+        self.faceted != 0
+    }
+
     /// Fails with the reason when generating cannot place what this names: a role that is no block
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped, faceted } =
+            *self;
+        if faceted > 1 {
+            return Err(format!("faceted {faceted} is outside 0..=1"));
+        }
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =

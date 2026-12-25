@@ -15,14 +15,74 @@ use std::cell::Cell;
 use super::builds::{Builds, Cause};
 use super::{Crowd, Other, Rules, Terrain};
 use crate::actors::position::MorkPosition;
-use crate::build::{self, Aim, Build, Denied, Look};
-use crate::content::MorkHabitus;
+use crate::build::{self, Aim, Build, Denied, Look, MAX_EDIT_CHUNKS};
+use crate::content::{MAX_PREDICTED_BUILDS, MorkHabitus};
+use crate::movement::facets::ChunkGround;
 use crate::movement::{ActorState, Ladders, Solids};
 use crate::protocol::told_position;
 use crate::replica::Collision;
-use crate::world::VoxelPos;
 use crate::world::block::{Facing, MorkBlockId};
 use crate::world::voxel::Voxel;
+use crate::world::{ChunkPos, VoxelPos};
+
+/// The most distinct chunks that active predicted builds may touch at once: up to
+/// [`MAX_EDIT_CHUNKS`] per build across [`MAX_PREDICTED_BUILDS`] entries.
+pub const MAX_PATCHED_GROUND_CHUNKS: usize = MAX_PREDICTED_BUILDS as usize * MAX_EDIT_CHUNKS;
+
+/// Owned copies of resident [`ChunkGround`]s touched by active predicted builds, patched with
+/// predicted marks before each replay so [`Overlaid`] can lend `&ChunkGround` out through
+/// `facets::Ground::chunk`.
+///
+/// Pre-allocated once when a world opens ([`Self::open`]) so replays never allocate; cleared
+/// between replays ([`Self::clear`]) and released on [`Self::close`]. Commit 0 puts the type here;
+/// Line C populates it from `Builds` before replay.
+#[derive(Clone, Debug, Default)]
+pub struct PatchedGrounds {
+    entries: Vec<(ChunkPos, ChunkGround)>,
+}
+
+impl PatchedGrounds {
+    /// An empty table with no allocation.
+    pub const fn new() -> Self {
+        Self { entries: Vec::new() }
+    }
+
+    /// Reserves room for up to `capacity` patched chunks (clamped to
+    /// [`MAX_PATCHED_GROUND_CHUNKS`]) when a world opens, clearing prior entries.
+    pub fn open(&mut self, capacity: usize) {
+        self.entries.clear();
+        self.entries.reserve(capacity.min(MAX_PATCHED_GROUND_CHUNKS));
+    }
+
+    /// Drops all patched entries and frees storage when a world ends.
+    pub fn close(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+    }
+
+    /// Clears patched entries for the next replay while keeping reserved storage.
+    pub fn clear(&mut self) {
+        self.entries.clear();
+    }
+
+    /// Returns the patched ground for `at`, if any predicted edit touched it.
+    pub fn get(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.entries.iter().find(|(pos, _)| *pos == at).map(|(_, ground)| ground)
+    }
+
+    /// Clones `base` into the table if `at` is not yet present and returns a mutable reference to
+    /// patch marks on, or `None` when reserved capacity is full (never reallocates during play).
+    pub fn entry_or_clone(&mut self, at: ChunkPos, base: &ChunkGround) -> Option<&mut ChunkGround> {
+        if let Some(idx) = self.entries.iter().position(|(pos, _)| *pos == at) {
+            return Some(&mut self.entries[idx].1);
+        }
+        if self.entries.len() == self.entries.capacity() {
+            return None;
+        }
+        self.entries.push((at, base.clone()));
+        self.entries.last_mut().map(|(_, ground)| ground)
+    }
+}
 
 /// The replica's world as `terrain` reads it, with the entries of `builds` that write laid over it.
 pub(super) struct Overlaid<'a, T> {

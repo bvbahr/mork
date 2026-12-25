@@ -10,6 +10,7 @@ use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
 use super::coords::{ChunkPos, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::ground::MapSquares;
 use super::light::NO_TOP;
 use super::table::PosTable;
 use super::voxel::{RampMode, Voxel};
@@ -136,6 +137,8 @@ struct Edited {
 pub struct ChunkStore {
     terrain_seed: u64,
     worldgen: MorkWorldgen,
+    /// Map squares for faceted worlds (`None` on non-faceted worlds, adding zero heap allocation).
+    squares: Option<MapSquares>,
     /// How many block ids the palette has: an edit to one past them is refused.
     kinds: u32,
     /// Where each edited chunk is in `chunks`.
@@ -149,9 +152,22 @@ impl ChunkStore {
     /// A store with room for `capacity` edited chunks, all allocated now, of the world `worldgen`
     /// makes from `terrain_seed` out of a palette of `kinds` ids.
     pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, kinds: u32, capacity: usize) -> Self {
+        Self::with_squares(terrain_seed, worldgen, kinds, capacity, None)
+    }
+
+    /// Like [`Self::new`], attaching `squares` so unedited reads on faceted worlds sample the map
+    /// rather than the old voxel generator.
+    pub fn with_squares(
+        terrain_seed: u64,
+        worldgen: MorkWorldgen,
+        kinds: u32,
+        capacity: usize,
+        squares: Option<MapSquares>,
+    ) -> Self {
         Self {
             terrain_seed,
             worldgen,
+            squares,
             kinds,
             index: PosTable::new(capacity),
             chunks: (0..capacity)
@@ -159,6 +175,11 @@ impl ChunkStore {
                 .collect(),
             used: 0,
         }
+    }
+
+    /// The map squares attached to this store, if any.
+    pub fn squares(&self) -> Option<&MapSquares> {
+        self.squares.as_ref()
     }
 
     /// The bytes a store of `capacity` edited chunks allocates.

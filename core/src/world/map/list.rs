@@ -3,11 +3,13 @@
 
 use std::cmp::Reverse;
 
-use super::lone::{LoneBuilding, MAX_LONE};
+use super::lone::{LoneBuilding, MAX_LONE, before_door};
 use super::road::LinkRoad;
 use super::route::Routing;
 use super::tunnel::Tunnels;
-use super::{Asked, COUNT_DEFAULT, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Square, Survey};
+use super::{
+    Asked, COUNT_DEFAULT, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Spot, Square, Survey,
+};
 
 /// The places round a square, its own among them.
 const PLACES: usize = 9;
@@ -58,6 +60,35 @@ pub struct List {
 /// The most a list takes (task/map-squares, step 1b: 12 links, 2 bores).
 const _: () = assert!(size_of::<List>() <= 7_352);
 
+/// A road near a column on the map: its kind index in `Map::roads` (0 is best), horizontal
+/// distance from its centerline in `Q`ths of a voxel, and road height at that point in `Q`ths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnRoad {
+    pub kind: usize,
+    pub away: i64,
+    pub height: i64,
+}
+
+/// This square's own place, in world voxels (`at`, `level_radius`) and `Q`ths of a voxel (`height`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceSpot {
+    pub at: Spot,
+    pub height: i64,
+    pub level_radius: i64,
+    pub crossroads: bool,
+}
+
+/// One lone building placed in this square, in world voxels (`at`, `before`), voxel dimensions
+/// (`sides`), voxel floor height (`floor`), and door side (`door`: 0 `-z`, 1 `+z`, 2 `-x`, 3 `+x`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoneSpot {
+    pub at: Spot,
+    pub sides: [i64; 2],
+    pub before: Spot,
+    pub floor: i64,
+    pub door: u8,
+}
+
 impl List {
     pub const fn new() -> Self {
         Self {
@@ -69,6 +100,85 @@ impl List {
             lone: [LoneBuilding::NONE; MAX_LONE],
             lone_count: 0,
         }
+    }
+
+    /// The nearest road whose centerline lies within `within` voxels of `(x, z)` (world voxels in
+    /// this square or on its border), preferring the better road kind (`kind`, 0 best) and breaking
+    /// ties by smaller `away`.
+    pub fn nearest_road(&self, x: i64, z: i64, within: i64) -> Option<OnRoad> {
+        let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
+        let limit = within * Q;
+        let mut best: Option<OnRoad> = None;
+        for road in &self.roads[..self.road_count] {
+            if !road.in_aabb(spot) {
+                continue;
+            }
+            let Some(near) = road.near(spot) else { continue };
+            if near.away > limit {
+                continue;
+            }
+            let cand = OnRoad { kind: usize::from(road.kind), away: near.away, height: near.height };
+            if best.is_none_or(|b| (cand.kind, cand.away) < (b.kind, b.away)) {
+                best = Some(cand);
+            }
+        }
+        best
+    }
+
+    /// The road whose tread covers `(x, z)` (world voxels in this square or on its border),
+    /// preferring the better road kind (`kind`, 0 best) at junctions and breaking ties by `away`.
+    /// Returns `None` where no road's `half_width` reaches `(x, z)`.
+    pub fn tread(&self, map: &Map, x: i64, z: i64) -> Option<OnRoad> {
+        let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
+        let mut best: Option<OnRoad> = None;
+        for road in &self.roads[..self.road_count] {
+            if !road.in_aabb(spot) {
+                continue;
+            }
+            let Some(near) = road.near(spot) else { continue };
+            let kind = usize::from(road.kind);
+            if near.away > map.roads[kind].half_width * Q {
+                continue;
+            }
+            let cand = OnRoad { kind, away: near.away, height: near.height };
+            if best.is_none_or(|b| (cand.kind, cand.away) < (b.kind, b.away)) {
+                best = Some(cand);
+            }
+        }
+        best
+    }
+
+    /// This square's own place, or `None` when the map has no places (so `place_count == 0`).
+    pub fn own_place(&self) -> Option<PlaceSpot> {
+        // `Builder::build_mode` fills `places` in `Rect::neighbours(square)` order (3×3, z outer,
+        // x inner), so index 4 is always `self.square` itself.
+        if self.place_count < PLACES {
+            return None;
+        }
+        let own = self.places[4];
+        let corner = self.square.map(|n| n * SQUARE);
+        Some(PlaceSpot {
+            at: [0, 1].map(|i| corner[i] + i64::from(own.at[i]).div_euclid(Q)),
+            height: i64::from(own.height),
+            level_radius: i64::from(own.level_radius),
+            crossroads: own.crossroads,
+        })
+    }
+
+    /// The lone buildings standing in this square, in plot order; empty when `map.lone` is `None`.
+    pub fn lone_buildings<'a>(&'a self, map: &'a Map) -> impl Iterator<Item = LoneSpot> + 'a {
+        let corner = self.square.map(|n| n * SQUARE);
+        let lone = map.lone.as_ref();
+        self.lone[..self.lone_count].iter().filter_map(move |b| {
+            let kinds = lone?;
+            let at = [corner[0] + i64::from(b.at[0]), corner[1] + i64::from(b.at[1])];
+            let mut sides = kinds.sides[usize::from(b.kind)];
+            if b.turned {
+                sides.reverse();
+            }
+            let before = before_door(at, sides, b.door);
+            Some(LoneSpot { at, sides, before, floor: i64::from(b.floor), door: b.door })
+        })
     }
 }
 

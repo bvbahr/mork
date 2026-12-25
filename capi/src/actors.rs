@@ -9,6 +9,7 @@
 #![allow(unsafe_code)]
 
 use std::path::Path;
+use std::sync::Arc;
 
 use mork_core::actors::arena::{Arena, Full};
 #[cfg(any(test, feature = "test-inputs"))]
@@ -36,6 +37,7 @@ use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
 use mork_core::world::light::ActorLight;
+use mork_core::world::map::Map;
 use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen};
 
 use crate::crowd::{Crowd, CrowdError};
@@ -234,7 +236,8 @@ impl ContentFiles {
             .as_deref()
             .map(|kinds| Rigs::load(arena, kinds, &self.lods).map(|rigs| rigs.with_far_pose(self.pose)))
             .transpose()?;
-        Ok(Held { content, day, lights, hunt, rigs, origin: self.origin, framing: self.framing })
+        let map = self.shared.map().map(Arc::new);
+        Ok(Held { content, day, lights, hunt, rigs, map, origin: self.origin, framing: self.framing })
     }
 }
 
@@ -303,6 +306,9 @@ struct Held<'a> {
     /// How each kind hunts, which the server's actors are drawn by.
     hunt: &'a HuntTable,
     rigs: Option<Rigs<'a>>,
+    /// The resolved map from shared content, kept outside the content arena so it drops cleanly
+    /// on `release_content` and is handed to `MapSquares` when a faceted session opens.
+    map: Option<Arc<Map>>,
     /// The cache entry it was loaded from, `install` or a server's: held content serves a join
     /// only when it is `install` or the announcing server's (DESIGN part 4, "Each server's content
     /// is kept apart").
@@ -431,6 +437,11 @@ impl Actors {
     /// The held content's record.
     pub fn content(&self) -> Option<&'static MorkContent> {
         self.content.as_ref().map(|held| held.content)
+    }
+
+    /// The held content's resolved map, if the content defines one.
+    pub fn map(&self) -> Option<&Arc<Map>> {
+        self.content.as_ref().and_then(|held| held.map.as_ref())
     }
 
     /// The held content's identity, and the cache entry it was loaded from.
