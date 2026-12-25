@@ -838,6 +838,137 @@ fn hanging_slab_and_block_on_steep_ground_count_voxels_not_cubes() {
     );
 }
 
+/// At a vertical chunk boundary, an unheld chunk below a cube or above a dug floor makes the floor level unknown and
+/// refuses the step up instead of manufacturing natural support or a shallower hole.
+#[test]
+fn unheld_chunk_at_vertical_seam_makes_level_unknown_and_refuses_step() {
+    struct Missing<'a> {
+        store: &'a Store,
+        hide_cy: i32,
+    }
+    impl Ground for Missing<'_> {
+        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+            (at.y != self.hide_cy).then(|| self.store.chunk(at)).flatten()
+        }
+    }
+
+    fn walk_on(
+        ground: &impl Ground,
+        habitus: MorkHabitus,
+        mut state: ActorState,
+        yaw: u16,
+        ticks: usize,
+    ) -> (ActorState, Spy) {
+        let mut cells = Cells::new(LIMIT);
+        let reach = Reach::of(&habitus, 30, LIMIT);
+        let mut all = Spy::default();
+        for _ in 0..ticks {
+            let mut spy = Spy::default();
+            state = step(&mut cells, &reach, &state, ahead(yaw), ground, &mut spy);
+            assert_eq!(cells.outside(), 0, "read past reach on seam");
+            assert!(!overlaps(&mut cells, &habitus, &state.position, ground), "in ground after seam tick");
+            all.stepped.extend(spy.stepped);
+            all.refused.extend(spy.refused);
+        }
+        (state, all)
+    }
+
+    // 1) Cube at y = 0 (chunk cy = 0) over open y = -1 (chunk cy = -1), beside a floor at 0 m and one at 0.10 m.
+    // Held cy = -1: level 2 -> refused. Unheld cy = -1: level unknown -> refused (must not fabricate support).
+    for (label, floor_voxels) in [("floor at 0 m", 0.0_f64), ("floor at 0.10 m", 0.2_f64)] {
+        let mut hanging = ground_of([-1, -1, -1], [2, 2, 2], |[x, y, _]| {
+            if x <= 4.0 { floor_voxels - y } else { floor_voxels - 3.0 * (x - 4.0) - y }
+        });
+        fill_marks(&mut hanging, [4, 0, 2], [6, 1, 6], Some(Mark::Whole));
+        assert_eq!(store_natural(&hanging, [4, -1, 4]), (false, None), "{label}: y = -1 is open air");
+        assert_eq!(own_level(&hanging, [4, 0, 4]), 2, "{label}: hanging cube is level 2");
+
+        let habitus = player();
+        let start = lie(&hanging, &habitus, [1.4, 1.0, 2.0]);
+        let (end_held, spy_held) = walk_on(&hanging, habitus, start, 16_384, 30);
+        assert!(!stands_on(&hanging, &habitus, &end_held, [4, 0, 4]), "{label}: climbed hanging cube when held");
+        assert!(
+            spy_held.refused.iter().any(|r| matches!(r, Refused::Count(0, 2, _))),
+            "{label}: expected Count(0, 2, _) when held, got {:?}",
+            spy_held.refused
+        );
+
+        let missing = Missing { store: &hanging, hide_cy: -1 };
+        let (end_unheld, spy_unheld) = walk_on(&missing, habitus, start, 16_384, 30);
+        assert!(
+            spy_unheld.stepped.is_empty() && !stands_on(&hanging, &habitus, &end_unheld, [4, 0, 4]),
+            "{label}: climbed cube over unheld chunk cy = -1 (pos {:?}, stepped {:?})",
+            metres(&end_unheld),
+            spy_unheld.stepped
+        );
+        assert!(
+            spy_unheld.refused.contains(&Refused::Unknown),
+            "{label}: expected Unknown refusal on unheld seam, got {:?}",
+            spy_unheld.refused
+        );
+    }
+
+    // Also verify a supported cube at y = 0 (over filled y = -1) climbs when cy = -1 is held and refuses when unheld.
+    let mut supported = ground_of([-1, -1, -1], [2, 2, 2], |[_, y, _]| 0.2 - y);
+    fill_marks(&mut supported, [4, 0, 2], [20, 1, 6], Some(Mark::Whole));
+    assert_eq!(own_level(&supported, [4, 0, 4]), 1);
+    let habitus = player();
+    let start_sup = lie(&supported, &habitus, [1.4, 1.0, 2.0]);
+    let (end_sup_held, spy_sup_held) = walk_on(&supported, habitus, start_sup, 16_384, 30);
+    assert!(
+        !spy_sup_held.stepped.is_empty() && metres(&end_sup_held)[1] > 0.49,
+        "supported cube missed when held: {:?}",
+        metres(&end_sup_held)
+    );
+    let missing_sup = Missing { store: &supported, hide_cy: -1 };
+    let (end_sup_unheld, spy_sup_unheld) = walk_on(&missing_sup, habitus, start_sup, 16_384, 30);
+    assert!(
+        spy_sup_unheld.stepped.is_empty()
+            && metres(&end_sup_unheld)[1] < 0.2
+            && spy_sup_unheld.refused.contains(&Refused::Unknown),
+        "supported cube climbed when lower chunk unheld: pos {:?}, refused {:?}",
+        metres(&end_sup_unheld),
+        spy_sup_unheld.refused
+    );
+
+    // 2) Dug floor at y = -2 (top -0.5 m, chunk cy = -1) with y = -1 dug and y = 0 in chunk cy = 0.
+    // A validated 0.3 m body (step_height 0.15 m, radius 0.3 m) stays wholly inside cy = -1 (-0.5..-0.075 m) while its
+    // feet straddle x = -1 where natural ground fills y = 0; stepping onto a 0.125 m cut rim at x = 1 succeeds when
+    // cy = 0 is held (level -1) and refuses when cy = 0 is unheld (level unknown).
+    let low_body = MorkHabitus { height: 0.3, eye_height: 0.25, step_height: 0.15, radius: 0.3, ..player() };
+    assert!(low_body.validate().is_ok());
+    assert!(low_body.validate_against_tick(30).is_ok());
+    assert!(walks_on_facets("low_body", &low_body, 30, LIMIT).is_ok());
+    let mut dug = ground_of([-1, -1, -1], [2, 2, 2], |[x, y, _]| {
+        if x <= 0.0 { 0.7 - y } else { 0.7 - 1.45 * x - y }
+    });
+    fill_marks(&mut dug, [-2, -1, 2], [1, 0, 6], Some(Mark::Nothing));
+    assert_eq!(store_natural(&dug, [-1, -2, 4]), (true, None));
+    assert_eq!(store_natural(&dug, [-1, -1, 4]), (true, Some(Mark::Nothing)));
+    assert_eq!(store_natural(&dug, [-1, 0, 4]), (true, None), "y = 0 in cy = 0 is filled and undug");
+    assert_eq!(own_level(&dug, [-1, -2, 4]), -1);
+    let start_dug = lie(&dug, &low_body, [0.1, -0.45, 2.0]);
+    assert!((metres(&start_dug)[1] - (-0.5)).abs() < 1e-4, "dug floor at -0.5 m: {:?}", metres(&start_dug));
+    let (end_dug_held, spy_dug_held) = walk_on(&dug, low_body, start_dug, 16_384, 30);
+    assert!(
+        !spy_dug_held.stepped.is_empty() && metres(&end_dug_held)[0] > 0.5,
+        "low body failed to step out of dug floor when cy = 0 held: pos {:?}, refused {:?}",
+        metres(&end_dug_held),
+        spy_dug_held.refused
+    );
+    let missing_up = Missing { store: &dug, hide_cy: 0 };
+    let (end_dug_unheld, spy_dug_unheld) = walk_on(&missing_up, low_body, start_dug, 16_384, 30);
+    assert!(
+        spy_dug_unheld.stepped.is_empty()
+            && metres(&end_dug_unheld)[0] < 0.3
+            && spy_dug_unheld.refused.contains(&Refused::Unknown),
+        "low body stepped out of dug floor when upper chunk cy = 0 unheld: pos {:?}, stepped {:?}, refused {:?}",
+        metres(&end_dug_unheld),
+        spy_dug_unheld.stepped,
+        spy_dug_unheld.refused
+    );
+}
+
 /// A kind with low `step_height` (0.3 m) is refused at one 0.5 m cube and allowed at a 0.25 m step.
 #[test]
 fn low_step_height_does_not_get_the_count_rule() {

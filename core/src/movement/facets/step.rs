@@ -65,6 +65,8 @@ pub enum Refused {
     High,
     /// The raised feet came down no higher than where the body stood.
     Flat,
+    /// A voxel needed to decide a floor's level lay in an unheld chunk or outside the reach.
+    Unknown,
     /// The floor levels or rise did not satisfy the count or height rule: `(here, there, rise)`.
     Count(i32, i32, i32),
     /// Not enough room over the head on both sides of the riser and over it.
@@ -927,8 +929,12 @@ impl<'a, W: Watch> Walker<'a, W> {
             return no(self, Refused::Flat);
         };
         let over = from.moved(axis, along).moved(Axis::Y, rise);
-        let (here, _) = self.cells.levels(&from, || self.watch.asked());
-        let (_, there) = self.cells.levels(&over, || self.watch.asked());
+        let Some((here, _)) = self.cells.levels(&from, || self.watch.asked()) else {
+            return no(self, Refused::Unknown);
+        };
+        let Some((_, there)) = self.cells.levels(&over, || self.watch.asked()) else {
+            return no(self, Refused::Unknown);
+        };
         let by_count = step >= VOXEL && there - here == 1 && (-1..=1).contains(&here) && rise < 2 * VOXEL;
         let by_height = if by_count {
             false

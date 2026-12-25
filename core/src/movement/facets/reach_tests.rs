@@ -114,7 +114,7 @@ fn the_ground_counts_what_is_asked_past_what_may_be_read() {
     assert_eq!(cells.outside(), 1);
     assert!(cells.overlaps(&body.moved(Axis::Y, -1)), "a box past it");
     assert_eq!(cells.outside(), 2);
-    assert_eq!(cells.natural([4, 2, 2]), (true, None), "a voxel past it");
+    assert_eq!(cells.natural([4, 2, 2]), None, "a voxel past it");
     assert_eq!(cells.outside(), 3);
     assert!(cells.marked(&body.moved(Axis::X, VOXEL + 1)), "a mark check past it");
     assert_eq!(cells.outside(), 4);

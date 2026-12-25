@@ -135,7 +135,7 @@ A sweep is asked only of a box that is clear. A body that starts inside the grou
 | a whole cube not filled by the field, on a voxel the field fills | 1 |
 | any other whole cube | 2 |
 
-2 and −2 stand for two or more; a refilled natural voxel counts as filled again. Where the voxels under the feet differ, a body stands on the lowest and steps to the highest (a mixed rim or stair tread otherwise leaks onto level 2).
+2 and −2 stand for two or more; a refilled natural voxel counts as filled again. Where a voxel needed to decide a floor's level lies in an unheld chunk, the level is unknown and no step is taken (sweeps still treat unheld chunks as solid). Where the voxels under the feet differ, a body stands on the lowest and steps to the highest (a mixed rim or stair tread otherwise leaks onto level 2).
 
 A walking body that is blocked, and that the slope rule does not carry on, steps up once a tick onto something that bears it (`Walker::step_up` in `step.rs`), if one of these holds:
 
