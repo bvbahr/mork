@@ -39,7 +39,7 @@ It goes on until its body fits. In a tall wall one block thick that is about 8 b
 
 ### 3. Above and below
 Without a rule nothing happens here: a zombie right under your remembered place has arrived, and one that sees you overhead walks to and fro. The rule applies to a hunter more than its step height above or below its place that is one of
-- *at it:* within 0.25 m of it across.
+- *at it:* within its kind's `hunt.arrive_m` of it across, 0.25 m for the zombie.
 - *held near it by its pack:* within its reach (1.5 m) of it across, and getting nowhere with no block in its way. It goes on pressing toward the place.
 
 It hits what lies *between*: the blocks that its own body, set at the place across, would meet in the first layer it cannot pass there.

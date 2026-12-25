@@ -25,7 +25,7 @@ With no routing kind loaded the server makes no graphs, fields, queues or follow
 | It has | It walks to | It stops |
 |---|---|---|
 | a player in sight | the place its last look or noise gave | within its reach of that place, 1.5 m |
-| a player it lost | the place it last saw or heard them | within 0.25 m across, and forgets when its memory runs out |
+| a player it lost | the place it last saw or heard them | within its kind's `hunt.arrive_m` across (0.25 m for the zombie, as wherever 0.25 m is written here), and forgets when its memory runs out |
 | a noise that woke it | where the noise was made | the same |
 
 All as today. Then spacing pushes it, the jump rule is asked, and the shared `movement::step` moves it. The jump rule does not change (D-ZJUQEWFEX5COOMCE); zombie_1 jumps some 0.65 m, so it never gets up two whole blocks.
