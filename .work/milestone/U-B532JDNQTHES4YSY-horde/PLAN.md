@@ -210,7 +210,7 @@ Done when:
 - **The straight walk.** The horde's zombie finds no routes; it walks straight, slides along what blocks it and goes over edges, near players and far from them (criterion 2; D-4CAVBY52XNUR55NB).
 - **Pursuit at scale.** P256 holds the tick (criterion 2's scale).
   - Its edit burst reuses the roof phase's edit volume and cadence, but lays walls in the hunters' way, not above the followed chunks.
-  - At least 200 of the 256 hunt on average before, during and after the burst, the run says where every one stands, and some are stopped by the walls just laid.
+  - At least 200 of the 256 hunt on average before, during and after the burst, and the run says where every one stands. How many the new walls stop is reported and not asked for ("drop this requirement; there is no minimum or maximum", the owner, 2026-12-25).
 - **Downlink at scale.** With R256, concentrated and spread, the busiest of eight concurrent full-view clients holds 500 kbit/s (criterion 4's scale).
 - **Moved gate.** If slice 1 moved its R128 tick gate here, R128 is rerun too.
 

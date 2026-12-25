@@ -99,7 +99,7 @@ What these figures do not cover:
 - *Repeated losses.* Each one more adds up to another half second.
 - *Going away.* A client may go on drawing one it already knew beyond the reach, until it hears that it is gone.
 
-**It turns up from one frame to the next** (L-4EDSCURSHCKOCKRP), 10 pixels tall at 720p and 14 at 1080p. At the default view of 128 m a third of it is fog there, and at 184 m none. From a height it shows at 48 m. That stays until the owner has seen it with hordes, in step 1's demo.
+**It turns up from one frame to the next** (L-4EDSCURSHCKOCKRP), 10 pixels tall at 720p and 14 at 1080p. At the default view of 128 m a third of it is fog there, and at 184 m none. From a height it shows at 48 m. That stays until the owner has seen it with hordes, in step 1b's demo.
 
 **The price of the rule.** Whoever is suddenly in the middle of a horde finds nobody of it near, after joining or after dying, until they or the horde have moved some way. Only those that were live already are there.
 
@@ -162,13 +162,13 @@ Beside L512 (504 zombies and 8 players), whose tick was 2.2 to 2.4 ms at its slo
 | Saving | some 5 KB of table, and 4 bytes a zombie | – |
 
 - **500 reads** place eight zombies a tick at 60 reads, and three at 128. A height, a look at the 1,024 chunks that may be changed and a look at the 504 bodies are not reads. So the third line is the weakest figure here.
-- **Step 1 measures the pass by itself:** on cold ground with spots far apart, on ground where every spot is blocked, and with every try refused before its first read.
+- **Step 1b measures the pass by itself:** on cold ground with spots far apart, on ground where every spot is blocked, and with every try refused before its first read.
 - **Step 4 measures it under load,** in the world scenario on the reference machine at the performance setting, on a table of exactly 504 zombies and 8 players:
   1. *L512 with 2,048 folded,* 16 hordes of 128 out of everybody's reach.
   2. *Coming out with a full table.* Two groups of players go to and fro between hordes, and folding waits 2 s there and not 60. So zombies leave and come out all the time while the table is nearly full. This also serves B-3RKDRXTYZE6LHFDJ.
   3. *No legal ground.* The crowd is live but for a few slots, since nothing is tried without a free one. The hordes near players stand on ground built so that no body fits. The 16 m rule is off in this phase. Otherwise that ground would be refused before its first read, and only the cheapest refusals judged.
 - **What is judged:** in the first phase every tick, in the other two every tick on which a try was made. Ticks that placed one and ticks that refused every try are reported apart, at least 1,000 of each.
-- **What would disprove it:** the tick's p99 over 8 ms in the first phase or in either kind of tick. 0.1 ms for the new part in the first and 0.5 in the other two are provisional, and step 1 sets them.
+- **What would disprove it:** the tick's p99 over 8 ms in the first phase or in either kind of tick. 0.1 ms for the new part in the first and 0.5 in the other two are provisional, and step 1b sets them.
 - **On ground of facets** the check counts other things than voxels. The far zombie's bound has to be set anew there (slice/faceted-ground, PLAN.md, point 5), and this one with it.
 
 ## The bond to the map
@@ -251,8 +251,8 @@ Given on 2026-12-25 on the sheet drive-calls/2026-12-24-hordes/hordes.ask.json o
 - They stand in a demo set at first. The base game gets them when zombies can hurt you.
 - A world one can play has 256 bodies at most, as you ruled: 248 zombies beside 8 players.
 - None comes out within 16 m of ground that anybody changed. In a very wide yard, whose middle nobody ever touched, one can.
-- At 96 m they turn up from one frame to the next, as today. Step 1's demo shows whether that wants fading in.
-- Your demo world starts over with step 1, since the save changes.
+- At 96 m they turn up from one frame to the next, as today. Step 1b's demo shows whether that wants fading in.
+- Your demo world starts over with step 1a, since the save changes.
 
 ## The lead's to choose
 - **The numbers:** 64 hordes, 128 in one, 160, 224 and 64 m, 60 looks, 4 m² a body, 16 m from changed ground, 64 tries and 500 reads a tick. All but the last two are content.

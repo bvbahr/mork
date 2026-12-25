@@ -91,7 +91,7 @@ Steps 1 to 7 are on main, with 8a to 8d of the reduced tier that step 8 designed
 - [x] 10. **Where each hunter stands** (0.4). DESIGN-straight.md, step 1. After 7.
 - [x] 11. **Spacing on its own** (0.4). DESIGN-straight.md, step 2.
 - [x] 12. **Routes off for zombie_1** (0.9; 1.2 with the door rule). DESIGN-straight.md, step 3. P256 runs on the candidate on the reference machine before it merges, and the owner plays it.
-- [ ] 12b. **Pushed again in the lane** (0.2). A hunter bound for a door goes unpushed only until its body is in the wall; from there the pack's push is joined to its step, so that two who enter on one tick come out apart. After review 92's fixes. The owner's rule on spacing (drive-calls/separation-criterion) holds at 41 starting places instead of five.
+- [x] 12b. **Pushed again in the lane** (0.2). A hunter bound for a door goes unpushed only until its body is in the wall; from there the pack's push is joined to its step, so that two who enter on one tick come out apart. After review 92's fixes. The owner's rule on spacing (drive-calls/separation-criterion) holds at 41 starting places instead of five.
 - [x] 13. **Far hunters slide** (0.4). DESIGN-straight.md, step 4. After 8c and 8d.
 - [x] 14. **The other runs** (0.3). DESIGN-straight.md, step 5.
 - [ ] 9. **The last gates: L512, and R256 concentrated and spread** (0.8). After 8d and 14, since reduced turns cost the tick, moving mobs cost the downlink, and zombies that walk straight end up elsewhere.
