@@ -5,7 +5,8 @@
 //! `MapContent::validate` and resolved through `MapContent::resolve`. No link, road, place, bore, bank or plot
 //! is constructed by hand or moved. Whole phases of real squares drive every land row to its target (staying
 //! within +10 % of total target lands), padding lone lists under 12 roads with neutral real roads of adjacent
-//! squares and making up those padded roads' AABB-skipped `LinkRoad::near` calls from captured natural hits.
+//! squares and making up lone-road `LinkRoad::near` looks to the full `184 320` cap (`14 336 * 12 + 12 288`)
+//! from captured real calls that run all the way through the projection (`near.is_some()`).
 //! Cheap non-land rows still short after whole phases (`third_places`, `window_scans`, `centre_scans`,
 //! `mouth_checks`, and `link_tests`) are made up by calling the inner generator function on distinct real
 //! arguments captured during calibration, with zero growth on any other row and every result consumed via
@@ -21,7 +22,7 @@ use super::links::partners_mode;
 use super::list::ListPlace;
 use super::road::LinkRoad;
 use super::route::{HELD, Line, Routing};
-use super::tunnel::{CLEAR, CallCapture, NearLink, Sought, Tunnels, set_capture_link, with_capture};
+use super::tunnel::{CLEAR, CallCapture, NearLink, Sought, Tunnels, with_capture};
 use super::{
     Asked, Axis, Counts, LANES, List, MAX_BLEND, MAX_BORES, MAX_FADE, MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_SIDE, MOVES,
     Map, NearLinks, Place, Q, Rect, SQUARE, STATIONS, Square, Start, Survey, TESTS, WayCosts,
@@ -292,7 +293,7 @@ impl TimingSlot {
             Self::MakeupCentreScans => "makeup: centre_scans",
             Self::MakeupMouthChecks => "makeup: mouth_checks",
             Self::MakeupLinkTests => "makeup: link_tests",
-            Self::MakeupLoneNear => "makeup: lone_near (pad)",
+            Self::MakeupLoneNear => "makeup: lone_near",
         }
     }
 }
@@ -304,15 +305,14 @@ impl TimingSlot {
 pub struct WholeLaySplit {
     pub ways: Duration,
     pub cuts: Duration,
-    pub walls_and_bores: Duration,
-    pub covers: Duration,
+    pub walls_bores_covers: Duration,
     pub places: Duration,
 }
 
 impl WholeLaySplit {
     #[must_use]
     pub fn total(self) -> Duration {
-        self.ways + self.cuts + self.walls_and_bores + self.covers + self.places
+        self.ways + self.cuts + self.walls_bores_covers + self.places
     }
 }
 
@@ -626,7 +626,7 @@ impl RowReport {
 /// cbindgen:ignore
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Witnesses {
-    pub checks: [(&'static str, bool); 9],
+    pub checks: [(&'static str, bool); 10],
 }
 
 impl Witnesses {
@@ -650,6 +650,9 @@ pub struct Report {
     pub whole_counts: Counts,
     pub makeup_counts: Counts,
     pub total_counts: Counts,
+    pub lone_near_whole: u32,
+    pub lone_near_makeup: u32,
+    pub lone_near_target: u32,
     pub digest: u64,
     pub squares: Vec<SquareInfo>,
     pub witnesses: Witnesses,
@@ -659,7 +662,7 @@ pub struct Report {
 impl Report {
     #[must_use]
     pub fn rows(&self) -> Vec<RowReport> {
-        let mut out = Vec::with_capacity(57);
+        let mut out = Vec::with_capacity(58);
         out.push(RowReport {
             name: "total_lands",
             kind: RowKind::Cap,
@@ -680,6 +683,15 @@ impl Report {
             };
         }
         for_each_count!(push_all);
+        out.push(RowReport {
+            name: "lone_near",
+            kind: RowKind::Cap,
+            whole: self.lone_near_whole,
+            makeup: self.lone_near_makeup,
+            target: self.lone_near_target,
+            missing_note: (self.lone_near_whole + self.lone_near_makeup < self.lone_near_target)
+                .then_some("no real-square lone LinkRoad::near full projection captured"),
+        });
         out
     }
 }
@@ -823,7 +835,7 @@ struct LoneCache {
     entries: Vec<(LoneSquare, Counts, u64)>,
     unique_lone_roads: Vec<LinkRoad>,
     lone_near_args: Vec<(u8, [i32; 2])>,
-    lone_near_calls: usize,
+    lone_near_whole: u32,
     neutral: bool,
 }
 
@@ -859,9 +871,7 @@ struct PhaseAcc {
 }
 
 struct LayProfile<'a> {
-    cover_calls: &'a [(usize, LinkRoad, [i64; 2])],
     split: &'a mut WholeLaySplit,
-    digest: &'a mut u64,
     clock: &'a mut dyn FnMut() -> Option<Duration>,
 }
 
@@ -1107,7 +1117,7 @@ impl Plan {
                 (Box::new(Asked::new()), Box::new(Routing::new()), Box::new(Tunnels::new()));
             let mut adj_near = NearLinks::NONE;
             let (mut entries, mut neutral) = (Vec::with_capacity(LONE_CASES.len()), true);
-            let (mut unique_lone_roads, mut lone_near_args, mut lone_near_calls) = (Vec::new(), Vec::new(), 0usize);
+            let (mut unique_lone_roads, mut lone_near_args, mut lone_near_whole) = (Vec::new(), Vec::new(), 0u32);
             for &case in &LONE_CASES {
                 let (mut list, natural_roads, natural_links) = {
                     let cl = self.ensure_lay(case);
@@ -1147,7 +1157,7 @@ impl Plan {
                 }
                 assert_eq!(list.road_count, 12, "lone square {:?} could not be padded to 12 real roads", case.square);
                 let ls = LoneSquare { case, list, natural_roads, natural_links };
-                let cap = CallCapture { lone_natural_cutoff: Some(natural_roads), ..CallCapture::default() };
+                let cap = CallCapture { want_lone_near: true, ..CallCapture::default() };
                 let ((padded_counts, digest), mut captured) = with_capture(cap, || self.run_lone_square::<true>(&ls));
                 let padded = &self.scratch.list;
                 neutral &= padded.lone_count == base_list.lone_count
@@ -1155,20 +1165,16 @@ impl Plan {
                     && padded_counts.lone_node_lands == base_counts.lone_node_lands
                     && padded_counts.lone_floor_points == base_counts.lone_floor_points;
                 let road_offset = u8::try_from(unique_lone_roads.len()).expect("lone roads fit u8");
-                unique_lone_roads.extend_from_slice(&ls.list.roads[..natural_roads]);
+                unique_lone_roads.extend_from_slice(&ls.list.roads[..ls.list.road_count]);
                 captured.lone_near_calls.sort_unstable();
                 captured.lone_near_calls.dedup();
                 for (local_idx, pt) in captured.lone_near_calls {
                     lone_near_args.push((road_offset + local_idx, pt));
                 }
-                let pad_roads = u64::try_from(ls.list.road_count - natural_roads).expect("pad roads");
-                let want_pad_hits =
-                    (u64::from(captured.lone_nat_hits) * pad_roads).div_ceil(natural_roads.max(1) as u64);
-                lone_near_calls +=
-                    usize::try_from(want_pad_hits.saturating_sub(u64::from(captured.lone_pad_hits))).expect("calls");
+                lone_near_whole += captured.lone_near_hits;
                 entries.push((ls, padded_counts, digest));
             }
-            self.lone_cache = Some(LoneCache { entries, unique_lone_roads, lone_near_args, lone_near_calls, neutral });
+            self.lone_cache = Some(LoneCache { entries, unique_lone_roads, lone_near_args, lone_near_whole, neutral });
         }
         self.lone_cache.as_ref().expect("lone cache")
     }
@@ -1324,12 +1330,27 @@ impl Plan {
         } else {
             usize::try_from(tc.link_tests.saturating_sub(whole_counts.link_tests)).expect("u32")
         };
+        let lone_near_target = tc.lone_node_lands * tc.near_links + tc.lone_clear_roads;
+        let lone_near_whole = lone_cache.lone_near_whole;
+        let lone_near_calls = if lone_cache.lone_near_args.is_empty() {
+            0
+        } else {
+            usize::try_from(lone_near_target.saturating_sub(lone_near_whole)).expect("u32")
+        };
+        let lone_near_all_full = !lone_cache.lone_near_args.is_empty()
+            && lone_cache
+                .lone_near_args
+                .iter()
+                .all(|&(idx, pt)| lone_cache.unique_lone_roads[usize::from(idx)].near(pt.map(i64::from)).is_some());
         let prep = Prepared {
             report: Report {
                 targets: *targets,
                 whole_counts,
                 makeup_counts: Counts::NONE,
                 total_counts: Counts::NONE,
+                lone_near_whole,
+                lone_near_makeup: u32::try_from(lone_near_calls).expect("u32"),
+                lone_near_target,
                 digest: 0,
                 squares: acc.squares,
                 witnesses: Witnesses {
@@ -1338,6 +1359,7 @@ impl Plan {
                         ("blend_and_fade_active", blend_and_fade_active),
                         ("bored_road_in_cover", bored_road_in_cover),
                         ("lone_padding_neutral", lone_neutral),
+                        ("lone_near_full_projections", lone_near_all_full),
                         ("", false),
                         ("", false),
                         ("", false),
@@ -1374,7 +1396,7 @@ impl Plan {
             link_test_calls,
             unique_lone_roads: lone_cache.unique_lone_roads,
             lone_near_args: lone_cache.lone_near_args,
-            lone_near_calls: lone_cache.lone_near_calls,
+            lone_near_calls,
         };
         self.finalize_prepared(prep, acc.digest)
     }
@@ -1396,7 +1418,7 @@ impl Plan {
             ("link_tests", prep.link_test_args.len(), prep.link_test_calls),
             ("lone_near", prep.lone_near_args.len(), prep.lone_near_calls),
         ];
-        prep.report.witnesses.checks[4..].copy_from_slice(&[
+        prep.report.witnesses.checks[5..].copy_from_slice(&[
             ("profile_rejected_seen", total_counts.profile_rejected >= 1),
             ("bores_rejected_seen", total_counts.bores_rejected >= 1),
             ("cover_rejected_seen", total_counts.cover_rejected >= 1),
@@ -1430,35 +1452,11 @@ impl Plan {
         std::array::from_fn(|i| (TimingSlot::ALL[i], times[i]))
     }
 
-    fn capture_cover_tries(&mut self, sq: &CachedLaySquare) -> Vec<(usize, LinkRoad, [i64; 2])> {
-        let cap = CallCapture { want_covers: true, ..CallCapture::default() };
-        let ((), captured) = with_capture(cap, || {
-            let (map, s) = (&self.maps[sq.case.map as usize], &mut *self.scratch);
-            s.asked = *sq.asked;
-            s.asked.noise.reset_seed(sq.case.seed);
-            s.asked.counts = Counts::NONE;
-            let mut survey = Survey {
-                map,
-                places: map.places.as_ref().expect("places"),
-                seed: sq.case.seed,
-                square: sq.case.square,
-                asked: &mut s.asked,
-            };
-            survey.near_links_mode::<true>(&mut s.near);
-            for (link_idx, &ends) in s.near.as_slice().iter().enumerate() {
-                set_capture_link(link_idx);
-                black_box(survey.lay_mode::<true>(&mut s.routing, &mut s.tunnels, ends));
-            }
-        });
-        captured.cover_calls
-    }
-
     fn profile_one_link(
         survey: &mut Survey<'_>,
         routing: &mut Routing,
         tunnels: &mut Tunnels,
         ends: [Square; 2],
-        link_idx: usize,
         lp: &mut LayProfile<'_>,
     ) -> Option<LinkRoad> {
         let (corner, narrow) = (survey.square.map(|n| n * SQUARE), |n: i64| i32::try_from(n).expect("near"));
@@ -1529,18 +1527,7 @@ impl Plan {
                 }
             }
         }
-        let wb_plus_covers = t0.zip((lp.clock)()).map_or(Duration::ZERO, |(a, b)| b.saturating_sub(a));
-
-        let t0 = (lp.clock)();
-        for &(c_link, ref road_try, bore) in lp.cover_calls {
-            if c_link == link_idx {
-                *lp.digest =
-                    mix(*lp.digest, i64::from(black_box(tunnels.covered_mode::<false>(survey, road_try, bore))));
-            }
-        }
-        let covers_here = t0.zip((lp.clock)()).map_or(Duration::ZERO, |(a, b)| b.saturating_sub(a));
-        lp.split.covers += covers_here;
-        lp.split.walls_and_bores += wb_plus_covers.saturating_sub(covers_here);
+        lp.add(|s| &mut s.walls_bores_covers, t0);
         laid
     }
 
@@ -1560,9 +1547,8 @@ impl Plan {
         survey.near_links_mode::<false>(&mut s.near);
         lp.add(|sp| &mut sp.places, t0);
 
-        for (link_idx, &ends) in s.near.as_slice().iter().enumerate() {
-            if let Some(road) = Self::profile_one_link(&mut survey, &mut s.routing, &mut s.tunnels, ends, link_idx, lp)
-            {
+        for &ends in s.near.as_slice() {
+            if let Some(road) = Self::profile_one_link(&mut survey, &mut s.routing, &mut s.tunnels, ends, lp) {
                 s.list.roads[s.list.road_count] = road;
                 s.list.road_count += 1;
             }
@@ -1580,21 +1566,18 @@ impl Plan {
     }
 
     /// Profile-only sub-phase breakdown of `TimingSlot::ThreeWholeLays` (never called in timed runs):
-    /// splits the three whole squares into `ways`, `cuts`, `walls_and_bores`, `covers`, and `places`
+    /// splits the three whole squares into `ways`, `cuts`, `walls_bores_covers`, and `places`
     /// using the exact `COUNT = false` generator functions.
     pub fn profile_three_whole_lays(
         &mut self,
         prep: &Prepared,
         mut clock: impl FnMut() -> Option<Duration>,
     ) -> WholeLaySplit {
-        let (mut split, mut digest) = (WholeLaySplit::default(), OFFSET_BASIS);
+        let mut split = WholeLaySplit::default();
+        let mut lp = LayProfile { split: &mut split, clock: &mut clock };
         for sq in &prep.cover_squares {
-            let cover_calls = self.capture_cover_tries(sq);
-            let mut lp =
-                LayProfile { cover_calls: &cover_calls, split: &mut split, digest: &mut digest, clock: &mut clock };
             self.profile_one_whole_lay(sq, &mut lp);
         }
-        black_box(digest);
         split
     }
 
@@ -2000,8 +1983,8 @@ impl Plan {
             record_makeup(TimingSlot::MakeupLinkTests, "link_tests", t0, c, acc, &mut timer);
         }
 
-        // 6. lone_near: `LinkRoad::near` on distinct real natural-road AABB hits, scaled to the neutral
-        //    ring-2 padded roads so padding does not flatter `LinkRoad::in_aabb` (0 growth on `Counts`).
+        // 6. lone_near: `LinkRoad::near` on distinct real full-projection calls (`near.is_some()`),
+        //    pricing all `14 336 * 12 + 12 288 = 184 320` looks at the cap (0 growth on `Counts`).
         let t0 = timer.as_mut().and_then(|t| t.start());
         if prep.lone_near_calls > 0 {
             let (mut acc, len) = (0i64, prep.lone_near_args.len());

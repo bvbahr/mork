@@ -712,11 +712,10 @@ fn print_calibration_and_profile(
     );
     println!(
         "map-squares worst-batch: {label}: 3 whole lays split (separate run): \
-         ways {:.2} ms, cuts {:.2} ms, walls & bores {:.2} ms, covers {:.2} ms, places {:.2} ms (sum {:.2} ms CPU)",
+         ways {:.2} ms, cuts {:.2} ms, walls, bores & covers {:.2} ms, places {:.2} ms (sum {:.2} ms CPU)",
         ms(whole_lays.ways),
         ms(whole_lays.cuts),
-        ms(whole_lays.walls_and_bores),
-        ms(whole_lays.covers),
+        ms(whole_lays.walls_bores_covers),
         ms(whole_lays.places),
         ms(whole_lays.total()),
     );

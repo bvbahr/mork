@@ -571,9 +571,11 @@ fn worst_batch_reaches_targets_and_matches_uncounted() {
         "lone_clear_roads",
         "lone_floor_calls",
         "lone_spots_rejected",
+        "lone_near",
     ];
     for prep in [&step3, &simple] {
         let label = prep.report.targets.kind.label();
+        assert_eq!(prep.report.lone_near_target, 184_320, "{label} lone_near cap");
         assert!(prep.report.witnesses.all_held(), "{label} missed witnesses: {:?}", prep.report.witnesses.failures());
         for row in prep.report.rows() {
             if row.kind == RowKind::Witness {

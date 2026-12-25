@@ -216,20 +216,20 @@ impl List {
                     counts.lone_clear_roads += 1;
                 }
                 let in_box = road.in_aabb(spot);
+                let near = in_box.then(|| road.near(spot)).flatten();
                 #[cfg(any(test, feature = "test-hooks"))]
-                if COUNT && in_box {
+                if COUNT && near.is_some() {
                     super::tunnel::record_lone_near(idx, spot);
                 }
                 #[cfg(not(any(test, feature = "test-hooks")))]
                 let _ = idx;
-                !in_box
-                    || road.near(spot).is_none_or(|near| {
-                        let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
-                        let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
-                        // Over a tunnel it is the middle itself that is far enough in, so that every mouth and the
-                        // open road past it lie as far off along the link as a road beside the building would have to.
-                        road.within(road.abreast(spot)) > OVER_TUNNEL.max(keep) * Q || near.away > keep * Q
-                    })
+                near.is_none_or(|near| {
+                    let tunnelled = if road.bored > 0 { MOUTH_CLEAR } else { 0 };
+                    let keep = map.roads[usize::from(road.kind)].half_width + long + CLEAR + tunnelled;
+                    // Over a tunnel it is the middle itself that is far enough in, so that every mouth and the
+                    // open road past it lie as far off along the link as a road beside the building would have to.
+                    road.within(road.abreast(spot)) > OVER_TUNNEL.max(keep) * Q || near.away > keep * Q
+                })
             })
     }
 
@@ -275,7 +275,7 @@ impl List {
             if COUNT {
                 let node_spot = [(nx - self.square[0] * SQUARE) * Q, (nz - self.square[1] * SQUARE) * Q];
                 for (idx, road) in self.roads[..self.road_count].iter().enumerate() {
-                    if road.in_aabb(node_spot) {
+                    if road.in_aabb(node_spot) && road.near(node_spot).is_some() {
                         super::tunnel::record_lone_near(idx, node_spot);
                     }
                 }

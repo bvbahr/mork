@@ -915,10 +915,6 @@ impl Tunnels {
     }
 
     pub(super) fn covered_mode<const COUNT: bool>(&self, survey: &mut Survey, road: &LinkRoad, bore: [i64; 2]) -> bool {
-        #[cfg(any(test, feature = "test-hooks"))]
-        if COUNT {
-            record_cover_call(road, bore);
-        }
         let kind = &survey.map.roads[usize::from(road.kind)];
         let (map, seed, square) = (survey.map, survey.seed, survey.square);
         let noise = &mut survey.asked.noise;
@@ -971,22 +967,18 @@ impl Tunnels {
     }
 }
 
-/// Captures actual generator calls made during counted (`COUNT = true`) worst-batch calibration and
-/// profile preparation. Compiled out of `COUNT = false` instantiations and normal builds.
+/// Captures actual generator calls made during counted (`COUNT = true`) worst-batch calibration.
+/// Compiled out of `COUNT = false` instantiations and normal builds.
 #[cfg(any(test, feature = "test-hooks"))]
 #[derive(Default)]
 pub(super) struct CallCapture {
     pub mouth_calls: Vec<(LinkRoad, Box<[i32; HELD]>, i64, u32)>,
     pub link_calls: Vec<(NearLink, [i32; 2])>,
-    pub cover_calls: Vec<(usize, LinkRoad, [i64; 2])>,
     pub lone_near_calls: Vec<(u8, [i32; 2])>,
-    pub lone_natural_cutoff: Option<usize>,
-    pub lone_nat_hits: u32,
-    pub lone_pad_hits: u32,
-    pub current_link: usize,
+    pub lone_near_hits: u32,
     pub want_mouths: bool,
     pub want_links: bool,
-    pub want_covers: bool,
+    pub want_lone_near: bool,
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -1007,15 +999,6 @@ pub(super) fn with_capture<R>(cap: CallCapture, f: impl FnOnce() -> R) -> (R, Ca
     let result = f();
     let taken = CAPTURE.with(|slot| slot.borrow_mut().take()).expect("active capture");
     (result, taken)
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
-pub(super) fn set_capture_link(idx: usize) {
-    CAPTURE.with(|slot| {
-        if let Some(cap) = slot.borrow_mut().as_mut() {
-            cap.current_link = idx;
-        }
-    });
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -1042,30 +1025,14 @@ fn record_link_call(link: NearLink, point: [i64; 2]) {
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
-fn record_cover_call(road: &LinkRoad, bore: [i64; 2]) {
-    CAPTURE.with(|slot| {
-        if let Some(cap) = slot.borrow_mut().as_mut()
-            && cap.want_covers
-        {
-            let link = cap.current_link;
-            cap.cover_calls.push((link, *road, bore));
-        }
-    });
-}
-
-#[cfg(any(test, feature = "test-hooks"))]
 pub(super) fn record_lone_near(road_idx: usize, spot: [i64; 2]) {
     CAPTURE.with(|slot| {
         if let Some(cap) = slot.borrow_mut().as_mut()
-            && let Some(cutoff) = cap.lone_natural_cutoff
+            && cap.want_lone_near
         {
-            if road_idx < cutoff {
-                cap.lone_nat_hits += 1;
-                let pt = spot.map(|v| i32::try_from(v).expect("lone spot fits i32"));
-                cap.lone_near_calls.push((road_idx as u8, pt));
-            } else {
-                cap.lone_pad_hits += 1;
-            }
+            cap.lone_near_hits += 1;
+            let pt = spot.map(|v| i32::try_from(v).expect("lone spot fits i32"));
+            cap.lone_near_calls.push((road_idx as u8, pt));
         }
     });
 }
