@@ -38,6 +38,7 @@ pub struct Grow {
 pub type Weights = &'static [(i64, PlantKind)];
 
 /// One country's lists: of live trees and of rocks, in small cells and in large, and its dead tree.
+#[derive(Clone, Copy)]
 pub struct Lists {
     pub trees: [Weights; 2],
     pub dead: PlantKind,
@@ -45,12 +46,15 @@ pub struct Lists {
 }
 
 /// The countries' numbers and lists, both in the order of the countries' names. It stands for content.
+#[derive(Clone, Copy)]
 pub struct Woods {
     pub grow: [Grow; 5],
     pub lists: [Lists; 5],
-    /// Round 3: rocks, dead share and treeline belong to the nearest country (only wood cover blends), and
-    /// rocks ramp from 8° to 25° instead of 12° to 30°.
+    /// Round 3: independent `dead` bits, rocks/dead/treeline belong to the nearest country (only wood cover blends),
+    /// and rocks ramp from 8° to 25° instead of 12° to 30°.
     pub mended: bool,
+    /// Round 3: offset country lookup by a cell-local ±15 m draw to soften border transitions.
+    pub jitter: bool,
 }
 
 mod content {
@@ -93,6 +97,27 @@ mod content {
         ),
         lists(PINES, Dead, STONES),
     ];
+    /// Round 3: independent `dead` bits, so each live tree list's weights are its actual live shares (matched to
+    /// what stood in the second round >= 64 m inside each country).
+    pub const THIRD: [Lists; 5] = [
+        // Crags: great blocks, and few pines, none tall (live small ~35% low, ~65% mid).
+        lists(
+            [&[(90, PineLow), (256, PineMid)], &[(256, PineMid)]],
+            Dead,
+            [&[(128, StoneLow), (256, StoneHigh)], &[(150, Block), (256, Tor)]],
+        ),
+        lists(LEAF, Dead, STONES),
+        // Gullies: live small ~37% mid, ~63% low; live large tall pine.
+        lists([&[(95, PineMid), (256, PineLow)], &[(256, PineTall)]], Dead, STONES),
+        // Mountains: live ~19% crooked pine, ~81% thin pine (both sizes), dead snag.
+        lists(
+            [&[(49, Crook), (256, Spire)], &[(49, Crook), (256, Spire)]],
+            Snag,
+            [&[(85, RockLow), (170, StoneLow), (256, StoneHigh)], &[(128, Block), (256, RockHigh)]],
+        ),
+        // Wooded hills: live small ~76% mid, ~24% low; live large tall pine.
+        lists([&[(194, PineMid), (256, PineLow)], &[(256, PineTall)]], Dead, STONES),
+    ];
 }
 
 /// The first round of the trial's.
@@ -106,6 +131,7 @@ pub const FIRST_WOODS: Woods = Woods {
     ],
     lists: content::FIRST,
     mended: false,
+    jitter: false,
 };
 
 /// The second round's.
@@ -119,20 +145,26 @@ pub const WOODS: Woods = Woods {
     ],
     lists: content::SECOND,
     mended: false,
+    jitter: false,
 };
 
-/// The third round's: rocks where it is steep, no spill across country borders, no lifted crowns.
+/// The third round's: rocks where it is steep, no border spill, ±15 m border jitter, independent `dead` bits
+/// preserving round-2 shares, mountains rocks restored (~96/18), no lifted crowns.
 pub const ROUND3_WOODS: Woods = Woods {
     grow: [
-        /* crags */ Grow { edge: 188, thick: 110, lone: 2, rock: 24, steep: 232, dead: 50, line: 2000 },
-        /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 20, line: 2000 },
-        /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 200, line: 2000 },
-        /* mountains */ Grow { edge: 146, thick: 130, lone: 10, rock: 34, steep: 90, dead: 160, line: 170 },
-        /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 25, line: 2000 },
+        /* crags */ Grow { edge: 188, thick: 110, lone: 2, rock: 24, steep: 232, dead: 62, line: 2000 },
+        /* farmland */ Grow { edge: 178, thick: 200, lone: 1, rock: 0, steep: 4, dead: 22, line: 2000 },
+        /* gullies */ Grow { edge: 164, thick: 90, lone: 8, rock: 3, steep: 20, dead: 166, line: 2000 },
+        /* mountains */ Grow { edge: 146, thick: 130, lone: 10, rock: 26, steep: 72, dead: 126, line: 170 },
+        /* wooded_hills */ Grow { edge: 112, thick: 235, lone: 6, rock: 1, steep: 12, dead: 31, line: 2000 },
     ],
-    lists: content::SECOND,
+    lists: content::THIRD,
     mended: true,
+    jitter: true,
 };
+
+/// Round 3 without border jitter, for comparing hard vs softened country crossings.
+pub const ROUND3_HARD: Woods = Woods { jitter: false, ..ROUND3_WOODS };
 
 /// The trial's kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -199,6 +231,10 @@ struct Drawn {
     rank: (u64, i64, i64),
     want: i64,
     kind: i64,
+    /// Independent 8-bit draw for whether a tree is dead (round 3).
+    dead: i64,
+    /// Symmetric local offset in whole voxels (-30..=+30, step 4 = -15..=+15 m) for country lookup (round 3).
+    shift: [i64; 2],
     look: u16,
 }
 
@@ -206,12 +242,15 @@ fn drawn(seed: u64, cell: [i64; 2]) -> Drawn {
     let h = noise::draw(seed, SPOT, cell);
     let k = noise::draw(seed, KIND, cell);
     let large = (k >> 40) % 8 == 0;
+    let shift = |bits: u64| ((bits & 15) as i64 * 2 - 15) * 2;
     Drawn {
         at: [cell[0] * CELL * Q + (h & 2047) as i64, cell[1] * CELL * Q + (h >> 11 & 2047) as i64],
         large,
         rank: ((u64::from(large) << 40) | (h >> 24 & 0xff_ffff_ffff), cell[0], cell[1]),
         want: (k & 65535) as i64,
         kind: (k >> 16 & 255) as i64,
+        dead: (k >> 24 & 255) as i64,
+        shift: [shift(k >> 32), shift(k >> 36)],
         look: (k >> 48) as u16,
     }
 }
@@ -266,10 +305,21 @@ impl Map {
         (g.lone + (g.thick - g.lone) * ramp / 256, g)
     }
 
-    /// Round 3: wood cover (`edge`, `thick`, `lone`) blends by country shares; rocks, dead share and treeline are
-    /// the nearest country's own. Returns `(tree chance of 256, numbers, nearest country)`.
-    pub fn grows_mended(&self, seed: u64, numbers: &[Grow; 5], x: i64, z: i64) -> (i64, Grow, usize) {
-        let (shares, whole, nearest) = self.shares(seed, x, z);
+    /// Round 3: wood cover (`edge`, `thick`, `lone`) blends by country shares at `(x, z)`; rocks, dead share,
+    /// treeline and lists come from the nearest country at `(x, z)` plus optional local voxel `shift`.
+    pub fn grows_mended(
+        &self,
+        seed: u64,
+        numbers: &[Grow; 5],
+        x: i64,
+        z: i64,
+        shift: Option<[i64; 2]>,
+    ) -> (i64, Grow, usize) {
+        let (shares, whole, nearest0) = self.shares(seed, x, z);
+        let nearest = match shift {
+            Some([sx, sz]) => self.nearest_country(seed, x + sx, z + sz),
+            None => nearest0,
+        };
         let blend = |of: fn(&Grow) -> i64| {
             shares.iter().zip(numbers).map(|(&share, grow)| share * of(grow)).sum::<i64>() / whole
         };
@@ -350,14 +400,32 @@ impl List {
 
     /// The plant of `cell`, a number along x and along z in the world's cells, which lies in the list's square.
     pub fn plant(&self, map: &Map, seed: u64, woods: &Woods, cell: [i64; 2]) -> Option<Plant> {
+        self.plant_with_rocks(map, seed, woods, cell, None)
+    }
+
+    /// Same as `plant`, with an optional `(rock, steep)` override for border-spill controls using identical draws,
+    /// terrain and tree competition.
+    pub fn plant_with_rocks(
+        &self,
+        map: &Map,
+        seed: u64,
+        woods: &Woods,
+        cell: [i64; 2],
+        rock_override: Option<(i64, i64)>,
+    ) -> Option<Plant> {
         let me = stands_free(seed, cell)?;
         let [x, z] = me.at.map(|at| at.div_euclid(Q));
-        let (tree, g, nearest) = if woods.mended {
-            map.grows_mended(seed, &woods.grow, x, z)
+        let (tree, mut g, nearest) = if woods.mended {
+            let shift = if woods.jitter { Some(me.shift) } else { None };
+            map.grows_mended(seed, &woods.grow, x, z, shift)
         } else {
             let (tree, g) = map.grows(seed, &woods.grow, x, z);
             (tree, g, map.country(seed, x, z).nearest)
         };
+        if let Some((rock, steep)) = rock_override {
+            g.rock = rock;
+            g.steep = steep;
+        }
         let (height, steep) = facet(self, map, seed, me.at);
         // In 1024ths, 8, 12, 25, 30, 40 and 50 degrees are 144, 218, 477, 591, 859 and 1220.
         let tree = tree * fade(steep, 477, 859) * fade(height, g.line * Q, (g.line + 60) * Q) / 256;
@@ -369,14 +437,20 @@ impl List {
         }
         let lists = &woods.lists[nearest];
         let size = usize::from(me.large);
+        let dead_draw = if woods.mended { me.dead } else { me.kind };
         let kind = if me.want >= tree {
             pick(lists.rocks[size], me.kind)
-        } else if me.kind < g.dead {
+        } else if dead_draw < g.dead {
             lists.dead
         } else {
             pick(lists.trees[size], me.kind)
         };
         Some(Plant { at: me.at, height, kind, large: me.large, look: me.look })
+    }
+
+    /// Whether `cell` passes `stands_free` (used to count climate draws per column).
+    pub fn cell_survives_free(seed: u64, cell: [i64; 2]) -> bool {
+        stands_free(seed, cell).is_some()
     }
 
     /// The plants of the column of 16 voxels `column`, which lies in the list's square: one for each of its four

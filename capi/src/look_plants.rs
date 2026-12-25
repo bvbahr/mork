@@ -9,7 +9,7 @@ use std::sync::LazyLock;
 
 use mork_core::look_map;
 use mork_core::world::map::SQUARE;
-use mork_core::world::map::plants::{FIRST_WOODS, PLANT_KINDS, ROUND3_WOODS, WOODS, Woods, rise};
+use mork_core::world::map::plants::{FIRST_WOODS, PLANT_KINDS, ROUND3_HARD, ROUND3_WOODS, WOODS, Woods, rise};
 
 /// A plant for the client.
 #[repr(C)]
@@ -35,6 +35,7 @@ static NUMBERS: LazyLock<Woods> = LazyLock::new(|| {
     let mut woods = match wood.as_str() {
         "first" => FIRST_WOODS,
         "round3" => ROUND3_WOODS,
+        "round3-hard" => ROUND3_HARD,
         _ => WOODS,
     };
     match wood.as_str() {

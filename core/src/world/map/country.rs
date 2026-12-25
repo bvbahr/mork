@@ -62,6 +62,22 @@ impl Map {
         mix
     }
 
+    /// The nearest country at a spot, by its index, without computing blend shares (one climate draw).
+    pub(super) fn nearest_country(&self, seed: u64, x: i64, z: i64) -> usize {
+        let at = self.climate(seed, x, z);
+        let mut nearest = 0;
+        let mut best = i64::MAX;
+        for (i, country) in self.countries.iter().enumerate() {
+            let [a, b] = [at[0] - country.home[0] * Q, at[1] - country.home[1] * Q];
+            let away = (a * a + b * b).isqrt();
+            if away < best {
+                best = away;
+                nearest = i;
+            }
+        }
+        nearest
+    }
+
     /// Each country's share at a spot, by the countries' index, the sum of the shares and the nearest one.
     pub(super) fn shares(&self, seed: u64, x: i64, z: i64) -> ([i64; MAX_COUNTRIES], i64, usize) {
         let at = self.climate(seed, x, z);

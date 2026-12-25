@@ -198,7 +198,8 @@ static bool plants_load(const char *path)
         });
         const char *wood = getenv("MORK_LOOK_WOOD");
         plants.study_pines = wood != nullptr && strcmp(wood, "study-pines") == 0;
-        bool no_lift = wood != nullptr && (strcmp(wood, "first") == 0 || strcmp(wood, "round3") == 0);
+        bool no_lift = wood != nullptr
+            && (strcmp(wood, "first") == 0 || strcmp(wood, "round3") == 0 || strcmp(wood, "round3-hard") == 0);
         for (int kind = 0; kind < PLANT_KINDS; kind++) {
             for (int form = 0; form < PLANT_FORMS; form++) {
                 float reach = 0;

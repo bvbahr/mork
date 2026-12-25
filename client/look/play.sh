@@ -7,10 +7,11 @@
 #   play.sh woods list                                   what each <where> shows, and starts nothing
 # <where>: start (the default), hills, hill-wood, copse, cut, tunnel, shack, slope, gullies, crags, mountains,
 #   hills-country. night: by night, with a light in the hand. At slope two people stand up the hill.
-# MORK_LOOK_WOOD=first|round3|third|sparse|study-pines in front of the command changes what is shown, to set beside it:
+# MORK_LOOK_WOOD=first|round3|round3-hard|third|sparse|study-pines in front of the command changes what is shown:
 #   the trial's first round (its numbers, trees and rocks, crowns not lifted); the third round's mended rule (rocks on
-#   slopes, no spill across countries, crowns not lifted); a third of the hills under wood in place of half; a tree
-#   every 7.5 m in place of 5.5 m; the look study's pines in place of the bare-trunked ones.
+#   slopes, no spill across countries, ±15 m border offset, independent dead bits, crowns not lifted; `round3-hard`
+#   without the border offset); a third of the hills under wood in place of half; a tree every 7.5 m in place of 5.5 m;
+#   the look study's pines in place of the bare-trunked ones.
 #
 # THE MAP WALK: a world whose ground comes from the map's squares, to walk its roads, cuts and tunnels.
 #   play.sh map [<where>] [walk|drive] [warm|cold]       the chosen spacing of places
