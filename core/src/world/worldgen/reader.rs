@@ -3,7 +3,7 @@
 
 use super::{
     Building, CAVERN_SHIFT, MorkWorldgen, OVERHANG_SHIFT, PLOT_SHIFT, SALT_CAVERN, SALT_OVERHANG, SALT_TUNNEL_A,
-    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, plot_building, surface_of, terrain,
+    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, plot_building, surface_of, terrain, town,
 };
 use crate::world::block::MorkBlockId;
 use crate::world::coords::VoxelPos;
@@ -37,6 +37,9 @@ impl PointReader {
         let (worldgen, seed) = (&*worldgen, *seed);
         if worldgen.stepped.fills(v) {
             return worldgen.slab;
+        }
+        if let Some(block) = town::block_at(worldgen, seed, v) {
+            return block;
         }
         let at = [v.x >> PLOT_SHIFT, v.z >> PLOT_SHIFT];
         let building = match *plot {

@@ -468,6 +468,33 @@ impl<S: Store> LightVolume<S> {
         }
     }
 
+    /// Seals every non-solid, non-opaque voxel below its column's top opaque voxel with `fill`
+    /// (`task/town-cost` exterior-only meshing beyond 48 m). Solid see-through blocks (glass
+    /// windows) remain on the exterior shell while interior rooms, open doorways, attics and
+    /// interior ladders below roofs are sealed solid so only faces reachable from outside mesh.
+    pub fn seal_below_tops(&mut self, fill: MorkBlockId, table: &MorkBlockTable) {
+        let fill_shape = table.shape(fill);
+        let fill_opaque = table.opaque(fill);
+        let y0 = self.min_y();
+        for y in 0..SIDE {
+            let wy = y0 + y as i32;
+            for z in 0..SIDE {
+                let row = volume_index(0, y, z);
+                let top_row = SIDE * z;
+                for x in 0..SIDE {
+                    if wy < self.tops[top_row + x] {
+                        let v = row + x;
+                        if !self.flood.opaque[v] && !table.solid(self.ids[v]) {
+                            self.ids[v] = fill;
+                            self.shapes[v] = fill_shape;
+                            self.flood.opaque[v] = fill_opaque;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// The lowest voxel y of the volume.
     fn min_y(&self) -> i32 {
         (self.centre.y - 1) << SHIFT

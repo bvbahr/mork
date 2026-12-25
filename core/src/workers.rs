@@ -462,6 +462,9 @@ fn mesh_chunk(side: &WorkerSide, session: &Session, mesh: u32, scratch: &mut Scr
         // SAFETY: as above.
         scratch.volume.lay(n, chunk::blocks(unsafe { side.payload(source) }), table);
     }
+    if job.exterior_only {
+        scratch.volume.seal_below_tops(session.worldgen().slab, table);
+    }
     scratch.quads.clear();
     // SAFETY: as above.
     let ground = unsafe { side.mesh_ground(&job) };
@@ -736,7 +739,7 @@ mod tests {
         sources[neighbour(0, 0, 0)] = 0;
         let columns = std::array::from_fn(|c| u32::try_from(c).expect("few"));
         for level in 0..=2 {
-            let job = MeshJob { pos, version: 0, level, sources, columns, ramp_cap: 5 };
+            let job = MeshJob { pos, version: 0, level, sources, columns, ramp_cap: 5, exterior_only: false };
             submit(api.request_mesh(level, &job, 0), Task::Mesh(level));
         }
         let feet = pos.voxel(0);
@@ -880,6 +883,7 @@ mod tests {
                 sources,
                 columns: [0; NEIGHBOUR_COLUMNS],
                 ramp_cap: 5,
+                exterior_only: false,
             };
             // SAFETY: both slots are written, and nothing writes them again.
             let ground = unsafe { worker.mesh_ground(&job) };

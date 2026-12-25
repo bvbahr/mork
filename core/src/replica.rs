@@ -198,6 +198,8 @@ struct Drawing {
     job: Option<u32>,
     /// How coarse the mesh last asked for is, drawn or still being made.
     level: u8,
+    /// Whether the mesh last asked for sealed interiors below column tops (`task/town-cost`).
+    exterior_only: bool,
     /// What is drawn is not the chunk and its neighbours as held.
     due: bool,
     /// The entry is in the list to be meshed.
@@ -426,6 +428,7 @@ impl Entry {
                 mesh: None,
                 job: None,
                 level: 0,
+                exterior_only: false,
                 due: false,
                 listed: drawing.listed,
                 awaits_columns: false,
@@ -615,6 +618,7 @@ struct Within {
     horizontal: i32,
     vertical: i32,
     coarse_beyond: [u32; COARSE_LEVELS],
+    exterior_beyond: u32,
     /// The chunks of the view distance that lie in the world, and those of them meshed voxel by
     /// voxel.
     chunks: u32,
@@ -652,6 +656,21 @@ impl Within {
         let distance = self.distance(pos).unsigned_abs();
         let (nearer, farther) = (self.level_at(distance.saturating_sub(1)), self.level_at(distance.saturating_add(1)));
         if (nearer..=farther).contains(&drawn) { drawn } else { self.level_at(distance) }
+    }
+
+    fn exterior_at(&self, distance: u32) -> bool {
+        self.exterior_beyond > 0 && distance > self.exterior_beyond
+    }
+
+    fn exterior(&self, pos: ChunkPos) -> bool {
+        self.exterior_at(self.distance(pos).unsigned_abs())
+    }
+
+    fn exterior_keeping(&self, pos: ChunkPos, drawn: bool) -> bool {
+        let distance = self.distance(pos).unsigned_abs();
+        let (nearer, farther) =
+            (self.exterior_at(distance.saturating_sub(1)), self.exterior_at(distance.saturating_add(1)));
+        if drawn == nearer || drawn == farther { drawn } else { self.exterior_at(distance) }
     }
 
     fn holds(&self, pos: ChunkPos) -> bool {
@@ -1194,8 +1213,19 @@ impl Replica {
                 (from.horizontal, from.vertical, from.coarse_beyond) == (horizontal, vertical, coarse_beyond)
             })
             .map_or(Span::NONE, |from| from.walked_from(centre));
-        self.within =
-            Some(Within { centre, horizontal, vertical, coarse_beyond, chunks, near, ring: 0, at: 0, walked });
+        let exterior_beyond = self.api.worldgen().town.exterior_beyond_chunks;
+        self.within = Some(Within {
+            centre,
+            horizontal,
+            vertical,
+            coarse_beyond,
+            exterior_beyond,
+            chunks,
+            near,
+            ring: 0,
+            at: 0,
+            walked,
+        });
         // Each entry's count is of the centre before until it is checked.
         self.recentrings = self.recentrings.wrapping_add(1);
         let stats = &mut self.stats;
@@ -1228,11 +1258,17 @@ impl Replica {
     fn relevel(&mut self, within: &Within, index: usize) {
         let entry = &self.tables.entries[index];
         let drawing = entry.drawing;
-        if entry.resident.is_none() || drawing.level == within.level_keeping(entry.pos, drawing.level) {
+        if entry.resident.is_none() {
             return;
         }
-        // A chunk none of whose voxels shows a face shows none coarser either.
+        let next_level = within.level_keeping(entry.pos, drawing.level);
+        let next_exterior = within.exterior_keeping(entry.pos, drawing.exterior_only);
+        if drawing.level == next_level && drawing.exterior_only == next_exterior {
+            return;
+        }
+        // A chunk none of whose voxels shows a face shows none coarser either, unless unsealing.
         let shows_nothing = drawing.level == 0
+            && drawing.exterior_only == next_exterior
             && drawing.job.is_none()
             && drawing.mesh.is_some_and(|mesh| self.api.mesh(mesh.slot).quads == 0);
         if (drawing.mesh.is_some() || drawing.job.is_some()) && !shows_nothing {
@@ -2247,9 +2283,12 @@ impl Replica {
                 }
             }
         }
-        let level = self.within.map_or(0, |within| match entry.drawing.mesh {
-            Some(_) => within.level_keeping(entry.pos, entry.drawing.level),
-            None => within.level(entry.pos),
+        let (level, exterior_only) = self.within.map_or((0, false), |within| match entry.drawing.mesh {
+            Some(_) => (
+                within.level_keeping(entry.pos, entry.drawing.level),
+                within.exterior_keeping(entry.pos, entry.drawing.exterior_only),
+            ),
+            None => (within.level(entry.pos), within.exterior(entry.pos)),
         });
         let job = MeshJob {
             pos: entry.pos,
@@ -2258,6 +2297,7 @@ impl Replica {
             sources,
             columns: entry.columns,
             ramp_cap: self.ramp_cap,
+            exterior_only,
         };
         let Some(mesh) = self.tables.free_meshes.pop() else { return Err(NotMeshed::NoRoom) };
         if !self.api.request_mesh(mesh, &job, clock::now_ns()) || !self.pool.submit(Task::Mesh(mesh)) {
@@ -2273,7 +2313,8 @@ impl Replica {
         }
         self.tables.mesh_owner[mesh as usize] = u32::try_from(index).expect("the held volume is small");
         let drawing = &mut self.tables.entries[index].drawing;
-        (drawing.job, drawing.due, drawing.level, drawing.lost_neighbour) = (Some(mesh), false, level, false);
+        (drawing.job, drawing.due, drawing.level, drawing.exterior_only, drawing.lost_neighbour) =
+            (Some(mesh), false, level, exterior_only, false);
         Ok(())
     }
 
@@ -2728,7 +2769,7 @@ pub(crate) mod tests {
 
     /// The job of a fine mesh of `ORIGIN` as first held, read from `sources`.
     fn job_at_origin(columns: [u32; NEIGHBOUR_COLUMNS], sources: [u32; NEIGHBOURS]) -> MeshJob {
-        MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns, ramp_cap: 0 }
+        MeshJob { pos: ORIGIN, version: 0, level: 0, sources, columns, ramp_cap: 0, exterior_only: false }
     }
 
     /// The longest run the server of these replicas has told of.
@@ -3303,6 +3344,7 @@ pub(crate) mod tests {
             horizontal: chunks.horizontal.cast_signed(),
             vertical: chunks.vertical.cast_signed(),
             coarse_beyond: chunks.coarse_beyond,
+            exterior_beyond: 0,
             chunks: 0,
             near: 0,
             ring: 0,
@@ -7080,6 +7122,7 @@ pub(crate) mod tests {
             sources: [NO_SLOT; NEIGHBOURS],
             columns: replica.tables.entries[origin_idx].columns,
             ramp_cap: 0,
+            exterior_only: false,
         };
         assert!(replica.api.request_mesh(mesh_slot, &stale_job, 0));
         for col in stale_job.columns {
@@ -7386,6 +7429,7 @@ pub(crate) mod tests {
                 sources,
                 columns: r.tables.entries[origin_idx].columns,
                 ramp_cap: 0,
+                exterior_only: false,
             };
             assert!(r.api.request_mesh(mesh_slot, &job, 0));
             r.tables.pins[shown_slot as usize] += 1;
@@ -7871,6 +7915,7 @@ pub(crate) mod tests {
                 sources: [NO_SLOT; NEIGHBOURS],
                 columns: replica.tables.entries[first_idx].columns,
                 ramp_cap: 0,
+                exterior_only: false,
             };
             assert!(replica.api.request_mesh(mesh_slot, &job, 0));
             for col in job.columns {
@@ -8062,6 +8107,7 @@ pub(crate) mod tests {
             sources,
             columns: replica.tables.entries[origin_idx].columns,
             ramp_cap: 0,
+            exterior_only: false,
         };
         assert!(replica.api.request_mesh(m1, &job, 0));
         replica.tables.pins[s1 as usize] += 1;
@@ -8180,6 +8226,7 @@ pub(crate) mod tests {
             sources: [NO_SLOT; NEIGHBOURS],
             columns: replica.tables.entries[origin_idx].columns,
             ramp_cap: 0,
+            exterior_only: false,
         };
         assert!(replica.api.request_mesh(m_stale, &stale_job, 0));
         for col in stale_job.columns {
@@ -8358,6 +8405,7 @@ pub(crate) mod tests {
             sources: n_sources,
             columns: replica.tables.entries[neighbour_idx].columns,
             ramp_cap: 0,
+            exterior_only: false,
         };
         assert!(replica.api.request_mesh(m_n, &n_job, 0));
         replica.tables.pins[n_sources[neighbour(0, 0, 0)] as usize] += 1;
@@ -8747,6 +8795,7 @@ pub(crate) mod tests {
             sources: sources1,
             columns: replica.tables.entries[neighbour_idx].columns,
             ramp_cap: 0,
+            exterior_only: false,
         };
         assert!(replica.api.request_mesh(m1, &job1, 0));
         replica.tables.pins[sources1[neighbour(0, 0, 0)] as usize] += 1;
@@ -8793,6 +8842,7 @@ pub(crate) mod tests {
             sources: sources2,
             columns: replica.tables.entries[neighbour_idx].columns,
             ramp_cap: 0,
+            exterior_only: false,
         };
         assert!(replica.api.request_mesh(m2, &job2, 0));
         replica.tables.pins[sources2[neighbour(0, 0, 0)] as usize] += 1;
@@ -8871,6 +8921,7 @@ pub(crate) mod tests {
                 sources,
                 columns: replica.tables.entries[neighbour_idx].columns,
                 ramp_cap: 0,
+                exterior_only: false,
             };
             assert!(replica.api.request_mesh(mesh, &job, 0));
             replica.tables.pins[sources[neighbour(0, 0, 0)] as usize] += 1;

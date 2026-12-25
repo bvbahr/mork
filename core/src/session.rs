@@ -337,6 +337,9 @@ pub struct MeshJob {
     pub columns: [u32; NEIGHBOUR_COLUMNS],
     /// The longest run a slope of the mesh has, in cells (`slope::Ramps`); 0 draws none.
     pub ramp_cap: u8,
+    /// When set, non-solid voxels below their column top are sealed before lighting and meshing
+    /// so only exterior faces reachable from outside are drawn (`task/town-cost`).
+    pub exterior_only: bool,
 }
 
 /// What a column's tops are found from.
@@ -531,6 +534,7 @@ struct MeshHeader {
     sources: [AtomicU32; NEIGHBOURS],
     columns: [AtomicU32; NEIGHBOUR_COLUMNS],
     ramp_cap: AtomicU32,
+    exterior_only: AtomicU32,
     /// The worker's output, as `MeshOutput::sloped`.
     sloped: AtomicU32,
 }
@@ -913,6 +917,7 @@ impl Session {
             sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
             columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
             ramp_cap: u8::try_from(header.ramp_cap.load(Relaxed)).expect("a cap was stored"),
+            exterior_only: header.exterior_only.load(Relaxed) != 0,
         }
     }
 
@@ -1109,6 +1114,7 @@ impl ApiSide {
                 cell.store(column, Relaxed);
             }
             header.ramp_cap.store(u32::from(job.ramp_cap), Relaxed);
+            header.exterior_only.store(u32::from(job.exterior_only), Relaxed);
             header.first_page.store(NO_PAGE, Relaxed);
             header.quads.store(0, Relaxed);
             header.sloped.store(0, Relaxed);
@@ -1670,6 +1676,7 @@ mod tests {
             sources: [NO_SLOT; NEIGHBOURS],
             columns: [3; NEIGHBOUR_COLUMNS],
             ramp_cap: 9,
+            exterior_only: true,
         };
         assert!(api.request_mesh(4, &mesh, 12));
         assert_eq!(api.mesh_job(4), mesh);

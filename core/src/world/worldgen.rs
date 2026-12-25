@@ -47,6 +47,8 @@ pub struct MorkWorldgen {
     pub slab: MorkBlockId,
     /// The ladder up a building's shaft, the facing a climber on it has toward +z, the shaft's wall.
     pub ladder: MorkBlockId,
+    /// All four ladder facings (`0=+z, 1=+x, 2=-z, 3=-x`) for rotated trial town buildings.
+    pub ladders: [MorkBlockId; 4],
     /// The windows in a building's walls, a band of them on each storey.
     pub window: MorkBlockId,
     /// Hangs from some storeys' ceilings.
@@ -58,6 +60,8 @@ pub struct MorkWorldgen {
     pub shape: MorkShape,
     /// Ground laid over the seed's for a bench to stand its crowd on; none in play.
     pub stepped: MorkSteppedGround,
+    /// Trial town generator (`task/town-cost`); off in play.
+    pub town: MorkTownTrial,
 }
 
 /// Ground of one-voxel steps, in voxels: within `reach` of (`x`, `z`) on either axis, each square of `tile` voxels a
@@ -178,7 +182,8 @@ impl MorkWorldgen {
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, ladders, window, lamp, walls, wall_kinds, shape, stepped, town } =
+            *self;
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -189,8 +194,14 @@ impl MorkWorldgen {
         if table.ladder(ladder) != Facing::of_shape(MORK_SHAPE_LADDER_FIRST) {
             return Err(format!("block {ladder} is not a ladder facing +z"));
         }
+        for (facing, id) in ladders.into_iter().enumerate() {
+            if table.ladder(id) != Facing::of_shape(MORK_SHAPE_LADDER_FIRST + facing as u8) {
+                return Err(format!("block {id} is not a ladder facing {facing}"));
+            }
+        }
         shape.validate().map_err(|why| format!("shape.{why}"))?;
-        stepped.validate().map_err(|why| format!("stepped.{why}"))
+        stepped.validate().map_err(|why| format!("stepped.{why}"))?;
+        town.validate().map_err(|why| format!("town.{why}"))
     }
 }
 
@@ -206,6 +217,7 @@ const SALT_CAVERN: u64 = 8;
 const SALT_PLOT: u64 = 9;
 const SALT_LAMP: u64 = 10;
 const SALT_STEPPED: u64 = 11;
+const SALT_TOWN: u64 = 12;
 
 /// 3D fields and their lattice cell sizes (log2, in voxels).
 const OVERHANG_SHIFT: u32 = 4;
@@ -443,6 +455,9 @@ impl Building {
 /// The building on plot (`px`, `pz`), if any: about half the plots have one, a quarter of those a
 /// tower.
 pub fn plot_building(worldgen: &MorkWorldgen, seed: u64, px: i32, pz: i32) -> Option<Building> {
+    if town::suppresses_plot(worldgen, px, pz) {
+        return None;
+    }
     let &MorkWorldgen { walls, wall_kinds, shape: MorkShape { plot_margin, storey, roof_wall_rise, .. }, .. } =
         worldgen;
     let h = mix(seed, SALT_PLOT, px, 0, pz);
@@ -518,6 +533,9 @@ pub fn block_at(worldgen: &MorkWorldgen, seed: u64, v: VoxelPos) -> MorkBlockId 
     if worldgen.stepped.fills(v) {
         return worldgen.slab;
     }
+    if let Some(block) = town::block_at(worldgen, seed, v) {
+        return block;
+    }
     if let Some(block) = building_at(worldgen, seed, v.x, v.z).and_then(|b| b.block(worldgen, seed, v)) {
         return block;
     }
@@ -543,7 +561,9 @@ fn column_bound(worldgen: &MorkWorldgen, surface: i32, building: Option<Building
 }
 
 mod reader;
+pub mod town;
 pub use reader::PointReader;
+pub use town::MorkTownTrial;
 
 /// Reusable state for generating chunks: the noise lattices and the per-column fields. A worker
 /// owns one, made before the core freezes, so generating allocates nothing.
@@ -579,7 +599,13 @@ impl<S: Store> Generator<S> {
             tunnel_a: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
             tunnel_b: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
             cavern: store.buf(Lattice::len(CAVERN_SHIFT), 0)?,
-            columns: Columns { surface: [0; AREA], bound: [0; AREA], building: [None; AREA] },
+            columns: Columns {
+                surface: [0; AREA],
+                bound: [0; AREA],
+                building: [None; AREA],
+                town_building: [None; AREA],
+                in_town: [false; AREA],
+            },
         })
     }
 
@@ -619,6 +645,8 @@ struct Columns {
     surface: [i32; AREA],
     bound: [i32; AREA],
     building: [Option<Building>; AREA],
+    town_building: [Option<town::PlacedBuilding>; AREA],
+    in_town: [bool; AREA],
 }
 
 impl Columns {
@@ -629,6 +657,19 @@ impl Columns {
         for z in 0..EDGE {
             for x in 0..EDGE {
                 let (wx, wz) = (x0 + x as i32, z0 + z as i32);
+                let c = column_index(x, z);
+                if town::in_zone(worldgen, wx, wz) {
+                    let surface = town::column_surface(seed, wx, wz);
+                    let tb = town::building_at(worldgen, seed, wx, wz);
+                    self.in_town[c] = true;
+                    self.surface[c] = surface;
+                    self.building[c] = None;
+                    self.town_building[c] = tb;
+                    self.bound[c] = tb.map_or(surface, |b| b.top.max(surface));
+                    continue;
+                }
+                self.in_town[c] = false;
+                self.town_building[c] = None;
                 let plot = (wx >> PLOT_SHIFT, wz >> PLOT_SHIFT);
                 // A chunk is narrower than a plot, so it touches at most four plots.
                 let slot = (((plot.0 - (x0 >> PLOT_SHIFT)) & 1) | ((plot.1 - (z0 >> PLOT_SHIFT)) & 1) << 1) as usize;
@@ -637,7 +678,6 @@ impl Columns {
                 }
                 let building = plots[slot].2.filter(|b| b.contains_column(wx, wz));
                 let surface = surface_height(seed, wx, wz);
-                let c = column_index(x, z);
                 self.surface[c] = surface;
                 self.building[c] = building;
                 self.bound[c] = column_bound(worldgen, surface, building);
@@ -675,20 +715,33 @@ impl Work<'_> {
             out.fill(Voxel::default());
             return;
         }
-        self.overhang.fill(seed, pos);
-        let max_surface = self.columns.surface.iter().copied().max().unwrap_or(0);
-        let caves = y0 < max_surface - worldgen.shape.cave_skin;
-        if caves {
-            self.tunnel_a.fill(seed, pos);
-            self.tunnel_b.fill(seed, pos);
-            self.cavern.fill(seed, pos);
+        let any_natural = self.columns.in_town.iter().any(|&in_t| !in_t);
+        if any_natural {
+            self.overhang.fill(seed, pos);
+            let max_surface = self
+                .columns
+                .surface
+                .iter()
+                .zip(self.columns.in_town.iter())
+                .filter(|(_, in_t)| !**in_t)
+                .map(|(&s, _)| s)
+                .max()
+                .unwrap_or(MIN_Y);
+            let caves = y0 < max_surface - worldgen.shape.cave_skin;
+            if caves {
+                self.tunnel_a.fill(seed, pos);
+                self.tunnel_b.fill(seed, pos);
+                self.cavern.fill(seed, pos);
+            }
         }
         for y in 0..EDGE {
             for z in 0..EDGE {
                 for x in 0..EDGE {
                     let v = pos.voxel(local_index(x, y, z));
                     let c = column_index(x, z);
-                    let block =
+                    let block = if self.columns.in_town[c] {
+                        town::block_in_column(worldgen, v, self.columns.surface[c], self.columns.town_building[c])
+                    } else {
                         self.columns.building[c].and_then(|b| b.block(worldgen, seed, v)).unwrap_or_else(|| {
                             terrain(
                                 worldgen,
@@ -697,7 +750,8 @@ impl Work<'_> {
                                 || self.overhang.sample(v),
                                 || (self.tunnel_a.sample(v), self.tunnel_b.sample(v), self.cavern.sample(v)),
                             )
-                        });
+                        })
+                    };
                     out[local_index(x, y, z)] = Voxel::bare(block).expect("worldgen places the palette's blocks");
                 }
             }
@@ -738,9 +792,12 @@ impl Work<'_> {
 /// The topmost generated voxel of one voxel column whose block `is` holds, found voxel by voxel, or
 /// `NO_TOP` where there is none: for the opaque blocks, the definition `column_tops` must agree with.
 pub fn column_top(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
-    let building = building_at(worldgen, seed, x, z);
+    let base_bound = town::column_bound(worldgen, seed, x, z).unwrap_or_else(|| {
+        let building = building_at(worldgen, seed, x, z);
+        column_bound(worldgen, surface_height(seed, x, z), building)
+    });
     let stepped = worldgen.stepped.top(x, z).unwrap_or(MIN_Y);
-    let highest = column_bound(worldgen, surface_height(seed, x, z), building).max(stepped).min(MAX_Y - 1);
+    let highest = base_bound.max(stepped).min(MAX_Y - 1);
     (MIN_Y..=highest).rev().find(|&y| is(block_at(worldgen, seed, VoxelPos::new(x, y, z)))).unwrap_or(NO_TOP)
 }
 
