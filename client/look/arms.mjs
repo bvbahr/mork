@@ -528,6 +528,28 @@ function held(name, { clip, seconds = 0, bends = {}, at, aim, elbow, curl, index
   return { rows: reach(clip, seconds, bends, hands), hold: () => carry(ARMS[name].build, on1('hand_r'), grip.by, grip.turn) };
 }
 
+/** Where `rows` puts the point `p` of the bone `name`. */
+const carried = (rows, name, p) => [0, 4, 8].map((k) => bone[name] * 12 + k).map((r) => dot(rows.slice(r, r + 3), p) + rows[r + 3]);
+/** `held`, with both hands where `opts` says. The arms of the skeleton are not quite straight at rest, which `held` takes them to
+    be, so that it lets a hand miss its place by some millimetres: more than a notch is wide, and enough to part a palm from what it
+    grips. Both hands are therefore sent as far to the other side. */
+function seated(name, opts) {
+  const { at, aim, fist = FIST, left } = opts, grip = rightHand(name, fist);
+  const turn = after(about(2, aim[2]), after(about(1, aim[1]), about(0, aim[0])));
+  const second = by(turn, add(ARMS[name].second ?? [0, 0, 0], left?.shift ?? [0, 0, 0]));
+  const palm = left && inFist(1, [left.far ?? fist[0], left.off ?? fist[1], 0]);
+  let sent = opts, found;
+  for (let tries = 0; tries < 4; tries++) {
+    found = held(name, sent);
+    const right = sub(at, carried(found.rows, 'hand_r', grip.by));
+    const other = left ? sub(add(at, second), carried(found.rows, 'hand_l', palm)) : [0, 0, 0], further = sub(other, right);
+    // So far off is an arm too short, which sent further only has `held` report more than it lacks.
+    if (Math.max(Math.hypot(...right), Math.hypot(...other)) > 0.02) break;
+    sent = { ...sent, at: add(sent.at, right), left: left && { ...left, shift: add(sent.left.shift ?? [0, 0, 0], turn.map((axis) => dot(axis, further))) } };
+  }
+  return found;
+}
+
 /** People with things in their hands: the rows of the stance (for `stance`), and what `survivorFacet` is to `hold`. */
 function holds() {
   // The chest turned to its right, the left shoulder before, and the face back over the sights.
@@ -622,4 +644,4 @@ export function arms() {
   show.push([models.rack, 0, x + 14, 0, 0, 0]);
   return { models, show };
 }
-export { ARMS, holds, held, rightHand, rack };
+export { ARMS, carried, holds, held, rightHand, rack, seated };

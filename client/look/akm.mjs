@@ -4,9 +4,9 @@
 //   y = 0   barrel bore centerline (+y = up)
 //   z = 0   receiver front face (+z = muzzle, -z = buttstock)
 import {
-  P, STATIC, add, block, bone, carry, cross, dot, finish, hull, mean, moved, on1, pose, scale, seed, stance, stuff, sub, unit, vertices,
+  STATIC, add, block, carry, cross, dot, finish, hull, mean, moved, on1, pose, scale, seed, stance, stuff, sub, unit, vertices,
 } from './modelling.mjs';
-import { ARMS, held, rightHand } from './arms.mjs';
+import { ARMS, carried, rightHand, seated } from './arms.mjs';
 import { farmHand, soldier } from './gear.mjs';
 import { bluedSteel, brushedSteel, createGun, darkCavity, mattePolymer, segmentToTriangle, walnutWood } from './gunsmith.mjs';
 
@@ -484,7 +484,7 @@ export function buildAkm({ spec = AKM_SPEC, scale: gunScale = 1.0, bone = STATIC
     `corridorHits` those within `corridorMm` of it, all but the two sights' own: `notchMm` is how far the cheeks and the
     floor of the notch are. The line runs flush with the shoulders of the notch as they were laid down, so that what
     buries one of them cannot push the line out of its own way; `lostMm` is how far short of that the triangles left fall. */
-export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeReliefMm = 80 } = {}) {
+export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeReliefMm = Math.round(EYE_RELIEF * 1000) } = {}) {
   const from = vertices.length, sights = ['rear_notch', 'front_post'], laid = [], left = sights.map(() => []), walls = [];
   const inMm = (p) => p.map((v, k) => v * 1000 + spec.gripOriginMm[k]);
   try {
@@ -529,7 +529,7 @@ export function auditAkmSightline(spec = AKM_SPEC, { corridorMm = 1.5, eyeRelief
 // --- In the hands. ---
 
 /** How thick a refined hand is from the middle of its palm to what it holds, metres: bare, and in a glove. */
-const PALM = { bare: 0.022, gloved: 0.026 };
+const PALM = { bare: 0.021, gloved: 0.025 };
 /** How far the fist reaches along the grip to each side of its middle, metres. */
 const FIST_HALF = 0.020;
 /** The soldier's right lens on the head at rest, and how far behind the notch it looks from, metres. */
@@ -544,31 +544,15 @@ const gripHalfAt = ({ rings }, y) => along(rings.map(({ back, front, w }) => [(b
 /** The height of the lower handguard's underside at `z`. */
 const guardFootAt = ({ lower }, z) => along(lower.map(({ z: at, half }) => [at, Math.min(...half.map(([, y]) => y))]), z);
 
-/** Where `rows` puts the point `p` of the bone `name`. */
-const carried = (rows, name, p) => [0, 4, 8].map((k) => bone[name] * 12 + k).map((r) => dot(rows.slice(r, r + 3), p) + rows[r + 3]);
-
-/** The rifle in the right hand, and in the left if `opts.left` says so, as `held` of arms.mjs takes it.
-    The arms of the skeleton are not quite straight at rest, which `held` takes them to be, so that it lets a hand miss its place
-    by some millimetres: more than the notch is wide. Both hands are therefore sent as far to the other side. */
+/** The rifle in the right hand, and in the left if `opts.left` says so, as `seated` of arms.mjs takes it. */
 export function holdAkm(opts, { spec = AKM_SPEC, gunScale = 1.0 } = {}) {
   const build = () => buildAkm({ spec, scale: gunScale });
   const [, gy, gz] = spec.gripOriginMm;
   const before = ARMS._akm;
   ARMS._akm = { build, second: scale([0, spec.handguard.axisY - gy, spec.supportHandZ - gz], gunScale / 1000), lean: spec.grip.leanDeg };
   try {
-    const grip = rightHand('_akm', opts.fist), { at, aim, left } = opts;
-    const turned = (points) => moved(points, [0, 0, 0], aim), axes = turned([[1, 0, 0], [0, 1, 0], [0, 0, 1]]);
-    const shift = left?.shift ?? [0, 0, 0], [second] = turned([add(ARMS._akm.second, shift)]);
-    const palm = left && add(P('hand_l'), [left.far ?? opts.fist[0], -(left.off ?? opts.fist[1]), 0]);
-    let sent = opts, rows;
-    for (let tries = 0; tries < 4; tries++) {
-      ({ rows } = held('_akm', sent));
-      const right = sub(at, carried(rows, 'hand_r', grip.by));
-      const other = left ? sub(add(at, second), carried(rows, 'hand_l', palm)) : [0, 0, 0], further = sub(other, right);
-      // So far off is an arm too short, which sent further only has `held` report more than it lacks.
-      if (Math.max(Math.hypot(...right), Math.hypot(...other)) > 0.02) break;
-      sent = { ...sent, at: add(sent.at, right), left: left && { ...left, shift: add(sent.left.shift ?? [0, 0, 0], axes.map((a) => dot(a, further))) } };
-    }
+    const grip = rightHand('_akm', opts.fist);
+    const { rows } = seated('_akm', opts);
     return { rows, hold: () => carry(build, on1('hand_r'), grip.by, grip.turn) };
   } finally {
     if (before === undefined) delete ARMS._akm;
@@ -578,11 +562,11 @@ export function holdAkm(opts, { spec = AKM_SPEC, gunScale = 1.0 } = {}) {
 
 /** Two stances for refined hands: low and ready with bare hands, and aimed from the shoulder in gloves. */
 export function akmHolds({ spec = AKM_SPEC, gunScale = 1.0 } = {}) {
-  const { grip, handguard, sights, supportHandZ, gripOriginMm: [, gy, gz] } = spec;
+  const { grip, handguard, receiver, sights, supportHandZ, gripOriginMm: [, gy, gz] } = spec;
   const size = gunScale / 1000;
-  const gripHalf = Math.max(...[-1, 1].map((s) => gripHalfAt(grip, gy + s * FIST_HALF / size))) * size;
+  // The palm lies on the grip and on the receiver's wall over it, whichever is broader.
+  const palmAt = Math.max(receiver.halfWidth, ...[-1, 1].map((s) => gripHalfAt(grip, gy + s * FIST_HALF / size))) * size;
   const guardR = (handguard.axisY - guardFootAt(handguard, supportHandZ)) * size;
-  const fist = (palm) => [0.084, gripHalf + palm, 0];
   const eye = carried(pose('Idle_Loop', 0, AIMED_BENDS), 'Head', LENS);
   return {
     'akm, low': holdAkm({
@@ -590,15 +574,15 @@ export function akmHolds({ spec = AKM_SPEC, gunScale = 1.0 } = {}) {
       bends: { spine_01: [2, -8, 0], spine_02: [3, -8, 0], neck_01: [0, 8, 0], Head: [0, 10, 0] },
       // The stock inside the forearm, along the ribs.
       at: [-0.126, 1.180, 0.250], aim: [22, 20, 0], elbow: [-0.7, -0.1, 0],
-      fist: fist(PALM.bare), index: [4, 2, -48],
-      left: { fingers: [-0.918, 0.012, 0.397], thumb: [0.397, 0.053, 0.916], off: guardR + PALM.bare + 0.001, far: 0.094, curl: [49, 60], index: [41, 54], elbow: [0.5, -0.7, 0] },
+      fist: [0.089, palmAt + PALM.bare, 0.004], curl: [85, 40], index: [17, 12, -24], thumb: 60,
+      left: { fingers: [-0.889, 0.027, 0.457], thumb: [0.458, 0.053, 0.887], off: guardR + PALM.bare, far: 0.105, curl: [35, 65], index: [25, 64], elbow: [0.5, -0.7, 0] },
     }, { spec, gunScale }),
     'akm, aimed': holdAkm({
       clip: 'Idle_Loop', bends: AIMED_BENDS,
       // The line of sight through the eye.
       at: [eye[0], eye[1] - (sights.y - gy) * size, eye[2] + EYE_RELIEF - (sights.notchZ - gz) * size], aim: [0, 0, 0], elbow: [-1, -0.35, -0.20],
-      fist: fist(PALM.gloved), index: [4, 2, -48],
-      left: { fingers: [-0.765, 0.032, 0.643], thumb: [0.644, -0.001, 0.765], off: guardR + PALM.gloved + 0.003, far: 0.100, curl: [23, 58], index: [8, 51], elbow: [0.6, -1, 0] },
+      fist: [0.0865, palmAt + PALM.gloved, 0.005], curl: [82, 41], index: [16, 13, -24], thumb: 60,
+      left: { fingers: [-0.817, 0.097, 0.569], thumb: [0.572, 0.007, 0.820], off: guardR + PALM.gloved, far: 0.099, curl: [34, 56], index: [21, 44], elbow: [0.6, -1, 0] },
     }, { spec, gunScale }),
   };
 }
