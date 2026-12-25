@@ -32,7 +32,7 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 
 ## Next
 - **Step 6**, cracks: planned and reviewed (DESIGN.md section 6; the shelf's `briefs/cracks-plan.md`). Its first part, how cracks are told and held (task/bash-cracks-main 212472c64 on step 4; reviewed as task/bash-cracks 8310923e), merges next: its gate runs. The second, how they are drawn (task/bash-cracks-drawn-main ff29365da on it; reviewed as task/bash-cracks-drawn 5f486acf1, which held its budget on the reference machine), merges after the first: its gate runs too.
-- **The first version is on main**, so criterion 1 waits for the owner to play it, and they tune the numbers of the swing and the hits.
+- **The first version is on main** (131820b71), so criterion 1 waits for the owner to play it, and they tune the numbers of the swing and the hits. A stage for it is served since 2026-12-25 19:07 and its join line is with them: eight zombies behind a closed wall of glass, brick and concrete, and a hut whose roof they can only reach by breaking it (`./mork-join.sh --ref 131820b71 10.11.1.21:7795`; laid afresh by gpc21:/scratch/agent1/mork-lead-1/play/serve.sh siege).
 
 With the owner: how strong the cracks look (question crack-look on the shelf's drive-calls/2026-12-24-cracks/cracks.ask.json); bolder is content alone, a light edge is a change of the shader and new cost runs.
 
