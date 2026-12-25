@@ -5,8 +5,8 @@ DESIGN.md, Steps, says what each holds. Each merges and leaves the game playable
 - [x] 1. Toughness in content and the damage table
 - [x] 2. Zombies bash. B256 runs on the candidate on the reference machine before it merges
 - [x] 3. Swings. The besieged R256 runs on the candidate before it merges; the owner tunes the numbers
-- [ ] 4. Above and below
-- [ ] 5. The gate: B256 and the besieged R256 with steps 1 to 4 in
+- [x] 4. Above and below
+- [x] 5. The gate: B256 and the besieged R256 with steps 1 to 4 in
 - [ ] 6. Cracks, right after the first version, with the besieged R256 again
 
 ## Children
