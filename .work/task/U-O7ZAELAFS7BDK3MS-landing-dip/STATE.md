@@ -28,7 +28,7 @@ Out: what the server tells and how often; predicting other actors (D-RCY6ZJRXVPR
 - What the client does not hold reads as solid, so a fall there waits where it was last told until the next word. Accepted: that ground is not drawn either.
 
 ## Next
-Hold: The owner looks at zombies dropping off a ledge, on the demo at :7777 of the build host.
+Hold: The owner looks at zombies dropping off a ledge, on the demo at :7777 of the build host: `ledge-drop`, drive-calls/2026-12-25-horde-open/horde-open.ask.json on the shelf.
 
 Merged on main. The owner looks at a ledge drop again, on the demo rebuilt from main; then this closes.
 

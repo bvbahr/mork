@@ -31,7 +31,7 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - Block damage comes here from survival-loop.
 
 ## Next
-- **All six steps are on main** (cracks told 122513603, drawn dbffe653e), so criterion 1 waits for the owner to play it, and they tune the numbers of the swing and the hits. A stage with the cracks is served since 2026-12-25 19:50 and its join line is with them: eight zombies behind a closed wall of glass, brick and concrete, and a hut whose roof they can only reach by breaking it (`./mork-join.sh --ref dbffe653e 10.11.1.21:7796`; laid afresh by gpc21:/scratch/agent1/mork-lead-1/play/serve.sh siege-cracks).
+- **All six steps are on main** (cracks told 122513603, drawn dbffe653e), so criterion 1 waits for the owner to play it, and they tune the numbers of the swing and the hits: `swings` and `wall-time`, drive-calls/2026-12-25-horde-open/horde-open.ask.json on the shelf. The stage is eight zombies behind a closed wall of glass, brick and concrete, and a hut whose roof they can only reach by breaking it (`./mork-join.sh --ref dbffe653e 10.11.1.21:7796`; laid afresh by gpc21:/scratch/agent1/mork-lead-1/play/serve.sh siege-cracks).
 
 Settled: the cracks stay as they are drawn (the owner, 2026-12-25, the shelf's drive-calls/2026-12-24-cracks, crack-look = as-drawn).
 

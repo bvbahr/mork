@@ -30,9 +30,9 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this. It is reported and no longer asked for (the owner, 2026-12-25).
 
 ## Next
-Hold: The owner says whether a horde keeps apart well enough while they walk: `crowd-on-the-move`, drive-calls/2026-12-25-crowd-play/crowd-play.ask.json on the shelf. The rule merges after task/straight-walk either way.
+Hold: The owner says whether a horde keeps apart well enough while they walk: `crowd-apart`, drive-calls/2026-12-25-horde-open/horde-open.ask.json on the shelf. The rule merges after task/straight-walk either way.
 
-The owner played it on 2026-12-25 and left `crowd-on-the-move` without a choice, with the comment "it's too easy to run through the horde". That is not about how the zombies keep apart: players and zombies have no contact, so a body stops nobody (B-YHDP2UFC2B7ZGML2). They are asked in chat whether the spacing itself is good enough, and whether contact comes forward into this milestone.
+The owner played it on 2026-12-25 and left `crowd-on-the-move` without a choice, with the comment "it's too easy to run through the horde". That is not about how the zombies keep apart: players and zombies have no contact, so a body stops nobody (B-YHDP2UFC2B7ZGML2). The same sheet asks whether contact comes forward into this milestone (`bodies`).
 
 The rule lands with the standing course alone (d751a2eac, pushed, gates passed; with main and its push in the lane brought in, 07e794d0c passes the tests of the pack, the doors and the spacing, and has yet to pass the full gate). The walking course waits on the branch task/crowd-walking (10885dc45) as a piece of its own with its own review: it must see arrival at a place the player's walk does not bring nearer, since a hunter that stalls outside the crowd counts as arrived once the player walks up to it (briefs/crowd-spacing-fixes-review-result.md on the shelf). If the spacing is good enough its limit is a quarter of the ticks; if not, the tenth stays and a better rule is a piece of its own. In 40 walks the worst pair is over the tenth in 14, at most 0.19, never more than two pairs of a walk (briefs/crowd-at-rest-eval40.txt).
 
