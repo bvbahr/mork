@@ -973,10 +973,14 @@ impl ServerContent {
             .collect()
     }
 
-    /// Resolves `world.herd_seeds`, in sorted-key order, into plain `HerdSeed` records, failing
-    /// when seeds are present without `world.herds` or name a kind `actors` does not have or one
-    /// without `herd`.
+    /// Checks `world.herds` against `actors` and resolves `world.herd_seeds`, in sorted-key order,
+    /// into plain `HerdSeed` records, failing when an actor kind has `herd` without `world.herds`,
+    /// when seeds are present without `world.herds`, or when a seed names a kind `actors` does not
+    /// have or one without `herd`.
     pub fn resolve_herd_seeds(&self, actors: &ActorsContent) -> Result<Vec<HerdSeed>, String> {
+        if actors.herds() && self.world.herds.is_none() {
+            return Err("world.herds is required where an actor kind has herd".to_owned());
+        }
         if self.world.herd_seeds.is_empty() {
             return Ok(Vec::new());
         }
@@ -999,15 +1003,6 @@ impl ServerContent {
             .collect()
     }
 
-    /// Fails with the reason when a kind of `actors` takes part in herds and `world.herds` is not
-    /// stated, or when a seed in `world.herd_seeds` names a kind without `herd`.
-    pub fn validate_herds(&self, actors: &ActorsContent) -> Result<(), String> {
-        if actors.herds() && self.world.herds.is_none() {
-            return Err("world.herds is required where an actor kind has herd".to_owned());
-        }
-        self.resolve_herd_seeds(actors).map(drop)
-    }
-
     /// Validates `self` against `actors` and resolves its mob spawns and herd seeds once, in
     /// sorted-key order: checks mob spawns, look cadence, navigation sizing, bashing sizing, and
     /// herd settings and seeds.
@@ -1016,9 +1011,6 @@ impl ServerContent {
         self.validate_looks(actors)?;
         self.validate_navigation(actors)?;
         self.validate_bashing(actors)?;
-        if actors.herds() && self.world.herds.is_none() {
-            return Err("world.herds is required where an actor kind has herd".to_owned());
-        }
         let herd_seeds = self.resolve_herd_seeds(actors)?;
         Ok((mob_spawns, herd_seeds))
     }
@@ -1878,20 +1870,19 @@ mod tests {
 
     #[test]
     fn world_herds_is_required_where_a_kind_herds_and_unused_where_none_does() {
-        let without_herds = server(20, 5000, &world(8, 64, 4, 1000)).expect("valid without world.herds");
+        let without_herds = server_with_herd_parts(None, None).expect("valid without world.herds");
         let test_actors = test_shared().actors();
         assert!(!test_actors.herds());
-        assert_eq!(without_herds.validate_herds(test_actors), Ok(()));
-        assert_eq!(without_herds.resolve_herd_seeds(test_actors), Ok(vec![]));
+        assert_eq!(without_herds.resolve_against_actors(test_actors), Ok((vec![], vec![])));
 
         let base_shared = super::super::SharedContent::load(&base()).expect("base shared");
         assert!(base_shared.actors().herds());
-        let err = without_herds.validate_herds(base_shared.actors()).expect_err("world.herds required");
+        let err = without_herds.resolve_against_actors(base_shared.actors()).expect_err("world.herds required");
         assert!(err.contains("world.herds"), "{err}");
 
         let with_herds = server_with_herds(HERDS).expect("valid with world.herds");
-        assert_eq!(with_herds.validate_herds(base_shared.actors()), Ok(()));
-        assert_eq!(with_herds.validate_herds(test_actors), Ok(()));
+        assert_eq!(with_herds.resolve_against_actors(base_shared.actors()), Ok((vec![], vec![])));
+        assert_eq!(with_herds.resolve_against_actors(test_actors), Ok((vec![], vec![])));
     }
 
     #[test]
