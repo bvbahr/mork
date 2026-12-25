@@ -1544,4 +1544,84 @@ mod tests {
         }
         assert!(checked_tests > 1000, "too few real tunnel tests checked: {checked_tests}");
     }
+
+    /// Holds `build_stage_mask` at its exact rounded limit `CLEAR * Q + half_arc + 4 * Q`: a link at
+    /// `limit - 1` enters the stage mask and is tested by `free_mode`, while one at `limit` stays out.
+    #[test]
+    fn stage_mask_holds_at_its_own_rounded_limit() {
+        let case = &CASES[2];
+        let map = case.content.map();
+        let mut asked = Box::new(Asked::new());
+        let mut survey = Survey::new(&map, case.seed, case.square, &mut asked).expect("places");
+        let base_road = synthetic_curved_road();
+        let far_link = NearLink::of(&Line::between([0, 20_000], [1280, 20_000]), [0, 0]);
+        let cases: [(&str, usize, usize, i64, bool); 4] = [
+            ("stage1_word0_pos", 1, 0, 1, false),
+            ("stage1_word1_neg", 1, NEAR - 1, -1, false),
+            ("stage3_word1_pos", 3, 64, 1, true),
+            ("stage3_word1_neg", 3, NEAR - 1, -1, true),
+        ];
+        for (label, stage, slot_idx, side_sign, asymmetric) in cases {
+            let j0 = stage * TESTS as usize;
+            let jm = j0 + (TESTS as usize / 2);
+            let j1 = j0 + TESTS as usize;
+            let probe = empty_tunnels(&base_road);
+            let lo_half = i64::from(probe.lengths[jm] - probe.lengths[j0]);
+            let hi_half = i64::from(probe.lengths[j1] - probe.lengths[jm]);
+            let half_arc = hi_half.max(lo_half);
+            assert!(half_arc > (STAGE / 2) * Q, "{label}: expected curved half_arc > straight half-stage");
+            assert_ne!(half_arc % Q, 0, "{label}: expected rounded half_arc with non-zero sub-voxel part");
+            if asymmetric {
+                assert_ne!(lo_half, hi_half, "{label}: expected unequal half-stage arcs");
+            }
+            let limit = CLEAR * Q + half_arc + 4 * Q;
+
+            let raw_mid = base_road.point(jm as i64 * (4096 / TESTS));
+            let mut road_out = base_road;
+            road_out.start[1] = -(raw_mid[1] + side_sign * limit).rem_euclid(Q) as i32;
+            road_out.finish_aabb();
+            let mut road_in = road_out;
+            road_in.start[1] += side_sign as i32;
+            road_in.finish_aabb();
+
+            let mid_out = road_out.point(jm as i64 * (4096 / TESTS));
+            let mid_in = road_in.point(jm as i64 * (4096 / TESTS));
+            assert_eq!((mid_out[1] + side_sign * limit).rem_euclid(Q), 0, "{label}: mid_out + limit not on voxel");
+            let base_x = mid_out[0].div_euclid(Q);
+            let link_z = (mid_out[1] + side_sign * limit) / Q + side_sign * (SIDE_LANES * LANE);
+            let nl = NearLink::of(&Line::between([base_x - 640, link_z], [base_x + 640, link_z]), [0, 0]);
+            assert_eq!(nl.off_plain(mid_in), limit - 1, "{label}: inside link must sit at limit - 1");
+            assert_eq!(nl.off_plain(mid_out), limit, "{label}: outside link must sit at limit");
+
+            let setup = |road: &LinkRoad| {
+                let mut t = empty_tunnels(road);
+                assert_eq!(t.lengths[j0..=j1], probe.lengths[j0..=j1], "{label}: shift changed lengths");
+                for slot in &mut t.links[..slot_idx] {
+                    *slot = far_link;
+                }
+                t.links[slot_idx] = nl;
+                t.link_count = slot_idx + 1;
+                t
+            };
+            let bit_set = |t: &Tunnels| (t.stage_mask[stage][slot_idx / 64] >> (slot_idx % 64)) & 1 == 1;
+
+            let mut t_in = setup(&road_in);
+            survey.asked.counts = Counts::NONE;
+            assert!(t_in.free_mode::<true>(&mut survey, &road_in, jm, mid_in), "{label}: inside must still be free");
+            assert!(bit_set(&t_in), "{label}: link at limit - 1 must enter stage_mask");
+            assert_eq!(survey.asked.counts.links_looked, (slot_idx + 1) as u32, "{label}: inside links_looked");
+            assert_eq!(survey.asked.counts.link_tests, 1, "{label}: link at limit - 1 must be tested");
+
+            let mut t_out = setup(&road_out);
+            survey.asked.counts = Counts::NONE;
+            assert!(t_out.free_mode::<true>(&mut survey, &road_out, jm, mid_out), "{label}: outside must be free");
+            assert!(!bit_set(&t_out), "{label}: link at limit must stay out of stage_mask");
+            assert_eq!(survey.asked.counts.links_looked, (slot_idx + 1) as u32, "{label}: outside links_looked");
+            assert_eq!(survey.asked.counts.link_tests, 0, "{label}: link at limit must not be tested");
+
+            let (mut f_in, mut f_out) = (setup(&road_in), setup(&road_out));
+            assert!(f_in.free_mode::<false>(&mut survey, &road_in, jm, mid_in) && bit_set(&f_in));
+            assert!(f_out.free_mode::<false>(&mut survey, &road_out, jm, mid_out) && !bit_set(&f_out));
+        }
+    }
 }
