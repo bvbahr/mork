@@ -458,6 +458,25 @@ fn an_exhausted_question_whose_way_is_gentle_still_bears() {
     }
 }
 
+/// On a 1-in-360 plane at a 0-degree limit, an exhausted zero-sink question asks one unit down before calling the body
+/// borne, and a tick that falls back on it sinks rather than standing.
+#[test]
+fn an_exhausted_zero_sink_question_asks_one_unit_down() {
+    let ground = ground_of([-1; 3], [2; 3], |[x, y, _]| (-x - 360.0 * y) / (4.0 * 256.0));
+    let level = Limit::new(0).expect("0 degrees");
+    // 16 m/s^2 at 32 Hz gives a neutral fall from rest of exactly PROBE (16,384 units), so the uncapped fall
+    // exhausts at zero sink and the tick falls back onto the question's own way.
+    let habitus = MorkHabitus { radius: 0.25, gravity: 16.0, ..player() };
+    let start = ActorState { position: position([0.25, 0.0, 0.25]), ..ActorState::default() };
+    let mut world = World::limited(&ground, habitus, 32, level);
+    assert!(!overlaps(&mut world.cells, &habitus, &start.position, &ground), "clear at start");
+    let borne = world.promotes(&start);
+    let next = world.step(&start, MoveInput::neutral());
+    let sank = -(start.position.to(&next.position)[1] * METRE as f32).round() as i32;
+    assert!(!borne, "free unit under the eighth piece must not bear (tick: grounded {}, sank {sank})", next.grounded);
+    assert!(!next.grounded && sank >= 1, "tick must sink rather than stand: grounded {}, sank {sank}", next.grounded);
+}
+
 /// Row 15: small bodies on diagonal creases under a descending roof never invert a swept box or draw feet past 1,024.
 #[test]
 fn small_bodies_on_roofed_creases_never_invert_or_overlift_feet() {

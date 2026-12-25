@@ -430,6 +430,13 @@ impl<'a, W: Watch> Walker<'a, W> {
                 on = made.under;
             }
         }
+        // Exhausted work is no footing by itself: a piece with no sweep down may leave a free unit under the body.
+        if asks && ran_out && self.body.low[1] == top && on.is_none() {
+            let found = self.go(Axis::Y, -1);
+            if let Some(face) = found.met {
+                faces.add(normal(face, Axis::Y, false));
+            }
+        }
         // `borne` reads how far a body sank, and would take a rise for support.
         debug_assert!(self.body.low[1] <= top, "a fall gained {} units", self.body.low[1] - top);
         Fall { touched, sank: top - self.body.low[1], aside, ran_out, faces }
@@ -542,11 +549,8 @@ impl<'a, W: Watch> Walker<'a, W> {
             aside[i] += moved[i];
         }
         let sunk = (-found.moved - raise).clamp(0, piece.drop);
-        let spent = if sunk == 0 || piece.drop == 0 {
-            0
-        } else {
-            narrow(i128::from(piece.len) * i128::from(sunk) / i128::from(piece.drop))
-        };
+        let spent =
+            if sunk == 0 { 0 } else { narrow(i128::from(piece.len) * i128::from(sunk) / i128::from(piece.drop)) };
         Some(PieceMade { spent, len: piece.len, doubt, under: found.met })
     }
 
@@ -626,11 +630,11 @@ impl<'a, W: Watch> Walker<'a, W> {
         }
         let mut faces = Faces::default();
         faces.add(out);
-        let Some(way) = faces.way().filter(|&way| way[1] != 0 && !self.gentle(way)) else {
+        let Some(way) = faces.way().filter(|&way| way[1] != 0) else {
             return Some(true);
         };
         let (drop, across) = slid(way, PROBE - sunk);
-        if drop == 0 || drop > (self.body.high[1] - self.body.low[1]) / 4 {
+        if drop == 0 {
             return None;
         }
         // What the turn's two ways along and its way down go into. Over a single face it needs no lift.
