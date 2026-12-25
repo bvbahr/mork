@@ -12,8 +12,8 @@ use super::noise::{self, Recip};
 use super::road::{LinkRoad, Near};
 use super::route::{HELD, Line, UNHELD};
 use super::{
-    BORE_CROWN, BORE_SIDE, Counts, LANE, MARGIN, MAX_BORES, MAX_HALF_WIDTH, NODE, Place, Q, Rect, Road, SIDE_LANES,
-    SQUARE, STATIONS, Square, Survey, TESTS,
+    BORE_CROWN, BORE_SIDE, Counts, LANE, MARGIN, MAX_BORES, MAX_HALF_WIDTH, NODE, PARTNERS, Place, Q, Rect, Road,
+    SIDE_LANES, SQUARE, STAGE, STATIONS, Square, Survey, TESTS,
 };
 
 /// The rock over the crown from a mouth's middle on, and beside the bore, in voxels.
@@ -39,14 +39,66 @@ pub(super) const CLEAR: i64 = BANKS + FOOTPRINT + BETWEEN;
 const LAYER_REACH: i64 = BORE_SIDE + 12;
 const STRIP_REACH: i64 = BORE_SIDE + COVER + 6;
 
-/// The most squares whose places' reserves one link's tunnels keep off.
-const PLACES: usize = 7 * 6;
-/// The most links between the squares whose links they keep off, 9 by 8: the links make a plane graph
-/// without triangles, which has at most twice as many as its places, less four.
-pub(super) const NEAR: usize = 2 * 9 * 8 - 4;
-/// 64-bit words per per-stage near-link bitmask (`192 >= NEAR = 140`, claiming no cap below `NEAR`).
-const STAGE_WORDS: usize = 3;
+/// The most squares whose places' reserves one link's tunnels keep off (`bore_places`, 5 by 4).
+pub(super) const PLACES: usize = 5 * 4;
+/// The most links between the squares whose links they keep off (`bore_origins`, 7 by 6): the links make a
+/// plane graph without triangles, which has at most twice as many as its places, less four.
+pub(super) const NEAR: usize = 2 * 7 * 6 - 4;
+/// 64-bit words per per-stage near-link bitmask (`128 >= NEAR = 80`, claiming no cap below `NEAR`).
+const STAGE_WORDS: usize = 2;
 const _: () = assert!(NEAR <= STAGE_WORDS * 64 && STATIONS - 1 <= 64);
+
+// Why `bore_places` (+1) and `bore_origins` (+2) miss no reserve, cover neighbour or near link:
+//
+// 1. Every `road.point(t)` of link `[a, b]` lies within `SIDE_LANES * LANE + 1` voxels of `[p_a, p_b]`,
+//    and every cover-strip node within `SIDE_LANES * LANE + MAX_HALF_WIDTH + STRIP_REACH + 2` voxels, both
+//    strictly under `MARGIN`, so all stay inside `spanning(a, b, 0)`. Thus `places_round` (±1) stays inside
+//    `bore_places = spanning(a, b, 1)`, and any place outside `bore_places` lies at least
+//    `SQUARE + 2 * MARGIN - SIDE_LANES * LANE - 1` away on some axis, past `MARGIN + FOOTPRINT + BETWEEN`.
+// 2. Any link `[c, d]` with an end outside `bore_origins = spanning(a, b, 2)` has WLOG `c[0] <= lo[0] - 3`.
+//    Every partner offset has `|off| <= 2` and `|off[i]| == 2 => |off[1 - i]| == 1`:
+//    - If `d[0] <= lo[0] - 2`, segment `[p_c, p_d]` lies at least `u2` from `p`, so
+//      `off(p) >= (u2 / sqrt(2) - SIDE_LANES * LANE - 1) * Q >= CLEAR * Q`.
+//    - If `c[0] == lo[0] - 3` and `d[0] == lo[0] - 1`, then `|d[1] - c[1]| == 1`, so the link's axis angle
+//      `|beta|` (`tan <= dz_max / dx_min`) and end-taper angle `alpha` (`tan <= open / min_long`) satisfy
+//      `alpha + |beta| < 90 deg` (`open * dz_max < min_long * dx_min`). At the far end `p_d`,
+//      `(p - p_d)_x >= u1` forces `max(along - len, slant(len - along)) >= (u1 / sqrt(2) - 2) * Q >= CLEAR * Q`.
+const _: () = {
+    let (mut max_major, mut max_minor, mut i) = (0i64, 0i64, 0usize);
+    while i < PARTNERS.len() {
+        let (ax, az) = (PARTNERS[i][0].abs(), PARTNERS[i][1].abs());
+        let (hi, lo) = if ax >= az { (ax, az) } else { (az, ax) };
+        assert!(hi <= 2);
+        if hi == 2 {
+            assert!(lo == 1);
+        }
+        if hi > max_major {
+            max_major = hi;
+        }
+        if lo > max_minor {
+            max_minor = lo;
+        }
+        i += 1;
+    }
+    assert!((max_major + 3) as usize * (max_minor + 3) as usize == PLACES);
+    assert!(2 * (max_major + 5) as usize * (max_minor + 5) as usize - 4 == NEAR);
+
+    assert!(SIDE_LANES * LANE + MAX_HALF_WIDTH + STRIP_REACH + 2 < MARGIN);
+    let u2 = SQUARE + 2 * MARGIN - SIDE_LANES * LANE - 2;
+    assert!(u2 > MARGIN + FOOTPRINT + BETWEEN);
+
+    let side_clear = CLEAR + SIDE_LANES * LANE + 1;
+    assert!(u2 * u2 >= 2 * side_clear * side_clear);
+
+    let dx_min = SQUARE + 2 * MARGIN;
+    let dz_max = 2 * SQUARE - 2 * MARGIN;
+    let min_long = (STAGE * Q * dx_min) / (dx_min + STAGE / 2);
+    let open = 2 * LANE * Q;
+    assert!(open * dz_max < min_long * dx_min);
+    let u1 = 2 * MARGIN - SIDE_LANES * LANE - 3;
+    let taper_clear = CLEAR + 2;
+    assert!(u1 * u1 >= 2 * taper_clear * taper_clear);
+};
 
 /// Another link near a tunnel, by its straight line: its first place from the square's corner and the way
 /// to its second, in voxels, with its own precomputed divisors for fast corridor checks.
@@ -164,6 +216,17 @@ impl NearLink {
 /// there.
 fn reserve(place: &ListPlace) -> Option<i64> {
     (!place.crossroads).then(|| (i64::from(place.level_radius) + 128).min(MARGIN))
+}
+
+/// Whether `point` lies clear of `place`'s underground reserve. Shared with the `reserve_tests` make-up.
+#[inline]
+pub(super) fn reserve_clear(place: &ListPlace, point: [i64; 2]) -> bool {
+    let Some(reserve) = reserve(place) else {
+        return true;
+    };
+    let [dx, dz] = [0, 1].map(|i| i64::from(place.at[i]) - point[i]);
+    let limit = (reserve + FOOTPRINT + BETWEEN) * Q;
+    dx.abs() >= limit || dz.abs() >= limit || dx * dx + dz * dz >= limit * limit
 }
 
 /// What one link's tunnels are sought in, used again for the next. What it holds of the land and the
@@ -586,6 +649,10 @@ impl Tunnels {
         let limit = CLEAR * Q + half_arc + 4 * Q;
         let mut mask = [0u64; STAGE_WORDS];
         for (i, link) in self.links[..self.link_count].iter().enumerate() {
+            #[cfg(any(test, feature = "test-hooks"))]
+            if COUNT {
+                record_look_call(*link, mid, limit);
+            }
             if !link.off_at_least(mid, limit) {
                 mask[i / 64] |= 1u64 << (i % 64);
             }
@@ -623,8 +690,8 @@ impl Tunnels {
     }
 
     /// Whether a tunnel's middle may be at `point`, in 256ths from the square's corner: no other link's
-    /// corridor with its banks and no place's reserve within its footprint. A link that comes so near has
-    /// both ends within three squares of the point's, so at most the links between 7 by 7 squares are held.
+    /// corridor with its banks and no place's reserve within its footprint. A link that comes so near lies
+    /// inside `bore_origins` (at most 7 by 6 squares), and `ends_near` keeps the 3-square end test per point.
     pub(super) fn free_mode<const COUNT: bool>(
         &mut self,
         survey: &mut Survey,
@@ -665,15 +732,15 @@ impl Tunnels {
         }
         let holds = ((self.rect.high[0] - self.rect.low[0] + 1) * (self.rect.high[1] - self.rect.low[1] + 1)) as usize;
         self.places[..holds].iter().all(|place| {
-            let Some(reserve) = reserve(place) else {
+            if place.crossroads {
                 return true;
-            };
+            }
             if COUNT {
                 counts.reserve_tests += 1;
+                #[cfg(any(test, feature = "test-hooks"))]
+                record_reserve_call(*place, point);
             }
-            let [dx, dz] = [0, 1].map(|i| i64::from(place.at[i]) - point[i]);
-            let limit = (reserve + FOOTPRINT + BETWEEN) * Q;
-            dx.abs() >= limit || dz.abs() >= limit || dx * dx + dz * dz >= limit * limit
+            reserve_clear(place, point)
         })
     }
 
@@ -973,12 +1040,22 @@ impl Tunnels {
 #[derive(Default)]
 pub(super) struct CallCapture {
     pub mouth_calls: Vec<(LinkRoad, Box<[i32; HELD]>, i64, u32)>,
+    pub look_calls: Vec<(NearLink, [i32; 2], i32)>,
     pub link_calls: Vec<(NearLink, [i32; 2])>,
+    pub reserve_calls: Vec<(ListPlace, [i32; 2])>,
     pub lone_near_calls: Vec<(u8, [i32; 2])>,
     pub lone_near_hits: u32,
-    pub want_mouths: bool,
-    pub want_links: bool,
-    pub want_lone_near: bool,
+    pub want: u8,
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+impl CallCapture {
+    pub const MOUTHS: u8 = 1 << 0;
+    pub const LOOKS: u8 = 1 << 1;
+    pub const LINKS: u8 = 1 << 2;
+    pub const RESERVES: u8 = 1 << 3;
+    pub const LONE_NEAR: u8 = 1 << 4;
+    pub const TUNNELS: u8 = Self::MOUTHS | Self::LOOKS | Self::LINKS | Self::RESERVES;
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
@@ -1005,9 +1082,22 @@ pub(super) fn with_capture<R>(cap: CallCapture, f: impl FnOnce() -> R) -> (R, Ca
 fn record_mouth_call(road: &LinkRoad, lengths: &[i32; HELD], t: i64, delta: u32) {
     CAPTURE.with(|slot| {
         if let Some(cap) = slot.borrow_mut().as_mut()
-            && cap.want_mouths
+            && (cap.want & CallCapture::MOUTHS) != 0
         {
             cap.mouth_calls.push((*road, Box::new(*lengths), t, delta));
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+fn record_look_call(link: NearLink, mid: [i64; 2], limit: i64) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && (cap.want & CallCapture::LOOKS) != 0
+        {
+            let pt = mid.map(|v| i32::try_from(v).expect("stage mid fits i32"));
+            let lim = i32::try_from(limit).expect("stage mask limit fits i32");
+            cap.look_calls.push((link, pt, lim));
         }
     });
 }
@@ -1016,7 +1106,7 @@ fn record_mouth_call(road: &LinkRoad, lengths: &[i32; HELD], t: i64, delta: u32)
 fn record_link_call(link: NearLink, point: [i64; 2]) {
     CAPTURE.with(|slot| {
         if let Some(cap) = slot.borrow_mut().as_mut()
-            && cap.want_links
+            && (cap.want & CallCapture::LINKS) != 0
         {
             let pt = point.map(|v| i32::try_from(v).expect("tunnel test point fits i32"));
             cap.link_calls.push((link, pt));
@@ -1025,10 +1115,22 @@ fn record_link_call(link: NearLink, point: [i64; 2]) {
 }
 
 #[cfg(any(test, feature = "test-hooks"))]
+fn record_reserve_call(place: ListPlace, point: [i64; 2]) {
+    CAPTURE.with(|slot| {
+        if let Some(cap) = slot.borrow_mut().as_mut()
+            && (cap.want & CallCapture::RESERVES) != 0
+        {
+            let pt = point.map(|v| i32::try_from(v).expect("tunnel test point fits i32"));
+            cap.reserve_calls.push((place, pt));
+        }
+    });
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
 pub(super) fn record_lone_near(road_idx: usize, spot: [i64; 2]) {
     CAPTURE.with(|slot| {
         if let Some(cap) = slot.borrow_mut().as_mut()
-            && cap.want_lone_near
+            && (cap.want & CallCapture::LONE_NEAR) != 0
         {
             cap.lone_near_hits += 1;
             let pt = spot.map(|v| i32::try_from(v).expect("lone spot fits i32"));
@@ -1189,7 +1291,7 @@ mod tests {
 
     fn check_synthetic_link_edges(survey: &mut Survey, base_road: &LinkRoad) {
         // 1. Isolated NearLink cases at exact CLEAR * Q - 1 vs CLEAR * Q across stage start/mid/last,
-        //    j = stages * 8, and all three 64-bit words of `stage_mask` (indices 0, 64, 128).
+        //    j = stages * 8, and both 64-bit words of `stage_mask` (indices 0, 64, NEAR - 1).
         //    Each link is 1280 voxels (20 stages) so it opens to the full SIDE_LANES * LANE = 256 v.
         //    `side_sign` places the link on the side `pt` bulges toward so `mid` lies past CLEAR * Q
         //    when j != stage mid, proving `half_arc` slack is required in `build_stage_mask`.
@@ -1197,8 +1299,8 @@ mod tests {
         let link_cases: [(&str, usize, usize, i64); 4] = [
             ("stage1_start_word0", 8, 0, -1),
             ("stage1_mid_word1", 12, 64, 1),
-            ("stage1_last_word2", 15, 128, 1),
-            ("final_test_word2", 30 * 8, 128, -1),
+            ("stage1_last_word1", 15, NEAR - 1, 1),
+            ("final_test_word1", 30 * 8, NEAR - 1, -1),
         ];
         for (label, j, slot_idx, side_sign) in link_cases {
             let raw_pt = base_road.point(j as i64 * 512);

@@ -6,13 +6,10 @@ mod lone;
 mod roads;
 mod tunnels;
 
-use super::asked::{ORIGINS, PLACES, REGIONS, WINDOWS, centre_squares, region_of};
+use super::asked::{ORIGINS, PLACES, REGIONS, SETTLED, WINDOWS, centre_squares, region_of};
 use super::links::REACH;
 use super::*;
 use crate::world::hash::{OFFSET_BASIS, fnv1a_step};
-
-/// The most places whose size one square's map settles.
-const SETTLED: usize = 77;
 
 /// Three kinds of place, the last one each region's centre, in five countries, with a start.
 fn map() -> Map {

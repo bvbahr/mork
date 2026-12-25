@@ -22,7 +22,7 @@ use super::links::partners_mode;
 use super::list::ListPlace;
 use super::road::LinkRoad;
 use super::route::{HELD, Line, Routing};
-use super::tunnel::{CLEAR, CallCapture, NearLink, Sought, Tunnels, with_capture};
+use super::tunnel::{CLEAR, CallCapture, NearLink, Sought, Tunnels, reserve_clear, with_capture};
 use super::{
     Asked, Axis, Counts, LANES, List, MAX_BLEND, MAX_BORES, MAX_FADE, MAX_LONE, MAX_LONE_DENSITY, MAX_LONE_SIDE, MOVES,
     Map, NearLinks, Place, Q, Rect, SQUARE, STATIONS, Square, Start, Survey, TESTS, WayCosts,
@@ -261,12 +261,14 @@ pub enum TimingSlot {
     MakeupWindowScans,
     MakeupCentreScans,
     MakeupMouthChecks,
+    MakeupLinksLooked,
     MakeupLinkTests,
+    MakeupReserveTests,
     MakeupLoneNear,
 }
 
 impl TimingSlot {
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 13] = [
         Self::SurveyAndMains,
         Self::ThreeWholeLays,
         Self::WayAndCutLay,
@@ -276,7 +278,9 @@ impl TimingSlot {
         Self::MakeupWindowScans,
         Self::MakeupCentreScans,
         Self::MakeupMouthChecks,
+        Self::MakeupLinksLooked,
         Self::MakeupLinkTests,
+        Self::MakeupReserveTests,
         Self::MakeupLoneNear,
     ];
 
@@ -292,7 +296,9 @@ impl TimingSlot {
             Self::MakeupWindowScans => "makeup: window_scans",
             Self::MakeupCentreScans => "makeup: centre_scans",
             Self::MakeupMouthChecks => "makeup: mouth_checks",
+            Self::MakeupLinksLooked => "makeup: links_looked",
             Self::MakeupLinkTests => "makeup: link_tests",
+            Self::MakeupReserveTests => "makeup: reserve_tests",
             Self::MakeupLoneNear => "makeup: lone_near",
         }
     }
@@ -656,7 +662,7 @@ pub struct Report {
     pub digest: u64,
     pub squares: Vec<SquareInfo>,
     pub witnesses: Witnesses,
-    pub makeup_pool_sizes: [(&'static str, usize, usize); 6],
+    pub makeup_pool_sizes: [(&'static str, usize, usize); 8],
 }
 
 impl Report {
@@ -787,15 +793,22 @@ pub struct Prepared {
     mouth_roads: Vec<(usize, LinkRoad)>,
     mouth_args: Vec<(usize, i64)>,
     mouth_calls: usize,
+    look_links: Vec<NearLink>,
+    look_args: Vec<(u32, [i32; 2], i32)>,
+    look_calls: usize,
     unique_links: Vec<NearLink>,
     link_test_args: Vec<(u32, [i32; 2])>,
     link_test_calls: usize,
+    reserve_args: Vec<(ListPlace, [i32; 2])>,
+    reserve_calls: usize,
     unique_lone_roads: Vec<LinkRoad>,
     lone_near_args: Vec<(u8, [i32; 2])>,
     lone_near_calls: usize,
 }
 
 type CapturedMouth = (LinkRoad, Box<[i32; HELD]>, i64, u32);
+type LookCall = (NearLink, [i32; 2], i32);
+type LookPool = (Vec<NearLink>, Vec<(u32, [i32; 2], i32)>);
 
 struct MouthPool {
     tunnels: Vec<Box<Tunnels>>,
@@ -812,7 +825,9 @@ struct CachedLay {
     counts: Counts,
     digest: u64,
     mouth_calls: Vec<CapturedMouth>,
+    look_calls: Vec<(NearLink, [i32; 2], i32)>,
     link_calls: Vec<(NearLink, [i32; 2])>,
+    reserve_calls: Vec<(ListPlace, [i32; 2])>,
 }
 
 struct WallGeom {
@@ -827,7 +842,9 @@ struct CachedWall {
     digest: u64,
     laid_roads: usize,
     mouth_calls: Vec<CapturedMouth>,
+    look_calls: Vec<(NearLink, [i32; 2], i32)>,
     link_calls: Vec<(NearLink, [i32; 2])>,
+    reserve_calls: Vec<(ListPlace, [i32; 2])>,
 }
 
 #[derive(Clone)]
@@ -867,7 +884,9 @@ struct PhaseAcc {
     whole_counts: Counts,
     digest: u64,
     raw_mouths: Vec<CapturedMouth>,
+    raw_looks: Vec<(NearLink, [i32; 2], i32)>,
     raw_links: Vec<(NearLink, [i32; 2])>,
+    raw_reserves: Vec<(ListPlace, [i32; 2])>,
 }
 
 struct LayProfile<'a> {
@@ -928,10 +947,14 @@ impl Plan {
         if !self.lay_cache.contains_key(&key) {
             let (asked, natural_links) = self.build_asked(case);
             let sq = CachedLaySquare { case, asked };
-            let cap = CallCapture { want_mouths: true, want_links: true, ..CallCapture::default() };
+            let cap = CallCapture { want: CallCapture::TUNNELS, ..CallCapture::default() };
             let ((counts, digest), mut captured) = with_capture(cap, || self.run_cached_lay::<true>(&sq));
+            captured.look_calls.sort_unstable();
+            captured.look_calls.dedup();
             captured.link_calls.sort_unstable();
             captured.link_calls.dedup();
+            captured.reserve_calls.sort_unstable();
+            captured.reserve_calls.dedup();
             let list = Box::new(self.scratch.list);
             let natural_roads = list.road_count;
             self.lay_cache.insert(
@@ -944,7 +967,9 @@ impl Plan {
                     counts,
                     digest,
                     mouth_calls: captured.mouth_calls,
+                    look_calls: captured.look_calls,
                     link_calls: captured.link_calls,
+                    reserve_calls: captured.reserve_calls,
                 },
             );
         }
@@ -1086,10 +1111,14 @@ impl Plan {
             let g = &self.wall_geom_cache[&geom_key];
             let ws =
                 WallSquare { case, asked: g.asked.clone(), links: g.links.clone(), natural_links: g.natural_links };
-            let cap = CallCapture { want_mouths: true, want_links: true, ..CallCapture::default() };
+            let cap = CallCapture { want: CallCapture::TUNNELS, ..CallCapture::default() };
             let ((counts, digest, laid_roads), mut captured) = with_capture(cap, || self.run_wall_square::<true>(&ws));
+            captured.look_calls.sort_unstable();
+            captured.look_calls.dedup();
             captured.link_calls.sort_unstable();
             captured.link_calls.dedup();
+            captured.reserve_calls.sort_unstable();
+            captured.reserve_calls.dedup();
             self.wall_cache.insert(
                 key,
                 CachedWall {
@@ -1098,7 +1127,9 @@ impl Plan {
                     digest,
                     laid_roads,
                     mouth_calls: captured.mouth_calls,
+                    look_calls: captured.look_calls,
                     link_calls: captured.link_calls,
+                    reserve_calls: captured.reserve_calls,
                 },
             );
         }
@@ -1156,7 +1187,7 @@ impl Plan {
                 }
                 assert_eq!(list.road_count, 12, "lone square {:?} could not be padded to 12 real roads", case.square);
                 let ls = LoneSquare { case, list, natural_roads, natural_links };
-                let cap = CallCapture { want_lone_near: true, ..CallCapture::default() };
+                let cap = CallCapture { want: CallCapture::LONE_NEAR, ..CallCapture::default() };
                 let ((padded_counts, digest), mut captured) = with_capture(cap, || self.run_lone_square::<true>(&ls));
                 let padded = &self.scratch.list;
                 neutral &= padded.lone_count == base_list.lone_count
@@ -1206,6 +1237,28 @@ impl Plan {
             gains.push(*gain);
         }
         MouthPool { tunnels, roads, args, gains }
+    }
+
+    /// Deduplicates captured `build_stage_mask` `(NearLink, mid, limit)` calls into an indexed table.
+    fn build_look_pool(mut raw: Vec<LookCall>) -> LookPool {
+        raw.sort_unstable();
+        raw.dedup();
+        let mut unique_links = Vec::new();
+        let mut look_args = Vec::with_capacity(raw.len());
+        let mut prev: Option<(NearLink, u32)> = None;
+        for (nl, pt, lim) in raw {
+            let idx = match prev {
+                Some((last, idx)) if last == nl => idx,
+                _ => {
+                    let idx = u32::try_from(unique_links.len()).expect("unique look links fit u32");
+                    unique_links.push(nl);
+                    prev = Some((nl, idx));
+                    idx
+                }
+            };
+            look_args.push((idx, pt, lim));
+        }
+        (unique_links, look_args)
     }
 
     /// Deduplicates captured `free_mode` `(NearLink, point)` calls into an indexed table so
@@ -1259,7 +1312,9 @@ impl Plan {
             acc.digest = mix(acc.digest, cl.digest as i64);
             bored_seen |= cl.list.roads[..cl.list.road_count].iter().any(|r| r.bored > 0);
             acc.raw_mouths.extend(cl.mouth_calls.iter().cloned());
+            acc.raw_looks.extend_from_slice(&cl.look_calls);
             acc.raw_links.extend_from_slice(&cl.link_calls);
+            acc.raw_reserves.extend_from_slice(&cl.reserve_calls);
             out.push(cl.sq.clone());
         }
         (out, bored_seen)
@@ -1273,7 +1328,9 @@ impl Plan {
             add_counts(&mut acc.whole_counts, &cw.counts);
             acc.digest = mix(acc.digest, cw.digest as i64);
             acc.raw_mouths.extend(cw.mouth_calls.iter().cloned());
+            acc.raw_looks.extend_from_slice(&cw.look_calls);
             acc.raw_links.extend_from_slice(&cw.link_calls);
+            acc.raw_reserves.extend_from_slice(&cw.reserve_calls);
             out.push(cw.ws.clone());
         }
         out
@@ -1308,7 +1365,9 @@ impl Plan {
             whole_counts: sc.counts,
             digest: mix(OFFSET_BASIS, sc.digest as i64),
             raw_mouths: Vec::new(),
+            raw_looks: Vec::new(),
             raw_links: Vec::new(),
+            raw_reserves: Vec::new(),
         };
         let (cover_list, way_list, wall_list): (&[RealCase], &[RealCase], &[RealCase]) = match targets.kind {
             TableKind::Step3 => (&COVER_CASES_STEP3, &WAY_CASES_STEP3, &WALL_CASES[..13]),
@@ -1318,24 +1377,23 @@ impl Plan {
         let (way_squares, _) = self.collect_lay_phase("way+cut", way_list, &mut acc);
         let wall_squares = self.collect_wall_phase(wall_list, &mut acc);
         let (lone_squares, lone_cache) = self.collect_lone_phase(&mut acc);
-        let lone_neutral = lone_cache.neutral;
         let mouths = Self::build_mouth_pool(&acc.raw_mouths);
+        let (look_links, look_args) = Self::build_look_pool(acc.raw_looks);
         let (unique_links, link_test_args) = Self::build_link_pool(acc.raw_links);
+        let mut reserve_args = acc.raw_reserves;
+        reserve_args.sort_unstable();
+        reserve_args.dedup();
         let blend_and_fade_active = self.blend_and_fade_active(&acc.squares);
-        let whole_counts = acc.whole_counts;
-        let tc = targets.counts;
-        let link_test_calls = if link_test_args.is_empty() {
-            0
-        } else {
-            usize::try_from(tc.link_tests.saturating_sub(whole_counts.link_tests)).expect("u32")
+        let (wc, tc) = (acc.whole_counts, targets.counts);
+        let need_calls = |empty: bool, target: u32, whole: u32| {
+            if empty { 0 } else { usize::try_from(target.saturating_sub(whole)).expect("u32") }
         };
+        let look_calls = need_calls(look_args.is_empty(), tc.links_looked, wc.links_looked);
+        let link_test_calls = need_calls(link_test_args.is_empty(), tc.link_tests, wc.link_tests);
+        let reserve_calls = need_calls(reserve_args.is_empty(), tc.reserve_tests, wc.reserve_tests);
         let lone_near_target = tc.lone_node_lands * tc.near_links + tc.lone_clear_roads;
-        let lone_near_whole = lone_cache.lone_near_whole;
-        let lone_near_calls = if lone_cache.lone_near_args.is_empty() {
-            0
-        } else {
-            usize::try_from(lone_near_target.saturating_sub(lone_near_whole)).expect("u32")
-        };
+        let lone_near_calls =
+            need_calls(lone_cache.lone_near_args.is_empty(), lone_near_target, lone_cache.lone_near_whole);
         let lone_near_all_full = !lone_cache.lone_near_args.is_empty()
             && lone_cache
                 .lone_near_args
@@ -1344,10 +1402,10 @@ impl Plan {
         let prep = Prepared {
             report: Report {
                 targets: *targets,
-                whole_counts,
+                whole_counts: wc,
                 makeup_counts: Counts::NONE,
                 total_counts: Counts::NONE,
-                lone_near_whole,
+                lone_near_whole: lone_cache.lone_near_whole,
                 lone_near_makeup: u32::try_from(lone_near_calls).expect("u32"),
                 lone_near_target,
                 digest: 0,
@@ -1357,7 +1415,7 @@ impl Plan {
                         ("all_maps_valid", all_maps_valid),
                         ("blend_and_fade_active", blend_and_fade_active),
                         ("bored_road_in_cover", bored_road_in_cover),
-                        ("lone_padding_neutral", lone_neutral),
+                        ("lone_padding_neutral", lone_cache.neutral),
                         ("lone_near_full_projections", lone_near_all_full),
                         ("", false),
                         ("", false),
@@ -1366,7 +1424,7 @@ impl Plan {
                         ("", false),
                     ],
                 },
-                makeup_pool_sizes: [("", 0, 0); 6],
+                makeup_pool_sizes: [("", 0, 0); 8],
             },
             survey_seek_windows: sc.seek_windows,
             survey_asked: sc.asked,
@@ -1375,24 +1433,23 @@ impl Plan {
             wall_squares,
             lone_squares,
             partner_args: sc.partner_args,
-            partner_calls: calls_for(&sc.partner_gains, tc.third_places.saturating_sub(whole_counts.third_places)),
+            partner_calls: calls_for(&sc.partner_gains, tc.third_places.saturating_sub(wc.third_places)),
             window_scan_args: sc.window_scan_args,
-            window_scan_calls: calls_for(
-                &sc.window_scan_gains,
-                tc.window_scans.saturating_sub(whole_counts.window_scans),
-            ),
+            window_scan_calls: calls_for(&sc.window_scan_gains, tc.window_scans.saturating_sub(wc.window_scans)),
             centre_scan_args: sc.centre_scan_args,
-            centre_scan_calls: calls_for(
-                &sc.centre_scan_gains,
-                tc.centre_scans.saturating_sub(whole_counts.centre_scans),
-            ),
+            centre_scan_calls: calls_for(&sc.centre_scan_gains, tc.centre_scans.saturating_sub(wc.centre_scans)),
             mouth_tunnels: mouths.tunnels,
             mouth_roads: mouths.roads,
             mouth_args: mouths.args,
-            mouth_calls: calls_for(&mouths.gains, tc.mouth_checks.saturating_sub(whole_counts.mouth_checks)),
+            mouth_calls: calls_for(&mouths.gains, tc.mouth_checks.saturating_sub(wc.mouth_checks)),
+            look_links,
+            look_args,
+            look_calls,
             unique_links,
             link_test_args,
             link_test_calls,
+            reserve_args,
+            reserve_calls,
             unique_lone_roads: lone_cache.unique_lone_roads,
             lone_near_args: lone_cache.lone_near_args,
             lone_near_calls,
@@ -1414,7 +1471,9 @@ impl Plan {
             ("window_scans", prep.window_scan_args.len(), prep.window_scan_calls),
             ("centre_scans", prep.centre_scan_args.len(), prep.centre_scan_calls),
             ("mouth_checks", prep.mouth_args.len(), prep.mouth_calls),
+            ("links_looked", prep.look_args.len(), prep.look_calls),
             ("link_tests", prep.link_test_args.len(), prep.link_test_calls),
+            ("reserve_tests", prep.reserve_args.len(), prep.reserve_calls),
             ("lone_near", prep.lone_near_args.len(), prep.lone_near_calls),
         ];
         prep.report.witnesses.checks[5..].copy_from_slice(&[
@@ -1442,8 +1501,8 @@ impl Plan {
         &mut self,
         prep: &Prepared,
         mut clock: impl FnMut() -> Option<Duration>,
-    ) -> [(TimingSlot, Duration); 11] {
-        let mut times = [Duration::ZERO; 11];
+    ) -> [(TimingSlot, Duration); TimingSlot::ALL.len()] {
+        let mut times = [Duration::ZERO; TimingSlot::ALL.len()];
         let mut runner = PhaseTimer { clock: &mut clock, times: &mut times };
         let (_, mut digest) = self.run_whole_phases::<false>(prep, Some(&mut runner));
         let _ = self.run_makeups::<false>(prep, &mut digest, Some(&mut runner));
@@ -1905,6 +1964,77 @@ impl Plan {
         }
     }
 
+    fn run_tunnel_makeups<const COUNT: bool>(
+        prep: &Prepared,
+        mut on_done: impl FnMut(TimingSlot, &str, Option<Duration>, Counts, i64, &mut Option<&mut PhaseTimer<'_>>),
+        timer: &mut Option<&mut PhaseTimer<'_>>,
+    ) {
+        // 4. mouth_checks: `Tunnels::near_a_mouth_mode` on distinct real bored Cover `(road, t)` pairs.
+        let t0 = timer.as_mut().and_then(|t| t.start());
+        if prep.mouth_calls > 0 {
+            let (mut c, mut acc) = (Counts::NONE, 0i64);
+            for i in 0..prep.mouth_calls {
+                let (road_idx, t) = prep.mouth_args[i % prep.mouth_args.len()];
+                let (tun_idx, ref road) = prep.mouth_roads[road_idx];
+                let mut checked = 0u32;
+                acc +=
+                    i64::from(black_box(prep.mouth_tunnels[tun_idx].near_a_mouth_mode::<COUNT>(road, t, &mut checked)));
+                if COUNT {
+                    c.mouth_checks += checked;
+                }
+            }
+            on_done(TimingSlot::MakeupMouthChecks, "mouth_checks", t0, c, acc, timer);
+        }
+
+        // 5. links_looked: `NearLink::off_at_least` at stage-mask limit on distinct real captures.
+        let t0 = timer.as_mut().and_then(|t| t.start());
+        if prep.look_calls > 0 {
+            let (mut c, mut acc) = (Counts::NONE, 0i64);
+            for i in 0..prep.look_calls {
+                let (nl_idx, pt, lim) = prep.look_args[i % prep.look_args.len()];
+                let nl = &prep.look_links[nl_idx as usize];
+                let mid = [i64::from(pt[0]), i64::from(pt[1])];
+                acc = acc.wrapping_add(i64::from(black_box(nl.off_at_least(mid, i64::from(lim)))));
+                if COUNT {
+                    c.links_looked += 1;
+                }
+            }
+            on_done(TimingSlot::MakeupLinksLooked, "links_looked", t0, c, acc, timer);
+        }
+
+        // 6. link_tests: `NearLink::check_clear` (`ends_near` + `off_at_least`) on distinct real pairs.
+        let t0 = timer.as_mut().and_then(|t| t.start());
+        if prep.link_test_calls > 0 {
+            let (mut c, mut acc) = (Counts::NONE, 0i64);
+            for i in 0..prep.link_test_calls {
+                let (nl_idx, pt) = prep.link_test_args[i % prep.link_test_args.len()];
+                let nl = &prep.unique_links[nl_idx as usize];
+                let point = [i64::from(pt[0]), i64::from(pt[1])];
+                let square = point.map(|at| at.div_euclid(SQUARE * Q));
+                acc = acc.wrapping_add(i64::from(black_box(nl.check_clear(square, point, CLEAR * Q))));
+                if COUNT {
+                    c.link_tests += 1;
+                }
+            }
+            on_done(TimingSlot::MakeupLinkTests, "link_tests", t0, c, acc, timer);
+        }
+
+        // 7. reserve_tests: `tunnel::reserve_clear` on distinct real `(ListPlace, point)` captures.
+        let t0 = timer.as_mut().and_then(|t| t.start());
+        if prep.reserve_calls > 0 {
+            let (mut c, mut acc) = (Counts::NONE, 0i64);
+            for i in 0..prep.reserve_calls {
+                let (ref place, pt) = prep.reserve_args[i % prep.reserve_args.len()];
+                let point = [i64::from(pt[0]), i64::from(pt[1])];
+                acc = acc.wrapping_add(i64::from(black_box(reserve_clear(place, point))));
+                if COUNT {
+                    c.reserve_tests += 1;
+                }
+            }
+            on_done(TimingSlot::MakeupReserveTests, "reserve_tests", t0, c, acc, timer);
+        }
+    }
+
     fn run_makeups<const COUNT: bool>(
         &mut self,
         prep: &Prepared,
@@ -1947,41 +2077,10 @@ impl Plan {
         // 2 & 3. window_scans & centre_scans on distinct real cached Survey state.
         self.run_asked_makeups::<COUNT>(prep, &mut record_makeup, &mut timer);
 
-        // 4. mouth_checks: `Tunnels::near_a_mouth_mode` on distinct real bored Cover `(road, t)` pairs.
-        let t0 = timer.as_mut().and_then(|t| t.start());
-        if prep.mouth_calls > 0 {
-            let (mut c, mut acc) = (Counts::NONE, 0i64);
-            for i in 0..prep.mouth_calls {
-                let (road_idx, t) = prep.mouth_args[i % prep.mouth_args.len()];
-                let (tun_idx, ref road) = prep.mouth_roads[road_idx];
-                let mut checked = 0u32;
-                acc +=
-                    i64::from(black_box(prep.mouth_tunnels[tun_idx].near_a_mouth_mode::<COUNT>(road, t, &mut checked)));
-                if COUNT {
-                    c.mouth_checks += checked;
-                }
-            }
-            record_makeup(TimingSlot::MakeupMouthChecks, "mouth_checks", t0, c, acc, &mut timer);
-        }
+        // 4–7. mouth_checks, links_looked, link_tests & reserve_tests.
+        Self::run_tunnel_makeups::<COUNT>(prep, &mut record_makeup, &mut timer);
 
-        // 5. link_tests: `NearLink::check_clear` (`ends_near` + `off_at_least`) on distinct real pairs.
-        let t0 = timer.as_mut().and_then(|t| t.start());
-        if prep.link_test_calls > 0 {
-            let (mut c, mut acc) = (Counts::NONE, 0i64);
-            for i in 0..prep.link_test_calls {
-                let (nl_idx, pt) = prep.link_test_args[i % prep.link_test_args.len()];
-                let nl = &prep.unique_links[nl_idx as usize];
-                let point = [i64::from(pt[0]), i64::from(pt[1])];
-                let square = point.map(|at| at.div_euclid(SQUARE * Q));
-                acc = acc.wrapping_add(i64::from(black_box(nl.check_clear(square, point, CLEAR * Q))));
-                if COUNT {
-                    c.link_tests += 1;
-                }
-            }
-            record_makeup(TimingSlot::MakeupLinkTests, "link_tests", t0, c, acc, &mut timer);
-        }
-
-        // 6. lone_near: `LinkRoad::near` on distinct real full-projection calls (`near.is_some()`),
+        // 8. lone_near: `LinkRoad::near` on distinct real full-projection calls (`near.is_some()`),
         //    pricing all `14 336 * 12 + 12 288 = 184 320` looks at the cap (0 growth on `Counts`).
         let t0 = timer.as_mut().and_then(|t| t.start());
         if prep.lone_near_calls > 0 {
@@ -2009,7 +2108,7 @@ impl Default for Plan {
 
 struct PhaseTimer<'a> {
     clock: &'a mut dyn FnMut() -> Option<Duration>,
-    times: &'a mut [Duration; 11],
+    times: &'a mut [Duration; TimingSlot::ALL.len()],
 }
 
 impl PhaseTimer<'_> {

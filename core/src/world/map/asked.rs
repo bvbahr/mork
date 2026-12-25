@@ -53,12 +53,12 @@ impl Rect {
 
     /// The squares whose links a tunnel of the link from `a` to `b` has to keep off.
     pub fn bore_origins(a: Square, b: Square) -> Self {
-        Self::spanning(a, b, 3)
+        Self::spanning(a, b, 2)
     }
 
     /// The squares whose places' reserves it has to keep off.
     pub fn bore_places(a: Square, b: Square) -> Self {
-        Self::spanning(a, b, 2)
+        Self::spanning(a, b, 1)
     }
 }
 
@@ -101,13 +101,16 @@ pub fn windows_holding(a: Square, b: Square) -> impl Iterator<Item = (Square, Ax
 }
 
 /// The squares along a side of the box that holds every square one square's map asks a place of.
-const SPAN: usize = 27;
+pub(super) const SPAN: usize = 27;
 /// How far before the first square of its own region that box begins.
 const BEFORE: i64 = 11;
 /// The most places worked out for one square.
 pub(super) const PLACES: usize = 621;
 /// The most places whose links are asked.
 pub(super) const ORIGINS: usize = 388;
+/// The most places whose size one square's map settles.
+#[cfg(test)]
+pub(super) const SETTLED: usize = 45;
 /// The most regions whose centre is asked.
 pub(super) const REGIONS: usize = 43;
 /// The most main roads sought, each in its window.

@@ -13,7 +13,7 @@ use super::{Asked, COUNT_DEFAULT, MAX_NEAR_LINKS, Map, NearLinks, Place, Places,
 const PLACES: usize = 9;
 
 /// What a place makes of the ground round it. Its spot is from the list's square's corner, in 256ths.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct ListPlace {
     pub at: [i32; 2],
     pub height: i32,

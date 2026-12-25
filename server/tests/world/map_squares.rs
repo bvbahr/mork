@@ -372,7 +372,7 @@ enum WorkerReply {
     Flushed,
     Done { digest: u64, cpu: Duration },
     FlushStats { flush_delayed: usize, square_overran: usize, max_flush: Duration },
-    Profiled { phases: Box<[(TimingSlot, Duration); 11]>, whole_lays: WholeLaySplit },
+    Profiled { phases: Box<[(TimingSlot, Duration); TimingSlot::ALL.len()]>, whole_lays: WholeLaySplit },
     Lands(Vec<Duration>),
 }
 
@@ -641,7 +641,7 @@ fn run_two_workers(
 fn print_calibration_and_profile(
     label: &str,
     prep: &WorstPrepared,
-    profile: &[(TimingSlot, Duration); 11],
+    profile: &[(TimingSlot, Duration)],
     whole_lays: WholeLaySplit,
 ) {
     assert!(prep.report.witnesses.all_held(), "{label}: witnesses failed: {:?}", prep.report.witnesses.failures());
@@ -874,7 +874,7 @@ fn worst_batch() {
                 let WorkerReply::Profiled { phases, whole_lays } = hear_a.recv().expect("recv profile") else {
                     panic!("unexpected reply to Profile");
                 };
-                print_calibration_and_profile(label, &prep0, &phases, whole_lays);
+                print_calibration_and_profile(label, &prep0, phases.as_slice(), whole_lays);
 
                 let stats_1w = run_one_worker(&ask_a, &hear_a, &chunks, slot0, prep0.report.digest, runs);
                 print_run_stats(label, "W=1", &stats_1w, runs);
