@@ -20,10 +20,14 @@ pub use expand::{
 };
 
 use crate::content::{
-    Dir, MAX_BUILDING_FOOTPRINT, MAX_BUILDING_HEIGHT, MAX_BUILDING_LAYOUTS, MAX_BUILDING_LETTERS_PER_PLAN,
-    MAX_BUILDING_LOOKS, MAX_BUILDING_OVERHANG, MAX_BUILDING_PLANS, MAX_STRETCH_BANDS_PER_AXIS,
+    Dir, MAX_BUILDING_DOORS, MAX_BUILDING_FOOTPRINT, MAX_BUILDING_HEIGHT, MAX_BUILDING_LAYOUTS,
+    MAX_BUILDING_LETTERS_PER_PLAN, MAX_BUILDING_LOOKS, MAX_BUILDING_OVERHANG, MAX_BUILDING_PLANS,
+    MAX_STRETCH_BANDS_PER_AXIS,
 };
 use crate::world::coords::{ChunkPos, EDGE, SHIFT};
+
+/// Maximum number of ground-storey exterior doors and gates a validated variant can expose.
+pub const MAX_EXTERIOR_ENTRANCES: usize = MAX_BUILDING_DOORS as usize;
 
 // Tie every narrowed index and coordinate in `CompiledPlan`, `VariantSpec`, and `PlacedBuilding`
 // directly to the Rust hard caps enforced at load (`core/src/content/buildings.rs`).
@@ -33,6 +37,7 @@ const _: () = {
     assert!(MAX_BUILDING_LOOKS <= u8::MAX as u32);
     assert!(MAX_BUILDING_LETTERS_PER_PLAN <= u8::MAX as u32);
     assert!(MAX_BUILDING_FOOTPRINT as u32 <= i16::MAX as u32);
+    assert!(MAX_EXTERIOR_ENTRANCES <= u8::MAX as usize);
     assert!(MAX_BUILDING_HEIGHT as u32 <= i16::MAX as u32);
     assert!(MAX_BUILDING_OVERHANG as u32 <= i8::MAX as u32);
     assert!(MAX_STRETCH_BANDS_PER_AXIS <= u8::MAX as usize);
@@ -162,8 +167,74 @@ pub struct ExteriorEntrance {
     pub approach_max: [i32; 2],
 }
 
+impl ExteriorEntrance {
+    const EMPTY: Self = Self {
+        kind: EntranceKind::Door,
+        outward: Dir::Nz,
+        height: 0,
+        opening_min: [0, 0],
+        opening_max: [0, 0],
+        approach_min: [0, 0],
+        approach_max: [0, 0],
+    };
+}
+
+/// Fixed-capacity stack list of ground-storey exterior entrances in canonical plan-space order,
+/// avoiding heap allocations when resolving candidate building variants.
+#[derive(Clone, Copy)]
+pub struct EntranceList {
+    items: [ExteriorEntrance; MAX_EXTERIOR_ENTRANCES],
+    len: u8,
+}
+
+impl EntranceList {
+    pub const EMPTY: Self = Self { items: [ExteriorEntrance::EMPTY; MAX_EXTERIOR_ENTRANCES], len: 0 };
+
+    pub fn push(&mut self, entrance: ExteriorEntrance) {
+        let idx = usize::from(self.len);
+        assert!(idx < MAX_EXTERIOR_ENTRANCES, "exterior entrance count exceeds MAX_EXTERIOR_ENTRANCES");
+        self.items[idx] = entrance;
+        self.len += 1;
+    }
+
+    pub fn as_slice(&self) -> &[ExteriorEntrance] {
+        &self.items[..usize::from(self.len)]
+    }
+}
+
+impl std::ops::Deref for EntranceList {
+    type Target = [ExteriorEntrance];
+
+    fn deref(&self) -> &Self::Target {
+        self.as_slice()
+    }
+}
+
+impl<'a> IntoIterator for &'a EntranceList {
+    type Item = &'a ExteriorEntrance;
+    type IntoIter = std::slice::Iter<'a, ExteriorEntrance>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.as_slice().iter()
+    }
+}
+
+impl PartialEq for EntranceList {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_slice() == other.as_slice()
+    }
+}
+
+impl Eq for EntranceList {}
+
+impl std::fmt::Debug for EntranceList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(self.as_slice()).finish()
+    }
+}
+
 /// Seed-selected building variant resolved before placement chooses an even world origin.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VariantSpec {
     pub plan_idx: u16,
     pub layout_idx: u8,
@@ -189,8 +260,10 @@ pub struct VariantSpec {
     /// Per-side horizontal extension `[-x, +x, -z, +z]` beyond `[0..out_w) × [0..out_d)` covering
     /// both roof overhang and every exterior entrance's 1 m (`2`-voxel) approach landing.
     pub envelope_pad: [u8; 4],
-    /// Real ground-storey exterior doors and gates in world-oriented local `(lx, lz)` coordinates.
-    pub entrances: Vec<ExteriorEntrance>,
+    /// Real ground-storey exterior doors and gates in canonical plan-space order (`entrances[0]`
+    /// is always the plan's front entrance regardless of mirror or turn), with world-oriented
+    /// local `(lx, lz)` coordinates.
+    pub entrances: EntranceList,
 }
 
 /// Fixed-size (64-byte) `Copy` placed building instance bound to an even world origin `(ox, oy, oz)`

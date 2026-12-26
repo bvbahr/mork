@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use super::{
-    EntranceKind, ExteriorEntrance, PlacedBuilding, SALT_LAYOUT, SALT_LOOK, SALT_MIRROR, SALT_STRETCH, SALT_TURN,
-    VariantSpec, forward_xz, inverse_xz, mix64, pitched_roof_h, pitched_roof_low, stretch_anchor, unstretch_coord,
+    EntranceKind, EntranceList, ExteriorEntrance, PlacedBuilding, SALT_LAYOUT, SALT_LOOK, SALT_MIRROR, SALT_STRETCH,
+    SALT_TURN, VariantSpec, forward_xz, inverse_xz, mix64, pitched_roof_h, pitched_roof_low, stretch_anchor,
+    unstretch_coord,
 };
 use crate::content::{
     Axis, BlocksContent, BuildingPlan, BuildingsContent, Dir, GableEnd, LetterDef, MAX_STRETCH_BANDS_PER_AXIS, RoofDef,
@@ -453,10 +454,11 @@ fn scan_edge_entrances(
     xb: &[(i32, i32, i32)],
     zb: &[(i32, i32, i32)],
     grid: OrientedGrid,
-) -> Vec<ExteriorEntrance> {
-    let mut entrances = Vec::new();
+) -> EntranceList {
+    // Keep pre-turn, pre-mirror plan-space visit order so `entrances[0]` is always the plan's own
+    // front entrance regardless of turn or mirror.
+    let mut entrances = EntranceList::EMPTY;
     visit_edge_entrances(plan, ground_grid, xb, zb, grid, |e| entrances.push(e));
-    entrances.sort_by_key(|e| (e.opening_min[0], e.opening_min[1], e.outward));
     entrances
 }
 
@@ -763,7 +765,7 @@ impl CompiledLibrary {
             (i32::from(bands.z_bands[1].0), i32::from(bands.z_bands[1].1), i32::from(bands.z_bands[1].2)),
         ];
         let grid = OrientedGrid { w: bands.stretched_w, d: bands.stretched_d, mirror_x, turn };
-        let entrances = layout.storey_indices.first().map_or_else(Vec::new, |&ground_idx| {
+        let entrances = layout.storey_indices.first().map_or(EntranceList::EMPTY, |&ground_idx| {
             scan_edge_entrances(plan, &plan.storeys[ground_idx], &xb_buf[..bands.x_n], &zb_buf[..bands.z_n], grid)
         });
         let envelope_pad = envelope_pad_of(overhang, out_w, out_d, &entrances);
@@ -835,8 +837,7 @@ impl CompiledLibrary {
                 grid,
                 |e| {
                     update_pad(&mut pad, out_w, out_d, &e);
-                    let key = (e.opening_min[0], e.opening_min[1], e.outward);
-                    if first.is_none_or(|cur| key < (cur.opening_min[0], cur.opening_min[1], cur.outward)) {
+                    if first.is_none() {
                         first = Some(e);
                     }
                 },

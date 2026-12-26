@@ -210,28 +210,36 @@ impl List {
         })
     }
 
+    /// Number of lone building plots chosen in this square (`<= MAX_LONE`).
+    pub const fn lone_count(&self) -> usize {
+        self.lone_count
+    }
+
+    /// The `idx`-th lone building plot chosen in this square, without allocating.
+    pub fn lone_at(&self, map: &Map, seed: u64, idx: usize) -> Option<LoneSpot> {
+        let b = self.lone[..self.lone_count].get(idx)?;
+        let kinds = map.lone.as_ref()?;
+        let kind = usize::from(b.kind);
+        let plan_idx = *kinds.plans.get(kind)?;
+        let corner = self.square.map(|n| n * SQUARE);
+        let at = [corner[0] + i64::from(b.at[0]), corner[1] + i64::from(b.at[1])];
+        let plot = [at[0].div_euclid(PLOT), at[1].div_euclid(PLOT)];
+        let spot = b.spot();
+        Some(LoneSpot {
+            at,
+            plot,
+            floor: i64::from(b.floor),
+            kind,
+            plan_idx,
+            spot,
+            variant_seed: lone_variant_seed(seed, plot, u64::from(spot)),
+            door: b.door,
+        })
+    }
+
     /// The lone buildings standing in this square, in plot order; empty when `map.lone` is `None`.
     pub fn lone_buildings<'a>(&'a self, map: &'a Map, seed: u64) -> impl Iterator<Item = LoneSpot> + 'a {
-        let corner = self.square.map(|n| n * SQUARE);
-        let lone = map.lone.as_ref();
-        self.lone[..self.lone_count].iter().filter_map(move |b| {
-            let kinds = lone?;
-            let kind = usize::from(b.kind);
-            let plan_idx = *kinds.plans.get(kind)?;
-            let at = [corner[0] + i64::from(b.at[0]), corner[1] + i64::from(b.at[1])];
-            let plot = [at[0].div_euclid(PLOT), at[1].div_euclid(PLOT)];
-            let spot = b.spot();
-            Some(LoneSpot {
-                at,
-                plot,
-                floor: i64::from(b.floor),
-                kind,
-                plan_idx,
-                spot,
-                variant_seed: lone_variant_seed(seed, plot, u64::from(spot)),
-                door: b.door,
-            })
-        })
+        (0..self.lone_count).filter_map(move |idx| self.lone_at(map, seed, idx))
     }
 }
 

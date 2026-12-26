@@ -321,4 +321,13 @@ fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
     missing_plan["lone"]["a:shed"]["plan"] = json!("a:missing");
     let resolved = serde_json::from_value::<MapContent>(missing_plan).expect("a map").resolve(blocks, lib, None);
     assert_eq!(resolved.err(), Some("lone a:shed: plan names a:missing, which is no building plan".to_owned()));
+
+    assert_eq!(crate::world::map::place_plot_count(256, 36), 213, "shipped town plot count");
+    assert_eq!(crate::world::map::place_plot_count(256, 36) * 4, 852, "shipped town max candidate spots");
+    let too_many_plots =
+        changed(&[("/places/a:big/level_radius", json!(256)), ("/places/a:big/buildings/plot_step", json!(16))])
+            .expect("valid json")
+            .validate()
+            .expect_err("place exceeding MAX_PLACE_PLOTS must be refused");
+    assert!(too_many_plots.contains("plots"), "unexpected plot bound refusal: {too_many_plots}");
 }

@@ -140,6 +140,35 @@ pub const MAX_STRETCH: i64 = 1024;
 pub const MIN_PLOT_STEP: i64 = 8;
 pub const MAX_PLOT_STEP: i64 = 128;
 pub const MAX_PLACE_BUILDINGS: usize = 64;
+/// Maximum number of settlement plots scanned in one place (`place_plot_count`), bounding
+/// stack-allocated plot lists and total spot checks (`MAX_PLACE_PLOTS * 4`).
+pub const MAX_PLACE_PLOTS: usize = 256;
+
+/// Exact number of settlement plots scanned for a place of `level_radius` and `plot_step`.
+#[must_use]
+pub fn place_plot_count(level_radius: i64, plot_step: i64) -> usize {
+    if plot_step <= 0 || level_radius < 0 {
+        return 0;
+    }
+    let reach = level_radius / plot_step + 1;
+    let max_dist_sq = (level_radius + plot_step) * (level_radius + plot_step);
+    let mut count = 0usize;
+    let mut pz = -reach;
+    while pz <= reach {
+        let dz = pz * plot_step;
+        let dz_sq = dz * dz;
+        let mut px = -reach;
+        while px <= reach {
+            let dx = px * plot_step;
+            if dx * dx + dz_sq <= max_dist_sq {
+                count += 1;
+            }
+            px += 1;
+        }
+        pz += 1;
+    }
+    count
+}
 
 /// Bit-exact representation of the walking fields of the player's `MorkHabitus`, kept as raw `u32`
 /// bit patterns so [`Map`] stays `Eq` and `core::world` touches no floating-point arithmetic.

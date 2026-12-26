@@ -8,8 +8,8 @@ use crate::content::{at_least, between, validate_entry_key, within};
 use crate::world::coords::{MAX_Y, MIN_Y};
 use crate::world::map::{
     MARGIN, MAX_BLEND, MAX_COUNTRIES, MAX_CUT, MAX_FADE, MAX_HALF_WIDTH, MAX_LONE_DENSITY, MAX_LONE_KINDS,
-    MAX_PLACE_BUILDINGS, MAX_PLACE_KINDS, MAX_PLOT_STEP, MAX_ROADS, MAX_SPACING, MAX_STRETCH, MAX_TUNNEL_RISE,
-    MAX_WAY_COST, MIN_PLOT_STEP,
+    MAX_PLACE_BUILDINGS, MAX_PLACE_KINDS, MAX_PLACE_PLOTS, MAX_PLOT_STEP, MAX_ROADS, MAX_SPACING, MAX_STRETCH,
+    MAX_TUNNEL_RISE, MAX_WAY_COST, MIN_PLOT_STEP, place_plot_count,
 };
 
 /// `level_radius` within what a place keeps from its square's edge, so that its level ground stays in it.
@@ -160,7 +160,7 @@ impl MapContent {
             level_radius(place.level_radius).map_err(of)?;
             named(&self.roads, "asks", place.asks.as_ref()).map_err(of)?;
             if let Some(buildings) = &place.buildings {
-                validate_place_buildings(buildings).map_err(of)?;
+                validate_place_buildings(place.level_radius, buildings).map_err(of)?;
             }
         }
         let Some(crossroads) = &self.crossroads else {
@@ -235,10 +235,17 @@ impl MapContent {
     }
 }
 
-fn validate_place_buildings(b: &PlaceBuildingsContent) -> Result<(), String> {
+fn validate_place_buildings(level_radius: i32, b: &PlaceBuildingsContent) -> Result<(), String> {
     between("buildings.plot_step", i64::from(b.plot_step), MIN_PLOT_STEP, MAX_PLOT_STEP)?;
     if b.plot_step % 2 != 0 {
         return Err(format!("buildings.plot_step {} must be even", b.plot_step));
+    }
+    let plots = place_plot_count(i64::from(level_radius), i64::from(b.plot_step));
+    if plots > MAX_PLACE_PLOTS {
+        return Err(format!(
+            "buildings.plot_step {} with level_radius {} yields {plots} plots, above the {MAX_PLACE_PLOTS} limit",
+            b.plot_step, level_radius
+        ));
     }
     between("buildings.max_buildings", usize::from(b.max_buildings), 1, MAX_PLACE_BUILDINGS)?;
     between("buildings.main_road_reach", i64::from(b.main_road_reach), 0, MARGIN)?;

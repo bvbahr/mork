@@ -921,6 +921,15 @@ fn check_coarse_opening(
 fn check_exterior_openings(ctx: &VariantCtx<'_>, doors: &[DoorInstance], gates: &[GateOpening], errors: &mut ErrorBag) {
     let var = ctx.var;
     let h = var.storey_height;
+    let ground_exterior =
+        doors.iter().filter(|d| d.exterior && d.base_y == 0).count() + gates.iter().filter(|g| g.storey == 0).count();
+    if ground_exterior > MAX_BUILDING_DOORS as usize {
+        errors.push(ctx.err(
+            "C01",
+            "exterior openings",
+            format!("{ground_exterior} ground-storey exterior openings exceeds limit {MAX_BUILDING_DOORS}"),
+        ));
+    }
     for d in doors {
         if d.exterior {
             check_coarse_opening(ctx, "door", &d.cells, d.base_y, d.base_y + d.height, errors);
