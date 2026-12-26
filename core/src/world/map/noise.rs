@@ -72,7 +72,7 @@ fn draw_corners(seed: u64, salt: u64, cell: [i64; 2]) -> [u8; 4] {
 
 /// Smoothstepped value noise in 0..=65280, in cells of `1 << shift` voxels.
 #[inline]
-pub(super) fn value(seed: u64, salt: u64, x: i64, z: i64, shift: u32) -> i64 {
+pub fn value(seed: u64, salt: u64, x: i64, z: i64, shift: u32) -> i64 {
     let mask = (1i64 << shift) - 1;
     let (fx, fz) = (ease(x & mask, shift), ease(z & mask, shift));
     bilerp(draw_corners(seed, salt, [x >> shift, z >> shift]), fx, fz)

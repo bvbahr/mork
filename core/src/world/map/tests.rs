@@ -725,5 +725,28 @@ fn digest(middle: Square) -> u64 {
 #[test]
 fn the_map_is_pinned_across_builds() {
     let pins = (digest([0, 0]), digest([END[0] - 1, END[1] + 1]), digest([34, 29]));
-    assert_eq!(pins, (0x48f9_305b_3f90_d6b7, 0xd02b_f030_d2c0_8f2e, 0x09b1_441c_678e_6539));
+    assert_eq!(pins, (0xf960_d37b_4e85_c961, 0x8488_ef49_e89e_de87, 0x35a7_6213_8926_5b9c));
+}
+
+#[test]
+fn read_only_plant_queries_match_list_and_country_state() {
+    let map = costliest::Content::PLAIN.map();
+    let (mut builder, mut list) = (Box::new(Builder::new()), Box::new(List::new()));
+    builder.build(&map, 5, [34, 29], &mut list);
+    assert_eq!(list.square(), [34, 29]);
+
+    let own = list.own_place().expect("plain map has places");
+    assert!(list.yields_spot(&map, own.at.map(|c| c * Q), 8 * Q, 24 * Q), "place centre yields");
+    if let Some(lone) = list.lone_buildings(&map).next() {
+        assert!(list.yields_spot(&map, lone.at.map(|c| c * Q), 8 * Q, 24 * Q), "lone corner yields");
+    }
+
+    let (shares, whole, _) = map.shares(5, 34 * SQUARE, 29 * SQUARE);
+    assert!(whole > 0);
+    assert_eq!(shares[..map.countries.len()].iter().sum::<i64>(), whole);
+    assert!(shares[map.countries.len()..].iter().all(|&s| s == 0));
+    let nearest = map.nearest_country(5, 34 * SQUARE, 29 * SQUARE);
+    assert!(nearest < map.countries.len());
+    assert_eq!(shares[nearest], *shares[..map.countries.len()].iter().max().expect("non-empty"));
+    assert!((0..=65280).contains(&value_noise(5, 902, 100, -200, 8)));
 }

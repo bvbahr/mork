@@ -186,6 +186,47 @@ impl List {
         })
     }
 
+    /// This list's square, by its number along x and along z.
+    pub const fn square(&self) -> Square {
+        self.square
+    }
+
+    /// Whether a body at world spot `at` (in `Q`ths of a voxel) with built-structure clearance `keep`
+    /// (`Q`ths) yields to a place, open road (or tunnel within `mouth` `Q`ths of a mouth), or lone
+    /// building in this list.
+    pub fn yields_spot(&self, map: &Map, at: [i64; 2], keep: i64, mouth: i64) -> bool {
+        let spot = [0, 1].map(|i| at[i] - self.square[i] * SQUARE * Q);
+        let on_place = self.places[..self.place_count].iter().any(|place| {
+            let [dx, dz] = [0, 1].map(|i| spot[i] - i64::from(place.at[i]));
+            let off = i64::from(place.level_radius) * Q + keep;
+            dx * dx + dz * dz < off * off
+        });
+        if on_place {
+            return true;
+        }
+        let on_road = self.roads[..self.road_count].iter().any(|road| {
+            let limit = map.roads[usize::from(road.kind)].half_width * Q + keep;
+            if limit <= super::ROAD_REACH * Q && !road.in_aabb(spot) {
+                return false;
+            }
+            road.near(spot).is_some_and(|near| near.away < limit && road.within(road.abreast(spot)) <= mouth)
+        });
+        if on_road {
+            return true;
+        }
+        map.lone.as_ref().is_some_and(|kinds| {
+            self.lone[..self.lone_count].iter().any(|lone| {
+                let [w, d] = kinds.sides[usize::from(lone.kind)];
+                let sides = if lone.turned { [d, w] } else { [w, d] };
+                let [dx, dz] = [0, 1].map(|i| {
+                    let low = i64::from(lone.at[i]) * Q;
+                    (low - spot[i]).max(spot[i] - (low + sides[i] * Q)).max(0)
+                });
+                dx * dx + dz * dz < keep * keep
+            })
+        })
+    }
+
     /// The lone buildings standing in this square, in plot order; empty when `map.lone` is `None`.
     pub fn lone_buildings<'a>(&'a self, map: &'a Map) -> impl Iterator<Item = LoneSpot> + 'a {
         let corner = self.square.map(|n| n * SQUARE);

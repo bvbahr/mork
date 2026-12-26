@@ -85,7 +85,7 @@ impl Map {
     }
 
     #[inline]
-    fn shares(&self, src: &mut impl Source, seed: u64, x: i64, z: i64) -> ([i64; MAX_COUNTRIES], i64, usize) {
+    fn shares_with(&self, src: &mut impl Source, seed: u64, x: i64, z: i64) -> ([i64; MAX_COUNTRIES], i64, usize) {
         let (away, nearest) = self.nearest_and_away(src, seed, x, z);
         let mut share = [0i64; MAX_COUNTRIES];
         let mut whole = 0;
@@ -96,6 +96,17 @@ impl Map {
             whole += s;
         }
         (share, whole, nearest)
+    }
+
+    /// Each country's blend share, their sum, and the index of the nearest country (lowest index wins
+    /// ties) at `(x, z)` in voxels.
+    pub fn shares(&self, seed: u64, x: i64, z: i64) -> ([i64; MAX_COUNTRIES], i64, usize) {
+        self.shares_with(&mut Uncached, seed, x, z)
+    }
+
+    /// Index of the nearest country at `(x, z)` in voxels (lowest index wins ties).
+    pub fn nearest_country(&self, seed: u64, x: i64, z: i64) -> usize {
+        self.nearest_country_with(&mut Uncached, seed, x, z)
     }
 
     /// Index of the nearest country at `(x, z)`, skipping blend sums and divisions.
@@ -110,7 +121,7 @@ impl Map {
     }
 
     pub(super) fn country_with(&self, src: &mut impl Source, seed: u64, x: i64, z: i64) -> Mix {
-        let (share, whole, nearest) = self.shares(src, seed, x, z);
+        let (share, whole, nearest) = self.shares_with(src, seed, x, z);
         if whole == self.blend * Q {
             let c = &self.countries[nearest];
             return Mix {
@@ -141,7 +152,7 @@ impl Map {
     /// Blended country fields for `places::drawn` (skips `octaves[3]` and `push`).
     #[inline]
     pub(super) fn place_mix_with(&self, src: &mut impl Source, seed: u64, x: i64, z: i64) -> PlaceMix {
-        let (share, whole, nearest) = self.shares(src, seed, x, z);
+        let (share, whole, nearest) = self.shares_with(src, seed, x, z);
         if whole == self.blend * Q {
             let c = &self.countries[nearest];
             return PlaceMix {
@@ -171,7 +182,7 @@ impl Map {
     /// Blended country fields for `ground::foot` when `rough > 0` (skips `settled`).
     #[inline]
     pub(super) fn foot_mix_with(&self, src: &mut impl Source, seed: u64, x: i64, z: i64) -> FootMix {
-        let (share, whole, nearest) = self.shares(src, seed, x, z);
+        let (share, whole, nearest) = self.shares_with(src, seed, x, z);
         if whole == self.blend * Q {
             let c = &self.countries[nearest];
             return FootMix { base: c.base * Q, octaves: c.octaves.map(|o| o * Q), push: c.push };
@@ -200,7 +211,7 @@ impl Map {
     /// `land` through `src`, skipping `octaves[3]`, `push` and `settled` and zero-weight octaves.
     #[inline]
     pub(super) fn land_with(&self, src: &mut impl Source, seed: u64, x: i64, z: i64) -> i64 {
-        let (share, whole, nearest) = self.shares(src, seed, x, z);
+        let (share, whole, nearest) = self.shares_with(src, seed, x, z);
         let (base, octaves) = if whole == self.blend * Q {
             let c = &self.countries[nearest];
             (c.base * Q, [c.octaves[0] * Q, c.octaves[1] * Q, c.octaves[2] * Q])
