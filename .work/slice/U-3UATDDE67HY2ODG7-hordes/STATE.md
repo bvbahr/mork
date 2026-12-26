@@ -67,3 +67,4 @@ Out, each because the approved plan does not ask for it here:
 - [ ] backlog: hordes in land beyond the seeded area
 - [ ] backlog: a pit or a pen holds no zombie once everybody has left it, if play shows that it matters
 - [ ] perf: to be stated at finalize: the bounded pass by itself (step 1), the tick with 2,048 folded beside L512, on the ticks on which zombies come out and on those that refuse every try (step 4), all on the reference machine, and the size of the save
+- [ ] learning: on the base land neither a player nor a zombie can walk far, so what a horde does on open ground is judged on laid (stepped) ground until the new ground is on main. Measured 2026-12-26 over 1.6 million columns: a quarter of the neighbouring ones differ by two blocks or more, and the longest straight way three metres wide without such a step is 33.5 m. A demo set checked by coordinates and a headless visit had hidden it; a client that holds one key found it
