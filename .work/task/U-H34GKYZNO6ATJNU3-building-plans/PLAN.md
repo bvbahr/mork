@@ -80,6 +80,12 @@ The check of the fixes (`gpc21:/opt/coding/share/mork/building-plans/verify.md`)
 
 *(Playable world on `task/playable-ground` can start after Commit 5; each item below lists its play or author cost if deferred.)*
 
+### First-pass limits before scanning (`piece1-verify.md`)
+*(Cut out of piece 1; must land with its own review before the branch merges to main, when a client joins unknown servers.)*
+- Three findings from `piece1-verify.md` share one fault: hostile or broken content is measured while already being scanned and copied (unbounded bulkhead grid copied into every compiled roof before the 1 MiB library cap is counted; loft window far outside the building reported and still scanned; unbounded stretch name copied into every repeat).
+- **Fix**: one first pass over the parsed file that bounds every count, text length, and coordinate and refuses before any other check runs, letting later checks trust those bounds and dropping redundant one-off early exits.
+- How it can be shown wrong: for each count, length and coordinate in the schema, a file with the greatest value that the format can hold is refused in the first pass, with no memory taken beyond the parsed file.
+
 ### Validator edge cases for mod authors (`F5`, `F6`, `F8`, `F9` from piece 1 format review)
 *(None of the five shipped plans hits any of these; each matters when mod authors author custom plans.)*
 - **F5 (ladder landing connectivity)**: two isolated 1-voxel landing cells on opposite sides of a hatch currently satisfy C05, and C08 marks the hatch top reached before requiring a usable `2×2` step-off. *Author cost*: a mod ladder that ends on two lone cells with no real step-off passes load when another route reaches the upper room, only trapping players in play.

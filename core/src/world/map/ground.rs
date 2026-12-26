@@ -50,6 +50,12 @@ pub struct Foot {
 }
 
 impl Foot {
+    /// Synthetic unbored column at `ground` (in `Q`ths of a voxel), for unit tests.
+    #[cfg(test)]
+    pub(crate) const fn unbored(ground: i64) -> Self {
+        Self { ground, bores: [Bore { floor: 0, wall: 0 }; BORES_HERE], bored: 0 }
+    }
+
     /// Whether any tunnel bore passes through this column.
     pub const fn has_bores(self) -> bool {
         self.bored != 0
