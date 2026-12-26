@@ -1,11 +1,12 @@
 // A horde night for two players: demo-hordes' laid ground with the start at its middle, begun at nightfall. Game time
 // runs at the wall's pace, so a server started in the afternoon still has its night when the players sit down to it.
 // Four hordes of 60 have their homes 75 m off, one on each side, so what comes at the players may come from anywhere.
-// Their trips, up to 115 m from home, run across the start and stay, with those who trail behind, on the laid ground;
-// from homes farther off hardly any trip would reach a player who stands and waits. They rest only 10 to 25 s, so that
-// something is always on its way. All four at once are 240 zombies, which the set's 256 slots hold beside eight
-// players. The scattered hordes stay beyond them on the land, one fewer than there, so that all fit the 2,048 a world
-// holds.
+// Their trips, up to 115 m from home, can cross the start and stay, with those who trail behind, on the laid ground.
+// They rest only 10 to 25 s, so that something is always on its way. A player who walks out to a home on joining meets
+// its horde within half a minute. One who stands and waits has a zombie within 20 m after some minutes, or in a third of
+// the nights not within ten; of the homes tried from 30 to 120 m off, these did best at that. All four at once are 240
+// zombies, which the set's 256 slots hold beside eight players. The scattered hordes stay beyond them on the land, one
+// fewer than there, so that all fit the 2,048 a world holds.
 import { added, change } from '../lib/overlay.ts';
 import { ids } from '../packs.ts';
 import hordes from './demo-hordes.content.ts';

@@ -92,11 +92,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   150 m of it for the horde or its trailing zombies. On stopping, the server reports folded, live, travelling and
   finished trips; herds are seeded only in a new world, so a fresh start needs an empty `--data` folder.
 - **The horde night.** A server of the `demo-horde-night` set (`content/sets/demo-horde-night.content.ts`) starts at
-  nightfall and stays dark for eight and a half hours. Four hordes of 60 have their homes 75 m from the start, one on
-  each side, and are seldom still: wait where you join and one comes past within some minutes, or walk out and meet one
-  sooner. It is meant for two players: both join the same address, take the glowstick (1) or the flashlight (2) in
-  hand, and build with wood, which zombies break. Zombies and players cannot hurt each other yet. As with the hordes, a
-  fresh night needs an empty `--data` folder.
+  nightfall and stays dark for eight and a half hours. Four hordes of 60 have their homes 75 m from the start, one to
+  the north, east, south and west each, and are seldom still. Walk out towards one as soon as you join and you meet it
+  within half a minute. Wait where you join instead and it takes minutes for one to come near, some nights more than
+  ten. It is meant for two players: both join the same address, take the glowstick (1) or the flashlight (2) in hand,
+  and build with wood, which zombies break. Zombies and players cannot hurt each other yet. As with the hordes, a fresh
+  night needs an empty `--data` folder.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.
