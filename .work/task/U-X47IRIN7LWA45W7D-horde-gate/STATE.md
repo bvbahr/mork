@@ -35,3 +35,5 @@ It goes to main. Then the lines it owes slice/hordes: step 4 ticked and the perf
 - Gates on 33686cb02: check 27 s and 7 s warm, analysis 13 s; the counted suite on the measuring host 139 s of 158 (governor performance, others 2.8 %). Its reviews ended with nothing open; what the first compile and runs changed after them was only where the scene finds its ground (d5cbb5c90, eb223682d, 9fddc68fb, f2a825515, read by the lead).
 
 ## Harvest
+- [x] learning: a load test's judge reads what the server wrote down (L-A6Q3EPAB6T55TS2G)
+- [x] perf: stated under slice/hordes' Harvest
