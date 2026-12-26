@@ -34,7 +34,7 @@ Amended by D-4CAVBY52XNUR55NB (owner, 2026-12-23): the horde's zombie uses steer
 - Bashing blocks until they are destroyed is a costed edge, bounded by depth or search radius (D-3SOHCVQ423MB7P2D).
 - The region graph also carries sound propagation, with portals and closures attenuating noise. This is later work: the
   first hearing (slice/flow, U-XFKJDTOISW6S4YUI) is a straight-line radius read through one rule that this replaces.
-- Navigation data is derived and server-only; it is never networked or saved. Clients interpolate remote actors, or place them where the server says (D-KCYC5KS6ADOPLJ67), and never predict them.
+- Navigation data is derived and server-only; it is never networked or saved. Clients ease remote actors toward the server's word, carry them on at the velocity it told until the next is due (D-HKFKA4OYWIGSJOTG), or place them where it says (D-KCYC5KS6ADOPLJ67). They never predict what one will do.
 
 ## Why
 - A flow field shared by every pursuer of one goal costs distinct requested goals × nearby cells, rather than one search per zombie, which is what makes hundreds of pursuers affordable. The pool's slots bound the fields resident at once, and the per-tick work budget bounds the work over time: graph and search steps are paid before they run, while a look for a build's followers runs whole and is repaid from later turns, so a single tick can do more than its budget; neither bounds the distinct goals requested over time, so more goals than slots take turns and rebuild.

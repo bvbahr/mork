@@ -19,7 +19,7 @@ Slice 6c's server applied a break or a placing on reach, a held chunk and occupa
 The server denies a break it cannot trace from the player's eye and a placing that does not rest on a neighbouring solid face in sight. It judges with the same aim the client uses.
 
 ## Why
-Everything is breakable and sieges emerge from bash costs (D-T5XZ24HUDQ6WR2KP); breaking through a wall without touching it goes around them. One aim in the core, used by both ends, keeps client and server from disagreeing about what can be reached. A placing that may float was offered as a building freedom and declined.
+What a wall is made of decides how a siege goes (D-SZX7757CNX3HFAQY); breaking through one without touching it goes around that. One aim in the core, used by both ends, keeps client and server from disagreeing about what can be reached. A placing that may float was offered as a building freedom and declined.
 
 ## Consequences
 Walls mean something from the first playable on. Slice 9's denials gain this reason, with its rollback. The check costs one bounded ray walk a build on the tick.
