@@ -37,7 +37,7 @@ perf. Measure a rough-ground variant first. Levers not used: the crowd's overdra
 
 
 ## Next
-Its merge, after the turn easing of finding 95:1: main joined in, the gate, the decision that narrows the light's rule (limb by limb), word to mork-looks-1 before it lands. Then an overarching review, as the third counted merge.
+Its CI on main and the overarching review after it, as the third counted merge. Then the harvest and the close: the owner judged the look from the clips and stills of the shadows sheet (`shadow-way`: limb-by-limb).
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,6 +50,7 @@ Its merge, after the turn easing of finding 95:1: main joined in, the gate, the 
 - Rougher shadows, 2026-12-25, task/rough-crowd-shadows b7f1da3ed (A 9f62cb064, B c71fd8549, C b7f1da3ed) on rob1, crowd-d256-night-near-lit-rough, p99 ms, limit 4 for the actors on the GPU and 3 for ActorsUpload. One flashlight: today 4.73 to 4.74 and 0.58 to 0.61 (five runs), B 3.40 and 0.96 (one), C 3.37 to 3.40 and 0.94 to 0.96 (five). Eight: today 20.93 and 2.69 (one), B 3.86 to 3.98 and 5.89 to 6.08, C 3.82 to 3.92 and 5.95 to 6.08 (five each): over the 3. A is out by its looks. Clips and stills: gpc21:/opt/coding/share/mork/drive-calls/2026-12-25-shadows.
 - The review of way C, 2026-12-26 (limb-shadows-review-result.md, limb-shadows-verify-result.md among the shelf's briefs; read, not run): five findings, all mended at de96bc234 and confirmed. The verification adds one it calls high and one medium. The lead checked both against the code and rules them below medium, since neither has a cost today: the pool's shade entry is public, but only the core calls it (main's own submit is as open), and a light check beside shading on workers, which the launcher refuses. Both possibilities are taken out with the first build.
 - Limb by limb on workers, 2026-12-26, task/limb-shadows 6c59b1c3d on rob1, five runs each on the stepped bench (gpc21:/scratch/agent1/mork-lead-1/limb/runs/, one-1 to -5 and eight-1 to -5), p99, medians. One flashlight: the actors' share 3.07 ms of 4 (2.88 drawing, 0.19 upload), ActorsUpload 0.31 ms of 3, whole GPU 10.9 of 14, terrain 6.6 of 7. Eight: 3.68 ms (3.68 to 3.78) and ActorsUpload 0.45. The bounds, written before the runs, hold. Eight flashlights on the ground itself take 18 to 21 ms for the terrain, which this leaves as it was.
+- The gate of the merge, 2026-12-26, on task/limb-shadows a17fe1c0f with main's code of 205da0fe3 joined in: check 14 s, analysis 22 s, the named suite 3 of 3 on the build host, and the counted suite run 140 s of 158 on the measuring host, performance, other processes 2.9 %.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
