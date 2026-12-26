@@ -36,13 +36,14 @@ ends. Its number is never used again.
 
 A row of this slice holds its number, who runs it, kind, role, home and work (two spots), which step of the day it has
 taken up, its kit and hand, and what it is doing. That is being **at a spot**, or being **on a trip**: the spot they are
-bound for, the leg they are on (a way, and in which direction), `done_um`, how far along it, and one of three states:
+bound for, the way they are on and in which direction, `at_um`, how far they are from the way's first point, and one of
+three states:
 
 | State of a trip | Where they are | How it ends |
 |---|---|---|
-| **going**, since a time | `done_um` + (now − since) × pace ÷ the game time factor, never past the leg's end | they arrive, or come to a barred piece of the way and are held |
-| **held**, since a time | at `done_um` | the way ahead is free again, or content's `gives_up_after` passes |
-| **given up**: "no way through" | at `done_um` | the next step of their day |
+| **going**, since a time | `at_um`, and on from there by (now − since) × pace ÷ the game time factor, never past the way's end | they arrive, or can't enter the next piece of the way and are held |
+| **held**, since a time | at `at_um` | they can enter the next piece, or content's `gives_up_after` passes |
+| **given up**: "no way through" | at `at_um` | the next step of their day |
 
 Lengths are whole micrometres and times whole game milliseconds, rounded down. A pace is content's metres a second, as
 somebody watching sees it.
@@ -52,20 +53,20 @@ Name, look, health, `numbers`, the why and the errand come with the slices that 
 ## The step by game time
 
 `society::step(row, content, ways, from_ms, to_ms)` takes a row from one moment to a later one. It reads no ground, no
-player and no tick. Of the ways it asks one thing: which piece ahead is the next barred one.
+player and no tick. Of the ways it asks one thing: which is the next piece ahead that can't be entered.
 
-**At `from_ms`,** as the ways may have changed since the last call:
-- Whoever goes and is in a barred piece is held where they are. At a joint they are in the piece ahead.
-- Whoever is held and has a free piece ahead goes on.
+**At `from_ms`,** as the ways may have changed since the last call, whoever is held and can enter the next piece now
+goes on. Whoever goes goes on in any case, as only entering a piece can be barred.
 
 **Then one event after the other,** each at its own millisecond, until `to_ms`:
 
-1. *Their trip.* Whoever goes comes to a barred piece and is held at its near end, or comes to the end of the leg. There
-   the next leg begins, or they have arrived. Whoever is held gives up when the time is over.
+1. *Their trip.* Whoever goes comes to a piece they can't enter, and is held on the last micrometre before it. Or they
+   come to the end of the way. There the next one begins, or they have arrived. Whoever is held gives up when the time
+   is over.
 2. *Their day.* They take up the step that the clock is at, if it isn't the one they have. Content gives a role up to
    16, each from its own hour, at `home`, `work` or a named spot.
 
-At one moment the first comes before the second. A leg is at least a metre long and no two steps share an hour, so the
+At one moment the first comes before the second. A way is at least a metre long and no two steps share an hour, so the
 events come to an end. As long as the ways stay as they are, how often the step is called makes no difference: a tick
 calls it for its own time, and a run of thirty days once an hour with ways that are all free. The milestone's long runs
 stand on that.
@@ -78,61 +79,76 @@ overdue.
 
 | Their state | The same spot as before | Another spot |
 |---|---|---|
-| at a spot | only the step changes | the first leg towards it begins |
-| going | only the step changes | they go by the end of the leg that makes the whole trip shorter; if both do, on |
+| at a spot | only the step changes | the first way towards it begins |
+| going | only the step changes | they go by the end of the way that makes the whole trip shorter; if both do, on |
 | held | only the step changes. The time held runs on | they turn |
-| given up | they go again from where they are, and are held anew if it is still barred | they turn |
+| given up | they go again from where they are, and are held anew if they still can't enter the next piece | they turn |
 
-*Turning* keeps the way, turns the direction round, and makes `done_um` the leg's length less what it was. They go from
-that moment. Who turns inside a barred piece begins at the end of it that they now face, at most 25 cm away. So they
-never go through what bars it, and can always leave the way they came, if that is free.
+*Turning* changes the direction and nothing else. They go from that moment, from where they are.
 
 ## Ways
 
 Content draws a way between two spots as up to 64 points, each with x, y and z in metres. It is walked in both
 directions. Its length is the sum of its parts, measured across and not up. The loader refuses a way shorter than a
-metre and a person two of whose day's spots have no ways between them. The next leg from any spot to any other is worked
+metre and a person two of whose day's spots have no ways between them. The next way from any spot to any other is worked
 out at load: the shortest, and by the order of keys among equals.
 
-**A way is cut into pieces** of at most 25 cm, each within one straight part of it. A spot is a piece too, of no length.
-`server/src/society/ways.rs` keeps 4 bytes for each: the height a body stands at, and whether the piece must be looked
-at. How many there are follows from content, so the table is made once with the block.
+**A way is cut into pieces.** A piece is a stretch along which the box of a body stands over the same columns of voxels.
+So it ends wherever an edge of the box crosses a voxel's edge, and at each bend. That is 4 to 6 pieces a metre. All
+along a piece a body fits and is borne at the same height or at none, so one look says it for each place on it, exactly.
+*Every micrometre of a way belongs to one piece,* its last one too, so nobody is ever between two. For this the loader
+wants the persons' kinds to have one box and one step between them. Another box comes when a game needs it.
 
-**Looking at a piece.** The box a body fills as it crosses the piece is taken whole, from one end to the other. It is as
-wide and high as the largest of the persons' kinds. Heights are the faces of voxels within a metre of the way's own
-height. A body can stand at a face when no voxel in the box above it is solid and one right under it is. If there are
-two such faces, the nearer to the way's own height counts, and of two equally near the upper one. So a piece's height is
-the same from both directions, whatever lies before it.
+`server/src/society/ways.rs` keeps for each piece where it ends, the height a body stands at, and whether the piece
+waits to be looked at: 8 bytes. How many there are follows from content, so the table is made once with the block.
 
-**A piece is barred** when one of these holds:
-- there is no such face
-- its height is more than a step from that of the piece before it, by the smallest step of the persons' kinds
-- it has to be looked at
+**Looking at a piece.** Heights are the faces of voxels within a metre of the way's own height. A body can stand at a
+face when no voxel over it is solid in any of the columns, as high as the box is, and one right under it is. If there
+are two such faces, the nearer to the way's own height counts, and of two equally near the upper one. So it doesn't
+matter from which end one comes, nor what lies before.
+
+**A piece can't be entered** when one of these holds:
+- it has no such face
+- both it and the piece one comes from have a face, and they are more than a step apart, up or down
+- it waits to be looked at
+
+Whoever is in a piece can always walk on in it and leave it. So one who can't go on can turn, whatever happened to the
+piece they are in. Whoever sets off from a spot is in the first piece of the way already.
 
 **When it is looked at:**
-- *At the start,* all of them, with the save's edits on the ground and before anybody is let in. So nothing of this is
-  saved, and a way that was barred is barred again. Each way with a barred piece gets a line in the log, with the metre
-  and the place, and a count in the stats. It isn't refused, as ground may be laid later.
-- *When a voxel in its box or in the layer under it changes.* `set_voxel` marks it by comparing boxes, ways first and
-  then their pieces, and reads nothing. There is a mark for each piece, so no list can run over. The persons' part of
-  the next tick looks at what is marked, with at most 1,000 reads a tick, on from where the last tick ended. **Until
-  then it is barred.** So however much changes at once, somebody may wait a few ticks and nobody walks through a wall.
+- *At the start,* all of them, with the save's edits on the ground and before anybody is let in. Each way that can't be
+  walked from one end to the other gets a line in the log, with the metre and the place, and a count in the stats. It
+  isn't refused, as ground may be laid later.
+- *When a voxel changes that the look read:* any in its columns, from a layer under the lowest height it tried to the
+  top of the box at the highest. `set_voxel` marks these pieces and reads nothing. It compares boxes: the ways', those
+  of their straight parts, and then the pieces'. A step between two pieces is worked out from their heights when
+  somebody asks, so nothing else has to be marked.
+
+The persons' part of the next tick looks at what is marked, on from where the last tick ended: whole pieces, at least
+one and until 1,000 voxels were read or 500 pieces looked at. What is read is remembered for the tick, as the reduced
+tier does. So 64 ways through one door are read as one place, and only changes in several places at once can leave
+something waiting. How many voxels a tick changes is capped by content (`sim.rs#tick_edits`). While a piece waits nobody
+enters it. So somebody may be held for a few ticks, and nobody walks through a wall.
 
 | Reads | Count (estimated) | Time |
 |---|---|---|
-| One piece | up to 9 voxels across, 5 up on level ground and 10 at worst: 45 to 90 | |
-| One voxel changed on one way | 6 pieces, so 270 to 540 | up to 0.14 ms, once |
-| At the start: 64 persons with 120 m of ways each | 31,000 pieces, so 1.4 to 2.8 million, and 124 kB | up to 0.7 s |
+| One piece alone | 4 to 9 columns, 5 voxels each on level ground and 10 at worst | |
+| One voxel changed, however many ways go by | the columns within a metre, some 25, so up to 250 | up to 0.07 ms |
+| At the start: 64 persons with 120 m of ways each | 31,000 to 46,000 pieces, up to 370 kB; 30 to 60 new voxels a metre, so up to 460,000 | up to 0.2 s with the looking |
+
+**What a restart changes.** Heights aren't saved, as they follow from the ground and content. Nor is what waits: after a
+start nothing does. So the rows go on bit for bit as without the restart, unless a piece waited at the cut. Then
+somebody who was held for that alone goes on some ticks earlier.
 
 **The author draws a point** at each bend, and wherever the ground lies more than a metre above or below the line.
 
 Slice 7 gets its ways from buildings' plans and the map's roads, and fills the same type.
 
-**On the new ground** a height is no voxel's face, and squares of the map aren't all there at the start. Looking at a
-piece is one function, and its version for the new ground is a task of its own once that ground is on main. It decides
-what holds for a piece whose square isn't there. Barred would be wrong: somebody far from every player would stand still
-for days. The nearest answer is to look at the ground when the map is built, and at the start only at what the save has
-changed.
+**On the new ground** a height is no voxel's face and may differ along a piece, and squares of the map aren't all there
+at the start. Looking at a piece is one function, and its version for the new ground is a task of its own once that
+ground is on main. It decides what holds for a piece whose square isn't there. If nobody could enter it, somebody far
+from every player would stand still for days. The nearest answer is to look at the ground when the map is built, and at
+the start only at what the save has changed.
 
 ## The body
 
@@ -147,16 +163,21 @@ than the first. Everybody run by rules is looked at on every tick, after the pla
 told. So whoever joins, comes back or is moved finds everybody there on their first tick, and no case needs a rule of
 its own.
 
-**Where it stands** follows from the row and the ways on every tick: across where the clock has the person, at the
-height of the piece they are in, facing along it, with their pace as its speed. It reads no ground, so coming out costs
-no more than going on, and it can't come out late.
+**Where it stands** follows from the row and the ways on every tick: across where the clock has the person, and at the
+height of the piece they are in, or at the way's own if that piece has none. *Going,* it faces along the way with their
+pace as its speed. *Held or given up,* it faces the way they wanted to go, and *at a spot* as content's spot says, both
+with no speed, as a client carries an actor on by the speed it was told (`capi/src/remotes.rs#Carry`). It reads no
+ground, so coming out costs no more than going on, and it can't come out late.
 
-**In a block** a body stands in two cases only, and stays there until it can go on or turn:
-- the desk put a block into it. A player can't
+**In a block or in the air** a body stands only when the ground changed where the person is, and it walks out of it when
+they go on or turn:
+- somebody broke the floor under them
+- the desk put a block into them
+- a player who came into reach in this very tick built there before the body was out. Any other player's block is
+  refused
 - content moved the way since the save
 
-A floor that is broken from under somebody bars their piece. They are held where they are, at the height they had, in
-the air. If play ever breaks floors on ways, that needs an answer.
+If play ever breaks floors on ways, the first one needs an answer.
 
 A wall somebody puts across a way is a test's means and no play (D-NVOJ2FN3W5UURZRF), and nothing is balanced around it.
 Locked doors come with slice 10, which asks the claim and not the ground. Bodies, mobs and players walk through each
@@ -256,9 +277,9 @@ The reader refuses a save, and names the row and the content field to raise or r
   runs has no character
 
 Structural are the names of roles, each day's steps by count and order, each spot with its key and place, and each way
-with its key and two spots. Hours, paces, margins, times and the points of ways are tuning. `done_um` past the end of
-its way is cut to it. If a pace or a way changes while somebody is on a trip, they are for once elsewhere on the same
-way.
+with its key and two spots. Hours, paces, margins, times, how a spot faces and the points of ways are tuning. `at_um`
+past the end of its way is cut to it. If a pace or a way changes while somebody is on a trip, they are for once
+elsewhere on the same way.
 
 Persons in content are for a new world, as `world.mobs` are. Each begins at the spot their day has them at.
 
@@ -276,8 +297,8 @@ players' steps. Its rule that no slot is given out while a hold waits needn't co
 ## The desk, the figures and the demo
 
 - *The desk* gets one request, a person's row: doing what, where, bound for which spot, until when, held since when.
-- *The stats* get bodies out, come out, folded, held and given up, pieces barred, marked and looked at, reads and the
-  most in a tick; and a stage of the tick for persons.
+- *The stats* get bodies out, come out, folded, held and given up, pieces without a height, marked, looked at and
+  waiting, reads and the most in a tick; and a stage of the tick for persons.
 - *The demo* is a set over the base on the doorway's seed, whose house has a door a body can walk through: three
   persons, one of whom lives in the house and works round its corner, on a day of 12 minutes.
 
@@ -299,8 +320,8 @@ players' steps. Its rule that no slot is given out while a hold waits needn't co
 | Test | Disproved by |
 |---|---|
 | Three roles through three days, once a tick at a time and once an hour at a time | any difference |
-| A day step on the millisecond of an arrival, in the middle of a leg, while held, after giving up, for the same spot and for another, and at midnight; pieces barred and freed at each of them, ahead, behind and where they are, the first and the last of a leg among them | an event missing, twice or in another order; `done_um` that jumps, but for a turn; a time held that begins anew though nothing was free between |
-| A leg's last millisecond, with paces and factors that don't divide | an arrival one millisecond off the formula |
+| A day step on the millisecond of an arrival, in the middle of a way, while held, after giving up, for the same spot and for another, and at midnight; at each of them the piece ahead, behind and where they are closed and opened, and a ledge before and behind them, the first and the last piece of a way among them | an event missing, twice or in another order; a place that jumps; somebody in a piece that couldn't be entered; a time held that begins anew though they neither moved nor gave up |
+| A way's last millisecond, with paces and factors that don't divide | an arrival one millisecond off the formula |
 | A cut in the middle of a trip, saved and read, against the run that wasn't cut | any difference |
 | The same with a faster pace, a shorter way and other hours in the content | an event before the start, or one that never comes |
 
@@ -308,13 +329,14 @@ players' steps. Its rule that no slot is given out while a hold waits needn't co
 
 | Test | Disproved by |
 |---|---|
-| Looking at pieces: level, a stair up and down, a ledge of two voxels, a hole, a low lintel, a doorway of one body's width crossed straight and aslant | a height or a bar other than laid out by hand, or another from the way's other end |
+| Looking at pieces: level, a stair up and down, ledges of two voxels up and down, a hole, a low lintel, a doorway of one body's width crossed straight and aslant. Each centimetre of the ways is held against the mobs' own `check_standing`, but within a skin of a piece's end | a place where it is clear at the piece's height and the piece has none, or the other way round; a height or a ledge other than laid out by hand |
+| A voxel set and taken at each place a look reads and just outside, one after the other, and the pieces held against a look at all of them | any difference |
 | A day with a player beside each person, and the same with nobody near | any difference in rows or events, or a trip that doesn't arrive. The criterion allows 5 s |
 | Each trip watched from 10, 40 and 90 m | a body in a block, off its line or above the ground, or a trip that doesn't arrive |
 | A wall across a way at 5 m, watched and not; the player goes and comes back; the server stops and starts; the wall is taken down | a body or a row beyond the wall, `held since` that moved, no arrival or a second one, one not later by the hold |
 | The same wall left standing | giving up at another time, or the day not going on |
-| A block beside, before and behind somebody, by a player's rules; one put into them by the desk, on the way and at a spot | somebody beyond a block, or one who can't leave by a side that is free |
-| As many voxels changed in a tick as a tick takes, along 64 ways through one door; the same with a tick skipped and with 1 read a tick | anybody past a piece that wasn't looked at; a piece that is never looked at |
+| A block beside, before and behind somebody, by a player's rules; one put into them by the desk, and one by a player who joins beside them and builds at once, on the way and at a spot | somebody who enters a closed piece, or can't leave by a side that is free |
+| As many voxels changed in a tick as a tick takes, along 64 ways through one door; the same with a tick skipped, with one piece a tick, and with a cut and a start while pieces wait | anybody who enters a piece that waits; a piece that waits for ever; after the start, rows that differ in more than when those held for a waiting piece went on |
 | 1,000 times out and back, 64 persons at a time, at the shortest stay, while a full horde folds and another comes out | anybody without a slot |
 | At every tick of all of these | a person with two bodies, a body without a row or elsewhere than its row, one that should be out and isn't |
 | Every seat taken and 64 bodies of the player's kind beside a horde, none of them where a zombie would come out | another choice of any herd, another look of any hunter, another order among near players and hunters |
@@ -322,7 +344,8 @@ players' steps. Its rule that no slot is given out while a hold waits needn't co
 
 *On the wire,* in the tests of the sender and of the client's state, which draws and lights what it was told: 40 rounds
 at the shortest stay, each departure lost, one round a pump and several in one. Disproved by a person drawn or lit
-twice, one still drawn when the time a lost departure may take is over, or a body that is out and told and not drawn.
+twice, one still drawn when the time a lost departure may take is over, a body that is out and told and not drawn, or
+one of somebody who is held or at a spot and is drawn moving.
 
 *In the shared world,* with real joins and real ground:
 - a client joins at 2, 10 and 60 m from a person, after a restart too. Disproved by a first word of actors without them
@@ -362,8 +385,8 @@ No test starts a server of its own.
 
 - *A slot taken again within its hold.* Read by two of us and a reviewer, not run. If a client does mix up two bodies,
   the person waits out the hold, and somebody who comes back within a second would see them come late.
-- *Ways that cross.* Each way has its own pieces, so 64 ways through one door are looked at 64 times. If slice 7's ways
-  share most of their length, they should share their pieces.
+- *Ways that cross.* Each way has its own pieces. If slice 7's ways share most of their length, they should share their
+  pieces too, for the room they take.
 - *The start.* Its time is estimated from the hordes' reads, which stay close together. A way goes across many chunks,
   and each new one may cost more.
 - *The new ground.* The figures here are today's ground's, and none of them carries over.
