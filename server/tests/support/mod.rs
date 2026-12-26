@@ -23,8 +23,8 @@ use mork_capi::beams::MorkBeams;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use mork_capi::state::{
-    self, Controls, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline,
-    MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
+    self, Controls, CoreApi, MORK_NO_PAGE, MORK_QUAD_WORDS, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore,
+    MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -925,7 +925,7 @@ impl ScriptedClient {
                 std::slice::from_raw_parts(terrain.sectors, terrain.sector_count as usize),
                 std::slice::from_raw_parts(terrain.next_live, page_count),
                 std::slice::from_raw_parts(terrain.page_headers, 4 * page_count),
-                std::slice::from_raw_parts(terrain.pages, 3 * PAGE_QUADS * page_count),
+                std::slice::from_raw_parts(terrain.pages, MORK_QUAD_WORDS * PAGE_QUADS * page_count),
             )
         };
         let (mut sum, mut quads, mut live) = (0, 0, 0);
@@ -940,8 +940,9 @@ impl ScriptedClient {
                 assert!(within, "page {page}'s chunk {:?} lies in the sector from {:?}", &header[..3], sector.low);
                 let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
                 quads += count;
-                let words = &pages[3 * PAGE_QUADS * page_at..3 * PAGE_QUADS * (page_at + 1)];
-                for quad in words.as_chunks::<3>().0.iter().take(count) {
+                let words =
+                    &pages[MORK_QUAD_WORDS * PAGE_QUADS * page_at..MORK_QUAD_WORDS * PAGE_QUADS * (page_at + 1)];
+                for quad in words.as_chunks::<MORK_QUAD_WORDS>().0.iter().take(count) {
                     sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
                 }
                 walked += 1;
