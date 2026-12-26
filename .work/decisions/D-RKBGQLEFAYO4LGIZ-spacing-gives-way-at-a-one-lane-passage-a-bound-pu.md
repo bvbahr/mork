@@ -15,7 +15,7 @@ refs:
 Soft separation in steering cannot pass the pack through a lane 0.3 m wide: at the door members stand in force balance, the wish cancelled by the push of one neighbour or the queue behind, and a bounded attempt at three scalings of the push found no robust setting that kept both arrival and spacing.
 
 ## Decision
-Spacing gives way at a narrow passage. A pursuer bound for a cell in a one-lane passage, within a content-bounded number of cells of it and pushed by the pack, moves by its wish alone; everywhere else the push is joined to the wish. A hunter without routes (D-DWQJH3EAM7R2VTTS) gives way only as far as the mouth: once its body is in the lane the push is back, and slows it without ever stopping it. The Separation criterion grades spacing outside the door zone, and only a push dropped from a place in the zone counts as giving way.
+Spacing gives way at a narrow passage. A pursuer bound for a cell in a one-lane passage, within a content-bounded number of cells of it and pushed by the pack, moves by its wish alone; everywhere else the push is joined to the wish. A hunter without routes that a wall held, and that steps to the door (D-DWQJH3EAM7R2VTTS), gives way only as far as the mouth: once its body is in the lane the push is back, and slows it without ever stopping it. One that walks straight in takes no such step, and is pushed as on open ground. The Separation criterion grades spacing outside the door zone, and only a push dropped from a place in the zone counts as giving way.
 
 ## Why
 - The owner chose it (drive-calls/pack-door, door = squeeze; drive-calls/separation-criterion, adopt): the pack presses together at a door and spreads again after it, and open ground keeps its spacing.
@@ -25,4 +25,5 @@ Spacing gives way at a narrow passage. A pursuer bound for a cell in a one-lane 
 
 ## Consequences
 - Bashing built blocks to clear a door is not this; it stays D-3SOHCVQ423MB7P2D.
+- Two that walk straight in from opposite sides can hold each other in the lane for good (B-NQVOBPSSJB3TJN3E).
 - A queue that keeps the minimum in file through the lane is a refinement play has not asked for.

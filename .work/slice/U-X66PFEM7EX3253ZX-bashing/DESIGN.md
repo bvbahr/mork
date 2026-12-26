@@ -8,7 +8,7 @@ Right after slice/tiers. It stands on that slice's straight walk (its DESIGN-str
 
 ## What is settled already
 - Every built block is a target, and a hit does damage only above a threshold (the owner, B-Q3WXZ457HJEKWNX6).
-- In deadvox every actor can break terrain and buildings (D-T5XZ24HUDQ6WR2KP). So terrain is a target, and nothing in the base set is too hard for zombie_1.
+- Terrain is a target like a building. What a wall is made of decides whether it holds: brick is too hard for an ordinary zombie and wood just is not (the owner, 2026-12-25).
 - A broken block is an ordinary edit of the shared world (D-3SOHCVQ423MB7P2D).
 
 From deadvox come the threshold, durability that hits wear down together, and bashing only with no way past. Its slower bashing towards a mere noise is left out, to start with one rule.
@@ -60,8 +60,8 @@ It cannot climb through a hole in a ceiling. What it gains is that the floor goe
 
 ### 4. Strength, damage and breaking
 **Content.** All of it is required where it applies and refused at load if missing or out of bounds; there are no defaults.
-- Actor kind: `bash: { strength, interval_s, windup_s }`, optional, needs `hunt`. Absent means it never bashes. The wind-up is no longer than the interval; it comes with step 3 and is the moment its model's strike hits, so that the arm and the damage arrive together.
-- Every block: `toughness: { threshold, durability }`, or `null` for one nothing can damage, which another game may want. It does not follow from whether the block is solid: a built ladder has a toughness too. In the base set zombie_1 can damage every block there is, and a content test says so.
+- Actor kind: `bash: { strength, interval_s, windup_s }`, optional, needs `hunt`. Absent means it never bashes. The wind-up is no longer than the interval; it is the moment the damage lands, and the model's strike is timed to it (section 6), so that the arm and the damage arrive together.
+- Every block: `toughness: { threshold, durability }`, or `null` for one nothing can damage, which another game may want. It does not follow from whether the block is solid: a built ladder has a toughness too. A content test says of every block of the base set whether zombie_1 breaks it or it holds.
 - Server, when a kind bashes: `world.bash: { damaged_blocks, breaks_per_tick, damage_lasts_s }`.
 
 **A hit does damage only if strength is greater than the threshold;** equal does nothing. It then takes its whole strength off the durability.
@@ -71,18 +71,17 @@ It cannot climb through a hole in a ceiling. What it gains is that the floor goe
 | lamp | 1 | – |
 | glass | 2 | 16 s |
 | dirt, grass | 4 | 32 s |
-| brick | 8 | about 1 min |
-| concrete | 16 | about 2 min |
-| stone | 24 | about 3 min |
+| wood | 8 | about 1 min |
+| brick, concrete, stone | hold | never |
 
-These are starting numbers for one hit a second, and arithmetic, not play. A crowd is faster; by how much is not known.
+These are starting numbers for one hit a second, and arithmetic, not play. A crowd is faster. That concrete and stone hold too is the lead's reading of the owner's word on brick, as both are harder than brick; task/walls-that-hold builds the table and asks.
 
 **Damage** is one table on the server, sized at freeze: place, damage, tick of the last hit, in the order of the last hit. Nothing is added to the voxels (D-WAOXUGTAMGD2HA2M). A block not hit for `damage_lasts_s` is whole again. A full table forgets sooner: it drops the block hit longest ago, and counts it. Any change of a voxel clears its damage, in `Sim::set_voxel`.
 
 **Breaking** is `set_voxel` to air, so saving, light, far mobs standing there and the word to clients follow as for any edit. A tick's breaks are made together, once its mobs have stepped (section 1). At most `breaks_per_tick`, 4 to start; the room for a tick's edits and the smallest outbox grow by it. `set_voxel` is told the cause (player, desk or bash) and each is counted; clients are not told. If the store of edited chunks is full, the block stays and it is counted.
 
 ### 5. Keeping at it, and changes of tier
-A zombie forgets a player it neither sees nor hears after `hunt.give_up_s`. That was 5 s when this was designed, where a brick takes one zombie 8, so **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The shipped zombie remembers for 60 s now, by their wish; the rule stays, since stone holds one zombie for three minutes. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count.
+A zombie forgets a player it neither sees nor hears after `hunt.give_up_s`. That was 5 s when this was designed, where a brick takes one zombie 8, so **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The shipped zombie remembers for 60 s now, by their wish; the rule stays, since a wall may hold one zombie for longer. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count, so at a wall that holds it gives up like anywhere else.
 
 | | Near to far | Far to near | Restart |
 |---|---|---|---|
@@ -96,7 +95,7 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 
 ### 6. What a client shows
 - **The broken block:** an ordinary edit.
-- **The swing:** the model has an attack clip, which today only a bench plays. The actor record already carries a player's last build as a kind and an age; a bash becomes a third kind there, so the record does not grow. Its age counts from the swing's start, and the hit's moment and the strike's length are the clip's own, so another model needs no code.
+- **The swing:** the model's attack clip. The actor record already carries a player's last build as a kind and an age; a bash is a third kind there, so the record does not grow. Its age counts from the swing's start. When the hit lands is the kind's wind-up, in content; the clip gives the pose and its own moment of the hit, and is started so that the two meet, waiting on its first pose where the wind-up is the longer. So another model needs no code.
   - *Who sees it from its start:* a client is told of it in the tick it begins if the zombie is among the 16 it hears of every tick, or hunts its player from within `close_hunter_m` and the tick has room (D-PLHL4VJV6T22U665). Any other comes in its turn, up to half a second later, and may be shown from partway in or only as it hits. In a crowd of more than 16 that is so for a zombie which hunts someone else beside you. The warning is for the one it hunts. In the besieged R256 half of the others' swings were told by the middle of the wind-up and 6 to 11 in a hundred only at the hit; an early word on them would take some 2 kbit/s. It is left so while zombies hurt nobody, and asked again with their strike at a player.
 - **Cracks**, right after the first version (the owner's answer 5), three stages:
   - *The stage* goes by thirds of the durability. It is kept from the hit, since the block may later stand where the sim holds no ground while a player still sees it.
@@ -211,5 +210,7 @@ No cornerstone is touched.
 4. A damaged block is whole again after a minute without a hit, and after a restart. Damage that stays until somebody mends it is kept in the backlog, by their word.
 5. Cracks come right after the first version.
 6. The goals: "use performance, not powersave", for the two measured figures.
+
+2026-12-25, after playing it, to the second: "brick walls damage resistance should be high enough that ordinary zombies can't break it. Wooden walls should have just low enough for ordinary zombies to break it".
 
 **The lead's to choose:** the table's size, 4 breaks a tick, 64 cracks shown, B256's floors, the entry names.

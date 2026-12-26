@@ -314,12 +314,15 @@ pub(crate) fn herding_test_options(change: impl FnOnce(&mut ServerConfig)) -> Se
 /// Options of the test content, as `change` leaves it.
 #[cfg(test)]
 pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
-    use mork_core::content::ServerLocal;
-
-    let folder = mork_test_support::content::compiled("test");
+    static BASE: std::sync::OnceLock<(ServerConfig, u8)> = std::sync::OnceLock::new();
     let shared = test_shared();
-    let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
-    let mut content = server.config();
+    let &(mut content, ramp_cap) = BASE.get_or_init(|| {
+        use mork_core::content::ServerLocal;
+
+        let folder = mork_test_support::content::compiled("test");
+        let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, shared).expect("the test content loads");
+        (server.config(), ramp_cap)
+    });
     change(&mut content);
     options_of(shared, &content, ramp_cap)
 }
