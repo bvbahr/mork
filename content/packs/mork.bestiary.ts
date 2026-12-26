@@ -76,6 +76,9 @@ export default {
       // 0.9 m/s stays well above the 0.3 m/s walk clip threshold while clearly below chase speed,
       // and 2.5–5.5 s pauses hold the slack idle stance long enough to read as idle.
       wander: { pace_m_per_s: 0.9, pause_min_s: 2.5, pause_max_s: 5.5, radius_m: 6.0 },
+      // Folded herds walk slowly enough that live wanderers keep up (~0.52 m/s average with pauses),
+      // rest 5 to 15 minutes at each goal, and roam up to 600 m from their home so the land never empties.
+      herd: { pace_m_per_s: 0.5, rest_min_s: 300.0, rest_max_s: 900.0, roam_radius_m: 600.0 },
     },
   },
 };

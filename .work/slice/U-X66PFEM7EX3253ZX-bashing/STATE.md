@@ -6,7 +6,7 @@ owner:
   - claude
 created: 2026-12-23
 success_criteria:
-  - On the demo server a horde breaks through a closed brick wall to a player behind it, and you see the swings and the blocks go
+  - On the demo server a horde breaks through a closed wooden wall to a player behind it, and you see the swings and the blocks go; a closed brick wall holds against it
   - 'A zombie bashes only when sliding brings nothing and a block is in its way. Any such block can be its target: terrain, built blocks and the top of a ladder'
   - A hit that is not above a block's threshold never damages it, however many there are
   - With 256 zombies at walls the server's tick holds 8 ms, and the busiest player's download 500 kbit/s, both on the reference machine at the performance setting
@@ -29,14 +29,11 @@ Out: zombies hurting players, noise from bashing (only players make noise, D-TDB
 - The owner, 2026-12-23 (sheet drive-calls/2026-12-23-walk-and-bash): the answers at the end of DESIGN.md. The criteria are that sheet's, with "use performance, not powersave".
 - The fourth criterion is the doubtful one: an early trial with an edit in every tick took 9.9 ms, on powersave. It is measured before the first breaking zombie merges, and the owner is asked if it does not fit.
 - Block damage comes here from survival-loop.
-
-## Next
-- **All six steps are on main** (cracks told 122513603, drawn dbffe653e), so criterion 1 waits for the owner to play it, and they tune the numbers of the swing and the hits. A stage with the cracks is served since 2026-12-25 19:50 and its join line is with them: eight zombies behind a closed wall of glass, brick and concrete, and a hut whose roof they can only reach by breaking it (`./mork-join.sh --ref dbffe653e 10.11.1.21:7796`; laid afresh by gpc21:/scratch/agent1/mork-lead-1/play/serve.sh siege-cracks).
-- **Two tests that fail on a busy host** though nothing is wrong (B-7YR3YQS5MOCVVG4Q, B-25EIVKTKTAOUSNYC) and cost whole suite runs before a merge: task/busy-host-tests, being built.
-
-Settled: the cracks stay as they are drawn (the owner, 2026-12-25, the shelf's drive-calls/2026-12-24-cracks, crack-look = as-drawn).
-
-Settled: a zombie may hit the wall beside an open door while it is still getting to it, like whatever else holds it up, so nothing is built to spare it (the owner, 2026-12-24, the shelf's drive-calls/2026-12-24-door, wall-beside-a-door = let-them). Some damage beside doors is the price, and it can add up as packs come.
+- The owner, 2026-12-25 (sheet drive-calls/2026-12-25-horde-open, `wall-time`): "brick walls damage resistance should be high enough that ordinary zombies can't break it. Wooden walls should have just low enough for ordinary zombies to break it". It replaces "nothing in the base set is too hard for zombie_1", and criterion 1 names wood since.
+- All six steps are on main (cracks told 122513603, drawn dbffe653e). What is left is the owner's answer on how long a wall holds, task/walls-that-hold; with it the slice closes.
+- Settled: the swing stays as it is (the owner, 2026-12-25, `swings` = `seen`, drive-calls/2026-12-25-horde-open).
+- Settled: the cracks stay as they are drawn (the owner, 2026-12-25, the shelf's drive-calls/2026-12-24-cracks, crack-look = as-drawn).
+- Settled: a zombie may hit the wall beside an open door while it is still getting to it, like whatever else holds it up, so nothing is built to spare it (the owner, 2026-12-24, the shelf's drive-calls/2026-12-24-door, wall-beside-a-door = let-them). Some damage beside doors is the price, and it can add up as packs come.
 
 ## Evidence
 - Step 1, 2026-12-24 (task/bash-toughness 819c53ef): every block states its toughness or `null`, and the damage table is a module only its tests call. For criterion 3, a thousand hits at a block's threshold leave it whole. Check, analysis and the suite (2,291) passed. Reviewed by astra (shelf `briefs/bash-toughness-review-result.md`): the table is sound; one medium point, that `"toughness": [80, 4]` loads by position. It was merged with that open, since the load read its other entries so too. Mended there by task/content-lists (68908630).
@@ -61,6 +58,7 @@ Settled: a zombie may hit the wall beside an open door while it is still getting
 - Review 93's two findings here, 2026-12-25 (task/review-93-fixes 45cf3a604): how near a hunter goes to a remembered place is its kind's `hunt.arrive_m`, at least what it walks in a tick and no farther than its reach, 0.25 m for every kind there is, so nothing moves otherwise; and a swing whose wind-up is longer than its clip's hit waits on the clip's first pose and lands with its damage. The wait is the actor table's, since the composer is held to the reference (D-BRIC4XEFD4VCJ7SO). Each rule's test was seen to fail with the old rule put back. Check, analysis and the suite (2,425) pass (gpc21, time not judged). Reviewed and verified: MERGE (shelf `briefs/review-93-fixes-result.md`, `briefs/review-93-fixes-verify-result.md`).
 - The cracks' look, 2026-12-25: the owner keeps them as they are (`crack-look` = `as-drawn`, drive-calls/2026-12-24-cracks on the shelf). Their comment asks whether damage kept on natural blocks would take much storage: damage is not saved at all, it is a table of 2,048 blocks in memory that wears off after a minute.
 - The two tests that a busy host failed (B-7YR3YQS5MOCVVG4Q, B-25EIVKTKTAOUSNYC), 2026-12-25, task/busy-host-tests 84e95e1a4: a clean link's build is judged exactly when the told set was whole at the send, the contested one waits for that, and the stamping test's frames come where any lead lets an input go. 20 of 20 runs under load; reviewed (shelf briefs/busy-host-tests-review-result.md). Its one medium point, that both sides of the check read the client's own word for a whole set, is taken as low: that word has its own tests in capi/src/state.rs, and the told windows of the horde tests count it.
+- The owner, 2026-12-25 (drive-calls/2026-12-25-horde-open on the shelf): the swing stays as it is (`swings` = `seen`). On how long a wall holds (`wall-time`, no choice): "brick walls damage resistance should be high enough that ordinary zombies can't break it. Wooden walls should have just low enough for ordinary zombies to break it".
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

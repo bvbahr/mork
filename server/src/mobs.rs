@@ -15,6 +15,7 @@ use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::actors::ActorHandle;
+use crate::sim::herds::HerdId;
 use crate::spacing::DoorStep;
 
 /// Share of a kind's first-tick unblocked step that counts as closing progress on a wander leg;
@@ -431,6 +432,7 @@ pub(crate) struct Mob {
     pub(crate) sight: Option<KindSight>,
     pub(crate) hunt: Option<HuntState>,
     pub(crate) wander: Option<WanderState>,
+    pub(crate) herd: Option<HerdId>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
     /// Whether what its step reads was all wanted and held on the last tick.
@@ -444,6 +446,7 @@ impl Mob {
         hunt: Option<HuntContent>,
         tick_hz: u32,
         wander: Option<WanderState>,
+        herd: Option<HerdId>,
         ran: u64,
     ) -> Self {
         let hunt = hunt.map(|hunt| HuntState {
@@ -453,7 +456,7 @@ impl Mob {
             swing_lands: None,
         });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
-        Self { sight, hunt, wander, idle: MobIdle::default(), tier, ready: false }
+        Self { sight, hunt, wander, herd, idle: MobIdle::default(), tier, ready: false }
     }
 
     /// Whom it hunts; `None` also for a mob that does not hunt.
@@ -633,6 +636,24 @@ impl Mobs {
     /// Whether the slot `id` holds a mob, whichever actor it is the brain of.
     pub(crate) fn is_mob(&self, id: u16) -> bool {
         self.slots.get(usize::from(id)).is_some_and(Option::is_some)
+    }
+
+    /// The herd the live mob in slot `id` belongs to, if any.
+    pub(crate) fn herd_of(&self, id: u16) -> Option<HerdId> {
+        self.slots.get(usize::from(id))?.as_ref()?.1.herd
+    }
+
+    /// How many live mobs currently belong to `herd`.
+    pub(crate) fn live_in_herd(&self, herd: HerdId) -> u32 {
+        let count =
+            self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd == Some(herd))).count();
+        u32::try_from(count).expect("live mobs fit u32")
+    }
+
+    /// How many live mobs currently belong to any herd.
+    pub(crate) fn live_herded(&self) -> u32 {
+        let count = self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd.is_some())).count();
+        u32::try_from(count).expect("live mobs fit u32")
     }
 
     pub(crate) fn get(&self, actor: ActorHandle) -> Option<&Mob> {

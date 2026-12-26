@@ -172,6 +172,18 @@ pub struct SpacingStats {
     pub spared: u64,
 }
 
+/// How many herds stand in the table and how many members are folded or live, as of the last change.
+/// All zero where no kind takes part in herds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdStats {
+    /// Active lines in the herd table.
+    pub herds: u32,
+    /// Members currently folded across all active herds.
+    pub folded: u32,
+    /// Live mobs currently belonging to a herd.
+    pub live: u32,
+}
+
 /// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
 /// fits, in the order they are listed; the others are counted apart.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -402,6 +414,8 @@ pub struct ServerStats {
     pub spacing: SpacingStats,
     /// Where the mobs have stood.
     pub mob_states: MobStates,
+    /// Herds standing in the table, folded members, and live members belonging to a herd.
+    pub herds: HerdStats,
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
@@ -551,6 +565,7 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
+        writeln!(f, "herds: {} lines, {} folded, {} live", self.herds.herds, self.herds.folded, self.herds.live)?;
         write!(f, "mob ticks by state:")?;
         for state in MobState::ALL {
             write!(f, " {} {}", state.name(), self.mob_states.of(state))?;
@@ -645,6 +660,8 @@ pub(crate) struct Counters {
     mobs_woken_by_hearing: AtomicU64,
     /// Under one lock, so that a snapshot's three are of one tick.
     pursuit: Mutex<(NavStats, SpacingStats, MobStates)>,
+    /// Under one lock, so that a snapshot's three herd figures move together.
+    herds: Mutex<HerdStats>,
     /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
     /// written only under it.
     recording: AtomicU64,
@@ -740,6 +757,7 @@ impl Default for Counters {
             targets_reacquired_by_hearing: AtomicU64::default(),
             mobs_woken_by_hearing: AtomicU64::default(),
             pursuit: Mutex::default(),
+            herds: Mutex::default(),
             recording: AtomicU64::default(),
             stages: Mutex::default(),
             told: Mutex::default(),
@@ -939,6 +957,11 @@ impl Counters {
     /// all at once: a reader bounds the one's counts by another's tick.
     pub(crate) fn publish_pursuit(&self, nav: NavStats, spacing: SpacingStats, mob_states: MobStates) {
         *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing, mob_states);
+    }
+
+    /// Publishes the herd table's line, folded, and live-member counts together.
+    pub(crate) fn publish_herds(&self, herds: HerdStats) {
+        *self.herds.lock().unwrap_or_else(PoisonError::into_inner) = herds;
     }
 
     /// Counters with `log`'s room for the stages of ticks.
@@ -1172,20 +1195,22 @@ impl Counters {
             .sum()
     }
 
-    /// What the sim publishes whole under a lock: the actors told, and what navigation, the pack's push and the
-    /// mobs' states have come to.
-    fn published_whole(&self) -> (Tally, (NavStats, SpacingStats, MobStates)) {
+    /// What the sim publishes whole under a lock: the actors told, navigation/pack/mob states, and herd counts.
+    fn published_whole(&self) -> (Tally, (NavStats, SpacingStats, MobStates), HerdStats) {
         let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        (told, *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner))
+        let pursuit = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let herds = *self.herds.lock().unwrap_or_else(PoisonError::into_inner);
+        (told, pursuit, herds)
     }
 
     fn edits_by_cause(&self) -> [u64; CAUSES] {
         std::array::from_fn(|at| self.edits_by_cause[at].load(Relaxed))
     }
 
+    #[allow(clippy::too_many_lines)] // one line per ServerStats field
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
-        let (told, (nav, spacing, mob_states)) = self.published_whole();
+        let (told, (nav, spacing, mob_states), herds) = self.published_whole();
         // Sampled once, so that the total is the causes' sum while the sim counts on.
         let edits_by_cause = self.edits_by_cause();
         ServerStats {
@@ -1234,6 +1259,7 @@ impl Counters {
             nav,
             spacing,
             mob_states,
+            herds,
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,

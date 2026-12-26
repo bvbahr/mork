@@ -26,10 +26,13 @@ Out: coming out and the demo set (step 1b), folding (step 2), travel (step 3). T
 - Older saves are refused once this merges (D-D6P6OYIFXHKOTV7Z), the owner's demo world among them. They are told before it merges.
 
 ## Next
-A coder on the brief (shelf briefs/horde-table.md), from main after the lane push, when a slot is free.
+Reviewed: MERGE at 39b1e0c7f (shelf briefs/horde-table-verify-result.md). It waits for task/suite-room: then main merged in, the full gate, one squash. The owner is told before it merges that their demo world starts over. Step 1b (task/horde-come-out, shelf briefs/horde-come-out.md) builds on its branch meanwhile.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- 39b1e0c7f, 2026-12-26: mork-core and mork-server 1,804 passed, 23 skipped, 4 doc tests; check and analysis green. Review: five findings, all fixed in 6696e1c06 and 39b1e0c7f, verified by a second read (shelf briefs/horde-table-verify-result.md).
 
 ## Harvest
 <!-- Candidates found along the way. -->
+- [ ] learning: a rule checked in two places lets its tests guard the copy that never runs
+- [ ] learning: a duration saved in ticks needs the tick rate it was counted at beside it

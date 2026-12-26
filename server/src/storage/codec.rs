@@ -2,8 +2,9 @@
 //! body. FNV-1a covers every byte except its own trailer; it detects damage, not forgery.
 
 use std::io::{self, ErrorKind, Read, Write};
+use std::num::NonZeroU32;
 
-use mork_core::content::SharedContent;
+use mork_core::content::{HerdTable, MAX_TICK_HZ, SharedContent};
 use mork_core::world::ChunkPos;
 use mork_core::world::chunk::Blocks;
 use mork_core::world::hash::{OFFSET_BASIS, fnv1a_step};
@@ -13,13 +14,14 @@ use mork_core::world::worldgen::WORLDGEN_VERSION;
 
 use super::{Cut, Image, Room, SavedMob, Seeds};
 use crate::characters::{Character, Play};
+use crate::sim::herds::{Herd, HerdId, HerdPos, MAX_HERD_QUIET_TICKS, MAX_HERD_REST_TICKS, SearchProgress};
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::{ActorState, MorkMovementMode, pitch_is_valid};
 use mork_core::net::trust::Fingerprint;
 
 const MAGIC: &[u8; 8] = b"MORKSAVE";
-// 3: a voxel's word holds its ramp mode, and a dig of an older save would read as never marked.
-const FORMAT: u32 = 3;
+// 4: the save holds the herd table, next herd id, saved tick rate, and each live mob's optional herd id.
+const FORMAT: u32 = 4;
 // One chunk's worth of voxels on the codec's stack regardless of the store capacity.
 type Scratch = [u8; size_of::<Blocks>()];
 
@@ -98,6 +100,9 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> i
     let characters = &image.characters;
     out.put(&u32::try_from(characters.rows.len()).expect("bounded rows").to_le_bytes())?;
     out.put(&u32::try_from(image.mobs.len()).expect("bounded actors").to_le_bytes())?;
+    out.put(&u32::try_from(image.herds.rows.len()).expect("bounded herds").to_le_bytes())?;
+    out.put(&image.herds.next_id.get().to_le_bytes())?;
+    out.put(&image.tick_hz.to_le_bytes())?;
     partial()?;
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
     for chunk in &image.chunks[..image.used] {
@@ -131,6 +136,24 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> i
         out.put(&state.yaw.to_le_bytes())?;
         out.put(&state.pitch.to_le_bytes())?;
         out.put(&(state.mode as u32).to_le_bytes())?;
+        out.put(&HerdId::raw(mob.herd).to_le_bytes())?;
+    }
+    for herd in &image.herds.rows {
+        let before = out.bytes;
+        out.put(&herd.id.get().to_le_bytes())?;
+        out.put(&[herd.kind])?;
+        out.put(&herd.folded.to_le_bytes())?;
+        for pos in [herd.place, herd.home, herd.goal] {
+            out.put(&pos.x.to_le_bytes())?;
+            out.put(&pos.z.to_le_bytes())?;
+        }
+        out.put(&herd.trips.to_le_bytes())?;
+        out.put(&herd.rest_ticks.to_le_bytes())?;
+        out.put(&herd.wait_ticks.to_le_bytes())?;
+        out.put(&herd.search.spot.to_le_bytes())?;
+        out.put(&herd.search.turn.to_le_bytes())?;
+        out.put(&herd.quiet_ticks.to_le_bytes())?;
+        debug_assert_eq!(out.bytes - before, Herd::ENCODED_BYTES as u64);
     }
     let trailer = out.checksum.to_le_bytes();
     out.file.write_all(&trailer)?;
@@ -183,6 +206,16 @@ pub(super) fn read(
     }
     let rows = u32::from_le_bytes(input.take()?) as usize;
     let mobs = u32::from_le_bytes(input.take()?) as usize;
+    let herds = u32::from_le_bytes(input.take()?) as usize;
+    let next_herd_id =
+        NonZeroU32::new(u32::from_le_bytes(input.take()?)).ok_or_else(|| invalid("invalid next herd id: 0"))?;
+    let saved_tick_hz = u32::from_le_bytes(input.take()?);
+    if saved_tick_hz == 0 || saved_tick_hz > MAX_TICK_HZ {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("invalid saved tick_hz {saved_tick_hz}: must be in 1..={MAX_TICK_HZ}"),
+        ));
+    }
     if rows > room.characters || mobs > room.mobs {
         return Err(io::Error::new(
             ErrorKind::InvalidData,
@@ -192,9 +225,16 @@ pub(super) fn read(
             ),
         ));
     }
+    if herds > room.herds.herds {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("Save needs {herds} herds; capacity is {}. Increase world.herds.max_herds.", room.herds.herds),
+        ));
+    }
     let mut image = Image::new(structural, seeds, room);
     image.cut = Cut { game_ms, stopped_at };
     image.used = count as usize;
+    image.herds.next_id = next_herd_id;
     let mut store = ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, capacity as usize);
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
     for chunk in &mut image.chunks[..image.used] {
@@ -217,9 +257,11 @@ pub(super) fn read(
             .map_err(|why| io::Error::new(ErrorKind::InvalidData, format!("invalid chunk {:?}: {why:?}", chunk.pos)))?;
     }
     read_characters(&mut input, &mut image.characters, rows, shared)?;
+    let herd_table = shared.actors().herd_table();
     for _ in 0..mobs {
-        image.mobs.push(read_mob(&mut input, shared)?);
+        image.mobs.push(read_mob(&mut input, shared, &herd_table)?);
     }
+    read_herds(&mut input, &mut image, herds, saved_tick_hz, shared, &herd_table, room)?;
     let mut trailer = [0; size_of::<u64>()];
     input.file.read_exact(&mut trailer)?;
     if u64::from_le_bytes(trailer) != input.checksum {
@@ -261,7 +303,7 @@ fn read_characters(
     Ok(())
 }
 
-fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent) -> io::Result<SavedMob> {
+fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent, herd_table: &HerdTable) -> io::Result<SavedMob> {
     let [kind] = input.take()?;
     if usize::from(kind) >= shared.actors().kinds.len() {
         return Err(invalid("unknown mob kind"));
@@ -291,5 +333,153 @@ fn read_mob(input: &mut Stream<impl Read>, shared: &SharedContent) -> io::Result
     let mode = MorkMovementMode::of(u32::from_le_bytes(input.take()?))
         .filter(|mode| *mode != MorkMovementMode::Climb)
         .ok_or_else(|| invalid("invalid mob mode"))?;
-    Ok(SavedMob { kind, state: ActorState { position, velocity, grounded, yaw, pitch, mode, ..ActorState::default() } })
+    let herd = HerdId::from_raw(u32::from_le_bytes(input.take()?));
+    if herd.is_some() && herd_table.of(kind).is_none() {
+        return Err(invalid("saved mob belongs to a herd but its kind has no herd entry"));
+    }
+    Ok(SavedMob {
+        kind,
+        state: ActorState { position, velocity, grounded, yaw, pitch, mode, ..ActorState::default() },
+        herd,
+    })
+}
+
+fn read_herd_pos(input: &mut Stream<impl Read>, label: &'static str) -> io::Result<HerdPos> {
+    let pos = HerdPos { x: i64::from_le_bytes(input.take()?), z: i64::from_le_bytes(input.take()?) };
+    if !pos.in_world() {
+        return Err(io::Error::new(ErrorKind::InvalidData, format!("herd {label} is out of world bounds")));
+    }
+    Ok(pos)
+}
+
+/// Converts a saved tick count from `from_hz` to `to_hz`, rounded to nearest and clamped to `max`.
+/// Exact when `from_hz == to_hz`.
+fn scale_ticks(ticks: u32, from_hz: u32, to_hz: u32, max: u32) -> u32 {
+    if from_hz == to_hz {
+        return ticks;
+    }
+    let scaled = (u64::from(ticks) * u64::from(to_hz) + u64::from(from_hz) / 2) / u64::from(from_hz);
+    u32::try_from(scaled.min(u64::from(max))).expect("clamped to u32")
+}
+
+fn read_herds(
+    input: &mut Stream<impl Read>,
+    image: &mut Image,
+    count: usize,
+    saved_tick_hz: u32,
+    shared: &SharedContent,
+    herd_table: &HerdTable,
+    room: Room,
+) -> io::Result<()> {
+    let next_id = image.herds.next_id;
+    for _ in 0..count {
+        let id = HerdId::from_raw(u32::from_le_bytes(input.take()?)).ok_or_else(|| invalid("invalid herd id: 0"))?;
+        if id.get() >= next_id.get() {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("herd id {} is not below next herd id {}", id.get(), next_id.get()),
+            ));
+        }
+        if image.herds.rows.iter().any(|existing| existing.id == id) {
+            return Err(io::Error::new(ErrorKind::InvalidData, format!("duplicate herd id {}", id.get())));
+        }
+        if let Some(prev) = image.herds.rows.last()
+            && id < prev.id
+        {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("herd id {} is out of order after {}", id.get(), prev.id.get()),
+            ));
+        }
+        let [kind] = input.take()?;
+        if usize::from(kind) >= shared.actors().kinds.len() {
+            return Err(invalid("unknown herd kind"));
+        }
+        if herd_table.of(kind).is_none() {
+            return Err(invalid("saved herd kind has no herd entry"));
+        }
+        let folded = u16::from_le_bytes(input.take()?);
+        let place = read_herd_pos(input, "place")?;
+        let home = read_herd_pos(input, "home")?;
+        let goal = read_herd_pos(input, "goal")?;
+        let trips = u32::from_le_bytes(input.take()?);
+        let rest_ticks = u32::from_le_bytes(input.take()?);
+        if rest_ticks > MAX_HERD_REST_TICKS {
+            return Err(invalid("herd rest_ticks is out of bounds"));
+        }
+        let wait_ticks = u32::from_le_bytes(input.take()?);
+        let search =
+            SearchProgress { spot: u32::from_le_bytes(input.take()?), turn: u32::from_le_bytes(input.take()?) };
+        let quiet_ticks = u32::from_le_bytes(input.take()?);
+        if quiet_ticks > MAX_HERD_QUIET_TICKS {
+            return Err(invalid("herd quiet_ticks is out of bounds"));
+        }
+        let rest_ticks = scale_ticks(rest_ticks, saved_tick_hz, room.tick_hz, MAX_HERD_REST_TICKS);
+        let wait_ticks = scale_ticks(wait_ticks, saved_tick_hz, room.tick_hz, u32::MAX);
+        let quiet_ticks = scale_ticks(quiet_ticks, saved_tick_hz, room.tick_hz, MAX_HERD_QUIET_TICKS);
+        image.herds.rows.push(Herd {
+            place,
+            home,
+            goal,
+            id,
+            trips,
+            rest_ticks,
+            wait_ticks,
+            search,
+            quiet_ticks,
+            folded,
+            kind,
+        });
+    }
+    check_herd_members(&image.herds.rows, &image.mobs, room)
+}
+
+fn check_herd_members(rows: &[Herd], mobs: &[SavedMob], room: Room) -> io::Result<()> {
+    for mob in mobs {
+        let Some(id) = mob.herd else { continue };
+        let Some(herd) = rows.iter().find(|row| row.id == id) else {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("live mob belongs to missing herd {}", id.get()),
+            ));
+        };
+        if herd.kind != mob.kind {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("live mob kind {} does not match herd {} kind {}", mob.kind, id.get(), herd.kind),
+            ));
+        }
+    }
+    let mut total_members: u64 = 0;
+    for herd in rows {
+        let live = mobs.iter().filter(|mob| mob.herd == Some(herd.id)).count() as u64;
+        let members = u64::from(herd.folded) + live;
+        if members == 0 {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("herd {} has 0 folded and 0 live members", herd.id.get()),
+            ));
+        }
+        if members > u64::from(room.herds.per_herd) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!(
+                    "Save has herd {} with {members} members; capacity is {}. Increase world.herds.max_per_herd.",
+                    herd.id.get(),
+                    room.herds.per_herd
+                ),
+            ));
+        }
+        total_members += members;
+    }
+    if total_members > u64::from(room.herds.members) {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!(
+                "Save needs {total_members} herd members; capacity is {}. Increase world.herds.max_members.",
+                room.herds.members
+            ),
+        ));
+    }
+    Ok(())
 }

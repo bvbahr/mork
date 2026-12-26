@@ -71,6 +71,24 @@ export default {
     // more than a horde hits at once, and 4 breaks a tick is 120 a second, past what 100 hunters at a hit a second
     // break.
     bash: { damaged_blocks: 2048, breaks_per_tick: 4, damage_lasts_s: 60 },
+    // Fixed table and unfolding/folding distances for herding kinds (slice/hordes). Margins add to
+    // `world.interest.horizontal_m` so a server with another reach keeps the same separation between
+    // unfolding (reach + 64 m), joining (64 m) and folding (reach + 128 m). The base game seeds none.
+    herds: {
+      max_herds: 64,
+      max_members: 2048,
+      max_per_herd: 128,
+      unfold_margin_m: 64,
+      fold_margin_m: 128,
+      join_radius_m: 64,
+      near_radius_m: 8,
+      wide_radius_m: 32,
+      widen_after_s: 10,
+      fold_after_s: 60,
+      body_area_m2: 4,
+      edited_margin_m: 16,
+    },
+    herd_seeds: {} as Record<string, unknown>,
     mobs: {} as Record<string, unknown>,
   },
   players: {
