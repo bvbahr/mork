@@ -48,6 +48,7 @@ use std::sync::atomic::{
 
 use crate::actors::arena::Arena;
 use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
+use crate::movement::facets::ChunkGround;
 use crate::replica::Tables;
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockTable;
@@ -632,6 +633,11 @@ unsafe impl Sync for Session {}
 // SAFETY: as above; the session is handed to the workers by pointer and outlives their use of it.
 unsafe impl Send for Session {}
 
+const _: () = assert!(
+    !std::mem::needs_drop::<ChunkGround>() && align_of::<ChunkGround>() <= BLOCK_ALIGNMENT,
+    "per-slot ChunkGround lives directly in the session block without Drop"
+);
+
 #[derive(Clone, Copy)]
 struct Layout {
     slots_offset: usize,
@@ -654,6 +660,9 @@ struct Layout {
     edits_offset: usize,
     tables_offset: usize,
     tables_bytes: usize,
+    /// One `ChunkGround` per chunk slot for faceted worlds, placed at the end of the session block.
+    grounds_offset: usize,
+    ground_stride: usize,
     total: usize,
 }
 
@@ -667,6 +676,7 @@ fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
         start
     };
     let payload_stride = SLOT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
+    let ground_stride = size_of::<ChunkGround>().next_multiple_of(BLOCK_ALIGNMENT);
     let tables_bytes = Tables::bytes(spec)?;
     Some(Layout {
         slots_offset: region(slots * size_of::<SlotHeader>()),
@@ -688,6 +698,8 @@ fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
         edits_offset: region(EDIT_RECORDS as usize * size_of::<EditRecord>()),
         tables_offset: region(tables_bytes),
         tables_bytes,
+        grounds_offset: region(slots * ground_stride),
+        ground_stride,
         total: at,
     })
 }
@@ -729,6 +741,7 @@ impl Session {
             block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
             block.add(layout.cones_offset).write_bytes(0, layout.beam_buffers_offset - layout.cones_offset);
             block.add(layout.overlays_offset).write_bytes(0, layout.tables_offset - layout.overlays_offset);
+            block.add(layout.grounds_offset).write_bytes(0, layout.total - layout.grounds_offset);
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -848,6 +861,15 @@ impl Session {
         assert!(slot < self.slots, "slot {slot} is outside the session");
         // SAFETY: init reserved this slot's payload inside the block.
         unsafe { self.base.add(self.layout.payloads_offset + slot as usize * self.layout.payload_stride) }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // grounds_offset and ground_stride are 64-byte aligned
+    fn ground_ptr(&self, slot: u32) -> *mut ChunkGround {
+        assert!(slot < self.slots, "slot {slot} is outside the session");
+        // SAFETY: init reserved this slot's `ChunkGround` inside the block.
+        unsafe {
+            self.base.add(self.layout.grounds_offset + slot as usize * self.layout.ground_stride).cast::<ChunkGround>()
+        }
     }
 
     fn tops(&self, column: u32) -> *mut ColumnTops {
@@ -1228,6 +1250,15 @@ impl ApiSide {
         self.payload(slot).cast_const()
     }
 
+    /// The slot's faceted ground, for the client to read. Only a delivered Ready slot on a faceted
+    /// world holds one, and it is untouched until the slot is released.
+    pub fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: init zeroed the grounds region (all fields are plain integers), and a delivered
+        // Ready slot's ground is written whole before release-publishing Ready and untouched until
+        // this side releases the slot.
+        unsafe { &*self.ground_ptr(slot) }
+    }
+
     /// The voxel at `index` of the slot's chunk; `None` while the slot holds none.
     pub fn chunk_voxel(&self, slot: u32, index: usize) -> Option<Voxel> {
         self.held_chunk(slot).map(|bytes| chunk::voxel(bytes, index))
@@ -1357,6 +1388,24 @@ impl WorkerSide<'_> {
     pub unsafe fn payload(&self, slot: u32) -> &[u8] {
         // SAFETY: from the caller; the payload is `SLOT_BYTES` long inside the block.
         unsafe { std::slice::from_raw_parts(self.session.payload(slot), SLOT_BYTES) }
+    }
+
+    /// Writes the slot's faceted ground, for the worker that owns the slot.
+    ///
+    /// # Safety
+    /// The slot is Writing and owned by the calling worker, and nothing else reads or writes it.
+    pub unsafe fn write_ground(&self, slot: u32, ground: ChunkGround) {
+        // SAFETY: from the caller; `ChunkGround` has no Drop impl so overwriting is sound.
+        unsafe { self.session.ground_ptr(slot).write(ground) };
+    }
+
+    /// Another slot's faceted ground, for a job that builds on it or meshes beside it.
+    ///
+    /// # Safety
+    /// The slot is delivered and Ready, and the API thread leaves it alone until the job finishes.
+    pub unsafe fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: from the caller.
+        unsafe { &*self.session.ground_ptr(slot) }
     }
 
     /// The column record's tops, for the worker that owns it to write.
@@ -1828,6 +1877,10 @@ mod tests {
             let quad = Quad::facet(cell, verts, 1, face, [0xf0; 3], false);
             let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
             let listed = word >> PAGE_COUNT_BITS & 0x3f;
+            let expected_signs = (0..3).fold(0u32, |mask, k| {
+                mask | u32::from(normal[k] < -1e-6) << (2 * k) | u32::from(normal[k] > 1e-6) << (2 * k + 1)
+            });
+            assert_eq!(listed, expected_signs, "exact normal sign bits for {verts:?} n {normal:?}");
             for _ in 0..20 {
                 let eye: [f32; 3] = std::array::from_fn(|_| roll(96) as f32 - 40.0 + 0.5);
                 if (0..3).map(|k| normal[k] * (eye[k] - pts[0][k])).sum::<f32>() <= 0.01 {

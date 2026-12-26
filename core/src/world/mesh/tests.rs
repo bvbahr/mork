@@ -18,6 +18,7 @@ use crate::world::light::{
 use crate::world::voxel::{RampMode, Voxel};
 use crate::world::worldgen::Generator;
 
+mod faceted;
 mod sloped;
 
 /// Lights and meshes the seed's chunk `centre`, its neighbours all generated.
@@ -1192,11 +1193,15 @@ mod carried_picture {
         "return int(block >> 16 & 3u);",
     ];
 
-    /// `terrain.c`'s facet vertex helper (`TERRAIN_VS_FACET`).
-    const FACET_VERTEX_GLSL: [&str; 17] = [
+    /// `terrain.c`'s facet vertex dispatch (`TERRAIN_VS_MAIN`) and helper (`TERRAIN_VS_FACET`).
+    const FACET_VERTEX_GLSL: [&str; 22] = [
         "const uint FACET = 1u << 31u;",
         "const uint FACET_SURFACE = 1u << 21u;",
         "const uint FACET_CUT = 1u << 27u;",
+        "uint extra = quads[at + 3u];",
+        "if ((extra & FACET) != 0u) {",
+        "draw_facet(header, shape, look, light, extra, face);",
+        "return;",
         "uint vi = min(uint(gl_VertexID), 2u);",
         "vec3 cell_at = vec3(uvec3(extra >> 27u & 3u, extra >> 29u & 3u, light >> 30u & 3u) * 4u);",
         "vec3 p0 = cell_at + vec3(uvec3(shape, shape >> 9u, shape >> 18u) & 511u) / 64.0;",
@@ -1209,6 +1214,7 @@ mod carried_picture {
         "bool is_cut = (look & FACET_CUT) != 0u;",
         "vec3 n = cross(p1 - p0, p2 - p0);",
         "vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);",
+        "float share = n2 > 0.0 ? dot(n * n, side) / n2 : faces[face >> 2][face & 3u];",
         "v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;",
         "v_block |= INTERIOR | FACET_SURFACE;",
     ];
@@ -2372,9 +2378,17 @@ mod carried_picture {
                 }
             }
             assert_eq!(drawn[2].place, drawn[3].place, "strip's second triangle is degenerate");
-            if !cut && face == 2 && expected_facings == (1 << 2) {
+            if !cut {
                 let share = f32::from_bits(drawn[2].face & !FACE_BITS);
-                assert!((share - FACES[0][2]).abs() < 1e-5, "downward tunnel roof uses -y shade: {share}");
+                if face == 2 && expected_facings == (1 << 2) {
+                    assert!((share - FACES[0][2]).abs() < 1e-5, "downward tunnel roof uses -y shade: {share}");
+                }
+                // Asymmetric hillside: normal proportional to (-2, 4, -1), weights (4, 16, 1) / 21.
+                if expected_facings == (1 << 0 | 1 << 3 | 1 << 4) {
+                    let expected = (4.0 * FACES[0][0] + 16.0 * FACES[0][3] + FACES[1][0]) / 21.0;
+                    assert!((share - expected).abs() < 1e-5, "asymmetric shade: got {share}, want {expected}");
+                    assert!((share - FACES[0][3]).abs() > 1e-3, "tilted shade differs from cardinal +y");
+                }
             }
         }
         // Adjacent cells sharing a border vertex (256 in cell 0 vs 0 in cell 1) decode bit-identically.

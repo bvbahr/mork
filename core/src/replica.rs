@@ -1493,12 +1493,14 @@ impl Replica {
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
     }
 
-    /// The faceted ground for resident chunk `at`, or `None` when not held or on non-faceted
-    /// worlds.
-    ///
-    /// Commit 0 stub: always returns `None`; Line B owns per-slot `ChunkGround` storage.
-    pub fn chunk_ground(&self, _at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
-        None
+    /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
+    /// non-faceted worlds.
+    pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let resident = self.tables.entries[self.entry_of(at)?].resident?;
+        Some(self.api.ground(resident.slot))
     }
 
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
@@ -9156,5 +9158,84 @@ pub(crate) mod tests {
         );
         pool.stop();
         worker.join().expect("worker stops");
+    }
+
+    /// `Replica::chunk_ground` returns `None` on non-faceted worlds, `Some(&ChunkGround)` for a
+    /// resident chunk on a faceted world (reflecting edits), and `None` once `begin_end` runs.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_chunk_ground_returns_ground_only_on_faceted_worlds() {
+        use crate::movement::facets::Mark;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 32,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        // Non-faceted world always returns None even when ORIGIN is resident.
+        let (mut plain, plain_pool) = replica_and_pool(&spec);
+        let plain_worker = crate::workers::spawn(0, plain_pool, &plain.shared.inbox);
+        let plain_blocks = generated_at_origin();
+        let plain_state =
+            ChunkState { version: 0, hash: crate::world::codec::chunk_hash(plain_blocks.iter().copied()) };
+        plain.want(ORIGIN).expect("fits");
+        plain.on_event(Event::ChunkState { pos: ORIGIN, state: plain_state, parcel: None });
+        advance_until(&mut plain, "plain resident", |r| r.chunk(ORIGIN).is_some());
+        assert!(plain.chunk_ground(ORIGIN).is_none(), "non-faceted world returns None");
+        plain_pool.stop();
+        plain_worker.join().expect("plain worker stops");
+
+        // Faceted world exposes resident slot's ChunkGround, reflects edits, and hides it on begin_end.
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "not held yet");
+        let mut blocks = crate::world::chunk::air();
+        let wall_pos = VoxelPos::new(4, 4, 4);
+        let wall = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        blocks[wall_pos.index()] = wall;
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(&mut replica, "faceted resident", |r| r.chunk(ORIGIN).is_some());
+
+        let ground = replica.chunk_ground(ORIGIN).expect("faceted resident exposes ChunkGround");
+        assert_eq!(ground.mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(ground.mark([0, 0, 0]), None);
+
+        replica.begin_end();
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "ending replica returns None");
+        pool.stop();
+        worker.join().expect("faceted worker stops");
     }
 }

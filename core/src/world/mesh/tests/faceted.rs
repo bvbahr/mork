@@ -1,0 +1,413 @@
+//! Tests of the zero-alloc faceted-ground mesher (`Mesher::mesh_faceted` and
+//! `Mesher::has_faces_faceted`) on hand-crafted scenes: slope, crest with mixed road/turf blocks,
+//! dug hole through a chunk border, house wall in a hill, tunnel roof, sliver-only chunk, and
+//! coarse buildings.
+
+use std::collections::BTreeMap;
+
+use super::carried_picture::{facet_vertex, vertex};
+use super::*;
+use crate::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+use crate::world::block::{MORK_SHAPE_CUBE, MorkBlock, MorkBlockTable};
+use crate::world::coords::column_index;
+use crate::world::ground::chunk_ground_from;
+use crate::world::light::ColumnTops;
+use mork_test_support::thread_allocations;
+
+const Q: i32 = 256;
+const ADJ: [[i32; 3]; 6] = [[-1, 0, 0], [1, 0, 0], [0, -1, 0], [0, 1, 0], [0, 0, -1], [0, 0, 1]];
+
+const GRASS: MorkBlockId = 1;
+const STONE: MorkBlockId = 2;
+const ROAD: MorkBlockId = 3;
+const WALL: MorkBlockId = 4;
+const LADDER: MorkBlockId = 5;
+
+fn palette() -> MorkBlockTable {
+    let block = |opaque, solid, shape| MorkBlock { opaque, emission: 0, solid, shape, ramp_length: 0, own_slopes: 0 };
+    let mut table = MorkBlockTable { kinds: 6, ..MorkBlockTable::default() };
+    table.blocks[usize::from(GRASS)] = block(1, 1, MORK_SHAPE_CUBE);
+    table.blocks[usize::from(STONE)] = block(1, 1, MORK_SHAPE_CUBE);
+    table.blocks[usize::from(ROAD)] = block(1, 1, MORK_SHAPE_CUBE);
+    table.blocks[usize::from(WALL)] = block(1, 1, MORK_SHAPE_CUBE);
+    table.blocks[usize::from(LADDER)] = block(0, 0, MORK_SHAPE_LADDER_FIRST);
+    table
+}
+
+/// Evaluates `depth_fn(wx, wy, wz)` (world voxel coordinates) at the 125 cell corners of `chunk`.
+fn nodes_from(chunk: ChunkPos, depth_fn: impl Fn(i32, i32, i32) -> i16) -> [i16; NODES] {
+    let base = chunk.voxel(0);
+    let mut nodes = [0i16; NODES];
+    for y in 0..NODES_A_SIDE {
+        for z in 0..NODES_A_SIDE {
+            for x in 0..NODES_A_SIDE {
+                let wx = base.x + (x * CELL_VOXELS) as i32;
+                let wy = base.y + (y * CELL_VOXELS) as i32;
+                let wz = base.z + (z * CELL_VOXELS) as i32;
+                nodes[x + NODES_A_SIDE * (z + NODES_A_SIDE * y)] = depth_fn(wx, wy, wz);
+            }
+        }
+    }
+    nodes
+}
+
+/// Builds sampled voxels and matching `ChunkGround` for `chunk` from a depth function, surface
+/// block chooser, and optional mark/block override per world voxel.
+fn make_chunk(
+    chunk: ChunkPos,
+    table: &MorkBlockTable,
+    depth_fn: &impl Fn(i32, i32, i32) -> i16,
+    natural_block: &impl Fn(i32, i32, i32) -> MorkBlockId,
+    override_voxel: &impl Fn(i32, i32, i32) -> Option<Voxel>,
+) -> (chunk::Blocks, ChunkGround) {
+    let nodes = nodes_from(chunk, depth_fn);
+    let raw = ChunkGround::new(nodes);
+    let mut blocks = air();
+    let base = chunk.voxel(0);
+    for i in 0..VOLUME {
+        let (lx, ly, lz) = local_xyz(i);
+        let (wx, wy, wz) = (base.x + lx as i32, base.y + ly as i32, base.z + lz as i32);
+        blocks[i] = if let Some(v) = override_voxel(wx, wy, wz) {
+            v
+        } else if raw.filled([lx, ly, lz]) {
+            Voxel::new(natural_block(wx, wy, wz), RampMode::Default).expect("fits")
+        } else {
+            Voxel::default()
+        };
+    }
+    let ground = chunk_ground_from(nodes, &blocks, table);
+    (*blocks, ground)
+}
+
+/// Decodes every drawn triangle of `quads` (both `Quad::facet` and plain `Quad::new`) into world
+/// 1/64-voxel integer coordinates, keeping the exact shader decoding.
+#[allow(clippy::float_arithmetic)]
+fn world_triangles(chunk: ChunkPos, quads: &[Quad]) -> Vec<[[i32; 3]; 3]> {
+    let base = [chunk.x * 16 * 64, chunk.y * 16 * 64, chunk.z * 16 * 64];
+    let quant = |p: [f32; 3]| -> [i32; 3] { [0, 1, 2].map(|k| base[k] + (p[k] * 64.0).round() as i32) };
+    let mut tris = Vec::new();
+    for &q in quads {
+        if q.is_ladder() {
+            continue;
+        }
+        if q.is_facet() {
+            let v = [0, 1, 2].map(|id| quant(facet_vertex(q, id).place));
+            tris.push(v);
+        } else {
+            // Strip of 4 vertices: triangle (0, 1, 2) and triangle (2, 1, 3) (same winding as OpenGL strip!).
+            let v = [0, 1, 2, 3].map(|id| {
+                let vert = vertex(q, id, false);
+                [
+                    base[0] + vert.at[0] as i32 * 4,
+                    base[1] + vert.at[1] as i32 * 4 + vert.rise as i32,
+                    base[2] + vert.at[2] as i32 * 4,
+                ]
+            });
+            tris.push([v[0], v[1], v[2]]);
+            tris.push([v[2], v[1], v[3]]);
+        }
+    }
+    tris
+}
+
+#[derive(Debug, Default)]
+struct SurfaceCheck {
+    triangles: usize,
+    open: usize,
+    twice: usize,
+    degenerate: usize,
+    where_open: Vec<([i32; 3], [i32; 3], i32)>,
+}
+
+/// Checks that `tris` across `chunks` form a closed manifold inside the bounding box `[low, high]`
+/// (in 1/64-voxel world units): every interior edge is walked once each way (`open == 0`), no
+/// triangle is duplicated (`twice == 0`), and no triangle has zero area (`degenerate == 0`).
+fn check_closed(tris: &[[[i32; 3]; 3]], low: [i32; 3], high: [i32; 3]) -> SurfaceCheck {
+    let mut walked: BTreeMap<([i32; 3], [i32; 3]), i32> = BTreeMap::new();
+    let mut seen: BTreeMap<[[i32; 3]; 3], usize> = BTreeMap::new();
+    let mut out = SurfaceCheck { triangles: tris.len(), ..SurfaceCheck::default() };
+    for &t in tris {
+        let e1 = [0, 1, 2].map(|k| i64::from(t[1][k] - t[0][k]));
+        let e2 = [0, 1, 2].map(|k| i64::from(t[2][k] - t[0][k]));
+        let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+        if n == [0, 0, 0] {
+            out.degenerate += 1;
+        }
+        for i in 0..3 {
+            let (a, b) = (t[i], t[(i + 1) % 3]);
+            *walked.entry((a.min(b), a.max(b))).or_default() += if a < b { 1 } else { -1 };
+        }
+        let mut sorted = t;
+        sorted.sort_unstable();
+        *seen.entry(sorted).or_default() += 1;
+    }
+    out.twice = seen.values().filter(|&&c| c > 1).count();
+    let on_rim = |a: [i32; 3], b: [i32; 3]| {
+        (0..3).any(|k| (a[k] == low[k] && b[k] == low[k]) || (a[k] == high[k] && b[k] == high[k]))
+    };
+    for (&(a, b), &way) in &walked {
+        if way != 0 && !on_rim(a, b) {
+            out.open += 1;
+            if out.where_open.len() < 16 {
+                out.where_open.push((a, b, way));
+            }
+        }
+    }
+    out
+}
+
+struct SceneMesh {
+    per_chunk: Vec<(ChunkPos, Vec<Quad>)>,
+    tris: Vec<[[i32; 3]; 3]>,
+    allocs: u64,
+}
+
+/// Meshes a set of chunks `[min_cx..=max_cx]` × `[min_cy..=max_cy]` × `[min_cz..=max_cz]`, checking
+/// zero allocations on every `mesh_faceted` call and returning all decoded triangles and quads.
+fn mesh_scene(
+    chunks: &[ChunkPos],
+    depth_fn: &impl Fn(i32, i32, i32) -> i16,
+    natural_block: &impl Fn(i32, i32, i32) -> MorkBlockId,
+    override_voxel: &impl Fn(i32, i32, i32) -> Option<Voxel>,
+    level: usize,
+) -> SceneMesh {
+    let table = palette();
+    let mut map: BTreeMap<ChunkPos, (chunk::Blocks, ChunkGround)> = BTreeMap::new();
+    for &c in chunks {
+        for dy in -1..=1 {
+            for dz in -1..=1 {
+                for dx in -1..=1 {
+                    let p = ChunkPos::new(c.x + dx, c.y + dy, c.z + dz);
+                    map.entry(p).or_insert_with(|| make_chunk(p, &table, depth_fn, natural_block, override_voxel));
+                }
+            }
+        }
+    }
+    let mut col_tops: BTreeMap<(i32, i32), ColumnTops> = BTreeMap::new();
+    for (&pos, (blk, _)) in &map {
+        let tops = col_tops.entry((pos.x, pos.z)).or_insert([NO_TOP; AREA]);
+        let base_y = pos.y * EDGE as i32;
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if table.opaque(blk[x + EDGE * (z + EDGE * y)].block()) {
+                        let wy = base_y + y as i32;
+                        let ci = column_index(x, z);
+                        if wy > tops[ci] {
+                            tops[ci] = wy;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let mut mesher = Mesher::new();
+    let mut volume = LightVolume::new();
+    let mut quads_buf = List::new(MAX_QUADS, Quad::default());
+    let mut slot = vec![0u8; SLOT_BYTES];
+    let empty_tops: ColumnTops = [NO_TOP; AREA];
+    let mut per_chunk = Vec::new();
+    let mut all_tris = Vec::new();
+    let mut total_allocs = 0u64;
+    for &c in chunks {
+        let all_tops: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|ci| {
+            let [dx, dz] = crate::world::light::neighbour_column_offset(ci);
+            col_tops.get(&(c.x + dx, c.z + dz)).unwrap_or(&empty_tops)
+        });
+        volume.begin(c, all_tops);
+        for n in 0..NEIGHBOURS {
+            let [dx, dy, dz] = neighbour_offset(n);
+            let np = ChunkPos::new(c.x + dx, c.y + dy, c.z + dz);
+            if let Some((b, _)) = map.get(&np) {
+                store(b, &mut slot);
+                volume.lay(n, blocks(&slot), &table);
+            }
+        }
+        volume.flood(&table);
+        let ground = &map[&c].1;
+        let adj = ADJ.map(|[dx, dy, dz]| map.get(&ChunkPos::new(c.x + dx, c.y + dy, c.z + dz)).map(|(_, g)| g));
+        let before = thread_allocations();
+        mesher.mesh_faceted(&volume, ground, adj, |x, z| natural_block(x, 8, z), level, &mut quads_buf);
+        total_allocs += thread_allocations() - before;
+        let produced: Vec<Quad> = quads_buf.to_vec();
+        all_tris.extend(world_triangles(c, &produced));
+        per_chunk.push((c, produced));
+    }
+    SceneMesh { per_chunk, tris: all_tris, allocs: total_allocs }
+}
+
+/// All five hand-crafted playable-ground scenes (slope + exact depth==0 plane, crest + road edge,
+/// dug hole through a chunk border, house wall in a hill, tunnel roof) emit closed, watertight,
+/// non-degenerate surfaces with zero heap allocations in `Mesher::mesh_faceted`.
+#[test]
+fn faceted_ground_scenes_are_closed_watertight_and_zero_alloc() {
+    let two_x = [ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0)];
+    let one = [ChunkPos::new(0, 0, 0)];
+    let no_override = |_, _, _| None;
+
+    // 1. Slope crossing a chunk border, hitting exact depth == 0 along a plane.
+    {
+        let depth = |x: i32, y: i32, z: i32| ((8 - y) * Q + (x - 16) * (Q / 4) + (z - 8) * (Q / 8)) as i16;
+        let out = mesh_scene(&two_x, &depth, &|_, _, _| GRASS, &no_override, 0);
+        assert_eq!(out.allocs, 0, "slope allocated");
+        assert!(out.per_chunk.iter().all(|(_, q)| !q.is_empty()), "both slope chunks emit facets");
+        let chk = check_closed(&out.tris, [0, 0, 0], [32 * 64, 16 * 64, 16 * 64]);
+        assert!(chk.triangles > 0);
+        assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "slope: {chk:?}");
+    }
+
+    // 2. Crest (ridge) with a mixed road/grass strip across cells and chunk border.
+    {
+        let depth = |x: i32, y: i32, z: i32| {
+            let ridge = 11 * Q - (x - 16).abs() * (Q / 2) - (z - 8).abs() * (Q / 4);
+            (ridge - y * Q) as i16
+        };
+        let block = |x: i32, _y: i32, z: i32| if (6..10).contains(&z) && (8..24).contains(&x) { ROAD } else { GRASS };
+        let out = mesh_scene(&two_x, &depth, &block, &no_override, 0);
+        assert_eq!(out.allocs, 0, "crest allocated");
+        let has_road = out.per_chunk.iter().flat_map(|(_, q)| q).any(|q| q.block() == ROAD);
+        let has_grass = out.per_chunk.iter().flat_map(|(_, q)| q).any(|q| q.block() == GRASS);
+        assert!(has_road && has_grass, "crest shows both road and grass");
+        let chk = check_closed(&out.tris, [0, 0, 0], [32 * 64, 16 * 64, 16 * 64]);
+        assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "crest: {chk:?}");
+    }
+
+    // 3. Dug hole through a chunk border (cutting through x = 14..18 into sloped natural ground).
+    {
+        let depth = |x: i32, y: i32, _z: i32| ((10 - y) * Q + (x - 16) * (Q / 5)) as i16;
+        let dug = |x: i32, y: i32, z: i32| {
+            ((14..18).contains(&x) && (5..12).contains(&y) && (6..10).contains(&z))
+                .then(|| Voxel::new(AIR, RampMode::Off).expect("fits"))
+        };
+        let out = mesh_scene(&two_x, &depth, &|_, y, _| if y < 8 { STONE } else { GRASS }, &dug, 0);
+        assert_eq!(out.allocs, 0, "dug border allocated");
+        let has_cut = out.per_chunk.iter().flat_map(|(_, q)| q).any(|q| q.is_facet() && q.facet_cut());
+        assert!(has_cut, "dug hole emits clipped cut faces");
+        let chk = check_closed(&out.tris, [0, 0, 0], [32 * 64, 16 * 64, 16 * 64]);
+        assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "dug border: {chk:?}");
+    }
+
+    // 4. House's wall in a hill (Mark::Whole stone walls/floor + Mark::Nothing interior).
+    {
+        let depth = |x: i32, y: i32, z: i32| ((6 - y) * Q + x * (Q / 3) + z * (Q / 6)) as i16;
+        let house = |x: i32, y: i32, z: i32| {
+            if !(5..=11).contains(&x) || !(5..=11).contains(&z) || !(6..=11).contains(&y) {
+                return None;
+            }
+            let shell = x == 5 || x == 11 || z == 5 || z == 11 || y == 6 || y == 11;
+            let door = x == 5 && z == 8 && (7..=9).contains(&y);
+            if shell && !door {
+                Some(Voxel::new(WALL, RampMode::Off).expect("fits"))
+            } else {
+                Some(Voxel::new(AIR, RampMode::Off).expect("fits"))
+            }
+        };
+        let out = mesh_scene(&one, &depth, &|_, _, _| GRASS, &house, 0);
+        assert_eq!(out.allocs, 0, "house in hill allocated");
+        assert!(out.per_chunk[0].1.iter().any(|q| q.block() == WALL), "house wall drawn");
+        // Exposed `-x` outer brick wall triangles meeting sunlit grass must stay sunlit (never
+        // pitch black when the adjacent natural voxel has `filled == true` at its centre).
+        let outer_wall_facets: Vec<_> =
+            out.per_chunk[0].1.iter().copied().filter(|q| q.block() == WALL && q.is_facet() && q.face() == 0).collect();
+        assert!(!outer_wall_facets.is_empty(), "house outer wall emits clipped facets against hill");
+        assert!(
+            outer_wall_facets.iter().all(|q| q.facet_lights().iter().all(|&l| (l >> 4) > 0)),
+            "exposed outer wall vertices meeting sunlit grass must not drop to zero sky light"
+        );
+        let chk = check_closed(&out.tris, [0, 0, 0], [16 * 64, 16 * 64, 16 * 64]);
+        assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "house in hill: {chk:?}");
+    }
+
+    // 5. Tunnel's roof (underground bore with downward -y natural facets and floor).
+    {
+        let depth = |x: i32, y: i32, _z: i32| {
+            // Solid everywhere except an elliptical tunnel along z centred at (x=8, y=8).
+            let dx = x - 8;
+            let dy = y - 8;
+            ((dx * dx + dy * dy - 18) * (Q / 6)) as i16
+        };
+        let out = mesh_scene(&one, &depth, &|_, _, _| STONE, &no_override, 0);
+        assert_eq!(out.allocs, 0, "tunnel allocated");
+        let has_downward = out.per_chunk[0].1.iter().any(|q| q.is_facet() && (q.facings() & (1 << 2)) != 0);
+        assert!(has_downward, "tunnel roof emits downward (-y) facets");
+        let chk = check_closed(&out.tris, [0, 0, 0], [16 * 64, 16 * 64, 16 * 64]);
+        assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "tunnel roof: {chk:?}");
+    }
+}
+
+/// A sliver-only chunk (all sampled voxels are air, one corner node > 0) passes
+/// `has_faces_faceted`, draws triangles coloured by `surface_at` when the owner chunk is unloaded
+/// (`seam-review.md` point 2), and picks up the owner's block when the neighbour is loaded.
+#[test]
+fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_unloaded() {
+    let table = palette();
+    let centre = ChunkPos::new(0, 1, 0);
+    // Only the bottom-corner node (0, 0, 0) has small positive depth: a tiny sliver enters voxel
+    // (0, 0, 0) without filling its middle, so every sampled voxel of `centre` is AIR.
+    let mut nodes = [-Q as i16; NODES];
+    nodes[0] = 24;
+    let ground = ChunkGround::new(nodes);
+    assert!(ground.holds_ground([0, 0, 0]) && !ground.filled([0, 0, 0]), "strictly a sliver");
+    assert!((0..VOLUME).all(|i| !ground.filled([local_xyz(i).0, local_xyz(i).1, local_xyz(i).2])));
+
+    let tops: ColumnTops = [NO_TOP; AREA];
+    let mut volume = LightVolume::new();
+    volume.begin(centre, [&tops; NEIGHBOUR_COLUMNS]);
+    let empty = air();
+    let mut slot = vec![0u8; SLOT_BYTES];
+    store(&empty, &mut slot);
+    volume.lay(neighbour(0, 0, 0), blocks(&slot), &table);
+    assert!(Mesher::has_faces_faceted(&volume, &ground), "sliver-only chunk has faces");
+    volume.flood(&table);
+
+    // Owner below is unloaded -> fallback to `surface_at` (ROAD).
+    let mut mesher = Mesher::new();
+    let mut quads = Vec::new();
+    mesher.mesh_faceted(&volume, &ground, [None; 6], |_, _| ROAD, 0, &mut quads);
+    assert!(!quads.is_empty(), "sliver-only chunk must emit triangles");
+    assert!(quads.iter().all(|q| q.block() == ROAD), "unloaded owner uses column surface fallback");
+
+    // Load the chunk below (`-y`, index 2 in `adj`), filled with STONE -> sliver takes STONE!
+    let below_ground = ChunkGround::new([Q as i16; NODES]);
+    let below_blocks = [Voxel::new(STONE, RampMode::Default).expect("fits"); VOLUME];
+    store(&below_blocks, &mut slot);
+    volume.lay(neighbour(0, -1, 0), blocks(&slot), &table);
+    volume.flood(&table);
+    let mut adj = [None; 6];
+    adj[2] = Some(&below_ground);
+    mesher.mesh_faceted(&volume, &ground, adj, |_, _| ROAD, 0, &mut quads);
+    assert!(!quads.is_empty(), "loaded owner sliver emits triangles");
+    assert!(quads.iter().all(|q| q.block() == STONE), "loaded owner supplies its block");
+}
+
+/// Coarse meshes (`level > 0`) keep natural facets at cell resolution while coarsening
+/// `Mark::Whole` buildings into coarse cubes.
+#[test]
+fn coarse_faceted_mesh_keeps_natural_facets_and_coarsens_buildings() {
+    let one = [ChunkPos::new(0, 0, 0)];
+    let depth = |_x: i32, y: i32, _z: i32| ((4 - y) * Q) as i16;
+    let tower = |x: i32, y: i32, z: i32| {
+        ((4..12).contains(&x) && (4..12).contains(&z) && (4..12).contains(&y))
+            .then(|| Voxel::new(WALL, RampMode::Off).expect("fits"))
+    };
+    let fine = mesh_scene(&one, &depth, &|_, _, _| GRASS, &tower, 0);
+    let coarse1 = mesh_scene(&one, &depth, &|_, _, _| GRASS, &tower, 1);
+    let coarse2 = mesh_scene(&one, &depth, &|_, _, _| GRASS, &tower, 2);
+    assert_eq!((coarse1.allocs, coarse2.allocs), (0, 0), "coarse mesh allocates nothing");
+    let wall_quads = |q: &[Quad]| q.iter().filter(|q| q.block() == WALL).count();
+    let facet_quads = |q: &[Quad]| q.iter().filter(|q| q.is_facet()).count();
+    assert!(
+        facet_quads(&coarse1.per_chunk[0].1) > 0 && facet_quads(&coarse2.per_chunk[0].1) > 0,
+        "facets remain at every level"
+    );
+    assert!(coarse1.per_chunk[0].1.iter().any(|q| q.level() == 1), "level 1 emits level-1 coarse cubes");
+    assert!(coarse2.per_chunk[0].1.iter().any(|q| q.level() == 2), "level 2 emits level-2 coarse cubes");
+    assert!(
+        wall_quads(&coarse2.per_chunk[0].1) < wall_quads(&coarse1.per_chunk[0].1)
+            && wall_quads(&coarse1.per_chunk[0].1) < wall_quads(&fine.per_chunk[0].1),
+        "coarse levels shrink building quad count: fine={} l1={} l2={}",
+        wall_quads(&fine.per_chunk[0].1),
+        wall_quads(&coarse1.per_chunk[0].1),
+        wall_quads(&coarse2.per_chunk[0].1)
+    );
+}

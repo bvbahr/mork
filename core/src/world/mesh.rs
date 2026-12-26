@@ -14,6 +14,7 @@
 
 use std::ops::Range;
 
+mod facets;
 mod slopes;
 
 pub use slopes::Slopes;
@@ -499,21 +500,21 @@ impl<S: Store> Mesher<S> {
 
     /// Meshes the centre chunk of `volume`, lit, on faceted ground `ground` (with its six
     /// face-adjacent neighbours `adj` in `-x, +x, -y, +y, -z, +z` order) into `out`, which it
-    /// clears first.
+    /// clears first. `surface_at(world_x, world_z)` supplies the column's surface block (road
+    /// tread or `worldgen.surface`) for natural slivers whose owner is unloaded or air.
     ///
     /// `level` is `0` for fine voxels or `1..=COARSE_LEVELS` for coarse buildings while natural
     /// facets stay at cell resolution.
-    ///
-    /// Commit 0 stub: clears `out` and emits nothing; Line B2 replaces it.
     pub fn mesh_faceted(
         &mut self,
-        _volume: &LightVolume<S>,
-        _ground: &ChunkGround,
-        _adj: [Option<&ChunkGround>; 6],
-        _level: usize,
+        volume: &LightVolume<S>,
+        ground: &ChunkGround,
+        adj: [Option<&ChunkGround>; 6],
+        surface_at: impl Fn(i32, i32) -> MorkBlockId,
+        level: usize,
         out: &mut impl Gather<Quad>,
     ) {
-        out.clear();
+        facets::mesh(self, volume, ground, adj, surface_at, level, out);
     }
 
     /// Meshes the centre chunk of `volume`, lit, with its `slopes`, derived for that chunk, into

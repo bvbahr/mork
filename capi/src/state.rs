@@ -56,6 +56,7 @@ use mork_core::workers::{self, MorkWorkerStats, Pool};
 use mork_core::world::block::MorkBlockId;
 use mork_core::world::cone::MorkBounds;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
+use mork_core::world::ground::MapSquares;
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -1481,6 +1482,11 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
+        if content.worldgen.is_faceted()
+            && let Some(map) = self.actors.map()
+        {
+            self.pool.attach_map(MapSquares::new(Arc::clone(map), self.view.terrain_seed));
+        }
         let edits_shown = self.timings.edits_shown();
         let welcomed = Welcomed { terrain_seed: self.view.terrain_seed, ramp_cap: self.ramp_cap };
         self.replica = Some(Replica::new(self.shared, self.pool, api, welcomed, spec, self.pump, edits_shown));
