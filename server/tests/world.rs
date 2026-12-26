@@ -2079,6 +2079,31 @@ mod scenario {
     }
 
     #[test]
+    #[allow(clippy::cast_precision_loss)] // a few hundred steps
+    fn a_body_no_deeper_in_a_wall_than_the_sim_lets_it_be_is_in_none_where_a_client_is_told_it_stands() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_core::movement::SKIN;
+        use mork_core::protocol::{OFFSET_QUANTUM_METRES, told_position};
+        use support::world::besieged::depth_in;
+
+        let habitus_table = support::shared().actors().habitus_table();
+        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        // The voxel spans [4, 4.5] on each axis; the body stands at its floor's height, in the middle of its side.
+        let wall = VoxelPos::new(8, 8, 8);
+        let told = |x: f32| told_position(&MorkPosition { chunk: [0; 3], offset: [x, 4.0, 4.25] });
+        for deep in (0..=400).map(|part| SKIN * part as f32 / 400.0) {
+            for x in [4.0 - habitus.radius + deep, 4.5 + habitus.radius - deep] {
+                assert_eq!(depth_in(habitus, &told(x), wall), None, "{deep} m deep, from {x}");
+            }
+        }
+        let deep = SKIN + 2.0 * OFFSET_QUANTUM_METRES;
+        for x in [4.0 - habitus.radius + deep, 4.5 + habitus.radius - deep] {
+            let read = depth_in(habitus, &told(x), wall).expect("deeper than the sim allows");
+            assert!((read - deep).abs() < OFFSET_QUANTUM_METRES, "{read} m read of {deep}, from {x}");
+        }
+    }
+
+    #[test]
     fn an_edit_burst_that_leaves_out_more_than_one_build_in_60_is_refused() {
         let refused = |fewest: u64, applied: u64, ticked: u64| {
             let mut answered = [ticked; world::CROWD];

@@ -32,7 +32,7 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
         ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
         ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
-        ("threshold", "{ 'blocks.json': { 'mork.test:stone': { toughness: { threshold: 9 } } } }"),
+        ("threshold", "{ 'blocks.json': { 'mork.test:stone': { toughness: { threshold: 21 } } } }"),
         ("durability", "{ 'blocks.json': { 'mork.test:stone': { toughness: { durability: 241 } } } }"),
         ("toughness", "{ 'blocks.json': { 'mork.test:stone': { toughness: null } } }"),
         ("release", "{ 'assets.json': { release: 'v9' } }"),
