@@ -35,16 +35,14 @@ Out:
 - The finish cost 0.02 to 0.04 ms of terrain in the trial, by a run that judges nothing.
 
 ## Next
-A PLAN.md, by a planner at a free slot, then the build. The cracks it waited for are on main (dbffe653e): chunks with a damaged block are drawn by a pipeline of their own (D-ZS43UVPNS5JBWJAV), so the finish goes into both and a wall must not change its look when one of its blocks is hit. The light's trial (task/air-and-sun) starts from a build that has both, and there the budget is judged.
+`PLAN.md` is ready; build begins once `task/playable-ground` (and `task/walls-that-hold`) land, or Commits 1–3 can start immediately against `2787fb839`'s 4-word `Quad` layout (leaving `w3[0..30]` and `v_block[22..24]` free for pitched roofs). Two taste/scope questions wait on the owner before Commit 4 (base palette + `plaster` in `base`; whether saved-world farmhouse walls without roof/trim models satisfy criterion 4 now). Commit 4 is the first commit that shows the owner something.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 2026-12-25, the owner on the sheet `building-blocks`: farmhouse, garage, placed, brick and inside all `yes`, no comment.
 
 ## Harvest
-<!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
-     - [ ] decision: …   → record decision
-     - [ ] learning: …   → record learning
-     - [ ] backlog: …    → record backlog
-     - [ ] process: …    → retrospective (change the process, or drop it)
--->
+- [ ] perf: wall-finish costs and headroom (worked out: +7–14% mesh job on wall-heavy chunks, ~0% on unfinished chunks via fast-path skip; guessed <=0.1 ms GPU leaving ~0.3 ms of terrain+sky's 7 ms in crowd-d256-night-near-lit and 2.3–3.2 ms in wall/crack scenes; disproved if mesh_job::bench ratio >1.25 or terrain+sky >7 ms / frame >14 ms p99 on reference machine)
+- [ ] decision: Quad finish bit layout (6-bit block id in w0[12..17], tone w0[18..20], dirt w0[21..22], contiguous 24-bit slides in w1[3..26], SLID_BIT at w1[27], preserving w3[0..30] and v_block[22..24] for pitched roofs)
+- [ ] decision: amend D-BBQJOQ6UQIO44Q34 for finished blocks (painted borders slide up to 7 cm while collision, aim, and cracks keep the true cube)
+- [ ] learning: clamping slid crack_point to chunk-local [1/1024, 16-1/1024] in VS prevents local-cell 0 and 15 crack-grid wrap without passing chunk coordinates to FS

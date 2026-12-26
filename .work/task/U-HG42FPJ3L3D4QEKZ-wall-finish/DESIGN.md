@@ -61,19 +61,23 @@ At night outline and lit windows are most of it. Round two's square house read a
 - **The chunk's border is pinned**, across it and along it. Slides then need the chunk's own blocks
   only, and the border is as today whichever mesh comes first, and beside one that is coarse or not there. The
   price: rows run level and joints straight on a line every 8 m. The owner was told of it and took it.
-- **Room in the face's three words** (*worked out*): two slides a corner of 3 bits each are 24 bits, and a near,
-  ordinary face has 25 free. Slopes, ladders and far, coarse faces get none. Tone (3
-  bits) and dirt (2), which coarse faces keep, go above the block's number. That is then read as six bits, in the
-  core and in all shaders: enough for 64 kinds, air among them, today's limit too. The build must assert it.
+- **Room in the face's four words** (*worked out*; `task/playable-ground` adds a fourth word whose bit 31 marks a
+  slanted facet): two slides a corner of 3 bits each are 24 bits, and a near, ordinary face has bits 3–26 and
+  `SLID_BIT` at bit 27 free in `w1`, leaving `w3` bits 0–30 and `v_block` bits 22–24 free for pitched roofs. Slopes,
+  ladders, facets and far, coarse faces get no slides. Tone (3 bits) and dirt (2), which coarse faces keep, go above
+  the block's number in `w0` (bits 18–22). That is then read as six bits, in the core and in all shaders: enough for
+  64 kinds, air among them, today's limit too (`MORK_BLOCK_KINDS = 64`). The build must assert it.
 - **Drawing** only unpacks. Nothing new is handed between the stages, since a new vector there cost 0.5 ms
-  (*measured*). Arithmetic that every face pays cost 0.1 to 0.18 ms before (*measured*), hence the guess above.
+  (*measured*). Adding `dirts[KINDS]` raises `GL_NEEDS_FRAGMENT_COMPONENTS` from 1,300 to 1,556 (*worked out*).
+  Arithmetic that every face pays cost 0.1 to 0.18 ms before (*measured*), hence the guess above.
 - **It is content.** Beside its colour a block may state panel length and height, upright or lying, how far tones
   differ, dirt colour and share, and slide; only a whole, opaque cube may. A mod's block does the same; one that
   states nothing is drawn as today. Changing these refuses no save. A new block, as below, is a structural change.
 
 The mesh must not look for the ground under a wall: digging there would recolour the wall above. So a **soiled
-foot is its own block**, "soiled plaster", which the generator lays in the lowest metre or two, like the study's
-stone foot. **Bare brick is brick blocks.** **Streaks are thin pieces** of the sill or parapet model above them.
+foot is its own block**, "soiled plaster", which `slice/buildings` lays in the lowest metre or two (today's box
+generator lays `brick` and `concrete` walls only). **Bare brick is brick blocks.** **Streaks are thin pieces** of the
+sill or parapet model above them.
 
 **Chips are left out**: they tilt faces, open gaps to coarse chunks and put pixels inside the block. Without them
 a wall's outer edges are ruler-straight, most seen near by. The owner could ask for them back and did not.
@@ -90,11 +94,14 @@ The farmhouse is close to the study's at 11 and 25 m, its brick plainly blockier
   that touched it is dug away.
 - **Placed**: the same backwards. The same kind put back gives the very same wall; so do two players' screens and a
   reload, once meshes have settled at the same detail. Another kind has its own panels.
-- **Damaged**: cracks are looked up at the pixel's own point, so they lie on the true block, as the aim mark does,
-  and both show the block that will break. The cracks' code gets the corner as drawn, and the finished, unlit colour
-  in `cracked(albedo, footprint)`. Two changes. It pulls a corner toward its block's middle, which on slid faces must
-  be straight inward only, or two faces disagree on where a crack ends. And the place looked up is held inside the
-  face's own chunk before it is rounded, or a slid face that ends on a chunk's border reads the far side's cracks.
+- **Damaged**: cracks are on `main` (`dbffe653e`, `D-ZS43UVPNS5JBWJAV`) and draw damaged chunks on their own pipeline
+  (`PIPELINE_CRACKED`). Both `PIPELINE_PLAIN` and `PIPELINE_CRACKED` share the finish code, so hitting a block never
+  shifts the look of its wall. Cracks are looked up at the pixel's own point, so they lie on the true block, as the
+  aim mark does, and both show the block that will break. The cracks' code gets the corner as drawn, and the finished,
+  unlit colour in `cracked(albedo, footprint)`. Two changes. It pulls a corner toward its block's middle, which on slid
+  faces must be straight inward only, or two faces disagree on where a crack ends. And the place looked up is held
+  inside the face's own chunk (`[1/1024, 16 - 1/1024]`) before it is rounded, or a slid face that ends on a chunk's
+  border reads the far side's cracks.
 - **The inside just opened**: the block's own finish, the same on both sides. Blocks give no papered rooms.
 
 ## 4. What stays a model
