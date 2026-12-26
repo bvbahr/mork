@@ -1,8 +1,9 @@
 use super::*;
+use crate::actors::table::MORK_MAX_WINDUP_SECONDS;
 use crate::content::AssetsContent;
 use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
-use crate::content::{Local, ServerContent, SharedContent};
+use crate::content::{Local, MAX_TOUGHNESS, ServerContent, SharedContent};
 use crate::world::light::MAX_LIGHT;
 
 /// A habitus that fits every bound, `walk_speed` aside.
@@ -149,7 +150,7 @@ fn sight_and_hunt_bounds_and_thresholds_are_validated() {
         "model": "p/m",
         "habitus": habitus(3.0),
         "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
-        "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
+        "hunt": { "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 },
     });
     let ok = parse_with(4, 0.4, valid_mob.clone()).expect("valid sighted hunter");
     assert_eq!(ok.validate_against_tick(30), Ok(()));
@@ -186,7 +187,7 @@ fn sight_and_hunt_bounds_and_thresholds_are_validated() {
     let hunt_only = serde_json::json!({
         "model": "p/m",
         "habitus": habitus(3.0),
-        "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
+        "hunt": { "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 },
     });
     assert!(parse_with(4, 0.4, hunt_only).is_err_and(|why| why.contains("hunt requires sight")));
     let mut bad = valid_mob.clone();
@@ -221,7 +222,7 @@ fn sight_and_hunt_bounds_and_thresholds_are_validated() {
     assert!(refused.is_err_and(|why| why.contains("hunt.stuck_s") && why.contains("below one tick")));
     assert_eq!(quick.validate_against_tick(50), Ok(()), "0.02 s is exactly one tick at 50 Hz");
     let mut brief = valid_mob;
-    brief["hunt"] = serde_json::json!({ "give_up_s": 0.025, "stuck_m": 0.01, "stuck_s": 0.02 });
+    brief["hunt"] = serde_json::json!({ "give_up_s": 0.025, "arrive_m": 0.25, "stuck_m": 0.01, "stuck_s": 0.02 });
     let brief = parse_with(4, 0.4, brief).expect("positive give_up_s parses alone");
     let refused = brief.validate_against_tick(30);
     assert!(refused.is_err_and(|why| why.contains("hunt.give_up_s") && why.contains("below one tick")));
@@ -241,6 +242,75 @@ fn sight_and_hunt_bounds_and_thresholds_are_validated() {
         },
     });
     assert!(parse_alone::<ActorsContent>(&sighted_player.to_string()).is_err_and(|why| why.contains("player kind")));
+}
+
+#[test]
+fn hunt_arrive_m_is_required_bounded_and_tunable() {
+    let parse_mob = |mob: serde_json::Value| {
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": {
+                    "t:player": { "model": "p/m", "habitus": habitus(5.0) },
+                    "t:mob": mob,
+                },
+            })
+            .to_string(),
+        )
+    };
+    let valid_mob = serde_json::json!({
+        "model": "p/m",
+        "habitus": habitus(3.0),
+        "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+        "hunt": { "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 },
+    });
+    let base = parse_mob(valid_mob.clone()).expect("valid hunter");
+    for value in [0.0, -0.1, 5.01] {
+        let mut bad = valid_mob.clone();
+        bad["hunt"]["arrive_m"] = serde_json::json!(value);
+        assert!(
+            parse_mob(bad).is_err_and(|why| why.contains("t:mob") && why.contains("hunt.arrive_m ")),
+            "arrive_m {value}"
+        );
+    }
+    let mut at_reach = valid_mob.clone();
+    at_reach["hunt"]["arrive_m"] = serde_json::json!(5.0);
+    assert!(parse_mob(at_reach).is_ok(), "arrive_m may equal habitus.reach");
+    let mut missing = valid_mob.clone();
+    missing["hunt"].as_object_mut().expect("an object").remove("arrive_m");
+    assert!(parse_mob(missing).is_err_and(|why| why.contains("arrive_m")), "arrive_m is required");
+
+    // At 3 m/s and 30 Hz a tick walks 0.10 m, so 0.08 m is refused; at 50 Hz a tick walks 0.06 m, so 0.08 m loads.
+    let mut tight = valid_mob.clone();
+    tight["hunt"]["arrive_m"] = serde_json::json!(0.08);
+    let tight = parse_mob(tight).expect("positive arrive_m within reach parses alone");
+    assert!(
+        tight.validate_against_tick(30).is_err_and(|why| why.contains("t:mob") && why.contains("hunt.arrive_m ")),
+        "under a tick's walk at 30 Hz is refused by name"
+    );
+    assert_eq!(tight.validate_against_tick(50), Ok(()), "0.08 m clears a tick's walk at 50 Hz");
+
+    // Equal to a tick's walk loads when speed and tick rate make the step exact in f32 (4 m/s at 32 Hz is 0.125 m).
+    let mut exact = valid_mob.clone();
+    exact["habitus"] = habitus(4.0);
+    exact["hunt"]["arrive_m"] = serde_json::json!(0.125);
+    let exact = parse_mob(exact).expect("exact-step arrive_m parses alone");
+    assert_eq!(exact.validate_against_tick(32), Ok(()), "arrive_m equal to a tick's walk loads");
+
+    // arrive_m is tuning and not structural.
+    let digests = |actors: &ActorsContent| {
+        let (mut structural, mut tunable) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tunable);
+        (structural.finish(), tunable.finish())
+    };
+    let mut altered = valid_mob;
+    altered["hunt"]["arrive_m"] = serde_json::json!(0.5);
+    let altered = parse_mob(altered).expect("valid alternate arrive_m");
+    assert_eq!(digests(&altered).0, digests(&base).0, "arrive_m is tuning, not structural");
+    assert_ne!(digests(&altered).1, digests(&base).1, "arrive_m enters the tunable digest");
 }
 
 #[test]
@@ -281,9 +351,15 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     assert_eq!(zombie.model.to_string(), "skelly.bestiary/shambler");
     assert_eq!(zombie.habitus.walk_speed, 3.0);
     assert_eq!(zombie.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 120.0 }));
-    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 }));
+    assert_eq!(zombie.hunt, Some(HuntContent { give_up_s: 60.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 }));
     assert_eq!(zombie.navigation, None, "the horde's zombie walks straight");
-    let spacing = SpacingContent { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 24 };
+    let spacing = SpacingContent {
+        separation_m: 0.5,
+        separation_weight: 4.0,
+        separation_candidates: 24,
+        door_reach_m: 1.0,
+        door_again_m: 2.0,
+    };
     assert_eq!(zombie.spacing, Some(spacing));
     assert_eq!(
         zombie.wander,
@@ -305,7 +381,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     let hunter = &test.actors().kinds["mork.test:hunter"];
     assert_eq!(hunter.habitus.walk_speed, 2.0);
     assert_eq!(hunter.sight, Some(SightContent { range_m: 12.0, field_of_view_deg: 360.0 }));
-    assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0, stuck_m: 0.15, stuck_s: 0.5 }));
+    assert_eq!(hunter.hunt, Some(HuntContent { give_up_s: 2.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 }));
     assert_eq!(hunter.wander, None);
     assert_eq!(
         test.actors().hunting_kind(),
@@ -340,7 +416,7 @@ fn the_test_set_s_two_course_kinds_differ_only_in_that_one_routes_and_is_spaced(
     let (base, zombie) = (base_set.actors(), &base_set.actors().kinds["mork.bestiary:zombie_1"]);
     assert!(navigator.navigation.is_some() && steerer.navigation.is_none());
     assert!(navigator.spacing.is_some() && steerer.spacing.is_none());
-    let stuck = |kind: &KindContent| kind.hunt.map(|hunt| (hunt.stuck_m, hunt.stuck_s));
+    let stuck = |kind: &KindContent| kind.hunt.map(|hunt| (hunt.arrive_m, hunt.stuck_m, hunt.stuck_s));
     for kind in [navigator, steerer] {
         assert_eq!(kind.sight, zombie.sight);
         assert_eq!(stuck(kind), stuck(zombie));
@@ -421,7 +497,7 @@ fn hearing_and_noise_values_are_positive_hearing_requires_hunt_and_only_the_play
             "model": "p/m",
             "habitus": habitus(3.0),
             "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
-            "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
+            "hunt": { "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 },
             "hearing": hearing,
         })
     };
@@ -478,7 +554,7 @@ fn navigation_requires_hunt_and_its_values_are_bounded() {
             "navigation": navigation,
         });
         if hunting {
-            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 });
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 });
         }
         parse_alone::<ActorsContent>(
             &serde_json::json!({
@@ -537,7 +613,7 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
             "spacing": spacing,
         });
         if hunting {
-            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 });
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 });
         }
         parse_alone::<ActorsContent>(
             &serde_json::json!({
@@ -549,8 +625,14 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
             .to_string(),
         )
     };
-    let fine = serde_json::json!({ "separation_m": 0.5, "separation_weight": 1.0, "separation_candidates": 8 });
-    assert!(kind(fine.clone(), true).is_ok(), "a kind without routes may be spaced");
+    let fine = serde_json::json!({
+        "separation_m": 0.5,
+        "separation_weight": 1.0,
+        "separation_candidates": 8,
+        "door_reach_m": 1.0,
+        "door_again_m": 2.0,
+    });
+    let parsed_fine = kind(fine.clone(), true).expect("a kind without routes may be spaced");
     assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("spacing requires hunt")));
     let changed = |name: &str, value: serde_json::Value| {
         let mut changed = fine.clone();
@@ -564,6 +646,11 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
         ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT + 0.5)),
         ("separation_candidates", serde_json::json!(0)),
         ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES + 1)),
+        ("door_reach_m", serde_json::json!(-0.01)),
+        ("door_reach_m", serde_json::json!(MAX_DOOR_REACH_M + 0.01)),
+        ("door_again_m", serde_json::json!(0.0)),
+        ("door_again_m", serde_json::json!(MIN_DOOR_AGAIN_M / 2.0)),
+        ("door_again_m", serde_json::json!(MAX_DOOR_AGAIN_M + 1.0)),
     ] {
         let named = format!("t:mob: spacing.{name} ");
         assert!(changed(name, value.clone()).is_err_and(|why| why.contains(&named)), "{name} {value}");
@@ -575,8 +662,31 @@ fn spacing_requires_hunt_and_no_navigation_and_each_of_its_bounds_is_refused_by_
         ("separation_weight", serde_json::json!(MAX_SEPARATION_WEIGHT)),
         ("separation_candidates", serde_json::json!(1)),
         ("separation_candidates", serde_json::json!(MAX_SEPARATION_CANDIDATES)),
+        ("door_reach_m", serde_json::json!(0.0)),
+        ("door_reach_m", serde_json::json!(MAX_DOOR_REACH_M)),
+        ("door_again_m", serde_json::json!(MIN_DOOR_AGAIN_M)),
+        ("door_again_m", serde_json::json!(MAX_DOOR_AGAIN_M)),
     ] {
         assert!(changed(name, edge.clone()).is_ok(), "{name} {edge} is on its bound");
+    }
+    for required in ["door_reach_m", "door_again_m"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(required);
+        assert!(kind(missing, true).is_err(), "{required} is required");
+    }
+    // Both door distances are tunable: changing either moves the tunable digest and leaves the structural one alone.
+    let digests = |actors: &ActorsContent| {
+        let (mut structural, mut tunable) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tunable);
+        (structural.finish(), tunable.finish())
+    };
+    let (base_structural, base_tunable) = digests(&parsed_fine);
+    for (name, other) in [("door_reach_m", 0.5), ("door_again_m", 3.0)] {
+        let altered = changed(name, serde_json::json!(other)).expect("valid alternate");
+        let (structural, tunable) = digests(&altered);
+        assert_eq!(structural, base_structural, "{name} is tuning, not structural");
+        assert_ne!(tunable, base_tunable, "{name} enters the tunable digest");
     }
     // The squeeze is a route's, so it is no part of a spacing.
     assert!(changed("squeeze_cells", serde_json::json!(2)).is_err_and(|why| why.contains("squeeze_cells")));
@@ -602,7 +712,7 @@ fn wander_bounds_and_player_prohibition_are_validated() {
         "model": "p/m",
         "habitus": habitus(3.0),
         "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
-        "hunt": { "give_up_s": 5.0, "stuck_m": 0.15, "stuck_s": 0.5 },
+        "hunt": { "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 },
         "wander": { "pace_m_per_s": 0.9, "pause_min_s": 2.5, "pause_max_s": 5.5, "radius_m": 6.0 },
     });
     let ok = parse_with(valid_mob.clone()).expect("valid wandering hunter");
@@ -683,6 +793,112 @@ fn wander_bounds_and_player_prohibition_are_validated() {
         },
     });
     assert!(parse_alone::<ActorsContent>(&wandering_player.to_string()).is_err_and(|why| why.contains("player kind")));
+}
+
+#[test]
+fn bash_requires_hunt_and_each_of_its_values_is_stated_and_bounded() {
+    let kind = |bash: serde_json::Value, hunting: bool| {
+        let mut mob = serde_json::json!({
+            "model": "p/m",
+            "habitus": habitus(3.0),
+            "sight": { "range_m": 12.0, "field_of_view_deg": 120.0 },
+            "bash": bash,
+        });
+        if hunting {
+            mob["hunt"] = serde_json::json!({ "give_up_s": 5.0, "arrive_m": 0.25, "stuck_m": 0.15, "stuck_s": 0.5 });
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": { "model": "p/m", "habitus": habitus(5.0) }, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine = serde_json::json!({ "strength": 10, "interval_s": 1.0, "windup_s": 0.5 });
+    assert!(kind(fine.clone(), true).is_ok_and(|actors| actors.bashes() && actors.hunt_table().bashes()));
+    assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("bash requires hunt")));
+    for name in ["strength", "interval_s", "windup_s"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(name);
+        assert!(kind(missing, true).is_err_and(|why| why.contains(name)), "{name} stated");
+    }
+    let changed = |name: &str, value: serde_json::Value| {
+        let mut changed = fine.clone();
+        changed[name] = value;
+        kind(changed, true)
+    };
+    for (name, value) in [
+        ("strength", serde_json::json!(0)),
+        ("strength", serde_json::json!(MAX_TOUGHNESS + 1)),
+        ("interval_s", serde_json::json!(0.0)),
+        ("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S + 1.0)),
+        ("windup_s", serde_json::json!(0.0)),
+        ("windup_s", serde_json::json!(1.01)),
+    ] {
+        assert!(changed(name, value.clone()).is_err_and(|why| why.contains(name)), "{name} {value}");
+    }
+    assert!(changed("strength", serde_json::json!(MAX_TOUGHNESS)).is_ok());
+    assert!(changed("interval_s", serde_json::json!(MAX_BASH_INTERVAL_S)).is_ok());
+    assert!(changed("windup_s", serde_json::json!(1.0)).is_ok(), "a wind-up may take the whole interval");
+    let slow = |windup_s: f32| {
+        let mut slow = fine.clone();
+        (slow["interval_s"], slow["windup_s"]) = (serde_json::json!(MAX_BASH_INTERVAL_S), serde_json::json!(windup_s));
+        kind(slow, true)
+    };
+    assert!(slow(MORK_MAX_WINDUP_SECONDS).is_ok(), "the longest wind-up a client shows");
+    assert!(slow(MORK_MAX_WINDUP_SECONDS + 0.01).is_err_and(|why| why.contains("windup_s")));
+    assert!(changed("reach", serde_json::json!(1.0)).is_err(), "an entry states only what a hit reads");
+    let mut brief = fine.clone();
+    (brief["interval_s"], brief["windup_s"]) = (serde_json::json!(0.01), serde_json::json!(0.01));
+    let short = kind(brief, true).expect("positive");
+    assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("bash.interval_s")));
+    assert_eq!(short.validate_against_tick(100), Ok(()));
+}
+
+/// A kind that starts to bash is another mechanism, which refuses an old save; how hard it hits is tuning.
+#[test]
+fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
+    use crate::content::{Identified, Structural};
+    use crate::identity::IdentityHasher;
+
+    let identity = |actors: &ActorsContent| {
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let base = base_shared().actors().clone();
+    let with = |bash: Option<BashContent>| {
+        let mut actors = base.clone();
+        actors.kinds.get_mut("mork.bestiary:zombie_1").expect("the base zombie").bash = bash;
+        identity(&actors)
+    };
+    let base_bash = BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 };
+    let hard = with(Some(base_bash));
+    assert_ne!(with(None).0, hard.0);
+    for retuned in [
+        BashContent { strength: 11, ..base_bash },
+        BashContent { interval_s: 2.0, ..base_bash },
+        BashContent { windup_s: 0.25, ..base_bash },
+    ] {
+        let retuned = with(Some(retuned));
+        assert_eq!(retuned.0, hard.0);
+        assert_ne!(retuned.1, hard.1);
+    }
+}
+
+/// No wall of the base game holds its zombie for good.
+#[test]
+fn zombie_1_damages_every_block_of_the_base_set() {
+    let set = base_shared();
+    let bash = set.actors().kinds["mork.bestiary:zombie_1"].bash.expect("zombie_1 bashes");
+    for (name, block) in set.blocks().in_id_order() {
+        let toughness = block.block.toughness.unwrap_or_else(|| panic!("{name} has no toughness"));
+        assert!(bash.strength > toughness.threshold, "{name}: threshold {}", toughness.threshold);
+    }
 }
 
 #[test]

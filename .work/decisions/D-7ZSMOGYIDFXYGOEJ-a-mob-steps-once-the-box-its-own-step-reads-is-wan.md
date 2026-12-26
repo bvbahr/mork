@@ -31,6 +31,6 @@ Stepping against a missing chunk would trap or misplace a walker in ways that de
 - The sim's reach is larger than what a step waits for, so it loads ground ahead of walkers.
 - Distance alone does not say whether a placed mob takes full steps: one within the reach across but far above or below does not. Such a horde ticks cheaply, so a measured one shows that its mobs were stepped in full.
 - A mob that was not stepped at a look holds no sight of that player until the next.
-- A stepped mob may have ground beside it that is not held, which sight takes for opaque.
+- The box holds what moving reads, and nothing more. A stepped mob may have ground beside it that is not held: sight takes it for opaque, and a hunter asked what is in its way may be told of it as of a solid block. So whatever acts on an obstruction, as a bash does, first tells a known block from ground that is not there.
 - Opening ramps widens a mob's box, and a mob that could see a player must still be wanted then: 2.5 m across and 1 m above come off for runs of 5 cells.
 - Moving mobs beyond every player's reach is the horde's reduced tier, not residency's.

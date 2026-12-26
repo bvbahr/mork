@@ -116,6 +116,10 @@ typedef struct Options {
     /* With --settle a scripted visit waits for its view to settle (settle.h) before builders
        build and before the visit's ticks and window figures are counted. */
     bool settle;
+    /* --cracks: the cracks the windowed client gives its own table every frame, as a run that times or
+       shoots them has them, the first `crack_count`. */
+    MorkCrack cracks[MORK_CRACKS_SHOWN];
+    uint32_t crack_count;
 } Options;
 
 /* Returns false, after saying why on stderr, when the command line is not usable. */

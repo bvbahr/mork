@@ -281,6 +281,7 @@ static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
             { store.seen_instances, slots * sizeof(ActorInstance) },
             { store.seen_bounds, slots * sizeof(MorkBounds) },
             { store.seen_proven, slots * sizeof(uint32_t) },
+            { store.seen_above, slots * sizeof(float) },
         };
         const unsigned char *next = store.block;
         for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {

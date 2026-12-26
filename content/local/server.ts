@@ -67,6 +67,10 @@ export default {
     // one who comes into view, or loses one behind a new wall or a light put out, up to 3 ticks late, may miss a
     // glimpse shorter than 4, and a horde's looks cost a quarter of looking every tick.
     look_every_ticks: 4,
+    // What the kinds that bash leave behind (the owner: a block is whole again after a minute). 2048 blocks is far
+    // more than a horde hits at once, and 4 breaks a tick is 120 a second, past what 100 hunters at a hit a second
+    // break.
+    bash: { damaged_blocks: 2048, breaks_per_tick: 4, damage_lasts_s: 60 },
     mobs: {} as Record<string, unknown>,
   },
   players: {

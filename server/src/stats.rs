@@ -21,12 +21,23 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
-use crate::stages::{Obstruction, Pursued, StageLog, TickStages};
+use crate::stages::{Obstruction, Pursued, StageLog, TickStages, ToldTick};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
 /// One entry for each reason the rules deny a build, indexed by `Denied::index`.
 const DENIALS: usize = Denied::all().len();
+
+/// What set a voxel: a player's build, the operator's desk, or a mob's hit that broke the block.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EditCause {
+    Player,
+    Desk,
+    Bash,
+}
+
+/// One entry for each cause, indexed by it.
+const CAUSES: usize = EditCause::Bash as usize + 1;
 
 /// What a datagram the sim queued carries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,10 +50,11 @@ pub enum Carried {
     Builds,
     /// The tick's number.
     Tick,
+    Cracks,
 }
 
 impl Carried {
-    pub const ALL: [Self; 5] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick];
+    pub const ALL: [Self; 6] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick, Self::Cracks];
 
     fn of(datagram: &[u8]) -> Option<Self> {
         match Tag::from_byte(*datagram.first()?)? {
@@ -51,6 +63,7 @@ impl Carried {
             Tag::Digests | Tag::ColumnDigests => Some(Self::Digests),
             Tag::Builds => Some(Self::Builds),
             Tag::Tick => Some(Self::Tick),
+            Tag::Cracks => Some(Self::Cracks),
             _ => None,
         }
     }
@@ -61,6 +74,7 @@ impl Carried {
             Self::Edits => "edits",
             Self::Digests => "digests",
             Self::Builds => "builds",
+            Self::Cracks => "cracks",
             Self::Tick => "tick",
         }
     }
@@ -164,7 +178,8 @@ pub struct SpacingStats {
 pub enum MobState {
     /// Not on the ground.
     InAir,
-    /// At its place across, and more than its step height above or below it.
+    /// More than its step height above or below its place, and at it across with no player in reach and in the
+    /// open, or, after the states up to `Blocked`, held near it by its pack with a floor between.
     UnderOrOver,
     /// Within reach of the remembered place of a player in sight, with no obstruction.
     AtPlayer,
@@ -303,8 +318,15 @@ pub struct ServerStats {
     pub chunk_bytes_served: u64,
     /// Answers never sent because the client let the chunk or the column go before they left.
     pub answers_dropped: u64,
-    /// Edits that changed a voxel.
+    /// Edits that changed a voxel, all told and by cause (`EditCause`); those of `Bash` are the blocks hits broke.
     pub edits_applied: u64,
+    pub edits_by_cause: [u64; CAUSES],
+    /// Hits mobs dealt blocks, those too weak to damage theirs included.
+    pub bash_hits: u64,
+    /// Damaged blocks forgotten before their time because the damage table was full.
+    pub bash_damage_forgotten: u64,
+    /// Blocks hits broke that stayed, the store having refused the edit.
+    pub bash_breaks_refused: u64,
     /// Chunks the sim generated itself, on the tick, for a first edit of a chunk it did not hold:
     /// the cost the desk's cap bounds (D-6SOY4R5SXJMLFWWL).
     pub sim_generations: u64,
@@ -461,6 +483,21 @@ impl ServerStats {
     /// Each reason the rules deny a build for, with the builds denied for it.
     pub fn denials(&self) -> impl Iterator<Item = (Denied, u64)> + '_ {
         Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
+    }
+
+    /// The edits by what caused them and what hits did, as the stop's lines give them.
+    fn fmt_edits(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let by = |cause: EditCause| self.edits_by_cause[cause as usize];
+        writeln!(
+            f,
+            "edits: {} by players, {} by the desk; bashing: hits {} blocks broken {} damage forgotten {} breaks refused {}",
+            by(EditCause::Player),
+            by(EditCause::Desk),
+            self.bash_hits,
+            by(EditCause::Bash),
+            self.bash_damage_forgotten,
+            self.bash_breaks_refused
+        )
     }
 
     /// The mobs' stepping and the actors told, as the stop's lines give them.
@@ -634,7 +671,10 @@ pub(crate) struct Counters {
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
-    edits_applied: AtomicU64,
+    edits_by_cause: [AtomicU64; CAUSES],
+    bash_hits: AtomicU64,
+    bash_damage_forgotten: AtomicU64,
+    bash_breaks_refused: AtomicU64,
     sim_generations: AtomicU64,
     breaks_applied: AtomicU64,
     placings_applied: AtomicU64,
@@ -724,7 +764,10 @@ impl Default for Counters {
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
-            edits_applied: AtomicU64::default(),
+            edits_by_cause: Default::default(),
+            bash_hits: AtomicU64::default(),
+            bash_damage_forgotten: AtomicU64::default(),
+            bash_breaks_refused: AtomicU64::default(),
             sim_generations: AtomicU64::default(),
             breaks_applied: AtomicU64::default(),
             placings_applied: AtomicU64::default(),
@@ -951,6 +994,18 @@ impl Counters {
         }
     }
 
+    /// Keeps `told` of a tick that began in `recording`, as `keep_stages` keeps the tick: without waiting.
+    pub(crate) fn keep_told(&self, recording: u64, told: ToldTick) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep_told(told);
+        }
+    }
+
     /// Counts a target's light made: `reused` says its world light was kept, not flooded again.
     pub(crate) fn target_lit(&self, reused: bool) {
         let counter = if reused { &self.world_light_reuses } else { &self.world_light_floods };
@@ -995,10 +1050,13 @@ impl Counters {
         self.builds_refused.fetch_add(u64::from(builds), Relaxed);
     }
 
-    pub(crate) fn datagram_queued(&self, datagram: &[u8]) {
+    /// Counts `datagram` in the totals, with its envelope, and in `seat`'s own without: a connection's datagrams share
+    /// packets, so only their payloads are parts of what it carried.
+    pub(crate) fn datagram_queued(&self, datagram: &[u8], seat: &[AtomicU64; Carried::ALL.len()]) {
         if let Some(carried) = Carried::of(datagram) {
             let charged = datagram.len() + DATAGRAM_ENVELOPE_BYTES;
             self.datagram_bytes[carried as usize].fetch_add(charged as u64, Relaxed);
+            seat[carried as usize].fetch_add(datagram.len() as u64, Relaxed);
         }
     }
 
@@ -1036,8 +1094,20 @@ impl Counters {
         self.answers_dropped.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn edit_applied(&self) {
-        self.edits_applied.fetch_add(1, Relaxed);
+    pub(crate) fn edit_applied(&self, cause: EditCause) {
+        self.edits_by_cause[cause as usize].fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn bash_hit(&self) {
+        self.bash_hits.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn bash_damage_forgotten(&self, blocks: u64) {
+        self.bash_damage_forgotten.fetch_add(blocks, Relaxed);
+    }
+
+    pub(crate) fn bash_break_refused(&self) {
+        self.bash_breaks_refused.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn sim_generated(&self) {
@@ -1102,10 +1172,22 @@ impl Counters {
             .sum()
     }
 
+    /// What the sim publishes whole under a lock: the actors told, and what navigation, the pack's push and the
+    /// mobs' states have come to.
+    fn published_whole(&self) -> (Tally, (NavStats, SpacingStats, MobStates)) {
+        let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        (told, *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn edits_by_cause(&self) -> [u64; CAUSES] {
+        std::array::from_fn(|at| self.edits_by_cause[at].load(Relaxed))
+    }
+
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
-        let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        let (nav, spacing, mob_states) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let (told, (nav, spacing, mob_states)) = self.published_whole();
+        // Sampled once, so that the total is the causes' sum while the sim counts on.
+        let edits_by_cause = self.edits_by_cause();
         ServerStats {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
@@ -1181,7 +1263,11 @@ impl Counters {
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
-            edits_applied: self.edits_applied.load(Relaxed),
+            edits_applied: edits_by_cause.iter().sum(),
+            edits_by_cause,
+            bash_hits: self.bash_hits.load(Relaxed),
+            bash_damage_forgotten: self.bash_damage_forgotten.load(Relaxed),
+            bash_breaks_refused: self.bash_breaks_refused.load(Relaxed),
             sim_generations: self.sim_generations.load(Relaxed),
             breaks_applied: self.breaks_applied.load(Relaxed),
             placings_applied: self.placings_applied.load(Relaxed),
@@ -1283,6 +1369,7 @@ impl std::fmt::Display for ServerStats {
             self.chunks_followed,
             self.columns_followed
         )?;
+        self.fmt_edits(f)?;
         write!(
             f,
             "builds: applied {} breaks {} placings; ignored {} while stalled, {} with their input refused, \
@@ -1337,6 +1424,8 @@ mod tests {
             lit: 0,
             told: 0,
             edits: crate::stages::EditCounts::default(),
+            bashes: crate::stages::BashCounts::default(),
+            edited_chunks: 0,
             states: MobStates::default(),
         };
         counters.keep_stages(recording, &figures, [(mob, true)]);

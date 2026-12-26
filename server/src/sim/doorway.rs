@@ -106,8 +106,9 @@ struct Course {
 }
 
 /// Gives the set's zombie, which walks straight, the navigator's routes, the test set's sizes of navigation, and a
-/// memory of `MEMORY_S`, and clears its spacing so that navigation is the only difference between the arms (a spaced
-/// hunter steps into a door beside it, with or without a route).
+/// memory of `MEMORY_S`. Clears its spacing so that navigation is the only difference between the arms (a spaced
+/// hunter steps into a door beside it, with or without a route), and clears its bash: the course asks where going
+/// straight stalls, and a hit on the frame would renew the memory of one of the two zombies compared.
 fn routed(options: &mut crate::ServerOptions) {
     let folder = mork_test_support::content::compiled(SET);
     let mut actors = SharedContent::load(&folder).expect("the set loads").actors().clone();
@@ -115,6 +116,7 @@ fn routed(options: &mut crate::ServerOptions) {
     let zombie = actors.kinds.get_mut(ZOMBIE).expect("the set has the zombie");
     zombie.navigation = navigation;
     zombie.spacing = None;
+    zombie.bash = None;
     zombie.hunt.as_mut().expect("it hunts").give_up_s = MEMORY_S;
     options.hunt_table = actors.hunt_table();
     let sized = test_options(|_| {}).content;

@@ -10,8 +10,11 @@
 //! passes the class budget Q (B less what the every-tick records and the parts' headers reserve). So a tick's
 //! mandatory sends always fit B. What a tick sends beyond them is optional and sent only when the packed tick has
 //! room: the first telling of an actor admitted that tick, and the early repeat of a departure that arose in it.
-//! What is left after those repeats the word of the actors `Interest::soon` names, longest unheard first, once their
-//! last is `close_turn_ticks` old, and never in a part the tick would not have had.
+//! What is left after those repeats the word of the actors `Interest::soon` names, and never in a part the tick
+//! would not have had: first those whose last deed began since their last word, so that a swing is shown before it
+//! lands, then those whose word is `close_turn_ticks` old, each longest unheard first. A floor actor it does not
+//! name, a hunter farther than close or another player's among them, waits for its turn, and its swing may be shown
+//! from partway in, or only as it hits: the price of a budget that does not grow with the crowd.
 //!
 //! A tick's changes are one plan, built against the tick's starting state and applied whole after its last
 //! candidate. The plan seats the K highest priorities of what stays told and of the candidates accepted so far;
@@ -29,10 +32,11 @@ use std::cmp::Reverse;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::movement::{ActorState, MorkMovementMode};
-use mork_core::protocol::{ACTOR_BYTES, ActorWire, DEPARTURE_BYTES, Departure, MAX_ACTORS, MAX_PART_ACTORS};
+use mork_core::protocol::{ACTOR_BYTES, ActorWire, DEPARTURE_BYTES, Deed, Departure, MAX_ACTORS, MAX_PART_ACTORS};
 use mork_core::told::budget::{Budget, Layout};
 
 use crate::actors::{ActorHandle, ActorTable, Interest};
+use crate::stages::Left;
 
 #[cfg(test)]
 mod tests;
@@ -52,7 +56,7 @@ const NOBODY: ActorWire = ActorWire {
         grab_pending: false,
         ladder: None,
     },
-    last_build: None,
+    last_deed: None,
     chasing: false,
     wielded: 0,
 };
@@ -415,6 +419,36 @@ impl Sender {
         }
     }
 
+    /// What the plan of `tick`, laid in `out` as `layout`, left for a later one. Apart from `plan`, so that a tick
+    /// nobody records costs nothing for it.
+    pub(crate) fn left(
+        &self,
+        tick: u64,
+        table: &ActorTable,
+        interest: &Interest,
+        layout: &Layout,
+        out: &Outbox,
+    ) -> Left {
+        let first = usize::from(interest.own_present()) + self.draft.every;
+        let room = self
+            .budget
+            .layout(first, out.actors_len + 1, out.departures_len)
+            .is_some_and(|more| more.bytes <= self.budget.bytes() && more.used <= layout.used);
+        let mut left = Left { room, ..Left::default() };
+        for &id in interest.soon() {
+            let slot = usize::from(id);
+            let Some(done) = table.occupant(id).and_then(|(_, actor)| actor.last_deed) else { continue };
+            // What `sent` holds of an actor outside the told set is of an earlier telling.
+            if !matches!(self.kind[slot], Kind::Every | Kind::Floor) || done.tick > self.sent[slot] {
+                left.waiting += 1;
+                let age = u32::try_from(tick - done.tick).unwrap_or(u32::MAX);
+                left.oldest = left.oldest.max(age);
+            }
+            left.swings += u16::from(done.deed == Deed::Bash && done.tick == tick && interest.hunts(id));
+        }
+        left
+    }
+
     /// The changes of the tick that need no room: the departures that have run their horizon end, and the floor
     /// members that left the interest, which depart in their class at 3 bytes in place of 36. Notes what is left of
     /// the K members and what the served class holds.
@@ -756,9 +790,10 @@ impl Sender {
         repeated
     }
 
-    /// Repeats the word of the actors `Interest::soon` names that the floor holds and whose last is `close_turn`
-    /// ticks old, longest unheard first and then by rank, one at a time while the tick stays within its bytes and
-    /// takes no part it did not take without them. How many it repeated.
+    /// Repeats the word of the actors `Interest::soon` names that the floor holds and whose last deed began after
+    /// their last word, or whose word is `close_turn` ticks old: those with a deed first, then longest unheard and
+    /// then by rank, one at a time while the tick stays within its bytes and takes no part it did not take without
+    /// them. How many it repeated.
     fn repeat_due(
         &mut self,
         tick: u64,
@@ -770,11 +805,17 @@ impl Sender {
         let Self { budget, kind, sent, close_turn, needs, .. } = self;
         // The plan is settled, so its list of what needs a class is free.
         needs.clear();
+        let unheard_deed = |id: u16, heard: u64| {
+            table.occupant(id).and_then(|(_, actor)| actor.last_deed).is_some_and(|done| done.tick > heard)
+        };
         needs.extend(interest.soon().iter().copied().filter(|&id| {
             let slot = usize::from(id);
-            kind[slot] == Kind::Floor && tick - sent[slot] >= *close_turn
+            kind[slot] == Kind::Floor && (tick - sent[slot] >= *close_turn || unheard_deed(id, sent[slot]))
         }));
-        needs.sort_unstable_by_key(|&id| (sent[usize::from(id)], Reverse(interest.of(id))));
+        needs.sort_unstable_by_key(|&id| {
+            let heard = sent[usize::from(id)];
+            (!unheard_deed(id, heard), heard, Reverse(interest.of(id)))
+        });
         let parts = budget
             .layout(first, out.actors_len, out.departures_len)
             .expect("the records the tick packed lie in its parts")

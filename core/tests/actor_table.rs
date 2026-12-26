@@ -8,7 +8,9 @@ use mork_core::actors::arena::OwnedBlock;
 use std::collections::HashMap;
 use std::f64::consts::{FRAC_PI_2, TAU};
 
-use mork_core::actors::compose::{Action, CommonInput, DollInput, FigureInput, MobInput, Scratch};
+use mork_core::actors::compose::{
+    Action, CommonInput, DollInput, FigureInput, MobInput, Scratch, attack_clip_time, target_stance_weight,
+};
 use mork_core::actors::doll::Doll;
 use mork_core::actors::layers::{FitScratch, GROUND_SMOOTHING, ground_offset};
 use mork_core::actors::manifest::{KindFiles, Manifest, MobFiles};
@@ -19,12 +21,15 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::actors::rig::{Humanoid, Pose};
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
-use mork_core::actors::table::{ActorError, FirstPerson, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table};
+use mork_core::actors::table::{
+    ActorError, FirstPerson, MORK_MAX_WINDUP_SECONDS, MorkActorHandle, MorkActorLight, MorkFirstPersonEye, Table,
+};
 use mork_core::build::BuildKind;
 use mork_core::content::{ActorLodLevel, ActorPoseRate, SharedContent};
+use mork_core::protocol::LONGEST_DEED_CLIP_SECONDS;
 use mork_core::thread_cpu;
 use mork_test_support::wall::percentile;
-use mork_test_support::{CountingAllocator, thread_allocations, thread_live_bytes};
+use mork_test_support::{CountingAllocator, Scratch as Folder, thread_allocations, thread_live_bytes};
 
 #[global_allocator]
 static COUNTING: CountingAllocator = CountingAllocator;
@@ -697,6 +702,125 @@ fn an_attack_runs_its_clip_and_ends() {
     // The clip starts at hit_at - windup and runs to its end.
     let expected = ((attack.duration - (hit_at - 0.3)) * 60.0).round() as i32;
     assert!((attacking - expected).abs() <= 1, "attacked {attacking} frames, expected {expected}");
+}
+
+/// An attack played from part way in is as one that has run that long: it ends that much sooner, and one past its
+/// clip's end plays nothing. A wind-up longer than the clip's `hit_at` waits on its first pose with aggravated stance
+/// until `windup - hit_at` has passed, reaches `hit_at` when the wind-up ends, and ends `duration` after the wait.
+#[test]
+fn an_attack_played_part_way_in_goes_on_from_there() {
+    let mut loaded = Loaded::new(5);
+    let (rigs, mut table) = loaded.open(5);
+    let (kind, humanoid) = first_mob(&rigs);
+    let [told, late, slow, heard_waiting, heard_playing] =
+        [0, 1, 2, 3, 4].map(|_| table.spawn(&rigs, kind, 9, FAR, 0.0).expect("room"));
+    table.start_attack(told, 0.3).expect("a live actor");
+    for _ in 0..30 {
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    table.play_attack(late, 0.3, 30.0 / 64.0).expect("a live actor");
+    for _ in 0..30 {
+        assert_eq!(mob_input(&table, &rigs, late).attack_wait, mob_input(&table, &rigs, told).attack_wait);
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    table.play_attack(late, 0.3, humanoid.attack.duration + 0.3).expect("a live actor");
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    assert_eq!(mob_input(&table, &rigs, late).attack_cooldown, None);
+    for elapsed in [-0.1, f64::NAN, f64::INFINITY] {
+        assert_eq!(table.play_attack(late, 0.3, elapsed), Err(ActorError::BadArgument));
+    }
+
+    // A wind-up longer than `hit_at`: holds pose 0 with aggravated stance through the wait, hits at `windup`, and
+    // matches when heard partway before or after the wait ends.
+    let attack = humanoid.attack;
+    let hit_at = attack.hit_at.expect("an attack hits");
+    let windup = 1.0_f32;
+    let wait = f64::from(windup) - hit_at;
+    let (before_wait, after_wait) = (16, 48);
+    assert!(f64::from(before_wait) / 64.0 < wait && wait < f64::from(after_wait) / 64.0);
+    table.start_attack(slow, windup).expect("a live actor");
+    for _ in 0..before_wait {
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    let waiting = mob_input(&table, &rigs, slow);
+    assert_eq!(attack_clip_time(&waiting, &attack), Some(0.0), "clip waits at 0 during pre-swing wait");
+    assert_eq!(target_stance_weight(&waiting, &attack), 1.0, "stance stays aggravated during wait");
+    assert!(waiting.stance_weight.expect("driven") > 0.0, "stance rises during wait");
+    table.play_attack(heard_waiting, windup, f64::from(before_wait) / 64.0).expect("a live actor");
+    assert_eq!(mob_input(&table, &rigs, heard_waiting).attack_wait, waiting.attack_wait);
+    assert_eq!(mob_input(&table, &rigs, heard_waiting).attack_windup, waiting.attack_windup);
+    for _ in before_wait..after_wait {
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    let playing = mob_input(&table, &rigs, slow);
+    let expected_after = f64::from(after_wait) / 64.0 - wait;
+    assert!((attack_clip_time(&playing, &attack).expect("playing") - expected_after).abs() < 1e-12);
+    assert_eq!(mob_input(&table, &rigs, heard_waiting).attack_wait, playing.attack_wait);
+    table.play_attack(heard_playing, windup, f64::from(after_wait) / 64.0).expect("a live actor");
+    assert_eq!(mob_input(&table, &rigs, heard_playing).attack_wait, playing.attack_wait);
+    assert_eq!(mob_input(&table, &rigs, heard_playing).attack_windup, playing.attack_windup);
+    for _ in after_wait..64 {
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+    }
+    for handle in [slow, heard_waiting, heard_playing] {
+        let at_hit = mob_input(&table, &rigs, handle);
+        assert!((attack_clip_time(&at_hit, &attack).expect("hits at wind-up end") - hit_at).abs() < 1e-12);
+        assert_eq!(at_hit.attack_windup, 0.0);
+    }
+    let mut steps = 64u32;
+    while mob_input(&table, &rigs, slow).attack_cooldown.is_some() {
+        assert!(mob_input(&table, &rigs, slow).attack_wait.expect("active") > 0.0);
+        table.pump(&rigs, 1.0 / 64.0, FAR, None).expect("pumped");
+        steps += 1;
+        assert!(steps < 512, "attack ends");
+    }
+    let ended_at = f64::from(steps) / 64.0;
+    let clip_end = wait + attack.duration;
+    assert!(
+        ended_at > clip_end - 1e-12 && ended_at <= clip_end + 1.0 / 64.0 + 1e-12,
+        "ended at {ended_at}, expected just after {clip_end}"
+    );
+    // Heard past `duration` alone but before `wait + duration` still plays; past `wait + duration` plays nothing.
+    table.play_attack(heard_playing, windup, clip_end - 0.01).expect("a live actor");
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    let near_end = attack_clip_time(&mob_input(&table, &rigs, heard_playing), &attack).expect("still playing");
+    assert!((near_end - (attack.duration - 0.01)).abs() < 1e-12);
+    table.play_attack(heard_playing, windup, clip_end + 0.01).expect("a live actor");
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    assert_eq!(mob_input(&table, &rigs, heard_playing).attack_cooldown, None);
+    // Longest wind-up keeps `attack_wait > 0` through the clip's end.
+    let longest_end = f64::from(MORK_MAX_WINDUP_SECONDS) - hit_at + attack.duration - 1e-9;
+    table.play_attack(slow, MORK_MAX_WINDUP_SECONDS, longest_end).expect("a live actor");
+    let at_end = mob_input(&table, &rigs, slow);
+    assert!(at_end.attack_wait.expect("active") > 0.0);
+    assert!((attack_clip_time(&at_end, &attack).expect("at clip end") - attack.duration).abs() < 1e-6);
+}
+
+/// A mob's attack clip plays whole at every tick rate a server runs: one as long as a swing's age is told for loads,
+/// and one a millisecond longer is refused.
+#[test]
+fn a_mobs_attack_clip_longer_than_an_age_is_told_for_is_refused() {
+    let mob = files()
+        .into_iter()
+        .find_map(|files| match files {
+            KindFiles::Mob(mob) if mob.name == "shambler" => Some(mob),
+            _ => None,
+        })
+        .expect("the shambler, whose clips name one attack");
+    let lasting = |seconds: f64| {
+        let scratch = Folder::new("mob-attack-span");
+        let text = std::fs::read_to_string(&mob.clips).expect("the clips");
+        let mut clips: serde_json::Value = serde_json::from_str(&text).expect("JSON");
+        let attack = clips["standing"]["attack"].as_object_mut().expect("the attack");
+        attack.remove("durationRealSeconds");
+        attack.insert("durationSimSeconds".into(), seconds.into());
+        let changed = scratch.path().join("changed.clips.json");
+        std::fs::write(&changed, clips.to_string()).expect("the copy");
+        Rigs::footprint(&[KindFiles::Mob(MobFiles { clips: changed, ..mob.clone() })], &[])
+    };
+    lasting(LONGEST_DEED_CLIP_SECONDS).expect("as long as the age is told for");
+    let error = lasting(LONGEST_DEED_CLIP_SECONDS + 0.001).expect_err("refused").to_string();
+    assert!(error.contains("an attack of 65.536 s, longer than the 65.535 s"), "{error}");
 }
 
 /// A mob's attack, flinch and head yaw, which the C API takes for every kind (B-TMKXP2T44GQ4IJ27), do not reach a

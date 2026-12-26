@@ -26,5 +26,5 @@ State is robust and bounded. Events give clients the causes (who broke the door)
 - Actors travel as self-contained versioned records, expired on silence, not as deltas against an acknowledged baseline: a delta makes silence mean "unchanged", which expiry cannot have (D-PLHL4VJV6T22U665; amended 2026-12-16). Intents carry sequence numbers that the server acknowledges or refuses, so a refused prediction always rolls back.
 - The sim runs at 30 Hz as the starting point.
 - Skylight column heights are the one derived value networked, as versioned state of their own (D-IS7LJOMNXTXGBNBB, under D-DN5S2O3ILYK6OQWP): a client cannot rebuild them from the chunks it holds.
-- An actor's last build, which others see as a strike, travels as state with its age, not as an event (D-N6QU5CUSP5XM562R).
+- An actor's last deed, a player's build or a mob's swing, which others see as a strike, travels as state with its age, not as an event (D-N6QU5CUSP5XM562R).
 - The outcomes of a player's own builds are a hint repeated a fixed number of ticks (D-6UTZ2BJ7UOSJJHUM); the replica stays the truth a predicted build hands over to.

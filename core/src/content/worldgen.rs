@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use crate::content::{Identified, Structural};
 use crate::identity::IdentityHasher;
-use crate::world::worldgen::MorkShape;
+use crate::world::worldgen::{MorkShape, MorkSteppedGround};
 
 mod resolve;
 mod validate;
@@ -15,6 +15,9 @@ mod validate;
 pub struct WorldgenContent {
     pub roles: RolesContent,
     pub shape: MorkShape,
+    /// A bench's ground (`MorkSteppedGround`); none when left out.
+    #[serde(default)]
+    pub stepped: MorkSteppedGround,
 }
 
 /// Each role names a block by its key; one block may fill several.
@@ -42,7 +45,11 @@ impl RolesContent {
 
 impl Structural for WorldgenContent {
     fn feed_structural(&self, into: &mut IdentityHasher) {
-        let Self { roles, shape } = self;
+        let Self { roles, shape, stepped } = self;
+        let MorkSteppedGround { x, z, reach, floor, tile, flat_x, flat_z, flat_reach } = *stepped;
+        for number in [x, z, reach, floor, tile, flat_x, flat_z, flat_reach] {
+            into.u32(number.cast_unsigned());
+        }
         roles.single().iter().for_each(|(_, name)| into.text(name));
         into.text(&roles.ladder);
         into.texts(roles.walls.iter().map(String::as_str));

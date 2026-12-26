@@ -12,4 +12,7 @@ export interface Block {
   ramp_length: number;
   // Whose slopes the block takes as ground: any raised block's, or its own block's alone.
   slopes_from: 'any' | 'own';
+  // A hit does damage only if it is stronger than `threshold`, and `durability` of damage breaks the
+  // block; null for one nothing can damage.
+  toughness: { threshold: number; durability: number } | null;
 }

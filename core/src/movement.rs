@@ -276,7 +276,7 @@ impl<S: Solids> Collider<'_, S> {
     }
 
     /// Whether the layer `layer` along `axis` holds a voxel `is` accepts inside the box at `position`.
-    fn any_in_layer(&self, position: [f32; 3], axis: usize, layer: i32, is: impl Fn([i32; 3]) -> bool) -> bool {
+    fn any_in_layer(&self, position: [f32; 3], axis: usize, layer: i32, mut is: impl FnMut([i32; 3]) -> bool) -> bool {
         let [a, b] = other_axes(axis);
         let span = |axis: usize| {
             let (below, above) = self.reach(axis);
@@ -658,6 +658,53 @@ pub fn overlaps_solid<S: Solids>(habitus: &MorkHabitus, position: &MorkPosition,
 pub fn rests_on<S: Solids + Ladders>(habitus: &MorkHabitus, position: &MorkPosition, solids: &S) -> bool {
     let mut offset = position.offset;
     Collider::of(habitus, position.chunk, solids).fall(&mut offset, -3.0 * SKIN)
+}
+
+/// Calls `each` with the voxels that bear an actor of `habitus` standing at `position`, as `rests_on` finds them:
+/// the solid ones and the ladders' tops of the layer under its box.
+pub fn bearing_voxels<S: Solids + Ladders>(
+    habitus: &MorkHabitus,
+    position: &MorkPosition,
+    solids: &S,
+    mut each: impl FnMut([i32; 3]),
+) {
+    let collider = Collider::of(habitus, position.chunk, solids);
+    let offset = position.offset;
+    for layer in collider.ends(Y, offset[Y] - 3.0 * SKIN).0..collider.ends(Y, offset[Y]).0 {
+        collider.any_in_layer(offset, Y, layer, |voxel| {
+            if solids.solid(voxel) || collider.is_run_top(voxel) {
+                each(voxel);
+            }
+            false
+        });
+    }
+}
+
+/// Calls `each` with the solid voxels of the lowest layer above the box of an actor of `habitus` at `position` that
+/// holds any over it, of the layers the box would enter on rising `rise` metres. A `rise` of none or less asks about
+/// none.
+pub fn overhead_voxels<S: Solids>(
+    habitus: &MorkHabitus,
+    position: &MorkPosition,
+    rise: f32,
+    solids: &S,
+    mut each: impl FnMut([i32; 3]),
+) {
+    let collider = Collider::of(habitus, position.chunk, solids);
+    let offset = position.offset;
+    for layer in collider.ends(Y, offset[Y]).1 + 1..=collider.ends(Y, offset[Y] + rise).1 {
+        let mut found = false;
+        collider.any_in_layer(offset, Y, layer, |voxel| {
+            if solids.solid(voxel) {
+                found = true;
+                each(voxel);
+            }
+            false
+        });
+        if found {
+            return;
+        }
+    }
 }
 
 /// The facing of the ladder an actor of `habitus` told as `state` climbs, as one who is told only that it climbs

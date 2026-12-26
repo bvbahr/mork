@@ -10,14 +10,12 @@
 //! and the mob that takes it is past the edge and falls.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MorkHabitus, WANDER_ARRIVAL_M};
+use mork_core::content::{HuntContent, MorkHabitus, WANDER_ARRIVAL_M};
 use mork_core::movement::{ActorState, Collider, Ladders, SKIN, Solids, overlaps_solid, rests_on};
 
 use super::{ASK_AGAIN_TICKS, Ground};
 use crate::actors::ActorHandle;
-use crate::mobs::{
-    Allowance, LAST_SEEN_ARRIVAL_M, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, steer_towards, yaw_from_radians,
-};
+use crate::mobs::{Allowance, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, steer_towards, yaw_from_radians};
 use crate::sim::Sim;
 
 /// Where a mob is walking to and how fast.
@@ -83,10 +81,17 @@ fn piece<S: Solids + Ladders>(
 
 /// Where `mob` is to walk from `at`: straight at where its target was last seen, and without one on a wander's
 /// leg, begun if its pause is over.
-fn heading(mob: &mut Mob, habitus: &MorkHabitus, at: &MorkPosition, dt: f32, tick_hz: u32) -> Option<Heading> {
+fn heading(
+    mob: &mut Mob,
+    habitus: &MorkHabitus,
+    hunt: Option<HuntContent>,
+    at: &MorkPosition,
+    dt: f32,
+    tick_hz: u32,
+) -> Option<Heading> {
     if let Some(target) = mob.target() {
         let pace = habitus.walk_speed * dt;
-        let arrives = LAST_SEEN_ARRIVAL_M;
+        let arrives = hunt.expect("a mob with a target hunts").arrive_m;
         return Some(Heading { goal: target.last_seen, pace, arrives, ticks: WAY_TICKS, leg: false });
     }
     let wander = mob.wander.as_mut()?;
@@ -98,16 +103,18 @@ fn heading(mob: &mut Mob, habitus: &MorkHabitus, at: &MorkPosition, dt: f32, tic
 }
 
 /// Clears `mob`'s way from where `state` has it; the ticks to its next turn.
+#[allow(clippy::too_many_arguments)] // each argument is the caller's own table or state
 pub(super) fn clear(
     mob: &mut Mob,
     way: &mut Way,
     habitus: &MorkHabitus,
+    hunt: Option<HuntContent>,
     state: &ActorState,
     dt: f32,
     tick_hz: u32,
     ground: &Ground<'_>,
 ) -> u64 {
-    let Some(heading) = heading(mob, habitus, &state.position, dt, tick_hz) else {
+    let Some(heading) = heading(mob, habitus, hunt, &state.position, dt, tick_hz) else {
         // A pause ends with a turn, so that it lasts the ticks it says.
         return match mob.wander.map(|wander| wander.phase) {
             Some(WanderPhase::Paused { ticks_left }) if mob.target().is_none() => ticks_left.clamp(1, ASK_AGAIN_TICKS),
@@ -176,6 +183,10 @@ impl Sim {
         let mut over = false;
         // One that is due and was not served stands until it is.
         let due = matches!(mob.tier, Tier::Standing { ask_at, .. } if ask_at <= ran);
+        // A mob of this tier hits nothing: a swing it had under way is lost.
+        if let Some(hunt) = mob.hunt.as_mut() {
+            hunt.swing_lands = None;
+        }
         // A target gone, or unseen for as long as the mob holds one, ends the way towards it this tick.
         if let Some(hunt) = mob.hunt.as_mut()
             && let Some(ref mut target) = hunt.target

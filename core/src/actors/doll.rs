@@ -33,7 +33,7 @@ use super::rig::{
 use super::rigs::MAX_BONES;
 use crate::build::BuildKind;
 use crate::content::{MAX_TICK_HZ, within};
-use crate::protocol::LONGEST_BUILD_CLIP_SECONDS;
+use crate::protocol::LONGEST_DEED_CLIP_SECONDS;
 
 /// The revision of skelly-assets' doll rig format this reader is written for. Another revision may move or
 /// rename what is read here, so it is an error at load, not a guess.
@@ -612,13 +612,13 @@ fn role_unusable(path: &Path, role: &str, name: &ClipName, why: impl fmt::Displa
 
 /// `clip`, which `role` plays for a build, if it ends before the build's age saturates at the fastest tick rate.
 fn told_whole<'a>(path: &Path, role: &str, name: &ClipName, clip: PoseClip<'a>) -> Result<PoseClip<'a>, LoadError> {
-    if clip.span > LONGEST_BUILD_CLIP_SECONDS {
+    if clip.span > LONGEST_DEED_CLIP_SECONDS {
         return Err(role_unusable(
             path,
             role,
             name,
             format_args!(
-                "a clip of {} s, longer than the {LONGEST_BUILD_CLIP_SECONDS} s a build's age is told for at the \
+                "a clip of {} s, longer than the {LONGEST_DEED_CLIP_SECONDS} s a build's age is told for at the \
                  fastest tick rate, {MAX_TICK_HZ} Hz",
                 clip.span
             ),

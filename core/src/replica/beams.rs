@@ -286,13 +286,17 @@ impl Replica {
         })
     }
 
-    /// Stores in each of `masks` a bit for each light slot whose published beam's walk to every point of
-    /// the bounds of the same place, in metres from `from`, is clear (`OpacityBox::mark_clear`).
-    pub fn beams_clear(&self, from: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
+    /// Stores in each of `masks` a bit for each light slot whose published beam's walk to every point of the
+    /// figure of the same place in `standing`, in metres from `from`, is clear from the height stored in `above`
+    /// up (`OpacityBox::mark_clear`).
+    pub fn beams_clear(&self, from: &MorkPosition, standing: &[MorkBounds], masks: &mut [u32], above: &mut [f32]) {
         masks.fill(0);
+        for (above, figure) in above.iter_mut().zip(standing) {
+            *above = figure.low[1];
+        }
         for view in self.beams() {
             let beam = view.pose.beam;
-            self.drawn_box(&view).mark_clear(view.slot, &beam, from, bounds, masks);
+            self.drawn_box(&view).mark_clear(view.slot, &beam, from, standing, masks, above);
         }
     }
 

@@ -104,6 +104,8 @@ static struct {
     Visit visit;
     WorldTarget target;
     TerrainRenderer terrain;
+    /* What the counted frames drew of cracks. */
+    TerrainCrackedSpread cracked;
     CarriedLights carried;
     BeamLights beams;
     BlockMarkRenderer block_mark;
@@ -210,7 +212,8 @@ static bool open_world(void)
     measure_init(&app.measure, view);
     bool checked = app.options.check_light;
     return world_target_init(&app.target, (int)view->render_width, (int)view->render_height, checked)
-        && terrain_init(&app.terrain, view, app.host.content, check_shading(CHECK_DARKEN_TERRAIN))
+        && terrain_init(&app.terrain, view, app.host.content, &app.ui.look.cracks,
+                        check_shading(CHECK_DARKEN_TERRAIN))
         && carried_init(&app.carried) && beams_init(&app.beams) && block_mark_init(&app.block_mark)
         && (!checked || light_check_init(&app.check.readback, view->render_width * view->render_height));
 }
@@ -793,8 +796,14 @@ static bool upload_world(MorkCore *core)
     bool uploaded = true;
     CpuScope terrain = cpu_scope_begin();
     if (app.visit.stage == VISIT_LISTEN) {
+        /* A run's own cracks (--cracks), given anew each frame, as one not told again goes. */
+        if (app.options.crack_count > 0
+            && mork_core_show_cracks(core, app.options.cracks, app.options.crack_count) != MorkResult_Ok) {
+            fprintf(stderr, "the core would not take the run's cracks\n");
+            uploaded = false;
+        }
         CpuScope pages = cpu_scope_begin();
-        uploaded = terrain_upload(&app.terrain, core);
+        uploaded = terrain_upload(&app.terrain, core) && uploaded;
         cpu_scope_end(core, MorkTiming_TerrainPages, pages);
         uploaded = uploaded && carried_upload(&app.carried, &app.beams, core);
     }
@@ -827,7 +836,9 @@ static void draw_world(const MorkView *view, const BeamUniforms *beamed)
     world_target_begin(&app.target, (sg_color){ sky.sky[0], sky.sky[1], sky.sky[2], 1.0f });
     actors_scene_draw(&app.actors, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
     gpu_span_begin(GPU_SPAN_TERRAIN);
-    terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams, beamed);
+    terrain_cracked_count(&app.cracked,
+                          terrain_draw(&app.terrain, &app.camera, aspect, &sky, &app.carried, &carried, &app.beams,
+                                       beamed));
     gpu_span_end(GPU_SPAN_TERRAIN);
     BlockMark mark;
     if (aiming(view) && block_mark_of(&app.ui.look.crosshair, &app.dig.aim, &app.camera, aspect, &mark)) {
@@ -1311,6 +1322,7 @@ static void count_from_here(MorkCore *core)
     }
     gpu_timer_restart();
     memset(&app.exposure, 0, sizeof app.exposure);
+    app.cracked = (TerrainCrackedSpread){};
     app.counted_from = app.frames;
 }
 
@@ -1363,6 +1375,7 @@ static void report_window(MorkCore *core, const MorkView *view)
     actors_scene_report(&app.actors);
     report_timings(core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
+    terrain_cracked_report(&app.cracked);
     beam_exposure_report(&app.exposure);
     report_queue(&view->workers);
     report_builds(core);
@@ -1500,6 +1513,7 @@ static void frame(void)
     bool opened = measure_frame_begin(&app.measure, core, start);
     if (opened) {
         memset(&app.exposure, 0, sizeof app.exposure);
+        app.cracked = (TerrainCrackedSpread){};
     }
     bool settled_opened = settle_frame_begin(core);
     bool rejoin_counts = rejoin_frame_begin(core);
@@ -1656,6 +1670,7 @@ static void cleanup(void)
         report_timings(app.host.core);
         uint64_t timed_frames = app.frames >= app.counted_from ? app.frames - app.counted_from : 0;
         printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), timed_frames);
+        terrain_cracked_report(&app.cracked);
         beam_exposure_report(&app.exposure);
         const MorkView *view = mork_core_view(app.host.core);
         if (view != nullptr) {

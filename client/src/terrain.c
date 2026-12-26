@@ -1,5 +1,8 @@
 #include "terrain.h"
 
+#include "crack_pattern.h"
+
+#include <inttypes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,16 +33,27 @@ static bool gpu_ran_out(void)
     return gpu_errors_failed(gpu_next_error);
 }
 
-static_assert(CARRIED_BINDING < GL_NEEDS_BINDINGS && BEAMS_BINDING < GL_NEEDS_BINDINGS,
+/* The grids of cracks, after the carried lights' and the beams'. */
+#define CRACKS_BINDING 5
+/* Where the crack shader takes its grids and its uniforms among a pipeline's. */
+constexpr int CRACKS_VIEW = 5;
+constexpr int CRACK_FACES_VIEW = 6;
+constexpr int CRACKS_UNIFORMS = 5;
+static_assert(CARRIED_BINDING < GL_NEEDS_BINDINGS && BEAMS_BINDING < GL_NEEDS_BINDINGS
+                  && CRACKS_BINDING < GL_NEEDS_BINDINGS,
               "gl_needs.h asks for every storage binding the shaders name");
 constexpr size_t PAGE_BYTES = (size_t)MORK_PAGE_QUADS * MORK_QUAD_WORDS * sizeof(uint32_t);
 constexpr size_t HEADER_BYTES = TERRAIN_HEADER_INTS * sizeof(int32_t);
-/* A page's runs in one of the two lists drawn. */
+/* A page's runs in one of the three lists drawn. */
 constexpr size_t LISTED_BYTES = TERRAIN_PAGE_RUNS * sizeof(uint32_t);
 /* A page on the GPU: in its storage buffers, and in their staging buffers, which sokol gives a slot for each
    frame in flight. */
-constexpr size_t GPU_PAGE_BYTES = (PAGE_BYTES + HEADER_BYTES + 2 * LISTED_BYTES) * (1 + SG_NUM_INFLIGHT_FRAMES);
-static_assert((uint64_t)MORK_MAX_MESH_PAGES * GPU_PAGE_BYTES <= (uint64_t)1 << 30,
+constexpr size_t GPU_PAGE_BYTES = (PAGE_BYTES + HEADER_BYTES + 3 * LISTED_BYTES) * (1 + SG_NUM_INFLIGHT_FRAMES);
+constexpr size_t GRID_BYTES = MORK_CRACK_GRID_WORDS * sizeof(uint32_t);
+constexpr size_t GRIDS_BYTES = MORK_CRACK_GRIDS * GRID_BYTES;
+/* The grids of cracks, which every session holds alike, and their staging, and the cracks' lines. */
+constexpr size_t GPU_GRIDS_BYTES = GRIDS_BYTES * (1 + SG_NUM_INFLIGHT_FRAMES) + CRACK_PATTERN_BYTES;
+static_assert((uint64_t)MORK_MAX_MESH_PAGES * GPU_PAGE_BYTES + GPU_GRIDS_BYTES <= (uint64_t)1 << 30,
               "the largest store fits the GPU budget of 1 GiB (D-CBCY4M2MH23FPM7A)");
 /* A quad is an instance of a strip of two triangles: the instance names the quad and the vertex its
    corner, so the vertex stage runs once a corner. What terrain costs the GPU is how often that
@@ -55,12 +69,16 @@ static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel b
    stage's block uploads. */
 #define FACES_GLSL "uniform vec4 faces[2];\n"
 
-/* The stages' sources are one source built twice: for the pages of ladders' faces (MORK_PAGE_LADDERS)
-   with LADDERS defined, which draws a panel off its wall and cuts its rails and rungs out with a
-   `discard`, and for every other page without, which can never discard. A fragment stage that can
-   discard keeps the GPU from writing depth before it shades, for every fragment it draws: drawn in
-   one pipeline with the ladders, all terrain cost 11 to 16 % more at p99 on the reference machine
-   with no ladder in sight. Each source follows its version line (`versioned`). */
+/* The stages' sources are one source built three times: for the pages of ladders' faces
+   (MORK_PAGE_LADDERS) with LADDERS defined, which draws a panel off its wall and cuts its rails and
+   rungs out with a `discard`, and for every other page without, which can never discard. A fragment
+   stage that can discard keeps the GPU from writing depth before it shades, for every fragment it
+   draws: drawn in one pipeline with the ladders, all terrain cost 11 to 16 % more at p99 on the
+   reference machine with no ladder in sight. CRACKS draws the cracks of damaged blocks: for the pages
+   of chunks that have any, in place of the plain source and not over it, so that each face is drawn
+   once and the terrain without cracks pays nothing for them, and for ladders always, a chunk's
+   without cracks reading the empty grid, rather than a fourth pipeline to save a read on few
+   pixels. Each source follows its version line (`versioned`). */
 static const char *const TERRAIN_VS =
     "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
     "const uint RUN_QUADS = " GLSL_VALUE(MORK_RUN_QUADS) "u;\n"
@@ -91,6 +109,18 @@ static const char *const TERRAIN_VS =
        the panel and the wall's face never meet at one depth. */
     "const float PANEL_GAP = 1.0 / 16.0;\n"
     "#endif\n"
+    "#ifdef CRACKS\n"
+    "const uint GRID_SHIFT = 20u;\n"
+    /* The point a face looks its crack up at, in voxels from its chunk's corner, moved on by the
+       chunk's place among four along each axis so that the pattern differs between neighbours: `corner`
+       as it lies before any shift, pulled toward the middle of the quad's own voxel, so that between
+       such points every pixel lies strictly inside that voxel and rounding cannot put it in the next
+       one. */
+    "out vec3 v_crack;\n"
+    "vec3 crack_point(vec3 corner, uvec3 voxel) {\n"
+    "  return mix(corner, vec3(voxel) + 0.5, 1.0 / 1024.0);\n"
+    "}\n"
+    "#endif\n"
     "layout(std430, binding = 0) readonly buffer Quads { uint quads[]; };\n"
     "layout(std430, binding = 1) readonly buffer Headers { ivec4 headers[]; };\n"
     "layout(std430, binding = 2) readonly buffer Drawn { uint drawn[]; };\n"
@@ -114,6 +144,11 @@ static const char *const TERRAIN_VS_MAIN =
     "void main() {\n"
     "  uint quad = uint(gl_InstanceID);\n"
     "  uint run = drawn[quad / RUN_QUADS];\n"
+    "#ifdef CRACKS\n"
+    "  uint grid = run >> GRID_SHIFT;\n"
+    "  run &= (1u << GRID_SHIFT) - 1u;\n"
+    "  v_crack = vec3(0.0);\n"
+    "#endif\n"
     "  uint page = run / PAGE_RUNS;\n"
     "  uint slot = run % PAGE_RUNS * RUN_QUADS + quad % RUN_QUADS;\n"
     "  ivec4 header = headers[page];\n"
@@ -188,6 +223,9 @@ static const char *const TERRAIN_VS_MAIN =
     "  uint size = 1u << level;\n"
     /* The quad lies on the side of its voxel, or coarse cell, that its face points to. */
     "  uvec3 corner = uvec3(shape & 15u, shape >> 4 & 15u, shape >> 8 & 15u);\n"
+    "#ifdef CRACKS\n"
+    "  uvec3 voxel = corner;\n"
+    "#endif\n"
     "  uint side = face & 1u;\n"
     "#ifdef LADDERS\n"
     /* A ladder's panel lies on the far side of its own voxel, against the wall. */
@@ -220,6 +258,13 @@ static const char *const TERRAIN_VS_MAIN =
     "  v_block |= (shape >> ((look & RUNGS_ALONG_Z_BIT) != 0u ? 8u : 0u) & 1u) << 27u;\n"
     "#endif\n"
     "  v_block |= interior;\n"
+    "#ifdef CRACKS\n"
+    "  v_crack = crack_point(place, voxel) + vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
+    /* The grid's number rides in bits of `v_block` nothing else holds. A coarse face spans several
+       blocks and names one of them, so a crack on it would lie on the wrong ones: it takes the empty
+       grid. */
+    "  v_block |= level == 0u ? (grid & 31u) << 11 | (grid >> 5) << 18 : 0u;\n"
+    "#endif\n"
     "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
     "}\n";
 
@@ -421,8 +466,57 @@ static const char *const TERRAIN_FS_CARRIED =
     "  return brightest;\n"
     "}\n";
 
+/* The cracks of a damaged block, which darken its own colour, before light, hue and fog, so that a
+   crack is dark by night and fades with the fog. The lines come from a texture made once
+   (crack_pattern.h), a block taking one of its variants by its place. */
+static const char *const TERRAIN_FS_CRACKS =
+    "#ifdef CRACKS\n"
+    "in vec3 v_crack;\n"
+    "layout(std430, binding = " GLSL_VALUE(CRACKS_BINDING) ") readonly buffer Cracks { uint crack_grids[]; };\n"
+    "uniform sampler2DArray crack_faces;\n"
+    "uniform vec4 crack_colour;\n"
+    /* Each stage's opacity, half width in voxels and density. */
+    "uniform vec4 crack_stages[3];\n"
+    "const uint GRID_WORDS = " GLSL_VALUE(MORK_CRACK_GRID_WORDS) "u;\n"
+    "const uint VARIANTS = " GLSL_VALUE(CRACK_VARIANTS) "u;\n"
+    "const float TEXELS = " GLSL_VALUE(CRACK_TEXELS) ".0;\n"
+    "const float REACH = " GLSL_VALUE(CRACK_REACH) ";\n"
+    /* How far `p`, in its voxel, lies from the nearest line `stage` draws on the face it is on. */
+    "float crack_away(vec3 p, uvec3 voxel, uint stage) {\n"
+    "  uint face = v_face & FACE_BITS;\n"
+    "  uint axis = face >> 1;\n"
+    "  vec2 across = axis == 0u ? p.yz : axis == 1u ? p.zx : p.xy;\n"
+    "  uint mixed = voxel.x * 73856093u ^ voxel.y * 19349663u ^ voxel.z * 83492791u;\n"
+    "  uint variant = ((mixed ^ mixed >> 13) * 1274126177u >> 16) % VARIANTS;\n"
+    "  vec2 at = (across * (TEXELS - 1.0) + 0.5) / TEXELS;\n"
+    "  return textureLod(crack_faces, vec3(at, float(variant * 6u + face)), 0.0)[stage - 1u] * REACH;\n"
+    "}\n"
+    /* `footprint` is the point's reach across a pixel. */
+    "vec3 cracked(vec3 albedo, float footprint) {\n"
+    "  uint grid = v_block >> 11 & 31u | (v_block >> 18 & 7u) << 5;\n"
+    "  uvec3 voxel = uvec3(v_crack);\n"
+    "  uvec3 local = voxel & 15u;\n"
+    "  uint index = local.x + 16u * local.z + 256u * local.y;\n"
+    "  uint stage = crack_grids[grid * GRID_WORDS + index / 16u] >> (index % 16u * 2u) & 3u;\n"
+    "  if (stage == 0u) {\n"
+    "    return albedo;\n"
+    "  }\n"
+    "  vec4 look = crack_stages[stage - 1u];\n"
+    "  float away = crack_away(v_crack - vec3(voxel), voxel, stage);\n"
+    /* A line covers no more of a pixel wider than it than its width over the pixel's: without the
+       cap a face far off or seen along itself comes near to half dark all over. */
+    "  float pixel = max(footprint, 1e-6);\n"
+    "  float covered = clamp((look.y - away) / pixel + 0.5, 0.0, min(2.0 * look.y / pixel, 1.0));\n"
+    "  return mix(albedo, crack_colour.rgb, covered * look.x);\n"
+    "}\n"
+    "#endif\n";
+
 static const char *const TERRAIN_FS_MAIN =
     "void main() {\n"
+    /* Before the discard: past one that a neighbouring pixel did not take, GLSL promises no derivative. */
+    "#ifdef CRACKS\n"
+    "  float footprint = max(length(dFdx(v_crack)), length(dFdy(v_crack)));\n"
+    "#endif\n"
     "#ifdef LADDERS\n"
     "  if (cut(v_seen / VOXEL_METRES + carried_eye.xyz, v_block, v_face)) {\n"
     "    discard;\n"
@@ -451,7 +545,10 @@ static const char *const TERRAIN_FS_MAIN =
     "  if ((v_block & INTERIOR) != 0u) {\n"
     "    face = uintBitsToFloat(v_face & ~FACE_BITS);\n"
     "  }\n"
-    "  vec3 albedo = colours[min(v_block & 0xffffu, KINDS - 1u)].rgb;\n"
+    "  vec3 albedo = colours[min(v_block & 2047u, KINDS - 1u)].rgb;\n"
+    "#ifdef CRACKS\n"
+    "  albedo = cracked(albedo, footprint);\n"
+    "#endif\n"
     "  vec3 lit = lit_surface(albedo, bright, open, face);\n"
     "  if (carried > 0.0) {\n"
     "    carried_tint(tint, most, curve, sky_level, sky_light.rgb);\n"
@@ -475,7 +572,7 @@ typedef struct TerrainPlacement {
 } TerrainPlacement;
 
 /* Room for a stage's source, joined at init (`versioned`, `carried_shader`). */
-constexpr size_t TERRAIN_SOURCE_CAPACITY = 16384;
+constexpr size_t TERRAIN_SOURCE_CAPACITY = 32768;
 
 /* `first`, `second` and `third` as one, written into `out`, `capacity` bytes long. Null, after saying
    why on stderr, when they do not fit. */
@@ -489,16 +586,29 @@ static const char *joined(char *out, size_t capacity, const char *first, const c
     return out;
 }
 
-/* `source` after the version line and, for the ladders' pipeline, LADDERS' definition (`joined`). */
-static const char *versioned(char *out, size_t capacity, const char *source, bool ladders)
+/* Which pages a pipeline draws. */
+typedef enum TerrainPipeline {
+    PIPELINE_PLAIN,
+    PIPELINE_CRACKED,
+    PIPELINE_LADDERS,
+} TerrainPipeline;
+
+/* `source` after the version line and `pipeline`'s definitions (`joined`). */
+static const char *versioned(char *out, size_t capacity, const char *source, TerrainPipeline pipeline)
 {
-    return joined(out, capacity, "#version 430\n", ladders ? "#define LADDERS\n" : "", source);
+    static const char *const definitions[] = {
+        [PIPELINE_PLAIN] = "",
+        [PIPELINE_CRACKED] = "#define CRACKS\n",
+        [PIPELINE_LADDERS] = "#define LADDERS\n#define CRACKS\n",
+    };
+    return joined(out, capacity, "#version 430\n", definitions[pipeline], source);
 }
 
-/* The pipeline of the pages of ladders' faces when `ladders` is set, else of every other page, and
-   in `discards` whether its fragment stage, as assembled, can discard. */
-static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDiscards *discards)
+/* The pipeline of the pages `pipeline` says, and in `discards` whether its fragment stage, as
+   assembled, can discard. */
+static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeline, ShaderDiscards *discards)
 {
+    bool cracks = pipeline != PIPELINE_PLAIN;
     *discards = SHADER_DISCARDS_UNKNOWN;
     static char vertex[TERRAIN_SOURCE_CAPACITY];
     static char version[TERRAIN_SOURCE_CAPACITY];
@@ -507,11 +617,12 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
     static char after[TERRAIN_SOURCE_CAPACITY];
     static char vertex_body[TERRAIN_SOURCE_CAPACITY];
     const char *vertex_stage = joined(vertex_body, sizeof vertex_body, TERRAIN_VS, TERRAIN_VS_MAIN, "");
-    const char *vertex_source = vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, ladders);
-    const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, ladders);
+    const char *vertex_source =
+        vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, pipeline);
+    const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, pipeline);
     const char *checked = head_source == nullptr ? nullptr : light_check_head(head, sizeof head, head_source, check);
     static char body[TERRAIN_SOURCE_CAPACITY];
-    const char *stage = joined(body, sizeof body, TERRAIN_FS_CARRIED, TERRAIN_FS_MAIN, "");
+    const char *stage = joined(body, sizeof body, TERRAIN_FS_CARRIED, TERRAIN_FS_CRACKS, TERRAIN_FS_MAIN);
     const char *beamed = stage == nullptr ? nullptr : beams_shader(after, sizeof after, false, stage);
     const char *source =
         checked == nullptr || beamed == nullptr ? nullptr : carried_shader(fragment, sizeof fragment, checked, beamed);
@@ -570,8 +681,39 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
                 .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = BEAMS_BINDING,
             },
         },
-        .label = ladders ? "terrain ladders shader" : "terrain shader",
+        .label = pipeline == PIPELINE_LADDERS ? "terrain ladders shader"
+                 : cracks                     ? "terrain cracked shader"
+                                              : "terrain shader",
     };
+    if (cracks) {
+        description.uniform_blocks[CRACKS_UNIFORMS] = (sg_shader_uniform_block){
+            .stage = SG_SHADERSTAGE_FRAGMENT,
+            .size = sizeof(TerrainCracks),
+            .glsl_uniforms = {
+                [0] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "crack_colour" },
+                [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_CRACK_STAGES, .glsl_name = "crack_stages" },
+            },
+        };
+        description.views[CRACKS_VIEW] = (sg_shader_view){
+            .storage_buffer = {
+                .stage = SG_SHADERSTAGE_FRAGMENT, .readonly = true, .glsl_binding_n = CRACKS_BINDING,
+            },
+        };
+        description.views[CRACK_FACES_VIEW] = (sg_shader_view){
+            .texture = {
+                .stage = SG_SHADERSTAGE_FRAGMENT,
+                .image_type = SG_IMAGETYPE_ARRAY,
+                .sample_type = SG_IMAGESAMPLETYPE_FLOAT,
+            },
+        };
+        description.samplers[0] = (sg_shader_sampler){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .sampler_type = SG_SAMPLERTYPE_FILTERING,
+        };
+        description.texture_sampler_pairs[0] = (sg_shader_texture_sampler_pair){
+            .stage = SG_SHADERSTAGE_FRAGMENT, .view_slot = CRACK_FACES_VIEW, .sampler_slot = 0,
+            .glsl_name = "crack_faces",
+        };
+    }
     sg_shader shader = sg_make_shader(&description);
     /* Strictly nearer: drawn after the actors, the terrain leaves them in front where the two lie at
        one depth, and its own faces never overlap at one. */
@@ -584,7 +726,9 @@ static sg_pipeline make_pipeline(LightCheckShading check, bool ladders, ShaderDi
         .primitive_type = SG_PRIMITIVETYPE_TRIANGLE_STRIP,
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
-        .label = ladders ? "terrain ladders pipeline" : "terrain pipeline",
+        .label = pipeline == PIPELINE_LADDERS ? "terrain ladders pipeline"
+                 : cracks                     ? "terrain cracked pipeline"
+                                              : "terrain pipeline",
     });
 }
 
@@ -646,18 +790,45 @@ uint32_t terrain_chunk_bytes(void)
     return terrain_cull_chunk_bytes();
 }
 
+/* How `look` has cracks drawn, as the fragment stage takes it. */
+static TerrainCracks cracks_of(const MorkCrackLook *look)
+{
+    TerrainCracks cracks = {};
+    for (size_t channel = 0; channel < 3; channel++) {
+        cracks.colour[channel] = linear(look->colour[channel]);
+    }
+    for (size_t stage = 0; stage < MORK_CRACK_STAGES; stage++) {
+        cracks.stages[stage][0] = look->stages[stage].opacity;
+        /* Half the line, in voxels, on either side of the wall it lies on. */
+        cracks.stages[stage][1] =
+            0.5f * look->stages[stage].width_m * MORK_CHUNK_EDGE_VOXELS / (float)MORK_CHUNK_EDGE_METRES;
+        cracks.stages[stage][2] = look->stages[stage].density;
+    }
+    return cracks;
+}
+
 /* Lets go the pages held, on the GPU and here. Releasing a handle never made does nothing. */
 static void drop_store(TerrainRenderer *renderer)
 {
-    sg_view *views[] = { &renderer->quads_view, &renderer->headers_view, &renderer->drawn_view,
-                         &renderer->ladder_drawn_view };
+    sg_view *views[] = { &renderer->quads_view,         &renderer->headers_view,      &renderer->drawn_view,
+                         &renderer->cracked_drawn_view, &renderer->ladder_drawn_view, &renderer->crack_grids_view };
     for (size_t i = 0; i < sizeof views / sizeof *views; i++) {
         sg_destroy_view(*views[i]);
         *views[i] = (sg_view){};
     }
     sg_buffer *buffers[TERRAIN_GPU_BUFFERS] = {
-        &renderer->quads,         &renderer->headers,         &renderer->drawn,         &renderer->ladder_drawn,
-        &renderer->quads_staging, &renderer->headers_staging, &renderer->drawn_staging, &renderer->ladder_drawn_staging,
+        &renderer->quads,
+        &renderer->headers,
+        &renderer->drawn,
+        &renderer->cracked_drawn,
+        &renderer->ladder_drawn,
+        &renderer->crack_grids,
+        &renderer->quads_staging,
+        &renderer->headers_staging,
+        &renderer->drawn_staging,
+        &renderer->cracked_drawn_staging,
+        &renderer->ladder_drawn_staging,
+        &renderer->crack_grids_staging,
     };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
         sg_destroy_buffer(*buffers[i]);
@@ -697,22 +868,40 @@ static bool make_store(TerrainRenderer *renderer, const MorkSessionSpec *session
     renderer->headers = make_storage(header_bytes, "terrain page headers");
     renderer->drawn = make_storage(drawn_bytes, "terrain drawn runs");
     renderer->ladder_drawn = make_storage(drawn_bytes, "terrain drawn ladder runs");
+    renderer->cracked_drawn = make_storage(drawn_bytes, "terrain drawn cracked runs");
+    renderer->crack_grids = make_storage(GRIDS_BYTES, "terrain crack grids");
     renderer->quads_staging = make_staging(quad_bytes, "terrain quads staging");
     renderer->headers_staging = make_staging(header_bytes, "terrain page headers staging");
     renderer->drawn_staging = make_staging(drawn_bytes, "terrain drawn runs staging");
     renderer->ladder_drawn_staging = make_staging(drawn_bytes, "terrain drawn ladder runs staging");
+    renderer->cracked_drawn_staging = make_staging(drawn_bytes, "terrain drawn cracked runs staging");
+    renderer->crack_grids_staging = make_staging(GRIDS_BYTES, "terrain crack grids staging");
+    /* A buffer just made holds nothing told: the next upload copies every grid, the empty one too. */
+    renderer->grids_fresh = true;
     renderer->quads_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->quads });
     renderer->headers_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->headers });
     renderer->drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->drawn });
     renderer->ladder_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->ladder_drawn });
+    renderer->cracked_drawn_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->cracked_drawn });
+    renderer->crack_grids_view = sg_make_view(&(sg_view_desc){ .storage_buffer.buffer = renderer->crack_grids });
     if (gpu_ran_out()) {
         fprintf(stderr, "terrain: the GPU has no memory for %u pages, or its context is lost\n",
                 (unsigned)page_count);
         return false;
     }
     const sg_buffer buffers[TERRAIN_GPU_BUFFERS] = {
-        renderer->quads,         renderer->headers,         renderer->drawn,         renderer->ladder_drawn,
-        renderer->quads_staging, renderer->headers_staging, renderer->drawn_staging, renderer->ladder_drawn_staging,
+        renderer->quads,
+        renderer->headers,
+        renderer->drawn,
+        renderer->cracked_drawn,
+        renderer->ladder_drawn,
+        renderer->crack_grids,
+        renderer->quads_staging,
+        renderer->headers_staging,
+        renderer->drawn_staging,
+        renderer->cracked_drawn_staging,
+        renderer->ladder_drawn_staging,
+        renderer->crack_grids_staging,
     };
     for (size_t i = 0; i < sizeof buffers / sizeof *buffers; i++) {
         if (sg_query_buffer_state(buffers[i]) != SG_RESOURCESTATE_VALID) {
@@ -730,26 +919,70 @@ bool terrain_hold(TerrainRenderer *renderer, const MorkSessionSpec *session, uin
         drop_store(renderer);
         return false;
     }
-    *gpu_bytes = (uint64_t)session->mesh_pages * GPU_PAGE_BYTES;
+    *gpu_bytes = (uint64_t)session->mesh_pages * GPU_PAGE_BYTES + GPU_GRIDS_BYTES;
+    return true;
+}
+
+/* Makes the cracks' lines, at the densities of the look taken, and what reads them. False, after
+   saying why on stderr, when the memory or the GPU cannot hold them. */
+static bool make_crack_faces(TerrainRenderer *renderer)
+{
+    uint8_t *texels = malloc(CRACK_PATTERN_BYTES);
+    if (texels == nullptr) {
+        fprintf(stderr, "terrain: no memory for the cracks' lines\n");
+        return false;
+    }
+    float density[MORK_CRACK_STAGES];
+    for (size_t stage = 0; stage < MORK_CRACK_STAGES; stage++) {
+        density[stage] = renderer->crack_look.stages[stage][2];
+    }
+    crack_pattern_make(texels, density);
+    renderer->crack_faces = sg_make_image(&(sg_image_desc){
+        .type = SG_IMAGETYPE_ARRAY,
+        .width = CRACK_TEXELS,
+        .height = CRACK_TEXELS,
+        .num_slices = CRACK_LAYERS,
+        .pixel_format = SG_PIXELFORMAT_RGBA8,
+        .data = { .ptr = texels, .size = CRACK_PATTERN_BYTES },
+        .label = "terrain crack faces",
+    });
+    free(texels);
+    renderer->crack_faces_view = sg_make_view(&(sg_view_desc){ .texture.image = renderer->crack_faces });
+    renderer->crack_sampler = sg_make_sampler(&(sg_sampler_desc){
+        .min_filter = SG_FILTER_LINEAR,
+        .mag_filter = SG_FILTER_LINEAR,
+        .wrap_u = SG_WRAP_CLAMP_TO_EDGE,
+        .wrap_v = SG_WRAP_CLAMP_TO_EDGE,
+    });
+    /* Under GL, sokol's state does not tell what the driver refused. */
+    if (gpu_ran_out() || sg_query_image_state(renderer->crack_faces) != SG_RESOURCESTATE_VALID
+        || sg_query_view_state(renderer->crack_faces_view) != SG_RESOURCESTATE_VALID
+        || sg_query_sampler_state(renderer->crack_sampler) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "terrain: the GPU refused the cracks' lines\n");
+        return false;
+    }
     return true;
 }
 
 bool terrain_init(TerrainRenderer *renderer, const MorkViewSettings *view, const MorkContent *content,
-                  LightCheckShading check)
+                  const MorkCrackLook *cracks, LightCheckShading check)
 {
     memset(renderer, 0, sizeof *renderer);
     renderer->light = light_of(view, content);
-    ShaderDiscards discards, ladders_discard;
-    renderer->pipeline = make_pipeline(check, false, &discards);
-    renderer->ladder_pipeline = make_pipeline(check, true, &ladders_discard);
+    renderer->crack_look = cracks_of(cracks);
+    ShaderDiscards discards, cracked_discards, ladders_discard;
+    renderer->pipeline = make_pipeline(check, PIPELINE_PLAIN, &discards);
+    renderer->cracked_pipeline = make_pipeline(check, PIPELINE_CRACKED, &cracked_discards);
+    renderer->ladder_pipeline = make_pipeline(check, PIPELINE_LADDERS, &ladders_discard);
     if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID
+        || sg_query_pipeline_state(renderer->cracked_pipeline) != SG_RESOURCESTATE_VALID
         || sg_query_pipeline_state(renderer->ladder_pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "terrain: the GPU refused a pipeline\n");
         return false;
     }
     /* What the split is for: only the ladders' pipeline cuts its faces with a discard, which costs
        every fragment a pipeline draws (the comment above TERRAIN_VS). */
-    if (discards != SHADER_DISCARDS_NEVER) {
+    if (discards != SHADER_DISCARDS_NEVER || cracked_discards != SHADER_DISCARDS_NEVER) {
         fprintf(stderr, "terrain: the terrain's fragment stage may discard\n");
         return false;
     }
@@ -757,7 +990,7 @@ bool terrain_init(TerrainRenderer *renderer, const MorkViewSettings *view, const
         fprintf(stderr, "terrain: the ladders' fragment stage does not cut their faces\n");
         return false;
     }
-    return true;
+    return make_crack_faces(renderer);
 }
 
 void terrain_shutdown(TerrainRenderer *renderer)
@@ -802,6 +1035,51 @@ static void copy_staged(sg_buffer staging, sg_buffer storage, size_t offset, siz
     });
 }
 
+/* Whether the grid `now` differs from `sent`, the one last copied, which it becomes; `fresh` takes it whatever
+   `sent` holds. */
+static bool take_grid(uint32_t *restrict sent, const uint32_t *restrict now, bool fresh)
+{
+    bool differs = fresh;
+    for (size_t word = 0; word < MORK_CRACK_GRID_WORDS; word++) {
+        differs |= sent[word] != now[word];
+        sent[word] = now[word];
+    }
+    return differs;
+}
+
+/* Takes the cracks to draw from the core: the chunks that have any for the cull, and to the GPU
+   each grid that is not as it was last copied. */
+static bool upload_cracks(TerrainRenderer *renderer, MorkCore *core)
+{
+    MorkCrackGrids *cracks = &renderer->cracks;
+    MorkResult got = mork_core_crack_grids(core, cracks);
+    if (got != MorkResult_Ok) {
+        fprintf(stderr, "terrain: the core gave an error for its cracks (result %u)\n", (unsigned)got);
+        return false;
+    }
+    if (cracks->chunk_count > MORK_CRACKED_CHUNKS) {
+        fprintf(stderr, "terrain: the core listed %u cracked chunks, more than it may\n", (unsigned)cracks->chunk_count);
+        return false;
+    }
+    terrain_cull_crack(&renderer->cull, cracks->chunks, cracks->chunk_count);
+    /* The empty grid and the chunks'; a buffer just made takes them all. */
+    uint32_t count = renderer->grids_fresh ? MORK_CRACK_GRIDS : cracks->chunk_count + 1;
+    bool changed[MORK_CRACK_GRIDS] = {};
+    for (uint32_t grid = 0; grid < count; grid++) {
+        changed[grid] = take_grid(renderer->grids_sent[grid], cracks->grids[grid], renderer->grids_fresh);
+        if (changed[grid]) {
+            write_staging(renderer->crack_grids_staging, cracks->grids, grid * GRID_BYTES, GRID_BYTES);
+        }
+    }
+    for (uint32_t grid = 0; grid < count; grid++) {
+        if (changed[grid]) {
+            copy_staged(renderer->crack_grids_staging, renderer->crack_grids, grid * GRID_BYTES, GRID_BYTES);
+        }
+    }
+    renderer->grids_fresh = false;
+    return true;
+}
+
 bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
 {
     MorkTerrain terrain = {};
@@ -838,7 +1116,7 @@ bool terrain_upload(TerrainRenderer *renderer, MorkCore *core)
         fprintf(stderr, "terrain: the core gave an error for the pages' taking (result %u)\n", (unsigned)taken);
         return false;
     }
-    return true;
+    return upload_cracks(renderer, core);
 }
 
 /* Copies the `count` runs of `runs` to `drawn` through `staging`. */
@@ -862,8 +1140,44 @@ void terrain_cull(TerrainRenderer *renderer, const Camera *camera, float aspect)
     terrain_cull_list(&renderer->cull, camera, aspect);
     /* Every write to a staging buffer comes before its first copy in the frame; each list has its own. */
     upload_runs(renderer->drawn_staging, renderer->drawn, renderer->cull.drawn_runs, renderer->cull.drawn_count);
+    upload_runs(renderer->cracked_drawn_staging, renderer->cracked_drawn, renderer->cull.cracked_runs,
+                renderer->cull.cracked_count);
     upload_runs(renderer->ladder_drawn_staging, renderer->ladder_drawn, renderer->cull.ladder_runs,
                 renderer->cull.ladder_count);
+}
+
+static uint32_t fewer(uint32_t a, uint32_t b)
+{
+    return a < b ? a : b;
+}
+
+static uint32_t greater(uint32_t a, uint32_t b)
+{
+    return a > b ? a : b;
+}
+
+void terrain_cracked_count(TerrainCrackedSpread *spread, TerrainCracked drawn)
+{
+    if (spread->frames++ == 0) {
+        spread->fewest = spread->most = drawn;
+        return;
+    }
+    spread->fewest = (TerrainCracked){ fewer(spread->fewest.runs, drawn.runs), fewer(spread->fewest.chunks, drawn.chunks),
+                                       fewer(spread->fewest.cracks, drawn.cracks) };
+    spread->most = (TerrainCracked){ greater(spread->most.runs, drawn.runs), greater(spread->most.chunks, drawn.chunks),
+                                     greater(spread->most.cracks, drawn.cracks) };
+}
+
+void terrain_cracked_report(const TerrainCrackedSpread *spread)
+{
+    if (spread->frames == 0) {
+        return;
+    }
+    printf("cracks: %" PRIu32 " to %" PRIu32 " runs, %" PRIu32 " to %" PRIu32 " chunks, %" PRIu32 " to %" PRIu32
+           " cracks drawn over %" PRIu64 " frames\n",
+           spread->fewest.runs, spread->most.runs, spread->fewest.chunks, spread->most.chunks, spread->fewest.cracks,
+           spread->most.cracks, spread->frames);
+    fflush(stdout);
 }
 
 bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, float aspect)
@@ -871,39 +1185,58 @@ bool terrain_culled_for(const TerrainRenderer *renderer, const Camera *camera, f
     return camera_same(&renderer->culled_for, camera) && renderer->culled_aspect == aspect;
 }
 
-void terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect, const SkyUniforms *sky,
-                  const CarriedLights *carried, const CarriedUniforms *seen, const BeamLights *beams,
-                  const BeamUniforms *beamed)
+TerrainCracked terrain_draw(const TerrainRenderer *renderer, const Camera *camera, float aspect,
+                            const SkyUniforms *sky, const CarriedLights *carried, const CarriedUniforms *seen,
+                            const BeamLights *beams, const BeamUniforms *beamed)
 {
+    /* The grids' cracks whatever is listed: a ladder's is drawn with no cracked run. */
+    TerrainCracked drawn = { .cracks = renderer->cracks.cracks };
     TerrainPlacement placement = {
         .eye_chunk = { camera->eye.chunk[0], camera->eye.chunk[1], camera->eye.chunk[2] },
         .eye_offset = { camera->eye.offset[0], camera->eye.offset[1], camera->eye.offset[2] },
     };
     camera_view_projection(camera, aspect, placement.view_proj);
-    /* The ladders after the rest, so that their cut fragments are shaded only where nothing nearer
-       hides them. */
+    /* The chunks with cracks first: a cracked wall is mostly near, and hides what lies behind it
+       before that is shaded. The ladders after the rest, so that their cut fragments are shaded only
+       where nothing nearer hides them. */
     const struct {
         sg_pipeline pipeline;
         sg_view drawn;
         uint32_t runs;
+        bool cracks;
     } passes[] = {
-        { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count },
-        { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count },
+        { renderer->cracked_pipeline, renderer->cracked_drawn_view, renderer->cull.cracked_count, true },
+        { renderer->pipeline, renderer->drawn_view, renderer->cull.drawn_count, false },
+        { renderer->ladder_pipeline, renderer->ladder_drawn_view, renderer->cull.ladder_count, true },
     };
     for (size_t pass = 0; pass < sizeof passes / sizeof *passes; pass++) {
         if (passes[pass].runs == 0) {
             continue;
         }
         sg_apply_pipeline(passes[pass].pipeline);
-        sg_apply_bindings(&(sg_bindings){
+        sg_bindings bindings = {
             .views = { renderer->quads_view, renderer->headers_view, passes[pass].drawn, carried->grids_view,
                        beams->boxes_view },
-        });
+        };
+        if (passes[pass].cracks) {
+            bindings.views[CRACKS_VIEW] = renderer->crack_grids_view;
+            bindings.views[CRACK_FACES_VIEW] = renderer->crack_faces_view;
+            bindings.samplers[0] = renderer->crack_sampler;
+        }
+        sg_apply_bindings(&bindings);
         sg_apply_uniforms(0, &SG_RANGE(placement));
         sg_apply_uniforms(1, &SG_RANGE(renderer->light));
         sg_apply_uniforms(2, &(sg_range){ sky, sizeof *sky });
         sg_apply_uniforms(3, &(sg_range){ seen, sizeof *seen });
         sg_apply_uniforms(4, &(sg_range){ beamed, sizeof *beamed });
+        if (passes[pass].cracks) {
+            sg_apply_uniforms(CRACKS_UNIFORMS, &SG_RANGE(renderer->crack_look));
+        }
         sg_draw(0, QUAD_VERTICES, (int)(passes[pass].runs * MORK_RUN_QUADS));
     }
+    if (renderer->cull.cracked_count > 0) {
+        drawn.runs = renderer->cull.cracked_count;
+        drawn.chunks = renderer->cull.cracked_listed;
+    }
+    return drawn;
 }

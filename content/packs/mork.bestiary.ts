@@ -53,13 +53,23 @@ export default {
       // A hunter that has not got 0.15 m on from where it was for half a second is getting nowhere: a slide along a
       // wall at that pace is still a way on. It goes on for a minute to where it last saw or heard a player: a
       // value to tune in play.
-      hunt: { give_up_s: 60.0, stuck_m: 0.15, stuck_s: 0.5 },
+      hunt: { give_up_s: 60.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 },
+      // A hit a second that is over every block's threshold, so that no wall of the base game holds for good, and
+      // low enough that stone takes a lone zombie many times what a lamp does. The wind-up is how far into its clip the
+      // model's attack hits, so that a swing is seen from its first key and lands as it looks to.
+      bash: { strength: 10, interval_s: 1.0, windup_s: 0.45 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
       // the others it reads, at most 24, so a pack in one spot costs 24 reads a zombie: some 23 stand about one in
       // the cells read at half a metre apart, and a crowd read short of that piles up. A push of strength 4 is what
       // holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on one
       // another.
-      spacing: { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 24 },
+      spacing: {
+        separation_m: 0.5,
+        separation_weight: 4.0,
+        separation_candidates: 24,
+        door_reach_m: 1.0,
+        door_again_m: 2.0,
+      },
       // It takes a noise within the noise's own radius: a scale of one leaves the players' radii the whole of it.
       hearing: { range_scale: 1.0 },
       // Speed and pauses tell wandering from the 3.0 m/s chase (owner, 2026-12-13, speed-tells):

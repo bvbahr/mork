@@ -18,7 +18,7 @@ use mork_core::actors::rig::Extent;
 use mork_core::actors::rigs::{Figure, MAX_BONES, Rigs};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::{DollContent, KindModel, PitchSharesContent, SharedContent};
-use mork_core::protocol::LONGEST_BUILD_CLIP_SECONDS;
+use mork_core::protocol::LONGEST_DEED_CLIP_SECONDS;
 use mork_test_support::Scratch;
 use serde_json::{Value, json};
 
@@ -436,7 +436,7 @@ fn the_action_layer_is_below_the_root_aims_within_itself_and_fades_within_its_cl
     // The base doll's clips play whole at every tick rate a server runs, and so does one as long as the age is told
     // for; one a millisecond longer is refused.
     let spans = load_with(&files, &base, |doll| [doll.clips.breaking.span, doll.clips.placing.span]).expect("loads");
-    assert!(spans.iter().all(|&span| span <= LONGEST_BUILD_CLIP_SECONDS), "{spans:?}");
+    assert!(spans.iter().all(|&span| span <= LONGEST_DEED_CLIP_SECONDS), "{spans:?}");
     let lasting = |seconds: f64| {
         let (scratch, mut files) = (Scratch::new("doll-action-span"), files.clone());
         let (_, melee) = files.motions.iter_mut().find(|(id, _)| id == "doll_melee").expect("melee");
@@ -448,9 +448,9 @@ fn the_action_layer_is_below_the_root_aims_within_itself_and_fades_within_its_cl
         let melee = melee.clone();
         (load_with(&files, &base, |doll| doll.clips.breaking.span), melee, scratch)
     };
-    let (longest, _, _scratch) = lasting(LONGEST_BUILD_CLIP_SECONDS);
-    assert_eq!(longest.expect("as long as the age is told for"), LONGEST_BUILD_CLIP_SECONDS);
-    let (longer, melee, _scratch) = lasting(LONGEST_BUILD_CLIP_SECONDS + 0.001);
+    let (longest, _, _scratch) = lasting(LONGEST_DEED_CLIP_SECONDS);
+    assert_eq!(longest.expect("as long as the age is told for"), LONGEST_DEED_CLIP_SECONDS);
+    let (longer, melee, _scratch) = lasting(LONGEST_DEED_CLIP_SECONDS + 0.001);
     assert_names(
         &longer.expect_err("refused"),
         &melee,

@@ -71,16 +71,17 @@ impl Run {
     }
 }
 
-/// Every named run, in the order `bundle-run.sh --list` prints them. The 22 frame check and
-/// evidence runs and 21 of the frame measurements (`How::Frames`) run directly through
+/// Every named run, in the order `bundle-run.sh --list` prints them. The 24 frame check and
+/// evidence runs and 24 of the frame measurements (`How::Frames`) run directly through
 /// `harness run <name>` (`run/frame_run.rs`), as do the visit runs (`How::Visits`,
 /// `run/visit_run.rs`); the rest are `How::Script`: glue over the parts that run, which
 /// `the_script_runs_are_a_closed_list_that_draws_exactly_when_a_part_draws` holds to a closed list.
 ///
 /// `doll-grounded`, `pitch`, `walkers`, `action` and `first-person` are evidence of the doll (its
 /// size against the world, its pitch, its gait as others see it, its strike, itself seen from its
-/// eyes); `sky-day` and `sky-night` of the sky at noon and at midnight, `sky-day-enclosed` and
-/// `sky-night-enclosed` of an unlit tunnel then; `glow` and `glow-unlit` of a player by night with
+/// eyes); `cracks-look` and `cracks-look-night` of the cracks of damaged blocks; `sky-day` and
+/// `sky-night` of the sky at noon and at midnight, `sky-day-enclosed` and `sky-night-enclosed` of
+/// an unlit tunnel then; `glow` and `glow-unlit` of a player by night with
 /// the glowstick and without, `glow-cave` and `glow-cave-unlit` the same in a hollow under rock,
 /// `glow-cave-day` `glow-cave` by day in fog, `glow-hand` of a player that took a dimmer glowstick
 /// into its hand, `glow-beam` one that took the flashlight (`glow-beam-own` the windowed client's
@@ -106,6 +107,9 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("frame-beams-coarse", &frame_run::FRAME_BEAMS_COARSE),
     Run::measured_frames("frame-beam-near", &frame_run::FRAME_BEAM_NEAR),
     Run::measured_frames("frame-beam-glow-near", &frame_run::FRAME_BEAM_GLOW_NEAR),
+    Run::measured_frames("frame-wall", &frame_run::FRAME_WALL),
+    Run::measured_frames("frame-cracks-wall", &frame_run::FRAME_CRACKS_WALL),
+    Run::measured_frames("frame-cracks-scattered", &frame_run::FRAME_CRACKS_SCATTERED),
     Run::measured_frames("crowd", &frame_run::CROWD),
     Run::measured_frames("crowd-d128", &frame_run::CROWD_D128),
     Run::measured_frames("crowd-d128-night", &frame_run::CROWD_D128_NIGHT),
@@ -114,6 +118,7 @@ pub const TABLE: &[Run] = &[
     Run::measured_frames("crowd-d256-near", &frame_run::CROWD_D256_NEAR),
     Run::measured_frames("crowd-d256-night-near", &frame_run::CROWD_D256_NIGHT_NEAR),
     Run::measured_frames("crowd-d256-night-near-lit", &frame_run::CROWD_D256_NIGHT_NEAR_LIT),
+    Run::measured_frames("crowd-d256-night-near-lit-rough", &frame_run::CROWD_D256_NIGHT_NEAR_LIT_ROUGH),
     Run::measured_frames("crowd-d128-told", &frame_run::CROWD_D128_TOLD),
     // Drawn evidence and checks.
     Run::frames("doll-grounded", &frame_run::DOLL_GROUNDED),
@@ -135,6 +140,8 @@ pub const TABLE: &[Run] = &[
     Run::frames("glow-beam-own", &frame_run::GLOW_BEAM_OWN),
     Run::frames("glow-beam-coarse", &frame_run::GLOW_BEAM_COARSE),
     Run::frames("glow-beam-own-coarse", &frame_run::GLOW_BEAM_OWN_COARSE),
+    Run::frames("cracks-look", &frame_run::CRACKS_LOOK),
+    Run::frames("cracks-look-night", &frame_run::CRACKS_LOOK_NIGHT),
     Run::frames("coarse-look-48", &frame_run::COARSE_LOOK_48),
     Run::frames("coarse-look-32", &frame_run::COARSE_LOOK_32),
     Run::frames("darkened-terrain", &frame_run::DARKENED_TERRAIN),

@@ -25,6 +25,7 @@ use mork_core::content::{
     MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, SharedContent, between, within,
 };
 use mork_core::content::{ExtentContent, MorkExtent, MorkViewOffers};
+use mork_core::crack_grids::MorkCrackGrids;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
 use mork_core::movement::{
@@ -37,7 +38,7 @@ use mork_core::net::trust::{
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
 use mork_core::predict::{Crowd, Other, ReplicaTerrain, Sent, Stamp};
-use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, Part};
+use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, CrackWord, Part};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 #[cfg(feature = "test-inputs")]
 use mork_core::replica::DrawnChecks;
@@ -63,12 +64,13 @@ use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::beams::MorkBeams;
+use crate::cracks::MorkCrack;
 use crate::lights::MorkLightSlots;
 use crate::own::{Frame, Own};
 use crate::plan::{self, MorkSessionLimits, MorkSessionPlan, MorkViewBound, MorkViewChoices, Unplanned, Verdicts};
 use crate::profile::{self, MorkProfileCause, Profiles, ViewDistanceAndFog};
 use crate::remotes::Easing;
-use crate::settings::MorkText;
+use crate::settings::{MORK_CRACK_STAGES, MorkText};
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
 use crate::told::{Told, ToldActor};
@@ -1810,10 +1812,12 @@ impl CoreApi {
 
     /// Which published beams' walks to each of `bounds` are clear (`Replica::beams_clear`); none while no
     /// session's world is held.
-    pub fn beams_clear(&self, camera: &MorkPosition, bounds: &[MorkBounds], masks: &mut [u32]) {
-        match self.replica.as_ref().filter(|replica| !replica.is_ending()) {
-            Some(replica) => replica.beams_clear(camera, bounds, masks),
-            None => masks.fill(0),
+    pub fn beams_clear(&self, camera: &MorkPosition, standing: &[MorkBounds], masks: &mut [u32], above: &mut [f32]) {
+        if let Some(replica) = self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            replica.beams_clear(camera, standing, masks, above);
+        } else {
+            masks.fill(0);
+            above.fill(0.0);
         }
     }
 
@@ -1829,6 +1833,40 @@ impl CoreApi {
             Some(false) => MorkResult::BadArgument,
             None => MorkResult::BadState,
         }
+    }
+
+    /// Fills `grids` with the cracks to draw.
+    pub fn crack_grids(&self, grids: &mut MorkCrackGrids) -> MorkResult {
+        match self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            Some(replica) => {
+                grids.fill_from(replica, self.walking.builds());
+                MorkResult::Ok
+            }
+            None => MorkResult::BadState,
+        }
+    }
+
+    /// Takes `cracks` into the client's table as if the server had told them now, each of the chunk
+    /// as held, and none of a chunk not held: how a measurement or a shot has its cracks, the wire
+    /// not being what it looks at. They go unheard of as any other does. A stage outside 1 to
+    /// `MORK_CRACK_STAGES` in any of them is `MorkResult::BadArgument`, and none is taken.
+    pub fn show_cracks(&mut self, cracks: &[MorkCrack]) -> MorkResult {
+        if cracks.iter().any(|crack| !(1..=MORK_CRACK_STAGES).contains(&usize::from(crack.stage))) {
+            return MorkResult::BadArgument;
+        }
+        let [x, y, z] = self.view.player.position.voxel();
+        let (tick, from) = (self.view.last_server_tick, VoxelPos::new(x, y, z));
+        let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
+            return MorkResult::BadState;
+        };
+        for crack in cracks {
+            let [x, y, z] = crack.voxel;
+            let at = VoxelPos::new(x, y, z);
+            if let Some(version) = replica.chunk(at.chunk()).map(|held| held.state.version) {
+                replica.on_crack(tick, CrackWord { at, stage: crack.stage, version }, from);
+            }
+        }
+        MorkResult::Ok
     }
 
     /// The client has copied the pages the last `terrain` named.
@@ -2252,6 +2290,9 @@ impl CoreApi {
         self.walk_report.observe(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
+        if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+            replica.expire_cracks(self.view.last_server_tick);
+        }
         self.clock.hear(self.view.last_server_tick);
         self.view.clock_tick = self.clock.tick();
         self.view.sky = self.sky();
@@ -2482,6 +2523,10 @@ impl CoreApi {
         match &mut self.replica {
             Some(replica) => match event {
                 Event::Edits(record) => replica.on_edits(record, |edit| self.walking.hear(edit)),
+                Event::Crack { tick, word } => {
+                    let [x, y, z] = self.view.player.position.voxel();
+                    replica.on_crack(tick, word, VoxelPos::new(x, y, z));
+                }
                 event => replica.on_event(event),
             },
             None => {
@@ -3142,7 +3187,7 @@ mod tests {
                 state: ActorState { position, grounded: true, ..ActorState::default() },
                 wielded: 0,
                 chasing: false,
-                last_build: None,
+                last_deed: None,
             };
             // A header that tells no exact base of its own tells the actor's.
             let exact = if header.exact == ExactBody::default() { ExactBody::of(&wire.state) } else { header.exact };
