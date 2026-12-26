@@ -1949,8 +1949,8 @@ fn distant_player_plant_strike_is_out_of_reach_without_queuing_map_square() {
     while squares.take_requested().is_some() {}
     assert!(!squares.has_queued(), "no pending squares before distant strike");
 
-    let distant_col = ColumnPos::new(125, 0); // 125 * 8 m = 1 km away
-    assert!(distant_col.in_chunk_world(), "1 km column is a valid in-world column");
+    let distant_col = ColumnPos::new(300, 0); // 300 * 8 m = 2.4 km away (outside square (0, 0), 2048 voxels wide)
+    assert!(distant_col.in_chunk_world(), "2.4 km column is a valid in-world column");
     assert_ne!(
         MapSquares::square_of(distant_col.key()),
         MapSquares::square_of(ChunkPos::new(0, 0, 0)),
