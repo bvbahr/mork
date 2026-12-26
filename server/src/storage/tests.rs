@@ -117,12 +117,12 @@ fn marks_survive_a_save_and_an_older_format_is_refused() {
         assert_eq!(store.voxel(at), marked);
     }
     drop(file);
-    // Format 3 (before herds): older worlds are refused rather than silently migrated.
+    // Format 4 (before last_served): older worlds are refused rather than silently migrated.
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    bytes[8..12].copy_from_slice(&3_u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&4_u32.to_le_bytes());
     put_resigned(folder, bytes);
     let message = refusal(folder, ROOM);
-    assert!(message.contains("save format") && message.contains("saved 3, expected 4"), "{message}");
+    assert!(message.contains("save format") && message.contains("saved 4, expected 5"), "{message}");
 }
 
 #[test]
@@ -131,8 +131,8 @@ fn a_save_with_no_such_mode_is_refused() {
     let folder = dir.path();
     save_marked(folder, [RampMode::On(15), RampMode::Off]);
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    // The first chunk's words follow the header of 81 bytes and the chunk's position and version.
-    let at = 81 + 16 + 2 * PLACES[0].index();
+    // The first chunk's words follow the header of 85 bytes and the chunk's position and version.
+    let at = 85 + 16 + 2 * PLACES[0].index();
     let word = Voxel::new(test_block("stone"), RampMode::On(15)).expect("it fits").bits();
     assert_eq!(bytes[at..at + 2], word.to_le_bytes(), "the marked voxel");
     // The mode after the last there is.
@@ -405,6 +405,7 @@ fn the_complete_image_is_pinned_to_its_format() {
         herd: Some(herd_id),
     });
     image.herds.next_id = NonZeroU32::new(11).expect("non-zero");
+    image.herds.last_served = Some(herd_id);
     image.herds.rows.push(Herd {
         place: HerdPos { x: 1_234_567, z: -2_345_678 },
         home: HerdPos { x: 3_456_789, z: -4_567_890 },
@@ -423,7 +424,7 @@ fn the_complete_image_is_pinned_to_its_format() {
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
-    assert_eq!((format, body.len(), hash), (4, 8824, 0x26cb_ec07_f983_1232));
+    assert_eq!((format, body.len(), hash), (5, 8828, 0xc8c1_a65e_2fa5_2a86));
     assert_eq!(trailer, hash.to_le_bytes());
 }
 
@@ -685,7 +686,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     }
 
     // Truncations inside header, chunk section, character section, mob section and trailer.
-    let header_len = stopped_flag_at + 9 + 24; // flag + stamp + 4 section counts + next_herd_id + tick_hz
+    let header_len = stopped_flag_at + 9 + 28; // flag + stamp + 4 section counts + next_herd_id + last_served + tick_hz
     let chunk_bytes = 16 + size_of::<mork_core::world::chunk::Blocks>();
     let char_bytes = 32 + 24 + 2 + 8 + 168 * 2 + slots + 1;
     let mob_bytes = 1 + 24 + 12 + 1 + 2 + 2 + 4 + 4;
@@ -863,6 +864,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
         kind: steerer,
     };
     file.image.herds.next_id = NonZeroU32::new(42).expect("non-zero");
+    file.image.herds.last_served = Some(id1);
     file.image.herds.rows.push(herd1);
     file.image.herds.rows.push(herd2);
     let pos = |x: i32| ActorState { position: MorkPosition::of_voxel_centre([x, 100, 8]), ..ActorState::default() };
@@ -879,6 +881,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
     // Fresh start into Sim: restore every line, next_id, and each mob's herd, then re-capture and re-open.
     let (mut file, store) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 1");
     assert_eq!(file.image.herds.next_id.get(), 42);
+    assert_eq!(file.image.herds.last_served, Some(id1));
     assert_eq!(file.image.herds.rows, [herd1, herd2]);
     assert_eq!(file.image.mobs.iter().map(|m| m.herd).collect::<Vec<_>>(), [Some(id1), Some(id2), None]);
     let mut block = Block::from_world(&options, shared.payload(), &[], &[], store, Some(&file.image)).expect("restore");
@@ -893,6 +896,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
 
     let (file2, _) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 2");
     assert_eq!(file2.image.herds.next_id.get(), 42);
+    assert_eq!(file2.image.herds.last_served, Some(id1));
     assert_eq!(file2.image.herds.rows, [herd1, herd2]);
     assert_eq!(file2.image.mobs.iter().map(|m| m.herd).collect::<Vec<_>>(), [Some(id1), Some(id2), None]);
 }
@@ -1055,10 +1059,25 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
         resign(&mut bytes);
         refuse(&bytes, room, "invalid next herd id: 0");
     }
-    // Broken: saved tick_hz == 0 or > MAX_TICK_HZ in header (offset 77..81).
+    // Broken: last_served >= next_herd_id in header (offset 77..81).
+    for bad_last in [10_u32, 11_u32] {
+        let mut img = valid_image();
+        img.herds.last_served = Some(HerdId::new(NonZeroU32::new(bad_last).expect("non-zero")));
+        refuse(&encode(&img), room, "last served herd id");
+    }
+    // Valid boundary: last_served may refer to a removed herd id strictly below next_id.
+    {
+        let mut img = valid_image();
+        let removed = HerdId::new(NonZeroU32::new(5).expect("non-zero"));
+        img.herds.last_served = Some(removed);
+        fs::write(&path, encode(&img)).expect("write");
+        let (reopened, _) = WorldFile::open(folder, shared, room, existing).expect("removed last_served loads");
+        assert_eq!(reopened.image.herds.last_served, Some(removed));
+    }
+    // Broken: saved tick_hz == 0 or > MAX_TICK_HZ in header (offset 81..85).
     for bad_hz in [0_u32, mork_core::content::MAX_TICK_HZ + 1] {
         let mut bytes = baseline.clone();
-        bytes[77..81].copy_from_slice(&bad_hz.to_le_bytes());
+        bytes[81..85].copy_from_slice(&bad_hz.to_le_bytes());
         resign(&mut bytes);
         refuse(&bytes, room, &format!("invalid saved tick_hz {bad_hz}"));
     }

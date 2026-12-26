@@ -760,6 +760,7 @@ impl Sim {
         } else {
             file.image.herds.rows.clear();
             file.image.herds.next_id = std::num::NonZeroU32::MIN;
+            file.image.herds.last_served = None;
         }
         captured
     }

@@ -466,6 +466,47 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     block2.sim.step_herds(&block2.shared);
     let after = block2.sim.herds.as_ref().expect("herds").rows[0].search;
     assert!(after.turn > before.turn, "saved cursor past shrunk radius wraps and turns the spiral");
+
+    // Round-robin turn order (`last_served`) survives a save and fresh start: with two active
+    // herds and one free mob slot, herd 1 takes the slot before the save and herd 2 takes the
+    // next slot freed after reopening.
+    let turn_opts = build_options(shared, |content| {
+        content.capacity.players = 1;
+        content.capacity.actors = 3; // 1 player + 2 mob slots
+    });
+    let hold = u64::from(turn_opts.content.expiry_ticks());
+    let turn_seeds = [place_seed(hunter, 4, 120, 0), place_seed(hunter, 4, 120, 20)];
+    let dir_turn = Scratch::new("herds-save-turn");
+    let (mut turn_file, mut turn_block) = open_saved(dir_turn.path(), shared, &turn_opts, &turn_seeds);
+    let turn_player = spawn_player_at(&mut turn_block, flat_pos(0.0, 0.0));
+    turn_block.sim.spawn_mob(&turn_block.shared, hunter, 40, 0, 0.0).expect("filler mob");
+    assert_eq!(turn_block.sim.step_herds(&turn_block.shared).placed, 1, "herd 1 takes the sole free slot");
+    let id1 = turn_block.sim.herds.as_ref().expect("herds").rows[0].id;
+    let id2 = turn_block.sim.herds.as_ref().expect("herds").rows[1].id;
+    assert_eq!(turn_block.sim.mobs.live_in_herd(id1), 1);
+    assert_eq!(turn_block.sim.mobs.live_in_herd(id2), 0);
+
+    turn_block.sim.actors.despawn(turn_player);
+    turn_block.sim.capture(&mut turn_file, 1, Cut::default());
+    turn_file.publish().expect("publish turn order");
+    drop((turn_file, turn_block));
+
+    let (_turn_file2, mut turn_block2) = open_saved(dir_turn.path(), shared, &turn_opts, &[]);
+    spawn_player_at(&mut turn_block2, flat_pos(0.0, 0.0));
+    let filler = turn_block2
+        .sim
+        .actors
+        .iter()
+        .find_map(|(h, _)| {
+            (turn_block2.sim.mobs.is_mob(h.id) && turn_block2.sim.mobs.herd_of(h.id).is_none()).then_some(h)
+        })
+        .expect("restored unherded filler mob");
+    turn_block2.sim.actors.begin_tick(1);
+    turn_block2.sim.despawn_mob(filler).expect("despawn filler");
+    turn_block2.sim.actors.begin_tick(hold + 2);
+    assert_eq!(turn_block2.sim.step_herds(&turn_block2.shared).placed, 1, "one free slot after reopen");
+    assert_eq!(turn_block2.sim.mobs.live_in_herd(id1), 1, "herd 1 must not take a second consecutive turn");
+    assert_eq!(turn_block2.sim.mobs.live_in_herd(id2), 1, "herd 2 must take the next free slot after restart");
 }
 
 #[test]

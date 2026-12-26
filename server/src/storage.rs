@@ -89,16 +89,17 @@ pub(crate) struct SavedMob {
     pub(crate) herd: Option<HerdId>,
 }
 
-/// The herd table as kept in the reusable checkpoint image: preallocated rows and the next
-/// never-reused herd id.
+/// The herd table as kept in the reusable checkpoint image: preallocated rows, the next
+/// never-reused herd id, and the last herd served by the unfolding round-robin.
 pub(crate) struct SavedHerds {
     pub(crate) rows: Vec<Herd>,
     pub(crate) next_id: NonZeroU32,
+    pub(crate) last_served: Option<HerdId>,
 }
 
 impl SavedHerds {
     pub(crate) fn new(max_herds: usize) -> Self {
-        Self { rows: Vec::with_capacity(max_herds), next_id: NonZeroU32::MIN }
+        Self { rows: Vec::with_capacity(max_herds), next_id: NonZeroU32::MIN, last_served: None }
     }
 }
 

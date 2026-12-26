@@ -475,19 +475,21 @@ impl Herds {
         }
     }
 
-    /// Copies the live table and `next_id` into `out` without allocating.
+    /// Copies the live table, `next_id`, and `last_served` into `out` without allocating.
     pub(crate) fn capture(&self, out: &mut SavedHerds) {
         out.rows.clear();
         out.rows.extend_from_slice(&self.rows);
         out.next_id = self.next_id;
+        out.last_served = self.last_served;
     }
 
-    /// Restores the table and `next_id` from a validated save image without allocating.
+    /// Restores the table, `next_id`, and `last_served` from a validated save image without allocating.
     pub(crate) fn restore(&mut self, saved: &SavedHerds) {
         assert!(saved.rows.len() <= self.rows.capacity(), "saved herds exceed table capacity");
         self.rows.clear();
         self.rows.extend_from_slice(&saved.rows);
         self.next_id = saved.next_id;
+        self.last_served = saved.last_served;
     }
 }
 
