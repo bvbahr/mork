@@ -9,9 +9,12 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Condvar, Mutex};
 
 use mork_core::thread_cpu;
+use mork_core::world::block::MorkBlockTable;
 use mork_core::world::chunk::{Blocks, air};
 use mork_core::world::codec;
 use mork_core::world::codec::chunk_hash;
+use mork_core::world::ground::{MapSquares, generate_map_chunk};
+use mork_core::world::map::Square;
 use mork_core::world::store::ChunkState;
 use mork_core::world::worldgen::{Generator, MorkWorldgen};
 
@@ -92,17 +95,26 @@ impl Jobs {
         self.lock().pop()
     }
 
+    /// Wakes one idle worker thread (e.g. after queueing a cold map square request).
+    pub(crate) fn wake_one(&self) {
+        drop(self.lock());
+        self.available.notify_one();
+    }
+
     /// Ends the wait of every thread that has nothing to build, once the server is stopping.
     pub(crate) fn wake_all(&self) {
         drop(self.lock());
         self.available.notify_all();
     }
 
-    fn next(&self, shared: &Shared) -> Option<Job> {
+    fn next(&self, shared: &Shared) -> Option<WorkItem> {
         let mut queue = self.lock();
         loop {
             if let Some(job) = queue.pop() {
-                return Some(job);
+                return Some(WorkItem::Job(job));
+            }
+            if let Some(sq) = shared.squares.as_ref().and_then(MapSquares::take_requested) {
+                return Some(WorkItem::Square(sq));
             }
             if shared.is_stopping() {
                 return None;
@@ -110,6 +122,11 @@ impl Jobs {
             queue = self.available.wait(queue).expect("a panic aborts the process, so no lock is ever poisoned");
         }
     }
+}
+
+enum WorkItem {
+    Job(Job),
+    Square(Square),
 }
 
 /// What a generation thread works with, made with the block: its generator, and the chunk it
@@ -138,23 +155,37 @@ impl Workshop {
 #[allow(clippy::disallowed_methods, reason = "worker CPU time feeds stats only, never generation")]
 pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
     let (worldgen, seed) = (&shared.options.worldgen, shared.options.content.world.terrain_seed);
-    while let Some(job) = shared.jobs.next(shared) {
+    let squares = shared.squares.as_ref();
+    while let Some(item) = shared.jobs.next(shared) {
         let started = thread_cpu::used();
-        match job {
-            Job::Answer { lane, answer } => {
+        match item {
+            WorkItem::Square(sq) => {
+                if let Some(squares) = squares {
+                    squares.build_square(sq);
+                    shared.stats.record_work(thread_cpu::since(started));
+                }
+            }
+            WorkItem::Job(Job::Answer { lane, answer }) => {
                 let lane = &shared.lanes[lane as usize];
                 let slot = &lane.answers[answer as usize];
                 // One the client let go of while it waited is passed on unbuilt.
                 if !slot.is_dropped() {
-                    build(&mut workshop, worldgen, seed, &mut slot.answer(), lane);
+                    build(&mut workshop, worldgen, seed, &shared.options.blocks, squares, &mut slot.answer(), lane);
                     shared.stats.record_work(thread_cpu::since(started));
                 }
                 // On to the wire at once; the sim learns what it needs when the slot comes back to it.
                 slot.pass_to(Phase::Deliver);
                 lane.wake.notify_one();
             }
-            Job::Load { slot } => {
-                shared.loads.build(slot as usize, &mut workshop.generator, worldgen, seed, &shared.options.blocks);
+            WorkItem::Job(Job::Load { slot }) => {
+                shared.loads.build_with_squares(
+                    slot as usize,
+                    &mut workshop.generator,
+                    worldgen,
+                    seed,
+                    &shared.options.blocks,
+                    squares,
+                );
                 shared.stats.record_work(thread_cpu::since(started));
             }
         }
@@ -162,10 +193,37 @@ pub(crate) fn work(shared: &Arc<Shared>, mut workshop: Workshop) {
 }
 
 /// Makes the answer's state, and the encoding of the blocks it carries, as its kind says.
-fn build(workshop: &mut Workshop, worldgen: &MorkWorldgen, seed: u64, answer: &mut Answer, lane: &Lane) {
+fn build(
+    workshop: &mut Workshop,
+    worldgen: &MorkWorldgen,
+    seed: u64,
+    table: &MorkBlockTable,
+    squares: Option<&MapSquares>,
+    answer: &mut Answer,
+    lane: &Lane,
+) {
     match answer.kind {
         AnswerKind::Generate { full } => {
-            workshop.generator.generate_chunk(worldgen, seed, answer.pos, &mut workshop.blocks);
+            if worldgen.is_faceted() {
+                let squares = squares.expect("faceted world carries MapSquares");
+                let sq = MapSquares::square_of(answer.pos);
+                squares.build_square(sq);
+                squares
+                    .with_square(sq, |built| {
+                        let _ = generate_map_chunk(
+                            worldgen,
+                            table,
+                            squares.map(),
+                            built,
+                            squares.seed(),
+                            answer.pos,
+                            &mut workshop.blocks,
+                        );
+                    })
+                    .expect("square was just built");
+            } else {
+                workshop.generator.generate_chunk(worldgen, seed, answer.pos, &mut workshop.blocks);
+            }
             answer.state = ChunkState { version: 0, hash: chunk_hash(workshop.blocks.iter().copied()) };
             if full {
                 let mut chunk = lane.chunk(answer.chunk.expect("an answer that carries blocks has a buffer"));

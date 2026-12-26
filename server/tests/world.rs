@@ -2803,6 +2803,9 @@ mod scenario {
 #[path = "world/predicted_walk.rs"]
 mod predicted_walk;
 
+#[path = "world/map_squares.rs"]
+mod map_squares;
+
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case
 /// for replication and what grows with the count. The terrain stops some walkers short of their
@@ -4250,6 +4253,1322 @@ mod frame_boundary {
             thread_cpu::CLOCK,
             percentile(&each, 0.5).as_nanos(),
             percentile(&each, 0.99).as_nanos()
+        );
+    }
+}
+
+/// What a sweep of a body's box on faceted ground costs (`mork_core::movement::facets`): a pass is a turn of each of as
+/// many bodies as a horde has hunters, and a turn gathers the body's cells and makes the sweeps of a walk that asks for
+/// a jump and then a step. On both patches of ground, untouched and with marks strewn on them, pass by pass in turn so
+/// that a host's drift falls on all, and then the same bodies with one walk a turn. Each pass is timed on the thread's
+/// CPU. One run a process, by name through `scripts/world.sh`: `--ignored --exact facet_sweep::bench`.
+mod facet_sweep {
+    use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store};
+    use mork_core::movement::facets::{Aabb, Axis, BodyBox, CELL, Cells, Face, Gathered, Limit, METRE, Sweep, VOXEL};
+    use mork_core::thread_cpu;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const BODIES: usize = 256;
+    /// Places of each body, a tenth of a metre apart along its heading: a pass takes the next.
+    const PLACES: usize = 60;
+    const PASSES: usize = 10_000;
+    const SEED: u64 = 0x5eed_0fba_11ad;
+    /// The squared tangent of 50 degrees in 65536ths.
+    const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
+    const CHUNK: i32 = 16 * VOXEL;
+
+    const TENTH: i32 = METRE / 10;
+    const SIXTEENTH: i32 = METRE / 16;
+
+    /// The sweeps of one walk, in order: the axis, the way, and whether the box then stays where it got to. A level way
+    /// takes the sign of the body's heading. A turn walks twice from its place: for the jump and for the step. The list
+    /// is read from the code of a trial's walk, not counted in a run.
+    const WALK: [(Axis, i32, bool); 13] = [
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Z, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Z, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Y, -1, false),
+    ];
+    #[allow(clippy::cast_possible_truncation)] // a handful
+    const SWEEPS: u32 = 2 * WALK.len() as u32;
+
+    /// A body at one of its places, ready to take its turn.
+    #[derive(Clone, Copy)]
+    struct Turn {
+        chunk: ChunkPos,
+        /// From the chunk's low corner, as are the cells gathered.
+        body: Aabb,
+        bounds: Aabb,
+        /// The signs of a level sweep along x and along z.
+        heading: [i32; 2],
+    }
+
+    impl Turn {
+        /// The turn of a box whose feet are at `feet`, in units from the world's origin.
+        fn at(size: BodyBox, feet: [i32; 3], heading: [i32; 2]) -> Self {
+            let [x, y, z] = feet.map(|c| c.div_euclid(CHUNK));
+            let within = feet.map(|c| c.rem_euclid(CHUNK));
+            // The reach of a walking body: 3 cells by 5 by 3 about its feet's.
+            let cell = within.map(|c| c.div_euclid(CELL));
+            let bounds = Aabb {
+                low: [cell[0] - 1, cell[1] - 2, cell[2] - 1].map(|c| c * CELL),
+                high: [cell[0] + 2, cell[1] + 3, cell[2] + 2].map(|c| c * CELL),
+            };
+            Self { chunk: ChunkPos::new(x, y, z), body: size.at(within), bounds, heading }
+        }
+
+        fn gather(&self, ground: &Store, cells: &mut Cells) -> Gathered {
+            cells.gather(ground, self.chunk, &self.bounds).expect("45 cells")
+        }
+
+        /// The turn's sweeps over the gathered cells, each told to `each`.
+        fn sweeps(&self, cells: &Cells, mut each: impl FnMut(Sweep)) {
+            for _ in 0..2 {
+                self.walk(cells, &mut each);
+            }
+        }
+
+        /// One walk from the turn's place.
+        fn walk(&self, cells: &Cells, each: &mut impl FnMut(Sweep)) {
+            let mut body = self.body;
+            for (axis, by, stays) in WALK {
+                let by = match axis {
+                    Axis::X => by * self.heading[0],
+                    Axis::Y => by,
+                    Axis::Z => by * self.heading[1],
+                };
+                let sweep = cells.sweep(&body, axis, by);
+                if stays {
+                    body = body.moved(axis, sweep.moved);
+                }
+                each(sweep);
+            }
+        }
+    }
+
+    /// Where the ground is under `from`: the box let down from there until a sweep meets something.
+    fn let_down(ground: &Store, size: BodyBox, from: [i32; 3], cells: &mut Cells) -> [i32; 3] {
+        let mut feet = from;
+        loop {
+            let chunk = feet.map(|c| c.div_euclid(CHUNK));
+            let body = size.at(feet.map(|c| c.rem_euclid(CHUNK)));
+            let mut bounds = body;
+            bounds.low[1] -= 4 * METRE;
+            let at = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
+            assert_eq!(cells.gather(ground, at, &bounds), Ok(Gathered::Whole), "the patch is held");
+            assert!(!cells.overlaps(&body), "clear at {feet:?}");
+            let sweep = cells.sweep(&body, Axis::Y, -4 * METRE);
+            feet[1] += sweep.moved;
+            if sweep.met.is_some() {
+                assert_ne!(sweep.met, Some(Face::Unread), "the patch has a floor");
+                return feet;
+            }
+        }
+    }
+
+    /// One patch, and every body's turns on it, by body and then by place.
+    struct Ground {
+        name: String,
+        store: Store,
+        turns: Vec<Turn>,
+    }
+
+    impl Ground {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+        fn new(patch: &Patch, strewn: bool, size: BodyBox) -> Self {
+            let store = patch.store(strewn);
+            let mut cells = Cells::new(LIMIT);
+            let mut state = SEED;
+            let mut unit = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 40) as f32 / (1u64 << 24) as f32
+            };
+            let top = (patch.origin[1] + patch.height + 4) * VOXEL;
+            let mut turns = Vec::with_capacity(BODIES * PLACES);
+            for _ in 0..BODIES {
+                // Far enough in that the 6 m of places and the cells about them lie on the patch.
+                let [x, z] = [patch.origin[0], patch.origin[2]]
+                    .map(|c| (c + 20) * VOXEL + (unit() * 24.0 * VOXEL as f32) as i32);
+                let angle = unit() * std::f32::consts::TAU;
+                let step = [angle.cos(), angle.sin()].map(|c| (c * TENTH as f32).round() as i32);
+                let heading = step.map(|c| if c < 0 { -1 } else { 1 });
+                for place in 0..PLACES as i32 {
+                    let from = [x + place * step[0], top, z + place * step[1]];
+                    turns.push(Turn::at(size, let_down(&store, size, from, &mut cells), heading));
+                }
+            }
+            let name = format!("{}{}", patch.name, if strewn { " strewn" } else { "" });
+            Self { name, store, turns }
+        }
+
+        /// The turns of pass `n`.
+        fn pass(&self, n: usize) -> impl Iterator<Item = &Turn> {
+            self.turns.iter().skip(n % PLACES).step_by(PLACES)
+        }
+
+        /// How many of the sweeps of every place met something.
+        fn met(&self) -> u32 {
+            let mut cells = Cells::new(LIMIT);
+            let mut met = 0;
+            for turn in &self.turns {
+                assert_eq!(turn.gather(&self.store, &mut cells), Gathered::Whole, "the patch is held");
+                turn.sweeps(&cells, |sweep| {
+                    assert_ne!(sweep.met, Some(Face::Unread), "a walk stays in its reach");
+                    met += u32::from(sweep.met.is_some());
+                });
+            }
+            met
+        }
+    }
+
+    fn timed(work: impl FnOnce()) -> Duration {
+        let started = thread_cpu::used();
+        work();
+        thread_cpu::since(started).expect("the system tells the thread's CPU")
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+    fn bench() {
+        let kind = &support::shared().actors().kinds["mork.bestiary:zombie_1"];
+        let size = BodyBox::new(kind.habitus.radius, kind.habitus.height);
+        let grounds: Vec<Ground> = [ROUGH, CALM]
+            .iter()
+            .flat_map(|patch| [false, true].map(|strewn| Ground::new(patch, strewn, size)))
+            .collect();
+        let met: Vec<u32> = grounds.iter().map(Ground::met).collect();
+
+        let mut cells = Cells::new(LIMIT);
+        let mut passes = vec![Vec::with_capacity(PASSES); grounds.len()];
+        let mut gathers = vec![Vec::with_capacity(PASSES); grounds.len()];
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                passes[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        turn.sweeps(&cells, |sweep| {
+                            std::hint::black_box(sweep);
+                        });
+                    }
+                }));
+            }
+        }
+        // Apart, so that no pass of the gathering finds what its sweeps' pass just read.
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                gathers[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        std::hint::black_box(&cells);
+                    }
+                }));
+            }
+        }
+
+        // The same bodies with one walk a gathering, as a turn that answered its jump out of the step's walk would be.
+        let mut walks = vec![Vec::with_capacity(PASSES); grounds.len()];
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                walks[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        turn.walk(&cells, &mut |sweep| {
+                            std::hint::black_box(sweep);
+                        });
+                    }
+                }));
+            }
+        }
+
+        let sweeps = (BODIES * PLACES) as u32 * SWEEPS;
+        for (g, ground) in grounds.iter().enumerate() {
+            passes[g].sort_unstable();
+            gathers[g].sort_unstable();
+            walks[g].sort_unstable();
+            let a_turn = |sorted: &[Duration]| percentile(sorted, 0.99).as_nanos() as f64 / BODIES as f64;
+            println!(
+                "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of {SWEEPS} sweeps; a sweep p99 {:.3} \
+                 us, the gathering in it; the gathering alone p99 {:.3} us a turn; {} of {sweeps} sweeps met something",
+                thread_cpu::CLOCK,
+                ground.name,
+                a_turn(&passes[g]) / f64::from(SWEEPS) / 1000.0,
+                a_turn(&gathers[g]) / 1000.0,
+                met[g],
+            );
+            println!(
+                "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of one walk of {} sweeps; a pass p99 \
+                 {:.3} ms, the gathering in it",
+                thread_cpu::CLOCK,
+                ground.name,
+                WALK.len(),
+                percentile(&walks[g], 0.99).as_nanos() as f64 / 1e6,
+            );
+        }
+    }
+}
+
+/// What a step on faceted ground costs beside today's step on cubes (`mork_core::movement::facets`), over the same
+/// bodies from the same starts, the two in turns: passes of a horde's hunters, each with the jump it asks for, replays
+/// of a player's prediction (bounded at `REPLAY_SWEEPS`), single steps of a player, and long replays run until those
+/// sweeps are made. The cubes are the same ground, a voxel filled where the faceted ground has its middle, under the
+/// same marks. Both patches, untouched and strewn, and two places that cost a body the most: a narrow gully under a
+/// roof and hunters pressed against a wall. `MORK_FACET_PASSES` shortens a run by hand. One run a process, by name
+/// through `scripts/world.sh`: `--ignored --exact facet_step::bench`.
+mod facet_step {
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::content::MorkHabitus;
+    use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store, chunk_of};
+    use mork_core::movement::facets::{
+        Aabb, Axis, BodyBox, CELL_VOXELS, Cells, Ground, Limit, METRE, Mark, Purpose, REPLAY_SWEEPS, Reach, Sweep,
+        VOXEL, Watch, overlaps, replay, step, step_jumping, walks_on_facets,
+    };
+    use mork_core::movement::{ActorState, Ladders, Solids, jump_clears_step, step_seconds};
+    use mork_core::predict::REPLAY_RING;
+    use mork_core::thread_cpu;
+    use mork_core::world::block::Facing;
+    use mork_core::world::table::PosTable;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const BODIES: usize = 256;
+    /// Ticks of each body that are kept: a pass takes the next.
+    const STATES: usize = 60;
+    /// Ticks before them, in which a body comes down and gets to what stops it.
+    const BEFORE: usize = 45;
+    const PASSES: usize = 10_000;
+    /// The gully takes one pass in this many, as one of its passes takes as long as a hundred others. It shares no
+    /// divisor with the counts of bodies and ticks, so that every sample still has its turn.
+    const NARROW_EVERY: usize = 19;
+    /// The first places that get long replays: the four patches and the gully.
+    const LONG_PLACES: usize = 5;
+    /// How many bodies per place are timed as long replays, and how many times each is run (fastest counts).
+    const LONG_REPLAYS: usize = 64;
+    const LONG_RUNS: usize = 5;
+    /// Enough steps for any body to spend all `REPLAY_SWEEPS` sweeps.
+    const LONG_STEPS: usize = 4_000;
+    /// Any-frame budget for a bounded long replay, in ns (3 ms).
+    const LONG_LIMIT: i128 = 3_000_000;
+    const REPLAY: usize = 12;
+    const HZ: u32 = 30;
+    const SEED: u64 = 0x5eed_0fba_11ad;
+    /// The squared tangent of 50 degrees in 65536ths.
+    const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
+    const CHUNK: i32 = 16 * VOXEL;
+    /// What the sweeps of a turn are counted by, in `Purpose`'s order.
+    const FOR: [&str; 7] = ["walking", "following", "climbing", "borne", "falling", "jump", "step up"];
+
+    /// The cubes of today's ground, a bit a voxel, found as a server finds its chunks.
+    struct Cubes {
+        index: PosTable<u32>,
+        chunks: Vec<[u64; 64]>,
+    }
+
+    impl Solids for Cubes {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            let [x, y, z] = voxel.map(|c| c.div_euclid(16));
+            let Some(at) = self.index.get(ChunkPos::new(x, y, z)) else { return true };
+            let [x, y, z] = voxel.map(|c| c.rem_euclid(16));
+            let n = x + 16 * (z + 16 * y);
+            #[allow(clippy::cast_sign_loss)] // within the chunk
+            let n = n as usize;
+            self.chunks[at as usize][n / 64] >> (n % 64) & 1 != 0
+        }
+    }
+
+    impl Ladders for Cubes {
+        fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+            None
+        }
+    }
+
+    /// The cubes of the ground `store` holds in the chunks from `from` to under `to`.
+    fn cubes(store: &Store, from: [i32; 3], to: [i32; 3]) -> Cubes {
+        let span: [i32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+        let count = usize::try_from(span.iter().product::<i32>()).expect("a few chunks");
+        let mut out = Cubes { index: PosTable::new(count), chunks: Vec::with_capacity(count) };
+        for cy in from[1]..to[1] {
+            for cz in from[2]..to[2] {
+                for cx in from[0]..to[0] {
+                    let at = ChunkPos::new(cx, cy, cz);
+                    let chunk = store.chunk(at).unwrap_or_else(|| panic!("{at:?} is held"));
+                    let mut bits = [0_u64; 64];
+                    for n in 0..4096_usize {
+                        let voxel = [n % 16, n / 256, n / 16 % 16];
+                        let solid = match chunk.mark(voxel) {
+                            Some(mark) => mark == Mark::Whole,
+                            None => chunk.filled(voxel),
+                        };
+                        bits[n / 64] |= u64::from(solid) << (n % 64);
+                    }
+                    out.index.insert(at, u32::try_from(out.chunks.len()).expect("a few")).expect("made for them");
+                    out.chunks.push(bits);
+                }
+            }
+        }
+        out
+    }
+
+    /// A ground of hand-made chunks from `from` to under `to`, its depth in voxels at a place in voxels.
+    fn made(from: [i32; 3], to: [i32; 3], depth: impl Fn([i32; 3]) -> i32) -> Store {
+        let span: [i32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+        let mut store = Store::new(usize::try_from(span.iter().product::<i32>()).expect("a few chunks"));
+        #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)] // 4
+        let cell = CELL_VOXELS as i32;
+        for y in from[1]..to[1] {
+            for z in from[2]..to[2] {
+                for x in from[0]..to[0] {
+                    let at = ChunkPos::new(x, y, z);
+                    let chunk = chunk_of(at, |node| {
+                        let deep = depth(node.map(|c| c * cell)).saturating_mul(256);
+                        i16::try_from(deep.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+                    });
+                    store.insert(at, chunk);
+                }
+            }
+        }
+        store
+    }
+
+    /// Where a body is put down, in metres, and which way it goes.
+    #[derive(Clone, Copy)]
+    struct Start {
+        from: [f32; 3],
+        yaw: u16,
+        /// It starts on the ground and holds its heading; else it is let fall, and turns now and then.
+        standing: bool,
+    }
+
+    /// One ground, both ways, and where its bodies start.
+    struct Place {
+        name: String,
+        store: Store,
+        cubes: Cubes,
+        starts: Vec<Start>,
+        /// The box of the gully's bodies, which is its own.
+        narrow: bool,
+    }
+
+    fn unit(state: &mut u64) -> f32 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        #[allow(clippy::cast_precision_loss)] // 24 bits
+        let drawn = (*state >> 40) as f32 / (1u64 << 24) as f32;
+        drawn
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // under a turn
+    fn yaw(turns: f32) -> u16 {
+        (turns.rem_euclid(1.0) * 65536.0) as u16
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small counts
+    fn patch_place(patch: &Patch, strewn: bool) -> Place {
+        let store = patch.store(strewn);
+        let low = patch.origin.map(|c| c.div_euclid(16));
+        let high = [low[0] + 4, low[1] + patch.height / 16 + 1, low[2] + 4];
+        let cubes = cubes(&store, [low[0], low[1] - 1, low[2]], high);
+        let mut drawn = SEED;
+        let [x, y, z] = patch.origin.map(|c| c as f32 * 0.5);
+        let starts = (0..BODIES)
+            .map(|_| Start {
+                from: [
+                    x + 10.0 + unit(&mut drawn) * 12.0,
+                    y + patch.height as f32 * 0.5,
+                    z + 10.0 + unit(&mut drawn) * 12.0,
+                ],
+                yaw: yaw(unit(&mut drawn)),
+                standing: false,
+            })
+            .collect();
+        let name = format!("{}{}", patch.name, if strewn { " strewn" } else { "" });
+        Place { name, store, cubes, starts, narrow: false }
+    }
+
+    /// `h = x + |z − 2|` m under a roof at `y = x + 4` m, walked up and down along `z = 2`.
+    fn gully() -> Place {
+        let (from, to) = ([-2, -3, -1], [4, 4, 2]);
+        let store = made(from, to, |[x, y, z]| (x + (z - 4).abs() - y).max(y - (x + 8)));
+        let cubes = cubes(&store, from, to);
+        let mut drawn = SEED;
+        let starts = (0..BODIES)
+            .map(|n| {
+                // In the first half of a voxel the box is clear of both grounds. Between the faceted floor, under
+                // its higher side, and the roof, over its lower one, it has a millimetre and a half to spare, and
+                // starts on the floor: let fall, it comes to rest against the roof and can climb no further.
+                #[allow(clippy::cast_precision_loss)] // under 16
+                let x = -2.0 + (n / 2 % 16) as f32 * 0.5 + unit(&mut drawn) * 0.25;
+                Start { from: [x, x + 0.50001, 2.0], yaw: if n % 2 == 0 { 16_384 } else { 49_152 }, standing: true }
+            })
+            .collect();
+        Place { name: "gully under a roof".into(), store, cubes, starts, narrow: true }
+    }
+
+    /// Level ground and a wall of cubes across z = 10 m, which the bodies walk into at up to 45 degrees.
+    fn pressed() -> Place {
+        let (from, to) = ([-1, -2, -1], [5, 2, 3]);
+        let mut store = made(from, to, |[_, y, _]| -y);
+        for x in from[0] * 16..to[0] * 16 {
+            for y in 0..8 {
+                store.set_mark([x, y, 20], Some(Mark::Whole));
+            }
+        }
+        let cubes = cubes(&store, from, to);
+        let mut drawn = SEED;
+        let starts = (0..BODIES)
+            .map(|_| Start {
+                from: [6.0 + unit(&mut drawn) * 20.0, 0.5, 7.5 + unit(&mut drawn) * 1.5],
+                yaw: yaw((unit(&mut drawn) - 0.5) / 4.0),
+                standing: false,
+            })
+            .collect();
+        Place { name: "pressed against a wall".into(), store, cubes, starts, narrow: false }
+    }
+
+    /// A tick of a body: where it was, and what it was asked.
+    #[derive(Clone, Copy)]
+    struct Sample {
+        state: ActorState,
+        input: MoveInput,
+    }
+
+    fn input_of(start: Start, tick: usize) -> MoveInput {
+        // Turns a little now and then, so that a body does not stay at what stops it for good.
+        let turned = if start.standing { 0 } else { u16::try_from(tick / 30 * 3000).expect("a few turns") };
+        MoveInput { forward: 127, yaw: start.yaw.wrapping_add(turned), ..MoveInput::neutral() }
+    }
+
+    /// What `next` makes of each start: by body, then by tick.
+    fn walked(starts: &[Start], mut next: impl FnMut(&ActorState, MoveInput) -> ActorState) -> Vec<Sample> {
+        let mut out = Vec::with_capacity(BODIES * STATES);
+        for &start in starts {
+            let position = MorkPosition::default().moved(start.from).expect("a place");
+            let mut state = ActorState { position, grounded: start.standing, ..ActorState::default() };
+            for tick in 0..BEFORE + STATES {
+                let input = input_of(start, tick);
+                if tick >= BEFORE {
+                    out.push(Sample { state, input });
+                }
+                state = next(&state, input);
+            }
+        }
+        out
+    }
+
+    fn assert_starts_clear(place: &Place, habitus: &MorkHabitus, cells: &mut Cells) {
+        let size = BodyBox::new(habitus.radius, habitus.height);
+        for start in &place.starts {
+            let position = MorkPosition::default().moved(start.from).expect("a place");
+            assert!(
+                !overlaps(cells, habitus, &position, &place.store),
+                "{}: {:?} in the ground",
+                place.name,
+                start.from
+            );
+            let body = size.at(from_chunk(&position, [0; 3]));
+            let [first, last] = [body.low, body.high.map(|c| c - 1)].map(|corner| corner.map(|c| c.div_euclid(VOXEL)));
+            for x in first[0]..=last[0] {
+                for y in first[1]..=last[1] {
+                    for z in first[2]..=last[2] {
+                        assert!(!place.cubes.solid([x, y, z]), "{}: {:?} in the cubes", place.name, start.from);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Today's turn of a hunter: the jump it asks for, then the step.
+    fn old_turn(habitus: &MorkHabitus, cubes: &Cubes, sample: &Sample) -> ActorState {
+        let dt = step_seconds(HZ);
+        let mut input = sample.input;
+        input.jump |= jump_clears_step(habitus, dt, &sample.state, input, cubes);
+        mork_core::movement::step(habitus, dt, &sample.state, input, cubes)
+    }
+
+    fn old_step(habitus: &MorkHabitus, cubes: &Cubes, state: &ActorState, input: MoveInput) -> ActorState {
+        mork_core::movement::step(habitus, step_seconds(HZ), state, input, cubes)
+    }
+
+    /// The sweeps of a turn by what they were for, the level lookups, and the raised moves.
+    #[derive(Clone, Copy, Default)]
+    struct Count {
+        /// The step's own counter, summed over the turn or replay.
+        counted: u32,
+        sweeps: [u32; FOR.len()],
+        /// Among `sweeps`, the looks of whether a body is borne.
+        looks: u32,
+        /// Voxels looked up while asking floor levels.
+        asks: u32,
+        raised: u32,
+        met: u32,
+    }
+
+    impl Watch for Count {
+        fn swept(&mut self, why: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+            self.sweeps[why as usize] += 1;
+        }
+
+        fn looked(&mut self) {
+            self.looks += 1;
+        }
+
+        fn asked(&mut self) {
+            self.asks += 1;
+        }
+
+        fn raised(&mut self, met: bool) {
+            self.raised += 1;
+            self.met += u32::from(met);
+        }
+    }
+
+    /// A position in units from the low corner of `chunk`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // near the chunk
+    fn from_chunk(position: &MorkPosition, chunk: [i32; 3]) -> [i32; 3] {
+        std::array::from_fn(|i| (position.chunk[i] - chunk[i]) * CHUNK + (position.offset[i] * METRE as f32) as i32)
+    }
+
+    /// The bodies of one place: what a kind's step on each ground makes of them.
+    struct Cast {
+        habitus: MorkHabitus,
+        reach: Reach,
+        old: Vec<Sample>,
+        new: Vec<Sample>,
+    }
+
+    impl Cast {
+        fn new(place: &Place, mut habitus: MorkHabitus, hunts: bool) -> Self {
+            if place.narrow {
+                habitus.radius = 0.25;
+                habitus.height = 3.25 - 1573.0 / 1_048_576.0;
+                // As tall as this, a faster fall would not fit the cells. Its bodies never fall so fast.
+                habitus.terminal_speed = 30.0;
+            }
+            let reach = walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered");
+            let mut cells = Cells::new(LIMIT);
+            assert_starts_clear(place, &habitus, &mut cells);
+            let old = walked(&place.starts, |state, input| {
+                if hunts {
+                    old_turn(&habitus, &place.cubes, &Sample { state: *state, input })
+                } else {
+                    old_step(&habitus, &place.cubes, state, input)
+                }
+            });
+            let new = walked(&place.starts, |state, input| {
+                if hunts {
+                    step_jumping(&mut cells, &reach, state, input, &place.store, &mut ())
+                } else {
+                    step(&mut cells, &reach, state, input, &place.store, &mut ())
+                }
+            });
+            Self { habitus, reach, old, new }
+        }
+
+        /// A new hunter's turn, or a player's step.
+        fn turn(
+            &self,
+            cells: &mut Cells,
+            ground: &Store,
+            state: &ActorState,
+            input: MoveInput,
+            hunts: bool,
+        ) -> ActorState {
+            if hunts {
+                step_jumping(cells, &self.reach, state, input, ground, &mut ())
+            } else {
+                step(cells, &self.reach, state, input, ground, &mut ())
+            }
+        }
+
+        /// `turn`, counted, and held to the reach and clear of the ground.
+        fn counted(
+            &self,
+            place: &Place,
+            state: &ActorState,
+            input: MoveInput,
+            hunts: bool,
+            count: &mut Count,
+        ) -> ActorState {
+            let mut cells = Cells::new(LIMIT);
+            let before: u32 = count.sweeps.iter().sum();
+            let next = if hunts {
+                step_jumping(&mut cells, &self.reach, state, input, &place.store, count)
+            } else {
+                step(&mut cells, &self.reach, state, input, &place.store, count)
+            };
+            let swept = cells.sweeps();
+            let watched = count.sweeps.iter().sum::<u32>() - before;
+            assert_eq!(swept, watched, "{}: counter ({swept}) and watch ({watched}) differ from {state:?}", place.name);
+            count.counted += swept;
+            assert!(swept > 0, "{}: no tick was made of {state:?}", place.name);
+            assert_eq!(cells.outside(), 0, "{}: read past the reach from {state:?}", place.name);
+            assert!(
+                !overlaps(&mut cells, &self.habitus, &next.position, &place.store),
+                "{}: in the ground after {state:?}",
+                place.name
+            );
+            next
+        }
+
+        /// A bounded replay, counted, held to `REPLAY_SWEEPS`, the reach, and clear of the ground when kept.
+        fn counted_replay(
+            &self,
+            place: &Place,
+            state: &ActorState,
+            seq: impl IntoIterator<Item = MoveInput>,
+            count: &mut Count,
+        ) -> Option<ActorState> {
+            let mut cells = Cells::new(LIMIT);
+            let before: u32 = count.sweeps.iter().sum();
+            let end = replay(&mut cells, &self.reach, state, seq, &place.store, count);
+            let swept = cells.sweeps();
+            let watched = count.sweeps.iter().sum::<u32>() - before;
+            assert_eq!(swept, watched, "{}: replay counter ({swept}) and watch ({watched}) differ", place.name);
+            assert!(swept <= REPLAY_SWEEPS, "{}: replay swept {swept} (> {REPLAY_SWEEPS})", place.name);
+            if end.is_none() {
+                assert_eq!(swept, REPLAY_SWEEPS, "{}: thrown-away replay swept {swept}", place.name);
+            }
+            count.counted += swept;
+            assert_eq!(cells.outside(), 0, "{}: replay read past the reach from {state:?}", place.name);
+            if let Some(ref landed) = end {
+                assert!(
+                    !overlaps(&mut cells, &self.habitus, &landed.position, &place.store),
+                    "{}: in the ground after replay from {state:?}",
+                    place.name
+                );
+            }
+            end
+        }
+    }
+
+    /// The three things that are timed, each with its limit in ns.
+    #[derive(Clone, Copy)]
+    enum What {
+        Pass,
+        Replay,
+        Single,
+    }
+
+    impl What {
+        const ALL: [Self; 3] = [Self::Pass, Self::Replay, Self::Single];
+
+        fn said(self) -> (&'static str, i128) {
+            match self {
+                Self::Pass => ("a pass of 256 hunters", 1_300_000),
+                Self::Replay => ("a replay of 12", 500_000),
+                Self::Single => ("a player's step", 50_000),
+            }
+        }
+    }
+
+    /// Which of a player's samples the `n`th replay or single step takes: another for each of the first 15,360.
+    fn nth(n: usize) -> (usize, usize) {
+        (n % BODIES, n / BODIES % STATES)
+    }
+
+    /// The inputs a replay steps through, from a sample on.
+    fn inputs(samples: &[Sample], body: usize, tick: usize, steps: usize) -> impl Iterator<Item = MoveInput> {
+        (0..steps).map(move |k| samples[body * STATES + (tick + k) % STATES].input)
+    }
+
+    /// Inputs for a long replay: turns roughly 50 degrees every half-second on the patches so the body stays inside
+    /// the ground, and holds its heading in the gully.
+    fn long_inputs(start: Start) -> impl Iterator<Item = MoveInput> {
+        (0..LONG_STEPS).map(move |tick| {
+            let turned = if start.standing { 0 } else { u16::try_from(tick / 15 * 9_000 % 65_536).expect("a turn") };
+            MoveInput { forward: 127, yaw: start.yaw.wrapping_add(turned), ..MoveInput::neutral() }
+        })
+    }
+
+    /// Inputs for a client-length long replay, bounded by `REPLAY_RING`.
+    fn ring_long_inputs(start: Start) -> impl Iterator<Item = MoveInput> {
+        long_inputs(start).take(REPLAY_RING)
+    }
+
+    fn old_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast) {
+        match what {
+            What::Pass => {
+                for sample in hunters.old.iter().skip(n % STATES).step_by(STATES) {
+                    std::hint::black_box(old_turn(&hunters.habitus, &place.cubes, sample));
+                }
+            }
+            What::Replay | What::Single => {
+                let (body, tick) = nth(n);
+                let steps = if matches!(what, What::Replay) { REPLAY } else { 1 };
+                let mut state = player.old[body * STATES + tick].state;
+                for input in inputs(&player.old, body, tick, steps) {
+                    state = old_step(&player.habitus, &place.cubes, &state, input);
+                }
+                std::hint::black_box(state);
+            }
+        }
+    }
+
+    fn new_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast, cells: &mut Cells) {
+        match what {
+            What::Pass => {
+                for sample in hunters.new.iter().skip(n % STATES).step_by(STATES) {
+                    let next = hunters.turn(cells, &place.store, &sample.state, sample.input, true);
+                    std::hint::black_box(next);
+                }
+            }
+            What::Replay => {
+                let (body, tick) = nth(n);
+                let state = player.new[body * STATES + tick].state;
+                let end = replay(
+                    cells,
+                    &player.reach,
+                    &state,
+                    inputs(&player.new, body, tick, REPLAY),
+                    &place.store,
+                    &mut (),
+                );
+                std::hint::black_box(end);
+            }
+            What::Single => {
+                let (body, tick) = nth(n);
+                let sample = &player.new[body * STATES + tick];
+                let next = player.turn(cells, &place.store, &sample.state, sample.input, false);
+                std::hint::black_box(next);
+            }
+        }
+    }
+
+    fn timed(work: impl FnOnce()) -> i128 {
+        let started = thread_cpu::used();
+        work();
+        let used = thread_cpu::since(started).expect("the system tells the thread's CPU");
+        i128::try_from(used.as_nanos()).expect("a short while")
+    }
+
+    /// Each count's mean, p99 and most, over `counts`.
+    fn spread(mut counts: Vec<u32>) -> String {
+        counts.sort_unstable();
+        #[allow(clippy::cast_precision_loss)] // small counts
+        let mean = counts.iter().map(|&c| u64::from(c)).sum::<u64>() as f64 / counts.len() as f64;
+        format!("{mean:.1}/{}/{}", percentile(&counts, 0.99), counts.last().expect("counts"))
+    }
+
+    /// A player's single steps in one place, `times` in the order they were taken and `sweeps` by sample: the costliest
+    /// with what it swept, and what a sweep of the longer ones costs.
+    fn steps_by_sweeps(name: &str, times: &[i128], sweeps: &[u32]) {
+        let steps: Vec<(i128, u32)> = times.iter().copied().zip(sweeps.iter().copied().cycle()).collect();
+        let &(most, swept) = steps.iter().max().expect("steps");
+        // In thousandths of a nanosecond, so that the division loses nothing that is printed.
+        let mut each: Vec<i128> =
+            steps.iter().filter(|(_, n)| *n >= 100).map(|&(ns, n)| ns * 1000 / i128::from(n)).collect();
+        each.sort_unstable();
+        #[allow(clippy::cast_precision_loss)] // under a second
+        let thousandth = |of: i128| of as f64 / 1000.0;
+        let longer = if each.is_empty() {
+            "no steps of 100 sweeps or more".to_owned()
+        } else {
+            format!(
+                "p99 of a step's time over its sweeps {:.1} ns, over the {} steps of 100 sweeps or more",
+                thousandth(percentile(&each, 0.99)),
+                each.len()
+            )
+        };
+        println!(
+            "facet-step bench [{}]: {name}: a player's step, the costliest of {}: {:.1} us with {swept} sweeps; {longer}",
+            thread_cpu::CLOCK,
+            steps.len(),
+            thousandth(most),
+        );
+    }
+
+    /// Counts the sweeps of every sample, apart from the timing. Says how many each took in all.
+    fn count(what: What, place: &Place, hunters: &Cast, player: &Cast) -> Vec<u32> {
+        let cases = BODIES * STATES;
+        let mut counts = Vec::with_capacity(cases);
+        for n in 0..cases {
+            let mut count = Count::default();
+            match what {
+                What::Pass => {
+                    let sample = &hunters.new[n];
+                    hunters.counted(place, &sample.state, sample.input, true, &mut count);
+                }
+                What::Replay => {
+                    let (body, tick) = nth(n);
+                    let state = player.new[body * STATES + tick].state;
+                    let _ = player.counted_replay(place, &state, inputs(&player.new, body, tick, REPLAY), &mut count);
+                }
+                What::Single => {
+                    let (body, tick) = nth(n);
+                    let sample = &player.new[body * STATES + tick];
+                    player.counted(place, &sample.state, sample.input, false, &mut count);
+                }
+            }
+            counts.push(count);
+        }
+        let by: Vec<String> = FOR
+            .iter()
+            .enumerate()
+            .map(|(i, name)| format!("{name} {}", spread(counts.iter().map(|c| c.sweeps[i]).collect())))
+            .collect();
+        let totals: Vec<u32> = counts.iter().map(|c| c.counted).collect();
+        let total = spread(totals.clone());
+        let looks = spread(counts.iter().map(|c| c.looks).collect());
+        let asks = spread(counts.iter().map(|c| c.asks).collect());
+        let raised: u64 = counts.iter().map(|c| u64::from(c.raised)).sum();
+        let met: u64 = counts.iter().map(|c| u64::from(c.met)).sum();
+        let one = match what {
+            What::Pass => "a hunter's turn",
+            _ => what.said().0,
+        };
+        println!(
+            "facet-step bench: {}: sweeps of {one}, mean/p99/most over {cases}: {total} in all; {}; of them looks \
+             {looks}, level asks {asks}; {met} of {raised} raised moves met something",
+            place.name,
+            by.join(", ")
+        );
+        totals
+    }
+
+    /// A step's sweeps on the rough patch, each cap about halfway to what it comes to with one saving out. At p99 it
+    /// is 75, and 104 where every question of bearing is turned as a fall is. On average it is 15.1, and 18.8 where
+    /// the raised feet serve one part each, which p99 does not show.
+    #[test]
+    fn a_step_sweeps_no_more_than_counted() {
+        const P99_CAP: u32 = 88;
+        const MEAN_CAP: u32 = 17;
+        let place = patch_place(&ROUGH, false);
+        let player = support::shared().actors().player_habitus();
+        let reach = walks_on_facets("the bench's kind", &player, HZ, LIMIT).expect("its cells are gathered");
+        let mut cells = Cells::new(LIMIT);
+        let samples =
+            walked(&place.starts, |state, input| step(&mut cells, &reach, state, input, &place.store, &mut ()));
+        let mut counts: Vec<u32> = samples
+            .iter()
+            .map(|sample| {
+                let _ = step(&mut cells, &reach, &sample.state, sample.input, &place.store, &mut ());
+                cells.sweeps()
+            })
+            .collect();
+        counts.sort_unstable();
+        let p99 = percentile(&counts, 0.99);
+        assert!(p99 <= P99_CAP, "a step's p99 is {p99} sweeps");
+        let (all, steps) = (counts.iter().sum::<u32>(), u32::try_from(counts.len()).expect("the bench's cases"));
+        assert!(all <= MEAN_CAP * steps, "{steps} steps took {all} sweeps");
+    }
+
+    /// The bench's ring-bounded long replay stops at `REPLAY_RING` (512) inputs on a wall-pressed body (where
+    /// unbounded inputs spend > 1,000 steps to reach 5,200 sweeps) while still hitting 5,200 sweeps in 12–13 capped
+    /// steps in the gully, and `step_overhead` fits a linear slope and intercept through equal-sweep samples.
+    #[test]
+    fn ring_bounded_long_replays_cap_steps_at_replay_ring_and_measure_step_overhead() {
+        let (slope, base) = step_overhead(&[(10, 1_520_000), (210, 1_920_000), (1_010, 3_520_000)]);
+        assert!((slope - 2_000.0).abs() < 1e-6, "per-step slope {slope} != 2000 ns");
+        assert!((base - 1_500_000.0).abs() < 1e-6, "sweeps base {base} != 1500000 ns");
+        let (flat_slope, flat_base) = step_overhead(&[(8, 1_400_000), (8, 1_600_000)]);
+        assert_eq!(flat_slope, 0.0);
+        assert!((flat_base - 1_500_000.0).abs() < 1e-6);
+
+        let one = |place: &Place, mut habitus: MorkHabitus| {
+            if place.narrow {
+                habitus.radius = 0.25;
+                habitus.height = 3.25 - 1573.0 / 1_048_576.0;
+                habitus.terminal_speed = 30.0;
+            }
+            let reach = walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered");
+            let mut cells = Cells::new(LIMIT);
+            let samples = walked(&place.starts[..1], |state, input| {
+                step(&mut cells, &reach, state, input, &place.store, &mut ())
+            });
+            (reach, samples[0].state, place.starts[0])
+        };
+
+        let player = support::shared().actors().player_habitus();
+        let wall = pressed();
+        let (wall_reach, wall_state, wall_start) = one(&wall, player);
+        let mut cells = Cells::new(LIMIT);
+
+        let mut steps = 0_u32;
+        let unbounded = replay(
+            &mut cells,
+            &wall_reach,
+            &wall_state,
+            long_inputs(wall_start).inspect(|_| steps += 1),
+            &wall.store,
+            &mut (),
+        );
+        assert!(unbounded.is_none());
+        assert_eq!(cells.sweeps(), 5_200);
+        assert!(steps > 1_000, "wall replay took only {steps} steps to spend 5,200 sweeps");
+
+        let mut steps = 0_u32;
+        let bounded = replay(
+            &mut cells,
+            &wall_reach,
+            &wall_state,
+            ring_long_inputs(wall_start).inspect(|_| steps += 1),
+            &wall.store,
+            &mut (),
+        );
+        assert!(bounded.is_some(), "ring-bounded wall replay should finish at REPLAY_RING inside 5,200 sweeps");
+        assert_eq!(steps as usize, REPLAY_RING);
+        assert!(cells.sweeps() < 5_200);
+
+        let gully_place = gully();
+        let (gully_reach, gully_state, gully_start) = one(&gully_place, player);
+        let mut steps = 0_u32;
+        let gully_end = replay(
+            &mut cells,
+            &gully_reach,
+            &gully_state,
+            ring_long_inputs(gully_start).inspect(|_| steps += 1),
+            &gully_place.store,
+            &mut (),
+        );
+        assert!(gully_end.is_none());
+        assert_eq!(cells.sweeps(), 5_200);
+        let whole = steps.saturating_sub(1);
+        assert!((12..=13).contains(&whole), "gully ring-bounded replay took {whole} whole steps");
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        #[allow(clippy::disallowed_methods, reason = "a short run by hand")]
+        let passes = std::env::var("MORK_FACET_PASSES").map_or(PASSES, |v| v.parse().expect("a number"));
+        let kinds = &support::shared().actors().kinds;
+        let zombie = kinds["mork.bestiary:zombie_1"].habitus;
+        let player = support::shared().actors().player_habitus();
+        let places = [
+            patch_place(&ROUGH, false),
+            patch_place(&ROUGH, true),
+            patch_place(&CALM, false),
+            patch_place(&CALM, true),
+            gully(),
+            pressed(),
+        ];
+        let casts: Vec<[Cast; 2]> =
+            places.iter().map(|place| [Cast::new(place, zombie, true), Cast::new(place, player, false)]).collect();
+        // Of each place, the sweeps of each single step.
+        let singles: Vec<Vec<u32>> = places
+            .iter()
+            .zip(&casts)
+            .map(|(place, [hunters, player])| {
+                let [_, _, single] = What::ALL.map(|what| count(what, place, hunters, player));
+                single
+            })
+            .collect();
+
+        let mut cells = Cells::new(LIMIT);
+        for what in What::ALL {
+            let mut times = vec![[const { Vec::new() }; 3]; places.len()];
+            for [old, new, apart] in &mut times {
+                for of in [old, new, apart] {
+                    of.reserve_exact(passes);
+                }
+            }
+            for n in 0..passes {
+                for (g, (place, [hunters, player])) in places.iter().zip(&casts).enumerate() {
+                    if place.narrow && matches!(what, What::Pass) && n % NARROW_EVERY != 0 {
+                        continue;
+                    }
+                    let old = timed(|| old_timed(what, n, place, hunters, player));
+                    let new = timed(|| new_timed(what, n, place, hunters, player, &mut cells));
+                    times[g][0].push(old);
+                    times[g][1].push(new);
+                    times[g][2].push(new - old);
+                }
+            }
+            for ((place, of), sweeps) in places.iter().zip(times).zip(&singles) {
+                against_limit(what, place, of, sweeps);
+            }
+        }
+        long_replays(&places[..LONG_PLACES], &casts[..LONG_PLACES], passes.clamp(16, LONG_REPLAYS), &mut cells);
+    }
+
+    /// Ordinary least squares of equal-sweep replay time (ns) against whole steps: returns `(slope_ns, base_ns)`
+    /// where `time_ns ≈ base_ns + slope_ns * whole_steps`. Because the sweep mix changes along each walk, this is a
+    /// linear fit across the replays rather than an isolated per-step measurement.
+    fn step_overhead(samples: &[(u32, i128)]) -> (f64, f64) {
+        #[allow(clippy::cast_precision_loss)] // counts <= 320, times under a second
+        let (n, mean_x, mean_y) = {
+            let n = samples.len() as f64;
+            let mean_x = samples.iter().map(|&(s, _)| f64::from(s)).sum::<f64>() / n;
+            let mean_y = samples.iter().map(|&(_, t)| t as f64).sum::<f64>() / n;
+            (n, mean_x, mean_y)
+        };
+        let (mut cov, mut var) = (0.0_f64, 0.0_f64);
+        for &(s, t) in samples {
+            let dx = f64::from(s) - mean_x;
+            #[allow(clippy::cast_precision_loss)] // times under a second
+            let dy = t as f64 - mean_y;
+            cov += dx * dy;
+            var += dx * dx;
+        }
+        let slope = if n > 1.0 && var > 0.0 { cov / var } else { 0.0 };
+        (slope, mean_y - slope * mean_x)
+    }
+
+    /// Converts nanoseconds (under a second) to microseconds for bench printing.
+    fn ns_to_us(ns: i128) -> f64 {
+        #[allow(clippy::cast_precision_loss)] // under a second
+        let us = ns as f64 / 1000.0;
+        us
+    }
+
+    /// Long replays on the patches and in the gully, timed `LONG_RUNS` times each (fastest counts):
+    /// 1) Unbounded in input count, run until all `REPLAY_SWEEPS` sweeps are spent: told with each replay's whole
+    ///    steps and a linear time-vs-steps fit across the replays, held to no limit.
+    /// 2) Bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first), the longest a client can
+    ///    ask for: its greatest fastest-of-5 is held to `LONG_LIMIT` (3 ms).
+    fn long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        unbounded_long_replays(places, casts, count, cells);
+        ring_bounded_long_replays(places, casts, count, cells);
+    }
+
+    /// Unbounded-input long replays ended by `REPLAY_SWEEPS`, told with whole steps and a linear time-vs-steps fit,
+    /// held to no limit.
+    fn unbounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let mut greatest: (i128, &str, usize, u32) = (0, "", 0, 0);
+        let mut all_samples: Vec<(u32, i128)> = Vec::with_capacity(places.len() * count);
+        for (place, [_, player]) in places.iter().zip(casts) {
+            let mut fastest = Vec::with_capacity(count);
+            let mut steps_taken = Vec::with_capacity(count);
+            let mut place_samples = Vec::with_capacity(count);
+            let mut pairs = Vec::with_capacity(count);
+            for body in 0..count {
+                let state = player.new[body * STATES].state;
+                let start = place.starts[body];
+                let mut watch = Count::default();
+                let steps = std::cell::Cell::new(0_u32);
+                let end = player.counted_replay(
+                    place,
+                    &state,
+                    long_inputs(start).inspect(|_| steps.set(steps.get() + 1)),
+                    &mut watch,
+                );
+                assert!(end.is_none(), "{}: long replay body {body} did not reach {REPLAY_SWEEPS} sweeps", place.name);
+                let whole = steps.get().saturating_sub(1);
+                steps_taken.push(whole);
+
+                let mut best = i128::MAX;
+                for _ in 0..LONG_RUNS {
+                    let took = timed(|| {
+                        std::hint::black_box(replay(
+                            cells,
+                            &player.reach,
+                            &state,
+                            long_inputs(start),
+                            &place.store,
+                            &mut (),
+                        ));
+                    });
+                    best = best.min(took);
+                }
+                if best > greatest.0 {
+                    greatest = (best, &place.name, body, whole);
+                }
+                fastest.push(best);
+                place_samples.push((whole, best));
+                all_samples.push((whole, best));
+                pairs.push(format!("{:.1} ({whole})", ns_to_us(best)));
+            }
+            let overhead = if place.narrow {
+                String::new()
+            } else {
+                let (per_step_ns, base_ns) = step_overhead(&place_samples);
+                format!("; linear fit {:.2} us/step (intercept {:.1} us)", per_step_ns / 1000.0, base_ns / 1000.0)
+            };
+            fastest.sort_unstable();
+            steps_taken.sort_unstable();
+            println!(
+                "facet-step bench [{}]: {}: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs), \
+                 {count} x {LONG_RUNS} runs: fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; \
+                 whole steps min/p50/max {}/{}/{}{overhead}",
+                thread_cpu::CLOCK,
+                place.name,
+                ns_to_us(fastest[0]),
+                ns_to_us(percentile(&fastest, 0.50)),
+                ns_to_us(percentile(&fastest, 0.99)),
+                ns_to_us(*fastest.last().expect("long replays")),
+                steps_taken[0],
+                percentile(&steps_taken, 0.50),
+                steps_taken.last().expect("steps"),
+            );
+            println!(
+                "facet-step bench [{}]: {}: long replay fastest times (us, whole steps): {}",
+                thread_cpu::CLOCK,
+                place.name,
+                pairs.join(", "),
+            );
+        }
+        let (all_per_step_ns, all_base_ns) = step_overhead(&all_samples);
+        println!(
+            "facet-step bench [{}]: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs): \
+             greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps), held to no limit; \
+             linear fit over {} replays: {:.2} us/step (intercept {:.1} us, {:.1} ns/sweep)",
+            thread_cpu::CLOCK,
+            ns_to_us(greatest.0),
+            greatest.1,
+            greatest.2,
+            greatest.3,
+            all_samples.len(),
+            all_per_step_ns / 1000.0,
+            all_base_ns / 1000.0,
+            all_base_ns / f64::from(REPLAY_SWEEPS),
+        );
+    }
+
+    /// Client-length long replays bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first),
+    /// held to `LONG_LIMIT` (3 ms).
+    fn ring_bounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let mut greatest: (i128, &str, usize, u32, u32) = (0, "", 0, 0, 0);
+        for (place, [_, player]) in places.iter().zip(casts) {
+            let mut fastest = Vec::with_capacity(count);
+            let mut steps_taken = Vec::with_capacity(count);
+            let mut pairs = Vec::with_capacity(count);
+            let (mut by_ring, mut by_sweeps) = (0_u32, 0_u32);
+            for body in 0..count {
+                let state = player.new[body * STATES].state;
+                let start = place.starts[body];
+                let mut watch = Count::default();
+                let steps = std::cell::Cell::new(0_u32);
+                let end = player.counted_replay(
+                    place,
+                    &state,
+                    ring_long_inputs(start).inspect(|_| steps.set(steps.get() + 1)),
+                    &mut watch,
+                );
+                let whole = if end.is_some() {
+                    by_ring += 1;
+                    assert_eq!(steps.get() as usize, REPLAY_RING, "{}: short ring count", place.name);
+                    steps.get()
+                } else {
+                    by_sweeps += 1;
+                    steps.get().saturating_sub(1)
+                };
+                let sweeps = watch.counted;
+                steps_taken.push(whole);
+
+                let mut best = i128::MAX;
+                for _ in 0..LONG_RUNS {
+                    let took = timed(|| {
+                        std::hint::black_box(replay(
+                            cells,
+                            &player.reach,
+                            &state,
+                            ring_long_inputs(start),
+                            &place.store,
+                            &mut (),
+                        ));
+                    });
+                    best = best.min(took);
+                }
+                if best > greatest.0 {
+                    greatest = (best, &place.name, body, whole, sweeps);
+                }
+                fastest.push(best);
+                pairs.push(format!("{:.1} ({whole})", ns_to_us(best)));
+            }
+            fastest.sort_unstable();
+            steps_taken.sort_unstable();
+            println!(
+                "facet-step bench [{}]: {}: long replays (<= {REPLAY_RING} steps, {REPLAY_SWEEPS} sweeps), \
+                 {count} x {LONG_RUNS} runs: fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; \
+                 whole steps min/p50/max {}/{}/{}; ended by ring {by_ring}, by sweeps {by_sweeps}",
+                thread_cpu::CLOCK,
+                place.name,
+                ns_to_us(fastest[0]),
+                ns_to_us(percentile(&fastest, 0.50)),
+                ns_to_us(percentile(&fastest, 0.99)),
+                ns_to_us(*fastest.last().expect("ring long replays")),
+                steps_taken[0],
+                percentile(&steps_taken, 0.50),
+                steps_taken.last().expect("steps"),
+            );
+            println!(
+                "facet-step bench [{}]: {}: ring-bounded long replay fastest times (us, whole steps): {}",
+                thread_cpu::CLOCK,
+                place.name,
+                pairs.join(", "),
+            );
+        }
+        let verdict = if greatest.0 <= LONG_LIMIT { "within" } else { "over" };
+        println!(
+            "facet-step bench [{}]: long replays (<= {REPLAY_RING} steps, {REPLAY_SWEEPS} sweeps): \
+             greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps, {} sweeps), limit {} us: {verdict}",
+            thread_cpu::CLOCK,
+            ns_to_us(greatest.0),
+            greatest.1,
+            greatest.2,
+            greatest.3,
+            greatest.4,
+            LONG_LIMIT / 1000,
+        );
+    }
+
+    /// What one place's times of `what` come to: today's, those on facets and their differences.
+    fn against_limit(what: What, place: &Place, mut of: [Vec<i128>; 3], sweeps: &[u32]) {
+        let (name, limit) = what.said();
+        if matches!(what, What::Single) {
+            steps_by_sweeps(&place.name, &of[1], sweeps);
+        }
+        for times in &mut of {
+            times.sort_unstable();
+        }
+        let taken = of[0].len();
+        let [old, new, apart] = of.map(|times| percentile(&times, 0.99));
+        let us = |ns: i128| {
+            #[allow(clippy::cast_precision_loss)] // under a second
+            let us = ns as f64 / 1000.0;
+            us
+        };
+        // A horde's pass is held to what it costs beyond today's, the others to what they cost.
+        let (held, of_what) = if matches!(what, What::Pass) {
+            ((new - old).max(apart), "the larger difference")
+        } else {
+            (new, "the p99 on facets")
+        };
+        // In words and by the nanosecond, as a tenth of a microsecond can round across a limit.
+        let against = if place.narrow {
+            "a stress case, held to no limit".to_owned()
+        } else if matches!(what, What::Pass) {
+            let verdict = if held <= limit {
+                "within"
+            } else if held < 2 * limit {
+                "over"
+            } else {
+                "at twice or more"
+            };
+            format!(
+                "held {:.1} us ({of_what}), limit {} us, twice {} us: {verdict}",
+                us(held),
+                limit / 1000,
+                2 * limit / 1000
+            )
+        } else {
+            let verdict = if held <= limit { "within" } else { "over" };
+            format!("held {:.1} us ({of_what}), limit {} us: {verdict}", us(held), limit / 1000)
+        };
+        println!(
+            "facet-step bench [{}]: {}: {name}, {taken} of each: p99 today {:.1} us, on facets {:.1} us; the \
+             difference of the two {:.1} us, p99 of the paired differences {:.1} us; {against}",
+            thread_cpu::CLOCK,
+            place.name,
+            us(old),
+            us(new),
+            us(new - old),
+            us(apart),
         );
     }
 }

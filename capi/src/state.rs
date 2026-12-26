@@ -28,8 +28,10 @@ use mork_core::content::{ExtentContent, MorkExtent, MorkViewOffers};
 use mork_core::crack_grids::MorkCrackGrids;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
+use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
+    ActorState, Ladders, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput,
+    Solids, YAW_STEPS,
 };
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{
@@ -54,9 +56,10 @@ use mork_core::session::{
 use mork_core::shared::{Command, DeclineDetails, Event, Shared};
 use mork_core::view_choice::{KeptView, MorkViewSetting, ViewSaid};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::MorkBlockId;
+use mork_core::world::block::{Facing, MorkBlockId};
 use mork_core::world::cone::MorkBounds;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
+use mork_core::world::ground::MapSquares;
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -212,7 +215,7 @@ pub const MORK_RUN_QUADS: usize = 16;
 pub const MORK_PAGE_COUNT_BITS: u32 = 7;
 pub const MORK_FACES: u32 = 6;
 pub const MORK_PAGE_LADDERS: u32 = 0x8000_0000;
-pub const MORK_QUAD_WORDS: usize = 3;
+pub const MORK_QUAD_WORDS: usize = 4;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
 pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
@@ -656,12 +659,24 @@ pub struct MorkAim {
     /// The look the aim was walked along, which the direction asked for is rounded to: a build
     /// carries it, for the server to walk the same.
     pub look: [i16; 3],
+    /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel, or greater than `mark_high` on any axis when digging `hit` is
+    /// refused and no outline should be drawn.
+    pub mark_low: [i8; 3],
+    /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel, or less than `mark_low` on any axis when digging `hit` is refused.
+    pub mark_high: [i8; 3],
+    /// 1 when the aim outline also draws through intervening ground so a slope does not hide it,
+    /// 0 for a plain depth-tested single-block box.
+    pub mark_over: u8,
 }
 
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before, side, look }) = aim else { return Self::default() };
+        let Some(Aim { hit, before, side, look, mark_low, mark_high, mark_over }) = aim else {
+            return Self::default();
+        };
         Self {
             hits: 1,
             hit: voxel(hit),
@@ -669,6 +684,9 @@ impl From<Option<Aim>> for MorkAim {
             before: before.map_or([0; 3], voxel),
             side: side.unwrap_or_default(),
             look: look.parts(),
+            mark_low,
+            mark_high,
+            mark_over: u8::from(mark_over),
         }
     }
 }
@@ -868,14 +886,44 @@ impl Crowd for Nobody {
     }
 }
 
-/// The world held around the others, while one is: what a climber's ladder is read from and a falling body is drawn
-/// against (`Actors::follow`, `Actors::pump`).
-fn drawn_world<'a>(
-    replica: Option<&'a Replica>,
-    content: Option<&'static MorkContent>,
-) -> Option<ReplicaTerrain<'a, Nobody>> {
+/// World terrain around remote actors: ladders and airborne falls read [`ReplicaTerrain`] as
+/// before, while grounded faceted walker placement alone reads [`Replica::drawn_chunk_ground`] so
+/// predicted shown overlays stay under drawn feet without altering falls.
+struct DrawnTerrain<'a>(ReplicaTerrain<'a, Nobody>, &'a Replica);
+
+impl Solids for DrawnTerrain<'_> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        self.0.solid(voxel)
+    }
+}
+
+impl Ladders for DrawnTerrain<'_> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.0.ladder(voxel)
+    }
+}
+
+impl facets::Ground for DrawnTerrain<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.0.chunk(at)
+    }
+}
+
+impl crate::remotes::RemoteTerrain for DrawnTerrain<'_> {
+    fn is_faceted(&self) -> bool {
+        self.1.is_faceted()
+    }
+
+    fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.1.drawn_chunk_ground(at)
+    }
+}
+
+/// The world held around the others, while one is: what a climber's ladder is read from and
+/// falling or walking remote bodies are drawn against (`Actors::follow`, `Actors::pump`).
+fn drawn_world<'a>(replica: Option<&'a Replica>, content: Option<&'static MorkContent>) -> Option<DrawnTerrain<'a>> {
     let (replica, content) = replica.filter(|replica| !replica.is_ending()).zip(content)?;
-    Some(ReplicaTerrain::new(replica, &content.blocks, &Nobody))
+    Some(DrawnTerrain(ReplicaTerrain::new(replica, &content.blocks, &Nobody), replica))
 }
 
 /// The API thread's side of the core.
@@ -1429,6 +1477,11 @@ impl CoreApi {
         self.actors.content()
     }
 
+    /// The held content's resolved map, if the content defines one.
+    pub fn content_map(&self) -> Option<&Arc<mork_core::world::map::Map>> {
+        self.actors.map()
+    }
+
     /// The actors, while the core runs.
     pub fn actors(&mut self) -> Result<&mut Actors, MorkResult> {
         if self.runtime.is_none() {
@@ -1520,6 +1573,11 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
+        if content.worldgen.is_faceted()
+            && let Some(map) = self.actors.map()
+        {
+            self.pool.attach_map(MapSquares::new(Arc::clone(map), self.view.terrain_seed));
+        }
         let edits_shown = self.timings.edits_shown();
         let welcomed = Welcomed { terrain_seed: self.view.terrain_seed, ramp_cap: self.ramp_cap };
         let shade_mode = if self.shade_in_step { ShadeMode::InStep } else { ShadeMode::Workers };
@@ -2790,12 +2848,25 @@ mod tests {
     #[test]
     fn an_aim_reaches_c_with_the_side_it_meets_whether_or_not_a_block_fits_there() {
         let look = Look::new([0, -1, 0]).expect("a look down");
-        let ground = Aim { hit: VoxelPos::new(-17, 3, 40), before: None, side: Some([0, 1, 0]), look };
+        let ground = Aim {
+            hit: VoxelPos::new(-17, 3, 40),
+            before: None,
+            side: Some([0, 1, 0]),
+            look,
+            mark_low: [0; 3],
+            mark_high: [0; 3],
+            mark_over: false,
+        };
         let under = MorkAim { hits: 1, hit: [-17, 3, 40], side: [0, 1, 0], look: look.parts(), ..MorkAim::default() };
         assert_eq!(MorkAim::from(Some(ground)), under);
         let room = Aim { before: Some(VoxelPos::new(-17, 4, 40)), ..ground };
         assert_eq!(MorkAim::from(Some(room)), MorkAim { places: 1, before: [-17, 4, 40], ..under });
         assert_eq!(MorkAim::from(Some(Aim { side: None, ..ground })), MorkAim { side: [0; 3], ..under });
+        let slope = Aim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: true, ..ground };
+        assert_eq!(
+            MorkAim::from(Some(slope)),
+            MorkAim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: 1, ..under }
+        );
         assert_eq!(MorkAim::from(None), MorkAim::default());
     }
 

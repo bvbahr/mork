@@ -22,6 +22,7 @@ use mork_core::net::trust::{Credential, Fingerprint};
 use mork_core::net::{LinkConditions, LinkCounters};
 use mork_core::world::block::{MorkBlockId, MorkBlockTable};
 use mork_core::world::day::Day;
+use mork_core::world::map::Map;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::store::{ChunkState, EditError, EditEvent, generated_state};
 use mork_core::world::voxel::{PLAYER_WORK, RampMode};
@@ -45,7 +46,7 @@ use crate::threads;
 /// How long a stopping server waits for its tasks.
 const STOP_PATIENCE: Duration = Duration::from_secs(2);
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct ServerOptions {
     pub listen: SocketAddr,
     pub content: ServerConfig,
@@ -57,6 +58,9 @@ pub struct ServerOptions {
     pub toughness: ToughnessTable,
     /// What the terrain is generated from, besides its seed.
     pub worldgen: MorkWorldgen,
+    /// The resolved map from shared content, kept in an `Arc` so cloning `ServerOptions` into
+    /// `Shared` allocates nothing. Required when `worldgen.is_faceted()` is true.
+    pub map: Option<Arc<Map>>,
     /// Each actor kind's habitus, by which its actors move and build, and the kind every player is;
     /// the clients that predict and aim for their own player share the player's.
     pub habitus_table: MorkHabitusTable,
@@ -212,6 +216,9 @@ impl Server {
         let refused = |why: String| io::Error::new(io::ErrorKind::InvalidInput, why);
         options.blocks.validate().map_err(|why| refused(format!("blocks: {why}")))?;
         options.worldgen.validate_against_blocks(&options.blocks).map_err(|why| refused(format!("worldgen: {why}")))?;
+        if options.worldgen.is_faceted() && options.map.is_none() {
+            return Err(refused("worldgen: faceted is set without map".to_owned()));
+        }
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         options.check_mob_spawns(spawns).map_err(refused)?;
         options.check_herd_seeds(herd_seeds).map_err(refused)?;
@@ -332,6 +339,25 @@ impl Server {
     pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
         self.shared.desk.edited_state(pos).unwrap_or_else(|| {
             let options = &self.shared.options;
+            if let Some(squares) = self.shared.squares.as_ref() {
+                let sq = mork_core::world::ground::MapSquares::square_of(pos);
+                squares.build_square(sq);
+                let mut blocks = mork_core::world::chunk::air();
+                squares
+                    .with_square(sq, |built| {
+                        let _ = mork_core::world::ground::generate_map_chunk(
+                            &options.worldgen,
+                            &options.blocks,
+                            squares.map(),
+                            built,
+                            squares.seed(),
+                            pos,
+                            &mut blocks,
+                        );
+                    })
+                    .expect("square was just built");
+                return ChunkState { version: 0, hash: mork_core::world::codec::chunk_hash(blocks.iter().copied()) };
+            }
             generated_state(&options.worldgen, options.content.world.terrain_seed, pos)
         })
     }
@@ -600,10 +626,16 @@ mod tests {
     /// Why `options` and `spawns` do not start a server, which they must not.
     fn start_error(options: &ServerOptions, spawns: &[MobSpawn]) -> String {
         let folder = mork_test_support::Scratch::new("invalid-options");
-        let error =
-            Server::start(*options, crate::block::test_shared(), spawns, &[], &Credential::generate(), folder.path())
-                .err()
-                .expect("the options are refused");
+        let error = Server::start(
+            options.clone(),
+            crate::block::test_shared(),
+            spawns,
+            &[],
+            &Credential::generate(),
+            folder.path(),
+        )
+        .err()
+        .expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }
@@ -680,7 +712,7 @@ mod tests {
 
         // Server::start refuses invalid herd seeds before binding.
         let folder = mork_test_support::Scratch::new("invalid-herds");
-        let seed_err = Server::start(options, shared, &[], &[non_herd], &Credential::generate(), folder.path())
+        let seed_err = Server::start(options.clone(), shared, &[], &[non_herd], &Credential::generate(), folder.path())
             .err()
             .expect("invalid seed refused");
         assert_eq!(seed_err.kind(), io::ErrorKind::InvalidInput);

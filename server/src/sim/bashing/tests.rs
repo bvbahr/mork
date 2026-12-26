@@ -1144,7 +1144,7 @@ fn what_lies_between_is_no_awning_beside_a_platform_and_no_block_past_its_reach(
     let met = |arena: &Arena| {
         let habitus = arena.shared.options.habitus_table.of(kind).expect("habitus");
         let mut columns = std::collections::BTreeSet::new();
-        between(habitus, &at, &place, &arena.sim.residency, |[x, _, _]| _ = columns.insert(x - cx));
+        between(habitus, &at, &place, &arena.sim.residency, None, |[x, _, _]| _ = columns.insert(x - cx));
         columns
     };
     assert!(met(&arena).is_empty(), "the awning is over its head, below the platform");
@@ -1254,7 +1254,7 @@ fn ground_the_server_does_not_hold_is_no_floor_and_no_ceiling() {
     assert!(arena.sim.residency.voxel(VoxelPos::new(far.voxel()[0], far.voxel()[1], far.voxel()[2])).is_none());
     let met = |at: MorkPosition, up: f32| {
         let mut met = 0;
-        between(habitus, &at, &at.moved([0.0, up, 0.0]).expect("in world"), &arena.sim.residency, |_| met += 1);
+        between(habitus, &at, &at.moved([0.0, up, 0.0]).expect("in world"), &arena.sim.residency, None, |_| met += 1);
         met > 0
     };
     assert!(met(here, 2.5) && met(here, -2.5), "held ground lies between");
@@ -1671,6 +1671,645 @@ fn a_pack_of_eight_breaks_a_closed_wood_wall_and_all_eight_come_through() {
     );
 }
 
+fn new_ground_options(max_edited_chunks: u32) -> crate::ServerOptions {
+    use mork_core::content::ServerLocal;
+    static SHARED: std::sync::OnceLock<(SharedContent, mork_core::content::ServerConfig, u8)> =
+        std::sync::OnceLock::new();
+    let (shared, base_cfg, ramp_cap) = SHARED.get_or_init(|| {
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared loads");
+        let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server");
+        (shared, server.config(), ramp_cap)
+    });
+    let mut cfg = *base_cfg;
+    cfg.capacity.players = 2;
+    cfg.capacity.actors = 8;
+    cfg.capacity.characters = 4;
+    cfg.world.max_edited_chunks = max_edited_chunks;
+    cfg.world.generation_threads = 1;
+    cfg.world.sim_reach.horizontal_m = 8;
+    cfg.world.sim_reach.vertical_m = 8;
+    cfg.world.load_ticks = 1;
+    crate::block::options_of(shared, &cfg, *ramp_cap)
+}
+
+fn find_cross_border_sliver(squares: &mork_core::world::ground::MapSquares, sx: i32, sz: i32) -> (VoxelPos, VoxelPos) {
+    let spawn_sq = mork_core::world::ground::MapSquares::square_of_voxel(sx, sz);
+    let mut found: Option<(VoxelPos, VoxelPos)> = None;
+    squares
+        .with_square(spawn_sq, |built| {
+            let mut checked_chunks: std::collections::BTreeSet<ChunkPos> = std::collections::BTreeSet::new();
+            'search: for r in 0..=160i32 {
+                let (x, z) = (sx + r * 2, sz + r);
+                if mork_core::world::ground::MapSquares::square_of_voxel(x, z) != spawn_sq {
+                    continue;
+                }
+                let foot = built.list.foot(squares.map(), squares.seed(), i64::from(x), i64::from(z));
+                let approx_y = i32::try_from(foot.ground.div_euclid(256)).expect("ground height fits i32") & !15;
+                for cy in [approx_y >> 4, (approx_y >> 4) + 1] {
+                    let pos = ChunkPos::new(x >> 4, cy, z >> 4);
+                    let below = ChunkPos::new(pos.x, pos.y - 1, pos.z);
+                    if !pos.in_world()
+                        || !below.in_world()
+                        || !checked_chunks.insert(pos)
+                        || mork_core::world::ground::MapSquares::square_of(pos) != spawn_sq
+                    {
+                        continue;
+                    }
+                    let ground = mork_core::movement::facets::ChunkGround::new(mork_core::world::ground::chunk_nodes(
+                        squares.map(),
+                        built,
+                        squares.seed(),
+                        pos,
+                    ));
+                    if ground.open_cells() == u64::MAX || ground.solid_cells() == u64::MAX {
+                        continue;
+                    }
+                    let ground_below = mork_core::movement::facets::ChunkGround::new(
+                        mork_core::world::ground::chunk_nodes(squares.map(), built, squares.seed(), below),
+                    );
+                    let low = pos.voxel(0);
+                    for lz in 0..16i32 {
+                        for lx in 0..16i32 {
+                            let (ux, uz) = (usize::try_from(lx).expect("0..16"), usize::try_from(lz).expect("0..16"));
+                            if ground.sliver([ux, 0, uz]) && ground_below.filled([ux, 15, uz]) {
+                                let sliver = VoxelPos::new(low.x + lx, low.y, low.z + lz);
+                                let owner = VoxelPos::new(sliver.x, sliver.y - 1, sliver.z);
+                                found = Some((owner, sliver));
+                                break 'search;
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .expect("spawn square is warm");
+    found.expect("spawn square has a cross-border owned sliver")
+}
+
+#[test]
+fn faceted_multi_voxel_dig_and_bash_clear_owned_slivers_atomically() {
+    use mork_core::movement::facets::{Ground as FacetGround, Mark};
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SLIVER_SIDES, SliverOwner, sliver_owner};
+
+    // Start with room for only 1 edited chunk so a cross-border break must be rejected atomically.
+    let options = new_ground_options(1);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
+    let squares = arena.shared.squares.as_ref().expect("faceted world has MapSquares");
+    let (owner, sliver) = find_cross_border_sliver(squares, sx, sz);
+    arena.centre = (owner.x, owner.z);
+    arena.floor_y = owner.y;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    assert!(arena.sim.residency.chunk(owner.chunk()).is_some() && arena.sim.residency.chunk(sliver.chunk()).is_some());
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+    let owner_before = arena.sim.store.voxel(owner);
+    let sliver_before = arena.sim.store.voxel(sliver);
+
+    // Part A: With store capacity = 1, breaking `owner` + `sliver` across 2 unedited chunks MUST fail
+    // atomically without mutating either chunk.
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.edited_chunks(), 0, "StoreFull must reject cross-border break atomically");
+    assert_eq!(arena.sim.store.voxel(owner), owner_before, "owner unchanged on atomic StoreFull");
+    assert_eq!(arena.sim.store.voxel(sliver), sliver_before, "sliver unchanged on atomic StoreFull");
+
+    // Part B: With store capacity >= 4, breaking `owner` clears `owner` AND all owned unmarked slivers
+    // (including `sliver` across the chunk border) in one tick.
+    let options = new_ground_options(8);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    arena.centre = (owner.x, owner.z);
+    arena.floor_y = owner.y;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    let expected_slivers: Vec<VoxelPos> = SLIVER_SIDES
+        .iter()
+        .map(|&[dx, dy, dz]| VoxelPos::new(owner.x + dx, owner.y + dy, owner.z + dz))
+        .filter(|&n| {
+            FacetGround::chunk(&arena.sim.residency, n.chunk()).is_some_and(|g| {
+                let (lx, ly, lz) = local_xyz(n.index());
+                g.mark([lx, ly, lz]).is_none()
+                    && g.sliver([lx, ly, lz])
+                    && sliver_owner(&arena.sim.residency, n) == SliverOwner::Owned(owner)
+            })
+        })
+        .collect();
+    assert!(expected_slivers.contains(&sliver));
+
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(owner);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "owner cleared to AIR");
+    for s in expected_slivers {
+        assert_eq!(arena.sim.store.voxel(s).block(), AIR, "owned sliver {s:?} cleared to AIR");
+        let (lx, ly, lz) = local_xyz(s.index());
+        assert_eq!(
+            FacetGround::chunk(&arena.sim.residency, s.chunk()).expect("resident").mark([lx, ly, lz]),
+            Some(Mark::Nothing),
+            "owned sliver {s:?} marked Nothing in Residency ChunkGround"
+        );
+    }
+
+    // Part C: `apply_edit_plan` rejects atomically when any target is not held, and returns the
+    // primary chunk's final version when multiple writes hit the same primary chunk.
+    let unheld = VoxelPos::new(owner.x + 128, owner.y, owner.z + 128);
+    let mut bad_plan = mork_core::build::EditPlan::default();
+    let solid_voxel = Voxel::new(options.worldgen.slab, PLAYER_WORK).expect("slab fits");
+    bad_plan.edits[0] = Some(mork_core::build::VoxelEdit { at: owner, voxel: solid_voxel });
+    bad_plan.edits[1] = Some(mork_core::build::VoxelEdit { at: unheld, voxel: solid_voxel });
+    bad_plan.len = 2;
+    assert_eq!(
+        arena.sim.apply_edit_plan(&bad_plan, EditCause::Player, &arena.shared),
+        Err(PlanError::NotHeld),
+        "unheld target rejects whole plan atomically"
+    );
+    assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "primary voxel unchanged when plan rejected");
+
+    // Part D: `rejoin_state_faceted` rescues a character trapped inside a placed block onto solid ground.
+    let mut placed_plan = mork_core::build::EditPlan::default();
+    let above = VoxelPos::new(owner.x, owner.y + 1, owner.z);
+    placed_plan.edits[0] = Some(mork_core::build::VoxelEdit { at: owner, voxel: solid_voxel });
+    placed_plan.edits[1] = Some(mork_core::build::VoxelEdit { at: above, voxel: solid_voxel });
+    placed_plan.len = 2;
+    let ev = arena
+        .sim
+        .apply_edit_plan(&placed_plan, EditCause::Player, &arena.shared)
+        .expect("plan commits")
+        .expect("changed");
+    assert_eq!(
+        ev.version,
+        arena.sim.store.edited_state(owner.chunk()).expect("edited").version,
+        "apply_edit_plan reports the primary chunk's final version"
+    );
+    let player_reach = arena.sim.facet_reaches[usize::from(options.habitus_table.player_kind())].expect("reach");
+    let trapped = ActorState {
+        position: MorkPosition::of_voxel_centre([owner.x, owner.y, owner.z]),
+        grounded: true,
+        ..ActorState::default()
+    };
+    let rescued = crate::actors::rejoin_state_faceted(trapped, &player_reach, &arena.sim.store, &options.blocks);
+    let mut cells = mork_core::movement::facets::Cells::new(player_reach.limit());
+    assert!(
+        !mork_core::movement::facets::overlaps_solid(
+            &mut cells,
+            player_reach.habitus(),
+            &rescued.position,
+            &arena.sim.residency
+        ),
+        "rejoin_state_faceted moves trapped player out of solid block"
+    );
+    assert!(rescued.grounded, "rescued player stands grounded on faceted surface");
+}
+
+/// Installs a synthetic faceted terrain over the chunks around `(0, 0, 0)` where natural surface
+/// depth at every corner node `(wx, wy, wz)` is `depth_fn(wx, wy, wz)` (in 256ths of a voxel).
+/// Marks and blocks for filled natural voxels use `fill_block(wx, wy, wz)`.
+fn install_faceted_field(
+    arena: &mut Arena,
+    chunks: &[std::ops::RangeInclusive<i32>; 3],
+    depth_fn: impl Fn(i32, i32, i32) -> i16,
+    fill_block: impl Fn(i32, i32, i32) -> MorkBlockId,
+) {
+    use mork_core::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+    use mork_core::world::chunk::air;
+    use mork_core::world::coords::local_index;
+    use mork_core::world::voxel::Voxel;
+
+    for cy in chunks[1].clone() {
+        for cz in chunks[2].clone() {
+            for cx in chunks[0].clone() {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let low = pos.voxel(0);
+                let mut nodes = [0i16; NODES];
+                for iy in 0..NODES_A_SIDE {
+                    for iz in 0..NODES_A_SIDE {
+                        for ix in 0..NODES_A_SIDE {
+                            let wx = low.x + i32::try_from(ix * CELL_VOXELS).expect("small");
+                            let wy = low.y + i32::try_from(iy * CELL_VOXELS).expect("small");
+                            let wz = low.z + i32::try_from(iz * CELL_VOXELS).expect("small");
+                            nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = depth_fn(wx, wy, wz);
+                        }
+                    }
+                }
+                let ground = ChunkGround::new(nodes);
+                let mut blocks = air();
+                for ly in 0..16usize {
+                    for lz in 0..16usize {
+                        for lx in 0..16usize {
+                            if ground.filled([lx, ly, lz]) {
+                                let wx = low.x + i32::try_from(lx).expect("0..16");
+                                let wy = low.y + i32::try_from(ly).expect("0..16");
+                                let wz = low.z + i32::try_from(lz).expect("0..16");
+                                blocks[local_index(lx, ly, lz)] =
+                                    Voxel::bare(fill_block(wx, wy, wz)).expect("natural block fits");
+                            }
+                        }
+                    }
+                }
+                arena.sim.residency.replace_test_chunk(pos, blocks, ground);
+            }
+        }
+    }
+}
+
+/// Spawns a mob of `kind` at `state` in `arena` (for non-`test` content sets such as `new-ground`).
+fn spawn_mob_at(arena: &mut Arena, kind: u8, state: ActorState) -> ActorHandle {
+    let sight = arena.shared.options.sight_table.spec(kind).copied();
+    let hunt = arena.shared.options.hunt_table.of(kind);
+    let handle = arena.sim.actors.spawn(crate::actors::Actor::new(kind, state)).expect("actor room");
+    arena.sim.mobs.insert(
+        handle,
+        crate::mobs::Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, None, arena.sim.ran),
+    );
+    handle
+}
+
+/// Creates a faceted arena centred at `(8, 8)` with a tuned zombie (`strength`, fast bash) and a
+/// player settled in chunk `(0, 0, 0)` so chunks `[-1..=1, -1..=1, -1..=1]` are resident.
+fn faceted_slope_arena(strength: u32) -> (Arena, ActorHandle, u8, MorkBlockId, MorkBlockId, MorkBlockId, MorkBlockId) {
+    let mut options = new_ground_options(32);
+    let zombie = "mork.bestiary:zombie_1";
+    let folder = mork_test_support::content::compiled("new-ground");
+    let shared_content = SharedContent::load(&folder).expect("loads");
+    let z_kind = shared_content.actors().kind_number(zombie).expect("new-ground has zombie_1");
+    let mut actors = shared_content.actors().clone();
+    let z = actors.kinds.get_mut(zombie).expect("zombie_1");
+    z.bash = Some(BashContent { strength, interval_s: 0.2, windup_s: 0.1 });
+    options.hunt_table = actors.hunt_table();
+
+    let dirt = shared_content.blocks().id("mork.natural-world:dirt").expect("dirt");
+    let wood = shared_content.blocks().id("mork.building-blocks:wood").expect("wood");
+    let brick = shared_content.blocks().id("mork.building-blocks:brick").expect("brick");
+    let stone = shared_content.blocks().id("mork.natural-world:stone").expect("stone");
+
+    let block_mem = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block_mem);
+    arena.centre = (8, 8);
+    arena.floor_y = 8;
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+    (arena, player, z_kind, dirt, wood, brick, stone)
+}
+
+fn slope_26_depth(wx: i32, wy: i32, _wz: i32) -> i16 {
+    let d = 4 * 256 + 160 + (wx * 128) - wy * 256;
+    i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+}
+
+fn check_faceted_wall_on_slope(
+    arena: &mut Arena,
+    player: ActorHandle,
+    z_kind: u8,
+    dirt: MorkBlockId,
+    stone: MorkBlockId,
+) -> ActorHandle {
+    use mork_core::movement::facets::{Cells, Limit, Mark};
+    use mork_core::world::coords::local_xyz;
+
+    let z_reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie has facet reach");
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], slope_26_depth, |_, _, _| dirt);
+    // Solid stone wall at wx = 8 across vz = 2..=14, vy = 9..=14 (leaving vy <= 8 natural dirt).
+    for vz in 2..=14 {
+        for vy in 9..=14 {
+            let _ = arena.sim.edit(VoxelPos::new(8, vy, vz), stone, &arena.shared);
+        }
+    }
+    let mut cells = Cells::new(Limit::walk());
+    let start_z = facets::stand(&mut cells, &z_reach, 6, 8, 0..16, &arena.sim.residency)
+        .expect("zombie stands on slope before wall");
+    let mob = spawn_mob_at(arena, z_kind, start_z);
+    let behind_wall = MorkPosition::of_voxel_centre([12, 11, 8]);
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: behind_wall, ticks_unseen: 0 });
+
+    let (mut saw_blocked, mut saw_hit) = (false, false);
+    for _ in 0..90 {
+        let before_hits = hits(arena);
+        saw_blocked |= state(arena) == Blocked;
+        saw_hit |= hits(arena) > before_hits;
+        if saw_hit {
+            break;
+        }
+    }
+    assert!(saw_blocked, "hunter stops at stone wall on slope");
+    assert!(saw_hit, "hunter swings at stone wall on slope");
+    let damage = &arena.sim.bashing.as_ref().expect("bashing").damage;
+    for vx in 5..=9 {
+        for vz in 6..=10 {
+            for vy in 0..=8 {
+                let v = VoxelPos::new(vx, vy, vz);
+                assert_eq!(
+                    damage.taken(v, arena.sim.ran),
+                    0,
+                    "ground under feet {v:?} must never be chosen for a wall"
+                );
+                let mark = arena.sim.residency.chunk_ground(v.chunk()).and_then(|g| {
+                    let (lx, ly, lz) = local_xyz(v.index());
+                    g.mark([lx, ly, lz])
+                });
+                assert_ne!(mark, Some(Mark::Nothing), "ground under feet {v:?} must never be broken as a wall");
+            }
+        }
+    }
+    mob
+}
+
+fn check_faceted_doorways_on_slopes(
+    arena: &mut Arena,
+    player: ActorHandle,
+    mob: ActorHandle,
+    z_kind: u8,
+    dirt: MorkBlockId,
+    stone: MorkBlockId,
+) {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let z_reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie has facet reach");
+    let mut cells = Cells::new(Limit::walk());
+
+    // Uphill doorway along +X.
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], slope_26_depth, |_, _, _| dirt);
+    for vz in (2..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 9..=14 {
+            let _ = arena.sim.edit(VoxelPos::new(8, vy, vz), stone, &arena.shared);
+        }
+    }
+    let door_start = facets::stand(&mut cells, &z_reach, 6, 7, 0..16, &arena.sim.residency)
+        .expect("zombie stands before wall with doorway");
+    arena.sim.actors.get_mut(mob).expect("mob").state = door_start;
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: MorkPosition::of_voxel_centre([12, 11, 7]), ticks_unseen: 0 });
+    *arena.sim.mobs.door_mut(mob) = crate::spacing::DoorStep::NONE;
+    let passed_wall = (0..120).any(|_| {
+        arena.step_tick();
+        position(arena, mob).voxel()[0] >= 9
+    });
+    assert!(passed_wall, "hunter must pass doorway on uphill slope (ended at {:?})", position(arena, mob).voxel());
+
+    // Side-slope doorway (26.6-degree slope rising along +Z parallel to the wall).
+    let side_slope = |_wx: i32, wy: i32, wz: i32| -> i16 {
+        let d = 4 * 256 + 160 + (wz * 128) - wy * 256;
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], side_slope, |_, _, _| dirt);
+    for vz in (2..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 7..=15 {
+            let _ = arena.sim.edit(VoxelPos::new(8, vy, vz), stone, &arena.shared);
+        }
+    }
+    let side_start = facets::stand(&mut cells, &z_reach, 6, 7, 0..16, &arena.sim.residency)
+        .expect("zombie stands before wall on side slope");
+    arena.sim.actors.get_mut(mob).expect("mob").state = side_start;
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: MorkPosition::of_voxel_centre([12, 10, 7]), ticks_unseen: 0 });
+    *arena.sim.mobs.door_mut(mob) = crate::spacing::DoorStep::NONE;
+    let passed_side = (0..120).any(|_| {
+        arena.step_tick();
+        position(arena, mob).voxel()[0] >= 9
+    });
+    assert!(passed_side, "hunter must pass uphill doorway on side slope (ended at {:?})", position(arena, mob).voxel());
+}
+
+fn check_faceted_sliver_toughness(
+    arena: &mut Arena,
+    z_kind: u8,
+    dirt: MorkBlockId,
+    wood: MorkBlockId,
+    brick: MorkBlockId,
+    stone: MorkBlockId,
+) {
+    use mork_core::movement::facets::Ground as FacetGround;
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SliverOwner, sliver_owner};
+
+    let cliff_depth = |wx: i32, wy: i32, _wz: i32| -> i16 {
+        if wy <= 4 {
+            return 1024;
+        }
+        let d = if wx <= 8 { -200 } else { -200 + (wx - 8) * 300 };
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |wx, wy, wz| {
+        if (wx, wy, wz) == (9, 9, 8) { dirt } else { stone }
+    });
+    let (sliver, owner) = (VoxelPos::new(8, 9, 8), VoxelPos::new(9, 9, 8));
+    let cg = FacetGround::chunk(&arena.sim.residency, sliver.chunk()).expect("resident");
+    let (slx, sly, slz) = local_xyz(sliver.index());
+    assert!(cg.sliver([slx, sly, slz]), "fixture: {sliver:?} must be a natural sliver");
+    assert_eq!(arena.sim.residency.voxel(sliver).expect("held").block(), AIR, "sliver sampled voxel is AIR");
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+
+    let cliff_actor = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [3.65, 4.0, 4.25] },
+        velocity: [0.0; 3],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
+    let z_hunt = arena.shared.options.hunt_table.of(z_kind).expect("hunt");
+    let stepped_cliff = Stepped {
+        habitus: &z_habitus,
+        hunt: z_hunt,
+        tried: [3.0, 0.0, 0.0],
+        after: cliff_actor,
+        intent: MoveInput { forward: 127, yaw: 16384, ..MoveInput::default() },
+        place: MorkPosition::of_voxel_centre([12, 8, 8]),
+        in_sight: false,
+        reset_sample: false,
+        held: false,
+    };
+    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(owner));
+    let in_sight_cliff = Stepped {
+        place: MorkPosition { chunk: [0, 0, 0], offset: [4.65, 4.0, 4.25] },
+        in_sight: true,
+        ..stepped_cliff
+    };
+    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 10), Some(owner));
+
+    let wood_owner = VoxelPos::new(9, 10, 8);
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |wx, wy, wz| {
+        if (wx, wy, wz) == (9, 10, 8) { wood } else { brick }
+    });
+    assert_eq!(
+        arena.sim.bash_target(&stepped_cliff, Blocked, 10),
+        Some(wood_owner),
+        "hopeless brick sliver must rank last behind breakable wood sliver owner {wood_owner:?}"
+    );
+}
+
+fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let z_reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie has facet reach");
+    let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
+    let z_hunt = arena.shared.options.hunt_table.of(z_kind).expect("hunt");
+    let dt = step_seconds(arena.shared.options.content.tick_hz);
+    let mut cells = Cells::new(Limit::walk());
+
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], slope_26_depth, |_, _, _| dirt);
+    let mid_actor = facets::stand(&mut cells, &z_reach, 6, 8, 0..16, &arena.sim.residency).expect("stands on slope");
+    let frac_y = (mid_actor.position.offset[1] / VOXEL_METRES).fract();
+    assert!(frac_y > 0.05 && frac_y < 0.95, "fixture stands mid-voxel on slope (frac_y={frac_y})");
+    let buried_below = mid_actor.position.moved([0.0, -2.0, 0.0]).expect("in world");
+    let mut found_closed = Vec::new();
+    between(&z_habitus, &mid_actor.position, &buried_below, &arena.sim.residency, Some(&mut cells), |v| {
+        found_closed.push(v);
+    });
+    assert!(!found_closed.is_empty(), "closed faceted slope at mid-voxel height must report bearing voxels");
+    assert_eq!(
+        super::super::states::straight_to_remembered(
+            &z_habitus,
+            z_hunt.arrive_m,
+            &mid_actor,
+            &buried_below,
+            &arena.sim.residency,
+            Some(&mut cells),
+        )
+        .forward,
+        0,
+        "hunter over closed sloped floor must stop"
+    );
+    assert_eq!(
+        super::super::states::straight_to_seen(
+            &z_habitus,
+            z_hunt.arrive_m,
+            dt,
+            &mid_actor,
+            &buried_below,
+            &arena.sim.residency,
+            Some(&mut cells),
+        )
+        .forward,
+        0,
+        "hunter in sight over closed sloped floor must stop"
+    );
+
+    let shelf_depth = |wx: i32, wy: i32, _wz: i32| -> i16 {
+        let surface_q = if wx <= 4 { 9 * 256 } else { 9 * 256 - 100 };
+        let d = surface_q - wy * 256;
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], shelf_depth, |_, _, _| dirt);
+    assert_eq!(arena.sim.residency.voxel(VoxelPos::new(6, 8, 8)).expect("held").block(), dirt);
+    let rim_actor = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [2.85, 4.5, 4.25] },
+        velocity: [0.0; 3],
+        grounded: true,
+        ..ActorState::default()
+    };
+    let pit_place = MorkPosition { chunk: [0, 0, 0], offset: [3.05, 2.5, 4.25] };
+    assert_ne!(
+        super::super::states::straight_to_remembered(
+            &z_habitus,
+            z_hunt.arrive_m,
+            &rim_actor,
+            &pit_place,
+            &arena.sim.residency,
+            Some(&mut cells),
+        )
+        .forward,
+        0,
+        "hunter at faceted rim over open drop must walk forward"
+    );
+    assert_ne!(
+        super::super::states::straight_to_seen(
+            &z_habitus,
+            z_hunt.arrive_m,
+            dt,
+            &rim_actor,
+            &pit_place,
+            &arena.sim.residency,
+            Some(&mut cells),
+        )
+        .forward,
+        0,
+        "hunter in sight at faceted rim over open drop must walk forward"
+    );
+}
+
+#[test]
+fn faceted_hunter_at_wall_and_doorway_on_a_slope() {
+    // Strength 10: dirt (threshold 1) and wood (threshold 9) are breakable; brick (12) and stone (20) are hopeless.
+    let (mut arena, player, z_kind, dirt, wood, brick, stone) = faceted_slope_arena(10);
+    // Park the player out of sight behind the wall without dropping residency.
+    let park = MorkPosition::of_voxel_centre([14, 15, 8]);
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: park, grounded: true, ..ActorState::default() };
+
+    let mob = check_faceted_wall_on_slope(&mut arena, player, z_kind, dirt, stone);
+    check_faceted_doorways_on_slopes(&mut arena, player, mob, z_kind, dirt, stone);
+    check_faceted_sliver_toughness(&mut arena, z_kind, dirt, wood, brick, stone);
+    check_faceted_way_down(&mut arena, z_kind, dirt);
+}
+
+#[test]
+fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() {
+    use mork_core::movement::facets::{Ground as FacetGround, Mark};
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SliverOwner, sliver_owner};
+
+    let options = new_ground_options(8);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
+    let squares = arena.shared.squares.as_ref().expect("faceted world has MapSquares");
+    let (owner, sliver) = find_cross_border_sliver(squares, sx, sz);
+    arena.centre = (owner.x, owner.z);
+    arena.floor_y = owner.y;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+
+    // Part A: Find an unmarked filled voxel on the +X outer face of residency whose +X neighbour
+    // chunk is in-world and unloaded. Breaking it must refuse the entire dig rather than skipping
+    // the missing neighbour chunk.
+    let base = owner.chunk();
+    let max_cx = (base.x..base.x + 32)
+        .take_while(|&cx| arena.sim.residency.chunk_ground(ChunkPos::new(cx, base.y, base.z)).is_some())
+        .last()
+        .expect("resident chunk row");
+    let edge_chunk = ChunkPos::new(max_cx, base.y, base.z);
+    let missing_neighbour = ChunkPos::new(max_cx + 1, base.y, base.z);
+    assert!(missing_neighbour.in_world(), "neighbour chunk beyond residency edge is in world");
+    assert!(arena.sim.residency.chunk_ground(missing_neighbour).is_none(), "neighbour chunk is not resident");
+
+    let edge_voxel = (0..16i32)
+        .flat_map(|ly| (0..16i32).map(move |lz| (ly, lz)))
+        .find_map(|(ly, lz)| {
+            let g = FacetGround::chunk(&arena.sim.residency, edge_chunk)?;
+            let (uy, uz) = (usize::try_from(ly).expect("0..16"), usize::try_from(lz).expect("0..16"));
+            (g.mark([15, uy, uz]).is_none() && g.filled([15, uy, uz])).then(|| {
+                let low = edge_chunk.voxel(0);
+                VoxelPos::new(low.x + 15, low.y + ly, low.z + lz)
+            })
+        })
+        .expect("outer edge chunk has an unmarked filled natural voxel on its +X face");
+
+    let before_voxel = arena.sim.residency.voxel(edge_voxel).expect("edge voxel resident");
+    let before_refused = arena.stats().bash_breaks_refused;
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(edge_voxel);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.edited_chunks(), 0, "missing neighbour chunk must refuse entire bash dig");
+    assert_eq!(arena.sim.residency.voxel(edge_voxel), Some(before_voxel), "edge voxel must stay untouched");
+    assert_eq!(arena.stats().bash_breaks_refused, before_refused + 1, "refused bash dig must be counted");
+
+    // Part B: Breaking an unmarked natural sliver directly through `break_due` expands by C1's
+    // rule, clearing both the sliver and its solid owner atomically.
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+    assert_ne!(arena.sim.store.voxel(owner).block(), AIR);
+    arena.sim.bashing.as_mut().expect("bashing").due.push(sliver);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "breaking a sliver must clear its solid owner");
+    let (slx, sly, slz) = local_xyz(sliver.index());
+    assert_eq!(
+        FacetGround::chunk(&arena.sim.residency, sliver.chunk()).expect("resident").mark([slx, sly, slz]),
+        Some(Mark::Nothing),
+        "sliver itself must be marked Nothing"
+    );
+}
+
 #[test]
 fn a_pack_of_eight_at_a_closed_brick_wall_changes_no_voxel_and_forgets_after_give_up() {
     const HALF_WALL: i32 = 16;
@@ -1737,4 +2376,239 @@ fn a_pack_of_eight_at_a_closed_brick_wall_changes_no_voxel_and_forgets_after_giv
             "zombie {n} forgot at elapsed tick {tick}, expected within {give_up_ticks}..={forget_bound}"
         );
     }
+}
+
+#[test]
+fn faceted_hunter_beyond_reach_over_open_way_down_walks_off_edge() {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (mut arena, player, z_kind, dirt, _, _, _) = faceted_slope_arena(10);
+    // Vertical cliff independent of wy: wx <= 4 has depth +200, wx >= 8 has depth -1000, so the faceted cliff
+    // face sits at wx = 4.667 (x = 2.333 m). Voxel (4, 8, 8) (x in [2.0, 2.5) m, centre x = 2.25 m) is naturally
+    // filled (solid dirt for cube Solids), while everything past x = 2.333 m is open air all the way down.
+    let rim_cliff = |wx: i32, _wy: i32, _wz: i32| -> i16 {
+        let d = if wx <= 4 { 200 } else { 200 - (wx - 4) * 300 };
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    install_faceted_field(&mut arena, &[-1..=1, -1..=1, -1..=1], rim_cliff, |_, _, _| dirt);
+    // Clear above wy = 8 (flat rim top at y = 4.50 m) and build a flat pit floor at wy = 3 (y = 2.0 m).
+    for vx in 2..=8 {
+        for vz in 6..=10 {
+            for vy in 9..=13 {
+                let _ = arena.sim.edit(VoxelPos::new(vx, vy, vz), AIR, &arena.shared);
+            }
+            if vx >= 5 {
+                let _ = arena.sim.edit(VoxelPos::new(vx, 3, vz), dirt, &arena.shared);
+                for vy in 4..=8 {
+                    let _ = arena.sim.edit(VoxelPos::new(vx, vy, vz), AIR, &arena.shared);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        arena.sim.residency.voxel(VoxelPos::new(4, 8, 8)).expect("held").block(),
+        dirt,
+        "fixture: voxel (4, 8, 8) must be solid dirt so cube bearing_voxels would think the way down is closed"
+    );
+
+    // Hunter stands at x = 2.66 m (left edge 2.31 m resting on the rim top [2.0, 2.333] m at y = 4.50 m).
+    // Player stands in the pit at x = 2.78 m, y = 2.0 m: 2.5 m below (beyond 1.5 m reach), 0.12 m ahead
+    // (within arrive_m = 0.25 m), footprint [2.43, 3.13] m — solid in cube Solids (overlaps wx = 4), open on facets.
+    arena.sim.actors.get_mut(player).expect("player").state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [2.78, 2.0, 4.25] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let rim = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [2.66, 4.5, 4.25] },
+        yaw: 16384,
+        grounded: true,
+        ..ActorState::default()
+    };
+    let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
+    let mut cells = Cells::new(Limit::walk());
+    assert!(
+        !facets::overlaps_solid(&mut cells, &z_habitus, &rim.position, &arena.sim.residency),
+        "fixture: hunter starts clear on the shelf rim"
+    );
+    let mob = spawn_mob_at(&mut arena, z_kind, rim);
+
+    let (mut saw_player, mut went_airborne, mut dropped_below_rim) = (false, false, false);
+    for _ in 0..45 {
+        arena.step_tick();
+        if target(&arena, mob).is_some() {
+            saw_player = true;
+        }
+        let st = arena.sim.actors.get(mob).expect("mob").state;
+        went_airborne |= !st.grounded;
+        if st.position.to(&rim.position)[1] > 1.0 {
+            dropped_below_rim = true;
+            break;
+        }
+    }
+    assert!(saw_player, "hunter must see the player in the pit");
+    assert!(went_airborne, "hunter must step off the faceted rim into the air");
+    assert!(
+        dropped_below_rim,
+        "hunter beyond reach over open faceted drop must walk off the edge (ended at {:?})",
+        position(&arena, mob)
+    );
+}
+
+#[test]
+fn faceted_hunter_holds_at_brick_wall_with_sliver_and_breaks_wooden_one() {
+    use mork_core::movement::facets::{Ground as FacetGround, Mark};
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SliverOwner, sliver_owner};
+
+    // Vertical natural cliff independent of wy: wx <= 8 has depth -200, wx >= 12 has depth +1000,
+    // so wx = 8 is an unmarked natural sliver whose owner is (9, wy, z) for every wall row wy.
+    let cliff_depth = |wx: i32, _wy: i32, _wz: i32| -> i16 {
+        let d = if wx <= 8 { -200 } else { -200 + (wx - 8) * 300 };
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    let setup_wall = |arena: &mut Arena, dirt: MorkBlockId, wall_block: MorkBlockId| {
+        install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |_, _, _| wall_block);
+        // Flat floor via Mark::Whole (leaves natural filled flags intact so (8, 7, z) stays unfilled).
+        for vx in 2..=14 {
+            for vz in 4..=12 {
+                let _ = arena.sim.edit(VoxelPos::new(vx, 7, vz), dirt, &arena.shared);
+            }
+        }
+        // Clear behind the wall so the hunter can walk through once wx = 9 and its sliver wx = 8 go.
+        for vx in 10..=14 {
+            for vz in 4..=12 {
+                for vy in 8..=13 {
+                    let _ = arena.sim.edit(VoxelPos::new(vx, vy, vz), AIR, &arena.shared);
+                }
+            }
+        }
+    };
+
+    // Part A: brick wall (threshold 12) with natural sliver before it holds against a strength-10 zombie.
+    let (mut arena, player, z_kind, dirt, wood, brick, _) = faceted_slope_arena(10);
+    setup_wall(&mut arena, dirt, brick);
+    let sliver = VoxelPos::new(8, 9, 8);
+    let owner = VoxelPos::new(9, 9, 8);
+    let (slx, sly, slz) = local_xyz(sliver.index());
+    let cg = FacetGround::chunk(&arena.sim.residency, sliver.chunk()).expect("resident");
+    assert!(cg.mark([slx, sly, slz]).is_none() && cg.sliver([slx, sly, slz]), "fixture: {sliver:?} is unmarked sliver");
+    assert_eq!(arena.sim.residency.voxel(sliver).expect("held").block(), AIR);
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+    assert_eq!(arena.sim.toughness_at(sliver).map(|t| t.threshold), Some(12), "sliver inherits brick threshold 12");
+
+    let behind = MorkPosition::of_voxel_centre([12, 8, 8]);
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: behind, grounded: true, ..ActorState::default() };
+    let start = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [3.25, 4.0, 4.25] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let mob = spawn_mob_at(&mut arena, z_kind, start);
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: behind, ticks_unseen: 0 });
+
+    for _ in 0..150 {
+        arena.step_tick();
+    }
+    assert!(hits(&arena) > 0, "hunter must swing at the brick wall behind the sliver");
+    assert!(
+        arena.sim.bashing.as_ref().expect("bashes").damage.damaged(arena.sim.ran).next().is_none(),
+        "brick wall with sliver before it must take zero damage from strength 10"
+    );
+    for vy in 8..=12 {
+        assert_eq!(arena.sim.residency.voxel(VoxelPos::new(9, vy, 8)).expect("held").block(), brick);
+        let s = VoxelPos::new(8, vy, 8);
+        let (x, y, z) = local_xyz(s.index());
+        assert_eq!(
+            FacetGround::chunk(&arena.sim.residency, s.chunk()).expect("resident").mark([x, y, z]),
+            None,
+            "sliver {s:?} before brick wall must remain intact"
+        );
+    }
+    assert!(position(&arena, mob).voxel()[0] < 9, "hunter must stay held before the brick wall");
+
+    // Part B: wooden wall (threshold 9) with the same natural sliver before it breaks and lets the hunter through.
+    let (mut arena, player, z_kind, dirt, _, _, _) = faceted_slope_arena(10);
+    setup_wall(&mut arena, dirt, wood);
+    assert_eq!(arena.sim.toughness_at(sliver).map(|t| t.threshold), Some(9), "sliver inherits wood threshold 9");
+
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: behind, grounded: true, ..ActorState::default() };
+    let mob = spawn_mob_at(&mut arena, z_kind, start);
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: behind, ticks_unseen: 0 });
+
+    let got_through = (0..700).any(|_| {
+        arena.step_tick();
+        position(&arena, mob).voxel()[0] >= 10
+    });
+    assert!(
+        got_through,
+        "strength-10 hunter must break through wooden wall with sliver before it (ended at {:?})",
+        position(&arena, mob).voxel()
+    );
+    let cleared_pair = (8..=11).any(|vy| {
+        let wall = VoxelPos::new(9, vy, 8);
+        let sliver_at = VoxelPos::new(8, vy, 8);
+        let (lx, ly, lz) = local_xyz(sliver_at.index());
+        arena.sim.residency.voxel(wall).is_some_and(|v| v.block() == AIR)
+            && FacetGround::chunk(&arena.sim.residency, sliver_at.chunk()).and_then(|g| g.mark([lx, ly, lz]))
+                == Some(Mark::Nothing)
+    });
+    assert!(cleared_pair, "breaking the wooden wall must clear both wood owner and owned sliver");
+}
+
+#[test]
+fn faceted_two_of_a_pack_take_a_door_from_the_side() {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (mut arena, player, z_kind, dirt, _, _, stone) = faceted_slope_arena(10);
+    install_faceted_field(&mut arena, &[-1..=1, -1..=1, -1..=1], slope_26_depth, |_, _, _| dirt);
+    // Stone wall across vz = 2..=14 on the 26.6-degree uphill slope, with a 2-voxel doorway at vz = 9..=10.
+    for vz in (2..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 9..=14 {
+            let _ = arena.sim.edit(VoxelPos::new(8, vy, vz), stone, &arena.shared);
+        }
+    }
+
+    let z_reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie has facet reach");
+    let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
+    let mut cells = Cells::new(Limit::walk());
+    let behind = MorkPosition::of_voxel_centre([12, 11, 7]);
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: MorkPosition::of_voxel_centre([14, 15, 7]), grounded: true, ..ActorState::default() };
+
+    // Spawn two spaced zombies off to the -Z side of the doorway (within door_reach_m = 1.0 m of vz = 9..=10).
+    let start_a = facets::stand(&mut cells, &z_reach, 6, 7, 0..16, &arena.sim.residency).expect("mob A stands");
+    let start_b = facets::stand(&mut cells, &z_reach, 6, 8, 0..16, &arena.sim.residency).expect("mob B stands");
+    let mobs = [spawn_mob_at(&mut arena, z_kind, start_a), spawn_mob_at(&mut arena, z_kind, start_b)];
+    for mob in mobs {
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+            Some(Target { handle: player, last_seen: behind, ticks_unseen: 0 });
+    }
+
+    let mut both_passed = false;
+    for tick in 1..=200 {
+        arena.step_tick();
+        for (i, &mob) in mobs.iter().enumerate() {
+            assert!(
+                !facets::overlaps_solid(&mut cells, &z_habitus, &position(&arena, mob), &arena.sim.residency),
+                "pack member {i} overlapped solid facets on tick {tick}"
+            );
+        }
+        if mobs.iter().all(|&mob| position(&arena, mob).voxel()[0] >= 9) {
+            both_passed = true;
+            break;
+        }
+    }
+    let spacing = arena.stats().spacing;
+    assert!(spacing.candidates > 0, "the two hunters must read each other's spacing");
+    assert!(spacing.spared > 0, "spacing must give way at the faceted door mouth");
+    assert!(
+        both_passed,
+        "both pack members must take the sloped door from the side (ended at {:?})",
+        mobs.map(|m| position(&arena, m).voxel())
+    );
 }

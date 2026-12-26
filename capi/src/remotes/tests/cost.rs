@@ -30,6 +30,14 @@ impl Ladders for Counted {
     }
 }
 
+impl facets::Ground for Counted {
+    fn chunk(&self, _: ChunkPos) -> Option<&facets::ChunkGround> {
+        None
+    }
+}
+
+impl RemoteTerrain for Counted {}
+
 fn origin() -> MorkPosition {
     MorkPosition { offset: [0.0; 3], ..CAMERA }
 }
@@ -157,5 +165,158 @@ fn easing_cost() {
             run(rigs, table, kind, mix, false);
         }
         run(rigs, table, kind, Mix::Heard, true);
+    });
+}
+
+/// Builds a 30-degree faceted slope around `CAMERA` with scattered dug pits and placed blocks so
+/// every cell the 256 walkers cross is a mixed edited cell (the worst case for faceted sweeps).
+fn dug_slope_ground(tan30: f64) -> FacetGround {
+    use mork_core::movement::facets::{CELL_VOXELS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+    use mork_core::world::coords::EDGE;
+
+    let base = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+    let mut chunks = std::collections::BTreeMap::new();
+    for dx in -1..=3 {
+        for dy in -1..=3 {
+            for dz in -1..=3 {
+                let pos = ChunkPos::new(base.x + dx, base.y + dy, base.z + dz);
+                let mut nodes = [0_i16; NODES];
+                for ny in 0..NODES_A_SIDE {
+                    for nz in 0..NODES_A_SIDE {
+                        for nx in 0..NODES_A_SIDE {
+                            let vx = f64::from(
+                                dx * i32::try_from(EDGE).expect("edge")
+                                    + i32::try_from(nx * CELL_VOXELS).expect("cell"),
+                            );
+                            let vy = f64::from(
+                                dy * i32::try_from(EDGE).expect("edge")
+                                    + i32::try_from(ny * CELL_VOXELS).expect("cell"),
+                            );
+                            let depth = (4.0 + vx * tan30) - vy;
+                            #[allow(clippy::cast_possible_truncation)]
+                            let q = (depth * 256.0).floor().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+                            nodes[(ny * NODES_A_SIDE + nz) * NODES_A_SIDE + nx] = q;
+                        }
+                    }
+                }
+                let mut cg = ChunkGround::new(nodes);
+                // Mark one non-blocking voxel inside every 4x4x4 cell that contains the slope
+                // surface (a dug voxel in open air at the top-low corner, or a placed voxel below
+                // the surface at the bottom-high corner) so 100% of surface cells take the mixed
+                // edited `voxel_pieces` path while all 256 walkers stay on the slanted facets and
+                // run both box and centre sweeps every frame.
+                for cy in 0..4 {
+                    for cz in 0..4 {
+                        for cx in 0..4 {
+                            let vx_start = dx * i32::try_from(EDGE).expect("edge") + i32::try_from(cx * 4).expect("cx");
+                            let vx_end = vx_start + 4;
+                            let floor_y = dy * i32::try_from(EDGE).expect("edge") + i32::try_from(cy * 4).expect("cy");
+                            let ceil_y = floor_y + 4;
+                            let surf_low = 4.0 + f64::from(vx_start) * tan30;
+                            let surf_high = 4.0 + f64::from(vx_end) * tan30;
+                            if surf_high > f64::from(floor_y) && surf_low < f64::from(ceil_y) {
+                                // Cell intersects the slope surface: mark one corner voxel away from the surface.
+                                if f64::from(ceil_y - 1) > surf_low + 0.5 {
+                                    cg.set_mark([cx * 4, cy * 4 + 3, cz * 4], Some(Mark::Nothing));
+                                } else {
+                                    cg.set_mark([cx * 4 + 3, cy * 4, cz * 4 + 3], Some(Mark::Whole));
+                                }
+                            }
+                        }
+                    }
+                }
+                chunks.insert(pos, cg);
+            }
+        }
+    }
+    FacetGround { chunks, ladders: Vec::new() }
+}
+
+fn run_faceted_dug(rigs: &Rigs<'_>, table: &mut Table<'_>, kind: u8, ground: &FacetGround, tan30: f64, walking: bool) {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let habitus = shared.actors().habitus_table();
+    let hunt = shared.actors().hunt_table();
+    let zombie_h = *habitus.of(kind).expect("zombie habitus");
+    let slots = usize::from(WALKERS);
+    let easing = || Easing::new(SHIPPED_EASING);
+    let bytes = Arena::measure(|arena| Remotes::new(arena, slots, slots, easing(), &habitus, &hunt, HZ).map(drop))
+        .expect("the footprint measures");
+    let mut block = OwnedBlock::new(bytes);
+    let arena = block.arena();
+    let mut remotes =
+        Remotes::new(&arena, slots, slots, easing(), &habitus, &hunt, HZ).expect("the block is the footprint");
+    remotes.set_faceted(true);
+
+    let speed = if walking { 3.0_f32 } else { 0.0_f32 };
+    let wire_at = |id: u16, tick: u32| {
+        let base_x = 1.0 + f32::from(id % 16) * 0.8;
+        let base_z = 1.0 + f32::from(id / 16) * 1.1;
+        // Loop within [1, 18] m so walkers stay continuously inside the dug-up slope patch.
+        let travel = (speed * tick as f32 / HZ as f32) % 10.0;
+        let x = base_x + travel;
+        #[allow(clippy::cast_possible_truncation)]
+        let y = (2.0 + f64::from(x) * tan30) as f32 + zombie_h.radius * (tan30 as f32);
+        let position = origin().moved([x, y, base_z]).expect("near");
+        let state = ActorState { position, velocity: [speed, 0.0, 0.0], grounded: true, ..ActorState::default() };
+        ActorWire { id, incarnation: 1, kind, state, ..ActorWire::default() }
+    };
+
+    let mut told: Vec<_> = (0..WALKERS).map(|id| ToldActor { wire: wire_at(id, 0), silent: 0 }).collect();
+    let mut heard = vec![0_u32; slots];
+    let dt = 1.0 / 60.0;
+    let bench_frames = 60 * 6; // 1 s warmup + 5 s measured (300 frames)
+    let mut frames = Vec::with_capacity(bench_frames as usize);
+    for frame in 0..bench_frames {
+        let tick = frame / 2;
+        let ticked = frame % 2 == 0;
+        if ticked {
+            for id in 0..WALKERS {
+                let slot = usize::from(id);
+                if tick > 0 && Mix::Heard.tells(id, tick) {
+                    told[slot].wire = wire_at(id, tick);
+                    heard[slot] = tick;
+                }
+                told[slot].silent = u64::from(tick - heard[slot]);
+            }
+        }
+        let started = thread_cpu::used();
+        if ticked {
+            remotes.follow(rigs, table, &told, u64::from(tick) + 1, u16::MAX, Some(ground));
+        }
+        remotes.advance(table, dt, false, Some(ground));
+        let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+        table.pump(rigs, dt, CAMERA, None).expect("pumps");
+        if frame >= 60 {
+            frames.push(took);
+        }
+    }
+    let active_slope = (0..WALKERS).filter(|&id| entry(&remotes, id).slope_drop > 0.10).count();
+    remotes.follow(rigs, table, &[], u64::from(bench_frames), u16::MAX, Some(ground));
+    frames.sort_unstable();
+    let at = |percent: usize| frames[(frames.len() - 1) * percent / 100].as_micros();
+    let mode = if walking { "walking" } else { "standing" };
+    println!(
+        "faceted dug-slope cost [{}]: {WALKERS} walkers {mode} ({active_slope}/{WALKERS} on mixed slope); a frame p50 {:.3} ms ({} us), p99 {:.3} ms ({} us), max {:.3} ms ({} us) [14 ms frame budget]",
+        thread_cpu::CLOCK,
+        at(50) as f64 / 1000.0,
+        at(50),
+        at(99) as f64 / 1000.0,
+        at(99),
+        at(100) as f64 / 1000.0,
+        at(100),
+    );
+    assert_eq!(active_slope, usize::from(WALKERS), "all {WALKERS} walkers must be on the mixed edited slope");
+}
+
+#[test]
+#[ignore = "a measurement, run by name"]
+fn faceted_dug_slope_cost() {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("the base content loads");
+    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the zombie");
+    let tan30 = 30.0_f64.to_radians().tan();
+    let ground = dug_slope_ground(tan30);
+    with_tables_of(u32::from(WALKERS), |rigs, table, _, _| {
+        run_faceted_dug(rigs, table, kind, &ground, tan30, false);
+        run_faceted_dug(rigs, table, kind, &ground, tan30, true);
     });
 }

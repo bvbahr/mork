@@ -58,6 +58,9 @@ pub struct MorkWorldgen {
     pub shape: MorkShape,
     /// Ground laid over the seed's for a bench to stand its crowd on; none in play.
     pub stepped: MorkSteppedGround,
+    /// Non-zero (1) when this set uses map-driven faceted ground; 0 for the existing voxel ground.
+    /// Crosses the C API as `uint8_t`, 0 or 1.
+    pub faceted: u8,
 }
 
 /// Ground of one-voxel steps, in voxels: within `reach` of (`x`, `z`) on either axis, each square of `tile` voxels a
@@ -129,7 +132,21 @@ impl MorkSteppedGround {
     }
 }
 
-/// The numbers worldgen's shapes are sized by, in voxels.
+/// Default slope angles (whole degrees) for faceted ground: grass up to `DEFAULT_SOIL_ANGLE`,
+/// subsoil up to `DEFAULT_ROCK_ANGLE`, and bare rock steeper than `DEFAULT_ROCK_ANGLE` (matching
+/// `Limit::walk()` at 50 degrees).
+pub const DEFAULT_SOIL_ANGLE: i32 = 50;
+pub const DEFAULT_ROCK_ANGLE: i32 = 50;
+
+const fn default_soil_angle() -> i32 {
+    DEFAULT_SOIL_ANGLE
+}
+
+const fn default_rock_angle() -> i32 {
+    DEFAULT_ROCK_ANGLE
+}
+
+/// The numbers worldgen's shapes are sized by, in voxels (and whole degrees for slope angles).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +157,14 @@ pub struct MorkShape {
     pub cave_skin: i32,
     /// How deep the subsoil goes under the surface voxel.
     pub subsoil_depth: i32,
+    /// Steepest ground angle (whole degrees) that keeps grass on top; steeper up to `rock_angle`
+    /// shows subsoil (set equal to `rock_angle` for no soil band).
+    #[serde(default = "default_soil_angle")]
+    pub soil_angle: i32,
+    /// Steepest ground angle (whole degrees) before bare rock; steeper ground is bare rock over
+    /// its whole face and underneath.
+    #[serde(default = "default_rock_angle")]
+    pub rock_angle: i32,
     /// The least gap between a building and the edge of its plot.
     pub plot_margin: i32,
     /// One storey's height, slab included.
@@ -156,11 +181,23 @@ impl MorkShape {
     /// Fails with the reason when worldgen cannot draw these shapes: a number outside what its
     /// arithmetic holds.
     pub fn validate(&self) -> Result<(), String> {
-        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height, roof_wall_rise } =
-            *self;
+        let Self {
+            overhang,
+            cave_skin,
+            subsoil_depth,
+            soil_angle,
+            rock_angle,
+            plot_margin,
+            storey,
+            foundation,
+            door_height,
+            roof_wall_rise,
+        } = *self;
         within("overhang", overhang, 64)?;
         within("cave_skin", cave_skin, 64)?;
         within("subsoil_depth", subsoil_depth, 16)?;
+        between("soil_angle", soil_angle, 0, 89)?;
+        between("rock_angle", rock_angle, soil_angle, 89)?;
         // The widest building, 39 voxels, fits a plot inside its margins.
         between("plot_margin", plot_margin, 0, 32)?;
         // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
@@ -174,11 +211,20 @@ impl MorkShape {
 }
 
 impl MorkWorldgen {
+    /// Whether this set generates and plays on map-driven faceted ground.
+    pub const fn is_faceted(&self) -> bool {
+        self.faceted != 0
+    }
+
     /// Fails with the reason when generating cannot place what this names: a role that is no block
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped, faceted } =
+            *self;
+        if faceted > 1 {
+            return Err(format!("faceted {faceted} is outside 0..=1"));
+        }
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -212,7 +258,7 @@ const OVERHANG_SHIFT: u32 = 4;
 const TUNNEL_SHIFT: u32 = 4;
 const CAVERN_SHIFT: u32 = 5;
 
-fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
+pub(super) fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
     let mut h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for v in [x, y, z] {
         h = (h ^ u64::from(v as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

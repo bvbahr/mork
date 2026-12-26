@@ -1480,3 +1480,106 @@ fn demo_hordes_first_way_is_walkable_from_every_seat_and_unfolds_on_laid_ground(
         assert!((floor..=floor + 1).contains(&top), "zombie ground {top} must lie on stepped slab");
     }
 }
+
+#[test]
+fn faceted_unfold_uses_faceted_standing_check() {
+    use mork_core::movement::MoveInput;
+    use mork_core::movement::facets::{self, Limit, Reach};
+    use mork_core::world::ground::MapSquares;
+    use mork_core::world::map::Q;
+
+    let folder = mork_test_support::content::compiled("new-ground");
+    let shared = SharedContent::load(&folder).expect("new-ground shared");
+    let local = ServerLocal::load(&folder, &shared).expect("new-ground server");
+    let seed = local.server.config().world.terrain_seed;
+    let wg = shared.worldgen();
+    let map = shared.map().expect("new-ground map");
+    let zombie = shared.actors().kind_number("mork.bestiary:zombie_1").expect("zombie");
+
+    let mut options = build_options(&shared, |content| {
+        content.world.terrain_seed = seed;
+        content.world.herds = Some(base_herds_limits());
+        content.world.interest.horizontal_m = 96;
+        content.world.interest.vertical_m = 48;
+        content.world.max_edited_chunks = 8;
+        content.capacity.actors = 32;
+    });
+    options.worldgen = wg;
+
+    // Sample on a ~28° open-land slope in `new-ground` where legacy `PointReader::ground_height`
+    // disagrees with the faceted surface (+9.5 m).
+    let (vx, vz) = (-446, 4218);
+    let (x_m, z_m) = (vx / 2, vz / 2);
+    let store = ChunkStore::new(seed, wg, options.blocks.kinds, options.content.world.max_edited_chunks as usize);
+    let mut block = Block::from_world(&options, shared.payload(), &[], &[place_seed(zombie, 4, x_m, z_m)], store, None)
+        .expect("faceted block");
+
+    // 1. Cold square: `try_unfold_one` refuses nonblockingly and queues the square instead of
+    // blocking or placing against legacy voxel ground.
+    spawn_player_at(&mut block, MorkPosition::at_metres([f64::from(x_m - 120), 32.0, f64::from(z_m)]).expect("pos"));
+    assert_eq!(block.sim.step_herds(&block.shared).placed, 0, "cold map square must not unfold");
+    assert!(herd_stats(&block).refused.no_ground > 0, "cold square refusal is counted");
+
+    // 2. Warm square: settle a zombie onto the ~28° faceted slope and verify `check_standing_faceted`
+    // classifies borne, buried and floating heights accurately.
+    let sq = MapSquares::square_of_voxel(vx, vz);
+    let squares = block.shared.squares.as_ref().expect("faceted block holds MapSquares").clone();
+    squares.warm(sq);
+    let drawn_m = f64::from(
+        squares
+            .with_square(sq, |built| {
+                let f00 = built.list.foot(&map, seed, i64::from(vx - 2), i64::from(vz - 2));
+                let f11 = built.list.foot(&map, seed, i64::from(vx + 2), i64::from(vz + 2));
+                i32::try_from((f00.ground + f11.ground).div_euclid(4 * Q)).expect("ground metres")
+            })
+            .expect("sq warm"),
+    );
+
+    let habitus = options.habitus_table.of(zombie).expect("zombie habitus");
+    let reach = Reach::of(habitus, options.content.tick_hz, Limit::walk());
+    let mut state = ActorState {
+        position: MorkPosition::at_metres([f64::from(vx) * 0.5, drawn_m + 2.0, f64::from(vz) * 0.5]).expect("pos"),
+        velocity: [0.0; 3],
+        grounded: false,
+        yaw: 0,
+        pitch: 0,
+        mode: MorkMovementMode::Walk,
+        grab_pending: false,
+        ladder: None,
+    };
+    let step_box = block.sim.step_boxes[usize::from(zombie)].expect("step box");
+    let mut cells = facets::Cells::new(Limit::walk());
+    for _ in 0..40 {
+        let (low, high) = step_box.chunks(&state.position);
+        let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+        assert!(matches!(
+            faceted.prepare(low, high, &block.sim.residency, &block.sim.store, &options.blocks, false),
+            crate::sim::reduced::Prepared::Ready { .. }
+        ));
+        let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, false);
+        state = facets::step_actor(&mut cells, &reach, &state, MoveInput::default(), &view);
+        if state.grounded {
+            break;
+        }
+    }
+    assert!(state.grounded, "zombie settles onto the ~28° faceted slope");
+
+    let (low, high) = step_box.chunks(&state.position);
+    let faceted = block.sim.reduced.faceted_mut().expect("faceted");
+    let _ = faceted.prepare(low, high, &block.sim.residency, &block.sim.store, &options.blocks, false);
+    let view = faceted.view(&block.sim.residency, &block.sim.store, &options.blocks, false);
+    let mut check = |dy: f32| {
+        let moved = ActorState { position: state.position.moved([0.0, dy, 0.0]).expect("in world"), ..state };
+        crate::sim::reduced::check_standing_faceted(&mut cells, &reach, &moved, &view)
+    };
+    assert_eq!(check(0.0), crate::sim::reduced::GroundCheck::Clear, "settled zombie passes");
+    assert_eq!(check(-0.15), crate::sim::reduced::GroundCheck::InBlock, "buried zombie refused");
+    assert_eq!(check(0.10), crate::sim::reduced::GroundCheck::NoGround, "floating zombie refused");
+
+    // 3. With warm square, `step_herds` refuses wrong-height candidates (until `PointReader::ground_height`
+    // reads facets) and never spawns a zombie inside ground or unsupported in air.
+    let before = herd_stats(&block).refused;
+    assert_eq!(block.sim.step_herds(&block.shared).placed, 0, "wrong-height legacy ground_height must not place");
+    let after = herd_stats(&block).refused;
+    assert!(after.no_ground + after.in_block > before.no_ground + before.in_block, "warm refusals recorded");
+}

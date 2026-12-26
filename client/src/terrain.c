@@ -138,6 +138,51 @@ static const char *const TERRAIN_VS =
        a ladder's RUNGS_ALONG_Z, joined sides and parity, so that no varying is added. */
     "flat out uint v_block;\n"
     "flat out uint v_face;\n";
+/* Faceted-ground triangle unpacking (core/src/world/mesh.rs, Quad::facet). Kept in its own
+   string literal so every stage literal stays under C's 4095-byte minimum limit. */
+static const char *const TERRAIN_VS_FACET =
+    "#ifndef LADDERS\n"
+    "const uint FACET = 1u << 31u;\n"
+    "const uint FACET_SURFACE = 1u << 21u;\n"
+    "const uint FACET_CUT = 1u << 27u;\n"
+    "void draw_facet(ivec4 header, uint shape, uint look, uint light, uint extra, uint face) {\n"
+    "  uint vi = min(uint(gl_VertexID), 2u);\n"
+    "  vec3 cell_at = vec3(uvec3(extra >> 27u & 3u, extra >> 29u & 3u, light >> 30u & 3u) * 4u);\n"
+    "  vec3 p0 = cell_at + vec3(uvec3(shape, shape >> 9u, shape >> 18u) & 511u) / 64.0;\n"
+    "  vec3 p1 = cell_at + vec3(uvec3(look, look >> 9u, look >> 18u) & 511u) / 64.0;\n"
+    "  vec3 p2 = cell_at + vec3(uvec3(extra, extra >> 9u, extra >> 18u) & 511u) / 64.0;\n"
+    "  vec3 place = vi == 0u ? p0 : vi == 1u ? p1 : p2;\n"
+    "  v_seen = vec3(header.xyz - eye_chunk.xyz) * CHUNK_METRES + place * VOXEL_METRES - eye_offset.xyz;\n"
+    "  uint lit = light >> (8u * vi);\n"
+    "  v_light = vec3(float(lit >> 4 & 15u), float(lit & 15u), 3.0);\n"
+    "  uint block = (shape >> 27u) | ((light >> 24u & 63u) << 5u);\n"
+    "  bool is_cut = (look & FACET_CUT) != 0u;\n"
+    "  v_block = block;\n"
+    "  v_face = face;\n"
+    "  vec3 n = cross(p1 - p0, p2 - p0);\n"
+    "  if (!is_cut) {\n"
+    "    float n2 = dot(n, n);\n"
+    "    vec3 side = vec3(n.x > 0.0 ? faces[0].y : faces[0].x, n.y > 0.0 ? faces[0].w : faces[0].z, n.z > 0.0 ? faces[1].y : faces[1].x);\n"
+    "    float share = n2 > 0.0 ? dot(n * n, side) / n2 : faces[face >> 2][face & 3u];\n"
+    "    v_face = (floatBitsToUint(share) & ~FACE_BITS) | face;\n"
+    "    v_block |= INTERIOR | FACET_SURFACE;\n"
+    "  }\n"
+    "#ifdef CRACKS\n"
+    "  vec3 chunk_off = vec3(header.xyz & 3) * float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ");\n"
+    "  if (is_cut) {\n"
+    "    vec3 normal = vec3(0.0);\n"
+    "    normal[face >> 1] = (face & 1u) == 1u ? 1.0 : -1.0;\n"
+    "    uvec3 voxel = uvec3(clamp(floor((p0 + p1 + p2) / 3.0 - normal * 0.25), vec3(0.0), vec3(15.0)));\n"
+    "    v_crack = crack_point(place, voxel) + chunk_off;\n"
+    "  } else {\n"
+    "    float nlen = length(n);\n"
+    "    vec3 inward = nlen > 0.0 ? n / nlen * (1.0 / 512.0) : vec3(0.0);\n"
+    "    v_crack = clamp(place - inward, vec3(1.0 / 1024.0), vec3(float(" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) ") - 1.0 / 1024.0)) + chunk_off;\n"
+    "  }\n"
+    "#endif\n"
+    "  gl_Position = view_proj * vec4(v_seen, 1.0);\n"
+    "}\n"
+    "#endif\n";
 /* The vertex stage past its declarations, joined to them at init, each within the longest string C
    promises to take. */
 static const char *const TERRAIN_VS_MAIN =
@@ -166,6 +211,18 @@ static const char *const TERRAIN_VS_MAIN =
     "  uint look = quads[at + 1u];\n"
     "  uint light = quads[at + 2u];\n"
     "  uint face = look >> 28 & 7u;\n"
+    "#ifndef LADDERS\n"
+    "  if ((look & SLOPED) != 0u) {\n"
+    "    uint extra = quads[at + 3u];\n"
+    "    if ((extra & FACET) != 0u) {\n"
+    "      draw_facet(header, shape, look, light, extra, face);\n"
+    "#ifdef CRACKS\n"
+    "      v_block |= (grid & 31u) << 11 | (grid >> 5) << 18;\n"
+    "#endif\n"
+    "      return;\n"
+    "    }\n"
+    "  }\n"
+    "#endif\n"
     "  uint axis = face >> 1;\n"
     "  uint level = look & 3u;\n"
     "  uint k = CORNERS[gl_VertexID];\n"
@@ -346,6 +403,9 @@ static const char *const TERRAIN_FS_HEAD =
     "const uint FACE_BITS = 7u;\n"
     /* A slope's bit of `v_block` that says the triangle is inside its voxel. */
     "const uint INTERIOR = 1u << 28u;\n"
+    /* A multi-voxel natural facet triangle, lit from its own position nudged along `face` rather
+       than clamped by one voxel's parity (`held_inside`). */
+    "const uint FACET_SURFACE = 1u << 21u;\n"
     /* How far inside its voxel an interior's point is held to choose what carried light reads, in
        voxels: past the rounding of a point counted from the eye's chunk, and under the light check's
        margin, a 1024th. A beam's walk ends at the point unheld, as the sim's and the check's do: moved,
@@ -400,7 +460,7 @@ static const char *const TERRAIN_FS_CARRIED =
     "  vec3 r = p + out_of;\n"
     /* An interior is lit from the layer of its own voxel: the square is that voxel's. */
     "  if ((v_block & INTERIOR) != 0u) {\n"
-    "    r = held_inside(p, v_block);\n"
+    "    r = (v_block & FACET_SURFACE) != 0u ? p + out_of * (1.0 / 128.0) : held_inside(p, v_block);\n"
     "  }\n"
     "  ivec3 square = ivec3(floor(r));\n"
     "  float gu = r[ua] - float(square[ua]), gv = r[va] - float(square[va]);\n"
@@ -531,7 +591,7 @@ static const char *const TERRAIN_FS_MAIN =
     "    vec3 p = v_seen / VOXEL_METRES + carried_eye.xyz;\n"
     "    vec3 normal = normal_of(v_face & FACE_BITS);\n"
     /* An interior's walk ends at the point itself, with no nudge out of a face. */
-    "    if ((v_block & INTERIOR) != 0u) {\n"
+    "    if ((v_block & INTERIOR) != 0u && (v_block & FACET_SURFACE) == 0u) {\n"
     "      normal = vec3(0.0);\n"
     "    }\n"
     "    carried = max(carried, beam_light(p, normal, coarse > 0, curve, tint, most));\n"
@@ -616,7 +676,7 @@ static sg_pipeline make_pipeline(LightCheckShading check, TerrainPipeline pipeli
     static char fragment[TERRAIN_SOURCE_CAPACITY];
     static char after[TERRAIN_SOURCE_CAPACITY];
     static char vertex_body[TERRAIN_SOURCE_CAPACITY];
-    const char *vertex_stage = joined(vertex_body, sizeof vertex_body, TERRAIN_VS, TERRAIN_VS_MAIN, "");
+    const char *vertex_stage = joined(vertex_body, sizeof vertex_body, TERRAIN_VS, TERRAIN_VS_FACET, TERRAIN_VS_MAIN);
     const char *vertex_source =
         vertex_stage == nullptr ? nullptr : versioned(vertex, sizeof vertex, vertex_stage, pipeline);
     const char *head_source = versioned(version, sizeof version, TERRAIN_FS_HEAD, pipeline);

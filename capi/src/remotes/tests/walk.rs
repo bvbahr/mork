@@ -722,6 +722,14 @@ impl Ladders for SolidBox {
     }
 }
 
+impl facets::Ground for SolidBox {
+    fn chunk(&self, _: ChunkPos) -> Option<&facets::ChunkGround> {
+        None
+    }
+}
+
+impl RemoteTerrain for SolidBox {}
+
 fn told_walker(id: u16, kind: u8, at: [f32; 3], velocity: [f32; 3]) -> ToldActor {
     let position = origin().moved(at).expect("near");
     let state = ActorState { position, velocity, grounded: true, ..ActorState::default() };

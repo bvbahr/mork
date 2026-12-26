@@ -19,7 +19,7 @@ use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
 use crate::world::chunk;
-use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
+use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_WORDS, BeamChunk, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
@@ -424,12 +424,15 @@ impl Replica {
         for view in self.beams() {
             let Some((sources, columns)) = self.cone_sources_for(view.held.centre) else { return Ok(false) };
             let tops = columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
-            let mut writer = OpacityBoxWriter::begin(check.box_words, view.held.centre, tops);
-            for (n, source) in sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
-                let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
-                writer.lay(n, |index| chunk::voxel(bytes, index).block(), table);
+            let faceted = self.is_faceted();
+            let mut chunks = [None; BEAM_BOX_CHUNKS];
+            for (entry, source) in chunks.iter_mut().zip(sources) {
+                if source != NO_SLOT {
+                    let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
+                    *entry = Some(BeamChunk { bytes, ground: faceted.then(|| self.api.ground(source)) });
+                }
             }
-            writer.finish();
+            OpacityBoxWriter::build(check.box_words, view.held.centre, tops, &chunks, faceted, table);
             let held = OpacityBox { words: check.box_words, centre: view.held.centre };
             let beam = view.pose.beam;
             for (levels, sample) in levels.iter_mut().zip(samples) {

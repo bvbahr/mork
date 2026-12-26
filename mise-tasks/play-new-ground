@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+#MISE description="Build, serve new-ground, and open 1 or 2 windowed clients: mise run play-new-ground [--fresh] [1|2]"
+#MISE depends=["build"]
+set -euo pipefail
+shopt -s inherit_errexit
+. "$(dirname "$0")/../scripts/env.sh"
+exec "$here/scripts/play-new-ground.sh" "$@"

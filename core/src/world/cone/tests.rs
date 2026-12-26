@@ -1280,3 +1280,261 @@ fn every_walk_to_bounds_proved_clear_is_clear_and_proving_allocates_nothing() {
     }
     assert!(clear > 40 && unproved > 40, "both were tried: {clear} clear, {unproved} unproved");
 }
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn faceted_box_clears_slope_protrusions_keeps_marks_rooms_roofs_wall_foot_and_allocates_nothing() {
+    use crate::movement::facets::{CELL_VOXELS, CELLS, CHUNK_CELLS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+    use crate::world::chunk::{SLOT_BYTES, air, store};
+    use crate::world::voxel::Voxel;
+
+    let table = test_shared().table();
+    let (stone, glass) = (test_block("stone"), test_block("glass"));
+    assert!(table.opaque(stone) && !table.opaque(glass));
+    let stone_vox = Voxel::bare(stone).expect("stone fits");
+    let glass_vox = Voxel::bare(glass).expect("glass fits");
+
+    let make_chunk = |chunk_y: i32, chunk_z: i32, surface_q: &dyn Fn(i32) -> i32| -> (Vec<u8>, ChunkGround) {
+        let mut nodes = [0_i16; NODES];
+        for iy in 0..NODES_A_SIDE {
+            for iz in 0..NODES_A_SIDE {
+                for ix in 0..NODES_A_SIDE {
+                    let wy = (chunk_y << SHIFT) + (iy * CELL_VOXELS) as i32;
+                    let wz = (chunk_z << SHIFT) + (iz * CELL_VOXELS) as i32;
+                    let d = (surface_q(wz) - wy * 256).clamp(i32::from(i16::MIN), i32::from(i16::MAX)) as i16;
+                    nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = d;
+                }
+            }
+        }
+        let ground = ChunkGround::new(nodes);
+        let mut blocks = air();
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if ground.filled([x, y, z]) {
+                        blocks[local_index(x, y, z)] = stone_vox;
+                    }
+                }
+            }
+        }
+        let mut bytes = vec![0_u8; SLOT_BYTES];
+        store(&blocks, &mut bytes);
+        (bytes, ground)
+    };
+    let pack = |blocks: &chunk::Blocks| -> Vec<u8> {
+        let mut bytes = vec![0_u8; SLOT_BYTES];
+        store(blocks, &mut bytes);
+        bytes
+    };
+
+    // 45-degree slope: y_surf(z) = 4.3 + (z - 8).
+    let (slope_bytes, mut ground) = make_chunk(0, 0, &|z| 4 * 256 + 77 + (z - 8) * 256);
+    for cell in 0..CELLS {
+        let corners = ground.cell_corners(cell);
+        let (cx, cz, cy) = (cell % CHUNK_CELLS, cell / CHUNK_CELLS % CHUNK_CELLS, cell / CHUNK_CELLS / CHUNK_CELLS);
+        for ly in 0..CELL_VOXELS {
+            for lz in 0..CELL_VOXELS {
+                for lx in 0..CELL_VOXELS {
+                    let v = [cx * CELL_VOXELS + lx, cy * CELL_VOXELS + ly, cz * CELL_VOXELS + lz];
+                    assert_eq!(corners.wholly_ground([lx, ly, lz]), ground.wholly_ground(v), "mismatch at {v:?}");
+                }
+            }
+        }
+    }
+
+    let mut blocks = air();
+    chunk::load(&slope_bytes, &mut blocks);
+    // Voxel [3, 5, 9] straddles the 45-degree slope (filled, not wholly_ground) over solid earth.
+    assert!(ground.filled([3, 5, 9]) && !ground.wholly_ground([3, 5, 9]));
+    assert!(ground.wholly_ground([3, 4, 9]) && ground.wholly_ground([3, 3, 9]));
+
+    // Marks: solid block on slope surface, solid block in open sky, glass in open sky, dug underground.
+    blocks[local_index(6, 5, 9)] = stone_vox;
+    ground.set_mark([6, 5, 9], Some(Mark::Whole));
+    blocks[local_index(6, 13, 2)] = stone_vox;
+    ground.set_mark([6, 13, 2], Some(Mark::Whole));
+    blocks[local_index(7, 13, 2)] = glass_vox;
+    ground.set_mark([7, 13, 2], Some(Mark::Whole));
+    blocks[local_index(3, 3, 9)] = Voxel::bare(AIR).expect("air");
+    ground.set_mark([3, 3, 9], Some(Mark::Nothing));
+
+    let centre = VoxelPos::new(8, 8, 8);
+    let origin = beam_box_origin(centre);
+    let first = origin.chunk();
+    let slot_of =
+        |c: ChunkPos| beam_box_chunk((c.x - first.x) as usize, (c.y - first.y) as usize, (c.z - first.z) as usize);
+    let at = |v: [i32; 3]| -> [usize; 3] {
+        [(v[0] - origin.x) as usize, (v[1] - origin.y) as usize, (v[2] - origin.z) as usize]
+    };
+    let open = [NO_TOP; AREA];
+    let mut words = vec![0_u32; BEAM_BOX_WORDS];
+    let build =
+        |words: &mut [u32], tops: [&ColumnTops; BEAM_BOX_COLUMNS], entries: &[(ChunkPos, &[u8], &ChunkGround)]| {
+            let mut chunks = [None; BEAM_BOX_CHUNKS];
+            for &(pos, bytes, ground) in entries {
+                chunks[slot_of(pos)] = Some(BeamChunk { bytes, ground: Some(ground) });
+            }
+            let before = mork_test_support::thread_allocations();
+            OpacityBoxWriter::build(words, centre, tops, &chunks, true, &table);
+            assert_eq!(mork_test_support::thread_allocations(), before, "OpacityBoxWriter::build allocated");
+        };
+
+    let packed = pack(&blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &packed, &ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(!held.opaque(at([3, 5, 9])), "straddling natural slope voxel over solid earth clears");
+    assert!(held.opaque(at([3, 4, 9])), "wholly_ground voxel stays opaque");
+    assert!(held.opaque(at([6, 5, 9])), "Mark::Whole on slope surface stays opaque");
+    assert!(held.opaque(at([6, 13, 2])), "Mark::Whole in open sky stays opaque");
+    assert!(!held.opaque(at([7, 13, 2])), "transparent Mark::Whole glass stays open");
+    assert!(!held.opaque(at([3, 3, 9])), "dug Mark::Nothing underground stays open");
+
+    // 1. Hillside room side wall (inside one chunk): on 45-degree slope, dig [3, 5, 10] and leave
+    //    [3, 5, 9] intact; horizontal beam at y = 5.5 from downhill must not light the room.
+    let mut room_blocks = blocks.clone();
+    let mut room_ground = ground.clone();
+    room_blocks[local_index(3, 5, 10)] = Voxel::bare(AIR).expect("air");
+    room_ground.set_mark([3, 5, 10], Some(Mark::Nothing));
+    let packed = pack(&room_blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &packed, &room_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([3, 5, 9])), "thin outer side wall of dug hillside room stays opaque");
+    assert!(!held.opaque(at([4, 5, 9])), "undug adjacent slope voxel still clears");
+    let horiz = beam(WIDEST, ChunkPos::new(0, 0, 0), [3.5, 5.5, 5.5]);
+    assert_eq!(held.light_at(&horiz, [3.5, 5.5, 10.5]), 0, "horizontal beam at y=5.5 blocked from hillside room");
+
+    // 2. Hillside room side wall across the border of two chunks: thin wall at [3, 5, 15] of
+    //    (0, 0, 0), room at [3, 5, 0] of (0, 0, 1) (world [3, 5, 16]).
+    let border_slope = |z: i32| 4 * 256 + 77 + (z - 14) * 256;
+    let (c0_bytes, c0_ground) = make_chunk(0, 0, &border_slope);
+    let (c1_bytes, mut c1_ground) = make_chunk(0, 1, &border_slope);
+    assert!(c0_ground.filled([3, 5, 15]) && !c0_ground.wholly_ground([3, 5, 15]));
+    // With solid (0, 0, 1) held: [3, 5, 15] clears.
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &c0_bytes, &c0_ground), (ChunkPos::new(0, 0, 1), &c1_bytes, &c1_ground)],
+    );
+    assert!(!OpacityBox { words: &words, centre }.opaque(at([3, 5, 15])), "solid neighbour across z border clears");
+    // With [3, 5, 0] dug in (0, 0, 1): [3, 5, 15] stays opaque and horizontal beam at y=5.5 is blocked.
+    let mut c1_blocks = air();
+    chunk::load(&c1_bytes, &mut c1_blocks);
+    c1_blocks[local_index(3, 5, 0)] = Voxel::bare(AIR).expect("air");
+    c1_ground.set_mark([3, 5, 0], Some(Mark::Nothing));
+    let c1_dug = pack(&c1_blocks);
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &c0_bytes, &c0_ground), (ChunkPos::new(0, 0, 1), &c1_dug, &c1_ground)],
+    );
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([3, 5, 15])), "cross-chunk hillside room outer wall stays opaque");
+    let border_horiz = beam(WIDEST, ChunkPos::new(0, 0, 0), [3.5, 5.5, 11.5]);
+    assert_eq!(held.light_at(&border_horiz, [3.5, 5.5, 16.5]), 0, "horizontal beam blocked across chunk border");
+    // With (0, 0, 1) not held: [3, 5, 15] stays opaque (no column-top guesswork).
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &c0_bytes, &c0_ground)]);
+    assert!(OpacityBox { words: &words, centre }.opaque(at([3, 5, 15])), "missing neighbour chunk stays opaque");
+
+    // 3. Thin slanted roof over a dug tunnel inside the chunk (ly > 0): clearing [3, 4, 9] keeps [3, 5, 9] opaque.
+    blocks[local_index(3, 4, 9)] = Voxel::bare(AIR).expect("air");
+    ground.set_mark([3, 4, 9], Some(Mark::Nothing));
+    let packed = pack(&blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &packed, &ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([3, 5, 9])), "one-voxel slanted roof over dug tunnel stays opaque");
+    assert!(!held.opaque(at([4, 5, 9])), "adjacent slope voxel over solid earth stays cleared");
+
+    // 4. Flat integer ground (y_surf = 4.0): top corners depth == 0, bottom > 0 -> wholly_ground stays opaque.
+    let (flat_bytes, flat_ground) = make_chunk(0, 0, &|_| 4 * 256);
+    assert!(flat_ground.wholly_ground([4, 3, 4]) && !flat_ground.wholly_ground([4, 4, 4]));
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &flat_bytes, &flat_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(held.opaque(at([4, 3, 4])), "flat integer ground top layer stays opaque");
+    assert!(!held.opaque(at([4, 4, 4])), "air above flat ground stays open");
+
+    // 5. Cross-chunk thin roof (ly == 0): y_surf(z) = 0.3 + (z - 4); [5, 0, 4] in (0, 0, 0) over (0, -1, 0).
+    let low_slope = |z: i32| 77 + (z - 4) * 256;
+    let (low_bytes, low_ground) = make_chunk(0, 0, &low_slope);
+    let (under_bytes, mut under_ground) = make_chunk(-1, 0, &low_slope);
+    assert!(low_ground.filled([5, 0, 4]) && !low_ground.wholly_ground([5, 0, 4]));
+    // Solid chunk below held -> clears.
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &low_bytes, &low_ground), (ChunkPos::new(0, -1, 0), &under_bytes, &under_ground)],
+    );
+    assert!(!OpacityBox { words: &words, centre }.opaque(at([5, 0, 4])), "ly==0 over solid below clears");
+    // Dug tunnel at (5, 15, 4) in chunk below -> stays opaque.
+    let mut under_blocks = air();
+    chunk::load(&under_bytes, &mut under_blocks);
+    under_blocks[local_index(5, 15, 4)] = Voxel::bare(AIR).expect("air");
+    under_ground.set_mark([5, 15, 4], Some(Mark::Nothing));
+    let under_dug = pack(&under_blocks);
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &low_bytes, &low_ground), (ChunkPos::new(0, -1, 0), &under_dug, &under_ground)],
+    );
+    assert!(OpacityBox { words: &words, centre }.opaque(at([5, 0, 4])), "ly==0 over dug chunk below stays opaque");
+    // Chunk below missing (None), even with column tops >= 0 -> stays opaque (no column-top guess).
+    let high_tops = [10_i32; AREA];
+    build(&mut words, [&high_tops; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &low_bytes, &low_ground)]);
+    assert!(OpacityBox { words: &words, centre }.opaque(at([5, 0, 4])), "ly==0 with chunk below unheld stays opaque");
+
+    // 6. Foot of a wall on a slope (`Mark::Whole` opaque above) and steep (>45 deg) stacked natural voxels.
+    let (steep_bytes, steep_ground) = make_chunk(0, 0, &|z| 4 * 256 + 192 + (z - 8) * 512);
+    assert!(
+        steep_ground.filled([4, 4, 8])
+            && !steep_ground.wholly_ground([4, 4, 8])
+            && steep_ground.filled([4, 5, 8])
+            && !steep_ground.wholly_ground([4, 5, 8]),
+        "steep >45 deg slope has two unmarked partially filled voxels stacked in one column"
+    );
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &steep_bytes, &steep_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(!held.opaque(at([4, 4, 8])), "unmarked natural opaque voxel above does NOT seal lower steep voxel");
+    assert!(!held.opaque(at([4, 5, 8])), "upper steep natural voxel also clears");
+
+    // Mark::Whole glass above does NOT seal, while Mark::Whole stone above DOES seal (in-chunk and cross-chunk).
+    let mut foot_blocks = air();
+    chunk::load(&slope_bytes, &mut foot_blocks);
+    let mut foot_ground = ground.clone();
+    foot_blocks[local_index(4, 6, 9)] = glass_vox;
+    foot_ground.set_mark([4, 6, 9], Some(Mark::Whole));
+    foot_blocks[local_index(5, 6, 9)] = stone_vox;
+    foot_ground.set_mark([5, 6, 9], Some(Mark::Whole));
+    let foot_packed = pack(&foot_blocks);
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &foot_packed, &foot_ground)]);
+    let held = OpacityBox { words: &words, centre };
+    assert!(!held.opaque(at([4, 5, 9])), "transparent Mark::Whole glass above does not seal wall foot");
+    assert!(held.opaque(at([5, 5, 9])), "opaque Mark::Whole block above seals wall foot");
+
+    // Top chunk border (ly == 15): chunk above missing -> stays opaque; open chunk above -> clears;
+    // Mark::Whole stone at (5, 0, 9) in chunk above -> stays opaque.
+    let ceil_slope = |z: i32| 14 * 256 + 77 + (z - 8) * 256;
+    let (ceil_bytes, ceil_ground) = make_chunk(0, 0, &ceil_slope);
+    let (above_bytes, mut above_ground) = make_chunk(1, 0, &ceil_slope);
+    assert!(ceil_ground.filled([5, 15, 9]) && !ceil_ground.wholly_ground([5, 15, 9]));
+    build(&mut words, [&open; BEAM_BOX_COLUMNS], &[(ChunkPos::new(0, 0, 0), &ceil_bytes, &ceil_ground)]);
+    assert!(OpacityBox { words: &words, centre }.opaque(at([5, 15, 9])), "ly==15 with chunk above unheld stays opaque");
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &ceil_bytes, &ceil_ground), (ChunkPos::new(0, 1, 0), &above_bytes, &above_ground)],
+    );
+    assert!(!OpacityBox { words: &words, centre }.opaque(at([5, 15, 9])), "ly==15 with open chunk above clears");
+    let mut above_blocks = air();
+    chunk::load(&above_bytes, &mut above_blocks);
+    above_blocks[local_index(5, 0, 9)] = stone_vox;
+    above_ground.set_mark([5, 0, 9], Some(Mark::Whole));
+    let above_wall = pack(&above_blocks);
+    build(
+        &mut words,
+        [&open; BEAM_BOX_COLUMNS],
+        &[(ChunkPos::new(0, 0, 0), &ceil_bytes, &ceil_ground), (ChunkPos::new(0, 1, 0), &above_wall, &above_ground)],
+    );
+    assert!(
+        OpacityBox { words: &words, centre }.opaque(at([5, 15, 9])),
+        "ly==15 under Mark::Whole stone in chunk above stays opaque"
+    );
+}

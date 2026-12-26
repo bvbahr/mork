@@ -474,12 +474,12 @@ fn a_hunter_uses_its_kinds_arrive_m_to_stop_and_judge_under_or_over() {
 
     let dt = step_seconds(30);
     // 0.6 m is past 0.25 m but within the kind's 0.8 m `arrive_m`.
-    assert_eq!(super::straight_to_remembered(habitus, custom, &actor, &same_level, &ground).forward, 0);
-    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &farther, &ground).forward, 0);
-    assert_eq!(super::straight_to_seen(habitus, custom, dt, &actor, &above, &ground).forward, 0);
+    assert_eq!(super::straight_to_remembered(habitus, custom, &actor, &same_level, &ground, None).forward, 0);
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &farther, &ground, None).forward, 0);
+    assert_eq!(super::straight_to_seen(habitus, custom, dt, &actor, &above, &ground, None).forward, 0);
     // Over an open way down within `arrive_m`, it walks on rather than stopping or braking at the rim.
-    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &below_open, &ground).forward, 0);
-    assert_eq!(super::straight_to_seen(habitus, custom, dt, &actor, &below_open, &ground).forward, FULL_INPUT);
+    assert_ne!(super::straight_to_remembered(habitus, custom, &actor, &below_open, &ground, None).forward, 0);
+    assert_eq!(super::straight_to_seen(habitus, custom, dt, &actor, &below_open, &ground, None).forward, FULL_INPUT);
 
     let stepped = |place, arrive_m| super::Stepped {
         habitus,
@@ -563,43 +563,51 @@ fn straight_to_seen_brakes_across_reach_stands_under_a_ledge_and_walks_off_an_op
 
     // Flat ground: zero on and inside inner, full on and past outer, rising between.
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner - 0.05, 0.0), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner - 0.05, 0.0), &empty, None).forward,
         0
     );
-    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner, 0.0), &empty).forward, 0);
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(outer, 0.0), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner, 0.0), &empty, None).forward,
+        0
+    );
+    assert_eq!(
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(outer, 0.0), &empty, None).forward,
         FULL_INPUT
     );
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(outer + 0.5, 0.0), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(outer + 0.5, 0.0), &empty, None).forward,
         FULL_INPUT
     );
     let quarter =
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner + 0.25 * band, 0.0), &empty).forward;
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner + 0.25 * band, 0.0), &empty, None)
+            .forward;
     let middle =
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(habitus.reach, 0.0), &empty).forward;
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(habitus.reach, 0.0), &empty, None).forward;
     let three_quarters =
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner + 0.75 * band, 0.0), &empty).forward;
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(inner + 0.75 * band, 0.0), &empty, None)
+            .forward;
     assert!(0 < quarter && quarter < middle && middle < three_quarters && three_quarters < FULL_INPUT);
     assert_eq!(middle, 64, "half of FULL_INPUT at reach");
 
     // Player on a ledge above: within `arrive_m` across it stands still; outside a tiny `arrive_m` the horizontal cap
     // slows the final approach so it settles without hopping back and forth.
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.0, habitus.reach), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.0, habitus.reach), &empty, None).forward,
         0
     );
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.0, habitus.reach + 0.5), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.0, habitus.reach + 0.5), &empty, None)
+            .forward,
         0
     );
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.2, habitus.reach + 0.5), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.2, habitus.reach + 0.5), &empty, None)
+            .forward,
         0,
         "within arrive_m under an overhead player it stands"
     );
-    let off = super::straight_to_seen(&habitus, 0.01, dt, &at(origin), &target(0.02, habitus.reach), &empty).forward;
+    let off =
+        super::straight_to_seen(&habitus, 0.01, dt, &at(origin), &target(0.02, habitus.reach), &empty, None).forward;
     assert!(off > 0 && off < 25, "outside arrive_m, horizontal cap slows approach under a ledge: {off}");
 
     let ledge_player = origin.moved([0.0, habitus.reach, 0.0]).expect("in world");
@@ -610,7 +618,7 @@ fn straight_to_seen_brakes_across_reach_stands_under_a_ledge_and_walks_off_an_op
     };
     let mut reversed = 0;
     for _ in 0..30 {
-        let wish = super::straight_to_seen(&habitus, 0.01, dt, &actor, &ledge_player, &empty);
+        let wish = super::straight_to_seen(&habitus, 0.01, dt, &actor, &ledge_player, &empty, None);
         actor = mork_core::movement::step(&habitus, dt, &actor, wish, &FlatFloor);
         if actor.velocity[0] < -1e-3 {
             reversed += 1;
@@ -622,18 +630,18 @@ fn straight_to_seen_brakes_across_reach_stands_under_a_ledge_and_walks_off_an_op
     // Over an open way down (empty ground beneath the target): even 5 mm across on the rim, the horizontal cap does
     // not hold it back when the player is past reach, while one within inner reach is still stood before.
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.005, -2.5), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.005, -2.5), &empty, None).forward,
         FULL_INPUT,
         "deep open pit: brake does not hold hunter at the rim"
     );
     let just_past_reach =
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.005, -1.55), &empty).forward;
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.005, -1.55), &empty, None).forward;
     assert!(
         just_past_reach > 100,
         "open pit just past reach: distance-only braking walks over the rim, got {just_past_reach}"
     );
     assert_eq!(
-        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.1, -1.0), &empty).forward,
+        super::straight_to_seen(&habitus, arrive_m, dt, &at(origin), &target(0.1, -1.0), &empty, None).forward,
         0,
         "shallow open trench within reach is stood before"
     );
@@ -655,7 +663,7 @@ fn a_slow_braking_hunter_still_reaches_its_target() {
     };
     let mut arrived = false;
     for _ in 0..120 {
-        let wish = super::straight_to_seen(&habitus, 0.25, dt, &actor, &target, &empty);
+        let wish = super::straight_to_seen(&habitus, 0.25, dt, &actor, &target, &empty, None);
         actor = mork_core::movement::step(&habitus, dt, &actor, wish, &FlatFloor);
         let [dx, dy, dz] = actor.position.to(&target);
         if dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
@@ -684,16 +692,16 @@ fn a_routed_hunter_beneath_an_overhead_target_moves_off_along_its_route() {
     let route_east = MoveInput { yaw: 16384, forward: FULL_INPUT, ..MoveInput::default() };
 
     // Walking straight without a route still stays put (no horizontal hopping beneath the player).
-    let straight = super::steer_seen(&habitus, 0.25, dt, &actor, &overhead, &empty, || None);
+    let straight = super::steer_seen(&habitus, 0.25, dt, &actor, &overhead, &empty, None, || None);
     assert_eq!(straight.forward, 0, "unrouted hunter stays put directly beneath the player");
 
     // With a route leading away to the stairs, the hunter moves off along it at full pace.
-    let routed = super::steer_seen(&habitus, 0.25, dt, &actor, &overhead, &empty, || Some(route_east));
+    let routed = super::steer_seen(&habitus, 0.25, dt, &actor, &overhead, &empty, None, || Some(route_east));
     assert_eq!(routed, route_east, "routed hunter moves off along its route beneath an overhead target");
 
     // Just past reach overhead (still inside the braking band), a route moves at the distance-only braking pace.
     let just_above = origin.moved([0.0, habitus.reach + 0.02, 0.0]).expect("in world");
-    let slow_routed = super::steer_seen(&habitus, 0.25, dt, &actor, &just_above, &empty, || Some(route_east));
+    let slow_routed = super::steer_seen(&habitus, 0.25, dt, &actor, &just_above, &empty, None, || Some(route_east));
     assert_eq!(slow_routed.yaw, route_east.yaw);
     assert!(
         slow_routed.forward > 64 && slow_routed.forward < FULL_INPUT,
@@ -729,7 +737,7 @@ fn a_hunter_centred_over_an_open_drop_keeps_its_facing_and_walks_off() {
     let below_near = actor.position.moved([pit_x - rim_x, -2.5, 0.0]).expect("in world");
 
     // 0.05 mm across (horiz_sq <= 1e-8) over an open drop beyond reach: keeps facing and walks off.
-    let wish = super::straight_to_seen(&habitus, arrive_m, dt, &actor, &below_near, ground);
+    let wish = super::straight_to_seen(&habitus, arrive_m, dt, &actor, &below_near, ground, None);
     assert_eq!(wish.yaw, east, "keeps its facing when nearly centred over the drop");
     assert_eq!(wish.forward, FULL_INPUT, "walks off an open rim when nearly centred: {wish:?}");
     assert!(
@@ -744,16 +752,16 @@ fn a_hunter_centred_over_an_open_drop_keeps_its_facing_and_walks_off() {
     let shared = test_shared();
     let empty = Residency::new(1, 1, 1, 1, (1, 1), 1, 1, &shared.blocks().table());
     let below_exact = actor.position.moved([0.0, -2.5, 0.0]).expect("in world");
-    let wish_exact = super::straight_to_seen(&habitus, arrive_m, dt, &actor, &below_exact, &empty);
+    let wish_exact = super::straight_to_seen(&habitus, arrive_m, dt, &actor, &below_exact, &empty, None);
     assert_eq!(wish_exact.yaw, east);
     assert_eq!(wish_exact.forward, FULL_INPUT, "walks off an open drop at exact zero offset: {wish_exact:?}");
 
     // Within inner reach over an open drop, or over a solid floor at exact zero, it still stands.
     let shallow_open = actor.position.moved([0.0, -1.0, 0.0]).expect("in world");
-    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &actor, &shallow_open, &empty).forward, 0);
+    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &actor, &shallow_open, &empty, None).forward, 0);
     let closed_actor = ActorState { yaw: east, ..arena.standing_at(-1.0, 0.0) };
     let below_floor = closed_actor.position.moved([0.0, -2.5, 0.0]).expect("in world");
-    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &closed_actor, &below_floor, ground).forward, 0);
+    assert_eq!(super::straight_to_seen(&habitus, arrive_m, dt, &closed_actor, &below_floor, ground, None).forward, 0);
 }
 
 #[test]
@@ -776,18 +784,18 @@ fn a_slow_braking_hunter_outside_arrive_m_and_beyond_reach_never_rounds_to_rest(
     let below = origin.moved([0.011, -2.5, 0.0]).expect("in world");
 
     // Band is 3.0 m, so round(127 * 0.011 / 3.0) == 0; outside arrive_m and beyond reach it must still get input.
-    let wish = super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &below, &empty);
+    let wish = super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &below, &empty, None);
     assert!(wish.forward > 0, "must not round to zero outside arrive_m and beyond reach: {wish:?}");
 
     // Within reach nothing changes: the same small horizontal offset still rounds to rest.
     let within_reach = origin.moved([0.011, -1.0, 0.0]).expect("in world");
-    assert_eq!(super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &within_reach, &empty).forward, 0);
+    assert_eq!(super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &within_reach, &empty, None).forward, 0);
 
     // Stepping brings it inside arrive_m, where the open way down lifts the horizontal cap to distance-only braking
     // (at dist 2.5 m inside the 0..3 m band, round(127 * 2.5 / 3.0) = 106 > 64).
     let mut saw_open = false;
     for _ in 0..60 {
-        let step_wish = super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &below, &empty);
+        let step_wish = super::straight_to_seen(&habitus, hunt.arrive_m, dt, &actor, &below, &empty, None);
         if step_wish.forward > 64 {
             saw_open = true;
             break;

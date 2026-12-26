@@ -8,6 +8,7 @@ use super::{
 };
 use crate::world::block::MorkBlockId;
 use crate::world::coords::VoxelPos;
+use crate::world::ground::{MapSquares, map_block_at};
 
 /// The octaves of noise a column's surface height is made of, each with a cell of its own.
 const SURFACE_OCTAVES: usize = 4;
@@ -19,6 +20,7 @@ type Kept<const AXES: usize, const CORNERS: usize> = Option<([i32; AXES], [u32; 
 pub struct PointReader {
     worldgen: MorkWorldgen,
     seed: u64,
+    squares: Option<MapSquares>,
     surface: [Kept<2, 4>; SURFACE_OCTAVES],
     overhang: Kept<3, 8>,
     /// The two tunnel fields and the cavern's, in that order.
@@ -29,7 +31,46 @@ pub struct PointReader {
 impl PointReader {
     #[must_use]
     pub fn new(worldgen: MorkWorldgen, seed: u64) -> Self {
-        Self { worldgen, seed, surface: [None; SURFACE_OCTAVES], overhang: None, caves: [None; 3], plot: None }
+        Self {
+            worldgen,
+            seed,
+            squares: None,
+            surface: [None; SURFACE_OCTAVES],
+            overhang: None,
+            caves: [None; 3],
+            plot: None,
+        }
+    }
+
+    /// A reader backed by `squares` for map-driven faceted worlds (using `squares.seed()`).
+    /// Nonblocking reads go through [`Self::try_block`].
+    #[must_use]
+    pub fn with_squares(worldgen: MorkWorldgen, squares: MapSquares) -> Self {
+        let seed = squares.seed();
+        Self {
+            worldgen,
+            seed,
+            squares: Some(squares),
+            surface: [None; SURFACE_OCTAVES],
+            overhang: None,
+            caves: [None; 3],
+            plot: None,
+        }
+    }
+
+    /// Nonblocking read of the generated block at `v`.
+    ///
+    /// On a faceted world, returns `None` immediately (never builds synchronously, and queues the
+    /// square for a worker) when `v`'s map square is not yet built. On non-faceted worlds always
+    /// returns `Some(self.block(v))`.
+    pub fn try_block(&mut self, v: VoxelPos) -> Option<MorkBlockId> {
+        if self.worldgen.is_faceted() {
+            let squares = self.squares.as_ref()?;
+            let sq = MapSquares::square_of_voxel(v.x, v.z);
+            return squares
+                .with_square(sq, |built| map_block_at(&self.worldgen, squares.map(), built, squares.seed(), v));
+        }
+        Some(self.block(v))
     }
 
     fn building_at(&mut self, x: i32, z: i32) -> Option<Building> {

@@ -1511,6 +1511,47 @@ impl Replica {
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
     }
 
+    /// Whether the current world uses map-driven faceted ground.
+    pub fn is_faceted(&self) -> bool {
+        self.api.worldgen().is_faceted()
+    }
+
+    /// What each block in the session's world is.
+    pub fn table(&self) -> &crate::world::block::MorkBlockTable {
+        self.api.table()
+    }
+
+    /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
+    /// non-faceted worlds.
+    pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let resident = self.tables.entries[self.entry_of(at)?].resident?;
+        Some(self.api.ground(resident.slot))
+    }
+
+    /// The faceted ground matching what is currently drawn for chunk `at`: the ready shown
+    /// overlay slot once a mesh built from it has been drawn (so predicted digs and placements
+    /// take effect at once under drawn actors), else the authoritative resident slot. `None` when
+    /// not held, ending, or on non-faceted worlds.
+    pub fn drawn_chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let entry = &self.tables.entries[self.entry_of(at)?];
+        if entry.shown != shown::NO_SHOWN {
+            let state = &self.tables.shown_states[entry.shown as usize];
+            if state.drawn
+                && let Some(slot) = state.current
+            {
+                return Some(self.api.ground(slot));
+            }
+        }
+        let resident = entry.resident?;
+        Some(self.api.ground(resident.slot))
+    }
+
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
     /// as the server judges by it: the newest edit heard of the voxel ahead of the chunk held, which
     /// has it only once a job builds it in. `None` where the client holds no chunk.
@@ -9319,6 +9360,200 @@ pub(crate) mod tests {
         worker.join().expect("worker stops");
     }
 
+    /// `Replica::chunk_ground` returns `None` on non-faceted worlds, `Some(&ChunkGround)` for a
+    /// resident chunk on a faceted world (reflecting edits), and `None` once `begin_end` runs.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_chunk_ground_returns_ground_only_on_faceted_worlds() {
+        use crate::movement::facets::Mark;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 32,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        // Non-faceted world always returns None even when ORIGIN is resident.
+        let (mut plain, plain_pool) = replica_and_pool(&spec);
+        let plain_worker = crate::workers::spawn(0, plain_pool, &plain.shared.inbox);
+        let plain_blocks = generated_at_origin();
+        let plain_state =
+            ChunkState { version: 0, hash: crate::world::codec::chunk_hash(plain_blocks.iter().copied()) };
+        plain.want(ORIGIN).expect("fits");
+        plain.on_event(Event::ChunkState { pos: ORIGIN, state: plain_state, parcel: None });
+        advance_until(&mut plain, "plain resident", |r| r.chunk(ORIGIN).is_some());
+        assert!(plain.chunk_ground(ORIGIN).is_none(), "non-faceted world returns None");
+        plain_pool.stop();
+        plain_worker.join().expect("plain worker stops");
+
+        // Faceted world exposes resident slot's ChunkGround, reflects edits, and hides it on begin_end.
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica =
+            Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, ShadeMode::Workers);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "not held yet");
+        let mut blocks = crate::world::chunk::air();
+        let wall_pos = VoxelPos::new(4, 4, 4);
+        let wall = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        blocks[wall_pos.index()] = wall;
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(&mut replica, "faceted resident", |r| r.chunk(ORIGIN).is_some());
+
+        let ground = replica.chunk_ground(ORIGIN).expect("faceted resident exposes ChunkGround");
+        assert_eq!(ground.mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(ground.mark([0, 0, 0]), None);
+
+        replica.begin_end();
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "ending replica returns None");
+        assert!(replica.drawn_chunk_ground(ORIGIN).is_none(), "ending replica drawn_chunk_ground returns None");
+        pool.stop();
+        worker.join().expect("faceted worker stops");
+    }
+
+    /// `Replica::drawn_chunk_ground` serves the ready shown overlay slot's `ChunkGround` once its
+    /// mesh is drawn (so a predicted floor dug a moment ago takes effect immediately under remote
+    /// actors' drawn feet), while `chunk_ground` keeps the authoritative resident slot, and reverts
+    /// once the overlay is released.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_drawn_chunk_ground_reflects_drawn_shown_overlay_and_reverts() {
+        use crate::movement::facets::Mark;
+        use crate::session::OverlayVoxel;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 2,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 2,
+            predicted_slots: 2,
+        };
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica =
+            Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, ShadeMode::Workers);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        let mut blocks = crate::world::chunk::air();
+        let floor_pos = VoxelPos::new(4, 4, 4);
+        blocks[floor_pos.index()] = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let col = ColumnPos::new(cx, cz);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                        parcel: Some(p),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "resident meshed", |r| r.mesh_version(ORIGIN) == Some(1));
+        assert_eq!(replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]), Some(Mark::Whole));
+
+        // Predict digging the floor voxel: once the shown mesh is drawn, `drawn_chunk_ground`
+        // reflects `Mark::Nothing` while authoritative `chunk_ground` stays `Mark::Whole`.
+        let dug = OverlayVoxel {
+            index: u16::try_from(floor_pos.index()).expect("index"),
+            voxel: Voxel::new(AIR, crate::world::voxel::RampMode::Off).expect("dug air"),
+        };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[dug], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown mesh drawn", |r| r.drawn_checks().shown_meshes_drawn >= 1);
+
+        assert_eq!(
+            replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "authoritative resident ground stays untouched",
+        );
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]),
+            Some(Mark::Nothing),
+            "drawn_chunk_ground reflects the predicted dug floor at once",
+        );
+
+        // Clearing the overlay reverts `drawn_chunk_ground` once the resident mesh is redrawn.
+        replica.begin_overlay_sync();
+        replica.clear_unwritten_overlays(|_, _| false);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown slot released", |r| r.shown_slots_in_use() == 0);
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("reverted").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "drawn_chunk_ground reverts to resident once shown slot releases",
+        );
+
+        pool.stop();
+        worker.join().expect("worker stops");
+    }
+
     #[allow(unsafe_code)]
     fn replica_and_pool_with_shade(
         spec: &MorkSessionSpec,
@@ -10067,5 +10302,196 @@ pub(crate) mod tests {
             replica.tables.lights[other as usize].shade.published.is_none(),
             "shutdown does not publish waiting job"
         );
+    }
+
+    /// On faceted ground, worker shading and in-step shading agree bit-for-bit on a limb inside a
+    /// naturally filled straddling slope voxel (lit) and a limb behind a `Mark::Whole` wall (dark),
+    /// and `Replica::check_light` rebuilds the same faceted box in `light_beams` and still judges
+    /// each bone by the walk to its own middle.
+    #[test]
+    #[allow(unsafe_code, clippy::too_many_lines)]
+    fn faceted_replica_check_light_and_in_step_agree_with_worker_shading() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::movement::facets::{CELL_VOXELS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+        use crate::session::{Outcome, ShadeSizing};
+        use crate::world::cone::{MorkBounds, ShadeActorPose, shade_words_for};
+        use crate::world::coords::EDGE;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        clock::start();
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+
+        // 45-degree natural slope `y_surf(z) = 4.3 + (z - 8)` plus a `Mark::Whole` stone wall at
+        // `x = 5..=7, y = 6..=10, z = 9`. Voxel `[8, 7, 11]` is naturally filled and straddling
+        // over solid earth `[8, 6, 11]`.
+        let mut nodes = [0_i16; NODES];
+        for iy in 0..NODES_A_SIDE {
+            for iz in 0..NODES_A_SIDE {
+                for ix in 0..NODES_A_SIDE {
+                    let wy = i32::try_from(iy * CELL_VOXELS).expect("small");
+                    let wz = i32::try_from(iz * CELL_VOXELS).expect("small");
+                    let d = (4 * 256 + 77 + (wz - 8) * 256 - wy * 256).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                    nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = i16::try_from(d).expect("clamped");
+                }
+            }
+        }
+        let mut ground = ChunkGround::new(nodes);
+        let mut blocks = crate::world::chunk::air();
+        let natural_rock = bare(wg.rock);
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if ground.filled([x, y, z]) {
+                        blocks[local_index(x, y, z)] = natural_rock;
+                    }
+                }
+            }
+        }
+        let wall_vox = Voxel::new(wg.slab, RampMode::Off).expect("wall fits");
+        for y in 6..=10 {
+            for x in 5..=7 {
+                blocks[local_index(x, y, 9)] = wall_vox;
+                ground.set_mark([x, y, 9], Some(Mark::Whole));
+            }
+        }
+        assert!(ground.filled([8, 7, 11]) && !ground.wholly_ground([8, 7, 11]) && ground.wholly_ground([8, 6, 11]));
+
+        let max_bones = 8_usize;
+        let wpr = shade_words_for(max_bones);
+        let shade = ShadeSizing { actors: 4, max_bones: u32::try_from(max_bones).expect("few") };
+        let spec = MorkSessionSpec { mesh_pages: 64, ..SPEC };
+        let carrier = beam_carrier(3, VoxelPos::new(8, 5, 4), [0.0; 3], 0);
+        let make_faceted = |shade_mode: ShadeMode| -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+            let size = crate::session::footprint_with_shade(&spec, shade).expect("accepted");
+            let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+            // SAFETY: non-zero aligned layout leaked for the unit test alongside static handles.
+            let block = unsafe { alloc_zeroed(memory) };
+            // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+            let session = unsafe { Session::init_with_shade(block, size, &spec, shade, &table, &wg) }.expect("fits");
+            // SAFETY: `session` was initialised above and lives for the test.
+            let api = unsafe { ApiSide::new(session) };
+            let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+            // SAFETY: `session` stays pinned at `block` while `pool` is attached.
+            pool.attach(unsafe { session.as_ref() });
+            pool.attach_map(MapSquares::new(Arc::clone(&map), 1));
+            let edits_shown = Box::leak(Box::new(Histogram::default()));
+            let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+            let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, shade_mode);
+            let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+            let mut encoded = Vec::new();
+            crate::world::codec::encode(&blocks, &mut encoded);
+            let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+            let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+            replica.want(ORIGIN).expect("fits");
+            replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    let col = ColumnPos::new(cx, cz);
+                    if replica.column_index(col).is_some() {
+                        let heights = [SEEDED; AREA];
+                        let mut bytes = Vec::new();
+                        encode_heights(&heights, &mut bytes);
+                        let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                        replica.on_event(Event::ColumnState {
+                            column: col,
+                            state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                            parcel: Some(p),
+                        });
+                    }
+                }
+            }
+            advance_until(&mut replica, "faceted origin meshed", |r| r.mesh_version(ORIGIN) == Some(1) && r.settled());
+            let slot = replica.tables.entries[replica.entry_of(ORIGIN).expect("origin")].resident.expect("held").slot;
+            // SAFETY: replica is settled and no job reads `slot` before the beam frame below.
+            unsafe {
+                let writer = replica.api.worker_side(Task::Chunk(slot));
+                crate::world::chunk::store(&blocks, writer.payload_mut(slot));
+                writer.write_ground(slot, ground.clone());
+                writer.finish(Outcome::Built);
+            }
+            replica.api.delivered(Task::Chunk(slot));
+            frame(&mut replica, &[carrier]);
+            advance_until(&mut replica, "faceted beam settled", |r| !beams(r).is_empty() && r.settled());
+            (replica, pool, worker)
+        };
+
+        let (mut async_r, async_pool, async_worker) = make_faceted(ShadeMode::Workers);
+        let (mut step_r, step_pool, step_worker) = make_faceted(ShadeMode::InStep);
+
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+        let actors = [
+            ShadeActorPose {
+                handle: MorkActorHandle { slot: 0, generation: 1 },
+                bounds: MorkBounds { low: [4.0, 3.7, 5.3], high: [4.5, 4.7, 5.8] },
+                bones: 2,
+            },
+            ShadeActorPose {
+                handle: MorkActorHandle { slot: 1, generation: 1 },
+                bounds: MorkBounds { low: [3.0, 3.7, 5.3], high: [3.5, 4.7, 5.8] },
+                bones: 2,
+            },
+        ];
+        let mut middles = [[f32::NAN; 3]; 16];
+        // Actor 0 bone 0 sits at `[8.5, 7.75, 11.1]` voxels (inside naturally filled straddling
+        // `[8, 7, 11]`, above `y_surf(11.1) = 7.40`); actor 1 bone 0 sits behind the stone wall.
+        middles[0] = [4.25, 3.875, 5.55];
+        middles[max_bones] = [3.25, 3.875, 5.55];
+
+        step_r.update_shade_poses_test(1, cam, &actors, &middles);
+        assert!(!step_pool.has_shade_out(), "in-step submits no shade jobs");
+        async_r.update_shade_poses_test(1, cam, &actors, &middles);
+        advance_until(&mut async_r, "async shade finished", |r| r.tables.lights[0].shade.published.is_some());
+
+        let handles = [actors[0].handle, actors[1].handle];
+        let bounds = [actors[0].bounds, actors[1].bounds];
+        let submitted = [1_u32; 2];
+        let input = ShadePackInput {
+            camera: &cam,
+            handles: &handles,
+            bounds: &bounds,
+            placements: None,
+            submitted: &submitted,
+            drawn_pump: 1,
+        };
+        let mut async_words = vec![0_u32; 2 * (2 + wpr)];
+        let mut step_words = vec![0_u32; 2 * (2 + wpr)];
+        assert_eq!(async_r.pack_shades(&input, &mut async_words), step_r.pack_shades(&input, &mut step_words));
+        assert_eq!(async_words, step_words, "worker and in-step faceted shading match bit-for-bit");
+        let bit = |row: usize, bone: usize| -> bool {
+            let first = (step_words[2 * row + 1] & 0x00ff_ffff) as usize;
+            ((step_words[first + bone / 32] >> (bone % 32)) & 1) != 0
+        };
+        assert!(bit(0, 0), "limb inside straddling slope voxel above drawn ground is lit");
+        assert!(!bit(1, 0), "limb behind Mark::Whole stone wall stays dark");
+
+        // `check_light` rebuilds the faceted box in `light_beams` and still judges each bone by the
+        // walk to its own middle: valid records pass, and clearing the lit slope bone fails at `[8, 7, 11]`.
+        let eye = MorkPosition::of_voxel_centre([carrier.eye.x, carrier.eye.y, carrier.eye.z]);
+        let drawn = MorkLightFrame { eye, settle_epoch: step_r.settle_epoch(), clock_tick: 0 };
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let sample = [actor_pixel(&drawn.eye, [8.5, 8.5, 6.5], 0.0)];
+        let clean = judged_at_midnight(&step_r, &mut check, &drawn, &sample).expect("ok");
+        assert_eq!((clean.settled, clean.judged, clean.actors, clean.darker), (1, 1, 1, 0));
+
+        let pub_out = step_r.tables.lights[0].shade.published.expect("shaded in step").output;
+        // SAFETY: in-step mode has no shade workers touching `pub_out`.
+        let (_, rec_words) = unsafe { step_r.api.shade_output_mut(0, pub_out) };
+        rec_words[0] = 0;
+        let bad = judged_at_midnight(&step_r, &mut check, &drawn, &sample).expect("ok");
+        assert_eq!((bad.settled, bad.darker), (1, 1), "check_light catches cleared lit bone in straddling voxel");
+        assert_eq!(bad.worst_voxel, [8, 7, 11]);
+
+        async_pool.stop();
+        async_worker.join().expect("async worker stops");
+        step_pool.stop();
+        step_worker.join().expect("step worker stops");
     }
 }

@@ -10,6 +10,7 @@ use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
 use super::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, MAX_CHUNK_Y, MIN_CHUNK_Y, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::ground::{MapSquares, map_column_top, map_voxel_at};
 use super::light::NO_TOP;
 use super::table::PosTable;
 use super::voxel::{RampMode, Voxel};
@@ -137,6 +138,8 @@ struct Edited {
 pub struct ChunkStore {
     terrain_seed: u64,
     worldgen: MorkWorldgen,
+    /// Map squares for faceted worlds (`None` on non-faceted worlds, adding zero heap allocation).
+    squares: Option<MapSquares>,
     /// How many block ids the palette has: an edit to one past them is refused.
     kinds: u32,
     /// Where each edited chunk is in `chunks`.
@@ -153,9 +156,22 @@ impl ChunkStore {
     /// A store with room for `capacity` edited chunks, all allocated now, of the world `worldgen`
     /// makes from `terrain_seed` out of a palette of `kinds` ids.
     pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, kinds: u32, capacity: usize) -> Self {
+        Self::with_squares(terrain_seed, worldgen, kinds, capacity, None)
+    }
+
+    /// Like [`Self::new`], attaching `squares` so unedited reads on faceted worlds sample the map
+    /// rather than the old voxel generator.
+    pub fn with_squares(
+        terrain_seed: u64,
+        worldgen: MorkWorldgen,
+        kinds: u32,
+        capacity: usize,
+        squares: Option<MapSquares>,
+    ) -> Self {
         Self {
             terrain_seed,
             worldgen,
+            squares,
             kinds,
             index: PosTable::new(capacity),
             columns: PosTable::new(capacity),
@@ -164,6 +180,17 @@ impl ChunkStore {
                 .collect(),
             used: 0,
         }
+    }
+
+    /// The map squares attached to this store, if any.
+    pub fn squares(&self) -> Option<&MapSquares> {
+        self.squares.as_ref()
+    }
+
+    /// Attaches `squares` to an existing store (used when a saved world's `ChunkStore` is opened
+    /// before `Shared` constructs the shared `MapSquares`).
+    pub fn attach_squares(&mut self, squares: MapSquares) {
+        self.squares = Some(squares);
     }
 
     /// The bytes a store of `capacity` edited chunks allocates.
@@ -183,6 +210,16 @@ impl ChunkStore {
 
     pub fn edited_chunks(&self) -> usize {
         self.used
+    }
+
+    /// Maximum number of edited chunks this store can hold.
+    pub fn capacity(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Number of valid block ids in the palette.
+    pub const fn kinds(&self) -> u32 {
+        self.kinds
     }
 
     /// Refresh the one reusable image in store order. Slots never move. After transfer, edits
@@ -255,9 +292,23 @@ impl ChunkStore {
         self.edited_voxel(at).unwrap_or_else(|| self.seeded(at))
     }
 
+    /// The voxel at `at` as the terrain seed makes it, or `None` when a faceted world's map square
+    /// is cold (queued for a worker without blocking).
+    fn seeded_if_ready(&self, at: VoxelPos) -> Option<Voxel> {
+        if self.worldgen.is_faceted() {
+            let squares = self.squares.as_ref()?;
+            let sq = MapSquares::square_of_voxel(at.x, at.z);
+            return squares
+                .with_square(sq, |built| map_voxel_at(&self.worldgen, squares.map(), built, squares.seed(), at));
+        }
+        Some(
+            Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks"),
+        )
+    }
+
     /// The voxel at `at` as the terrain seed makes it.
     fn seeded(&self, at: VoxelPos) -> Voxel {
-        Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks")
+        self.seeded_if_ready(at).unwrap_or_default()
     }
 
     /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
@@ -270,6 +321,15 @@ impl ChunkStore {
     /// left out: what `topmost_below_seeded` takes, so that a caller searching one column again and
     /// again finds it once.
     pub fn seed_top(&self, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        if self.worldgen.is_faceted() {
+            let Some(squares) = self.squares.as_ref() else {
+                return NO_TOP;
+            };
+            let sq = MapSquares::square_of_voxel(x, z);
+            return squares
+                .with_square(sq, |built| map_column_top(&self.worldgen, squares.map(), built, squares.seed(), x, z, is))
+                .unwrap_or(NO_TOP);
+        }
         column_top(&self.worldgen, self.terrain_seed, x, z, is)
     }
 
@@ -379,7 +439,7 @@ impl ChunkStore {
         let slot = if let Some(slot) = self.index.get(pos) {
             slot as usize
         } else {
-            if self.seeded(at) == voxel {
+            if self.seeded_if_ready(at) == Some(voxel) {
                 return Ok(None);
             }
             let slot = self.used;
