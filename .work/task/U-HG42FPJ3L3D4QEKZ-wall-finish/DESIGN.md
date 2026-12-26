@@ -49,8 +49,11 @@ At night outline and lit windows are most of it. Round two's square house read a
 - **It stays put** where it touches ground, a cell the ground's surface or a slope passes through, or a block
   without a finish (glass, ladder, lamp; air is no block), and on the chunk's border. That is asked of the cell
   itself. The trial guessed it from the block below, which misses a ramp laid on a finished block and lets a slid
-  wall part from it. Where kinds with different slides meet it takes the smallest. It is rounded to its 3 bits once,
-  in the world's axes, before any face reads it, and downward: a slide never passes what the block states.
+  wall part from it. A wall face that touches faceted ground and is cut up into triangles keeps all its lattice
+  corners where they are and keeps its block's tone and dirt (in the facet's spare block bits); adjoining wall faces
+  follow, while natural facets stay unfinished. Where kinds with different slides meet it takes the smallest. It is
+  rounded to its 3 bits once, in the world's axes, before any face reads it, and downward: a slide never passes what
+  the block states.
 - **So every point drawn is still a point of the true surface**; faces only share it out differently. No outline
   changes, no triangle tilts, facing and culling are as today, and blocks that touch at an edge or a tip agree.
   A torch, a beam and the never-darker check go by the pixel's own point, and stay right as they are.
@@ -61,12 +64,14 @@ At night outline and lit windows are most of it. Round two's square house read a
 - **The chunk's border is pinned**, across it and along it. Slides then need the chunk's own blocks
   only, and the border is as today whichever mesh comes first, and beside one that is coarse or not there. The
   price: rows run level and joints straight on a line every 8 m. The owner was told of it and took it.
-- **Room in the face's four words** (*worked out*; `task/playable-ground` adds a fourth word whose bit 31 marks a
-  slanted facet): two slides a corner of 3 bits each are 24 bits, and a near, ordinary face has bits 3–26 and
-  `SLID_BIT` at bit 27 free in `w1`, leaving `w3` bits 0–30 and `v_block` bits 22–24 free for pitched roofs. Slopes,
-  ladders, facets and far, coarse faces get no slides. Tone (3 bits) and dirt (2), which coarse faces keep, go above
-  the block's number in `w0` (bits 18–22). That is then read as six bits, in the core and in all shaders: enough for
-  64 kinds, air among them, today's limit too (`MORK_BLOCK_KINDS = 64`). The build must assert it.
+- **Room in the face's four words** (*worked out*; `task/new-ground-draw`, formerly `task/playable-ground`, adds a
+  fourth word whose bit 31 marks a slanted facet): two slides a corner of 3 bits each are 24 bits, and a near,
+  ordinary face has bits 3–26 and `SLID_BIT` at bit 27 free in `w1`, leaving `w3` bits 0–30 and `v_block` bits 22–24
+  free for pitched roofs. Slopes, ladders, facets and far, coarse faces get no slides. Tone (3 bits) and dirt (2),
+  which coarse faces keep, go above the block's number in `w0` (bits 18–22); on cut built facets they use the five
+  spare upper block-number bits in `w2` (bits 25–29, zero on natural facets), landing in the same `v_block` bits.
+  The block's number is then read as six bits, in the core and in all shaders: enough for 64 kinds, air among them,
+  today's limit too (`MORK_BLOCK_KINDS = 64`). The build must assert it.
 - **Drawing** only unpacks. Nothing new is handed between the stages, since a new vector there cost 0.5 ms
   (*measured*). Adding `dirts[KINDS]` raises `GL_NEEDS_FRAGMENT_COMPONENTS` from 1,300 to 1,556 (*worked out*).
   Arithmetic that every face pays cost 0.1 to 0.18 ms before (*measured*), hence the guess above.
@@ -149,8 +154,10 @@ it only in the client's.
 
 **Tests the real build owes**, since the trial's let these pass: a face's panel is the one its place says, not only
 one of several; each step of dirt; a far face's tone; a row's border between its set places; all 256 ways to fill the
-eight cells, by a count that is not the rule's own; a ramp on a finished block; ground dug from under a wall; and a
-corner that moves after an edit does so because its own light turned even or uneven, not because some light changed.
+eight cells, by a count that is not the rule's own; a ramp on a finished block; ground dug from under a wall; a
+hillside doorway on faceted ground whose ground-cut wall faces stay watertight and keep their tone and dirt before
+and after digging; and a corner that moves after an edit does so because its own light turned even or uneven, not
+because some light changed.
 
 **Known** (*measured*): with the look and all models the frame is 10.5 ms by day, 11.2 at night, terrain 4 to 5, on
 easy ground. Terrain is 3.7 at the wall of cracks and 4.3 at the scattered ones; faceted ground has reached 7.9.
@@ -163,8 +170,9 @@ easy ground. Terrain is 3.7 at the wall of cracks and 4.3 at the scattered ones;
 4. a player cannot tell at a slid border which block will break;
 5. the owner does not call the farmhouse the same finish, or will not have the garage as it is.
 
-More than 0.7 ms on the provisional screen, or a quarter more mesh time, is a warning (both bounds are mine). If it
-is too dear, dirt goes first; tone and slides stay. If only the folds fail, C is worth a trial.
+More than 0.7 ms on the provisional screen, or a quarter more mesh time, is a warning (both bounds are mine, not
+hard limits: worker mesh time is bounded by `world.edit_drawn <= 4` frames and `join <= 5 s`). If it is too dear,
+dirt goes first; tone and slides stay. If only the folds fail, C is worth a trial.
 
 ## 6. What the owner answered
 
