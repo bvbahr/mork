@@ -130,6 +130,27 @@ fn unbored_corner_g4(feet: &[Foot; 4], px: i64, pz: i64) -> i64 {
     if px >= pz { g00 * 4 + (g10 - g00) * px + (g11 - g10) * pz } else { g00 * 4 + (g01 - g00) * pz + (g11 - g01) * px }
 }
 
+/// Unbored ground height at the centre of voxel `(lx, lz)` inside a 2 m cell, in `Q/8`ths of a
+/// voxel (`8 * Q` per voxel), matching tetrahedral `facets::depth::of` at `(lx + 0.5, lz + 0.5)`.
+fn unbored_center_g8(feet: &[Foot; 4], lx: usize, lz: usize) -> i64 {
+    let [g00, g10, g01, g11] = feet.map(|f| f.ground);
+    let (px, pz) = (2 * lx as i64 + 1, 2 * lz as i64 + 1);
+    if px >= pz { g00 * 8 + (g10 - g00) * px + (g11 - g10) * pz } else { g00 * 8 + (g01 - g00) * pz + (g11 - g01) * px }
+}
+
+/// Floor level (`0`, `1`, or `2`) that `movement::facets::Cells::levels` assigns to a built tread
+/// voxel whose walking surface is `walk_y` (solid top block at `walk_y - 1`, foundation below).
+fn tread_level(feet: &[Foot; 4], lx: usize, lz: usize, walk_y: i32) -> i32 {
+    let g8 = unbored_center_g8(feet, lx, lz);
+    if g8 > (2 * i64::from(walk_y - 1) + 1) * 4 * Q {
+        0
+    } else if g8 > (2 * i64::from(walk_y - 2) + 1) * 4 * Q {
+        1
+    } else {
+        2
+    }
+}
+
 /// Whether any tunnel bore in `feet` cuts into voxel row `y`.
 fn feet_bore_cut(feet: &[Foot; 4], y: i32) -> bool {
     let (y0, y1) = (i64::from(y), i64::from(y) + 1);
@@ -1429,17 +1450,55 @@ impl<'a> PlacementCtx<'a> {
 
         // Rise from the last tread (`s = strip_count`) to the adjacent natural facet
         // (`s = strip_count + 1`): every horizontal corner of every voxel right past the tread
-        // must stay within 0.5 m (`1` voxel = `4 * Q` in `Q/4`ths) of `last_y`.
+        // must stay within 0.5 m (`1` voxel = `4 * Q` in `Q/4`ths) of `last_y`, and stepping up
+        // from natural ground (`level = 0`) onto a `level = 2` last tread is refused by
+        // `facets::step_up`'s block-counting rule.
         let last_y = access.strip_walk_y[strip_count - 1];
         let last_q4 = i64::from(last_y) * 4 * Q;
         for lat in access.lat_min..access.lat_max {
             let (wx, wz) = strip_voxel(access.outward, access.wall, (strip_count + 1) as i32, lat);
             let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
+            let mut steps_up_onto_tread = false;
             for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
                 let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
                 if (g4 - last_q4).abs() > 4 * Q {
                     return false;
                 }
+                if g4 < last_q4 {
+                    steps_up_onto_tread = true;
+                }
+            }
+            if steps_up_onto_tread {
+                let (twx, twz) = strip_voxel(access.outward, access.wall, strip_count as i32, lat);
+                let (t_feet, tlx, tlz) = self.cell_feet_for_voxel(twx, twz);
+                if tread_level(&t_feet, tlx, tlz, last_y) == 2 {
+                    return false;
+                }
+            }
+        }
+
+        // Between any two adjacent built treads differing by one step, `facets::step_up` refuses
+        // stepping up from `level <= 0` onto `level == 2` even when the rise is 0.5 m.
+        for s in 2..=(strip_count as i32) {
+            let y_prev = access.strip_walk_y[(s - 2) as usize];
+            let y_cur = access.strip_walk_y[(s - 1) as usize];
+            if y_prev == y_cur {
+                continue;
+            }
+            let (lo_s, lo_y, hi_s, hi_y) =
+                if y_prev < y_cur { (s - 1, y_prev, s, y_cur) } else { (s, y_cur, s - 1, y_prev) };
+            let mut lo_min_lvl = 2_i32;
+            let mut hi_max_lvl = 0_i32;
+            for lat in access.lat_min..access.lat_max {
+                let (lwx, lwz) = strip_voxel(access.outward, access.wall, lo_s, lat);
+                let (l_feet, llx, llz) = self.cell_feet_for_voxel(lwx, lwz);
+                lo_min_lvl = lo_min_lvl.min(tread_level(&l_feet, llx, llz, lo_y));
+                let (hwx, hwz) = strip_voxel(access.outward, access.wall, hi_s, lat);
+                let (h_feet, hlx, hlz) = self.cell_feet_for_voxel(hwx, hwz);
+                hi_max_lvl = hi_max_lvl.max(tread_level(&h_feet, hlx, hlz, hi_y));
+            }
+            if lo_min_lvl <= 0 && hi_max_lvl == 2 {
+                return false;
             }
         }
         true
