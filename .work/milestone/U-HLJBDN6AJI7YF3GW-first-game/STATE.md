@@ -30,6 +30,10 @@ Out:
 - It gets a compiling place once milestone/horde is finished. Until then it does what compiles nothing.
 - It may begin a step before the owner has played the one before. Not having heard from the owner is never approval, and a step isn't closed until it is played.
 - The order of milestone/own-art's work stays as it is. What this milestone can't go on without is brought to the owner by itself.
+- The owner answered the private plan's second sheet on 2026-12-26. What binds the engine:
+  - The first version keeps its full size from the start, and the owner plays it after each of its first three steps.
+  - Game time stays as D-ACRGUUGY43XFEXGW has it: nobody pauses, skips or hastens it. The game sets a `game_time_factor` of its own, twice deadvox's, so no mechanism may lean on one length of day.
+  - On a running server a character stays in the world while its player is away. In a room that is locked, it and what is in the room are left alone. Elsewhere it can be robbed, and what it left outside can be taken. It is never killed while its player is away. This is more than task/leave-and-rejoin (U-UGJG5DT4R5HDMPDT) covers, which takes a leaving player out of the world cleanly, and it is designed together with the save's shapes for property.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
