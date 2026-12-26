@@ -18,8 +18,8 @@ success_criteria:
 While CI runs on a merge, 14 to 23 minutes, `integrate` holds the main checkout: a commit there meanwhile, records too, stops it. So neither lead can write a record or prepare the next merge. About 8 of 51 hours went by so (measured 2026-12-26), and the owner agreed the same day to have it changed. It unblocks milestone/horde, whose merges wait on each other.
 
 ## Scope
-In: the wait and the log record in `integrate`; what counts as the same code for a reused gate and for the proof that a branch is integrated; a counted run on the measuring host in place of the local `mise run test`.
-Out: how long CI takes; two code merges under way at once.
+In: the wait and the log record in `integrate`; what counts as the same code for a reused gate; a counted run on the measuring host in place of the local `mise run test`.
+Out: how long CI takes; two code merges under way at once; pruning a branch whose records differ from main's. It stays kept and reported, as before: whether main holds all of a branch's records was got wrong twice (a renamed file), and a wrong answer deletes them.
 
 ## Context & constraints
 - The log record goes on top of whatever main holds by then, and only records may be pushed with it.
@@ -28,7 +28,7 @@ Out: how long CI takes; two code merges under way at once.
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-Written on task/main-free-during-ci (954cec821) and not yet compiled. It is being reviewed as it stands; then the fixes, its tests when the compiling place is free, one verification, and the merge.
+Reviewed with one round of fixes (bef43ccff), and the verification still found five faults. So it is made narrower: pruning goes back to what it was, and the lead names the merge of a run again (`--resume <commit>`) where the command guessed it from history. That is being written, uncompiled; then its tests when the compiling place is free, one review of the narrower change, and the merge.
 
 The first criterion is met in part only: records can be committed during the wait, the next squash cannot. The log record goes on top of main and is pushed there, so a squash below it would be pushed without its turn. It is prepared on a branch and committed once `integrate` has ended. The owner is asked whether that will do; until then the criterion stands as written.
 
