@@ -14,14 +14,18 @@ mod sizing;
 mod stops;
 mod turns;
 
+use std::sync::OnceLock;
+
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, SharedContent};
+use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, NavigationContent, SharedContent};
 use mork_core::movement::{Collider, Ladders, Solids};
 use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
 use mork_core::world::coords::EDGE;
 
 use super::graph::{column_cells, transition};
+use crate::block::test_shared;
+
 use super::{
     BodyClass, COLUMNS, Cell, CellRef, DIRECTIONS, EdgeCosts, Field, FieldBox, FieldBuild, GraphPool, Places, Progress,
 };
@@ -79,17 +83,26 @@ impl Scene {
 
 /// The habitus of `mork.bestiary:zombie_1`, as the demo set's content gives it.
 pub(super) fn zombie() -> MorkHabitus {
-    let folder = mork_test_support::content::compiled("demo-zombie");
-    let shared = SharedContent::load(&folder).expect("the demo set loads");
-    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the demo set has zombie_1");
-    *shared.actors().habitus_table().of(kind).expect("a kind of the set")
+    static ZOMBIE: OnceLock<MorkHabitus> = OnceLock::new();
+    *ZOMBIE.get_or_init(|| {
+        let folder = mork_test_support::content::compiled("demo-zombie");
+        let shared = SharedContent::load(&folder).expect("the demo set loads");
+        let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the demo set has zombie_1");
+        *shared.actors().habitus_table().of(kind).expect("a kind of the set")
+    })
 }
 
 pub(super) const COSTS: EdgeCosts = EdgeCosts { walk: 10, diagonal: 20, rise: 5, drop: 5 };
 
-/// The zombie's body class: its box and step from content, a drop of up to three blocks (1.5 m).
+/// The navigation of the test set's navigator, the route values the tests run on.
+pub(super) fn navigator_route() -> NavigationContent {
+    let actors = test_shared().actors();
+    actors.kinds["mork.test:navigator"].navigation.expect("the navigator routes")
+}
+
+/// The zombie's body class: its box and step from content, and the navigator's drop limit.
 pub(super) fn zombie_class() -> BodyClass {
-    BodyClass { habitus: zombie(), drop_limit_m: 1.5, costs: COSTS }
+    BodyClass { habitus: zombie(), drop_limit_m: navigator_route().drop_limit_m, costs: COSTS }
 }
 
 /// A habitus that no mechanism but walking reads, for the tests that set sizes of their own.
@@ -107,6 +120,7 @@ pub(super) fn habitus_of(radius: f32, height: f32, step_height: f32) -> MorkHabi
 
 /// The chunks a test holds, as residency's places: each chunk's slot is its place in the list.
 pub(super) struct Grid {
+    extent: [i32; 3],
     chunks: Vec<ChunkPos>,
 }
 
@@ -121,7 +135,7 @@ impl Grid {
                 }
             }
         }
-        Self { chunks }
+        Self { extent, chunks }
     }
 
     pub(super) fn chunks(&self) -> &[ChunkPos] {
@@ -135,7 +149,12 @@ impl Grid {
 
 impl Places for Grid {
     fn slot(&self, chunk: ChunkPos) -> Option<usize> {
-        self.chunks.iter().position(|&held| held == chunk)
+        let [ex, ey, ez] = self.extent;
+        if (0..ex).contains(&chunk.x) && (0..ey).contains(&chunk.y) && (0..ez).contains(&chunk.z) {
+            usize::try_from((chunk.y * ez + chunk.z) * ex + chunk.x).ok()
+        } else {
+            None
+        }
     }
 }
 

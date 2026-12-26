@@ -1139,16 +1139,20 @@ fn viewer() {
 /// hunter, hordes of thirty-two and of a hundred and twenty-eight hunters (`hunt32`, `hunt128`),
 /// and standing again at the client's own view distance (`full8`), where R128 follows with the
 /// 120 mobs concentrated and spread (`r128.concentrated`, `r128.spread`). The roof's phases follow on worlds of their own (`roof`), one a link, each judged as a phase
-/// of the shared world is, the told wire's data limit at 256 actors (`r256`, and `r256.without` with slice/told-close's
-/// two changes off), and L512 (`l512`), followed by the dearest cut of the save (`checkpoint`) and the
+/// of the shared world is, the told wire's data limit at 256 actors (`r256`, `r256.without` with slice/told-close's
+/// two changes off, and `r256.spread` evenly placed cell by cell), and L512 (`l512`, plus the unjudged four-close-groups
+/// stress `l512.close`), followed by the dearest cut of the save (`checkpoint`) and the
 /// two-player `rtt-100` predicted-build phase (`predict_build`), each on a world of its own. Run by
 /// name: `world.sh --ignored --exact scenario::world`.
 mod scenario {
+    use std::collections::HashSet;
     use std::ops::RangeInclusive;
 
     use mork_core::content::{CHECKPOINT_SECONDS, ServerContent};
     use mork_core::metrics::Distribution;
     use mork_test_support::{Group, GroupNames, group_allocations, group_live_bytes, name_groups};
+    use support::world::besieged::Besieged;
+    use support::world::besieged::downlink::Gathered;
     use support::world::pursuit::{Asking, Pursuers};
 
     use super::*;
@@ -1161,8 +1165,9 @@ mod scenario {
     const TICKS_FOR_A_P99: u64 = 1000;
     /// The span of an edit burst, long enough for its busiest player's rate to settle.
     const EDIT_BURST_TICKS: u64 = 300;
-    /// The pace between two phases of the pursuit, for its hunters to find their routes over the ground as it was.
-    const ROUTE_AGAIN_TICKS: u64 = 150;
+    /// The pace before each phase of the pursuit's edits, over the ground as it was: the window its burst's hunt is
+    /// compared with.
+    const BEFORE_BURST_TICKS: u64 = 150;
     /// Room for the ticks of a horde's raising and its hold, which the raising of the largest passes by far.
     const STAGE_TICKS: u32 = 10_000;
 
@@ -1175,8 +1180,16 @@ mod scenario {
             network: mork_server::threads::NETWORK,
             client_network: mork_capi::state::NET_THREADS,
         });
+        let alone = std::env::var(ALONE).ok();
+        // Its own content, chosen before anything reads it.
+        match alone.as_deref() {
+            Some("routes") => support::hunt_by_routes(),
+            Some("b256") => support::choose_content("besieged"),
+            Some("r256.besieged") => support::choose_content("besieged-downlink"),
+            _ => {}
+        }
         report_block();
-        if let Ok(alone) = std::env::var(ALONE) {
+        if let Some(alone) = alone {
             run_alone(&alone);
             return;
         }
@@ -1233,17 +1246,7 @@ mod scenario {
         // Each horde is spawned through the desk, held while the crowd paces among it (a spread horde's stands), and
         // despawned, so that no mob of the world's content is in an earlier phase or the control.
         for count in world::HORDES {
-            let name = format!("hunt{count}");
-            // Kept from before the raising, where the hunters get their first routes.
-            server.record_stages();
-            let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
-            let (held, over) = measured_over(&server, &name, || {
-                hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, &mut checks);
-            });
-            let log = server.take_stages().expect("kept");
-            horde.report_stages(&name, &log, over, held, &mut checks);
-            hunters.disperse_horde(horde, &name);
-            counted.push((name, held));
+            counted.push(hunt_horde(&server, &mut hunters, count, &mut checks));
         }
         hunters.leave();
         drop(hunters);
@@ -1297,8 +1300,40 @@ mod scenario {
         predict_build(checks);
     }
 
+    /// The phase `hunt<count>`: a concentrated horde of `count` raised about `hunters`, held and dispersed; its
+    /// name and the ticks its figures are of.
+    fn hunt_horde(server: &Server, hunters: &mut Crowd<'_>, count: usize, checks: &mut Checks) -> (String, u64) {
+        let name = format!("hunt{count}");
+        // Kept from before the raising, where hunters that navigate get their first routes.
+        server.record_stages();
+        let mut horde = hunters.raise_horde(count, world::Layout::Concentrated);
+        let (held, over) = measured_over(server, &name, || {
+            hunters.hold_horde(&mut horde, world::MEASURED.hunt, &name, checks);
+        });
+        let log = server.take_stages().expect("kept");
+        horde.report_stages(&name, &log, over, held, checks);
+        hunters.disperse_horde(horde, &name);
+        (name, held)
+    }
+
+    /// The routes' figures, reported and not judged: hunt32 on the set `routing`, whose hunter navigates.
+    fn routes(checks: &mut Checks) {
+        let server = world::start_world_server_for(world::HORDES.into_iter().max().expect("a horde"), STAGE_TICKS);
+        let mut hunters = Crowd::start(&server, world::CROWD);
+        hunters.seat();
+        hunters.gather();
+        hunters.empty_hands();
+        let horde = world::HORDES.into_iter().min().expect("a horde");
+        hunt_horde(&server, &mut hunters, horde, checks);
+        hunters.leave();
+        drop(hunters);
+        server.stop();
+    }
+
     /// Names one group of phases for `world` to run alone, to look into it without the half hour before it: `p256`,
-    /// or `r256` for the data limit's worlds. Such a run is no measurement of the scenario.
+    /// `r256` for the data limit's worlds, `r256.spread` among them, or `l512` with `l512.close`; or `routes`, `b256`
+    /// or `r256.besieged`, which only such a run takes, each on content of its own, which a process has one of. Such a
+    /// run is no measurement of the scenario.
     const ALONE: &str = "MORK_WORLD_ALONE";
 
     fn run_alone(group: &str) {
@@ -1306,6 +1341,10 @@ mod scenario {
         match group {
             "p256" => phase("p256", || pursuit(&mut checks)),
             "r256" => data_limit(&mut checks),
+            "l512" => l512(&mut checks),
+            "routes" => routes(&mut checks),
+            "b256" => besieged(&mut checks),
+            "r256.besieged" => besieged_downlink(&mut checks),
             other => panic!("{ALONE} names no group of phases: {other}"),
         }
         checks.print();
@@ -1328,6 +1367,35 @@ mod scenario {
         full.leave();
     }
 
+    /// B256, bashing's tick (`support::world::besieged`), on a server of its own: `b256.siege`, judged as every
+    /// phase of the tick is, and by each of its fifths.
+    fn besieged(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut siege = phase("b256.raise", || Besieged::raise(&server));
+        let volume = usize::try_from(roof::ROOF_EDGE * roof::ROOF_EDGE).expect("the roof's volume");
+        let name = "b256.siege";
+        // One recording over all that is reported, so that no tick of it is in none.
+        let log = world::pursuit::recorded(&server, name, checks, || {
+            measured(&server, name, || siege.besiege(volume, world::MEASURED.hunt));
+        });
+        siege.report(&log, volume, checks);
+        drop(siege);
+        server.stop();
+    }
+
+    /// R256 besieging, the downlink (`support::world::besieged::downlink`), on a server of its own.
+    fn besieged_downlink(checks: &mut Checks) {
+        let server = world::pursuit::start_server(STAGE_TICKS);
+        let mut siege = phase("r256.besieged.raise", || Gathered::raise(&server));
+        let name = "r256.besieged";
+        let log = world::pursuit::recorded(&server, name, checks, || {
+            phase(name, || siege.besiege(world::MEASURED.hunt));
+        });
+        siege.report(&log, checks);
+        drop(siege);
+        server.stop();
+    }
+
     /// P256, the horde milestone's pursuit (`support::world::pursuit`), on a server of its own: `p256.burst`, the
     /// roof's volume of edits laid as walls in the hunters' way, queued ahead at the laying desk's cap, is judged
     /// as every phase of the tick is. `p256.control` asks the same as the roof is laid, a thread for each request in
@@ -1339,21 +1407,25 @@ mod scenario {
         for (name, asking) in
             [("p256.burst", Asking::Queued), ("p256.control", Asking::Together), ("p256.every_tick", Asking::EveryTick)]
         {
-            // The hunters find their routes again, over ground as it was.
-            pursuers.pace(ROUTE_AGAIN_TICKS);
             pursuers.check_placement(name, checks);
-            let voxels = pursuers.walls(volume);
+            let mut asked = None;
+            // One log from the pace on, so that no tick up to the first edit is in none.
+            let log = world::pursuit::recorded(&server, name, checks, || {
+                pursuers.pace(BEFORE_BURST_TICKS);
+                let voxels = pursuers.walls(volume);
+                let before = server.stats();
+                let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
+                if asking == Asking::Queued {
+                    measured(&server, name, edit);
+                } else {
+                    phase(name, &mut edit);
+                }
+                asked = Some((voxels, before));
+            });
+            let (voxels, before) = asked.expect("the run lays the walls");
             checks.check(name, voxels.len() == volume, || format!("{} voxels of walls for {volume}", voxels.len()));
-            server.record_stages();
-            let before = server.stats();
-            let mut edit = || pursuers.edit(asking, &voxels, world::MEASURED.hunt);
-            if asking == Asking::Queued {
-                measured(&server, name, edit);
-            } else {
-                phase(name, &mut edit);
-            }
-            let log = server.take_stages().expect("kept");
             pursuers.report(name, asking, &voxels, &before, &log, checks);
+            world::pursuit::check_hunt(name, asking, &voxels, &log, pursuers.centres(), checks);
             pursuers.check_placement(name, checks);
             pursuers.lift(&voxels);
         }
@@ -1364,17 +1436,43 @@ mod scenario {
     /// The mobs of the data limit: with the crowd's eight players, 256 actors in every client's interest.
     const R256_MOBS: usize = 248;
 
+    /// Seed and spawn for `r256.spread`: found by scanning terrain seeds (`1..=5_000`) across spawn columns on a
+    /// 256-voxel grid against the base content's worldgen without running servers, keeping only pairs where all
+    /// eight players spawn on gentle ground and every one of the 248 `spread_cells` holds valid standing ground
+    /// whose wander disk stays within both vertical interest bounds (`±46.0 m` at the largest 8.0 m gather margin).
+    /// Seed 1692 at (0, -256) gathers at `y = 24` across the 0.5 m gather disk (`shift` `-1..=1` on X and Z); across
+    /// all 9 possible gathered midpoints `(14 + dx, 24, -256 + dz)` it succeeds on at least 243 cells at `k = 0` and
+    /// all 248 within `k <= 8` (of 24), with worst vertical offset 32.75 m (`<= 40.0 m`). Guarded by
+    /// `r256_spread_seed_has_ground_in_every_cell`.
+    const R256_SPREAD_SEED: u64 = 1_692;
+    const R256_SPREAD_SPAWN: [i32; 2] = [0, -256];
+
+    /// Seed and spawn for `l512`: the base set's default seed breaks L512's 128-actor interest vertically (a
+    /// 30-storey building at site 1 lifts two hunters to +135 m, and valleys at sites 2 and 3 drop 7 and 5 hunters
+    /// past -48 m). Found by scanning terrain seeds at spawn (0, 0) against base content's worldgen without running
+    /// servers — filtering by surface relief and building roofs, then checking every single column (stride 1) within
+    /// ±54.0 m (±108 voxels: ±48.0 m placement plus 6.0 m wander radius) against every single column (stride 1)
+    /// within ±5.5 m (±11 voxels: 0.5 m landing plus one 30-tick pace leg) at all four sites, plus all 504 grid
+    /// hunters' exact `stand` placement. Seed `117_879_616` places all 504 hunters within 44.50 m horizontally
+    /// (`<= 48.0 m`) and within 38.0 m vertically of every pacing column, and keeps every stroll column of all four
+    /// sites within ±46.0 m vertically of every pacing column (`<= ±48.0 m` vertical interest). Guarded by
+    /// `l512_seed_holds_every_site_in_interest`.
+    const L512_SEED: u64 = 117_879_616;
+    const L512_SPAWN: [i32; 2] = [0, 0];
+
     /// The data limit of 256 actors (D-CBCY4M2MH23FPM7A), on servers of their own as the roof's worlds are: the crowd
     /// standing at the full view among 248 mobs that hunt it, placed where the sim steps them as `r128.concentrated`'s
     /// are. `r256` runs the content's told wire, and its busiest connection is held to the steady downlink's limit;
-    /// `r256.without` runs it with no player or close hunter ranked or repeated, and its figure stands beside it.
-    /// No tick figure is taken: the tick's budget is set for 128.
+    /// `r256.without` runs it with no player or close hunter ranked or repeated, and its figure stands beside it;
+    /// `r256.spread` runs 248 mobs placed evenly cell by cell through player A's interest on its own server and is
+    /// held to the same steady downlink limit. No tick figure is taken: the tick's budget is set for 128.
     fn data_limit(checks: &mut Checks) {
         for (name, changed) in [("r256", true), ("r256.without", false)] {
             with_gathered_crowd(changed, |crowd| {
                 // Level ground, so that the bursts' builders have some in reach wherever the gathering left them.
                 crowd.level_gathered();
                 let mut horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+                crowd.check_concentrated_placement(&horde, name, checks);
                 phase(name, || crowd.hold_horde(&mut horde, world::MEASURED.hunt, name, checks));
                 // The edit bursts beside the 256, on the content's told wire: the eight players building, then with
                 // the desk at its cap too, its columns gathered and then spread. No tick figure is taken.
@@ -1402,7 +1500,7 @@ mod scenario {
         with_gathered_crowd(true, |crowd| {
             crowd.scatter();
             crowd.level_apart();
-            let horde = crowd.raise_horde(R256_MOBS, world::Layout::Stood);
+            let horde = crowd.raise_horde(R256_MOBS, world::Layout::StoodApart);
             crowd.stand_named(APART_SETTLE_TICKS, "r256.apart", checks);
             let edits = world::EditBurst {
                 name: "r256.edits.spread",
@@ -1414,6 +1512,26 @@ mod scenario {
             crowd.refill(holes);
             crowd.disperse_horde(horde, "r256.apart");
         });
+        // R256 spread: 248 hunters placed evenly cell by cell through player A's interest on its own server.
+        let spread_total = Stopwatch::start();
+        let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
+            content.world.terrain_seed = R256_SPREAD_SEED;
+            content.players.spawn_x = R256_SPREAD_SPAWN[0];
+            content.players.spawn_z = R256_SPREAD_SPAWN[1];
+            content
+        });
+        let mut crowd = Crowd::start_full_view(&server, world::CROWD);
+        crowd.seat();
+        crowd.gather();
+        crowd.empty_hands();
+        let mut horde = phase("r256.spread.raise", || crowd.raise_horde(R256_MOBS, world::Layout::SpreadEven));
+        crowd.check_spread_evenness(&horde, "r256.spread", checks);
+        phase("r256.spread", || crowd.hold_horde(&mut horde, world::MEASURED.hunt, "r256.spread", checks));
+        crowd.disperse_horde(horde, "r256.spread");
+        crowd.leave();
+        drop(crowd);
+        server.stop();
+        println!("r256.spread: whole phase took {}", spread_total.wall());
     }
 
     /// The ticks a horde raised about players standing apart stands before the burst beside it: every client is then
@@ -1444,24 +1562,104 @@ mod scenario {
     /// interest holds its own site's 126 mobs and two players (`l512`). The players pace, the mobs hunt as they
     /// will, and the figures are the 1,000 ticks' after a warm-up of 300: the reduced tier's stage beside the
     /// others (`l512.reduced.p99`), with its turns, reads, metres and longest wait.
+    ///
+    /// Once `l512`'s hunters are dispersed, the four-close-groups stress (`l512.close`) runs on the same server:
+    /// 126 hunters raised within the sim's reach of each site's two players, reported beside the others and never
+    /// judged (no `.ticks` or `.tick.cpu.*` figure and a discarded `Checks`).
     fn l512(checks: &mut Checks) {
         const WARM_UP_TICKS: u64 = 300;
         const MEASURED_TICKS: u64 = 1000;
-        let server = world::start_world_server_for(4 * world::SITE_HUNTERS, STAGE_TICKS);
+        let server = world::start_world_server_over(4 * world::SITE_HUNTERS, STAGE_TICKS, |mut content| {
+            content.world.terrain_seed = L512_SEED;
+            content.players.spawn_x = L512_SPAWN[0];
+            content.players.spawn_z = L512_SPAWN[1];
+            content
+        });
         let mut crowd = Crowd::start(&server, world::CROWD);
         crowd.seat();
         crowd.empty_hands();
         let mut sites = crowd.raise_sites();
+        crowd.check_sites_placement(&sites, "l512", checks);
         phase("l512.warm_up", || crowd.hold_sites(&mut sites, WARM_UP_TICKS, "l512.warm_up", &mut Checks::default()));
+        world::pump_current(&server, &mut crowd.players);
         server.record_stages();
         let (held, over) = measured_over(&server, "l512", || {
             crowd.hold_sites(&mut sites, MEASURED_TICKS, "l512", checks);
         });
         let log = server.take_stages().expect("kept");
         sites.horde.report_stages("l512", &log, over, held, checks);
-        crowd.leave();
-        drop(crowd);
+
+        // Four close groups (`l512.close`), unjudged: disperse `l512`'s hunters and wait out their expiry hold,
+        // then raise 126 close hunters at each site on the same server. Everything after `l512`'s own figures
+        // runs under one `catch_unwind` (taking ownership of `crowd` and `sites` so unwinding drops every client
+        // cleanly before `server.stop()`), so a panic here prints one line and never loses a judged run.
+        let close = catch_l512_close(std::panic::AssertUnwindSafe(|| {
+            let mut crowd = crowd;
+            let centres = world::level_close_centres(support::shared(), server.terrain_seed(), sites.centres());
+            let mut close = phase("l512.close.raise", || {
+                crowd.disperse_sites(sites);
+                crowd.raise_sites_close(centres)
+            });
+            phase("l512.close.warm_up", || {
+                crowd.hold_sites(&mut close, WARM_UP_TICKS, "l512.close.warm_up", &mut Checks::default());
+            });
+            world::pump_current(&server, &mut crowd.players);
+            server.record_stages();
+            let before = server.stats().last_tick();
+            phase("l512.close", || crowd.hold_sites(&mut close, MEASURED_TICKS, "l512.close", &mut Checks::default()));
+            let after = server.stats().last_tick();
+            let log = server.take_stages().expect("kept");
+            close.horde.report_unjudged_times("l512.close", &log, before + 1..=after);
+            crowd.leave();
+            drop(crowd);
+        }));
+        if let Err(why) = close {
+            let one_line = why.lines().map(str::trim).filter(|line| !line.is_empty()).collect::<Vec<_>>().join("; ");
+            println!("l512.close gave no figures: {one_line}");
+        }
         server.stop();
+    }
+
+    thread_local! {
+        /// True on the thread executing `l512.close` inside `catch_l512_close`, so `mork_core::panic_hook`'s
+        /// abort-on-panic hook lets that thread unwind into `catch_unwind` while keeping abort-on-panic active on
+        /// every server and client worker thread.
+        static UNWIND_CLOSE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    /// Runs `run` under `std::panic::catch_unwind`, temporarily letting panics on the calling thread unwind past
+    /// `mork_core::panic_hook`'s abort hook while delegating every other thread's panic to the installed hook.
+    fn catch_l512_close(run: impl FnOnce() + std::panic::UnwindSafe) -> Result<(), String> {
+        type PanicHook = dyn Fn(&std::panic::PanicHookInfo<'_>) + Sync + Send + 'static;
+        struct HookGuard {
+            previous: Option<std::sync::Arc<PanicHook>>,
+        }
+        impl Drop for HookGuard {
+            fn drop(&mut self) {
+                UNWIND_CLOSE.with(|flag| flag.set(false));
+                if let Some(previous) = self.previous.take() {
+                    std::panic::set_hook(Box::new(move |info| previous(info)));
+                }
+            }
+        }
+        let previous: std::sync::Arc<PanicHook> = std::sync::Arc::from(std::panic::take_hook());
+        let fallback = std::sync::Arc::clone(&previous);
+        std::panic::set_hook(Box::new(move |info| {
+            if !UNWIND_CLOSE.with(std::cell::Cell::get) {
+                fallback(info);
+            }
+        }));
+        UNWIND_CLOSE.with(|flag| flag.set(true));
+        let _guard = HookGuard { previous: Some(previous) };
+        std::panic::catch_unwind(run).map_err(|payload| {
+            if let Some(text) = payload.downcast_ref::<&str>() {
+                (*text).to_owned()
+            } else if let Some(text) = payload.downcast_ref::<String>() {
+                text.clone()
+            } else {
+                "non-string panic".to_owned()
+            }
+        })
     }
 
     /// The shortest period content allows a periodic cut: the phase waits for its first cut, so the
@@ -1784,6 +1982,127 @@ mod scenario {
         report("predict_build.builds_bytes_per_tick", bytes_per_tick, "bytes/tick");
     }
 
+    /// Whether a square body of `radius` gets from `middle` to `far` from it on either axis without overlapping a
+    /// column of `walls`, all in tenths of a voxel, which it moves by.
+    fn gets_away(walls: &HashSet<[i32; 2]>, radius: i32, middle: [i32; 2], far: i32) -> bool {
+        let covered = |at: i32| (at - radius).div_euclid(10)..=(at + radius - 1).div_euclid(10);
+        let free = |[x, z]: [i32; 2]| covered(x).all(|x| covered(z).all(|z| !walls.contains(&[x, z])));
+        assert!(free(middle), "the body starts clear of the walls");
+        let mut seen = HashSet::from([middle]);
+        let mut next = vec![middle];
+        while let Some([x, z]) = next.pop() {
+            for to in [[x - 1, z], [x + 1, z], [x, z - 1], [x, z + 1]] {
+                if free(to) && seen.insert(to) {
+                    if (to[0] - middle[0]).abs().max((to[1] - middle[1]).abs()) >= far {
+                        return true;
+                    }
+                    next.push(to);
+                }
+            }
+        }
+        false
+    }
+
+    #[test]
+    #[allow(clippy::cast_possible_truncation)] // metres to tenths of a voxel
+    fn a_room_of_the_pursuit_grid_holds_a_hunter_though_a_column_of_its_walls_is_left_out() {
+        // Two players' legs as a site's pair walk them: from two voxels either side of its centre.
+        let legs = [[[-1.5, 0.5], [-1.5, 12.5]], [[2.5, 0.5], [10.5, 8.5]]];
+        let columns = world::pursuit::grid_columns([0, 0], &legs);
+        let grid: HashSet<[i32; 2]> = columns.iter().copied().collect();
+        assert_eq!(grid.len(), columns.len(), "a column comes twice");
+        assert!(!grid.contains(&[0, 8]) && !grid.contains(&[4, 2]), "a leg's ground is taken");
+        let kind = support::hunting_kind();
+        let radius_m = support::shared().actors().habitus_table().of(kind).expect("the hunter's habitus").radius;
+        let radius = (radius_m / VOXEL_METRES * 10.0).round() as i32;
+        // The room between the grid's lines at 16 and 20 either way, clear of both legs. To be 4 voxels from its
+        // middle is to be through a wall.
+        let (middle, away) = ([185, 185], 40);
+        let of_the_room: Vec<[i32; 2]> =
+            columns.iter().copied().filter(|at| at.iter().all(|at| (16..=20).contains(at))).collect();
+        assert_eq!(of_the_room.len(), 16, "the room's walls are whole");
+        assert!(!gets_away(&grid, radius, middle, away), "out of a whole room");
+        for &out in &of_the_room {
+            let mut gapped = grid.clone();
+            gapped.remove(&out);
+            assert!(!gets_away(&gapped, radius, middle, away), "out by the gap at {out:?}");
+        }
+        let mut wide = grid.clone();
+        assert!(wide.remove(&[18, 20]) && wide.remove(&[19, 20]));
+        assert!(gets_away(&wide, radius, middle, away), "a gap two columns wide lets it out");
+    }
+
+    #[test]
+    fn a_hunter_with_a_wall_inside_its_body_at_any_reading_is_buried_and_not_stopped() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_server::ActorHandle;
+        use mork_server::stages::Obstruction;
+
+        let habitus_table = support::shared().actors().habitus_table();
+        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        let wall = VoxelPos::new(0, 8, 0);
+        let wall_ahead = VoxelPos::new(-2, 8, 0);
+        let other = VoxelPos::new(9, 8, 9);
+        // A body about the middle of the column `x`: `wall` is inside it in column 0, and neither wall voxel is
+        // inside it in column 2; `wall_ahead` is outside a body in column 0 too.
+        let read = |tick, id, x, voxel| Obstruction {
+            tick,
+            mob: ActorHandle { id, generation: 1 },
+            voxel,
+            body: MorkPosition::of_voxel_centre([x, 8, 0]),
+        };
+        let obstructions = [
+            read(30, 1, 2, wall),
+            read(30, 2, 0, wall),
+            // Buried at a later reading by a wall voxel inside its body.
+            read(30, 3, 2, wall),
+            read(45, 3, 0, wall),
+            // Stopped by a wall at one reading, then standing where that wall's voxel was with a non-wall block
+            // in its way: the hole is not a solid block inside the body.
+            read(30, 4, 2, wall),
+            read(45, 4, 0, other),
+            // Standing where a wall's voxel was, stopped by another voxel of the wall ahead of it.
+            read(30, 6, 0, wall_ahead),
+            // Before the walls were done.
+            read(15, 1, 0, wall),
+            read(15, 5, 2, wall),
+        ];
+        let [stopped, buried] = world::pursuit::held_by_walls(
+            &obstructions,
+            &HashSet::from([30, 45]),
+            &HashSet::from([wall, wall_ahead]),
+            habitus,
+            [[0, 0], [400, 0], [0, 400], [400, 400]],
+        );
+        assert_eq!(stopped, HashSet::from([(0, 1), (0, 4), (0, 6)]));
+        assert_eq!(buried, HashSet::from([(0, 2), (0, 3)]));
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // a few hundred steps
+    fn a_body_no_deeper_in_a_wall_than_the_sim_lets_it_be_is_in_none_where_a_client_is_told_it_stands() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_core::movement::SKIN;
+        use mork_core::protocol::{OFFSET_QUANTUM_METRES, told_position};
+        use support::world::besieged::depth_in;
+
+        let habitus_table = support::shared().actors().habitus_table();
+        let habitus = habitus_table.of(support::hunting_kind()).expect("the hunter's habitus");
+        // The voxel spans [4, 4.5] on each axis; the body stands at its floor's height, in the middle of its side.
+        let wall = VoxelPos::new(8, 8, 8);
+        let told = |x: f32| told_position(&MorkPosition { chunk: [0; 3], offset: [x, 4.0, 4.25] });
+        for deep in (0..=400).map(|part| SKIN * part as f32 / 400.0) {
+            for x in [4.0 - habitus.radius + deep, 4.5 + habitus.radius - deep] {
+                assert_eq!(depth_in(habitus, &told(x), wall), None, "{deep} m deep, from {x}");
+            }
+        }
+        let deep = SKIN + 2.0 * OFFSET_QUANTUM_METRES;
+        for x in [4.0 - habitus.radius + deep, 4.5 + habitus.radius - deep] {
+            let read = depth_in(habitus, &told(x), wall).expect("deeper than the sim allows");
+            assert!((read - deep).abs() < OFFSET_QUANTUM_METRES, "{read} m read of {deep}, from {x}");
+        }
+    }
+
     #[test]
     fn an_edit_burst_that_leaves_out_more_than_one_build_in_60_is_refused() {
         let refused = |fewest: u64, applied: u64, ticked: u64| {
@@ -1843,6 +2162,404 @@ mod scenario {
         let err = std::panic::catch_unwind(|| no_bytes.assert_all()).expect_err("zero builds bytes must fail");
         let msg = err.downcast_ref::<String>().expect("panic string");
         assert!(msg.contains("no Builds datagram bytes"), "{msg}");
+    }
+
+    /// Stands `habitus` on the terrain of `store` at column `(x, z)`, scanning along X up to `search` voxels
+    /// just as the server's desk and player spawn do (`mork_core::movement::stand`).
+    fn stand_on_terrain(
+        store: &mork_core::world::store::ChunkStore,
+        shared: &mork_core::content::SharedContent,
+        habitus: &mork_core::content::MorkHabitus,
+        x: i32,
+        z: i32,
+        search: i32,
+    ) -> Option<mork_core::actors::position::MorkPosition> {
+        use mork_core::movement::stand;
+        use mork_core::world::coords::{MAX_Y, MIN_Y};
+
+        let table = shared.table();
+        let solid = |block| table.solid(block);
+        for along in std::iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
+            let mut top = |cx: i32, cz: i32, below: i32| {
+                let st = store.seed_top(cx, cz, solid);
+                let found = store.topmost_below_seeded(VoxelPos::new(cx, below, cz), st, solid);
+                if below < MAX_Y && found < st { MIN_Y - 1 } else { found }
+            };
+            let mut solid_at = |cx: i32, cy: i32, cz: i32| solid(store.voxel(VoxelPos::new(cx, cy, cz)).block());
+            if let Some(stood) = stand(habitus, x + along, z, &mut top, &mut solid_at) {
+                return Some(stood.position);
+            }
+        }
+        None
+    }
+
+    /// Matches `server/src/actors.rs::search_columns`: how many columns either side of a seat's own its spawn searches.
+    fn spawn_search_columns(spacing_voxels: i32, habitus: &mork_core::content::MorkHabitus) -> i32 {
+        let clear = 2 * mork_core::movement::reach_columns(habitus) + 1;
+        let short_of_half = spacing_voxels.unsigned_abs().saturating_sub(1) / 2;
+        if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
+    }
+
+    /// Computes the crowd's spawn midpoint for `spawn` on `store`, matching `Crowd::seat` and `Crowd::midpoint`.
+    fn crowd_midpoint_on_terrain(
+        store: &mork_core::world::store::ChunkStore,
+        shared: &mork_core::content::SharedContent,
+        spawn: [i32; 2],
+    ) -> mork_core::actors::position::MorkPosition {
+        use mork_core::actors::position::MorkPosition;
+
+        let hab = shared.actors().player_habitus();
+        let search = spawn_search_columns(world::SPAWN_SPACING_VOXELS, &hab);
+        let voxels: Vec<[i32; 3]> = (0..i32::try_from(world::CROWD).expect("small"))
+            .map(|seat| {
+                let x = spawn[0] + seat * world::SPAWN_SPACING_VOXELS;
+                stand_on_terrain(store, shared, &hab, x, spawn[1], search)
+                    .unwrap_or_else(|| panic!("seat {seat} must stand at ({x}, {})", spawn[1]))
+                    .voxel()
+            })
+            .collect();
+        let lo_x = voxels.iter().map(|v| v[0]).min().expect("seats");
+        let hi_x = voxels.iter().map(|v| v[0]).max().expect("seats");
+        let lo_z = voxels.iter().map(|v| v[2]).min().expect("seats");
+        let hi_z = voxels.iter().map(|v| v[2]).max().expect("seats");
+        MorkPosition::of_voxel_centre([i32::midpoint(lo_x, hi_x), voxels[0][1], i32::midpoint(lo_z, hi_z)])
+    }
+
+    /// Guards `L512_SEED` and `L512_SPAWN` without starting a server: verifies every one of the 504 grid hunters
+    /// stands within ±48 m horizontally of its site centre, and checks every single column that any hunter placed
+    /// within ±48 m can stroll to (±54 m = ±(48 m + wander radius)) against every single column the pacing players
+    /// can stand on (within landing radius plus one pace leg of the site centre), requiring the vertical gap to stay
+    /// inside ±48 m vertical interest.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // voxels and small site indices
+    fn l512_seed_holds_every_site_in_interest() {
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::movement::reach_columns;
+        use mork_core::world::store::ChunkStore;
+        use mork_core::world::worldgen::column_top;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let worldgen = shared.worldgen();
+        let table = shared.table();
+        let store = ChunkStore::new(L512_SEED, worldgen, table.kinds, 0);
+        let player_hab = shared.actors().player_habitus();
+        let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
+        let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
+        let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
+        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
+        let vert_m = local.server.world.interest.vertical_m as f32;
+        let half_site = world::SITE_SIDE_M / 2.0;
+        let pace_m = world::GATHER_RADIUS_M + player_hab.walk_speed * world::PACE_LEG_TICKS as f32 / TICK_HZ as f32;
+        let pace_vox = (pace_m / VOXEL_METRES).ceil() as i32;
+        let stroll_reach_vox = ((half_site + wander_m) / VOXEL_METRES).ceil() as i32;
+        let solid = |block| table.solid(block);
+
+        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+        let cell = [world::SITE_SIDE_M / world::SITE_COLUMNS as f32, world::SITE_SIDE_M / world::SITE_ROWS as f32];
+        for (site, [sx, sz]) in world::SITE_CENTRES.into_iter().enumerate() {
+            let centre = midpoint.moved([sx, 0.0, sz]).expect("site in world");
+            let [cx, _, cz] = centre.voxel();
+            // Single stride-1 pass over every column a hunter placed within ±48 m can stroll to (±54 m), tracking
+            // both the pacing players' patch (±pace_vox, landing radius plus one 30-tick pace leg) and the full
+            // stroll square's extremes.
+            let (mut pace_lo, mut pace_hi) = (i32::MAX, i32::MIN);
+            let (mut site_lo, mut site_hi) = (i32::MAX, i32::MIN);
+            let (mut site_lo_at, mut site_hi_at) = ((cx, cz), (cx, cz));
+            for dx in -stroll_reach_vox..=stroll_reach_vox {
+                for dz in -stroll_reach_vox..=stroll_reach_vox {
+                    let top = column_top(&worldgen, L512_SEED, cx + dx, cz + dz, solid) + 1;
+                    if dx.abs() <= pace_vox && dz.abs() <= pace_vox {
+                        pace_lo = pace_lo.min(top);
+                        pace_hi = pace_hi.max(top);
+                    }
+                    if top < site_lo {
+                        site_lo = top;
+                        site_lo_at = (cx + dx, cz + dz);
+                    }
+                    if top > site_hi {
+                        site_hi = top;
+                        site_hi_at = (cx + dx, cz + dz);
+                    }
+                }
+            }
+            let above_m = (site_hi - pace_lo) as f32 * VOXEL_METRES;
+            let below_m = (pace_hi - site_lo) as f32 * VOXEL_METRES;
+            assert!(
+                above_m <= vert_m,
+                "site {site} column {site_hi_at:?} at y={site_hi} stands {above_m:.1} m above lowest pacing \
+                 y={pace_lo}, past ±{vert_m:.1} m interest",
+            );
+            assert!(
+                below_m <= vert_m,
+                "site {site} column {site_lo_at:?} at y={site_lo} lies {below_m:.1} m below highest pacing \
+                 y={pace_hi}, past ±{vert_m:.1} m interest",
+            );
+            for n in 0..world::SITE_HUNTERS {
+                let at = |share: usize, side: f32| (share as f32 + 0.5) * side - half_site;
+                let [dx, dz] = [at(n % world::SITE_COLUMNS, cell[0]), at(n / world::SITE_COLUMNS, cell[1])];
+                let pos = world::SITE_PLACE_OFFSETS
+                    .iter()
+                    .find_map(|&off| {
+                        let x = cx + ((dx + off) / VOXEL_METRES).round() as i32;
+                        let z = cz + (dz / VOXEL_METRES).round() as i32;
+                        stand_on_terrain(&store, &shared, &hunter_hab, x, z, hunter_search)
+                    })
+                    .unwrap_or_else(|| panic!("site {site} hunter {n} at ({dx:.2}, {dz:.2}) m has no standing ground"));
+                let [rx, _, rz] = centre.to(&pos);
+                let horiz = rx.abs().max(rz.abs());
+                assert!(
+                    horiz <= half_site,
+                    "site {site} hunter {n} stood {horiz:.2} m from centre, past {half_site:.1} m"
+                );
+                let [hx, hy, hz] = pos.voxel();
+                let gap_m = ((hy - pace_lo).max(pace_hi - hy)) as f32 * VOXEL_METRES;
+                assert!(
+                    gap_m <= vert_m,
+                    "site {site} hunter {n} at ({hx},{hy},{hz}) has vertical gap {gap_m:.1} m against pacing \
+                     y={pace_lo}..={pace_hi}, past ±{vert_m:.1} m interest"
+                );
+            }
+        }
+    }
+
+    /// Guards `R256_SPREAD_SEED` and `R256_SPREAD_SPAWN` without starting a server: derives every post-gather
+    /// midpoint and the largest `margin` `Crowd::gather` + `Crowd::midpoint` + `Crowd::raise_horde` can produce,
+    /// and verifies every one of the 248 `spread_cells` holds a standing candidate whose actual standing column
+    /// keeps all wander ground inside both vertical interest bounds.
+    ///
+    /// Midpoint shift derivation from code:
+    /// - `Crowd::gather` stops every player grounded with horizontal distance `<= GATHER_RADIUS_M` (0.5 m = 1 voxel)
+    ///   from `MorkPosition::of_voxel_centre([mid_x, _, mid_z])`, whose centre is `(mid + 0.5) * VOXEL_METRES`.
+    /// - Each player's voxel coordinate `floor(pos / VOXEL_METRES)` lies in `mid + shift_lo ..= mid + shift_hi`
+    ///   (`shift_lo = floor(0.5 - GATHER_RADIUS_M / VOXEL_METRES) = -1`, `shift_hi = floor(0.5 + GATHER_RADIUS_M /
+    ///   VOXEL_METRES) = +1`), and `hypot(0.35, 0.35) < 0.5` reaches all 9 pairs `(dx, dz) in -1..=1`.
+    /// - `Crowd::midpoint` computes `i32::midpoint(lo, hi)` on X and Z and takes player 0's gathered feet voxel `y0`,
+    ///   so any `(mid_x + dx, y0, mid_z + dz)` with `dx, dz in -1..=1` and `y0` any standing height in the gather
+    ///   disk can be the grid's centre.
+    /// - `Crowd::raise_horde` takes `stand = max_{player, axis} |centre.to(player)[axis]|`: horizontally at most
+    ///   `GATHER_RADIUS_M + max(|dx|, |dz|) * VOXEL_METRES` (at most 1.0 m; 0.75 m exact under `i32::midpoint`), and
+    ///   vertically `max(|lo_feet - centre_y|, |hi_feet - centre_y|)` over the gather disk's standing heights.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation)] // metres to voxels
+    fn r256_spread_seed_has_ground_in_every_cell() {
+        use mork_core::actors::position::MorkPosition;
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::movement::{SKIN, reach_columns};
+        use mork_core::world::store::ChunkStore;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let worldgen = shared.worldgen();
+        let table = shared.table();
+        let store = ChunkStore::new(R256_SPREAD_SEED, worldgen, table.kinds, 0);
+        let player_hab = shared.actors().player_habitus();
+        let hunter_kind = shared.actors().straight_kind().expect("base straight hunter");
+        let hunter_hab = *shared.actors().habitus_table().of(hunter_kind).expect("hunter habitus");
+        let hunter_search = 2 * reach_columns(&hunter_hab) + 1;
+        let wander_m = shared.actors().wander_table().of(hunter_kind).map_or(0.0, |w| w.radius_m);
+        let interest = local.server.world.interest;
+
+        let pre_gather = crowd_midpoint_on_terrain(&store, &shared, R256_SPREAD_SPAWN);
+        let [mid_x, _, mid_z] = pre_gather.voxel();
+        let radius_vox = world::GATHER_RADIUS_M / VOXEL_METRES;
+        let shift_lo = (0.5 - radius_vox).floor() as i32;
+        let shift_hi = (0.5 + radius_vox).floor() as i32;
+        let max_shift = shift_lo.abs().max(shift_hi.abs()) as f32;
+
+        // Standing feet heights where players can come to rest inside the gather disk.
+        let (mut gather_y_lo, mut gather_y_hi) = (i32::MAX, i32::MIN);
+        for px in shift_lo..=shift_hi {
+            for pz in shift_lo..=shift_hi {
+                if let Some(pos) = stand_on_terrain(&store, &shared, &player_hab, mid_x + px, mid_z + pz, 0) {
+                    let y = pos.voxel()[1];
+                    gather_y_lo = gather_y_lo.min(y);
+                    gather_y_hi = gather_y_hi.max(y);
+                }
+            }
+        }
+        assert!(gather_y_lo <= gather_y_hi, "gather disk at ({mid_x}, {mid_z}) has no standing ground");
+
+        let lo_feet_y = gather_y_lo as f32 * VOXEL_METRES + SKIN;
+        let hi_feet_y = gather_y_hi as f32 * VOXEL_METRES + SKIN;
+        let max_horiz_stand = world::GATHER_RADIUS_M + max_shift * VOXEL_METRES;
+        let max_vert_stand = (gather_y_lo..=gather_y_hi)
+            .map(|y0| {
+                let centre_y = (y0 as f32 + 0.5) * VOXEL_METRES;
+                (lo_feet_y - centre_y).abs().max((hi_feet_y - centre_y).abs())
+            })
+            .fold(0.0_f32, f32::max);
+        let margin = max_horiz_stand.max(max_vert_stand) + world::SPREAD_SLACK_M + wander_m;
+        let max_vert = interest.vertical_m as f32 - margin;
+        let cells = world::spread_cells_for(R256_MOBS, margin, interest.horizontal_m);
+        assert_eq!(cells.len(), R256_MOBS);
+        let mut column_tops: HashMap<(i32, i32), i32> = HashMap::new();
+
+        for dx_shift in shift_lo..=shift_hi {
+            for dz_shift in shift_lo..=shift_hi {
+                for y0 in gather_y_lo..=gather_y_hi {
+                    let centre = MorkPosition::of_voxel_centre([mid_x + dx_shift, y0, mid_z + dz_shift]);
+                    let [cx, _, cz] = centre.voxel();
+                    for (index, &cell) in cells.iter().enumerate() {
+                        let found = (0..world::SPREAD_CANDIDATES).any(|k| {
+                            let [dx, dz] = cell.candidate(k);
+                            let column =
+                                [cx + (dx / VOXEL_METRES).round() as i32, cz + (dz / VOXEL_METRES).round() as i32];
+                            let Some(pos) =
+                                stand_on_terrain(&store, &shared, &hunter_hab, column[0], column[1], hunter_search)
+                            else {
+                                return false;
+                            };
+                            let offset = centre.to(&pos);
+                            let [hx, _, hz] = pos.voxel();
+                            offset[1].abs() <= max_vert
+                                && world::spread_cell_of(&cells, offset) == Some(index)
+                                && world::ground_stays_within_with(
+                                    &centre,
+                                    [hx, hz],
+                                    (interest.vertical_m, margin, wander_m),
+                                    |x, z| {
+                                        *column_tops.entry((x, z)).or_insert_with(|| {
+                                            mork_core::world::worldgen::column_top(
+                                                &worldgen,
+                                                R256_SPREAD_SEED,
+                                                x,
+                                                z,
+                                                |block| table.solid(block),
+                                            )
+                                        })
+                                    },
+                                )
+                        });
+                        assert!(
+                            found,
+                            "r256.spread cell {index} at {:?} (side {:.2} m) has no valid standing ground within \
+                             ±{max_vert:.1} m at gathered midpoint ({cx}, {y0}, {cz}) (shift ({dx_shift}, {dz_shift}), \
+                             margin {margin:.2} m)",
+                            cell.min, cell.side
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    /// Guards `l512.close`'s level centres on `L512_SEED` without starting a server.
+    ///
+    /// Bound derived from `Crowd::beside_players` (`(position.chunk[axis] - own.chunk[axis]).abs() <= 1`):
+    /// a vertical chunk is `EDGE` voxels (`16` voxels = `8.0 m`). Writing a player's standing height at the close
+    /// centre as `cy = c * EDGE + r` (`0 <= r < EDGE`), any hunter standing at height `y` with `|y - cy| <= EDGE`
+    /// (`±8.0 m`) satisfies `(c - 1) * EDGE <= cy - EDGE <= y <= cy + EDGE < (c + 2) * EDGE`, so
+    /// `(y.div_euclid(EDGE) - c).abs() <= 1` holds regardless of chunk-boundary alignment `r` (whereas `EDGE + 1`
+    /// voxels crosses into `c ± 2` at `r = 0` or `r = EDGE - 1`). Every column in each chosen centre's `HORDE_FAR_M`
+    /// ring must stay within `±EDGE` (`±8.0 m`, total relief `<= 2 * EDGE = 16.0 m`) of `centre_y` and within one
+    /// vertical chunk (`chunk_gap <= 1`), while each chosen centre stays within `±CLOSE_SEARCH_M` (24 m) of its site
+    /// centre so close rings remain past `interest.horizontal_m` (96 m) apart.
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // EDGE = 16
+    fn l512_close_centres_stay_within_beside_players() {
+        use mork_core::content::{ServerLocal, SharedContent};
+        use mork_core::world::store::ChunkStore;
+
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared");
+        let local = ServerLocal::load(&base, &shared).expect("base server");
+        let store = ChunkStore::new(L512_SEED, shared.worldgen(), shared.table().kinds, 0);
+        let midpoint = crowd_midpoint_on_terrain(&store, &shared, L512_SPAWN);
+        let site_centres = world::SITE_CENTRES.map(|[sx, sz]| midpoint.moved([sx, 0.0, sz]).expect("site in world"));
+        let close_centres = world::level_close_centres(&shared, L512_SEED, site_centres);
+        let max_from_centre_vox = i32::try_from(EDGE).expect("chunk edge fits");
+        let max_from_centre_m = max_from_centre_vox as f32 * VOXEL_METRES;
+
+        for (site, (site_centre, close_centre)) in site_centres.iter().zip(&close_centres).enumerate() {
+            let [dx, _, dz] = site_centre.to(close_centre);
+            assert!(
+                dx.abs() <= world::CLOSE_SEARCH_M && dz.abs() <= world::CLOSE_SEARCH_M,
+                "site {site} close centre moved ({dx:+.1}, {dz:+.1}) m, past ±{:.1} m",
+                world::CLOSE_SEARCH_M,
+            );
+            let [cx, _, cz] = close_centre.voxel();
+            let ring = world::close_ring_at(&shared, L512_SEED, [cx, cz]);
+            assert_close_ring_within_beside_players(site, ring, max_from_centre_vox, max_from_centre_m);
+        }
+        let interest_horiz_m = local.server.world.interest.horizontal_m as f32;
+        for a in 0..close_centres.len() {
+            for b in (a + 1)..close_centres.len() {
+                let [dx, _, dz] = close_centres[a].to(&close_centres[b]);
+                let edge_gap_m = dx.abs().max(dz.abs()) - 2.0 * world::HORDE_FAR_M;
+                assert!(
+                    edge_gap_m > interest_horiz_m,
+                    "close groups {a} and {b} have ring edge gap {edge_gap_m:.1} m, not past {interest_horiz_m:.1} m \
+                     interest",
+                );
+            }
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)]
+    fn assert_close_ring_within_beside_players(
+        site: usize,
+        ring: world::CloseRing,
+        max_from_centre_vox: i32,
+        max_from_centre_m: f32,
+    ) {
+        let from_centre_vox = ring.max_from_centre();
+        let chunk_gap = ring.chunk_gap();
+        assert!(
+            from_centre_vox <= max_from_centre_vox && chunk_gap <= 1,
+            "site {site} close centre {:?} (y={}) has ring y={}..={} (relief {:.1} m, max {:.1} m from centre, \
+             chunk gap {chunk_gap}), past ±{max_from_centre_m:.1} m (±1 chunk) allowed by beside_players",
+            ring.column,
+            ring.centre_y,
+            ring.lowest_y,
+            ring.highest_y,
+            ring.relief() as f32 * VOXEL_METRES,
+            from_centre_vox as f32 * VOXEL_METRES,
+        );
+    }
+
+    #[test]
+    fn site_hearing_counts_only_newer_ticks_and_bounds_silence() {
+        let expected = [(1_u16, 0_u8), (2, 0)];
+        let mut hearing = world::SiteHearing::new(100);
+        // Repeating the starting tick or an older tick does not count as a sample.
+        hearing.note(100, expected.iter().copied(), &expected);
+        hearing.note(99, expected.iter().copied(), &expected);
+        assert_eq!((hearing.samples, hearing.longest_silence), (0, 0));
+
+        // Hearing a newer tick counts once; repeating that tick does not count again.
+        hearing.note(101, expected.iter().copied(), &expected);
+        hearing.note(101, expected.iter().copied(), &expected);
+        assert_eq!((hearing.samples, hearing.longest_silence, hearing.lacking, hearing.foreign), (1, 1, 0, 0));
+
+        // A gap across ticks records the silence, and finish records trailing silence to the hold's end.
+        hearing.note(120, [(1, 0)].into_iter(), &expected);
+        hearing.finish(200);
+        assert_eq!((hearing.samples, hearing.longest_silence, hearing.lacking, hearing.foreign), (2, 80, 1, 0));
+    }
+
+    #[test]
+    fn spread_cell_counting_catches_duplicates_gaps_and_outliers() {
+        let cells = vec![
+            world::Cell { min: [0.0, 0.0], side: 4.0 },
+            world::Cell { min: [4.0, 0.0], side: 4.0 },
+            world::Cell { min: [0.0, 4.0], side: 4.0 },
+        ];
+        // One hunter in each cell, with cell 1's hunter standing on the shared border x=4.0 (counted once, in cell 1)
+        // and cell 2's hunter standing on the far outer edge z=8.0.
+        let even = world::count_spread_cells(&cells, &[[2.0, 0.0, 2.0], [4.0, 0.0, 2.0], [2.0, 0.0, 8.0]]);
+        assert_eq!(even.holding_one(), 3);
+        assert_eq!((even.empty(), even.overfull(), even.outside), (0, 0, 0));
+
+        // Two hunters in cell 0 and cell 1 empty.
+        let dup = world::count_spread_cells(&cells, &[[1.0, 0.0, 1.0], [3.0, 0.0, 2.0], [2.0, 0.0, 6.0]]);
+        assert_eq!((dup.holding_one(), dup.empty(), dup.overfull(), dup.outside), (1, 1, 1, 0));
+
+        // One hunter outside every cell.
+        let out = world::count_spread_cells(&cells, &[[2.0, 0.0, 2.0], [6.0, 0.0, 2.0], [-1.0, 0.0, 2.0]]);
+        assert_eq!((out.holding_one(), out.empty(), out.overfull(), out.outside), (2, 1, 0, 1));
     }
 
     /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest any mob
@@ -2071,6 +2788,7 @@ mod scenario {
             &content.config(),
             &support::shared().actors().habitus_table(),
             &support::shared().actors().hunt_table(),
+            &support::shared().actors().herd_table(),
             &support::shared().items().spawn_kit(),
             support::shared().payload().len(),
             // A released server's, which keeps no stages.
@@ -2082,6 +2800,9 @@ mod scenario {
 /// The predicted walk's acceptance route, clean and impaired, in a file of its own.
 #[path = "world/predicted_walk.rs"]
 mod predicted_walk;
+
+#[path = "world/map_squares.rs"]
+mod map_squares;
 
 /// The players trial's rung (slice/limits): `MORK_TRIAL_PLAYERS` players seated, all but the last
 /// walking one shared circle, jumping, so that each sees all the others, which is the worst case
@@ -2557,8 +3278,9 @@ mod dig {
 
     /// An entered client stands and follows the chunks around `centre`, or around itself: the
     /// centre it follows.
-    /// On a clean link it also waits for a complete told set, which a clean link judges every build by; on a lossy
-    /// one parts go missing, the wait runs long, and no judgement is asked of the link.
+    /// On a clean link it also waits for a complete told set so the initial window is whole before
+    /// digging begins; on a lossy one parts go missing, the wait runs long, and no judgement is
+    /// asked of the link.
     fn stand_and_follow(client: &mut ScriptedClient, centre: Option<ChunkPos>, clean: bool) -> ChunkPos {
         client.stepping();
         let [x, y, z] = client.player().position.chunk;
@@ -2595,13 +3317,22 @@ mod dig {
     }
 
     /// Pumps `client` until `play_build` claims a schedule tick and sends `build`.
-    fn play_build_once(client: &mut ScriptedClient, build: Build) -> mork_capi::state::MorkWalked {
+    /// On a clean link, checks the build's judgement right at the send (no pump between reading
+    /// `told_complete()` and calling `play_build`). Returns the walk outcome and whether this was a
+    /// `Build::Place` sent while the told set was incomplete.
+    fn play_build_once(client: &mut ScriptedClient, build: Build, clean: bool) -> (mork_capi::state::MorkWalked, bool) {
         let mut guard = HangGuard::start();
         loop {
+            let complete = client.told_complete();
+            let before = client.core().view().prediction.builds;
             let walked = client.play_build(MoveInput::default(), build);
             check_drawn(client, "play_build");
             if walked.outcome == MorkWalkOutcome::Sent {
-                return walked;
+                if clean {
+                    let moved = client.core().view().prediction.builds.since(&before);
+                    verify_clean_send(build, complete, &moved);
+                }
+                return (walked, matches!(build, Build::Place { .. }) && !complete);
             }
             let view = client.view();
             let seen = (view.clock_tick, view.pumps);
@@ -2609,6 +3340,44 @@ mod dig {
             guard.saw(seen);
             guard.check("the client to claim a schedule tick for a predicted build");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
+        }
+    }
+
+    /// Checks one clean-link build's judgement right at its send (no pump between reading `complete`
+    /// and `play_build`). `core/src/predict/view.rs#crowded` only inspects the told set and bystanders
+    /// for `Build::Place`, checking `FullFrame` before `Crowded`; checking `FullFrame` iff `!complete`
+    /// on non-crowded places stays right under either order of `Crowded` and `FullFrame`.
+    fn verify_clean_send(build: Build, complete: bool, moved: &MorkBuildCounts) {
+        assert_eq!(moved.sent, 1, "clean link send must record one build: {moved:?}");
+        assert_eq!(
+            (moved.unjudged_fallback, moved.unjudged_unready, moved.unjudged_no_slot, moved.unjudged_table_full),
+            (0, 0, 0, 0),
+            "clean link build went unjudged for an unexpected cause: {moved:?}"
+        );
+        let judged = moved.judged_landed + moved.judged_denied_total();
+        assert_eq!(
+            judged + moved.unjudged_crowded + moved.unjudged_full_frame,
+            1,
+            "every clean-link build is either judged, crowded or sent on an incomplete told set: {moved:?}"
+        );
+        match build {
+            Build::Break { .. } => {
+                assert_eq!(
+                    (moved.unjudged_full_frame, moved.unjudged_crowded),
+                    (0, 0),
+                    "a break does not inspect the told set or bystanders (complete: {complete}): {moved:?}"
+                );
+            }
+            Build::Place { .. } => {
+                if moved.unjudged_crowded == 0 {
+                    assert_eq!(
+                        moved.unjudged_full_frame,
+                        u64::from(!complete),
+                        "a non-crowded place must go unjudged as full-frame iff the told set is incomplete \
+                         (complete: {complete}): {moved:?}"
+                    );
+                }
+            }
         }
     }
 
@@ -2716,11 +3485,13 @@ mod dig {
         let before_edits = start_stats.edits_applied + start_stats.builds_ignored();
         let (mut sent, mut touched) = (0, BTreeSet::new());
         let mut last_walked_tick = vec![0u64; clients.len()];
+        let mut incomplete_places = vec![0u64; clients.len()];
         for round in 0..ROUNDS {
             let before = server.stats().edits_applied;
             for (seat, client) in clients.iter_mut().enumerate() {
                 if let Some(build) = world::build_of(client, round + 2 * seat, placed) {
-                    let walked = play_build_once(client, build);
+                    let (walked, incomplete_place) = play_build_once(client, build, clean);
+                    incomplete_places[seat] += u64::from(incomplete_place);
                     last_walked_tick[seat] = last_walked_tick[seat].max(walked.tick);
                     sent += 1;
                     let chunk = build.at().chunk();
@@ -2741,8 +3512,9 @@ mod dig {
 
         let end_stats = server.stats();
         let server_applied = end_stats.edits_applied - start_stats.edits_applied;
+        let incomplete = clean.then_some(incomplete_places.as_slice());
         let (total_heard, total_missed, total_rollbacks) =
-            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, clean, sent);
+            verify_build_outcomes(clients, &before_builds, &start_stats, &end_stats, incomplete, sent);
 
         let mut seen = MorkWorldStats::default();
         let mut shown_meshes = 0u64;
@@ -2789,6 +3561,30 @@ mod dig {
         (seen, last_walked_tick, centre)
     }
 
+    /// Checks one clean-link client's aggregate build counts across a dig phase against the
+    /// number of `Build::Place` sends made while the told set was incomplete.
+    fn verify_clean_delta(delta: &MorkBuildCounts, incomplete: u64) {
+        assert_eq!(
+            (delta.unjudged_fallback, delta.unjudged_unready, delta.unjudged_no_slot, delta.unjudged_table_full),
+            (0, 0, 0, 0),
+            "clean link build went unjudged for an unexpected cause: {delta:?}"
+        );
+        let judged = delta.judged_landed + delta.judged_denied_total();
+        assert_eq!(
+            judged + delta.unjudged_crowded + delta.unjudged_full_frame,
+            delta.sent,
+            "every clean-link build is either judged, crowded or sent on an incomplete told set: {delta:?}"
+        );
+        assert!(
+            delta.unjudged_full_frame <= incomplete && delta.unjudged_full_frame + delta.unjudged_crowded >= incomplete,
+            "clean-link full-frame count ({}) must match incomplete places ({incomplete}) up to crowded \
+             builds ({}): {delta:?}",
+            delta.unjudged_full_frame,
+            delta.unjudged_crowded,
+        );
+        assert!(judged > 0, "clean link must predict at least one build: {delta:?}");
+    }
+
     /// Checks that every client's sent builds were heard or counted missed, no entry remains, and no
     /// heard outcome or rollback contradicts the server's stats; returns `(total_heard, total_missed, total_rollbacks)`.
     fn verify_build_outcomes(
@@ -2796,9 +3592,10 @@ mod dig {
         before_builds: &[MorkBuildCounts],
         start_stats: &mork_server::stats::ServerStats,
         end_stats: &mork_server::stats::ServerStats,
-        clean: bool,
+        incomplete_places: Option<&[u64]>,
         sent: u64,
     ) -> (u64, u64, u64) {
+        let clean = incomplete_places.is_some();
         let mut total_judged_landed = 0u64;
         let mut total_landed_heard = 0u64;
         let mut total_denied_heard = [0u64; 8];
@@ -2808,7 +3605,7 @@ mod dig {
         let mut total_missed = 0u64;
         let mut total_heard = 0u64;
         let mut total_rollbacks = 0u64;
-        for (client, before_build) in clients.iter_mut().zip(before_builds) {
+        for (seat, (client, before_build)) in clients.iter_mut().zip(before_builds).enumerate() {
             let view = client.view();
             assert_eq!(view.prediction.pending_builds, 0, "no predicted build entry left after settle");
             let delta = view.prediction.builds.since(before_build);
@@ -2834,25 +3631,8 @@ mod dig {
                 delta.judged_landed
             );
             total_judged_landed += delta.judged_landed;
-            if clean {
-                assert_eq!(
-                    (
-                        delta.unjudged_fallback,
-                        delta.unjudged_unready,
-                        delta.unjudged_full_frame,
-                        delta.unjudged_no_slot,
-                        delta.unjudged_table_full
-                    ),
-                    (0, 0, 0, 0, 0),
-                    "clean link must judge every non-crowded build: {delta:?}"
-                );
-                let judged = delta.judged_landed + delta.judged_denied.iter().sum::<u64>();
-                assert_eq!(
-                    judged + delta.unjudged_crowded,
-                    delta.sent,
-                    "every clean-link build is either judged or crowded: {delta:?}"
-                );
-                assert!(judged > 0, "clean link must predict at least one build: {delta:?}");
+            if let Some(incomplete_places) = incomplete_places {
+                verify_clean_delta(&delta, incomplete_places[seat]);
             }
             total_heard += delta.outcomes_heard();
             total_missed += delta.missed;
@@ -2938,11 +3718,11 @@ mod dig {
         panic!("found no shared placeable voxel within reach and outside every player's grown box");
     }
 
-    /// Contested phase on a clean link (no waits): two players stand within reach of a shared voxel
-    /// and outside each other's grown box, pump until each can claim a clock past its last walked
-    /// stamp, and both `walk` a place into that voxel before either pumps again. Both predict Landed;
-    /// the server applies one and denies the other `Taken`; no heard outcome contradicts the server
-    /// and both settle to the server's chunk.
+    /// Contested phase on a clean link: two players stand within reach of a shared voxel that is
+    /// outside both their grown boxes, pump until each can claim a clock at or past its last walked
+    /// stamp with a complete told set, and both `walk` a place into that voxel before either pumps
+    /// again. Both predict Landed; the server applies one and denies the other `Taken`; no heard
+    /// outcome contradicts the server and both settle to the server's chunk.
     pub(super) fn contested(
         server: &Server,
         clients: &mut [ScriptedClient],
@@ -2953,25 +3733,31 @@ mod dig {
         let (_target, build0, build1) = find_contested_voxel(clients, support::placed_block());
 
         // Pump both clients until each can claim a clock (`clock >= last_walked_tick` ensures both
-        // `clock > last_clock` and `clock + lead > last_horizon` in `Schedule::claim`).
+        // `clock > last_clock` and `clock + lead > last_horizon` in `Schedule::claim`) and both
+        // hold a complete told set, as the last pump left them.
         let mut guard = HangGuard::start();
         loop {
             let c0 = clients[0].view().clock_tick;
             check_drawn(&mut clients[0], "contested_clock_wait");
             let c1 = clients[1].view().clock_tick;
             check_drawn(&mut clients[1], "contested_clock_wait");
-            if c0 >= last_walked_tick[0] && c1 >= last_walked_tick[1] {
+            if c0 >= last_walked_tick[0]
+                && c1 >= last_walked_tick[1]
+                && clients[0].told_complete()
+                && clients[1].told_complete()
+            {
                 break;
             }
             guard.saw((c0, c1));
-            guard.check("both clients to reach a clock tick past their last walked stamp");
+            guard.check("both clients to reach a clock tick past their last walked stamp with a complete told set");
             std::thread::sleep(Duration::from_millis(2)); // wall: pace
         }
 
+        // Nothing pumps from here to the sends: the counters are read from the core as the sends leave them.
         let before_stats = server.stats();
         let before_total = before_stats.edits_applied + before_stats.builds_ignored();
-        let before0 = clients[0].view().prediction.builds;
-        let before1 = clients[1].view().prediction.builds;
+        let before0 = clients[0].core().view().prediction.builds;
+        let before1 = clients[1].core().view().prediction.builds;
 
         // Both clients walk their place into the same voxel before either pumps again.
         let w0 = clients[0].play_build(MoveInput::default(), build0);
@@ -2979,6 +3765,10 @@ mod dig {
         let w1 = clients[1].play_build(MoveInput::default(), build1);
         check_drawn(&mut clients[1], "contested_send");
         assert_eq!((w0.outcome, w1.outcome), (MorkWalkOutcome::Sent, MorkWalkOutcome::Sent));
+        let sent0 = clients[0].core().view().prediction.builds.since(&before0);
+        let sent1 = clients[1].core().view().prediction.builds.since(&before1);
+        assert_eq!(sent0.judged_landed, 1, "client 0 predicted Landed at send: {sent0:?}");
+        assert_eq!(sent1.judged_landed, 1, "client 1 predicted Landed at send: {sent1:?}");
 
         let after_stats = wait_for(
             "the server to judge both contested places",
@@ -3464,6 +4254,1322 @@ mod frame_boundary {
     }
 }
 
+/// What a sweep of a body's box on faceted ground costs (`mork_core::movement::facets`): a pass is a turn of each of as
+/// many bodies as a horde has hunters, and a turn gathers the body's cells and makes the sweeps of a walk that asks for
+/// a jump and then a step. On both patches of ground, untouched and with marks strewn on them, pass by pass in turn so
+/// that a host's drift falls on all, and then the same bodies with one walk a turn. Each pass is timed on the thread's
+/// CPU. One run a process, by name through `scripts/world.sh`: `--ignored --exact facet_sweep::bench`.
+mod facet_sweep {
+    use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store};
+    use mork_core::movement::facets::{Aabb, Axis, BodyBox, CELL, Cells, Face, Gathered, Limit, METRE, Sweep, VOXEL};
+    use mork_core::thread_cpu;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const BODIES: usize = 256;
+    /// Places of each body, a tenth of a metre apart along its heading: a pass takes the next.
+    const PLACES: usize = 60;
+    const PASSES: usize = 10_000;
+    const SEED: u64 = 0x5eed_0fba_11ad;
+    /// The squared tangent of 50 degrees in 65536ths.
+    const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
+    const CHUNK: i32 = 16 * VOXEL;
+
+    const TENTH: i32 = METRE / 10;
+    const SIXTEENTH: i32 = METRE / 16;
+
+    /// The sweeps of one walk, in order: the axis, the way, and whether the box then stays where it got to. A level way
+    /// takes the sign of the body's heading. A turn walks twice from its place: for the jump and for the step. The list
+    /// is read from the code of a trial's walk, not counted in a run.
+    const WALK: [(Axis, i32, bool); 13] = [
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::X, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Z, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Z, TENTH, true),
+        (Axis::Y, -SIXTEENTH, true),
+        (Axis::Y, -1, false),
+    ];
+    #[allow(clippy::cast_possible_truncation)] // a handful
+    const SWEEPS: u32 = 2 * WALK.len() as u32;
+
+    /// A body at one of its places, ready to take its turn.
+    #[derive(Clone, Copy)]
+    struct Turn {
+        chunk: ChunkPos,
+        /// From the chunk's low corner, as are the cells gathered.
+        body: Aabb,
+        bounds: Aabb,
+        /// The signs of a level sweep along x and along z.
+        heading: [i32; 2],
+    }
+
+    impl Turn {
+        /// The turn of a box whose feet are at `feet`, in units from the world's origin.
+        fn at(size: BodyBox, feet: [i32; 3], heading: [i32; 2]) -> Self {
+            let [x, y, z] = feet.map(|c| c.div_euclid(CHUNK));
+            let within = feet.map(|c| c.rem_euclid(CHUNK));
+            // The reach of a walking body: 3 cells by 5 by 3 about its feet's.
+            let cell = within.map(|c| c.div_euclid(CELL));
+            let bounds = Aabb {
+                low: [cell[0] - 1, cell[1] - 2, cell[2] - 1].map(|c| c * CELL),
+                high: [cell[0] + 2, cell[1] + 3, cell[2] + 2].map(|c| c * CELL),
+            };
+            Self { chunk: ChunkPos::new(x, y, z), body: size.at(within), bounds, heading }
+        }
+
+        fn gather(&self, ground: &Store, cells: &mut Cells) -> Gathered {
+            cells.gather(ground, self.chunk, &self.bounds).expect("45 cells")
+        }
+
+        /// The turn's sweeps over the gathered cells, each told to `each`.
+        fn sweeps(&self, cells: &Cells, mut each: impl FnMut(Sweep)) {
+            for _ in 0..2 {
+                self.walk(cells, &mut each);
+            }
+        }
+
+        /// One walk from the turn's place.
+        fn walk(&self, cells: &Cells, each: &mut impl FnMut(Sweep)) {
+            let mut body = self.body;
+            for (axis, by, stays) in WALK {
+                let by = match axis {
+                    Axis::X => by * self.heading[0],
+                    Axis::Y => by,
+                    Axis::Z => by * self.heading[1],
+                };
+                let sweep = cells.sweep(&body, axis, by);
+                if stays {
+                    body = body.moved(axis, sweep.moved);
+                }
+                each(sweep);
+            }
+        }
+    }
+
+    /// Where the ground is under `from`: the box let down from there until a sweep meets something.
+    fn let_down(ground: &Store, size: BodyBox, from: [i32; 3], cells: &mut Cells) -> [i32; 3] {
+        let mut feet = from;
+        loop {
+            let chunk = feet.map(|c| c.div_euclid(CHUNK));
+            let body = size.at(feet.map(|c| c.rem_euclid(CHUNK)));
+            let mut bounds = body;
+            bounds.low[1] -= 4 * METRE;
+            let at = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
+            assert_eq!(cells.gather(ground, at, &bounds), Ok(Gathered::Whole), "the patch is held");
+            assert!(!cells.overlaps(&body), "clear at {feet:?}");
+            let sweep = cells.sweep(&body, Axis::Y, -4 * METRE);
+            feet[1] += sweep.moved;
+            if sweep.met.is_some() {
+                assert_ne!(sweep.met, Some(Face::Unread), "the patch has a floor");
+                return feet;
+            }
+        }
+    }
+
+    /// One patch, and every body's turns on it, by body and then by place.
+    struct Ground {
+        name: String,
+        store: Store,
+        turns: Vec<Turn>,
+    }
+
+    impl Ground {
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+        fn new(patch: &Patch, strewn: bool, size: BodyBox) -> Self {
+            let store = patch.store(strewn);
+            let mut cells = Cells::new(LIMIT);
+            let mut state = SEED;
+            let mut unit = || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                (state >> 40) as f32 / (1u64 << 24) as f32
+            };
+            let top = (patch.origin[1] + patch.height + 4) * VOXEL;
+            let mut turns = Vec::with_capacity(BODIES * PLACES);
+            for _ in 0..BODIES {
+                // Far enough in that the 6 m of places and the cells about them lie on the patch.
+                let [x, z] = [patch.origin[0], patch.origin[2]]
+                    .map(|c| (c + 20) * VOXEL + (unit() * 24.0 * VOXEL as f32) as i32);
+                let angle = unit() * std::f32::consts::TAU;
+                let step = [angle.cos(), angle.sin()].map(|c| (c * TENTH as f32).round() as i32);
+                let heading = step.map(|c| if c < 0 { -1 } else { 1 });
+                for place in 0..PLACES as i32 {
+                    let from = [x + place * step[0], top, z + place * step[1]];
+                    turns.push(Turn::at(size, let_down(&store, size, from, &mut cells), heading));
+                }
+            }
+            let name = format!("{}{}", patch.name, if strewn { " strewn" } else { "" });
+            Self { name, store, turns }
+        }
+
+        /// The turns of pass `n`.
+        fn pass(&self, n: usize) -> impl Iterator<Item = &Turn> {
+            self.turns.iter().skip(n % PLACES).step_by(PLACES)
+        }
+
+        /// How many of the sweeps of every place met something.
+        fn met(&self) -> u32 {
+            let mut cells = Cells::new(LIMIT);
+            let mut met = 0;
+            for turn in &self.turns {
+                assert_eq!(turn.gather(&self.store, &mut cells), Gathered::Whole, "the patch is held");
+                turn.sweeps(&cells, |sweep| {
+                    assert_ne!(sweep.met, Some(Face::Unread), "a walk stays in its reach");
+                    met += u32::from(sweep.met.is_some());
+                });
+            }
+            met
+        }
+    }
+
+    fn timed(work: impl FnOnce()) -> Duration {
+        let started = thread_cpu::used();
+        work();
+        thread_cpu::since(started).expect("the system tells the thread's CPU")
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, clippy::cast_precision_loss)] // small counts
+    fn bench() {
+        let kind = &support::shared().actors().kinds["mork.bestiary:zombie_1"];
+        let size = BodyBox::new(kind.habitus.radius, kind.habitus.height);
+        let grounds: Vec<Ground> = [ROUGH, CALM]
+            .iter()
+            .flat_map(|patch| [false, true].map(|strewn| Ground::new(patch, strewn, size)))
+            .collect();
+        let met: Vec<u32> = grounds.iter().map(Ground::met).collect();
+
+        let mut cells = Cells::new(LIMIT);
+        let mut passes = vec![Vec::with_capacity(PASSES); grounds.len()];
+        let mut gathers = vec![Vec::with_capacity(PASSES); grounds.len()];
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                passes[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        turn.sweeps(&cells, |sweep| {
+                            std::hint::black_box(sweep);
+                        });
+                    }
+                }));
+            }
+        }
+        // Apart, so that no pass of the gathering finds what its sweeps' pass just read.
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                gathers[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        std::hint::black_box(&cells);
+                    }
+                }));
+            }
+        }
+
+        // The same bodies with one walk a gathering, as a turn that answered its jump out of the step's walk would be.
+        let mut walks = vec![Vec::with_capacity(PASSES); grounds.len()];
+        for n in 0..PASSES {
+            for (g, ground) in grounds.iter().enumerate() {
+                walks[g].push(timed(|| {
+                    for turn in ground.pass(n) {
+                        std::hint::black_box(turn.gather(&ground.store, &mut cells));
+                        turn.walk(&cells, &mut |sweep| {
+                            std::hint::black_box(sweep);
+                        });
+                    }
+                }));
+            }
+        }
+
+        let sweeps = (BODIES * PLACES) as u32 * SWEEPS;
+        for (g, ground) in grounds.iter().enumerate() {
+            passes[g].sort_unstable();
+            gathers[g].sort_unstable();
+            walks[g].sort_unstable();
+            let a_turn = |sorted: &[Duration]| percentile(sorted, 0.99).as_nanos() as f64 / BODIES as f64;
+            println!(
+                "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of {SWEEPS} sweeps; a sweep p99 {:.3} \
+                 us, the gathering in it; the gathering alone p99 {:.3} us a turn; {} of {sweeps} sweeps met something",
+                thread_cpu::CLOCK,
+                ground.name,
+                a_turn(&passes[g]) / f64::from(SWEEPS) / 1000.0,
+                a_turn(&gathers[g]) / 1000.0,
+                met[g],
+            );
+            println!(
+                "facet-sweep bench [{}]: {}: {PASSES} passes of {BODIES} turns of one walk of {} sweeps; a pass p99 \
+                 {:.3} ms, the gathering in it",
+                thread_cpu::CLOCK,
+                ground.name,
+                WALK.len(),
+                percentile(&walks[g], 0.99).as_nanos() as f64 / 1e6,
+            );
+        }
+    }
+}
+
+/// What a step on faceted ground costs beside today's step on cubes (`mork_core::movement::facets`), over the same
+/// bodies from the same starts, the two in turns: passes of a horde's hunters, each with the jump it asks for, replays
+/// of a player's prediction (bounded at `REPLAY_SWEEPS`), single steps of a player, and long replays run until those
+/// sweeps are made. The cubes are the same ground, a voxel filled where the faceted ground has its middle, under the
+/// same marks. Both patches, untouched and strewn, and two places that cost a body the most: a narrow gully under a
+/// roof and hunters pressed against a wall. `MORK_FACET_PASSES` shortens a run by hand. One run a process, by name
+/// through `scripts/world.sh`: `--ignored --exact facet_step::bench`.
+mod facet_step {
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::content::MorkHabitus;
+    use mork_core::movement::facets::patches::{CALM, Patch, ROUGH, Store, chunk_of};
+    use mork_core::movement::facets::{
+        Aabb, Axis, BodyBox, CELL_VOXELS, Cells, Ground, Limit, METRE, Mark, Purpose, REPLAY_SWEEPS, Reach, Sweep,
+        VOXEL, Watch, overlaps, replay, step, step_jumping, walks_on_facets,
+    };
+    use mork_core::movement::{ActorState, Ladders, Solids, jump_clears_step, step_seconds};
+    use mork_core::predict::REPLAY_RING;
+    use mork_core::thread_cpu;
+    use mork_core::world::block::Facing;
+    use mork_core::world::table::PosTable;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const BODIES: usize = 256;
+    /// Ticks of each body that are kept: a pass takes the next.
+    const STATES: usize = 60;
+    /// Ticks before them, in which a body comes down and gets to what stops it.
+    const BEFORE: usize = 45;
+    const PASSES: usize = 10_000;
+    /// The gully takes one pass in this many, as one of its passes takes as long as a hundred others. It shares no
+    /// divisor with the counts of bodies and ticks, so that every sample still has its turn.
+    const NARROW_EVERY: usize = 19;
+    /// The first places that get long replays: the four patches and the gully.
+    const LONG_PLACES: usize = 5;
+    /// How many bodies per place are timed as long replays, and how many times each is run (fastest counts).
+    const LONG_REPLAYS: usize = 64;
+    const LONG_RUNS: usize = 5;
+    /// Enough steps for any body to spend all `REPLAY_SWEEPS` sweeps.
+    const LONG_STEPS: usize = 4_000;
+    /// Any-frame budget for a bounded long replay, in ns (3 ms).
+    const LONG_LIMIT: i128 = 3_000_000;
+    const REPLAY: usize = 12;
+    const HZ: u32 = 30;
+    const SEED: u64 = 0x5eed_0fba_11ad;
+    /// The squared tangent of 50 degrees in 65536ths.
+    const LIMIT: Limit = Limit::new(93_080).expect("50 degrees");
+    const CHUNK: i32 = 16 * VOXEL;
+    /// What the sweeps of a turn are counted by, in `Purpose`'s order.
+    const FOR: [&str; 7] = ["walking", "following", "climbing", "borne", "falling", "jump", "step up"];
+
+    /// The cubes of today's ground, a bit a voxel, found as a server finds its chunks.
+    struct Cubes {
+        index: PosTable<u32>,
+        chunks: Vec<[u64; 64]>,
+    }
+
+    impl Solids for Cubes {
+        fn solid(&self, voxel: [i32; 3]) -> bool {
+            let [x, y, z] = voxel.map(|c| c.div_euclid(16));
+            let Some(at) = self.index.get(ChunkPos::new(x, y, z)) else { return true };
+            let [x, y, z] = voxel.map(|c| c.rem_euclid(16));
+            let n = x + 16 * (z + 16 * y);
+            #[allow(clippy::cast_sign_loss)] // within the chunk
+            let n = n as usize;
+            self.chunks[at as usize][n / 64] >> (n % 64) & 1 != 0
+        }
+    }
+
+    impl Ladders for Cubes {
+        fn ladder(&self, _: [i32; 3]) -> Option<Facing> {
+            None
+        }
+    }
+
+    /// The cubes of the ground `store` holds in the chunks from `from` to under `to`.
+    fn cubes(store: &Store, from: [i32; 3], to: [i32; 3]) -> Cubes {
+        let span: [i32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+        let count = usize::try_from(span.iter().product::<i32>()).expect("a few chunks");
+        let mut out = Cubes { index: PosTable::new(count), chunks: Vec::with_capacity(count) };
+        for cy in from[1]..to[1] {
+            for cz in from[2]..to[2] {
+                for cx in from[0]..to[0] {
+                    let at = ChunkPos::new(cx, cy, cz);
+                    let chunk = store.chunk(at).unwrap_or_else(|| panic!("{at:?} is held"));
+                    let mut bits = [0_u64; 64];
+                    for n in 0..4096_usize {
+                        let voxel = [n % 16, n / 256, n / 16 % 16];
+                        let solid = match chunk.mark(voxel) {
+                            Some(mark) => mark == Mark::Whole,
+                            None => chunk.filled(voxel),
+                        };
+                        bits[n / 64] |= u64::from(solid) << (n % 64);
+                    }
+                    out.index.insert(at, u32::try_from(out.chunks.len()).expect("a few")).expect("made for them");
+                    out.chunks.push(bits);
+                }
+            }
+        }
+        out
+    }
+
+    /// A ground of hand-made chunks from `from` to under `to`, its depth in voxels at a place in voxels.
+    fn made(from: [i32; 3], to: [i32; 3], depth: impl Fn([i32; 3]) -> i32) -> Store {
+        let span: [i32; 3] = std::array::from_fn(|i| to[i] - from[i]);
+        let mut store = Store::new(usize::try_from(span.iter().product::<i32>()).expect("a few chunks"));
+        #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)] // 4
+        let cell = CELL_VOXELS as i32;
+        for y in from[1]..to[1] {
+            for z in from[2]..to[2] {
+                for x in from[0]..to[0] {
+                    let at = ChunkPos::new(x, y, z);
+                    let chunk = chunk_of(at, |node| {
+                        let deep = depth(node.map(|c| c * cell)).saturating_mul(256);
+                        i16::try_from(deep.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+                    });
+                    store.insert(at, chunk);
+                }
+            }
+        }
+        store
+    }
+
+    /// Where a body is put down, in metres, and which way it goes.
+    #[derive(Clone, Copy)]
+    struct Start {
+        from: [f32; 3],
+        yaw: u16,
+        /// It starts on the ground and holds its heading; else it is let fall, and turns now and then.
+        standing: bool,
+    }
+
+    /// One ground, both ways, and where its bodies start.
+    struct Place {
+        name: String,
+        store: Store,
+        cubes: Cubes,
+        starts: Vec<Start>,
+        /// The box of the gully's bodies, which is its own.
+        narrow: bool,
+    }
+
+    fn unit(state: &mut u64) -> f32 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        #[allow(clippy::cast_precision_loss)] // 24 bits
+        let drawn = (*state >> 40) as f32 / (1u64 << 24) as f32;
+        drawn
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // under a turn
+    fn yaw(turns: f32) -> u16 {
+        (turns.rem_euclid(1.0) * 65536.0) as u16
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small counts
+    fn patch_place(patch: &Patch, strewn: bool) -> Place {
+        let store = patch.store(strewn);
+        let low = patch.origin.map(|c| c.div_euclid(16));
+        let high = [low[0] + 4, low[1] + patch.height / 16 + 1, low[2] + 4];
+        let cubes = cubes(&store, [low[0], low[1] - 1, low[2]], high);
+        let mut drawn = SEED;
+        let [x, y, z] = patch.origin.map(|c| c as f32 * 0.5);
+        let starts = (0..BODIES)
+            .map(|_| Start {
+                from: [
+                    x + 10.0 + unit(&mut drawn) * 12.0,
+                    y + patch.height as f32 * 0.5,
+                    z + 10.0 + unit(&mut drawn) * 12.0,
+                ],
+                yaw: yaw(unit(&mut drawn)),
+                standing: false,
+            })
+            .collect();
+        let name = format!("{}{}", patch.name, if strewn { " strewn" } else { "" });
+        Place { name, store, cubes, starts, narrow: false }
+    }
+
+    /// `h = x + |z − 2|` m under a roof at `y = x + 4` m, walked up and down along `z = 2`.
+    fn gully() -> Place {
+        let (from, to) = ([-2, -3, -1], [4, 4, 2]);
+        let store = made(from, to, |[x, y, z]| (x + (z - 4).abs() - y).max(y - (x + 8)));
+        let cubes = cubes(&store, from, to);
+        let mut drawn = SEED;
+        let starts = (0..BODIES)
+            .map(|n| {
+                // In the first half of a voxel the box is clear of both grounds. Between the faceted floor, under
+                // its higher side, and the roof, over its lower one, it has a millimetre and a half to spare, and
+                // starts on the floor: let fall, it comes to rest against the roof and can climb no further.
+                #[allow(clippy::cast_precision_loss)] // under 16
+                let x = -2.0 + (n / 2 % 16) as f32 * 0.5 + unit(&mut drawn) * 0.25;
+                Start { from: [x, x + 0.50001, 2.0], yaw: if n % 2 == 0 { 16_384 } else { 49_152 }, standing: true }
+            })
+            .collect();
+        Place { name: "gully under a roof".into(), store, cubes, starts, narrow: true }
+    }
+
+    /// Level ground and a wall of cubes across z = 10 m, which the bodies walk into at up to 45 degrees.
+    fn pressed() -> Place {
+        let (from, to) = ([-1, -2, -1], [5, 2, 3]);
+        let mut store = made(from, to, |[_, y, _]| -y);
+        for x in from[0] * 16..to[0] * 16 {
+            for y in 0..8 {
+                store.set_mark([x, y, 20], Some(Mark::Whole));
+            }
+        }
+        let cubes = cubes(&store, from, to);
+        let mut drawn = SEED;
+        let starts = (0..BODIES)
+            .map(|_| Start {
+                from: [6.0 + unit(&mut drawn) * 20.0, 0.5, 7.5 + unit(&mut drawn) * 1.5],
+                yaw: yaw((unit(&mut drawn) - 0.5) / 4.0),
+                standing: false,
+            })
+            .collect();
+        Place { name: "pressed against a wall".into(), store, cubes, starts, narrow: false }
+    }
+
+    /// A tick of a body: where it was, and what it was asked.
+    #[derive(Clone, Copy)]
+    struct Sample {
+        state: ActorState,
+        input: MoveInput,
+    }
+
+    fn input_of(start: Start, tick: usize) -> MoveInput {
+        // Turns a little now and then, so that a body does not stay at what stops it for good.
+        let turned = if start.standing { 0 } else { u16::try_from(tick / 30 * 3000).expect("a few turns") };
+        MoveInput { forward: 127, yaw: start.yaw.wrapping_add(turned), ..MoveInput::neutral() }
+    }
+
+    /// What `next` makes of each start: by body, then by tick.
+    fn walked(starts: &[Start], mut next: impl FnMut(&ActorState, MoveInput) -> ActorState) -> Vec<Sample> {
+        let mut out = Vec::with_capacity(BODIES * STATES);
+        for &start in starts {
+            let position = MorkPosition::default().moved(start.from).expect("a place");
+            let mut state = ActorState { position, grounded: start.standing, ..ActorState::default() };
+            for tick in 0..BEFORE + STATES {
+                let input = input_of(start, tick);
+                if tick >= BEFORE {
+                    out.push(Sample { state, input });
+                }
+                state = next(&state, input);
+            }
+        }
+        out
+    }
+
+    fn assert_starts_clear(place: &Place, habitus: &MorkHabitus, cells: &mut Cells) {
+        let size = BodyBox::new(habitus.radius, habitus.height);
+        for start in &place.starts {
+            let position = MorkPosition::default().moved(start.from).expect("a place");
+            assert!(
+                !overlaps(cells, habitus, &position, &place.store),
+                "{}: {:?} in the ground",
+                place.name,
+                start.from
+            );
+            let body = size.at(from_chunk(&position, [0; 3]));
+            let [first, last] = [body.low, body.high.map(|c| c - 1)].map(|corner| corner.map(|c| c.div_euclid(VOXEL)));
+            for x in first[0]..=last[0] {
+                for y in first[1]..=last[1] {
+                    for z in first[2]..=last[2] {
+                        assert!(!place.cubes.solid([x, y, z]), "{}: {:?} in the cubes", place.name, start.from);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Today's turn of a hunter: the jump it asks for, then the step.
+    fn old_turn(habitus: &MorkHabitus, cubes: &Cubes, sample: &Sample) -> ActorState {
+        let dt = step_seconds(HZ);
+        let mut input = sample.input;
+        input.jump |= jump_clears_step(habitus, dt, &sample.state, input, cubes);
+        mork_core::movement::step(habitus, dt, &sample.state, input, cubes)
+    }
+
+    fn old_step(habitus: &MorkHabitus, cubes: &Cubes, state: &ActorState, input: MoveInput) -> ActorState {
+        mork_core::movement::step(habitus, step_seconds(HZ), state, input, cubes)
+    }
+
+    /// The sweeps of a turn by what they were for, the level lookups, and the raised moves.
+    #[derive(Clone, Copy, Default)]
+    struct Count {
+        /// The step's own counter, summed over the turn or replay.
+        counted: u32,
+        sweeps: [u32; FOR.len()],
+        /// Among `sweeps`, the looks of whether a body is borne.
+        looks: u32,
+        /// Voxels looked up while asking floor levels.
+        asks: u32,
+        raised: u32,
+        met: u32,
+    }
+
+    impl Watch for Count {
+        fn swept(&mut self, why: Purpose, _: &Aabb, _: Axis, _: i32, _: Sweep) {
+            self.sweeps[why as usize] += 1;
+        }
+
+        fn looked(&mut self) {
+            self.looks += 1;
+        }
+
+        fn asked(&mut self) {
+            self.asks += 1;
+        }
+
+        fn raised(&mut self, met: bool) {
+            self.raised += 1;
+            self.met += u32::from(met);
+        }
+    }
+
+    /// A position in units from the low corner of `chunk`.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)] // near the chunk
+    fn from_chunk(position: &MorkPosition, chunk: [i32; 3]) -> [i32; 3] {
+        std::array::from_fn(|i| (position.chunk[i] - chunk[i]) * CHUNK + (position.offset[i] * METRE as f32) as i32)
+    }
+
+    /// The bodies of one place: what a kind's step on each ground makes of them.
+    struct Cast {
+        habitus: MorkHabitus,
+        reach: Reach,
+        old: Vec<Sample>,
+        new: Vec<Sample>,
+    }
+
+    impl Cast {
+        fn new(place: &Place, mut habitus: MorkHabitus, hunts: bool) -> Self {
+            if place.narrow {
+                habitus.radius = 0.25;
+                habitus.height = 3.25 - 1573.0 / 1_048_576.0;
+                // As tall as this, a faster fall would not fit the cells. Its bodies never fall so fast.
+                habitus.terminal_speed = 30.0;
+            }
+            let reach = walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered");
+            let mut cells = Cells::new(LIMIT);
+            assert_starts_clear(place, &habitus, &mut cells);
+            let old = walked(&place.starts, |state, input| {
+                if hunts {
+                    old_turn(&habitus, &place.cubes, &Sample { state: *state, input })
+                } else {
+                    old_step(&habitus, &place.cubes, state, input)
+                }
+            });
+            let new = walked(&place.starts, |state, input| {
+                if hunts {
+                    step_jumping(&mut cells, &reach, state, input, &place.store, &mut ())
+                } else {
+                    step(&mut cells, &reach, state, input, &place.store, &mut ())
+                }
+            });
+            Self { habitus, reach, old, new }
+        }
+
+        /// A new hunter's turn, or a player's step.
+        fn turn(
+            &self,
+            cells: &mut Cells,
+            ground: &Store,
+            state: &ActorState,
+            input: MoveInput,
+            hunts: bool,
+        ) -> ActorState {
+            if hunts {
+                step_jumping(cells, &self.reach, state, input, ground, &mut ())
+            } else {
+                step(cells, &self.reach, state, input, ground, &mut ())
+            }
+        }
+
+        /// `turn`, counted, and held to the reach and clear of the ground.
+        fn counted(
+            &self,
+            place: &Place,
+            state: &ActorState,
+            input: MoveInput,
+            hunts: bool,
+            count: &mut Count,
+        ) -> ActorState {
+            let mut cells = Cells::new(LIMIT);
+            let before: u32 = count.sweeps.iter().sum();
+            let next = if hunts {
+                step_jumping(&mut cells, &self.reach, state, input, &place.store, count)
+            } else {
+                step(&mut cells, &self.reach, state, input, &place.store, count)
+            };
+            let swept = cells.sweeps();
+            let watched = count.sweeps.iter().sum::<u32>() - before;
+            assert_eq!(swept, watched, "{}: counter ({swept}) and watch ({watched}) differ from {state:?}", place.name);
+            count.counted += swept;
+            assert!(swept > 0, "{}: no tick was made of {state:?}", place.name);
+            assert_eq!(cells.outside(), 0, "{}: read past the reach from {state:?}", place.name);
+            assert!(
+                !overlaps(&mut cells, &self.habitus, &next.position, &place.store),
+                "{}: in the ground after {state:?}",
+                place.name
+            );
+            next
+        }
+
+        /// A bounded replay, counted, held to `REPLAY_SWEEPS`, the reach, and clear of the ground when kept.
+        fn counted_replay(
+            &self,
+            place: &Place,
+            state: &ActorState,
+            seq: impl IntoIterator<Item = MoveInput>,
+            count: &mut Count,
+        ) -> Option<ActorState> {
+            let mut cells = Cells::new(LIMIT);
+            let before: u32 = count.sweeps.iter().sum();
+            let end = replay(&mut cells, &self.reach, state, seq, &place.store, count);
+            let swept = cells.sweeps();
+            let watched = count.sweeps.iter().sum::<u32>() - before;
+            assert_eq!(swept, watched, "{}: replay counter ({swept}) and watch ({watched}) differ", place.name);
+            assert!(swept <= REPLAY_SWEEPS, "{}: replay swept {swept} (> {REPLAY_SWEEPS})", place.name);
+            if end.is_none() {
+                assert_eq!(swept, REPLAY_SWEEPS, "{}: thrown-away replay swept {swept}", place.name);
+            }
+            count.counted += swept;
+            assert_eq!(cells.outside(), 0, "{}: replay read past the reach from {state:?}", place.name);
+            if let Some(ref landed) = end {
+                assert!(
+                    !overlaps(&mut cells, &self.habitus, &landed.position, &place.store),
+                    "{}: in the ground after replay from {state:?}",
+                    place.name
+                );
+            }
+            end
+        }
+    }
+
+    /// The three things that are timed, each with its limit in ns.
+    #[derive(Clone, Copy)]
+    enum What {
+        Pass,
+        Replay,
+        Single,
+    }
+
+    impl What {
+        const ALL: [Self; 3] = [Self::Pass, Self::Replay, Self::Single];
+
+        fn said(self) -> (&'static str, i128) {
+            match self {
+                Self::Pass => ("a pass of 256 hunters", 1_300_000),
+                Self::Replay => ("a replay of 12", 500_000),
+                Self::Single => ("a player's step", 50_000),
+            }
+        }
+    }
+
+    /// Which of a player's samples the `n`th replay or single step takes: another for each of the first 15,360.
+    fn nth(n: usize) -> (usize, usize) {
+        (n % BODIES, n / BODIES % STATES)
+    }
+
+    /// The inputs a replay steps through, from a sample on.
+    fn inputs(samples: &[Sample], body: usize, tick: usize, steps: usize) -> impl Iterator<Item = MoveInput> {
+        (0..steps).map(move |k| samples[body * STATES + (tick + k) % STATES].input)
+    }
+
+    /// Inputs for a long replay: turns roughly 50 degrees every half-second on the patches so the body stays inside
+    /// the ground, and holds its heading in the gully.
+    fn long_inputs(start: Start) -> impl Iterator<Item = MoveInput> {
+        (0..LONG_STEPS).map(move |tick| {
+            let turned = if start.standing { 0 } else { u16::try_from(tick / 15 * 9_000 % 65_536).expect("a turn") };
+            MoveInput { forward: 127, yaw: start.yaw.wrapping_add(turned), ..MoveInput::neutral() }
+        })
+    }
+
+    /// Inputs for a client-length long replay, bounded by `REPLAY_RING`.
+    fn ring_long_inputs(start: Start) -> impl Iterator<Item = MoveInput> {
+        long_inputs(start).take(REPLAY_RING)
+    }
+
+    fn old_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast) {
+        match what {
+            What::Pass => {
+                for sample in hunters.old.iter().skip(n % STATES).step_by(STATES) {
+                    std::hint::black_box(old_turn(&hunters.habitus, &place.cubes, sample));
+                }
+            }
+            What::Replay | What::Single => {
+                let (body, tick) = nth(n);
+                let steps = if matches!(what, What::Replay) { REPLAY } else { 1 };
+                let mut state = player.old[body * STATES + tick].state;
+                for input in inputs(&player.old, body, tick, steps) {
+                    state = old_step(&player.habitus, &place.cubes, &state, input);
+                }
+                std::hint::black_box(state);
+            }
+        }
+    }
+
+    fn new_timed(what: What, n: usize, place: &Place, hunters: &Cast, player: &Cast, cells: &mut Cells) {
+        match what {
+            What::Pass => {
+                for sample in hunters.new.iter().skip(n % STATES).step_by(STATES) {
+                    let next = hunters.turn(cells, &place.store, &sample.state, sample.input, true);
+                    std::hint::black_box(next);
+                }
+            }
+            What::Replay => {
+                let (body, tick) = nth(n);
+                let state = player.new[body * STATES + tick].state;
+                let end = replay(
+                    cells,
+                    &player.reach,
+                    &state,
+                    inputs(&player.new, body, tick, REPLAY),
+                    &place.store,
+                    &mut (),
+                );
+                std::hint::black_box(end);
+            }
+            What::Single => {
+                let (body, tick) = nth(n);
+                let sample = &player.new[body * STATES + tick];
+                let next = player.turn(cells, &place.store, &sample.state, sample.input, false);
+                std::hint::black_box(next);
+            }
+        }
+    }
+
+    fn timed(work: impl FnOnce()) -> i128 {
+        let started = thread_cpu::used();
+        work();
+        let used = thread_cpu::since(started).expect("the system tells the thread's CPU");
+        i128::try_from(used.as_nanos()).expect("a short while")
+    }
+
+    /// Each count's mean, p99 and most, over `counts`.
+    fn spread(mut counts: Vec<u32>) -> String {
+        counts.sort_unstable();
+        #[allow(clippy::cast_precision_loss)] // small counts
+        let mean = counts.iter().map(|&c| u64::from(c)).sum::<u64>() as f64 / counts.len() as f64;
+        format!("{mean:.1}/{}/{}", percentile(&counts, 0.99), counts.last().expect("counts"))
+    }
+
+    /// A player's single steps in one place, `times` in the order they were taken and `sweeps` by sample: the costliest
+    /// with what it swept, and what a sweep of the longer ones costs.
+    fn steps_by_sweeps(name: &str, times: &[i128], sweeps: &[u32]) {
+        let steps: Vec<(i128, u32)> = times.iter().copied().zip(sweeps.iter().copied().cycle()).collect();
+        let &(most, swept) = steps.iter().max().expect("steps");
+        // In thousandths of a nanosecond, so that the division loses nothing that is printed.
+        let mut each: Vec<i128> =
+            steps.iter().filter(|(_, n)| *n >= 100).map(|&(ns, n)| ns * 1000 / i128::from(n)).collect();
+        each.sort_unstable();
+        #[allow(clippy::cast_precision_loss)] // under a second
+        let thousandth = |of: i128| of as f64 / 1000.0;
+        let longer = if each.is_empty() {
+            "no steps of 100 sweeps or more".to_owned()
+        } else {
+            format!(
+                "p99 of a step's time over its sweeps {:.1} ns, over the {} steps of 100 sweeps or more",
+                thousandth(percentile(&each, 0.99)),
+                each.len()
+            )
+        };
+        println!(
+            "facet-step bench [{}]: {name}: a player's step, the costliest of {}: {:.1} us with {swept} sweeps; {longer}",
+            thread_cpu::CLOCK,
+            steps.len(),
+            thousandth(most),
+        );
+    }
+
+    /// Counts the sweeps of every sample, apart from the timing. Says how many each took in all.
+    fn count(what: What, place: &Place, hunters: &Cast, player: &Cast) -> Vec<u32> {
+        let cases = BODIES * STATES;
+        let mut counts = Vec::with_capacity(cases);
+        for n in 0..cases {
+            let mut count = Count::default();
+            match what {
+                What::Pass => {
+                    let sample = &hunters.new[n];
+                    hunters.counted(place, &sample.state, sample.input, true, &mut count);
+                }
+                What::Replay => {
+                    let (body, tick) = nth(n);
+                    let state = player.new[body * STATES + tick].state;
+                    let _ = player.counted_replay(place, &state, inputs(&player.new, body, tick, REPLAY), &mut count);
+                }
+                What::Single => {
+                    let (body, tick) = nth(n);
+                    let sample = &player.new[body * STATES + tick];
+                    player.counted(place, &sample.state, sample.input, false, &mut count);
+                }
+            }
+            counts.push(count);
+        }
+        let by: Vec<String> = FOR
+            .iter()
+            .enumerate()
+            .map(|(i, name)| format!("{name} {}", spread(counts.iter().map(|c| c.sweeps[i]).collect())))
+            .collect();
+        let totals: Vec<u32> = counts.iter().map(|c| c.counted).collect();
+        let total = spread(totals.clone());
+        let looks = spread(counts.iter().map(|c| c.looks).collect());
+        let asks = spread(counts.iter().map(|c| c.asks).collect());
+        let raised: u64 = counts.iter().map(|c| u64::from(c.raised)).sum();
+        let met: u64 = counts.iter().map(|c| u64::from(c.met)).sum();
+        let one = match what {
+            What::Pass => "a hunter's turn",
+            _ => what.said().0,
+        };
+        println!(
+            "facet-step bench: {}: sweeps of {one}, mean/p99/most over {cases}: {total} in all; {}; of them looks \
+             {looks}, level asks {asks}; {met} of {raised} raised moves met something",
+            place.name,
+            by.join(", ")
+        );
+        totals
+    }
+
+    /// A step's sweeps on the rough patch, each cap about halfway to what it comes to with one saving out. At p99 it
+    /// is 75, and 104 where every question of bearing is turned as a fall is. On average it is 15.1, and 18.8 where
+    /// the raised feet serve one part each, which p99 does not show.
+    #[test]
+    fn a_step_sweeps_no_more_than_counted() {
+        const P99_CAP: u32 = 88;
+        const MEAN_CAP: u32 = 17;
+        let place = patch_place(&ROUGH, false);
+        let player = support::shared().actors().player_habitus();
+        let reach = walks_on_facets("the bench's kind", &player, HZ, LIMIT).expect("its cells are gathered");
+        let mut cells = Cells::new(LIMIT);
+        let samples =
+            walked(&place.starts, |state, input| step(&mut cells, &reach, state, input, &place.store, &mut ()));
+        let mut counts: Vec<u32> = samples
+            .iter()
+            .map(|sample| {
+                let _ = step(&mut cells, &reach, &sample.state, sample.input, &place.store, &mut ());
+                cells.sweeps()
+            })
+            .collect();
+        counts.sort_unstable();
+        let p99 = percentile(&counts, 0.99);
+        assert!(p99 <= P99_CAP, "a step's p99 is {p99} sweeps");
+        let (all, steps) = (counts.iter().sum::<u32>(), u32::try_from(counts.len()).expect("the bench's cases"));
+        assert!(all <= MEAN_CAP * steps, "{steps} steps took {all} sweeps");
+    }
+
+    /// The bench's ring-bounded long replay stops at `REPLAY_RING` (512) inputs on a wall-pressed body (where
+    /// unbounded inputs spend > 1,000 steps to reach 5,200 sweeps) while still hitting 5,200 sweeps in 12–13 capped
+    /// steps in the gully, and `step_overhead` fits a linear slope and intercept through equal-sweep samples.
+    #[test]
+    fn ring_bounded_long_replays_cap_steps_at_replay_ring_and_measure_step_overhead() {
+        let (slope, base) = step_overhead(&[(10, 1_520_000), (210, 1_920_000), (1_010, 3_520_000)]);
+        assert!((slope - 2_000.0).abs() < 1e-6, "per-step slope {slope} != 2000 ns");
+        assert!((base - 1_500_000.0).abs() < 1e-6, "sweeps base {base} != 1500000 ns");
+        let (flat_slope, flat_base) = step_overhead(&[(8, 1_400_000), (8, 1_600_000)]);
+        assert_eq!(flat_slope, 0.0);
+        assert!((flat_base - 1_500_000.0).abs() < 1e-6);
+
+        let one = |place: &Place, mut habitus: MorkHabitus| {
+            if place.narrow {
+                habitus.radius = 0.25;
+                habitus.height = 3.25 - 1573.0 / 1_048_576.0;
+                habitus.terminal_speed = 30.0;
+            }
+            let reach = walks_on_facets("the bench's kind", &habitus, HZ, LIMIT).expect("its cells are gathered");
+            let mut cells = Cells::new(LIMIT);
+            let samples = walked(&place.starts[..1], |state, input| {
+                step(&mut cells, &reach, state, input, &place.store, &mut ())
+            });
+            (reach, samples[0].state, place.starts[0])
+        };
+
+        let player = support::shared().actors().player_habitus();
+        let wall = pressed();
+        let (wall_reach, wall_state, wall_start) = one(&wall, player);
+        let mut cells = Cells::new(LIMIT);
+
+        let mut steps = 0_u32;
+        let unbounded = replay(
+            &mut cells,
+            &wall_reach,
+            &wall_state,
+            long_inputs(wall_start).inspect(|_| steps += 1),
+            &wall.store,
+            &mut (),
+        );
+        assert!(unbounded.is_none());
+        assert_eq!(cells.sweeps(), 5_200);
+        assert!(steps > 1_000, "wall replay took only {steps} steps to spend 5,200 sweeps");
+
+        let mut steps = 0_u32;
+        let bounded = replay(
+            &mut cells,
+            &wall_reach,
+            &wall_state,
+            ring_long_inputs(wall_start).inspect(|_| steps += 1),
+            &wall.store,
+            &mut (),
+        );
+        assert!(bounded.is_some(), "ring-bounded wall replay should finish at REPLAY_RING inside 5,200 sweeps");
+        assert_eq!(steps as usize, REPLAY_RING);
+        assert!(cells.sweeps() < 5_200);
+
+        let gully_place = gully();
+        let (gully_reach, gully_state, gully_start) = one(&gully_place, player);
+        let mut steps = 0_u32;
+        let gully_end = replay(
+            &mut cells,
+            &gully_reach,
+            &gully_state,
+            ring_long_inputs(gully_start).inspect(|_| steps += 1),
+            &gully_place.store,
+            &mut (),
+        );
+        assert!(gully_end.is_none());
+        assert_eq!(cells.sweeps(), 5_200);
+        let whole = steps.saturating_sub(1);
+        assert!((12..=13).contains(&whole), "gully ring-bounded replay took {whole} whole steps");
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        #[allow(clippy::disallowed_methods, reason = "a short run by hand")]
+        let passes = std::env::var("MORK_FACET_PASSES").map_or(PASSES, |v| v.parse().expect("a number"));
+        let kinds = &support::shared().actors().kinds;
+        let zombie = kinds["mork.bestiary:zombie_1"].habitus;
+        let player = support::shared().actors().player_habitus();
+        let places = [
+            patch_place(&ROUGH, false),
+            patch_place(&ROUGH, true),
+            patch_place(&CALM, false),
+            patch_place(&CALM, true),
+            gully(),
+            pressed(),
+        ];
+        let casts: Vec<[Cast; 2]> =
+            places.iter().map(|place| [Cast::new(place, zombie, true), Cast::new(place, player, false)]).collect();
+        // Of each place, the sweeps of each single step.
+        let singles: Vec<Vec<u32>> = places
+            .iter()
+            .zip(&casts)
+            .map(|(place, [hunters, player])| {
+                let [_, _, single] = What::ALL.map(|what| count(what, place, hunters, player));
+                single
+            })
+            .collect();
+
+        let mut cells = Cells::new(LIMIT);
+        for what in What::ALL {
+            let mut times = vec![[const { Vec::new() }; 3]; places.len()];
+            for [old, new, apart] in &mut times {
+                for of in [old, new, apart] {
+                    of.reserve_exact(passes);
+                }
+            }
+            for n in 0..passes {
+                for (g, (place, [hunters, player])) in places.iter().zip(&casts).enumerate() {
+                    if place.narrow && matches!(what, What::Pass) && n % NARROW_EVERY != 0 {
+                        continue;
+                    }
+                    let old = timed(|| old_timed(what, n, place, hunters, player));
+                    let new = timed(|| new_timed(what, n, place, hunters, player, &mut cells));
+                    times[g][0].push(old);
+                    times[g][1].push(new);
+                    times[g][2].push(new - old);
+                }
+            }
+            for ((place, of), sweeps) in places.iter().zip(times).zip(&singles) {
+                against_limit(what, place, of, sweeps);
+            }
+        }
+        long_replays(&places[..LONG_PLACES], &casts[..LONG_PLACES], passes.clamp(16, LONG_REPLAYS), &mut cells);
+    }
+
+    /// Ordinary least squares of equal-sweep replay time (ns) against whole steps: returns `(slope_ns, base_ns)`
+    /// where `time_ns ≈ base_ns + slope_ns * whole_steps`. Because the sweep mix changes along each walk, this is a
+    /// linear fit across the replays rather than an isolated per-step measurement.
+    fn step_overhead(samples: &[(u32, i128)]) -> (f64, f64) {
+        #[allow(clippy::cast_precision_loss)] // counts <= 320, times under a second
+        let (n, mean_x, mean_y) = {
+            let n = samples.len() as f64;
+            let mean_x = samples.iter().map(|&(s, _)| f64::from(s)).sum::<f64>() / n;
+            let mean_y = samples.iter().map(|&(_, t)| t as f64).sum::<f64>() / n;
+            (n, mean_x, mean_y)
+        };
+        let (mut cov, mut var) = (0.0_f64, 0.0_f64);
+        for &(s, t) in samples {
+            let dx = f64::from(s) - mean_x;
+            #[allow(clippy::cast_precision_loss)] // times under a second
+            let dy = t as f64 - mean_y;
+            cov += dx * dy;
+            var += dx * dx;
+        }
+        let slope = if n > 1.0 && var > 0.0 { cov / var } else { 0.0 };
+        (slope, mean_y - slope * mean_x)
+    }
+
+    /// Converts nanoseconds (under a second) to microseconds for bench printing.
+    fn ns_to_us(ns: i128) -> f64 {
+        #[allow(clippy::cast_precision_loss)] // under a second
+        let us = ns as f64 / 1000.0;
+        us
+    }
+
+    /// Long replays on the patches and in the gully, timed `LONG_RUNS` times each (fastest counts):
+    /// 1) Unbounded in input count, run until all `REPLAY_SWEEPS` sweeps are spent: told with each replay's whole
+    ///    steps and a linear time-vs-steps fit across the replays, held to no limit.
+    /// 2) Bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first), the longest a client can
+    ///    ask for: its greatest fastest-of-5 is held to `LONG_LIMIT` (3 ms).
+    fn long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        unbounded_long_replays(places, casts, count, cells);
+        ring_bounded_long_replays(places, casts, count, cells);
+    }
+
+    /// Unbounded-input long replays ended by `REPLAY_SWEEPS`, told with whole steps and a linear time-vs-steps fit,
+    /// held to no limit.
+    fn unbounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let mut greatest: (i128, &str, usize, u32) = (0, "", 0, 0);
+        let mut all_samples: Vec<(u32, i128)> = Vec::with_capacity(places.len() * count);
+        for (place, [_, player]) in places.iter().zip(casts) {
+            let mut fastest = Vec::with_capacity(count);
+            let mut steps_taken = Vec::with_capacity(count);
+            let mut place_samples = Vec::with_capacity(count);
+            let mut pairs = Vec::with_capacity(count);
+            for body in 0..count {
+                let state = player.new[body * STATES].state;
+                let start = place.starts[body];
+                let mut watch = Count::default();
+                let steps = std::cell::Cell::new(0_u32);
+                let end = player.counted_replay(
+                    place,
+                    &state,
+                    long_inputs(start).inspect(|_| steps.set(steps.get() + 1)),
+                    &mut watch,
+                );
+                assert!(end.is_none(), "{}: long replay body {body} did not reach {REPLAY_SWEEPS} sweeps", place.name);
+                let whole = steps.get().saturating_sub(1);
+                steps_taken.push(whole);
+
+                let mut best = i128::MAX;
+                for _ in 0..LONG_RUNS {
+                    let took = timed(|| {
+                        std::hint::black_box(replay(
+                            cells,
+                            &player.reach,
+                            &state,
+                            long_inputs(start),
+                            &place.store,
+                            &mut (),
+                        ));
+                    });
+                    best = best.min(took);
+                }
+                if best > greatest.0 {
+                    greatest = (best, &place.name, body, whole);
+                }
+                fastest.push(best);
+                place_samples.push((whole, best));
+                all_samples.push((whole, best));
+                pairs.push(format!("{:.1} ({whole})", ns_to_us(best)));
+            }
+            let overhead = if place.narrow {
+                String::new()
+            } else {
+                let (per_step_ns, base_ns) = step_overhead(&place_samples);
+                format!("; linear fit {:.2} us/step (intercept {:.1} us)", per_step_ns / 1000.0, base_ns / 1000.0)
+            };
+            fastest.sort_unstable();
+            steps_taken.sort_unstable();
+            println!(
+                "facet-step bench [{}]: {}: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs), \
+                 {count} x {LONG_RUNS} runs: fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; \
+                 whole steps min/p50/max {}/{}/{}{overhead}",
+                thread_cpu::CLOCK,
+                place.name,
+                ns_to_us(fastest[0]),
+                ns_to_us(percentile(&fastest, 0.50)),
+                ns_to_us(percentile(&fastest, 0.99)),
+                ns_to_us(*fastest.last().expect("long replays")),
+                steps_taken[0],
+                percentile(&steps_taken, 0.50),
+                steps_taken.last().expect("steps"),
+            );
+            println!(
+                "facet-step bench [{}]: {}: long replay fastest times (us, whole steps): {}",
+                thread_cpu::CLOCK,
+                place.name,
+                pairs.join(", "),
+            );
+        }
+        let (all_per_step_ns, all_base_ns) = step_overhead(&all_samples);
+        println!(
+            "facet-step bench [{}]: long replays ({REPLAY_SWEEPS} sweeps, unbounded inputs): \
+             greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps), held to no limit; \
+             linear fit over {} replays: {:.2} us/step (intercept {:.1} us, {:.1} ns/sweep)",
+            thread_cpu::CLOCK,
+            ns_to_us(greatest.0),
+            greatest.1,
+            greatest.2,
+            greatest.3,
+            all_samples.len(),
+            all_per_step_ns / 1000.0,
+            all_base_ns / 1000.0,
+            all_base_ns / f64::from(REPLAY_SWEEPS),
+        );
+    }
+
+    /// Client-length long replays bounded by `REPLAY_RING` inputs and `REPLAY_SWEEPS` sweeps (whichever comes first),
+    /// held to `LONG_LIMIT` (3 ms).
+    fn ring_bounded_long_replays(places: &[Place], casts: &[[Cast; 2]], count: usize, cells: &mut Cells) {
+        let mut greatest: (i128, &str, usize, u32, u32) = (0, "", 0, 0, 0);
+        for (place, [_, player]) in places.iter().zip(casts) {
+            let mut fastest = Vec::with_capacity(count);
+            let mut steps_taken = Vec::with_capacity(count);
+            let mut pairs = Vec::with_capacity(count);
+            let (mut by_ring, mut by_sweeps) = (0_u32, 0_u32);
+            for body in 0..count {
+                let state = player.new[body * STATES].state;
+                let start = place.starts[body];
+                let mut watch = Count::default();
+                let steps = std::cell::Cell::new(0_u32);
+                let end = player.counted_replay(
+                    place,
+                    &state,
+                    ring_long_inputs(start).inspect(|_| steps.set(steps.get() + 1)),
+                    &mut watch,
+                );
+                let whole = if end.is_some() {
+                    by_ring += 1;
+                    assert_eq!(steps.get() as usize, REPLAY_RING, "{}: short ring count", place.name);
+                    steps.get()
+                } else {
+                    by_sweeps += 1;
+                    steps.get().saturating_sub(1)
+                };
+                let sweeps = watch.counted;
+                steps_taken.push(whole);
+
+                let mut best = i128::MAX;
+                for _ in 0..LONG_RUNS {
+                    let took = timed(|| {
+                        std::hint::black_box(replay(
+                            cells,
+                            &player.reach,
+                            &state,
+                            ring_long_inputs(start),
+                            &place.store,
+                            &mut (),
+                        ));
+                    });
+                    best = best.min(took);
+                }
+                if best > greatest.0 {
+                    greatest = (best, &place.name, body, whole, sweeps);
+                }
+                fastest.push(best);
+                pairs.push(format!("{:.1} ({whole})", ns_to_us(best)));
+            }
+            fastest.sort_unstable();
+            steps_taken.sort_unstable();
+            println!(
+                "facet-step bench [{}]: {}: long replays (<= {REPLAY_RING} steps, {REPLAY_SWEEPS} sweeps), \
+                 {count} x {LONG_RUNS} runs: fastest min/p50/p99/max {:.1}/{:.1}/{:.1}/{:.1} us; \
+                 whole steps min/p50/max {}/{}/{}; ended by ring {by_ring}, by sweeps {by_sweeps}",
+                thread_cpu::CLOCK,
+                place.name,
+                ns_to_us(fastest[0]),
+                ns_to_us(percentile(&fastest, 0.50)),
+                ns_to_us(percentile(&fastest, 0.99)),
+                ns_to_us(*fastest.last().expect("ring long replays")),
+                steps_taken[0],
+                percentile(&steps_taken, 0.50),
+                steps_taken.last().expect("steps"),
+            );
+            println!(
+                "facet-step bench [{}]: {}: ring-bounded long replay fastest times (us, whole steps): {}",
+                thread_cpu::CLOCK,
+                place.name,
+                pairs.join(", "),
+            );
+        }
+        let verdict = if greatest.0 <= LONG_LIMIT { "within" } else { "over" };
+        println!(
+            "facet-step bench [{}]: long replays (<= {REPLAY_RING} steps, {REPLAY_SWEEPS} sweeps): \
+             greatest fastest-of-{LONG_RUNS} {:.1} us ({}, body {}, {} steps, {} sweeps), limit {} us: {verdict}",
+            thread_cpu::CLOCK,
+            ns_to_us(greatest.0),
+            greatest.1,
+            greatest.2,
+            greatest.3,
+            greatest.4,
+            LONG_LIMIT / 1000,
+        );
+    }
+
+    /// What one place's times of `what` come to: today's, those on facets and their differences.
+    fn against_limit(what: What, place: &Place, mut of: [Vec<i128>; 3], sweeps: &[u32]) {
+        let (name, limit) = what.said();
+        if matches!(what, What::Single) {
+            steps_by_sweeps(&place.name, &of[1], sweeps);
+        }
+        for times in &mut of {
+            times.sort_unstable();
+        }
+        let taken = of[0].len();
+        let [old, new, apart] = of.map(|times| percentile(&times, 0.99));
+        let us = |ns: i128| {
+            #[allow(clippy::cast_precision_loss)] // under a second
+            let us = ns as f64 / 1000.0;
+            us
+        };
+        // A horde's pass is held to what it costs beyond today's, the others to what they cost.
+        let (held, of_what) = if matches!(what, What::Pass) {
+            ((new - old).max(apart), "the larger difference")
+        } else {
+            (new, "the p99 on facets")
+        };
+        // In words and by the nanosecond, as a tenth of a microsecond can round across a limit.
+        let against = if place.narrow {
+            "a stress case, held to no limit".to_owned()
+        } else if matches!(what, What::Pass) {
+            let verdict = if held <= limit {
+                "within"
+            } else if held < 2 * limit {
+                "over"
+            } else {
+                "at twice or more"
+            };
+            format!(
+                "held {:.1} us ({of_what}), limit {} us, twice {} us: {verdict}",
+                us(held),
+                limit / 1000,
+                2 * limit / 1000
+            )
+        } else {
+            let verdict = if held <= limit { "within" } else { "over" };
+            format!("held {:.1} us ({of_what}), limit {} us: {verdict}", us(held), limit / 1000)
+        };
+        println!(
+            "facet-step bench [{}]: {}: {name}, {taken} of each: p99 today {:.1} us, on facets {:.1} us; the \
+             difference of the two {:.1} us, p99 of the paired differences {:.1} us; {against}",
+            thread_cpu::CLOCK,
+            place.name,
+            us(old),
+            us(new),
+            us(new - old),
+            us(apart),
+        );
+    }
+}
+
 /// The actors' pump alone, `Table::pump`, over the actors trial's crowd: its kind from the trial's set
 /// (`trial-actors`), with the release's rigs, at the counts around the reference machine's limit, its
 /// actors in the crowd run's shares of standing, walking, attacking and flinching (capi/src/crowd.rs),
@@ -3762,6 +5868,388 @@ mod actors_pump {
             total.2 as f64 / pumps.len() as f64,
             total.2 as f64 / total.1 as f64
         );
+    }
+}
+
+/// The herd unfolding pass alone (`Sim::step_herds`) on the base content's unmodified worldgen,
+/// over four cases: quiet (64 herds, 8 players, nobody near any), cold ground with spots far apart,
+/// blocked ground spending all voxel reads every tick, and every try refused before its first read
+/// with 1,024 edited chunks and 504 bodies in the world. Prints each case's thread-CPU p50, p99
+/// and worst beside its ticks, tries, reads and placements, asserting each case did the work it is
+/// for and made zero allocations; times are judged on the reference machine, not here. Run alone
+/// through `scripts/world.sh`: `--ignored --exact herd_unfold::bench`.
+mod herd_unfold {
+    use mork_core::content::{
+        HerdSeed, HerdSeedPlace, HerdSeedPlacement, ServerConfig, ServerHerdsContent, SharedContent,
+    };
+    use mork_core::thread_cpu;
+    use mork_core::world::ChunkPos;
+    use mork_server::herd_bench::{
+        BlockedHerds, HerdBench, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds,
+    };
+    use mork_server::stats::HerdRefusals;
+    use mork_test_support::thread_allocations;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const WARMUP_TICKS: u32 = 64;
+    const TIMED_TICKS: u32 = 2_000;
+    const PLAYERS: usize = 8;
+    const HERDS_PER_PLAYER: usize = 8;
+    const HERDS: usize = PLAYERS * HERDS_PER_PLAYER;
+    const PRE_READ_BODIES: usize = 504;
+    const PRE_READ_EDITED_CHUNKS: usize = 1_024;
+    const QUIET_BUDGET_MS: f64 = 0.1;
+    const ACTIVE_BUDGET_MS: f64 = 0.5;
+
+    /// Eight chunk-centred offsets at Chebyshev distance 140 m from a chunk-aligned player: inside
+    /// `interest (96) + unfold_margin (64) = 160 m` while staying past 96 m even at `wide_radius_m`
+    /// (32 m), and spaced >= 136 m apart so their wide disks and edited-chunk rings stay disjoint.
+    const RING_OFFSETS: [(i32, i32); HERDS_PER_PLAYER] =
+        [(-140, -140), (4, -140), (140, -140), (-140, 4), (140, 4), (-140, 140), (4, 140), (140, 140)];
+
+    /// Eight mob parking offsets 36 m from a herd's centre: strictly outside `wide_radius_m` (32 m)
+    /// so no mob overlaps any spiral spot while still sitting in adjacent chunks for outer spots.
+    const PARK_OFFSETS: [(i32, i32); 8] =
+        [(36, 0), (-36, 0), (0, 36), (0, -36), (36, 36), (-36, 36), (36, -36), (-36, -36)];
+
+    fn configure_base(content: &mut ServerConfig) {
+        content.tick_hz = 30;
+        content.capacity.players = u32::try_from(PLAYERS).expect("players fit");
+        content.capacity.actors = 512;
+        content.world.interest.horizontal_m = 96;
+        content.world.max_edited_chunks = u32::try_from(PRE_READ_EDITED_CHUNKS).expect("edited chunks fit");
+        content.world.herds = Some(ServerHerdsContent {
+            max_herds: u32::try_from(HERDS).expect("herds fit"),
+            max_members: 2048,
+            max_per_herd: 128,
+            unfold_margin_m: 64,
+            fold_margin_m: 128,
+            join_radius_m: 64,
+            near_radius_m: 8,
+            wide_radius_m: 32,
+            widen_after_s: 10,
+            fold_after_s: 60,
+            body_area_m2: 4.0,
+            edited_margin_m: 16,
+        });
+    }
+
+    fn fixed_seeds(kind: u8, folded: u32, places: &[(i32, i32)]) -> Vec<HerdSeed> {
+        places
+            .iter()
+            .map(|&(x_m, z_m)| HerdSeed {
+                kind,
+                min_count: folded,
+                max_count: folded,
+                placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }),
+            })
+            .collect()
+    }
+
+    fn refusals_since(after: HerdRefusals, before: HerdRefusals) -> HerdRefusals {
+        HerdRefusals {
+            player: after.player - before.player,
+            body: after.body - before.body,
+            changed_ground: after.changed_ground - before.changed_ground,
+            no_ground: after.no_ground - before.no_ground,
+            in_block: after.in_block - before.in_block,
+            reads: after.reads - before.reads,
+            no_slot: after.no_slot - before.no_slot,
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small durations in nanoseconds
+    fn ms(duration: Duration) -> f64 {
+        duration.as_nanos() as f64 / 1_000_000.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_case(
+        name: &str,
+        budget_ms: f64,
+        ticks: u32,
+        tries: u64,
+        reads: u64,
+        placed: u64,
+        refused: HerdRefusals,
+        each: &mut [Duration],
+    ) {
+        each.sort_unstable();
+        let p50 = percentile(each, 0.5);
+        let p99 = percentile(each, 0.99);
+        let worst = *each.last().expect("timed ticks");
+        println!(
+            "herd-unfold bench [{}] {name} (budget p99 <= {budget_ms:.1} ms): \
+             ticks {ticks}, tries {tries}, reads {reads}, placed {placed}; \
+             p50 {:.3} ms ({} us), p99 {:.3} ms ({} us), worst {:.3} ms ({} us); \
+             refused player={} body={} changed={} no_ground={} in_block={} reads={} no_slot={}",
+            thread_cpu::CLOCK,
+            ms(p50),
+            p50.as_micros(),
+            ms(p99),
+            p99.as_micros(),
+            ms(worst),
+            worst.as_micros(),
+            refused.player,
+            refused.body,
+            refused.changed_ground,
+            refused.no_ground,
+            refused.in_block,
+            refused.reads,
+            refused.no_slot,
+        );
+    }
+
+    fn run_quiet(base: &std::path::Path, kind: u8) {
+        let coords: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 11);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let after = bench.stats();
+        let refused = refusals_since(after.refused, before);
+        report_case("quiet", QUIET_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "quiet pass must allocate nothing");
+        assert_eq!(tries, 0, "quiet pass must try no spots");
+        assert_eq!(reads, 0, "quiet pass must read no voxels");
+        assert_eq!(placed, 0, "quiet pass must place no mobs");
+        assert_eq!(after.waiting, 0, "quiet pass must have no waiting members");
+        assert_eq!(after.unfolded, 0, "quiet pass must unfold nothing");
+    }
+
+    fn run_cold_ground(base: &std::path::Path, kind: u8) {
+        let mut coords = Vec::with_capacity(HERDS);
+        // Interleave by player (10 km apart) so consecutive round-robin tries cross every noise cell.
+        for &(dx, dz) in &RING_OFFSETS {
+            for p in 0..PLAYERS {
+                let px = i32::try_from(p).expect("fits") * 10_000;
+                coords.push((px + dx, dz));
+            }
+        }
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 22);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 10_000, 0);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+            bench.clear_mobs_and_holds();
+            bench.shift_z_and_refill(512, 32);
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            // Reset outside the timed span so slots stay free and every tick enters fresh 512 m cells.
+            bench.clear_mobs_and_holds();
+            bench.shift_z_and_refill(512, 32);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case("cold_ground", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "cold_ground pass must allocate nothing");
+        assert!(tries >= u64::from(TIMED_TICKS) * 10, "cold_ground must try many spots per tick: {tries}");
+        assert!(
+            tries < u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK),
+            "cold_ground must be bounded by reads rather than trivial 0-read refusals: {tries}"
+        );
+        assert!(
+            reads >= u64::from(TIMED_TICKS) * 480,
+            "cold_ground must spend nearly all voxel reads each tick: {reads}"
+        );
+        assert!(placed >= tries / 2, "cold_ground must unfold mobs onto real open ground: {placed}/{tries}");
+        assert_eq!(refused.player, 0, "cold_ground spots stay past interest reach");
+        assert_eq!(refused.body, 0, "cold_ground spots stay clear of other bodies");
+        assert_eq!(refused.changed_ground, 0, "cold_ground has no edited chunks");
+        assert_eq!(refused.no_slot, 0, "cold_ground keeps free mob slots");
+    }
+
+    fn run_blocked_reads(base: &std::path::Path, kind: u8) {
+        // Every herd sits on a verified natural open-land cave-mouth patch of unmodified base
+        // worldgen so every spot runs full body + footing 3D noise reads and returns NoGround.
+        const BLOCKED_NEAR_RADIUS_M: u32 = 1;
+        let BlockedHerds { players, herds } =
+            find_blocked_herds(base, kind, PLAYERS, HERDS_PER_PLAYER, BLOCKED_NEAR_RADIUS_M, 110, 150);
+        let seeds = fixed_seeds(kind, 32, &herds);
+        let mut bench = HerdBench::new(
+            base,
+            |content| {
+                configure_base(content);
+                let cfg = content.world.herds.as_mut().expect("herds");
+                cfg.near_radius_m = BLOCKED_NEAR_RADIUS_M;
+                // Keep all timed ticks inside the verified blocked patch without widening out of it.
+                cfg.widen_after_s = 3_600;
+            },
+            &seeds,
+            33,
+        );
+        for &(px, pz) in &players {
+            bench.spawn_player(px, pz);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case("blocked_reads", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "blocked_reads pass must allocate nothing");
+        assert_eq!(placed, 0, "every spot in blocked_reads must be blocked");
+        assert_eq!(
+            reads,
+            u64::from(TIMED_TICKS) * u64::from(MAX_READS_PER_TICK),
+            "blocked_reads must spend every tick's full read budget"
+        );
+        assert!(
+            tries > 0 && tries < u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK),
+            "blocked_reads must stop on the read cap before the try cap: {tries}"
+        );
+        assert_eq!(refused.player, 0, "blocked_reads spots stay past interest reach");
+        assert_eq!(refused.body, 0, "blocked_reads has no blocking bodies");
+        assert_eq!(refused.changed_ground, 0, "blocked_reads has no edited chunks");
+        assert_eq!(refused.no_slot, 0, "blocked_reads keeps free mob slots");
+        assert!(refused.no_ground + refused.in_block > 0, "blocked_reads must refuse on real ground");
+    }
+
+    fn run_pre_read_refused(base: &std::path::Path, kind: u8) {
+        let mut coords = Vec::with_capacity(HERDS);
+        for &(dx, dz) in &RING_OFFSETS {
+            for p in 0..PLAYERS {
+                let px = i32::try_from(p).expect("fits") * 2_000;
+                coords.push((px + dx, dz));
+            }
+        }
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 44);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 2_000, 0);
+        }
+        // Populate 504 total live bodies (8 players + 496 mobs) while keeping 8 mob slots free.
+        let mut mobs_spawned = 0usize;
+        'park: for &(hx, hz) in &coords {
+            for &(ox, oz) in &PARK_OFFSETS {
+                if PLAYERS + mobs_spawned == PRE_READ_BODIES {
+                    break 'park;
+                }
+                bench.spawn_mob(kind, hx + ox, hz + oz);
+                mobs_spawned += 1;
+            }
+        }
+        // Four edited chunks around each chunk-centred herd cover its full 32 m wide disk under
+        // edited_margin_m = 16; pad with distinct distant columns to reach 1,024 edited chunks.
+        for &(hx, hz) in &coords {
+            let cx = hx.div_euclid(8);
+            let cz = hz.div_euclid(8);
+            for (step_east, step_south) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
+                assert!(bench.ensure_edited_chunk(ChunkPos::new(cx + step_east, 0, cz + step_south)));
+            }
+        }
+        let extra = PRE_READ_EDITED_CHUNKS - bench.edited_chunks();
+        for i in 0..extra {
+            let cx = 100_000 + i32::try_from(i).expect("fits");
+            assert!(bench.ensure_edited_chunk(ChunkPos::new(cx, 0, 100_000)));
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PRE_READ_BODIES);
+        assert_eq!(bench.edited_chunks(), PRE_READ_EDITED_CHUNKS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case("pre_read_refused", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        let expected_tries = u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK);
+        assert_eq!(allocs, 0, "pre_read_refused pass must allocate nothing");
+        assert_eq!(tries, expected_tries, "pre_read_refused must run all 64 tries every tick");
+        assert_eq!(reads, 0, "pre_read_refused must end every try before its first voxel read");
+        assert_eq!(placed, 0, "pre_read_refused must place no mobs");
+        assert_eq!(
+            refused.changed_ground, expected_tries,
+            "every try must pass player and 504-body checks and refuse on the 1,024 edited chunks"
+        );
+        assert_eq!(refused.player, 0);
+        assert_eq!(refused.body, 0);
+        assert_eq!(refused.no_slot, 0);
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared content loads");
+        let herd_table = shared.actors().herd_table();
+        let kind = (0..=u8::MAX).find(|&k| herd_table.of(k).is_some()).expect("base content has a herding kind");
+        run_quiet(&base, kind);
+        run_cold_ground(&base, kind);
+        run_blocked_reads(&base, kind);
+        run_pre_read_refused(&base, kind);
     }
 }
 

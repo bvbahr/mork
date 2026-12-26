@@ -3,19 +3,20 @@
 //! players; this module holds their kind parameters, brain state, per-tick light cache, verdict
 //! table and perception scratch.
 
+use std::num::NonZeroU64;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, KindSight, MorkHabitus, WANDER_ARRIVAL_M, WanderContent};
 use mork_core::movement::{FULL_INPUT, MoveInput, duration_ticks, step_seconds};
 use mork_core::world::cone::Beam;
-use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
+use mork_core::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES, VOXELS_PER_METRE};
 use mork_core::world::light::ActorBox;
 use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::actors::ActorHandle;
-
-/// Arrival tolerance in metres when walking to a lost target's last seen position.
-pub const LAST_SEEN_ARRIVAL_M: f32 = 0.25;
+use crate::sim::herds::HerdId;
+use crate::spacing::DoorStep;
 
 /// Share of a kind's first-tick unblocked step that counts as closing progress on a wander leg;
 /// scales with pace, acceleration and tick rate so high tick rates and slow paces do not
@@ -216,9 +217,7 @@ impl WanderState {
                 MoveInput { yaw: current_yaw, ..MoveInput::default() }
             }
             WanderPhase::Paused { .. } => match self.choose_leg(pos, tick_hz) {
-                Some(goal) => {
-                    steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
-                }
+                Some(goal) => steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward),
                 None => MoveInput { yaw: current_yaw, ..MoveInput::default() },
             },
             WanderPhase::Walking { goal, ticks_left, best_dist_m, stalled_ticks } => {
@@ -232,7 +231,7 @@ impl WanderState {
                     return MoveInput { yaw: current_yaw, ..MoveInput::default() };
                 }
                 self.phase = WanderPhase::Walking { goal, ticks_left: ticks_left - 1, best_dist_m, stalled_ticks };
-                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
+                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward)
             }
         }
     }
@@ -418,6 +417,11 @@ impl MobIdle {
 pub(crate) struct HuntState {
     pub(crate) give_up_ticks: u64,
     pub(crate) target: Option<Target>,
+    /// The sim's tick from which it may hit a block again, whatever its tier or target does between.
+    pub(crate) hit_from: u64,
+    /// The sim's tick the swing it has under way lands on. Nothing of the hit is kept with it: all that a hit goes by
+    /// is asked again then.
+    pub(crate) swing_lands: Option<NonZeroU64>,
 }
 
 /// What a mob carries beyond its `Actor` entry, a part for each mechanism its kind has: its resolved sight
@@ -428,6 +432,7 @@ pub(crate) struct Mob {
     pub(crate) sight: Option<KindSight>,
     pub(crate) hunt: Option<HuntState>,
     pub(crate) wander: Option<WanderState>,
+    pub(crate) herd: Option<HerdId>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
     /// Whether what its step reads was all wanted and held on the last tick.
@@ -441,11 +446,17 @@ impl Mob {
         hunt: Option<HuntContent>,
         tick_hz: u32,
         wander: Option<WanderState>,
+        herd: Option<HerdId>,
         ran: u64,
     ) -> Self {
-        let hunt = hunt.map(|hunt| HuntState { give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz), target: None });
+        let hunt = hunt.map(|hunt| HuntState {
+            give_up_ticks: duration_ticks(hunt.give_up_s, tick_hz),
+            target: None,
+            hit_from: 0,
+            swing_lands: None,
+        });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
-        Self { sight, hunt, wander, idle: MobIdle::default(), tier, ready: false }
+        Self { sight, hunt, wander, herd, idle: MobIdle::default(), tier, ready: false }
     }
 
     /// Whom it hunts; `None` also for a mob that does not hunt.
@@ -466,43 +477,71 @@ pub(crate) fn yaw_from_radians(radians: f32) -> u16 {
 }
 
 /// Steers a mob from `from` toward `to` at full speed (`forward = FULL_INPUT`): faces `(dx, dz)` and
-/// walks forward unless within `stop_dist` (3D distance when `check_3d` is true, horizontal
-/// distance otherwise).
-pub(crate) fn steer_towards(
-    from: &MorkPosition,
-    to: &MorkPosition,
-    stop_dist: f32,
-    check_3d: bool,
-    current_yaw: u16,
-) -> MoveInput {
-    steer_towards_at_pace(from, to, stop_dist, check_3d, current_yaw, FULL_INPUT)
+/// walks forward unless within horizontal distance `stop_dist`.
+pub(crate) fn steer_towards(from: &MorkPosition, to: &MorkPosition, stop_dist: f32, current_yaw: u16) -> MoveInput {
+    steer_towards_at_pace(from, to, stop_dist, current_yaw, FULL_INPUT)
 }
 
-/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`).
+/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`), stopping within horizontal
+/// distance `stop_dist`.
 pub(crate) fn steer_towards_at_pace(
     from: &MorkPosition,
     to: &MorkPosition,
     stop_dist: f32,
-    check_3d: bool,
     current_yaw: u16,
     pace_forward: i8,
 ) -> MoveInput {
-    let [dx, dy, dz] = from.to(to);
+    let [dx, _, dz] = from.to(to);
     let horiz_sq = dx * dx + dz * dz;
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { current_yaw };
-    let dist_sq = if check_3d { horiz_sq + dy * dy } else { horiz_sq };
-    let forward = if dist_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
+    let forward = if horiz_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
 
-/// The units a metre is split in where a sample keeps a place: far finer than a `stuck_m` worth stating, in whole
+/// The units a metre is split in where a horizontal place is kept: far finer than a `stuck_m` worth stating, in whole
 /// numbers that wrap, so that two places a few metres apart differ by as much anywhere in the world.
 const SAMPLE_UNITS_PER_METRE: i32 = 4096;
+
+/// A place across the ground (east and south) in wrapping units, shared by a hunter's stuck sample and its door memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Across([i32; 2]);
+
+impl Across {
+    pub(crate) const ZERO: Self = Self([0; 2]);
+
+    pub(crate) fn of(position: &MorkPosition) -> Self {
+        #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)] // a chunk's edge and the units are small
+        let (chunk_units, per_metre) =
+            (CHUNK_EDGE_METRES as i32 * SAMPLE_UNITS_PER_METRE, SAMPLE_UNITS_PER_METRE as f32);
+        #[allow(clippy::cast_possible_truncation)] // an offset is within its chunk
+        Self([0, 2].map(|axis| {
+            position.chunk[axis].wrapping_mul(chunk_units).wrapping_add((position.offset[axis] * per_metre) as i32)
+        }))
+    }
+
+    /// Squared horizontal distance in metres to `other`, exact for places within half the wrapping span.
+    pub(crate) fn distance_sq(self, other: Self) -> f32 {
+        #[allow(clippy::cast_precision_loss)] // metres apart, or far past any threshold
+        let per_metre = SAMPLE_UNITS_PER_METRE as f32;
+        #[allow(clippy::cast_precision_loss)]
+        let [dx, dz] = [0, 1].map(|axis| other.0[axis].wrapping_sub(self.0[axis]) as f32 / per_metre);
+        dx * dx + dz * dz
+    }
+
+    /// Signed whole-voxel offset from this place's column on level `axis` (0 or 2) to `voxel`, wrapping as the units
+    /// do.
+    pub(crate) fn voxel_offset(self, axis: usize, voxel: i32) -> i32 {
+        #[allow(clippy::cast_possible_wrap)] // a few voxels to a metre
+        const UNITS_PER_VOXEL: i32 = SAMPLE_UNITS_PER_METRE / VOXELS_PER_METRE as i32;
+        const _: () = assert!(UNITS_PER_VOXEL > 0 && (UNITS_PER_VOXEL & (UNITS_PER_VOXEL - 1)) == 0);
+        voxel.wrapping_mul(UNITS_PER_VOXEL).wrapping_sub(self.0[axis / 2] & !(UNITS_PER_VOXEL - 1)) / UNITS_PER_VOXEL
+    }
+}
 
 /// Where a hunter was, across, when it last got on from a place, and since when: what says it is getting nowhere.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Sample {
-    at: [i32; 2],
+    at: Across,
     /// The tick of the sim it was taken on; `u64::MAX` where there is none.
     since: u64,
 }
@@ -510,21 +549,13 @@ pub(crate) struct Sample {
 const _: () = assert!(size_of::<Sample>() == 16);
 
 impl Sample {
-    pub(crate) const NONE: Self = Self { at: [0; 2], since: u64::MAX };
+    pub(crate) const NONE: Self = Self { at: Across::ZERO, since: u64::MAX };
 
     /// The ticks the hunter at `position` has stayed within `within_m` across of the sample, as of the sim's tick
     /// `now`. Where it has none, or has got that far from it, the sample becomes here and now.
     pub(crate) fn stood_for(&mut self, position: &MorkPosition, now: u64, within_m: f32) -> u64 {
-        #[allow(clippy::cast_possible_wrap, clippy::cast_precision_loss)] // a chunk's edge and the units are small
-        let (chunk_units, per_metre) =
-            (CHUNK_EDGE_METRES as i32 * SAMPLE_UNITS_PER_METRE, SAMPLE_UNITS_PER_METRE as f32);
-        #[allow(clippy::cast_possible_truncation)] // an offset is within its chunk
-        let here = [0, 2].map(|axis| {
-            position.chunk[axis].wrapping_mul(chunk_units).wrapping_add((position.offset[axis] * per_metre) as i32)
-        });
-        #[allow(clippy::cast_precision_loss)] // metres apart, or far past `within_m`
-        let [dx, dz] = [0, 1].map(|axis| here[axis].wrapping_sub(self.at[axis]) as f32 / per_metre);
-        if self.since == u64::MAX || dx * dx + dz * dz >= within_m * within_m {
+        let here = Across::of(position);
+        if self.since == u64::MAX || self.at.distance_sq(here) >= within_m * within_m {
             *self = Self { at: here, since: now };
         }
         now - self.since
@@ -540,6 +571,8 @@ pub(crate) struct Mobs {
     ways: Box<[Way]>,
     /// Each slot's sample, which a mob new to the slot begins without.
     samples: Box<[Sample]>,
+    /// Each slot's door-stepping memory, which a mob new to the slot begins without.
+    doors: Box<[DoorStep]>,
     count: usize,
     room: usize,
 }
@@ -548,16 +581,22 @@ impl Mobs {
     pub(crate) fn new(actors: usize, room: usize) -> Self {
         let ways = vec![Way::NONE; actors].into_boxed_slice();
         let samples = vec![Sample::NONE; actors].into_boxed_slice();
-        Self { slots: vec![None; actors].into_boxed_slice(), ways, samples, count: 0, room }
+        let doors = vec![DoorStep::NONE; actors].into_boxed_slice();
+        Self { slots: vec![None; actors].into_boxed_slice(), ways, samples, doors, count: 0, room }
     }
 
     pub(crate) const fn bytes(actors: usize) -> usize {
-        actors * (size_of::<Option<(u32, Mob)>>() + size_of::<Way>() + size_of::<Sample>())
+        actors * (size_of::<Option<(u32, Mob)>>() + size_of::<Way>() + size_of::<Sample>() + size_of::<DoorStep>())
     }
 
     /// The sample of the slot `actor` has.
     pub(crate) fn sample_mut(&mut self, actor: ActorHandle) -> &mut Sample {
         &mut self.samples[usize::from(actor.id)]
+    }
+
+    /// The door-stepping memory of the slot `actor` has.
+    pub(crate) fn door_mut(&mut self, actor: ActorHandle) -> &mut DoorStep {
+        &mut self.doors[usize::from(actor.id)]
     }
 
     pub(crate) fn has_room(&self) -> bool {
@@ -576,6 +615,7 @@ impl Mobs {
         *slot = Some((actor.generation, mob));
         self.ways[usize::from(actor.id)] = Way::NONE;
         self.samples[usize::from(actor.id)] = Sample::NONE;
+        self.doors[usize::from(actor.id)] = DoorStep::NONE;
         self.count += 1;
     }
 
@@ -596,6 +636,24 @@ impl Mobs {
     /// Whether the slot `id` holds a mob, whichever actor it is the brain of.
     pub(crate) fn is_mob(&self, id: u16) -> bool {
         self.slots.get(usize::from(id)).is_some_and(Option::is_some)
+    }
+
+    /// The herd the live mob in slot `id` belongs to, if any.
+    pub(crate) fn herd_of(&self, id: u16) -> Option<HerdId> {
+        self.slots.get(usize::from(id))?.as_ref()?.1.herd
+    }
+
+    /// How many live mobs currently belong to `herd`.
+    pub(crate) fn live_in_herd(&self, herd: HerdId) -> u32 {
+        let count =
+            self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd == Some(herd))).count();
+        u32::try_from(count).expect("live mobs fit u32")
+    }
+
+    /// How many live mobs currently belong to any herd.
+    pub(crate) fn live_herded(&self) -> u32 {
+        let count = self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd.is_some())).count();
+        u32::try_from(count).expect("live mobs fit u32")
     }
 
     pub(crate) fn get(&self, actor: ActorHandle) -> Option<&Mob> {

@@ -36,7 +36,7 @@ Out:
 - The owner, 2026-12-23: yes to building on the study's houses, garages and government buildings (sheet look-things); a few plain lone buildings of little worth, "a simple little cattle shack in the middle of nowhere" (D-JIDMXODZFTHDWVYM).
 - The owner, 2026-12-25: walls of real blocks in the look as tried; bare brick in half-metre blocks; a wall the same inside and out for now (task/wall-finish, DESIGN.md, section 6).
 - The owner's wish of 2026-12-18: lower floors joined by stairs, the top one or two only by a ladder (B-4DLQXVVWARCWELCG).
-- Every actor can break terrain and buildings, and any built block is a target for zombies (D-T5XZ24HUDQ6WR2KP, D-3SOHCVQ423MB7P2D).
+- A player can break any block. An ordinary zombie breaks what is no tougher than wood, so brick, concrete and stone hold against it (D-SZX7757CNX3HFAQY). Every building's walls and floors do today; a floor or a wall that is to give way is laid of wood. Any built block is a target (D-3SOHCVQ423MB7P2D).
 - A changed generator starts worlds anew, so this goes with the new map's.
 
 - One design for all of it was reviewed twice and found not sound twice, so what held is in DESIGN.md and what did not is a unit each. The order is DESIGN.md's section 6, top to bottom: what can overturn the rest comes first.

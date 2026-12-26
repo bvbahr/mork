@@ -9,11 +9,13 @@ use std::cell::RefCell;
 use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
-use super::coords::{ChunkPos, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::coords::{CHUNK_EDGE_METRES, ChunkPos, ColumnPos, MAX_CHUNK_Y, MIN_CHUNK_Y, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::ground::{MapSquares, map_column_top, map_voxel_at};
 use super::light::NO_TOP;
 use super::table::PosTable;
 use super::voxel::{RampMode, Voxel};
 use super::worldgen::{Generator, MorkWorldgen, block_at, column_top};
+use crate::actors::position::MorkPosition;
 
 const _: () = assert!(VOLUME <= 1 << 16, "an edit names its voxel in sixteen bits");
 
@@ -136,10 +138,15 @@ struct Edited {
 pub struct ChunkStore {
     terrain_seed: u64,
     worldgen: MorkWorldgen,
+    /// Map squares for faceted worlds (`None` on non-faceted worlds, adding zero heap allocation).
+    squares: Option<MapSquares>,
     /// How many block ids the palette has: an edit to one past them is refused.
     kinds: u32,
     /// Where each edited chunk is in `chunks`.
     index: PosTable<u32>,
+    /// Columns holding at least one edited chunk, so horizontal proximity checks probe only nearby
+    /// columns when many chunks are edited.
+    columns: PosTable<()>,
     /// A buffer for each chunk the store may hold; the first `used` hold one.
     chunks: Box<[Edited]>,
     used: usize,
@@ -149,11 +156,25 @@ impl ChunkStore {
     /// A store with room for `capacity` edited chunks, all allocated now, of the world `worldgen`
     /// makes from `terrain_seed` out of a palette of `kinds` ids.
     pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, kinds: u32, capacity: usize) -> Self {
+        Self::with_squares(terrain_seed, worldgen, kinds, capacity, None)
+    }
+
+    /// Like [`Self::new`], attaching `squares` so unedited reads on faceted worlds sample the map
+    /// rather than the old voxel generator.
+    pub fn with_squares(
+        terrain_seed: u64,
+        worldgen: MorkWorldgen,
+        kinds: u32,
+        capacity: usize,
+        squares: Option<MapSquares>,
+    ) -> Self {
         Self {
             terrain_seed,
             worldgen,
+            squares,
             kinds,
             index: PosTable::new(capacity),
+            columns: PosTable::new(capacity),
             chunks: (0..capacity)
                 .map(|_| Edited { pos: ChunkPos::new(0, 0, 0), dirty: false, version: 0, hash: 0, blocks: air() })
                 .collect(),
@@ -161,9 +182,22 @@ impl ChunkStore {
         }
     }
 
+    /// The map squares attached to this store, if any.
+    pub fn squares(&self) -> Option<&MapSquares> {
+        self.squares.as_ref()
+    }
+
+    /// Attaches `squares` to an existing store (used when a saved world's `ChunkStore` is opened
+    /// before `Shared` constructs the shared `MapSquares`).
+    pub fn attach_squares(&mut self, squares: MapSquares) {
+        self.squares = Some(squares);
+    }
+
     /// The bytes a store of `capacity` edited chunks allocates.
     pub const fn bytes(capacity: usize) -> usize {
-        PosTable::<u32>::bytes(capacity) + capacity * (size_of::<Edited>() + size_of::<Blocks>())
+        PosTable::<u32>::bytes(capacity)
+            + PosTable::<()>::bytes(capacity)
+            + capacity * (size_of::<Edited>() + size_of::<Blocks>())
     }
 
     pub fn terrain_seed(&self) -> u64 {
@@ -176,6 +210,16 @@ impl ChunkStore {
 
     pub fn edited_chunks(&self) -> usize {
         self.used
+    }
+
+    /// Maximum number of edited chunks this store can hold.
+    pub fn capacity(&self) -> usize {
+        self.chunks.len()
+    }
+
+    /// Number of valid block ids in the palette.
+    pub const fn kinds(&self) -> u32 {
+        self.kinds
     }
 
     /// Refresh the one reusable image in store order. Slots never move. After transfer, edits
@@ -212,11 +256,20 @@ impl ChunkStore {
         let chunk = self.chunks.get_mut(self.used).ok_or(RestoreError::StoreFull)?;
         let slot = u32::try_from(self.used).map_err(|_| RestoreError::StoreFull)?;
         self.index.insert(saved.pos, slot).map_err(|_| RestoreError::StoreFull)?;
+        self.columns.insert(saved.pos.column().key(), ()).expect("edited columns never exceed edited chunks");
         chunk.pos = saved.pos;
         chunk.version = saved.version;
         chunk.blocks.copy_from_slice(&*saved.blocks);
         chunk.hash = chunk_hash(chunk.blocks.iter().copied());
         self.used += 1;
+        Ok(())
+    }
+
+    /// `restore`, marking the slot dirty so a subsequent `capture` writes it to disk.
+    #[cfg(feature = "test-hooks")]
+    pub fn restore_dirty(&mut self, saved: &SavedChunk) -> Result<(), RestoreError> {
+        self.restore(saved)?;
+        self.chunks[self.used - 1].dirty = true;
         Ok(())
     }
 
@@ -239,9 +292,23 @@ impl ChunkStore {
         self.edited_voxel(at).unwrap_or_else(|| self.seeded(at))
     }
 
+    /// The voxel at `at` as the terrain seed makes it, or `None` when a faceted world's map square
+    /// is cold (queued for a worker without blocking).
+    fn seeded_if_ready(&self, at: VoxelPos) -> Option<Voxel> {
+        if self.worldgen.is_faceted() {
+            let squares = self.squares.as_ref()?;
+            let sq = MapSquares::square_of_voxel(at.x, at.z);
+            return squares
+                .with_square(sq, |built| map_voxel_at(&self.worldgen, squares.map(), built, squares.seed(), at));
+        }
+        Some(
+            Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks"),
+        )
+    }
+
     /// The voxel at `at` as the terrain seed makes it.
     fn seeded(&self, at: VoxelPos) -> Voxel {
-        Voxel::bare(block_at(&self.worldgen, self.terrain_seed, at)).expect("worldgen places the palette's blocks")
+        self.seeded_if_ready(at).unwrap_or_default()
     }
 
     /// The topmost voxel of the voxel column below `at` whose block `is` holds, as the world has it,
@@ -254,6 +321,15 @@ impl ChunkStore {
     /// left out: what `topmost_below_seeded` takes, so that a caller searching one column again and
     /// again finds it once.
     pub fn seed_top(&self, x: i32, z: i32, is: impl Fn(MorkBlockId) -> bool) -> i32 {
+        if self.worldgen.is_faceted() {
+            let Some(squares) = self.squares.as_ref() else {
+                return NO_TOP;
+            };
+            let sq = MapSquares::square_of_voxel(x, z);
+            return squares
+                .with_square(sq, |built| map_column_top(&self.worldgen, squares.map(), built, squares.seed(), x, z, is))
+                .unwrap_or(NO_TOP);
+        }
         column_top(&self.worldgen, self.terrain_seed, x, z, is)
     }
 
@@ -266,6 +342,68 @@ impl ChunkStore {
             |chunk_y| self.edited(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
             |y| is(self.voxel(VoxelPos::new(at.x, y, at.z)).block()),
         )
+    }
+
+    /// The edited chunks of `column`, highest `y` first, with their `chunk_y` and blocks.
+    pub(crate) fn edited_in_column<'a>(&'a self, column: ColumnPos, out: &mut Vec<(i32, &'a Blocks)>) {
+        out.clear();
+        let layers = usize::try_from(MAX_CHUNK_Y - MIN_CHUNK_Y).expect("positive world height");
+        if self.used <= layers {
+            for chunk in &self.chunks[..self.used] {
+                if chunk.pos.column() == column {
+                    out.push((chunk.pos.y, &chunk.blocks));
+                }
+            }
+            out.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        } else {
+            for chunk_y in (MIN_CHUNK_Y..MAX_CHUNK_Y).rev() {
+                if let Some(chunk) = self.edited(ChunkPos::new(column.x, chunk_y, column.z)) {
+                    out.push((chunk_y, &chunk.blocks));
+                }
+            }
+        }
+    }
+
+    /// Whether any edited chunk lies within `margin_m` metres horizontally (Chebyshev distance to
+    /// the chunk's horizontal footprint, inclusive) of `position`, regardless of height. A margin
+    /// of 0 disables the rule and always answers `false`.
+    pub fn has_edited_chunk_within(&self, position: &MorkPosition, margin_m: u32) -> bool {
+        if margin_m == 0 || self.used == 0 {
+            return false;
+        }
+        let edge = CHUNK_EDGE_METRES;
+        #[allow(clippy::cast_possible_wrap, reason = "margin_m / 8 fits i32")]
+        let whole_chunks = (margin_m / edge) as i32;
+        let rem = margin_m % edge;
+        #[allow(clippy::cast_precision_loss, reason = "remainder in 0..8 is exact in f32")]
+        let low_cut = rem as f32;
+        #[allow(clippy::cast_precision_loss, reason = "edge - remainder in 1..=8 is exact in f32")]
+        let high_cut = (edge - rem) as f32;
+        let axis_bounds = |chunk: i32, offset: f32| {
+            // Distance to chunk `c < chunk` is `(chunk - c - 1) * edge + offset <= whole_chunks * edge + rem`.
+            let min = if offset <= low_cut { chunk - whole_chunks - 1 } else { chunk - whole_chunks };
+            // Distance to chunk `c > chunk`: `(c - chunk - 1) * edge + (edge - offset) <= whole_chunks * edge + rem`.
+            let max = if offset < high_cut { chunk + whole_chunks } else { chunk + whole_chunks + 1 };
+            (min, max)
+        };
+        let (west, east) = axis_bounds(position.chunk[0], position.offset[0]);
+        let (north, south) = axis_bounds(position.chunk[2], position.offset[2]);
+        let span_x = usize::try_from(i64::from(east) - i64::from(west) + 1).unwrap_or(usize::MAX);
+        let span_z = usize::try_from(i64::from(south) - i64::from(north) + 1).unwrap_or(usize::MAX);
+        if span_x.saturating_mul(span_z) <= self.used {
+            for cz in north..=south {
+                for cx in west..=east {
+                    if self.columns.get(ColumnPos::new(cx, cz).key()).is_some() {
+                        return true;
+                    }
+                }
+            }
+            false
+        } else {
+            self.chunks[..self.used]
+                .iter()
+                .any(|chunk| (west..=east).contains(&chunk.pos.x) && (north..=south).contains(&chunk.pos.z))
+        }
     }
 
     /// Copies the edited chunk `pos` into `out`, and says which state that is: the copy a worker
@@ -301,7 +439,7 @@ impl ChunkStore {
         let slot = if let Some(slot) = self.index.get(pos) {
             slot as usize
         } else {
-            if self.seeded(at) == voxel {
+            if self.seeded_if_ready(at) == Some(voxel) {
                 return Ok(None);
             }
             let slot = self.used;
@@ -313,6 +451,7 @@ impl ChunkStore {
             buffer.pos = pos;
             let tabled = u32::try_from(slot).map_err(|_| EditError::StoreFull)?;
             self.index.insert(pos, tabled).map_err(|_| EditError::StoreFull)?;
+            self.columns.insert(pos.column().key(), ()).expect("edited columns never exceed edited chunks");
             self.used += 1;
             slot
         };
@@ -573,5 +712,57 @@ mod tests {
         let (high, _) = reads_for_a_roof(roof + 1024, ground);
         assert_eq!(high, low, "a roof far above reads as many voxels as one near");
         assert!(high <= 1 << SHIFT, "only the roof's own chunk is read");
+    }
+
+    #[test]
+    fn edited_chunk_proximity_matches_exact_horizontal_distance_on_both_paths() {
+        // One edited chunk at (0, 3, 0) spanning x in [0, 8], z in [0, 8], elevated in y.
+        let mut small = store(4);
+        let at = VoxelPos::new(2, 48, 3);
+        edit(&mut small, at, changing(at)).expect("room").expect("a change");
+
+        let pos = |x: f64, z: f64| MorkPosition::at_metres([x, 0.0, z]).expect("in world");
+
+        // Margin 0 disables the check even directly inside the edited column.
+        assert!(!small.has_edited_chunk_within(&pos(2.0, 3.0), 0));
+
+        // 16 m margin around [0, 8] x [0, 8] includes [-16, 24] x [-16, 24] inclusively.
+        for (x, z, expected) in [
+            (2.0, 3.0, true),
+            (23.0, 4.0, true),    // 15 m east
+            (24.0, 4.0, true),    // 16 m east (exact edge)
+            (24.01, 4.0, false),  // just beyond 16 m east
+            (25.0, 4.0, false),   // 17 m east
+            (-15.0, 4.0, true),   // 15 m west
+            (-16.0, 4.0, true),   // 16 m west (exact edge)
+            (-16.01, 4.0, false), // just beyond 16 m west
+            (4.0, 24.0, true),    // 16 m south
+            (4.0, 25.0, false),   // 17 m south
+            (4.0, -16.0, true),   // 16 m north
+            (4.0, -17.0, false),  // 17 m north
+            (24.0, -16.0, true),  // corner at exact Chebyshev 16 m
+            (25.0, -16.0, false), // corner at Chebyshev 17 m
+        ] {
+            assert_eq!(small.has_edited_chunk_within(&pos(x, z), 16), expected, "at ({x}, {z})");
+        }
+
+        // Non-chunk-multiple margin (10 m around [0, 8] -> [-10, 18]).
+        for (x, expected) in [(18.0, true), (18.01, false), (-10.0, true), (-10.01, false)] {
+            assert_eq!(small.has_edited_chunk_within(&pos(x, 4.0), 10), expected, "margin 10 at x={x}");
+        }
+
+        // Populate > 36 edited chunks so the column-table probe path is taken and verify exact agreement.
+        let mut many = store(64);
+        edit(&mut many, at, changing(at)).expect("room").expect("a change");
+        for i in 1..45 {
+            let far = VoxelPos::new(10_000 + i * 16, 0, 0);
+            edit(&mut many, far, changing(far)).expect("room").expect("a change");
+        }
+        assert!(many.edited_chunks() >= 45);
+        for (x, z, expected) in
+            [(23.0, 4.0, true), (24.0, 4.0, true), (25.0, 4.0, false), (-16.0, 4.0, true), (-17.0, 4.0, false)]
+        {
+            assert_eq!(many.has_edited_chunk_within(&pos(x, z), 16), expected, "probed at ({x}, {z})");
+        }
     }
 }

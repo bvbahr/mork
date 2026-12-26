@@ -26,7 +26,7 @@ use crate::content::{CacheNotes, ContentCache, ContentOrigin, SharedContent};
 use crate::identity::MorkContentIdentity;
 use crate::protocol::{
     ActorsHeader, CloseCode, Decline, Message, MorkDeclineDetail, PROTOCOL_DIGEST, Part, PartRecords, Tag, actors_in,
-    actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, digests_in, edits_in,
+    actors_part_in, builds_in, chunk_answer_in, column_answer_in, column_digests_in, cracks_in, digests_in, edits_in,
     shared_content_in,
 };
 use crate::shared::{Command, DeclineDetails, Event, Shared};
@@ -822,6 +822,12 @@ async fn on_datagram(shared: &Shared, bytes: &[u8], parts: &mut Parts) -> Result
         Some(Tag::Edits) => {
             for record in edits_in(bytes).ok_or(Failure(MorkFailure::Protocol))? {
                 shared.emit(Event::Edits(record)).await;
+            }
+        }
+        Some(Tag::Cracks) => {
+            let (tick, _, cracks) = cracks_in(bytes).ok_or(Failure(MorkFailure::Protocol))?;
+            for word in cracks {
+                shared.emit(Event::Crack { tick, word }).await;
             }
         }
         Some(Tag::Builds) => {

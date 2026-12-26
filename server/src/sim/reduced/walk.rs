@@ -10,14 +10,19 @@
 //! and the mob that takes it is past the edge and falls.
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::content::{MorkHabitus, WANDER_ARRIVAL_M};
-use mork_core::movement::{ActorState, Collider, Ladders, SKIN, Solids, overlaps_solid, rests_on};
+use mork_core::content::{HuntContent, MorkHabitus, WANDER_ARRIVAL_M};
+use mork_core::movement::facets;
+use mork_core::movement::{ActorState, Collider, FULL_INPUT, Ladders, SKIN, Solids, overlaps_solid, rests_on};
+use mork_core::world::block::MorkBlockTable;
+use mork_core::world::slope::reach::StepBox;
+use mork_core::world::store::ChunkStore;
 
-use super::{ASK_AGAIN_TICKS, Ground};
+use super::{ASK_AGAIN_TICKS, Ground, Prepared, ReducedFaceted};
 use crate::actors::ActorHandle;
 use crate::mobs::{
-    Allowance, LAST_SEEN_ARRIVAL_M, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, steer_towards, yaw_from_radians,
+    Allowance, Mob, Tier, WAY_TICKS, WanderPhase, Way, WayEnd, steer_towards, steer_towards_at_pace, yaw_from_radians,
 };
+use crate::residency::Residency;
 use crate::sim::Sim;
 
 /// Where a mob is walking to and how fast.
@@ -83,10 +88,17 @@ fn piece<S: Solids + Ladders>(
 
 /// Where `mob` is to walk from `at`: straight at where its target was last seen, and without one on a wander's
 /// leg, begun if its pause is over.
-fn heading(mob: &mut Mob, habitus: &MorkHabitus, at: &MorkPosition, dt: f32, tick_hz: u32) -> Option<Heading> {
+fn heading(
+    mob: &mut Mob,
+    habitus: &MorkHabitus,
+    hunt: Option<HuntContent>,
+    at: &MorkPosition,
+    dt: f32,
+    tick_hz: u32,
+) -> Option<Heading> {
     if let Some(target) = mob.target() {
         let pace = habitus.walk_speed * dt;
-        let arrives = LAST_SEEN_ARRIVAL_M;
+        let arrives = hunt.expect("a mob with a target hunts").arrive_m;
         return Some(Heading { goal: target.last_seen, pace, arrives, ticks: WAY_TICKS, leg: false });
     }
     let wander = mob.wander.as_mut()?;
@@ -98,16 +110,18 @@ fn heading(mob: &mut Mob, habitus: &MorkHabitus, at: &MorkPosition, dt: f32, tic
 }
 
 /// Clears `mob`'s way from where `state` has it; the ticks to its next turn.
+#[allow(clippy::too_many_arguments)] // each argument is the caller's own table or state
 pub(super) fn clear(
     mob: &mut Mob,
     way: &mut Way,
     habitus: &MorkHabitus,
+    hunt: Option<HuntContent>,
     state: &ActorState,
     dt: f32,
     tick_hz: u32,
     ground: &Ground<'_>,
 ) -> u64 {
-    let Some(heading) = heading(mob, habitus, &state.position, dt, tick_hz) else {
+    let Some(heading) = heading(mob, habitus, hunt, &state.position, dt, tick_hz) else {
         // A pause ends with a turn, so that it lasts the ticks it says.
         return match mob.wander.map(|wander| wander.phase) {
             Some(WanderPhase::Paused { ticks_left }) if mob.target().is_none() => ticks_left.clamp(1, ASK_AGAIN_TICKS),
@@ -164,6 +178,82 @@ pub(super) fn clear(
     ASK_AGAIN_TICKS
 }
 
+/// Faceted-ground [`clear`]: steps pieces via `facets::step_actor` over warm `ChunkGround`s so
+/// every waypoint lies on the exact facet surface. Returns `(next_turn_ticks, chunks_built, hit_cold)`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn clear_faceted(
+    mob: &mut Mob,
+    way: &mut Way,
+    reach: &facets::Reach,
+    step_box: StepBox,
+    hunt: Option<HuntContent>,
+    state: &ActorState,
+    dt: f32,
+    tick_hz: u32,
+    faceted: &mut ReducedFaceted,
+    cells: &mut facets::Cells,
+    residency: &Residency,
+    store: &ChunkStore,
+    table: &MorkBlockTable,
+) -> (u64, u32, bool) {
+    let Some(heading) = heading(mob, reach.habitus(), hunt, &state.position, dt, tick_hz) else {
+        let ticks = match mob.wander.map(|wander| wander.phase) {
+            Some(WanderPhase::Paused { ticks_left }) if mob.target().is_none() => ticks_left.clamp(1, ASK_AGAIN_TICKS),
+            _ => ASK_AGAIN_TICKS,
+        };
+        return (ticks, 0, false);
+    };
+    let pace_forward = if heading.leg { mob.wander.map_or(FULL_INPUT, |w| w.params.forward) } else { FULL_INPUT };
+    let mut cur = ActorState { grounded: true, ..*state };
+    let mut chunks_built = 0u32;
+    let mut hit_cold = false;
+    for _ in 0..heading.ticks.min(WAY_TICKS) {
+        let [dx, _, dz] = cur.position.to(&heading.goal);
+        if dx.hypot(dz) <= heading.arrives {
+            break;
+        }
+        let (low, high) = step_box.chunks(&cur.position);
+        match faceted.prepare(low, high, residency, store, table, false) {
+            Prepared::Cold => {
+                hit_cold = true;
+                break;
+            }
+            Prepared::Ready { chunks_built: built } => chunks_built += built,
+        }
+        let input = steer_towards_at_pace(&cur.position, &heading.goal, heading.arrives, cur.yaw, pace_forward);
+        let view = faceted.view(residency, store, table, false);
+        let next = facets::step_actor(cells, reach, &cur, input, &view);
+        let [mx, _, mz] = cur.position.to(&next.position);
+        if !next.grounded {
+            way.push(next.position);
+            way.end = WayEnd::Drop;
+            cur = next;
+            break;
+        }
+        if mx == 0.0 && mz == 0.0 {
+            if heading.leg {
+                way.end = WayEnd::Leg;
+            }
+            break;
+        }
+        way.push(next.position);
+        cur = next;
+    }
+    let [dx, _, dz] = cur.position.to(&heading.goal);
+    if heading.leg && way.end != WayEnd::Drop && dx.hypot(dz) <= heading.arrives {
+        way.end = WayEnd::Leg;
+    }
+    if way.ahead().is_empty() && way.end == WayEnd::Leg {
+        way.end = WayEnd::Stands;
+        if let Some(wander) = mob.wander.as_mut() {
+            wander.end_leg();
+            let WanderPhase::Paused { ticks_left } = wander.phase else { unreachable!("it has just paused") };
+            return (ticks_left.clamp(1, ASK_AGAIN_TICKS), chunks_built, hit_cold);
+        }
+    }
+    (ASK_AGAIN_TICKS, chunks_built, hit_cold)
+}
+
 impl Sim {
     /// One tick of a mob of the reduced tier, which reads nothing: its pause, its leg's time and its target are
     /// counted on, and one that stands takes the next place of its way, or stands where it has none.
@@ -176,6 +266,10 @@ impl Sim {
         let mut over = false;
         // One that is due and was not served stands until it is.
         let due = matches!(mob.tier, Tier::Standing { ask_at, .. } if ask_at <= ran);
+        // A mob of this tier hits nothing: a swing it had under way is lost.
+        if let Some(hunt) = mob.hunt.as_mut() {
+            hunt.swing_lands = None;
+        }
         // A target gone, or unseen for as long as the mob holds one, ends the way towards it this tick.
         if let Some(hunt) = mob.hunt.as_mut()
             && let Some(ref mut target) = hunt.target
@@ -197,7 +291,7 @@ impl Sim {
         let chasing = hunted.is_some();
         // From where the tick begins, as the steering of a full step faces it.
         if let Some(place) = hunted {
-            state.yaw = steer_towards(&state.position, &place, 0.0, false, state.yaw).yaw;
+            state.yaw = steer_towards(&state.position, &place, 0.0, state.yaw).yaw;
         }
         if let Some(wander) = mob.wander.as_mut().filter(|_| !chasing)
             && wander.count_tick()

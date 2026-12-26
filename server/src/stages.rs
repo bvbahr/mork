@@ -10,7 +10,34 @@
 
 use std::time::Duration;
 
+use mork_core::actors::position::MorkPosition;
+use mork_core::world::VoxelPos;
+
 use crate::actors::ActorHandle;
+use crate::stats::MobStates;
+
+/// The ticks, by the sim's numbers, on which the obstructions of blocked hunters are kept: as far apart as a hunter
+/// stands before it counts as stuck (`stuck_s`, 0.5 s at 30 Hz), as rarer readings miss hunters between two.
+pub(crate) const OBSTRUCTIONS_EVERY: u64 = 15;
+/// The room for obstructions on each of those ticks, a mob of all there is room for. A hunter's body (0.7 m wide,
+/// 1.8 m tall on 0.5 m voxels) touches at most 3 × 3 × 5 = 45 voxels (36 on a floor). Because a buried hunter
+/// (`held`) stands with zero velocity, `obstructions` can log its own body (up to 45), two shifted probes when it
+/// wishes diagonally (up to 2 × 45) and one block in line of sight (up to 1): at most 136 entries on a sampled tick
+/// (45 from the body alone). Among 256 hunters, 3 a mob (768) bears only 17 buried from body overlaps alone and 5 at
+/// the 136-entry worst case, whereas pursuit runs have seen up to 42 buried alongside hunters stopped at walls; 32 a
+/// mob (8,192) bears 60 worst-case buried (182 from body overlaps alone), or 42 with 2,480 entries left for the
+/// stopped hunters.
+const OBSTRUCTIONS_A_MOB: usize = 32;
+
+/// A solid block in the way of a blocked hunter, as it was read on the tick.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Obstruction {
+    pub tick: u64,
+    pub mob: ActorHandle,
+    pub voxel: VoxelPos,
+    /// Where the tick's step left the hunter.
+    pub body: MorkPosition,
+}
 
 /// The stages a tick's CPU is split into. What a tick does besides them (the operator's requests, joins, what
 /// clients ask) is in the tick's CPU and in none of these.
@@ -29,6 +56,8 @@ pub enum Stage {
     Stepping,
     /// The reduced tier: the edits' pass over its ways, its round of turns, falls and checks, and its mobs' walk.
     Reduced,
+    /// Unfolding folded herd members into live mobs.
+    Herds,
     /// Holding the ground around players.
     Ground,
     /// Telling the clients.
@@ -36,7 +65,7 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Light,
         Self::Goals,
@@ -44,6 +73,7 @@ impl Stage {
         Self::Sensing,
         Self::Stepping,
         Self::Reduced,
+        Self::Herds,
         Self::Ground,
         Self::Telling,
     ];
@@ -56,6 +86,7 @@ impl Stage {
             Self::Sensing => "sensing",
             Self::Stepping => "stepping",
             Self::Reduced => "reduced",
+            Self::Herds => "herds",
             Self::Ground => "ground",
             Self::Telling => "telling",
         }
@@ -71,8 +102,7 @@ pub struct RouteAges {
     pub age_max: u64,
 }
 
-/// What one tick's edits through the desk came to, and what they cost routing. Players' builds are not among the
-/// edits.
+/// What one tick's edits through the desk came to. Players' builds are not among them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct EditCounts {
     /// Edits the tick took from the desk; of them, those the world accepted; and of those, the ones that changed
@@ -80,12 +110,13 @@ pub struct EditCounts {
     pub attempted: u32,
     pub applied: u32,
     pub changed: u32,
-    /// Builds started on the tick to replace a followed field, apart by whether an edit made it dirty; and builds
-    /// in hand started over, apart likewise.
-    pub rebuilds_by_edit: u32,
-    pub rebuilds_other: u32,
-    pub restarts_by_edit: u32,
-    pub restarts_other: u32,
+}
+
+/// What one tick's mobs did to blocks: the hits they dealt, and the blocks those hits made air of.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BashCounts {
+    pub hits: u32,
+    pub breaks: u32,
 }
 
 /// One tick's figures.
@@ -105,6 +136,49 @@ pub struct TickStages {
     /// The clients the tick told of their actors.
     pub told: u32,
     pub edits: EditCounts,
+    pub bashes: BashCounts,
+    /// The edited chunks the world's store held at the tick's end.
+    pub edited_chunks: u32,
+    /// The mobs of the tick by where each stood.
+    pub states: MobStates,
+}
+
+/// What one tick told one client of the actors.
+#[derive(Clone, Copy, Debug)]
+pub struct ToldTick {
+    pub tick: u64,
+    /// The actor id of the client's own player.
+    pub own: u16,
+    /// The bytes the client's actors took of the tick's.
+    pub bytes: u32,
+    pub left: Left,
+    pub cracks: Cracks,
+}
+
+/// What one tick told one client of cracked blocks.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Cracks {
+    /// The cracks sent.
+    pub told: u8,
+    /// The chunks they were of.
+    pub chunks: u8,
+    /// Whether the blocks to tell of were chosen anew.
+    pub chose: bool,
+}
+
+/// What one tick's records left a client waiting for, by what the actors were ranked by on that tick: judged here, as
+/// what a client never hears, and whom a mob hunted between two words, cannot be told from its side.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Left {
+    /// Whether another actor's record would still have gone into the tick without a part more: where none would, a
+    /// word due early waits.
+    pub room: bool,
+    /// The near players and close hunters whose last deed the client has not been told of.
+    pub waiting: u16,
+    /// How many ticks ago the oldest of those deeds began.
+    pub oldest: u32,
+    /// The close hunters that began a swing on this tick.
+    pub swings: u16,
 }
 
 /// A mob that has wanted a route: since when, and since when it has been given one.
@@ -123,6 +197,9 @@ pub struct StageLog {
     ticks: Vec<TickStages>,
     /// By actor id: a slot taken by another mob starts over.
     pursuits: Box<[Option<Pursuit>]>,
+    obstructions: Vec<Obstruction>,
+    obstructions_dropped: u64,
+    told: Vec<ToldTick>,
 }
 
 /// A mob that wants a route at a tick, and whether it has been given one.
@@ -132,13 +209,44 @@ impl StageLog {
     /// Room for `ticks` ticks and for the pursuits of `actors` actor slots; none at all for no ticks.
     pub(crate) fn new(ticks: usize, actors: usize) -> Self {
         let actors = if ticks == 0 { 0 } else { actors };
-        Self { ticks: Vec::with_capacity(ticks), pursuits: vec![None; actors].into_boxed_slice() }
+        Self {
+            ticks: Vec::with_capacity(ticks),
+            pursuits: vec![None; actors].into_boxed_slice(),
+            obstructions: Vec::with_capacity(Self::obstruction_room(ticks, actors)),
+            obstructions_dropped: 0,
+            told: Vec::new(),
+        }
     }
 
-    /// The bytes `new` takes from the heap.
-    pub(crate) fn bytes(ticks: usize, actors: usize) -> usize {
+    /// With room besides for what each of `clients` clients is told on each of `ticks` ticks.
+    pub(crate) fn telling(mut self, ticks: usize, clients: usize) -> Self {
+        self.told = Vec::with_capacity(ticks * clients);
+        self
+    }
+
+    /// The bytes `new` and `telling` take from the heap.
+    pub(crate) fn bytes(ticks: usize, actors: usize, clients: usize) -> usize {
         let actors = if ticks == 0 { 0 } else { actors };
-        ticks * size_of::<TickStages>() + actors * size_of::<Option<Pursuit>>()
+        ticks * size_of::<TickStages>()
+            + actors * size_of::<Option<Pursuit>>()
+            + Self::obstruction_room(ticks, actors) * size_of::<Obstruction>()
+            + ticks * clients * size_of::<ToldTick>()
+    }
+
+    /// What the clients were told on the ticks kept, as far as the room for it goes.
+    pub fn told(&self) -> &[ToldTick] {
+        &self.told
+    }
+
+    pub(crate) fn keep_told(&mut self, told: ToldTick) {
+        if self.told.len() < self.told.capacity() {
+            self.told.push(told);
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)] // a small constant
+    fn obstruction_room(ticks: usize, actors: usize) -> usize {
+        ticks.div_ceil(OBSTRUCTIONS_EVERY as usize) * actors * OBSTRUCTIONS_A_MOB
     }
 
     pub(crate) fn has_room(&self) -> bool {
@@ -148,6 +256,28 @@ impl StageLog {
     pub(crate) fn clear(&mut self) {
         self.ticks.clear();
         self.pursuits.fill(None);
+        self.obstructions.clear();
+        self.obstructions_dropped = 0;
+        self.told.clear();
+    }
+
+    /// The obstructions of the hunters blocked on the ticks of `OBSTRUCTIONS_EVERY`, oldest first, as far as the
+    /// room for them goes.
+    pub fn obstructions(&self) -> &[Obstruction] {
+        &self.obstructions
+    }
+
+    /// How many obstructions there was no room for. Who reads what blocked a hunter has to see none.
+    pub fn obstructions_dropped(&self) -> u64 {
+        self.obstructions_dropped
+    }
+
+    pub(crate) fn keep_obstruction(&mut self, obstruction: Obstruction) {
+        if self.obstructions.len() < self.obstructions.capacity() {
+            self.obstructions.push(obstruction);
+        } else {
+            self.obstructions_dropped += 1;
+        }
     }
 
     /// The ticks kept, oldest first. Ticks past the room asked for are not kept, nor are their pursuits.
@@ -161,14 +291,14 @@ impl StageLog {
     }
 
     /// Keeps `tick` and what its pursuers held, where there is room for the tick.
-    pub(crate) fn keep(&mut self, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    pub(crate) fn keep(&mut self, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
         if self.ticks.len() == self.ticks.capacity() {
             return;
         }
         for (mob, routed) in pursuits {
             self.pursues(mob, tick.tick, routed);
         }
-        self.ticks.push(tick);
+        self.ticks.push(*tick);
     }
 
     /// Notes that `mob` wants a route at `tick`, and has been given one where `routed`.
@@ -193,8 +323,11 @@ pub(crate) struct Laps {
     recording: Option<u64>,
     at: Option<Duration>,
     pub(crate) cpu: [Duration; Stage::COUNT],
+    #[cfg(test)]
+    pub(crate) lapped: [u32; Stage::COUNT],
     pub(crate) routes: RouteAges,
     pub(crate) edits: EditCounts,
+    pub(crate) bashes: BashCounts,
     pub(crate) told: u32,
 }
 
@@ -220,6 +353,10 @@ impl Laps {
     pub(crate) fn lap(&mut self, stage: Stage) {
         if self.recording.is_none() {
             return;
+        }
+        #[cfg(test)]
+        {
+            self.lapped[stage as usize] += 1;
         }
         let now = cpu_now();
         if let (Some(now), Some(before)) = (now, self.at) {
@@ -263,15 +400,31 @@ mod tests {
             lit: 0,
             told: 0,
             edits: EditCounts::default(),
+            bashes: BashCounts::default(),
+            edited_chunks: 0,
+            states: MobStates::default(),
         }
+    }
+
+    #[test]
+    fn a_full_log_counts_the_obstructions_it_has_no_room_for_until_it_is_cleared() {
+        let mut log = StageLog::new(1, 1);
+        let (mob, voxel) = (ActorHandle { id: 0, generation: 1 }, VoxelPos::new(0, 0, 0));
+        let seen = Obstruction { tick: 1, mob, voxel, body: MorkPosition::default() };
+        for _ in 0..OBSTRUCTIONS_A_MOB + 2 {
+            log.keep_obstruction(seen);
+        }
+        assert_eq!((log.obstructions().len(), log.obstructions_dropped()), (OBSTRUCTIONS_A_MOB, 2));
+        log.clear();
+        assert_eq!((log.obstructions().len(), log.obstructions_dropped()), (0, 0));
     }
 
     #[test]
     fn a_full_log_takes_no_pursuits_from_the_ticks_it_refuses() {
         let [waiting, late] = [0, 1].map(|id| ActorHandle { id, generation: 1 });
         let mut log = StageLog::new(1, 2);
-        log.keep(figures(1), [(waiting, false)]);
-        log.keep(figures(2), [(waiting, true), (late, true)]);
+        log.keep(&figures(1), [(waiting, false)]);
+        log.keep(&figures(2), [(waiting, true), (late, true)]);
         assert_eq!(log.ticks().len(), 1);
         let waiting = log.pursuit(waiting).expect("wanted on the tick kept");
         assert_eq!((waiting.wanted_at, waiting.routed_at), (1, None));

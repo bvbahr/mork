@@ -35,7 +35,7 @@ Out:
 - The finish cost 0.02 to 0.04 ms of terrain in the trial, by a run that judges nothing.
 
 ## Next
-Waits for the cracks (slice/bashing) on main, since both change `terrain.c`, its shader and the face's words. Then a PLAN.md, and the build. The light's trial (task/air-and-sun) starts from a build that has both, and there the budget is judged.
+A PLAN.md, by a planner at a free slot, then the build. The cracks it waited for are on main (dbffe653e): chunks with a damaged block are drawn by a pipeline of their own (D-ZS43UVPNS5JBWJAV), so the finish goes into both and a wall must not change its look when one of its blocks is hit. The light's trial (task/air-and-sun) starts from a build that has both, and there the budget is judged.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

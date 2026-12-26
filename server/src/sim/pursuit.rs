@@ -76,7 +76,7 @@ pub(super) fn wall_with_a_gap(arena: &mut Arena, at: i32, gap: std::ops::RangeIn
 /// Turns `mob` to face `place`, as sight needs of a kind that sees ahead only.
 pub(super) fn face(arena: &mut Arena, mob: ActorHandle, place: &MorkPosition) {
     let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
-    state.yaw = steer_towards(&state.position, place, 0.0, false, state.yaw).yaw;
+    state.yaw = steer_towards(&state.position, place, 0.0, state.yaw).yaw;
 }
 
 /// Steps `arena` until `done`, which it must within `limit` ticks.
@@ -297,11 +297,13 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     // The first look that fails is where it starts to count.
     arena.step_to_look(p0);
     assert_eq!(arena.sim.mobs.get(mob).expect("mob").target().expect("remembered").ticks_unseen, 1);
+    let kind_number = arena.sim.actors.get(mob).expect("mob").kind;
+    let arrive_m = arena.shared.options.hunt_table.of(kind_number).expect("it hunts").arrive_m;
     let mut arrived = None;
     for unseen in 2..give_up {
         arena.step_tick();
         assert!(arena.sim.mobs.get(mob).expect("mob").target().is_some(), "remembers at unseen tick {unseen}");
-        if distance_to(&arena, mob, &last_seen) <= LAST_SEEN_ARRIVAL_M {
+        if distance_to(&arena, mob, &last_seen) <= arrive_m {
             arrived = Some(unseen);
             break;
         }
@@ -310,7 +312,7 @@ fn walks_to_last_seen_stands_and_forgets(kind: &str) {
     let walked = at_loss.to(&arena.sim.actors.get(mob).expect("mob").state.position);
     let walked = walked[0].hypot(walked[2]);
     assert!(
-        walked >= separation - LAST_SEEN_ARRIVAL_M - 0.05,
+        walked >= separation - arrive_m - 0.05,
         "walked {walked:.2} m from the loss to the last seen place, {separation:.2} m away"
     );
     assert!(arrived + 10 < give_up, "arrived at unseen tick {arrived}, leaving room to stand before {give_up}");

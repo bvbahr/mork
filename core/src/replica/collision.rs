@@ -5,6 +5,7 @@
 //! pose, never to invented ground.
 
 use super::{Entry, Replica, Word};
+use crate::world::chunk;
 use crate::world::voxel::Voxel;
 use crate::world::{ChunkPos, VoxelPos};
 
@@ -28,6 +29,14 @@ pub enum ChunkHeld {
     Loading,
     /// Resident at this chunk version.
     Resident(u32),
+}
+
+/// A chunk as `Replica::collision` reads it, borrowed from a replica that does not change meanwhile.
+#[derive(Clone, Copy)]
+pub(crate) struct ChunkCollision<'a> {
+    pub(crate) chunk: ChunkPos,
+    /// Its entry and the bytes of the chunk held, or what every voxel of it answers.
+    found: Result<(&'a Entry, Option<&'a [u8]>), Collision>,
 }
 
 impl Entry {
@@ -105,27 +114,165 @@ impl Replica {
         entry.heard_version()
     }
 
+    /// Whether the chunk held of `pos` is what the server told (`Entry::is_current`), and that at
+    /// `version`: edits heard and not yet drawn are counted.
+    pub fn is_current_at(&self, pos: ChunkPos, version: u32) -> bool {
+        !self.ending
+            && self
+                .entry_of(pos)
+                .map(|index| &self.tables.entries[index])
+                .is_some_and(|entry| entry.is_current() && entry.server.is_some_and(|word| word.version == version))
+    }
+
+    /// What `collision` reads of `chunk`, found once for the many voxels asked of one.
+    pub(crate) fn chunk_collision(&self, chunk: ChunkPos) -> ChunkCollision<'_> {
+        let found = if self.ending {
+            Err(Collision::Unready)
+        } else if !chunk.in_world() {
+            Err(Collision::Outside)
+        } else {
+            self.entry_of(chunk)
+                .map(|index| &self.tables.entries[index])
+                .and_then(|entry| {
+                    let held = entry.resident.filter(|_| entry.is_current())?;
+                    Some((entry, self.api.held_chunk(held.slot)))
+                })
+                .ok_or(Collision::Unready)
+        };
+        ChunkCollision { chunk, found }
+    }
+
+    /// `collision` at a voxel of `of`'s chunk.
+    pub(crate) fn collision_in(&self, of: &ChunkCollision<'_>, at: VoxelPos) -> Collision {
+        let (entry, held) = match of.found {
+            Ok(found) => found,
+            Err(nothing) => return nothing,
+        };
+        // The runs alone, which `is_current` holds contiguous from the chunk held: not the loose
+        // edits the aim reads besides them (`heard`), which may have gaps before them.
+        self.of_runs(entry, at)
+            .map(|queued| queued.voxel)
+            .or_else(|| held.map(|bytes| chunk::voxel(bytes, at.index())))
+            .map_or(Collision::Unready, Collision::Voxel)
+    }
+
     /// The voxel a prediction reads at `at`: what the chunk held and the edits heard of it make, where
     /// that is the server's own word (`Entry::is_current`), the world's edge where there is no world,
     /// and `Unready` for anything else, which the prediction treats as a reason to show the server's
     /// pose, not as ground.
     pub fn collision(&self, at: VoxelPos) -> Collision {
+        self.collision_in(&self.chunk_collision(at.chunk()), at)
+    }
+
+    /// Visits every voxel in a resident chunk that has an authoritative server edit queued or in
+    /// flight ahead of the chunk's resident slot and [`ChunkGround`] marks (and loose edits when
+    /// `include_loose` is true, for aiming). Returns in O(1) when no edits are queued.
+    pub fn for_each_queued_edit(&self, include_loose: bool, mut visit: impl FnMut(VoxelPos)) {
         if self.ending {
-            return Collision::Unready;
+            return;
         }
-        let chunk = at.chunk();
-        if !chunk.in_world() {
-            return Collision::Outside;
+        let runs_empty = self.tables.edits.free.len() == super::queue::POOLED_EDITS;
+        let loose_empty = !include_loose || self.tables.loose_edits.free.len() == super::queue::LOOSE_EDITS;
+        if runs_empty && loose_empty {
+            return;
         }
-        let Some(entry) = self.entry_of(chunk).map(|index| &self.tables.entries[index]) else {
-            return Collision::Unready;
-        };
-        let Some(held) = entry.resident.filter(|_| entry.is_current()) else { return Collision::Unready };
-        // The runs alone, which `is_current` holds contiguous from the chunk held: not the loose
-        // edits the aim reads besides them (`heard`), which may have gaps before them.
-        self.of_runs(entry, at)
-            .map(|queued| queued.voxel)
-            .or_else(|| self.api.chunk_voxel(held.slot, at.index()))
-            .map_or(Collision::Unready, Collision::Voxel)
+        for entry in self.tables.entries.iter() {
+            let Some(held) = entry.resident else { continue };
+            let resident_ver = held.state.version;
+            if include_loose || entry.is_current() {
+                if let Some(job) = entry.inflight {
+                    for edit in self.tables.edits.iter(job.run) {
+                        if edit.version > resident_ver {
+                            visit(entry.pos.voxel(usize::from(edit.index)));
+                        }
+                    }
+                }
+                for edit in self.tables.edits.iter(entry.queued) {
+                    if edit.version > resident_ver {
+                        visit(entry.pos.voxel(usize::from(edit.index)));
+                    }
+                }
+            }
+            if include_loose {
+                for edit in self.tables.loose_edits.loose(entry.loose) {
+                    if edit.version > resident_ver {
+                        visit(entry.pos.voxel(usize::from(edit.index)));
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::replica::Event;
+    use crate::replica::tests::{SPEC, generated_at_origin, replica_and_pool};
+    use crate::session::{Outcome, Task};
+    use crate::world::block::AIR;
+    use crate::world::codec::chunk_hash;
+    use crate::world::store::{ChunkState, EditEvent};
+    use crate::world::voxel::{PLAYER_WORK, Voxel};
+
+    /// Guards `c2-review.md` point 2 on a real `Replica`: contiguous queued/in-flight server
+    /// edits ahead of the resident slot are visited by `for_each_queued_edit` while the chunk is
+    /// current, and disappear once the edit job installs them into the resident slot.
+    #[test]
+    #[allow(unsafe_code, reason = "unit test finishes chunk jobs directly without worker threads")]
+    fn for_each_queued_edit_reports_pending_server_edits_ahead_of_resident_slot() {
+        let origin = ChunkPos::new(0, 0, 0);
+        let (mut replica, _) = replica_and_pool(&SPEC);
+        replica.want(origin).expect("room");
+        let blocks = generated_at_origin();
+        let initial_hash = chunk_hash(blocks.iter().copied());
+        replica.on_event(Event::ChunkState {
+            pos: origin,
+            state: ChunkState { version: 0, hash: initial_hash },
+            parcel: None,
+        });
+        let index = replica.entry_of(origin).expect("wanted");
+        let gen_slot = replica.tables.entries[index].inflight.expect("generate job queued").slot;
+        // SAFETY: no worker thread runs in this unit test, and `gen_slot` was just dispatched.
+        unsafe { replica.api.worker_side(Task::Chunk(gen_slot)) }.finish(Outcome::Ready { hash: initial_hash });
+        replica.complete(gen_slot);
+        assert_eq!(replica.chunk_held(origin), ChunkHeld::Resident(0));
+
+        // No queued edits yet -> O(1) empty.
+        let mut seen = Vec::new();
+        replica.for_each_queued_edit(false, |v| seen.push(v));
+        assert_eq!(seen, Vec::<VoxelPos>::new());
+
+        // Deliver a contiguous authoritative server edit (version 1) while the worker has not yet
+        // built it into the resident slot.
+        let edit_pos = VoxelPos::new(4, 7, 4);
+        let dug = Voxel::new(AIR, PLAYER_WORK).expect("dug air");
+        let mut edited = blocks.clone();
+        edited[edit_pos.index()] = dug;
+        let hash = chunk_hash(edited.iter().copied());
+        replica.hear_edit(EditEvent {
+            pos: origin,
+            version: 1,
+            index: u16::try_from(edit_pos.index()).expect("index"),
+            voxel: dug,
+            hash,
+        });
+
+        assert_eq!(replica.collision(edit_pos), Collision::Voxel(dug), "chunk is current with queued edit");
+        assert_eq!(replica.chunk_held(origin), ChunkHeld::Resident(0), "resident slot is still v0");
+
+        seen.clear();
+        replica.for_each_queued_edit(false, |v| seen.push(v));
+        assert_eq!(seen, vec![edit_pos], "pending server edit is reported before resident marks catch up");
+
+        // Once the edit job completes, resident catches up to v1 and nothing remains pending.
+        let edit_slot = replica.tables.entries[index].inflight.expect("edit job queued").slot;
+        // SAFETY: no worker thread runs in this unit test, and `edit_slot` was just dispatched.
+        unsafe { replica.api.worker_side(Task::Chunk(edit_slot)) }.finish(Outcome::Ready { hash });
+        replica.complete(edit_slot);
+        assert_eq!(replica.chunk_held(origin), ChunkHeld::Resident(1));
+        seen.clear();
+        replica.for_each_queued_edit(false, |v| seen.push(v));
+        assert_eq!(seen, Vec::<VoxelPos>::new(), "caught-up chunk reports no pending edits");
     }
 }

@@ -35,6 +35,8 @@ use std::time::Duration;
 mod beams;
 mod check;
 mod collision;
+#[cfg(test)]
+mod crack_tests;
 mod lights;
 mod queue;
 mod shown;
@@ -42,6 +44,7 @@ pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{
     ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, SLOPE_SAMPLE,
 };
+pub(crate) use collision::ChunkCollision;
 pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
 use queue::{EditPool, EditQueue, LOOSE_EDITS, LooseEdits, POOLED_EDITS, Queued};
@@ -52,10 +55,14 @@ use shown::{BuildingPhase, NO_SHOWN, ShownState};
 use crate::actors::arena::{Arena, Full};
 use crate::clock;
 use crate::content::{MAX_HELD_CHANGES_PER_PUMP, MAX_PREDICTED_BUILDS, MorkPumpLimits, RAMPS_OPEN};
+use crate::cracks::{Crack, CrackTable};
 use crate::inbox::Parcel;
 use crate::metrics::Histogram;
 use crate::pages::{PageList, PagesView};
-use crate::protocol::{ChunkEntry, ChunkSection, ColumnSection, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check};
+use crate::predict::Builds;
+use crate::protocol::{
+    ChunkEntry, ChunkSection, ColumnSection, CrackWord, EditsRecord, MAX_SECTION_EDITS, Refusal, fold_check,
+};
 use crate::session::{
     ApiSide, ColumnJob, ColumnMode, EDIT_RECORDS, Job, JobKind, LIGHT_SLOTS, MAX_RUN_EDITS, MeshJob, MorkSessionSpec,
     NO_SLOT, OverlayVoxel, PageHeader, SlotState, Task, TopsChanged,
@@ -63,6 +70,7 @@ use crate::session::{
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
 use crate::workers::Pool;
+use crate::world::block::AIR;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
@@ -913,12 +921,17 @@ pub struct Replica {
     /// frame drawn while `settled` holds is the replica's state for as long as it does not move
     /// (D-XDQ52J3CWCCNGQVL), which the never-darker check judges against.
     settle_epoch: u64,
+    /// Raised as `collision` first reads an edit that fills a voxel of a chunk held, and by nothing else: what may
+    /// now stand where an actor was about to go. A chunk that arrives or is repaired whole raises nothing.
+    placed_epoch: u64,
     stats: MorkWorldStats,
     /// The section being heard.
     staged: Staged,
     /// How long each edit took from its arrival to being held: how soon a build shows in what the
     /// player aims at, which a build aimed before it shows is judged against the old world by.
     edits_shown: &'static Histogram,
+    /// The cracks in damaged blocks the server has told of.
+    cracks: CrackTable,
 }
 
 /// Why a chunk is not meshed now.
@@ -978,10 +991,32 @@ impl Replica {
             drawn_observer: shown::DrawnObserver::default(),
             lights: lights::Lights::default(),
             settle_epoch: 0,
+            placed_epoch: 0,
             stats: MorkWorldStats::default(),
             staged: Staged::Nothing,
             edits_shown,
+            cracks: CrackTable::new(),
         }
+    }
+
+    /// Takes a crack said as of the server tick `tick`, for a player in the voxel `from`. One of a
+    /// chunk not held as the server had it then is refused, whether the client is behind the server
+    /// or ahead of the word.
+    pub fn on_crack(&mut self, tick: u64, word: CrackWord, from: VoxelPos) {
+        if self.is_current_at(word.at.chunk(), word.version) {
+            self.cracks.take(word, tick, from);
+        }
+    }
+
+    /// Drops the cracks the server has said no more of by its tick `now` for `CRACK_TICKS`.
+    pub fn expire_cracks(&mut self, now: u64) {
+        self.cracks.expire(now);
+    }
+
+    /// The cracks to show: all held but those of blocks a predicted build of `builds` writes, which
+    /// show again if the build is refused.
+    pub fn cracks_shown<'a>(&'a self, builds: &'a Builds) -> impl Iterator<Item = Crack> + 'a {
+        self.cracks.iter().filter(|crack| builds.written(crack.at, || self.heard_version(crack.at.chunk())).is_none())
     }
 
     /// What the replica holds and has done. What is within the view distance is counted as chunks
@@ -1069,6 +1104,7 @@ impl Replica {
         }
         self.tables.by_pos.remove(pos);
         self.tables.places[index] = None;
+        self.cracks.drop_chunk(pos);
         // A chunk let go within the view distance is one a walk may have gone past: it starts over.
         if let Some(within) = &mut self.within
             && within.holds(pos)
@@ -1427,6 +1463,11 @@ impl Replica {
             && self.shown_meshes == 0
     }
 
+    /// Differs when a block has been put down since it was last read, in what `collision` reads.
+    pub fn placed_epoch(&self) -> u64 {
+        self.placed_epoch
+    }
+
     pub fn settle_epoch(&self) -> u64 {
         self.settle_epoch
     }
@@ -1461,6 +1502,47 @@ impl Replica {
         }
         let resident = self.tables.entries[self.entry_of(pos)?].resident?;
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
+    }
+
+    /// Whether the current world uses map-driven faceted ground.
+    pub fn is_faceted(&self) -> bool {
+        self.api.worldgen().is_faceted()
+    }
+
+    /// What each block in the session's world is.
+    pub fn table(&self) -> &crate::world::block::MorkBlockTable {
+        self.api.table()
+    }
+
+    /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
+    /// non-faceted worlds.
+    pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let resident = self.tables.entries[self.entry_of(at)?].resident?;
+        Some(self.api.ground(resident.slot))
+    }
+
+    /// The faceted ground matching what is currently drawn for chunk `at`: the ready shown
+    /// overlay slot once a mesh built from it has been drawn (so predicted digs and placements
+    /// take effect at once under drawn actors), else the authoritative resident slot. `None` when
+    /// not held, ending, or on non-faceted worlds.
+    pub fn drawn_chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let entry = &self.tables.entries[self.entry_of(at)?];
+        if entry.shown != shown::NO_SHOWN {
+            let state = &self.tables.shown_states[entry.shown as usize];
+            if state.drawn
+                && let Some(slot) = state.current
+            {
+                return Some(self.api.ground(slot));
+            }
+        }
+        let resident = entry.resident?;
+        Some(self.api.ground(resident.slot))
     }
 
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
@@ -1537,7 +1619,9 @@ impl Replica {
             | Event::Closed
             | Event::Replaced
             | Event::Forgotten
-            | Event::Failed(_) => {}
+            | Event::Failed(_)
+            // Whoever knows where the player stands says so with it (`on_crack`).
+            | Event::Crack { .. } => {}
         }
     }
 
@@ -1651,6 +1735,7 @@ impl Replica {
                     self.on_chunk_section(section, &entries[..len]);
                     let first = section.last - (u32::from(section.count) - 1);
                     for (&(index, voxel), version) in entries[..len].iter().zip(first..=section.last) {
+                        self.cracks.drop_edited(section.pos.voxel(usize::from(index)), version);
                         taken(&ChunkEntry { pos: section.pos, version, index, voxel });
                     }
                 }
@@ -1829,6 +1914,7 @@ impl Replica {
         let first = section.last - (u32::from(section.count) - 1);
         let head = entry.head();
         let held_version = entry.held_version();
+        let mut filled = false;
         if unseen && known && head.is_none_or(|head| section.last > head) {
             // Ahead of the head by more than one: what is between was missed.
             if head.is_some_and(|head| head + 1 < first) {
@@ -1855,10 +1941,16 @@ impl Replica {
                     self.stats.edit_pool_full += (edits.len() - at) as u64;
                     break;
                 }
+                filled |= voxel.block() != AIR;
             }
         }
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
+        }
+        // A section queued is the server's newest word, so `collision` reads it from here on where the chunk is current:
+        // one that is not waits to be repaired whole.
+        if filled && entry.is_current() {
+            self.placed_epoch += 1;
         }
         if known {
             self.keep_unqueued(index, section, edits);
@@ -2040,6 +2132,8 @@ impl Replica {
 
     fn ask_full(&mut self, index: usize) {
         let pos = self.tables.entries[index].pos;
+        // What is held of the chunk is in doubt, and so is what was said of its blocks.
+        self.cracks.drop_chunk(pos);
         if self.shared.send_command(Command::Want { pos, full: true }) {
             self.tables.entries[index].ask = Ask::Owed;
             self.stats.refetches += 1;
@@ -2537,6 +2631,9 @@ impl Replica {
                 }
                 let loose = &mut self.tables.entries[index].loose;
                 self.tables.loose_edits.forget_loose(loose, |version| version <= state.version);
+                if matches!(job.kind, JobKind::Install | JobKind::Generate) {
+                    self.cracks.drop_chunk(job.pos);
+                }
                 self.recount(index);
                 let now = clock::now_ns();
                 for queued in self.tables.edits.iter(inflight.run) {
@@ -2757,7 +2854,7 @@ pub(crate) mod tests {
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
-    fn wanting() -> Replica {
+    pub(super) fn wanting() -> Replica {
         let mut replica = replica();
         replica.want(ChunkPos::new(0, 0, 0)).expect("room");
         replica
@@ -3526,6 +3623,38 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn only_a_block_put_down_is_counted_as_one() {
+        use crate::world::block::AIR;
+
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let untouched = ChunkState { version: 0, hash: hash(&blocks) };
+        replica.want(ORIGIN).expect("room");
+        let placed = replica.placed_epoch();
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        assert_eq!(replica.placed_epoch(), placed, "a chunk that arrives");
+
+        let mut edit = |replica: &mut Replica, version, block| {
+            blocks[0] = bare(block);
+            let hash = hash(&blocks);
+            replica.hear_edit(EditEvent { pos: ORIGIN, version, index: 0, voxel: blocks[0], hash });
+        };
+        edit(&mut replica, 1, AIR);
+        assert_eq!(replica.placed_epoch(), placed, "a block that goes");
+        edit(&mut replica, 2, 1);
+        assert_eq!(replica.placed_epoch(), placed + 1, "a block put down, read before its job is done");
+        advance_until(&mut replica, "the edits to be held", |replica| replica.stats().edits_applied == 2);
+        assert_eq!(replica.placed_epoch(), placed + 1, "building it in adds nothing");
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
     fn a_chunk_taken_in_is_counted_though_as_many_are_let_go() {
         clock::start();
         let (mut replica, pool) = replica_and_pool(&SPEC);
@@ -3777,7 +3906,7 @@ pub(crate) mod tests {
     }
 
     /// The server's next edit of the chunk at `ORIGIN`, of the voxel at `at`, taken by `blocks`.
-    fn next_edit(blocks: &mut Blocks, version: u32, at: VoxelPos) -> EditEvent {
+    pub(super) fn next_edit(blocks: &mut Blocks, version: u32, at: VoxelPos) -> EditEvent {
         let voxel = other(blocks[at.index()]);
         blocks[at.index()] = voxel;
         let hash = crate::world::codec::chunk_hash(blocks.iter().copied());
@@ -3922,7 +4051,7 @@ pub(crate) mod tests {
         replica.chunk(ORIGIN).is_some_and(|chunk| chunk.state == state)
     }
 
-    fn along_x(x: u32) -> VoxelPos {
+    pub(super) fn along_x(x: u32) -> VoxelPos {
         VoxelPos::new(i32::try_from(x % 8).expect("small"), i32::try_from(x / 8).expect("small"), 0)
     }
 
@@ -4131,7 +4260,7 @@ pub(crate) mod tests {
     }
 
     /// A replica holding the chunk at version 1, and the worker.
-    fn holding_one() -> (Replica, Box<Blocks>, &'static Pool, std::thread::JoinHandle<()>) {
+    pub(super) fn holding_one() -> (Replica, Box<Blocks>, &'static Pool, std::thread::JoinHandle<()>) {
         let (mut replica, mut blocks, pool, worker) = holding_origin();
         replica.hear_edit(next_edit(&mut blocks, 1, along_x(1)));
         let state = chunk_at(1, &blocks);
@@ -4199,7 +4328,7 @@ pub(crate) mod tests {
     }
 
     /// Sends the whole chunk at `version` and waits for it to be held.
-    fn repair(replica: &mut Replica, version: u32, blocks: &Blocks) {
+    pub(super) fn repair(replica: &mut Replica, version: u32, blocks: &Blocks) {
         let state = chunk_at(version, blocks);
         send_chunk(replica, state, blocks);
         advance_until(replica, "the repair", |replica| held_at(replica, state));
@@ -9108,6 +9237,198 @@ pub(crate) mod tests {
             Some(z_block),
             "other player's voxel Z present in rebuilt shown slot"
         );
+        pool.stop();
+        worker.join().expect("worker stops");
+    }
+
+    /// `Replica::chunk_ground` returns `None` on non-faceted worlds, `Some(&ChunkGround)` for a
+    /// resident chunk on a faceted world (reflecting edits), and `None` once `begin_end` runs.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_chunk_ground_returns_ground_only_on_faceted_worlds() {
+        use crate::movement::facets::Mark;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 32,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        // Non-faceted world always returns None even when ORIGIN is resident.
+        let (mut plain, plain_pool) = replica_and_pool(&spec);
+        let plain_worker = crate::workers::spawn(0, plain_pool, &plain.shared.inbox);
+        let plain_blocks = generated_at_origin();
+        let plain_state =
+            ChunkState { version: 0, hash: crate::world::codec::chunk_hash(plain_blocks.iter().copied()) };
+        plain.want(ORIGIN).expect("fits");
+        plain.on_event(Event::ChunkState { pos: ORIGIN, state: plain_state, parcel: None });
+        advance_until(&mut plain, "plain resident", |r| r.chunk(ORIGIN).is_some());
+        assert!(plain.chunk_ground(ORIGIN).is_none(), "non-faceted world returns None");
+        plain_pool.stop();
+        plain_worker.join().expect("plain worker stops");
+
+        // Faceted world exposes resident slot's ChunkGround, reflects edits, and hides it on begin_end.
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "not held yet");
+        let mut blocks = crate::world::chunk::air();
+        let wall_pos = VoxelPos::new(4, 4, 4);
+        let wall = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        blocks[wall_pos.index()] = wall;
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(&mut replica, "faceted resident", |r| r.chunk(ORIGIN).is_some());
+
+        let ground = replica.chunk_ground(ORIGIN).expect("faceted resident exposes ChunkGround");
+        assert_eq!(ground.mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(ground.mark([0, 0, 0]), None);
+
+        replica.begin_end();
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "ending replica returns None");
+        assert!(replica.drawn_chunk_ground(ORIGIN).is_none(), "ending replica drawn_chunk_ground returns None");
+        pool.stop();
+        worker.join().expect("faceted worker stops");
+    }
+
+    /// `Replica::drawn_chunk_ground` serves the ready shown overlay slot's `ChunkGround` once its
+    /// mesh is drawn (so a predicted floor dug a moment ago takes effect immediately under remote
+    /// actors' drawn feet), while `chunk_ground` keeps the authoritative resident slot, and reverts
+    /// once the overlay is released.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_drawn_chunk_ground_reflects_drawn_shown_overlay_and_reverts() {
+        use crate::movement::facets::Mark;
+        use crate::session::OverlayVoxel;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 2,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 2,
+            predicted_slots: 2,
+        };
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        let mut blocks = crate::world::chunk::air();
+        let floor_pos = VoxelPos::new(4, 4, 4);
+        blocks[floor_pos.index()] = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let col = ColumnPos::new(cx, cz);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                        parcel: Some(p),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "resident meshed", |r| r.mesh_version(ORIGIN) == Some(1));
+        assert_eq!(replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]), Some(Mark::Whole));
+
+        // Predict digging the floor voxel: once the shown mesh is drawn, `drawn_chunk_ground`
+        // reflects `Mark::Nothing` while authoritative `chunk_ground` stays `Mark::Whole`.
+        let dug = OverlayVoxel {
+            index: u16::try_from(floor_pos.index()).expect("index"),
+            voxel: Voxel::new(AIR, crate::world::voxel::RampMode::Off).expect("dug air"),
+        };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[dug], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown mesh drawn", |r| r.drawn_checks().shown_meshes_drawn >= 1);
+
+        assert_eq!(
+            replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "authoritative resident ground stays untouched",
+        );
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]),
+            Some(Mark::Nothing),
+            "drawn_chunk_ground reflects the predicted dug floor at once",
+        );
+
+        // Clearing the overlay reverts `drawn_chunk_ground` once the resident mesh is redrawn.
+        replica.begin_overlay_sync();
+        replica.clear_unwritten_overlays(|_, _| false);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown slot released", |r| r.shown_slots_in_use() == 0);
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("reverted").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "drawn_chunk_ground reverts to resident once shown slot releases",
+        );
+
         pool.stop();
         worker.join().expect("worker stops");
     }

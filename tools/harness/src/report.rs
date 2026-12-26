@@ -91,6 +91,16 @@ pub struct UntimedGpu {
     pub frames: u64,
 }
 
+/// `cracks: <fewest> to <most> runs, ... chunks, ... cracks drawn over <frames> frames` (`client/src/terrain.c`):
+/// of each, the fewest and the most a counted frame drew.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CracksDrawn {
+    pub runs: (u64, u64),
+    pub chunks: (u64, u64),
+    pub cracks: (u64, u64),
+    pub frames: u64,
+}
+
 /// The client workers' queue pressure over the whole run (`client/src/report.c`).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Queue {
@@ -253,6 +263,7 @@ pub struct ClientReport {
     pub builds_predicted: Option<BuildsReport>,
     /// The `builds: <n> asked of the server` line (`client/src/window_main.c`).
     pub builds_asked: Option<u64>,
+    pub cracks_drawn: Option<CracksDrawn>,
 }
 
 /// A line read piece by piece: literal words and the whole numbers between them.
@@ -383,6 +394,18 @@ pub fn parse_builds_asked(rest: &str) -> Option<u64> {
     let asked = cursor.count(" asked of the server")?;
     cursor.finished()?;
     Some(asked)
+}
+
+/// Parses the rest of a `cracks: ` line after its prefix.
+pub fn parse_cracks_drawn(rest: &str) -> Option<CracksDrawn> {
+    let mut cursor = Cursor(rest);
+    let mut spread = |then| Some((cursor.count(" to ")?, cursor.count(then)?));
+    let runs = spread(" runs, ")?;
+    let chunks = spread(" chunks, ")?;
+    let cracks = spread(" cracks drawn over ")?;
+    let frames = cursor.count(" frames")?;
+    cursor.finished()?;
+    Some(CracksDrawn { runs, chunks, cracks, frames })
 }
 
 /// Parses a `window:` line (`window: none, <why>` or `window: <frames> frames over <ms> ms, <fps> fps; ...`).
@@ -687,6 +710,9 @@ impl ClientReport {
                 report.queue = Some(parse_queue(line).ok_or_else(|| broken(line))?);
             } else if line.starts_with("actors: ") {
                 report.actors.push(line.to_owned());
+            } else if let Some(rest) = line.strip_prefix("cracks: ") {
+                let parsed = parse_cracks_drawn(rest).ok_or_else(|| broken(line))?;
+                report.cracks_drawn.get_or_insert(parsed);
             } else if let Some(rest) = line.strip_prefix("walk moving: ") {
                 let parsed = parse_walk_moving(rest).ok_or_else(|| broken(line))?;
                 report.walk_moving.get_or_insert(parsed);

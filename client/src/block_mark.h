@@ -12,10 +12,13 @@
 /* The mark's place, which its vertex stage takes. */
 typedef struct BlockMarkPlacement {
     float view_proj[16];
-    /* The marked block's low corner relative to the eye, in metres, and its edge, both a little drawn in
-       to the eye (block_mark.c's NEARER). With the eye in the block, its high corner and its edge less
-       than 0, which turns the cube inside out. */
+    /* The marked box's low corner relative to the eye, in metres, drawn in slightly toward the eye
+       (block_mark.c's NEARER); its fourth entry is unused (kept vec4-aligned). With the eye inside
+       the box, its high corner and negative extents turn the box inside out. */
     float corner[4];
+    /* The marked box's span along each axis in metres (also scaled by NEARER); negative when the
+       eye is inside the box. */
+    float extent[4];
 } BlockMarkPlacement;
 
 /* Its look, which its fragment stage takes: colours sRGB with their opacity last. */
@@ -30,6 +33,8 @@ typedef struct BlockMarkShade {
 typedef struct BlockMark {
     BlockMarkPlacement placement;
     BlockMarkShade shade;
+    /* True when the outline also draws through intervening ground (e.g. a slope or sliver box). */
+    bool over_ground;
 } BlockMark;
 
 /* The mark of what `aim` hits, seen by `camera` in a picture `aspect` times as wide as it is tall, into

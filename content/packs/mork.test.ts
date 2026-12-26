@@ -49,8 +49,8 @@ const habitus = {
   } | null,
 };
 
-// The body, sight and hunt of the base set's zombie, for the kinds a course runs with: they differ only in that the
-// navigator routes round what the steerer stalls at, and that the deaf navigator does not hear.
+// The body, sight and stuck values of the base set's zombie, for the kinds a course runs with: they differ only in
+// which of routes, spacing and hearing they have. A memory of five seconds ends a course soon.
 const pursuer = {
   habitus: {
     ...habitus,
@@ -64,7 +64,7 @@ const pursuer = {
     fly_through: null,
   },
   sight: { range_m: 12.0, field_of_view_deg: 120.0 },
-  hunt: { give_up_s: 5.0, stuck_m: 0.15, stuck_s: 0.5 },
+  hunt: { give_up_s: 5.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 },
 };
 
 const navigation = {
@@ -75,16 +75,23 @@ const navigation = {
   drop_cost: 2,
   squeeze_cells: 2,
 };
-const spacing = { separation_m: 0.5, separation_weight: 4.0, separation_candidates: 8 };
+const spacing = {
+  separation_m: 0.5,
+  separation_weight: 4.0,
+  separation_candidates: 24,
+  door_reach_m: 1.0,
+  door_again_m: 2.0,
+};
 const hearing = { range_scale: 1.0 };
 
 export default {
   // This content pack's actors are mobs, so no dolls.json entry is permitted.
   'dolls.json': { kinds: {} as Record<string, unknown> },
   'blocks.json': keyed(ids.test, {
-    stone: block([128, 128, 128], tough(8, 240)),
+    stone: block([128, 128, 128], tough(20, 240)),
     dirt: block([120, 90, 60], tough(1, 40)),
-    brick: block([150, 70, 55], tough(4, 80)),
+    brick: block([150, 70, 55], tough(12, 80)),
+    wood: block([196, 156, 108], tough(9, 80)),
     glass: block([180, 210, 225], tough(0, 20), { opaque: false }),
     lamp: block([255, 240, 200], tough(0, 10), { opaque: false, emission: 14 }),
     // Neither stops light nor an actor, and nothing damages it.
@@ -143,7 +150,7 @@ export default {
           fly_through: null,
         },
         sight: { range_m: 12.0, field_of_view_deg: 360.0 },
-        hunt: { give_up_s: 2.0, stuck_m: 0.15, stuck_s: 0.5 },
+        hunt: { give_up_s: 2.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 },
       },
       // The navigator with no hearing, the control of the courses that hear.
       deaf_navigator: { model: 'skelly.bestiary/shambler', ...pursuer, spacing, navigation },
@@ -157,6 +164,9 @@ export default {
       },
       navigator: { model: 'skelly.bestiary/shambler', ...pursuer, spacing, navigation, hearing },
       steerer: { model: 'skelly.bestiary/shambler', ...pursuer, hearing },
+      // The steerer's pack, kept apart. It hears nothing, so that the steerer stays the scenarios' only hunter that
+      // walks straight.
+      spaced_steerer: { model: 'skelly.bestiary/shambler', ...pursuer, spacing },
       // The one kind that climbs, so that the pursuers, which spread the shared habitus, have no part.
       player: {
         model: 'skelly.bestiary/shambler',

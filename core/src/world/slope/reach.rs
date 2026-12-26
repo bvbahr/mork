@@ -30,6 +30,7 @@
 
 use crate::actors::position::MorkPosition;
 use crate::content::{MorkHabitus, STEP_REACH_CHUNKS};
+use crate::movement::facets::{self, BodyBox, Room};
 use crate::movement::{
     MAX_JUMP_NEIGHBOURHOOD_M, SKIN, fastest_across, fastest_down, fastest_up, jump_apex_y, rows_read, step_seconds,
 };
@@ -173,6 +174,43 @@ impl StepBox {
             read.slope_above_m = READS_ABOVE_GROUND as f32 * VOXEL_METRES;
         }
         read
+    }
+
+    /// The box of a kind stepping on faceted ground at `tick_hz`, sized from `reach.most`,
+    /// `reach.ray` and climbing rungs so every chunk `facets::step_jumping_actor` or
+    /// `facets::step_actor` can read is held before the mob steps.
+    #[must_use]
+    #[allow(clippy::cast_possible_truncation, reason = "reach is a few metres in 2^-20 m units")]
+    pub fn of_faceted(reach: &facets::Reach, tick_hz: u32) -> Self {
+        let habitus = reach.habitus();
+        let body = BodyBox::new(habitus.radius, habitus.height);
+        let Room { side, below, above } = reach.most;
+        let mut side_u = body.radius + side[0].max(side[1]);
+        let mut below_u = below;
+        let mut above_u = body.height + above;
+        if let Some(ray) = reach.ray {
+            side_u = side_u.max(ray.sideways);
+            below_u = below_u.max(ray.below);
+            above_u = above_u.max(body.height + ray.above);
+        }
+        if let Some(part) = habitus.climbing() {
+            let dt = step_seconds(tick_hz);
+            let reach_u = (part.reach * facets::METRE as f32).ceil() as i32;
+            let rows = rows_read(part, dt);
+            // Match `facets::Reach::rung_bounds` (+2 grid units for slide rounding).
+            side_u = side_u.max(body.radius + reach_u);
+            below_u = below_u.max(reach_u.max((rows + 1) * facets::VOXEL + 2));
+            above_u = above_u.max((body.height + reach_u).max((rows + 1) * facets::VOXEL));
+        }
+        // +1 grid unit covers the 0.5-unit snap when `feet_of` rounds `offset` onto the grid.
+        let to_metres = |units: i32| units.saturating_add(1) as f32 / facets::METRE as f32;
+        Self {
+            sideways_m: to_metres(side_u),
+            above_m: to_metres(above_u),
+            probe_m: 0.0,
+            below_m: to_metres(below_u),
+            slope_above_m: 0.0,
+        }
     }
 
     /// The lowest and the highest corner of the box of feet standing at `offset` within their chunk, in

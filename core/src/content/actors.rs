@@ -59,6 +59,47 @@ pub struct KindContent {
     /// How an idle mob wanders around its home; `None` for a kind that stands still when idle.
     #[serde(default)]
     pub wander: Option<WanderContent>,
+    /// How the kind hits the block that stops it on its way to what it hunts; requires `hunt`, `None` for a kind
+    /// that leaves blocks alone.
+    #[serde(default)]
+    pub bash: Option<BashContent>,
+    /// How the kind travels and rests when folded into a herd; requires `wander`, `None` for a kind that stays a
+    /// live body forever.
+    #[serde(default)]
+    pub herd: Option<HerdContent>,
+}
+
+/// A kind's herd: the pace its folded herds walk at, how long they rest between trips, and how far from home a trip
+/// may go. Requires `wander`, so live members can keep to their herd.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct HerdContent {
+    /// Walking speed of a folded herd across the world, in metres a second, in
+    /// `[MIN_HERD_PACE_M_PER_S, habitus.walk_speed]`. Bounds the per-tick straight-line travel step.
+    pub pace_m_per_s: f32,
+    /// Shortest rest at a trip's goal before the next is drawn, in seconds, in `(0, MAX_HERD_REST_S]` and at least
+    /// one server tick. Bounds the lower end of each drawn rest, including a new world's initial rest.
+    pub rest_min_s: f32,
+    /// Longest rest at a trip's goal before the next is drawn, in seconds, in `[rest_min_s, MAX_HERD_REST_S]`.
+    /// Bounds the upper end of each drawn rest, including a new world's initial rest.
+    pub rest_max_s: f32,
+    /// Farthest from home a trip's goal may be drawn, in metres, in `(0, MAX_HERD_ROAM_RADIUS_M]`. Bounds how far
+    /// from its home a herd's travels may reach.
+    pub roam_radius_m: f32,
+}
+
+/// A kind's bashing: what each of its hits takes off a block, how often it can hit and how long it winds up.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct BashContent {
+    /// The damage of one hit, which does nothing to a block whose `toughness.threshold` it is not over;
+    /// `1..=MAX_TOUGHNESS`.
+    pub strength: u32,
+    /// The least seconds between one actor's hits, in `(0, MAX_BASH_INTERVAL_S]` and at least one server tick.
+    pub interval_s: f32,
+    /// The seconds from a swing's start, which its age is told from, to the hit it deals, in `(0, interval_s]` and
+    /// at most `MORK_MAX_WINDUP_SECONDS`: the time a player told of it at once has to see it coming.
+    pub windup_s: f32,
 }
 
 /// A kind's hearing: how far a hearer takes a noise, as a share of the noise's own radius.
@@ -95,12 +136,18 @@ pub struct SightContent {
     pub field_of_view_deg: f32,
 }
 
-/// A kind's hunt: how long it keeps pursuing after losing sight of its target, and when it counts as getting nowhere.
+/// A kind's hunt: how long it keeps pursuing after losing sight of its target, how near it goes to a remembered
+/// place, and when it counts as getting nowhere.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct HuntContent {
     /// Seconds to give up on a target lost from sight; at least one server tick.
     pub give_up_s: f32,
+    /// Metres across within which a hunter counts as at a remembered place, stops walking to it, judges itself
+    /// under or over it, and ignores axes nearer than this when picking a block to hit; above zero, at least what
+    /// the kind walks in one server tick (so a full-pace tick cannot step across the circle and back for ever even
+    /// with position rounding), and no farther than `habitus.reach`.
+    pub arrive_m: f32,
     /// Metres across a hunter is to get from a place to have got on from it; above zero and under what its kind
     /// walks in `stuck_s`.
     pub stuck_m: f32,
@@ -123,8 +170,17 @@ pub struct SpacingContent {
     /// farther for more.
     pub separation_weight: f32,
     /// The most other pursuers one reads to be pushed by, in `1..=MAX_SEPARATION_CANDIDATES`: what bounds a pack
-    /// in one bucket to pursuers × candidates reads a tick.
+    /// in one bucket to pursuers × candidates reads a tick. Under the number that stands about one at
+    /// `separation_m`, in the nine cells it reads, a crowd does not keep that distance.
     pub separation_candidates: u16,
+    /// How far along the wall that stops it a hunter without a route steps to a door, in metres, in
+    /// `[0, MAX_DOOR_REACH_M]`, measured from the opening's edges to the hunter's centre. Zero still steps into an
+    /// opening whose columns already contain the hunter's centre (edges included) when a jamb catches the side of
+    /// its body, and never to an opening beside it along the wall.
+    pub door_reach_m: f32,
+    /// How far what it goes to must move from where the remembered walls were anchored before it may step to a door
+    /// it took before, in metres, in `[MIN_DOOR_AGAIN_M, MAX_DOOR_AGAIN_M]`.
+    pub door_again_m: f32,
 }
 
 /// A kind's navigation: what its graph admits and what a route through it costs, in the integer units a flow
@@ -144,9 +200,8 @@ pub struct NavigationContent {
     /// What a drop adds to a step, in `0..=MAX_EDGE_COST`.
     pub drop_cost: u16,
     /// How many route steps ahead of a one-lane passage a pursuer gives way, in `0..=MAX_SQUEEZE_CELLS`: from
-    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone, so the pack queues at a
-    /// door and goes through it in file instead of holding itself in a force balance. Zero gives way only in the
-    /// passage's own cells.
+    /// that far, a pursuer of a spaced kind that the pack pushes moves by its wish alone instead of holding itself
+    /// in a force balance at the mouth. Zero gives way only in the passage's own cells.
     pub squeeze_cells: u8,
 }
 
@@ -192,7 +247,19 @@ impl Structural for ActorsContent {
         // (D-JVZKFAZKHJMQBQBJ). Its model, habitus and mechanism values are tuning (D-X2RP3UPR2HQ62XAI).
         into.u32(u32::try_from(kinds.len()).expect("a content list is short"));
         for (key, kind) in kinds {
-            let KindContent { model: _, habitus: _, sight, hunt, spacing, navigation, hearing, noise, wander } = kind;
+            let KindContent {
+                model: _,
+                habitus: _,
+                sight,
+                hunt,
+                spacing,
+                navigation,
+                hearing,
+                noise,
+                wander,
+                bash,
+                herd,
+            } = kind;
             into.text(key);
             into.u32(u32::from(sight.is_some()));
             into.u32(u32::from(hunt.is_some()));
@@ -201,6 +268,8 @@ impl Structural for ActorsContent {
             into.u32(u32::from(hearing.is_some()));
             into.u32(u32::from(noise.is_some()));
             into.u32(u32::from(wander.is_some()));
+            into.u32(u32::from(bash.is_some()));
+            into.u32(u32::from(herd.is_some()));
         }
     }
 }
@@ -222,6 +291,8 @@ impl Identified for ActorsContent {
                 hearing,
                 noise,
                 wander,
+                bash,
+                herd,
             } = kind;
             into.text(asset_pack);
             into.text(name);
@@ -230,15 +301,25 @@ impl Identified for ActorsContent {
                 into.f32(*range_m);
                 into.f32(*field_of_view_deg);
             }
-            if let Some(HuntContent { give_up_s, stuck_m, stuck_s }) = hunt {
+            if let Some(HuntContent { give_up_s, arrive_m, stuck_m, stuck_s }) = hunt {
                 into.f32(*give_up_s);
+                into.f32(*arrive_m);
                 into.f32(*stuck_m);
                 into.f32(*stuck_s);
             }
-            if let Some(SpacingContent { separation_m, separation_weight, separation_candidates }) = spacing {
+            if let Some(SpacingContent {
+                separation_m,
+                separation_weight,
+                separation_candidates,
+                door_reach_m,
+                door_again_m,
+            }) = spacing
+            {
                 into.f32(*separation_m);
                 into.f32(*separation_weight);
                 into.u32(u32::from(*separation_candidates));
+                into.f32(*door_reach_m);
+                into.f32(*door_again_m);
             }
             if let Some(NavigationContent {
                 drop_limit_m,
@@ -268,6 +349,16 @@ impl Identified for ActorsContent {
                 into.f32(*pause_min_s);
                 into.f32(*pause_max_s);
                 into.f32(*radius_m);
+            }
+            if let Some(BashContent { strength, interval_s, windup_s }) = bash {
+                into.u32(*strength);
+                into.f32(*interval_s);
+                into.f32(*windup_s);
+            }
+            if let Some(HerdContent { pace_m_per_s, rest_min_s, rest_max_s, roam_radius_m }) = herd {
+                for value in [pace_m_per_s, rest_min_s, rest_max_s, roam_radius_m] {
+                    into.f32(*value);
+                }
             }
         }
     }

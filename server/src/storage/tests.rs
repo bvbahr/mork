@@ -17,7 +17,7 @@ use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
 use super::*;
 use crate::block::{test_block, test_shared};
 
-const ROOM: Room = Room { chunks: 2, characters: 2, slots: 3, mobs: 2 };
+const ROOM: Room = Room { chunks: 2, characters: 2, slots: 3, mobs: 2, herds: HerdRoom::NONE, tick_hz: 30 };
 const OLD: Cut = Cut { game_ms: 123, stopped_at: None };
 const NEW: Cut = Cut { game_ms: 456, stopped_at: Some(0) };
 const PLACES: [VoxelPos; 2] = [VoxelPos::new(33, 100, -1), VoxelPos::new(-7, 100, 0)];
@@ -117,12 +117,12 @@ fn marks_survive_a_save_and_an_older_format_is_refused() {
         assert_eq!(store.voxel(at), marked);
     }
     drop(file);
-    // The format before marks: every dig of such a save would read as never marked.
+    // Format 4 (before last_served): older worlds are refused rather than silently migrated.
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    bytes[8..12].copy_from_slice(&2_u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&4_u32.to_le_bytes());
     put_resigned(folder, bytes);
     let message = refusal(folder, ROOM);
-    assert!(message.contains("save format") && message.contains("saved 2, expected 3"), "{message}");
+    assert!(message.contains("save format") && message.contains("saved 4, expected 5"), "{message}");
 }
 
 #[test]
@@ -131,8 +131,8 @@ fn a_save_with_no_such_mode_is_refused() {
     let folder = dir.path();
     save_marked(folder, [RampMode::On(15), RampMode::Off]);
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    // The first chunk's words follow the header of 69 bytes and the chunk's position and version.
-    let at = 69 + 16 + 2 * PLACES[0].index();
+    // The first chunk's words follow the header of 85 bytes and the chunk's position and version.
+    let at = 85 + 16 + 2 * PLACES[0].index();
     let word = Voxel::new(test_block("stone"), RampMode::On(15)).expect("it fits").bits();
     assert_eq!(bytes[at..at + 2], word.to_le_bytes(), "the marked voxel");
     // The mode after the last there is.
@@ -318,7 +318,8 @@ fn incompatible_or_broken_worlds_stay_intact_but_tuning_loads() {
         let mut options = crate::block::test_options(|_| {});
         options.listen = socket.local_addr().expect("address");
         let key = mork_core::net::trust::Credential::generate();
-        let error = crate::Server::start(options, test_shared(), &[], &key, folder).err().expect("refuse before bind");
+        let error =
+            crate::Server::start(options, test_shared(), &[], &[], &key, folder).err().expect("refuse before bind");
         assert_eq!(error.to_string(), message);
         assert_eq!(fs::read(&path).expect("intact"), bytes);
     }
@@ -373,9 +374,12 @@ fn the_last_two_versions_survive_and_the_next_change_cannot_wrap() {
 #[test]
 fn the_complete_image_is_pinned_to_its_format() {
     use crate::characters::{Character, Play};
+    use crate::sim::herds::{Herd, HerdId, HerdPos, SearchProgress};
     use mork_core::actors::position::MorkPosition;
     use mork_core::net::trust::Fingerprint;
-    let mut image = Image::new(7, seeds(), ROOM);
+    use std::num::NonZeroU32;
+    let room = Room { herds: HerdRoom { herds: 2, members: 64, per_herd: 32 }, ..ROOM };
+    let mut image = Image::new(7, seeds(), room);
     image.cut = NEW;
     image.used = 1;
     image.chunks[0].pos = mork_core::world::ChunkPos::new(1, -2, 3);
@@ -387,6 +391,7 @@ fn the_complete_image_is_pinned_to_its_format() {
     image.characters.rows.push(Character { player: Fingerprint([5; 32]), position, yaw: 37, played });
     image.characters.items[..3].copy_from_slice(&[1, 0, 1]);
     image.characters.hands[0] = 2;
+    let herd_id = HerdId::new(NonZeroU32::new(7).expect("non-zero"));
     image.mobs.push(SavedMob {
         kind: 3,
         state: ActorState {
@@ -397,13 +402,29 @@ fn the_complete_image_is_pinned_to_its_format() {
             pitch: -45,
             ..ActorState::default()
         },
+        herd: Some(herd_id),
+    });
+    image.herds.next_id = NonZeroU32::new(11).expect("non-zero");
+    image.herds.last_served = Some(herd_id);
+    image.herds.rows.push(Herd {
+        place: HerdPos { x: 1_234_567, z: -2_345_678 },
+        home: HerdPos { x: 3_456_789, z: -4_567_890 },
+        goal: HerdPos { x: 5_678_901, z: -6_789_012 },
+        id: herd_id,
+        trips: 13,
+        rest_ticks: 14,
+        wait_ticks: 15,
+        search: SearchProgress { spot: 16, turn: 17 },
+        quiet_ticks: 18,
+        folded: 19,
+        kind: 3,
     });
     let mut bytes = Vec::new();
     codec::write(&mut bytes, &image, || Ok(())).expect("fixture");
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
-    assert_eq!((format, body.len(), hash), (3, 8729, 0x9506_c274_6007_c52f));
+    assert_eq!((format, body.len(), hash), (5, 8828, 0xc8c1_a65e_2fa5_2a86));
     assert_eq!(trailer, hash.to_le_bytes());
 }
 
@@ -563,7 +584,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     let path = folder.join("world.save");
     let shared = test_shared();
     let slots = shared.items().spawn_kit().slots();
-    let room = Room { chunks: 2, characters: 2, slots, mobs: 2 };
+    let room = Room { chunks: 2, characters: 2, slots, mobs: 2, herds: HerdRoom::NONE, tick_hz: 30 };
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("the test set's hunter");
     let stone = test_block("stone");
     let structural = MorkContentIdentity::of(shared).structural;
@@ -600,6 +621,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
                 mode: MorkMovementMode::Walk,
                 ..ActorState::default()
             },
+            herd: None,
         });
         image.mobs.push(SavedMob {
             kind: hunter,
@@ -612,6 +634,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
                 mode: MorkMovementMode::Fly,
                 ..ActorState::default()
             },
+            herd: None,
         });
         image
     };
@@ -663,10 +686,10 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     }
 
     // Truncations inside header, chunk section, character section, mob section and trailer.
-    let header_len = stopped_flag_at + 9 + 12; // flag + stamp + 3 section counts
+    let header_len = stopped_flag_at + 9 + 28; // flag + stamp + 4 section counts + next_herd_id + last_served + tick_hz
     let chunk_bytes = 16 + size_of::<mork_core::world::chunk::Blocks>();
     let char_bytes = 32 + 24 + 2 + 8 + 168 * 2 + slots + 1;
-    let mob_bytes = 1 + 24 + 12 + 1 + 2 + 2 + 4;
+    let mob_bytes = 1 + 24 + 12 + 1 + 2 + 2 + 4 + 4;
     let chunks_end = header_len + 2 * chunk_bytes;
     let chars_end = chunks_end + 2 * char_bytes;
     let mobs_end = chars_end + 2 * mob_bytes;
@@ -787,4 +810,413 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
         resign(&mut bad_mode);
         refuse(&bad_mode, room, "invalid mob mode");
     }
+}
+
+#[test]
+fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start() {
+    use crate::block::{Block, herding_test_options, herding_test_shared};
+    use crate::sim::herds::{Herd, HerdId, HerdPos, SearchProgress};
+    use crate::stats::HerdStats;
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::net::MorkLinkStats;
+    use std::num::NonZeroU32;
+
+    let shared = herding_test_shared();
+    let options = herding_test_options(|_| {});
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
+    let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
+    let steerer = shared.actors().kind_number("mork.test:steerer").expect("steerer");
+
+    // Preallocated Image::new matches Room::bytes() including herds, with zero heap scratch during writes.
+    let before = thread_live_bytes();
+    let probe = Image::new(0, seeds(), room);
+    assert_eq!(usize::try_from(thread_live_bytes() - before).expect("allocated"), room.bytes());
+    drop(probe);
+
+    let dir = Scratch::new("world-herds-roundtrip");
+    let (mut file, mut store) = WorldFile::open(dir.path(), shared, room, seeds).expect("create");
+    let id1 = HerdId::new(NonZeroU32::new(7).expect("non-zero"));
+    let id2 = HerdId::new(NonZeroU32::new(19).expect("non-zero"));
+    let herd1 = Herd {
+        place: HerdPos { x: 12_345_678, z: -23_456_789 },
+        home: HerdPos { x: 34_567_890, z: -45_678_901 },
+        goal: HerdPos { x: 56_789_012, z: -67_890_123 },
+        id: id1,
+        trips: 11,
+        rest_ticks: 222,
+        wait_ticks: 3333,
+        search: SearchProgress { spot: 444, turn: 55 },
+        quiet_ticks: 666,
+        folded: 17,
+        kind: hunter,
+    };
+    let herd2 = Herd {
+        place: HerdPos { x: -500_000_000_000_123, z: 500_000_000_000_456 },
+        home: HerdPos { x: -100_000_000_000_789, z: 200_000_000_000_321 },
+        goal: HerdPos { x: 300_000_000_000_654, z: -400_000_000_000_987 },
+        id: id2,
+        trips: 77,
+        rest_ticks: 888,
+        wait_ticks: 9999,
+        search: SearchProgress { spot: 123, turn: 45 },
+        quiet_ticks: 789,
+        folded: 31,
+        kind: steerer,
+    };
+    file.image.herds.next_id = NonZeroU32::new(42).expect("non-zero");
+    file.image.herds.last_served = Some(id1);
+    file.image.herds.rows.push(herd1);
+    file.image.herds.rows.push(herd2);
+    let pos = |x: i32| ActorState { position: MorkPosition::of_voxel_centre([x, 100, 8]), ..ActorState::default() };
+    file.image.mobs.push(SavedMob { kind: hunter, state: pos(1), herd: Some(id1) });
+    file.image.mobs.push(SavedMob { kind: steerer, state: pos(5), herd: Some(id2) });
+    file.image.mobs.push(SavedMob { kind: hunter, state: pos(9), herd: None });
+    file.capture(&mut store, NEW);
+    let allocs = thread_allocations();
+    codec::write(io::sink(), &file.image, || Ok(())).expect("encode");
+    file.publish().expect("publish");
+    assert_eq!(thread_allocations(), allocs, "encoding and publishing herds allocate nothing");
+    drop((file, store));
+
+    // Fresh start into Sim: restore every line, next_id, and each mob's herd, then re-capture and re-open.
+    let (mut file, store) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 1");
+    assert_eq!(file.image.herds.next_id.get(), 42);
+    assert_eq!(file.image.herds.last_served, Some(id1));
+    assert_eq!(file.image.herds.rows, [herd1, herd2]);
+    assert_eq!(file.image.mobs.iter().map(|m| m.herd).collect::<Vec<_>>(), [Some(id1), Some(id2), None]);
+    let mut block = Block::from_world(&options, shared.payload(), &[], &[], store, Some(&file.image)).expect("restore");
+    let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
+    assert_eq!(stats.herds, HerdStats { herds: 2, folded: 48, live: 2, ..HerdStats::default() });
+
+    let allocs = thread_allocations();
+    block.sim.capture(&mut file, 0, NEW);
+    file.publish().expect("publish 2");
+    assert_eq!(thread_allocations(), allocs, "sim capture and publish with herds allocate nothing");
+    drop((file, block));
+
+    let (file2, _) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 2");
+    assert_eq!(file2.image.herds.next_id.get(), 42);
+    assert_eq!(file2.image.herds.last_served, Some(id1));
+    assert_eq!(file2.image.herds.rows, [herd1, herd2]);
+    assert_eq!(file2.image.mobs.iter().map(|m| m.herd).collect::<Vec<_>>(), [Some(id1), Some(id2), None]);
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // full matrix of herd save capacity and broken-invariant refusals
+fn herd_save_refusals_check_capacities_and_broken_invariants() {
+    use crate::block::herding_test_shared;
+    use crate::sim::herds::{
+        Herd, HerdId, HerdPos, MAX_HERD_QUIET_TICKS, MAX_HERD_REST_TICKS, MAX_WORLD_UM, MIN_WORLD_UM, SearchProgress,
+    };
+    use mork_core::actors::position::MorkPosition;
+    use std::num::NonZeroU32;
+
+    let shared = herding_test_shared();
+    let slots = shared.items().spawn_kit().slots();
+    let room = Room {
+        chunks: 2,
+        characters: 2,
+        slots,
+        mobs: 4,
+        herds: HerdRoom { herds: 2, members: 20, per_herd: 12 },
+        tick_hz: 30,
+    };
+    let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
+    let steerer = shared.actors().kind_number("mork.test:steerer").expect("steerer");
+    let crawler = shared.actors().kind_number("mork.test:crawler").expect("crawler without herd");
+    let structural = MorkContentIdentity::of(shared).structural;
+
+    let id1 = HerdId::new(NonZeroU32::new(3).expect("non-zero"));
+    let id2 = HerdId::new(NonZeroU32::new(8).expect("non-zero"));
+    let valid_herd = |id: HerdId, kind: u8, folded: u16| Herd {
+        place: HerdPos::from_metres(10, -20),
+        home: HerdPos::from_metres(30, -40),
+        goal: HerdPos::from_metres(50, -60),
+        id,
+        trips: 2,
+        rest_ticks: 100,
+        wait_ticks: 50,
+        search: SearchProgress { spot: 7, turn: 1 },
+        quiet_ticks: 25,
+        folded,
+        kind,
+    };
+    let mob_at = |kind: u8, herd: Option<HerdId>| SavedMob {
+        kind,
+        state: ActorState { position: MorkPosition::of_voxel_centre([4, 100, 4]), ..ActorState::default() },
+        herd,
+    };
+
+    // Baseline: herd 1 (9 folded + 1 live = 10), herd 2 (8 folded + 0 live = 8); total = 18 <= 20.
+    let valid_image = || {
+        let mut image = Image::new(structural, seeds(), room);
+        image.herds.next_id = NonZeroU32::new(10).expect("non-zero");
+        image.herds.rows.push(valid_herd(id1, hunter, 9));
+        image.herds.rows.push(valid_herd(id2, steerer, 8));
+        image.mobs.push(mob_at(hunter, Some(id1)));
+        image
+    };
+    let encode = |image: &Image| {
+        let mut bytes = Vec::new();
+        codec::write(&mut bytes, image, || Ok(())).expect("encode");
+        bytes
+    };
+    let resign = |bytes: &mut [u8]| {
+        let len = bytes.len();
+        let (body, trailer) = bytes.split_at_mut(len - size_of::<u64>());
+        let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
+        trailer.copy_from_slice(&hash.to_le_bytes());
+    };
+
+    let dir = Scratch::new("world-herd-refusals");
+    let folder = dir.path();
+    let path = folder.join("world.save");
+    let refuse = |bytes: &[u8], test_room: Room, reason: &str| {
+        fs::write(&path, bytes).expect("write fixture");
+        let error = WorldFile::open(folder, shared, test_room, existing).err().expect("must refuse");
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        let message = error.to_string();
+        assert!(message.contains(reason), "expected {reason:?} in {message:?}");
+        assert_eq!(fs::read(&path).expect("intact"), bytes, "bad save must stay intact on disk");
+    };
+
+    // Baseline loads cleanly, and truncation inside the herds section is refused.
+    let baseline = encode(&valid_image());
+    fs::write(&path, &baseline).expect("baseline");
+    drop(WorldFile::open(folder, shared, room, existing).expect("baseline loads"));
+    let herd_start = baseline.len() - 8 - 2 * Herd::ENCODED_BYTES;
+    refuse(&baseline[..herd_start + 10], room, "truncated world save");
+
+    // Capacity refusals, each naming the setting to raise.
+    refuse(&baseline, Room { herds: HerdRoom { herds: 1, ..room.herds }, ..room }, "Increase world.herds.max_herds");
+    // Herd 1 has 9 folded + 1 live = 10 members: per_herd = 9 catches folded + live together.
+    refuse(
+        &baseline,
+        Room { herds: HerdRoom { per_herd: 9, ..room.herds }, ..room },
+        "Increase world.herds.max_per_herd",
+    );
+    // Total is 9 + 1 + 8 = 18 members: members = 17 catches sum including live members.
+    refuse(
+        &baseline,
+        Room { herds: HerdRoom { members: 17, ..room.herds }, ..room },
+        "Increase world.herds.max_members",
+    );
+
+    // Broken: 0 folded with 0 live members.
+    {
+        let mut img = valid_image();
+        img.herds.rows[1].folded = 0;
+        refuse(&encode(&img), room, "0 folded and 0 live members");
+    }
+    // Valid boundary: 0 folded WITH 1 live member is accepted.
+    {
+        let mut img = valid_image();
+        img.herds.rows[0].folded = 0;
+        fs::write(&path, encode(&img)).expect("write");
+        drop(WorldFile::open(folder, shared, room, existing).expect("live member keeps line alive"));
+    }
+
+    // Broken: live mob belonging to a herd not in the table.
+    {
+        let mut img = valid_image();
+        img.mobs[0].herd = Some(HerdId::new(NonZeroU32::new(9).expect("non-zero")));
+        refuse(&encode(&img), room, "missing herd 9");
+    }
+    // Broken: live mob kind differs from its herd's kind.
+    {
+        let mut img = valid_image();
+        img.mobs[0].kind = steerer;
+        refuse(&encode(&img), room, "does not match herd 3 kind");
+    }
+    // Broken: live mob with herd whose kind has no `herd` entry.
+    {
+        let mut img = valid_image();
+        img.mobs[0].kind = crawler;
+        refuse(&encode(&img), room, "has no herd entry");
+    }
+
+    // Broken: duplicate herd id, and herd ids out of ascending order.
+    {
+        let mut img = valid_image();
+        img.herds.rows[1].id = id1;
+        refuse(&encode(&img), room, "duplicate herd id 3");
+    }
+    {
+        let mut img = valid_image();
+        img.herds.rows.swap(0, 1);
+        refuse(&encode(&img), room, "herd id 3 is out of order after 8");
+    }
+    // Broken: herd id == next_id and herd id > next_id.
+    for next in [8_u32, 7_u32] {
+        let mut img = valid_image();
+        img.herds.next_id = NonZeroU32::new(next).expect("non-zero");
+        refuse(&encode(&img), room, "not below next herd id");
+    }
+    // Broken: next_herd_id == 0 in header (offset 73..77).
+    {
+        let mut bytes = baseline.clone();
+        bytes[73..77].copy_from_slice(&0_u32.to_le_bytes());
+        resign(&mut bytes);
+        refuse(&bytes, room, "invalid next herd id: 0");
+    }
+    // Broken: last_served >= next_herd_id in header (offset 77..81).
+    for bad_last in [10_u32, 11_u32] {
+        let mut img = valid_image();
+        img.herds.last_served = Some(HerdId::new(NonZeroU32::new(bad_last).expect("non-zero")));
+        refuse(&encode(&img), room, "last served herd id");
+    }
+    // Valid boundary: last_served may refer to a removed herd id strictly below next_id.
+    {
+        let mut img = valid_image();
+        let removed = HerdId::new(NonZeroU32::new(5).expect("non-zero"));
+        img.herds.last_served = Some(removed);
+        fs::write(&path, encode(&img)).expect("write");
+        let (reopened, _) = WorldFile::open(folder, shared, room, existing).expect("removed last_served loads");
+        assert_eq!(reopened.image.herds.last_served, Some(removed));
+    }
+    // Broken: saved tick_hz == 0 or > MAX_TICK_HZ in header (offset 81..85).
+    for bad_hz in [0_u32, mork_core::content::MAX_TICK_HZ + 1] {
+        let mut bytes = baseline.clone();
+        bytes[81..85].copy_from_slice(&bad_hz.to_le_bytes());
+        resign(&mut bytes);
+        refuse(&bytes, room, &format!("invalid saved tick_hz {bad_hz}"));
+    }
+    // Broken: herd id == 0 in herd record.
+    {
+        let mut bytes = baseline.clone();
+        bytes[herd_start..herd_start + 4].copy_from_slice(&0_u32.to_le_bytes());
+        resign(&mut bytes);
+        refuse(&bytes, room, "invalid herd id: 0");
+    }
+
+    // Broken: unknown herd kind, and herd kind without `herd` entry.
+    {
+        let mut img = valid_image();
+        img.herds.rows[0].kind = u8::try_from(shared.actors().kinds.len()).expect("few");
+        refuse(&encode(&img), room, "unknown herd kind");
+    }
+    {
+        let mut img = valid_image();
+        img.herds.rows[1].kind = crawler;
+        refuse(&encode(&img), room, "saved herd kind has no herd entry");
+    }
+
+    // Broken: place, home, goal out of world bounds.
+    for bad in [
+        HerdPos { x: MIN_WORLD_UM - 1, z: 0 },
+        HerdPos { x: MAX_WORLD_UM, z: 0 },
+        HerdPos { x: 0, z: MIN_WORLD_UM - 1 },
+        HerdPos { x: 0, z: MAX_WORLD_UM },
+    ] {
+        let mut img = valid_image();
+        img.herds.rows[0].place = bad;
+        refuse(&encode(&img), room, "herd place is out of world bounds");
+
+        let mut img = valid_image();
+        img.herds.rows[0].home = bad;
+        refuse(&encode(&img), room, "herd home is out of world bounds");
+
+        let mut img = valid_image();
+        img.herds.rows[0].goal = bad;
+        refuse(&encode(&img), room, "herd goal is out of world bounds");
+    }
+
+    // Broken: rest_ticks and quiet_ticks past mechanism ceilings.
+    {
+        let mut img = valid_image();
+        img.herds.rows[0].rest_ticks = MAX_HERD_REST_TICKS + 1;
+        refuse(&encode(&img), room, "herd rest_ticks is out of bounds");
+    }
+    {
+        let mut img = valid_image();
+        img.herds.rows[0].quiet_ticks = MAX_HERD_QUIET_TICKS + 1;
+        refuse(&encode(&img), room, "herd quiet_ticks is out of bounds");
+    }
+}
+
+#[test]
+fn herd_durations_scale_across_tick_rates_stay_exact_at_same_rate_and_clamp_at_bounds() {
+    use crate::block::herding_test_shared;
+    use crate::sim::herds::{Herd, HerdId, HerdPos, MAX_HERD_QUIET_TICKS, MAX_HERD_REST_TICKS, SearchProgress};
+    use std::num::NonZeroU32;
+
+    let shared = herding_test_shared();
+    let slots = shared.items().spawn_kit().slots();
+    let room_at = |tick_hz: u32| Room {
+        chunks: 2,
+        characters: 2,
+        slots,
+        mobs: 2,
+        herds: HerdRoom { herds: 4, members: 32, per_herd: 16 },
+        tick_hz,
+    };
+    let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
+    let make_herd = |id: u32, rest_ticks: u32, wait_ticks: u32, quiet_ticks: u32| Herd {
+        place: HerdPos::from_metres(10, 20),
+        home: HerdPos::from_metres(10, 20),
+        goal: HerdPos::from_metres(10, 20),
+        id: HerdId::new(NonZeroU32::new(id).expect("non-zero")),
+        trips: 1,
+        rest_ticks,
+        wait_ticks,
+        search: SearchProgress { spot: 3, turn: 1 },
+        quiet_ticks,
+        folded: 5,
+        kind: hunter,
+    };
+
+    // Save at 30 Hz: herd 1 holds 10 s (300 ticks) on all three timers; herd 2 tests rounding.
+    let dir = Scratch::new("world-herds-rate");
+    let (mut file, mut store) = WorldFile::open(dir.path(), shared, room_at(30), seeds).expect("create");
+    let h1 = make_herd(1, 300, 300, 300);
+    let h2 = make_herd(2, 1, 2, 4);
+    file.image.herds.next_id = NonZeroU32::new(3).expect("non-zero");
+    file.image.herds.rows.extend_from_slice(&[h1, h2]);
+    file.capture(&mut store, Cut::default());
+    file.publish().expect("save 30 Hz");
+    drop((file, store));
+
+    // Same rate (30 Hz): durations come back identically.
+    let (same, _) = WorldFile::open(dir.path(), shared, room_at(30), existing).expect("reopen 30 Hz");
+    assert_eq!(same.image.herds.rows, [h1, h2]);
+    drop(same);
+
+    let ticks = |h: &Herd| (h.rest_ticks, h.wait_ticks, h.quiet_ticks);
+
+    // Faster rate (60 Hz): 10 s becomes 600 ticks; saving again writes 60 Hz so reopening at 30 Hz returns 300.
+    let (fast, _) = WorldFile::open(dir.path(), shared, room_at(60), existing).expect("reopen 60 Hz");
+    assert_eq!(ticks(&fast.image.herds.rows[0]), (600, 600, 600));
+    assert_eq!(ticks(&fast.image.herds.rows[1]), (2, 4, 8));
+    let dir_fast = Scratch::new("world-herds-rate-resave");
+    fs::copy(dir.path().join(COMMITTED), dir_fast.path().join(COMMITTED)).expect("copy");
+    drop(fast);
+    let (mut resaved, _) = WorldFile::open(dir_fast.path(), shared, room_at(60), existing).expect("open 60 Hz");
+    resaved.publish().expect("republish at 60 Hz");
+    drop(resaved);
+    let (back, _) = WorldFile::open(dir_fast.path(), shared, room_at(30), existing).expect("reopen at 30 Hz");
+    assert_eq!(ticks(&back.image.herds.rows[0]), (300, 300, 300));
+    drop(back);
+
+    // Slower non-integer ratio (30 Hz -> 20 Hz): exact 200 and nearest rounding (2/3->1, 4/3->1, 8/3->3).
+    let (slow, _) = WorldFile::open(dir.path(), shared, room_at(20), existing).expect("reopen 20 Hz");
+    assert_eq!(ticks(&slow.image.herds.rows[0]), (200, 200, 200));
+    assert_eq!(ticks(&slow.image.herds.rows[1]), (1, 1, 3));
+    drop(slow);
+
+    // Scaling up near ceilings clamps at bounds rather than overflowing or exceeding them.
+    let dir_cap = Scratch::new("world-herds-rate-clamp");
+    let (mut file, mut store) = WorldFile::open(dir_cap.path(), shared, room_at(30), seeds).expect("create cap");
+    file.image.herds.next_id = NonZeroU32::new(2).expect("non-zero");
+    file.image.herds.rows.push(make_herd(1, MAX_HERD_REST_TICKS, u32::MAX - 5, MAX_HERD_QUIET_TICKS));
+    file.capture(&mut store, Cut::default());
+    file.publish().expect("save cap");
+    drop((file, store));
+
+    let (mut clamped, _) = WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("reopen clamped");
+    assert_eq!(clamped.image.herds.rows[0].rest_ticks, MAX_HERD_REST_TICKS);
+    assert_eq!(clamped.image.herds.rows[0].wait_ticks, u32::MAX);
+    assert_eq!(clamped.image.herds.rows[0].quiet_ticks, MAX_HERD_QUIET_TICKS);
+    clamped.publish().expect("clamped save remains valid");
+    drop(clamped);
+    WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("clamped save reloads");
 }

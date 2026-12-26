@@ -45,8 +45,10 @@ mod told;
 
 pub use actors::{ActorHandle, SearchTally};
 pub use desk::{DespawnMobError, EditAsked, PerceptionReply, PerceptionState, SpawnMobError, SpawnedMob};
-pub use mobs::{LAST_SEEN_ARRIVAL_M, MobIdle};
+pub use mobs::MobIdle;
 pub use server::{Server, ServerOptions, block_bytes};
+#[cfg(feature = "test-hooks")]
+pub use sim::herds::bench as herd_bench;
 
 /// The names of the threads the server starts, as prefixes: the generation threads are numbered.
 /// A test that judges what each kind of thread allocates tells the allocator these.

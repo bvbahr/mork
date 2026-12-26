@@ -112,6 +112,7 @@ pub(crate) enum Request {
     Occupant { id: u16, incarnation: u8 },
     MobIdle { handle: ActorHandle },
     Perception { mob: ActorHandle, target: ActorHandle },
+    DamageWithin { low: VoxelPos, high: VoxelPos },
 }
 
 /// What each kind of request weighs against a tick's budget, in edits: a spawn's search costs
@@ -141,6 +142,7 @@ pub(crate) enum Reply {
     Occupant(Option<ActorHandle>),
     MobIdle(Option<MobIdle>),
     Perception(PerceptionReply),
+    DamageWithin(u64),
 }
 
 struct Inner {
@@ -285,6 +287,14 @@ impl Desk {
         }
     }
 
+    /// The damage the blocks from `low` to `high` have, as of the sim's next tick.
+    pub(crate) fn damage_within(&self, low: VoxelPos, high: VoxelPos) -> u64 {
+        match self.call(Request::DamageWithin { low, high }) {
+            Reply::DamageWithin(taken) => taken,
+            _ => unreachable!("the sim answers a read of damage with damage"),
+        }
+    }
+
     /// Reads the last completed tick's perception verdict for `(mob, target)`, at the sim's next tick.
     pub(crate) fn perception(&self, mob: ActorHandle, target: ActorHandle) -> PerceptionReply {
         match self.call(Request::Perception { mob, target }) {
@@ -394,6 +404,7 @@ mod tests {
                     Request::DespawnMob { .. } => Reply::DespawnMob(Err(DespawnMobError::NotFound)),
                     Request::Occupant { .. } => Reply::Occupant(None),
                     Request::MobIdle { .. } => Reply::MobIdle(None),
+                    Request::DamageWithin { .. } => Reply::DamageWithin(0),
                     Request::Perception { .. } => {
                         Reply::Perception(PerceptionReply { tick: 0, state: PerceptionState::NotEvaluated })
                     }

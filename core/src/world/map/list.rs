@@ -1,0 +1,449 @@
+//! A square's list, all that shapes its ground, and the builder that works it out. A list is one value of
+//! fixed size and the builder's tables are too, so that nothing is allocated (D-PSG42SGCEEZ762OS).
+
+use std::cmp::Reverse;
+
+use super::lone::{LoneBuilding, MAX_LONE, before_door};
+use super::road::LinkRoad;
+use super::route::Routing;
+use super::tunnel::Tunnels;
+use super::{
+    Asked, COUNT_DEFAULT, MAX_NEAR_LINKS, Map, NearLinks, Place, Places, Q, Rect, SQUARE, Spot, Square, Survey,
+};
+
+/// The places round a square, its own among them.
+const PLACES: usize = 9;
+
+/// What a place makes of the ground round it. Its spot is from the list's square's corner, in 256ths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct ListPlace {
+    pub at: [i32; 2],
+    pub height: i32,
+    pub level_radius: u16,
+    /// Nothing but where roads meet, so its ground keeps none of the land's shape.
+    pub crossroads: bool,
+}
+
+const _: () = assert!(size_of::<ListPlace>() <= 56);
+
+impl ListPlace {
+    pub(super) const NONE: Self = Self { at: [0; 2], height: 0, level_radius: 0, crossroads: false };
+
+    /// `place` as it shapes the ground, counted from `corner`, in voxels.
+    pub(super) fn of(place: &Place, places: &Places, corner: [i64; 2]) -> Self {
+        let narrow = |n: i64| i32::try_from(n).expect("a place beside a square lies near it");
+        Self {
+            at: [0, 1].map(|i| narrow((place.at[i] - corner[i]) * Q)),
+            height: narrow(place.height),
+            level_radius: u16::try_from(places.level_radius(place.kind)).expect("content's radius is small"),
+            crossroads: place.kind.is_none(),
+        }
+    }
+}
+
+/// All that shapes the ground of one square, the places round it and the roads near it, and the lone
+/// buildings that stand in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct List {
+    pub(super) square: Square,
+    pub(super) places: [ListPlace; PLACES],
+    pub(super) place_count: usize,
+    /// The least kind first, and among equals by their places' squares: an order that is the world's, so that
+    /// two squares break a tie between equal banks alike.
+    pub(super) roads: [LinkRoad; MAX_NEAR_LINKS],
+    pub(super) road_count: usize,
+    /// In the order of their plots, row after row.
+    pub(super) lone: [LoneBuilding; MAX_LONE],
+    pub(super) lone_count: usize,
+}
+
+/// The most a list takes (task/map-squares, step 1b: 12 links, 2 bores).
+const _: () = assert!(size_of::<List>() <= 7_352);
+
+/// A road near a column on the map: its kind index in `Map::roads` (0 is best), horizontal
+/// distance from its centerline in `Q`ths of a voxel, and road height at that point in `Q`ths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OnRoad {
+    pub kind: usize,
+    pub away: i64,
+    pub height: i64,
+}
+
+/// This square's own place, in world voxels (`at`, `level_radius`) and `Q`ths of a voxel (`height`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlaceSpot {
+    pub at: Spot,
+    pub height: i64,
+    pub level_radius: i64,
+    pub crossroads: bool,
+}
+
+/// One lone building placed in this square, in world voxels (`at`, `before`), voxel dimensions
+/// (`sides`), voxel floor height (`floor`), and door side (`door`: 0 `-z`, 1 `+z`, 2 `-x`, 3 `+x`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LoneSpot {
+    pub at: Spot,
+    pub sides: [i64; 2],
+    pub before: Spot,
+    pub floor: i64,
+    pub door: u8,
+}
+
+impl List {
+    pub const fn new() -> Self {
+        Self {
+            square: [0; 2],
+            places: [ListPlace::NONE; PLACES],
+            place_count: 0,
+            roads: [LinkRoad::NONE; MAX_NEAR_LINKS],
+            road_count: 0,
+            lone: [LoneBuilding::NONE; MAX_LONE],
+            lone_count: 0,
+        }
+    }
+
+    /// The nearest road whose centerline lies within `within` voxels of `(x, z)` (world voxels in
+    /// this square or on its border), preferring the better road kind (`kind`, 0 best) and breaking
+    /// ties by smaller `away`.
+    pub fn nearest_road(&self, x: i64, z: i64, within: i64) -> Option<OnRoad> {
+        let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
+        let limit = within * Q;
+        let mut best: Option<OnRoad> = None;
+        for road in &self.roads[..self.road_count] {
+            if !road.in_aabb(spot) {
+                continue;
+            }
+            let Some(near) = road.near(spot) else { continue };
+            if near.away > limit {
+                continue;
+            }
+            let cand = OnRoad { kind: usize::from(road.kind), away: near.away, height: near.height };
+            if best.is_none_or(|b| (cand.kind, cand.away) < (b.kind, b.away)) {
+                best = Some(cand);
+            }
+        }
+        best
+    }
+
+    /// The road whose tread covers `(x, z)` (world voxels in this square or on its border),
+    /// preferring the better road kind (`kind`, 0 best) at junctions and breaking ties by `away`.
+    /// Returns `None` where no road's `half_width` reaches `(x, z)`.
+    pub fn tread(&self, map: &Map, x: i64, z: i64) -> Option<OnRoad> {
+        let spot = [(x - self.square[0] * SQUARE) * Q, (z - self.square[1] * SQUARE) * Q];
+        let mut best: Option<OnRoad> = None;
+        for road in &self.roads[..self.road_count] {
+            if !road.in_aabb(spot) {
+                continue;
+            }
+            let Some(near) = road.near(spot) else { continue };
+            let kind = usize::from(road.kind);
+            if near.away > map.roads[kind].half_width * Q {
+                continue;
+            }
+            let cand = OnRoad { kind, away: near.away, height: near.height };
+            if best.is_none_or(|b| (cand.kind, cand.away) < (b.kind, b.away)) {
+                best = Some(cand);
+            }
+        }
+        best
+    }
+
+    /// Whether any corner of the 2 m (`4×4` voxel) cell containing world column `(x, z)` carries
+    /// a tunnel bore (`Foot::has_bores`).
+    pub fn cell_near_bore(&self, x: i64, z: i64) -> bool {
+        let low_x = x.div_euclid(4) * 4;
+        let low_z = z.div_euclid(4) * 4;
+        let base_x = (low_x - self.square[0] * SQUARE) * Q;
+        let base_z = (low_z - self.square[1] * SQUARE) * Q;
+        let span = 4 * Q;
+        let corners =
+            [[base_x, base_z], [base_x + span, base_z], [base_x, base_z + span], [base_x + span, base_z + span]];
+        self.roads[..self.road_count].iter().any(|road| {
+            road.bored > 0
+                && corners.iter().any(|&spot| {
+                    road.in_aabb(spot)
+                        && road
+                            .near(spot)
+                            .is_some_and(|near| near.away < super::ROAD_REACH * Q && road.within(near.stage) >= 0)
+                })
+        })
+    }
+
+    /// This square's own place, or `None` when the map has no places (so `place_count == 0`).
+    pub fn own_place(&self) -> Option<PlaceSpot> {
+        // `Builder::build_mode` fills `places` in `Rect::neighbours(square)` order (3×3, z outer,
+        // x inner), so index 4 is always `self.square` itself.
+        if self.place_count < PLACES {
+            return None;
+        }
+        let own = self.places[4];
+        let corner = self.square.map(|n| n * SQUARE);
+        Some(PlaceSpot {
+            at: [0, 1].map(|i| corner[i] + i64::from(own.at[i]).div_euclid(Q)),
+            height: i64::from(own.height),
+            level_radius: i64::from(own.level_radius),
+            crossroads: own.crossroads,
+        })
+    }
+
+    /// The lone buildings standing in this square, in plot order; empty when `map.lone` is `None`.
+    pub fn lone_buildings<'a>(&'a self, map: &'a Map) -> impl Iterator<Item = LoneSpot> + 'a {
+        let corner = self.square.map(|n| n * SQUARE);
+        let lone = map.lone.as_ref();
+        self.lone[..self.lone_count].iter().filter_map(move |b| {
+            let kinds = lone?;
+            let at = [corner[0] + i64::from(b.at[0]), corner[1] + i64::from(b.at[1])];
+            let mut sides = kinds.sides[usize::from(b.kind)];
+            if b.turned {
+                sides.reverse();
+            }
+            let before = before_door(at, sides, b.door);
+            Some(LoneSpot { at, sides, before, floor: i64::from(b.floor), door: b.door })
+        })
+    }
+}
+
+impl Default for List {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The work done for one list, a number for each kind of it that has a cap (task/map-squares). Lands
+/// are readings of the ground before places and roads.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Counts {
+    /// Places drawn, places whose links were asked, places settled, main roads sought and regions whose
+    /// centre was chosen.
+    pub places: u32,
+    pub origins: u32,
+    pub settled: u32,
+    pub windows: u32,
+    pub centres: u32,
+    /// Lands read on the lanes, and under the roads' lines.
+    pub way_lands: u32,
+    pub cut_lands: u32,
+    /// Third places held against a link.
+    pub third_places: u32,
+    /// Steps of the searches for roads' ways.
+    pub search_steps: u32,
+    /// Squares looked over to pick the next of a main road's search, and links looked along.
+    pub main_road_work: u32,
+    /// Tests at which a road's height was held against the land.
+    pub heights_held: u32,
+    /// Lands read over the walls of bores, and under the cover's nodes.
+    pub wall_lands: u32,
+    pub cover_lands: u32,
+    /// Plots that asked for a lone building (each reads its country once), the ground-node reads under
+    /// their spots, and the sum of both (kept for `Case::rows`).
+    pub plots: u32,
+    pub lone_node_lands: u32,
+    pub lone_lands: u32,
+    /// Nodes of covers and under lone buildings whose ground was worked out, and nodes looked at to find
+    /// the covers'.
+    pub nodes_shaped: u32,
+    pub nodes_looked: u32,
+    /// Links looked through for those near a tunnel's point, tunnels' points held against them, and against
+    /// places' reserves.
+    pub links_looked: u32,
+    pub link_tests: u32,
+    pub reserve_tests: u32,
+    /// Array elements cleared when resetting tables across `Asked`, `NearLinks`, `Search`, `Routing`,
+    /// `LinkRoad::clear_bores` and `Tunnels`.
+    pub resets: u32,
+    /// `touches` (`octagon` + `meets`) checks in `near_links`, and shaping links kept in `NearLinks`.
+    pub near_touches: u32,
+    pub near_links: u32,
+    /// Linear-scan entries checked in `Asked::centres` and `Asked::windows`.
+    pub centre_scans: u32,
+    pub window_scans: u32,
+    /// Neighbour `too_near`/`claim` checks in `settle`.
+    pub settle_checks: u32,
+    /// Main-road lookups (`is_main`, each checking `<= 32` window rects), predecessor links marked in
+    /// `mains::seek`, `lean` calls and angle pairs evaluated in `lean`.
+    pub is_main_calls: u32,
+    pub predecessors_marked: u32,
+    pub lean_calls: u32,
+    pub lean_pairs: u32,
+    /// Links laid, stages routed (and backtracked), `profile` calls, stations swept in accepted profiles,
+    /// profiles rejected early by height gap, and `within_cut` calls rejected.
+    pub way_links: u32,
+    pub way_stages: u32,
+    pub profile_calls: u32,
+    pub profile_stations: u32,
+    pub profile_rejected: u32,
+    pub cut_rejected: u32,
+    /// Places loaded (`ListPlace::of`) and near links built (`NearLink::of`) in `Tunnels::load`.
+    pub tunnel_places_loaded: u32,
+    pub tunnel_links_loaded: u32,
+    /// `speed` (`offset` + `isqrt`) evaluations in `Tunnels::measure`, and calls to `Tunnels::free`.
+    pub measure_speeds: u32,
+    pub free_calls: u32,
+    /// `Walk::test` calls in `Tunnels::bores` and mouths inspected in `near_a_mouth`.
+    pub walk_tests: u32,
+    pub mouth_checks: u32,
+    /// Calls to `bore_of`, iterations of its `grown` + `short` loops, `has_room_cell` checks, cover tries,
+    /// failed cover tries, and failed `Tunnels::bore` calls.
+    pub bore_runs: u32,
+    pub bore_grow_steps: u32,
+    pub room_checks: u32,
+    pub bore_tries: u32,
+    pub cover_rejected: u32,
+    pub bores_rejected: u32,
+    /// Columns iterated in `tunnel::strip` and `while next[0] < u` advances.
+    pub strip_cols: u32,
+    pub strip_advances: u32,
+    /// Calls to `List::clear` and `List::floor_of`, places and roads checked in `clear`, ground points
+    /// read in `floor_of`, and spots rejected in `lone_of`.
+    pub lone_clear_calls: u32,
+    pub lone_clear_places: u32,
+    pub lone_clear_roads: u32,
+    pub lone_floor_calls: u32,
+    pub lone_floor_points: u32,
+    pub lone_spots_rejected: u32,
+}
+
+impl Counts {
+    pub(super) const NONE: Self = Self {
+        places: 0,
+        origins: 0,
+        settled: 0,
+        windows: 0,
+        centres: 0,
+        way_lands: 0,
+        cut_lands: 0,
+        third_places: 0,
+        search_steps: 0,
+        main_road_work: 0,
+        heights_held: 0,
+        wall_lands: 0,
+        cover_lands: 0,
+        plots: 0,
+        lone_node_lands: 0,
+        lone_lands: 0,
+        nodes_shaped: 0,
+        nodes_looked: 0,
+        links_looked: 0,
+        link_tests: 0,
+        reserve_tests: 0,
+        resets: 0,
+        near_touches: 0,
+        near_links: 0,
+        centre_scans: 0,
+        window_scans: 0,
+        settle_checks: 0,
+        is_main_calls: 0,
+        predecessors_marked: 0,
+        lean_calls: 0,
+        lean_pairs: 0,
+        way_links: 0,
+        way_stages: 0,
+        profile_calls: 0,
+        profile_stations: 0,
+        profile_rejected: 0,
+        cut_rejected: 0,
+        tunnel_places_loaded: 0,
+        tunnel_links_loaded: 0,
+        measure_speeds: 0,
+        free_calls: 0,
+        walk_tests: 0,
+        mouth_checks: 0,
+        bore_runs: 0,
+        bore_grow_steps: 0,
+        room_checks: 0,
+        bore_tries: 0,
+        cover_rejected: 0,
+        bores_rejected: 0,
+        strip_cols: 0,
+        strip_advances: 0,
+        lone_clear_calls: 0,
+        lone_clear_places: 0,
+        lone_clear_roads: 0,
+        lone_floor_calls: 0,
+        lone_floor_points: 0,
+        lone_spots_rejected: 0,
+    };
+
+    /// All the lands of the list, a drawn place counted as 25 (task/map-squares).
+    pub const fn lands(&self) -> u32 {
+        25 * self.places
+            + self.way_lands
+            + self.cut_lands
+            + self.wall_lands
+            + self.cover_lands
+            + self.plots
+            + self.lone_node_lands
+    }
+}
+
+/// Works out lists. It holds what one takes, so whoever owns it makes any number with no allocation.
+#[derive(Clone, Copy)]
+pub struct Builder {
+    asked: Asked,
+    routing: Routing,
+    near: NearLinks,
+    tunnels: Tunnels,
+}
+
+/// The cap of task/map-squares on a worker's scratch: a builder (which holds `Tunnels`'s 288-byte
+/// 6 by 6 room-cell scan scratch, keeping it off the stack), and on the stack beside it 324 bytes for
+/// the places round a square while its partners are sought and a place's main roads while its lean is
+/// worked out.
+const _: () = assert!(size_of::<Builder>() + 24 * size_of::<[i32; 2]>() + size_of::<([[i32; 2]; 16], u16)>() <= 61_494);
+
+impl Builder {
+    pub const fn new() -> Self {
+        Self { asked: Asked::new(), routing: Routing::new(), near: NearLinks::NONE, tunnels: Tunnels::new() }
+    }
+
+    /// Fills `list` with what shapes the ground of `square`, and returns the work done (all zeros in a
+    /// normal build, where counting is compiled out).
+    pub fn build(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) -> Counts {
+        self.build_mode::<COUNT_DEFAULT>(map, seed, square, list)
+    }
+
+    /// Fills `list` with the normal build's uncounted instantiation (`COUNT = false`), for tests and
+    /// benches to time the exact shipped code and check that counting changes no result.
+    #[cfg(any(test, feature = "test-hooks"))]
+    pub fn build_uncounted(&mut self, map: &Map, seed: u64, square: Square, list: &mut List) {
+        self.build_mode::<false>(map, seed, square, list);
+    }
+
+    pub(super) fn build_mode<const COUNT: bool>(
+        &mut self,
+        map: &Map,
+        seed: u64,
+        square: Square,
+        list: &mut List,
+    ) -> Counts {
+        let Self { asked, routing, near, tunnels } = self;
+        (list.square, list.place_count, list.road_count, list.lone_count) = (square, 0, 0, 0);
+        let Some(mut survey) = Survey::new_mode::<COUNT>(map, seed, square, asked) else {
+            return Counts::NONE;
+        };
+        survey.near_links_mode::<COUNT>(near);
+        for ends in near.as_slice() {
+            if let Some(road) = survey.lay_mode::<COUNT>(routing, tunnels, *ends) {
+                list.roads[list.road_count] = road;
+                list.road_count += 1;
+            }
+        }
+        list.roads[..list.road_count].sort_unstable_by_key(|road| (Reverse(road.kind), road.ends));
+        let corner = square.map(|n| n * SQUARE);
+        let content = map.places.as_ref().expect("a survey is made of a map with places");
+        for near in Rect::neighbours(square).squares() {
+            let place = survey.place_mode::<COUNT>(near);
+            list.places[list.place_count] = ListPlace::of(&place, content, corner);
+            list.place_count += 1;
+        }
+        let mut counts = if COUNT { survey.asked.counts } else { Counts::NONE };
+        list.add_lone_mode::<COUNT>(map, seed, &mut survey.asked.noise, &mut counts);
+        counts
+    }
+}
+
+impl Default for Builder {
+    fn default() -> Self {
+        Self::new()
+    }
+}

@@ -1,5 +1,5 @@
 ---
-phase: initialize
+phase: execute
 parent: U-TGB6SMWI4JWUHT5V
 owner:
   - BR
@@ -30,10 +30,11 @@ Out:
 - What a slanted block would reach, by the last review: the step on facets, whose blocks are whole boxes, and the far zombies' cheaper one; the ray that aims and shoots, and the mark on the aimed block; sight and light, which know only open and shut; placing one with its direction, by a player or a mod; its underside and cut sides; the far mesh, where a gable's wall fills the hole of a broken roof block; and eight of the 64 kinds of block a chunk can tell apart.
 
 ## Next
-Waits for a free slot. Then a small trial for the pictures, on the walls the owner has approved. The branch trial/town-cost has a town with roofs of steps to start from.
+The owner's choice between steps and slants, on a sheet that is still to be written. The lead and the review recommend slants for the look. It has to be asked and not just built: the house goes back to steps by leaving out one fill, but the slanted block itself reaches the step, the ray, sight, light, the far mesh and saved worlds. Until then the first playable buildings have roofs in steps of ordinary blocks, over which the slants would lie. After the choice: the design (criterion 2), which starts from `gpc21:/opt/coding/share/mork/roof-shape/review.md`.
 
 ## Evidence
-<!-- Proof against success_criteria: test runs, commits, measurements. -->
+- The trial, `trial/roof-shape` at `4ae5c3a63`: twelve pictures with the study's roof, the steps and the slants side by side, near, far, at night, with three holes, and with a body on them; `gpc21:/opt/coding/share/mork/roof-shape/report.md`. The slants take fewer triangles than the steps (4,360 to 4,636 near by).
+- Its review, `gpc21:/opt/coding/share/mork/roof-shape/review.md`: slants win near by, at 30 m and with holes; steps win with somebody on them. From afar a slanted roof falls back to steps wherever its height or depth lies half a metre off the grid of whole metres, so a roof has to stand on even heights, or the far mesh needs another rule.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

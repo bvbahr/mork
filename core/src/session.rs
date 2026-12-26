@@ -48,6 +48,7 @@ use std::sync::atomic::{
 
 use crate::actors::arena::Arena;
 use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
+use crate::movement::facets::ChunkGround;
 use crate::replica::Tables;
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockTable;
@@ -284,13 +285,17 @@ pub struct OverlayVoxel {
     pub voxel: Voxel,
 }
 
+/// The most voxels a single `JobKind::Overlay` job may write: up to `MAX_EDIT_VOXELS` per
+/// predicted build across `MAX_PREDICTED_BUILDS` entries (`plan-review.md` point 7).
+pub const MAX_OVERLAY_VOXELS: usize = MAX_PREDICTED_BUILDS as usize * crate::build::MAX_EDIT_VOXELS;
+
 /// The voxel list a `JobKind::Overlay` job lays over its source chunk: lives in the session block's
 /// overlay-record region, one record per shown slot, so `SlotHeader` does not widen.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverlayRecord {
     pub len: u32,
-    pub voxels: [OverlayVoxel; MAX_PREDICTED_BUILDS as usize],
+    pub voxels: [OverlayVoxel; MAX_OVERLAY_VOXELS],
 }
 
 /// The edits a `JobKind::Edit` job builds into its source chunk, in the order the server made them:
@@ -632,6 +637,11 @@ unsafe impl Sync for Session {}
 // SAFETY: as above; the session is handed to the workers by pointer and outlives their use of it.
 unsafe impl Send for Session {}
 
+const _: () = assert!(
+    !std::mem::needs_drop::<ChunkGround>() && align_of::<ChunkGround>() <= BLOCK_ALIGNMENT,
+    "per-slot ChunkGround lives directly in the session block without Drop"
+);
+
 #[derive(Clone, Copy)]
 struct Layout {
     slots_offset: usize,
@@ -654,6 +664,9 @@ struct Layout {
     edits_offset: usize,
     tables_offset: usize,
     tables_bytes: usize,
+    /// One `ChunkGround` per chunk slot for faceted worlds, placed at the end of the session block.
+    grounds_offset: usize,
+    ground_stride: usize,
     total: usize,
 }
 
@@ -667,6 +680,7 @@ fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
         start
     };
     let payload_stride = SLOT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
+    let ground_stride = size_of::<ChunkGround>().next_multiple_of(BLOCK_ALIGNMENT);
     let tables_bytes = Tables::bytes(spec)?;
     Some(Layout {
         slots_offset: region(slots * size_of::<SlotHeader>()),
@@ -688,6 +702,8 @@ fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
         edits_offset: region(EDIT_RECORDS as usize * size_of::<EditRecord>()),
         tables_offset: region(tables_bytes),
         tables_bytes,
+        grounds_offset: region(slots * ground_stride),
+        ground_stride,
         total: at,
     })
 }
@@ -729,6 +745,7 @@ impl Session {
             block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
             block.add(layout.cones_offset).write_bytes(0, layout.beam_buffers_offset - layout.cones_offset);
             block.add(layout.overlays_offset).write_bytes(0, layout.tables_offset - layout.overlays_offset);
+            block.add(layout.grounds_offset).write_bytes(0, layout.total - layout.grounds_offset);
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -848,6 +865,15 @@ impl Session {
         assert!(slot < self.slots, "slot {slot} is outside the session");
         // SAFETY: init reserved this slot's payload inside the block.
         unsafe { self.base.add(self.layout.payloads_offset + slot as usize * self.layout.payload_stride) }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // grounds_offset and ground_stride are 64-byte aligned
+    fn ground_ptr(&self, slot: u32) -> *mut ChunkGround {
+        assert!(slot < self.slots, "slot {slot} is outside the session");
+        // SAFETY: init reserved this slot's `ChunkGround` inside the block.
+        unsafe {
+            self.base.add(self.layout.grounds_offset + slot as usize * self.layout.ground_stride).cast::<ChunkGround>()
+        }
     }
 
     fn tops(&self, column: u32) -> *mut ColumnTops {
@@ -1072,7 +1098,7 @@ impl ApiSide {
     /// dedicated overlay record (`slot - regular_slots`); false when the slot is not free.
     pub fn request_overlay(&self, slot: u32, job: &Job, voxels: &[OverlayVoxel], now_ns: u64) -> bool {
         assert!(job.kind == JobKind::Overlay, "request_overlay requires JobKind::Overlay");
-        assert!(voxels.len() <= MAX_PREDICTED_BUILDS as usize, "overlay voxels fit in OverlayRecord");
+        assert!(voxels.len() <= MAX_OVERLAY_VOXELS, "overlay voxels fit in OverlayRecord");
         let record_ptr = self.overlay_record_for_slot(slot);
         let header = self.header(slot);
         self.request(Task::Chunk(slot), now_ns, || {
@@ -1087,7 +1113,7 @@ impl ApiSide {
             header.hash.store(0, Relaxed);
             let mut record = OverlayRecord {
                 len: u32::try_from(voxels.len()).expect("overlay len fits u32"),
-                voxels: [OverlayVoxel::default(); MAX_PREDICTED_BUILDS as usize],
+                voxels: [OverlayVoxel::default(); MAX_OVERLAY_VOXELS],
             };
             record.voxels[..voxels.len()].copy_from_slice(voxels);
             // SAFETY: the slot is the API thread's until the request is queued, and each shown
@@ -1228,6 +1254,15 @@ impl ApiSide {
         self.payload(slot).cast_const()
     }
 
+    /// The slot's faceted ground, for the client to read. Only a delivered Ready slot on a faceted
+    /// world holds one, and it is untouched until the slot is released.
+    pub fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: init zeroed the grounds region (all fields are plain integers), and a delivered
+        // Ready slot's ground is written whole before release-publishing Ready and untouched until
+        // this side releases the slot.
+        unsafe { &*self.ground_ptr(slot) }
+    }
+
     /// The voxel at `index` of the slot's chunk; `None` while the slot holds none.
     pub fn chunk_voxel(&self, slot: u32, index: usize) -> Option<Voxel> {
         self.held_chunk(slot).map(|bytes| chunk::voxel(bytes, index))
@@ -1357,6 +1392,24 @@ impl WorkerSide<'_> {
     pub unsafe fn payload(&self, slot: u32) -> &[u8] {
         // SAFETY: from the caller; the payload is `SLOT_BYTES` long inside the block.
         unsafe { std::slice::from_raw_parts(self.session.payload(slot), SLOT_BYTES) }
+    }
+
+    /// Writes the slot's faceted ground, for the worker that owns the slot.
+    ///
+    /// # Safety
+    /// The slot is Writing and owned by the calling worker, and nothing else reads or writes it.
+    pub unsafe fn write_ground(&self, slot: u32, ground: ChunkGround) {
+        // SAFETY: from the caller; `ChunkGround` has no Drop impl so overwriting is sound.
+        unsafe { self.session.ground_ptr(slot).write(ground) };
+    }
+
+    /// Another slot's faceted ground, for a job that builds on it or meshes beside it.
+    ///
+    /// # Safety
+    /// The slot is delivered and Ready, and the API thread leaves it alone until the job finishes.
+    pub unsafe fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: from the caller.
+        unsafe { &*self.session.ground_ptr(slot) }
     }
 
     /// The column record's tops, for the worker that owns it to write.
@@ -1722,7 +1775,7 @@ mod tests {
 
     #[test]
     fn a_page_header_holds_the_count_and_each_runs_facings() {
-        let facing = |face: u32| Quad([0, face << 28, 0]);
+        let facing = |face: u32| Quad([0, face << 28, 0, 0]);
         // Two runs of -x faces, then one that turns to +y, and a last run of one +z face.
         let quads: Vec<_> = (0..2 * RUN_QUADS)
             .map(|_| facing(0))
@@ -1738,7 +1791,7 @@ mod tests {
         assert_eq!(word & PAGE_LADDERS, 0, "a page of no ladder");
         assert_eq!(page_header(ChunkPos::new(0, 0, 0), &[])[3], 0, "an empty page has no run to draw");
         // A page of ladders' faces says so, above its count and its runs' facings, which stay as they were.
-        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0])).collect();
+        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0, 0])).collect();
         let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), &ladders);
         assert_eq!(ladders_word.cast_unsigned(), word | PAGE_LADDERS);
     }
@@ -1797,6 +1850,60 @@ mod tests {
         assert!(seen > 10_000 && under_the_floor > 100, "{seen} {under_the_floor}");
     }
 
+    /// Every faceted-ground triangle (slopes, cliffs, overhangs, downward tunnel roofs) sets every
+    /// normal-sign bit in its page header's run facings so `facing_eye` never culls a visible facet.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::many_single_char_names)]
+    fn a_run_says_every_way_its_facets_tilt() {
+        let mut state = 0x71e3_9b4d_u32;
+        let mut roll = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % below
+        };
+        let edge = EDGE as f32;
+        let [mut seen, mut downward] = [0, 0];
+        for _ in 0..2000 {
+            let cell = [roll(4) as usize, roll(4) as usize, roll(4) as usize];
+            let verts: [[u16; 3]; 3] =
+                std::array::from_fn(|_| std::array::from_fn(|_| u16::try_from(roll(9) * 32).expect("<= 256")));
+            let pts: [[f32; 3]; 3] =
+                verts.map(|v| std::array::from_fn(|k| (cell[k] * 4) as f32 + f32::from(v[k]) / 64.0));
+            let e1: [f32; 3] = std::array::from_fn(|k| pts[1][k] - pts[0][k]);
+            let e2: [f32; 3] = std::array::from_fn(|k| pts[2][k] - pts[0][k]);
+            let normal = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            if normal.iter().map(|c| c * c).sum::<f32>() < 1e-3 {
+                continue;
+            }
+            let dom_axis = (0..3).max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs())).unwrap_or(1);
+            let face = 2 * dom_axis + usize::from(normal[dom_axis] > 0.0);
+            let quad = Quad::facet(cell, verts, 1, face, [0xf0; 3], false);
+            let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+            let listed = word >> PAGE_COUNT_BITS & 0x3f;
+            let expected_signs = (0..3).fold(0u32, |mask, k| {
+                mask | u32::from(normal[k] < -1e-6) << (2 * k) | u32::from(normal[k] > 1e-6) << (2 * k + 1)
+            });
+            assert_eq!(listed, expected_signs, "exact normal sign bits for {verts:?} n {normal:?}");
+            for _ in 0..20 {
+                let eye: [f32; 3] = std::array::from_fn(|_| roll(96) as f32 - 40.0 + 0.5);
+                if (0..3).map(|k| normal[k] * (eye[k] - pts[0][k])).sum::<f32>() <= 0.01 {
+                    continue;
+                }
+                let may_point = (0..3).fold(0, |facing, k| {
+                    facing | u32::from(eye[k] <= edge) << (2 * k) | u32::from(eye[k] >= 0.0) << (2 * k + 1)
+                });
+                assert!(
+                    listed & may_point != 0,
+                    "cell {cell:?} verts {verts:?} n {normal:?} from {eye:?}: {listed:#b}"
+                );
+                seen += 1;
+                downward += u32::from(normal[1] < -0.01);
+            }
+        }
+        assert!(seen > 10_000 && downward > 2000, "{seen} {downward}");
+    }
+
     /// The culler's test (`client/src/terrain_cull_test.c`) is told no quad, only a header: the floor
     /// slope it draws is the one the mesher makes, and the facings it gives the culler are the ones
     /// `page_header` gives that slope's run.
@@ -1823,13 +1930,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "a page holds ladders' faces alone or none")]
     fn a_page_of_ladders_and_other_faces_is_refused() {
-        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0]), Quad([0, LADDER_BIT, 0])]);
+        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0, 0]), Quad([0, LADDER_BIT, 0, 0])]);
     }
 
     #[test]
     fn a_mesh_s_ladders_take_pages_of_their_own_flagged_as_such() {
         let (api, block, memory) = session();
-        let (other, ladder) = (Quad([1, 2, 3]), Quad([1, LADDER_BIT | 2, 3]));
+        let (other, ladder) = (Quad([1, 2, 3, 0]), Quad([1, LADDER_BIT | 2, 3, 0]));
         // Other quads that fill their last page and that do not, each before ladders that fill
         // theirs and that do not, and a mesh of ladders alone.
         let meshes = [(PAGE_QUADS + 6, 5), (PAGE_QUADS, PAGE_QUADS + 1), (0, 3)];
@@ -1868,7 +1975,7 @@ mod tests {
         let (api, block, memory) = session();
         // SAFETY: the test plays the worker, holding the mesh slots it writes.
         let worker = unsafe { api.worker_side(Task::Mesh(0)) };
-        let quads = vec![Quad([1, 2, 3]); 2 * PAGE_QUADS + 1];
+        let quads = vec![Quad([1, 2, 3, 0]); 2 * PAGE_QUADS + 1];
         let mut pages = [0; MAX_PAGES_PER_MESH];
         assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
         assert_eq!(pages[..3], [0, 1, 2]);

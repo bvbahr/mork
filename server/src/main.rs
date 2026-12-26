@@ -27,10 +27,11 @@ use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
-use mork_core::content::{MobSpawn, ServerLocal, SharedContent};
+use mork_core::content::{HerdSeed, MobSpawn, ServerLocal, SharedContent};
 use mork_core::net::LinkConditions;
 use mork_core::net::trust::Credential;
 use mork_server::operator::{ListedCharacter, list_characters, remove_character};
@@ -101,10 +102,10 @@ fn load_content(args: &[String]) -> Result<(SharedContent, ServerLocal), String>
     Ok((shared, local))
 }
 
-/// The server's options, shared content, and resolved mob spawns.
-fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpawn>), String> {
+/// The server's options, shared content, resolved mob spawns, and resolved herd seeds.
+fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpawn>, Vec<HerdSeed>), String> {
     reject_unknown(args, &FLAGS)?;
-    let (shared, ServerLocal { server, mob_spawns, ramp_cap }) = load_content(args)?;
+    let (shared, ServerLocal { server, mob_spawns, herd_seeds, ramp_cap }) = load_content(args)?;
     let content = server.config();
     let listen = option(args, "--listen")?.unwrap_or_else(|| SocketAddr::from(([0, 0, 0, 0], content.port)));
     let latency = Duration::from_millis(option(args, "--link-latency-ms")?.unwrap_or(0));
@@ -124,12 +125,15 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         listen,
         content,
         blocks: shared.table(),
+        toughness: shared.toughness(),
         worldgen: shared.worldgen(),
+        map: shared.map().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
+        herd_table: shared.actors().herd_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
@@ -142,7 +146,7 @@ fn options(args: &[String]) -> Result<(ServerOptions, SharedContent, Vec<MobSpaw
         announcement: MorkAnnouncement::of_this_build(&shared),
         log: |line| println!("{line}"),
     };
-    Ok((options, shared, mob_spawns))
+    Ok((options, shared, mob_spawns, herd_seeds))
 }
 
 fn data_folder(args: &[String]) -> Result<PathBuf, String> {
@@ -215,7 +219,7 @@ fn main() -> ExitCode {
     if let Some((_, operator_args)) = args.split_first().filter(|(first, _)| *first == "characters") {
         return characters(operator_args).map_or_else(Failure::exit, |()| ExitCode::SUCCESS);
     }
-    let (options, shared, mob_spawns) = match options(&args) {
+    let (options, shared, mob_spawns, herd_seeds) = match options(&args) {
         Ok(options) => options,
         Err(why) => {
             eprintln!("mork-server: {why}");
@@ -244,15 +248,17 @@ fn main() -> ExitCode {
             &options.content,
             &options.habitus_table,
             &options.hunt_table,
+            &options.herd_table,
             &options.spawn_kit,
             shared.payload().len(),
             options.stage_ticks
         )
     );
-    let server = match Server::start(options, &shared, &mob_spawns, &key, &data) {
+    let listen = options.listen;
+    let server = match Server::start(options, &shared, &mob_spawns, &herd_seeds, &key, &data) {
         Ok(server) => server,
         Err(error) => {
-            eprintln!("mork-server: cannot start on {}: {error}", options.listen);
+            eprintln!("mork-server: cannot start on {listen}: {error}");
             return ExitCode::FAILURE;
         }
     };

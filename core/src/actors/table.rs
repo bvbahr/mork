@@ -167,6 +167,9 @@ struct Actor {
     kind: usize,
     seed: u32,
     position: MorkPosition,
+    /// Rendered vertical offset in metres, applied to non-first-person placements only so the
+    /// carried `position` stays untouched.
+    render_y_offset: f32,
     motion: Motion,
     idle_time: f64,
     figure: FigureState,
@@ -329,9 +332,14 @@ impl MobState {
             input.attack_windup = 0f64.max(attack.windup_seconds - attack.elapsed);
             input.attack_windup_seconds = attack.windup_seconds;
             // The cooldown fields carry the attack past its wind-up, as a persisted cooldown does in skelly.
+            // A wind-up longer than the clip's `hit_at` waits on the first pose until `windup - hit_at` has passed,
+            // so the clip reaches `hit_at` when the wind-up ends while `attack_windup` keeps the stance aggravated.
+            let hit_at = humanoid.attack.hit_at.expect("an attack clip states when it hits");
+            let wait = 0f64.max(attack.windup_seconds - hit_at);
+            let clip_elapsed = 0f64.max(attack.elapsed - wait);
             let cooldown = attack.windup_seconds + humanoid.attack.duration;
             input.attack_cooldown = Some(cooldown);
-            input.attack_wait = Some(cooldown - attack.elapsed);
+            input.attack_wait = Some(cooldown - clip_elapsed);
         }
         input
     }
@@ -538,6 +546,7 @@ impl<'a> Table<'a> {
             kind,
             seed,
             position,
+            render_y_offset: 0.0,
             motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
             idle_time: 0.0,
             figure: FigureState::of(&rigs.kinds[kind].figure),
@@ -646,15 +655,38 @@ impl<'a> Table<'a> {
         Ok(())
     }
 
-    /// Starts an attack that hits after `windup_seconds`, or at its clip's `hit_at` when that is
-    /// sooner (`compose::attack_clip_time`); one already under way starts over.
+    /// Shifts where the actor is drawn vertically by `metres` without changing its carried
+    /// `position`: applied only to non-first-person rows so the own camera and view-model stay
+    /// untouched.
+    pub fn set_render_y_offset(&mut self, handle: MorkActorHandle, metres: f32) -> Result<(), ActorError> {
+        if !metres.is_finite() {
+            return Err(ActorError::BadArgument);
+        }
+        self.actor_mut(handle)?.render_y_offset = metres;
+        Ok(())
+    }
+
+    /// Starts an attack whose clip hits after `windup_seconds`, for any wind-up (a wind-up longer than the clip's
+    /// `hit_at` waits on its first pose until `windup_seconds - hit_at` has passed); one already under way starts
+    /// over.
     /// A doll ignores it: its action and its pitch come from the server's state, never from this call.
     pub fn start_attack(&mut self, handle: MorkActorHandle, windup_seconds: f32) -> Result<(), ActorError> {
-        if !(0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds) {
+        self.play_attack(handle, windup_seconds, 0.0)
+    }
+
+    /// As `start_attack`, for an attack that began `elapsed_seconds` ago: one past its clip's end plays nothing.
+    pub fn play_attack(
+        &mut self,
+        handle: MorkActorHandle,
+        windup_seconds: f32,
+        elapsed_seconds: f64,
+    ) -> Result<(), ActorError> {
+        let windup_is_one = (0.0..=MORK_MAX_WINDUP_SECONDS).contains(&windup_seconds);
+        if !(windup_is_one && elapsed_seconds.is_finite() && elapsed_seconds >= 0.0) {
             return Err(ActorError::BadArgument);
         }
         if let FigureState::Mob(mob) = &mut self.actor_mut(handle)?.figure {
-            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: 0.0 });
+            mob.attack = Some(Attack { windup_seconds: f64::from(windup_seconds), elapsed: elapsed_seconds });
         }
         Ok(())
     }
@@ -802,21 +834,15 @@ impl<'a> Table<'a> {
                         offset[0] = to_x - eye_x as f32;
                         offset[2] = to_z - eye_z as f32;
                     }
-                    for (out, BoneXform { r, t }) in
-                        palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter())
-                    {
-                        for axis in 0..3 {
-                            for column in 0..3 {
-                                out[axis * 4 + column] = r[axis * 3 + column] as f32;
-                            }
-                            out[axis * 4 + 3] = t[axis] as f32;
-                        }
-                    }
+                    write_bone_palette(palette, xforms);
                     actor.held = actor.phase.is_some();
                     if actor.held {
                         pose.copy_from_slice(palette);
                     }
                     posed += 1;
+                }
+                if seen.is_none() {
+                    offset[1] += actor.render_y_offset;
                 }
                 self.placements[row] = MorkPlacement { offset, yaw: actor.body_heading() };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation };
@@ -893,6 +919,19 @@ impl<'a> Table<'a> {
     /// How many of the last pump's rows were posed afresh: the others are far actors drawn as last posed.
     pub fn posed(&self) -> usize {
         self.posed
+    }
+}
+
+/// Packs composed bone transforms into a placement row's bone palette.
+#[allow(clippy::cast_possible_truncation)] // palette floats are f32 shader matrices
+fn write_bone_palette(palette: &mut [f32], xforms: &[BoneXform]) {
+    for (out, BoneXform { r, t }) in palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter()) {
+        for axis in 0..3 {
+            for column in 0..3 {
+                out[axis * 4 + column] = r[axis * 3 + column] as f32;
+            }
+            out[axis * 4 + 3] = t[axis] as f32;
+        }
     }
 }
 

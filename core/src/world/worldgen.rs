@@ -58,6 +58,9 @@ pub struct MorkWorldgen {
     pub shape: MorkShape,
     /// Ground laid over the seed's for a bench to stand its crowd on; none in play.
     pub stepped: MorkSteppedGround,
+    /// Non-zero (1) when this set uses map-driven faceted ground; 0 for the existing voxel ground.
+    /// Crosses the C API as `uint8_t`, 0 or 1.
+    pub faceted: u8,
 }
 
 /// Ground of one-voxel steps, in voxels: within `reach` of (`x`, `z`) on either axis, each square of `tile` voxels a
@@ -129,7 +132,21 @@ impl MorkSteppedGround {
     }
 }
 
-/// The numbers worldgen's shapes are sized by, in voxels.
+/// Default slope angles (whole degrees) for faceted ground: grass up to `DEFAULT_SOIL_ANGLE`,
+/// subsoil up to `DEFAULT_ROCK_ANGLE`, and bare rock steeper than `DEFAULT_ROCK_ANGLE` (matching
+/// `Limit::walk()` at 50 degrees).
+pub const DEFAULT_SOIL_ANGLE: i32 = 50;
+pub const DEFAULT_ROCK_ANGLE: i32 = 50;
+
+const fn default_soil_angle() -> i32 {
+    DEFAULT_SOIL_ANGLE
+}
+
+const fn default_rock_angle() -> i32 {
+    DEFAULT_ROCK_ANGLE
+}
+
+/// The numbers worldgen's shapes are sized by, in voxels (and whole degrees for slope angles).
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -140,6 +157,14 @@ pub struct MorkShape {
     pub cave_skin: i32,
     /// How deep the subsoil goes under the surface voxel.
     pub subsoil_depth: i32,
+    /// Steepest ground angle (whole degrees) that keeps grass on top; steeper up to `rock_angle`
+    /// shows subsoil (set equal to `rock_angle` for no soil band).
+    #[serde(default = "default_soil_angle")]
+    pub soil_angle: i32,
+    /// Steepest ground angle (whole degrees) before bare rock; steeper ground is bare rock over
+    /// its whole face and underneath.
+    #[serde(default = "default_rock_angle")]
+    pub rock_angle: i32,
     /// The least gap between a building and the edge of its plot.
     pub plot_margin: i32,
     /// One storey's height, slab included.
@@ -156,11 +181,23 @@ impl MorkShape {
     /// Fails with the reason when worldgen cannot draw these shapes: a number outside what its
     /// arithmetic holds.
     pub fn validate(&self) -> Result<(), String> {
-        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height, roof_wall_rise } =
-            *self;
+        let Self {
+            overhang,
+            cave_skin,
+            subsoil_depth,
+            soil_angle,
+            rock_angle,
+            plot_margin,
+            storey,
+            foundation,
+            door_height,
+            roof_wall_rise,
+        } = *self;
         within("overhang", overhang, 64)?;
         within("cave_skin", cave_skin, 64)?;
         within("subsoil_depth", subsoil_depth, 16)?;
+        between("soil_angle", soil_angle, 0, 89)?;
+        between("rock_angle", rock_angle, soil_angle, 89)?;
         // The widest building, 39 voxels, fits a plot inside its margins.
         between("plot_margin", plot_margin, 0, 32)?;
         // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
@@ -174,11 +211,20 @@ impl MorkShape {
 }
 
 impl MorkWorldgen {
+    /// Whether this set generates and plays on map-driven faceted ground.
+    pub const fn is_faceted(&self) -> bool {
+        self.faceted != 0
+    }
+
     /// Fails with the reason when generating cannot place what this names: a role that is no block
     /// of `table`'s, walls to choose from that are none or more than are held, or a shape out of
     /// bounds.
     pub fn validate_against_blocks(&self, table: &MorkBlockTable) -> Result<(), String> {
-        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped } = *self;
+        let Self { surface, subsoil, rock, slab, ladder, window, lamp, walls, wall_kinds, shape, stepped, faceted } =
+            *self;
+        if faceted > 1 {
+            return Err(format!("faceted {faceted} is outside 0..=1"));
+        }
         let wall_kinds = usize::try_from(wall_kinds).unwrap_or(usize::MAX);
         within("wall_kinds", wall_kinds, MORK_MAX_WALLS)?;
         let mut placed =
@@ -212,7 +258,7 @@ const OVERHANG_SHIFT: u32 = 4;
 const TUNNEL_SHIFT: u32 = 4;
 const CAVERN_SHIFT: u32 = 5;
 
-fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
+pub(super) fn mix(seed: u64, salt: u64, x: i32, y: i32, z: i32) -> u64 {
     let mut h = seed ^ salt.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     for v in [x, y, z] {
         h = (h ^ u64::from(v as u32)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
@@ -475,6 +521,22 @@ pub fn building_at(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> Option
     plot_building(worldgen, seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }
 
+/// Whether open-land terrain at height `y` is solid before caves, given column `surface`,
+/// overhang `band` (`1..=64`), and lazy 3D overhang noise in `0..=255`. Shared between chunk
+/// generation and `PointReader::ground_height` so both agree on the open-land surface.
+#[inline]
+pub(super) fn open_land_solid(y: i32, surface: i32, band: i32, overhang: impl FnOnce() -> u32) -> bool {
+    if y > surface + band {
+        false
+    } else if y < surface - band {
+        true
+    } else {
+        #[allow(clippy::cast_possible_wrap, reason = "noise output is in 0..=255")]
+        let noise = overhang() as i32;
+        4 * (surface - y) + noise - 128 > 0
+    }
+}
+
 /// Terrain without buildings, given the column's surface height and the voxel's 3D noise fields
 /// (evaluated only where needed, so the chunk path and the voxel path agree).
 fn terrain(
@@ -491,10 +553,7 @@ fn terrain(
         shape: MorkShape { subsoil_depth, cave_skin, overhang: band, .. },
         ..
     } = worldgen;
-    if v.y > surface + band {
-        return AIR;
-    }
-    if v.y >= surface - band && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
+    if !open_land_solid(v.y, surface, band, overhang) {
         return AIR;
     }
     if v.y < surface - cave_skin {
@@ -579,7 +638,7 @@ impl<S: Store> Generator<S> {
             tunnel_a: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
             tunnel_b: store.buf(Lattice::len(TUNNEL_SHIFT), 0)?,
             cavern: store.buf(Lattice::len(CAVERN_SHIFT), 0)?,
-            columns: Columns { surface: [0; AREA], bound: [0; AREA], building: [None; AREA] },
+            columns: Columns { filled: None, surface: [0; AREA], bound: [0; AREA], building: [None; AREA] },
         })
     }
 
@@ -614,8 +673,10 @@ impl<S: Store> Generator<S> {
     }
 }
 
-/// The per-column fields of a chunk column.
+/// The per-column fields of a chunk column, cached for the last column filled so vertical sweeps
+/// (`column_tops`, multi-layer generation) do not recompute surface heights and building plots per chunk.
 struct Columns {
+    filled: Option<(u64, i32, i32, MorkWorldgen)>,
     surface: [i32; AREA],
     bound: [i32; AREA],
     building: [Option<Building>; AREA],
@@ -624,6 +685,11 @@ struct Columns {
 impl Columns {
     /// Fills the per-column fields for the chunk column (`cx`, `cz`); plots are looked up once each.
     fn fill(&mut self, worldgen: &MorkWorldgen, seed: u64, cx: i32, cz: i32) {
+        let key = (seed, cx, cz, *worldgen);
+        if self.filled == Some(key) {
+            return;
+        }
+        self.filled = Some(key);
         let (x0, z0) = (cx << SHIFT, cz << SHIFT);
         let mut plots: [(i32, i32, Option<Building>); 4] = [(i32::MIN, i32::MIN, None); 4];
         for z in 0..EDGE {
@@ -767,6 +833,49 @@ mod tests {
                 let by_voxel = Voxel::bare(block_at(&worldgen, seed, pos.voxel(i)));
                 assert_eq!(Some(voxel), by_voxel, "at {:?}", pos.voxel(i));
             }
+        }
+    }
+
+    #[test]
+    fn generator_column_cache_invalidates_across_column_seed_and_worldgen() {
+        let base = base_shared().worldgen();
+        // Stepped ground placed above the seed's terrain bound so a stale `bound` skips laying it.
+        let stepped = MorkWorldgen {
+            stepped: MorkSteppedGround {
+                x: 0,
+                z: 0,
+                reach: 16,
+                floor: 191,
+                tile: 4,
+                flat_x: 0,
+                flat_z: 0,
+                flat_reach: 0,
+            },
+            ..base
+        };
+        let cy = surface_height(5, 0, 0) >> SHIFT;
+        let high = ChunkPos::new(0, 12, 0);
+        let mut reused = Generator::new();
+        let mut actual = air();
+        let mut expected = air();
+        let mut prev = air();
+        for (label, worldgen, seed, pos, must_alter) in [
+            ("initial", &base, 5, ChunkPos::new(0, cy - 1, 0), false),
+            ("same column cache hit", &base, 5, ChunkPos::new(0, cy, 0), false),
+            ("change cx", &base, 5, ChunkPos::new(1, cy, 0), true),
+            ("change cz", &base, 5, ChunkPos::new(1, cy, 1), true),
+            ("change seed", &base, 9, ChunkPos::new(1, cy, 1), true),
+            ("prime above base bound", &base, 9, high, false),
+            ("change worldgen to stepped", &stepped, 9, high, true),
+            ("change worldgen back to base", &base, 9, high, true),
+        ] {
+            reused.generate_chunk(worldgen, seed, pos, &mut actual);
+            Generator::new().generate_chunk(worldgen, seed, pos, &mut expected);
+            if must_alter {
+                assert_ne!(expected, prev, "{label}: chunk {pos:?} did not change");
+            }
+            assert_eq!(actual, expected, "{label}: seed {seed} at {pos:?}");
+            std::mem::swap(&mut prev, &mut expected);
         }
     }
 

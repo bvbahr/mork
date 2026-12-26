@@ -31,11 +31,6 @@ export default {
     operator_requests: 32,
     actors: 16,
     characters: 256,
-    // A player in a pack's sight takes one slot, and so does each place a pack loses sight of one at; past the
-    // slots the pool releases routes rather than grow (`server/src/nav`). The box is 5 chunks a side, as far
-    // as the sim's reach holds ground around a player.
-    nav_fields: 8,
-    nav_field_box: [5, 5, 5],
   },
   world: {
     checkpoint_s: 20,
@@ -72,11 +67,28 @@ export default {
     // one who comes into view, or loses one behind a new wall or a light put out, up to 3 ticks late, may miss a
     // glimpse shorter than 4, and a horde's looks cost a quarter of looking every tick.
     look_every_ticks: 4,
-    // A tuning target for what builds take of a tick, not a bound on it: a predecessor direction
-    // examined while a field settles a cell costs one unit, a graph column scan or edge test sixteen, each paid
-    // for before it runs, across ticks. A build's look for its followers runs whole, one unit for each, and is
-    // repaid from later ticks, so a tick can do more than this.
-    nav_work_per_tick: 4000,
+    // What the kinds that bash leave behind (the owner: a block is whole again after a minute). 2048 blocks is far
+    // more than a horde hits at once, and 4 breaks a tick is 120 a second, past what 100 hunters at a hit a second
+    // break.
+    bash: { damaged_blocks: 2048, breaks_per_tick: 4, damage_lasts_s: 60 },
+    // Fixed table and unfolding/folding distances for herding kinds (slice/hordes). Margins add to
+    // `world.interest.horizontal_m` so a server with another reach keeps the same separation between
+    // unfolding (reach + 64 m), joining (64 m) and folding (reach + 128 m). The base game seeds none.
+    herds: {
+      max_herds: 64,
+      max_members: 2048,
+      max_per_herd: 128,
+      unfold_margin_m: 64,
+      fold_margin_m: 128,
+      join_radius_m: 64,
+      near_radius_m: 8,
+      wide_radius_m: 32,
+      widen_after_s: 10,
+      fold_after_s: 60,
+      body_area_m2: 4,
+      edited_margin_m: 16,
+    },
+    herd_seeds: {} as Record<string, unknown>,
     mobs: {} as Record<string, unknown>,
   },
   players: {

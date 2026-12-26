@@ -16,19 +16,21 @@ use std::time::Duration;
 use std::time::Instant;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, judge};
+use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, plan_faceted};
 use mork_core::content::{
-    HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS, MORK_MAX_ACTOR_KINDS,
-    MorkHabitus, MorkHabitusTable, ServerConfig,
+    HerdSeed, HerdTable, HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS,
+    MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
 };
+use mork_core::movement::facets;
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
     step_seconds, stepping_mode, walking,
 };
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{
-    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, EditsEncoder, ExactBody, MAX_DIGESTS,
-    MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes, told_position,
+    ActorsHeader, BUILD_OUTCOME_RING, BuildOutcome, ChunkDigest, ColumnDigest, Deed, EditsEncoder, ExactBody,
+    MAX_DIGESTS, MAX_SECTION_EDITS, Message, Part, Refusal, ToldFlags, chunk_section_bytes, column_section_bytes,
+    digests_given_way, told_position,
 };
 use mork_core::thread_cpu;
 use mork_core::told::budget::Budget;
@@ -48,7 +50,8 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::ServerOptions;
 use crate::actors::{
-    Actor, ActorHandle, ActorTable, Built, Interest, NoSlot, Reach, Stance, rejoin_state, spawn_mob_state, spawn_state,
+    Actor, ActorHandle, ActorTable, Done, Interest, NoSlot, Reach, Stance, rejoin_state, rejoin_state_faceted,
+    spawn_mob_state, spawn_mob_state_faceted, spawn_state, spawn_state_faceted,
 };
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
@@ -61,15 +64,15 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, LAST_SEEN_ARRIVAL_M, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample,
-    SightMark, Target, Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target, Tier,
+    Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::SpacingTable;
-use crate::stages::{self, EditCounts, Laps, Stage, TickStages};
-use crate::stats::{ActorsTold, HuntWord, MobState, MobStates, NavStats};
+use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door, to_a_door_faceted};
+use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
+use crate::stats::{ActorsTold, EditCause, HerdStats, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -205,6 +208,8 @@ struct Client {
     pilot: Pilot,
     /// The actors the client is told of, and the schedule that keeps them.
     sender: Sender,
+    /// The damaged blocks the client is told of.
+    cracks: CrackSet,
 }
 
 /// How many chunks and columns one client may follow at most.
@@ -249,6 +254,7 @@ impl Client {
             character: None,
             pilot: Pilot::new(input_room),
             sender: Sender::new(most.told, most.expiry_ticks, most.close_turn_ticks, most.actors),
+            cracks: CrackSet::new(),
             subscriptions: vec![Subscription { pos: ChunkPos::new(0, 0, 0), base_hash: None }; most.chunks]
                 .into_boxed_slice(),
             len: 0,
@@ -282,6 +288,7 @@ impl Client {
         self.seat = Seat::Vacant;
         self.actor = None;
         self.sender.reset();
+        self.cracks.clear();
         self.character = None;
         self.pilot.reset();
         self.len = 0;
@@ -507,6 +514,10 @@ pub(crate) struct Sim {
     clients: Box<[Client]>,
     /// The changes this tick has made, which each client is told of together.
     edits: TickEdits,
+    /// The damage blocks have taken and what hits are dealt by, where a kind bashes.
+    bashing: Option<Bashing>,
+    /// Fixed table of herds, where a kind takes part in herds.
+    herds: Option<herds::Herds>,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
     column_digests: [ColumnDigest; MAX_DIGESTS],
@@ -532,6 +543,10 @@ pub(crate) struct Sim {
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
+    /// Reusable scratch for faceted body sweeps and queries (inline, zero heap allocation).
+    facet_cells: facets::Cells,
+    /// Faceted step reach by actor kind, built once at load (inline, zero heap allocation).
+    facet_reaches: [Option<facets::Reach>; MORK_MAX_ACTOR_KINDS],
     /// What a mob's step can read, by the kind's number.
     step_boxes: [Option<StepBox>; MORK_MAX_ACTOR_KINDS],
     /// The routes of the mobs whose kinds navigate; `None` where no kind does.
@@ -579,23 +594,36 @@ impl Sim {
         sight_reach_voxels: usize,
     ) -> Self {
         let ServerOptions { content, blocks, habitus_table: habitus, worldgen, spawn_kit, .. } = options;
+        let faceted = worldgen.is_faceted();
+        let edits = tick_edits(content, &options.hunt_table, faceted);
         let (worldgen, spawn_kit) = (*worldgen, *spawn_kit);
         let most = Follows::of(content);
         let input_room = input_room(content.players.input_lead_ticks);
         let world = &content.world;
         let edited = world.max_edited_chunks as usize;
         let longest_run = blocks.blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
+        let facet_reaches = std::array::from_fn(|kind| {
+            let kind = u8::try_from(kind).expect("a kind's number is a byte");
+            habitus.of(kind).map(|habitus| facets::Reach::of(habitus, content.tick_hz, facets::Limit::walk()))
+        });
         let step_boxes = std::array::from_fn(|kind| {
             let kind = u8::try_from(kind).expect("a kind's number is a byte");
-            habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
+            if faceted {
+                facet_reaches[usize::from(kind)].map(|reach| StepBox::of_faceted(&reach, content.tick_hz))
+            } else {
+                habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
+            }
         });
+        let step_seconds = step_seconds(content.tick_hz);
         Self {
-            reduced: Reduced::new(&store, tick_edits(content)),
+            reduced: Reduced::new(&store, edits),
+            bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
+            herds: herds::Herds::of(content, &options.herd_table),
             store,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
-            edits: TickEdits::new(tick_edits(content)),
+            edits: TickEdits::new(edits),
             digests: [ChunkDigest { pos: ChunkPos::new(0, 0, 0), state: ChunkState { version: 0, hash: 0 } };
                 MAX_DIGESTS],
             column_digests: [ColumnDigest { column: ColumnPos::new(0, 0), state: UNTOUCHED }; MAX_DIGESTS],
@@ -620,22 +648,37 @@ impl Sim {
                 content.tick_hz,
                 spawn_kit,
             ),
-            residency: Residency::new(
-                resident_places(content),
-                resident_column_places(content),
-                content.capacity.players as usize,
-                content.capacity.loads_in_flight as usize,
-                content.world.sim_reach_chunks(),
-                content.world.chunk_loads_per_tick as usize,
-                u64::from(content.world.load_ticks),
-                blocks,
-            ),
+            residency: if worldgen.is_faceted() {
+                Residency::new_faceted(
+                    resident_places(content),
+                    resident_column_places(content),
+                    content.capacity.players as usize,
+                    content.capacity.loads_in_flight as usize,
+                    content.world.sim_reach_chunks(),
+                    content.world.chunk_loads_per_tick as usize,
+                    u64::from(content.world.load_ticks),
+                    blocks,
+                )
+            } else {
+                Residency::new(
+                    resident_places(content),
+                    resident_column_places(content),
+                    content.capacity.players as usize,
+                    content.capacity.loads_in_flight as usize,
+                    content.world.sim_reach_chunks(),
+                    content.world.chunk_loads_per_tick as usize,
+                    u64::from(content.world.load_ticks),
+                    blocks,
+                )
+            },
+            facet_cells: facets::Cells::new(facets::Limit::walk()),
+            facet_reaches,
             step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
-            spacing: SpacingTable::of(&options.hunt_table, content.capacity.actors as usize),
+            spacing: SpacingTable::of(&options.hunt_table, habitus, step_seconds, content.capacity.actors as usize),
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
-            step_seconds: step_seconds(content.tick_hz),
+            step_seconds,
             laps: Laps::default(),
         }
     }
@@ -646,6 +689,7 @@ impl Sim {
         content: &ServerConfig,
         kit_slots: usize,
         hunt: &HuntTable,
+        herd: &HerdTable,
         navigation: Option<&Plan>,
     ) -> usize {
         content.capacity.players as usize
@@ -653,7 +697,9 @@ impl Sim {
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
-            + TickEdits::bytes(tick_edits(content))
+            + TickEdits::bytes(tick_edits(content, hunt, false))
+            + Bashing::bytes(content, hunt)
+            + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
             + Outbox::bytes(&content.told_budget())
@@ -661,7 +707,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + Looks::bytes(content.capacity.players as usize)
-            + Reduced::bytes(tick_edits(content))
+            + Reduced::bytes(tick_edits(content, hunt, false))
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -676,15 +722,25 @@ impl Sim {
     }
 
     pub(crate) fn restore(&mut self, shared: &Shared, image: &crate::storage::Image) -> std::io::Result<()> {
+        let mut scratch = mork_core::world::chunk::air();
         for chunk in image.edited() {
-            self.sky.restore_column(chunk.pos.column(), &self.store);
+            self.sky.restore_column(chunk.pos.column(), &self.store, &mut self.generator, &mut scratch);
         }
         self.characters.restore(&image.characters);
+        let faceted = self.store.worldgen().is_faceted();
+        if let Some(herds) = self.herds.as_mut() {
+            herds.restore(&image.herds);
+        }
         for mob in &image.mobs {
             let restored = |habitus: &MorkHabitus, _: &ChunkStore| {
-                Ok(ActorState { velocity: held_to_speeds(habitus, mob.state.velocity), ..mob.state })
+                let velocity = if faceted {
+                    facets::held_to_speeds(habitus, mob.state.velocity)
+                } else {
+                    held_to_speeds(habitus, mob.state.velocity)
+                };
+                Ok(ActorState { velocity, ..mob.state })
             };
-            self.register_mob(shared, mob.kind, restored).map_err(|why| {
+            self.register_mob(shared, mob.kind, mob.herd, restored).map_err(|why| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("Cannot restore mob kind {}: {why:?}. Check content and actor capacity.", mob.kind),
@@ -692,6 +748,26 @@ impl Sim {
             })?;
         }
         Ok(())
+    }
+
+    /// Populates a new world's herd table from `seeds`, after content's own mobs are spawned.
+    pub(crate) fn seed_herds(&mut self, shared: &Shared, seeds: &[HerdSeed]) {
+        if let Some(herds) = self.herds.as_mut() {
+            let options = &shared.options;
+            herds.seed_new_world(
+                options.secret_seed,
+                options.content.tick_hz,
+                &options.content.players,
+                &options.herd_table,
+                seeds,
+            );
+        }
+    }
+
+    /// Publishes current herd gauges and unfolding counters to the server's stats.
+    pub(crate) fn publish_herds(&self, shared: &Shared) {
+        let stats = self.herds.as_ref().map_or(HerdStats::default(), |herds| herds.stats(self.mobs.live_herded()));
+        shared.stats.publish_herds(stats);
     }
 
     /// Refreshes the image of the world as the cut `cut`, taken at `tick`; what it did to the chunk image.
@@ -708,8 +784,19 @@ impl Sim {
         file.image.mobs.clear();
         for (handle, actor) in self.actors.iter() {
             if self.mobs.is_mob(handle.id) {
-                file.image.mobs.push(crate::storage::SavedMob { kind: actor.kind, state: actor.state });
+                file.image.mobs.push(crate::storage::SavedMob {
+                    kind: actor.kind,
+                    state: actor.state,
+                    herd: self.mobs.herd_of(handle.id),
+                });
             }
+        }
+        if let Some(herds) = self.herds.as_ref() {
+            herds.capture(&mut file.image.herds);
+        } else {
+            file.image.herds.rows.clear();
+            file.image.herds.next_id = std::num::NonZeroU32::MIN;
+            file.image.herds.last_served = None;
         }
         captured
     }
@@ -743,7 +830,7 @@ impl Sim {
             shared.saves.control.begun.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             let cpu_started = thread_cpu::used();
             let lit_before = self.perception_lights;
-            let nav_before = self.navigation.as_ref().map(Routes::stats);
+            let states_before = self.states;
             self.run_tick(shared, tick);
             let busy_cpu = thread_cpu::since(cpu_started);
             let finished = saves.finished();
@@ -756,12 +843,17 @@ impl Sim {
             if let Some((recording, busy_cpu)) = self.laps.recording().zip(busy_cpu) {
                 let lit = self.perception_lights.wrapping_sub(lit_before);
                 let (cpu, routes) = (self.laps.cpu, self.laps.routes);
-                let (told, edits) = (self.laps.told, self.tick_edit_counts(nav_before));
-                let figures = TickStages { tick, busy_cpu, spin: stages::spin(), cpu, routes, lit, told, edits };
+                let (told, edits) = (self.laps.told, self.laps.edits);
+                let states = self.states.since(&states_before);
+                let bashes = self.laps.bashes;
+                let edited_chunks = u32::try_from(self.store.edited_chunks()).unwrap_or(u32::MAX);
+                let spin = stages::spin();
+                let figures =
+                    TickStages { tick, busy_cpu, spin, cpu, routes, lit, told, edits, bashes, edited_chunks, states };
                 // What a pursuer holds of its route has not changed since its age was taken: the mobs' steps stamp
                 // only where the crowd stood them, and no actor comes or goes after routing.
                 let pursuits = self.pursuits().map(|(mob, since)| (mob, since.is_some()));
-                shared.stats.keep_stages(recording, figures, pursuits);
+                shared.stats.keep_stages(recording, &figures, pursuits);
             }
             shared.stats.record_tick(lateness, busy_cpu, finished - started, missed);
             if !saves.boundary(&mut self, clock.tick, clock.due.checked_sub(clock.period).expect("clock advanced")) {
@@ -802,6 +894,10 @@ impl Sim {
             self.step_player(order(turn), shared, tick);
         }
         self.laps.lap(Stage::Stepping);
+        if self.herds.is_some() {
+            self.step_herds(shared);
+            self.laps.lap(Stage::Herds);
+        }
         self.tier_mobs(shared);
         self.laps.lap(Stage::Stepping);
         self.step_navigation(shared, tick);
@@ -901,6 +997,7 @@ impl Sim {
                 self.count_state(handle, stepped);
             }
         }
+        self.break_due(shared);
         if looking {
             self.hunt_ticks = self.hunt_ticks.wrapping_add(1);
             let word = HuntWord { hunt_ticks: self.hunt_ticks, perception_lights: self.perception_lights };
@@ -917,8 +1014,9 @@ impl Sim {
                 && self.mobs.get(mob).is_some_and(|mob| mob.tier != Tier::Full)
             {
                 self.walk_reduced(mob);
-                // A change of tier, either way, starts its sample anew.
+                // A change of tier, either way, starts its sample and door memory anew.
                 *self.mobs.sample_mut(mob) = Sample::NONE;
+                *self.mobs.door_mut(mob) = DoorStep::NONE;
             }
         }
         shared.stats.reduced_walked(self.reduced.take_walked_mm());
@@ -1049,8 +1147,26 @@ impl Sim {
     ///
     /// It is told standing while it is held. As a far mob's release has it, one let out over nothing is in the air in
     /// `state` from this tick, with neither a step up nor a jump.
-    fn held_by_a_block(&mut self, handle: ActorHandle, habitus: &MorkHabitus, state: &mut ActorState) -> bool {
+    fn held_by_a_block(
+        &mut self,
+        handle: ActorHandle,
+        kind: u8,
+        habitus: &MorkHabitus,
+        state: &mut ActorState,
+    ) -> bool {
         let flies_through = habitus.fly_through().is_some() && state.mode == MorkMovementMode::FlyThrough;
+        if self.store.worldgen().is_faceted() {
+            let inside = !flies_through
+                && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &self.residency);
+            let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
+            if was && !inside {
+                let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
+                if !facets::bears(&mut self.facet_cells, &reach, state, &self.residency) {
+                    state.grounded = false;
+                }
+            }
+            return inside;
+        }
         let inside = !flies_through && overlaps_solid(habitus, &state.position, &self.residency);
         let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
         if was && !inside && !reduced::bears(habitus, self.step_seconds, state, &self.residency) {
@@ -1065,16 +1181,74 @@ impl Sim {
         let &Actor { kind, mut state, .. } = self.actors.get(handle)?;
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
         let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose().ok()?;
-        let held = self.held_by_a_block(handle, habitus, &mut state);
+        let held = self.held_by_a_block(handle, kind, habitus, &mut state);
         self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
         self.laps.lap(Stage::Sensing);
         #[cfg(test)]
         let senses = self.tape.pass(handle, senses);
+        let (mut intent, target) = self.mob_intent(handle, kind, habitus, &state, senses, shared);
+        // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
+        // on giving it up.
+        let mut reset_sample = target.is_some_and(|t| mob_copy.target().is_none_or(|held| held.handle != t.handle));
+        if target.is_none() || reset_sample {
+            *self.mobs.door_mut(handle) = DoorStep::NONE;
+        }
+        if let Some(target) = target {
+            shared.stats.mob_hunting();
+            reset_sample |= self.pursuing(handle, kind, habitus, &state, &mut intent, target.last_seen);
+        }
+        let (stepped, tried) = if self.store.worldgen().is_faceted() {
+            let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
+            let next = if held {
+                ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(&state) }
+            } else if target.is_some() && intent.forward > 0 {
+                facets::step_jumping_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+            } else {
+                facets::step_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+            };
+            (next, facets::tried(&reach, &state, intent))
+        } else {
+            (
+                stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency),
+                walking(habitus, self.step_seconds, &state, intent),
+            )
+        };
+        self.keep_step(handle, stepped, target.is_some());
+        let target = target?;
+        let stepped = Stepped {
+            habitus,
+            hunt: shared.options.hunt_table.of(kind).expect("a mob with a target hunts"),
+            // A hunter walks: nothing asks a mob to fly, and it grabs no ladder.
+            tried,
+            after: stepped,
+            intent,
+            place: target.last_seen,
+            in_sight: senses.seen.is_some(),
+            reset_sample,
+            held,
+        };
+        let mob_state = self.hunter_state(handle, &stepped, shared.options.content.tick_hz);
+        self.note_obstructions(shared, tick, handle, mob_state, &stepped);
+        self.bash(shared, handle, kind, &stepped, mob_state, tick);
+        Some(mob_state)
+    }
+
+    /// Updates `handle`'s hunt target and wander from `senses`, and returns its base move intent and current target.
+    fn mob_intent(
+        &mut self,
+        handle: ActorHandle,
+        kind: u8,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        senses: Senses,
+        shared: &Shared,
+    ) -> (MoveInput, Option<Target>) {
         let tick_hz = shared.options.content.tick_hz;
+        let arrive_m = || shared.options.hunt_table.of(kind).expect("a mob with hunt state hunts").arrive_m;
         let Mob { hunt, wander, .. } = self.mobs.get_mut(handle).expect("mob exists");
         // A mob that does not hunt is given no senses to act on, and only wanders or stands.
-        let mut intent = if let Some(hunt) = hunt.as_mut()
+        let intent = if let Some(hunt) = hunt.as_mut()
             && let Some(sight) = senses.seen
         {
             // A mob that turns to another target goes by no route until routing has one for it: the route it has
@@ -1093,14 +1267,20 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = steer_towards(&state.position, &place, habitus.reach, true, state.yaw);
-            // A target within reach is stood before, whatever route there is.
-            let [dx, dy, dz] = state.position.to(&place);
-            if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
-                straight
-            } else {
-                routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
-            }
+            // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
+            // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
+            // an overhead target.
+            let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+            states::steer_seen(
+                habitus,
+                arrive_m(),
+                self.step_seconds,
+                state,
+                &place,
+                &self.residency,
+                facet_cells,
+                || (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten(),
+            )
         } else if let Some(hunt) = hunt.as_mut()
             && let Some(ref mut target) = hunt.target
         {
@@ -1127,8 +1307,10 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let straight = steer_towards(&state.position, &goal, LAST_SEEN_ARRIVAL_M, false, state.yaw);
-                    routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
+                    let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+                    let straight =
+                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet_cells);
+                    routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }
         } else if let Some(hunt) = hunt.as_mut()
@@ -1137,58 +1319,74 @@ impl Sim {
             // Woken: it hunts the player who made the noise, from where they made it.
             hunt.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
             shared.stats.mob_woken_by_hearing();
-            let straight = steer_towards(&state.position, &noise.place, LAST_SEEN_ARRIVAL_M, false, state.yaw);
-            routed(&mut self.navigation, &self.residency, kind, handle.id, &state).unwrap_or(straight)
+            let straight = steer_towards(&state.position, &noise.place, arrive_m(), state.yaw);
+            routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
             wander.step_intent(&state.position, state.yaw, tick_hz)
         } else {
             MoveInput { yaw: state.yaw, ..MoveInput::default() }
         };
-        // A mob is chasing for as long as it holds a target, seen or walked to where it was last seen, and stops
-        // on giving it up.
-        let target = hunt.and_then(|hunt| hunt.target);
-        let chasing = target.is_some();
-        if chasing {
-            shared.stats.mob_hunting();
-            intent = self.pursuing(handle, kind, habitus, &state, intent);
-        }
-        let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
-        self.keep_step(handle, stepped, chasing);
-        let target = target?;
-        let stepped = Stepped {
-            habitus,
-            hunt: shared.options.hunt_table.of(kind).expect("a mob with a target hunts"),
-            // A hunter walks: nothing asks a mob to fly, and it grabs no ladder.
-            tried: walking(habitus, self.step_seconds, &state, intent),
-            after: stepped,
-            intent,
-            place: target.last_seen,
-            in_sight: senses.seen.is_some(),
-            new_target: mob_copy.target().is_none_or(|held| held.handle != target.handle),
-            held,
-        };
-        Some(self.hunter_state(handle, &stepped, tick_hz))
+        (intent, hunt.and_then(|hunt| hunt.target))
     }
 
-    /// What a pursuer's `wish` comes to: with the push of its pack on it where its kind is spaced, and a jump where
-    /// one clears the step ahead.
+    /// Updates a pursuer's `intent` toward `place` and reports whether a new step to a door began this tick: with the
+    /// push of its pack on it where its kind is spaced — or unpushed at the mouth of a door ahead, stepping along the
+    /// wall to one where it finds no routes, and pushed again once in the lane — and a jump where one clears the step
+    /// ahead.
     fn pursuing(
         &mut self,
         handle: ActorHandle,
         kind: u8,
         habitus: &MorkHabitus,
         state: &ActorState,
-        wish: MoveInput,
-    ) -> MoveInput {
-        let mut intent = wish;
+        intent: &mut MoveInput,
+        place: MorkPosition,
+    ) -> bool {
+        let wish = *intent;
+        let mut began_door = false;
+        let faceted = self.store.worldgen().is_faceted();
         if let Some(spacing) = self.spacing.as_mut() {
-            let bound = self.navigation.as_ref().is_some_and(|routes| routes.bound(usize::from(handle.id)));
-            intent = spacing.separated(kind, handle.id, &state.position, intent, bound);
+            // A kind that follows routes is told by them that a door is ahead; any other looks for one.
+            let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
+            let door = self.mobs.door_mut(handle);
+            let was_holding = door.is_holding();
+            *intent = spacing.separated(kind, handle.id, state, wish, |kind_spacing| {
+                routes.map_or_else(
+                    || {
+                        if faceted {
+                            to_a_door_faceted(
+                                habitus,
+                                kind_spacing,
+                                self.step_seconds,
+                                state,
+                                (wish, &place),
+                                door,
+                                (&mut self.facet_cells, &self.residency),
+                            )
+                        } else {
+                            to_a_door(
+                                habitus,
+                                kind_spacing,
+                                self.step_seconds,
+                                state,
+                                (wish, &place),
+                                door,
+                                &self.residency,
+                            )
+                        }
+                    },
+                    |routes| routes.bound(usize::from(handle.id)).then_some(Bound { input: wish, lane: None }),
+                )
+            });
+            began_door = !was_holding && door.is_holding();
         }
-        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, intent, &self.residency) {
+        if !self.store.worldgen().is_faceted()
+            && intent.forward > 0
+            && jump_clears_step(habitus, self.step_seconds, state, *intent, &self.residency)
+        {
             intent.jump = true;
         }
-        intent
+        began_door
     }
 
     /// Keeps what a step left of the mob `handle`, and tells the wander of one that is not chasing where it got to.
@@ -1342,10 +1540,19 @@ impl Sim {
             Request::SpawnMob { kind, x, z, heading_deg } => {
                 Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
             }
-            Request::DespawnMob { handle } => Reply::DespawnMob(self.despawn_mob(handle)),
+            Request::DespawnMob { handle } => {
+                let result = self.despawn_mob(handle);
+                if result.is_ok() && self.herds.is_some() {
+                    self.publish_herds(shared);
+                }
+                Reply::DespawnMob(result)
+            }
             Request::Occupant { id, incarnation } => Reply::Occupant(self.occupant(id, incarnation)),
             Request::MobIdle { handle } => Reply::MobIdle(self.mobs.get(handle).map(|mob| mob.idle)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
+            Request::DamageWithin { low, high } => Reply::DamageWithin(
+                self.bashing.as_ref().map_or(0, |bashing| bashing.damage.taken_within(low, high, self.ran)),
+            ),
         });
     }
 
@@ -1357,26 +1564,13 @@ impl Sim {
         mode: RampMode,
         shared: &Shared,
     ) -> Result<Option<EditEvent>, EditError> {
-        let edit = self.set_voxel(at, block, mode, shared);
+        let edit = self.set_voxel(at, block, mode, EditCause::Desk, shared);
         self.laps.edits.attempted += 1;
         if let Ok(event) = edit {
             self.laps.edits.applied += 1;
             self.laps.edits.changed += u32::from(event.is_some());
         }
         edit
-    }
-
-    /// The tick's `EditCounts`, `before` being what navigation had counted as it began.
-    fn tick_edit_counts(&self, before: Option<NavStats>) -> EditCounts {
-        let mut counts = self.laps.edits;
-        if let Some((before, after)) = before.zip(self.navigation.as_ref().map(Routes::stats)) {
-            let since = |count: fn(&NavStats) -> u64| u32::try_from(count(&after) - count(&before)).unwrap_or(u32::MAX);
-            counts.rebuilds_by_edit = since(|nav| nav.rebuilds_by_edit);
-            counts.rebuilds_other = since(|nav| nav.rebuilds) - counts.rebuilds_by_edit;
-            counts.restarts_by_edit = since(|nav| nav.restarts_by_edit);
-            counts.restarts_other = since(|nav| nav.builds_restarted) - counts.restarts_by_edit;
-        }
-        counts
     }
 
     /// Spawns every mob configured in `shared.mob_spawns`, in sorted-key order, at world creation.
@@ -1398,8 +1592,15 @@ impl Sim {
     ) -> Result<SpawnedMob, SpawnMobError> {
         let mut tally = crate::SearchTally::default();
         let mut position = MorkPosition::default();
-        let handle = self.register_mob(shared, kind, |habitus, store| {
-            let (state, work) = spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks);
+        let faceted = self.store.worldgen().is_faceted();
+        let reach = self.facet_reaches.get(usize::from(kind)).copied().flatten();
+        let handle = self.register_mob(shared, kind, None, |habitus, store| {
+            let (state, work) = if faceted {
+                let reach = reach.expect("validated mob kind has facet reach");
+                spawn_mob_state_faceted(x, z, heading_deg, &reach, store, &shared.options.blocks)
+            } else {
+                spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks)
+            };
             tally = work;
             let state = state.ok_or(SpawnMobError::NoPlace(work))?;
             position = state.position;
@@ -1412,6 +1613,7 @@ impl Sim {
         &mut self,
         shared: &Shared,
         kind: u8,
+        herd: Option<herds::HerdId>,
         place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
     ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
@@ -1437,11 +1639,12 @@ impl Sim {
             WanderState::new(params, state.position, stream)
         });
         let (sight, hunt) = (options.sight_table.spec(kind).copied(), options.hunt_table.of(kind));
-        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, self.ran));
+        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, herd, self.ran));
         Ok(handle)
     }
 
     /// Removes the mob `handle` names, refusing free slots, players and slots another actor holds.
+    /// If the mob was the last remaining member (folded or live) of its herd, removes that line too.
     pub(crate) fn despawn_mob(&mut self, handle: ActorHandle) -> Result<(), DespawnMobError> {
         let Some((held, _)) = self.actors.occupant(handle.id) else { return Err(DespawnMobError::NotFound) };
         if !self.mobs.is_mob(handle.id) {
@@ -1450,8 +1653,19 @@ impl Sim {
         if held != handle {
             return Err(DespawnMobError::StaleHandle);
         }
+        let owner = self.mobs.get(handle).and_then(|mob| mob.herd);
         self.mobs.remove(handle);
+        if let Some(spacing) = self.spacing.as_mut() {
+            spacing.forget(handle.id);
+        }
         self.actors.despawn(handle);
+        if let Some(herd_id) = owner
+            && let Some(herds) = self.herds.as_mut()
+            && herds.get(herd_id).is_some_and(|row| row.folded == 0)
+            && self.mobs.live_in_herd(herd_id) == 0
+        {
+            herds.remove(herd_id);
+        }
         Ok(())
     }
 
@@ -1532,7 +1746,7 @@ impl Sim {
 
     /// `set_voxel` as a player's digging and placing set one.
     fn edit(&mut self, at: VoxelPos, block: MorkBlockId, shared: &Shared) -> Result<Option<EditEvent>, EditError> {
-        self.set_voxel(at, block, PLAYER_WORK, shared)
+        self.set_voxel(at, block, PLAYER_WORK, EditCause::Player, shared)
     }
 
     /// Sets the voxel, and keeps what changed of the chunk and of the heights of its column for
@@ -1544,21 +1758,54 @@ impl Sim {
         at: VoxelPos,
         block: MorkBlockId,
         mode: RampMode,
+        cause: EditCause,
         shared: &Shared,
     ) -> Result<Option<EditEvent>, EditError> {
-        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
-        let before = at.chunk().in_world().then(|| self.store.voxel(at).block());
-        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let worldgen = *self.store.worldgen();
+        // Desk edits on a non-resident chunk of a faceted world may touch a cold square; warm it
+        // once so `before`, `unedited`, and `sky.edit` see the real terrain.
+        if worldgen.is_faceted()
+            && at.chunk().in_world()
+            && self.residency.chunk(at.chunk()).is_none()
+            && let Some(squares) = shared.squares.as_ref()
+        {
+            squares.build_square(mork_core::world::ground::MapSquares::square_of(at.chunk()));
+        }
+        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
+        let before =
+            at.chunk().in_world().then(|| self.residency.voxel(at).unwrap_or_else(|| self.store.voxel(at)).block());
+        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let unedited = |blocks: &mut Blocks| {
             if !residency.copy(at.chunk(), blocks) {
-                generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
+                if worldgen.is_faceted() {
+                    let squares = shared.squares.as_ref().expect("faceted world carries MapSquares");
+                    let sq = mork_core::world::ground::MapSquares::square_of(at.chunk());
+                    squares.build_square(sq);
+                    squares
+                        .with_square(sq, |built| {
+                            let _ = mork_core::world::ground::generate_map_chunk(
+                                &worldgen,
+                                &shared.options.blocks,
+                                squares.map(),
+                                built,
+                                squares.seed(),
+                                at.chunk(),
+                                blocks,
+                            );
+                        })
+                        .expect("square was just built");
+                } else {
+                    generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
+                }
                 shared.stats.sim_generated();
             }
         };
         let edit = self.store.edit(at, block, mode, unedited);
         if let (Ok(Some(event)), Some(before)) = (edit, before) {
-            shared.stats.edit_applied();
+            shared.stats.edit_applied(cause);
+            if let Some(bashing) = self.bashing.as_mut() {
+                bashing.damage.clear(at);
+            }
             self.reduced.note(at);
             self.residency.edited(event.pos, usize::from(event.index), event.voxel);
             if let Some(navigation) = self.navigation.as_mut() {
@@ -1575,6 +1822,71 @@ impl Sim {
             }
         }
         edit
+    }
+
+    /// Applies every voxel write in `plan` atomically within one tick: pre-checks bounds, palette,
+    /// residency, chunk store room, and version room before mutating any voxel. Returns the final
+    /// [`EditEvent`] of the primary chunk (`plan.edits[0]`) — or the first changing edit's event
+    /// if the primary chunk had no change — or `Ok(None)` if every write is a no-op.
+    pub(super) fn apply_edit_plan(
+        &mut self,
+        plan: &EditPlan,
+        cause: EditCause,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, PlanError> {
+        let mut touched = [(ChunkPos::new(0, 0, 0), 0u32); MAX_EDIT_VOXELS];
+        let mut touched_len = 0usize;
+        let mut new_chunks = 0usize;
+        let kinds = self.store.kinds();
+        for edit in plan.iter() {
+            let pos = edit.at.chunk();
+            if !pos.in_world() {
+                return Err(PlanError::Store(EditError::OutOfWorld));
+            }
+            if u32::from(edit.voxel.block()) >= kinds {
+                return Err(PlanError::Store(EditError::UnknownBlock));
+            }
+            let Some(current) = self.residency.voxel(edit.at) else {
+                return Err(PlanError::NotHeld);
+            };
+            if current == edit.voxel {
+                continue;
+            }
+            if let Some((_, bumps)) = touched[..touched_len].iter_mut().find(|(c, _)| *c == pos) {
+                *bumps += 1;
+            } else {
+                if self.store.edited_state(pos).is_none() {
+                    new_chunks += 1;
+                }
+                touched[touched_len] = (pos, 1);
+                touched_len += 1;
+            }
+        }
+        if self.store.edited_chunks() + new_chunks > self.store.capacity() {
+            return Err(PlanError::Store(EditError::StoreFull));
+        }
+        for &(pos, bumps) in &touched[..touched_len] {
+            let base_version = self.store.edited_state(pos).map_or(0, |s| s.version);
+            if base_version.checked_add(bumps).is_none() {
+                return Err(PlanError::Store(EditError::VersionExhausted));
+            }
+        }
+        let primary_chunk = plan.edits[0].map(|e| e.at.chunk());
+        let mut primary: Option<EditEvent> = None;
+        let mut fallback: Option<EditEvent> = None;
+        for edit in plan.iter() {
+            let event = self
+                .set_voxel(edit.at, edit.voxel.block(), edit.voxel.mode(), cause, shared)
+                .map_err(PlanError::Store)?;
+            if let Some(ev) = event {
+                if Some(ev.pos) == primary_chunk {
+                    primary = Some(ev);
+                } else if fallback.is_none() {
+                    fallback = Some(ev);
+                }
+            }
+        }
+        Ok(primary.or(fallback))
     }
 
     /// Answers every join waiting at a gate.
@@ -1622,15 +1934,37 @@ impl Sim {
         // seat whose spawn has room, so a seat a build walls in stays vacant and the join tries
         // the next (owner, walled-seat-0: next-seat), searching at most every seat once. One left
         // inside blocks is stood on its column.
+        let faceted = self.store.worldgen().is_faceted();
+        let player_reach = self.facet_reaches[usize::from(options.habitus_table.player_kind())];
         let placed = match character {
             Some(id) => {
                 let left = self.characters.get(id).state();
-                Some((first, rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)))
+                let placed = if faceted {
+                    rejoin_state_faceted(
+                        left,
+                        &player_reach.expect("player has facet reach"),
+                        &self.store,
+                        &options.blocks,
+                    )
+                } else {
+                    rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)
+                };
+                Some((first, placed))
             }
             None => iter::once(first).chain(vacant.map(|(seat, _)| seat)).find_map(|seat| {
                 let players = &options.content.players;
-                spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
-                    .map(|state| (seat, state))
+                let placed = if faceted {
+                    spawn_state_faceted(
+                        players,
+                        &player_reach.expect("player has facet reach"),
+                        seat,
+                        &self.store,
+                        &options.blocks,
+                    )
+                } else {
+                    spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
+                };
+                placed.map(|state| (seat, state))
             }),
         };
         let Some((seat, state)) = placed else {
@@ -1831,15 +2165,27 @@ impl Sim {
             }
         }
         let asked = self.clients[seat].pilot.asked();
-        let mode = stepping_mode(habitus, &state, asked, &self.residency);
-        let stepped = step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency);
+        let stepped = if self.store.worldgen().is_faceted() {
+            let reach = self.facet_reaches[usize::from(kind)].expect("player kind has facet reach");
+            let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &self.residency);
+            facets::step_actor(
+                &mut self.facet_cells,
+                &reach,
+                &ActorState { mode, ..state },
+                due.intent,
+                &self.residency,
+            )
+        } else {
+            let mode = stepping_mode(habitus, &state, asked, &self.residency);
+            step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency)
+        };
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
             if let Some(wielded) = wielded {
                 actor.wielded = wielded;
             }
             if let Some(build) = built {
-                actor.last_build = Some(Built { kind: build.kind(), tick });
+                actor.last_deed = Some(Done { deed: Deed::Build(build.kind()), tick });
             }
         }
         if let Some(noise) = shared.options.hearing_table.noise()
@@ -1868,6 +2214,31 @@ impl Sim {
             (habitus, &other.state)
         });
         let residency = &self.residency;
+        if self.store.worldgen().is_faceted() {
+            let read = |at| residency.voxel(at);
+            let planned = plan_faceted(habitus, &options.blocks, build, actor, residency, read, standing);
+            return match planned {
+                Err(denied) => {
+                    shared.stats.build_denied(denied);
+                    BuildOutcome::Denied { seq, reason: denied }
+                }
+                Ok(plan) => match self.apply_edit_plan(&plan, EditCause::Player, shared) {
+                    Err(PlanError::NotHeld) => {
+                        shared.stats.build_denied(Denied::NotHeld);
+                        BuildOutcome::Denied { seq, reason: Denied::NotHeld }
+                    }
+                    Err(PlanError::Store(EditError::StoreFull | EditError::VersionExhausted)) => {
+                        shared.stats.build_unstored();
+                        BuildOutcome::Unstored { seq }
+                    }
+                    Ok(Some(event)) => {
+                        shared.stats.build_applied(build);
+                        BuildOutcome::Landed { seq, version: event.version }
+                    }
+                    other => unreachable!("an allowed faceted build made {other:?}"),
+                },
+            };
+        }
         let read = |at| residency.voxel(at).map(Voxel::block);
         let judged = judge(habitus, &options.blocks, build, actor, read, standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
@@ -2084,7 +2455,7 @@ impl Sim {
     }
 
     /// Puts the tick's number, unless `announce_tick` did, any active build outcomes, the actors in the client's
-    /// interest, and its digests and column digests in its outbox.
+    /// interest, the cracks of its turn, and its digests and column digests in its outbox.
     fn tell(&mut self, seat: usize, shared: &Shared, tick: u64, tick_datagram: Option<&Datagram>) {
         let client = &mut self.clients[seat];
         if client.seat != Seat::Occupied {
@@ -2102,6 +2473,7 @@ impl Sim {
                 queued = true;
             }
         }
+        let mut cracked = SentCracks::default();
         if let Some(own) = client.actor {
             let world = &shared.options.content.world;
             let (mobs, hunted) = (&self.mobs, own);
@@ -2148,7 +2520,19 @@ impl Sim {
                 };
                 queued |= send(lane, shared, &datagram);
             }
+            if let Some(bashing) = &self.bashing {
+                let [x, y, z] = own_state.position.voxel();
+                let turn = ((seat as u64, self.ran), tick, VoxelPos::new(x, y, z));
+                cracked = send_cracks(turn, &bashing.damage, &self.store, client, lane, shared);
+                queued |= cracked.queued;
+            }
             self.laps.told += 1;
+            if let Some(recording) = self.laps.recording() {
+                let bytes = u32::try_from(plan.layout.bytes).expect("a tick's bytes");
+                let left = client.sender.left(tick, &self.actors, &self.interest, &plan.layout, &self.outbox);
+                let told = ToldTick { tick, own: own.id, bytes, left, cracks: cracked.cracks };
+                shared.stats.keep_told(recording, told);
+            }
             shared.stats.actors_told(ActorsTold {
                 in_interest: plan.in_interest,
                 told: plan.told,
@@ -2159,7 +2543,10 @@ impl Sim {
                 repeated: plan.repeated,
             });
         }
+        // Cracks take the room of digests, so that a tick sends no more payload for telling them; the
+        // envelope of their datagram comes on top.
         let per_tick = shared.options.content.world.digests_per_tick as usize;
+        let per_tick = per_tick.saturating_sub(digests_given_way(cracked.bytes));
         let count = client.next_digests(per_tick, &self.store, &mut self.digests);
         if count > 0 {
             queued |= send(lane, shared, &Datagram::of_digests(&self.digests[..count]));
@@ -2292,7 +2679,7 @@ fn routed(
 ) -> Option<MoveInput> {
     let routes = navigation.as_mut().filter(|routes| routes.navigates(kind))?;
     match routes.heading(usize::from(id), kind, &state.position, residency) {
-        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, false, state.yaw)),
+        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, state.yaw)),
         Heading::Arrived | Heading::Lost => None,
     }
 }
@@ -2313,9 +2700,19 @@ fn resident_column_places(content: &ServerConfig) -> usize {
     content.world.resident_columns_per_player() as usize * content.capacity.players as usize
 }
 
-/// The most changes of each kind a tick makes: the desk's edits, and a build of each player.
-fn tick_edits(content: &ServerConfig) -> usize {
-    content.world.desk_requests_per_tick as usize + content.capacity.players as usize
+/// Why an atomic multi-voxel [`EditPlan`] was refused before any voxel changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PlanError {
+    NotHeld,
+    Store(EditError),
+}
+
+/// The most changes of each kind a tick makes: the desk's edits, a build of each player, and the blocks hits break.
+/// On faceted ground each player build and bash break may clear up to [`MAX_EDIT_VOXELS`] voxels.
+fn tick_edits(content: &ServerConfig, hunt: &HuntTable, faceted: bool) -> usize {
+    let mult = if faceted { MAX_EDIT_VOXELS } else { 1 };
+    content.world.desk_requests_per_tick as usize
+        + (content.capacity.players as usize + Bashing::breaks(content, hunt)) * mult
 }
 
 /// The changes of one tick, the chunks' and the columns' of heights, in room taken once.
@@ -2403,21 +2800,69 @@ fn send_edits(edits: &TickEdits, client: &Client, lane: &Lane, shared: &Shared) 
     queued
 }
 
+/// What `send_cracks` sent a client.
+#[derive(Default)]
+struct SentCracks {
+    /// Whether a datagram was queued.
+    queued: bool,
+    /// The bytes of it, whether or not the outbox held it.
+    bytes: usize,
+    cracks: Cracks,
+}
+
+/// Puts the cracks of its turn in the outbox of `client`, whose player stands at `at`, if it has any:
+/// `turn` is its seat and the sim's ticks run, then the tick's number.
+fn send_cracks(
+    (turn, tick, at): ((u64, u64), u64, VoxelPos),
+    damage: &damage::Damage,
+    store: &ChunkStore,
+    client: &mut Client,
+    lane: &Lane,
+    shared: &Shared,
+) -> SentCracks {
+    let telling = client.cracks.tell(
+        turn,
+        at,
+        damage,
+        |chunk| client.index.get(chunk).is_some(),
+        |chunk| store.edited_state(chunk).map_or(0, |state| state.version),
+    );
+    let words = telling.words();
+    let (mut queued, mut bytes) = (false, 0);
+    if !words.is_empty() {
+        let datagram = Datagram::of_cracks(tick, at.chunk(), words);
+        bytes = datagram.as_slice().len();
+        queued = send(lane, shared, &datagram);
+    }
+    let cracks = Cracks {
+        told: u8::try_from(words.len()).expect("a turn's cracks"),
+        chunks: u8::try_from(telling.chunks()).expect("a turn's chunks"),
+        chose: telling.chose,
+    };
+    SentCracks { queued, bytes, cracks }
+}
+
 /// Puts a datagram in the client's outbox. A full outbox drops it, counted: what a lost datagram
 /// leaves out, the digests make good.
 fn send(lane: &Lane, shared: &Shared, datagram: &Datagram) -> bool {
     let sent = lane.outbox.push(*datagram);
     if sent {
-        shared.stats.datagram_queued(datagram.as_slice());
+        shared.stats.datagram_queued(datagram.as_slice(), &lane.datagram_bytes);
     } else {
         shared.stats.outbox_dropped();
     }
     sent
 }
 
-// Nothing hits a block until mobs bash; until then only its tests call it.
-#[cfg_attr(not(test), allow(dead_code))]
 mod damage;
+
+mod cracks;
+use cracks::CrackSet;
+
+mod bashing;
+use bashing::Bashing;
+
+pub(crate) mod herds;
 
 mod reduced;
 use reduced::Reduced;
@@ -2456,6 +2901,9 @@ mod replan;
 mod spaced;
 
 #[cfg(test)]
+mod unrouted;
+
+#[cfg(test)]
 mod restart;
 
 #[cfg(test)]
@@ -2471,6 +2919,7 @@ mod tests {
 
     use mork_core::actors::position::MorkPosition;
     use mork_core::build::{BuildKind, Denied, Look, aim_from, eyes};
+    use mork_core::content::{BashContent, Toughness};
     use mork_core::movement::{Action, MorkMovementMode, MoveInput, reach_columns};
     use mork_core::net::MorkLinkStats;
     use mork_core::net::server::Input;
@@ -2478,7 +2927,7 @@ mod tests {
     use mork_core::world::block::AIR;
     use mork_core::world::block::Facing;
     use mork_core::world::coords::{MAX_Y, SHIFT};
-    use mork_core::world::store::{SavedChunk, generated_chunk};
+    use mork_core::world::store::SavedChunk;
     use mork_core::world::worldgen::plot_building;
 
     use super::*;
@@ -2501,11 +2950,55 @@ mod tests {
     /// How many ticks the walks below run.
     const WALK_TICKS: u64 = 160;
 
+    /// What a walk has at the end of a tick: its actors, and each voxel of the walls across the hunters' ways
+    /// with the damage it holds.
+    #[derive(Debug, PartialEq)]
+    struct Walked {
+        actors: [ActorState; 5],
+        walls: Vec<(MorkBlockId, u32)>,
+        /// The `Cracks` the player's client, which follows the walls' chunks, was sent.
+        cracks: Vec<Vec<u8>>,
+    }
+
+    /// The voxels of a wall across each of the two hunters' ways, three voxels on: the first walks along x,
+    /// the second along z.
+    fn walls_ahead(sim: &Sim, hunters: [ActorHandle; 2]) -> Vec<VoxelPos> {
+        hunters
+            .iter()
+            .enumerate()
+            .flat_map(|(hunter, &handle)| {
+                let [x, y, z] = sim.actors.get(handle).expect("a mob").state.position.voxel();
+                (0..6).flat_map(move |up| {
+                    (-3..=3).map(move |across| {
+                        let [ahead_x, ahead_z] = if hunter == 0 { [3, across] } else { [across, 3] };
+                        VoxelPos::new(x + ahead_x, y + up, z + ahead_z)
+                    })
+                })
+            })
+            .collect()
+    }
+
+    /// The `Cracks` in the first client's outbox, which is emptied.
+    fn cracks_sent(shared: &Shared) -> Vec<Vec<u8>> {
+        std::iter::from_fn(|| shared.lanes[0].outbox.pop())
+            .map(|datagram| datagram.as_slice().to_vec())
+            .filter(|bytes| mork_core::protocol::cracks_in(bytes).is_some())
+            .collect()
+    }
+
+    impl std::ops::Index<usize> for Walked {
+        type Output = ActorState;
+
+        fn index(&self, actor: usize) -> &ActorState {
+            &self.actors[actor]
+        }
+    }
+
     /// What the one player's actor and two hunters spawned ahead of it were at the end of each tick
     /// of a walk, the stats of it, and how many loads fell due within the walk, with the chunks built
     /// as `building` says: the inputs are the same in every walk. The input made at a tick is stamped
     /// `stamp(tick, lead)`, `lead` being the content's.
-    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<[ActorState; 5]>, ServerStats, u64) {
+    fn walked(building: Building, stamp: fn(u64, u64) -> u64) -> (Vec<Walked>, ServerStats, u64) {
         let mut options = test_options(|content| {
             content.world.chunk_loads_per_tick = 1;
             // Slow enough to stall the player for longer than its queue of inputs is deep.
@@ -2518,6 +3011,7 @@ mod tests {
                 pause_max_s: 1.0,
                 radius_m: 4.0,
             });
+            hunter.bash = Some(BashContent { strength: 40, interval_s: 0.2, windup_s: 0.1 });
         });
         let load_ticks = u64::from(options.content.world.load_ticks);
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
@@ -2549,6 +3043,10 @@ mod tests {
         let height = &mut sim.actors.get_mut(faller.handle).expect("a mob").state;
         (height.position, height.grounded) = (height.position.moved([0.0, 20.0, 0.0]).expect("in the world"), false);
         let [x, y, z] = wanderer.position.voxel();
+        let walls = walls_ahead(&sim, hunters);
+        for at in &walls {
+            sim.clients[0].follow(at.chunk()).expect("follow chunk");
+        }
         let mut states = Vec::new();
         let mut due_loads = 0;
         shared.loads.with_builder(building, test_worldgen(), seed, &shared.options.blocks, |on_load| {
@@ -2565,6 +3063,11 @@ mod tests {
                     build: None,
                     mode: None,
                 }));
+                if tick == 1 {
+                    for &at in &walls {
+                        let _ = sim.edit(at, block("brick"), &shared);
+                    }
+                }
                 if tick == 30 {
                     for (up, across) in (0..4).flat_map(|up| (-2..=2).map(move |across| (up, across))) {
                         let at = VoxelPos::new(x + 5, y + up, z + across);
@@ -2572,9 +3075,14 @@ mod tests {
                     }
                 }
                 sim.run_tick(&shared, tick);
-                while shared.lanes[0].outbox.pop().is_some() {}
+                let cracks = cracks_sent(&shared);
                 let walkers = [actor, hunters[0], hunters[1], wanderer.handle, faller.handle];
-                states.push(walkers.map(|of| sim.actors.get(of).expect("stays").state));
+                let damage = &sim.bashing.as_ref().expect("the hunters bash").damage;
+                states.push(Walked {
+                    actors: walkers.map(|of| sim.actors.get(of).expect("stays").state),
+                    walls: walls.iter().map(|&at| (sim.store.voxel(at).block(), damage.taken(at, sim.ran))).collect(),
+                    cracks,
+                });
                 while let Some(job) = shared.jobs.take() {
                     let Job::Load { slot } = job else {
                         unreachable!("the walk wants no chunk of a client");
@@ -2620,6 +3128,9 @@ mod tests {
         // Held until `take_in` waits for each due slot, every due load overruns, whatever the host.
         assert_eq!(late_stats.load_overruns, late_due, "every due load overran and was waited for"); // wall: count
         assert_eq!(late_stats.steps_stalled, early_stats.steps_stalled);
+        assert!(early.iter().any(|tick| tick.walls.iter().any(|&(_, taken)| taken > 0)), "a wall is damaged");
+        assert!(early_stats.edits_by_cause[EditCause::Bash as usize] > 0, "and broken, to be the same through");
+        assert!(early.iter().any(|tick| !tick.cracks.is_empty()), "and cracks told, to be the same");
         assert_eq!(late, early, "tick for tick");
     }
 
@@ -2679,7 +3190,7 @@ mod tests {
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
                 self.shared.loads.build(
                     slot as usize,
-                    &mut Generator::new(),
+                    &mut self.sim.generator,
                     test_worldgen(),
                     self.seed,
                     &self.shared.options.blocks,
@@ -2691,8 +3202,8 @@ mod tests {
             self.sim.actors.get(self.actors[0]).expect("the actor stays").state
         }
         /// Each player's last build that changed the world.
-        fn last_builds(&self) -> Vec<Option<Built>> {
-            self.actors.iter().map(|&actor| self.sim.actors.get(actor).expect("the actor stays").last_build).collect()
+        fn last_builds(&self) -> Vec<Option<Done>> {
+            self.actors.iter().map(|&actor| self.sim.actors.get(actor).expect("the actor stays").last_deed).collect()
         }
 
         /// The voxel `up` and `along` x from the one under the first player's feet.
@@ -3177,7 +3688,7 @@ mod tests {
         assert_eq!(builders.applied(), (1, 0));
         assert_eq!(builders.stats().denied_for(Denied::Empty), 1, "the second found nothing to break");
         // Only the build that changed the world is the one its player is seen to make.
-        let broke = Some(Built { kind: BuildKind::Break, tick: builders.tick });
+        let broke = Some(Done { deed: Deed::Build(BuildKind::Break), tick: builders.tick });
         let mut seen = builders.last_builds();
         seen.sort_unstable_by_key(Option::is_some);
         assert_eq!(seen, [None, broke], "one player broke the ground, and the other is seen to build nothing");
@@ -3191,7 +3702,7 @@ mod tests {
         assert_eq!(builders.stats().denied_for(Denied::Taken), 1, "the second found the voxel taken");
 
         // Where one of them stands, and a block farther than either reaches.
-        let placed = Some(Built { kind: BuildKind::Place, tick: builders.tick });
+        let placed = Some(Done { deed: Deed::Build(BuildKind::Place), tick: builders.tick });
         let seen = builders.last_builds();
         assert!(seen.contains(&placed) && seen.iter().all(Option::is_some), "the placer is seen to place: {seen:?}");
         let far = at(&builders, 0, 40);
@@ -3660,10 +4171,30 @@ mod tests {
             arena
         }
 
+        /// Options sized for an in-process `Arena`, trimming network streaming and unused capacities.
+        pub(super) fn options(customize: impl FnOnce(&mut crate::ServerOptions)) -> crate::ServerOptions {
+            let mut options = test_options(|content| {
+                content.players.spawn_spacing_voxels = 0;
+                content.world.generation_threads = 0;
+                content.world.max_edited_chunks = 64;
+                content.world.view_distance.horizontal_m = 16;
+                content.world.view_distance.vertical_m = 16;
+                content.capacity.players = 2;
+                content.capacity.answers_in_flight = 1;
+                content.capacity.chunk_answers_in_flight = 1;
+                content.capacity.characters = 16;
+                content.capacity.pending_joins = 1;
+                content.capacity.joins_in_flight = 1;
+                content.capacity.operator_requests = 4;
+                content.capacity.input_ring = 16;
+            });
+            customize(&mut options);
+            options
+        }
+
         /// `open_with` with no floor laid, for a course that lays its own ground.
         pub(super) fn bare_with(customize: impl FnOnce(&mut crate::ServerOptions)) -> Self {
-            let mut options = test_options(|content| content.players.spawn_spacing_voxels = 0);
-            customize(&mut options);
+            let options = Self::options(customize);
             Self::on(&options, Block::allocate(&options, &[], &[]))
         }
 
@@ -3677,71 +4208,82 @@ mod tests {
 
         /// Lays a flat stone floor at `floor_y` and clears the air above it across a 33x33 voxel area.
         pub(super) fn lay_floor(&mut self) {
-            self.lay_floor_as(true);
-        }
-
-        /// `lay_floor` by edits alone, for a world that is saved.
-        pub(super) fn edit_floor(&mut self) {
             self.lay_floor_as(false);
         }
 
-        fn lay_floor_as(&mut self, restores: bool) {
+        /// `lay_floor` with dirty chunks so a save captures the floor.
+        pub(super) fn edit_floor(&mut self) {
+            self.lay_floor_as(true);
+        }
+
+        fn lay_floor_as(&mut self, dirty: bool) {
             let stone = block("stone");
             let floor = |height| if height == 0 { stone } else { AIR };
-            self.lay_as([-16, 0, -16], [16, 8, 16], floor, restores);
+            self.lay_as([-16, 0, -16], [16, 8, 16], floor, dirty);
         }
 
         /// Fills the box of voxels from `low` to `high`, each counted from the arena's centre column and its floor,
         /// with the block `id` chooses for each height over the floor. An edit hashes its whole chunk, too dear for
         /// a wide floor, so before the first tick, when no one has seen the ground, a column of chunks that neither
-        /// an edit nor the sky has a record of goes into the store as whole chunks, as a load's does. Those are not
-        /// captured by a save.
+        /// an edit nor the sky has a record of goes into the store as whole chunks, as a load's does (marked dirty
+        /// when a save will capture them).
         pub(super) fn lay(&mut self, low: [i32; 3], high: [i32; 3], id: impl Fn(i32) -> MorkBlockId) {
-            self.lay_as(low, high, id, true);
+            self.lay_as(low, high, id, false);
         }
 
-        fn lay_as(&mut self, low: [i32; 3], high: [i32; 3], id: impl Fn(i32) -> MorkBlockId, restores: bool) {
+        fn lay_as(&mut self, low: [i32; 3], high: [i32; 3], id: impl Fn(i32) -> MorkBlockId, dirty: bool) {
             let ((x, z), floor) = (self.centre, self.floor_y);
             let low = VoxelPos::new(x + low[0], floor + low[1], z + low[2]);
             let high = VoxelPos::new(x + high[0], floor + high[1], z + high[2]);
             let (first, last) = (low.chunk(), high.chunk());
+            let mut scratch = mork_core::world::chunk::air();
+            let mut saved = SavedChunk::empty();
             for chunk_x in first.x..=last.x {
                 for chunk_z in first.z..=last.z {
                     let chunks = (first.y..=last.y).map(|chunk_y| ChunkPos::new(chunk_x, chunk_y, chunk_z));
                     let column = ColumnPos::new(chunk_x, chunk_z);
-                    let whole = restores
-                        && self.sim.ran == 0
+                    let whole = self.sim.ran == 0
                         && self.sim.sky.heights(column).is_none()
                         && chunks.clone().all(|chunk| self.sim.store.edited_state(chunk).is_none());
                     for chunk in chunks {
-                        self.lay_chunk(chunk, [low, high], &id, whole);
+                        self.lay_chunk(chunk, [low, high], &id, whole, dirty, &mut scratch, &mut saved);
                     }
                     if whole {
-                        self.sim.sky.restore_column(column, &self.sim.store);
+                        self.sim.sky.restore_column(column, &self.sim.store, &mut self.sim.generator, &mut scratch);
                     }
                 }
             }
         }
 
         /// The part of `lay`'s box in `chunk`, as a whole chunk or an edit a voxel.
+        #[allow(clippy::too_many_arguments)]
         fn lay_chunk(
             &mut self,
             chunk: ChunkPos,
             [low, high]: [VoxelPos; 2],
             id: &impl Fn(i32) -> MorkBlockId,
             whole: bool,
+            dirty: bool,
+            generated: &mut mork_core::world::chunk::Blocks,
+            saved: &mut SavedChunk,
         ) {
-            let store = &self.sim.store;
-            let mut saved = whole.then(|| {
-                let blocks = generated_chunk(store.worldgen(), store.terrain_seed(), chunk);
-                (blocks.clone(), SavedChunk { pos: chunk, version: 1, blocks })
-            });
+            if whole {
+                self.sim.generator.generate_chunk(
+                    self.sim.store.worldgen(),
+                    self.sim.store.terrain_seed(),
+                    chunk,
+                    generated,
+                );
+                saved.pos = chunk;
+                saved.version = 1;
+                saved.blocks.copy_from_slice(generated);
+            }
             let span = |low: i32, high: i32, chunk: i32| low.max(chunk << SHIFT)..=high.min(((chunk + 1) << SHIFT) - 1);
             for x in span(low.x, high.x, chunk.x) {
                 for y in span(low.y, high.y, chunk.y) {
                     for z in span(low.z, high.z, chunk.z) {
                         let (at, block) = (VoxelPos::new(x, y, z), id(y - self.floor_y));
-                        if let Some((_, saved)) = &mut saved {
+                        if whole {
                             saved.blocks[at.index()] = Voxel::new(block, PLAYER_WORK).expect("a block of the palette");
                         } else {
                             let _ = self.sim.edit(at, block, &self.shared);
@@ -3750,10 +4292,9 @@ mod tests {
                 }
             }
             // As with edits, a chunk that the box leaves as generated takes no room in the store.
-            if let Some((generated, saved)) = saved
-                && saved.blocks != generated
-            {
-                self.sim.store.restore(&saved).expect("room for the arena's ground");
+            if whole && *saved.blocks != *generated {
+                let stored = if dirty { self.sim.store.restore_dirty(saved) } else { self.sim.store.restore(saved) };
+                stored.expect("room for the arena's ground");
             }
         }
 
@@ -3768,10 +4309,10 @@ mod tests {
             use mork_core::content::{ServerLocal, SharedContent};
             let folder = mork_test_support::content::compiled(set);
             let shared = SharedContent::load(&folder).expect("the set's shared content loads");
-            let ServerLocal { server, mob_spawns, ramp_cap } =
+            let ServerLocal { server, mob_spawns, herd_seeds, ramp_cap } =
                 ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
-            let _ = mob_spawns;
+            let _ = (mob_spawns, herd_seeds);
             let mut options = crate::block::options_of(&shared, &server.config(), ramp_cap);
             customize(&mut options);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
@@ -3853,7 +4394,7 @@ mod tests {
             });
             self.sim.mobs.insert(
                 handle,
-                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, self.sim.ran),
+                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, None, self.sim.ran),
             );
             handle
         }
@@ -3870,12 +4411,13 @@ mod tests {
                 while lane.outbox.pop().is_some() {}
             }
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
-                self.shared.loads.build(
+                self.shared.loads.build_with_squares(
                     slot as usize,
-                    &mut Generator::new(),
+                    &mut self.sim.generator,
                     &self.shared.options.worldgen,
                     self.seed,
                     &self.shared.options.blocks,
+                    self.shared.squares.as_ref(),
                 );
             }
         }
@@ -4005,8 +4547,10 @@ mod tests {
         let dist_at_loss = dist_to_last_seen(&arena);
         assert!(dist_at_loss > 1.5, "separated from last_seen at loss ({dist_at_loss} m)");
 
-        // Step through the unseen window: mob walks toward last_seen, arrives within
-        // LAST_SEEN_ARRIVAL_M with ticks to spare, then stands still while still remembering.
+        // Step through the unseen window: mob walks toward last_seen, arrives within its kind's
+        // `arrive_m` with ticks to spare, then stands still while still remembering.
+        let kind = arena.sim.actors.get(mob).expect("mob").kind;
+        let arrive_m = arena.shared.options.hunt_table.of(kind).expect("it hunts").arrive_m;
         let mut arrived_at_tick = None;
         for unseen in 2..give_up {
             arena.step_tick();
@@ -4014,12 +4558,12 @@ mod tests {
                 arena.sim.mobs.get(mob).expect("mob").target().is_some(),
                 "still remembers at unseen tick {unseen} (< {give_up})"
             );
-            if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M {
+            if arrived_at_tick.is_none() && dist_to_last_seen(&arena) <= arrive_m {
                 arrived_at_tick = Some(unseen);
                 break;
             }
         }
-        let arrived = arrived_at_tick.expect("hunter arrived within LAST_SEEN_ARRIVAL_M before give_up");
+        let arrived = arrived_at_tick.expect("hunter arrived within arrive_m before give_up");
         assert!(
             arrived + 10 < give_up,
             "hunter arrived at unseen tick {arrived}, leaving room to verify standing before {give_up}"
@@ -4034,11 +4578,7 @@ mod tests {
         }
         assert!(remaining >= 5, "hunter came to rest with {remaining} remembering ticks left");
         let stand_pos = arena.sim.actors.get(mob).expect("mob").state.position;
-        assert!(
-            dist_to_last_seen(&arena) <= LAST_SEEN_ARRIVAL_M,
-            "stopped within LAST_SEEN_ARRIVAL_M ({} m)",
-            dist_to_last_seen(&arena)
-        );
+        assert!(dist_to_last_seen(&arena) <= arrive_m, "stopped within {arrive_m} m ({} m)", dist_to_last_seen(&arena));
         for _ in 0..remaining {
             arena.step_tick();
             assert!(arena.sim.mobs.get(mob).expect("mob").target().is_some(), "still remembers while standing");
@@ -4433,6 +4973,7 @@ mod tests {
                 options.hunt_table.of(kind),
                 options.content.tick_hz,
                 None,
+                None,
                 sim.ran,
             ),
         );
@@ -4516,13 +5057,13 @@ mod tests {
         let first = mork_core::content::MobSpawn { kind, x, z, heading_deg: 90.0 };
         let spawns = [first, mork_core::content::MobSpawn { x: x + 4, ..first }];
         let open = || {
-            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
             let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(&options, &[], &spawns, store, (!file.created).then_some(&file.image))
+            let block = Block::from_world(&options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
                 .expect("restore");
             (file, block)
         };
@@ -4567,13 +5108,13 @@ mod tests {
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
         let spawns = [0, 4, 8].map(|east| mork_core::content::MobSpawn { kind, x: x + east, z, heading_deg: 90.0 });
         let open = |options: &crate::ServerOptions| {
-            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
             let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(options, &[], &spawns, store, (!file.created).then_some(&file.image))
+            let block = Block::from_world(options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
                 .expect("restore");
             (file, block)
         };
@@ -4695,7 +5236,7 @@ mod tests {
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         let m_handle = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
         let (sight, hunt) = (options.sight_table.spec(hunter).copied(), options.hunt_table.of(hunter));
-        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, sim.ran));
+        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, None, sim.ran));
         let nobody = |id| ActorHandle { id, generation: 1 };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
@@ -4990,7 +5531,10 @@ mod tests {
         mork_core::world::day::Day::new(1, 0, &[dark, mork_core::world::day::Phase { at_ms: 43_200_000, ..dark }])
     }
 
-    fn customize_hunter(options: &mut crate::ServerOptions, edit: impl FnOnce(&mut mork_core::content::KindContent)) {
+    pub(super) fn customize_hunter(
+        options: &mut crate::ServerOptions,
+        edit: impl FnOnce(&mut mork_core::content::KindContent),
+    ) {
         customize_kinds(options, [("mork.test:hunter", edit)]);
     }
 
@@ -5009,6 +5553,7 @@ mod tests {
         options.hunt_table = actors.hunt_table();
         options.hearing_table = actors.hearing_table();
         options.wander_table = actors.wander_table();
+        options.herd_table = actors.herd_table();
     }
 
     #[test]
@@ -5616,12 +6161,15 @@ mod tests {
     fn a_tick_with_every_datagram_and_the_most_edits_drops_nothing_at_min_outbox() {
         use mork_core::protocol::Tag;
 
-        let rest = [Tag::Builds, Tag::Actors, Tag::ActorsPart, Tag::Digests, Tag::ColumnDigests].map(Some);
-        for tick_first in [false, true] {
-            let (tags, edits) = a_full_tick_tags(tick_first);
+        for (tick_first, bashing) in [(false, false), (true, false), (false, true), (true, true)] {
+            let (tags, edits) = a_full_tick_tags(tick_first, bashing);
             let told = iter::repeat_n(Some(Tag::Edits), edits);
             // Sent first, the tick's number leads what the tick's work queues after it: the early send in `run_tick`.
             let tick = iter::once(Some(Tag::Tick));
+            // There are cracks where blocks take damage, after the tick's edits and before its digests.
+            let cracks = bashing.then_some(Some(Tag::Cracks));
+            let rest = [Tag::Builds, Tag::Actors, Tag::ActorsPart].map(Some).into_iter();
+            let rest = rest.chain(cracks).chain([Tag::Digests, Tag::ColumnDigests].map(Some));
             let expected: Vec<_> = if tick_first {
                 tick.chain(told).chain(rest).collect()
             } else {
@@ -5707,10 +6255,10 @@ mod tests {
     /// The datagrams, by tag, that a tick with every kind of datagram and the most edits there can be, each too far
     /// from the others to share a datagram, queues for its one client, run at the least outbox that holds them, the
     /// tick's number sent first or with the rest; and how many edits that is.
-    fn a_full_tick_tags(tick_first: bool) -> (Vec<Option<mork_core::protocol::Tag>>, usize) {
+    fn a_full_tick_tags(tick_first: bool, bashing: bool) -> (Vec<Option<mork_core::protocol::Tag>>, usize) {
         use mork_core::protocol::Tag;
 
-        let options = test_options(|content| {
+        let mut options = test_options(|content| {
             content.sending.tick_first = tick_first;
             content.players.spawn_spacing_voxels = 0;
             // 29 told every tick fill part 0 but for 33 bytes, so a floor record opens a second part.
@@ -5718,15 +6266,19 @@ mod tests {
             content.world.told.bytes_per_tick = 2000;
             content.capacity.actors = 40;
             content.world.desk_requests_per_tick = 4;
-            content.capacity.outbox = content.min_outbox();
+            let breaks = content.world.bash.expect("the test content states bashing").breaks_per_tick;
+            content.capacity.outbox = content.min_outbox() + if bashing { breaks } else { 0 };
         });
-        let edits = tick_edits(&options.content);
-        let least = u32::try_from(edits).expect("few") + 6;
-        assert_eq!(
-            options.content.min_outbox(),
-            least,
-            "the edits, the tick's two parts and the four datagrams beside"
-        );
+        if bashing {
+            customize_hunter(&mut options, |kind| {
+                kind.bash = Some(BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+            });
+        }
+        let breaks = Bashing::breaks(&options.content, &options.hunt_table);
+        assert_eq!(breaks > 0, bashing, "hits break blocks only where a kind bashes");
+        let edits = tick_edits(&options.content, &options.hunt_table, options.worldgen.is_faceted());
+        let least = u32::try_from(edits).expect("few") + 7;
+        assert_eq!(options.content.capacity.outbox, least, "the edits, two parts of the tick and five beside");
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
         let seed = options.content.world.terrain_seed;
         let state =
@@ -5746,6 +6298,13 @@ mod tests {
             }
         }
 
+        // So that the client's cracks are chosen on the tick judged below, and it has its turn.
+        while bashing && !cracks::chooses(0, sim.ran) {
+            tick += 1;
+            sim.run_tick(&shared, tick);
+            while shared.lanes[0].outbox.pop().is_some() {}
+        }
+
         let feet = sim.actors.get(actor).expect("actor").state.position;
         // Thirty others stand beside it: 29 are told every tick and the thirtieth takes a second part.
         for index in 1..=30u8 {
@@ -5759,19 +6318,27 @@ mod tests {
             .find(|&at| is_solid(sim.store.voxel(at).block()))
             .expect("ground");
 
-        // The desk's edits and all but one player's build, further apart than an `Edits` can say.
+        // The desk's edits, the breaks of hits and all but one player's build, further apart than an `Edits` can say.
         let block = sim.store.voxel(ground).block();
-        for k in 1..i32::try_from(edits).expect("few") {
-            let at = VoxelPos::new(ground.x + k * 300 * 16, ground.y + 8, ground.z);
+        for k in 1..edits {
+            let cause = if k < edits - breaks { EditCause::Player } else { EditCause::Bash };
+            let x = ground.x + i32::try_from(k).expect("few") * 300 * 16;
+            let at = VoxelPos::new(x, ground.y + 8, ground.z);
             sim.clients[0].follow(at.chunk()).expect("follow chunk");
             sim.clients[0].follow_column(at.chunk().column()).expect("follow column");
-            assert!(sim.edit(at, block, &shared).expect("edits").is_some());
+            assert!(sim.set_voxel(at, block, PLAYER_WORK, cause, &shared).expect("edits").is_some());
         }
 
         // Follow the edited chunk and its column so the tick queues Edits, Digests and
         // ColumnDigests alongside Tick, Builds and Actors.
         sim.clients[0].follow(ground.chunk()).expect("follow chunk");
         sim.clients[0].follow_column(ground.chunk().column()).expect("follow column");
+        // A block of that chunk, not the one built at, is damaged.
+        if let Some(bashing) = &mut sim.bashing {
+            let beside = ground.chunk().voxel((ground.index() + 1) % mork_core::world::coords::VOLUME);
+            let toughness = Some(Toughness { threshold: 0, durability: 100 });
+            assert_eq!(bashing.damage.hit(beside, 1, toughness, sim.ran), damage::Hit::Damaged);
+        }
 
         let eye = eyes(options.habitus_table.player(), &feet).expect("in world");
         let centre = MorkPosition::of_voxel_centre([ground.x, ground.y, ground.z]);
@@ -5795,6 +6362,108 @@ mod tests {
             .map(|datagram| datagram.as_slice().first().copied().and_then(Tag::from_byte))
             .collect();
         (tags, edits)
+    }
+
+    #[test]
+    fn a_block_whose_chunk_is_let_go_between_the_choice_and_the_turn_is_not_told() {
+        let mut options = test_options(|_| {});
+        customize_hunter(&mut options, |kind| {
+            kind.bash = Some(BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+        });
+        let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+        let state =
+            spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                .expect("room to stand");
+        let home = state.position.chunk;
+        let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+        (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+        let chunks = [0, 1].map(|n| ChunkPos::new(home[0] + n, home[1], home[2]));
+        let [let_go, kept] = chunks.map(|chunk| chunk.voxel(1));
+        for at in [let_go, kept] {
+            sim.clients[0].follow(at.chunk()).expect("follow chunk");
+            let toughness = Some(Toughness { threshold: 0, durability: 100 });
+            let damage = &mut sim.bashing.as_mut().expect("the hunter bashes").damage;
+            assert_eq!(damage.hit(at, 40, toughness, 0), damage::Hit::Damaged);
+        }
+        // Both are chosen on the first tick run and told in its turn; the next choice is eight ticks on.
+        let told = |sim: &mut Sim, tick| {
+            sim.run_tick(&shared, tick);
+            let seed = options.content.world.terrain_seed;
+            while let Some(Job::Load { slot }) = shared.jobs.take() {
+                shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+            }
+            let sent = cracks_sent(&shared);
+            let words = sent.iter().flat_map(|bytes| mork_core::protocol::cracks_in(bytes).expect("cracks").2);
+            words.map(|word| word.at).collect::<Vec<_>>()
+        };
+        assert_eq!(told(&mut sim, 1), [let_go, kept]);
+        sim.clients[0].unfollow(let_go.chunk());
+        let after: Vec<_> = (2..=8).flat_map(|tick| told(&mut sim, tick)).collect();
+        assert_eq!(after, [kept; 3], "three turns before the next choice");
+    }
+
+    #[test]
+    fn a_ticks_cracks_take_the_room_of_digests_also_of_ground_the_sim_does_not_hold() {
+        const PER_TICK: usize = 8;
+        let full_batch = 2 + 24 * PER_TICK;
+        // No digest to give way, a batch shorter than a tick's, and a full one.
+        for edited in [0, 2, 20] {
+            let mut options = test_options(|content| {
+                content.world.digests_per_tick = u32::try_from(PER_TICK).expect("few");
+                content.world.desk_requests_per_tick = 32;
+                content.world.max_edited_chunks = 32;
+                content.capacity.outbox = 64;
+            });
+            customize_hunter(&mut options, |kind| {
+                kind.bash = Some(BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
+            });
+            let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);
+            let state =
+                spawn_state(&options.content.players, options.habitus_table.player(), 0, &sim.store, &options.blocks)
+                    .expect("room to stand");
+            let home = state.position.chunk;
+            let actor = sim.actors.spawn(Actor::new(options.habitus_table.player_kind(), state)).expect("room");
+            (sim.clients[0].seat, sim.clients[0].actor) = (Seat::Occupied, Some(actor));
+            // Far off and high up, where no ground is held for anyone.
+            let chunk = |n: i32| ChunkPos::new(home[0] + 40 + n, home[1] + 30, home[2]);
+            for n in 0..edited {
+                sim.clients[0].follow(chunk(n)).expect("follow chunk");
+                assert!(sim.edit(chunk(n).voxel(0), block("brick"), &shared).expect("edits").is_some());
+            }
+            sim.clients[0].follow(chunk(0)).expect("follow chunk");
+            let toughness = Some(Toughness { threshold: 0, durability: 100 });
+            let damage = &mut sim.bashing.as_mut().expect("the hunter bashes").damage;
+            for index in 1..=8 {
+                assert_eq!(damage.hit(chunk(0).voxel(index), 40, toughness, 0), damage::Hit::Damaged);
+            }
+            let mut with_cracks = 0;
+            for tick in 1..=16 {
+                sim.run_tick(&shared, tick);
+                let seed = options.content.world.terrain_seed;
+                while let Some(Job::Load { slot }) = shared.jobs.take() {
+                    shared.loads.build(slot as usize, &mut Generator::new(), test_worldgen(), seed, &options.blocks);
+                }
+                let (mut bytes, mut digests, mut cracks) = (0, 0, 0);
+                while let Some(datagram) = shared.lanes[0].outbox.pop() {
+                    match Message::decode(datagram.as_slice()) {
+                        Some(Message::Digests(told)) => {
+                            (bytes, digests) = (bytes + datagram.as_slice().len(), told.len());
+                        }
+                        Some(Message::Cracks { cracks: told, .. }) => {
+                            assert!(told.iter().all(|crack| crack.stage == 2), "{told:?}");
+                            assert!(told.iter().all(|crack| crack.version == u32::from(edited > 0)), "{told:?}");
+                            (bytes, cracks) = (bytes + datagram.as_slice().len(), datagram.as_slice().len());
+                        }
+                        _ => {}
+                    }
+                }
+                with_cracks += usize::from(cracks > 0);
+                assert!(bytes <= full_batch, "{edited} edited, tick {tick}: {bytes} bytes");
+                let left = PER_TICK - cracks.div_ceil(24);
+                assert_eq!(digests, left.min(usize::try_from(edited).expect("few")), "tick {tick}: {cracks} of cracks");
+            }
+            assert_eq!(with_cracks, 8, "a turn every second tick, each with cracks");
+        }
     }
 
     /// A stranger knocking on the tick the sole seat's player leaves waits at the gate instead of

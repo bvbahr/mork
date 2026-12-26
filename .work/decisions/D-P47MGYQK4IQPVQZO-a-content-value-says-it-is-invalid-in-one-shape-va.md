@@ -43,7 +43,7 @@ Content values said they were invalid in several shapes: `validate()` returning 
 - A size check on a session block (`capi/src/actors.rs#check_session`) judges no content value and is outside the rule.
 
 ## Why
-One way of doing one thing (PILLARS): a name says what a function does, and the caller's prefix keeps messages short and composable. A pair of values that are validated together (the easing's blend and carry) is a data clump and takes a record of its own, as `MorkPumpLimits` and `MorkHabitus` do.
+One way of doing one thing (PILLARS): a name says what a function does, and the caller's prefix keeps messages short and composable. Values that only mean something together are a data clump and take a record of their own, as `MorkPumpLimits` and `MorkHabitus` do.
 
 ## Consequences
 - A new content type has one shape to follow. The overarching review greps for the old shapes (`fault(`, free `check_*`, `.check(`).

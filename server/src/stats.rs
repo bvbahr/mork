@@ -21,12 +21,23 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
-use crate::stages::{Pursued, StageLog, TickStages};
+use crate::stages::{Obstruction, Pursued, StageLog, TickStages, ToldTick};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
 const REASONS: usize = Decline::all().len();
 /// One entry for each reason the rules deny a build, indexed by `Denied::index`.
 const DENIALS: usize = Denied::all().len();
+
+/// What set a voxel: a player's build, the operator's desk, or a mob's hit that broke the block.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EditCause {
+    Player,
+    Desk,
+    Bash,
+}
+
+/// One entry for each cause, indexed by it.
+const CAUSES: usize = EditCause::Bash as usize + 1;
 
 /// What a datagram the sim queued carries.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -39,10 +50,11 @@ pub enum Carried {
     Builds,
     /// The tick's number.
     Tick,
+    Cracks,
 }
 
 impl Carried {
-    pub const ALL: [Self; 5] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick];
+    pub const ALL: [Self; 6] = [Self::Actors, Self::Edits, Self::Digests, Self::Builds, Self::Tick, Self::Cracks];
 
     fn of(datagram: &[u8]) -> Option<Self> {
         match Tag::from_byte(*datagram.first()?)? {
@@ -51,6 +63,7 @@ impl Carried {
             Tag::Digests | Tag::ColumnDigests => Some(Self::Digests),
             Tag::Builds => Some(Self::Builds),
             Tag::Tick => Some(Self::Tick),
+            Tag::Cracks => Some(Self::Cracks),
             _ => None,
         }
     }
@@ -61,6 +74,7 @@ impl Carried {
             Self::Edits => "edits",
             Self::Digests => "digests",
             Self::Builds => "builds",
+            Self::Cracks => "cracks",
             Self::Tick => "tick",
         }
     }
@@ -153,9 +167,52 @@ pub struct SpacingStats {
     /// Others a pursuer read to be pushed by (separation), over all pursuers: at most pursuers × candidates a
     /// tick.
     pub candidates: u64,
-    /// Pursuer-ticks a push was left out: the pursuer was bound by its route for a passage one lane wide and the
-    /// pack pushed it (D-RKBGQLEFAYO4LGIZ).
+    /// Pursuer-ticks a push was left out: the pursuer was at a passage one lane wide, bound for it by its route or
+    /// stopped beside it, and the pack pushed it (D-RKBGQLEFAYO4LGIZ).
     pub spared: u64,
+}
+
+/// Unfolding spot tries refused, each reason counted apart since the server started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdRefusals {
+    /// Spot lay within or on the edge of a player's horizontal reach.
+    pub player: u64,
+    /// Spot overlapped another actor's horizontal footprint.
+    pub body: u64,
+    /// Spot lay within `edited_margin_m` of an edited chunk.
+    pub changed_ground: u64,
+    /// Spot overlapped nothing solid, and nothing bore the body.
+    pub no_ground: u64,
+    /// A solid block overlapped the body at the generator's ground height.
+    pub in_block: u64,
+    /// The ground check asked for more than the per-spot voxel read limit.
+    pub reads: u64,
+    /// No free actor or mob slot was available (including despawn-held slots).
+    pub no_slot: u64,
+}
+
+/// How many herds stand in the table, what is folded, live and waiting, and what unfolding has
+/// placed and refused since the server started. All zero where no kind takes part in herds.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdStats {
+    /// Active lines in the herd table.
+    pub herds: u32,
+    /// Members currently folded across all active herds.
+    pub folded: u32,
+    /// Live mobs currently belonging to a herd.
+    pub live: u32,
+    /// Folded members currently in herds within unfolding reach of a player.
+    pub waiting: u32,
+    /// Active herds currently within unfolding reach of a player with folded members.
+    pub waiting_herds: u32,
+    /// Longest unfolding wait observed on any herd since the server started, in ticks.
+    pub longest_wait_ticks: u64,
+    /// Members unfolded into live mobs since the server started.
+    pub unfolded: u64,
+    /// Of `unfolded`, those placed farther than `near_radius_m` from their herd's place.
+    pub unfolded_wide: u64,
+    /// Unfolding tries refused, counted apart by reason.
+    pub refused: HerdRefusals,
 }
 
 /// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
@@ -164,7 +221,8 @@ pub struct SpacingStats {
 pub enum MobState {
     /// Not on the ground.
     InAir,
-    /// At its place across, and more than its step height above or below it.
+    /// More than its step height above or below its place, and at it across with no player in reach and in the
+    /// open, or, after the states up to `Blocked`, held near it by its pack with a floor between.
     UnderOrOver,
     /// Within reach of the remembered place of a player in sight, with no obstruction.
     AtPlayer,
@@ -220,6 +278,12 @@ impl MobStates {
 
     pub(crate) fn count(&mut self, state: MobState) {
         self.0[state as usize] += 1;
+    }
+
+    /// What was counted after `before`.
+    #[must_use]
+    pub fn since(&self, before: &Self) -> Self {
+        Self(std::array::from_fn(|state| self.0[state] - before.0[state]))
     }
 }
 
@@ -297,8 +361,15 @@ pub struct ServerStats {
     pub chunk_bytes_served: u64,
     /// Answers never sent because the client let the chunk or the column go before they left.
     pub answers_dropped: u64,
-    /// Edits that changed a voxel.
+    /// Edits that changed a voxel, all told and by cause (`EditCause`); those of `Bash` are the blocks hits broke.
     pub edits_applied: u64,
+    pub edits_by_cause: [u64; CAUSES],
+    /// Hits mobs dealt blocks, those too weak to damage theirs included.
+    pub bash_hits: u64,
+    /// Damaged blocks forgotten before their time because the damage table was full.
+    pub bash_damage_forgotten: u64,
+    /// Blocks hits broke that stayed, the store having refused the edit.
+    pub bash_breaks_refused: u64,
     /// Chunks the sim generated itself, on the tick, for a first edit of a chunk it did not hold:
     /// the cost the desk's cap bounds (D-6SOY4R5SXJMLFWWL).
     pub sim_generations: u64,
@@ -374,6 +445,8 @@ pub struct ServerStats {
     pub spacing: SpacingStats,
     /// Where the mobs have stood.
     pub mob_states: MobStates,
+    /// Herds standing in the table, folded members, and live members belonging to a herd.
+    pub herds: HerdStats,
     /// Noises players made, and what the mobs that heard them did.
     pub noises_made: u64,
     pub noises_heard: u64,
@@ -457,6 +530,21 @@ impl ServerStats {
         Denied::all().into_iter().map(|reason| (reason, self.denied_for(reason)))
     }
 
+    /// The edits by what caused them and what hits did, as the stop's lines give them.
+    fn fmt_edits(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let by = |cause: EditCause| self.edits_by_cause[cause as usize];
+        writeln!(
+            f,
+            "edits: {} by players, {} by the desk; bashing: hits {} blocks broken {} damage forgotten {} breaks refused {}",
+            by(EditCause::Player),
+            by(EditCause::Desk),
+            self.bash_hits,
+            by(EditCause::Bash),
+            self.bash_damage_forgotten,
+            self.bash_breaks_refused
+        )
+    }
+
     /// The mobs' stepping and the actors told, as the stop's lines give them.
     fn fmt_actors(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(
@@ -508,6 +596,28 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
+        let h = &self.herds;
+        let r = &h.refused;
+        writeln!(
+            f,
+            "herds: {} lines, {} folded, {} live; waiting {} ({} lines), longest wait {} ticks; \
+             unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} no slot {}",
+            h.herds,
+            h.folded,
+            h.live,
+            h.waiting,
+            h.waiting_herds,
+            h.longest_wait_ticks,
+            h.unfolded,
+            h.unfolded_wide,
+            r.player,
+            r.body,
+            r.changed_ground,
+            r.no_ground,
+            r.in_block,
+            r.reads,
+            r.no_slot,
+        )?;
         write!(f, "mob ticks by state:")?;
         for state in MobState::ALL {
             write!(f, " {} {}", state.name(), self.mob_states.of(state))?;
@@ -602,6 +712,8 @@ pub(crate) struct Counters {
     mobs_woken_by_hearing: AtomicU64,
     /// Under one lock, so that a snapshot's three are of one tick.
     pursuit: Mutex<(NavStats, SpacingStats, MobStates)>,
+    /// Under one lock, so that a snapshot's three herd figures move together.
+    herds: Mutex<HerdStats>,
     /// The number of the recording of stages, odd while one is under way: read once a tick without the lock, and
     /// written only under it.
     recording: AtomicU64,
@@ -628,7 +740,10 @@ pub(crate) struct Counters {
     chunks_served: AtomicU64,
     chunk_bytes_served: AtomicU64,
     answers_dropped: AtomicU64,
-    edits_applied: AtomicU64,
+    edits_by_cause: [AtomicU64; CAUSES],
+    bash_hits: AtomicU64,
+    bash_damage_forgotten: AtomicU64,
+    bash_breaks_refused: AtomicU64,
     sim_generations: AtomicU64,
     breaks_applied: AtomicU64,
     placings_applied: AtomicU64,
@@ -694,6 +809,7 @@ impl Default for Counters {
             targets_reacquired_by_hearing: AtomicU64::default(),
             mobs_woken_by_hearing: AtomicU64::default(),
             pursuit: Mutex::default(),
+            herds: Mutex::default(),
             recording: AtomicU64::default(),
             stages: Mutex::default(),
             told: Mutex::default(),
@@ -718,7 +834,10 @@ impl Default for Counters {
             chunks_served: AtomicU64::default(),
             chunk_bytes_served: AtomicU64::default(),
             answers_dropped: AtomicU64::default(),
-            edits_applied: AtomicU64::default(),
+            edits_by_cause: Default::default(),
+            bash_hits: AtomicU64::default(),
+            bash_damage_forgotten: AtomicU64::default(),
+            bash_breaks_refused: AtomicU64::default(),
             sim_generations: AtomicU64::default(),
             breaks_applied: AtomicU64::default(),
             placings_applied: AtomicU64::default(),
@@ -892,6 +1011,11 @@ impl Counters {
         *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner) = (nav, spacing, mob_states);
     }
 
+    /// Publishes the herd table's line, folded, and live-member counts together.
+    pub(crate) fn publish_herds(&self, herds: HerdStats) {
+        *self.herds.lock().unwrap_or_else(PoisonError::into_inner) = herds;
+    }
+
     /// Counters with `log`'s room for the stages of ticks.
     pub(crate) fn with_stage_room(log: StageLog) -> Self {
         Self { stages: Mutex::new(log), ..Self::default() }
@@ -922,7 +1046,7 @@ impl Counters {
 
     /// Keeps a tick that began in `recording`, with its pursuits: both, or neither where the log is full, that
     /// recording has ended or another holds the log. It never waits, as the sim calls it.
-    pub(crate) fn keep_stages(&self, recording: u64, tick: TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    pub(crate) fn keep_stages(&self, recording: u64, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
         let mut log = match self.stages.try_lock() {
             Ok(log) => log,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
@@ -930,6 +1054,30 @@ impl Counters {
         };
         if self.recording_stages() == Some(recording) {
             log.keep(tick, pursuits);
+        }
+    }
+
+    /// Keeps `obstruction` of a tick that began in `recording`, as `keep_stages` keeps the tick: without waiting.
+    pub(crate) fn keep_obstruction(&self, recording: u64, obstruction: Obstruction) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep_obstruction(obstruction);
+        }
+    }
+
+    /// Keeps `told` of a tick that began in `recording`, as `keep_stages` keeps the tick: without waiting.
+    pub(crate) fn keep_told(&self, recording: u64, told: ToldTick) {
+        let mut log = match self.stages.try_lock() {
+            Ok(log) => log,
+            Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(TryLockError::WouldBlock) => return,
+        };
+        if self.recording_stages() == Some(recording) {
+            log.keep_told(told);
         }
     }
 
@@ -977,10 +1125,13 @@ impl Counters {
         self.builds_refused.fetch_add(u64::from(builds), Relaxed);
     }
 
-    pub(crate) fn datagram_queued(&self, datagram: &[u8]) {
+    /// Counts `datagram` in the totals, with its envelope, and in `seat`'s own without: a connection's datagrams share
+    /// packets, so only their payloads are parts of what it carried.
+    pub(crate) fn datagram_queued(&self, datagram: &[u8], seat: &[AtomicU64; Carried::ALL.len()]) {
         if let Some(carried) = Carried::of(datagram) {
             let charged = datagram.len() + DATAGRAM_ENVELOPE_BYTES;
             self.datagram_bytes[carried as usize].fetch_add(charged as u64, Relaxed);
+            seat[carried as usize].fetch_add(datagram.len() as u64, Relaxed);
         }
     }
 
@@ -1018,8 +1169,20 @@ impl Counters {
         self.answers_dropped.fetch_add(1, Relaxed);
     }
 
-    pub(crate) fn edit_applied(&self) {
-        self.edits_applied.fetch_add(1, Relaxed);
+    pub(crate) fn edit_applied(&self, cause: EditCause) {
+        self.edits_by_cause[cause as usize].fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn bash_hit(&self) {
+        self.bash_hits.fetch_add(1, Relaxed);
+    }
+
+    pub(crate) fn bash_damage_forgotten(&self, blocks: u64) {
+        self.bash_damage_forgotten.fetch_add(blocks, Relaxed);
+    }
+
+    pub(crate) fn bash_break_refused(&self) {
+        self.bash_breaks_refused.fetch_add(1, Relaxed);
     }
 
     pub(crate) fn sim_generated(&self) {
@@ -1084,10 +1247,24 @@ impl Counters {
             .sum()
     }
 
+    /// What the sim publishes whole under a lock: the actors told, navigation/pack/mob states, and herd counts.
+    fn published_whole(&self) -> (Tally, (NavStats, SpacingStats, MobStates), HerdStats) {
+        let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
+        let pursuit = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let herds = *self.herds.lock().unwrap_or_else(PoisonError::into_inner);
+        (told, pursuit, herds)
+    }
+
+    fn edits_by_cause(&self) -> [u64; CAUSES] {
+        std::array::from_fn(|at| self.edits_by_cause[at].load(Relaxed))
+    }
+
+    #[allow(clippy::too_many_lines)] // one line per ServerStats field
     pub(crate) fn snapshot(&self, link: MorkLinkStats, seated: Vec<(Fingerprint, Traffic)>) -> ServerStats {
         let (players, connections) = seated.into_iter().unzip();
-        let told = *self.told.lock().unwrap_or_else(PoisonError::into_inner);
-        let (nav, spacing, mob_states) = *self.pursuit.lock().unwrap_or_else(PoisonError::into_inner);
+        let (told, (nav, spacing, mob_states), herds) = self.published_whole();
+        // Sampled once, so that the total is the causes' sum while the sim counts on.
+        let edits_by_cause = self.edits_by_cause();
         ServerStats {
             ticks: self.ticks.load(Relaxed),
             missed_ticks: self.missed_ticks.load(Relaxed),
@@ -1134,6 +1311,7 @@ impl Counters {
             nav,
             spacing,
             mob_states,
+            herds,
             actors_in_interest: told.in_interest,
             actors_told: told.told,
             actors_client_ticks: told.client_ticks,
@@ -1163,7 +1341,11 @@ impl Counters {
             chunks_served: self.chunks_served.load(Relaxed),
             chunk_bytes_served: self.chunk_bytes_served.load(Relaxed),
             answers_dropped: self.answers_dropped.load(Relaxed),
-            edits_applied: self.edits_applied.load(Relaxed),
+            edits_applied: edits_by_cause.iter().sum(),
+            edits_by_cause,
+            bash_hits: self.bash_hits.load(Relaxed),
+            bash_damage_forgotten: self.bash_damage_forgotten.load(Relaxed),
+            bash_breaks_refused: self.bash_breaks_refused.load(Relaxed),
             sim_generations: self.sim_generations.load(Relaxed),
             breaks_applied: self.breaks_applied.load(Relaxed),
             placings_applied: self.placings_applied.load(Relaxed),
@@ -1265,6 +1447,7 @@ impl std::fmt::Display for ServerStats {
             self.chunks_followed,
             self.columns_followed
         )?;
+        self.fmt_edits(f)?;
         write!(
             f,
             "builds: applied {} breaks {} placings; ignored {} while stalled, {} with their input refused, \
@@ -1319,8 +1502,11 @@ mod tests {
             lit: 0,
             told: 0,
             edits: crate::stages::EditCounts::default(),
+            bashes: crate::stages::BashCounts::default(),
+            edited_chunks: 0,
+            states: MobStates::default(),
         };
-        counters.keep_stages(recording, figures, [(mob, true)]);
+        counters.keep_stages(recording, &figures, [(mob, true)]);
     }
 
     #[test]

@@ -15,11 +15,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use mork_capi::actors::MORK_ACTOR_KIND_MIXED;
+use mork_capi::cracks::{MORK_CRACKS_SHOWN, MorkCrack};
 use mork_capi::lights::{MORK_LIGHT_SLOTS, MorkLightSlot, MorkLightSlots};
 use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, MorkViewBound};
 use mork_capi::profile::{MorkProfileCause, PROFILES};
 use mork_capi::settings::{
-    MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText, MorkUiSettings,
+    MORK_BUILD_ID_BYTES, MORK_CACHE_WHY_BYTES, MORK_CRACK_STAGES, MORK_UI_SCRIPT_BYTES, MorkSettings, MorkText,
+    MorkUiSettings,
 };
 #[cfg(feature = "test-inputs")]
 use mork_capi::state::CoreApi;
@@ -39,9 +41,10 @@ use mork_capi::{
     mork_core_footprint, mork_core_forget_server, mork_core_init, mork_core_join, mork_core_keep_view_settings,
     mork_core_known_servers, mork_core_light_slots, mork_core_light_slots_taken, mork_core_load_settings,
     mork_core_load_ui, mork_core_look_from, mork_core_player_folder, mork_core_pump, mork_core_send_input,
-    mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_shutdown, mork_core_timing_line,
-    mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view, mork_core_view_settings_fault,
-    mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved, mork_position_to,
+    mork_core_session_begin, mork_core_session_end, mork_core_session_plan, mork_core_show_cracks, mork_core_shutdown,
+    mork_core_timing_line, mork_core_timing_summary, mork_core_trust, mork_core_unwant_chunk, mork_core_view,
+    mork_core_view_settings_fault, mork_core_walk, mork_core_walk_report, mork_core_want_chunk, mork_position_moved,
+    mork_position_to,
 };
 use mork_capi::{
     mork_core_frame_begin, mork_core_frame_resident, mork_core_prediction_counts_clear, mork_core_recent_frames,
@@ -1128,7 +1131,7 @@ fn a_new_placement_bars_input_from_its_header_until_its_own_actor_publishes_it_a
         incarnation: 0,
         kind: 0,
         state: ActorState { yaw, pitch, ..ActorState::default() },
-        last_build: None,
+        last_deed: None,
         chasing: false,
         wielded: 0,
     };
@@ -1310,7 +1313,9 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     let build = MorkBuild { at: [1, 2, 3], block: 0, place: 0, look: [0, -1, 0] };
     let hand = 2u8;
     assert_eq!(walk(1000, &raw const hand, &raw const build).1.outcome, MorkWalkOutcome::Skipped);
-    frame(6);
+    // Advance each later frame to the last attempt's target tick so a shrinking round trip still
+    // yields a strictly later stamp (`Schedule::claim`).
+    frame(first.tick);
     let (result, second) = walk(2000, &raw const hand, &raw const build);
     assert_eq!((result, second.outcome, second.seq), (MorkResult::Ok, MorkWalkOutcome::Sent, 2));
     assert!(second.tick > first.tick, "a later tick");
@@ -1326,7 +1331,7 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
 
     // A full queue: the server stops reading, the link backs up until the client's queue stays full, and the attempt
     // is spent on it. The client hears nothing while it is backed up, so the clock it walks at is heard first.
-    frame(7);
+    frame(second.tick);
     server.read_inputs(false);
     let flooded = send_until_the_queue_stays_full(core);
     let (result, full) = walk(3000, &raw const hand, &raw const build);
@@ -1336,7 +1341,7 @@ fn a_walk_is_stamped_by_the_core_once_for_each_clock_and_a_skipped_stamp_or_a_fu
     server.read_inputs(true);
     let heard = arrived(2 + flooded as usize);
     assert!(heard.iter().all(|input| input.input.yaw != 3000), "nothing of the full frame was sent");
-    frame(8);
+    frame(full.tick);
     let fly = MorkMovementMode::Fly as u32;
     let mut third = untouched;
     let result = walk_with(4000, 0, &raw const hand, &raw const build, &raw const fly, &raw mut third);
@@ -1471,6 +1476,29 @@ fn ending_a_world_session_clears_the_ring_so_a_later_world_starts_without_a_hole
     assert_eq!(shutdown(core), MorkResult::Ok);
 }
 
+/// A list of cracks past the most shown, or with a stage that is none, is refused before the world is
+/// asked for: a list within both bounds gets `BadState` here, where none is held.
+#[test]
+fn cracks_past_the_most_shown_or_of_no_stage_are_refused() {
+    let process_block = Block::new();
+    let player = Player::new();
+    let (result, core) = process_block.init_as(&player);
+    assert_eq!(result, MorkResult::Ok);
+    let crack = |stage| MorkCrack { voxel: [0; 3], stage };
+    let show = |cracks: &[MorkCrack]| {
+        let count = u32::try_from(cracks.len()).expect("a short list");
+        // SAFETY: the handle is live, and `cracks` holds `count`.
+        unsafe { mork_core_show_cracks(core, cracks.as_ptr(), count) }
+    };
+    let last = u8::try_from(MORK_CRACK_STAGES).expect("a stage is a byte");
+    assert_eq!(show(&[crack(1), crack(last)]), MorkResult::BadState, "no session");
+    assert_eq!(show(&[crack(1), crack(0)]), MorkResult::BadArgument, "no stage 0");
+    assert_eq!(show(&[crack(last + 1)]), MorkResult::BadArgument, "a stage past the last");
+    assert_eq!(show(&[crack(1); MORK_CRACKS_SHOWN]), MorkResult::BadState, "the most shown");
+    assert_eq!(show(&[crack(1); MORK_CRACKS_SHOWN + 1]), MorkResult::BadArgument, "one more");
+    assert_eq!(shutdown(core), MorkResult::Ok);
+}
+
 /// What `mork_core_light_slots` writes, or its error, for which it writes nothing.
 fn light_slots(core: *mut MorkCore) -> Result<MorkLightSlots, MorkResult> {
     let unwritten = MorkLightSlots {
@@ -1589,7 +1617,7 @@ fn a_pump_that_ends_inside_a_frame_keeps_every_actors_light_lit() {
             grounded: true,
             ..ActorState::default()
         },
-        last_build: None,
+        last_deed: None,
         chasing: false,
         wielded,
     };
@@ -1883,7 +1911,17 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let _content = hold_content(core);
 
     let ahead = [0.0f32, 0.0, 1.0];
-    let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], side: [7; 3], look: [7; 3] };
+    let untouched = MorkAim {
+        hits: 1,
+        hit: [7; 3],
+        places: 1,
+        before: [7; 3],
+        side: [7; 3],
+        look: [7; 3],
+        mark_low: [-1; 3],
+        mark_high: [1; 3],
+        mark_over: 1,
+    };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.

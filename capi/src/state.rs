@@ -25,10 +25,13 @@ use mork_core::content::{
     MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, SharedContent, between, within,
 };
 use mork_core::content::{ExtentContent, MorkExtent, MorkViewOffers};
+use mork_core::crack_grids::MorkCrackGrids;
 use mork_core::identity::MorkContentIdentity;
 use mork_core::metrics::MorkSummary;
+use mork_core::movement::facets;
 use mork_core::movement::{
-    ActorState, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput, YAW_STEPS,
+    ActorState, Ladders, MAX_PITCH, MODE_ADMISSIONS, MOVEMENT_MODES, MorkModeAdmission, MorkMovementMode, MoveInput,
+    Solids, YAW_STEPS,
 };
 use mork_core::net::client::{self, Link};
 use mork_core::net::trust::{
@@ -37,7 +40,7 @@ use mork_core::net::trust::{
 use mork_core::net::{LinkConditions, LinkCounters, MorkFailure, MorkLinkStats};
 use mork_core::pages::MorkTerrainSector;
 use mork_core::predict::{Crowd, Other, ReplicaTerrain, Sent, Stamp};
-use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, Part};
+use mork_core::protocol::{ActorWire, ActorsHeader, BuildOutcome, CrackWord, Part};
 use mork_core::protocol::{Decline, MorkDeclineDetail};
 #[cfg(feature = "test-inputs")]
 use mork_core::replica::DrawnChecks;
@@ -52,9 +55,10 @@ use mork_core::session::{
 use mork_core::shared::{Command, DeclineDetails, Event, Shared};
 use mork_core::view_choice::{KeptView, MorkViewSetting, ViewSaid};
 use mork_core::workers::{self, MorkWorkerStats, Pool};
-use mork_core::world::block::MorkBlockId;
+use mork_core::world::block::{Facing, MorkBlockId};
 use mork_core::world::cone::MorkBounds;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, EDGE, WORLD_HEIGHT_METRES};
+use mork_core::world::ground::MapSquares;
 use mork_core::world::mesh::Quad;
 use mork_core::world::sky::ColumnState;
 use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
@@ -63,12 +67,13 @@ use tokio::runtime::{Builder, Runtime};
 
 use crate::actors::{self, Actors, ContentFailure, ContentSource, MorkContent};
 use crate::beams::MorkBeams;
+use crate::cracks::MorkCrack;
 use crate::lights::MorkLightSlots;
 use crate::own::{Frame, Own};
 use crate::plan::{self, MorkSessionLimits, MorkSessionPlan, MorkViewBound, MorkViewChoices, Unplanned, Verdicts};
 use crate::profile::{self, MorkProfileCause, Profiles, ViewDistanceAndFog};
 use crate::remotes::Easing;
-use crate::settings::MorkText;
+use crate::settings::{MORK_CRACK_STAGES, MorkText};
 use crate::sky::{Clock, MorkSky};
 use crate::timings::{FrameRow, MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming, TimingLine, Timings};
 use crate::told::{Told, ToldActor};
@@ -199,7 +204,7 @@ pub const MORK_RUN_QUADS: usize = 16;
 pub const MORK_PAGE_COUNT_BITS: u32 = 7;
 pub const MORK_FACES: u32 = 6;
 pub const MORK_PAGE_LADDERS: u32 = 0x8000_0000;
-pub const MORK_QUAD_WORDS: usize = 3;
+pub const MORK_QUAD_WORDS: usize = 4;
 pub const MORK_CHUNK_EDGE_VOXELS: usize = 16;
 pub const MORK_CHUNK_EDGE_METRES: u32 = 8;
 pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
@@ -643,12 +648,24 @@ pub struct MorkAim {
     /// The look the aim was walked along, which the direction asked for is rounded to: a build
     /// carries it, for the server to walk the same.
     pub look: [i16; 3],
+    /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel, or greater than `mark_high` on any axis when digging `hit` is
+    /// refused and no outline should be drawn.
+    pub mark_low: [i8; 3],
+    /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel, or less than `mark_low` on any axis when digging `hit` is refused.
+    pub mark_high: [i8; 3],
+    /// 1 when the aim outline also draws through intervening ground so a slope does not hide it,
+    /// 0 for a plain depth-tested single-block box.
+    pub mark_over: u8,
 }
 
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before, side, look }) = aim else { return Self::default() };
+        let Some(Aim { hit, before, side, look, mark_low, mark_high, mark_over }) = aim else {
+            return Self::default();
+        };
         Self {
             hits: 1,
             hit: voxel(hit),
@@ -656,6 +673,9 @@ impl From<Option<Aim>> for MorkAim {
             before: before.map_or([0; 3], voxel),
             side: side.unwrap_or_default(),
             look: look.parts(),
+            mark_low,
+            mark_high,
+            mark_over: u8::from(mark_over),
         }
     }
 }
@@ -855,14 +875,44 @@ impl Crowd for Nobody {
     }
 }
 
-/// The world held around the others, while one is: what a climber's ladder is read from and a falling body is drawn
-/// against (`Actors::follow`, `Actors::pump`).
-fn drawn_world<'a>(
-    replica: Option<&'a Replica>,
-    content: Option<&'static MorkContent>,
-) -> Option<ReplicaTerrain<'a, Nobody>> {
+/// World terrain around remote actors: ladders and airborne falls read [`ReplicaTerrain`] as
+/// before, while grounded faceted walker placement alone reads [`Replica::drawn_chunk_ground`] so
+/// predicted shown overlays stay under drawn feet without altering falls.
+struct DrawnTerrain<'a>(ReplicaTerrain<'a, Nobody>, &'a Replica);
+
+impl Solids for DrawnTerrain<'_> {
+    fn solid(&self, voxel: [i32; 3]) -> bool {
+        self.0.solid(voxel)
+    }
+}
+
+impl Ladders for DrawnTerrain<'_> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.0.ladder(voxel)
+    }
+}
+
+impl facets::Ground for DrawnTerrain<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.0.chunk(at)
+    }
+}
+
+impl crate::remotes::RemoteTerrain for DrawnTerrain<'_> {
+    fn is_faceted(&self) -> bool {
+        self.1.is_faceted()
+    }
+
+    fn drawn_chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.1.drawn_chunk_ground(at)
+    }
+}
+
+/// The world held around the others, while one is: what a climber's ladder is read from and
+/// falling or walking remote bodies are drawn against (`Actors::follow`, `Actors::pump`).
+fn drawn_world<'a>(replica: Option<&'a Replica>, content: Option<&'static MorkContent>) -> Option<DrawnTerrain<'a>> {
     let (replica, content) = replica.filter(|replica| !replica.is_ending()).zip(content)?;
-    Some(ReplicaTerrain::new(replica, &content.blocks, &Nobody))
+    Some(DrawnTerrain(ReplicaTerrain::new(replica, &content.blocks, &Nobody), replica))
 }
 
 /// The API thread's side of the core.
@@ -1398,6 +1448,11 @@ impl CoreApi {
         self.actors.content()
     }
 
+    /// The held content's resolved map, if the content defines one.
+    pub fn content_map(&self) -> Option<&Arc<mork_core::world::map::Map>> {
+        self.actors.map()
+    }
+
     /// The actors, while the core runs.
     pub fn actors(&mut self) -> Result<&mut Actors, MorkResult> {
         if self.runtime.is_none() {
@@ -1432,6 +1487,7 @@ impl CoreApi {
         let started = thread_cpu::used();
         let replica = self.replica.as_ref();
         self.actors.light(|id, incarnation| replica.and_then(|replica| replica.actor_light(id, incarnation)));
+        self.actors.placed_at(replica.map_or(0, Replica::placed_epoch));
         let terrain = drawn_world(replica, self.actors.content());
         let pumped = self.actors.pump(dt, camera, eye, terrain.as_ref());
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
@@ -1474,6 +1530,11 @@ impl CoreApi {
         let api = unsafe { ApiSide::new(session) };
         // SAFETY: the session is live and stays so until the view shows `Absent`, which `finish_session` brings about once the workers are quiet.
         self.pool.attach(unsafe { session.as_ref() });
+        if content.worldgen.is_faceted()
+            && let Some(map) = self.actors.map()
+        {
+            self.pool.attach_map(MapSquares::new(Arc::clone(map), self.view.terrain_seed));
+        }
         let edits_shown = self.timings.edits_shown();
         let welcomed = Welcomed { terrain_seed: self.view.terrain_seed, ramp_cap: self.ramp_cap };
         self.replica = Some(Replica::new(self.shared, self.pool, api, welcomed, spec, self.pump, edits_shown));
@@ -1831,6 +1892,40 @@ impl CoreApi {
             Some(false) => MorkResult::BadArgument,
             None => MorkResult::BadState,
         }
+    }
+
+    /// Fills `grids` with the cracks to draw.
+    pub fn crack_grids(&self, grids: &mut MorkCrackGrids) -> MorkResult {
+        match self.replica.as_ref().filter(|replica| !replica.is_ending()) {
+            Some(replica) => {
+                grids.fill_from(replica, self.walking.builds());
+                MorkResult::Ok
+            }
+            None => MorkResult::BadState,
+        }
+    }
+
+    /// Takes `cracks` into the client's table as if the server had told them now, each of the chunk
+    /// as held, and none of a chunk not held: how a measurement or a shot has its cracks, the wire
+    /// not being what it looks at. They go unheard of as any other does. A stage outside 1 to
+    /// `MORK_CRACK_STAGES` in any of them is `MorkResult::BadArgument`, and none is taken.
+    pub fn show_cracks(&mut self, cracks: &[MorkCrack]) -> MorkResult {
+        if cracks.iter().any(|crack| !(1..=MORK_CRACK_STAGES).contains(&usize::from(crack.stage))) {
+            return MorkResult::BadArgument;
+        }
+        let [x, y, z] = self.view.player.position.voxel();
+        let (tick, from) = (self.view.last_server_tick, VoxelPos::new(x, y, z));
+        let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) else {
+            return MorkResult::BadState;
+        };
+        for crack in cracks {
+            let [x, y, z] = crack.voxel;
+            let at = VoxelPos::new(x, y, z);
+            if let Some(version) = replica.chunk(at.chunk()).map(|held| held.state.version) {
+                replica.on_crack(tick, CrackWord { at, stage: crack.stage, version }, from);
+            }
+        }
+        MorkResult::Ok
     }
 
     /// The client has copied the pages the last `terrain` named.
@@ -2254,6 +2349,9 @@ impl CoreApi {
         self.walk_report.observe(self.view.state, self.view.session, &self.view.player, &self.view.prediction);
         self.view.workers = self.pool.stats();
         (self.view.ticks_received, self.view.last_server_tick) = self.shared.ticks();
+        if let Some(replica) = self.replica.as_mut().filter(|replica| !replica.is_ending()) {
+            replica.expire_cracks(self.view.last_server_tick);
+        }
         self.clock.hear(self.view.last_server_tick);
         self.view.clock_tick = self.clock.tick();
         self.view.sky = self.sky();
@@ -2484,6 +2582,10 @@ impl CoreApi {
         match &mut self.replica {
             Some(replica) => match event {
                 Event::Edits(record) => replica.on_edits(record, |edit| self.walking.hear(edit)),
+                Event::Crack { tick, word } => {
+                    let [x, y, z] = self.view.player.position.voxel();
+                    replica.on_crack(tick, word, VoxelPos::new(x, y, z));
+                }
                 event => replica.on_event(event),
             },
             None => {
@@ -2668,12 +2770,25 @@ mod tests {
     #[test]
     fn an_aim_reaches_c_with_the_side_it_meets_whether_or_not_a_block_fits_there() {
         let look = Look::new([0, -1, 0]).expect("a look down");
-        let ground = Aim { hit: VoxelPos::new(-17, 3, 40), before: None, side: Some([0, 1, 0]), look };
+        let ground = Aim {
+            hit: VoxelPos::new(-17, 3, 40),
+            before: None,
+            side: Some([0, 1, 0]),
+            look,
+            mark_low: [0; 3],
+            mark_high: [0; 3],
+            mark_over: false,
+        };
         let under = MorkAim { hits: 1, hit: [-17, 3, 40], side: [0, 1, 0], look: look.parts(), ..MorkAim::default() };
         assert_eq!(MorkAim::from(Some(ground)), under);
         let room = Aim { before: Some(VoxelPos::new(-17, 4, 40)), ..ground };
         assert_eq!(MorkAim::from(Some(room)), MorkAim { places: 1, before: [-17, 4, 40], ..under });
         assert_eq!(MorkAim::from(Some(Aim { side: None, ..ground })), MorkAim { side: [0; 3], ..under });
+        let slope = Aim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: true, ..ground };
+        assert_eq!(
+            MorkAim::from(Some(slope)),
+            MorkAim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: 1, ..under }
+        );
         assert_eq!(MorkAim::from(None), MorkAim::default());
     }
 
@@ -2933,10 +3048,18 @@ mod tests {
 
     impl StateFixture {
         fn start(predicted_builds: u32) -> Self {
-            Self::start_with(predicted_builds, predicted_builds)
+            Self::start_with_mode(predicted_builds, predicted_builds, false)
         }
 
         fn start_with(predicted_builds: u32, predicted_slots: u32) -> Self {
+            Self::start_with_mode(predicted_builds, predicted_slots, false)
+        }
+
+        fn start_with_actors(predicted_builds: u32) -> Self {
+            Self::start_with_mode(predicted_builds, predicted_builds, true)
+        }
+
+        fn start_with_mode(predicted_builds: u32, predicted_slots: u32, with_actors: bool) -> Self {
             use std::alloc::{Layout, alloc_zeroed};
             use std::ffi::CString;
             use std::ptr::null;
@@ -2952,7 +3075,8 @@ mod tests {
                 (unsafe { alloc_zeroed(layout) }, layout)
             };
             let content_dir = mork_test_support::content::compiled("base");
-            let assets_dir = mork_test_support::assets::unpacked(STAMP_FILE);
+            let assets_dir = with_actors.then(|| mork_test_support::assets::unpacked(STAMP_FILE));
+            let assets_path = assets_dir.as_deref();
             let shared = SharedContent::load(&content_dir).expect("the base content loads");
             let client = ClientContent::load(&content_dir).expect("the base client content loads");
             let dirs = (Scratch::new("state-strike-player"), Scratch::new("state-strike-cache"));
@@ -2986,23 +3110,21 @@ mod tests {
 
             let mut notes = CacheNotes::default();
             let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
-            let content_fp = api
-                .content_footprint(identity, &content_dir, Some(&assets_dir), u64::MAX, &mut notes)
-                .expect("content fp");
+            let content_fp =
+                api.content_footprint(identity, &content_dir, assets_path, u64::MAX, &mut notes).expect("content fp");
             let (content_mem, content_layout) = alloc(&content_fp);
             // SAFETY: `content_mem` outlives the core, which is shut down in `Drop`.
-            unsafe {
-                api.load_content(content_mem, content_fp.bytes, identity, &content_dir, Some(&assets_dir), &mut notes)
-            }
-            .expect("load content");
+            unsafe { api.load_content(content_mem, content_fp.bytes, identity, &content_dir, assets_path, &mut notes) }
+                .expect("load content");
 
+            let (actors, remote_actors) = if with_actors { (4, 4) } else { (0, 0) };
             let spec = MorkSessionSpec {
                 resident_chunks: 16,
                 spare_slots: 8,
                 columns: 32,
                 mesh_pages: 64,
-                actors: 4,
-                remote_actors: 4,
+                actors,
+                remote_actors,
                 predicted_builds,
                 predicted_slots,
             };
@@ -3144,7 +3266,7 @@ mod tests {
                 state: ActorState { position, grounded: true, ..ActorState::default() },
                 wielded: 0,
                 chasing: false,
-                last_build: None,
+                last_deed: None,
             };
             // A header that tells no exact base of its own tells the actor's.
             let exact = if header.exact == ExactBody::default() { ExactBody::of(&wire.state) } else { header.exact };
@@ -3270,7 +3392,7 @@ mod tests {
     fn a_session_is_planned_from_the_held_content_for_the_announced_server() {
         use mork_core::content::{ClientContent, Local};
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client");
         let tuning = client.world.tuning();
         let offered = MorkViewOffers::of(&client.world.view_distance);
@@ -3333,7 +3455,7 @@ mod tests {
     fn a_session_s_actor_table_is_sized_by_the_crowd_and_the_announced_slots_within_their_bound() {
         use mork_core::content::MAX_DRAWN_ACTORS;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let announcement = MorkAnnouncement::of_this_build(&fx.shared);
         let spec = MorkSessionSpec {
             resident_chunks: 4,
@@ -3419,7 +3541,7 @@ mod tests {
 
     #[test]
     fn an_actor_expired_or_departed_and_told_again_in_one_pump_is_drawn_and_lit_afresh() {
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let standing = (0, fx.standing);
         let hunter = fx.bystander(9, 2.0);
         let drawn = |fx: &mut StateFixture| {
@@ -3469,7 +3591,7 @@ mod tests {
         use mork_core::movement::MoveInput;
         use mork_core::protocol::BuildOutcome;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let stone = fx.stone();
         let forward = MoveInput { forward: 127, ..MoveInput::default() };
 
@@ -3640,7 +3762,7 @@ mod tests {
         use mork_core::protocol::BuildOutcome;
         use mork_core::world::VoxelPos;
 
-        let mut fx = StateFixture::start(2);
+        let mut fx = StateFixture::start_with_actors(2);
         let stone = fx.stone();
         let still = MoveInput::default();
         fx.feed_actors(110, 0, 0);
@@ -3697,7 +3819,7 @@ mod tests {
         // (a) Horizontal move + active StepLag: Builds(Refused) then Actors(T1 == P2) in one pump.
         // StepLag must not be wiped and fallback_jumps must be judged against T1 (0 jumps, not 1).
         {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let stone = fx.stone();
             let player_kind = fx.shared.actors().player_kind();
             let forward = MoveInput { forward: 127, ..MoveInput::default() };
@@ -3745,7 +3867,7 @@ mod tests {
 
         // (b) Climbed step on T0 -> T1 already shown by prediction: Refused then Actors(T1) must not double StepLag.
         {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let stone = fx.stone();
             let player_kind = fx.shared.actors().player_kind();
             let still = MoveInput::default();
@@ -3795,7 +3917,7 @@ mod tests {
         const RISE: f32 = 0.25;
         const CLIMB_FRAME: usize = 2;
         for walked in [false, true] {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let player_kind = fx.shared.actors().player_kind();
             let below = fx.standing;
             let mut above = below;
@@ -3881,7 +4003,7 @@ mod tests {
         use mork_core::world::store::EditEvent;
 
         const FRAME: f32 = 1.0 / 60.0;
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let player_kind = fx.shared.actors().player_kind();
         let table = fx.shared.table();
         let toward_z = Facing::all().next().expect("a ladder facing");
@@ -3974,7 +4096,7 @@ mod tests {
         use crate::actors::MORK_ACTOR_KIND_MIXED;
 
         for (count, scripted) in [(0, 0), (1, 3)] {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let corner = fx.standing;
             let api = fx.api();
             api.actors.stand_crowd(count, MORK_ACTOR_KIND_MIXED, &corner).expect("room for the crowd");
@@ -4084,7 +4206,7 @@ mod tests {
         use mork_core::movement::MoveInput;
         use mork_core::protocol::BuildOutcome;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let stone = fx.stone();
         let forward = MoveInput { forward: 127, ..MoveInput::default() };
 
@@ -4120,7 +4242,7 @@ mod tests {
     fn a_player_without_a_replay_is_shown_where_the_server_holds_it_and_aims_from_where_it_told() {
         use mork_core::protocol::ActorsHeader;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let exact = off_grid(&fx);
         let told = fx.standing;
         // An unknown kind has no habitus to replay by, so the word is shown as heard.
@@ -4594,7 +4716,7 @@ mod tests {
     impl StateFixture {
         /// A player whose choice is among `small_offers`, none kept yet.
         fn choosing() -> Self {
-            let mut fx = Self::start(4);
+            let mut fx = Self::start_with_actors(4);
             let folder = fx.dirs.0.path().to_path_buf();
             let api = fx.api();
             api.kept_view = KeptView::load(&folder, small_offers()).expect("the path is held");

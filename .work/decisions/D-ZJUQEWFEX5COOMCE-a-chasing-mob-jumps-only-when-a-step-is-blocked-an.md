@@ -11,7 +11,7 @@ refs:
 # D-ZJUQEWFEX5COOMCE A chasing mob jumps only when a step is blocked and its jump clears the ledge; idle mobs never jump
 
 ## Context
-Enemies are dumb and chase by steering and collision alone (D-T5XZ24HUDQ6WR2KP); pathing is the horde's. A chasing mob still meets ledges.
+Enemies are dumb and chase by steering and collision alone (D-SZX7757CNX3HFAQY); pathing is the horde's. A chasing mob still meets ledges.
 
 ## Decision
 A grounded chasing mob jumps only when a horizontal step is blocked past its step height and its habitus's bounded jump apex clears the ledge with headroom, probed within the held neighbourhood. Idle mobs never jump.

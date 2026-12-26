@@ -14,6 +14,7 @@ use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -22,8 +23,8 @@ use mork_capi::beams::MorkBeams;
 use mork_capi::lights::{MORK_CARRIED_LIGHT_BYTES, MorkLightSlot, MorkLightSlots};
 use mork_capi::plan::{MorkSessionLimits, MorkSessionPlan, Unplanned};
 use mork_capi::state::{
-    self, Controls, CoreApi, MORK_NO_PAGE, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore, MorkDecline,
-    MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
+    self, Controls, CoreApi, MORK_NO_PAGE, MORK_QUAD_WORDS, MORK_SECTOR_CHUNKS, MorkConfig, MorkConnState, MorkCore,
+    MorkDecline, MorkPlayer, MorkResult, MorkSessionState, MorkView, MorkWalkOutcome, MorkWalked,
 };
 use mork_capi::timings::MorkTiming;
 use mork_core::actors::compose::ActorInput;
@@ -100,15 +101,43 @@ pub fn shared() -> &'static SharedContent {
     SHARED.get_or_init(|| SharedContent::load(&content_folder()).expect("the content's shared content loads"))
 }
 
-/// The number of the one kind of the content the scenarios run on that hunts by navigating; fails naming the
-/// kinds that do when the content has none or several, as the scenarios' hunter is not a guess.
+/// The scenarios' hunter: one that walks straight, except in a process that measures the routes.
 pub fn hunting_kind() -> u8 {
-    shared().actors().navigating_kind().unwrap_or_else(|hunters| {
+    if hunts_by_routes() { navigating_kind() } else { straight_kind() }
+}
+
+/// The number of the one kind of the content the scenarios run on that hunts walking straight; fails naming the
+/// kinds that do when the content has none or several, as the scenarios' hunter is not a guess.
+pub fn straight_kind() -> u8 {
+    shared().actors().straight_kind().unwrap_or_else(|hunters| {
         panic!(
-            "the scenarios need exactly one actor kind with sight, hunt, navigation and hearing; the content has: {hunters:?}"
+            "the scenarios need exactly one actor kind with sight short of all round, hunt and hearing and without \
+             navigation; the content has: {hunters:?}"
         )
     })
 }
+
+/// `straight_kind` of the kinds that hunt by navigating.
+pub fn navigating_kind() -> u8 {
+    shared().actors().navigating_kind().unwrap_or_else(|hunters| {
+        panic!(
+            "exactly one actor kind with sight, hunt, navigation and hearing is needed; the content has: {hunters:?}"
+        )
+    })
+}
+
+/// Has the process's scenarios measure the routes: on the set `routing`, with a hunter that navigates. Said before
+/// anything reads the content, as `choose_content` is.
+pub fn hunt_by_routes() {
+    choose_content("routing");
+    ROUTED.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn hunts_by_routes() -> bool {
+    ROUTED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static ROUTED: AtomicBool = AtomicBool::new(false);
 
 /// The habitus of the scenarios' players, from the content they run on.
 pub fn player_habitus() -> MorkHabitus {
@@ -896,7 +925,7 @@ impl ScriptedClient {
                 std::slice::from_raw_parts(terrain.sectors, terrain.sector_count as usize),
                 std::slice::from_raw_parts(terrain.next_live, page_count),
                 std::slice::from_raw_parts(terrain.page_headers, 4 * page_count),
-                std::slice::from_raw_parts(terrain.pages, 3 * PAGE_QUADS * page_count),
+                std::slice::from_raw_parts(terrain.pages, MORK_QUAD_WORDS * PAGE_QUADS * page_count),
             )
         };
         let (mut sum, mut quads, mut live) = (0, 0, 0);
@@ -911,8 +940,9 @@ impl ScriptedClient {
                 assert!(within, "page {page}'s chunk {:?} lies in the sector from {:?}", &header[..3], sector.low);
                 let count = (header[3].cast_unsigned() & ((1 << PAGE_COUNT_BITS) - 1)) as usize;
                 quads += count;
-                let words = &pages[3 * PAGE_QUADS * page_at..3 * PAGE_QUADS * (page_at + 1)];
-                for quad in words.as_chunks::<3>().0.iter().take(count) {
+                let words =
+                    &pages[MORK_QUAD_WORDS * PAGE_QUADS * page_at..MORK_QUAD_WORDS * PAGE_QUADS * (page_at + 1)];
+                for quad in words.as_chunks::<MORK_QUAD_WORDS>().0.iter().take(count) {
                     sum += quad[2].to_le_bytes().map(|light| u64::from(sky(light))).iter().sum::<u64>();
                 }
                 walked += 1;
@@ -1360,7 +1390,7 @@ pub fn level_deep(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i3
 /// each voxel goes back to what `level_deep` left there. It asks for every voxel, those that stand as they were
 /// among them, which change nothing.
 pub fn relevel(server: &Server, columns: &[(i32, i32)], floor: i32, depth: i32, headroom: i32) {
-    let (shared, seed) = (shared(), server_content().world.terrain_seed);
+    let (shared, seed) = (shared(), server.terrain_seed());
     let (worldgen, table) = (shared.worldgen(), shared.table());
     let rock = rock();
     let edits: Vec<(VoxelPos, MorkBlockId)> = columns
@@ -1384,7 +1414,7 @@ fn level_columns_with(
     headroom: i32,
     callers: u32,
 ) {
-    let (shared, seed) = (shared(), server_content().world.terrain_seed);
+    let (shared, seed) = (shared(), server.terrain_seed());
     let (worldgen, table) = (shared.worldgen(), shared.table());
     let solid = |at: VoxelPos| table.solid(block_at(&worldgen, seed, at));
     let rock = rock();
@@ -1758,6 +1788,7 @@ pub fn tick_budget_broken(stats: &ServerStats, tick_hz: u32) -> Vec<String> {
 /// Keep the isolated world alive through the writer join, including tests that drop the server.
 pub struct Server {
     live: Option<mork_server::Server>,
+    terrain_seed: u64,
     _data: Arc<Scratch>,
 }
 
@@ -1769,6 +1800,11 @@ impl std::ops::Deref for Server {
 }
 
 impl Server {
+    /// The terrain seed this server's world runs on.
+    pub fn terrain_seed(&self) -> u64 {
+        self.terrain_seed
+    }
+
     pub fn stop(mut self) -> ServerStats {
         self.live.take().expect("running").stop().expect("final checkpoint")
     }
@@ -2070,18 +2106,21 @@ fn serve_under(
 ) -> Server {
     ledger::hold_the_running_test();
     content.validate().expect("a scenario runs on content a server would load");
-    content.validate_against_actors(served.actors()).expect("a scenario runs on content a server would load");
-    let spawns = content.resolve_mob_spawns(served.actors()).expect("mob spawns resolve");
+    let (spawns, herd_seeds) =
+        content.resolve_against_actors(served.actors()).expect("a scenario runs on content a server would load");
     let options = ServerOptions {
         listen,
         content: content.config(),
         blocks: served.table(),
+        toughness: served.toughness(),
         worldgen: served.worldgen(),
+        map: served.map().map(Arc::new),
         habitus_table: served.actors().habitus_table(),
         sight_table: served.actors().sight_table(),
         hunt_table: served.actors().hunt_table(),
         wander_table: served.actors().wander_table(),
         hearing_table: served.actors().hearing_table(),
+        herd_table: served.actors().herd_table(),
         game_time_at_start_ms: u64::from(day.start_ms()),
         day,
         item_lights: served.items().wielded_lights(),
@@ -2094,8 +2133,9 @@ fn serve_under(
         announcement: *announcement,
         log: keep_server_log_line,
     };
-    let live = mork_server::Server::start(options, served, &spawns, key, data.path()).expect("the server starts");
-    Server { live: Some(live), _data: data }
+    let live =
+        mork_server::Server::start(options, served, &spawns, &herd_seeds, key, data.path()).expect("the server starts");
+    Server { live: Some(live), terrain_seed: content.world.terrain_seed, _data: data }
 }
 
 /// Every line the process's servers wrote to their log, in order. Each scenario finds its own by

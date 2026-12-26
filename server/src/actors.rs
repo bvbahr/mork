@@ -1,16 +1,19 @@
 //! The actors the sim holds, the players and the mobs, and how they rank for one client. One table of a fixed capacity, whose slot numbers are the ids clients are told
 //! (D-PEN2IMC2LDAPWBO2): an actor is an actor whoever decides what it does.
 
+use std::collections::BTreeMap;
 use std::iter;
 
-use mork_core::build::BuildKind;
 use mork_core::content::{MorkHabitus, ServerPlayersContent};
+use mork_core::movement::facets::{self, ChunkGround};
 use mork_core::movement::{
     ActorState, Ladders, Solids, heading_sin_cos, overlaps_solid, reach_columns, rests_on, stand,
 };
-use mork_core::protocol::{ActorWire, INCARNATIONS, LastBuild};
+use mork_core::protocol::{ActorWire, Deed, INCARNATIONS, LastDeed};
 use mork_core::world::block::{Facing, MorkBlockTable};
-use mork_core::world::coords::{MAX_Y, MIN_Y, SHIFT};
+use mork_core::world::chunk::{Blocks, air};
+use mork_core::world::coords::{EDGE, MAX_Y, MIN_Y, SHIFT, VOXEL_METRES};
+use mork_core::world::ground::{MapSquares, chunk_ground_from, chunk_nodes, generate_map_chunk};
 use mork_core::world::light::{MAX_BODY_VOXELS, NO_TOP};
 use mork_core::world::store::ChunkStore;
 use mork_core::world::{ChunkPos, VoxelPos};
@@ -22,8 +25,8 @@ pub(crate) struct Actor {
     /// Its kind's number in the actors content: the habitus it moves by and the model it is drawn as.
     pub(crate) kind: u8,
     pub(crate) state: ActorState,
-    /// The last build it made, `None` until it has made one: clients are told it as state, its age with it.
-    pub(crate) last_build: Option<Built>,
+    /// The last thing it did that others see done, `None` until it has: clients are told it as state, its age with it.
+    pub(crate) last_deed: Option<Done>,
     /// Whether it is chasing a target, which a mob's brain sets and clients are told as state; a player never is.
     pub(crate) chasing: bool,
     /// The item it wields, a number among the items content's, 0 for an empty hand: a player's is its
@@ -31,28 +34,28 @@ pub(crate) struct Actor {
     pub(crate) wielded: u8,
 }
 
-/// A build an actor made: what it did and the tick it took effect.
+/// A deed of an actor's: what it did and the tick its age counts from, a build's taking effect or a swing's start.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct Built {
-    pub(crate) kind: BuildKind,
+pub(crate) struct Done {
+    pub(crate) deed: Deed,
     pub(crate) tick: u64,
 }
 
 impl Actor {
-    /// An actor of `kind` in `state` that has built nothing yet and wields nothing.
+    /// An actor of `kind` in `state` that has done nothing yet and wields nothing.
     pub(crate) const fn new(kind: u8, state: ActorState) -> Self {
-        Self { kind, state, last_build: None, chasing: false, wielded: 0 }
+        Self { kind, state, last_deed: None, chasing: false, wielded: 0 }
     }
 
     /// What clients are told of it at `tick`, as the id and incarnation of `handle`.
     pub(crate) fn wire(&self, handle: ActorHandle, tick: u64) -> ActorWire {
-        let last_build = self.last_build.map(|built| LastBuild::aged(built.kind, tick.saturating_sub(built.tick)));
+        let last_deed = self.last_deed.map(|done| LastDeed::aged(done.deed, tick.saturating_sub(done.tick)));
         ActorWire {
             id: handle.id,
             incarnation: handle.incarnation(),
             kind: self.kind,
             state: self.state,
-            last_build,
+            last_deed,
             chasing: self.chasing,
             wielded: self.wielded,
         }
@@ -378,6 +381,235 @@ pub(crate) fn rejoin_state(
     })
 }
 
+/// On-demand [`facets::Ground`] + [`Ladders`] view over [`ChunkStore`] for discrete spawn and
+/// rejoin placement on faceted worlds.
+struct StoreFacetGround<'a> {
+    world: &'a ChunkStore,
+    table: &'a MorkBlockTable,
+    grounds: BTreeMap<ChunkPos, ChunkGround>,
+    scratch: Box<Blocks>,
+}
+
+impl<'a> StoreFacetGround<'a> {
+    fn new(world: &'a ChunkStore, table: &'a MorkBlockTable) -> Self {
+        Self { world, table, grounds: BTreeMap::new(), scratch: air() }
+    }
+
+    /// Populates `ChunkGround` for every in-world chunk in `low..=high` not yet cached.
+    fn populate(&mut self, low: ChunkPos, high: ChunkPos) {
+        let Some(squares) = self.world.squares() else { return };
+        let wg = self.world.worldgen();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16")]
+        let edge = EDGE as i32;
+        for cy in low.y..=high.y {
+            for cz in low.z..=high.z {
+                for cx in low.x..=high.x {
+                    let pos = ChunkPos::new(cx, cy, cz);
+                    if !pos.in_world() || self.grounds.contains_key(&pos) {
+                        continue;
+                    }
+                    let sq = MapSquares::square_of(pos);
+                    if squares.with_square(sq, |_| ()).is_none() {
+                        squares.warm(sq);
+                    }
+                    let low_v = pos.voxel(0);
+                    let ground = squares
+                        .with_square(sq, |built| {
+                            let edited = self.world.copy_edited(pos, &mut self.scratch).is_some();
+                            if edited {
+                                let nodes = chunk_nodes(squares.map(), built, squares.seed(), pos);
+                                return chunk_ground_from(nodes, &self.scratch, self.table);
+                            }
+                            let has_house = built.houses.iter().any(|h| {
+                                h.min[0] < low_v.x + edge
+                                    && h.min[0] + h.size[0] > low_v.x
+                                    && h.min[1] < low_v.z + edge
+                                    && h.min[1] + h.size[1] > low_v.z
+                            });
+                            if has_house {
+                                generate_map_chunk(
+                                    wg,
+                                    self.table,
+                                    squares.map(),
+                                    built,
+                                    squares.seed(),
+                                    pos,
+                                    &mut self.scratch,
+                                )
+                            } else {
+                                ChunkGround::new(chunk_nodes(squares.map(), built, squares.seed(), pos))
+                            }
+                        })
+                        .expect("square was warmed");
+                    self.grounds.insert(pos, ground);
+                }
+            }
+        }
+    }
+}
+
+impl facets::Ground for StoreFacetGround<'_> {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.grounds.get(&at)
+    }
+}
+
+impl Ladders for StoreFacetGround<'_> {
+    fn ladder(&self, [x, y, z]: [i32; 3]) -> Option<Facing> {
+        (MIN_Y..MAX_Y)
+            .contains(&y)
+            .then(|| self.table.ladder(self.world.voxel(VoxelPos::new(x, y, z)).block()))
+            .flatten()
+    }
+}
+
+/// Stands an actor of `reach`'s kind at `(x, z)` on faceted ground, searching up to `search`
+/// columns either side along x.
+pub(crate) fn spawn_state_at_faceted(
+    x: i32,
+    z: i32,
+    search: i32,
+    ground_kind: Ground,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> (Option<ActorState>, SearchTally) {
+    let habitus = reach.habitus();
+    let reach_cols = facets::reach_columns(habitus);
+    let (west, east) = (x.saturating_sub(search + reach_cols), x.saturating_add(search + reach_cols));
+    let (north, south) = (z.saturating_sub(reach_cols), z.saturating_add(reach_cols));
+    for cx in (west >> SHIFT)..=(east >> SHIFT) {
+        for cz in (north >> SHIFT)..=(south >> SHIFT) {
+            if !ChunkPos::new(cx, 0, cz).in_world() {
+                return (None, SearchTally::default());
+            }
+        }
+    }
+    if let Some(squares) = world.squares() {
+        for vx in [west, east] {
+            for vz in [north, south] {
+                let sq = MapSquares::square_of_voxel(vx, vz);
+                if squares.with_square(sq, |_| ()).is_none() {
+                    squares.warm(sq);
+                }
+            }
+        }
+    }
+    #[allow(clippy::cast_possible_truncation, reason = "actor height is a handful of voxels")]
+    let body_voxels = (habitus.height / VOXEL_METRES).ceil() as i32 + 2;
+    let solid = |block| table.solid(block);
+    let mut cells = facets::Cells::new(reach.limit());
+    let mut store_ground = StoreFacetGround::new(world, table);
+    let mut tally = SearchTally::default();
+    let mut state = None;
+    for along in iter::once(0).chain((1..=search).flat_map(|d| [d, -d])) {
+        tally.places_tried += 1;
+        let col_x = x + along;
+        let mut min_seed = MAX_Y;
+        let mut max_top = MIN_Y;
+        for vz in (z - reach_cols)..=(z + reach_cols) {
+            for vx in (col_x - reach_cols)..=(col_x + reach_cols) {
+                let seed_top = world.seed_top(vx, vz, solid);
+                let top = world.topmost_below_seeded(VoxelPos::new(vx, MAX_Y, vz), seed_top, solid);
+                if seed_top != NO_TOP {
+                    min_seed = min_seed.min(seed_top);
+                }
+                if top != NO_TOP {
+                    max_top = max_top.max(top);
+                }
+                tally.steps += 1;
+            }
+        }
+        let y_end = (max_top.saturating_add(2 + body_voxels)).min(MAX_Y);
+        let seed_start = if min_seed < MAX_Y { (min_seed - 2).max(MIN_Y) } else { MIN_Y };
+        let try_range = |store_ground: &mut StoreFacetGround<'_>, cells: &mut facets::Cells, y_start: i32| {
+            let low = ChunkPos::new(
+                (col_x - reach_cols - 1) >> SHIFT,
+                (y_start - 1).max(MIN_Y) >> SHIFT,
+                (z - reach_cols - 1) >> SHIFT,
+            );
+            let high = ChunkPos::new(
+                (col_x + reach_cols + 1) >> SHIFT,
+                (y_end + 1).min(MAX_Y - 1) >> SHIFT,
+                (z + reach_cols + 1) >> SHIFT,
+            );
+            store_ground.populate(low, high);
+            facets::stand(cells, reach, col_x, z, y_start..y_end, store_ground)
+        };
+        let found = try_range(&mut store_ground, &mut cells, seed_start).or_else(|| {
+            (ground_kind == Ground::Whole && seed_start > MIN_Y)
+                .then(|| try_range(&mut store_ground, &mut cells, MIN_Y))
+                .flatten()
+        });
+        if let Some(found) = found {
+            state = Some(found);
+            break;
+        }
+    }
+    (state, tally)
+}
+
+/// Faceted-ground equivalent of [`spawn_mob_state`].
+pub(crate) fn spawn_mob_state_faceted(
+    x: i32,
+    z: i32,
+    heading_deg: f32,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> (Option<ActorState>, SearchTally) {
+    let search = search_columns_faceted(0, reach.habitus());
+    let (mut state, tally) = spawn_state_at_faceted(x, z, search, Ground::Seed, reach, world, table);
+    if let Some(ref mut s) = state {
+        s.yaw = yaw_from_radians(heading_deg.to_radians());
+    }
+    (state, tally)
+}
+
+/// Faceted-ground equivalent of [`spawn_state`].
+pub(crate) fn spawn_state_faceted(
+    players: &ServerPlayersContent,
+    reach: &facets::Reach,
+    seat: usize,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> Option<ActorState> {
+    let seat = i32::try_from(seat).expect("content bounds the seats");
+    let (x, z) = (players.spawn_x + seat * players.spawn_spacing_voxels, players.spawn_z);
+    let search = search_columns_faceted(players.spawn_spacing_voxels, reach.habitus());
+    spawn_state_at_faceted(x, z, search, Ground::Seed, reach, world, table).0
+}
+
+/// Faceted-ground equivalent of [`rejoin_state`].
+pub(crate) fn rejoin_state_faceted(
+    left: ActorState,
+    reach: &facets::Reach,
+    world: &ChunkStore,
+    table: &MorkBlockTable,
+) -> ActorState {
+    let left = left.unattached();
+    let habitus = reach.habitus();
+    let mut cells = facets::Cells::new(reach.limit());
+    let mut store_ground = StoreFacetGround::new(world, table);
+    let [cx, cy, cz] = left.position.chunk;
+    store_ground.populate(ChunkPos::new(cx - 1, cy - 1, cz - 1), ChunkPos::new(cx + 1, cy + 1, cz + 1));
+    if !facets::overlaps_solid(&mut cells, habitus, &left.position, &store_ground) {
+        return ActorState { grounded: facets::rests(&mut cells, reach, &left.position, &store_ground), ..left };
+    }
+    let [x, _, z] = left.position.voxel();
+    spawn_state_at_faceted(x, z, 0, Ground::Whole, reach, world, table).0.map_or(left, |stood| ActorState {
+        yaw: left.yaw,
+        pitch: left.pitch,
+        ..stood
+    })
+}
+
+fn search_columns_faceted(spacing_voxels: i32, habitus: &MorkHabitus) -> i32 {
+    let clear = 2 * facets::reach_columns(habitus) + 1;
+    let short_of_half = spacing_voxels.unsigned_abs().saturating_sub(1) / 2;
+    if spacing_voxels == 0 { clear } else { clear.min(i32::try_from(short_of_half).expect("half an i32 fits")) }
+}
+
 /// How many voxel columns either side of a seat's own its spawn may stand in, when its own has no
 /// room: as far as gets the box clear of a pillar as wide as the box over its own column, its reach
 /// either side and one more, so that a build of that width does not wall a seat in; and no farther
@@ -504,6 +736,12 @@ impl Interest {
     /// each is ordered by distance. Their word is repeated between their turns.
     pub(crate) fn soon(&self) -> &[u16] {
         &self.order[..self.soon]
+    }
+
+    /// Whether the slot's actor was ranked as one that hunts the client's player.
+    pub(crate) fn hunts(&self, slot: u16) -> bool {
+        // As `rank` packs it: the tier above the nearness, both above the slot.
+        (self.of(slot).saturating_sub(1) >> (u16::BITS + NEARNESS_BITS)) == Rank::from(HUNTING_TIER)
     }
 
     /// Ranks the actors for `own` by the distances of `reach`. `stance` says what an actor is to the client's player.
@@ -779,6 +1017,9 @@ mod tests {
     fn soon_of(table: &ActorTable, own: ActorHandle, reach: Reach, stances: &[Stance]) -> (Vec<u16>, Vec<u16>) {
         let mut interest = Interest::new(table.capacity());
         interest.rank(table, own, reach, |handle| stances[usize::from(handle.id)]);
+        for &id in interest.order() {
+            assert_eq!(interest.hunts(id), stances[usize::from(id)] == Stance::Hunter, "slot {id}");
+        }
         (interest.soon().to_vec(), interest.order().to_vec())
     }
 
@@ -921,13 +1162,13 @@ mod tests {
     }
 
     #[test]
-    fn an_actor_is_told_its_last_build_aged_to_the_tick_and_no_older_than_the_wire_says() {
+    fn an_actor_is_told_its_last_deed_aged_to_the_tick_and_no_older_than_the_wire_says() {
         let mut actor = walker(0.0);
-        assert_eq!(told(&actor, 9).last_build, None, "nothing built yet");
-        actor.last_build = Some(Built { kind: BuildKind::Place, tick: 100 });
+        assert_eq!(told(&actor, 9).last_deed, None, "nothing done yet");
+        actor.last_deed = Some(Done { deed: Deed::Bash, tick: 100 });
         for (tick, age) in [(100, 0), (101, 1), (355, 255), (65_634, 65_534), (65_635, 65_535), (u64::MAX, 65_535)] {
-            let last = told(&actor, tick).last_build;
-            assert_eq!(last, Some(LastBuild { kind: BuildKind::Place, age }), "at tick {tick}");
+            let last = told(&actor, tick).last_deed;
+            assert_eq!(last, Some(LastDeed { deed: Deed::Bash, age }), "at tick {tick}");
         }
     }
 
