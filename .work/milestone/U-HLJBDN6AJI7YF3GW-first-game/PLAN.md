@@ -73,40 +73,7 @@ These hold for every slice from the one that first makes them possible.
 
 ## 1. one-day: persons with a day of their own, seen or not [2]
 
-Goal: three persons go through a day on a hand-built course. A player follows one, leaves, comes back later, and finds
-them where the day has taken them.
-
-Done when:
-- One day is run twice, once with a player beside each person and once with nobody near. At every full hour each person
-  is at the same spot doing the same step, and no arrival differs by more than 5 s.
-- Over 1,000 times out and back no person ever has two bodies, and no body is without a row.
-- A player who joins, after a restart too, at 2, 10 and 60 m from a person is told of that person before or with the
-  ground they stand on. The same with a block built where the person stands: they stand beside it.
-- A trip nobody sees, with the server stopped and started in the middle, gives the same rows, bit for bit, and the same
-  arrival.
-- A trip somebody sees is held up by a wall. Meanwhile the player goes away and comes back, and the server is stopped
-  and started. The person is on the near side of the wall each time. When it is taken down they arrive once, and later
-  by what they were held up. Left standing, they give up "no way through" after content's time, counted from when they
-  were first held up, and go on with the day's next step.
-- On the course every trip of a person who is watched from 10 to 90 m away arrives, around a corner and through a
-  doorway. If the straight walk doesn't do it, the slice's design weighs ways drawn with the course against routes, and
-  says what it measured.
-- With every seat taken and every body out beside a horde, it comes out and folds as it does without them, every seated
-  player is seen by hunters, and a client is told of its hunters as often as without them.
-- With as many bodies out as there may be, and others folding on every tick, whoever must come out finds a slot on that
-  tick. No join is declined for it. The same while a full horde folds and another that waited for room comes out on the
-  ticks after.
-- The developer's desk shows any person's row: where, doing what, until when.
-- 64 persons with bodies in one player's interest keep the tick within the standing 8 ms on the reference machine. What
-  a cut takes is measured for the persons' table and for a block of 1 MB that stands for the tables to come.
-- The owner has seen it on the demo server.
-
-Steps: a design of its own for coming out, folding and walking to a spot, reviewed. A player is found by their seat in
-the three places DESIGN.md names, which changes tests of the hordes too: shown to the horde's lead before it is built.
-The shares of the actors' table, live and held slots counted together, settled against the hold of
-task/leave-and-rejoin. This changes the hordes' code and is shown to their lead with the change to seats. The persons'
-table with place, facing, kit and hand of characters moved into it, its save and its content. The step by game time.
-Bodies. The desk's window. The demo.
+A unit of its own: U-F2JVAWLZO5JJKX42, with its criteria, design and tasks.
 
 ## 2. goods: amounts, holders and the two ways to move them [2]
 
@@ -130,23 +97,8 @@ settlement, and the end's part for goods. The kit's tie. The other marks come wi
 
 ## 3. rules: content's CEL, typed and without heap [2; moddable's criterion 2]
 
-Goal: a rule in content decides, and a wrong rule can't get past the load.
-
-Done when:
-- Every rule of the test content gives the same answer as a published CEL implementation, over a table of cases with
-  the edges in it: whole numbers against fractions, overflow, division by zero, and `&&` and `||` where one side fails.
-- **An event in a running server asks a rule of the test content.** With the rule turned round in the content, and
-  nothing else changed, the world goes another way.
-- A rule with a wrong type, an unknown name or a construct outside the strict part is refused at load, and the message
-  names file, key and place.
-- Running rules allocates nothing, by the test that already watches the sim thread's heap.
-- A rule that fails as it runs gives its envelope's stated answer and is counted.
-- 1,000 rules of the length the first game uses take a share of the tick, on the reference machine, that the slice's
-  design sets before measuring.
-
-Steps: read the language's current specification. A design of its own that weighs an existing crate against a small one
-of ours, and picks the event among those the server has today, reviewed. The checker and the flat form. Envelopes. Its
-server half serves milestone/moddable's criterion 2, and that milestone is told.
+A unit of its own: U-H6ENG7RWTVIE7KFY, with its criteria, design and steps. Its server half serves milestone/moddable's
+criterion 2, and that milestone is told.
 
 ## 4. reasons: a plan that breaks for a cause [2]
 
@@ -234,8 +186,8 @@ Done when:
 - The private content for this step loads at its full size and runs a day without a full table.
 - With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the frame
   hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run. A
-  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters, their reserve
-  included, and the hordes' reserve if they get one.
+  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters. Everybody run by
+  rules has a slot of their own, near or not (U-F2JVAWLZO5JJKX42).
 - The long run of the private content holds those of its limits that concern what is built so far. Which these are is
   written down before the run.
 - **The owner has played the first step,** and what they say is worked in or laid down as work.
@@ -297,7 +249,8 @@ Done when:
   go for both.
 - A door that is locked keeps persons and players without the right outside, and opens for who has it.
 
-Steps: claims, locks and rooms placed by hand. The one question whether something is left alone, asked by the exchange.
+Steps: the slot of an absent character settled first. A slot of its own for each character, as persons run by rules
+have, is the first way to weigh. Claims, locks and rooms placed by hand. The one question whether something is left alone, asked by the exchange.
 The body that stays, and is taken over again. The telling at the return. Hunters leave every absent character alone
 here, since without health a hunt would never end. From slice 12 on blows and hunters ask the same question as the
 exchange, and hunt one that isn't left alone until it is at its lowest health.

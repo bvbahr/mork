@@ -41,7 +41,7 @@ Out:
 
 
 ## Next
-The design is being written, and is reviewed before anything is built.
+The design is written and goes to review. Then its steps are opened as tasks. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

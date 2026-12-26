@@ -50,7 +50,7 @@ Out:
 
 
 ## Next
-The design is being written, and is reviewed before anything is built.
+The design is written and goes to review. Then task players-by-seat is opened and shown to the hordes' lead. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

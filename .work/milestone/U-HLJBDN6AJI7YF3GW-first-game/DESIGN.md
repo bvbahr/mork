@@ -66,8 +66,8 @@ which D-PEN2IMC2LDAPWBO2 asks for.
 A character's place in its table is used again when a newcomer replaces it. That's why nothing may point at a
 character, only at a person.
 
-- **`numbers`** are up to 16 whole numbers for a person that content names and bounds. Rules read and set them. The
-  engine reads none. This keeps a game's traits out of Rust.
+- **`numbers`** are up to 16 whole numbers for a person that content names and bounds. Rules read them, and an
+  envelope can say which one its answer sets. The engine reads none. This keeps a game's traits out of Rust.
 - **Names.** Most persons have a text from content. Newcomers draw one from content's list. A player types theirs once,
   as nothing in mork has a player's name yet. It is told to others as data and never read as a text id.
 - **The kit stays as it is** (D-P4LVRTC4GUFM4IHU): a slot is one byte, an item number. It says which goods are at hand,
@@ -76,36 +76,26 @@ character, only at a person.
 ### Where a person is
 
 The row says one of two things: **at a place**, with an exact position in whole micrometres and a facing, or **on a
-trip**, with where it began, where it goes, when it left, when it arrives, and in or on which thing.
+trip**, with which way it is on, how far along it was, and since when; and in or on which thing. The clock moves it on.
 
-**A body is not a third.** It is an actor that stands for the row near a player, and isn't saved. While there is one,
-the actor's position counts, and the row keeps the errand and the trip's end:
-- *When it folds, and at every cut of the save,* a trip is written anew from where the body is: it begins there and
-  now, and arrives after the way that is left. So nobody jumps back, arrives twice, or gets past what held them up.
-- *A body that gets no nearer* is held up, and the row keeps since when. It stays held up when the body folds and over a
-  restart: out of sight it doesn't go on either. After content's time the trip is broken off where the person is, with
-  "no way through" for the row to say. The day goes on with its next step, and once there are reasons to choose anew,
-  this is one.
+**A body is not a third.** It is an actor that stands for the row near a player, and isn't saved. It takes the place the
+clock has the person at, and can only stop the clock:
+- *What is in its way holds it up.* The trip is written anew from where the body stands, and the row keeps since when.
+  It stays held up when the body folds and over a restart: out of sight it doesn't go on either. After content's time
+  the trip is broken off where the person is, with "no way through" for the row to say. The day goes on with its next
+  step, and once there are reasons to choose anew, this is one.
 - *A trip that wasn't held up as it was last seen* meets nothing out of sight, but a locked room, which it can't end in.
-  That players' walls don't stop somebody nobody has seen at them is a limit of this version.
+  A wall that somebody builds across a way isn't play (D-NVOJ2FN3W5UURZRF), so nothing is balanced around it.
+- So folding and a cut of the save have nothing to work out, and nobody jumps back or arrives twice.
 
 **Coming out follows a rule of its own, not the hordes'.** A horde looks for a spot that no player can see, away from
-ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one place and must be there:
-- It comes out before a player is near enough to be told of it, and folds only farther out than that.
-- Somebody who joins, or comes back, may land right beside it. Then it comes out on the tick of the join, ahead of
-  the first thing that client is told of its surroundings.
-- It stands on the ground as it is now. If a block or a body is in its place, it takes the nearest free one that can be
-  walked to from there, so never one behind a wall. An absent player's character is not moved at all (see "While a
-  player is away").
-- Content declares how many may have a body at once. When more are near, the nearest have one, and that is counted.
-- There is always a slot for it. Bodies get a share of the actors' table beside the seats' and the mobs', which today
-  have all of it between them. A freed slot is held back for a while (D-PLHL4VJV6T22U665). So each share counts its live
-  and its held slots together, and nobody gets a slot while their own share is full. Today the mobs' room counts live
-  mobs only (`Mobs::has_room`) and any free slot will do (`ActorTable::vacancy`), so a horde that comes out as another
-  folds would take the others' slots.
-- The bodies' share is larger than the bodies by a reserve, and a body due to fold stays out as long as the reserve is
-  used up. Folding can wait, coming out can't. The price is the hordes': after a fold the next one waits out the hold,
-  unless the mobs' share gets a reserve too.
+ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one place and must be there, before a player is
+near enough to be told of it, and on the tick of a join right beside it. If something is in its place it stands on the
+side it came from, so never behind a wall. An absent player's character is not moved at all (see "While a player is
+away"). Everybody run by rules has a slot of their own in the actors' table, so there always is one, and the hordes and
+the players share the rest as they do today.
+
+U-F2JVAWLZO5JJKX42's DESIGN.md has how a trip is counted, how a body walks and when it comes and goes.
 
 **A body is neither a mob nor a player.** The cut saves every mob, and a body isn't saved. And a player is whoever has a
 seat. Three places on main go by something else, and would take bodies and absent characters for players:
@@ -374,7 +364,8 @@ and turns each rule into a flat list of steps. Running one takes a fixed stack a
 
 The first form is a strict part of CEL: numbers, truth values and texts, names with dots, arithmetic, comparison, and,
 or, not, and the choice with `? :`. No calls, no lists. Anything else is refused at load, by file, key and place. A
-rule that fails while it runs (a division by zero, an overflow) gives the envelope's stated answer and is counted.
+rule that fails while it runs (a whole number divided by zero, an overflow) gives the envelope's stated answer and is
+counted. U-H6ENG7RWTVIE7KFY's DESIGN.md has the language, the envelopes and how a rule runs.
 
 ## How large
 
