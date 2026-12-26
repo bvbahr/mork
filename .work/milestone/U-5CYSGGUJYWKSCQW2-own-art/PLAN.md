@@ -19,7 +19,7 @@ A wood and crags were pictured in the study's trial and in the game from similar
 | Figures | stand-ins | the actual zombie, clothed persons, the other kinds | B-ARIORD4A2PNHMEW3 |
 
 ## Two roads, kept apart
-Main doesn't wait for the pictures. This is the lead's proposal; when each part goes in is asked on the sheet `looks-gap` on the shelf.
+Main doesn't wait for the pictures. This is the lead's proposal; when each part goes in is asked on the sheet `looks-gap` on the shelf. When it is answered: the order goes to the horde's lead, and whatever the owner says there about clothed people goes to first-game's lead, since no unit makes them yet.
 
 **To main**
 1. *Ground, trees and rocks,* by way of task/woods-and-rocks: the owed fixes (aim mark, a block looks like what it is, rock as ground, damage marks, boulders, everyone's blows), hordes on facets, the lists "Before main", the measurements, and the word of the horde's lead. Until the houses come, the plain boxes stand in their places.
