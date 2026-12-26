@@ -10,6 +10,8 @@ success_criteria:
   - a second code merge may be pushed while the first one's CI still runs. Each merge has its own run, and one that ends red is told at the next merge and at the start of a pass, and is logged
   - what guards the push holds as before (clean, at the merge's commit, the gate accounted for, the count of merges since the last review)
   - '`scripts/integrate-test.sh` covers a second merge during the first one''s CI, a red run told later, and a commit on main by the other leads in between'
+awaiting: owner
+awaiting_since: 2026-12-27
 ---
 
 # task/main-free-during-ci
@@ -29,7 +31,9 @@ Out: how long CI takes; pruning a branch whose records differ from main's. It st
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-The owner asked on 2026-12-27 why all sessions must use the main checkout. They need not, so DESIGN.md here is likely to be replaced: a design in which each session merges from its branch's own worktree and pushes straight to origin's main, without the lock and without the log's second commit, is with the reviewer (the owner's wish). It is briefs/land-from-any-worktree.md on the shelf, its review land-from-any-worktree-review.md beside it. When the review is in, the owner hears what came of it and says whether it is built; it would supersede D-KA5BQEXW4ECSEZCJ, which is their ruling. Until then main's lock is let go right after a merge's push and size line, and the merge is logged as unfinished (first done with 20fad1144).
+Hold: The owner decides whether every session merges from its own worktree, as in the design on the shelf (briefs/land-from-any-worktree.md, third version of 2026-12-27). Nothing is built before that.
+
+The owner asked on 2026-12-27 why all sessions must use the main checkout. They need not. astra reviewed a design in which each session merges from its branch's own worktree and pushes straight to origin's main (build after changes, 10 findings), and verified the second version (6 open, mostly in what that version had added). The third version cuts those additions and has not been reviewed again. The reviews lie beside it on the shelf. After a yes: it replaces DESIGN.md here, the criteria are rewritten to it, and both other sessions are told before the switch. After a no: today's way stays, with the lock let go right after the push.
 
 ## Evidence
 
