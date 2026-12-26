@@ -68,8 +68,10 @@ machine cpus-powersave powersave
 machine cpus-performance performance
 lock=$work/measure.lock
 : > "$lock"
-# The waits sample the machine's load for a twentieth of a second, not ten.
+# The waits sample the machine's load for a twentieth of a second, not ten, and stamps do not
+# pause half a second each to rank the busiest other processes.
 export MORK_QUIET_SAMPLE=0.05
+export MORK_BUSIEST_SAMPLE=0
 
 # bundle.sh holds the build it finds to the identity the caller's build handed over, here one that
 # names code the checkout is not, `moved`, and refuses before it takes anything. A later build of the

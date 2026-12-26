@@ -10,12 +10,13 @@
 //! holds the same column.
 
 use super::block::{MorkBlockId, MorkBlockTable};
-use super::coords::{AREA, ColumnPos, MAX_Y, VoxelPos};
+use super::chunk::Blocks;
+use super::coords::{AREA, ColumnPos, EDGE, MAX_Y, SHIFT, VoxelPos};
 use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
 use super::store::{ChunkState, ChunkStore};
 use super::table::PosTable;
-use super::worldgen::{MorkWorldgen, column_top};
+use super::worldgen::{Generator, MorkWorldgen, column_top};
 
 /// What a chunk column is at a moment, as a chunk is: how many times its heights changed, and the
 /// hash of what the edits made of them.
@@ -185,23 +186,52 @@ impl SkyStore {
         Some(ColumnEdit { column, version: record.version, index, top, hash: record.hash })
     }
 
-    /// Rebuild against the complete restored store, once per edited chunk column. A new
-    /// session needs no history of the deltas that produced this summary. Only a column with a
-    /// height that differs from the seed's gets a record, so a live store that kept one after a
-    /// height returned to the seed's may differ from the restored one there.
-    pub fn restore_column(&mut self, column: ColumnPos, world: &ChunkStore) {
+    /// Rebuild against the complete restored store, once per edited chunk column, reusing the
+    /// caller's `generator` and `scratch` chunk buffer. A new session needs no history of the
+    /// deltas that produced this summary. Only a column with a height that differs from the
+    /// seed's gets a record, so a live store that kept one after a height returned to the seed's
+    /// may differ from the restored one there.
+    pub fn restore_column(
+        &mut self,
+        column: ColumnPos,
+        world: &ChunkStore,
+        generator: &mut Generator,
+        scratch: &mut Blocks,
+    ) {
         if self.index.get(column.key()).is_some() {
             return;
         }
+        let mut edited = Vec::new();
+        world.edited_in_column(column, &mut edited);
+        if edited.is_empty() {
+            return;
+        }
+        let seed_tops =
+            generator.column_tops(&self.worldgen, self.terrain_seed, column.x, column.z, &self.table, scratch);
         let opaque = |block| self.table.opaque(block);
         let mut changed = false;
         // The next free record is the scratch: it only becomes the column's if a height differs.
         let spare = self.records.get_mut(self.used).expect("every column with a record holds an edited chunk");
         let heights = &mut spare.heights;
-        for (index, height) in heights.iter_mut().enumerate() {
-            let (x, z) = column.voxel_column(index);
-            let seed = world.seed_top(x, z, opaque);
-            let top = world.topmost_below_seeded(VoxelPos::new(x, MAX_Y, z), seed, opaque);
+        for (index, (height, &seed)) in heights.iter_mut().zip(&seed_tops).enumerate() {
+            let seed_cy = seed >> SHIFT;
+            let mut top = seed;
+            for &(chunk_y, blocks) in &edited {
+                if chunk_y < seed_cy {
+                    break;
+                }
+                if let Some(ly) =
+                    (0..EDGE).rev().find(|&y| self.table.opaque(blocks[(y << (2 * SHIFT)) | index].block()))
+                {
+                    top = (chunk_y << SHIFT) + i32::try_from(ly).expect("a voxel within a chunk");
+                    break;
+                }
+                if chunk_y == seed_cy {
+                    let (x, z) = column.voxel_column(index);
+                    top = world.topmost_below_seeded(VoxelPos::new(x, chunk_y << SHIFT, z), seed, opaque);
+                    break;
+                }
+            }
             if top != seed {
                 *height = top;
                 changed = true;
@@ -234,6 +264,7 @@ mod tests {
     use super::*;
     use crate::content::tests_support::{test_block, test_shared};
     use crate::world::block::AIR;
+    use crate::world::chunk::air;
     use crate::world::coords::MIN_Y;
     use crate::world::voxel::RampMode;
     use crate::world::worldgen::{Generator, surface_height};
@@ -412,8 +443,10 @@ mod tests {
         rig.set(glass, test_block("glass"));
 
         let mut restored = SkyStore::new(SEED, worldgen(), rig.table, 16);
+        let mut generator = Generator::new();
+        let mut scratch = air();
         for at in roof_voxels.into_iter().chain([lower, glass]) {
-            restored.restore_column(at.chunk().column(), &rig.world);
+            restored.restore_column(at.chunk().column(), &rig.world, &mut generator, &mut scratch);
         }
         // Columns with roofs get fresh version 1 and heights matching a full scan; glass column stays untouched.
         assert_eq!(restored.state(glass.chunk().column()), UNTOUCHED);
@@ -432,5 +465,38 @@ mod tests {
         let change = restored.edit(roof_voxels[3], stone, AIR, &rig.world).expect("height lowered");
         assert_eq!((change.version, change.top), (2, lower.y));
         assert_eq!(restored.heights(lower.chunk().column()).expect("record")[lower.column_index()], lower.y);
+    }
+
+    #[test]
+    fn restore_column_matches_scan_when_seed_chunk_is_dug_through() {
+        let mut rig = Rig::new();
+        let (x, z) = (3, 5);
+        let seed_top = rig.world.seed_top(x, z, |block| rig.table.opaque(block));
+        let seed_cy = seed_top >> SHIFT;
+        // Clear the entire chunk layer holding `seed_top` in column (x, z), and also clear a second
+        // column all the way through an edited chunk below it so both unedited and lower-edited fallbacks run.
+        let low = seed_cy << SHIFT;
+        for y in low..low + i32::try_from(EDGE).expect("edge") {
+            rig.set(VoxelPos::new(x, y, z), AIR);
+        }
+        let (x2, z2) = (4, 5);
+        let seed_top2 = rig.world.seed_top(x2, z2, |block| rig.table.opaque(block));
+        let low2 = (seed_top2 >> SHIFT) << SHIFT;
+        for y in (low2 - 16)..low2 + i32::try_from(EDGE).expect("edge") {
+            rig.set(VoxelPos::new(x2, y, z2), AIR);
+        }
+        let column = VoxelPos::new(x, seed_top, z).chunk().column();
+        let mut restored = SkyStore::new(SEED, worldgen(), rig.table, 16);
+        let mut generator = Generator::new();
+        let mut scratch = air();
+        restored.restore_column(column, &rig.world, &mut generator, &mut scratch);
+        let heights = restored.heights(column).expect("dug column has a record");
+        for (index, &height) in heights.iter().enumerate() {
+            let (vx, vz) = column.voxel_column(index);
+            let want = scanned(&rig.world, &rig.table, vx, vz);
+            let seed = rig.world.seed_top(vx, vz, |block| rig.table.opaque(block));
+            let got = if height == SEEDED { seed } else { height };
+            assert_eq!(got, want, "at ({vx}, {vz})");
+        }
     }
 }

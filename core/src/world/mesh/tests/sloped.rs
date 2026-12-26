@@ -1,6 +1,7 @@
 //! The meshes the mesher makes of sloped ground, judged as they are drawn: the quads are taken as
 //! the shader's copy decodes them and their edges covered from those alone.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::carried_picture::vertex;
@@ -91,6 +92,16 @@ impl<'a> Scene<'a> {
         (self.voxel)(VoxelPos::new(x, y, z))
     }
 
+    fn block_at(&self, x: i32, y: i32, z: i32) -> MorkBlockId {
+        let chunk = [x >> SHIFT, y >> SHIFT, z >> SHIFT];
+        if let Some(slot) = self.slots.get(&chunk) {
+            let pairs = slot.as_chunks::<2>().0;
+            Voxel::block_of(u16::from_le_bytes(pairs[VoxelPos::new(x, y, z).index()]))
+        } else {
+            self.at(x, y, z).block()
+        }
+    }
+
     fn slot(&mut self, chunk: [i32; 3]) {
         let Self { voxel, slots, .. } = self;
         slots.entry(chunk).or_insert_with(|| {
@@ -161,10 +172,10 @@ impl<'a> Scene<'a> {
 }
 
 /// A chunk's mesh in a picture: where it is, how coarse, and its quads.
-struct Made {
+struct Made<'a> {
     chunk: [i32; 3],
     level: usize,
-    quads: Vec<Quad>,
+    quads: Cow<'a, [Quad]>,
 }
 
 /// Points are in `UNIT`ths of a voxel from the world's zero: a slope's corners are 64ths of a voxel,
@@ -186,36 +197,105 @@ fn dot(a: Point, b: Point) -> i64 {
     (0..3).map(|k| a[k] * b[k]).sum()
 }
 
+fn gcd(mut a: u64, mut b: u64) -> u64 {
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a
+}
+
 struct Triangle {
     at: [Point; 3],
     normal: Point,
+    plane_d: i64,
+    inward: [Point; 3],
+    inward_d: [i64; 3],
     /// The quad it is of, and its facing.
     quad: usize,
     face: usize,
 }
 
 impl Triangle {
-    fn holds(&self, p: Point) -> bool {
-        if dot(self.normal, less(p, self.at[0])) != 0 {
-            return false;
+    fn new(at: [Point; 3], quad: usize, face: usize) -> Option<Self> {
+        let raw_normal = cross(less(at[1], at[0]), less(at[2], at[0]));
+        // A triangle laid flat on its diagonal draws nothing.
+        if raw_normal == [0; 3] {
+            return None;
         }
-        (0..3).all(|k| {
-            let edge = less(self.at[(k + 1) % 3], self.at[k]);
-            dot(cross(edge, less(p, self.at[k])), self.normal) >= 0
-        })
+        let scale = i64::try_from(gcd(
+            raw_normal[0].unsigned_abs(),
+            gcd(raw_normal[1].unsigned_abs(), raw_normal[2].unsigned_abs()),
+        ))
+        .expect("positive gcd");
+        let normal = raw_normal.map(|c| c / scale);
+        let plane_d = dot(normal, at[0]);
+        let inward: [Point; 3] = std::array::from_fn(|k| cross(normal, less(at[(k + 1) % 3], at[k])));
+        let inward_d: [i64; 3] = std::array::from_fn(|k| dot(inward[k], at[k]));
+        Some(Self { at, normal, plane_d, inward, inward_d, quad, face })
+    }
+
+    fn holds(&self, p: Point) -> bool {
+        dot(self.normal, p) == self.plane_d && (0..3).all(|k| dot(self.inward[k], p) >= self.inward_d[k])
     }
 
     /// Whether the two lie in one plane and share some area of it.
     fn covers_some_of(&self, other: &Self) -> bool {
-        if other.at.iter().any(|&p| dot(self.normal, less(p, self.at[0])) != 0) {
+        if other.at.iter().any(|&p| dot(self.normal, p) != self.plane_d) {
             return false;
         }
         // Two triangles of one plane are apart when an edge of either has the other beyond it.
-        ![(self, other), (other, self)].into_iter().any(|(a, b)| {
-            (0..3).any(|k| {
-                let inward = cross(a.normal, less(a.at[(k + 1) % 3], a.at[k]));
-                b.at.iter().all(|&p| dot(inward, less(p, a.at[k])) <= 0)
-            })
+        ![(self, other), (other, self)]
+            .into_iter()
+            .any(|(a, b)| (0..3).any(|k| b.at.iter().all(|&p| dot(a.inward[k], p) <= a.inward_d[k])))
+    }
+}
+
+/// Dense voxel-indexed buckets stored in compressed sparse row layout.
+struct VoxelBuckets {
+    origin: Point,
+    dims: [usize; 3],
+    offsets: Vec<u32>,
+    items: Vec<u32>,
+}
+
+impl VoxelBuckets {
+    fn cell_in(origin: Point, dims: [usize; 3], voxel: Point) -> Option<usize> {
+        let dx = usize::try_from(voxel[0] - origin[0]).ok()?;
+        let dy = usize::try_from(voxel[1] - origin[1]).ok()?;
+        let dz = usize::try_from(voxel[2] - origin[2]).ok()?;
+        (dx < dims[0] && dy < dims[1] && dz < dims[2]).then(|| (dy * dims[2] + dz) * dims[0] + dx)
+    }
+
+    fn from_entries(origin: Point, dims: [usize; 3], entries: &[(usize, u32)]) -> Self {
+        let cells = dims[0] * dims[1] * dims[2];
+        let mut offsets = vec![0u32; cells + 1];
+        for &(cell, _) in entries {
+            offsets[cell + 1] += 1;
+        }
+        for i in 1..offsets.len() {
+            offsets[i] += offsets[i - 1];
+        }
+        let mut write = offsets[..cells].to_vec();
+        let mut items = vec![0u32; entries.len()];
+        for &(cell, item) in entries {
+            let at = write[cell] as usize;
+            items[at] = item;
+            write[cell] += 1;
+        }
+        Self { origin, dims, offsets, items }
+    }
+
+    fn get(&self, voxel: Point) -> &[u32] {
+        let Some(cell) = Self::cell_in(self.origin, self.dims, voxel) else {
+            return &[];
+        };
+        &self.items[self.offsets[cell] as usize..self.offsets[cell + 1] as usize]
+    }
+
+    fn pair_buckets(&self) -> impl Iterator<Item = &[u32]> {
+        self.offsets.windows(2).filter_map(|span| {
+            let (start, end) = (span[0] as usize, span[1] as usize);
+            (end - start > 1).then(|| &self.items[start..end])
         })
     }
 }
@@ -229,89 +309,147 @@ struct Edge {
 /// Every mesh of a picture as it is drawn.
 struct Drawn<'a> {
     scene: &'a Scene<'a>,
-    meshes: &'a [Made],
+    meshes: &'a [Made<'a>],
+    chunk_origin: [i32; 3],
+    chunk_dims: [usize; 3],
+    chunk_levels: Vec<Option<usize>>,
+    full_box: bool,
+    judged_low: Point,
+    judged_high: Point,
+    voxel_origin: Point,
+    voxel_dims: [usize; 3],
     triangles: Vec<Triangle>,
     edges: Vec<Edge>,
     /// By voxel, the triangles whose box meets it.
-    near: BTreeMap<Point, Vec<usize>>,
+    near: VoxelBuckets,
     /// By voxel, the triangles of the sloped tops in it.
-    tops: BTreeMap<Point, Vec<usize>>,
+    tops: VoxelBuckets,
     /// The quads, each with its mesh.
     quads: Vec<(Quad, usize)>,
 }
 
 impl<'a> Drawn<'a> {
-    fn new(scene: &'a Scene<'a>, meshes: &'a [Made]) -> Self {
-        let mut drawn = Self {
-            scene,
-            meshes,
-            triangles: Vec::new(),
-            edges: Vec::new(),
-            near: BTreeMap::new(),
-            tops: BTreeMap::new(),
-            quads: Vec::new(),
+    fn new(scene: &'a Scene<'a>, meshes: &'a [Made<'a>]) -> Self {
+        let (chunk_origin, chunk_dims, chunk_levels, full_box) = if meshes.is_empty() {
+            ([0; 3], [0; 3], Vec::new(), false)
+        } else {
+            let mut low = [i32::MAX; 3];
+            let mut high = [i32::MIN; 3];
+            for made in meshes {
+                for k in 0..3 {
+                    low[k] = low[k].min(made.chunk[k]);
+                    high[k] = high[k].max(made.chunk[k]);
+                }
+            }
+            let dims: [usize; 3] = std::array::from_fn(|k| usize::try_from(high[k] - low[k] + 1).expect("chunk box"));
+            let mut levels = vec![None; dims[0] * dims[1] * dims[2]];
+            for made in meshes {
+                let idx = Self::chunk_slot(low, dims, made.chunk).expect("inside chunk box");
+                levels[idx] = Some(made.level);
+            }
+            let full_box = levels.iter().all(Option::is_some);
+            (low, dims, levels, full_box)
         };
+        let judged_low: Point = std::array::from_fn(|k| i64::from(chunk_origin[k]) * 16 * UNIT);
+        let judged_high: Point = std::array::from_fn(|k| i64::from(chunk_origin[k] + chunk_dims[k] as i32) * 16 * UNIT);
+        let voxel_origin: Point = std::array::from_fn(|k| i64::from(chunk_origin[k]) * 16);
+        let voxel_dims: [usize; 3] =
+            std::array::from_fn(|k| if chunk_dims[k] == 0 { 0 } else { chunk_dims[k] * 16 + 2 });
+
+        let quad_cap: usize = meshes.iter().map(|made| made.quads.len()).sum();
+        let mut quads = Vec::with_capacity(quad_cap);
+        let mut edges = Vec::with_capacity(quad_cap * 4);
+        let mut triangles = Vec::with_capacity(quad_cap * 2);
+        let mut near_entries = Vec::with_capacity(quad_cap * 8);
+        let mut top_entries = Vec::with_capacity(quad_cap);
+
         for (mesh, made) in meshes.iter().enumerate() {
             for &quad in made.quads.iter().filter(|quad| !quad.is_ladder()) {
-                drawn.add(quad, mesh, made.chunk);
-            }
-        }
-        drawn
-    }
-
-    fn add(&mut self, quad: Quad, mesh: usize, chunk: [i32; 3]) {
-        let id = self.quads.len();
-        self.quads.push((quad, mesh));
-        let strip: [Point; 4] = std::array::from_fn(|k| {
-            let v = vertex(quad, k, false);
-            std::array::from_fn(|axis| {
-                let lift = if axis == 1 { i64::from(v.rise) } else { 0 };
-                let in_64ths = i64::from(chunk[axis]) * 16 * 64 + i64::from(v.at[axis]) * 4 + lift;
-                in_64ths * (UNIT / 64)
-            })
-        });
-        for ends in [[0, 1], [0, 2], [1, 3], [2, 3]] {
-            let ends = ends.map(|k| strip[k]);
-            if ends[0] != ends[1] {
-                self.edges.push(Edge { ends, quad: id });
-            }
-        }
-        for corners in [[0, 1, 2], [1, 3, 2]] {
-            let at = corners.map(|k| strip[k]);
-            let normal = cross(less(at[1], at[0]), less(at[2], at[0]));
-            // A triangle laid flat on its diagonal draws nothing.
-            if normal == [0; 3] {
-                continue;
-            }
-            let index = self.triangles.len();
-            self.triangles.push(Triangle { at, normal, quad: id, face: quad.face() });
-            let ends = |of: fn(i64, i64) -> i64| -> Point {
-                std::array::from_fn(|k| of(of(at[0][k], at[1][k]), at[2][k]).div_euclid(UNIT))
-            };
-            let (low, high) = (ends(i64::min), ends(i64::max));
-            for x in low[0]..=high[0] {
-                for y in low[1]..=high[1] {
-                    for z in low[2]..=high[2] {
-                        self.near.entry([x, y, z]).or_default().push(index);
+                let id = quads.len();
+                quads.push((quad, mesh));
+                let strip: [Point; 4] = std::array::from_fn(|k| {
+                    let v = vertex(quad, k, false);
+                    std::array::from_fn(|axis| {
+                        let lift = if axis == 1 { i64::from(v.rise) } else { 0 };
+                        let in_64ths = i64::from(made.chunk[axis]) * 16 * 64 + i64::from(v.at[axis]) * 4 + lift;
+                        in_64ths * (UNIT / 64)
+                    })
+                });
+                for ends in [[0, 1], [0, 2], [1, 3], [2, 3]] {
+                    let ends = ends.map(|k| strip[k]);
+                    if ends[0] != ends[1] {
+                        edges.push(Edge { ends, quad: id });
+                    }
+                }
+                for corners in [[0, 1, 2], [1, 3, 2]] {
+                    let at = corners.map(|k| strip[k]);
+                    let Some(triangle) = Triangle::new(at, id, quad.face()) else {
+                        continue;
+                    };
+                    let index = u32::try_from(triangles.len()).expect("triangle index");
+                    triangles.push(triangle);
+                    let ends = |of: fn(i64, i64) -> i64| -> Point {
+                        std::array::from_fn(|k| of(of(at[0][k], at[1][k]), at[2][k]).div_euclid(UNIT))
+                    };
+                    let (low, high) = (ends(i64::min), ends(i64::max));
+                    for y in low[1]..=high[1] {
+                        for z in low[2]..=high[2] {
+                            for x in low[0]..=high[0] {
+                                let cell = VoxelBuckets::cell_in(voxel_origin, voxel_dims, [x, y, z])
+                                    .expect("triangle voxel in box");
+                                near_entries.push((cell, index));
+                            }
+                        }
+                    }
+                    if quad.is_sloped() && quad.face() == 3 {
+                        let local = quad.origin();
+                        let voxel = std::array::from_fn(|k| i64::from(made.chunk[k]) * 16 + local[k] as i64);
+                        let cell = VoxelBuckets::cell_in(voxel_origin, voxel_dims, voxel).expect("top voxel in box");
+                        top_entries.push((cell, index));
                     }
                 }
             }
-            if quad.is_sloped() && quad.face() == 3 {
-                let local = quad.origin();
-                let voxel = std::array::from_fn(|k| i64::from(chunk[k]) * 16 + local[k] as i64);
-                self.tops.entry(voxel).or_default().push(index);
-            }
+        }
+        let near = VoxelBuckets::from_entries(voxel_origin, voxel_dims, &near_entries);
+        let tops = VoxelBuckets::from_entries(voxel_origin, voxel_dims, &top_entries);
+        Self {
+            scene,
+            meshes,
+            chunk_origin,
+            chunk_dims,
+            chunk_levels,
+            full_box,
+            judged_low,
+            judged_high,
+            voxel_origin,
+            voxel_dims,
+            triangles,
+            edges,
+            near,
+            tops,
+            quads,
         }
     }
 
+    fn chunk_slot(origin: [i32; 3], dims: [usize; 3], chunk: [i32; 3]) -> Option<usize> {
+        let dx = usize::try_from(chunk[0] - origin[0]).ok()?;
+        let dy = usize::try_from(chunk[1] - origin[1]).ok()?;
+        let dz = usize::try_from(chunk[2] - origin[2]).ok()?;
+        (dx < dims[0] && dy < dims[1] && dz < dims[2]).then(|| (dy * dims[2] + dz) * dims[0] + dx)
+    }
+
+    fn chunk_level(&self, chunk: [i32; 3]) -> Option<usize> {
+        let slot = Self::chunk_slot(self.chunk_origin, self.chunk_dims, chunk)?;
+        self.chunk_levels[slot]
+    }
+
     fn near(&self, p: Point) -> impl Iterator<Item = &Triangle> {
-        self.near.get(&p.map(|c| c.div_euclid(UNIT))).into_iter().flatten().map(|&index| &self.triangles[index])
+        self.near.get(p.map(|c| c.div_euclid(UNIT))).iter().map(|&index| &self.triangles[index as usize])
     }
 
     /// The level the chunk holding the voxel is meshed at.
     fn level_of(&self, voxel: Point) -> usize {
-        let chunk = voxel.map(|c| c.div_euclid(16) as i32);
-        self.meshes.iter().find(|made| made.chunk == chunk).map_or(0, |made| made.level)
+        self.chunk_level(voxel.map(|c| c.div_euclid(16) as i32)).unwrap_or(0)
     }
 
     /// Whether the point, on no voxel's side, lies in the ground: in a block that cannot be entered,
@@ -323,14 +461,27 @@ impl<'a> Drawn<'a> {
         if level > 0 {
             let edge = 1 << level;
             let [x0, y0, z0] = [x, y, z].map(|c| c.div_euclid(edge) * edge);
+            let chunk = [x0 >> SHIFT, y0 >> SHIFT, z0 >> SHIFT];
+            if let Some(slot) = self.scene.slots.get(&chunk) {
+                let pairs = slot.as_chunks::<2>().0;
+                let [lx0, ly0, lz0] = [(x0 & 15) as usize, (y0 & 15) as usize, (z0 & 15) as usize];
+                let side = edge as usize;
+                return (ly0..ly0 + side).any(|ly| {
+                    (lz0..lz0 + side).any(|lz| {
+                        (lx0..lx0 + side).any(|lx| {
+                            Voxel::block_of(u16::from_le_bytes(pairs[(ly << (2 * SHIFT)) | (lz << SHIFT) | lx])) != AIR
+                        })
+                    })
+                });
+            }
             return (y0..y0 + edge)
                 .any(|y| (z0..z0 + edge).any(|z| (x0..x0 + edge).any(|x| self.scene.at(x, y, z).block() != AIR)));
         }
-        if self.scene.table.solid(self.scene.at(x, y, z).block()) {
+        if self.scene.table.solid(self.scene.block_at(x, y, z)) {
             return true;
         }
-        self.tops.get(&voxel).into_iter().flatten().any(|&index| {
-            let top = &self.triangles[index];
+        self.tops.get(voxel).iter().any(|&index| {
+            let top = &self.triangles[index as usize];
             let up = top.normal[1].signum();
             // Inside the triangle seen from above, and below its plane.
             let over = (0..3).all(|k| {
@@ -338,7 +489,7 @@ impl<'a> Drawn<'a> {
                 let turn = (b[0] - a[0]) * (p[2] - a[2]) - (b[2] - a[2]) * (p[0] - a[0]);
                 turn * -up >= 0
             });
-            over && dot(top.normal, less(p, top.at[0])) * up < 0
+            over && (dot(top.normal, p) - top.plane_d) * up < 0
         })
     }
 
@@ -350,13 +501,16 @@ impl<'a> Drawn<'a> {
     /// Whether every chunk that touches the point has its mesh in the picture, so that what would
     /// cover it is there.
     fn judged(&self, p: Point) -> bool {
+        if self.full_box {
+            return (0..3).all(|k| p[k] > self.judged_low[k] && p[k] + 1 < self.judged_high[k]);
+        }
         let spans: [_; 3] = std::array::from_fn(|k| {
             let edge = 16 * UNIT;
             (p[k] - 1).div_euclid(edge) as i32..=(p[k] + 1).div_euclid(edge) as i32
         });
-        spans[0].clone().all(|x| {
-            spans[1].clone().all(|y| spans[2].clone().all(|z| self.meshes.iter().any(|made| made.chunk == [x, y, z])))
-        })
+        spans[0]
+            .clone()
+            .all(|x| spans[1].clone().all(|y| spans[2].clone().all(|z| self.chunk_level([x, y, z]).is_some())))
     }
 
     /// The points of the drawn edges that show and that no other quad covers.
@@ -364,6 +518,14 @@ impl<'a> Drawn<'a> {
         let mut open = Vec::new();
         for edge in &self.edges {
             let [a, b] = edge.ends;
+            if self.full_box
+                && (0..3).any(|k| {
+                    (a[k] <= self.judged_low[k] && b[k] <= self.judged_low[k])
+                        || (a[k] + 1 >= self.judged_high[k] && b[k] + 1 >= self.judged_high[k])
+                })
+            {
+                continue;
+            }
             for sample in 0..SAMPLES {
                 let p: Point = std::array::from_fn(|k| a[k] + (b[k] - a[k]) / (2 * SAMPLES) * (2 * sample + 1));
                 if !self.judged(p) || self.near(p).any(|t| t.quad != edge.quad && t.holds(p)) {
@@ -379,25 +541,33 @@ impl<'a> Drawn<'a> {
 
     /// The vertices that show inside another quad's edge, which the rasteriser can snap off it.
     fn split_edges(&self) -> Vec<(Point, Quad, Quad)> {
-        let mut by_voxel: BTreeMap<Point, Vec<&Edge>> = BTreeMap::new();
-        for edge in &self.edges {
+        let mut entries = Vec::with_capacity(self.edges.len() * 2);
+        for (index, edge) in self.edges.iter().enumerate() {
+            let index = u32::try_from(index).expect("edge index");
             let [a, b] = edge.ends.map(|p| p.map(|c| c.div_euclid(UNIT)));
-            for x in a[0].min(b[0])..=a[0].max(b[0]) {
-                for y in a[1].min(b[1])..=a[1].max(b[1]) {
-                    for z in a[2].min(b[2])..=a[2].max(b[2]) {
-                        by_voxel.entry([x, y, z]).or_default().push(edge);
+            for y in a[1].min(b[1])..=a[1].max(b[1]) {
+                for z in a[2].min(b[2])..=a[2].max(b[2]) {
+                    for x in a[0].min(b[0])..=a[0].max(b[0]) {
+                        let cell = VoxelBuckets::cell_in(self.voxel_origin, self.voxel_dims, [x, y, z])
+                            .expect("edge voxel in box");
+                        entries.push((cell, index));
                     }
                 }
             }
         }
+        let by_voxel = VoxelBuckets::from_entries(self.voxel_origin, self.voxel_dims, &entries);
         let mut split = Vec::new();
         for edge in &self.edges {
             for p in edge.ends {
-                for long in by_voxel.get(&p.map(|c| c.div_euclid(UNIT))).into_iter().flatten() {
+                for &long_index in by_voxel.get(p.map(|c| c.div_euclid(UNIT))) {
+                    let long = &self.edges[long_index as usize];
+                    if long.quad == edge.quad {
+                        continue;
+                    }
                     let [a, b] = long.ends;
                     let (along, to) = (less(b, a), less(p, a));
                     let inside = cross(along, to) == [0; 3] && dot(to, along) > 0 && dot(to, along) < dot(along, along);
-                    if long.quad != edge.quad && inside && self.judged(p) && self.shows(p) {
+                    if inside && self.judged(p) && self.shows(p) {
                         split.push((p, self.quads[edge.quad].0, self.quads[long.quad].0));
                     }
                 }
@@ -409,10 +579,10 @@ impl<'a> Drawn<'a> {
     /// Quads of one facing over one area, of one mesh or of two.
     fn doubled(&self) -> Vec<(Quad, Quad)> {
         let mut doubled = Vec::new();
-        for near in self.near.values() {
+        for near in self.near.pair_buckets() {
             for (i, &a) in near.iter().enumerate() {
                 for &b in &near[i + 1..] {
-                    let (a, b) = (&self.triangles[a], &self.triangles[b]);
+                    let (a, b) = (&self.triangles[a as usize], &self.triangles[b as usize]);
                     if a.quad != b.quad && a.face == b.face && a.covers_some_of(b) {
                         doubled.push((self.quads[a.quad].0, self.quads[b.quad].0));
                     }
@@ -434,10 +604,15 @@ fn eight(low: [i32; 3]) -> impl Iterator<Item = [i32; 3]> {
     (0..8).map(move |n| std::array::from_fn(|k| low[k] + (n >> k & 1)))
 }
 
-fn made(scene: &mut Scene<'_>, chunks: impl Iterator<Item = [i32; 3]>, cap: u8, absent: Option<[i32; 3]>) -> Vec<Made> {
+fn made(
+    scene: &mut Scene<'_>,
+    chunks: impl Iterator<Item = [i32; 3]>,
+    cap: u8,
+    absent: Option<[i32; 3]>,
+) -> Vec<Made<'static>> {
     chunks
         .filter(|&chunk| absent != Some(chunk))
-        .map(|chunk| Made { chunk, level: 0, quads: scene.mesh(chunk, cap, 0, absent) })
+        .map(|chunk| Made { chunk, level: 0, quads: Cow::Owned(scene.mesh(chunk, cap, 0, absent)) })
         .collect()
 }
 
@@ -453,16 +628,31 @@ struct Count {
 fn sloped_ground_leaves_no_edge_open() {
     // The ground crosses the floor at y 16, and the eight chunks meet at (16, 16, 16).
     let mut scene = Scene::new(broken(16));
+    let chunks: [[i32; 3]; 8] = std::array::from_fn(|n| std::array::from_fn(|k| (n >> k & 1) as i32));
     let flat: usize = made(&mut scene, eight([0; 3]), 0, None).iter().map(|made| side_faces(&made.quads)).sum();
     for run in RUNS {
         let mut count = Count::default();
+        let full: [Vec<Quad>; 8] = std::array::from_fn(|i| scene.mesh(chunks[i], run, 0, None));
         // Every neighbour of the first chunk absent in turn, the chunk itself standing for none.
         for n in 0..NEIGHBOURS {
             let offset = neighbour_offset(n);
             let absent = (offset != [0; 3]).then_some(offset);
-            let meshes = made(&mut scene, eight([0; 3]), run, absent);
+            let meshes: Vec<Made<'_>> = chunks
+                .iter()
+                .enumerate()
+                .filter(|&(_, &chunk)| absent != Some(chunk))
+                .map(|(i, &chunk)| {
+                    // A chunk's mesh job only reads its 3x3x3 neighbourhood, so an absent chunk outside it cannot change the mesh.
+                    let quads = if absent.is_some_and(|abs| (0..3).all(|k| (chunk[k] - abs[k]).abs() <= 1)) {
+                        Cow::Owned(scene.mesh(chunk, run, 0, absent))
+                    } else {
+                        Cow::Borrowed(full[i].as_slice())
+                    };
+                    Made { chunk, level: 0, quads }
+                })
+                .collect();
             if absent.is_none() {
-                for quad in meshes.iter().flat_map(|made| &made.quads).filter(|quad| quad.is_sloped()) {
+                for quad in meshes.iter().flat_map(|made| made.quads.iter()).filter(|quad| quad.is_sloped()) {
                     let top = quad.face() == 3;
                     count.tops += usize::from(top);
                     count.floor_tops += usize::from(top && quad.origin()[1] == 0);
@@ -546,7 +736,7 @@ fn a_riser_is_hidden_by_what_is_opaque_alone() {
             assert!(matches!(&up[..], [v] if v.at[0] == 8 * 16 && v.rise == 64), "{name}: {} corners up", up.len());
         }
         // And nothing else is open where the riser is not drawn or is.
-        let meshes = [Made { chunk: [0; 3], level: 0, quads }];
+        let meshes = [Made { chunk: [0; 3], level: 0, quads: Cow::Owned(quads) }];
         assert_closed(&Drawn::new(&scene, &meshes), name);
     }
 }
@@ -639,14 +829,19 @@ fn meshes_of_two_ages_leave_no_hole() {
     // The same blocks, marked over since: nothing is added or taken, so flat ground would show no
     // hole whichever meshes were old.
     let mut ages = [Scene::new(marked(1)), Scene::new(marked(2))];
+    let chunks: [[i32; 3]; 8] = std::array::from_fn(|n| std::array::from_fn(|k| (n >> k & 1) as i32));
     let [mut crossing, mut ends] = [0; 2];
     for run in [5, MAX_RUN] {
+        let by_age: [[Vec<Quad>; 8]; 2] =
+            std::array::from_fn(|age| std::array::from_fn(|i| ages[age].mesh(chunks[i], run, 0, None)));
         for (split, newer) in NEWER.into_iter().enumerate() {
             for flip in 0..2 {
-                let meshes: Vec<Made> = eight([0; 3])
-                    .map(|chunk| {
+                let meshes: Vec<Made<'_>> = chunks
+                    .iter()
+                    .enumerate()
+                    .map(|(i, &chunk)| {
                         let age = usize::from(newer(chunk) != flip);
-                        Made { chunk, level: 0, quads: ages[age].mesh(chunk, run, 0, None) }
+                        Made { chunk, level: 0, quads: Cow::Borrowed(by_age[age][i].as_slice()) }
                     })
                     .collect();
                 // The newer mesh's blocks are the older's, so either scene says what is solid.
@@ -697,20 +892,31 @@ fn seams(drawn: &Drawn<'_>) -> (usize, usize) {
 #[test]
 fn a_slope_meets_a_chunk_of_any_level() {
     let mut scene = Scene::new(broken(16));
+    let chunks: [[i32; 3]; 8] = std::array::from_fn(|n| std::array::from_fn(|k| (n >> k & 1) as i32));
     // One chunk of the eight coarse, in each place, then a half of them and every other one: each
     // puts a fine chunk beside, above, below and across a corner from a coarse one.
     let ones = (0..8).map(|one| (0..8).map(|n| n == one).collect::<Vec<_>>());
     let halves = (0..3).flat_map(|k| (0..2).map(move |side| (0..8).map(|n| n >> k & 1 == side).collect()));
     let chequered = (0..2).map(|side| (0..8u32).map(|n| n.count_ones() % 2 == side).collect());
     let coarse: Vec<Vec<bool>> = ones.chain(halves).chain(chequered).collect();
+    // Coarse meshes ignore `run` (`cap` is 0 for `level > 0`), so compute each level once.
+    let coarse_meshes: Vec<[Vec<Quad>; 8]> =
+        (1..=COARSE_LEVELS).map(|level| std::array::from_fn(|i| scene.mesh(chunks[i], 0, level, None))).collect();
     for run in [5, MAX_RUN] {
+        let fine_meshes: [Vec<Quad>; 8] = std::array::from_fn(|i| scene.mesh(chunks[i], run, 0, None));
         for level in 1..=COARSE_LEVELS {
             for coarse in &coarse {
-                let meshes: Vec<Made> = eight([0; 3])
+                let meshes: Vec<Made<'_>> = chunks
+                    .iter()
+                    .enumerate()
                     .zip(coarse)
-                    .map(|(chunk, &coarse)| {
-                        let level = if coarse { level } else { 0 };
-                        Made { chunk, level, quads: scene.mesh(chunk, run, level, None) }
+                    .map(|((i, &chunk), &is_coarse)| {
+                        let (level, quads) = if is_coarse {
+                            (level, Cow::Borrowed(coarse_meshes[level - 1][i].as_slice()))
+                        } else {
+                            (0, Cow::Borrowed(fine_meshes[i].as_slice()))
+                        };
+                        Made { chunk, level, quads }
                     })
                     .collect();
                 let drawn = Drawn::new(&scene, &meshes);
@@ -728,21 +934,33 @@ fn an_edited_slope_meets_a_chunk_of_any_level() {
     // As `meshes_of_two_ages_leave_no_hole`, with one of the eight coarse: the fine ones beside it are of
     // either age, as an edit's meshes arrive one by one while the level changes.
     let mut ages = [Scene::new(marked(1)), Scene::new(marked(2))];
+    let chunks: [[i32; 3]; 8] = std::array::from_fn(|n| std::array::from_fn(|k| (n >> k & 1) as i32));
+    let fine: [[Vec<Quad>; 8]; 2] =
+        std::array::from_fn(|age| std::array::from_fn(|i| ages[age].mesh(chunks[i], 5, 0, None)));
+    let coarse_at: [Vec<[Vec<Quad>; 8]>; 2] = std::array::from_fn(|age| {
+        (1..=COARSE_LEVELS).map(|level| std::array::from_fn(|i| ages[age].mesh(chunks[i], 5, level, None))).collect()
+    });
     let mut differ = 0;
     for level in 1..=COARSE_LEVELS {
         for coarse in 0..8 {
             for (split, newer) in NEWER.into_iter().enumerate() {
-                let meshes: Vec<Made> = eight([0; 3])
+                let meshes: Vec<Made<'_>> = chunks
+                    .iter()
                     .enumerate()
-                    .map(|(n, chunk)| {
-                        let level = if n == coarse { level } else { 0 };
+                    .map(|(n, &chunk)| {
                         let age = usize::from(newer(chunk) != 0);
-                        Made { chunk, level, quads: ages[age].mesh(chunk, 5, level, None) }
+                        let (level, quads) = if n == coarse {
+                            (level, Cow::Borrowed(coarse_at[age][level - 1][n].as_slice()))
+                        } else {
+                            (0, Cow::Borrowed(fine[age][n].as_slice()))
+                        };
+                        Made { chunk, level, quads }
                     })
                     .collect();
                 differ += meshes
                     .iter()
-                    .filter(|made| made.level == 0 && made.quads != ages[0].mesh(made.chunk, 5, 0, None))
+                    .enumerate()
+                    .filter(|(n, made)| made.level == 0 && made.quads.as_ref() != fine[0][*n].as_slice())
                     .count();
                 // The marks alone differ, so either scene says what is solid.
                 assert_closed(&Drawn::new(&ages[0], &meshes), &format!("level {level} coarse {coarse} split {split}"));
@@ -768,7 +986,7 @@ fn an_empty_chunk_draws_the_slope_on_its_floor() {
     assert!(!quads.is_empty() && quads.iter().all(|quad| quad.is_sloped() && quad.origin()[1] == 0), "{quads:?}");
     // A triangle with all three rises at 0 would share its plane with the flat top below.
     let mut collapsed = 0;
-    for &quad in quads {
+    for &quad in quads.iter() {
         for ids in [[0, 1, 2], [1, 2, 3]] {
             let at = ids.map(|id| vertex(quad, id, false));
             if at.iter().all(|v| v.rise == 0) {
