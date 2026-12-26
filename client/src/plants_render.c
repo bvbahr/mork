@@ -12,8 +12,9 @@
 
 /* Open-ground lighting for trees and rocks: full sky light modulated by the frame's sky uniforms,
    plus every carried light and beam reaching the fragment, shaded by content's sun and hemisphere
-   shares and faded into the world's fog. Damage darkens albedo linearly and aim highlight tints
-   toward warm light; undamaged unhighlighted plants draw with their exact vertex albedo. */
+   shares and faded into the world's fog. Aim highlight tints toward warm light first and damage
+   darkens the result linearly so a wound reads as clearly while aimed at as when looked away;
+   undamaged unhighlighted plants draw with their exact vertex albedo. */
 #define PLANT_LIGHTING                                                                                                 \
     "uniform vec4 sun;\n"                                                                                              \
     "uniform vec4 fog;\n"                                                                                              \
@@ -37,8 +38,8 @@
     "  return max(c[in_it.x + 4 * in_it.y + 2 * in_it.z], mix(low, high, f.y));\n"                                     \
     "}\n"                                                                                                              \
     "vec3 plant_albedo(vec3 albedo, float darken, float highlight) {\n"                                                \
-    "  vec3 darkened = albedo * darken;\n"                                                                             \
-    "  return clamp(mix(darkened, vec3(1.0, 0.96, 0.78), clamp(highlight, 0.0, 1.0) * 0.35), 0.0, 1.0);\n"             \
+    "  vec3 aimed = mix(albedo, vec3(1.0, 0.96, 0.78), clamp(highlight, 0.0, 1.0) * 0.35);\n"                          \
+    "  return clamp(aimed * darken, 0.0, 1.0);\n"                                                                      \
     "}\n"                                                                                                              \
     "vec3 plant_lit(vec3 albedo, vec3 n, vec3 seen) {\n"                                                               \
     "  float sky_light_level = curve.z;\n"                                                                             \

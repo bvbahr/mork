@@ -121,10 +121,10 @@ bool plants_mesh_table_embedded(PlantMeshTable *out, PlantVertex **vertices_out)
 /* Frees vertices allocated by `plants_mesh_table_unpack` / `plants_mesh_table_embedded` and zeroes `table`. */
 void plants_mesh_table_free(PlantMeshTable *table, PlantVertex **vertices);
 
-/* Linear darkening multiplier for damage stages 0..=3 (0 undamaged -> 1.0, 3 nearly felled -> 0.45). */
+/* Linear darkening multiplier for damage stages 0..=3 (0 undamaged -> 1.0, 3 nearly felled -> 0.00003). */
 float plants_darken_factor(uint8_t damage_stage);
 
-/* Applies the exact linear damage-darken and aim-highlight tint used by the plant fragment shader. */
+/* Applies the exact aim-highlight then linear damage-darken tint used by the plant fragment shader. */
 void plants_shade_albedo(const float albedo[static 3], float darken, float highlight, float out[static 3]);
 
 /* Invalidates a single cached column if present without disturbing neighbours or their LOD hysteresis. */

@@ -315,19 +315,42 @@ static void check_damage_darken_and_aim_highlight(const PlantMeshTable *table)
           "aim highlight flag reaches GPU instance style");
 
     const float bark[3] = { 0.40f, 0.25f, 0.15f };
-    float s0[3], s1[3], s2[3], s3[3], s0_hi[3], s2_hi[3];
-    plants_shade_albedo(bark, plants_darken_factor(0), 0.0f, s0);
-    plants_shade_albedo(bark, plants_darken_factor(1), 0.0f, s1);
-    plants_shade_albedo(bark, plants_darken_factor(2), 0.0f, s2);
-    plants_shade_albedo(bark, plants_darken_factor(3), 0.0f, s3);
-    plants_shade_albedo(bark, plants_darken_factor(0), 1.0f, s0_hi);
-    plants_shade_albedo(bark, plants_darken_factor(2), 1.0f, s2_hi);
+    float un[4][3], hi[4][3];
+    for (uint8_t stage = 0; stage < 4u; stage++) {
+        plants_shade_albedo(bark, plants_darken_factor(stage), 0.0f, un[stage]);
+        plants_shade_albedo(bark, plants_darken_factor(stage), 1.0f, hi[stage]);
+    }
     for (int c = 0; c < 3; c++) {
-        check(fabsf(s0[c] - bark[c]) < 1e-6f, "stage 0 unhighlighted preserves albedo[%d]", c);
-        check(s0[c] > s1[c] && s1[c] > s2[c] && s2[c] > s3[c],
+        check(fabsf(un[0][c] - bark[c]) < 1e-6f, "stage 0 unhighlighted preserves albedo[%d]", c);
+        check(un[0][c] > un[1][c] && un[1][c] > un[2][c] && un[2][c] > un[3][c],
               "damage stages strictly darken channel %d", c);
-        check(s0_hi[c] > s0[c] && s2_hi[c] > s2[c],
+        check(hi[0][c] > hi[1][c] && hi[1][c] > hi[2][c] && hi[2][c] > hi[3][c],
+              "aimed damage stages strictly darken channel %d", c);
+        check(hi[0][c] > un[0][c] && hi[2][c] > un[2][c] && hi[3][c] > un[3][c],
               "aim highlight strictly brightens channel %d", c);
+        for (uint8_t stage = 1; stage < 4u; stage++) {
+            float scaled = hi[0][c] * plants_darken_factor(stage);
+            check(fabsf(hi[stage][c] - scaled) < 1e-6f,
+                  "darkening follows aim highlight at stage %u channel %d", stage, c);
+        }
+    }
+    /* Darkest shaded daylight bark (~39/255 unaimed, ~95/255 aimed) must drop >= 12/255 per stage
+       under the shader's gamma-2.2 display curve, both aimed and unaimed. */
+    const float dark_r = powf(39.0f / 255.0f, 2.2f);
+    const float dark_bark[3] = { dark_r, dark_r * 0.7f, dark_r * 0.5f };
+    for (int aimed = 0; aimed < 2; aimed++) {
+        float prev_px = 0.0f;
+        for (uint8_t stage = 0; stage < 4u; stage++) {
+            float out[3];
+            plants_shade_albedo(dark_bark, plants_darken_factor(stage), (float)aimed, out);
+            float px = powf(out[0], 1.0f / 2.2f) * 255.0f;
+            if (stage > 0u) {
+                check(prev_px - px >= 12.0f,
+                      "darkest bark aimed=%d stage %u->%u drops >= 12/255 (got %.2f)", aimed, stage - 1u, stage,
+                      (double)(prev_px - px));
+            }
+            prev_px = px;
+        }
     }
 
     plants_scene_shutdown(&scene);

@@ -110,7 +110,9 @@ void plants_mesh_table_free(PlantMeshTable *table, PlantVertex **vertices)
 
 float plants_darken_factor(uint8_t damage_stage)
 {
-    static const float FACTORS[4] = { 1.0f, 0.80f, 0.62f, 0.45f };
+    /* Spaced evenly in gamma 2.2 (~1.0, 0.65, 0.33, 0.01) so even the darkest shaded pine bark
+       drops at least 12 of 255 per stage in daylight, aimed or not. */
+    static const float FACTORS[4] = { 1.0f, 0.39f, 0.085f, 0.00003f };
     return FACTORS[damage_stage < 4u ? damage_stage : 3u];
 }
 
@@ -120,9 +122,9 @@ void plants_shade_albedo(const float albedo[static 3], float darken, float highl
     float t = highlight < 0.0f ? 0.0f : (highlight > 1.0f ? 1.0f : highlight);
     float blend = t * 0.35f;
     for (int c = 0; c < 3; c++) {
-        float darkened = albedo[c] * darken;
-        float mixed = darkened + (HIGHLIGHT_COLOUR[c] - darkened) * blend;
-        out[c] = mixed < 0.0f ? 0.0f : (mixed > 1.0f ? 1.0f : mixed);
+        float aimed = albedo[c] + (HIGHLIGHT_COLOUR[c] - albedo[c]) * blend;
+        float darkened = aimed * darken;
+        out[c] = darkened < 0.0f ? 0.0f : (darkened > 1.0f ? 1.0f : darkened);
     }
 }
 
