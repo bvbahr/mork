@@ -1770,48 +1770,70 @@ pub unsafe extern "C" fn mork_core_near_crowd_beamed(
     }
 }
 
-/// Stores in `masks[i]`, for each of the `count` figures `standing`, each a box from its feet, `low[1]`, in metres
-/// from `camera`, a bit for each light slot whose beam's walk, through the box it is drawn with, to every point of
-/// the figure at or over `above[i]`, in the same metres, is clear, so that a picture need not walk that beam
-/// there. `above[i]` is the lowest height the core proves from, the highest of those its bits hold from; where
-/// `masks[i]` is 0, nothing is proved, as for a `camera` thousands of voxels from the beam's frame, and while no
-/// session's world is held.
-/// Bounded synchronous work, which allocates nothing. `MorkResult_BadArgument` for a `camera` or a bound that is
-/// not finite, or a null one of the four with `count > 0`.
+/// Packs the published per-bone flashlight shade records for the `rows` drawn actors into `words`,
+/// storing the words written in `out_used` and the count of submitted actors in a live beam that
+/// had no valid record (and will walk on the GPU) in `out_walked`. Both are 0 when no session's
+/// world or actors' table is held, when `rows` is 0, or when no beam is live.
+///
+/// The layout is `2 * rows` header words (`[shaded_mask, first_word | (words_per_record << 24)]`
+/// per row, zeroed for unsubmitted rows) followed by compacted per-beam bone bit-records for
+/// submitted rows only. Bounded synchronous work, which allocates nothing.
+///
+/// `MorkResult_BadArgument` for a null `out_used` or `out_walked`, an invalid `camera`, non-finite
+/// `boxes`, a null `boxes`, `submitted` or `words` with `rows > 0`, or `rows` past the actors'
+/// table's drawn rows; `MorkResult_NoRoom` when `capacity` cannot hold the packed words. Every
+/// error leaves `out_used` and `out_walked` untouched.
 ///
 /// # Safety
-/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `standing` null or valid for
-/// `count` reads; `masks` and `above` null or valid for `count` writes.
-#[must_use = "an error means `masks` and `above` were not written"]
+/// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `boxes` and
+/// `submitted` null or valid for `rows` reads; `words` null or valid for `capacity` writes;
+/// `out_used` and `out_walked` null or valid for writes.
+#[must_use = "an error means `words`, `out_used` and `out_walked` were not written"]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn mork_core_beams_clear(
+pub unsafe extern "C" fn mork_core_actor_shades(
     core: *mut MorkCore,
     camera: *const MorkPosition,
-    standing: *const MorkBounds,
-    count: u32,
-    masks: *mut u32,
-    above: *mut f32,
+    boxes: *const MorkBounds,
+    submitted: *const u32,
+    rows: u32,
+    words: *mut u32,
+    capacity: u32,
+    out_used: *mut u32,
+    out_walked: *mut u32,
 ) -> MorkResult {
-    // SAFETY: the caller guarantees the handle, `camera` null or valid, and `standing`, `masks` and `above` null
-    // or valid for `count`.
+    panic_hook::install();
+    if out_used.is_null() || out_walked.is_null() {
+        return MorkResult::BadArgument;
+    }
+    // SAFETY: the caller guarantees the handle, pointers null or valid for their counts, and
+    // `out_used`/`out_walked` valid for writes.
     unsafe {
         enter(core, |api| {
             let Some(camera) = camera.as_ref().filter(|camera| camera.is_valid()) else {
                 return MorkResult::BadArgument;
             };
-            if count == 0 {
+            if rows == 0 {
+                out_used.write(0);
+                out_walked.write(0);
                 return MorkResult::Ok;
             }
-            if standing.is_null() || masks.is_null() || above.is_null() {
+            if boxes.is_null() || submitted.is_null() || words.is_null() {
                 return MorkResult::BadArgument;
             }
-            let standing = std::slice::from_raw_parts(standing, count as usize);
-            if !standing.iter().all(|b| b.low.iter().chain(&b.high).all(|at| at.is_finite())) {
+            let boxes = std::slice::from_raw_parts(boxes, rows as usize);
+            if !boxes.iter().all(|b| b.low.iter().chain(&b.high).all(|at| at.is_finite())) {
                 return MorkResult::BadArgument;
             }
-            let masks = std::slice::from_raw_parts_mut(masks, count as usize);
-            api.beams_clear(camera, standing, masks, std::slice::from_raw_parts_mut(above, count as usize));
-            MorkResult::Ok
+            let submitted = std::slice::from_raw_parts(submitted, rows as usize);
+            let words = std::slice::from_raw_parts_mut(words, capacity as usize);
+            match api.actor_shades(camera, boxes, submitted, words) {
+                Ok((used, walked)) => {
+                    out_used.write(used);
+                    out_walked.write(walked);
+                    MorkResult::Ok
+                }
+                Err(error) => error,
+            }
         })
     }
 }

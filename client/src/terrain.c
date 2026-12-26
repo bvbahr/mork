@@ -76,9 +76,9 @@ static_assert(MORK_CHUNK_EDGE_VOXELS % 2 == 0, "the ladders' cut tells a voxel b
    draws: drawn in one pipeline with the ladders, all terrain cost 11 to 16 % more at p99 on the
    reference machine with no ladder in sight. CRACKS draws the cracks of damaged blocks: for the pages
    of chunks that have any, in place of the plain source and not over it, so that each face is drawn
-   once and the terrain without cracks pays nothing for them, and for ladders always, a chunk's
-   without cracks reading the empty grid, rather than a fourth pipeline to save a read on few
-   pixels. Each source follows its version line (`versioned`). */
+   once and plain terrain without cracks pays nothing for them; ladders always define CRACKS (reading
+   the empty grid when uncracked), rather than adding a fourth pipeline to save a read on few pixels.
+   Each source follows its version line (`versioned`). */
 static const char *const TERRAIN_VS =
     "const uint PAGE_QUADS = " GLSL_VALUE(MORK_PAGE_QUADS) "u;\n"
     "const uint RUN_QUADS = " GLSL_VALUE(MORK_RUN_QUADS) "u;\n"

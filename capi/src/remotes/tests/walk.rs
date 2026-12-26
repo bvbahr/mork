@@ -934,3 +934,60 @@ fn a_block_put_behind_a_walker_does_not_draw_it_back() {
         assert!(least >= at - 1e-3, "ahead body drawn back {} m", at - least);
     });
 }
+
+/// A walker told in turn, drawn off its line, when a new pillar fills the carry's way: `go_back` judges the
+/// eased path with `turn_left_percent`, so a tight share (5 %) curves into the pillar and is held before it while
+/// a gentle share (80 %) stays clear and walks straight past. Either half of the easing falling back to 5 % fails
+/// the 80 % case.
+#[test]
+fn a_block_filling_a_turn_walker_s_way_uses_the_content_s_easing_share() {
+    with_zombie(|rigs, table, kind, habitus| {
+        let open = ground(Route::Steady);
+        let pillar = SolidBox { x: [10.5, 11.0], y: [0.0, 10.0], z: [3.0, 3.5] };
+        let contact = 10.5 - habitus.radius;
+        let dt = 1.0 / 60.0;
+        for (percent, held_at_pillar) in [(5_u32, true), (80, false)] {
+            let easing = MorkRemoteEasing { turn_left_percent: percent, ..SHIPPED_EASING };
+            let mut remotes = eased_with(easing, HZ);
+            remotes.follow(rigs, table, &[told_walker(7, kind, [10.0, 0.001, 4.0], [0.0; 3])], 1, OWN, Some(&open));
+            remotes.follow(
+                rigs,
+                table,
+                &[told_walker(7, kind, [10.0, 0.001, 3.0], [2.8, 0.0, 2.0])],
+                16,
+                OWN,
+                Some(&open),
+            );
+            assert!(entry(&remotes, 7).in_turn, "told a floor interval after its last word");
+            remotes.advance(table, dt, false, Some(&open));
+            table.pump(rigs, dt, CAMERA, None).expect("pumps");
+            remotes.placed_at(1);
+            let mut at_quarter_second = 0.0_f32;
+            for frame in 1..=29 {
+                remotes.advance(table, dt, false, Some(&pillar));
+                table.pump(rigs, dt, CAMERA, None).expect("pumps");
+                let pos = table.position_of(entry(&remotes, 7).handle).expect("drawn");
+                assert!(
+                    !Collider::of(habitus, pos.chunk, &pillar).overlaps(pos.offset),
+                    "turn_left_percent {percent}, frame {frame}: drawn inside pillar at {:?}",
+                    origin().to(&pos),
+                );
+                if frame == 14 {
+                    at_quarter_second = origin().to(&pos)[0];
+                }
+            }
+            remotes.follow(rigs, table, &[], 17, OWN, Some(&open));
+            if held_at_pillar {
+                assert!(
+                    at_quarter_second <= contact + SKIN,
+                    "turn_left_percent {percent}: expected held before pillar ({contact}), reached {at_quarter_second}",
+                );
+            } else {
+                assert!(
+                    at_quarter_second > 10.6,
+                    "turn_left_percent {percent}: expected clear past pillar, held at {at_quarter_second}",
+                );
+            }
+        }
+    });
+}

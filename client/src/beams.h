@@ -17,8 +17,10 @@
 /* The GPU buffers the mirror holds: the storage buffer and its staging buffer. */
 constexpr int BEAMS_GPU_BUFFERS = 2;
 
-/* The storage buffer's binding in the terrain's fragment stage, past the carried lights'. */
+/* The storage buffer's binding in the terrain's and actors' fragment stage, past the carried lights'. */
 #define BEAMS_BINDING 4
+/* The actors' packed per-bone flashlight shade records binding in the actors' fragment stage. */
+#define SHADES_BINDING 5
 
 /* The frame's beams as the fragment stage takes them: one uniform block, laid out as BEAMS_GLSL_DECLS
    declares it. Each beam is counted in the frame of its eye's chunk, as the sim's is, so that the
@@ -50,16 +52,37 @@ typedef struct BeamUniforms {
     [4] = { .type = SG_UNIFORMTYPE_INT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "beam_origin" },               \
     [5] = { .type = SG_UNIFORMTYPE_FLOAT4, .array_count = MORK_LIGHT_SLOTS, .glsl_name = "beam_colour" }
 
-/* For a stage whose fragments were proved, a slot a bit, to be reached clear (mork_core_beams_clear): the walk
-   is skipped for the slots set in `beam_proven`, which the stage's main sets. Joined between BEAMS_GLSL_CLEAR
-   and BEAMS_GLSL_LIGHT, whose calls of the walk it takes over, so that a stage without it has the walk's source
-   unchanged. */
-#define BEAMS_GLSL_PROVEN                                                                                              \
-    "uint beam_proven = 0u;\n"                                                                                         \
-    "bool beam_clear_unless_proven(int i, vec3 point) {\n"                                                             \
-    "  return ((beam_proven >> uint(beam_frame[i].w)) & 1u) != 0u || beam_clear(i, point);\n"                          \
+/* For the actor fragment stage, whose bones' flashlight visibility is computed per bone
+   (mork_core_actor_shades): each drawn row has two header words (`shaded_mask`, and
+   `first_word | (words_per_record << 24)`) followed by compacted per-beam bone bit-records in
+   ascending slot order. A slot with its bit set in `beam_shaded` reads the bone's bit from the
+   packed record; one without it falls back to the exact voxel walk `beam_clear`. Joined between
+   BEAMS_GLSL_CLEAR and BEAMS_GLSL_LIGHT, whose calls of the walk it takes over, so that a stage
+   without it has the walk's source unchanged. */
+#define BEAMS_GLSL_SHADE                                                                                               \
+    "layout(std430, binding = " BEAMS_VALUE(SHADES_BINDING) ") readonly buffer ActorShades { uint actor_shades[]; };\n" \
+    "uint beam_shaded = 0u;\n"                                                                                         \
+    "uint beam_shade_first = 0u;\n"                                                                                    \
+    "uint beam_shade_wpr = 0u;\n"                                                                                      \
+    "uint beam_shade_bone = 0u;\n"                                                                                     \
+    "void beam_shade_begin(uint row, uint bone) {\n"                                                                   \
+    "  uint i = row * 2u;\n"                                                                                           \
+    "  beam_shaded = actor_shades[i];\n"                                                                               \
+    "  uint meta = actor_shades[i + 1u];\n"                                                                            \
+    "  beam_shade_first = meta & 0x00ffffffu;\n"                                                                       \
+    "  beam_shade_wpr = meta >> 24u;\n"                                                                                \
+    "  beam_shade_bone = bone;\n"                                                                                      \
     "}\n"                                                                                                              \
-    "#define beam_clear beam_clear_unless_proven\n"
+    "bool beam_clear_or_shaded(int i, vec3 point) {\n"                                                                 \
+    "  uint slot = uint(beam_frame[i].w);\n"                                                                           \
+    "  if (((beam_shaded >> slot) & 1u) != 0u) {\n"                                                                    \
+    "    uint rank = uint(bitCount(beam_shaded & ((1u << slot) - 1u)));\n"                                             \
+    "    uint at = beam_shade_first + rank * beam_shade_wpr + (beam_shade_bone >> 5u);\n"                              \
+    "    return ((actor_shades[at] >> (beam_shade_bone & 31u)) & 1u) != 0u;\n"                                         \
+    "  }\n"                                                                                                            \
+    "  return beam_clear(i, point);\n"                                                                                 \
+    "}\n"                                                                                                              \
+    "#define beam_clear beam_clear_or_shaded\n"
 
 /* The boxes' storage and the frame's beams, and how a fragment walks them; after CARRIED_GLSL, whose
    `carried_tint` it uses. `beam_clear` is the sim's walk (`OpacityBox::walk`): from the eye's voxel,
@@ -195,9 +218,10 @@ typedef struct BeamUniforms {
     "  return true;\n"                                                                                                 \
     "}\n"
 /* How far outside the cone's angle a beam's light fades out, in cosines of the angle between the look and
-   the direction to the point: the sim's cone is hard-edged, so the picture's soft edge only adds light
-   where the sim has none, and the picture is never darker for it. */
-#define BEAM_EDGE_COSINE "0.06"
+   the direction to the point, shared with the core's widened actor-shade test (MORK_BEAM_EDGE_PER_MILLE):
+   the sim's cone is hard-edged, so the picture's soft edge only adds light where the sim has none, and the
+   picture is never darker for it. */
+#define BEAM_EDGE_COSINE "(" BEAMS_VALUE(MORK_BEAM_EDGE_PER_MILLE) ".0 / 1000.0)"
 
 /* The beams' brightest level at `p`, in voxels from the camera's chunk's corner, nudged a 256th of a
    voxel out of the face it lies on along `normal`, so that the walk ends in the voxel in front, and for
@@ -258,10 +282,10 @@ bool beams_init(BeamLights *lights);
    that hold a beam. False, after saying why on stderr, when the core gives an error. */
 bool beams_upload(BeamLights *lights, MorkCore *core, uint64_t changed);
 
-/* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, with BEAMS_GLSL_PROVEN
-   where `proven`, then `after`, written into `out`, `capacity` bytes long. Null, after saying why on stderr,
+/* The source of the part of a fragment stage after CARRIED_GLSL that walks the beams, with BEAMS_GLSL_SHADE
+   where `shaded`, then `after`, written into `out`, `capacity` bytes long. Null, after saying why on stderr,
    when the source does not fit. */
-const char *beams_shader(char *out, size_t capacity, bool proven, const char *after);
+const char *beams_shader(char *out, size_t capacity, bool shaded, const char *after);
 
 /* The beams whose box `camera` may see in a picture `aspect` times as wide as it is tall. */
 BeamUniforms beams_seen(const BeamLights *lights, const Camera *camera, float aspect);

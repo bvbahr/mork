@@ -347,6 +347,8 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
             }
         } else if (strcmp(argv[i], "--settle") == 0) {
             options->settle = true;
+        } else if (strcmp(argv[i], "--shade-async") == 0) {
+            options->shade_async = true;
         } else if (options->address == nullptr && argv[i][0] != '-') {
             options->address = argv[i];
         } else {
@@ -359,7 +361,7 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
                         "[--loss-permille N] [--seed N] [--shot PATH] [--viewpoint-shots DIR] [--ui-clicks VERB|key:KEY|stand[@FRAMES],...] [--ui-shots DIR] [--ui-hold FRAMES] "
                         "[--break-every TICKS] [--place-every TICKS] [--crash-test (headless)] [--refuse-store (windowed)] "
                         "[--pitch TURNS] [--hold KEY,...] [--pace SHARE] [--hand SLOT] [--eyes PATH (windowed)] "
-                        "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--actors N] [--cracks X,Y,Z,STAGE;... (windowed)] ADDRESS\n",
+                        "[--check-light (windowed)] [--check-darken terrain|actors] [--settle] [--shade-async (windowed)] [--actors N] [--cracks X,Y,Z,STAGE;... (windowed)] ADDRESS\n",
                 argv[0]);
         return false;
     }
@@ -383,6 +385,10 @@ bool options_parse(Options *options, int argc, char **argv, const char *default_
     }
     if (options->settle && options_for_play(options)) {
         fprintf(stderr, "--settle needs --shot or --ticks: a run for play has no scripted visit to settle\n");
+        return false;
+    }
+    if (options->shade_async && options->check_light) {
+        fprintf(stderr, "--shade-async cannot be given with --check-light: a light check shades in step\n");
         return false;
     }
     if (options->player_dir == nullptr) {
@@ -482,6 +488,9 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
     memset(host, 0, sizeof *host);
     *failure = (HostFailure){ .kind = MorkStartFailure_None, .result = MorkResult_Ok };
     char why[CORE_WHY_BYTES] = "";
+    bool takes_picture = options->check_light || options->viewpoint_shots_dir != nullptr
+                      || options->shot_path != nullptr || options->eyes_shot_path != nullptr;
+    bool shade_in_step = options->check_light || (takes_picture && !settings->view.measured && !options->shade_async);
     MorkConfig config = {
         .net_threads = settings->net_threads,
         .worker_threads = settings->worker_threads,
@@ -500,6 +509,7 @@ bool host_open(Host *host, const Options *options, const MorkSettings *settings,
         .check_pixels = options->check_light ? settings->view.render_width * settings->view.render_height : 0,
         .check_light_exponent = settings->view.light_exponent,
         .trust_key = options->trust_key,
+        .shade_in_step = shade_in_step ? 1 : 0,
     };
     MorkFootprint footprint = {};
     MorkResult sized = mork_core_footprint(&config, &footprint);

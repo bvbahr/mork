@@ -1463,7 +1463,8 @@ mod scenario {
     /// The data limit of 256 actors (D-CBCY4M2MH23FPM7A), on servers of their own as the roof's worlds are: the crowd
     /// standing at the full view among 248 mobs that hunt it, placed where the sim steps them as `r128.concentrated`'s
     /// are. `r256` runs the content's told wire, and its busiest connection is held to the steady downlink's limit;
-    /// `r256.without` runs it with no player or close hunter ranked or repeated, and its figure stands beside it;
+    /// `r256.without` drops the near players' rank and the close repeats (keeping hunters' rank), and its figure
+    /// stands beside it;
     /// `r256.spread` runs 248 mobs placed evenly cell by cell through player A's interest on its own server and is
     /// held to the same steady downlink limit. No tick figure is taken: the tick's budget is set for 128.
     fn data_limit(checks: &mut Checks) {
@@ -1539,7 +1540,8 @@ mod scenario {
     const APART_SETTLE_TICKS: u64 = 150;
 
     /// Runs `run` with the data limit's crowd gathered and empty handed, on a server of its own with room for the
-    /// limit's mobs; without `changed` the told wire ranks no player or close hunter.
+    /// limit's mobs; without `changed` the told wire drops the near players' rank and the close repeats (hunters
+    /// keep their rank).
     fn with_gathered_crowd(changed: bool, run: impl FnOnce(&mut Crowd<'_>)) {
         let server = world::start_world_server_over(R256_MOBS, STAGE_TICKS, |mut content| {
             if !changed {
@@ -2562,8 +2564,8 @@ mod scenario {
         assert_eq!((out.holding_one(), out.empty(), out.overfull(), out.outside), (2, 1, 0, 1));
     }
 
-    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest any mob
-    /// waited for a check, a maximum that no phase has a share of.
+    /// The figures of the run's server that only its whole life gives: what its cuts cost, and the longest a
+    /// standing mob waited for a due turn's reads in the reduced round, a maximum that no phase has a share of.
     fn lifetime(stats: &ServerStats) {
         cuts("run.checkpoint", stats);
         report("run.mobs.check_wait_longest", stats.mob_check_wait_longest_ticks, "ticks");
@@ -2814,7 +2816,8 @@ mod map_squares;
 /// still, so that its stream adds nothing the count does not. The window opens once that view is
 /// drawn again and the ground around every player held, and is read as the difference of the
 /// server's counters around it and judged by the budgets the measured run judges (trials.json):
-/// the sim thread's CPU on a tick and the steady send rate to the busiest player. The wall-time
+/// the sim thread's CPU on a tick, the steady send rate to the busiest player, and the busiest
+/// uplink raised to one input a tick. The wall-time
 /// counters, ticks missed and loads waited for, are what a loaded host breaks (D-XZPKTZAKR3B25SHE),
 /// so a rung that breaks on them alone is host-bound. The verdict is the run's to print, not the
 /// test's to fail: a rung that breaks is a figure, and the test fails only on what makes the
@@ -5872,13 +5875,15 @@ mod actors_pump {
     }
 }
 
-/// The herd unfolding pass alone (`Sim::step_herds`) on the base content's unmodified worldgen,
-/// over four cases: quiet (64 herds, 8 players, nobody near any), cold ground with spots far apart,
-/// blocked ground spending all voxel reads every tick, and every try refused before its first read
-/// with 1,024 edited chunks and 504 bodies in the world. Prints each case's thread-CPU p50, p99
-/// and worst beside its ticks, tries, reads and placements, asserting each case did the work it is
-/// for and made zero allocations; times are judged on the reference machine, not here. Run alone
-/// through `scripts/world.sh`: `--ignored --exact herd_unfold::bench`.
+/// The herd pass alone (`Sim::step_herds`) on the base content's unmodified worldgen, over six
+/// cases: quiet (64 herds, 8 players, nobody near any), looks with 504 live mobs and nobody
+/// folding, max folds in one tick (18 of 504 mobs folding with a full 64-line scan each), cold
+/// ground with spots far apart, blocked ground spending all voxel reads every tick, and every try
+/// refused before its first read with 1,024 edited chunks and 504 bodies in the world. Prints each
+/// case's thread-CPU p50, p99 and worst beside its ticks, looks, folds, tries, reads and
+/// placements, asserting each case did the work it is for and made zero allocations; times are
+/// judged on the reference machine, not here. Run alone through `scripts/world.sh`:
+/// `--ignored --exact herd_unfold::bench`.
 mod herd_unfold {
     use mork_core::content::{
         HerdSeed, HerdSeedPlace, HerdSeedPlacement, ServerConfig, ServerHerdsContent, SharedContent,
@@ -5899,9 +5904,11 @@ mod herd_unfold {
     const PLAYERS: usize = 8;
     const HERDS_PER_PLAYER: usize = 8;
     const HERDS: usize = PLAYERS * HERDS_PER_PLAYER;
+    const FOLD_MOBS: usize = 504;
     const PRE_READ_BODIES: usize = 504;
     const PRE_READ_EDITED_CHUNKS: usize = 1_024;
     const QUIET_BUDGET_MS: f64 = 0.1;
+    const FOLD_BUDGET_MS: f64 = 0.2;
     const ACTIVE_BUDGET_MS: f64 = 0.5;
 
     /// Eight chunk-centred offsets at Chebyshev distance 140 m from a chunk-aligned player: inside
@@ -5971,6 +5978,8 @@ mod herd_unfold {
         name: &str,
         budget_ms: f64,
         ticks: u32,
+        looked: u64,
+        folded: u64,
         tries: u64,
         reads: u64,
         placed: u64,
@@ -5983,7 +5992,7 @@ mod herd_unfold {
         let worst = *each.last().expect("timed ticks");
         println!(
             "herd-unfold bench [{}] {name} (budget p99 <= {budget_ms:.1} ms): \
-             ticks {ticks}, tries {tries}, reads {reads}, placed {placed}; \
+             ticks {ticks}, looked {looked}, folded {folded}, tries {tries}, reads {reads}, placed {placed}; \
              p50 {:.3} ms ({} us), p99 {:.3} ms ({} us), worst {:.3} ms ({} us); \
              refused player={} body={} changed={} no_ground={} in_block={} reads={} no_slot={}",
             thread_cpu::CLOCK,
@@ -6018,7 +6027,7 @@ mod herd_unfold {
         }
         let before = bench.stats().refused;
         let mut each = Vec::with_capacity(TIMED_TICKS as usize);
-        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
         for _ in 0..TIMED_TICKS {
             let alloc_before = thread_allocations();
             let started = thread_cpu::used();
@@ -6026,20 +6035,303 @@ mod herd_unfold {
             let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
             allocs += thread_allocations() - alloc_before;
             each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
             tries += u64::from(out.tries);
             reads += u64::from(out.reads);
             placed += u64::from(out.placed);
         }
         let after = bench.stats();
         let refused = refusals_since(after.refused, before);
-        report_case("quiet", QUIET_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+        report_case("quiet", QUIET_BUDGET_MS, TIMED_TICKS, looked, folded, tries, reads, placed, refused, &mut each);
 
         assert_eq!(allocs, 0, "quiet pass must allocate nothing");
+        assert_eq!(looked, 0, "quiet pass has no live mobs to look at");
+        assert_eq!(folded, 0, "quiet pass must fold nothing");
         assert_eq!(tries, 0, "quiet pass must try no spots");
         assert_eq!(reads, 0, "quiet pass must read no voxels");
         assert_eq!(placed, 0, "quiet pass must place no mobs");
         assert_eq!(after.waiting, 0, "quiet pass must have no waiting members");
         assert_eq!(after.unfolded, 0, "quiet pass must unfold nothing");
+    }
+
+    fn run_looks_no_fold(base: &std::path::Path, kind: u8) {
+        let coords: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 400, 2_000)).collect();
+        let seeds = fixed_seeds(kind, 8, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 55);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 400, 0);
+        }
+        // Park all 504 live herded mobs beside the last player so every look scans all 8 players
+        // before finding one near and none ever folds, while `publish_herds` scans all 504 across
+        // all 64 herds.
+        let last_player_x = i32::try_from(PLAYERS - 1).expect("fits") * 400;
+        for m in 0..FOLD_MOBS {
+            let offset_x = i32::try_from(m % 10).expect("fits");
+            bench.spawn_herded_mob(kind, m % HERDS, last_player_x + offset_x, 20);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let after = bench.stats();
+        let refused = refusals_since(after.refused, before);
+        report_case(
+            "looks_no_fold",
+            QUIET_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        assert_eq!(allocs, 0, "looks_no_fold pass must allocate nothing");
+        assert!(
+            looked >= u64::from(TIMED_TICKS / 30) * u64::try_from(FOLD_MOBS).expect("fits"),
+            "looks_no_fold must look at every live mob once a second: {looked}"
+        );
+        assert_eq!(folded, 0, "looks_no_fold must fold nothing");
+        assert_eq!(tries, 0, "looks_no_fold must try no unfolding spots");
+        assert_eq!(reads, 0, "looks_no_fold must read no voxels");
+        assert_eq!(placed, 0, "looks_no_fold must place no mobs");
+        assert_eq!(after.folds.total(), 0);
+        assert_eq!(after.live, u32::try_from(FOLD_MOBS).expect("fits"));
+        assert_eq!(after.far_from_herd, u32::try_from(FOLD_MOBS).expect("fits"));
+    }
+
+    fn run_fold_max(base: &std::path::Path, kind: u8) {
+        const MAX_PER_TICK: usize = 512_usize.div_ceil(30);
+        const PREP_LOOKS: u32 = 59; // fold_after_s (60) - 1
+
+        // Put herds 0..63 far from (0, 3000) and the last line (index 63) at (0, 3000) so every
+        // folding mob misses rule 1 (own herd in 0..63) and checks every line through index 63.
+        let mut coords: Vec<(i32, i32)> =
+            (0..(HERDS - 1)).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
+        coords.push((0, 3_000));
+        let seeds = fixed_seeds(kind, 8, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 66);
+
+        // Place players in slots 2..10 so phase 0 (slots 0, 30, 60, ..., 510) holds the full
+        // maximum of 512.div_ceil(30) = 18 live mobs.
+        let mut phase0_owners = Vec::with_capacity(MAX_PER_TICK);
+        for m in 0..2_usize {
+            let owner = m % (HERDS - 1);
+            let h = bench.spawn_herded_mob(kind, owner, 0, 3_000);
+            if h.id.is_multiple_of(30) {
+                phase0_owners.push(owner);
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        }
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        for m in 2..FOLD_MOBS {
+            let owner = m % (HERDS - 1);
+            let h = bench.spawn_herded_mob(kind, owner, 0, 3_000);
+            if h.id.is_multiple_of(30) {
+                phase0_owners.push(owner);
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
+        assert_eq!(phase0_owners.len(), MAX_PER_TICK, "phase 0 must hold all {MAX_PER_TICK} max slots");
+
+        let reset_phase0 = |bench: &mut HerdBench| {
+            bench.advance_past_holds();
+            bench.set_herd_folded(HERDS - 1, 8);
+            bench.reset_look_phase();
+            for &owner in &phase0_owners {
+                let h = bench.spawn_herded_mob(kind, owner, 0, 3_000);
+                assert!(h.id.is_multiple_of(30), "respawned mob must reclaim a phase-0 slot");
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        };
+
+        for _ in 0..WARMUP_TICKS {
+            let out = bench.step_herds();
+            assert_eq!(out.folded, u32::try_from(MAX_PER_TICK).expect("fits"));
+            reset_phase0(&mut bench);
+        }
+        let stats_before = bench.stats();
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            reset_phase0(&mut bench);
+        }
+        let stats_after = bench.stats();
+        let refused = refusals_since(stats_after.refused, stats_before.refused);
+        report_case("fold_max", FOLD_BUDGET_MS, TIMED_TICKS, looked, folded, tries, reads, placed, refused, &mut each);
+
+        let expected = u64::from(TIMED_TICKS) * u64::try_from(MAX_PER_TICK).expect("fits");
+        assert_eq!(allocs, 0, "fold_max pass must allocate nothing");
+        assert_eq!(looked, expected, "fold_max must look at all {MAX_PER_TICK} slots every tick");
+        assert_eq!(folded, expected, "fold_max must fold all {MAX_PER_TICK} mobs every tick");
+        assert_eq!(
+            stats_after.folds.near - stats_before.folds.near,
+            expected,
+            "every fold must scan all {HERDS} lines via rule 2"
+        );
+        assert_eq!(stats_after.folds.own - stats_before.folds.own, 0);
+        assert_eq!(stats_after.folds.new_line - stats_before.folds.new_line, 0);
+        assert_eq!(tries, 0, "fold_max must try no unfolding spots");
+        assert_eq!(reads, 0, "fold_max must read no voxels");
+        assert_eq!(placed, 0, "fold_max must place no mobs");
+    }
+
+    fn setup_fold_replace(base: &std::path::Path, kind: u8, max_per_tick: usize, prep_looks: u32) -> HerdBench {
+        let fixed_herds = HERDS - max_per_tick;
+        let mut coords = Vec::with_capacity(HERDS);
+        for i in 0..fixed_herds {
+            coords.push((i32::try_from(i).expect("fits") * 200, 2_000));
+        }
+        for k in 0..max_per_tick {
+            coords.push((i32::try_from(k).expect("fits") * 200, 2_000));
+        }
+        let seeds = fixed_seeds(kind, 8, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 77);
+        for k in 0..max_per_tick {
+            bench.reset_herd_empty(fixed_herds + k, i32::try_from(k).expect("fits") * 200, 2_000);
+        }
+        // Fill slots 0..512 with players in slots 2..10 so phase 0 (0, 30, ..., 510) holds all 18
+        // sole-member mobs at `(k * 200, 3_000)` and the other 486 mobs sit on herds 0..46.
+        let (mut phase0_idx, mut filler_idx) = (0_usize, 0_usize);
+        let mut spawn_for_slot = |bench: &mut HerdBench, expected_slot: usize| {
+            let h = if expected_slot.is_multiple_of(30) {
+                let x_m = i32::try_from(phase0_idx).expect("fits") * 200;
+                let h = bench.spawn_herded_mob(kind, fixed_herds + phase0_idx, x_m, 3_000);
+                bench.set_away_looks(h, prep_looks);
+                phase0_idx += 1;
+                h
+            } else {
+                let owner = filler_idx % fixed_herds;
+                filler_idx += 1;
+                bench.spawn_herded_mob(kind, owner, 0, 3_000)
+            };
+            assert_eq!(usize::from(h.id), expected_slot, "mob must land in expected slot");
+        };
+        for slot in 0..2_usize {
+            spawn_for_slot(&mut bench, slot);
+        }
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        for slot in (2 + PLAYERS)..(PLAYERS + FOLD_MOBS) {
+            spawn_for_slot(&mut bench, slot);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS + FOLD_MOBS);
+        assert_eq!(phase0_idx, max_per_tick);
+        bench
+    }
+
+    fn run_fold_replace(base: &std::path::Path, kind: u8) {
+        // Dearest folding path on a full 64-line table: each of the tick's 18 phase-0 mobs is the
+        // sole member of its own line and lies farther than `join_radius_m` from every line (and
+        // from every new line opened earlier on the tick), so each scans all 64 lines, removes its
+        // emptied line, and inserts a new line.
+        const MAX_PER_TICK: usize = 512_usize.div_ceil(30);
+        const FIXED_HERDS: usize = HERDS - MAX_PER_TICK;
+        const PREP_LOOKS: u32 = 59; // fold_after_s (60) - 1
+
+        let mut bench = setup_fold_replace(base, kind, MAX_PER_TICK, PREP_LOOKS);
+        let reset_replace = |bench: &mut HerdBench| {
+            bench.advance_past_holds();
+            bench.reset_look_phase();
+            for k in 0..MAX_PER_TICK {
+                let x_m = i32::try_from(k).expect("fits") * 200;
+                bench.reset_herd_empty(FIXED_HERDS + k, x_m, 2_000);
+                let h = bench.spawn_herded_mob(kind, FIXED_HERDS + k, x_m, 3_000);
+                assert!(h.id.is_multiple_of(30), "respawned mob must reclaim a phase-0 slot");
+                bench.set_away_looks(h, PREP_LOOKS);
+            }
+        };
+
+        for _ in 0..WARMUP_TICKS {
+            let out = bench.step_herds();
+            assert_eq!(out.folded, u32::try_from(MAX_PER_TICK).expect("fits"));
+            reset_replace(&mut bench);
+        }
+        let stats_before = bench.stats();
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            reset_replace(&mut bench);
+        }
+        let stats_after = bench.stats();
+        let refused = refusals_since(stats_after.refused, stats_before.refused);
+        report_case(
+            "fold_replace",
+            FOLD_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
+
+        let expected = u64::from(TIMED_TICKS) * u64::try_from(MAX_PER_TICK).expect("fits");
+        assert_eq!(allocs, 0, "fold_replace pass must allocate nothing");
+        assert_eq!(looked, expected, "fold_replace must look at all {MAX_PER_TICK} slots every tick");
+        assert_eq!(folded, expected, "fold_replace must fold all {MAX_PER_TICK} mobs every tick");
+        assert_eq!(
+            stats_after.folds.new_line - stats_before.folds.new_line,
+            expected,
+            "every fold must replace its emptied line with a new line"
+        );
+        assert_eq!(stats_after.folds.own - stats_before.folds.own, 0);
+        assert_eq!(stats_after.folds.near - stats_before.folds.near, 0);
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(tries, 0, "fold_replace must try no unfolding spots");
+        assert_eq!(reads, 0, "fold_replace must read no voxels");
+        assert_eq!(placed, 0, "fold_replace must place no mobs");
     }
 
     fn run_cold_ground(base: &std::path::Path, kind: u8) {
@@ -6066,7 +6358,7 @@ mod herd_unfold {
         }
         let before = bench.stats().refused;
         let mut each = Vec::with_capacity(TIMED_TICKS as usize);
-        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
         for _ in 0..TIMED_TICKS {
             let alloc_before = thread_allocations();
             let started = thread_cpu::used();
@@ -6074,6 +6366,8 @@ mod herd_unfold {
             let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
             allocs += thread_allocations() - alloc_before;
             each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
             tries += u64::from(out.tries);
             reads += u64::from(out.reads);
             placed += u64::from(out.placed);
@@ -6082,7 +6376,18 @@ mod herd_unfold {
             bench.shift_z_and_refill(512, 32);
         }
         let refused = refusals_since(bench.stats().refused, before);
-        report_case("cold_ground", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+        report_case(
+            "cold_ground",
+            ACTIVE_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
 
         assert_eq!(allocs, 0, "cold_ground pass must allocate nothing");
         assert!(tries >= u64::from(TIMED_TICKS) * 10, "cold_ground must try many spots per tick: {tries}");
@@ -6131,7 +6436,7 @@ mod herd_unfold {
         }
         let before = bench.stats().refused;
         let mut each = Vec::with_capacity(TIMED_TICKS as usize);
-        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
         for _ in 0..TIMED_TICKS {
             let alloc_before = thread_allocations();
             let started = thread_cpu::used();
@@ -6139,12 +6444,25 @@ mod herd_unfold {
             let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
             allocs += thread_allocations() - alloc_before;
             each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
             tries += u64::from(out.tries);
             reads += u64::from(out.reads);
             placed += u64::from(out.placed);
         }
         let refused = refusals_since(bench.stats().refused, before);
-        report_case("blocked_reads", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+        report_case(
+            "blocked_reads",
+            ACTIVE_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
 
         assert_eq!(allocs, 0, "blocked_reads pass must allocate nothing");
         assert_eq!(placed, 0, "every spot in blocked_reads must be blocked");
@@ -6211,7 +6529,7 @@ mod herd_unfold {
         }
         let before = bench.stats().refused;
         let mut each = Vec::with_capacity(TIMED_TICKS as usize);
-        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        let (mut looked, mut folded, mut tries, mut reads, mut placed, mut allocs) = (0, 0, 0, 0, 0, 0_u64);
         for _ in 0..TIMED_TICKS {
             let alloc_before = thread_allocations();
             let started = thread_cpu::used();
@@ -6219,12 +6537,25 @@ mod herd_unfold {
             let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
             allocs += thread_allocations() - alloc_before;
             each.push(took);
+            looked += u64::from(out.looked);
+            folded += u64::from(out.folded);
             tries += u64::from(out.tries);
             reads += u64::from(out.reads);
             placed += u64::from(out.placed);
         }
         let refused = refusals_since(bench.stats().refused, before);
-        report_case("pre_read_refused", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+        report_case(
+            "pre_read_refused",
+            ACTIVE_BUDGET_MS,
+            TIMED_TICKS,
+            looked,
+            folded,
+            tries,
+            reads,
+            placed,
+            refused,
+            &mut each,
+        );
 
         let expected_tries = u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK);
         assert_eq!(allocs, 0, "pre_read_refused pass must allocate nothing");
@@ -6248,6 +6579,9 @@ mod herd_unfold {
         let herd_table = shared.actors().herd_table();
         let kind = (0..=u8::MAX).find(|&k| herd_table.of(k).is_some()).expect("base content has a herding kind");
         run_quiet(&base, kind);
+        run_looks_no_fold(&base, kind);
+        run_fold_max(&base, kind);
+        run_fold_replace(&base, kind);
         run_cold_ground(&base, kind);
         run_blocked_reads(&base, kind);
         run_pre_read_refused(&base, kind);

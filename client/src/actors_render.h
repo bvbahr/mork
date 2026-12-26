@@ -32,8 +32,8 @@ typedef struct ActorLighting {
 } ActorLighting;
 
 /* The GPU buffers the renderer holds at most: a vertex and an index buffer for each kind's mesh at each
-   level, then the placements and the instances. */
-constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 2;
+   level, then the placements, the instances and the flashlight shades. */
+constexpr int ACTORS_GPU_BUFFERS = 2 * MORK_MAX_ACTOR_KINDS * MORK_MAX_ACTOR_LEVELS + 3;
 
 /* What draws the actors. The pipeline, its shader, the sampler and the lighting are kept from the first hold to
    the shutdown. All the rest is made from the content and the table's slots and is one session's after another's for as
@@ -56,16 +56,19 @@ typedef struct ActorsRenderer {
     sg_image palette;
     sg_view palette_view;
     sg_sampler nearest;
-    /* The placements and the instances of the actors the view may see, written each frame. */
+    /* The placements, instances and packed flashlight shades of the actors the view may see, written each frame. */
     sg_buffer placements;
     sg_buffer instances;
+    sg_buffer shades;
+    sg_view shades_view;
     /* The actors' arrays in the client's memory, for `capacity` actors, the rows of the palette, of `row_floats`
-       floats each. */
+       floats each, and the row count of the last upload. */
     ActorsStore store;
     uint32_t capacity;
     uint32_t row_floats;
-    /* How many of the frame's visible actors have any beam proved. */
-    uint32_t proven;
+    uint32_t rows;
+    /* How many submitted actors in a live beam lacked a valid shade record and will walk on the GPU. */
+    uint32_t walked;
     /* The rows with their feet on the picture that the last cull did not submit (actors_cull_left_out). */
     uint32_t left_out;
     /* Each kind's rows at each level as last uploaded: what there is to draw, until the next upload. */
@@ -104,10 +107,11 @@ void actors_render_shutdown(ActorsRenderer *renderer);
 void actors_render_upload(ActorsRenderer *renderer, const MorkActorsView *view);
 
 /* Writes to the GPU the actors last uploaded that `camera` may see, before the frame's draw of them
-   from that camera, each with the beams the core proves clear to it: every frame, as the camera and the
-   beams move whether or not the actors do, and after the frame's beams are uploaded. False, after saying why
-   on stderr, when the core gives an error. */
-bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *camera, float aspect);
+   from that camera, and uploads packed per-bone flashlight shade records when `beams_live` is nonzero:
+   every frame, as the camera and the beams move whether or not the actors do, and after the frame's
+   beams are uploaded. False, after saying why on stderr, when the core gives an error. */
+bool actors_render_cull(ActorsRenderer *renderer, MorkCore *core, const Camera *camera, float aspect,
+                        uint64_t beams_live);
 
 /* Inside the world's pass, under the frame's sky, lit by the carried lights `seen` lists from `carried`
    and the beams `beamed` lists from `beams`. */
@@ -118,14 +122,14 @@ void actors_render_draw(const ActorsRenderer *renderer, const Camera *camera, fl
 /* The load last uploaded and culled: the actors there are to draw, in all, of each kind and at each
    level, and the bones posed; of those, the actors submitted as the view may see them, the vertices
    and triangles their meshes hold and the instanced draws (the kinds and levels that have one); and of
-   the submitted, those a beam is proved clear to. */
+   the submitted, those in a live beam that walked on the GPU for want of a valid shade record. */
 typedef struct ActorsLoad {
     uint64_t actors;
     uint64_t by_kind[MORK_MAX_ACTOR_KINDS];
     uint64_t by_level[MORK_MAX_ACTOR_LEVELS];
     uint64_t submitted;
-    /* The submitted actors that skip a beam's walk. */
-    uint64_t proven;
+    /* The submitted actors in a live beam that fell back to GPU walks for want of a valid shade record. */
+    uint64_t walked;
     /* The actors whose feet are on the picture and are not submitted. */
     uint64_t left_out;
     uint64_t vertices;

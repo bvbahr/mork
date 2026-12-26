@@ -398,7 +398,7 @@ pub fn markdown(report: &Value) -> String {
     let mut text = format!("# Trial {}\n\n", cell(&report["trial"]));
     text.push_str(
         "| value | run | outcome | verdicts | fps | frame p50/p95/p99 ms | main CPU p99 ms | GPU p50/p95/p99 ms | \
-         own share p99 ms | tick p99 ms | resident MiB | GPU MiB | join ms | others % | steady kbit/s | uplink kbit/s | queue refused \
+         own share p99 ms | tick p99 ms | resident MiB | GPU MiB | join ms | others % | steady kbit/s | uplink (1/tick) kbit/s | queue refused \
          |\n|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|\n",
     );
     for rung in report["rungs"].as_array().into_iter().flatten() {
@@ -505,7 +505,7 @@ fn columns(trial: &str) -> Vec<Column> {
                 gpu: false,
             },
             Column {
-                head: "uplink kbit/s",
+                head: "uplink (1/tick) kbit/s",
                 figure: |rung| rung["scenario"]["uplink"].as_u64(),
                 said: count,
                 gpu: false,
@@ -780,7 +780,7 @@ pub mod tests {
         let compared = compare(&[report, players_report("owner", 11_000)]).unwrap();
         assert!(
             compared.contains(
-                "| players | 1: outcomes | 1: tick p99 ms | 1: steady kbit/s | 1: uplink kbit/s | 1: missed ticks | 1: join ms |"
+                "| players | 1: outcomes | 1: tick p99 ms | 1: steady kbit/s | 1: uplink (1/tick) kbit/s | 1: missed ticks | 1: join ms |"
             ),
             "{compared}"
         );

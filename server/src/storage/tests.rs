@@ -898,7 +898,8 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
     let mut block =
         Block::from_world(&options, shared.payload(), &[], &[], store, plants, Some(&file.image)).expect("restore");
     let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-    assert_eq!(stats.herds, HerdStats { herds: 2, folded: 48, live: 2, ..HerdStats::default() });
+    // Mob 2 is hundreds of kilometres from herd2, so it counts as far_from_herd.
+    assert_eq!(stats.herds, HerdStats { herds: 2, folded: 48, live: 2, far_from_herd: 1, ..HerdStats::default() });
 
     let allocs = thread_allocations();
     block.sim.capture(&mut file, 0, NEW);

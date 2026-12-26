@@ -25,11 +25,12 @@ use crate::inbox::{Inbox, Parcel};
 use crate::metrics::{Distribution, Histogram};
 use crate::protocol::fold_check;
 use crate::session::{
-    ColumnMode, JobKind, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged, WorkerSide,
+    ColumnMode, JobKind, LIGHT_SLOTS, MAX_PAGES_PER_MESH, NO_SLOT, OPEN_TOPS, Outcome, Session, Task, TopsChanged,
+    WorkerSide,
 };
 use crate::world::chunk::{self, Blocks};
 use crate::world::codec::{self, chunk_hash};
-use crate::world::cone::OpacityBoxWriter;
+use crate::world::cone::{BeamChunk, OpacityBox, OpacityBoxWriter, shade_beam_snapshot};
 use crate::world::coords::{AREA, EDGE, VOLUME, column_index, local_xyz};
 use crate::world::ground::{self, BuiltSquare, MapSquares};
 use crate::world::light::{ActorBox, ColumnTops, Gather, LightVolume, List, NO_TOP, neighbour};
@@ -48,8 +49,45 @@ use crate::{clock, thread_cpu};
 /// pumps, each of which hands out and takes back as many tasks as content's `pump` limits allow:
 /// this holds many pumps' worth of the base set's, so a join fills them before it meets the bound.
 pub const MAX_QUEUED_TASKS: usize = 1 << 14;
+/// The most flashlight-shading tasks out at once: one per light slot, held apart from ordinary
+/// tasks so shade work never counts toward `is_at_rest` and stays ahead of terrain work.
+pub const MAX_QUEUED_SHADES: usize = LIGHT_SLOTS as usize;
 
 type TaskQueue = Mutex<Fifo<u32, MAX_QUEUED_TASKS>>;
+type ShadeQueue = Mutex<Fifo<u32, MAX_QUEUED_SHADES>>;
+
+/// Pending work for the pool: shade jobs go ahead of ordinary jobs so limb shadows finish within
+/// a frame, but after `LIGHT_SLOTS` shade jobs in a row an ordinary job goes next if one waits so
+/// terrain work never starves under steady shading.
+struct JobQueues {
+    ordinary: Fifo<u32, MAX_QUEUED_TASKS>,
+    shade: Fifo<u32, MAX_QUEUED_SHADES>,
+    consecutive_shades: u32,
+}
+
+impl JobQueues {
+    fn new() -> Self {
+        Self { ordinary: Fifo::new(0), shade: Fifo::new(0), consecutive_shades: 0 }
+    }
+
+    fn pop(&mut self) -> Option<u32> {
+        if self.consecutive_shades >= LIGHT_SLOTS
+            && let Some(task) = self.ordinary.pop()
+        {
+            self.consecutive_shades = 0;
+            return Some(task);
+        }
+        if let Some(task) = self.shade.pop() {
+            self.consecutive_shades = self.consecutive_shades.saturating_add(1);
+            return Some(task);
+        }
+        if let Some(task) = self.ordinary.pop() {
+            self.consecutive_shades = 0;
+            return Some(task);
+        }
+        None
+    }
+}
 
 /// What the workers have done, cumulative since init. Counters, read for reporting, not synchronisation.
 #[repr(C)]
@@ -96,14 +134,20 @@ struct Counters {
 }
 
 pub struct Pool {
-    jobs: TaskQueue,
+    jobs: Mutex<JobQueues>,
     wake: Condvar,
     done: TaskQueue,
-    /// Jobs requested and not yet finished: while nonzero the session block may not be returned.
+    shade_done: ShadeQueue,
+    /// Jobs requested and not yet finished (ordinary and shade together): while nonzero the
+    /// session block may not be returned.
     in_flight: AtomicU32,
-    /// Tasks submitted and not yet taken back by `next_done`, which the API thread alone counts: at
-    /// most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto it.
+    /// Ordinary tasks submitted and not yet taken back by `next_done`, which the API thread alone
+    /// counts: at most `MAX_QUEUED_TASKS`, so neither queue can be full when a task is pushed onto
+    /// it. Shade tasks are counted apart in `shade_out` so they do not hold `is_at_rest`.
     out: AtomicUsize,
+    /// Shade tasks submitted and not yet taken back by `next_shade_done`: at most
+    /// `MAX_QUEUED_SHADES`.
+    shade_out: AtomicUsize,
     /// What `submit` saw of the bound (`MorkWorkerStats`). The API thread alone writes them, so each is
     /// a plain load and store, no read-modify-write: the bound's check costs one load and a branch more.
     refused: AtomicU64,
@@ -151,11 +195,13 @@ impl Default for Pool {
 impl Pool {
     pub fn new() -> Self {
         Self {
-            jobs: Mutex::new(Fifo::new(0)),
+            jobs: Mutex::new(JobQueues::new()),
             wake: Condvar::new(),
             done: Mutex::new(Fifo::new(0)),
+            shade_done: Mutex::new(Fifo::new(0)),
             in_flight: AtomicU32::new(0),
             out: AtomicUsize::new(0),
+            shade_out: AtomicUsize::new(0),
             refused: AtomicU64::new(0),
             most_out: AtomicUsize::new(0),
             stop: AtomicBool::new(false),
@@ -195,19 +241,28 @@ impl Pool {
         self.in_flight.load(Acquire) == 0
     }
 
-    /// API thread: true while a task submitted has not been taken back by `next_done`.
+    /// API thread: true while an ordinary task submitted has not been taken back by `next_done`.
+    /// Shade tasks are counted apart (`has_shade_out`) so a breathing actor in a beam never holds
+    /// `is_at_rest`.
     pub fn has_tasks_out(&self) -> bool {
         self.out.load(Relaxed) > 0
     }
 
-    /// API thread: queues a task of the attached session; false when `MAX_QUEUED_TASKS` are out.
+    /// API thread: true while a shade task submitted has not been taken back by `next_shade_done`.
+    pub fn has_shade_out(&self) -> bool {
+        self.shade_out.load(Relaxed) > 0
+    }
+
+    /// API thread: queues an ordinary task of the attached session; false when `MAX_QUEUED_TASKS`
+    /// are out.
     pub fn submit(&self, task: Task) -> bool {
+        assert!(!matches!(task, Task::Shade(_)), "use submit_shade for Task::Shade");
         if self.out.load(Relaxed) == MAX_QUEUED_TASKS {
             self.refused.store(self.refused.load(Relaxed) + 1, Relaxed);
             return false;
         }
         let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
-        assert!(jobs.push(task.encode()), "the queued are some of the tasks out, so the queue has room");
+        assert!(jobs.ordinary.push(task.encode()), "the queued are some of the tasks out, so the queue has room");
         // Counted under the lock, before any worker can take the job.
         self.in_flight.fetch_add(1, Relaxed);
         drop(jobs);
@@ -219,20 +274,48 @@ impl Pool {
         true
     }
 
-    /// API thread: the next finished task, if any. Never waits for a worker, only for the moment
-    /// a worker holds the lock to queue one.
+    /// API thread: queues a flashlight-shading task for light slot `light` ahead of ordinary work;
+    /// false when `MAX_QUEUED_SHADES` are out.
+    pub(crate) fn submit_shade(&self, light: u32) -> bool {
+        if self.shade_out.load(Relaxed) == MAX_QUEUED_SHADES {
+            return false;
+        }
+        let task = Task::Shade(light);
+        let mut jobs = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned");
+        assert!(jobs.shade.push(task.encode()), "shade_out bounds the shade queue");
+        self.in_flight.fetch_add(1, Relaxed);
+        drop(jobs);
+        self.shade_out.fetch_add(1, Relaxed);
+        self.wake.notify_one();
+        true
+    }
+
+    /// API thread: the next finished ordinary task, if any. Never waits for a worker, only for the
+    /// moment a worker holds the lock to queue one.
     pub fn next_done(&self) -> Option<Task> {
         let task = self.done.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
         self.out.fetch_sub(1, Relaxed);
         Some(Task::decode(task))
     }
 
+    /// API thread: the next finished shade task's light slot, if any.
+    pub fn next_shade_done(&self) -> Option<u32> {
+        let word = self.shade_done.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
+        self.shade_out.fetch_sub(1, Relaxed);
+        let Task::Shade(light) = Task::decode(word) else { unreachable!("shade_done holds only Task::Shade") };
+        Some(light)
+    }
+
     #[cfg(test)]
     pub(crate) fn pop_work_for_test(&self) -> Option<Task> {
-        let task = self.jobs.lock().expect("a panic aborts, so the lock is never poisoned").pop()?;
+        let task = Task::decode(self.jobs.lock().expect("a panic aborts, so the lock is never poisoned").pop()?);
         self.in_flight.fetch_sub(1, Relaxed);
-        self.out.fetch_sub(1, Relaxed);
-        Some(Task::decode(task))
+        if matches!(task, Task::Shade(_)) {
+            self.shade_out.fetch_sub(1, Relaxed);
+        } else {
+            self.out.fetch_sub(1, Relaxed);
+        }
+        Some(task)
     }
 
     /// API thread: ends the workers once the queue has drained.
@@ -302,7 +385,7 @@ impl Pool {
             match work {
                 Some(Work::Mesh) => self.meshing.record(took),
                 Some(Work::Column) => self.topping.record(took),
-                Some(Work::Light | Work::Cone) => self.lighting.record(took),
+                Some(Work::Light | Work::Cone | Work::Shade) => self.lighting.record(took),
                 Some(Work::Chunk(_)) | None => {}
             }
         }
@@ -399,6 +482,8 @@ enum Work {
     Light,
     /// A beam's box: light work, counted and timed with the light slots'.
     Cone,
+    /// Limb-by-limb flashlight shading of actors for one beam: light work, timed with the light slots'.
+    Shade,
 }
 
 /// A worker thread's whole life.
@@ -431,6 +516,7 @@ fn work(pool: &Pool, inbox: &Inbox, mut scratch: Scratch<'_>) {
                 Task::Column(column) => (Some(Work::Column), find_tops(pool, &side, session, column, &mut scratch)),
                 Task::Light(light) => (Some(Work::Light), light_actor(&side, session, light, &mut scratch)),
                 Task::Cone(cone) => (Some(Work::Cone), build_beam_box(&side, session, cone)),
+                Task::Shade(light) => (Some(Work::Shade), shade_actors(&side, session, light)),
             }
         };
         // The job's own work on this thread's CPU; a job whose CPU the system will not tell is left
@@ -442,10 +528,17 @@ fn work(pool: &Pool, inbox: &Inbox, mut scratch: Scratch<'_>) {
         // Counted first, so a client that sees the completion also sees it in the stats.
         count(&pool.counters, work, outcome);
         side.finish(outcome);
-        assert!(
-            pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
-            "the done are some of the tasks out, so the queue has room"
-        );
+        if matches!(task, Task::Shade(_)) {
+            assert!(
+                pool.shade_done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
+                "shade_out bounds shade_done"
+            );
+        } else {
+            assert!(
+                pool.done.lock().expect("a panic aborts, so the lock is never poisoned").push(task.encode()),
+                "the done are some of the tasks out, so the queue has room"
+            );
+        }
         // The last word about the session: after this the client may take the block back.
         pool.in_flight.fetch_sub(1, Release);
     }
@@ -701,19 +794,36 @@ fn light_actor(side: &WorkerSide, session: &Session, light: u32, scratch: &mut S
 fn build_beam_box(side: &WorkerSide, session: &Session, cone: u32) -> Outcome {
     let job = session.cone_job(cone);
     let table = session.table();
+    let faceted = session.worldgen().is_faceted();
     // SAFETY: the record is Writing and this worker's alone, its job names the buffer, which the
     // API thread reads only once the job is delivered.
     let words = unsafe { side.beam_buffer_mut(job.light, job.buffer) };
     // SAFETY: the API thread keeps the job's column records and chunk slots as they are until its
     // completion.
     let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { unsafe { side.tops(column) } });
-    let mut writer = OpacityBoxWriter::begin(words, job.centre, tops);
-    for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
-        // SAFETY: as above.
-        let bytes = unsafe { side.payload(source) };
-        writer.lay(n, |index| chunk::voxel(bytes, index).block(), table);
-    }
-    writer.finish();
+    let chunks = job.sources.map(|source| {
+        (source != NO_SLOT).then(|| {
+            // SAFETY: as above; the API thread keeps the job's source slots untouched until completion.
+            unsafe { BeamChunk { bytes: side.payload(source), ground: faceted.then(|| side.ground(source)) } }
+        })
+    });
+    OpacityBoxWriter::build(words, job.centre, tops, &chunks, faceted, table);
+    Outcome::Built
+}
+
+fn shade_actors(side: &WorkerSide, session: &Session, light: u32) -> Outcome {
+    let job = session.shade_job(light);
+    // SAFETY: the API thread pinned `(light, job.box_buffer)` and `job.snapshot` for this job's
+    // life, and owns `(light, job.output)` solely until it finishes.
+    let (words, snapshot, (gens_out, words_out)) = unsafe {
+        (
+            side.beam_buffer(light, job.box_buffer),
+            side.shade_pose_snapshot(job.snapshot),
+            side.shade_output_mut(light, job.output),
+        )
+    };
+    let box_ = OpacityBox { words, centre: job.centre };
+    shade_beam_snapshot(&box_, &job.beam, &snapshot, gens_out, words_out);
     Outcome::Built
 }
 
@@ -783,7 +893,7 @@ fn count(counters: &Counters, work: Option<Work>, outcome: Outcome) {
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Chunk(JobKind::Overlay))) => &counters.overlaid,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Mesh)) => &counters.meshed,
         (Outcome::Ready { .. } | Outcome::Built, Some(Work::Column)) => &counters.columns,
-        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light | Work::Cone)) => &counters.lit,
+        (Outcome::Ready { .. } | Outcome::Built, Some(Work::Light | Work::Cone | Work::Shade)) => &counters.lit,
         (Outcome::Mismatch { .. }, _) => &counters.mismatched,
         (Outcome::Failed, Some(Work::Mesh)) => &counters.out_of_pages,
         (Outcome::Failed, _) => &counters.failed,
@@ -859,7 +969,7 @@ mod tests {
     use crate::session::{ApiSide, NO_PAGE};
     use crate::session::{ColumnJob, ConeJob, Job, LightJob, MeshJob, MorkSessionSpec, OverlayVoxel};
     use crate::world::chunk::air;
-    use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
+    use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS, beam_box_chunk, beam_box_origin};
     use crate::world::coords::{AREA, EDGE, SHIFT, local_index};
     use crate::world::light::{
         ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, Body, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour,
@@ -886,6 +996,137 @@ mod tests {
         });
         assert_eq!(result.expect_err("third start failed").to_string(), "no more threads");
         assert_eq!(Arc::strong_count(&pool), 1, "no worker still holds the block");
+    }
+
+    #[test]
+    fn a_full_queue_of_terrain_jobs_still_gets_on_under_steady_shade_work() {
+        let pool = Pool::new();
+        for slot in 0..MAX_QUEUED_TASKS {
+            assert!(pool.submit(Task::Chunk(u32::try_from(slot).expect("a slot"))));
+        }
+        assert!(!pool.submit(Task::Chunk(0)), "ordinary queue is full");
+        // Keep shade work waiting at every dequeue alongside the full ordinary queue: shade goes
+        // first for LIGHT_SLOTS jobs in a row, then the very next job taken must be ordinary.
+        let mut streak = 0_u32;
+        let mut ordinary_next = 0_u32;
+        let mut next_light = 0_u32;
+        for step in 0..((LIGHT_SLOTS + 1) * 3) {
+            if !pool.has_shade_out() {
+                assert!(pool.submit_shade(next_light % LIGHT_SLOTS));
+                next_light += 1;
+            }
+            let taken = pool.pop_work_for_test().expect("work waits");
+            if streak == LIGHT_SLOTS {
+                assert_eq!(
+                    taken,
+                    Task::Chunk(ordinary_next),
+                    "step {step}: after {LIGHT_SLOTS} shade jobs in a row, the next job must be ordinary"
+                );
+                ordinary_next += 1;
+                streak = 0;
+            } else {
+                assert!(
+                    matches!(taken, Task::Shade(_)),
+                    "step {step}: shade waits with streak {streak} < {LIGHT_SLOTS}, got {taken:?}"
+                );
+                streak += 1;
+            }
+        }
+        assert_eq!(ordinary_next, 3);
+        assert_eq!(streak, 0);
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // VOXELS_PER_METRE is 2
+    fn a_shade_job_allocates_nothing_and_does_not_count_in_ordinary_tasks_out() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::tests_support::session_of_with_shade;
+        use crate::session::{ShadeJob, ShadeSizing};
+        use crate::world::cone::{Beam, MorkBounds, ShadeActorPose};
+        use crate::world::coords::VOXELS_PER_METRE;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 1,
+            mesh_pages: 1,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        let (mut api, block, memory) = session_of_with_shade(&spec, ShadeSizing { actors: 4, max_bones: 18 });
+        let (pool, inbox) = (Pool::new(), Inbox::new());
+        pool.attach(&api);
+
+        let centre = VoxelPos::new(8, 8, 8);
+        // SAFETY: test plays the cone worker writing beam buffer 0 before the shade worker starts.
+        unsafe {
+            let side = api.worker_side(Task::Cone(0));
+            let words = side.beam_buffer_mut(0, 0);
+            let writer = OpacityBoxWriter::begin(words, centre, [&crate::session::OPEN_TOPS; BEAM_BOX_COLUMNS]);
+            writer.finish();
+        }
+        // SAFETY: no shade job is in flight yet.
+        unsafe {
+            let (header, actors, middles) = api.shade_pose_snapshot_mut(0);
+            header.origin = MorkPosition::default();
+            header.count = 1;
+            let m = |v: [f32; 3]| v.map(|c| c / VOXELS_PER_METRE as f32);
+            actors[0] = ShadeActorPose {
+                handle: MorkActorHandle { slot: 2, generation: 7 },
+                bones: 2,
+                bounds: MorkBounds { low: m([7.0, 7.0, 16.0]), high: m([10.0, 10.0, 18.0]) },
+            };
+            middles[0] = m([8.5, 8.5, 17.0]);
+            middles[1] = [f32::NAN; 3];
+        }
+        let job = ShadeJob {
+            beam: Beam {
+                frame: ChunkPos::new(0, 0, 0),
+                eye: [8.5, 8.5, 8.5],
+                look: [0.0, 0.0, 1.0],
+                cos_half_angle: 0.7,
+                range: 40.0,
+                level: 15,
+            },
+            centre,
+            box_buffer: 0,
+            snapshot: 0,
+            output: 0,
+        };
+        assert!(api.request_shade(0, &job, 0));
+        assert!(pool.submit_shade(0));
+        assert!(!pool.has_tasks_out(), "shade jobs stay out of has_tasks_out");
+        assert!(pool.has_shade_out());
+        assert!(!pool.is_quiet(), "in-flight shade jobs keep is_quiet false");
+        pool.stop();
+
+        let mut scratch_block = OwnedBlock::new(scratch_bytes());
+        let scratch = Scratch::made_in(&scratch_block.arena()).expect("measured");
+        let allocations = std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    let before = thread_allocations();
+                    work(&pool, &inbox, scratch);
+                    thread_allocations() - before
+                })
+                .join()
+                .expect("worker ends")
+        });
+        assert_eq!(allocations, 0, "shade job allocated");
+        assert!(pool.is_quiet());
+        assert_eq!(pool.next_done(), None, "shade completions go to shade_done");
+        assert_eq!(pool.next_shade_done(), Some(0));
+        assert!(!pool.has_shade_out());
+        // SAFETY: worker finished and was drained.
+        let (gens, words) = unsafe { api.shade_output(0, 0) };
+        assert_eq!(gens[2], 7);
+        assert_eq!(words[2], 0b01, "vertex-bearing bone lit, vertexless bone 0");
+        // SAFETY: allocated by `session_of_with_shade`.
+        unsafe { std::alloc::dealloc(block, memory) };
     }
 
     #[test]
@@ -1491,5 +1732,432 @@ mod tests {
         pool.detach();
         drop(squares);
         assert_eq!(Arc::strong_count(&map), 1, "Pool::detach dropped MapSquares cleanly");
+    }
+
+    struct SlopeShadeCase<'a> {
+        chunks: &'a [(ChunkPos, &'a chunk::Blocks, &'a crate::movement::facets::ChunkGround)],
+        beam: crate::world::cone::Beam,
+        actors: &'a [crate::world::cone::ShadeActorPose],
+        middles: &'a [[f32; 3]],
+        max_bones: usize,
+    }
+
+    /// Builds a natural faceted chunk at vertical chunk `chunk_y` whose surface height at world `z`
+    /// is `surface_q(z) / 256.0` voxels, filling every naturally filled voxel with `stone`.
+    fn faceted_slope_chunk_at(
+        chunk_y: i32,
+        surface_q: impl Fn(usize) -> i32,
+        stone: crate::world::block::MorkBlockId,
+    ) -> (Box<chunk::Blocks>, crate::movement::facets::ChunkGround) {
+        use crate::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+
+        let mut nodes = [0_i16; NODES];
+        let base_y = chunk_y << SHIFT;
+        for iy in 0..NODES_A_SIDE {
+            for iz in 0..NODES_A_SIDE {
+                for ix in 0..NODES_A_SIDE {
+                    let wy = base_y + i32::try_from(iy * CELL_VOXELS).expect("small");
+                    let wz = iz * CELL_VOXELS;
+                    let d = (surface_q(wz) - wy * 256).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                    nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = i16::try_from(d).expect("clamped");
+                }
+            }
+        }
+        let ground = ChunkGround::new(nodes);
+        let mut blocks = air();
+        let solid = Voxel::bare(stone).expect("stone fits");
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if ground.filled([x, y, z]) {
+                        blocks[local_index(x, y, z)] = solid;
+                    }
+                }
+            }
+        }
+        (blocks, ground)
+    }
+
+    fn faceted_slope_chunk(
+        surface_q: impl Fn(usize) -> i32,
+        stone: crate::world::block::MorkBlockId,
+    ) -> (Box<chunk::Blocks>, crate::movement::facets::ChunkGround) {
+        faceted_slope_chunk_at(0, surface_q, stone)
+    }
+
+    /// Runs `Task::Cone(0)` followed by `Task::Shade(0)` on a real worker thread for `case.chunks`,
+    /// asserting zero allocations and bit-for-bit agreement with direct in-step `shade_beam_snapshot`.
+    /// Returns `(box_words, gens, shade_words)`.
+    #[allow(unsafe_code, clippy::too_many_lines)]
+    fn run_cone_and_shade_on_worker(
+        table: &crate::world::block::MorkBlockTable,
+        wg: &crate::world::worldgen::MorkWorldgen,
+        case: &SlopeShadeCase<'_>,
+    ) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+        use crate::actors::position::MorkPosition;
+        use crate::session::{BLOCK_ALIGNMENT, ShadeJob, ShadeSizing, footprint_with_shade};
+        use crate::world::cone::{ShadeSnapshot, shade_words_for};
+        use std::alloc::{Layout, alloc_zeroed, dealloc};
+
+        let spec = MorkSessionSpec {
+            resident_chunks: u32::try_from(case.chunks.len().max(2)).expect("few chunks"),
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 1,
+            mesh_pages: 1,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        let shade = ShadeSizing { actors: 2, max_bones: u32::try_from(case.max_bones).expect("few bones") };
+        let size = footprint_with_shade(&spec, shade).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: non-zero aligned layout, freed after the worker thread joins.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` bytes aligned to `BLOCK_ALIGNMENT` and lives past `api`.
+        let session = unsafe { Session::init_with_shade(block, size, &spec, shade, table, wg) }.expect("fits");
+        // SAFETY: `session` was just initialised and outlives `api`.
+        let mut api = unsafe { ApiSide::new(session) };
+
+        let centre = case.beam.eye_voxel();
+        let first = beam_box_origin(centre).chunk();
+        let mut sources = [NO_SLOT; BEAM_BOX_CHUNKS];
+        for (i, &(pos, blocks, ground)) in case.chunks.iter().enumerate() {
+            let slot = u32::try_from(i).expect("few chunks");
+            // SAFETY: test installs chunk slots before spawning the worker thread.
+            unsafe {
+                let writer = api.worker_side(Task::Chunk(slot));
+                chunk::store(blocks, writer.payload_mut(slot));
+                writer.write_ground(slot, ground.clone());
+                writer.finish(Outcome::Built);
+            }
+            api.delivered(Task::Chunk(slot));
+            let n = beam_box_chunk(
+                usize::try_from(pos.x - first.x).expect("chunk in box"),
+                usize::try_from(pos.y - first.y).expect("chunk in box"),
+                usize::try_from(pos.z - first.z).expect("chunk in box"),
+            );
+            sources[n] = slot;
+        }
+        // SAFETY: no shade job is in flight yet.
+        unsafe {
+            let (header, actors, middles) = api.shade_pose_snapshot_mut(0);
+            header.origin = MorkPosition::default();
+            header.count = u32::try_from(case.actors.len()).expect("few");
+            actors[..case.actors.len()].copy_from_slice(case.actors);
+            middles[..case.middles.len()].copy_from_slice(case.middles);
+        }
+
+        let cone_job = ConeJob { centre, light: 0, buffer: 0, sources, columns: [NO_SLOT; BEAM_BOX_COLUMNS] };
+        let shade_job = ShadeJob { beam: case.beam, centre, box_buffer: 0, snapshot: 0, output: 0 };
+
+        let (pool, inbox) = (Pool::new(), Inbox::new());
+        pool.attach(&api);
+        let mut scratch_block = OwnedBlock::new(scratch_bytes());
+        let scratch = Scratch::made_in(&scratch_block.arena()).expect("measured");
+
+        let allocations = std::thread::scope(|scope| {
+            let worker = scope.spawn(|| {
+                let before = thread_allocations();
+                work(&pool, &inbox, scratch);
+                thread_allocations() - before
+            });
+            assert!(api.request_cone(0, &cone_job, 0) && pool.submit(Task::Cone(0)));
+            while pool.next_done().is_none() {
+                std::thread::yield_now();
+            }
+            api.delivered(Task::Cone(0));
+            assert!(api.request_shade(0, &shade_job, 0) && pool.submit_shade(0));
+            while pool.next_shade_done().is_none() {
+                std::thread::yield_now();
+            }
+            api.delivered(Task::Shade(0));
+            pool.stop();
+            worker.join().expect("worker ends")
+        });
+        assert_eq!(allocations, 0, "faceted cone and shade jobs allocated nothing");
+
+        // SAFETY: worker joined; buffers are read-only now.
+        let box_words = unsafe { std::slice::from_raw_parts(api.beam_buffer(0, 0), BEAM_BOX_WORDS) }.to_vec();
+        // SAFETY: worker joined; shade output is read-only now.
+        let (gens, words) = unsafe { api.shade_output(0, 0) };
+        let (gens, words) = (gens.to_vec(), words.to_vec());
+
+        // Direct in-step shading on the same published box must match worker shading bit-for-bit.
+        let mut step_gens = vec![0_u32; shade.actors as usize];
+        let mut step_words = vec![0_u32; shade.actors as usize * shade_words_for(case.max_bones)];
+        let snap = ShadeSnapshot {
+            origin: MorkPosition::default(),
+            actors: case.actors,
+            middles: case.middles,
+            max_bones: case.max_bones,
+        };
+        shade_beam_snapshot(
+            &OpacityBox { words: &box_words, centre },
+            &case.beam,
+            &snap,
+            &mut step_gens,
+            &mut step_words,
+        );
+        assert_eq!((&gens, &words), (&step_gens, &step_words), "worker and in-step shading agree bit-for-bit");
+
+        pool.detach();
+        // SAFETY: worker joined and pool detached.
+        unsafe { dealloc(block, memory) };
+        (box_words, gens, words)
+    }
+
+    /// On 30-degree and 45-degree faceted slopes, every zombie limb standing over the drawn ground
+    /// (including feet/shins inside a naturally filled straddling voxel) stays lit from both in
+    /// front and downhill; limbs behind a player wall starting on the slope's top filled voxel
+    /// (both inside a chunk and with the wall's first block in the chunk above) or behind a natural
+    /// ridge's solid core stay dark; with facets off the beam box matches plain
+    /// `OpacityBoxWriter::lay` bit for bit.
+    #[test]
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss,
+        clippy::too_many_lines
+    )]
+    fn zombie_limbs_on_faceted_slopes_stay_lit_and_shadow_behind_wall_foot_and_ridge_solid_core() {
+        use crate::actors::manifest::Manifest;
+        use crate::actors::position::MorkPosition;
+        use crate::actors::rigs::{Figure, Rigs};
+        use crate::actors::stamp::STAMP_FILE;
+        use crate::actors::table::Table;
+        use crate::movement::facets::Mark;
+        use crate::world::cone::{Beam, ShadeActorPose, shade_words_for};
+        use crate::world::coords::VOXELS_PER_METRE;
+        use std::f32::consts::{FRAC_PI_2, PI};
+
+        clock::start();
+        let assets = mork_test_support::assets::unpacked(STAMP_FILE);
+        let shared = crate::content::tests_support::base_shared();
+        let manifest = Manifest::load(&assets).expect("manifest loads");
+        let files = manifest.kind_files(&assets, &shared).expect("kind files");
+        let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("rigs footprint"));
+        let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("rigs load");
+        let mob_kind = rigs
+            .kinds
+            .iter()
+            .position(|k| matches!(k.figure, Figure::Mob { .. }))
+            .expect("base content has a zombie mob");
+        let table_footprint = Table::footprint(2, &rigs).expect("table footprint");
+        let table_blocks = shared.table();
+        let mut wg_faceted = shared.worldgen();
+        wg_faceted.faceted = 1;
+        let stone = wg_faceted.rock;
+        let voxels_per_m = VOXELS_PER_METRE as f32;
+        let wpr = shade_words_for(rigs.max_bones);
+
+        let beam_aimed = |eye: [f32; 3], target: [f32; 3]| {
+            let to = [target[0] - eye[0], target[1] - eye[1], target[2] - eye[2]];
+            let len = (to[0] * to[0] + to[1] * to[1] + to[2] * to[2]).sqrt();
+            Beam {
+                frame: ChunkPos::new(0, 0, 0),
+                eye,
+                look: to.map(|d| d / len),
+                cos_half_angle: 30.0_f32.to_radians().cos(),
+                range: 40.0,
+                level: 15,
+            }
+        };
+        let pose_mob = |x: f32, y_drawn: f32, z: f32, heading: f32| {
+            let mut table_block = OwnedBlock::new(table_footprint);
+            let mut actor_table = Table::new(&table_block.arena(), 2, &rigs, 1).expect("table");
+            // Stand the told position half a voxel above the drawn slope and lower via
+            // `set_render_y_offset`, matching how walkers sit on faceted slopes.
+            let told_y = y_drawn + 0.5;
+            let pos = MorkPosition::default()
+                .moved([x / voxels_per_m, told_y / voxels_per_m, z / voxels_per_m])
+                .expect("near");
+            let handle =
+                actor_table.spawn(&rigs, u32::try_from(mob_kind).expect("kind"), 1, pos, heading).expect("spawn");
+            actor_table.set_render_y_offset(handle, (y_drawn - told_y) / voxels_per_m).expect("offset");
+            actor_table.pump(&rigs, 0.0, MorkPosition::default(), None).expect("pump");
+            let mut actors = vec![ShadeActorPose::default(); 2];
+            let mut middles = vec![[f32::NAN; 3]; 2 * rigs.max_bones];
+            let count = actor_table.write_shade_poses(&rigs, &mut actors, &mut middles);
+            assert_eq!(count, 1);
+            (handle, actors[..1].to_vec(), middles[..rigs.max_bones].to_vec())
+        };
+
+        // 1. 30-degree (148/256) and 45-degree (256/256) slopes, lit from in front and from downhill.
+        let slopes: [(&str, i32, i32, f32); 2] =
+            [("30 deg", 8 * 256 + 64, 148, 12.10), ("45 deg", 8 * 256 + 13, 256, 12.10)];
+        let mut slope_45_blocks = None;
+        let mut slope_45_ground = None;
+        for (label, base_q, slope_q, z_mob) in slopes {
+            let y_surf = |z: f32| (base_q as f32 + slope_q as f32 * (z - 12.0)) / 256.0;
+            let (blocks, ground) =
+                faceted_slope_chunk(|z| base_q + (i32::try_from(z).expect("z") - 12) * slope_q, stone);
+            let y_mob = y_surf(z_mob);
+            let target = [8.5, y_mob + 1.8, z_mob];
+            let lights =
+                [("front", [2.5, y_mob + 3.0, z_mob], -FRAC_PI_2), ("downhill", [8.5, y_surf(6.5) + 3.0, 6.5], PI)];
+            for (dir, eye, heading) in lights {
+                let (handle, actors, middles) = pose_mob(8.5, y_mob, z_mob, heading);
+                let chunk0 = [(ChunkPos::new(0, 0, 0), &*blocks, &ground)];
+                let case = SlopeShadeCase {
+                    chunks: &chunk0,
+                    beam: beam_aimed(eye, target),
+                    actors: &actors,
+                    middles: &middles,
+                    max_bones: rigs.max_bones,
+                };
+                let (_, gens, words) = run_cone_and_shade_on_worker(&table_blocks, &wg_faceted, &case);
+                let slot = handle.slot as usize;
+                assert_eq!(gens[slot], handle.generation, "{label} {dir}: zombie in beam");
+                let mut over_ground = 0_u32;
+                let mut in_filled = 0_u32;
+                for (b, &m) in middles[..actors[0].bones as usize].iter().enumerate() {
+                    if !m[1].is_finite() {
+                        continue;
+                    }
+                    let p = m.map(|c| c * voxels_per_m);
+                    if p[1] > y_surf(p[2]) {
+                        over_ground += 1;
+                        let v = p.map(|c| c.floor() as usize);
+                        if ground.filled(v) {
+                            in_filled += 1;
+                        }
+                        let lit = (words[slot * wpr + b / 32] >> (b % 32)) & 1 != 0;
+                        assert!(lit, "{label} {dir}: bone {b} at {p:?} above slope {} went dark", y_surf(p[2]));
+                    }
+                }
+                assert!(over_ground > 0, "{label} {dir}: expected bones over drawn slope");
+                assert!(in_filled > 0, "{label} {dir}: expected limb inside filled slope voxel (red without mending)");
+            }
+            if slope_q == 256 {
+                slope_45_blocks = Some(blocks);
+                slope_45_ground = Some(ground);
+            }
+        }
+
+        // 2. Foot of a player wall built on a slope, its `Mark::Whole` blocks starting right on
+        //    top of the ground's top filled voxel (`y = 7..=12` above unmarked natural `[x, 6, 10]`),
+        //    lamp low and downhill: every limb behind it stays dark (no slit under the wall's foot).
+        let wall_vox = Voxel::new(stone, RampMode::Off).expect("wall fits");
+        let foot_surface = |base_y_q: i32, z: usize| base_y_q + (i32::try_from(z).expect("z") - 10) * 77;
+        let (mut foot_blocks, mut foot_ground) = faceted_slope_chunk(|z| foot_surface(6 * 256 + 102, z), stone);
+        assert!(
+            foot_ground.filled([8, 6, 10]) && !foot_ground.wholly_ground([8, 6, 10]) && !foot_ground.filled([8, 7, 10]),
+            "top filled voxel at z = 10 is unmarked straddling [8, 6, 10]"
+        );
+        for x in 4..=12 {
+            for y in 7..=12 {
+                foot_blocks[local_index(x, y, 10)] = wall_vox;
+                foot_ground.set_mark([x, y, 10], Some(Mark::Whole));
+            }
+        }
+        let y_foot_slope = |z: f32| ((6 * 256 + 102) as f32 + 77.0 * (z - 10.0)) / 256.0;
+        let (handle, actors, middles) = pose_mob(8.5, y_foot_slope(11.2), 11.2, PI);
+        assert!(
+            middles[..actors[0].bones as usize].iter().any(|m| m[1].is_finite() && m[1] * voxels_per_m < 7.0),
+            "at least one foot bone sits below the wall's first block y = 7"
+        );
+        let foot_chunks = [(ChunkPos::new(0, 0, 0), &*foot_blocks, &foot_ground)];
+        let foot_case = SlopeShadeCase {
+            chunks: &foot_chunks,
+            beam: beam_aimed([8.5, 6.2, 6.0], [8.5, y_foot_slope(11.2) + 1.0, 11.2]),
+            actors: &actors,
+            middles: &middles,
+            max_bones: rigs.max_bones,
+        };
+        let (_, gens, words) = run_cone_and_shade_on_worker(&table_blocks, &wg_faceted, &foot_case);
+        assert_eq!(gens[handle.slot as usize], handle.generation, "zombie behind wall foot is in beam cone");
+        assert!(
+            words[handle.slot as usize * wpr..(handle.slot as usize + 1) * wpr].iter().all(|&w| w == 0),
+            "every limb behind a wall starting on the slope's top filled voxel stays dark"
+        );
+
+        // 2b. Same wall foot across a chunk ceiling: top filled voxel is `[x, 15, 10]` in chunk
+        //     `(0, 0, 0)` and the wall's first `Mark::Whole` block is `[x, 0, 10]` in `(0, 1, 0)`.
+        let (bot_blocks, bot_ground) = faceted_slope_chunk_at(0, |z| foot_surface(15 * 256 + 102, z), stone);
+        let (mut top_blocks, mut top_ground) = faceted_slope_chunk_at(1, |z| foot_surface(15 * 256 + 102, z), stone);
+        assert!(
+            bot_ground.filled([8, 15, 10]) && !bot_ground.wholly_ground([8, 15, 10]) && !top_ground.filled([8, 0, 10]),
+            "top filled voxel at z = 10 is [8, 15, 10] in chunk (0, 0, 0)"
+        );
+        for x in 4..=12 {
+            for y in 0..=5 {
+                top_blocks[local_index(x, y, 10)] = wall_vox;
+                top_ground.set_mark([x, y, 10], Some(Mark::Whole));
+            }
+        }
+        let y_top_slope = |z: f32| ((15 * 256 + 102) as f32 + 77.0 * (z - 10.0)) / 256.0;
+        let (handle, actors, middles) = pose_mob(8.5, y_top_slope(11.2), 11.2, PI);
+        assert!(
+            middles[..actors[0].bones as usize].iter().any(|m| m[1].is_finite() && m[1] * voxels_per_m < 16.0),
+            "at least one foot bone sits below the wall's first block in chunk (0, 1, 0)"
+        );
+        let split_chunks =
+            [(ChunkPos::new(0, 0, 0), &*bot_blocks, &bot_ground), (ChunkPos::new(0, 1, 0), &*top_blocks, &top_ground)];
+        let split_case = SlopeShadeCase {
+            chunks: &split_chunks,
+            beam: beam_aimed([8.5, 15.2, 6.0], [8.5, y_top_slope(11.2) + 1.0, 11.2]),
+            actors: &actors,
+            middles: &middles,
+            max_bones: rigs.max_bones,
+        };
+        let (_, gens, words) = run_cone_and_shade_on_worker(&table_blocks, &wg_faceted, &split_case);
+        assert_eq!(gens[handle.slot as usize], handle.generation, "zombie behind cross-chunk wall foot is in cone");
+        assert!(
+            words[handle.slot as usize * wpr..(handle.slot as usize + 1) * wpr].iter().all(|&w| w == 0),
+            "every limb behind a wall whose first block lies in the chunk above stays dark"
+        );
+
+        // 3. Behind a higher natural faceted ridge's solid core (peak y = 12.5 at z = 8,
+        //    `wholly_ground` core to y = 11): no `Mark::Whole` blocks, yet every limb of the zombie
+        //    standing behind the ridge's solid core stays dark.
+        let (ridge_blocks, ridge_ground) =
+            faceted_slope_chunk(|z| 12 * 256 + 128 - (i32::try_from(z).expect("z") - 8).abs() * 256, stone);
+        let (handle, actors, middles) = pose_mob(8.5, 6.5, 14.0, PI);
+        assert!(actors[0].bounds.high[1] * voxels_per_m < 11.0, "zombie stands behind the ridge's solid core");
+        let ridge_chunks = [(ChunkPos::new(0, 0, 0), &*ridge_blocks, &ridge_ground)];
+        let ridge_case = SlopeShadeCase {
+            chunks: &ridge_chunks,
+            beam: beam_aimed([8.5, 9.5, 2.5], [8.5, 9.5, 14.0]),
+            actors: &actors,
+            middles: &middles,
+            max_bones: rigs.max_bones,
+        };
+        let (_, gens, words) = run_cone_and_shade_on_worker(&table_blocks, &wg_faceted, &ridge_case);
+        assert_eq!(gens[handle.slot as usize], handle.generation, "zombie behind ridge's solid core is in beam cone");
+        assert!(
+            words[handle.slot as usize * wpr..(handle.slot as usize + 1) * wpr].iter().all(|&w| w == 0),
+            "every limb behind a natural ridge's solid core stays dark"
+        );
+
+        // 4. With facets off, build_beam_box matches plain OpacityBoxWriter::lay bit-for-bit.
+        let blocks_45 = slope_45_blocks.expect("45 deg blocks");
+        let ground_45 = slope_45_ground.expect("45 deg ground");
+        let y_45 = |z: f32| ((8 * 256 + 13) as f32 + 256.0 * (z - 12.0)) / 256.0;
+        let mut wg_plain = wg_faceted;
+        wg_plain.faceted = 0;
+        let plain_beam = beam_aimed([8.5, y_45(6.5) + 3.0, 6.5], [8.5, y_45(12.30) + 1.8, 12.30]);
+        let (_, actors, middles) = pose_mob(8.5, y_45(12.30), 12.30, PI);
+        let plain_chunks = [(ChunkPos::new(0, 0, 0), &*blocks_45, &ground_45)];
+        let plain_case = SlopeShadeCase {
+            chunks: &plain_chunks,
+            beam: plain_beam,
+            actors: &actors,
+            middles: &middles,
+            max_bones: rigs.max_bones,
+        };
+        let (plain_words, _, _) = run_cone_and_shade_on_worker(&table_blocks, &wg_plain, &plain_case);
+        let mut expected = vec![0_u32; BEAM_BOX_WORDS];
+        let centre = plain_beam.eye_voxel();
+        let first = beam_box_origin(centre).chunk();
+        let n = beam_box_chunk(
+            usize::try_from(-first.x).expect("in box"),
+            usize::try_from(-first.y).expect("in box"),
+            usize::try_from(-first.z).expect("in box"),
+        );
+        let mut writer = OpacityBoxWriter::begin(&mut expected, centre, [&OPEN_TOPS; BEAM_BOX_COLUMNS]);
+        writer.lay(n, |i| blocks_45[i].block(), &table_blocks);
+        writer.finish();
+        assert_eq!(plain_words, expected, "facets-off beam box matches plain OpacityBoxWriter::lay to the bit");
     }
 }

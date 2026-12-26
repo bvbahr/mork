@@ -530,11 +530,8 @@ mod tests {
             .filter(|run| matches!(run.how, How::Frames(def) if matches!(def.gates, RunGates::Framed | RunGates::Lit)))
             .map(|run| run.name)
             .collect();
-        // The lit horde on stepped ground is run by name alone: whether it keeps the actors' share is not yet ruled, and
-        // a part that did not would fail every scenarios run.
-        let by_name = "crowd-d256-night-near-lit-rough";
-        assert_eq!(framed, ["crowd-d256-near", "crowd-d256-night-near", "crowd-d256-night-near-lit", by_name]);
-        for name in framed.into_iter().filter(|&name| name != by_name) {
+        assert_eq!(framed, ["crowd-d256-near", "crowd-d256-night-near", "crowd-d256-night-near-lit"]);
+        for name in framed {
             let part = Part::parse(name).unwrap_or_else(|_| panic!("{name} is no part of the scenarios"));
             for kpi in ["gpu.p99", "frame.p99", "system.max", "actors.gpu-share", "resident", "gpu-memory"] {
                 assert!(plan.scenario(part).iter().any(|judged| judged == kpi), "{name} is not judged by {kpi}");

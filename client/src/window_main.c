@@ -822,7 +822,7 @@ static bool upload_world(MorkCore *core)
                                     app.visit.stage == VISIT_LISTEN)
             && uploaded;
     CpuScope actors = cpu_scope_begin();
-    uploaded = actors_scene_upload(&app.actors, &app.camera, world_aspect()) && uploaded;
+    uploaded = actors_scene_upload(&app.actors, &app.camera, world_aspect(), app.beams.live) && uploaded;
     cpu_scope_end(core, MorkTiming_ActorsUpload, actors);
     if (app.measure.stage == MEASURE_OPEN) {
         uploaded = actors_scene_window_frame(&app.actors, &app.camera.eye) && uploaded;
@@ -1339,9 +1339,9 @@ static void count_from_here(MorkCore *core)
     app.counted_from = app.frames;
 }
 
-/* Gives each view distance tried its own figures (begin_rejoin): the frame after the one that wrote the
-   ending session's profile counts them anew. True on that frame, whose interval spans the profile's write
-   and is skipped. */
+/* Gives each session its own figures (begin_rejoin): the frame after the one that wrote the ending
+   session's profile counts them anew. True on that frame, whose interval spans the profile's write and is
+   skipped. */
 static bool rejoin_frame_begin(MorkCore *core)
 {
     if (!app.rejoin.count_anew) {
@@ -1716,7 +1716,7 @@ static void cleanup(void)
         report_memory();
     }
     /* A play run that failed writes one too: the frames up to the failure are the ones to send. A run that
-       rejoined writes one in any case, for the view distance it ended at. */
+       rejoined writes one in any case, for the session it ended in. */
     if (app.host.core != nullptr && (for_play() || app.visit.rejoined)) {
         write_profile(MorkProfileCause_Quit);
     }

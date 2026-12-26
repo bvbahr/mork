@@ -47,8 +47,8 @@ const LAST_SEEN: [i32; 3] = [165, -67, 17];
 const FIRST_UNSEEN_TICKS: u64 = 6;
 
 /// The most ticks the player is kept in sight waiting for a route. The first route over the building's chunks is a
-/// field stopped at the zombie, built on ground with no graph at the shipped budget: this bound is what holds a
-/// first route on cold ground to the content's budget.
+/// field stopped at the zombie, built on ground with no graph at the routing fixture's budget (the shipped set routes
+/// nothing): this bound holds a first route on cold ground to that budget.
 const SIGHT_TICKS: u64 = 600;
 
 /// Where the player steps to, in voxels east of the column they were seen in: hidden by the wall beside the door

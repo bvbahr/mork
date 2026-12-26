@@ -45,6 +45,15 @@ impl<'a> Figure<'a> {
     }
 }
 
+/// One bone's vertices at rest, across the kind's mesh and every derived LOD level: their bounding
+/// box's middle and the furthest distance from it to any of those vertices, or a negative radius
+/// when the bone owns no vertices.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoneSphere {
+    pub centre: [f32; 3],
+    pub radius: f32,
+}
+
 #[derive(Clone, Copy)]
 pub struct Kind<'a> {
     pub name: &'a str,
@@ -52,6 +61,8 @@ pub struct Kind<'a> {
     pub mesh: Mesh<'a>,
     /// The mesh at each distance level beyond the first, nearest first.
     pub lods: Lods<'a>,
+    /// One rest bounding sphere per bone of `figure.body()`, across `mesh` and `lods`.
+    pub bone_spheres: &'a [BoneSphere],
 }
 
 #[derive(Clone, Copy)]
@@ -77,7 +88,8 @@ impl<'a> Kind<'a> {
                 doll.validate_eye_height(kind, *eye_height)?;
                 let mesh = assemble(arena, files, &doll.rig)?;
                 let lods = lod::derive(arena, &mesh, lod_keeps).map_err(|e| e.prefixed(doll.name))?;
-                Ok(Self { name: doll.name, figure: Figure::Doll(doll), mesh, lods })
+                let bone_spheres = bone_spheres(arena, doll.rig.body.bones.len(), &mesh, &lods)?;
+                Ok(Self { name: doll.name, figure: Figure::Doll(doll), mesh, lods, bone_spheres })
             }
         }
     }
@@ -113,13 +125,55 @@ impl<'a> Kind<'a> {
         let stride_metres = positive(format_args!("{name}: the walk's strideMetres"), stride_metres)?;
         let cycles = positive(format_args!("{name}: the walk's cycles"), cycles)?;
         let lods = lod::derive(arena, &mesh, lod_keeps).map_err(|e| e.prefixed(name))?;
+        let bone_spheres = bone_spheres(arena, humanoid.body.bones.len(), &mesh, &lods)?;
         Ok(Self {
             name: arena.str(name)?,
             figure: Figure::Mob { humanoid, stride_metres, gait_period: TAU * cycles },
             mesh,
             lods,
+            bone_spheres,
         })
     }
+}
+
+/// One rest sphere per bone across `mesh` and every level of `lods`, matching `actors_cull_bone_spheres`.
+fn bone_spheres<'a>(
+    arena: &Arena<'a>,
+    bones: usize,
+    mesh: &Mesh<'_>,
+    lods: &Lods<'_>,
+) -> Result<&'a [BoneSphere], LoadError> {
+    let meshes = std::iter::once(mesh).chain(lods.levels.iter());
+    arena.collect(0..bones, |bone| {
+        let mut low = [f32::INFINITY; 3];
+        let mut high = [f32::NEG_INFINITY; 3];
+        for level in meshes.clone() {
+            for vertex in level.vertices {
+                if vertex.bone as usize != bone {
+                    continue;
+                }
+                for axis in 0..3 {
+                    low[axis] = low[axis].min(vertex.position[axis]);
+                    high[axis] = high[axis].max(vertex.position[axis]);
+                }
+            }
+        }
+        if low[0] > high[0] {
+            return Ok(BoneSphere { centre: [0.0; 3], radius: -1.0 });
+        }
+        let centre: [f32; 3] = std::array::from_fn(|axis| f32::midpoint(low[axis], high[axis]));
+        let mut furthest = 0.0_f32;
+        for level in meshes.clone() {
+            for vertex in level.vertices {
+                if vertex.bone as usize != bone {
+                    continue;
+                }
+                let d: [f32; 3] = std::array::from_fn(|axis| vertex.position[axis] - centre[axis]);
+                furthest = furthest.max(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            }
+        }
+        Ok(BoneSphere { centre, radius: furthest.sqrt() })
+    })
 }
 
 impl Rigs<'_> {

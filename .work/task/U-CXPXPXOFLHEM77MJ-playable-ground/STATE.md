@@ -36,17 +36,20 @@ Out:
 - The branch task/new-ground is main with task/facet-body and task/map-squares merged in.
 
 ## Next
-It can be walked on: `mise run play-new-ground` from task/new-ground-draw at bda08c8ff, which joins the server, the drawing and the player's own prediction. The owner has been told (2026-12-26). Next, in this order:
-1. The walk's test in the real client ends, and the gaps at the borders of chunks near a tunnel are closed.
-2. The two commits that came after the join go in: how zombies find walls and strike (d20bc7f90, reviewed), and digging and building shown at once (6b82c6e31, in review).
-3. Main is merged in once, when walls-that-hold is on it: the crowd and the walls change how zombies walk and strike in the same code.
-4. The last commit of the drawing, then one round of fixes on what the reviews and the owner's play have shown.
+The first version is whole and can be played, with main as of 76e367077 in it: `mise run play-new-ground --fresh` from task/new-ground-draw, `2` for a second player. The owner has been told (2026-12-26) and hasn't said yet how it plays. Their word leads the one round of fixes that is left; `PLAN.md` has the steps after it.
+
+Meanwhile the horde's lead writes the ground's height for hordes that come out, from 1a69a8ff1, and trees and rocks are built on top of the same commit.
 
 After the owner has played it, the drawing stays with milestone/own-art's session and the rest goes to the horde's (the owner, 2026-12-26: "this session should focus 100% on the new looks").
 
-What the reviews leave for later is one list, `gpc21:/opt/coding/share/mork/new-ground/before-main.md`, which moves into `PLAN.md` when the lines are joined.
-
 ## Evidence
+All at 1a69a8ff1, on the build host unless it says otherwise:
+- Walking brings no correction: 57.5 m in the real client with 0 corrections, and 71.9 m with 6 digs of 6 landed at a26d3f6e6.
+- 2,382 tests of core, server and capi pass, and the client's 20,378 checks.
+- What stands on a slope looks so: the feet of others are at most 0.2 cm off at 30° and 3 m/s (the limit is 5 cm), and no height leaps by more than 7.6 cm in a frame (12 cm).
+- On the reference machine at dc77ec0c2, by day, from 30 m up, without a flashlight (p99, the limits of D-CBCY4M2MH23FPM7A in brackets): the ground alone takes 1.4 ms of GPU for the terrain (7), 3.1 ms for the whole frame (14) and 0.6 ms a tick (8). With 248 zombies it is 2.4 ms, 5.1 ms and 2.6 ms, and their drawing takes 1.1 ms (4).
+- That was no full siege: about 160 of the 248 hunted. The rest had turned or strolled off in the five seconds before the player joined, and it isn't the ground: on the build host 4 % stand idle on both grounds when the player joins at once, and 44 % on both after five seconds.
+- Pictures, reports and reviews: `gpc21:/opt/coding/share/mork/new-ground/`; the logs of the timing are in `timing/` there.
 
 ## Harvest
-- [ ] perf: what the ground costs in play on the reference machine, beside today's, before anything of it comes to main
+- [ ] perf: what the ground costs in play on the reference machine, beside today's, before anything of it comes to main. Still to be timed: the view from a player's eyes, a flashlight at night, a full siege and a chase

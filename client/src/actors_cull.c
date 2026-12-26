@@ -155,8 +155,24 @@ static_assert(alignof(ActorSphere) == alignof(float) && alignof(MorkBounds) == a
         at += (size_t)(count) * sizeof *(array);                                                                       \
     } while (0)
 
+uint32_t actors_max_bones(uint32_t kinds, const uint32_t bones[])
+{
+    uint32_t most = 0;
+    for (uint32_t kind = 0; kind < kinds; kind++) {
+        most = bones[kind] > most ? bones[kind] : most;
+    }
+    return most;
+}
+
+uint32_t actors_shade_slot_words(uint32_t max_bones)
+{
+    uint32_t wpr = max_bones == 0 ? 0 : (max_bones - 1u) / 32u + 1u;
+    return 2u + MORK_LIGHT_SLOTS * wpr;
+}
+
 /* Lays a store of `slots` and `kinds` in `block`, or measures it when `block` is null, and returns its bytes. */
-static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint32_t kinds, const uint32_t bones[])
+static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint32_t kinds, const uint32_t bones[],
+                  uint32_t max_bones)
 {
     size_t at = 0;
     for (uint32_t kind = 0; kind < kinds; kind++) {
@@ -168,37 +184,40 @@ static size_t lay(ActorsStore *store, unsigned char *block, uint32_t slots, uint
     LAY(store->row_submitted, slots);
     LAY(store->seen_placements, slots);
     LAY(store->seen_instances, slots);
-    LAY(store->seen_bounds, slots);
-    LAY(store->seen_proven, slots);
-    LAY(store->seen_above, slots);
+    LAY(store->shade_words, (size_t)slots * actors_shade_slot_words(max_bones));
     return at;
 }
 
 #undef LAY
 
-size_t actors_store_slot_bytes(void)
+size_t actors_store_slot_bytes(uint32_t max_bones)
 {
     ActorsStore measured = {};
-    return lay(&measured, nullptr, 1, 0, nullptr);
+    return lay(&measured, nullptr, 1, 0, nullptr, max_bones);
 }
 
 size_t actors_store_kinds_bytes(uint32_t kinds, const uint32_t bones[])
 {
     ActorsStore measured = {};
-    return lay(&measured, nullptr, 0, kinds, bones);
+    return lay(&measured, nullptr, 0, kinds, bones, 0);
 }
 
 bool actors_store_make(ActorsStore *store, uint32_t slots, uint32_t kinds, const uint32_t bones[])
 {
-    ActorsStore made = { .slots = slots, .kinds = kinds };
-    made.bytes = lay(&made, nullptr, slots, kinds, bones);
+    uint32_t max_bones = actors_max_bones(kinds, bones);
+    size_t shade_cap = (size_t)slots * actors_shade_slot_words(max_bones);
+    if (shade_cap > UINT32_MAX) {
+        return false;
+    }
+    ActorsStore made = { .slots = slots, .kinds = kinds, .shade_capacity = (uint32_t)shade_cap };
+    made.bytes = lay(&made, nullptr, slots, kinds, bones, max_bones);
     /* A store of no slot and no bone still is one. */
     made.block = calloc(1, made.bytes != 0 ? made.bytes : 1);
     if (made.block == nullptr) {
         return false;
     }
     memcpy(made.bones, bones, kinds * sizeof *bones);
-    lay(&made, made.block, slots, kinds, bones);
+    lay(&made, made.block, slots, kinds, bones, max_bones);
     *store = made;
     return true;
 }

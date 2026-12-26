@@ -17,9 +17,14 @@ use super::motion::{Motion, Support};
 use super::pose::BoneXform;
 use super::position::MorkPosition;
 use super::rig::Humanoid;
-use super::rigs::{Figure, Kind, Rigs};
+use super::rigs::{BoneSphere, Figure, Kind, Rigs};
 use crate::content::MAX_ACTOR_POSE_EVERY;
+use crate::world::cone::{MorkBounds, ShadeActorPose, middle_same};
 use crate::world::light::{ActorLight, MAX_LIGHT};
+
+/// Margin added to a posed actor's culling bounds on each side except the feet, matching
+/// `actors_cull_box` so shading bounds agree with the renderer's.
+const CULL_MARGIN_METRES: f32 = 0.05;
 
 /// Names an actor. Generation 0 never names one, so a zeroed handle is a null handle.
 #[repr(C)]
@@ -910,6 +915,66 @@ impl<'a> Table<'a> {
         self.rows
     }
 
+    pub fn pumps(&self) -> u64 {
+        self.pumps
+    }
+
+    /// Writes every drawn row's handle, bounding box (`low[1]` is its feet) and posed bone middles
+    /// (in metres from the last pump's camera) into `out_actors` and `out_middles` (strided by
+    /// `rigs.max_bones`), using the actual drawn placements and palettes (including first-person
+    /// doll shifts and collapsed bones, and omitting a first-person mob). Returns the row count.
+    #[allow(clippy::cast_possible_truncation)] // a rig's bone count fits u32
+    pub fn write_shade_poses(
+        &self,
+        rigs: &Rigs<'_>,
+        out_actors: &mut [ShadeActorPose],
+        out_middles: &mut [[f32; 3]],
+    ) -> usize {
+        let max_bones = rigs.max_bones;
+        for (at, range) in self.ranges.iter().enumerate() {
+            let spheres = rigs.kinds[at / self.levels].bone_spheres;
+            let bones = spheres.len();
+            let first = range.first_row as usize;
+            for row in first..first + range.rows as usize {
+                let row_middles = &mut out_middles[row * max_bones..row * max_bones + bones];
+                let bounds = pose_actor_with(spheres, self.palette_row(row), &self.placements[row], |bone, middle| {
+                    row_middles[bone] = middle;
+                });
+                out_actors[row] = ShadeActorPose { handle: self.handles[row], bones: bones as u32, bounds };
+            }
+        }
+        self.rows
+    }
+
+    /// Whether the last pump's drawn poses match `(actors, middles)` with no threshold (vertexless
+    /// NaN bones comparing unchanged), without writing to any snapshot.
+    pub fn shade_poses_match(&self, rigs: &Rigs<'_>, actors: &[ShadeActorPose], middles: &[[f32; 3]]) -> bool {
+        if actors.len() != self.rows {
+            return false;
+        }
+        let max_bones = rigs.max_bones;
+        for (at, range) in self.ranges.iter().enumerate() {
+            let spheres = rigs.kinds[at / self.levels].bone_spheres;
+            let bones = spheres.len();
+            let first = range.first_row as usize;
+            for row in first..first + range.rows as usize {
+                let existing = &actors[row];
+                if existing.handle != self.handles[row] || existing.bones as usize != bones {
+                    return false;
+                }
+                let existing_middles = &middles[row * max_bones..row * max_bones + bones];
+                let mut same = true;
+                let bounds = pose_actor_with(spheres, self.palette_row(row), &self.placements[row], |bone, middle| {
+                    same &= middle_same(middle, existing_middles[bone]);
+                });
+                if !same || existing.bounds != bounds {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// The pump of each run of `Rigs::pose_every` the actor is posed in while it is far from the camera as of the last
     /// pump, `None` while it is not: posed every pump.
     pub fn pose_phase(&self, handle: MorkActorHandle) -> Result<Option<usize>, ActorError> {
@@ -933,6 +998,55 @@ fn write_bone_palette(palette: &mut [f32], xforms: &[BoneXform]) {
             out[axis * 4 + 3] = t[axis] as f32;
         }
     }
+}
+
+/// Transforms every bone's rest sphere centre by `palette_row` and `placement` (the exact draw
+/// transform of the vertex stage), calling `visit(bone, middle)` with `[f32::NAN; 3]` for
+/// vertexless bones, and returns the actor's bounding box with `low[1]` at its feet.
+fn pose_actor_with(
+    spheres: &[BoneSphere],
+    palette_row: &[f32],
+    placement: &MorkPlacement,
+    mut visit: impl FnMut(usize, [f32; 3]),
+) -> MorkBounds {
+    let (s, c) = placement.yaw.sin_cos();
+    let feet = placement.offset;
+    let mut low = feet;
+    let mut high = feet;
+    for (bone, sphere) in spheres.iter().enumerate() {
+        if sphere.radius < 0.0 {
+            visit(bone, [f32::NAN; 3]);
+            continue;
+        }
+        let rows = &palette_row[bone * FLOATS_PER_BONE..(bone + 1) * FLOATS_PER_BONE];
+        let moved: [f32; 3] = std::array::from_fn(|axis| {
+            let r = &rows[axis * 4..axis * 4 + 4];
+            r[0] * sphere.centre[0] + r[1] * sphere.centre[1] + r[2] * sphere.centre[2] + r[3]
+        });
+        let turned = [c * moved[0] + s * moved[2], moved[1], -s * moved[0] + c * moved[2]];
+        let middle = [turned[0] + feet[0], turned[1] + feet[1], turned[2] + feet[2]];
+        visit(bone, middle);
+        let mut reach = [0.0_f32; 3];
+        for column in 0..3 {
+            let (x, y, z) = (rows[column], rows[4 + column], rows[8 + column]);
+            let (across, along) = (c * x + s * z, -s * x + c * z);
+            reach[0] += across * across;
+            reach[1] += y * y;
+            reach[2] += along * along;
+        }
+        for axis in 0..3 {
+            let extent = sphere.radius * reach[axis].sqrt();
+            low[axis] = low[axis].min(middle[axis] - extent);
+            high[axis] = high[axis].max(middle[axis] + extent);
+        }
+    }
+    low[0] -= CULL_MARGIN_METRES;
+    low[1] = feet[1];
+    low[2] -= CULL_MARGIN_METRES;
+    for bound in &mut high {
+        *bound += CULL_MARGIN_METRES;
+    }
+    MorkBounds { low, high }
 }
 
 /// Whether a pump's time, camera and eye are numbers it can take: what `Table::pump` refuses with a `BadArgument`,
