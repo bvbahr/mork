@@ -37,8 +37,15 @@ pub const HERDS_ACTIVE_P99_LIMIT: Duration = Duration::from_micros(500);
 pub const REQUIRED_KIND_TICKS: usize = 1_000;
 /// Minimum reads a blocked-ground refused tick must spend to prove it reached the per-tick read cap.
 pub const NO_GROUND_MIN_READS: u32 = MAX_READS_PER_TICK - MAX_READS_PER_SPOT;
-/// Minimum first-sight distance from the walking player for a zombie unfolding ahead of interest.
+/// Minimum first-sight distance from the walking player for a zombie unfolding ahead of interest, on a clean link.
 pub const EDGE_MIN_DISTANCE_M: f32 = 91.0;
+/// The same on the impaired link. A zombie enters the 96 m interest, its first word and its class's next, 15 ticks
+/// (the floor interval at 30 Hz) later, are lost, and it is heard 30 ticks after the first. The player is drawn
+/// 4 ticks ahead (one past the 100 ms round trip), so the flight at 5.04 m/s and a zombie wandering towards it at
+/// 0.9 m/s close 34 ticks of 5.94 m/s: 96 - 6.7 = 89.3 m, and 88 keeps 1.3 m for a round trip measured longer.
+/// The lower bound hides nothing: how near the server lets a zombie come out is judged by the clean flight, on the
+/// same server code, and the impaired one judges what loss may add.
+pub const EDGE_MIN_DISTANCE_IMPAIRED_M: f32 = 88.0;
 /// Minimum zombie appearances required to judge the edge-appearance check.
 pub const EDGE_MIN_SEEN: usize = 300;
 /// Horizontal Chebyshev exclusion radius around a newly admitted joiner within which no herd may place a mob.
@@ -396,20 +403,23 @@ pub struct EdgeVerdict {
     pub under_limit: usize,
 }
 
-/// Reports and judges drawn zombie appearance distances against `EDGE_MIN_DISTANCE_M`. A failure
+/// Reports and judges drawn zombie appearance distances against `bound_m`, the link's bound. A failure
 /// also names `server_skipped`, the periods the server skipped during the flight, if any.
 pub fn judge_edge_distances(
     name: &str,
     sightings: &[f32],
+    bound_m: f32,
     min_seen: usize,
     server_skipped: u64,
     checks: &mut Checks,
 ) -> EdgeVerdict {
     let seen = sightings.len();
     let min_m = sightings.iter().copied().filter(|d| d.is_finite()).min_by(f32::total_cmp);
-    let under: Vec<f32> = sightings.iter().copied().filter(|d| !d.is_finite() || *d < EDGE_MIN_DISTANCE_M).collect();
+    let nearer_than = |limit: f32| sightings.iter().copied().filter(move |d| !d.is_finite() || *d < limit);
+    let under: Vec<f32> = nearer_than(bound_m).collect();
     report(&format!("{name}.seen"), seen as u64, "zombies");
-    report(&format!("{name}.under_91m"), under.len() as u64, "zombies");
+    // The clean bound's count on either link, so that the two flights' figures compare.
+    report(&format!("{name}.under_91m"), nearer_than(EDGE_MIN_DISTANCE_M).count() as u64, "zombies");
     if let Some(m) = min_m
         && m >= 0.0
     {
@@ -430,7 +440,7 @@ pub fn judge_edge_distances(
         } else {
             String::new()
         };
-        format!("{} zombies seen under {EDGE_MIN_DISTANCE_M} m (nearest {nearest}){skipped}", under.len())
+        format!("{} zombies seen under {bound_m} m (nearest {nearest}){skipped}", under.len())
     });
     EdgeVerdict { seen, min_m, under_limit: under.len() }
 }
@@ -1377,7 +1387,8 @@ fn run_crossing_edge(checks: &mut Checks, impaired: bool) {
         let server_skipped = server_missed_ticks(&server).saturating_sub(skipped_before);
         let pred = players[0].view().prediction.counts;
         close_and_stop(server, players);
-        judge_edge_distances(name, &sightings, EDGE_MIN_SEEN, server_skipped, checks);
+        let bound_m = if impaired { EDGE_MIN_DISTANCE_IMPAIRED_M } else { EDGE_MIN_DISTANCE_M };
+        judge_edge_distances(name, &sightings, bound_m, EDGE_MIN_SEEN, server_skipped, checks);
         report(&format!("{name}.prediction.comparable"), pred.comparable, "replays");
         report(&format!("{name}.prediction.stalls"), pred.stalls, "stalls");
         checks.check(name, pred.comparable > 0, || {
@@ -1443,8 +1454,8 @@ fn run_opposite_sides(checks: &mut Checks) {
         let herds_after = server.stats().herds;
         let (west_pred, east_pred) = (players[0].view().prediction.counts, players[1].view().prediction.counts);
         close_and_stop(server, players);
-        judge_edge_distances("hordes.opposite.west", &west, 32, server_skipped, checks);
-        judge_edge_distances("hordes.opposite.east", &east, 32, server_skipped, checks);
+        judge_edge_distances("hordes.opposite.west", &west, EDGE_MIN_DISTANCE_M, 32, server_skipped, checks);
+        judge_edge_distances("hordes.opposite.east", &east, EDGE_MIN_DISTANCE_M, 32, server_skipped, checks);
         checks.check("hordes.opposite", herds_after.unfolded > 0, || "no herd members unfolded".to_owned());
         checks.check("hordes.opposite", west_pred.comparable > 0 && east_pred.comparable > 0, || {
             format!("expected comparable replays (west {}, east {})", west_pred.comparable, east_pred.comparable)
