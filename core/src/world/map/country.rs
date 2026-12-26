@@ -345,6 +345,7 @@ mod tests {
                 lone: Vec::new(),
             })
             .collect();
+        let empty_buildings = std::sync::Arc::new(crate::world::buildings::CompiledLibrary::default());
         vec![
             Map {
                 countries: countries.clone(),
@@ -354,6 +355,8 @@ mod tests {
                 roads: Vec::new(),
                 way: None,
                 lone: None,
+                buildings: empty_buildings.clone(),
+                solid_blocks: [0; 4],
             },
             Map {
                 countries: countries[..1].to_vec(),
@@ -363,6 +366,8 @@ mod tests {
                 roads: Vec::new(),
                 way: None,
                 lone: None,
+                buildings: empty_buildings.clone(),
+                solid_blocks: [0; 4],
             },
             Map {
                 countries,
@@ -372,6 +377,8 @@ mod tests {
                 roads: Vec::new(),
                 way: None,
                 lone: None,
+                buildings: empty_buildings,
+                solid_blocks: [0; 4],
             },
         ]
     }

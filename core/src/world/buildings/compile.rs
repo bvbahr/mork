@@ -185,12 +185,20 @@ fn compile_roof(
     }
 }
 
+struct LookLuts {
+    block_lut: Vec<MorkBlockId>,
+    look_ladder_blocks: Vec<[MorkBlockId; 4]>,
+    look_slab: Vec<MorkBlockId>,
+    look_foundation: Vec<MorkBlockId>,
+    look_weights: Vec<u32>,
+}
+
 fn fill_look_luts(
     plan: &BuildingPlan,
     letter_keys: &[char],
     look_names: &[&String],
     blocks: &BlocksContent,
-) -> (Vec<MorkBlockId>, Vec<[MorkBlockId; 4]>, Vec<MorkBlockId>, Vec<MorkBlockId>, Vec<u32>) {
+) -> LookLuts {
     let h = usize::from(plan.storey_height);
     let num_letters = letter_keys.len();
     let num_looks = look_names.len();
@@ -247,7 +255,7 @@ fn fill_look_luts(
         }
     }
 
-    (block_lut, look_ladder_blocks, look_slab, look_foundation, look_weights)
+    LookLuts { block_lut, look_ladder_blocks, look_slab, look_foundation, look_weights }
 }
 
 fn compile_plan(plan: &BuildingPlan, blocks: &BlocksContent) -> CompiledPlan {
@@ -288,7 +296,7 @@ fn compile_plan(plan: &BuildingPlan, blocks: &BlocksContent) -> CompiledPlan {
     }
 
     let look_names: Vec<&String> = plan.looks.keys().collect();
-    let (block_lut, look_ladder_blocks, look_slab, look_foundation, look_weights) =
+    let LookLuts { block_lut, look_ladder_blocks, look_slab, look_foundation, look_weights } =
         fill_look_luts(plan, &letter_keys, &look_names, blocks);
 
     let layouts = plan
@@ -893,7 +901,7 @@ impl CompiledLibrary {
     /// ground walking floor (one voxel above the top of the slab).
     pub fn place(&self, spec: &VariantSpec, even_origin: [i32; 3]) -> PlacedBuilding {
         debug_assert!(
-            even_origin[0].is_multiple_of(2) && even_origin[1].is_multiple_of(2) && even_origin[2].is_multiple_of(2),
+            even_origin[0] % 2 == 0 && even_origin[1] % 2 == 0 && even_origin[2] % 2 == 0,
             "building origin must be even on every axis, got {even_origin:?}"
         );
         let _ = &self.plans[usize::from(spec.plan_idx)];
@@ -928,20 +936,20 @@ impl CompiledLibrary {
     /// footprint, below `col_ground` or foundation cap, or outside the horizontal envelope) so
     /// terrain outside the building stays untouched.
     pub fn sample_voxel(&self, pb: &PlacedBuilding, wx: i32, wy: i32, wz: i32, col_ground: i32) -> Option<MorkBlockId> {
-        let lx64 = i64::from(wx) - i64::from(pb.origin[0]);
-        let ly64 = i64::from(wy) - i64::from(pb.origin[1]);
-        let lz64 = i64::from(wz) - i64::from(pb.origin[2]);
+        let rel_x = i64::from(wx) - i64::from(pb.origin[0]);
+        let rel_y = i64::from(wy) - i64::from(pb.origin[1]);
+        let rel_z = i64::from(wz) - i64::from(pb.origin[2]);
         let oh = i64::from(pb.overhang);
-        if lx64 < -oh || lx64 >= i64::from(pb.out_w) + oh || lz64 < -oh || lz64 >= i64::from(pb.out_d) + oh {
+        if rel_x < -oh || rel_x >= i64::from(pb.out_w) + oh || rel_z < -oh || rel_z >= i64::from(pb.out_d) + oh {
             return None;
         }
         let min_found = -(i64::from(pb.slab_depth) + i64::from(pb.foundation_max_depth));
-        if ly64 < min_found || ly64 >= i64::from(pb.roof_max_y) {
+        if rel_y < min_found || rel_y >= i64::from(pb.roof_max_y) {
             return None;
         }
-        let lx = lx64 as i32;
-        let ly = ly64 as i32;
-        let lz = lz64 as i32;
+        let lx = rel_x as i32;
+        let ly = rel_y as i32;
+        let lz = rel_z as i32;
 
         let plan = &self.plans[usize::from(pb.plan_idx)];
         let layout = &plan.layouts[usize::from(pb.layout_idx)];
@@ -960,7 +968,7 @@ impl CompiledLibrary {
                 return Some(plan.look_slab[look]);
             }
             let target = (i64::from(col_ground) - i64::from(pb.origin[1])).max(min_found);
-            return (ly64 >= target).then_some(plan.look_foundation[look]);
+            return (rel_y >= target).then_some(plan.look_foundation[look]);
         }
 
         let xb_buf = [
@@ -1025,10 +1033,10 @@ fn sample_roof(
                 return None;
             }
             if let Some(bh) = bulkhead {
-                let abx0 = if xb.is_empty() { bh.x } else { stretch_anchor(bh.x, xb) };
-                let abz0 = if zb.is_empty() { bh.z } else { stretch_anchor(bh.z, zb) };
-                if sx >= abx0 && sx < abx0 + bh.w && sz >= abz0 && sz < abz0 + bh.d && ly < top_y + plan.storey_height {
-                    let li = usize::from(bh.grid[((sz - abz0) * bh.w + (sx - abx0)) as usize]);
+                let bh_x = if xb.is_empty() { bh.x } else { stretch_anchor(bh.x, xb) };
+                let bh_z = if zb.is_empty() { bh.z } else { stretch_anchor(bh.z, zb) };
+                if sx >= bh_x && sx < bh_x + bh.w && sz >= bh_z && sz < bh_z + bh.d && ly < top_y + plan.storey_height {
+                    let li = usize::from(bh.grid[((sz - bh_z) * bh.w + (sx - bh_x)) as usize]);
                     let dy = (ly - top_y) as usize;
                     return Some(eval_letter_block(plan, look, li, dy, pb.mirror_x, pb.turn));
                 }

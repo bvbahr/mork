@@ -1143,8 +1143,10 @@ impl PlacementStats {
 /// window), allocated once per square build so placement loops never allocate on the heap.
 const FOOT_CACHE_SIZE: usize = 1024;
 
+type FootSlot = Option<([i32; 2], Foot)>;
+
 struct FootCache {
-    slots: Box<[Option<([i32; 2], Foot)>]>,
+    slots: Box<[FootSlot]>,
 }
 
 impl FootCache {
@@ -1220,33 +1222,29 @@ fn check_footprint_nodes(
     max_drop: i32,
     mut sample: impl FnMut(i32, i32) -> Option<Foot>,
 ) -> bool {
-    let inner_nx_lo = ox.div_euclid(CELL) * CELL;
-    let inner_nx_hi = (ox + out_w + CELL - 1).div_euclid(CELL) * CELL;
-    let inner_nz_lo = oz.div_euclid(CELL) * CELL;
-    let inner_nz_hi = (oz + out_d + CELL - 1).div_euclid(CELL) * CELL;
+    let inner_lo = [ox.div_euclid(CELL) * CELL, oz.div_euclid(CELL) * CELL];
+    let inner_hi = [(ox + out_w + CELL - 1).div_euclid(CELL) * CELL, (oz + out_d + CELL - 1).div_euclid(CELL) * CELL];
 
-    let ring_nx_lo = inner_nx_lo - CELL;
-    let ring_nx_hi = inner_nx_hi + CELL;
-    let ring_nz_lo = inner_nz_lo - CELL;
-    let ring_nz_hi = inner_nz_hi + CELL;
+    let ring_lo = [inner_lo[0] - CELL, inner_lo[1] - CELL];
+    let ring_hi = [inner_hi[0] + CELL, inner_hi[1] + CELL];
 
     let floor_q = i64::from(oy) * Q;
     let lo_q = floor_q - UNDER_FLOOR * Q;
     let hi_q = floor_q + OVER_FLOOR * Q;
     let min_found_y = i64::from(oy - max_drop);
 
-    let mut nz = ring_nz_lo;
-    while nz <= ring_nz_hi {
-        let in_z = nz >= inner_nz_lo && nz <= inner_nz_hi;
-        let mut nx = ring_nx_lo;
-        while nx <= ring_nx_hi {
+    let mut nz = ring_lo[1];
+    while nz <= ring_hi[1] {
+        let in_z = nz >= inner_lo[1] && nz <= inner_hi[1];
+        let mut nx = ring_lo[0];
+        while nx <= ring_hi[0] {
             let Some(foot) = sample(nx, nz) else {
                 return false;
             };
             if foot.ground < lo_q || foot.ground > hi_q {
                 return false;
             }
-            if in_z && nx >= inner_nx_lo && nx <= inner_nx_hi {
+            if in_z && nx >= inner_lo[0] && nx <= inner_hi[0] {
                 if foot.ground.div_euclid(Q) < min_found_y {
                     return false;
                 }
@@ -1379,18 +1377,124 @@ impl<'a> PlacementCtx<'a> {
         oy: i32,
         max_drop: i32,
     ) -> bool {
-        let ring_nx_lo = ox.div_euclid(CELL) * CELL - CELL;
-        let ring_nx_hi = (ox + out_w + CELL - 1).div_euclid(CELL) * CELL + CELL;
-        let ring_nz_lo = oz.div_euclid(CELL) * CELL - CELL;
-        let ring_nz_hi = (oz + out_d + CELL - 1).div_euclid(CELL) * CELL + CELL;
-        if i64::from(ring_nx_lo) < self.sq_min[0]
-            || i64::from(ring_nx_hi) > self.sq_max[0]
-            || i64::from(ring_nz_lo) < self.sq_min[1]
-            || i64::from(ring_nz_hi) > self.sq_max[1]
+        let ring_lo = [ox.div_euclid(CELL) * CELL - CELL, oz.div_euclid(CELL) * CELL - CELL];
+        let ring_hi = [
+            (ox + out_w + CELL - 1).div_euclid(CELL) * CELL + CELL,
+            (oz + out_d + CELL - 1).div_euclid(CELL) * CELL + CELL,
+        ];
+        if i64::from(ring_lo[0]) < self.sq_min[0]
+            || i64::from(ring_hi[0]) > self.sq_max[0]
+            || i64::from(ring_lo[1]) < self.sq_min[1]
+            || i64::from(ring_hi[1]) > self.sq_max[1]
         {
             return false;
         }
         check_footprint_nodes(ox, oz, out_w, out_d, oy, max_drop, |nx, nz| Some(self.foot(nx, nz)))
+    }
+
+    fn check_access_steps(&mut self, placed: &PlacedBuilding, access: &EntranceAccess) -> bool {
+        let strip_count = usize::from(access.strip_count);
+        let max_step_drop = MAX_FOUNDATION_DROP.min(1 + i32::from(access.foundation_max_depth));
+        for s in 1..=(strip_count as i32) {
+            let idx = (s - 1) as usize;
+            let walk_y = access.strip_walk_y[idx];
+            let prev_y = if idx == 0 { access.floor_y } else { access.strip_walk_y[idx - 1] };
+            let next_y = if idx + 1 < strip_count { access.strip_walk_y[idx + 1] } else { walk_y };
+            let clear_top = walk_y.max(prev_y).max(next_y) + STANDING_HEADROOM;
+            for lat in (access.lat_min - 1)..=access.lat_max {
+                let (wx, wz) = strip_voxel(access.outward, access.wall, s, lat);
+                if self.on_road_tread(wx, wz) {
+                    return false;
+                }
+                let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
+                let low_g = cell_low_ground_y(&c_feet);
+                if lat >= access.lat_min && lat < access.lat_max && low_g < walk_y - max_step_drop {
+                    return false;
+                }
+                if !step_margin_ground_clears(&c_feet, lx, lz, walk_y, max_step_drop) {
+                    return false;
+                }
+                for wy in walk_y..clear_top {
+                    if self
+                        .map
+                        .buildings
+                        .sample_voxel(placed, wx, wy, wz, low_g)
+                        .is_some_and(|b| b != AIR && self.map.is_block_solid(b))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+
+        // Rise from the last tread (`s = strip_count`) to the adjacent natural facet
+        // (`s = strip_count + 1`): every horizontal corner of every voxel right past the tread
+        // must stay within 0.5 m (`1` voxel = `4 * Q` in `Q/4`ths) of `last_y`.
+        let last_y = access.strip_walk_y[strip_count - 1];
+        let last_q4 = i64::from(last_y) * 4 * Q;
+        for lat in access.lat_min..access.lat_max {
+            let (wx, wz) = strip_voxel(access.outward, access.wall, (strip_count + 1) as i32, lat);
+            let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
+            for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
+                let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
+                if (g4 - last_q4).abs() > 4 * Q {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    fn check_access_natural(&mut self, placed: &PlacedBuilding, access: &EntranceAccess) -> bool {
+        let (nat_min, nat_max) = access.natural_strip_bounds_xz();
+        let cell_lo = [nat_min[0].div_euclid(CELL) * CELL, nat_min[1].div_euclid(CELL) * CELL];
+        let cell_hi = [(nat_max[0] - 1).div_euclid(CELL) * CELL, (nat_max[1] - 1).div_euclid(CELL) * CELL];
+        let mut cz = cell_lo[1];
+        while cz <= cell_hi[1] {
+            let mut cx = cell_lo[0];
+            while cx <= cell_hi[0] {
+                let c_feet = self.cell_feet_at(cx, cz);
+                if cell_max_slope_sq(c_feet.map(|f| f.ground)) > WALK_LIMIT_SQ {
+                    return false;
+                }
+                let min_g_vox = cell_low_ground_y(&c_feet);
+                let max_g_vox = c_feet.iter().map(|f| f.ground).max().unwrap_or(0).div_euclid(Q) as i32 + 1;
+                if feet_bore_cuts_range(&c_feet, min_g_vox - 1, max_g_vox + STANDING_HEADROOM) {
+                    return false;
+                }
+                cx += CELL;
+            }
+            cz += CELL;
+        }
+        for wz in nat_min[1]..nat_max[1] {
+            for wx in nat_min[0]..nat_max[0] {
+                if self.on_road_tread(wx, wz) {
+                    return false;
+                }
+                let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
+                let low_g = cell_low_ground_y(&c_feet);
+                let mut g_lo = i64::MAX;
+                let mut g_hi = i64::MIN;
+                for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
+                    let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
+                    g_lo = g_lo.min(g4);
+                    g_hi = g_hi.max(g4);
+                }
+                let surf_lo = g_lo.div_euclid(4 * Q) as i32;
+                let surf_hi = (g_hi + 4 * Q - 1).div_euclid(4 * Q) as i32;
+                for wy in surf_lo..(surf_hi + STANDING_HEADROOM) {
+                    if self
+                        .map
+                        .buildings
+                        .sample_voxel(placed, wx, wy, wz, low_g)
+                        .is_some_and(|b| b != AIR && self.map.is_block_solid(b))
+                    {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 
     /// Whole-number door-strip rule (D-276Z5EFVMZJ73CIW): builds the 1 m landing and up to 6 steps
@@ -1461,115 +1565,9 @@ impl<'a> PlacementCtx<'a> {
         if access.bounds_min()[1] < MIN_Y || access.bounds_max()[1] > MAX_Y {
             return None;
         }
-
-        // 1. Landing and steps (`s = 1..=strip_count`): foundation reach on the tread, natural
-        //    ground at most one step (0.5 m) above the tread with walkable slope and no bore cut,
-        //    no road tread, nothing solid of `placed`, and standing headroom across
-        //    `[lat_min-1..lat_max+1)`.
-        let max_step_drop = MAX_FOUNDATION_DROP.min(1 + i32::from(access.foundation_max_depth));
-        for s in 1..=(strip_count as i32) {
-            let idx = (s - 1) as usize;
-            let walk_y = strip_walk_y[idx];
-            let prev_y = if idx == 0 { floor_y } else { strip_walk_y[idx - 1] };
-            let next_y = if idx + 1 < strip_count { strip_walk_y[idx + 1] } else { walk_y };
-            let clear_top = walk_y.max(prev_y).max(next_y) + STANDING_HEADROOM;
-            for lat in (lat_min - 1)..(lat_max + 1) {
-                let (wx, wz) = strip_voxel(e.outward, wall, s, lat);
-                if self.on_road_tread(wx, wz) {
-                    return None;
-                }
-                let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
-                let low_g = cell_low_ground_y(&c_feet);
-                if lat >= lat_min && lat < lat_max && low_g < walk_y - max_step_drop {
-                    return None;
-                }
-                if !step_margin_ground_clears(&c_feet, lx, lz, walk_y, max_step_drop) {
-                    return None;
-                }
-                for wy in walk_y..clear_top {
-                    if self
-                        .map
-                        .buildings
-                        .sample_voxel(placed, wx, wy, wz, low_g)
-                        .is_some_and(|b| b != AIR && self.map.is_block_solid(b))
-                    {
-                        return None;
-                    }
-                }
-            }
+        if !self.check_access_steps(placed, &access) || !self.check_access_natural(placed, &access) {
+            return None;
         }
-
-        // 2. Rise from the last tread (`s = strip_count`) to the adjacent natural facet
-        //    (`s = strip_count + 1`): every horizontal corner of every voxel right past the tread
-        //    must stay within 0.5 m (`1` voxel = `4 * Q` in `Q/4`ths) of `last_y`.
-        let last_y = strip_walk_y[strip_count - 1];
-        let last_q4 = i64::from(last_y) * 4 * Q;
-        for lat in lat_min..lat_max {
-            let (wx, wz) = strip_voxel(e.outward, wall, (strip_count + 1) as i32, lat);
-            let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
-            for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
-                let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
-                if (g4 - last_q4).abs() > 4 * Q {
-                    return None;
-                }
-            }
-        }
-
-        // 3. Natural strip 2 m beyond the last step (`s = strip_count+1..=strip_count+4`,
-        //    `lat = lat_min-1..lat_max+1`): every 2 m lattice cell has slope `<= Limit::walk()` and
-        //    no road bore cut; every column stays off road tread and has nothing solid of `placed`
-        //    within standing headroom.
-        let (nat_min, nat_max) = access.natural_strip_bounds_xz();
-        let cell_x0 = nat_min[0].div_euclid(CELL) * CELL;
-        let cell_x1 = (nat_max[0] - 1).div_euclid(CELL) * CELL;
-        let cell_z0 = nat_min[1].div_euclid(CELL) * CELL;
-        let cell_z1 = (nat_max[1] - 1).div_euclid(CELL) * CELL;
-        let mut cz = cell_z0;
-        while cz <= cell_z1 {
-            let mut cx = cell_x0;
-            while cx <= cell_x1 {
-                let c_feet = self.cell_feet_at(cx, cz);
-                if cell_max_slope_sq(c_feet.map(|f| f.ground)) > WALK_LIMIT_SQ {
-                    return None;
-                }
-                let min_g_vox = cell_low_ground_y(&c_feet);
-                let max_g_vox = c_feet.iter().map(|f| f.ground).max().unwrap_or(0).div_euclid(Q) as i32 + 1;
-                if feet_bore_cuts_range(&c_feet, min_g_vox - 1, max_g_vox + STANDING_HEADROOM) {
-                    return None;
-                }
-                cx += CELL;
-            }
-            cz += CELL;
-        }
-        for wz in nat_min[1]..nat_max[1] {
-            for wx in nat_min[0]..nat_max[0] {
-                if self.on_road_tread(wx, wz) {
-                    return None;
-                }
-                let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
-                let low_g = cell_low_ground_y(&c_feet);
-                let mut g_lo = i64::MAX;
-                let mut g_hi = i64::MIN;
-                for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
-                    let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
-                    g_lo = g_lo.min(g4);
-                    g_hi = g_hi.max(g4);
-                }
-                let surf_lo = g_lo.div_euclid(4 * Q) as i32;
-                let surf_hi = (g_hi + 4 * Q - 1).div_euclid(4 * Q) as i32;
-                for wy in surf_lo..(surf_hi + STANDING_HEADROOM) {
-                    if self
-                        .map
-                        .buildings
-                        .sample_voxel(placed, wx, wy, wz, low_g)
-                        .is_some_and(|b| b != AIR && self.map.is_block_solid(b))
-                    {
-                        return None;
-                    }
-                }
-            }
-        }
-
         Some(access)
     }
 
@@ -1636,11 +1634,16 @@ impl<'a> PlacementCtx<'a> {
             let (smin, smax) = access.strip_bounds_xz();
             // Two entrances on the same building must not collide in their strips or steps.
             for prev in &accesses {
-                let pmin = prev.bounds_min();
-                let pmax = prev.bounds_max();
-                let (psmin, psmax) = prev.strip_bounds_xz();
-                if boxes_overlap_xz([amin[0], amin[2]], [amax[0], amax[2]], psmin, psmax)
-                    || boxes_overlap_xz([pmin[0], pmin[2]], [pmax[0], pmax[2]], smin, smax)
+                let prev_box_min = prev.bounds_min();
+                let prev_box_max = prev.bounds_max();
+                let (prev_strip_min, prev_strip_max) = prev.strip_bounds_xz();
+                if boxes_overlap_xz([amin[0], amin[2]], [amax[0], amax[2]], prev_strip_min, prev_strip_max)
+                    || boxes_overlap_xz(
+                        [prev_box_min[0], prev_box_min[2]],
+                        [prev_box_max[0], prev_box_max[2]],
+                        smin,
+                        smax,
+                    )
                 {
                     return None;
                 }
@@ -1801,7 +1804,7 @@ impl<'a> PlacementCtx<'a> {
             return;
         }
         self.stats.plots_tried += 1;
-        let mut try_spot = |ctx: &mut Self, spot: LoneSpot| -> Option<BuiltBuilding> {
+        let try_spot = |ctx: &mut Self, spot: LoneSpot| -> Option<BuiltBuilding> {
             ctx.stats.spots_tried += 1;
             let spec = ctx.map.buildings.pick_variant(spot.plan_idx, spot.variant_seed, None);
             let origin = [spot.at[0] as i32, spot.floor as i32, spot.at[1] as i32];
@@ -2278,6 +2281,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn tunnel_bore_is_open_and_house_interior_and_ladder_decode_to_nothing() {
         let (wg, table, squares) = base_squares();
         let map = squares.map();
@@ -3351,6 +3355,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(clippy::too_many_lines)]
     fn placed_building_outer_entrances_are_walkable_over_real_facets() {
         let shared = base_shared();
         let mut wg = shared.worldgen();
@@ -3380,7 +3385,7 @@ mod tests {
             for sq in sample_sqs {
                 squares.warm(sq);
                 let (list, buildings) =
-                    squares.with_square(sq, |built| (built.list.clone(), built.buildings.clone())).expect("warm");
+                    squares.with_square(sq, |built| (built.list, built.buildings.clone())).expect("warm");
                 let (rebuilt, stats) = build_buildings_with_stats(&map, seed, &list, sq);
                 assert_eq!(rebuilt.len(), buildings.len(), "deterministic rebuild count in {sq:?}");
                 assert_eq!(
@@ -3480,7 +3485,7 @@ mod tests {
         let sab_target = target_from_access(&sab_building.accesses[sab_idx]);
         let sab_squares = MapSquares::new(map.clone(), sab_seed);
         sab_squares.warm(sab_sq);
-        let sab_list = sab_squares.with_square(sab_sq, |b| b.list.clone()).expect("warm");
+        let sab_list = sab_squares.with_square(sab_sq, |b| b.list).expect("warm");
         let sab_built = BuiltSquare { list: sab_list, buildings: vec![sab_building] };
         let mut sab_cache = ChunkGroundMap(BTreeMap::new());
         let mut scratch = air();
@@ -3632,7 +3637,7 @@ mod tests {
         let (wg, table, squares) = base_squares();
         let map = squares.map();
         squares.warm([0, 0]);
-        let list = squares.with_square([0, 0], |built| built.list.clone()).expect("warm");
+        let list = squares.with_square([0, 0], |built| built.list).expect("warm");
         let plan_idx = (0..map.buildings.plan_count())
             .min_by_key(|&i| map.buildings.plans[i].base_w * map.buildings.plans[i].base_d)
             .expect("base content has at least one plan");
@@ -3709,9 +3714,7 @@ mod tests {
                                     && i64::from(smax[0]) <= sq_max[0]
                                     && i64::from(smin[1]) >= sq_min[1]
                                     && i64::from(smax[1]) <= sq_max[1],
-                                "entrance strip {:?}..{:?} spills outside square {sq:?} ({sq_min:?}..{sq_max:?})",
-                                smin,
-                                smax
+                                "entrance strip {smin:?}..{smax:?} spills outside square {sq:?} ({sq_min:?}..{sq_max:?})"
                             );
                         }
                         for other in &built.buildings[i + 1..] {
@@ -3738,7 +3741,7 @@ mod tests {
             .expect("base content includes a pitched-roof plan with overhang");
         let spec = map.buildings.pick_variant_facing(pitched_idx, 7, Some(Dir::Px));
         assert!(spec.overhang > 0);
-        let list = squares.with_square([-1, 0], |built| built.list.clone()).expect("warm");
+        let list = squares.with_square([-1, 0], |built| built.list).expect("warm");
         let ctx = PlacementCtx::new(map, TEST_SEED, &list, [0, 0]);
         let make_access = |origin: [i32; 3]| {
             let e = &spec.entrances[0];
@@ -3779,7 +3782,7 @@ mod tests {
         let (_, _, squares) = base_squares();
         let map = squares.map();
         squares.warm([0, 0]);
-        let list = squares.with_square([0, 0], |built| built.list.clone()).expect("warm");
+        let list = squares.with_square([0, 0], |built| built.list).expect("warm");
         let hut_idx =
             map.lone.as_ref().and_then(|l| l.plans.first().copied()).expect("base content has at least one lone plan");
         let spec = map.buildings.pick_variant_facing(hut_idx, 13, Some(Dir::Px));
@@ -4075,7 +4078,7 @@ mod tests {
                     for b in &built.buildings {
                         let [ox, oy, oz] = b.placed.origin;
                         assert!(
-                            ox.is_multiple_of(2) && oy.is_multiple_of(2) && oz.is_multiple_of(2),
+                            ox % 2 == 0 && oy % 2 == 0 && oz % 2 == 0,
                             "placed building origin must be even on every axis, got {:?} in {sq:?}",
                             b.placed.origin
                         );
@@ -4083,7 +4086,7 @@ mod tests {
                         let layout = &plan.layouts[usize::from(b.placed.layout_idx)];
                         if matches!(layout.roof, CompiledRoof::Pitched { .. }) {
                             assert!(
-                                b.placed.lowest_roof_world_y().is_multiple_of(2),
+                                b.placed.lowest_roof_world_y() % 2 == 0,
                                 "pitched building lowest roof course must be even, got {}",
                                 b.placed.lowest_roof_world_y()
                             );
@@ -4109,7 +4112,7 @@ mod tests {
                     for g_q in [-512, -129, 0, 127, 256, 385, 1024] {
                         let oy = nearest_even_floor(g_q) as i32;
                         let pb = map.buildings.place(&spec, [0, oy, 0]);
-                        assert!(pb.lowest_roof_world_y().is_multiple_of(2));
+                        assert_eq!(pb.lowest_roof_world_y() % 2, 0);
                         swept += 1;
                     }
                 }

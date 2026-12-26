@@ -418,12 +418,12 @@ fn step_off_ladder_top(
             if cur[1] < high_y - 0.15 {
                 break;
             }
-            let min_vx = ((cur[0] - rad) / 0.5).floor() as i32;
-            let max_vx = ((cur[0] + rad) / 0.5).floor() as i32;
-            let min_vz = ((cur[2] - rad) / 0.5).floor() as i32;
-            let max_vz = ((cur[2] + rad) / 0.5).floor() as i32;
-            let all_solid_off = (min_vx..=max_vx).all(|cx| {
-                (min_vz..=max_vz).all(|cz| !opening_world.contains(&(cx, cz)) && world.solid([cx, top_y_v - 1, cz]))
+            let lo_x = ((cur[0] - rad) / 0.5).floor() as i32;
+            let hi_x = ((cur[0] + rad) / 0.5).floor() as i32;
+            let lo_z = ((cur[2] - rad) / 0.5).floor() as i32;
+            let hi_z = ((cur[2] + rad) / 0.5).floor() as i32;
+            let all_solid_off = (lo_x..=hi_x).all(|cx| {
+                (lo_z..=hi_z).all(|cz| !opening_world.contains(&(cx, cz)) && world.solid([cx, top_y_v - 1, cz]))
             });
             if probe.grounded && all_solid_off {
                 return Ok((exit_dir, probe));

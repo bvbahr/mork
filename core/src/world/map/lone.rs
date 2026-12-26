@@ -56,8 +56,8 @@ pub(super) struct LoneBuilding {
     pub at: [u16; 2],
     /// The height of its walking floor, in world voxels (even: whole metres).
     pub floor: i16,
-    /// Packed variant metadata: bits 0..2 turn, bit 2 mirror_x, bits 3..5 spot (0..3),
-    /// bits 5..10 layout_idx (0..31), bits 10..16 look_idx (0..63).
+    /// Packed variant metadata: bits 0..2 turn, bit 2 `mirror_x`, bits 3..5 spot (0..3),
+    /// bits 5..10 `layout_idx` (0..31), bits 10..16 `look_idx` (0..63).
     pub variant: u16,
     /// Its kind, by its index in `LoneKinds::plans`.
     pub kind: u8,
@@ -78,10 +78,12 @@ impl LoneBuilding {
             | ((fp.look_idx as u16 & 0x3f) << 10)
     }
 
+    #[cfg(test)]
     pub(super) const fn turn(self) -> u8 {
         (self.variant & 3) as u8
     }
 
+    #[cfg(test)]
     pub(super) const fn mirror_x(self) -> bool {
         (self.variant >> 2) & 1 != 0
     }
@@ -130,14 +132,14 @@ impl List {
     /// variant first and then picking an even position and even whole-metre floor.
     fn try_lone_spot_mode<const COUNT: bool>(
         &self,
-        map: &Map,
-        seed: u64,
+        world: (&Map, u64),
         noise: &mut NoiseCache,
         plot: [i64; 2],
         kind: usize,
         spot: u64,
         counts: &mut Counts,
     ) -> Option<LoneBuilding> {
+        let (map, seed) = world;
         let lone = map.lone.as_ref()?;
         let plan_idx = *lone.plans.get(kind)?;
         if plan_idx >= map.buildings.plan_count() {
@@ -200,7 +202,7 @@ impl List {
         let mut noise = NoiseCache::new();
         noise.ensure_seed(seed);
         let mut counts = Counts::NONE;
-        let b = self.try_lone_spot_mode::<false>(map, seed, &mut noise, plot, kind, spot, &mut counts)?;
+        let b = self.try_lone_spot_mode::<false>((map, seed), &mut noise, plot, kind, spot, &mut counts)?;
         let corner = self.square.map(|n| n * SQUARE);
         let at = [corner[0] + i64::from(b.at[0]), corner[1] + i64::from(b.at[1])];
         let plan_idx = map.lone.as_ref()?.plans[kind];
@@ -240,7 +242,7 @@ impl List {
         let all = sums.last().copied().filter(|&all| all > 0)?;
         let pick = (drawn >> 32) % u64::from(all);
         let kind = sums.partition_point(|&sum| u64::from(sum) <= pick);
-        (0..LONE_SPOTS).find_map(|spot| self.try_lone_spot_mode::<COUNT>(map, seed, noise, plot, kind, spot, counts))
+        (0..LONE_SPOTS).find_map(|spot| self.try_lone_spot_mode::<COUNT>((map, seed), noise, plot, kind, spot, counts))
     }
 
     /// Whether a building whose middle is at `middle`, in voxels from the square's corner, and whose longer

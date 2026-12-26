@@ -202,7 +202,7 @@ impl Map {
     #[must_use]
     pub fn solid_bits_of(table: &MorkBlockTable) -> [u64; 4] {
         let mut bits = [0_u64; 4];
-        for id in 0..table.kinds.min(256) as u8 {
+        for id in 0..table.kinds.min(256) as u16 {
             if table.solid(id) {
                 bits[usize::from(id / 64)] |= 1_u64 << (id % 64);
             }
@@ -213,7 +213,7 @@ impl Map {
     /// Whether block `id` is solid according to [`Self::solid_blocks`].
     #[must_use]
     pub const fn is_block_solid(&self, id: MorkBlockId) -> bool {
-        (self.solid_blocks[(id / 64) as usize] >> (id % 64)) & 1 != 0
+        (id as usize) < 256 && ((self.solid_blocks[(id / 64) as usize] >> (id % 64)) & 1 != 0)
     }
 }
 

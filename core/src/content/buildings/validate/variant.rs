@@ -237,15 +237,15 @@ fn check_stair_column(
     for r in 1..h {
         let sp = (rx + (r - 1) * dx, rz + (r - 1) * dz);
         track.reserved.insert((storey, sp.0, sp.1));
-        if track.cells.get(&sp) != Some(&(r, ascend)) {
+        if track.cells.get(&sp) == Some(&(r, ascend)) {
+            track.accounted.insert(sp);
+            flight.steps.push((sp.0, sp.1, r));
+        } else {
             errors.push(ctx.err(
                 "C04",
                 format!("storey {storey} ({},{})", sp.0, sp.1),
                 format!("expected stair step rise={r} ascending {}", ascend.name()),
             ));
-        } else {
-            track.accounted.insert(sp);
-            flight.steps.push((sp.0, sp.1, r));
         }
         let top_check = (base_y + r + 4).max(base_y + h + 4);
         for ly in (base_y + r)..top_check {
@@ -876,14 +876,14 @@ fn check_coarse_opening(
         ));
         return;
     };
-    if !span_min.is_multiple_of(2) || !(span_max - span_min).is_multiple_of(2) || (span_max - span_min) < 2 {
+    if span_min % 2 != 0 || (span_max - span_min) % 2 != 0 || (span_max - span_min) < 2 {
         errors.push(ctx.err(
             "C07",
             format!("{kind}({},{})", first.0, first.1),
             format!("exterior opening horizontal span [{span_min}..{span_max}) is not even-aligned"),
         ));
     }
-    if !y0.is_multiple_of(2) || !y1.is_multiple_of(2) {
+    if y0 % 2 != 0 || y1 % 2 != 0 {
         errors.push(ctx.err(
             "C07",
             format!("{kind}({},{}) y=[{y0}..{y1})", first.0, first.1),
@@ -1045,13 +1045,13 @@ fn check_roof_geometry(ctx: &VariantCtx<'_>, doors: &[DoorInstance], ladders: &[
     let var = ctx.var;
     match &var.roof {
         RoofDef::Pitched { ridge_along, rise, run, overhang, accessible, loft_windows, .. } => {
-            if !var.top_y.is_multiple_of(2) {
+            if var.top_y % 2 != 0 {
                 errors.push(ctx.err(
                     "C09",
                     "roof.lowest_course_y",
                     format!("pitched roof lowest course height {} must be even", var.top_y),
                 ));
-            } else if rise == run && (var.top_y + i32::from(*overhang)).is_multiple_of(2) {
+            } else if rise == run && (var.top_y + i32::from(*overhang)) % 2 == 0 {
                 errors.push(ctx.err(
                     "C09",
                     "roof.overhang",

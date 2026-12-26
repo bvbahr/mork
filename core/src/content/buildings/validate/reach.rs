@@ -121,7 +121,7 @@ fn populate_grid(ctx: &VariantCtx<'_>, doors: &[DoorInstance], dims: GridDims, f
                     F_SOLID
                 } else {
                     let bid = ctx.vox(x, y, z);
-                    u8::from(ctx.is_solid(bid)) * F_SOLID | u8::from(ctx.is_ladder(bid)) * F_LADDER
+                    (u8::from(ctx.is_solid(bid)) * F_SOLID) | (u8::from(ctx.is_ladder(bid)) * F_LADDER)
                 };
                 flags[dims.idx(x, y, z)] = f;
             }
@@ -179,21 +179,18 @@ fn populate_grid(ctx: &VariantCtx<'_>, doors: &[DoorInstance], dims: GridDims, f
     }
 }
 
-fn build_ladder_edges(
-    ladders: &[LadderRun],
-    h: i32,
-    dims: GridDims,
-    flags: &[u8],
-) -> BTreeMap<(i32, i32, i32), Vec<(i32, i32, i32)>> {
+type LadderEdges = BTreeMap<(i32, i32, i32), Vec<(i32, i32, i32)>>;
+
+fn build_ladder_edges(ladders: &[LadderRun], h: i32, dims: GridDims, flags: &[u8]) -> LadderEdges {
     let clear = |x, y, z| dims.in_box(x, y, z) && flags[dims.idx(x, y, z)] & F_CLEAR != 0;
     let stand = |x, y, z| dims.in_box(x, y, z) && flags[dims.idx(x, y, z)] & F_STAND != 0;
-    let mut edges: BTreeMap<(i32, i32, i32), Vec<(i32, i32, i32)>> = BTreeMap::new();
+    let mut edges: LadderEdges = BTreeMap::new();
 
     for lr in ladders {
         let low_y = lr.storey * h;
         let high_y = (lr.storey + 1) * h;
         let union: BTreeSet<(i32, i32)> = lr.cells.iter().chain(lr.hatch.iter()).copied().collect();
-        let (Some(min_lx), Some(max_lx), Some(min_lz), Some(max_lz)) = (
+        let (Some(lo_x), Some(hi_x), Some(lo_z), Some(hi_z)) = (
             union.iter().map(|p| p.0).min(),
             union.iter().map(|p| p.0).max(),
             union.iter().map(|p| p.1).min(),
@@ -201,8 +198,8 @@ fn build_ladder_edges(
         ) else {
             continue;
         };
-        for gz in min_lz..max_lz {
-            for gx in min_lx..max_lx {
+        for gz in lo_z..hi_z {
+            for gx in lo_x..hi_x {
                 let all_in = [(gx, gz), (gx + 1, gz), (gx, gz + 1), (gx + 1, gz + 1)].iter().all(|p| union.contains(p));
                 if !all_in {
                     continue;
@@ -237,7 +234,7 @@ fn build_ladder_edges(
 fn run_global_bfs(
     dims: GridDims,
     flags: &[u8],
-    ladder_edges: Option<&BTreeMap<(i32, i32, i32), Vec<(i32, i32, i32)>>>,
+    ladder_edges: Option<&LadderEdges>,
     vis: &mut [u32],
     stamp: u32,
     queue: &mut VecDeque<(i32, i32, i32)>,
@@ -484,6 +481,7 @@ fn check_stair_flight_continuous(
     }
 }
 
+#[derive(Clone, Copy)]
 struct Portals<'a> {
     doors: &'a [DoorInstance],
     gates: &'a [GateOpening],
@@ -569,16 +567,16 @@ fn check_portals(
 
     for d in portals.doors {
         let (ox, oz) = d.open_toward.delta();
-        let min_x_d = d.cells[0].0.min(d.cells[1].0);
-        let min_z_d = d.cells[0].1.min(d.cells[1].1);
+        let door_x = d.cells[0].0.min(d.cells[1].0);
+        let door_z = d.cells[0].1.min(d.cells[1].1);
         let side_neg = if ox == 1 {
-            (min_x_d - 1, d.base_y, min_z_d)
+            (door_x - 1, d.base_y, door_z)
         } else if ox == -1 {
-            (min_x_d, d.base_y, min_z_d)
+            (door_x, d.base_y, door_z)
         } else if oz == 1 {
-            (min_x_d, d.base_y, min_z_d - 1)
+            (door_x, d.base_y, door_z - 1)
         } else {
-            (min_x_d, d.base_y, min_z_d)
+            (door_x, d.base_y, door_z)
         };
         let a = (side_neg.0 - ox, d.base_y, side_neg.2 - oz);
         let b = (side_neg.0 + ox, d.base_y, side_neg.2 + oz);
@@ -601,14 +599,14 @@ fn check_portals(
         let low_y = lr.storey * h;
         let high_y = (lr.storey + 1) * h;
         let union: BTreeSet<(i32, i32)> = lr.cells.iter().chain(lr.hatch.iter()).copied().collect();
-        let min_lx = union.iter().map(|p| p.0).min().unwrap_or(0);
-        let min_lz = union.iter().map(|p| p.1).min().unwrap_or(0);
-        let low_ok = p_has(min_lx, low_y, min_lz);
-        let high_ok = p_has(min_lx, high_y, min_lz);
+        let base_x = union.iter().map(|p| p.0).min().unwrap_or(0);
+        let base_z = union.iter().map(|p| p.1).min().unwrap_or(0);
+        let low_ok = p_has(base_x, low_y, base_z);
+        let high_ok = p_has(base_x, high_y, base_z);
         if !(low_ok && high_ok) {
             errors.push(ctx.err(
                 "C08",
-                format!("storey {} ladder({min_lx},{min_lz})", lr.storey),
+                format!("storey {} ladder({base_x},{base_z})", lr.storey),
                 format!("isolated ladder+hatch traversal failed (low_ok={low_ok}, high_ok={high_ok})"),
             ));
         }

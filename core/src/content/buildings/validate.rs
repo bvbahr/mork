@@ -678,7 +678,9 @@ fn validate_flat_roof<'a>(
     }
     roles_needed.insert((parapet_role.to_owned(), RoleContract::SolidCube));
     if let Some(bh) = bulkhead {
-        if !plan.storeys.contains_key(&bh.storey) {
+        if plan.storeys.contains_key(&bh.storey) {
+            bulkhead_storeys.insert(bh.storey.as_str());
+        } else {
             errors.push(check_error(
                 "C02",
                 plan_name,
@@ -686,8 +688,6 @@ fn validate_flat_roof<'a>(
                 "roof.bulkhead",
                 format!("unknown bulkhead storey {}", bh.storey),
             ));
-        } else {
-            bulkhead_storeys.insert(bh.storey.as_str());
         }
         if !bh.x.is_multiple_of(2) || !bh.z.is_multiple_of(2) {
             errors.push(check_error(
@@ -847,7 +847,9 @@ fn validate_plan_layouts<'a>(
             continue;
         }
         for storey_name in &layout.storeys {
-            if !plan.storeys.contains_key(storey_name) {
+            if plan.storeys.contains_key(storey_name) {
+                normal_storeys.insert(storey_name.as_str());
+            } else {
                 errors.push(check_error(
                     "C02",
                     plan_name,
@@ -855,8 +857,6 @@ fn validate_plan_layouts<'a>(
                     format!("storeys.{storey_name}"),
                     "unknown storey key",
                 ));
-            } else {
-                normal_storeys.insert(storey_name.as_str());
             }
         }
         match &layout.roof {

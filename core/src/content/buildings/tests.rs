@@ -5,6 +5,7 @@ use crate::content::shared::parse_alone;
 use crate::content::tests_support::{base_shared, test_shared};
 
 /// Minimal valid `buildings.json` exercising pitched roof + loft window + stretch + door, changed by `change`.
+#[allow(clippy::too_many_lines)]
 fn sample_json() -> Value {
     json!({
         "capacities": {

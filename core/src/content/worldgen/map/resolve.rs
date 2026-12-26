@@ -32,9 +32,7 @@ fn resolve_plan_weights(
 
 impl MapContent {
     /// The map as the generator takes it: surfaces as block ids of `blocks`, building plans as
-    /// indices of `library`. Fails with the reason when a surface names no block or a plan names
-    /// no building plan. Only of content that validated.
-    pub(crate) fn resolve(&self, blocks: &BlocksContent, library: Arc<CompiledLibrary>) -> Result<Map, String> {
+    fn resolve_roads(&self, blocks: &BlocksContent) -> Result<(Vec<&String>, Vec<Road>), String> {
         // The better road first: the one no other becomes, then what each becomes.
         let mut order = Vec::with_capacity(self.roads.len());
         let mut next =
@@ -43,7 +41,6 @@ impl MapContent {
             order.push(name);
             next = self.roads[name].otherwise.as_ref();
         }
-        let road = |name: Option<&String>| name.map(|name| index(order.iter().copied(), name));
         let roads = order
             .iter()
             .map(|&name| {
@@ -60,73 +57,82 @@ impl MapContent {
                 })
             })
             .collect::<Result<Vec<_>, String>>()?;
-        let places = match self.places.as_ref() {
-            None => None,
-            Some(places) => {
-                let kind = |name: &str| index(places.keys(), name);
-                let crossroads = self.crossroads.as_ref().expect("validation asks for crossroads beside places");
-                let spacing = self.spacing.expect("validation asks for spacing beside places");
-                let mut kinds = Vec::with_capacity(places.len());
-                for (name, place) in places {
-                    let buildings = match &place.buildings {
-                        None => None,
-                        Some(b) => {
-                            let owner = format!("place {name}");
-                            Some(PlaceBuildings {
-                                plot_step: i64::from(b.plot_step),
-                                max_buildings: usize::from(b.max_buildings),
-                                main_road_reach: i64::from(b.main_road_reach),
-                                along_road: resolve_plan_weights(
-                                    &owner,
-                                    "buildings.along_road",
-                                    &b.along_road,
-                                    &library,
-                                )?,
-                                plans: resolve_plan_weights(&owner, "buildings.plans", &b.plans, &library)?,
-                            })
-                        }
-                    };
-                    kinds.push(PlaceKind {
-                        level_radius: place.level_radius.into(),
-                        rank: place.rank,
-                        asks: road(place.asks.as_ref()),
-                        buildings,
-                    });
-                }
-                Some(Places {
-                    kinds,
-                    crossroads: Crossroads {
-                        level_radius: crossroads.level_radius.into(),
-                        asks: road(crossroads.asks.as_ref()),
-                    },
-                    spacing: Spacing {
-                        least: spacing.least.into(),
-                        more: spacing.more.into(),
-                        stretch: spacing.stretch.into(),
-                    },
-                    centre: self
-                        .centre
-                        .as_ref()
-                        .map(|centre| Centre { kind: kind(&centre.place), joined_by: road(centre.joined_by.as_ref()) }),
-                })
-            }
+        Ok((order, roads))
+    }
+
+    fn resolve_places(&self, order: &[&String], library: &CompiledLibrary) -> Result<Option<Places>, String> {
+        let Some(places) = self.places.as_ref() else {
+            return Ok(None);
         };
-        let lone = match self.lone.as_ref() {
-            None => None,
-            Some(lone) => {
-                let mut plans = Vec::with_capacity(lone.len());
-                for (name, kind) in lone {
-                    let plan_idx = library
-                        .plan_index(&kind.plan)
-                        .ok_or_else(|| format!("lone {name}: plan names {}, which is no building plan", kind.plan))?;
-                    plans.push(plan_idx);
+        let road = |name: Option<&String>| name.map(|name| index(order.iter().copied(), name));
+        let kind = |name: &str| index(places.keys(), name);
+        let crossroads = self.crossroads.as_ref().expect("validation asks for crossroads beside places");
+        let spacing = self.spacing.expect("validation asks for spacing beside places");
+        let mut kinds = Vec::with_capacity(places.len());
+        for (name, place) in places {
+            let buildings = match &place.buildings {
+                None => None,
+                Some(b) => {
+                    let owner = format!("place {name}");
+                    Some(PlaceBuildings {
+                        plot_step: i64::from(b.plot_step),
+                        max_buildings: usize::from(b.max_buildings),
+                        main_road_reach: i64::from(b.main_road_reach),
+                        along_road: resolve_plan_weights(&owner, "buildings.along_road", &b.along_road, library)?,
+                        plans: resolve_plan_weights(&owner, "buildings.plans", &b.plans, library)?,
+                    })
                 }
-                Some(LoneKinds {
-                    density: self.lone_density.expect("validation asks for a density beside lone").into(),
-                    plans,
-                })
-            }
+            };
+            kinds.push(PlaceKind {
+                level_radius: place.level_radius.into(),
+                rank: place.rank,
+                asks: road(place.asks.as_ref()),
+                buildings,
+            });
+        }
+        Ok(Some(Places {
+            kinds,
+            crossroads: Crossroads {
+                level_radius: crossroads.level_radius.into(),
+                asks: road(crossroads.asks.as_ref()),
+            },
+            spacing: Spacing {
+                least: spacing.least.into(),
+                more: spacing.more.into(),
+                stretch: spacing.stretch.into(),
+            },
+            centre: self
+                .centre
+                .as_ref()
+                .map(|centre| Centre { kind: kind(&centre.place), joined_by: road(centre.joined_by.as_ref()) }),
+        }))
+    }
+
+    fn resolve_lone(&self, library: &CompiledLibrary) -> Result<Option<LoneKinds>, String> {
+        let Some(lone) = self.lone.as_ref() else {
+            return Ok(None);
         };
+        let mut plans = Vec::with_capacity(lone.len());
+        for (name, kind) in lone {
+            let plan_idx = library
+                .plan_index(&kind.plan)
+                .ok_or_else(|| format!("lone {name}: plan names {}, which is no building plan", kind.plan))?;
+            plans.push(plan_idx);
+        }
+        Ok(Some(LoneKinds {
+            density: self.lone_density.expect("validation asks for a density beside lone").into(),
+            plans,
+        }))
+    }
+
+    /// Resolves this map against `blocks` and `library`, binding road surfaces to block ids and
+    /// building plan references (place mixes and lone kinds) to compiled plan indices.
+    /// Fails with the reason when a surface names no block or a plan names no building plan.
+    /// Only of content that validated.
+    pub(crate) fn resolve(&self, blocks: &BlocksContent, library: Arc<CompiledLibrary>) -> Result<Map, String> {
+        let (order, roads) = self.resolve_roads(blocks)?;
+        let places = self.resolve_places(&order, &library)?;
+        let lone = self.resolve_lone(&library)?;
         let countries = self
             .countries
             .iter()

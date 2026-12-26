@@ -210,11 +210,11 @@ impl ExpandedVariant {
             x_bands.iter().fold(0_i64, |acc, &(_, w, r)| acc.saturating_add(i64::from(w).saturating_mul(i64::from(r))));
         let extra_z: i64 =
             z_bands.iter().fold(0_i64, |acc, &(_, w, r)| acc.saturating_add(i64::from(w).saturating_mul(i64::from(r))));
-        let stretched_w_64 = base_w.saturating_add(extra_x);
-        let stretched_d_64 = base_d.saturating_add(extra_z);
-        if stretched_w_64 > i64::from(MAX_BUILDING_FOOTPRINT) || stretched_d_64 > i64::from(MAX_BUILDING_FOOTPRINT) {
+        let width_i64 = base_w.saturating_add(extra_x);
+        let depth_i64 = base_d.saturating_add(extra_z);
+        if width_i64 > i64::from(MAX_BUILDING_FOOTPRINT) || depth_i64 > i64::from(MAX_BUILDING_FOOTPRINT) {
             return Err(format!(
-                "{}: stretched footprint {stretched_w_64}x{stretched_d_64} exceeds code limit {MAX_BUILDING_FOOTPRINT}",
+                "{}: stretched footprint {width_i64}x{depth_i64} exceeds code limit {MAX_BUILDING_FOOTPRINT}",
                 key.plan
             ));
         }
@@ -227,7 +227,7 @@ impl ExpandedVariant {
                 key.plan
             ));
         }
-        let (stretched_w, stretched_d) = (stretched_w_64 as i32, stretched_d_64 as i32);
+        let (stretched_w, stretched_d) = (width_i64 as i32, depth_i64 as i32);
         let (out_w, out_d) = if (key.turn & 1) == 0 { (stretched_w, stretched_d) } else { (stretched_d, stretched_w) };
         let (num_storeys, top_y) = (num_storeys_64 as i32, top_y_64 as i32);
 
@@ -472,11 +472,7 @@ pub fn enumerate_stretches(plan: &BuildingPlan) -> Vec<Vec<StretchChoice>> {
 }
 
 /// Deterministic weighted pick over a `BTreeMap` in ASCII bytewise order.
-pub fn pick_weighted<'a, T>(
-    map: &'a BTreeMap<String, T>,
-    weight_of: impl Fn(&T) -> u32,
-    hash: u64,
-) -> Option<(&'a str, &'a T)> {
+pub fn pick_weighted<T>(map: &BTreeMap<String, T>, weight_of: impl Fn(&T) -> u32, hash: u64) -> Option<(&str, &T)> {
     let total: u64 = map.values().map(|v| u64::from(weight_of(v))).sum();
     if total == 0 {
         return map.iter().next().map(|(k, v)| (k.as_str(), v));

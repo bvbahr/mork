@@ -7,10 +7,9 @@ use crate::identity::IdentityHasher;
 
 mod validate;
 
-pub(crate) use validate::validate_all;
 #[cfg(test)]
 pub(crate) use validate::{
-    CheckError, DoorInstance, GateOpening, LadderRun, StairFlight, VariantSummary, validate_variant,
+    DoorInstance, GateOpening, LadderRun, StairFlight, VariantSummary, validate_all, validate_variant,
 };
 
 /// Compiled placement stores at most this many stretch bands per axis; a third band on one axis is
@@ -74,6 +73,7 @@ impl Dir {
         }
     }
 
+    #[must_use]
     pub const fn opposite(self) -> Self {
         Self::from_index(self.to_index() + 2)
     }
@@ -82,6 +82,7 @@ impl Dir {
         (self.to_index() & 1) != (other.to_index() & 1)
     }
 
+    #[must_use]
     pub const fn mirror_x(self) -> Self {
         match self {
             Self::Px => Self::Nx,
@@ -90,6 +91,7 @@ impl Dir {
         }
     }
 
+    #[must_use]
     pub const fn turn(self, quarter_turns: u8) -> Self {
         let delta = match quarter_turns & 3 {
             0 => 0,
@@ -100,6 +102,7 @@ impl Dir {
         Self::from_index(self.to_index() + delta)
     }
 
+    #[must_use]
     pub const fn transform(self, mirror_x: bool, quarter_turns: u8) -> Self {
         let mirrored = if mirror_x { self.mirror_x() } else { self };
         mirrored.turn(quarter_turns)
