@@ -19,3 +19,4 @@ Proposed by U-QHM4TBWF5HEOY3EL: an urgent band in the worker pool, an urgent mes
 - D-AHGQ7ATNXARUGNTS's ring-safety argument rests on the FIFO order.
 - Owner, 2026-12-15, sheet 2026-12-15-owner-gates (join-build-feel = no): judge it at rtt-100 in play; pull only if play shows a problem. Left unpicked until the owner's play says so (needs: owner).
 - Ruling (2026-12-15, pending, sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): stays pending until the owner tries building during loading on the impaired server; needs: owner kept.
+- 2026-12-26: asked again with a server to try it on (gpc21, port 7796, 100 ms there and back): shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question build-while-loading.

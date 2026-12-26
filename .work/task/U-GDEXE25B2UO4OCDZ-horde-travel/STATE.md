@@ -11,6 +11,8 @@ success_criteria:
   - The same seed and the same inputs give the same trips on the same ticks, also across a restart
   - With 64 hordes the pass stays within the 0.1 ms at the 99th percentile that it has while nobody is near, on the reference machine
   - The owner has met on a demo server a horde that stands, goes past them and is gone
+awaiting: owner
+awaiting_since: 2026-12-26
 ---
 
 # task/horde-travel
@@ -30,6 +32,8 @@ Out: goals at towns and farms (they come with the new map), anything that draws 
 - A live zombie walks 0.9 m/s with pauses, about 0.56 m/s over legs of 6 m, against the horde's 0.5. The margin is small, so the bounds on how far it may fall behind are written before the first run.
 
 ## Next
+Hold: The owner sees a horde come, pass and be gone (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question horde-comes-and-goes)
+
 On main as 8b04dbba3 and served on :7777 since 2026-12-26 09:35. Waits for the owner's word on a horde that comes, passes and is gone (the last criterion); then harvest and close.
 
 ## Evidence

@@ -30,7 +30,7 @@ Out: how long CI takes; two code merges under way at once; pruning a branch whos
 - Support work: it takes the lead's one compiling place only between two steps of the horde.
 
 ## Next
-Hold: The owner says: finish it with its two last faults mended and no further review, or drop the free checkout; and whether records alone during CI are enough (criterion 1)
+Hold: The owner says how the change goes on (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question main-during-ci)
 
 Stopped at e2e10e12f, written and never compiled. After a round of fixes it was made narrower, and the last verification of that still found two faults of medium weight (main-free-verify-2-result.md among the shelf's briefs):
 - The refusal for a merge without a log record offers two ways out, the command and a record written by hand, and for a review's fix both together count it twice. Taking the second way out of the text ends it.

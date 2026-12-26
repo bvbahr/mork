@@ -11,6 +11,8 @@ success_criteria:
   - A window UI scenario's shots show the pane changing the view distance, coarse steps and fog, a longer pick's rejoin with the character where it stood, and a restart keeping the choice
   - 'Only offers the plan would grant can be picked, by one rule with the join''s, each other shown with its reason: module tests bind the server, the memory and the GPU'
   - The owner has tried it in play and approved the pane and its words
+awaiting: owner
+awaiting_since: 2026-12-26
 ---
 
 # task/view-settings
@@ -45,6 +47,8 @@ The owner (2026-12-17, laptop playtest at 192 m by 128 m) wants to feel out the 
 
 
 ## Next
+Hold: The owner tries the view pane (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question view-pane)
+
 The owner tries the pane (criterion 5: its words, its key and how a farther view feels). Then a timed suite run, owed since view-and-gates, the harvest and close.
 
 ## Evidence
