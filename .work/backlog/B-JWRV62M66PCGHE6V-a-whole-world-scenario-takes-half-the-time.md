@@ -1,5 +1,6 @@
 ---
 created: 2026-12-25
+priority: '2'
 ---
 
 # B-JWRV62M66PCGHE6V A whole world scenario takes half the time

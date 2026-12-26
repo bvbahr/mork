@@ -132,11 +132,19 @@ pub fn load_average() -> String {
 
 /// How many of the busiest other processes a stamp names.
 const BUSIEST: usize = 3;
-/// How long the busiest processes are sampled over; the unit tests, which read no stamp's busiest,
-/// take no time over it. They run in this binary, so a constant set for them is enough; the process
-/// tests (measure-test.sh) run the built harness, and shorten the wait's sample through
-/// `MORK_QUIET_SAMPLE` instead (wait.rs), as no constant can reach a binary built without `cfg(test)`.
-const BUSIEST_SAMPLE: Duration = Duration::from_millis(if cfg!(test) { 0 } else { 500 });
+/// How long the busiest processes are sampled over: half a second, or the seconds
+/// `MORK_BUSIEST_SAMPLE` gives, which is for tests that run the built harness (supervise.rs,
+/// measure-test.sh) to skip the wait, as no `cfg(test)` constant reaches a binary built without it.
+/// Unit tests in this crate also skip it when the variable is unset.
+fn busiest_sample() -> Duration {
+    let default = if cfg!(test) { 0.0 } else { 0.5_f64 };
+    let seconds = std::env::var("MORK_BUSIEST_SAMPLE")
+        .ok()
+        .and_then(|seconds| seconds.parse::<f64>().ok())
+        .filter(|seconds| seconds.is_finite())
+        .unwrap_or(default);
+    Duration::from_secs_f64(seconds.max(0.0))
+}
 
 /// The fields of `/proc/<pid>/stat` after the command name, which may hold spaces and parentheses,
 /// and the name itself.
@@ -226,7 +234,7 @@ fn busiest(count: usize) -> Result<Vec<String>, Exit> {
     };
     let before = sample();
     let began = Instant::now();
-    thread::sleep(BUSIEST_SAMPLE);
+    thread::sleep(busiest_sample());
     let after = sample();
     let seconds = began.elapsed().as_secs_f64();
     let hz = ticks_f64(sys::ticks_per_second()?);

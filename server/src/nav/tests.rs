@@ -14,6 +14,8 @@ mod sizing;
 mod stops;
 mod turns;
 
+use std::sync::OnceLock;
+
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{MorkClimbing, MorkFlight, MorkHabitus, NavigationContent, SharedContent};
 use mork_core::movement::{Collider, Ladders, Solids};
@@ -81,10 +83,13 @@ impl Scene {
 
 /// The habitus of `mork.bestiary:zombie_1`, as the demo set's content gives it.
 pub(super) fn zombie() -> MorkHabitus {
-    let folder = mork_test_support::content::compiled("demo-zombie");
-    let shared = SharedContent::load(&folder).expect("the demo set loads");
-    let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the demo set has zombie_1");
-    *shared.actors().habitus_table().of(kind).expect("a kind of the set")
+    static ZOMBIE: OnceLock<MorkHabitus> = OnceLock::new();
+    *ZOMBIE.get_or_init(|| {
+        let folder = mork_test_support::content::compiled("demo-zombie");
+        let shared = SharedContent::load(&folder).expect("the demo set loads");
+        let kind = shared.actors().kind_number("mork.bestiary:zombie_1").expect("the demo set has zombie_1");
+        *shared.actors().habitus_table().of(kind).expect("a kind of the set")
+    })
 }
 
 pub(super) const COSTS: EdgeCosts = EdgeCosts { walk: 10, diagonal: 20, rise: 5, drop: 5 };
@@ -115,6 +120,7 @@ pub(super) fn habitus_of(radius: f32, height: f32, step_height: f32) -> MorkHabi
 
 /// The chunks a test holds, as residency's places: each chunk's slot is its place in the list.
 pub(super) struct Grid {
+    extent: [i32; 3],
     chunks: Vec<ChunkPos>,
 }
 
@@ -129,7 +135,7 @@ impl Grid {
                 }
             }
         }
-        Self { chunks }
+        Self { extent, chunks }
     }
 
     pub(super) fn chunks(&self) -> &[ChunkPos] {
@@ -143,7 +149,12 @@ impl Grid {
 
 impl Places for Grid {
     fn slot(&self, chunk: ChunkPos) -> Option<usize> {
-        self.chunks.iter().position(|&held| held == chunk)
+        let [ex, ey, ez] = self.extent;
+        if (0..ex).contains(&chunk.x) && (0..ey).contains(&chunk.y) && (0..ez).contains(&chunk.z) {
+            usize::try_from((chunk.y * ez + chunk.z) * ex + chunk.x).ok()
+        } else {
+            None
+        }
     }
 }
 
