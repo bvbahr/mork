@@ -170,11 +170,6 @@ pub fn place_plot_count(level_radius: i64, plot_step: i64) -> usize {
     count
 }
 
-/// Bit-exact representation of the walking fields of the player's `MorkHabitus`, kept as raw `u32`
-/// bit patterns so [`Map`] stays `Eq` and `core::world` touches no floating-point arithmetic.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PlayerWalkBits(pub [u32; 11]);
-
 /// A square by its number along x and along z.
 pub type Square = [i64; 2];
 /// A spot on the ground, in voxels, x and z.
@@ -198,10 +193,8 @@ pub struct Map {
     pub lone: Option<LoneKinds>,
     /// Compiled building library shared by lone and place building placement.
     pub buildings: Arc<CompiledLibrary>,
-    /// 256-bit solid-block bitset copied from `MorkBlockTable` for building-entrance facet checks.
+    /// 256-bit solid-block bitset copied from `MorkBlockTable` for building-entrance strip checks.
     pub solid_blocks: [u64; 4],
-    /// Player walking habitus bits for real-facets outer-entrance walk checks, when resolved from shared content.
-    pub player_body: Option<PlayerWalkBits>,
 }
 
 impl Map {

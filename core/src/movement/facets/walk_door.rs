@@ -1,17 +1,15 @@
-//! Real-facets walkability check for an exterior building entrance (landing, steps, and doorway).
+//! Test-only real-facets walkability verifier for exterior building entrances.
 //!
-//! Kept under `movement::facets` (which permits floating-point conversion for `MorkHabitus` and
-//! `MorkPosition`) so `core::world` keeps its `#![deny(clippy::float_arithmetic)]` rule while
-//! square placement tests every exterior door and gate against the real faceted stepper.
+//! Building placement itself decides entrances purely in whole numbers (`core/src/world/ground.rs`,
+//! `D-276Z5EFVMZJ73CIW`). This helper runs only under `#[cfg(test)]` to verify that a real player
+//! body walks cleanly in and out of every outer door admitted by the whole-number rule.
 
-use super::{Cells, Ground, Limit, Reach, overlaps, step};
+use super::{Cells, Ground, Reach, overlaps, step};
 use crate::actors::position::MorkPosition;
-use crate::content::{Dir, MorkClimbing, MorkFlight, MorkHabitus};
+use crate::content::Dir;
 use crate::movement::{ActorState, FULL_INPUT, MorkMovementMode, MoveInput};
 use crate::world::coords::{CHUNK_EDGE_METRES, VOXEL_METRES};
-use crate::world::map::PlayerWalkBits;
 
-const WALK_TICK_HZ: u32 = 30;
 const SETTLE_TICKS: usize = 24;
 const WALK_TICKS: usize = 75;
 const STUCK_WINDOW: usize = 12;
@@ -36,29 +34,6 @@ pub struct DoorWalkTarget {
     pub strip_count: i32,
     /// Approximate natural ground `y` just past the last strip, in world voxels.
     pub outside_y: i32,
-}
-
-/// Rebuilds the walking [`Reach`] of the player body from its bit-exact [`PlayerWalkBits`].
-#[must_use]
-pub fn reach_from_walk_bits(bits: PlayerWalkBits) -> Reach {
-    let b = bits.0;
-    let habitus = MorkHabitus {
-        walk_speed: f32::from_bits(b[0]),
-        ground_acceleration: f32::from_bits(b[1]),
-        air_acceleration: f32::from_bits(b[2]),
-        gravity: f32::from_bits(b[3]),
-        jump_speed: f32::from_bits(b[4]),
-        terminal_speed: f32::from_bits(b[5]),
-        step_height: f32::from_bits(b[6]),
-        radius: f32::from_bits(b[7]),
-        height: f32::from_bits(b[8]),
-        eye_height: f32::from_bits(b[9]),
-        reach: f32::from_bits(b[10]),
-        flight: MorkFlight::default(),
-        fly_through: MorkFlight::default(),
-        climbing: MorkClimbing::default(),
-    };
-    Reach::of(&habitus, WALK_TICK_HZ, Limit::walk())
 }
 
 const fn dir_yaw(dir: Dir) -> u16 {

@@ -307,11 +307,8 @@ fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
     for road in ["a:paved", "a:path"] {
         resolvable["roads"][road]["surface"] = json!("mork.test:nothing");
     }
-    let resolved = serde_json::from_value::<MapContent>(resolvable).expect("a map").resolve(
-        blocks,
-        std::sync::Arc::clone(&lib),
-        None,
-    );
+    let resolved =
+        serde_json::from_value::<MapContent>(resolvable).expect("a map").resolve(blocks, std::sync::Arc::clone(&lib));
     assert_eq!(resolved.err(), Some("road a:paved: surface names mork.test:nothing, which is no block".to_owned()));
 
     let mut missing_plan = map();
@@ -319,7 +316,7 @@ fn a_map_says_no_more_and_no_less_than_it_can_be_worked_out_from() {
         missing_plan["roads"][road]["surface"] = json!(base_shared().worldgen.roles.rock);
     }
     missing_plan["lone"]["a:shed"]["plan"] = json!("a:missing");
-    let resolved = serde_json::from_value::<MapContent>(missing_plan).expect("a map").resolve(blocks, lib, None);
+    let resolved = serde_json::from_value::<MapContent>(missing_plan).expect("a map").resolve(blocks, lib);
     assert_eq!(resolved.err(), Some("lone a:shed: plan names a:missing, which is no building plan".to_owned()));
 
     assert_eq!(crate::world::map::place_plot_count(256, 36), 213, "shipped town plot count");

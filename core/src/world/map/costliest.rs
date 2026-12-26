@@ -374,6 +374,5 @@ pub(super) fn plain() -> Map {
         lone: None,
         buildings: Arc::new(CompiledLibrary::default()),
         solid_blocks: [0; 4],
-        player_body: None,
     }
 }

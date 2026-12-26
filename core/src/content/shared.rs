@@ -13,28 +13,12 @@ use std::sync::Arc;
 
 use super::{
     ActorsContent, AssetsContent, BlocksContent, BuildingsContent, Content, ContentError, DollsContent, Identified,
-    ItemsContent, MorkHabitus, TimeContent, ToughnessTable, WorldgenContent, named,
+    ItemsContent, TimeContent, ToughnessTable, WorldgenContent, named,
 };
 use crate::world::block::MorkBlockTable;
 use crate::world::buildings::CompiledLibrary;
-use crate::world::map::{Map, PlayerWalkBits};
+use crate::world::map::Map;
 use crate::world::worldgen::MorkWorldgen;
-
-fn walk_bits_of(h: &MorkHabitus) -> PlayerWalkBits {
-    PlayerWalkBits([
-        h.walk_speed.to_bits(),
-        h.ground_acceleration.to_bits(),
-        h.air_acceleration.to_bits(),
-        h.gravity.to_bits(),
-        h.jump_speed.to_bits(),
-        h.terminal_speed.to_bits(),
-        h.step_height.to_bits(),
-        h.radius.to_bits(),
-        h.height.to_bits(),
-        h.eye_height.to_bits(),
-        h.reach.to_bits(),
-    ])
-}
 
 /// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
 /// for content that names every block and actor kind it may (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`),
@@ -142,10 +126,9 @@ impl SharedContent {
         rule(DollsContent::FILE, dolls.validate_against_actors(&actors))?;
         rule(BuildingsContent::FILE, buildings.validate_against_blocks(&blocks))?;
         let library = Arc::new(CompiledLibrary::compile(&buildings, &blocks));
-        let player_body = actors.kinds.get(&actors.player).map(|k| walk_bits_of(&k.habitus));
         rule(
             WorldgenContent::FILE,
-            worldgen.map.iter().try_for_each(|map| map.resolve(&blocks, Arc::clone(&library), player_body).map(|_| ())),
+            worldgen.map.iter().try_for_each(|map| map.resolve(&blocks, Arc::clone(&library)).map(|_| ())),
         )?;
         Ok(Self { blocks, worldgen, actors, assets, dolls, time, items, buildings, payload: payload.to_vec() })
     }
@@ -224,8 +207,7 @@ impl SharedContent {
     pub fn map(&self) -> Option<Map> {
         let map = self.worldgen.map.as_ref()?;
         let library = Arc::new(CompiledLibrary::compile(&self.buildings, &self.blocks));
-        let player_body = self.actors.kinds.get(&self.actors.player).map(|k| walk_bits_of(&k.habitus));
-        Some(map.resolve(&self.blocks, library, player_body).expect("the one load resolved the map"))
+        Some(map.resolve(&self.blocks, library).expect("the one load resolved the map"))
     }
 
     /// Every block's name by id, air's first.

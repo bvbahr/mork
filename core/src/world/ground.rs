@@ -10,17 +10,18 @@ use std::fmt;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 
 use super::block::{AIR, MorkBlockId, MorkBlockTable};
-use super::buildings::{CompiledLibrary, ExteriorEntrance, PlacedBuilding, VariantSpec};
+use super::buildings::{CompiledLibrary, ExteriorEntrance, MAX_EXTERIOR_ENTRANCES, PlacedBuilding, VariantSpec};
 use super::chunk::Blocks;
 use super::coords::{ChunkPos, EDGE, MAX_Y, MIN_Y, SHIFT, VoxelPos, local_index, local_xyz};
 use super::light::NO_TOP;
 use super::map::{
-    Builder, Foot, LONE_SPOTS, List, LoneSpot, Map, OnRoad, PlaceBuildings, Q, SQUARE, Square, nearest_even_floor,
+    Builder, Foot, LONE_SPOTS, List, LoneSpot, MAX_PLACE_PLOTS, Map, OnRoad, PlaceBuildings, Q, SQUARE, Square,
+    nearest_even_floor, place_plot_count,
 };
 use super::voxel::{RampMode, Voxel};
 use super::worldgen::{MorkWorldgen, mix};
 use crate::content::Dir;
-use crate::movement::facets::{self, ChunkGround, DoorWalkTarget, Mark};
+use crate::movement::facets::{self, ChunkGround, Mark};
 
 /// A lattice cell's edge in voxels and the parts of it a voxel's middle is counted in.
 const CELL: i32 = facets::CELL_VOXELS as i32;
@@ -39,11 +40,20 @@ const PLACE_NUDGES: usize = 4;
 const MAX_ENTRANCE_STEPS: usize = 6;
 /// Total strips outside an entrance wall: 2-voxel (1 m) flat landing plus up to `MAX_ENTRANCE_STEPS`.
 const MAX_ENTRANCE_STRIPS: usize = 2 + MAX_ENTRANCE_STEPS;
+/// Natural ground strip checked beyond the last step of an entrance (4 voxels = 2 m).
+const STRIP_BEYOND_STEPS: i32 = 4;
 /// Clear headroom voxels kept above every landing and step strip (2.5 m).
 const STEP_HEADROOM: i32 = 5;
+/// Standing headroom required over the entire entrance approach strip (4 voxels = 2.0 m).
+const STANDING_HEADROOM: i32 = 4;
 /// Maximum ground height over (+1.0 m) and under (-2.0 m) a building's walking floor across its footprint.
 const OVER_FLOOR: i64 = 2;
 const UNDER_FLOOR: i64 = 4;
+/// Maximum vertical drop from a floor or step walk surface to the lowest corner node of a cell
+/// under it (5 voxels = 2.5 m).
+const MAX_FOUNDATION_DROP: i32 = 5;
+/// `Limit::walk()` = 50 degrees (`tan²(50°) * 65536 = 93_080`) scaled to a 2 m cell (`* 16`).
+const WALK_LIMIT_SQ: i64 = 93_080 * 16;
 /// Deterministic salts for settlement building plan and variant draws.
 const SALT_PLACE: u64 = 0x6d61_7062_6c64_0001;
 const SALT_VARIANT: u64 = 0x6d61_7062_6c64_0002;
@@ -81,13 +91,25 @@ enum CellSlope {
     Rock,
 }
 
+/// Squared horizontal slope of the steeper triangle in a 2 m cell (over `CELL * Q = 1024`),
+/// directly comparable against `tan2_q16(deg) * 16` (`WALK_LIMIT_SQ` for `Limit::walk()`).
+#[inline]
+const fn cell_max_slope_sq([g00, g10, g01, g11]: [i64; 4]) -> i64 {
+    let e0 = g10 - g00;
+    let s0 = g11 - g10;
+    let e1 = g11 - g01;
+    let s1 = g01 - g00;
+    let sq0 = e0 * e0 + s0 * s0;
+    let sq1 = e1 * e1 + s1 * s1;
+    if sq0 >= sq1 { sq0 } else { sq1 }
+}
+
 /// Classifies a 2 m cell's natural slope from its four corner ground heights (`Foot::ground`),
 /// taking the steeper of its two tetrahedral triangles (`x >= z` and `z >= x`) in whole numbers.
 /// Over a cell edge `W = CELL * Q = 1024`, `Limit::holds`'s `(dx² + dz²) << 16 > sq_tan * W²`
 /// reduces exactly to `dx² + dz² > sq_tan * 16`.
-fn cell_slope_heights(wg: &MorkWorldgen, [g00, g10, g01, g11]: [i64; 4]) -> CellSlope {
-    let sq = |east: i64, south: i64| east * east + south * south;
-    let max_sq = sq(g10 - g00, g11 - g10).max(sq(g11 - g01, g01 - g00));
+fn cell_slope_heights(wg: &MorkWorldgen, heights: [i64; 4]) -> CellSlope {
+    let max_sq = cell_max_slope_sq(heights);
     if max_sq > tan2_q16(wg.shape.rock_angle) * 16 {
         CellSlope::Rock
     } else if max_sq > tan2_q16(wg.shape.soil_angle) * 16 {
@@ -112,6 +134,36 @@ fn unbored_corner_g4(feet: &[Foot; 4], px: i64, pz: i64) -> i64 {
 fn feet_bore_cut(feet: &[Foot; 4], y: i32) -> bool {
     let (y0, y1) = (i64::from(y), i64::from(y) + 1);
     feet.iter().any(|f| f.has_bores() && (f.depth(y0) < f.ground - y0 * Q || f.depth(y1) < f.ground - y1 * Q))
+}
+
+/// Whether a single corner `Foot`'s tunnel bore cuts into any 2 m cell plane covering `[y_min..=y_max]`.
+fn foot_bore_cuts_range(foot: Foot, y_min: i32, y_max: i32) -> bool {
+    if !foot.has_bores() {
+        return false;
+    }
+    let mut ny = y_min.div_euclid(CELL) * CELL;
+    let hi = (y_max + CELL).div_euclid(CELL) * CELL;
+    while ny <= hi {
+        let ny64 = i64::from(ny);
+        if foot.depth(ny64) < foot.ground - ny64 * Q {
+            return true;
+        }
+        ny += CELL;
+    }
+    false
+}
+
+/// Whether any corner of a 2 m cell has a tunnel bore cutting into `[y_min..=y_max]`.
+fn feet_bore_cuts_range(feet: &[Foot; 4], y_min: i32, y_max: i32) -> bool {
+    feet.iter().any(|&f| foot_bore_cuts_range(f, y_min, y_max))
+}
+
+/// Lowest integer voxel `y` among the four corners of a 2 m cell: filling foundation down to this
+/// `y` (inclusive) guarantees the natural voxel immediately below (`y - 1`) is completely solid
+/// across the whole cell with zero open air beneath any wall or step.
+#[inline]
+fn cell_low_ground_y(feet: &[Foot; 4]) -> i32 {
+    feet.iter().map(|f| f.ground).min().unwrap_or(0).div_euclid(Q) as i32
 }
 
 /// Returns `(floor_g4, centre_g8)` for column `(lx, lz)` inside a 2 m cell:
@@ -160,6 +212,55 @@ pub struct EntranceAccess {
 }
 
 impl EntranceAccess {
+    const EMPTY: Self = Self {
+        outward: Dir::Nz,
+        wall: 0,
+        lat_min: 0,
+        lat_max: 0,
+        floor_y: 0,
+        strip_count: 0,
+        strip_walk_y: [0; MAX_ENTRANCE_STRIPS],
+        slab_block: AIR,
+        foundation_block: AIR,
+        foundation_max_depth: 0,
+    };
+
+    /// Horizontal `[min_xz, max_xz)` of the full checked approach strip: landing, steps, and
+    /// `STRIP_BEYOND_STEPS` (2 m) beyond the last step, widened by one voxel on each side.
+    #[must_use]
+    pub const fn strip_bounds_xz(&self) -> ([i32; 2], [i32; 2]) {
+        let reach = self.strip_count as i32 + STRIP_BEYOND_STEPS;
+        match self.outward {
+            Dir::Pz => ([self.lat_min - 1, self.wall + 1], [self.lat_max + 1, self.wall + 1 + reach]),
+            Dir::Nz => ([self.lat_min - 1, self.wall - reach], [self.lat_max + 1, self.wall]),
+            Dir::Px => ([self.wall + 1, self.lat_min - 1], [self.wall + 1 + reach, self.lat_max + 1]),
+            Dir::Nx => ([self.wall - reach, self.lat_min - 1], [self.wall, self.lat_max + 1]),
+        }
+    }
+
+    /// Horizontal `[min_xz, max_xz)` of the 2 m natural ground strip strictly beyond the last step,
+    /// widened by one voxel on each side.
+    #[must_use]
+    pub const fn natural_strip_bounds_xz(&self) -> ([i32; 2], [i32; 2]) {
+        let count = self.strip_count as i32;
+        match self.outward {
+            Dir::Pz => (
+                [self.lat_min - 1, self.wall + 1 + count],
+                [self.lat_max + 1, self.wall + 1 + count + STRIP_BEYOND_STEPS],
+            ),
+            Dir::Nz => {
+                ([self.lat_min - 1, self.wall - count - STRIP_BEYOND_STEPS], [self.lat_max + 1, self.wall - count])
+            }
+            Dir::Px => (
+                [self.wall + 1 + count, self.lat_min - 1],
+                [self.wall + 1 + count + STRIP_BEYOND_STEPS, self.lat_max + 1],
+            ),
+            Dir::Nx => {
+                ([self.wall - count - STRIP_BEYOND_STEPS, self.lat_min - 1], [self.wall - count, self.lat_max + 1])
+            }
+        }
+    }
+
     /// Inclusive lower world `[x, y, z]` bound of every voxel this access can emit.
     #[must_use]
     pub fn bounds_min(&self) -> [i32; 3] {
@@ -211,7 +312,7 @@ impl EntranceAccess {
         if wy == walk_y - 1 {
             return Some(self.slab_block);
         }
-        let min_fill = (col_ground - 1).max(walk_y - 1 - i32::from(self.foundation_max_depth));
+        let min_fill = col_ground.max(walk_y - 1 - i32::from(self.foundation_max_depth));
         if wy >= min_fill && wy < walk_y - 1 {
             return Some(self.foundation_block);
         }
@@ -775,6 +876,7 @@ struct ColumnSampler<'a> {
     x: i32,
     z: i32,
     col_ground: i64,
+    foundation_ground: i32,
     slope: CellSlope,
     floor_g4: i64,
     centre_g8: i64,
@@ -795,6 +897,7 @@ impl<'a> ColumnSampler<'a> {
         let [x, z] = world_xz;
         let [lx, lz] = local_xz;
         let col_ground = column_ground_y(feet, lx, lz);
+        let foundation_ground = cell_low_ground_y(feet);
         let (floor_g4, centre_g8) = column_surface_bounds(feet, lx, lz);
         let has_bores = feet.iter().any(|f| f.has_bores());
         let slope = cell_slope(wg, feet);
@@ -805,6 +908,7 @@ impl<'a> ColumnSampler<'a> {
             x,
             z,
             col_ground,
+            foundation_ground,
             slope,
             floor_g4,
             centre_g8,
@@ -865,7 +969,7 @@ impl<'a> ColumnSampler<'a> {
         y: i32,
     ) -> Voxel {
         if let Some(block) =
-            sample_buildings_at(buildings, &self.map.buildings, self.x, y, self.z, self.col_ground as i32)
+            sample_buildings_at(buildings, &self.map.buildings, self.x, y, self.z, self.foundation_ground)
         {
             return Voxel::new(block, RampMode::Off).expect("building block fits in voxel word");
         }
@@ -934,14 +1038,130 @@ fn front_before_local(spec: &VariantSpec) -> [i32; 2] {
     }
 }
 
-struct PatchGround {
-    chunks: Vec<(ChunkPos, ChunkGround)>,
+/// Counts of candidate plots, spots, given-up plots, and step buckets produced while placing
+/// buildings in one map square.
+#[cfg_attr(not(test), allow(dead_code))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct PlacementStats {
+    pub plots_tried: usize,
+    pub spots_tried: usize,
+    pub given_up: usize,
+    pub flat: usize,
+    pub one_step: usize,
+    pub multi_step: usize,
 }
 
-impl facets::Ground for PatchGround {
-    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
-        self.chunks.iter().find(|(p, _)| *p == at).map(|(_, g)| g)
+impl PlacementStats {
+    fn record_placed(&mut self, accesses: &[EntranceAccess]) {
+        let max_strips = accesses.iter().map(|a| a.strip_count).max().unwrap_or(2);
+        match max_strips {
+            0..=2 => self.flat += 1,
+            3 => self.one_step += 1,
+            _ => self.multi_step += 1,
+        }
     }
+}
+
+/// Direct-mapped 32×32 sliding-tile cache of 2 m lattice `Foot` samples (64 m × 64 m collision-free
+/// window), allocated once per square build so placement loops never allocate on the heap.
+const FOOT_CACHE_SIZE: usize = 1024;
+
+struct FootCache {
+    slots: Box<[Option<([i32; 2], Foot)>]>,
+}
+
+impl FootCache {
+    fn new() -> Self {
+        Self { slots: vec![None; FOOT_CACHE_SIZE].into_boxed_slice() }
+    }
+
+    #[inline]
+    fn index(x: i32, z: i32) -> usize {
+        let gx = (x >> 2) as u32;
+        let gz = (z >> 2) as u32;
+        ((gx & 31) | ((gz & 31) << 5)) as usize
+    }
+
+    #[inline]
+    fn get_or_insert(&mut self, x: i32, z: i32, compute: impl FnOnce() -> Foot) -> Foot {
+        let idx = Self::index(x, z);
+        if let Some(([cx, cz], foot)) = self.slots[idx]
+            && cx == x
+            && cz == z
+        {
+            return foot;
+        }
+        let foot = compute();
+        self.slots[idx] = Some(([x, z], foot));
+        foot
+    }
+}
+
+#[inline]
+const fn boxes_overlap_xz(a_min: [i32; 2], a_max: [i32; 2], b_min: [i32; 2], b_max: [i32; 2]) -> bool {
+    a_min[0] < b_max[0] && b_min[0] < a_max[0] && a_min[1] < b_max[1] && b_min[1] < a_max[1]
+}
+
+#[inline]
+const fn strip_voxel(outward: Dir, wall: i32, strip: i32, lat: i32) -> (i32, i32) {
+    match outward {
+        Dir::Pz => (lat, wall + strip),
+        Dir::Nz => (lat, wall - strip),
+        Dir::Px => (wall + strip, lat),
+        Dir::Nx => (wall - strip, lat),
+    }
+}
+
+/// Checks every 2 m lattice node under footprint `[ox..ox+out_w) × [oz..oz+out_d)` and its 1-node
+/// (`CELL = 4` voxel = 2 m) ring against floor height `oy` and foundation drop cap `max_drop`.
+fn check_footprint_nodes(
+    ox: i32,
+    oz: i32,
+    out_w: i32,
+    out_d: i32,
+    oy: i32,
+    max_drop: i32,
+    mut sample: impl FnMut(i32, i32) -> Option<Foot>,
+) -> bool {
+    let inner_nx_lo = ox.div_euclid(CELL) * CELL;
+    let inner_nx_hi = (ox + out_w + CELL - 1).div_euclid(CELL) * CELL;
+    let inner_nz_lo = oz.div_euclid(CELL) * CELL;
+    let inner_nz_hi = (oz + out_d + CELL - 1).div_euclid(CELL) * CELL;
+
+    let ring_nx_lo = inner_nx_lo - CELL;
+    let ring_nx_hi = inner_nx_hi + CELL;
+    let ring_nz_lo = inner_nz_lo - CELL;
+    let ring_nz_hi = inner_nz_hi + CELL;
+
+    let floor_q = i64::from(oy) * Q;
+    let lo_q = floor_q - UNDER_FLOOR * Q;
+    let hi_q = floor_q + OVER_FLOOR * Q;
+    let min_found_y = i64::from(oy - max_drop);
+
+    let mut nz = ring_nz_lo;
+    while nz <= ring_nz_hi {
+        let in_z = nz >= inner_nz_lo && nz <= inner_nz_hi;
+        let mut nx = ring_nx_lo;
+        while nx <= ring_nx_hi {
+            let Some(foot) = sample(nx, nz) else {
+                return false;
+            };
+            if foot.ground < lo_q || foot.ground > hi_q {
+                return false;
+            }
+            if in_z && nx >= inner_nx_lo && nx <= inner_nx_hi {
+                if foot.ground.div_euclid(Q) < min_found_y {
+                    return false;
+                }
+                if foot_bore_cuts_range(foot, oy - max_drop, oy + STANDING_HEADROOM) {
+                    return false;
+                }
+            }
+            nx += CELL;
+        }
+        nz += CELL;
+    }
+    true
 }
 
 struct PlacementCtx<'a> {
@@ -951,33 +1171,64 @@ struct PlacementCtx<'a> {
     of: Square,
     sq_min: [i64; 2],
     sq_max: [i64; 2],
-    feet_cache: BTreeMap<(i32, i32), Foot>,
-    cells: facets::Cells,
-    reach: Option<facets::Reach>,
+    feet_cache: FootCache,
+    stats: PlacementStats,
 }
 
 impl<'a> PlacementCtx<'a> {
     fn new(map: &'a Map, seed: u64, list: &'a List, of: Square) -> Self {
         let sq_min = [of[0] * SQUARE, of[1] * SQUARE];
         let sq_max = [sq_min[0] + SQUARE, sq_min[1] + SQUARE];
-        Self {
-            map,
-            seed,
-            list,
-            of,
-            sq_min,
-            sq_max,
-            feet_cache: BTreeMap::new(),
-            cells: facets::Cells::new(facets::Limit::walk()),
-            reach: map.player_body.map(facets::reach_from_walk_bits),
-        }
+        Self { map, seed, list, of, sq_min, sq_max, feet_cache: FootCache::new(), stats: PlacementStats::default() }
+    }
+
+    #[inline]
+    fn in_square_voxel(&self, wx: i32, wz: i32) -> bool {
+        let x = i64::from(wx);
+        let z = i64::from(wz);
+        x >= self.sq_min[0] && x < self.sq_max[0] && z >= self.sq_min[1] && z < self.sq_max[1]
+    }
+
+    #[inline]
+    fn in_square_box(&self, min_xz: [i32; 2], max_xz: [i32; 2]) -> bool {
+        i64::from(min_xz[0]) >= self.sq_min[0]
+            && i64::from(max_xz[0]) <= self.sq_max[0]
+            && i64::from(min_xz[1]) >= self.sq_min[1]
+            && i64::from(max_xz[1]) <= self.sq_max[1]
     }
 
     fn foot(&mut self, x: i32, z: i32) -> Foot {
-        *self
-            .feet_cache
-            .entry((x, z))
-            .or_insert_with(|| self.list.foot(self.map, self.seed, i64::from(x), i64::from(z)))
+        debug_assert!(
+            x.rem_euclid(CELL) == 0
+                && z.rem_euclid(CELL) == 0
+                && i64::from(x) >= self.sq_min[0]
+                && i64::from(x) <= self.sq_max[0]
+                && i64::from(z) >= self.sq_min[1]
+                && i64::from(z) <= self.sq_max[1],
+            "lattice query ({x}, {z}) outside owning square {:?} ({:?}..={:?})",
+            self.of,
+            self.sq_min,
+            self.sq_max
+        );
+        let list = self.list;
+        let map = self.map;
+        let seed = self.seed;
+        self.feet_cache.get_or_insert(x, z, || list.foot(map, seed, i64::from(x), i64::from(z)))
+    }
+
+    fn cell_feet_at(&mut self, low_x: i32, low_z: i32) -> [Foot; 4] {
+        [
+            self.foot(low_x, low_z),
+            self.foot(low_x + CELL, low_z),
+            self.foot(low_x, low_z + CELL),
+            self.foot(low_x + CELL, low_z + CELL),
+        ]
+    }
+
+    fn cell_feet_for_voxel(&mut self, wx: i32, wz: i32) -> ([Foot; 4], usize, usize) {
+        let low_x = wx.div_euclid(CELL) * CELL;
+        let low_z = wz.div_euclid(CELL) * CELL;
+        (self.cell_feet_at(low_x, low_z), wx.rem_euclid(CELL) as usize, wz.rem_euclid(CELL) as usize)
     }
 
     /// Exact tetrahedral ground height at integer voxel corner `(wx, wz)`, matching `map/lone.rs`.
@@ -998,36 +1249,64 @@ impl<'a> PlacementCtx<'a> {
 
     /// Exact tetrahedral ground height at the horizontal centre of voxel `(wx, wz)`, in `Q`ths.
     fn voxel_centre_ground_q(&mut self, wx: i32, wz: i32) -> i64 {
-        let low_x = wx.div_euclid(CELL) * CELL;
-        let low_z = wz.div_euclid(CELL) * CELL;
-        let lx = wx.rem_euclid(CELL) as usize;
-        let lz = wz.rem_euclid(CELL) as usize;
-        let feet = [(0, 0), (CELL, 0), (0, CELL), (CELL, CELL)].map(|(dx, dz)| self.foot(low_x + dx, low_z + dz));
+        let (feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
         let (_, centre_g8) = column_surface_bounds(&feet, lx, lz);
         centre_g8.div_euclid(8)
     }
 
-    fn strip_ground_q(&mut self, outward: Dir, wall: i32, lat_min: i32, lat_max: i32, strip: i32) -> i64 {
+    fn try_strip_ground_q(&mut self, outward: Dir, wall: i32, lat_min: i32, lat_max: i32, strip: i32) -> Option<i64> {
         let mut sum = 0i64;
         let count = i64::from((lat_max - lat_min).max(1));
         for lat in lat_min..lat_max {
-            let (wx, wz) = match outward {
-                Dir::Pz => (lat, wall + strip),
-                Dir::Nz => (lat, wall - strip),
-                Dir::Px => (wall + strip, lat),
-                Dir::Nx => (wall - strip, lat),
-            };
+            let (wx, wz) = strip_voxel(outward, wall, strip, lat);
+            if !self.in_square_voxel(wx, wz) {
+                return None;
+            }
             sum += self.voxel_centre_ground_q(wx, wz);
         }
-        sum.div_euclid(count)
+        Some(sum.div_euclid(count))
     }
 
+    fn on_road_tread(&self, wx: i32, wz: i32) -> bool {
+        self.list
+            .nearest_road(i64::from(wx), i64::from(wz), WIDEST)
+            .is_some_and(|near| near.away < self.map.roads[near.kind].half_width * Q)
+    }
+
+    fn footprint_level_and_foundation(
+        &mut self,
+        ox: i32,
+        oz: i32,
+        out_w: i32,
+        out_d: i32,
+        oy: i32,
+        max_drop: i32,
+    ) -> bool {
+        let ring_nx_lo = ox.div_euclid(CELL) * CELL - CELL;
+        let ring_nx_hi = (ox + out_w + CELL - 1).div_euclid(CELL) * CELL + CELL;
+        let ring_nz_lo = oz.div_euclid(CELL) * CELL - CELL;
+        let ring_nz_hi = (oz + out_d + CELL - 1).div_euclid(CELL) * CELL + CELL;
+        if i64::from(ring_nx_lo) < self.sq_min[0]
+            || i64::from(ring_nx_hi) > self.sq_max[0]
+            || i64::from(ring_nz_lo) < self.sq_min[1]
+            || i64::from(ring_nz_hi) > self.sq_max[1]
+        {
+            return false;
+        }
+        check_footprint_nodes(ox, oz, out_w, out_d, oy, max_drop, |nx, nz| Some(self.foot(nx, nz)))
+    }
+
+    /// Whole-number door-strip rule (D-276Z5EFVMZJ73CIW): builds the 1 m landing and up to 6 steps
+    /// for one exterior entrance and checks the entire strip (landing, steps, and 2 m beyond the
+    /// last step, widened by 1 voxel each side) using only lattice nodes, steps, road queries, and
+    /// built voxels, with zero heap allocation and strict owning-square containment.
     fn build_access_one(
         &mut self,
+        placed: &PlacedBuilding,
         spec: &VariantSpec,
-        origin: [i32; 3],
         e: &ExteriorEntrance,
-    ) -> Option<(EntranceAccess, DoorWalkTarget)> {
+    ) -> Option<EntranceAccess> {
+        let origin = placed.origin;
         let open_min = [origin[0] + e.opening_min[0], origin[2] + e.opening_min[1]];
         let open_max = [origin[0] + e.opening_max[0], origin[2] + e.opening_max[1]];
         let (wall, lat_min, lat_max) = match e.outward {
@@ -1039,7 +1318,7 @@ impl<'a> PlacementCtx<'a> {
         let mut strip_count = 2usize;
         let mut cur_y = floor_y;
 
-        let g3 = self.strip_ground_q(e.outward, wall, lat_min, lat_max, 3);
+        let g3 = self.try_strip_ground_q(e.outward, wall, lat_min, lat_max, 3)?;
         let step_dir = if g3 > i64::from(cur_y) * Q + Q / 2 {
             1
         } else if g3 < i64::from(cur_y) * Q - Q / 2 {
@@ -1049,7 +1328,7 @@ impl<'a> PlacementCtx<'a> {
         };
         if step_dir != 0 {
             for s in 3..=MAX_ENTRANCE_STRIPS {
-                let gs = self.strip_ground_q(e.outward, wall, lat_min, lat_max, s as i32);
+                let gs = self.try_strip_ground_q(e.outward, wall, lat_min, lat_max, s as i32)?;
                 let met = (step_dir > 0 && gs <= i64::from(cur_y) * Q + Q / 2)
                     || (step_dir < 0 && gs >= i64::from(cur_y) * Q - Q / 2);
                 if met {
@@ -1059,16 +1338,8 @@ impl<'a> PlacementCtx<'a> {
                 strip_walk_y[s - 1] = cur_y;
                 strip_count = s;
             }
-            let g_after = self.strip_ground_q(e.outward, wall, lat_min, lat_max, (strip_count + 1) as i32);
-            let still_off = (step_dir > 0 && g_after > i64::from(cur_y) * Q + Q)
-                || (step_dir < 0 && g_after < i64::from(cur_y) * Q - Q);
-            if still_off {
-                return None;
-            }
         }
 
-        let outside_y =
-            self.strip_ground_q(e.outward, wall, lat_min, lat_max, (strip_count + 2) as i32).div_euclid(Q) as i32;
         let plan = &self.map.buildings.plans[usize::from(spec.plan_idx)];
         let look = usize::from(spec.look_idx);
         let access = EntranceAccess {
@@ -1083,39 +1354,144 @@ impl<'a> PlacementCtx<'a> {
             foundation_block: plan.look_foundation[look],
             foundation_max_depth: plan.foundation_max_depth,
         };
-        let target = DoorWalkTarget {
-            opening_min: open_min,
-            opening_max: open_max,
-            floor_y,
-            outward: e.outward,
-            strip_count: strip_count as i32,
-            outside_y,
-        };
-        Some((access, target))
-    }
 
-    fn build_accesses(
-        &mut self,
-        spec: &VariantSpec,
-        origin: [i32; 3],
-    ) -> Option<(Vec<EntranceAccess>, Vec<DoorWalkTarget>)> {
-        let mut accesses = Vec::with_capacity(spec.entrances.len());
-        let mut targets = Vec::with_capacity(spec.entrances.len());
-        for e in &spec.entrances {
-            let (access, target) = self.build_access_one(spec, origin, e)?;
-            accesses.push(access);
-            targets.push(target);
+        // Entire strip (landing + steps + 2 m beyond last step, +1 voxel laterally) must stay
+        // strictly inside the owning map square so every cell corner node lies in `[sq_min..=sq_max]`.
+        let (strip_min, strip_max) = access.strip_bounds_xz();
+        if !self.in_square_box(strip_min, strip_max) {
+            return None;
         }
-        Some((accesses, targets))
+        if access.bounds_min()[1] < MIN_Y || access.bounds_max()[1] > MAX_Y {
+            return None;
+        }
+
+        // 1. Landing and steps (`s = 1..=strip_count`): foundation reach, no bore cut, no road
+        //    tread, nothing solid of `placed`, and standing headroom across `[lat_min-1..lat_max+1)`.
+        let max_step_drop = MAX_FOUNDATION_DROP.min(1 + i32::from(access.foundation_max_depth));
+        for s in 1..=(strip_count as i32) {
+            let idx = (s - 1) as usize;
+            let walk_y = strip_walk_y[idx];
+            let prev_y = if idx == 0 { floor_y } else { strip_walk_y[idx - 1] };
+            let next_y = if idx + 1 < strip_count { strip_walk_y[idx + 1] } else { walk_y };
+            let clear_top = walk_y.max(prev_y).max(next_y) + STANDING_HEADROOM;
+            for lat in (lat_min - 1)..(lat_max + 1) {
+                let (wx, wz) = strip_voxel(e.outward, wall, s, lat);
+                if self.on_road_tread(wx, wz) {
+                    return None;
+                }
+                let (c_feet, _, _) = self.cell_feet_for_voxel(wx, wz);
+                let low_g = cell_low_ground_y(&c_feet);
+                if lat >= lat_min && lat < lat_max {
+                    if low_g < walk_y - max_step_drop {
+                        return None;
+                    }
+                    if feet_bore_cuts_range(&c_feet, walk_y - max_step_drop, walk_y + STEP_HEADROOM) {
+                        return None;
+                    }
+                }
+                for wy in walk_y..clear_top {
+                    if self
+                        .map
+                        .buildings
+                        .sample_voxel(placed, wx, wy, wz, low_g)
+                        .is_some_and(|b| b != AIR && self.map.is_block_solid(b))
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        // 2. Rise from the last tread (`s = strip_count`) to the adjacent natural facet
+        //    (`s = strip_count + 1`): every horizontal corner of every voxel right past the tread
+        //    must stay within 0.5 m (`1` voxel = `4 * Q` in `Q/4`ths) of `last_y`.
+        let last_y = strip_walk_y[strip_count - 1];
+        let last_q4 = i64::from(last_y) * 4 * Q;
+        for lat in lat_min..lat_max {
+            let (wx, wz) = strip_voxel(e.outward, wall, (strip_count + 1) as i32, lat);
+            let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
+            for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
+                let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
+                if (g4 - last_q4).abs() > 4 * Q {
+                    return None;
+                }
+            }
+        }
+
+        // 3. Natural strip 2 m beyond the last step (`s = strip_count+1..=strip_count+4`,
+        //    `lat = lat_min-1..lat_max+1`): every 2 m lattice cell has slope `<= Limit::walk()` and
+        //    no road bore cut; every column stays off road tread and has nothing solid of `placed`
+        //    within standing headroom.
+        let (nat_min, nat_max) = access.natural_strip_bounds_xz();
+        let cell_x0 = nat_min[0].div_euclid(CELL) * CELL;
+        let cell_x1 = (nat_max[0] - 1).div_euclid(CELL) * CELL;
+        let cell_z0 = nat_min[1].div_euclid(CELL) * CELL;
+        let cell_z1 = (nat_max[1] - 1).div_euclid(CELL) * CELL;
+        let mut cz = cell_z0;
+        while cz <= cell_z1 {
+            let mut cx = cell_x0;
+            while cx <= cell_x1 {
+                let c_feet = self.cell_feet_at(cx, cz);
+                if cell_max_slope_sq(c_feet.map(|f| f.ground)) > WALK_LIMIT_SQ {
+                    return None;
+                }
+                let min_g_vox = cell_low_ground_y(&c_feet);
+                let max_g_vox = c_feet.iter().map(|f| f.ground).max().unwrap_or(0).div_euclid(Q) as i32 + 1;
+                if feet_bore_cuts_range(&c_feet, min_g_vox - 1, max_g_vox + STANDING_HEADROOM) {
+                    return None;
+                }
+                cx += CELL;
+            }
+            cz += CELL;
+        }
+        for wz in nat_min[1]..nat_max[1] {
+            for wx in nat_min[0]..nat_max[0] {
+                if self.on_road_tread(wx, wz) {
+                    return None;
+                }
+                let (c_feet, lx, lz) = self.cell_feet_for_voxel(wx, wz);
+                let low_g = cell_low_ground_y(&c_feet);
+                let mut g_lo = i64::MAX;
+                let mut g_hi = i64::MIN;
+                for (ox_c, oz_c) in [(0_i64, 0_i64), (1, 0), (0, 1), (1, 1)] {
+                    let g4 = unbored_corner_g4(&c_feet, lx as i64 + ox_c, lz as i64 + oz_c);
+                    g_lo = g_lo.min(g4);
+                    g_hi = g_hi.max(g4);
+                }
+                let surf_lo = g_lo.div_euclid(4 * Q) as i32;
+                let surf_hi = (g_hi + 4 * Q - 1).div_euclid(4 * Q) as i32;
+                for wy in surf_lo..(surf_hi + STANDING_HEADROOM) {
+                    if self
+                        .map
+                        .buildings
+                        .sample_voxel(placed, wx, wy, wz, low_g)
+                        .is_some_and(|b| b != AIR && self.map.is_block_solid(b))
+                    {
+                        return None;
+                    }
+                }
+            }
+        }
+
+        Some(access)
     }
 
+    fn fits_bounds_in_square_and_world(&self, bounds_min: [i32; 3], bounds_max: [i32; 3]) -> bool {
+        i64::from(bounds_min[0]) >= self.sq_min[0]
+            && i64::from(bounds_max[0]) <= self.sq_max[0]
+            && i64::from(bounds_min[2]) >= self.sq_min[1]
+            && i64::from(bounds_max[2]) <= self.sq_max[1]
+            && bounds_min[1] >= MIN_Y
+            && bounds_max[1] <= MAX_Y
+    }
+
+    #[cfg(test)]
     fn fits_square_and_world(&self, cand: &BuiltBuilding) -> bool {
-        i64::from(cand.bounds_min[0]) >= self.sq_min[0]
-            && i64::from(cand.bounds_max[0]) <= self.sq_max[0]
-            && i64::from(cand.bounds_min[2]) >= self.sq_min[1]
-            && i64::from(cand.bounds_max[2]) <= self.sq_max[1]
-            && cand.bounds_min[1] >= MIN_Y
-            && cand.bounds_max[1] <= MAX_Y
+        self.fits_bounds_in_square_and_world(cand.bounds_min, cand.bounds_max)
+            && cand.accesses.iter().all(|a| {
+                let (smin, smax) = a.strip_bounds_xz();
+                self.in_square_box(smin, smax)
+            })
     }
 
     fn clear_of_roads(&self, min_xz: [i32; 2], max_xz: [i32; 2]) -> bool {
@@ -1136,144 +1512,89 @@ impl<'a> PlacementCtx<'a> {
         true
     }
 
-    fn footprint_level(&mut self, ox: i32, oz: i32, out_w: i32, out_d: i32, oy: i32) -> bool {
-        let floor_q = i64::from(oy) * Q;
-        [[ox, oz], [ox + out_w, oz], [ox, oz + out_d], [ox + out_w, oz + out_d], [ox + out_w / 2, oz + out_d / 2]]
-            .into_iter()
-            .all(|[x, z]| (-UNDER_FLOOR * Q..=OVER_FLOOR * Q).contains(&(self.ground_q(x, z) - floor_q)))
-    }
-
-    fn build_entrance_patch(
-        &mut self,
-        placed: &[BuiltBuilding],
-        cand: &BuiltBuilding,
-        target: &DoorWalkTarget,
-    ) -> PatchGround {
-        let (dx, dz) = target.outward.delta();
-        let reach_out = target.strip_count + 3;
-        let x0 =
-            target.opening_min[0].min(target.opening_min[0] + dx * reach_out).min(target.opening_min[0] - dx * 2) - 6;
-        let x1 = (target.opening_max[0] - 1)
-            .max(target.opening_max[0] - 1 + dx * reach_out)
-            .max(target.opening_max[0] - 1 - dx * 2)
-            + 6;
-        let z0 =
-            target.opening_min[1].min(target.opening_min[1] + dz * reach_out).min(target.opening_min[1] - dz * 2) - 6;
-        let z1 = (target.opening_max[1] - 1)
-            .max(target.opening_max[1] - 1 + dz * reach_out)
-            .max(target.opening_max[1] - 1 - dz * 2)
-            + 6;
-        let y0 = (target.floor_y.min(target.outside_y) - 6).max(MIN_Y);
-        let y1 = (target.floor_y.max(target.outside_y) + 10).min(MAX_Y - 1);
-
-        let edge = EDGE as i32;
-        let mut chunks = Vec::new();
-        for cy in y0.div_euclid(edge)..=y1.div_euclid(edge) {
-            for cz in z0.div_euclid(edge)..=z1.div_euclid(edge) {
-                for cx in x0.div_euclid(edge)..=x1.div_euclid(edge) {
-                    let pos = ChunkPos::new(cx, cy, cz);
-                    if !pos.in_world() {
-                        continue;
-                    }
-                    let low = pos.voxel(0);
-                    let first = self.foot(low.x, low.z);
-                    let mut feet = [first; 25];
-                    for iz in 0..facets::NODES_A_SIDE {
-                        let nz = low.z + (iz as i32) * CELL;
-                        for ix in 0..facets::NODES_A_SIDE {
-                            if ix != 0 || iz != 0 {
-                                feet[ix + facets::NODES_A_SIDE * iz] = self.foot(low.x + (ix as i32) * CELL, nz);
-                            }
-                        }
-                    }
-                    let mut ground = ChunkGround::new(nodes_from_feet(&feet, low.y));
-                    for b in placed.iter().chain(std::iter::once(cand)) {
-                        if !b.overlaps_chunk(pos) {
-                            continue;
-                        }
-                        let bx0 = b.bounds_min[0].max(low.x);
-                        let bx1 = b.bounds_max[0].min(low.x + edge);
-                        let by0 = b.bounds_min[1].max(low.y);
-                        let by1 = b.bounds_max[1].min(low.y + edge);
-                        let bz0 = b.bounds_min[2].max(low.z);
-                        let bz1 = b.bounds_max[2].min(low.z + edge);
-                        for wz in bz0..bz1 {
-                            let lz_c = (wz - low.z) as usize;
-                            let (ccz, lz) = (lz_c / facets::CELL_VOXELS, lz_c % facets::CELL_VOXELS);
-                            for wx in bx0..bx1 {
-                                let lx_c = (wx - low.x) as usize;
-                                let (ccx, lx) = (lx_c / facets::CELL_VOXELS, lx_c % facets::CELL_VOXELS);
-                                let f00 = ccx + facets::NODES_A_SIDE * ccz;
-                                let c_feet = [
-                                    feet[f00],
-                                    feet[f00 + 1],
-                                    feet[f00 + facets::NODES_A_SIDE],
-                                    feet[f00 + facets::NODES_A_SIDE + 1],
-                                ];
-                                let col_ground = column_ground_y(&c_feet, lx, lz) as i32;
-                                for wy in by0..by1 {
-                                    if let Some(block) = b.sample_voxel(&self.map.buildings, wx, wy, wz, col_ground) {
-                                        let mark = if block != AIR && self.map.is_block_solid(block) {
-                                            Mark::Whole
-                                        } else {
-                                            Mark::Nothing
-                                        };
-                                        ground.set_mark([lx_c, (wy - low.y) as usize, lz_c], Some(mark));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    chunks.push((pos, ground));
-                }
-            }
-        }
-        PatchGround { chunks }
-    }
-
-    fn entrances_walkable(
-        &mut self,
-        placed: &[BuiltBuilding],
-        cand: &BuiltBuilding,
-        targets: &[DoorWalkTarget],
-    ) -> bool {
-        let Some(reach) = self.reach else {
-            return true;
-        };
-        for target in targets {
-            let patch = self.build_entrance_patch(placed, cand, target);
-            if !facets::door_walkable(&mut self.cells, &reach, &patch, target) {
-                return false;
-            }
-        }
-        true
-    }
-
     fn try_place_candidate(
         &mut self,
         buildings: &[BuiltBuilding],
         spec: &VariantSpec,
         origin: [i32; 3],
-        walk_budget: Option<&mut usize>,
     ) -> Option<BuiltBuilding> {
-        let (accesses, targets) = self.build_accesses(spec, origin)?;
-        let cand = BuiltBuilding::new(self.map.buildings.place(spec, origin), accesses);
-        if !self.fits_square_and_world(&cand) {
+        let [ox, oy, oz] = origin;
+        let (out_w, out_d) = (i32::from(spec.out_w), i32::from(spec.out_d));
+        let placed = self.map.buildings.place(spec, origin);
+        let mut bounds_min = placed.bounds_min();
+        let mut bounds_max = placed.bounds_max();
+        if !self.fits_bounds_in_square_and_world(bounds_min, bounds_max) {
             return None;
         }
-        if buildings.iter().any(|other| cand.overlaps_xz_padded(other, BUILDING_GAP)) {
+        let max_foot_drop = MAX_FOUNDATION_DROP.min(i32::from(spec.slab_depth) + i32::from(spec.foundation_max_depth));
+        if !self.footprint_level_and_foundation(ox, oz, out_w, out_d, oy, max_foot_drop) {
             return None;
         }
-        if !self.clear_of_roads([cand.bounds_min[0], cand.bounds_min[2]], [cand.bounds_max[0], cand.bounds_max[2]]) {
+
+        let mut access_buf = [EntranceAccess::EMPTY; MAX_EXTERIOR_ENTRANCES];
+        let mut access_len = 0usize;
+        for e in &spec.entrances {
+            let access = self.build_access_one(&placed, spec, e)?;
+            let amin = access.bounds_min();
+            let amax = access.bounds_max();
+            let (smin, smax) = access.strip_bounds_xz();
+            // Two entrances on the same building must not collide in their strips or steps.
+            for prev in &access_buf[..access_len] {
+                let pmin = prev.bounds_min();
+                let pmax = prev.bounds_max();
+                let (psmin, psmax) = prev.strip_bounds_xz();
+                if boxes_overlap_xz([amin[0], amin[2]], [amax[0], amax[2]], psmin, psmax)
+                    || boxes_overlap_xz([pmin[0], pmin[2]], [pmax[0], pmax[2]], smin, smax)
+                {
+                    return None;
+                }
+            }
+            for axis in 0..3 {
+                bounds_min[axis] = bounds_min[axis].min(amin[axis]);
+                bounds_max[axis] = bounds_max[axis].max(amax[axis]);
+            }
+            access_buf[access_len] = access;
+            access_len += 1;
+        }
+
+        if !self.fits_bounds_in_square_and_world(bounds_min, bounds_max) {
             return None;
         }
-        if let Some(budget) = walk_budget {
-            if *budget == 0 {
+        // Check `BUILDING_GAP` and ensure neither candidate nor any existing building intrudes into
+        // the other's entrance approach strip.
+        let g = i64::from(BUILDING_GAP);
+        for other in buildings {
+            let padded_overlap = i64::from(bounds_min[0]) < i64::from(other.bounds_max[0]) + g
+                && i64::from(other.bounds_min[0]) < i64::from(bounds_max[0]) + g
+                && i64::from(bounds_min[2]) < i64::from(other.bounds_max[2]) + g
+                && i64::from(other.bounds_min[2]) < i64::from(bounds_max[2]) + g;
+            if padded_overlap {
                 return None;
             }
-            *budget -= 1;
+            let ob_min = [other.bounds_min[0], other.bounds_min[2]];
+            let ob_max = [other.bounds_max[0], other.bounds_max[2]];
+            if access_buf[..access_len].iter().any(|a| {
+                let (smin, smax) = a.strip_bounds_xz();
+                boxes_overlap_xz(smin, smax, ob_min, ob_max)
+            }) {
+                return None;
+            }
+            let cb_min = [bounds_min[0], bounds_min[2]];
+            let cb_max = [bounds_max[0], bounds_max[2]];
+            if other.accesses.iter().any(|a| {
+                let (smin, smax) = a.strip_bounds_xz();
+                boxes_overlap_xz(smin, smax, cb_min, cb_max)
+            }) {
+                return None;
+            }
         }
-        self.entrances_walkable(buildings, &cand, &targets).then_some(cand)
+        if !self.clear_of_roads([bounds_min[0], bounds_min[2]], [bounds_max[0], bounds_max[2]]) {
+            return None;
+        }
+
+        let accesses = access_buf[..access_len].to_vec();
+        self.stats.record_placed(&accesses);
+        Some(BuiltBuilding { placed, accesses, bounds_min, bounds_max })
     }
 
     fn place_settlement(
@@ -1287,24 +1608,34 @@ impl<'a> PlacementCtx<'a> {
         let step = cfg.plot_step as i32;
         let reach_plots = radius / step + 1;
         let max_dist_sq = i64::from(radius + step) * i64::from(radius + step);
-        let mut plots: Vec<[i32; 2]> = (-reach_plots..=reach_plots)
-            .flat_map(|pz| (-reach_plots..=reach_plots).map(move |px| [px, pz]))
-            .filter(|&[px, pz]| {
+        let expected_plots = place_plot_count(i64::from(radius), i64::from(step));
+        assert!(
+            expected_plots <= MAX_PLACE_PLOTS,
+            "settlement plot count {expected_plots} exceeds MAX_PLACE_PLOTS ({MAX_PLACE_PLOTS})"
+        );
+        let mut plots = [[0_i32; 2]; MAX_PLACE_PLOTS];
+        let mut plot_len = 0usize;
+        for pz in -reach_plots..=reach_plots {
+            for px in -reach_plots..=reach_plots {
                 let (dx, dz) = (i64::from(px * step), i64::from(pz * step));
-                dx * dx + dz * dz <= max_dist_sq
-            })
-            .collect();
-        plots.sort_by_key(|&[x, z]| (x * x + z * z, x, z));
+                if dx * dx + dz * dz <= max_dist_sq {
+                    plots[plot_len] = [px, pz];
+                    plot_len += 1;
+                }
+            }
+        }
+        assert_eq!(plot_len, expected_plots, "settlement plot scan must match place_plot_count");
+        plots[..plot_len].sort_unstable_by_key(|&[x, z]| (x * x + z * z, x, z));
 
         let has_main = self.list.has_main_road();
         let road_search = WIDEST + cfg.main_road_reach.max(cfg.plot_step * 2);
         let radius_sq = i64::from(radius) * i64::from(radius);
-        let mut walk_budget = cfg.max_buildings * 2;
 
-        for (plot_ord, [px, pz]) in plots.into_iter().enumerate() {
-            if buildings.len() >= cfg.max_buildings || walk_budget == 0 {
+        for (plot_ord, &[px, pz]) in plots[..plot_len].iter().enumerate() {
+            if buildings.len() >= cfg.max_buildings {
                 break;
             }
+            self.stats.plots_tried += 1;
             let [ax, az] = [centre[0] + px * step, centre[1] + pz * step];
             let near = self.list.nearest_road_point(i64::from(ax), i64::from(az), road_search);
             let use_along_road = !cfg.along_road.is_empty()
@@ -1320,8 +1651,12 @@ impl<'a> PlacementCtx<'a> {
 
             let plot_h = mix(self.seed, SALT_PLACE, self.of[0] as i32, plot_ord as i32, self.of[1] as i32);
             let table = if use_along_road { &cfg.along_road } else { &cfg.plans };
-            let Some(plan_idx) = pick_weighted_plan(table, plot_h) else { continue };
+            let Some(plan_idx) = pick_weighted_plan(table, plot_h) else {
+                self.stats.given_up += 1;
+                continue;
+            };
             if plan_idx >= self.map.buildings.plan_count() {
+                self.stats.given_up += 1;
                 continue;
             }
             let var_seed = mix(self.seed, SALT_VARIANT, self.of[0] as i32, plot_ord as i32, self.of[1] as i32);
@@ -1331,10 +1666,9 @@ impl<'a> PlacementCtx<'a> {
             let base_z = (az - out_d / 2) & !1;
             let front_before = front_before_local(&spec);
 
+            let mut placed_any = false;
             for (nudge, [nx, nz]) in NUDGES.into_iter().enumerate() {
-                if walk_budget == 0 {
-                    break;
-                }
+                self.stats.spots_tried += 1;
                 let jx = (((plot_h >> (20 + 6 * nudge)) as i32 & 3) * 2) - 2;
                 let jz = (((plot_h >> (22 + 6 * nudge)) as i32 & 3) * 2) - 2;
                 let ox = base_x + jx + nx;
@@ -1352,17 +1686,18 @@ impl<'a> PlacementCtx<'a> {
                     && i64::from(ox + out_w) + i64::from(spec.envelope_pad[1]) <= self.sq_max[0]
                     && i64::from(oz) - i64::from(spec.envelope_pad[2]) >= self.sq_min[1]
                     && i64::from(oz + out_d) + i64::from(spec.envelope_pad[3]) <= self.sq_max[1];
-                if !rough_in_sq {
+                if !rough_in_sq || !self.in_square_voxel(ox + front_before[0], oz + front_before[1]) {
                     continue;
                 }
                 let oy = nearest_even_floor(self.ground_q(ox + front_before[0], oz + front_before[1])) as i32;
-                if !self.footprint_level(ox, oz, out_w, out_d, oy) {
-                    continue;
-                }
-                if let Some(cand) = self.try_place_candidate(buildings, &spec, [ox, oy, oz], Some(&mut walk_budget)) {
+                if let Some(cand) = self.try_place_candidate(buildings, &spec, [ox, oy, oz]) {
                     buildings.push(cand);
+                    placed_any = true;
                     break;
                 }
+            }
+            if !placed_any {
+                self.stats.given_up += 1;
             }
         }
     }
@@ -1371,10 +1706,12 @@ impl<'a> PlacementCtx<'a> {
         if initial.plan_idx >= self.map.buildings.plan_count() {
             return;
         }
+        self.stats.plots_tried += 1;
         let mut try_spot = |ctx: &mut Self, spot: LoneSpot| -> Option<BuiltBuilding> {
+            ctx.stats.spots_tried += 1;
             let spec = ctx.map.buildings.pick_variant(spot.plan_idx, spot.variant_seed, None);
             let origin = [spot.at[0] as i32, spot.floor as i32, spot.at[1] as i32];
-            ctx.try_place_candidate(buildings, &spec, origin, None)
+            ctx.try_place_candidate(buildings, &spec, origin)
         };
         if let Some(cand) = try_spot(self, initial) {
             buildings.push(cand);
@@ -1389,30 +1726,46 @@ impl<'a> PlacementCtx<'a> {
                 return;
             }
         }
+        self.stats.given_up += 1;
     }
 }
 
-/// Deterministic real buildings for one built map square: content-driven settlement buildings
-/// (town, village, hamlet) followed by lone country buildings, each verified on real facets.
-fn build_buildings(map: &Map, seed: u64, list: &List, of: Square) -> Vec<BuiltBuilding> {
+/// Deterministic real buildings for one built map square together with placement statistics:
+/// content-driven settlement buildings followed by lone country buildings, placed strictly in
+/// whole numbers (`D-276Z5EFVMZJ73CIW`).
+pub(crate) fn build_buildings_with_stats(
+    map: &Map,
+    seed: u64,
+    list: &List,
+    of: Square,
+) -> (Vec<BuiltBuilding>, PlacementStats) {
     if map.buildings.plan_count() == 0 {
-        return Vec::new();
+        return (Vec::new(), PlacementStats::default());
     }
-    let mut buildings = Vec::new();
+    let place_cfg = list.own_place().filter(|p| !p.crossroads).and_then(|place| {
+        let kind = place.kind?;
+        let cfg = map.places.as_ref()?.kinds.get(kind)?.buildings.as_ref()?;
+        Some((place, cfg))
+    });
+    let reserve = place_cfg.map_or(0, |(_, cfg)| cfg.max_buildings) + list.lone_count();
+    let mut buildings = Vec::with_capacity(reserve);
     let mut ctx = PlacementCtx::new(map, seed, list, of);
 
-    if let Some(place) = list.own_place().filter(|p| !p.crossroads)
-        && let Some(kind) = place.kind
-        && let Some(cfg) = map.places.as_ref().and_then(|p| p.kinds.get(kind)).and_then(|k| k.buildings.as_ref())
-    {
+    if let Some((place, cfg)) = place_cfg {
         ctx.place_settlement(&mut buildings, [place.at[0] as i32, place.at[1] as i32], place.level_radius as i32, cfg);
     }
 
-    let lones: Vec<LoneSpot> = list.lone_buildings(map, seed).collect();
-    for lone in lones {
-        ctx.place_lone(&mut buildings, lone);
+    for idx in 0..list.lone_count() {
+        if let Some(lone) = list.lone_at(map, seed, idx) {
+            ctx.place_lone(&mut buildings, lone);
+        }
     }
-    buildings
+    (buildings, ctx.stats)
+}
+
+/// Deterministic real buildings for one built map square.
+fn build_buildings(map: &Map, seed: u64, list: &List, of: Square) -> Vec<BuiltBuilding> {
+    build_buildings_with_stats(map, seed, list, of).0
 }
 
 /// Computes the 125 (`facets::NODES`) corner depths of chunk `pos` in `Q`ths of a voxel (clamped
@@ -1498,7 +1851,7 @@ impl ChunkFill<'_> {
         let z = cz * facets::CELL_VOXELS + lz;
         let open_cells = self.ground.open_cells();
         let solid_cells = self.ground.solid_cells();
-        let col_ground = sampler.col_ground as i32;
+        let foundation_ground = sampler.foundation_ground;
 
         for cy in 0..facets::CHUNK_CELLS {
             let cell_idx = cx + facets::CHUNK_CELLS * (cz + facets::CHUNK_CELLS * cy);
@@ -1517,7 +1870,7 @@ impl ChunkFill<'_> {
                     sampler.x,
                     wy,
                     sampler.z,
-                    col_ground,
+                    foundation_ground,
                 ) {
                     let voxel = Voxel::new(block, RampMode::Off).expect("building block fits in voxel word");
                     self.out[idx] = voxel;
@@ -1703,6 +2056,7 @@ pub fn map_column_top(
 mod tests {
     use super::*;
     use crate::content::tests_support::{base_blocks, base_shared};
+    use crate::movement::facets::DoorWalkTarget;
     use crate::world::chunk::air;
     use crate::world::coords::local_index;
 
@@ -2072,9 +2426,6 @@ mod tests {
                 .expect("square warmed");
         }
     }
-
-    /// `Limit::walk()` = 50 degrees -> squared tangent `93_080` in 65536ths over a 2 m cell.
-    const WALK_LIMIT_SQ: i64 = 93_080 * 16;
 
     /// Evaluates whether unit voxel `(lx, ly, lz)` inside a 2 m cell straddles the ground surface
     /// (matching `mesh/facets.rs`).
@@ -2899,11 +3250,17 @@ mod tests {
     /// real generated faceted chunks (`generate_map_chunk` + `facets::door_walkable`), catching
     /// buried doorways, broken steps, or any mismatch between placement's local patch and full
     /// chunk generation.
+    fn player_reach() -> facets::Reach {
+        let shared = base_shared();
+        let actors = shared.actors();
+        facets::Reach::of(&actors.kinds[&actors.player].habitus, 30, facets::Limit::walk())
+    }
+
     #[test]
     fn placed_building_outer_entrances_are_walkable_over_real_facets() {
         let (wg, table, squares) = base_squares();
         let map = squares.map();
-        let reach = facets::reach_from_walk_bits(map.player_body.expect("base map carries player body"));
+        let reach = player_reach();
         let mut cells = facets::Cells::new(facets::Limit::walk());
         let sample_sqs = find_sample_settlement_squares(map, TEST_SEED);
         assert!(sample_sqs.len() >= 3, "expected hamlet, village, and town squares in search window");
@@ -3009,8 +3366,8 @@ mod tests {
         for idx in 0..blocks.len() {
             let (lx, ly, lz) = local_xyz(idx);
             let v = VoxelPos::new(low.x + lx as i32, low.y + ly as i32, low.z + lz as i32);
-            let (feet, clx, clz) = column_feet(map, &built.list, TEST_SEED, v.x, v.z);
-            let col_ground = column_ground_y(&feet, clx, clz) as i32;
+            let (feet, _, _) = column_feet(map, &built.list, TEST_SEED, v.x, v.z);
+            let col_ground = cell_low_ground_y(&feet);
             let hit_a = b_a.sample_voxel(&map.buildings, v.x, v.y, v.z, col_ground);
             let hit_b = b_b.sample_voxel(&map.buildings, v.x, v.y, v.z, col_ground);
             if let Some(expected) = hit_a.or(hit_b) {

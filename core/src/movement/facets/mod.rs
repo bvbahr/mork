@@ -48,6 +48,7 @@ mod sweep;
 mod tests;
 #[cfg(test)]
 mod today;
+#[cfg(test)]
 mod walk_door;
 #[cfg(test)]
 mod walk_tests;
@@ -63,7 +64,8 @@ pub use step::{
     step_actor, step_jumping, step_jumping_actor,
 };
 pub use sweep::{Face, Limit, Sweep};
-pub use walk_door::{DoorWalkTarget, door_walkable, reach_from_walk_bits};
+#[cfg(test)]
+pub use walk_door::{DoorWalkTarget, door_walkable};
 
 /// Units to a metre.
 pub const METRE: i32 = 1 << 20;

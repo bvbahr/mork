@@ -5,8 +5,7 @@ use super::MapContent;
 use crate::content::BlocksContent;
 use crate::world::buildings::CompiledLibrary;
 use crate::world::map::{
-    Centre, Country, Crossroads, LoneKinds, Map, PlaceBuildings, PlaceKind, Places, PlayerWalkBits, Road, Spacing,
-    Start, WayCosts,
+    Centre, Country, Crossroads, LoneKinds, Map, PlaceBuildings, PlaceKind, Places, Road, Spacing, Start, WayCosts,
 };
 
 /// The position of `name` among `names`, which validation found it in.
@@ -35,12 +34,7 @@ impl MapContent {
     /// The map as the generator takes it: surfaces as block ids of `blocks`, building plans as
     /// indices of `library`. Fails with the reason when a surface names no block or a plan names
     /// no building plan. Only of content that validated.
-    pub(crate) fn resolve(
-        &self,
-        blocks: &BlocksContent,
-        library: Arc<CompiledLibrary>,
-        player_body: Option<PlayerWalkBits>,
-    ) -> Result<Map, String> {
+    pub(crate) fn resolve(&self, blocks: &BlocksContent, library: Arc<CompiledLibrary>) -> Result<Map, String> {
         // The better road first: the one no other becomes, then what each becomes.
         let mut order = Vec::with_capacity(self.roads.len());
         let mut next =
@@ -185,7 +179,6 @@ impl MapContent {
             lone,
             buildings: library,
             solid_blocks,
-            player_body,
         })
     }
 }

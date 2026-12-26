@@ -524,7 +524,7 @@ impl MapSpec {
     ) -> Map {
         let content = self.to_content();
         content.validate().expect("lawful worst-batch map");
-        content.resolve(blocks, std::sync::Arc::clone(library), None).expect("resolve worst-batch map")
+        content.resolve(blocks, std::sync::Arc::clone(library)).expect("resolve worst-batch map")
     }
 }
 
