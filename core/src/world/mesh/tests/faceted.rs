@@ -330,6 +330,10 @@ fn faceted_ground_scenes_are_closed_watertight_and_zero_alloc() {
         assert_eq!(out.allocs, 0, "tunnel allocated");
         let has_downward = out.per_chunk[0].1.iter().any(|q| q.is_facet() && (q.facings() & (1 << 2)) != 0);
         assert!(has_downward, "tunnel roof emits downward (-y) facets");
+        assert!(
+            out.per_chunk[0].1.iter().filter(|q| q.is_facet()).all(|q| q.facet_lights().iter().all(|&l| (l >> 4) == 0)),
+            "sealed underground tunnel stays dark (no skylight leak through roof)"
+        );
         let chk = check_closed(&out.tris, [0, 0, 0], [16 * 64, 16 * 64, 16 * 64]);
         assert_eq!((chk.open, chk.twice, chk.degenerate), (0, 0, 0), "tunnel roof: {chk:?}");
     }
@@ -409,5 +413,109 @@ fn coarse_faceted_mesh_keeps_natural_facets_and_coarsens_buildings() {
         wall_quads(&fine.per_chunk[0].1),
         wall_quads(&coarse1.per_chunk[0].1),
         wall_quads(&coarse2.per_chunk[0].1)
+    );
+}
+
+#[test]
+fn real_map_tunnel_mouth_and_hill_are_watertight_and_lit() {
+    use crate::content::tests_support::{base_blocks, base_shared};
+    use crate::world::ground::{MapSquares, generate_map_chunk};
+
+    const NEW_GROUND_SEED: u64 = 1_618_033_988_749;
+    let shared = base_shared();
+    let table = base_blocks();
+    let mut wg = shared.worldgen();
+    wg.faceted = 1;
+    let map = shared.map().expect("base shared holds map");
+    let squares = MapSquares::new(map.clone(), NEW_GROUND_SEED);
+    let sq = MapSquares::square_of_voxel(-420, 4259);
+    squares.warm(sq);
+
+    // Generate a 5x3x5 chunk grid covering the tunnel portal (-420, 66, 4259) and steep hill.
+    let xs = -28..=-23;
+    let ys = 3..=6;
+    let zs = 264..=270;
+    let mut chunks = BTreeMap::new();
+    let mut grounds = BTreeMap::new();
+    let mut tops_map: BTreeMap<(i32, i32), ColumnTops> = BTreeMap::new();
+    squares
+        .with_square(sq, |built| {
+            for cy in ys.clone() {
+                for cz in zs.clone() {
+                    for cx in xs.clone() {
+                        let pos = ChunkPos::new(cx, cy, cz);
+                        let mut blk = air();
+                        let g = generate_map_chunk(&wg, &table, &map, built, NEW_GROUND_SEED, pos, &mut blk);
+                        let entry = tops_map.entry((cx, cz)).or_insert([NO_TOP; AREA]);
+                        for i in 0..VOLUME {
+                            let (lx, ly, lz) = local_xyz(i);
+                            if table.opaque(blk[i].block()) {
+                                let wy = cy * 16 + ly as i32;
+                                let ci = column_index(lx, lz);
+                                entry[ci] = entry[ci].max(wy);
+                            }
+                        }
+                        chunks.insert(pos, blk);
+                        grounds.insert(pos, g);
+                    }
+                }
+            }
+        })
+        .expect("warm");
+
+    let mut tris = Vec::new();
+    let mut dark_outdoor = 0usize;
+    let mut mesher = Mesher::new();
+    let mut volume = LightVolume::new();
+    let mut quads = Vec::new();
+    for cy in 4..=5 {
+        for cz in 265..=269 {
+            for cx in -27..=-24 {
+                let pos = ChunkPos::new(cx, cy, cz);
+                let mut col_tops = [[NO_TOP; AREA]; NEIGHBOUR_COLUMNS];
+                for dz in -1i32..=1 {
+                    for dx in -1i32..=1 {
+                        let ci = ((dz + 1) * 3 + (dx + 1)) as usize;
+                        col_tops[ci] = tops_map[&(cx + dx, cz + dz)];
+                    }
+                }
+                let top_refs: [&ColumnTops; NEIGHBOUR_COLUMNS] = std::array::from_fn(|i| &col_tops[i]);
+                volume.begin(pos, top_refs);
+                let mut slot = vec![0u8; SLOT_BYTES];
+                for dy in -1i32..=1 {
+                    for dz in -1i32..=1 {
+                        for dx in -1i32..=1 {
+                            let np = ChunkPos::new(cx + dx, cy + dy, cz + dz);
+                            store(&chunks[&np], &mut slot);
+                            volume.lay(neighbour(dx, dy, dz), blocks(&slot), &table);
+                        }
+                    }
+                }
+                volume.flood(&table);
+                let adj: [Option<&ChunkGround>; 6] = std::array::from_fn(|f| {
+                    let np = ChunkPos::new(cx + ADJ[f][0], cy + ADJ[f][1], cz + ADJ[f][2]);
+                    grounds.get(&np)
+                });
+                mesher.mesh_faceted(&volume, &grounds[&pos], adj, |_, _| wg.surface, 0, &mut quads);
+                for &q in &quads {
+                    if q.is_facet() {
+                        let lights = [0, 1, 2].map(|id| facet_vertex(q, id).light[0]);
+                        let max_sky = lights.into_iter().max().unwrap_or(0);
+                        let min_sky = lights.into_iter().min().unwrap_or(0);
+                        if max_sky >= 12 && min_sky == 0 {
+                            dark_outdoor += 1;
+                        }
+                    }
+                }
+                tris.extend(world_triangles(pos, &quads));
+            }
+        }
+    }
+    let chk =
+        check_closed(&tris, [-27 * 16 * 64, 4 * 16 * 64, 265 * 16 * 64], [-23 * 16 * 64, 6 * 16 * 64, 270 * 16 * 64]);
+    assert_eq!(
+        (chk.open, chk.twice, chk.degenerate, dark_outdoor),
+        (0, 0, 0, 0),
+        "real tunnel+hill mesh: {chk:?}, dark_outdoor={dark_outdoor}"
     );
 }

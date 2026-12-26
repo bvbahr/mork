@@ -306,53 +306,64 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
         sliver_block(owner, |pos| self.read_volume_block(pos), fallback())
     }
 
-    /// Smooth vertex light for a natural facet at chunk-local quantized point `q` (`0..=1024`) with
-    /// outward normal `normal`. Samples open voxels touching `q` and immediately outward along
-    /// `normal` so slopes never darken against solid neighbours or leak through opaque walls.
+    /// Smooth vertex light for a natural facet at chunk-local quantized point `q` (`0..=256` inside
+    /// `cell`) with outward normal `normal`. Samples only open voxels on the visible side of the
+    /// facet plane so concave cliffs stay sunlit while sealed tunnels/rooms never leak light.
     fn facet_light(&self, cell: [usize; 3], q: [u16; 3], normal: [i64; 3]) -> u8 {
         let p = [0, 1, 2].map(|k| (cell[k] * 4 * 64) as i32 + i32::from(q[k]));
+        let pf = p.map(|c| f64::from(c) / 64.0);
+        let nf = [normal[0] as f64, normal[1] as f64, normal[2] as f64];
+        let nlen = (nf[0] * nf[0] + nf[1] * nf[1] + nf[2] * nf[2]).sqrt();
+        let nhat = if nlen > 0.0 { nf.map(|c| c / nlen) } else { [0.0; 3] };
+        let front_side = |vx: i32, vy: i32, vz: i32, min_dot: f64| -> bool {
+            if nlen == 0.0 {
+                return true;
+            }
+            let d = [f64::from(vx) + 0.5 - pf[0], f64::from(vy) + 0.5 - pf[1], f64::from(vz) + 0.5 - pf[2]];
+            d[0] * nhat[0] + d[1] * nhat[1] + d[2] * nhat[2] > min_dot
+        };
+        let sample = |vx: i32, vy: i32, vz: i32, light: &mut u8| {
+            if !(-1..=16).contains(&vx) || !(-1..=16).contains(&vy) || !(-1..=16).contains(&vz) {
+                return;
+            }
+            let idx = volume_index(
+                (CENTRE as i32 + vx) as usize,
+                (CENTRE as i32 + vy) as usize,
+                (CENTRE as i32 + vz) as usize,
+            );
+            if !self.volume.opaque(idx) {
+                *light = brighter(*light, self.volume.light(idx));
+            }
+        };
         let mut light = 0u8;
         let lo = p.map(|c| (c - 1).div_euclid(64));
         let hi = p.map(|c| c.div_euclid(64));
         for vy in lo[1]..=hi[1] {
             for vz in lo[2]..=hi[2] {
                 for vx in lo[0]..=hi[0] {
-                    let idx = volume_index(
-                        (CENTRE as i32 + vx) as usize,
-                        (CENTRE as i32 + vy) as usize,
-                        (CENTRE as i32 + vz) as usize,
-                    );
-                    if !self.volume.opaque(idx) {
-                        light = brighter(light, self.volume.light(idx));
+                    if front_side(vx, vy, vz, -0.05) {
+                        sample(vx, vy, vz, &mut light);
                     }
                 }
             }
         }
-        let nf = [normal[0] as f64, normal[1] as f64, normal[2] as f64];
-        let nlen = (nf[0] * nf[0] + nf[1] * nf[1] + nf[2] * nf[2]).sqrt();
         if nlen > 0.0 {
-            let out_v = [0, 1, 2].map(|k| ((f64::from(p[k]) / 64.0) + nf[k] / nlen * 0.5).floor() as i32);
-            let idx = volume_index(
-                (CENTRE as i32 + out_v[0]) as usize,
-                (CENTRE as i32 + out_v[1]) as usize,
-                (CENTRE as i32 + out_v[2]) as usize,
-            );
-            if !self.volume.opaque(idx) {
-                light = brighter(light, self.volume.light(idx));
+            let out_half = [0, 1, 2].map(|k| (pf[k] + nhat[k] * 0.5).floor() as i32);
+            sample(out_half[0], out_half[1], out_half[2], &mut light);
+            if light == 0 {
+                let out_one = [0, 1, 2].map(|k| (pf[k] + nhat[k]).floor() as i32);
+                sample(out_one[0], out_one[1], out_one[2], &mut light);
             }
             if light == 0 {
-                let base = p.map(|c| c.div_euclid(64));
-                for k in 0..3 {
-                    if nf[k].abs() > 0.2 * nlen {
-                        let mut step = base;
-                        step[k] += if nf[k] > 0.0 { 1 } else { -1 };
-                        let sidx = volume_index(
-                            (CENTRE as i32 + step[0]) as usize,
-                            (CENTRE as i32 + step[1]) as usize,
-                            (CENTRE as i32 + step[2]) as usize,
-                        );
-                        if !self.volume.opaque(sidx) {
-                            light = brighter(light, self.volume.light(sidx));
+                // Concave crease (cliff base, overhanging portal brow): check the 3×3×3 around
+                // `out_half`, strictly on the visible side of the facet plane (`dot > 0.15`).
+                for dy in -1..=1 {
+                    for dz in -1..=1 {
+                        for dx in -1..=1 {
+                            let (vx, vy, vz) = (out_half[0] + dx, out_half[1] + dy, out_half[2] + dz);
+                            if front_side(vx, vy, vz, 0.15) {
+                                sample(vx, vy, vz, &mut light);
+                            }
                         }
                     }
                 }
@@ -461,7 +472,8 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
         }
         while n_ring > 3 {
             let eps = total_f * 1e-6;
-            let mut best: Option<(usize, f64, f64)> = None;
+            let mut best_signed: Option<(usize, f64, f64)> = None;
+            let mut best_any: Option<(usize, f64, f64)> = None;
             for i in 0..n_ring {
                 let prev = (i + n_ring - 1) % n_ring;
                 let next = (i + 1) % n_ring;
@@ -470,38 +482,44 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
                 if ear_f <= eps || rest_f <= eps {
                     continue;
                 }
-                if dot_i64(tri_cross(ring[prev], ring[i], ring[next]), exp) <= 0 {
-                    continue;
-                }
-                if n_ring == 4 {
-                    let opp = (i + 2) % 4;
-                    if dot_i64(tri_cross(ring[next], ring[opp], ring[prev]), exp) <= 0 {
-                        continue;
-                    }
-                }
                 let score = ear_f.min(rest_f);
-                if best.is_none_or(|(_, bs, _)| score > bs) {
-                    best = Some((i, score, ear_f));
+                let n_ear = tri_cross(ring[prev], ring[i], ring[next]);
+                let signed_ok = dot_i64(n_ear, exp) > 0
+                    && (n_ring != 4 || {
+                        let opp = (i + 2) % 4;
+                        dot_i64(tri_cross(ring[next], ring[opp], ring[prev]), exp) > 0
+                    });
+                if signed_ok && best_signed.is_none_or(|(_, bs, _)| score > bs) {
+                    best_signed = Some((i, score, ear_f));
+                }
+                // Fallback when 1/64 quantization tilts a thin border sliver past 90 deg from
+                // `exp`: still triangulate the convex `f64` polygon so the main remainder is never
+                // discarded (leaving a hole). Prefer ears whose quantized area is non-zero.
+                let any_score = if n_ear == [0, 0, 0] { score * 1e-3 } else { score };
+                if best_any.is_none_or(|(_, bs, _)| any_score > bs) {
+                    best_any = Some((i, any_score, ear_f));
                 }
             }
-            let Some((ear, _, ear_f)) = best else {
+            let Some((ear, _, ear_f)) = best_signed.or(best_any) else {
                 return;
             };
             let prev = (ear + n_ring - 1) % n_ring;
             let next = (ear + 1) % n_ring;
             let n = tri_cross(ring[prev], ring[ear], ring[next]);
-            let face = dominant_face(n);
-            self.push(
-                out,
-                Quad::facet(
-                    cell,
-                    [ring[prev], ring[ear], ring[next]],
-                    block,
-                    face,
-                    [lights[prev], lights[ear], lights[next]],
-                    false,
-                ),
-            );
+            if n != [0, 0, 0] {
+                let face = dominant_face(if dot_i64(n, exp) > 0 { n } else { exp });
+                self.push(
+                    out,
+                    Quad::facet(
+                        cell,
+                        [ring[prev], ring[ear], ring[next]],
+                        block,
+                        face,
+                        [lights[prev], lights[ear], lights[next]],
+                        false,
+                    ),
+                );
+            }
             for j in ear..(n_ring - 1) {
                 ring[j] = ring[j + 1];
                 rf[j] = rf[j + 1];
@@ -511,8 +529,8 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
             total_f -= ear_f;
         }
         let n = tri_cross(ring[0], ring[1], ring[2]);
-        if dot_i64(n, exp) > 0 {
-            let face = dominant_face(n);
+        if n != [0, 0, 0] {
+            let face = dominant_face(if dot_i64(n, exp) > 0 { n } else { exp });
             self.push(
                 out,
                 Quad::facet(cell, [ring[0], ring[1], ring[2]], block, face, [lights[0], lights[1], lights[2]], false),
