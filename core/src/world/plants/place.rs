@@ -15,6 +15,9 @@ const VOXEL_MM: i64 = 500;
 /// Minimum horizontal clearance kept between any tree trunk or rock and the outer edge of an
 /// exterior building entrance's landing/steps, in millimetres (`1.5 m`).
 const ENTRANCE_CLEAR_MM: i64 = 1_500;
+/// Smallest drawing scale applied to a plant mesh (`0.88` to `1.0`, `client/src/plants_scene.c`),
+/// in percent. A smaller tree's crown starts lower than its scale-1 `crown_min_y_mm`.
+pub(super) const MIN_PLANT_SCALE_PERCENT: i64 = 88;
 
 /// In 1024ths of a voxel rise per voxel run: 8 deg = 144, 25 deg = 477, 40 deg = 859, 50 deg = 1220.
 const STEEP_8_DEG: i64 = 144;
@@ -133,12 +136,14 @@ pub(super) fn building_yields_plant(buildings: &[BuiltBuilding], at: [i64; 2], h
     let pz = at[1] * VOXEL_MM;
     let py = height * VOXEL_MM;
     let body_r = i64::from(kind.radius_mm.max(env.body_radius_mm)) * Q;
-    let crown_r = if kind.tree { i64::from(env.crown_radius_mm) * Q } else { 0 };
+    let has_crown = env.crown_radius_mm > 0;
+    let crown_r = if has_crown { i64::from(env.crown_radius_mm) * Q } else { 0 };
     let ent_margin = ENTRANCE_CLEAR_MM * Q + body_r;
     let coarse_r = body_r.max(crown_r).max(ent_margin);
     let y_lo = py + i64::from(env.min_y_mm) * Q;
     let y_hi = py + i64::from(env.max_y_mm.max(kind.height_mm)) * Q;
-    let crown_lo = py + i64::from(env.crown_min_y_mm) * Q;
+    let crown_min_y_mm = (i64::from(env.crown_min_y_mm) * MIN_PLANT_SCALE_PERCENT).div_euclid(100);
+    let crown_lo = py + crown_min_y_mm * Q;
 
     for b in buildings {
         let bmin_x = i64::from(b.bounds_min[0]) * VOXEL_MM * Q;
@@ -163,7 +168,7 @@ pub(super) fn building_yields_plant(buildings: &[BuiltBuilding], at: [i64; 2], h
         {
             return true;
         }
-        if kind.tree
+        if has_crown
             && px - crown_r < bmax_x
             && px + crown_r > bmin_x
             && pz - crown_r < bmax_z

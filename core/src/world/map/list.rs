@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 
-use super::lone::{LoneBuilding, MAX_LONE, PLOT, lone_variant_seed};
+use super::lone::{LoneBuilding, MAX_LONE, MAX_LONE_SIDE, PLOT, lone_variant_seed};
 use super::road::LinkRoad;
 use super::route::Routing;
 use super::tunnel::Tunnels;
@@ -268,6 +268,15 @@ impl List {
         map.lone.as_ref().is_some_and(|kinds| {
             let corner = self.square.map(|n| n * SQUARE);
             self.lone[..self.lone_count].iter().any(|lone| {
+                // No lone footprint exceeds `MAX_LONE_SIDE` on either side, so a spot already at
+                // least `keep` outside that coarse square cannot lie within `keep` of the variant.
+                let [bx, bz] = [0, 1].map(|i| {
+                    let low = i64::from(lone.at[i]) * Q;
+                    (low - spot[i]).max(spot[i] - (low + MAX_LONE_SIDE * Q)).max(0)
+                });
+                if bx >= keep || bz >= keep || bx * bx + bz * bz >= keep * keep {
+                    return false;
+                }
                 let Some(&plan_idx) = kinds.plans.get(usize::from(lone.kind)) else {
                     return false;
                 };

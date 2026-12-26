@@ -352,6 +352,7 @@ bool plants_scene_prepare(PlantScene *scene, MorkCore *core, const PlantMeshTabl
 
                 uint32_t bucket = (uint32_t)p->shape * PLANTS_FORMS + (is_far ? 1u : 0u);
                 const PlantMeshEntry *mesh = &meshes->entries[bucket];
+                /* Smallest scale (0.88) matches MIN_PLANT_SCALE_PERCENT in core/src/world/plants/place.rs. */
                 float scale = 1.0f - 0.12f * (float)(p->look & 63u) / 63.0f;
                 float rad = mesh->radius * scale;
                 float low[3] = { px - rad, py + mesh->min_y * scale, pz - rad };

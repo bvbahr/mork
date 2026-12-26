@@ -1438,13 +1438,19 @@ fn buildings_clear_of_plants_and_rocks_across_eight_seeds() {
                             };
 
                             let mut violated = false;
-                            if kind.tree {
-                                if box_overlaps(body_r, y_lo, y_hi) {
+                            if box_overlaps(body_r, y_lo, y_hi) {
+                                if kind.tree {
                                     trunk_overlaps += 1;
-                                    violated = true;
+                                } else {
+                                    rock_overlaps += 1;
                                 }
+                                violated = true;
+                            }
+                            if env.crown_radius_mm > 0 {
                                 let crown_r = i64::from(env.crown_radius_mm) * Q;
-                                let crown_lo = py + i64::from(env.crown_min_y_mm) * Q;
+                                let crown_min_y_mm =
+                                    (i64::from(env.crown_min_y_mm) * place::MIN_PLANT_SCALE_PERCENT).div_euclid(100);
+                                let crown_lo = py + crown_min_y_mm * Q;
                                 let crown_xz = px - crown_r < bmax[0]
                                     && px + crown_r > bmin[0]
                                     && pz - crown_r < bmax[2]
@@ -1457,9 +1463,6 @@ fn buildings_clear_of_plants_and_rocks_across_eight_seeds() {
                                         crown_over_roof_clear += 1;
                                     }
                                 }
-                            } else if box_overlaps(body_r, y_lo, y_hi) {
-                                rock_overlaps += 1;
-                                violated = true;
                             }
 
                             // Entrance 1.5 m clearance: check whether the trunk/rock body stands within
@@ -1585,17 +1588,42 @@ fn buildings_clear_of_plants_and_rocks_across_eight_seeds() {
     // < 2.962 m crown) so only the crown reaches horizontally over the roof edge.
     let over_x = (i64::from(sample_building.bounds_max[0]) + 4) * Q;
     let over_z = (i64::from(sample_building.bounds_min[2] + sample_building.bounds_max[2]) / 2) * Q;
-    // Crown bottom at roof peak: allowed (crown overhangs roof without going through it).
+    // Crown bottom at roof peak under the smallest drawing scale (88%): allowed (even the
+    // smallest drawn tree's crown overhangs the roof without going through it).
     let roof_y_mm = i64::from(sample_building.bounds_max[1]) * VOXEL_MM;
-    let clear_h = ((roof_y_mm - i64::from(env.crown_min_y_mm)) * Q + VOXEL_MM - 1) / VOXEL_MM;
+    let min_scale_crown_mm = (i64::from(env.crown_min_y_mm) * place::MIN_PLANT_SCALE_PERCENT).div_euclid(100);
+    let clear_h = ((roof_y_mm - min_scale_crown_mm) * Q + VOXEL_MM - 1) / VOXEL_MM;
     assert!(
         !place::building_yields_plant(std::slice::from_ref(&sample_building), [over_x, over_z], clear_h, pine_tall),
-        "crown whose bottom starts at/above bounds_max[1] may overhang the roof edge"
+        "crown whose smallest-scale bottom starts at/above bounds_max[1] may overhang the roof edge"
     );
     // Lower by 1 voxel so crown enters the roof envelope: rejected.
     assert!(
         place::building_yields_plant(std::slice::from_ref(&sample_building), [over_x, over_z], clear_h - Q, pine_tall),
         "crown intersecting the roof envelope must be rejected"
+    );
+    // Scale-1 crown bottom clears roof peak, but smallest-scale (88%) crown dips below it: rejected.
+    let scale1_clear_h = ((roof_y_mm - i64::from(env.crown_min_y_mm)) * Q + VOXEL_MM - 1) / VOXEL_MM;
+    assert!(
+        place::building_yields_plant(
+            std::slice::from_ref(&sample_building),
+            [over_x, over_z],
+            scale1_clear_h,
+            pine_tall,
+        ),
+        "smallest-scale (88%) crown dipping below bounds_max[1] must be rejected even when scale-1 clears"
+    );
+    // A shape with `crown_radius_mm > 0` must enforce crown clearance even when `kind.tree` is false.
+    let mut non_tree_pine = *pine_tall;
+    non_tree_pine.tree = false;
+    assert!(
+        place::building_yields_plant(
+            std::slice::from_ref(&sample_building),
+            [over_x, over_z],
+            scale1_clear_h,
+            &non_tree_pine,
+        ),
+        "crown clearance must depend on crown_radius_mm > 0, not kind.tree"
     );
     // Entrance 1.5 m clearance boundary for a boulder (radius 1.5 m => centre margin 3.0 m = 6 voxels).
     let acc = sample_building.accesses[0];
