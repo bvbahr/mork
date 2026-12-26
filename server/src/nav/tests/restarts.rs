@@ -159,9 +159,7 @@ fn a_change_at_the_far_edge_of_the_world_starts_no_build_over() {
     assert!(ChunkPos::new(-EDGE_OF_WORLD, 0, 0).in_world() && !ChunkPos::new(-EDGE_OF_WORLD - 1, 0, 0).in_world());
     for side in [-1, 1] {
         let mut ground = land();
-        for chunk in ground.places.iter_mut().flatten() {
-            chunk.x += side * (EDGE_OF_WORLD - 2);
-        }
+        ground.shift_x(side * (EDGE_OF_WORLD - 2));
         let shifted = |x: f32| {
             let mut at = on_ground(x, 40.0);
             at.chunk[0] += side * (EDGE_OF_WORLD - 2);

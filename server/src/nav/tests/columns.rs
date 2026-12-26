@@ -383,11 +383,17 @@ fn after_edits_every_column_read_is_the_column_built_fresh() {
             let (chunk, column) = column_at(x, y, z);
             assert_eq!(cells, whole_column(&class, chunk, column, &land), "edit {edit} at {voxel:?}: ({x}, {y}, {z})");
         }
+        let edit_column = (voxel[0].div_euclid(EDGE_I), voxel[2].div_euclid(EDGE_I));
         for (x, y, z, cells) in before {
+            let reached = (low[0]..=high[0]).contains(&x)
+                && (low[2]..=high[2]).contains(&z)
+                && (low[1].div_euclid(EDGE_I)..=high[1].div_euclid(EDGE_I)).contains(&y);
+            if !reached {
+                continue;
+            }
             let (chunk, column) = column_at(x, y, z);
-            if cells != whole_column(&class, chunk, column, &land) {
-                crossed +=
-                    usize::from((chunk.x, chunk.z) != (voxel[0].div_euclid(EDGE_I), voxel[2].div_euclid(EDGE_I)));
+            if (chunk.x, chunk.z) != edit_column && cells != whole_column(&class, chunk, column, &land) {
+                crossed += 1;
             }
         }
     }

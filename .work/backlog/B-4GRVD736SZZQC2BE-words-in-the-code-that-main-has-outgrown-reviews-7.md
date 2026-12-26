@@ -36,3 +36,6 @@ Each tells a reader something the code no longer does.
 - server/src/sim/pack.rs, its opening and `hunters_going_opposite_ways_through_one_door_pass_one_another_within_the_owners_seconds`: those hunters are ones a wall held and that step to the door. Two that walk straight in on its line do not pass (94.3, B-NQVOBPSSJB3TJN3E).
 - server/src/spacing.rs, its opening: the push that comes back in the lane is a stepping hunter's, one with a `DoorStep`, not that of every hunter without a route (94.3; D-RKBGQLEFAYO4LGIZ).
 - client/src/terrain.c, on the three sources: terrain without cracks pays nothing for them but for the ladders, whose pipeline always reads the grid (94; D-ZS43UVPNS5JBWJAV).
+- server/tests/servers.txt, `world::scenario::world`: `r256.spread` has a world of its own too, from a seed of its own, on whose ground every cell of the spread can hold a hunter (95).
+- capi/src/remotes.rs, its opening: the server sends of actors every tick, not of every actor every tick (95).
+- core/src/content/client.rs, on `step_ms`: `blend_per_s` eases the others only while they are told often; one told in turn closes its gap over the time to its next word (95).

@@ -15,6 +15,7 @@ use mork_core::world::perception::{BodyLight, Verdict};
 use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::actors::ActorHandle;
+use crate::sim::herds::HerdId;
 use crate::spacing::DoorStep;
 
 /// Share of a kind's first-tick unblocked step that counts as closing progress on a wander leg;
@@ -216,9 +217,7 @@ impl WanderState {
                 MoveInput { yaw: current_yaw, ..MoveInput::default() }
             }
             WanderPhase::Paused { .. } => match self.choose_leg(pos, tick_hz) {
-                Some(goal) => {
-                    steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
-                }
+                Some(goal) => steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward),
                 None => MoveInput { yaw: current_yaw, ..MoveInput::default() },
             },
             WanderPhase::Walking { goal, ticks_left, best_dist_m, stalled_ticks } => {
@@ -232,7 +231,7 @@ impl WanderState {
                     return MoveInput { yaw: current_yaw, ..MoveInput::default() };
                 }
                 self.phase = WanderPhase::Walking { goal, ticks_left: ticks_left - 1, best_dist_m, stalled_ticks };
-                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, false, current_yaw, self.params.forward)
+                steer_towards_at_pace(pos, &goal, WANDER_ARRIVAL_M, current_yaw, self.params.forward)
             }
         }
     }
@@ -433,6 +432,7 @@ pub(crate) struct Mob {
     pub(crate) sight: Option<KindSight>,
     pub(crate) hunt: Option<HuntState>,
     pub(crate) wander: Option<WanderState>,
+    pub(crate) herd: Option<HerdId>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
     /// Whether what its step reads was all wanted and held on the last tick.
@@ -446,6 +446,7 @@ impl Mob {
         hunt: Option<HuntContent>,
         tick_hz: u32,
         wander: Option<WanderState>,
+        herd: Option<HerdId>,
         ran: u64,
     ) -> Self {
         let hunt = hunt.map(|hunt| HuntState {
@@ -455,7 +456,7 @@ impl Mob {
             swing_lands: None,
         });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
-        Self { sight, hunt, wander, idle: MobIdle::default(), tier, ready: false }
+        Self { sight, hunt, wander, herd, idle: MobIdle::default(), tier, ready: false }
     }
 
     /// Whom it hunts; `None` also for a mob that does not hunt.
@@ -476,32 +477,24 @@ pub(crate) fn yaw_from_radians(radians: f32) -> u16 {
 }
 
 /// Steers a mob from `from` toward `to` at full speed (`forward = FULL_INPUT`): faces `(dx, dz)` and
-/// walks forward unless within `stop_dist` (3D distance when `check_3d` is true, horizontal
-/// distance otherwise).
-pub(crate) fn steer_towards(
-    from: &MorkPosition,
-    to: &MorkPosition,
-    stop_dist: f32,
-    check_3d: bool,
-    current_yaw: u16,
-) -> MoveInput {
-    steer_towards_at_pace(from, to, stop_dist, check_3d, current_yaw, FULL_INPUT)
+/// walks forward unless within horizontal distance `stop_dist`.
+pub(crate) fn steer_towards(from: &MorkPosition, to: &MorkPosition, stop_dist: f32, current_yaw: u16) -> MoveInput {
+    steer_towards_at_pace(from, to, stop_dist, current_yaw, FULL_INPUT)
 }
 
-/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`).
+/// Steers a mob from `from` toward `to` at the given `forward` input (`1..=FULL_INPUT`), stopping within horizontal
+/// distance `stop_dist`.
 pub(crate) fn steer_towards_at_pace(
     from: &MorkPosition,
     to: &MorkPosition,
     stop_dist: f32,
-    check_3d: bool,
     current_yaw: u16,
     pace_forward: i8,
 ) -> MoveInput {
-    let [dx, dy, dz] = from.to(to);
+    let [dx, _, dz] = from.to(to);
     let horiz_sq = dx * dx + dz * dz;
     let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { current_yaw };
-    let dist_sq = if check_3d { horiz_sq + dy * dy } else { horiz_sq };
-    let forward = if dist_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
+    let forward = if horiz_sq <= stop_dist * stop_dist { 0 } else { pace_forward };
     MoveInput { yaw, forward, ..MoveInput::default() }
 }
 
@@ -643,6 +636,24 @@ impl Mobs {
     /// Whether the slot `id` holds a mob, whichever actor it is the brain of.
     pub(crate) fn is_mob(&self, id: u16) -> bool {
         self.slots.get(usize::from(id)).is_some_and(Option::is_some)
+    }
+
+    /// The herd the live mob in slot `id` belongs to, if any.
+    pub(crate) fn herd_of(&self, id: u16) -> Option<HerdId> {
+        self.slots.get(usize::from(id))?.as_ref()?.1.herd
+    }
+
+    /// How many live mobs currently belong to `herd`.
+    pub(crate) fn live_in_herd(&self, herd: HerdId) -> u32 {
+        let count =
+            self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd == Some(herd))).count();
+        u32::try_from(count).expect("live mobs fit u32")
+    }
+
+    /// How many live mobs currently belong to any herd.
+    pub(crate) fn live_herded(&self) -> u32 {
+        let count = self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd.is_some())).count();
+        u32::try_from(count).expect("live mobs fit u32")
     }
 
     pub(crate) fn get(&self, actor: ActorHandle) -> Option<&Mob> {

@@ -181,7 +181,6 @@ All are module tests; none starts a server.
 ## Decisions this amends
 - **D-RKBGQLEFAYO4LGIZ:** spacing gets its own entry. Its rule by routes stays for routing kinds; a straight hunter gets one of its own inside the same zone, and steps to the door.
 - **D-4CAVBY52XNUR55NB:** stepping to a door is its one exception, which the owner allowed.
-- **D-T5XZ24HUDQ6WR2KP:** it still says deadvox's enemies "use the shared flow field". D-4CAVBY52XNUR55NB replaced that without naming it.
 - **D-SAINYWY2CZTTDPCV:** `spacing` joins the entries by which a kind selects its mechanisms.
 
 No cornerstone is touched.

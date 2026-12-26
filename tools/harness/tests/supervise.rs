@@ -262,6 +262,7 @@ fn a_signalled_supervised_run_leaves_nothing_running_exits_128_plus_n_and_writes
             .env_remove("MORK_MEASURED_VIEW")
             .env("CARGO_TARGET_DIR", &cargo)
             .env("MORK_RUN_DIR", &run_dir)
+            .env("MORK_BUSIEST_SAMPLE", "0")
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
@@ -320,6 +321,7 @@ fn a_failed_server_start_says_why_with_its_log() {
         .env_remove("MORK_MEASURED_VIEW")
         .env("CARGO_TARGET_DIR", &cargo)
         .env("MORK_RUN_DIR", &run_dir)
+        .env("MORK_BUSIEST_SAMPLE", "0")
         .output()
         .expect("harness runs");
     assert_eq!(output.status.code(), Some(1), "expected exit 1, got {:?}", output.status);
@@ -386,7 +388,8 @@ fn frame_run_command(run: &str, work: &Work, out: &Path, cargo: &Path, run_dir: 
         .env_remove("MORK_MEASURED_VIEW")
         .env("CARGO_TARGET_DIR", cargo)
         .env("MORK_RUN_DIR", run_dir)
-        .env("MORK_STAMP_SYS", stamp_sys);
+        .env("MORK_STAMP_SYS", stamp_sys)
+        .env("MORK_BUSIEST_SAMPLE", "0");
     cmd
 }
 

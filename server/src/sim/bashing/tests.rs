@@ -262,7 +262,7 @@ fn a_hunter_in_the_air_and_one_whose_wall_went_this_tick_hit_nothing() {
 
 #[test]
 fn it_hits_once_each_interval_and_only_the_blocks_its_body_needs_gone_go() {
-    let (mut arena, _, mob) = at_a_wall(bashing(40, 0.5), block("brick"));
+    let (mut arena, _, mob) = at_a_wall(bashing(40, 0.5), block("wood"));
     let first = step_to_hit(&mut arena, 60);
     assert_eq!(step_to_hit(&mut arena, 60), first + 15, "half a second on at 30 Hz");
     let through = f32::from(u8::try_from(WALL_X).expect("small")) * 0.5 + 0.6;
@@ -282,7 +282,7 @@ fn it_hits_once_each_interval_and_only_the_blocks_its_body_needs_gone_go() {
 
 #[test]
 fn two_at_one_wall_finish_the_block_already_damaged_first() {
-    let (mut arena, player, first) = at_a_wall(bashing(10, 1.0), block("brick"));
+    let (mut arena, player, first) = at_a_wall(bashing(10, 1.0), block("wood"));
     let second = arena.add_mob(HUNTER, SHORT_OF_IT, 0.5);
     remember_at(&mut arena, second, player, [6, 1, 1]);
     for _ in 0..40 {
@@ -302,10 +302,10 @@ fn a_block_broken_on_a_tick_still_stands_for_the_mobs_after_and_is_hit_once() {
     let player = arena.add_player(0, -4.0, 0.0);
     arena.settle();
     gone(&mut arena, player);
-    // One brick at the head, which a jump clears nothing of, is all that stands in the way of two hunters on one
-    // place.
+    // One wooden block at the head, which a jump clears nothing of, is all that stands in the way of two hunters on
+    // one place.
     let only = in_wall(&arena, 4, 0);
-    arena.sim.edit(only, block("brick"), &arena.shared).expect("room").expect("laid");
+    arena.sim.edit(only, block("wood"), &arena.shared).expect("room").expect("laid");
     let second = [(); 2].map(|()| {
         let mob = arena.add_mob(HUNTER, SHORT_OF_IT, 0.0);
         remember_at(&mut arena, mob, player, [6, 1, 0]);
@@ -386,7 +386,7 @@ fn pushed_target_with(
         hunt,
         tried: [1.0, 0.0, 1.0],
         after,
-        intent: steer_towards(&after.position, &pushed, 0.0, false, after.yaw),
+        intent: steer_towards(&after.position, &pushed, 0.0, after.yaw),
         place: after.position.moved(place).expect("in world"),
         in_sight,
         reset_sample: false,
@@ -395,7 +395,7 @@ fn pushed_target_with(
     arena.sim.bash_target(&stepped, Blocked, 10)
 }
 
-/// A hunter on the arena's centre beside a wall of brick a voxel to its side, along the x axis.
+/// A hunter on the arena's centre beside a wall of wood a voxel to its side, along the x axis.
 fn beside_a_wall() -> (Arena, ActorHandle) {
     let mut arena = bashing(10, 1.0);
     arena.add_player(0, -4.0, 0.0);
@@ -404,7 +404,7 @@ fn beside_a_wall() -> (Arena, ActorHandle) {
     for dx in -2..=2 {
         for dy in 1..=4 {
             let at = VoxelPos::new(cx + dx, arena.floor_y + dy, cz + 1);
-            arena.sim.edit(at, block("brick"), &arena.shared).expect("room").expect("laid");
+            arena.sim.edit(at, block("wood"), &arena.shared).expect("room").expect("laid");
         }
     }
     let mob = arena.add_mob(HUNTER, 0.0, CLEAR_OF_THE_SIDE);
@@ -455,9 +455,9 @@ fn a_hunter_pushed_aside_behind_a_window_hits_the_pane_and_not_a_damaged_block_a
     let pane = in_wall(&arena, 2, 0);
     arena.sim.edit(pane, block("glass"), &arena.shared).expect("room").expect("laid");
     let side = VoxelPos::new(arena.centre.0, arena.floor_y + 2, arena.centre.1 + 1);
-    let brick = test_shared().toughness()[usize::from(block("brick"))];
+    let wood = test_shared().toughness()[usize::from(block("wood"))];
     let damage = &mut arena.sim.bashing.as_mut().expect("a kind bashes").damage;
-    assert_eq!(damage.hit(side, 10, brick, arena.sim.ran), Hit::Damaged);
+    assert_eq!(damage.hit(side, 10, wood, arena.sim.ran), Hit::Damaged);
     // Ahead, and aside by more than a hunter walks to.
     for across in [0.0, 0.3] {
         assert_eq!(pushed_target(&mut arena, mob, 1.0, [1.4, 0.0, across], true), Some(pane), "{across} m across");
@@ -467,7 +467,7 @@ fn a_hunter_pushed_aside_behind_a_window_hits_the_pane_and_not_a_damaged_block_a
 #[test]
 fn a_player_moving_unseen_behind_the_wall_changes_no_hit_and_no_step() {
     let course = |behind: bool| {
-        let (mut arena, player, mob) = at_a_wall(bashing(20, 0.2), block("brick"));
+        let (mut arena, player, mob) = at_a_wall(bashing(20, 0.2), block("wood"));
         let place = target(&arena, mob).expect("remembers").last_seen;
         let mut trace = Vec::new();
         for tick in 0..90_u32 {
@@ -488,9 +488,9 @@ fn a_player_moving_unseen_behind_the_wall_changes_no_hit_and_no_step() {
 
 #[test]
 fn hits_that_damage_keep_the_target_hits_that_do_not_let_it_go_and_arriving_ends_it() {
-    // Brick's threshold is 4.
-    for (strength, keeps) in [(5, true), (4, false)] {
-        let (mut arena, _, mob) = at_a_wall(bashing(strength, 0.5), block("brick"));
+    // Wood's threshold is 9.
+    for (strength, keeps) in [(10, true), (9, false)] {
+        let (mut arena, _, mob) = at_a_wall(bashing(strength, 0.5), block("wood"));
         // Twice what it remembers an unseen target for.
         for _ in 0..120 {
             arena.step_tick();
@@ -499,7 +499,7 @@ fn hits_that_damage_keep_the_target_hits_that_do_not_let_it_go_and_arriving_ends
         assert_eq!(target(&arena, mob).is_some(), keeps, "strength {strength}");
         assert_eq!(damaged(&arena, 12).is_empty(), !keeps, "strength {strength}");
     }
-    let (mut arena, _, mob) = at_a_wall(bashing(80, 0.1), block("brick"));
+    let (mut arena, _, mob) = at_a_wall(bashing(80, 0.1), block("wood"));
     for _ in 0..600 {
         arena.step_tick();
         if target(&arena, mob).is_none() {
@@ -522,7 +522,7 @@ fn near(arena: &mut Arena, mob: ActorHandle) {
 
 #[test]
 fn a_siege_goes_on_over_the_reach_and_back_and_ends_if_its_memory_does_out_there() {
-    let (mut arena, _, mob) = at_a_wall(bashing(10, 1.5), block("brick"));
+    let (mut arena, _, mob) = at_a_wall(bashing(10, 1.5), block("wood"));
     // Far first: no hit, and the place is kept. The wall's edits, which would wake a far mob, are taken up first.
     arena.step_tick();
     far(&mut arena, mob);
@@ -771,22 +771,22 @@ fn a_hunter_that_turns_far_loses_the_swing_under_way() {
 
 #[test]
 fn any_edit_of_a_damaged_voxel_forgets_its_damage() {
-    let (mut arena, _, mob) = at_a_wall(bashing(10, 5.0), block("brick"));
+    let (mut arena, _, mob) = at_a_wall(bashing(10, 5.0), block("wood"));
     step_to_hit(&mut arena, 60);
     far(&mut arena, mob);
     let [((up, across), 10)] = damaged(&arena, 12)[..] else { panic!("{:?}", damaged(&arena, 12)) };
     let at = in_wall(&arena, up, across);
-    assert_eq!(arena.sim.edit(at, block("brick"), &arena.shared), Ok(None));
+    assert_eq!(arena.sim.edit(at, block("wood"), &arena.shared), Ok(None));
     assert_eq!(damaged(&arena, 12).len(), 1, "nothing changed");
     arena.sim.edit(at, block("stone"), &arena.shared).expect("room").expect("changed");
-    arena.sim.edit(at, block("brick"), &arena.shared).expect("room").expect("changed");
+    arena.sim.edit(at, block("wood"), &arena.shared).expect("room").expect("changed");
     assert_eq!(damaged(&arena, 12), []);
 }
 
 #[test]
 fn damage_wears_off_damage_lasts_s_after_the_hit() {
     let arena = bashing_with(10, 5.0, |bounds| bounds.damage_lasts_s = 1);
-    let (mut arena, _, mob) = at_a_wall(arena, block("brick"));
+    let (mut arena, _, mob) = at_a_wall(arena, block("wood"));
     // The tick the hit was dealt in, which is over.
     let hit = step_to_hit(&mut arena, 60) - 1;
     far(&mut arena, mob);
@@ -801,7 +801,7 @@ fn damage_wears_off_damage_lasts_s_after_the_hit() {
 #[test]
 fn a_full_damage_table_forgets_the_block_hit_longest_ago_and_counts_it() {
     let arena = bashing_with(10, 5.0, |bounds| bounds.damaged_blocks = 1);
-    let (mut arena, player, _) = at_a_wall(arena, block("brick"));
+    let (mut arena, player, _) = at_a_wall(arena, block("wood"));
     let other = arena.add_mob(HUNTER, SHORT_OF_IT, 3.0);
     remember_at(&mut arena, other, player, [6, 1, 6]);
     for _ in 0..40 {
@@ -923,15 +923,15 @@ fn above_or_below(
 fn under_its_place_it_breaks_the_lowest_blocks_over_its_head_until_none_is_within_reach() {
     // Two layers, 2.5 and 3 m over the floor, with the place on top of them.
     let lay = |arena: &mut Arena| {
-        layer(arena, 6, 3, block("brick"));
-        layer(arena, 7, 3, block("brick"));
+        layer(arena, 6, 3, block("wood"));
+        layer(arena, 7, 3, block("wood"));
     };
     let (mut arena, _, _) = above_or_below(bashing(1000, 0.04), lay, 0.0, 3.5);
     // A damaged block in the upper layer, which section 2's order would put first were the two offered together.
     let damaged = VoxelPos::new(arena.centre.0, arena.floor_y + 7, arena.centre.1);
-    let brick = test_shared().toughness()[usize::from(block("brick"))];
+    let wood = test_shared().toughness()[usize::from(block("wood"))];
     let damage = &mut arena.sim.bashing.as_mut().expect("a kind bashes").damage;
-    assert_eq!(damage.hit(damaged, 10, brick, arena.sim.ran), Hit::Damaged);
+    assert_eq!(damage.hit(damaged, 10, wood, arena.sim.ran), Hit::Damaged);
     step_to_hit(&mut arena, 60);
     assert_eq!(holes(&arena, 6, 3), [(0, 0)], "the lowest, and of those the one nearest the middle of its body");
     for _ in 0..120 {
@@ -962,7 +962,7 @@ fn a_ceiling_out_of_its_reach_or_over_its_place_is_not_hit() {
 #[test]
 fn over_its_place_it_breaks_the_floor_it_rests_on_and_drops() {
     // A floor 2.5 m over the arena's, over a cellar.
-    let (mut arena, _, mob) = above_or_below(bashing(1000, 0.04), |arena| layer(arena, 5, 4, block("brick")), 2.5, 0.0);
+    let (mut arena, _, mob) = above_or_below(bashing(1000, 0.04), |arena| layer(arena, 5, 4, block("wood")), 2.5, 0.0);
     for _ in 0..90 {
         arena.step_tick();
     }
@@ -991,7 +991,7 @@ fn with_the_player_gone_from_the_roof_unseen_the_hits_go_on_at_the_remembered_pl
     let mut arena = bashing(10, 0.2);
     let player = arena.add_player(0, -4.0, 0.0);
     arena.settle();
-    layer(&mut arena, 6, 3, block("brick"));
+    layer(&mut arena, 6, 3, block("wood"));
     let on_the_roof = lifted(&arena, 3.0);
     arena.sim.actors.get_mut(player).expect("player").state = on_the_roof;
     let mob = arena.add_mob(HUNTER, 0.0, 0.0);
@@ -1061,7 +1061,7 @@ fn hole_made(count: u16, from_above: bool) -> u64 {
     let mut arena = of_zombies(|_| {});
     let player = arena.add_player(0, -4.0, 0.0);
     arena.settle();
-    layer(&mut arena, 5, 8, block("brick"));
+    layer(&mut arena, 5, 8, block("wood"));
     gone(&mut arena, player);
     let mobs: Vec<ActorHandle> = (0..count)
         .map(|n| {
@@ -1105,7 +1105,7 @@ fn under_a_roof_that_slopes_a_block_a_block_it_makes_a_body_s_hole_at_its_place(
     let (cx, cz) = arena.centre;
     for (dx, dz) in (-3..=3).flat_map(|dx| (-3..=3).map(move |dz| (dx, dz))) {
         let at = VoxelPos::new(cx + dx, arena.floor_y + 6 + dx, cz + dz);
-        let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+        let _ = arena.sim.edit(at, block("wood"), &arena.shared).expect("room");
     }
     gone(&mut arena, player);
     let mob = arena.add_mob(SPACED, 0.0, 0.0);
@@ -1168,7 +1168,7 @@ fn held_under_an_awning_near_a_place_on_a_platform_it_breaks_neither() {
                 _ => continue,
             };
             let at = VoxelPos::new(cx + dx, arena.floor_y + up, cz + dz);
-            let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+            let _ = arena.sim.edit(at, block("wood"), &arena.shared).expect("room");
         }
         gone(&mut arena, player);
         let mob = arena.add_mob(SPACED, 0.0, 0.0);
@@ -1196,7 +1196,7 @@ fn stuck_states(arena: &mut Arena, mob: ActorHandle, place: [f32; 3], in_sight: 
             hunt: options.hunt_table.of(kind).expect("it hunts"),
             tried: [1.0, 0.0, 0.0],
             after,
-            intent: steer_towards(&after.position, &to, 0.0, false, after.yaw),
+            intent: steer_towards(&after.position, &to, 0.0, after.yaw),
             place: to,
             in_sight,
             reset_sample,
@@ -1261,7 +1261,8 @@ fn ground_the_server_does_not_hold_is_no_floor_and_no_ceiling() {
     assert!(!met(far, 2.5) && !met(far, -2.5));
 }
 
-/// Ground 1 m high everywhere but over a trench 1 m wide, in the voxels 0 and 1 across x and -2 to 2 across z.
+/// Ground 1 m high everywhere but over a trench 1 m wide, in the voxels 0 and 1 across x and -2 to 2 across z. It is
+/// of wood, so that hits at it would show.
 fn trench(arena: &mut Arena, deep: i32) -> Vec<VoxelPos> {
     let (cx, cz) = arena.centre;
     let ground: Vec<VoxelPos> = (-8..=8)
@@ -1271,7 +1272,7 @@ fn trench(arena: &mut Arena, deep: i32) -> Vec<VoxelPos> {
         .map(|[x, y, z]| VoxelPos::new(cx + x, arena.floor_y + y, cz + z))
         .collect();
     for &at in &ground {
-        let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+        let _ = arena.sim.edit(at, block("wood"), &arena.shared).expect("room");
     }
     ground
 }
@@ -1307,7 +1308,7 @@ fn one_a_block_stops_short_of_an_open_way_down_breaks_it_and_drops_whether_it_se
         let (cx, cz) = arena.centre;
         for dz in -2..=2 {
             let at = VoxelPos::new(cx + 1, arena.floor_y + 8, cz + dz);
-            let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+            let _ = arena.sim.edit(at, block("wood"), &arena.shared).expect("room");
         }
         if seen {
             let below = arena.standing_at(0.13, 0.0);
@@ -1434,7 +1435,7 @@ fn a_pack_held_on_the_rim_of_a_trench_round_a_player_in_the_open_leaves_the_grou
 }
 
 /// A pack of `count` of the game's zombies, hitting harder and oftener so that it is soon through, about a ring of
-/// brick and glass `thick` voxels wide round a player, each standing `shift` metres off its place: stepped until one
+/// wood and glass `thick` voxels wide round a player, each standing `shift` metres off its place: stepped until one
 /// is within the ring and `after` ticks more, no body in a solid voxel of the sim's world after any tick.
 fn a_pack_breaks_in(count: usize, thick: i32, shift: [f32; 2], after: u32) {
     const INNER: i32 = 4;
@@ -1449,7 +1450,7 @@ fn a_pack_breaks_in(count: usize, thick: i32, shift: [f32; 2], after: u32) {
                 continue;
             }
             for dy in 1..=6 {
-                let of = block(if dy <= 3 { "brick" } else { "glass" });
+                let of = block(if dy <= 3 { "wood" } else { "glass" });
                 arena.sim.edit(VoxelPos::new(cx + dx, arena.floor_y + dy, cz + dz), of, &arena.shared).expect("room");
             }
         }
@@ -1502,19 +1503,40 @@ fn a_pack_that_breaks_through_a_wall_has_no_body_in_a_block_on_any_tick() {
     a_pack_breaks_in(12, 2, [0.0, 0.0], 60);
 }
 
+#[test]
+fn a_hunter_at_a_brick_wall_hits_a_wood_or_glass_block_over_a_brick_nearer_its_middle() {
+    let brick_tough = test_shared().toughness()[usize::from(block("brick"))].expect("brick has toughness");
+    assert!(10 <= brick_tough.threshold, "strength 10 cannot damage brick");
+    for weak in ["wood", "glass"] {
+        let weak_id = block(weak);
+        let weak_tough = test_shared().toughness()[usize::from(weak_id)].expect("weak block has toughness");
+        assert!(10 > weak_tough.threshold, "strength 10 damages {weak}");
+        let (mut arena, _, _) = at_a_wall(bashing(10, 1.0), block("brick"));
+        // `(2, 0)` is nearest the middle of the body; `(4, 1)` is still among the blocks its body overlaps a voxel on,
+        // so `hopeless` picks it over the nearer brick.
+        arena.sim.edit(in_wall(&arena, 4, 1), weak_id, &arena.shared).expect("room").expect("laid");
+        step_to_hit(&mut arena, 60);
+        assert_eq!(damaged(&arena, 12), [((4, 1), 10)], "{weak} at (4, 1) is hit, not the nearer brick");
+    }
+}
+
 /// Stages a pack of eight of `demo-pack`'s `zombie_1` facing a player 4 m beyond the arena's centreline until every
-/// zombie sees the player, then raises a closed five-high brick wall along `x = 0` between them.
-fn pack_at_closed_brick_wall(half_wall: i32) -> (Arena, [ActorHandle; 8], MorkPosition, mork_core::content::Toughness) {
+/// zombie sees the player, then raises a closed five-high wall of `test_name` along `x = 0` between them.
+fn pack_at_closed_wall(
+    half_wall: i32,
+    test_name: &str,
+    base_name: &str,
+) -> (Arena, ActorHandle, [ActorHandle; 8], MorkPosition, mork_core::content::Toughness) {
     let content = SharedContent::load(&mork_test_support::content::compiled("demo-pack")).expect("loads");
     let zombie = content.actors().kinds["mork.bestiary:zombie_1"].clone();
     let mut arena = Arena::open_with(|options| {
         customize_kinds(options, [(SPACED, |kind: &mut mork_core::content::KindContent| *kind = zombie.clone())]);
     });
-    let brick_id = block("brick");
-    let brick = arena.shared.options.toughness[usize::from(brick_id)].expect("brick has toughness");
-    let demo_brick_id = content.blocks().id("mork.building-blocks:brick").expect("brick");
-    let demo_brick = content.toughness()[usize::from(demo_brick_id)].expect("base brick has toughness");
-    assert_eq!(brick, demo_brick, "test brick matches the game's brick");
+    let wall_id = block(test_name);
+    let wall_tough = arena.shared.options.toughness[usize::from(wall_id)].expect("wall block has toughness");
+    let demo_id = content.blocks().id(base_name).expect("base wall block");
+    let demo_tough = content.toughness()[usize::from(demo_id)].expect("base wall block has toughness");
+    assert_eq!(wall_tough, demo_tough, "test {test_name} matches the game's {base_name}");
 
     let player = arena.add_player(0, 4.0, 0.0);
     arena.settle();
@@ -1540,10 +1562,10 @@ fn pack_at_closed_brick_wall(half_wall: i32) -> (Arena, [ActorHandle; 8], MorkPo
     let (cx, cz) = arena.centre;
     for dz in -half_wall..=half_wall {
         for dy in 1..=5 {
-            arena.sim.edit(VoxelPos::new(cx, arena.floor_y + dy, cz + dz), brick_id, &arena.shared).expect("room");
+            arena.sim.edit(VoxelPos::new(cx, arena.floor_y + dy, cz + dz), wall_id, &arena.shared).expect("room");
         }
     }
-    (arena, mobs, target_pos, brick)
+    (arena, player, mobs, target_pos, wall_tough)
 }
 
 /// First column offset `z` of a `fits_w` wide by `fits_h` high air opening in the wall along `x = 0`.
@@ -1557,30 +1579,30 @@ fn body_wide_hole(arena: &Arena, half_wall: i32, fits_w: i32, fits_h: i32) -> Op
 }
 
 #[test]
-fn a_pack_of_eight_breaks_a_closed_brick_wall_and_all_eight_come_through() {
+fn a_pack_of_eight_breaks_a_closed_wood_wall_and_all_eight_come_through() {
     const HALF_WALL: i32 = 16;
     const DOOR_SECONDS: u64 = 8;
 
-    let (mut arena, mobs, target_pos, brick) = pack_at_closed_brick_wall(HALF_WALL);
+    let (mut arena, _, mobs, target_pos, wood) = pack_at_closed_wall(HALF_WALL, "wood", "mork.building-blocks:wood");
     let kind = arena.sim.actors.get(mobs[0]).expect("mob").kind;
     let habitus = *arena.shared.options.habitus_table.of(kind).expect("habitus");
     let bash = arena.shared.options.hunt_table.bash(kind).expect("zombie_1 bashes");
     let tick_hz = arena.shared.options.content.tick_hz;
-    assert!(bash.strength > brick.threshold, "zombie_1 damages brick");
+    assert!(bash.strength > wood.threshold, "zombie_1 damages wood");
     for &mob in &mobs {
         assert!(!overlaps_solid(&habitus, &position(&arena, mob), &arena.sim.residency), "placed clear of the wall");
     }
 
-    // Bound from the design and content numbers: breaking a body-wide hole (`fits_w x fits_h` bricks) at one
+    // Bound from the design and content numbers: breaking a body-wide hole (`fits_w x fits_h` wood blocks) at one
     // zombie's rate, plus 8 s for the last of eight to come through a door and reach the player.
     #[allow(clippy::cast_possible_truncation)] // a body's few voxels
     let fits_w = (2.0 * habitus.radius / VOXEL_METRES).ceil() as i32;
     #[allow(clippy::cast_possible_truncation)] // a body's few voxels
     let fits_h = (habitus.height / VOXEL_METRES).ceil() as i32;
     let hole_blocks = u64::try_from(fits_w * fits_h).expect("positive");
-    let hits_per_brick = u64::from(brick.durability.div_ceil(bash.strength));
+    let hits_per_block = u64::from(wood.durability.div_ceil(bash.strength));
     let interval_ticks = mork_core::movement::duration_ticks(bash.interval_s, tick_hz);
-    let breaking_ticks = hole_blocks * hits_per_brick * interval_ticks;
+    let breaking_ticks = hole_blocks * hits_per_block * interval_ticks;
     let door_ticks = DOOR_SECONDS * u64::from(tick_hz);
     let total_bound = breaking_ticks + door_ticks;
 
@@ -1621,7 +1643,7 @@ fn a_pack_of_eight_breaks_a_closed_brick_wall_and_all_eight_come_through() {
     let breaks = arena.stats().edits_by_cause[EditCause::Bash as usize];
     let elapsed_end = arena.sim.ran - start_tick;
     println!(
-        "pack of eight at brick wall: first_hole {first_hole:?} (bound {breaking_ticks} ticks / {:.1} s), \
+        "pack of eight at wood wall: first_hole {first_hole:?} (bound {breaking_ticks} ticks / {:.1} s), \
          through {through:?}, arrived {arrived:?}, total {elapsed_end} ticks / {:.2} s \
          (bound {total_bound} ticks / {:.1} s), hits {}, breaks {breaks}",
         seconds(breaking_ticks),
@@ -1630,7 +1652,7 @@ fn a_pack_of_eight_breaks_a_closed_brick_wall_and_all_eight_come_through() {
         hits(&arena),
     );
 
-    let (hole_tick, _, _) = first_hole.expect("a body-wide hole opened in the brick wall");
+    let (hole_tick, _, _) = first_hole.expect("a body-wide hole opened in the wood wall");
     assert!(hole_tick <= breaking_ticks, "hole opened at tick {hole_tick}, bound {breaking_ticks}");
     for (n, got) in through.iter().enumerate() {
         let tick = got.unwrap_or_else(|| panic!("zombie {n} never passed the wall (arrived {arrived:?})"));
@@ -1898,16 +1920,16 @@ fn spawn_mob_at(arena: &mut Arena, kind: u8, state: ActorState) -> ActorHandle {
     let sight = arena.shared.options.sight_table.spec(kind).copied();
     let hunt = arena.shared.options.hunt_table.of(kind);
     let handle = arena.sim.actors.spawn(crate::actors::Actor::new(kind, state)).expect("actor room");
-    arena
-        .sim
-        .mobs
-        .insert(handle, crate::mobs::Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, arena.sim.ran));
+    arena.sim.mobs.insert(
+        handle,
+        crate::mobs::Mob::new(sight, hunt, arena.shared.options.content.tick_hz, None, None, arena.sim.ran),
+    );
     handle
 }
 
 /// Creates a faceted arena centred at `(8, 8)` with a tuned zombie (`strength`, fast bash) and a
 /// player settled in chunk `(0, 0, 0)` so chunks `[-1..=1, -1..=1, -1..=1]` are resident.
-fn faceted_slope_arena(strength: u32) -> (Arena, ActorHandle, u8, MorkBlockId, MorkBlockId, MorkBlockId) {
+fn faceted_slope_arena(strength: u32) -> (Arena, ActorHandle, u8, MorkBlockId, MorkBlockId, MorkBlockId, MorkBlockId) {
     let mut options = new_ground_options(32);
     let zombie = "mork.bestiary:zombie_1";
     let folder = mork_test_support::content::compiled("new-ground");
@@ -1919,6 +1941,7 @@ fn faceted_slope_arena(strength: u32) -> (Arena, ActorHandle, u8, MorkBlockId, M
     options.hunt_table = actors.hunt_table();
 
     let dirt = shared_content.blocks().id("mork.natural-world:dirt").expect("dirt");
+    let wood = shared_content.blocks().id("mork.building-blocks:wood").expect("wood");
     let brick = shared_content.blocks().id("mork.building-blocks:brick").expect("brick");
     let stone = shared_content.blocks().id("mork.natural-world:stone").expect("stone");
 
@@ -1928,7 +1951,7 @@ fn faceted_slope_arena(strength: u32) -> (Arena, ActorHandle, u8, MorkBlockId, M
     arena.floor_y = 8;
     let player = arena.add_player(0, 0.0, 0.0);
     arena.settle();
-    (arena, player, z_kind, dirt, brick, stone)
+    (arena, player, z_kind, dirt, wood, brick, stone)
 }
 
 fn slope_26_depth(wx: i32, wy: i32, _wz: i32) -> i16 {
@@ -2054,6 +2077,7 @@ fn check_faceted_sliver_toughness(
     arena: &mut Arena,
     z_kind: u8,
     dirt: MorkBlockId,
+    wood: MorkBlockId,
     brick: MorkBlockId,
     stone: MorkBlockId,
 ) {
@@ -2097,22 +2121,22 @@ fn check_faceted_sliver_toughness(
         reset_sample: false,
         held: false,
     };
-    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 6), Some(owner));
+    assert_eq!(arena.sim.bash_target(&stepped_cliff, Blocked, 10), Some(owner));
     let in_sight_cliff = Stepped {
         place: MorkPosition { chunk: [0, 0, 0], offset: [4.65, 4.0, 4.25] },
         in_sight: true,
         ..stepped_cliff
     };
-    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 6), Some(owner));
+    assert_eq!(arena.sim.bash_target(&in_sight_cliff, Blocked, 10), Some(owner));
 
-    let brick_owner = VoxelPos::new(9, 10, 8);
+    let wood_owner = VoxelPos::new(9, 10, 8);
     install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |wx, wy, wz| {
-        if (wx, wy, wz) == (9, 10, 8) { brick } else { stone }
+        if (wx, wy, wz) == (9, 10, 8) { wood } else { brick }
     });
     assert_eq!(
-        arena.sim.bash_target(&stepped_cliff, Blocked, 6),
-        Some(brick_owner),
-        "hopeless stone sliver must rank last behind breakable brick sliver owner {brick_owner:?}"
+        arena.sim.bash_target(&stepped_cliff, Blocked, 10),
+        Some(wood_owner),
+        "hopeless brick sliver must rank last behind breakable wood sliver owner {wood_owner:?}"
     );
 }
 
@@ -2122,6 +2146,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
     let z_reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie has facet reach");
     let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
     let z_hunt = arena.shared.options.hunt_table.of(z_kind).expect("hunt");
+    let dt = step_seconds(arena.shared.options.content.tick_hz);
     let mut cells = Cells::new(Limit::walk());
 
     install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], slope_26_depth, |_, _, _| dirt);
@@ -2151,6 +2176,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
         super::super::states::straight_to_seen(
             &z_habitus,
             z_hunt.arrive_m,
+            dt,
             &mid_actor,
             &buried_below,
             &arena.sim.residency,
@@ -2192,6 +2218,7 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
         super::super::states::straight_to_seen(
             &z_habitus,
             z_hunt.arrive_m,
+            dt,
             &rim_actor,
             &pit_place,
             &arena.sim.residency,
@@ -2205,8 +2232,8 @@ fn check_faceted_way_down(arena: &mut Arena, z_kind: u8, dirt: MorkBlockId) {
 
 #[test]
 fn faceted_hunter_at_wall_and_doorway_on_a_slope() {
-    // Strength 6: dirt (threshold 1) and brick (threshold 4) are breakable; stone (threshold 8) is hopeless.
-    let (mut arena, player, z_kind, dirt, brick, stone) = faceted_slope_arena(6);
+    // Strength 10: dirt (threshold 1) and wood (threshold 9) are breakable; brick (12) and stone (20) are hopeless.
+    let (mut arena, player, z_kind, dirt, wood, brick, stone) = faceted_slope_arena(10);
     // Park the player out of sight behind the wall without dropping residency.
     let park = MorkPosition::of_voxel_centre([14, 15, 8]);
     arena.sim.actors.get_mut(player).expect("player").state =
@@ -2214,7 +2241,7 @@ fn faceted_hunter_at_wall_and_doorway_on_a_slope() {
 
     let mob = check_faceted_wall_on_slope(&mut arena, player, z_kind, dirt, stone);
     check_faceted_doorways_on_slopes(&mut arena, player, mob, z_kind, dirt, stone);
-    check_faceted_sliver_toughness(&mut arena, z_kind, dirt, brick, stone);
+    check_faceted_sliver_toughness(&mut arena, z_kind, dirt, wood, brick, stone);
     check_faceted_way_down(&mut arena, z_kind, dirt);
 }
 
@@ -2280,5 +2307,308 @@ fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() 
         FacetGround::chunk(&arena.sim.residency, sliver.chunk()).expect("resident").mark([slx, sly, slz]),
         Some(Mark::Nothing),
         "sliver itself must be marked Nothing"
+    );
+}
+
+#[test]
+fn a_pack_of_eight_at_a_closed_brick_wall_changes_no_voxel_and_forgets_after_give_up() {
+    const HALF_WALL: i32 = 16;
+    const RUN_SECONDS: u64 = 120;
+
+    let (mut arena, player, mobs, _, brick) = pack_at_closed_wall(HALF_WALL, "brick", "mork.building-blocks:brick");
+    let kind = arena.sim.actors.get(mobs[0]).expect("mob").kind;
+    let habitus = *arena.shared.options.habitus_table.of(kind).expect("habitus");
+    let bash = arena.shared.options.hunt_table.bash(kind).expect("zombie_1 bashes");
+    let tick_hz = arena.shared.options.content.tick_hz;
+    assert!(bash.strength <= brick.threshold, "zombie_1 cannot damage brick");
+    for &mob in &mobs {
+        assert!(!overlaps_solid(&habitus, &position(&arena, mob), &arena.sim.residency), "placed clear of the wall");
+    }
+
+    // Move the player past sight range behind the closed brick wall, within `sim_reach` of the pack at the wall, and
+    // quiet: the last look that saw them was when `pack_at_closed_wall` ended, so the next look (`look_every` ticks
+    // on) drops sight and starts `ticks_unseen` at 1.
+    let away = arena.standing_past_the_floor_at(13.0, 0.0);
+    arena.sim.actors.get_mut(player).expect("player").state = away;
+    let brick_id = block("brick");
+    let before_edits = arena.stats().edits_by_cause;
+    let look_every = u64::from(arena.shared.options.content.world.look_every_ticks);
+    let give_up_ticks = arena.sim.mobs.get(mobs[0]).expect("mob").hunt.expect("it hunts").give_up_ticks;
+    let forget_bound = look_every + give_up_ticks;
+    let run_ticks = RUN_SECONDS * u64::from(tick_hz);
+    let (cx, cz) = arena.centre;
+    let mut forgot = [None::<u64>; 8];
+
+    for elapsed in 1..=run_ticks {
+        arena.step_tick();
+        assert_eq!(arena.stats().edits_by_cause, before_edits, "no voxel edited on elapsed tick {elapsed}");
+        assert!(
+            arena.sim.bashing.as_ref().expect("bashes").damage.damaged(arena.sim.ran).next().is_none(),
+            "damage table is empty on elapsed tick {elapsed}"
+        );
+        for (n, &mob) in mobs.iter().enumerate() {
+            assert!(
+                !overlaps_solid(&habitus, &position(&arena, mob), &arena.sim.residency),
+                "zombie {n} in a block at elapsed tick {elapsed}"
+            );
+            if target(&arena, mob).is_none() {
+                forgot[n].get_or_insert(elapsed);
+            } else {
+                assert!(forgot[n].is_none(), "zombie {n} reacquired a target at elapsed tick {elapsed}");
+            }
+        }
+    }
+    for dz in -HALF_WALL..=HALF_WALL {
+        for dy in 1..=5 {
+            assert_eq!(
+                arena.sim.store.voxel(VoxelPos::new(cx, arena.floor_y + dy, cz + dz)).block(),
+                brick_id,
+                "wall voxel ({dz}, {dy}) stayed brick"
+            );
+        }
+    }
+    assert!(hits(&arena) > 0, "the pack hit the brick wall before giving up");
+    assert_eq!(arena.stats().bash_damage_forgotten, 0, "no block ever entered the damage table");
+    for (n, got) in forgot.iter().enumerate() {
+        let tick = got.unwrap_or_else(|| panic!("zombie {n} never forgot over {RUN_SECONDS} s"));
+        assert!(
+            tick >= give_up_ticks && tick <= forget_bound,
+            "zombie {n} forgot at elapsed tick {tick}, expected within {give_up_ticks}..={forget_bound}"
+        );
+    }
+}
+
+#[test]
+fn faceted_hunter_beyond_reach_over_open_way_down_walks_off_edge() {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (mut arena, player, z_kind, dirt, _, _, _) = faceted_slope_arena(10);
+    // Vertical cliff independent of wy: wx <= 4 has depth +200, wx >= 8 has depth -1000, so the faceted cliff
+    // face sits at wx = 4.667 (x = 2.333 m). Voxel (4, 8, 8) (x in [2.0, 2.5) m, centre x = 2.25 m) is naturally
+    // filled (solid dirt for cube Solids), while everything past x = 2.333 m is open air all the way down.
+    let rim_cliff = |wx: i32, _wy: i32, _wz: i32| -> i16 {
+        let d = if wx <= 4 { 200 } else { 200 - (wx - 4) * 300 };
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    install_faceted_field(&mut arena, &[-1..=1, -1..=1, -1..=1], rim_cliff, |_, _, _| dirt);
+    // Clear above wy = 8 (flat rim top at y = 4.50 m) and build a flat pit floor at wy = 3 (y = 2.0 m).
+    for vx in 2..=8 {
+        for vz in 6..=10 {
+            for vy in 9..=13 {
+                let _ = arena.sim.edit(VoxelPos::new(vx, vy, vz), AIR, &arena.shared);
+            }
+            if vx >= 5 {
+                let _ = arena.sim.edit(VoxelPos::new(vx, 3, vz), dirt, &arena.shared);
+                for vy in 4..=8 {
+                    let _ = arena.sim.edit(VoxelPos::new(vx, vy, vz), AIR, &arena.shared);
+                }
+            }
+        }
+    }
+    assert_eq!(
+        arena.sim.residency.voxel(VoxelPos::new(4, 8, 8)).expect("held").block(),
+        dirt,
+        "fixture: voxel (4, 8, 8) must be solid dirt so cube bearing_voxels would think the way down is closed"
+    );
+
+    // Hunter stands at x = 2.66 m (left edge 2.31 m resting on the rim top [2.0, 2.333] m at y = 4.50 m).
+    // Player stands in the pit at x = 2.78 m, y = 2.0 m: 2.5 m below (beyond 1.5 m reach), 0.12 m ahead
+    // (within arrive_m = 0.25 m), footprint [2.43, 3.13] m — solid in cube Solids (overlaps wx = 4), open on facets.
+    arena.sim.actors.get_mut(player).expect("player").state = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [2.78, 2.0, 4.25] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let rim = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [2.66, 4.5, 4.25] },
+        yaw: 16384,
+        grounded: true,
+        ..ActorState::default()
+    };
+    let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
+    let mut cells = Cells::new(Limit::walk());
+    assert!(
+        !facets::overlaps_solid(&mut cells, &z_habitus, &rim.position, &arena.sim.residency),
+        "fixture: hunter starts clear on the shelf rim"
+    );
+    let mob = spawn_mob_at(&mut arena, z_kind, rim);
+
+    let (mut saw_player, mut went_airborne, mut dropped_below_rim) = (false, false, false);
+    for _ in 0..45 {
+        arena.step_tick();
+        if target(&arena, mob).is_some() {
+            saw_player = true;
+        }
+        let st = arena.sim.actors.get(mob).expect("mob").state;
+        went_airborne |= !st.grounded;
+        if st.position.to(&rim.position)[1] > 1.0 {
+            dropped_below_rim = true;
+            break;
+        }
+    }
+    assert!(saw_player, "hunter must see the player in the pit");
+    assert!(went_airborne, "hunter must step off the faceted rim into the air");
+    assert!(
+        dropped_below_rim,
+        "hunter beyond reach over open faceted drop must walk off the edge (ended at {:?})",
+        position(&arena, mob)
+    );
+}
+
+#[test]
+fn faceted_hunter_holds_at_brick_wall_with_sliver_and_breaks_wooden_one() {
+    use mork_core::movement::facets::{Ground as FacetGround, Mark};
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SliverOwner, sliver_owner};
+
+    // Vertical natural cliff independent of wy: wx <= 8 has depth -200, wx >= 12 has depth +1000,
+    // so wx = 8 is an unmarked natural sliver whose owner is (9, wy, z) for every wall row wy.
+    let cliff_depth = |wx: i32, _wy: i32, _wz: i32| -> i16 {
+        let d = if wx <= 8 { -200 } else { -200 + (wx - 8) * 300 };
+        i16::try_from(d.clamp(i32::from(i16::MIN), i32::from(i16::MAX))).expect("clamped")
+    };
+    let setup_wall = |arena: &mut Arena, dirt: MorkBlockId, wall_block: MorkBlockId| {
+        install_faceted_field(arena, &[-1..=1, -1..=1, -1..=1], cliff_depth, |_, _, _| wall_block);
+        // Flat floor via Mark::Whole (leaves natural filled flags intact so (8, 7, z) stays unfilled).
+        for vx in 2..=14 {
+            for vz in 4..=12 {
+                let _ = arena.sim.edit(VoxelPos::new(vx, 7, vz), dirt, &arena.shared);
+            }
+        }
+        // Clear behind the wall so the hunter can walk through once wx = 9 and its sliver wx = 8 go.
+        for vx in 10..=14 {
+            for vz in 4..=12 {
+                for vy in 8..=13 {
+                    let _ = arena.sim.edit(VoxelPos::new(vx, vy, vz), AIR, &arena.shared);
+                }
+            }
+        }
+    };
+
+    // Part A: brick wall (threshold 12) with natural sliver before it holds against a strength-10 zombie.
+    let (mut arena, player, z_kind, dirt, wood, brick, _) = faceted_slope_arena(10);
+    setup_wall(&mut arena, dirt, brick);
+    let sliver = VoxelPos::new(8, 9, 8);
+    let owner = VoxelPos::new(9, 9, 8);
+    let (slx, sly, slz) = local_xyz(sliver.index());
+    let cg = FacetGround::chunk(&arena.sim.residency, sliver.chunk()).expect("resident");
+    assert!(cg.mark([slx, sly, slz]).is_none() && cg.sliver([slx, sly, slz]), "fixture: {sliver:?} is unmarked sliver");
+    assert_eq!(arena.sim.residency.voxel(sliver).expect("held").block(), AIR);
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+    assert_eq!(arena.sim.toughness_at(sliver).map(|t| t.threshold), Some(12), "sliver inherits brick threshold 12");
+
+    let behind = MorkPosition::of_voxel_centre([12, 8, 8]);
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: behind, grounded: true, ..ActorState::default() };
+    let start = ActorState {
+        position: MorkPosition { chunk: [0, 0, 0], offset: [3.25, 4.0, 4.25] },
+        grounded: true,
+        ..ActorState::default()
+    };
+    let mob = spawn_mob_at(&mut arena, z_kind, start);
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: behind, ticks_unseen: 0 });
+
+    for _ in 0..150 {
+        arena.step_tick();
+    }
+    assert!(hits(&arena) > 0, "hunter must swing at the brick wall behind the sliver");
+    assert!(
+        arena.sim.bashing.as_ref().expect("bashes").damage.damaged(arena.sim.ran).next().is_none(),
+        "brick wall with sliver before it must take zero damage from strength 10"
+    );
+    for vy in 8..=12 {
+        assert_eq!(arena.sim.residency.voxel(VoxelPos::new(9, vy, 8)).expect("held").block(), brick);
+        let s = VoxelPos::new(8, vy, 8);
+        let (x, y, z) = local_xyz(s.index());
+        assert_eq!(
+            FacetGround::chunk(&arena.sim.residency, s.chunk()).expect("resident").mark([x, y, z]),
+            None,
+            "sliver {s:?} before brick wall must remain intact"
+        );
+    }
+    assert!(position(&arena, mob).voxel()[0] < 9, "hunter must stay held before the brick wall");
+
+    // Part B: wooden wall (threshold 9) with the same natural sliver before it breaks and lets the hunter through.
+    let (mut arena, player, z_kind, dirt, _, _, _) = faceted_slope_arena(10);
+    setup_wall(&mut arena, dirt, wood);
+    assert_eq!(arena.sim.toughness_at(sliver).map(|t| t.threshold), Some(9), "sliver inherits wood threshold 9");
+
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: behind, grounded: true, ..ActorState::default() };
+    let mob = spawn_mob_at(&mut arena, z_kind, start);
+    arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+        Some(Target { handle: player, last_seen: behind, ticks_unseen: 0 });
+
+    let got_through = (0..700).any(|_| {
+        arena.step_tick();
+        position(&arena, mob).voxel()[0] >= 10
+    });
+    assert!(
+        got_through,
+        "strength-10 hunter must break through wooden wall with sliver before it (ended at {:?})",
+        position(&arena, mob).voxel()
+    );
+    let cleared_pair = (8..=11).any(|vy| {
+        let wall = VoxelPos::new(9, vy, 8);
+        let sliver_at = VoxelPos::new(8, vy, 8);
+        let (lx, ly, lz) = local_xyz(sliver_at.index());
+        arena.sim.residency.voxel(wall).is_some_and(|v| v.block() == AIR)
+            && FacetGround::chunk(&arena.sim.residency, sliver_at.chunk()).and_then(|g| g.mark([lx, ly, lz]))
+                == Some(Mark::Nothing)
+    });
+    assert!(cleared_pair, "breaking the wooden wall must clear both wood owner and owned sliver");
+}
+
+#[test]
+fn faceted_two_of_a_pack_take_a_door_from_the_side() {
+    use mork_core::movement::facets::{Cells, Limit};
+
+    let (mut arena, player, z_kind, dirt, _, _, stone) = faceted_slope_arena(10);
+    install_faceted_field(&mut arena, &[-1..=1, -1..=1, -1..=1], slope_26_depth, |_, _, _| dirt);
+    // Stone wall across vz = 2..=14 on the 26.6-degree uphill slope, with a 2-voxel doorway at vz = 9..=10.
+    for vz in (2..=14).filter(|vz| !(9..=10).contains(vz)) {
+        for vy in 9..=14 {
+            let _ = arena.sim.edit(VoxelPos::new(8, vy, vz), stone, &arena.shared);
+        }
+    }
+
+    let z_reach = arena.sim.facet_reaches[usize::from(z_kind)].expect("zombie has facet reach");
+    let z_habitus = *arena.shared.options.habitus_table.of(z_kind).expect("habitus");
+    let mut cells = Cells::new(Limit::walk());
+    let behind = MorkPosition::of_voxel_centre([12, 11, 7]);
+    arena.sim.actors.get_mut(player).expect("player").state =
+        ActorState { position: MorkPosition::of_voxel_centre([14, 15, 7]), grounded: true, ..ActorState::default() };
+
+    // Spawn two spaced zombies off to the -Z side of the doorway (within door_reach_m = 1.0 m of vz = 9..=10).
+    let start_a = facets::stand(&mut cells, &z_reach, 6, 7, 0..16, &arena.sim.residency).expect("mob A stands");
+    let start_b = facets::stand(&mut cells, &z_reach, 6, 8, 0..16, &arena.sim.residency).expect("mob B stands");
+    let mobs = [spawn_mob_at(&mut arena, z_kind, start_a), spawn_mob_at(&mut arena, z_kind, start_b)];
+    for mob in mobs {
+        arena.sim.mobs.get_mut(mob).expect("mob").hunt.as_mut().expect("hunts").target =
+            Some(Target { handle: player, last_seen: behind, ticks_unseen: 0 });
+    }
+
+    let mut both_passed = false;
+    for tick in 1..=200 {
+        arena.step_tick();
+        for (i, &mob) in mobs.iter().enumerate() {
+            assert!(
+                !facets::overlaps_solid(&mut cells, &z_habitus, &position(&arena, mob), &arena.sim.residency),
+                "pack member {i} overlapped solid facets on tick {tick}"
+            );
+        }
+        if mobs.iter().all(|&mob| position(&arena, mob).voxel()[0] >= 9) {
+            both_passed = true;
+            break;
+        }
+    }
+    let spacing = arena.stats().spacing;
+    assert!(spacing.candidates > 0, "the two hunters must read each other's spacing");
+    assert!(spacing.spared > 0, "spacing must give way at the faceted door mouth");
+    assert!(
+        both_passed,
+        "both pack members must take the sloped door from the side (ended at {:?})",
+        mobs.map(|m| position(&arena, m).voxel())
     );
 }

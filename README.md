@@ -64,8 +64,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   the wall stops farther from the door stays there and hits the wall. It steps to no door twice while you stay about
   where you are. Step out of its sight and it goes to where it last saw you, and gives up after the minute it
   remembers, unless it hears your steps, landings or building (each within its own radius of it, set in the content),
-  which turn it toward where you made them. Shut the door with blocks and it breaks its way in: a zombie hits the
-  block that stops it until it gives, and hits that get somewhere keep it at it. It swings before it hits, though you
+  which turn it toward where you made them. Shut the door with wood and it breaks its way in, while tougher walls such
+  as the building's brick and concrete hold: a zombie hits the block that stops it, damaging only what its strength
+  beats, and hits that get somewhere keep it at it. It swings before it hits, though you
   may see the swing of a zombie that is far off or after someone else only partway through, or not at all. How hard
   and how often a kind hits and how long it winds up is its `bash` (`content/packs/mork.bestiary.ts`), what a block
   stands up to is its `toughness` (`content/packs`), and what a server holds for it is `world.bash`

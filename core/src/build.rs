@@ -1,8 +1,9 @@
 //! Breaking and placing blocks: what an actor may change of the world, as pure functions of the
-//! actor, the voxel and what is there. Every actor builds by these rules (D-PEN2IMC2LDAPWBO2) and
-//! may break anything (D-T5XZ24HUDQ6WR2KP). They live in the core so that the server judges a build
-//! by walking the very ray the client aimed along (D-6YBFH3WEBI7SLHEA), and so that a client can
-//! predict what the server will make of an action with the code that decides it (slice 9).
+//! actor, the voxel and what is there. Every actor builds by these rules (D-PEN2IMC2LDAPWBO2), and
+//! they let it take any block away; what gives way to a zombie's hits is the server's to say. They
+//! live in the core so that the server judges a build by walking the very ray the client aimed along
+//! (D-6YBFH3WEBI7SLHEA), and so that a client can predict what the server will make of an action with
+//! the code that decides it (slice 9).
 
 use crate::actors::position::MorkPosition;
 use crate::content::MorkHabitus;

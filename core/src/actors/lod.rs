@@ -12,7 +12,7 @@
 //! order in f64, nothing iterates a hash map and ties go to the lowest index. The derivation runs twice, to measure
 //! the content block and to fill it, so the two must place the same slices.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use super::arena::Arena;
 use super::glb::{Mesh, MorkActorVertex};
@@ -119,7 +119,8 @@ impl Part {
     /// The part as the mesh has it, its vertices in the order its triangles first name them.
     fn whole(&self, mesh: &Mesh<'_>) -> Piece {
         let mut vertices = Vec::new();
-        let mut placed: BTreeMap<u32, u32> = BTreeMap::new();
+        // Only queried by entry, never iterated, so vertex order stays deterministic.
+        let mut placed: HashMap<u32, u32> = HashMap::with_capacity(self.triangles.len());
         let triangles = self
             .triangles
             .iter()
@@ -154,6 +155,8 @@ struct Welded<'m> {
     corners: Vec<[usize; 3]>,
     /// Each triangle's plane, weighted by its area; none for a triangle of no area.
     planes: Vec<Option<Quadric>>,
+    /// Whether each triangle spans a non-zero finite area before clustering (`planes[i].is_some()`).
+    has_area: Vec<bool>,
     /// Each triangle's area, 0 for a triangle of none.
     areas: Vec<f64>,
     /// The bounding box's least corner, and the length of its longest side, above 0.
@@ -171,12 +174,61 @@ struct Candidate {
     survivors: Vec<usize>,
 }
 
+/// Bits per cell index when packing a survivor triangle's three cells into a `u64` for counting.
+const CELL_BITS: u32 = 21;
+const _: () = assert!((MAX_GRID as u64) * (MAX_GRID as u64) * (MAX_GRID as u64) <= (1 << CELL_BITS));
+
+/// Reusable buffers for clustering one part across every grid up to `MAX_GRID`, without allocating per grid.
+/// The cell map uses open addressing with a per-grid stamp so clearing between grids is O(1); cells are numbered
+/// in vertex order as they are first seen, never iterated from the table.
+struct GridScratch {
+    slots: Vec<(u32, u32, usize)>,
+    tri_slots: Vec<(u32, u64)>,
+    stamp: u32,
+    cells: Vec<usize>,
+    cell_counts: Vec<u32>,
+    representatives: Vec<usize>,
+    quadrics: Vec<Quadric>,
+    best_error: Vec<f64>,
+    seen_stamp: Vec<u32>,
+}
+
+impl GridScratch {
+    fn new(vertices: usize, triangles: usize) -> Self {
+        let capacity = vertices.saturating_mul(2).next_power_of_two().max(8);
+        let tri_capacity = triangles.saturating_mul(2).next_power_of_two().max(8);
+        Self {
+            slots: vec![(0, 0, 0); capacity],
+            tri_slots: vec![(0, 0); tri_capacity],
+            stamp: 0,
+            cells: vec![0; vertices],
+            cell_counts: vec![0; vertices],
+            representatives: vec![0; vertices],
+            quadrics: vec![Quadric::default(); vertices],
+            best_error: vec![0.0; vertices],
+            seen_stamp: vec![0; vertices],
+        }
+    }
+
+    fn next_stamp(&mut self) -> u32 {
+        self.stamp = self.stamp.wrapping_add(1);
+        if self.stamp == 0 {
+            self.slots.fill((0, 0, 0));
+            self.tri_slots.fill((0, 0));
+            self.seen_stamp.fill(0);
+            self.stamp = 1;
+        }
+        self.stamp
+    }
+}
+
 impl<'m> Welded<'m> {
     /// `part` welded; `None` for a part with no extent, which no grid can be laid over.
     fn of(mesh: &'m Mesh<'m>, part: &'m Part) -> Option<Self> {
         let mut positions: Vec<Vec3> = Vec::new();
         let mut sources: Vec<u32> = Vec::new();
-        let mut welded: BTreeMap<[u32; 3], usize> = BTreeMap::new();
+        // Only queried by entry, never iterated, so welded indices stay in source order.
+        let mut welded: HashMap<[u32; 3], usize> = HashMap::with_capacity(part.triangles.len());
         let corners: Vec<[usize; 3]> = part
             .triangles
             .iter()
@@ -219,7 +271,8 @@ impl<'m> Welded<'m> {
                 }
             })
             .unzip();
-        Some(Self { mesh, part, positions, sources, corners, planes, areas, origin: low, side })
+        let has_area: Vec<bool> = planes.iter().map(Option::is_some).collect();
+        Some(Self { mesh, part, positions, sources, corners, planes, has_area, areas, origin: low, side })
     }
 
     /// The part at each of `keeps`, in its order: the most triangles up to that share of its own, as the best grid
@@ -232,70 +285,183 @@ impl<'m> Welded<'m> {
         let targets: Vec<usize> = keeps.iter().map(target).collect();
         // Each share's best so far: the grid and the triangles it leaves.
         let mut best: Vec<Option<(u32, usize)>> = vec![None; targets.len()];
-        for grid in 1..=MAX_GRID {
-            let kept = self.candidate(grid).survivors.len();
-            for (target, best) in targets.iter().zip(&mut best) {
-                if (1..=*target).contains(&kept) && best.is_none_or(|(_, most)| kept > most) {
+        if targets.iter().all(|&t| t == 0) {
+            return (0..targets.len()).map(|_| None).collect();
+        }
+        let mut scratch = GridScratch::new(self.positions.len(), self.corners.len());
+        // When every vertex lands in its own cell, cells and representatives are the identity, so every such grid
+        // yields the same survivor count.
+        let mut unmerged_count: Option<usize> = None;
+        // Grid 1 puts every vertex in a single cell, so no triangle can span three cells.
+        for grid in 2..=MAX_GRID {
+            let (count, stamp) = self.assign_cells(&mut scratch, grid);
+            if count < 3 {
+                continue;
+            }
+            let kept = if count == self.positions.len() {
+                *unmerged_count.get_or_insert_with(|| self.count_survivors(&mut scratch, stamp, true))
+            } else {
+                self.choose_representatives(&mut scratch, count, stamp);
+                self.count_survivors(&mut scratch, stamp, false)
+            };
+            let mut all_exact = true;
+            for (&target, best) in targets.iter().zip(&mut best) {
+                if (1..=target).contains(&kept) && best.is_none_or(|(_, most)| kept > most) {
                     *best = Some((grid, kept));
                 }
-            }
-        }
-        best.into_iter().map(|best| best.map(|(grid, _)| self.piece(&self.candidate(grid)))).collect()
-    }
-
-    /// The part clustered on a grid of `grid` cells along its longest side.
-    fn candidate(&self, grid: u32) -> Candidate {
-        let (cells, count) = self.cells(grid);
-        let quadrics = self.quadrics(&cells, count);
-        let mut stand_for: Vec<Option<(f64, usize)>> = vec![None; count];
-        for (vertex, (position, &cell)) in self.positions.iter().zip(&cells).enumerate() {
-            let error = quadrics[cell].error(*position);
-            let wins = stand_for[cell].is_none_or(|(least, held)| {
-                error.total_cmp(&least).then(self.sources[vertex].cmp(&self.sources[held])).is_lt()
-            });
-            if wins {
-                stand_for[cell] = Some((error, vertex));
-            }
-        }
-        let representatives: Vec<usize> =
-            stand_for.into_iter().map(|chosen| chosen.expect("a cell has the vertex that made it").1).collect();
-        let survivors = self.survivors(&cells, &representatives);
-        Candidate { cells, representatives, survivors }
-    }
-
-    /// The quadric of each of `count` cells: the planes of the triangles touching it, summed in source order.
-    fn quadrics(&self, cells: &[usize], count: usize) -> Vec<Quadric> {
-        let mut quadrics = vec![Quadric::default(); count];
-        for (corner, plane) in self.corners.iter().zip(&self.planes) {
-            let Some(plane) = plane else { continue };
-            let touched = corner.map(|at| cells[at]);
-            // A triangle adds its plane once to each cell it touches.
-            for (at, cell) in touched.iter().enumerate() {
-                if !touched[..at].contains(cell) {
-                    quadrics[*cell].add(plane);
+                if target > 0 && best.is_none_or(|(_, most)| most < target) {
+                    all_exact = false;
                 }
             }
+            if all_exact {
+                break;
+            }
         }
-        quadrics
+        best.into_iter()
+            .map(|best| best.map(|(grid, _)| self.piece(&self.candidate_with(&mut scratch, grid))))
+            .collect()
     }
 
-    /// Each welded vertex's cell on a grid of `grid` cells along the longest side, and how many cells there are.
-    fn cells(&self, grid: u32) -> (Vec<usize>, usize) {
+    /// Assigns each welded vertex its cell on `grid`, recording each cell's vertex count and first vertex in `scratch`.
+    fn assign_cells(&self, scratch: &mut GridScratch, grid: u32) -> (usize, u32) {
+        let stamp = scratch.next_stamp();
         let scale = f64::from(grid) / self.side;
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // from 0 to the grid's cells
         let along =
             |position: &Vec3, axis: usize| (((position[axis] - self.origin[axis]) * scale) as u32).min(grid - 1);
-        let mut numbered: BTreeMap<u32, usize> = BTreeMap::new();
-        let cells = self
-            .positions
-            .iter()
-            .map(|position| {
-                let [x, y, z] = [0, 1, 2].map(|axis| along(position, axis));
-                let next = numbered.len();
-                *numbered.entry((x * grid + y) * grid + z).or_insert(next)
-            })
-            .collect();
-        (cells, numbered.len())
+        let mask = scratch.slots.len() - 1;
+        let mut count = 0;
+        for (vertex, position) in self.positions.iter().enumerate() {
+            let [x, y, z] = [0, 1, 2].map(|axis| along(position, axis));
+            let key = (x * grid + y) * grid + z;
+            let mut at = (key.wrapping_mul(0x9E37_79B1)) as usize & mask;
+            let cell = loop {
+                let slot = &mut scratch.slots[at];
+                if slot.0 != stamp {
+                    let id = count;
+                    *slot = (stamp, key, id);
+                    scratch.cell_counts[id] = 1;
+                    scratch.representatives[id] = vertex;
+                    count += 1;
+                    break id;
+                }
+                if slot.1 == key {
+                    let id = slot.2;
+                    scratch.cell_counts[id] += 1;
+                    break id;
+                }
+                at = (at + 1) & mask;
+            };
+            scratch.cells[vertex] = cell;
+        }
+        (count, stamp)
+    }
+
+    /// Chooses each multi-vertex cell's representative in `scratch` by least quadric error; singleton cells already
+    /// hold their sole vertex from `assign_cells`.
+    fn choose_representatives(&self, scratch: &mut GridScratch, count: usize, stamp: u32) {
+        for cell in 0..count {
+            if scratch.cell_counts[cell] > 1 {
+                scratch.quadrics[cell] = Quadric::default();
+            }
+        }
+        for (triangle, corner) in self.corners.iter().enumerate() {
+            let [a, b, c] = corner.map(|at| scratch.cells[at]);
+            let [ma, mb, mc] = [scratch.cell_counts[a] > 1, scratch.cell_counts[b] > 1, scratch.cell_counts[c] > 1];
+            if !(ma || mb || mc) {
+                continue;
+            }
+            let Some(plane) = &self.planes[triangle] else { continue };
+            // A triangle adds its plane once to each multi-vertex cell it touches.
+            if ma {
+                scratch.quadrics[a].add(plane);
+            }
+            if mb && b != a {
+                scratch.quadrics[b].add(plane);
+            }
+            if mc && c != a && c != b {
+                scratch.quadrics[c].add(plane);
+            }
+        }
+        for (vertex, (position, &cell)) in self.positions.iter().zip(&scratch.cells).enumerate() {
+            if scratch.cell_counts[cell] <= 1 {
+                continue;
+            }
+            let error = scratch.quadrics[cell].error(*position);
+            let wins = scratch.seen_stamp[cell] != stamp
+                || error
+                    .total_cmp(&scratch.best_error[cell])
+                    .then(self.sources[vertex].cmp(&self.sources[scratch.representatives[cell]]))
+                    .is_lt();
+            if wins {
+                scratch.seen_stamp[cell] = stamp;
+                scratch.best_error[cell] = error;
+                scratch.representatives[cell] = vertex;
+            }
+        }
+    }
+
+    /// How many distinct cell triples span a non-zero finite area, without keeping the winning triangle indices.
+    fn count_survivors(&self, scratch: &mut GridScratch, stamp: u32, all_singletons: bool) -> usize {
+        let mask = scratch.tri_slots.len() - 1;
+        let mut unique = 0;
+        for (triangle, corner) in self.corners.iter().enumerate() {
+            let [a, b, c] = corner.map(|at| scratch.cells[at]);
+            if all_singletons
+                || (scratch.cell_counts[a] == 1 && scratch.cell_counts[b] == 1 && scratch.cell_counts[c] == 1)
+            {
+                if !self.has_area[triangle] {
+                    continue;
+                }
+            } else {
+                if a == b || b == c || a == c {
+                    continue;
+                }
+                let [p, q, r] = [a, b, c].map(|cell| self.positions[scratch.representatives[cell]]);
+                let area_normal = cross(sub(q, p), sub(r, p));
+                let squared = dot(area_normal, area_normal);
+                if !(squared > 0.0 && squared.is_finite()) {
+                    continue;
+                }
+            }
+            let [r0, r1, r2] = rotated_to_least([a, b, c]);
+            let key = ((r0 as u64) << (2 * CELL_BITS)) | ((r1 as u64) << CELL_BITS) | (r2 as u64);
+            let hash = key.wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            #[allow(clippy::cast_possible_truncation)] // index masked into the table
+            let mut at = ((hash ^ (hash >> 32)) as usize) & mask;
+            loop {
+                let slot = &mut scratch.tri_slots[at];
+                if slot.0 != stamp {
+                    *slot = (stamp, key);
+                    unique += 1;
+                    break;
+                }
+                if slot.1 == key {
+                    break;
+                }
+                at = (at + 1) & mask;
+            }
+        }
+        unique
+    }
+
+    /// The part clustered on a grid of `grid` cells along its longest side, reusing `scratch`.
+    fn candidate_with(&self, scratch: &mut GridScratch, grid: u32) -> Candidate {
+        let (count, stamp) = self.assign_cells(scratch, grid);
+        if count < self.positions.len() {
+            self.choose_representatives(scratch, count, stamp);
+        }
+        let cells = scratch.cells.clone();
+        let representatives = scratch.representatives[..count].to_vec();
+        let survivors = self.survivors(&cells, &representatives);
+        Candidate { cells, representatives, survivors }
+    }
+
+    /// The part clustered on a grid of `grid` cells along its longest side.
+    #[cfg(test)]
+    fn candidate(&self, grid: u32) -> Candidate {
+        let mut scratch = GridScratch::new(self.positions.len(), self.corners.len());
+        self.candidate_with(&mut scratch, grid)
     }
 
     /// The source triangles whose corners fall in three cells and whose representatives span an area, of those that
@@ -309,8 +475,9 @@ impl<'m> Welded<'m> {
                 continue;
             }
             let [p, q, r] = triangle_cells.map(|cell| self.positions[representatives[cell]]);
-            let length = norm(cross(sub(q, p), sub(r, p)));
-            if length > 0.0 && length.is_finite() {
+            let area_normal = cross(sub(q, p), sub(r, p));
+            let squared = dot(area_normal, area_normal);
+            if squared > 0.0 && squared.is_finite() {
                 spanning.push((rotated_to_least(triangle_cells), triangle));
             }
         }
@@ -332,7 +499,9 @@ impl<'m> Welded<'m> {
     /// for.
     fn piece(&self, candidate: &Candidate) -> Piece {
         let mut vertices = Vec::new();
-        let mut placed: BTreeMap<(usize, [u32; 3], [u32; 4]), u32> = BTreeMap::new();
+        // Only queried by entry, never iterated, so vertex order stays deterministic.
+        let mut placed: HashMap<(usize, [u32; 3], [u32; 4]), u32> =
+            HashMap::with_capacity(candidate.survivors.len() * 3);
         let mut triangles = Vec::with_capacity(candidate.survivors.len());
         for &survivor in &candidate.survivors {
             let cells = self.corners[survivor].map(|at| candidate.cells[at]);
@@ -580,12 +749,23 @@ mod tests {
                 [true, true, false, false, false]
             );
             assert_eq!(welded.areas[2..], [0.0, 0.0, 0.0]);
+            let mut scratch = GridScratch::new(welded.positions.len(), welded.corners.len());
+            let mut merged_grids = 0;
             for grid in 1..=MAX_GRID {
-                let (cells, count) = welded.cells(grid);
-                for quadric in welded.quadrics(&cells, count) {
-                    assert!(quadric.terms.iter().all(|term| term.is_finite()), "grid {grid}: {:?}", quadric.terms);
+                let candidate = welded.candidate_with(&mut scratch, grid);
+                let count = candidate.representatives.len();
+                if count < welded.positions.len() {
+                    merged_grids += 1;
+                    for (cell, quadric) in scratch.quadrics[..count].iter().enumerate() {
+                        if scratch.cell_counts[cell] > 1 {
+                            assert!(
+                                quadric.terms.iter().all(|term| term.is_finite()),
+                                "grid {grid} cell {cell}: {:?}",
+                                quadric.terms
+                            );
+                        }
+                    }
                 }
-                let candidate = welded.candidate(grid);
                 for &representative in &candidate.representatives {
                     assert!(representative < welded.positions.len());
                 }
@@ -594,6 +774,7 @@ mod tests {
                     "a triangle of no area survives nothing: grid {grid}"
                 );
             }
+            assert!(merged_grids > 1, "expected multi-vertex cells on more than one grid, got {merged_grids}");
         });
     }
 

@@ -36,7 +36,15 @@ Out:
 - The branch task/new-ground is main with task/facet-body and task/map-squares merged in.
 
 ## Next
-Review Commit 0 (the seam in `PLAN.md`), land it on `task/new-ground`, then run Lines A (world & server), B (client mesh & drawing) and C (prediction, digging & building) in parallel to the first playable build.
+It can be walked on: `mise run play-new-ground` from task/new-ground-draw at bda08c8ff, which joins the server, the drawing and the player's own prediction. The owner has been told (2026-12-26). Next, in this order:
+1. The walk's test in the real client ends, and the gaps at the borders of chunks near a tunnel are closed.
+2. The two commits that came after the join go in: how zombies find walls and strike (d20bc7f90, reviewed), and digging and building shown at once (6b82c6e31, in review).
+3. Main is merged in once, when walls-that-hold is on it: the crowd and the walls change how zombies walk and strike in the same code.
+4. The last commit of the drawing, then one round of fixes on what the reviews and the owner's play have shown.
+
+After the owner has played it, the drawing stays with milestone/own-art's session and the rest goes to the horde's (the owner, 2026-12-26: "this session should focus 100% on the new looks").
+
+What the reviews leave for later is one list, `gpc21:/opt/coding/share/mork/new-ground/before-main.md`, which moves into `PLAN.md` when the lines are joined.
 
 ## Evidence
 

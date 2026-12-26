@@ -220,7 +220,7 @@ pub(super) fn clear_faceted(
             }
             Prepared::Ready { chunks_built: built } => chunks_built += built,
         }
-        let input = steer_towards_at_pace(&cur.position, &heading.goal, heading.arrives, false, cur.yaw, pace_forward);
+        let input = steer_towards_at_pace(&cur.position, &heading.goal, heading.arrives, cur.yaw, pace_forward);
         let view = faceted.view(residency, store, table, false);
         let next = facets::step_actor(cells, reach, &cur, input, &view);
         let [mx, _, mz] = cur.position.to(&next.position);
@@ -291,7 +291,7 @@ impl Sim {
         let chasing = hunted.is_some();
         // From where the tick begins, as the steering of a full step faces it.
         if let Some(place) = hunted {
-            state.yaw = steer_towards(&state.position, &place, 0.0, false, state.yaw).yaw;
+            state.yaw = steer_towards(&state.position, &place, 0.0, state.yaw).yaw;
         }
         if let Some(wander) = mob.wander.as_mut().filter(|_| !chasing)
             && wander.count_tick()

@@ -1,5 +1,5 @@
 //! B256, bashing's tick (slice/bashing, "The runs"): P256's four sites, each pair of players ringed by a wall of
-//! brick and glass that its hunters see it through and break, while the players build and the desk lays P256's volume
+//! wood and glass that its hunters see it through and break, while the players build and the desk lays P256's volume
 //! of edits out of the hunters' way. It runs on a server of its own and on a content set of its own (`besieged`), where
 //! the scenarios' hunter bashes.
 //!
@@ -10,6 +10,7 @@ use std::collections::{BTreeSet, VecDeque};
 
 use mork_core::content::MorkHabitus;
 use mork_core::movement::{SKIN, duration_ticks};
+use mork_core::protocol::OFFSET_QUANTUM_METRES;
 use mork_core::world::coords::ChunkPos;
 use mork_core::world::perception::Verdict;
 use mork_core::world::worldgen::block_at;
@@ -35,8 +36,8 @@ const HUNTERS: usize = SITES * HUNTERS_A_SITE;
 /// How far either side of its site's centre a player of a pair lands, along x: so near it that a flight which stops
 /// a voxel off leaves both clear of the wall.
 const PAIR_HALF_VOXELS: i32 = 1;
-/// The wall: a square ring, 4 m a side within, twelve voxels thick and six high, brick below and glass above, the
-/// glass as tough as the brick in the run's set. A hunter looks over the brick, through the glass.
+/// The wall: a square ring, 4 m a side within, twelve voxels thick and six high, wood below and glass above, the
+/// glass as tough as the wood in the run's set. A hunter looks over the wood, through the glass.
 ///
 /// Six high, so that a hunter, 1.8 m tall, can neither climb it nor cut stairs into it, and thick enough that the
 /// passage it can cut along the ground does not come through before the window ends; small within, so that the outer
@@ -44,8 +45,8 @@ const PAIR_HALF_VOXELS: i32 = 1;
 const INNER_HALF_VOXELS: i32 = 4;
 const WALL_THICK_VOXELS: i32 = 12;
 const WALL_HIGH_VOXELS: i32 = 6;
-const BRICK_HIGH_VOXELS: i32 = 3;
-const BRICK: &str = "mork.building-blocks:brick";
+const WOOD_HIGH_VOXELS: i32 = 3;
+const WOOD: &str = "mork.building-blocks:wood";
 const GLASS: &str = "mork.structures:glass";
 /// The ticks after a tick within which each site's player is told anew of all its hunters.
 const FRESH_WITHIN_TICKS: u64 = 2 * TICK_HZ as u64;
@@ -109,9 +110,9 @@ pub struct Besieged<'a> {
     ring: Vec<VoxelPos>,
     rings: usize,
     builders: Vec<Builder>,
-    /// The hunters with a standing voxel of a wall inside their bodies, as the siege began; none where a site's
-    /// player was not told anew of all its hunters.
-    buried_at_start: Option<usize>,
+    /// How deep each hunter with a standing voxel of a wall inside its body was in it, as the siege began; none where
+    /// a site's player was not told anew of all its hunters.
+    buried_at_start: Option<Vec<f32>>,
     /// The frames that found a hunter inside a ring.
     breached: u64,
     /// How far past the outer face of its site's ring the centre of any hunter has come in the siege, in metres.
@@ -197,10 +198,10 @@ fn blows() -> Blows {
     let shared = crate::support::shared();
     let bash = shared.actors().hunt_table().bash(crate::support::hunting_kind()).expect("the hunter bashes");
     let table = shared.toughness();
-    let [brick, glass] = [BRICK, GLASS].map(|name| table[usize::from(block(name))].expect("a wall's block breaks"));
-    assert_eq!(glass, brick, "the glass is as tough as the brick");
-    assert!(bash.strength > brick.threshold, "a hit damages the wall");
-    let hits = u64::from(brick.durability.div_ceil(bash.strength));
+    let [wood, glass] = [WOOD, GLASS].map(|name| table[usize::from(block(name))].expect("a wall's block breaks"));
+    assert_eq!(glass, wood, "the glass is as tough as the wood");
+    assert!(bash.strength > wood.threshold, "a hit damages the wall");
+    let hits = u64::from(wood.durability.div_ceil(bash.strength));
     Blows { strength: u64::from(bash.strength), hits, ticks: hits * duration_ticks(bash.interval_s, TICK_HZ) }
 }
 
@@ -239,13 +240,28 @@ fn sites(reach: i32) -> ([[i32; 2]; SITES], [i32; SITES]) {
         .expect("origins")
 }
 
-/// Whether a body of `habitus` standing at `at` has `voxel` inside it: deeper than `SKIN`, the most the sim lets a
-/// body overlap a block. A body at rest keeps `SKIN` off a face, far more than a told position is off by.
-fn inside(habitus: &MorkHabitus, at: &MorkPosition, voxel: VoxelPos) -> bool {
+/// How deep in `voxel` a body of `habitus` is that a client is told stands at `at`: the metres it would have to go
+/// along one axis to be out of it. `None` where the sim may have the body in no block: it lets one overlap a block by
+/// up to `SKIN`, on its way or at rest, and a told position is off by up to half a step of the wire.
+pub fn depth_in(habitus: &MorkHabitus, at: &MorkPosition, voxel: VoxelPos) -> Option<f32> {
     let [dx, dy, dz] = at.to(&MorkPosition::of_voxel_centre([voxel.x, voxel.y, voxel.z]));
     let half = VOXEL_METRES / 2.0;
-    let across = habitus.radius + half - SKIN;
-    dx.abs() < across && dz.abs() < across && dy + half > SKIN && dy - half < habitus.height - SKIN
+    let across = habitus.radius + half;
+    let depth = (across - dx.abs()).min(across - dz.abs()).min(dy + half).min(habitus.height - (dy - half));
+    (depth > SKIN + OFFSET_QUANTUM_METRES).then_some(depth)
+}
+
+/// Checks under `name` that no hunter was inside a wall as the siege began, nor as it ended, by the depths of those
+/// that were.
+fn check_buried(name: &str, start: Option<&[f32]>, end: Option<&[f32]>, checks: &mut Checks) {
+    for (when, buried) in [("start", start), ("end", end)] {
+        let Some(buried) = buried else { continue };
+        let count = buried.len();
+        checks.check(name, count == 0, || {
+            format!("{count} hunters were inside a wall at the {when}, {buried:.4?} m deep")
+        });
+        report(&format!("{name}.buried.{when}"), count as u64, "hunters");
+    }
 }
 
 /// Lays level the ground about the site at `[x, z]`, out to `reach` voxels, at `floor`.
@@ -489,11 +505,11 @@ impl<'a> Besieged<'a> {
             })
             .collect();
         self.rings = rings;
-        let [brick, glass] = [BRICK, GLASS].map(block);
+        let [wood, glass] = [WOOD, GLASS].map(block);
         for (floor, ring) in self.floors.into_iter().zip(self.ring.chunks(self.ring.len() / rings)) {
             let (below, above): (Vec<VoxelPos>, Vec<VoxelPos>) =
-                ring.iter().partition(|at| at.y <= floor + BRICK_HIGH_VOXELS);
-            crate::support::lay(self.crowd.server, &below, brick);
+                ring.iter().partition(|at| at.y <= floor + WOOD_HIGH_VOXELS);
+            crate::support::lay(self.crowd.server, &below, wood);
             crate::support::lay(self.crowd.server, &above, glass);
         }
     }
@@ -695,20 +711,23 @@ impl<'a> Besieged<'a> {
         }
     }
 
-    /// The hunters of `hunters`, a site's in turn, with a voxel that still stands of a wall inside their bodies, as
-    /// the site's player holds the ground; `None` where the walls could not be held as the server has them.
-    fn buried(&mut self, hunters: &[Vec<MorkPosition>; SITES]) -> Option<usize> {
+    /// How deep each hunter of `hunters`, a site's in turn, is in a voxel of a wall that still stands, of those that
+    /// are in one, as the site's player holds the ground; `None` where the walls could not be held as the server has
+    /// them.
+    fn buried(&mut self, hunters: &[Vec<MorkPosition>; SITES]) -> Option<Vec<f32>> {
         self.hold_the_walls()?;
         let kind = crate::support::hunting_kind();
         let habitus_table = crate::support::shared().actors().habitus_table();
         let habitus = habitus_table.of(kind).expect("the hunter's habitus");
         let ring = &self.ring;
-        let mut buried = 0;
+        let mut buried = Vec::new();
         for (player, of_site) in self.crowd.players.iter_mut().step_by(PLAYERS_A_SITE).zip(hunters) {
             for position in of_site {
-                buried += usize::from(ring.iter().any(|&at| {
-                    inside(habitus, position, at) && player.held_voxel(at).is_some_and(|voxel| voxel.block() != AIR)
-                }));
+                let depths = ring.iter().filter_map(|&at| {
+                    depth_in(habitus, position, at)
+                        .filter(|_| player.held_voxel(at).is_some_and(|voxel| voxel.block() != AIR))
+                });
+                buried.extend(depths.reduce(f32::max));
             }
         }
         Some(buried)
@@ -803,12 +822,7 @@ impl<'a> Besieged<'a> {
             });
             self.deepest[site] = self.deepest[site].max(depth);
         }
-        for (when, buried) in [("start", self.buried_at_start), ("end", buried_at_end)] {
-            if let Some(buried) = buried {
-                checks.check(name, buried == 0, || format!("{buried} hunters were inside a wall at the {when}"));
-                report(&format!("{name}.buried.{when}"), buried as u64, "hunters");
-            }
-        }
+        check_buried(name, self.buried_at_start.as_deref(), buried_at_end.as_deref(), checks);
     }
 
     /// Reports the siege's figures from its ticks in `log`, and checks each fifth of them against the design's

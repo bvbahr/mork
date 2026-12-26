@@ -8,8 +8,8 @@ use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, MorkHabitus};
 use mork_core::movement::facets::{self, Aabb, Axis, BodyBox, Face, METRE, Mark, VOXEL};
 use mork_core::movement::{
-    ActorState, Ladders, MoveInput, SKIN, Solids, bearing_voxels, duration_ticks, overhead_voxels, overlaps_solid,
-    wish_direction,
+    ActorState, FULL_INPUT, Ladders, MoveInput, SKIN, Solids, bearing_voxels, duration_ticks, overhead_voxels,
+    overlaps_solid, wish_direction,
 };
 use mork_core::world::block::Facing;
 use mork_core::world::cone::line_of_sight_clear;
@@ -19,7 +19,7 @@ use mork_core::world::{ChunkPos, VoxelPos};
 
 use crate::actors::ActorHandle;
 use crate::block::Shared;
-use crate::mobs::{Sample, Tier, steer_towards};
+use crate::mobs::{Sample, Tier, steer_towards, yaw_from_radians};
 use crate::residency::Residency;
 use crate::stages::{OBSTRUCTIONS_EVERY, Obstruction};
 use crate::stats::MobState;
@@ -673,24 +673,94 @@ fn over_an_open_way_down(
         && !lies_between(habitus, at, place, ground, facet_cells)
 }
 
-/// The straight walk of a hunter in `state` to the `place` of a player in sight, which stops within reach. At it
-/// under or over it stands, unless the way down is open, which it walks on into; a route still leads on.
+/// Width of the braking band centred on `reach`: the greater of kinematic stopping distance `v² / (2a)` and one
+/// tick's stride `v * dt`, capped at `2 * reach` so `reach` stays at the band's midpoint and distance-only braking
+/// beyond `reach` gives at least half input (a straight walk's horizontal cap can be smaller, down to `1` outside
+/// `arrive_m`).
+fn brake_distance(habitus: &MorkHabitus, dt: f32) -> f32 {
+    let stride = habitus.walk_speed * dt;
+    let band = if habitus.ground_acceleration > 0.0 {
+        (habitus.walk_speed * habitus.walk_speed / (2.0 * habitus.ground_acceleration)).max(stride)
+    } else {
+        stride
+    };
+    band.min(2.0 * habitus.reach)
+}
+
+/// Forward input across the braking band centred on `reach`. Walking straight when not over an open way down passes
+/// `Some(horiz)` so an elevated target cannot induce horizontal hopping beneath it; a route or a hunter over an open
+/// way down passes `None`, so neither is held back by a tiny horizontal offset.
+#[allow(clippy::cast_possible_truncation, reason = "share is in [0, 1], so share * FULL_INPUT fits i8")]
+fn braking_forward(dist: f32, horiz: Option<f32>, habitus: &MorkHabitus, dt: f32) -> i8 {
+    // Content holds `reach >= VOXEL_METRES` (`core/src/content/habitus.rs`), and `brake_distance <= 2 * reach`,
+    // so `inner >= 0` always; any sub-ULP band yields `+inf` clamped to `1.0`.
+    let half_brake = 0.5 * brake_distance(habitus, dt);
+    let inner = habitus.reach - half_brake;
+    let outer = habitus.reach + half_brake;
+    let share = if dist <= inner || horiz == Some(0.0) {
+        0.0
+    } else {
+        let excess = horiz.map_or(dist - inner, |h| (dist - inner).min(h));
+        (excess / (outer - inner)).min(1.0)
+    };
+    (share * f32::from(FULL_INPUT)).round() as i8
+}
+
+/// The straight walk of a hunter in `state` to the `place` of a player in sight: ramps `forward` across the braking
+/// band centred on `reach` so a hunter near its reach slows smoothly instead of stepping between full speed and rest.
+/// Only a hunter under or over its target (within `arrive_m` across and past `step_height` vertically) with the way
+/// closed stands for being there; over an open way down it keeps its facing when nearly aligned and walks off without
+/// the horizontal braking cap holding it at the rim. Beyond `reach` and outside `arrive_m`, a straight hunter always
+/// gets at least `1` forward input so a wide braking band cannot round its approach to rest before it arrives.
 pub(super) fn straight_to_seen(
     habitus: &MorkHabitus,
     arrive_m: f32,
+    dt: f32,
     state: &ActorState,
     place: &MorkPosition,
     ground: &Residency,
     facet_cells: Option<&mut facets::Cells>,
 ) -> MoveInput {
-    let mut walk = steer_towards(&state.position, place, habitus.reach, true, state.yaw);
     let at = &state.position;
-    if at_under_or_over(habitus, arrive_m, at, place)
-        && !over_an_open_way_down(habitus, arrive_m, at, place, ground, facet_cells)
+    let [dx, dy, dz] = at.to(place);
+    let horiz_sq = dx * dx + dz * dz;
+    let yaw = if horiz_sq > 1e-8 { yaw_from_radians(dx.atan2(dz)) } else { state.yaw };
+    let open = over_an_open_way_down(habitus, arrive_m, at, place, ground, facet_cells);
+    let forward = if at_under_or_over(habitus, arrive_m, at, place) && !open {
+        0
+    } else {
+        let horiz = horiz_sq.sqrt();
+        let dist = (horiz_sq + dy * dy).sqrt();
+        let forward = braking_forward(dist, (!open).then_some(horiz), habitus, dt);
+        if dist > habitus.reach && !across(at, place, arrive_m) { forward.max(1) } else { forward }
+    };
+    MoveInput { yaw, forward, ..MoveInput::default() }
+}
+
+/// Steers a hunter in `state` toward a seen player at `place`: a target within `reach` is stood before, whatever
+/// route there is; beyond `reach`, takes `route` when one exists and caps its `forward` by the distance-only braking
+/// share so a route away from beneath an overhead target still leads on at pace; otherwise walks straight by
+/// `straight_to_seen`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn steer_seen(
+    habitus: &MorkHabitus,
+    arrive_m: f32,
+    dt: f32,
+    state: &ActorState,
+    place: &MorkPosition,
+    ground: &Residency,
+    facet_cells: Option<&mut facets::Cells>,
+    route: impl FnOnce() -> Option<MoveInput>,
+) -> MoveInput {
+    let [dx, dy, dz] = state.position.to(place);
+    let dist_sq = dx * dx + dy * dy + dz * dz;
+    if dist_sq > habitus.reach * habitus.reach
+        && let Some(via) = route()
     {
-        walk.forward = 0;
+        let cap = braking_forward(dist_sq.sqrt(), None, habitus, dt);
+        return MoveInput { forward: via.forward.min(cap), ..via };
     }
-    walk
+    straight_to_seen(habitus, arrive_m, dt, state, place, ground, facet_cells)
 }
 
 /// The straight walk of a hunter in `state` to the `place` it remembers, where it arrives within `arrive_m`. Over an
@@ -708,7 +778,7 @@ pub(super) fn straight_to_remembered(
     } else {
         arrive_m
     };
-    steer_towards(&state.position, place, stop, false, state.yaw)
+    steer_towards(&state.position, place, stop, state.yaw)
 }
 
 /// Whether the hunter is within reach of the remembered place of a player in sight.

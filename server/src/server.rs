@@ -14,8 +14,8 @@ use std::time::Duration;
 
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::content::{
-    HearingTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable, SpawnKit,
-    ToughnessTable, WanderTable, WieldedLights,
+    HearingTable, HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitus, MorkHabitusTable, ServerConfig, SightTable,
+    SpawnKit, ToughnessTable, WanderTable, WieldedLights,
 };
 use mork_core::net::server::Listener;
 use mork_core::net::trust::{Credential, Fingerprint};
@@ -73,6 +73,8 @@ pub struct ServerOptions {
     pub wander_table: WanderTable,
     /// What each actor kind hears and what the players' noises are.
     pub hearing_table: HearingTable,
+    /// Each actor kind's herd parameters, where the kind takes part in herds.
+    pub herd_table: HerdTable,
     /// The game time at the sim's tick 0, in game milliseconds since the world began, which every
     /// welcome tells (`Message::Welcome`): the saved time, or the content's day start on creation.
     pub game_time_at_start_ms: u64,
@@ -113,12 +115,13 @@ pub fn block_bytes(
     content: &ServerConfig,
     habitus: &MorkHabitusTable,
     hunt: &HuntTable,
+    herd: &HerdTable,
     spawn_kit: &SpawnKit,
     payload_bytes: usize,
     stage_ticks: u32,
 ) -> usize {
-    Block::bytes(content, habitus, hunt, spawn_kit, payload_bytes, stage_ticks)
-        + Room::new(content, spawn_kit.slots()).bytes()
+    Block::bytes(content, habitus, hunt, herd, spawn_kit, payload_bytes, stage_ticks)
+        + Room::new(content, spawn_kit.slots(), herd.any()).bytes()
 }
 
 pub struct Server {
@@ -157,6 +160,32 @@ impl ServerOptions {
         }
         Ok(())
     }
+
+    /// Why a world cannot be made with `seeds`: `world.herds` absent where a kind herds, a seed of
+    /// a kind without `herd`, or seed counts/placement passing the herd limits.
+    fn check_herd_seeds(&self, seeds: &[HerdSeed]) -> Result<(), String> {
+        if !self.herd_table.any() {
+            if let Some(seed) = seeds.first() {
+                return Err(format!("herd seed 0: kind {} has no herd entry", seed.kind));
+            }
+            return Ok(());
+        }
+        let Some(limits) = self.content.world.herds else {
+            return Err("world.herds is required where an actor kind has herd".to_owned());
+        };
+        let mut total_herds: u64 = 0;
+        let mut total_max_members: u64 = 0;
+        for (i, seed) in seeds.iter().enumerate() {
+            if self.herd_table.of(seed.kind).is_none() {
+                return Err(format!("herd seed {i}: kind {} has no herd entry", seed.kind));
+            }
+            limits.validate_seed_shape(&format!("herd seed {i}"), seed.min_count, seed.max_count, seed.placement)?;
+            let count = u64::from(seed.placement.herd_count());
+            total_herds = total_herds.saturating_add(count);
+            total_max_members = total_max_members.saturating_add(count.saturating_mul(u64::from(seed.max_count)));
+        }
+        limits.validate_seed_totals(total_herds, total_max_members)
+    }
 }
 
 /// A world that already exists runs on the seeds and the clock it was saved with; the options'
@@ -180,6 +209,7 @@ impl Server {
         mut options: ServerOptions,
         content: &SharedContent,
         spawns: &[MobSpawn],
+        herd_seeds: &[HerdSeed],
         key: &Credential,
         data: &Path,
     ) -> io::Result<Self> {
@@ -191,15 +221,22 @@ impl Server {
         }
         options.habitus_table.validate_against_tick(options.content.tick_hz).map_err(refused)?;
         options.check_mob_spawns(spawns).map_err(refused)?;
-        let capacity = Room::new(&options.content, options.spawn_kit.slots());
+        options.check_herd_seeds(herd_seeds).map_err(refused)?;
+        let capacity = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
         let (mut file, store) = WorldFile::open(data, content, capacity, || Seeds {
             terrain: options.content.world.terrain_seed,
             secret: options.secret_seed,
         })?;
         (options.log)(format_args!("checkpoint paths {} bytes in addition to the capacity block", file.path_bytes()));
         restoring(&file, &mut options, data);
-        let Block { shared, mut sim, workshops } =
-            Block::from_world(&options, content.payload(), spawns, store, (!file.created).then_some(&file.image))?;
+        let Block { shared, mut sim, workshops } = Block::from_world(
+            &options,
+            content.payload(),
+            spawns,
+            herd_seeds,
+            store,
+            (!file.created).then_some(&file.image),
+        )?;
         if file.created {
             sim.capture(&mut file, 0, Cut { game_ms: options.game_time_at_start_ms, stopped_at: None });
             file.publish().map_err(|error| {
@@ -589,10 +626,16 @@ mod tests {
     /// Why `options` and `spawns` do not start a server, which they must not.
     fn start_error(options: &ServerOptions, spawns: &[MobSpawn]) -> String {
         let folder = mork_test_support::Scratch::new("invalid-options");
-        let error =
-            Server::start(options.clone(), crate::block::test_shared(), spawns, &Credential::generate(), folder.path())
-                .err()
-                .expect("the options are refused");
+        let error = Server::start(
+            options.clone(),
+            crate::block::test_shared(),
+            spawns,
+            &[],
+            &Credential::generate(),
+            folder.path(),
+        )
+        .err()
+        .expect("the options are refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
         error.to_string()
     }
@@ -629,5 +672,57 @@ mod tests {
         assert_eq!(options.check_mob_spawns(&crowd), Err(full));
         // The start refuses what the check refuses.
         assert_eq!(start_error(&options, &[spawn(player)]), format!("mob spawn 0: kind {player} is the players'"));
+    }
+
+    #[test]
+    fn herd_seeds_and_missing_world_herds_are_refused_before_starting() {
+        use crate::block::{herding_test_options, herding_test_shared};
+        use mork_core::content::{HerdSeedArea, HerdSeedPlace, HerdSeedPlacement};
+
+        let shared = herding_test_shared();
+        let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
+        let crawler = shared.actors().kind_number("mork.test:crawler").expect("crawler");
+        let mut options = herding_test_options(|content| {
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 2;
+            herds.max_members = 10;
+            herds.max_per_herd = 6;
+        });
+        let place = HerdSeedPlacement::Place(HerdSeedPlace { x_m: 10, z_m: 20 });
+        let good = HerdSeed { kind: hunter, min_count: 1, max_count: 5, placement: place };
+        assert_eq!(options.check_herd_seeds(&[good, good]), Ok(()));
+
+        // Seed of a kind without `herd`.
+        let non_herd = HerdSeed { kind: crawler, min_count: 1, max_count: 2, placement: place };
+        assert!(options.check_herd_seeds(&[non_herd]).unwrap_err().contains("has no herd entry"));
+
+        // Seed exceeding max_per_herd, per-seed area count, total max_herds, and total max_members.
+        let too_big = HerdSeed { kind: hunter, min_count: 1, max_count: 7, placement: place };
+        assert!(options.check_herd_seeds(&[too_big]).unwrap_err().contains("max_per_herd"));
+        let too_many_in_one_seed = HerdSeed {
+            kind: hunter,
+            min_count: 1,
+            max_count: 1,
+            placement: HerdSeedPlacement::Area(HerdSeedArea { count: 3, area_side_m: 100, clear_radius_m: 10 }),
+        };
+        assert!(options.check_herd_seeds(&[too_many_in_one_seed]).unwrap_err().contains("placement.area.count"));
+        assert!(options.check_herd_seeds(&[good, good, good]).unwrap_err().contains("max_herds"));
+        let too_many_members = HerdSeed { kind: hunter, min_count: 6, max_count: 6, placement: place };
+        assert!(options.check_herd_seeds(&[too_many_members, too_many_members]).unwrap_err().contains("max_members"));
+
+        // Server::start refuses invalid herd seeds before binding.
+        let folder = mork_test_support::Scratch::new("invalid-herds");
+        let seed_err = Server::start(options.clone(), shared, &[], &[non_herd], &Credential::generate(), folder.path())
+            .err()
+            .expect("invalid seed refused");
+        assert_eq!(seed_err.kind(), io::ErrorKind::InvalidInput);
+        assert!(seed_err.to_string().contains("has no herd entry"), "{seed_err}");
+
+        // Missing world.herds when a kind herds is refused before bind in Server::start.
+        options.content.world.herds = None;
+        let error =
+            Server::start(options, shared, &[], &[], &Credential::generate(), folder.path()).err().expect("refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("world.herds is required"), "{error}");
     }
 }

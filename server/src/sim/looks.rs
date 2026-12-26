@@ -147,7 +147,10 @@ fn a_player_is_looked_at_in_its_own_phase_of_the_ticks_run_with_mobs_or_without_
         // A server started anew counts its ticks run from 0 whatever its ticks are numbered; the other count is one a
         // server comes to past what 32 bits hold.
         for (first_tick, first_run) in [(0, 0), (1002, 0), (0, u64::from(u32::MAX) - 20)] {
-            let mut arena = looking_every(every);
+            let mut arena = Arena::open_with(|options| {
+                options.content.world.look_every_ticks = every;
+                options.content.capacity.players = 5;
+            });
             arena.tick = first_tick;
             let players: Vec<_> =
                 (0..5_u8).map(|seat| arena.add_player(usize::from(seat), f32::from(seat), 3.0)).collect();

@@ -28,8 +28,9 @@ Out:
 - Time compression and pausing.
 - Hosting or matchmaking services, until a milestone asks for them.
 
-Milestone order: founding-spikes → shared-world → horde → survival-loop → moddable. The content pipeline
-starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
+Milestone order: founding-spikes → shared-world → horde → first-game → survival-loop → moddable. The content
+pipeline starts in shared-world, because the first slice already loads content; moddable adds mod stacks on top.
+first-game came in on 2026-12-26, the owner's word that a game of its own is made before deadvox (D-3POLEMZNRYHNLS6C).
 vehicles runs beside them from 2026-12-15, opened and started by the owner, with eased terrain first, and
 own-art from 2026-12-21, the owner's change of look, which stands on that terrain.
 
@@ -807,3 +808,9 @@ own-art from 2026-12-21, the owner's change of look, which stands on that terrai
 - 2026-12-25 drive: U-X66PFEM7EX3253ZX merged 811b952e, CI 51841196904 (review-fix 93:1, not counted)
 - 2026-12-25 drive: U-QQ76ELLU6Y3NYRXD merged 298d1ee0, CI 51847254336; merge 3 of 3 since the review at 131820b7
 - 2026-12-25 review 94 (131820b7..298d1ee0): 4 findings (0 high, 0 medium, 4 low) and 1 inherited nit; report review-overarching-2026-12-25c.md on the shelf, with the named suite 3 of 3 passed. All four are records and are corrected here: why a crack's stage is sent although it is derived, the horde's and the tiers' plans after the owner's answers, for whom the push in a lane never stops, and what sets the moment of a zombie's hit; the outgrown words join B-4GRVD736SZZQC2BE. The counted suite run holds: 298d1ee0 takes 157 s of 158 on the measuring host, performance, other processes 2.4 %. 2430 tests, 35 added and 2 removed, 2.6 test-seconds. One second is left, so task/suite-room (U-XFC4PZ6XWLVUNEC5) comes before what brings tests; the count restarts here, merge 0 of 3 since the review at 298d1ee0
+- 2026-12-26 drive: U-XFC4PZ6XWLVUNEC5 merged 16f4ab36, CI 51873039090; merge 1 of 3 since the review at 298d1ee0
+- 2026-12-26 drive: U-QQ76ELLU6Y3NYRXD merged becfb54c, CI 51875071168; merge 2 of 3 since the review at 298d1ee0
+- 2026-12-26 drive: U-QFL3DSOTLBVFB7LV merged b9d4e386, CI 51876911787; merge 3 of 3 since the review at 298d1ee0
+- 2026-12-26 review 95 (298d1ee0..b9d4e386): 4 findings (0 high, 1 medium, 3 low) and 1 inherited nit; report review-overarching-2026-12-26.md on the shelf, with the named suite 3 of 3 passed. The medium one, a number of feel that the client's code holds, is B-LAM4OHCQVPUTF2TD and goes in as a fix of its own. The three low ones are records and are corrected here: what of an actor is asked of the ground where it was told and what where it is drawn, how one told in turn is carried, and which gates of the tiers are met; the outgrown words join B-4GRVD736SZZQC2BE. The counted suite run holds: b9d4e386 takes 139 s of 158 on the measuring host, performance, other processes 2.4 %. 2454 tests, 24 added and none removed, 6.3 test-seconds; the count restarts here, merge 0 of 3 since the review at b9d4e386
+- 2026-12-26 drive: U-TCRCVR6GRVWY3DEU merged 48567f3c, CI 51878651736; merge 1 of 3 since the review at b9d4e386
+- 2026-12-26 drive: U-44BCDVHWPFPJAAUY merged 4df195f0, CI 51880850339; merge 2 of 3 since the review at b9d4e386

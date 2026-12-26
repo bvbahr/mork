@@ -1,13 +1,18 @@
 //! The players as the client draws them, its own among them: the server's last word on each, and
 //! the actor in the table that shows it. The server tells of an actor at tick rate; between its
-//! words the actor carries on at the velocity it was last told, and every frame it is eased toward
-//! where that puts it, so that a step of the server is never seen as a jump. Its last build is
-//! anchored alike: each word says how many ticks ago it took effect, and the table plays it on from
-//! there by frame time until the next word. A mob's swing is anchored to the tick it began, which the age gives, and
-//! started once: the words that tell it again would only make it jump. One told in the air on foot takes its height from where its word, carried
-//! through the ground the client holds, has it (`carry_fallen`), or a word told just above the ground would draw it
-//! under it until the next. Only that place is moved against the ground, and never the body: the body is where the
-//! easing has it, which says nothing about where the actor could go.
+//! words the actor carries on at the velocity it was last told until the next turn of the floor is due, and
+//! through the frame that begins before then, as that word comes no sooner than a frame does; there it stops.
+//! What a word corrects is closed on the way, over that time for an actor told in turn, so that a step of the
+//! server is never seen as a jump. Its last build is anchored alike: each word says how many ticks ago it took
+//! effect, and the table plays it on from there by frame time until the next word. A mob's swing is anchored to
+//! the tick it began, which the age gives, and started once: the words that tell it again would only make it jump.
+//!
+//! The way an actor walks on is asked of the ground the client holds, a part at a time as the carry comes to it
+//! (`Carry`): a wall stops it, a step is walked up and past an edge it falls. Ground is built right before a
+//! walker, so what was walked ahead of its body is looked at again when a block is put down. One told in the air
+//! on foot takes its height from where its word, falling through that ground, has it (`carry_fallen`), or a word
+//! told just above the ground would draw it under it until the next. The body itself is where the easing has it,
+//! and is held by the ground only on its way down onto it (`come_down`).
 //!
 //! The player's own actor is told alike, but for two things. Its build plays from its first
 //! judgement (`start_own_action`), so the server's word on it is not heard, which would play it
@@ -78,9 +83,6 @@ impl<C: Crowd> RemoteTerrain for ReplicaTerrain<'_, C> {
 pub struct Easing {
     /// How quickly they close on where the server has them, in a second's fraction.
     blend_per_second: f32,
-    /// How long a silent actor is carried on at its last velocity: past this the server is gone, or
-    /// the actor, and walking on would only walk it through walls.
-    carry_seconds: f32,
     /// How long the own actor seen from its eyes takes to rise up a step.
     step_seconds: f32,
     /// How far from its next word a silent actor may be drawn and still be eased there.
@@ -89,15 +91,12 @@ pub struct Easing {
 
 impl Easing {
     pub fn new(easing: MorkRemoteEasing) -> Self {
-        let MorkRemoteEasing { blend_per_s, carry_ms, step_ms, snap_m } = easing;
+        let MorkRemoteEasing { blend_per_s, step_ms, snap_m } = easing;
         // Small whole numbers of content, exact in an f32.
-        #[allow(clippy::cast_precision_loss)]
-        let seconds = |ms: u32| ms as f32 / MS_PER_SECOND as f32;
         #[allow(clippy::cast_precision_loss)]
         Self {
             blend_per_second: blend_per_s as f32,
-            carry_seconds: seconds(carry_ms),
-            step_seconds: seconds(step_ms),
+            step_seconds: step_ms as f32 / MS_PER_SECOND as f32,
             snap_metres: snap_m as f32,
         }
     }
@@ -136,12 +135,23 @@ fn airborne(state: &ActorState) -> bool {
     state.mode == MorkMovementMode::Walk && !state.grounded
 }
 
-/// Carries `remote.fallen` on by `dt` seconds at the velocity last told, through the world `terrain` holds as the core
-/// moves a step, for no longer than `limit` seconds from the word.
-fn carry_fallen<S: Solids + Ladders>(remote: &mut Remote, habitus: &MorkHabitus, dt: f32, limit: f32, terrain: &S) {
+/// Carries `remote.fallen` on by `dt` seconds from the velocity last told, falling as the server's ticks of `tick`
+/// seconds take it, through the world `terrain` holds as the core moves a step, for no longer than `limit` seconds from
+/// the word.
+fn carry_fallen<S: Solids + Ladders>(
+    remote: &mut Remote,
+    habitus: &MorkHabitus,
+    dt: f32,
+    [limit, tick]: [f32; 2],
+    terrain: &S,
+) {
     let step = dt.min(limit - remote.fallen_seconds).max(0.0);
+    // The speed half way through the step, half a tick's gravity on: what the ticks add up to, however it is cut.
+    let since = remote.fallen_seconds + f32::midpoint(step, tick);
     remote.fallen_seconds += step;
-    let [x, y, z] = remote.told.velocity.map(|speed| speed * step);
+    let [x, y, z] = remote.told.velocity;
+    let y = (y - habitus.gravity * since).max(-habitus.terminal_speed);
+    let [x, y, z] = [x, y, z].map(|speed| speed * step);
     let from = remote.fallen;
     let collider = Collider::of(habitus, from.chunk, terrain);
     let mut offset = from.offset;
@@ -161,19 +171,22 @@ fn carry_fallen_faceted<S: RemoteTerrain>(
     remote: &mut Remote,
     habitus: &MorkHabitus,
     dt: f32,
-    limit: f32,
+    [limit, tick]: [f32; 2],
     terrain: &S,
 ) {
     let step = dt.min(limit - remote.fallen_seconds).max(0.0);
-    remote.fallen_seconds += step;
     if step == 0.0 {
         return;
     }
+    let since = remote.fallen_seconds + f32::midpoint(step, tick);
+    remote.fallen_seconds += step;
     let from = remote.fallen;
     if !from.is_valid() {
         return;
     }
-    let delta_m = remote.told.velocity.map(|speed| speed * step);
+    let [x, y, z] = remote.told.velocity;
+    let y = (y - habitus.gravity * since).max(-habitus.terminal_speed);
+    let delta_m = [x, y, z].map(|speed| speed * step);
     #[allow(clippy::cast_possible_truncation, reason = "small frame displacement clamped well within i32")]
     let units = |metres: f32| (f64::from(metres) * f64::from(facets::METRE)).round().clamp(-1e9, 1e9) as i32;
     let [dx, dy, dz] = delta_m.map(units);
@@ -220,10 +233,299 @@ fn at_height(body: MorkPosition, of: MorkPosition, above: f32) -> MorkPosition {
     MorkPosition { chunk: [body.chunk[0], chunk, body.chunk[2]], offset: [body.offset[0], offset, body.offset[2]] }
 }
 
-/// Where easing takes the body of an actor last told as `state`, `age` seconds ago: there, carried on at its velocity
-/// for no longer than `carry_seconds`. `None` past the world's numbers.
-fn goal(state: &ActorState, age: f32, carry_seconds: f32) -> Option<MorkPosition> {
-    state.position.moved(state.velocity.map(|speed| speed * age.min(carry_seconds)))
+/// `next`, for a body of `habitus` on its way down from `here` to `goal`, no lower than a ledge or slope it has yet to
+/// leave lets it come where the table's pump has it, `ahead` on: it closes its gap on a straight line, which leads into
+/// them. Ground its goal is over as well, or that it is in already, does not hold it: its actor has passed that.
+fn come_down<S: Solids + Ladders>(
+    habitus: &MorkHabitus,
+    terrain: &S,
+    [here, next, goal]: [MorkPosition; 3],
+    ahead: [f32; 3],
+) -> MorkPosition {
+    let drop = here.to(&next)[1] + ahead[1];
+    if drop >= 0.0 {
+        return next;
+    }
+    let Some(shown) = next.moved(ahead) else { return next };
+    let collider = Collider::of(habitus, here.chunk, terrain);
+    let across = |to: MorkPosition| {
+        let [x, _, z] = here.to(&to);
+        [here.offset[0] + x, here.offset[1], here.offset[2] + z]
+    };
+    // A drop that reaches no other layer of voxels asks the ground nothing, so a walker on the flat costs nothing.
+    let mut held = across(shown);
+    if !collider.fall(&mut held, drop) || collider.overlaps(across(shown)) {
+        return next;
+    }
+    let mut free = across(goal);
+    let under = here.to(&goal)[1] < held[1] - here.offset[1] - VOXEL_METRES;
+    if under && collider.fall(&mut free, drop) && free[1] >= held[1] - MOVE_ROUNDING_METRES {
+        return next;
+    }
+    at_height(next, here, held[1] - here.offset[1] - ahead[1])
+}
+
+/// The parts of equal time a word's carry is taken through the ground in: the ticks of a floor interval at the tick rate
+/// the game ships, so that the way is the server's own steps and cuts no corner into a ledge it leaves.
+const STRIDES: usize = 15;
+
+/// One part more than the carry's time has: a frame that begins before its end is carried whole.
+const PARTS: usize = STRIDES + 1;
+
+/// What is left, after a floor interval, of the gap a word opens to an actor told in turn: a correction is spread
+/// over the time to the next word rather than made at once.
+const LEFT_AFTER_A_TURN: f32 = 0.05;
+
+/// How far into a part the carry comes before the part is walked: what the frames' times are out by in adding up, so
+/// that one that ends on a part's end asks for no more than it.
+const PART_ROUNDING: f32 = 1e-3;
+
+/// The moments of a tick at which entries ask for the part of their way the carry comes to next, each by its slot: the
+/// words come on ticks, and the walkers would otherwise all ask in the frame that brings them.
+const ASKING_MOMENTS: u16 = 8;
+
+/// The way a word carries its actor until the next turn of the floor is due: metres from where it was told at the end
+/// of each part of that time. A part is walked through the ground only once the carry comes to it, or the body does
+/// that is ahead of its word, as most words are replaced by the next long before their way's end.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Carry {
+    ends: [[f32; 3]; PARTS],
+    /// Whether the way is walked through the ground, and so takes a step up all at once.
+    stepped: bool,
+    /// How many of `ends` are filled in, from the first.
+    walked: usize,
+    /// Where the last of them leaves the walk, in the told chunk, its rise and whether it stands.
+    offset: [f32; 3],
+    rise: f32,
+    grounded: bool,
+}
+
+impl Carry {
+    /// At the velocity told, for `seconds`, where no ground is held to say otherwise.
+    fn straight(state: &ActorState, seconds: f32) -> Self {
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let at = |part: usize| state.velocity.map(|speed| speed * seconds * (part + 1) as f32 / STRIDES as f32);
+        Self { ends: std::array::from_fn(at), walked: PARTS, ..Self::default() }
+    }
+
+    /// The way of an actor of `habitus` through `terrain` at the velocity told, none of it walked yet. One that is not
+    /// walking on the ground across it, or told in the ground, is carried straight, and the ground is not asked for
+    /// it again.
+    fn through<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, seconds: f32, terrain: &S) -> Self {
+        let offset = state.position.offset;
+        let [x, _, z] = state.velocity;
+        let walking = state.mode == MorkMovementMode::Walk && state.grounded && (x != 0.0 || z != 0.0);
+        if !walking || Collider::of(habitus, state.position.chunk, terrain).overlaps(offset) {
+            return Self::straight(state, seconds);
+        }
+        let (rise, grounded) = (state.velocity[1], state.grounded);
+        Self { offset, rise, grounded, stepped: true, ..Self::default() }
+    }
+
+    /// Whether the ground lets the box move straight from `from` to `to` without stopping at a solid voxel (or a
+    /// ladder's top on the way down): rising goes before moving across so a body mid-ease up a step clears it, and
+    /// falling goes after so one leaving a ledge clears the edge.
+    fn clear_slide<S: Solids + Ladders>(collider: &Collider<'_, S>, from: [f32; 3], to: [f32; 3]) -> bool {
+        let [dx, dy, dz] = [0, 1, 2].map(|axis| to[axis] - from[axis]);
+        let mut at = from;
+        if dy > 0.0 && collider.fall(&mut at, dy) {
+            return false;
+        }
+        if !collider.clear_across(at, dx, dz) {
+            return false;
+        }
+        at[0] += dx;
+        at[2] += dz;
+        !(dy < 0.0 && collider.fall(&mut at, dy))
+    }
+
+    /// Drops the parts from the first that ends inside the ground as it is now and has not been passed by a body at
+    /// `body`, metres from where the actor was told, with its carry at `part` and `left` of its horizontal gap left
+    /// after a carry's time, to be walked again from the one before.
+    ///
+    /// A filled part is passed when the ground lets the body travel from `body` along the rest of its eased way to a
+    /// later clear part without stopping: ground put behind the body draws it nowhere, while a block between where it
+    /// is drawn and where it is going stops it, however far off its line it is drawn.
+    fn go_back<S: Solids + Ladders>(
+        &mut self,
+        (terrain, habitus): (&S, &MorkHabitus),
+        state: &ActorState,
+        seconds: f32,
+        body: [f32; 3],
+        part: f32,
+        left: f32,
+    ) {
+        if !self.stepped || self.walked == 0 {
+            return;
+        }
+        let collider = Collider::of(habitus, state.position.chunk, terrain);
+        let from = state.position.offset;
+        let place = |end: [f32; 3]| [0, 1, 2].map(|axis| from[axis] + end[axis]);
+        let at_body = place(body);
+        let goal = self.at(part);
+        let gap = [body[0] - goal[0], 0.0, body[2] - goal[2]];
+        let eased = |k: usize| {
+            #[allow(clippy::cast_precision_loss)] // a handful of parts
+            let ahead = ((k + 1) as f32 / STRIDES as f32 - part).max(0.0);
+            let share = left.powf(ahead);
+            let end = self.ends[k];
+            place([end[0] + gap[0] * share, end[1], end[2] + gap[2] * share])
+        };
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        let start = ((part.max(0.0) * STRIDES as f32 + PART_ROUNDING).floor() as usize).min(self.walked);
+        let mut cur = at_body;
+        let mut hit = None;
+        for k in start..self.walked {
+            let next = eased(k);
+            if !Self::clear_slide(&collider, cur, next) || (k + 1 < self.walked && collider.overlaps(next)) {
+                hit = Some(k);
+                break;
+            }
+            cur = next;
+        }
+        let last = place(self.ends[self.walked - 1]);
+        if hit.is_none() && (!Self::clear_slide(&collider, cur, last) || collider.overlaps(last)) {
+            hit = Some(self.walked - 1);
+        }
+        let Some(hit) = hit else { return };
+        let mut first = None;
+        for i in (0..self.walked).rev() {
+            let end = place(self.ends[i]);
+            if collider.overlaps(end) {
+                first = Some(i);
+            } else if i < hit && Self::clear_slide(&collider, at_body, end) {
+                break;
+            }
+        }
+        let Some(first) = first else { return };
+        self.walked = first;
+        let end = self.end();
+        self.offset = place(end);
+        (self.rise, self.grounded) = match self.walked.checked_sub(1) {
+            None => (state.velocity[1], state.grounded),
+            Some(last) => {
+                let before = last.checked_sub(1).map_or(0.0, |before| self.ends[before][1]);
+                #[allow(clippy::cast_precision_loss)] // a handful of parts
+                let rise = ((end[1] - before) * STRIDES as f32 / seconds).min(0.0);
+                (rise, rise == 0.0)
+            }
+        };
+    }
+
+    /// Walks the next parts of the way of `state` while `wanted` and there are any, as the ground is now and as the
+    /// core walks it: a wall stops it, a step is walked up, and past an edge it falls. With no ground held it goes on
+    /// straight.
+    fn walk<S: Solids + Ladders>(
+        &mut self,
+        ground: Option<(&S, &MorkHabitus)>,
+        state: &ActorState,
+        seconds: f32,
+        wanted: impl Fn(&Self) -> bool,
+    ) {
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let dt = seconds / STRIDES as f32;
+        let [x, _, z] = state.velocity;
+        let from = state.position.offset;
+        while self.walked < PARTS && wanted(self) {
+            if let Some((terrain, habitus)) = ground {
+                let collider = Collider::of(habitus, state.position.chunk, terrain);
+                let step = self.grounded.then_some(habitus.step_height);
+                collider.walk(&mut self.offset, 0, x * dt, step);
+                collider.walk(&mut self.offset, 2, z * dt, step);
+                self.rise = (self.rise - habitus.gravity * dt).max(-habitus.terminal_speed);
+                let stopped = collider.fall(&mut self.offset, self.rise * dt);
+                self.grounded = stopped && self.rise <= 0.0;
+                if stopped {
+                    self.rise = 0.0;
+                }
+            } else {
+                self.offset = std::array::from_fn(|axis| self.offset[axis] + state.velocity[axis] * dt);
+            }
+            self.ends[self.walked] = std::array::from_fn(|axis| self.offset[axis] - from[axis]);
+            self.walked += 1;
+        }
+    }
+
+    /// Walks as far as the carry is `part` of its time on.
+    fn walk_to<S: Solids + Ladders>(
+        &mut self,
+        ground: Option<(&S, &MorkHabitus)>,
+        state: &ActorState,
+        seconds: f32,
+        part: f32,
+    ) {
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let parts = (part.max(0.0) * STRIDES as f32).min(PARTS as f32) - PART_ROUNDING;
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        self.walk(ground, state, seconds, |carry| (carry.walked as f32) < parts);
+    }
+
+    /// Where the walk has come to, in metres from where the actor was told.
+    fn end(&self) -> [f32; 3] {
+        self.walked.checked_sub(1).map_or([0.0; 3], |last| self.ends[last])
+    }
+
+    /// Metres from where the actor was told, `part` of the carry's time on, one being its end, or where the walk has
+    /// come to, if not so far. A step up is taken at the end of its part, so that the way never leads above the ground
+    /// on either side of it.
+    fn at(&self, part: f32) -> [f32; 3] {
+        let Some(last) = self.walked.checked_sub(1) else { return [0.0; 3] };
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let parts = (part.max(0.0) * STRIDES as f32).min(self.walked as f32);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // from 0 to `PARTS`
+        let done = (parts.floor() as usize).min(last);
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let within = parts - done as f32;
+        let from = if done == 0 { [0.0; 3] } else { self.ends[done - 1] };
+        let to = self.ends[done];
+        let mut at = [0, 1, 2].map(|axis| from[axis] + (to[axis] - from[axis]) * within);
+        if self.stepped && to[1] > from[1] && within < 1.0 {
+            at[1] = from[1];
+        }
+        at
+    }
+
+    /// Where the body of an actor told as `state`, now at `here`, is put: at `next`, but on an axis the ground cut its
+    /// way short along, no farther than the way's end or where it is already. A body ahead of its word closes on the
+    /// way while following it, and would otherwise be taken on past the end of one that stops at a wall. `ahead` is how
+    /// far the table's pump takes it on after this. The way is walked here as far as the body goes.
+    fn held<S: Solids + Ladders>(
+        &mut self,
+        ground: Option<(&S, &MorkHabitus)>,
+        state: &ActorState,
+        seconds: f32,
+        [here, next]: [MorkPosition; 2],
+        ahead: [f32; 3],
+    ) -> MorkPosition {
+        let (now, at) = (state.position.to(&here), state.position.to(&next));
+        let short = |carry: &Self| {
+            let end = carry.end();
+            // By more than the frames' adding up is out, or a body on its way's end would ask for the next part.
+            [0, 2].iter().any(|&axis| {
+                let velocity = state.velocity[axis];
+                (at[axis] + ahead[axis] - end[axis]) * velocity > MOVE_ROUNDING_METRES * velocity.abs()
+            })
+        };
+        self.walk(ground, state, seconds, short);
+        #[allow(clippy::cast_precision_loss)] // a handful of parts
+        let seconds = seconds * self.walked as f32 / STRIDES as f32;
+        let end = self.end();
+        let mut by = [0.0; 3];
+        for axis in [0, 2] {
+            let (velocity, end, now) = (state.velocity[axis], end[axis], now[axis]);
+            if end.abs() + MOVE_ROUNDING_METRES < (velocity * seconds).abs() {
+                let bound = if velocity > 0.0 { end.max(now) } else { end.min(now) } - ahead[axis];
+                by[axis] = if velocity > 0.0 { bound.min(at[axis]) } else { bound.max(at[axis]) } - at[axis];
+            }
+        }
+        next.moved(by).unwrap_or(next)
+    }
+}
+
+/// Where easing takes the body of an actor last told as `state`, `age` seconds ago, along the way its word carries it
+/// for `seconds`. `None` past the world's numbers.
+fn goal(state: &ActorState, carry: &Carry, age: f32, seconds: f32) -> Option<MorkPosition> {
+    state.position.moved(carry.at(age / seconds))
 }
 
 fn metres_between(from: &MorkPosition, to: &MorkPosition) -> f32 {
@@ -268,6 +570,12 @@ struct Remote {
     told_tick: u64,
     /// Seconds since `told`.
     age: f32,
+    /// The way `told` carries it on.
+    carry: Carry,
+    /// Where `carry` had it at `age`, kept for the next frame, which closes the gap to there.
+    carried: MorkPosition,
+    /// Whether its words come in turns: farther apart than half a floor interval.
+    in_turn: bool,
     /// Where `told` has been carried to through the ground, for one told in the air on foot.
     fallen: MorkPosition,
     /// Seconds of `told` that `fallen` has been carried.
@@ -292,11 +600,12 @@ struct Remote {
 
 /// Whose word `Remotes::tell` hears.
 #[derive(Clone, Copy)]
+#[allow(clippy::large_enum_variant)] // one at a time, on the stack
 enum Word {
     /// The player's own: its build is not heard, its step lag follows the move, and its ladder is the one shown.
     Own,
-    /// Another's, `age` seconds old, climbing `ladder` as read around it.
-    Other { age: f32, ladder: Option<Facing> },
+    /// Another's, `age` seconds old, climbing `ladder` as read around it, and carried on as `carry` says.
+    Other { age: f32, ladder: Option<Facing>, carry: Carry },
 }
 
 impl Remote {
@@ -366,6 +675,9 @@ pub struct Remotes<'a> {
     faceted: bool,
     /// Pre-allocated scratch for faceted `carry_fallen` sweeps; allocated once when `faceted` is enabled.
     cells: Option<Box<facets::Cells>>,
+    /// The replica's `placed_epoch` when last told, and whether it has moved since the last `advance`.
+    placed_epoch: u64,
+    placed: bool,
 }
 
 impl<'a> Remotes<'a> {
@@ -395,6 +707,8 @@ impl<'a> Remotes<'a> {
             own_build: None,
             faceted: false,
             cells: None,
+            placed_epoch: 0,
+            placed: false,
         })
     }
 
@@ -473,12 +787,13 @@ impl<'a> Remotes<'a> {
         }
         self.round += 1;
         let tick_seconds = self.tick_seconds;
-        let limit = self.fall_limit();
+        let (seconds, tick_length) = (self.carry_seconds(), self.tick_length());
         let faceted = self.faceted;
         for actor in told.iter().filter(|actor| actor.wire.id != own) {
             let wire = &actor.wire;
             let tick = newest - actor.silent;
-            let held = self.entries.get(usize::from(wire.id)).copied().flatten();
+            // Borrowed, as every told actor's is looked at every frame and an entry holds its whole way.
+            let held = self.entries.get(usize::from(wire.id)).and_then(Option::as_ref);
             let newer = held.is_none_or(|held| !held.is_the_actor_of(wire) || tick > held.told_tick);
             if newer {
                 // Ticks silent, a few dozen at most.
@@ -493,7 +808,16 @@ impl<'a> Remotes<'a> {
                         ladder_seen(habitus, &wire.state, terrain)
                     }
                 });
-                let put = self.tell(rigs, table, wire, tick, Word::Other { age, ladder });
+                // On facets, only airborne actors are held against the slope; walking actors carry straight between
+                // words rather than stepping through cube `Solids`.
+                let cube_seen = (!faceted).then_some(seen).flatten();
+                let mut carry = cube_seen.map_or_else(
+                    || Carry::straight(&wire.state, seconds),
+                    |(terrain, habitus)| Carry::through(habitus, &wire.state, seconds, terrain),
+                );
+                // As far as the word is old, which is where it puts an actor at once.
+                carry.walk_to(cube_seen, &wire.state, seconds, age.min(seconds) / seconds);
+                let put = self.tell(rigs, table, wire, tick, Word::Other { age, ladder, carry });
                 let mut fallen = None;
                 if let Some((terrain, habitus)) = seen
                     && airborne(&wire.state)
@@ -502,9 +826,9 @@ impl<'a> Remotes<'a> {
                     if faceted {
                         let cells =
                             self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-                        carry_fallen_faceted(cells, remote, habitus, age, limit, terrain);
+                        carry_fallen_faceted(cells, remote, habitus, age, [seconds, tick_length], terrain);
                     } else {
-                        carry_fallen(remote, habitus, age, limit, terrain);
+                        carry_fallen(remote, habitus, age, [seconds, tick_length], terrain);
                     }
                     fallen = Some(remote.fallen);
                 }
@@ -520,7 +844,7 @@ impl<'a> Remotes<'a> {
         }
         let round = self.round;
         for slot in &mut self.entries[..self.reach] {
-            if let Some(remote) = slot.filter(|remote| remote.followed != round && !remote.own) {
+            if let Some(remote) = slot.as_ref().filter(|remote| remote.followed != round && !remote.own) {
                 let _ = table.despawn(remote.handle);
                 *slot = None;
             }
@@ -654,6 +978,9 @@ impl<'a> Remotes<'a> {
             told,
             told_tick: tick,
             age: 0.0,
+            carry: Carry::default(),
+            carried: wire.state.position,
+            in_turn: false,
             fallen: wire.state.position,
             fallen_seconds: 0.0,
             followed: 0,
@@ -680,6 +1007,7 @@ impl<'a> Remotes<'a> {
     ) -> Option<(MorkActorHandle, MorkPosition)> {
         let at = self.entry_for(rigs, table, wire, tick)?;
         let (tick_seconds, step_seconds) = (self.tick_seconds, self.easing.step_seconds);
+        let carry_seconds = self.carry_seconds();
         let remote = self.entries[at].as_mut().expect("`entry_for` made the entry");
         // Server ticks between this actor's own last word and this one, not the age of either's arrival: an actor
         // that is told rarely (every dozens of ticks, by the sender's refresh) moves the whole while.
@@ -688,15 +1016,18 @@ impl<'a> Remotes<'a> {
         let seconds = (elapsed as f64 * tick_seconds) as f32;
         let from = remote.told;
         let own = matches!(word, Word::Own);
-        let age = match word {
-            Word::Own => 0.0,
-            Word::Other { age, ladder } => {
+        let (age, carry) = match word {
+            Word::Own => (0.0, Carry::straight(&wire.state, carry_seconds)),
+            Word::Other { age, ladder, carry } => {
                 remote.ladder = ladder;
-                age
+                (age, carry)
             }
         };
         let mut put = None;
         let faceted = self.faceted;
+        // A word older than its carry stands at its end.
+        let carried_for = age.min(carry_seconds);
+        let goal = goal(&wire.state, &carry, carried_for, carry_seconds).unwrap_or(wire.state.position);
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
@@ -709,7 +1040,6 @@ impl<'a> Remotes<'a> {
                 // just moved to the floor may have its first turn sooner, and missing that one is not told apart.
                 // Only the word that ends the gap is judged: after a late word, the punctual one is eased.
                 let missed = elapsed >= 2 * self.floor_ticks;
-                let goal = goal(&wire.state, age, self.easing.carry_seconds).unwrap_or(wire.state.position);
                 let far = missed
                     && table
                         .position_of(remote.handle)
@@ -724,7 +1054,10 @@ impl<'a> Remotes<'a> {
         remote.told_tick = tick;
         remote.own = own;
         remote.chasing = wire.chasing;
-        remote.age = age;
+        remote.age = carried_for;
+        remote.carry = carry;
+        remote.carried = goal;
+        remote.in_turn = elapsed * 2 > self.floor_ticks;
         remote.fallen = wire.state.position;
         remote.fallen_seconds = 0.0;
         // The handle is the table's own and the numbers are finite: the wire decoded them.
@@ -766,16 +1099,34 @@ impl<'a> Remotes<'a> {
         }
     }
 
-    /// How long after its word a falling actor is carried through the ground: as far as the drawing of one in no
-    /// world ends up, its carry and then the run of the table's pump while the easing holds it back.
-    fn fall_limit(&self) -> f32 {
-        self.easing.carry_seconds + 1.0 / self.easing.blend_per_second
+    /// Blocks have been put down as often as `epoch` says. When that has moved, what has been walked ahead of the bodies
+    /// is looked at again in the next frame. A block that goes leaves at most two ticks of the way out of date.
+    pub fn placed_at(&mut self, epoch: u64) {
+        self.placed |= std::mem::replace(&mut self.placed_epoch, epoch) != epoch;
     }
 
-    /// Eases every actor toward where its last word and its velocity put it now, over `dt` seconds; the player's
-    /// own, when it is seen `from_its_eyes`, goes where the server last said, lagging below it by its step lag, as the
-    /// eye does over it this frame, and the lag then falls by `dt`. Where the world `terrain` is held, the height of
-    /// another falling closes on where its word has it through that world, as that moves this frame.
+    /// How long a silent actor is carried on at its last velocity: until its next turn of the floor is due. Past that
+    /// its word is lost, or the server or the actor gone, and walking on would only walk it away from where it is.
+    fn carry_seconds(&self) -> f32 {
+        #[allow(clippy::cast_precision_loss)] // a floor interval is a few dozen ticks
+        let ticks = self.floor_ticks as f32;
+        ticks * self.tick_length()
+    }
+
+    /// Seconds a tick of the server takes.
+    fn tick_length(&self) -> f32 {
+        #[allow(clippy::cast_possible_truncation)] // a fraction of a second
+        let seconds = self.tick_seconds as f32;
+        seconds
+    }
+
+    /// Eases every actor toward where its last word puts it now, along the way it carries it, over `dt` seconds; the
+    /// player's own, when it is seen `from_its_eyes`, goes where the server last said, lagging below it by its step
+    /// lag, as the eye does over it this frame, and the lag then falls by `dt`. Where the world `terrain` is held, the
+    /// height of another falling closes on where its word has it through that world, as that moves this frame.
+    ///
+    /// Another's body moves as its carry does, and closes what is left of its gap on the way: an actor told in turn
+    /// over the time to its next word, one told more often as quickly as the content says.
     pub fn advance<S: RemoteTerrain>(
         &mut self,
         table: &mut Table<'_>,
@@ -788,12 +1139,22 @@ impl<'a> Remotes<'a> {
         {
             self.set_faceted(true);
         }
+        let placed = std::mem::take(&mut self.placed);
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
-        let carry_seconds = self.easing.carry_seconds;
-        let limit = self.fall_limit();
+        let carry_seconds = self.carry_seconds();
+        let tick = self.tick_length();
+        let turn = 1.0 - LEFT_AFTER_A_TURN.powf(dt / carry_seconds);
+        let fast_left = (-self.easing.blend_per_second * carry_seconds).exp();
         let faceted = self.faceted;
         for remote in self.entries[..self.reach].iter_mut().flatten() {
-            remote.age = (remote.age + dt).min(carry_seconds);
+            // A frame that begins before the carry's end is carried whole, by a part of the way at most; a beginning
+            // short of the end by what the frames' times are out by in adding up is at it.
+            #[allow(clippy::cast_precision_loss)] // a handful of parts
+            let (out_by, longest) = (PART_ROUNDING / STRIDES as f32, PARTS as f32 / STRIDES as f32);
+            let was_age = remote.age;
+            if remote.age < carry_seconds * (1.0 - out_by) {
+                remote.age = (remote.age + dt).min(carry_seconds * longest);
+            }
             if remote.own && from_its_eyes {
                 // A lag that would take it out of the world's numbers, which a few steps' never does, is not drawn.
                 let pose = remote.shown.unwrap_or(remote.told).position;
@@ -805,20 +1166,60 @@ impl<'a> Remotes<'a> {
             remote.step.advance(dt);
             // What is shown is the pose at the horizon already: it is not carried on by its velocity.
             let shown = remote.shown.map(|shown| shown.position);
-            let Some(goal) = shown.or_else(|| goal(&remote.told, remote.age, carry_seconds)) else { continue };
+            let ground = terrain.zip(self.habitus.of(remote.kind));
+            let cube_ground = (!faceted).then_some(ground).flatten();
+            // Up to a tick before the carry comes there: none the body needs is missing.
+            let early = (f32::from(remote.id % ASKING_MOMENTS) + 0.5) / f32::from(ASKING_MOMENTS) * tick;
+            // None is asked early past the carry's end, which only a frame across it goes beyond.
+            let asked = (remote.age + early).min(carry_seconds.max(remote.age));
+            if placed
+                && let Some(ground) = cube_ground
+                && let Ok(body) = table.position_of(remote.handle)
+            {
+                let left = if remote.in_turn && !remote.own { LEFT_AFTER_A_TURN } else { fast_left };
+                remote.carry.go_back(
+                    ground,
+                    &remote.told,
+                    carry_seconds,
+                    remote.told.position.to(&body),
+                    was_age / carry_seconds,
+                    left,
+                );
+            }
+            remote.carry.walk_to(cube_ground, &remote.told, carry_seconds, asked / carry_seconds);
+            let Some(goal) = shown.or_else(|| goal(&remote.told, &remote.carry, remote.age, carry_seconds)) else {
+                continue;
+            };
+            let was = std::mem::replace(&mut remote.carried, goal);
             let Ok(here) = table.position_of(remote.handle) else { continue };
-            let gap = here.to(&goal);
+            // What is closed is the gap from where the carry had the body a frame ago; its move since is followed whole.
+            let from = (!remote.own && shown.is_none()).then_some(was);
+            let [x, y, z] = here.to(&from.unwrap_or(goal));
+            let across = if remote.in_turn && !remote.own && !airborne(&remote.told) { turn } else { ease };
+            let mut by = [x * across, y * if y > 0.0 { across } else { ease }, z * across];
+            if let Some(from) = from {
+                let [x, y, z] = from.to(&goal);
+                // A walker's climb is eased, as its goal takes a step all at once; a fall is followed.
+                let y = if remote.told.mode == MorkMovementMode::Walk { y.min(0.0) } else { y };
+                // The table's pump carries the body on by its velocity after this, so it is put that far short.
+                let [vx, vy, vz] = remote.told.velocity.map(|speed| speed * dt);
+                by = [by[0] + x - vx, by[1] + y - vy, by[2] + z - vz];
+            }
             // A gap past the world's numbers cannot be eased: the actor goes there. A teleport was placed when heard.
-            let next = here.moved(gap.map(|metres| metres * ease)).unwrap_or(goal);
-            let next = match terrain.zip(self.habitus.of(remote.kind)) {
+            let mut next = here.moved(by).unwrap_or(goal);
+            let ahead = remote.told.velocity.map(|speed| speed * dt);
+            if from.is_some() {
+                next = remote.carry.held(cube_ground, &remote.told, carry_seconds, [here, next], ahead);
+            }
+            let mut next = match ground {
                 Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
                     let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
                     if faceted {
                         let cells =
                             self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
-                        carry_fallen_faceted(cells, remote, habitus, dt, limit, terrain);
+                        carry_fallen_faceted(cells, remote, habitus, dt, [carry_seconds, tick], terrain);
                     } else {
-                        carry_fallen(remote, habitus, dt, limit, terrain);
+                        carry_fallen(remote, habitus, dt, [carry_seconds, tick], terrain);
                     }
                     let mut over = gap * (1.0 - ease);
                     if gap < 0.0 {
@@ -830,6 +1231,12 @@ impl<'a> Remotes<'a> {
                 }
                 _ => next,
             };
+            if from.is_some()
+                && remote.told.mode == MorkMovementMode::Walk
+                && let Some((terrain, habitus)) = cube_ground
+            {
+                next = come_down(habitus, terrain, [here, next, goal], ahead);
+            }
             let _ = table.place(remote.handle, next);
         }
     }

@@ -1440,6 +1440,7 @@ impl CoreApi {
         let started = thread_cpu::used();
         let replica = self.replica.as_ref();
         self.actors.light(|id, incarnation| replica.and_then(|replica| replica.actor_light(id, incarnation)));
+        self.actors.placed_at(replica.map_or(0, Replica::placed_epoch));
         let terrain = drawn_world(replica, self.actors.content());
         let pumped = self.actors.pump(dt, camera, eye, terrain.as_ref());
         if let (MorkResult::Ok, Some(took)) = (pumped, thread_cpu::since(started)) {
@@ -2987,10 +2988,18 @@ mod tests {
 
     impl StateFixture {
         fn start(predicted_builds: u32) -> Self {
-            Self::start_with(predicted_builds, predicted_builds)
+            Self::start_with_mode(predicted_builds, predicted_builds, false)
         }
 
         fn start_with(predicted_builds: u32, predicted_slots: u32) -> Self {
+            Self::start_with_mode(predicted_builds, predicted_slots, false)
+        }
+
+        fn start_with_actors(predicted_builds: u32) -> Self {
+            Self::start_with_mode(predicted_builds, predicted_builds, true)
+        }
+
+        fn start_with_mode(predicted_builds: u32, predicted_slots: u32, with_actors: bool) -> Self {
             use std::alloc::{Layout, alloc_zeroed};
             use std::ffi::CString;
             use std::ptr::null;
@@ -3006,7 +3015,8 @@ mod tests {
                 (unsafe { alloc_zeroed(layout) }, layout)
             };
             let content_dir = mork_test_support::content::compiled("base");
-            let assets_dir = mork_test_support::assets::unpacked(STAMP_FILE);
+            let assets_dir = with_actors.then(|| mork_test_support::assets::unpacked(STAMP_FILE));
+            let assets_path = assets_dir.as_deref();
             let shared = SharedContent::load(&content_dir).expect("the base content loads");
             let client = ClientContent::load(&content_dir).expect("the base client content loads");
             let dirs = (Scratch::new("state-strike-player"), Scratch::new("state-strike-cache"));
@@ -3040,23 +3050,21 @@ mod tests {
 
             let mut notes = CacheNotes::default();
             let identity = api.seed_content(&content_dir, &mut notes).expect("seed content");
-            let content_fp = api
-                .content_footprint(identity, &content_dir, Some(&assets_dir), u64::MAX, &mut notes)
-                .expect("content fp");
+            let content_fp =
+                api.content_footprint(identity, &content_dir, assets_path, u64::MAX, &mut notes).expect("content fp");
             let (content_mem, content_layout) = alloc(&content_fp);
             // SAFETY: `content_mem` outlives the core, which is shut down in `Drop`.
-            unsafe {
-                api.load_content(content_mem, content_fp.bytes, identity, &content_dir, Some(&assets_dir), &mut notes)
-            }
-            .expect("load content");
+            unsafe { api.load_content(content_mem, content_fp.bytes, identity, &content_dir, assets_path, &mut notes) }
+                .expect("load content");
 
+            let (actors, remote_actors) = if with_actors { (4, 4) } else { (0, 0) };
             let spec = MorkSessionSpec {
                 resident_chunks: 16,
                 spare_slots: 8,
                 columns: 32,
                 mesh_pages: 64,
-                actors: 4,
-                remote_actors: 4,
+                actors,
+                remote_actors,
                 predicted_builds,
                 predicted_slots,
             };
@@ -3324,7 +3332,7 @@ mod tests {
     fn a_session_is_planned_from_the_held_content_for_the_announced_server() {
         use mork_core::content::{ClientContent, Local};
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client");
         let tuning = client.world.tuning();
         let offered = MorkViewOffers::of(&client.world.view_distance);
@@ -3387,7 +3395,7 @@ mod tests {
     fn a_session_s_actor_table_is_sized_by_the_crowd_and_the_announced_slots_within_their_bound() {
         use mork_core::content::MAX_DRAWN_ACTORS;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let announcement = MorkAnnouncement::of_this_build(&fx.shared);
         let spec = MorkSessionSpec {
             resident_chunks: 4,
@@ -3473,7 +3481,7 @@ mod tests {
 
     #[test]
     fn an_actor_expired_or_departed_and_told_again_in_one_pump_is_drawn_and_lit_afresh() {
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let standing = (0, fx.standing);
         let hunter = fx.bystander(9, 2.0);
         let drawn = |fx: &mut StateFixture| {
@@ -3523,7 +3531,7 @@ mod tests {
         use mork_core::movement::MoveInput;
         use mork_core::protocol::BuildOutcome;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let stone = fx.stone();
         let forward = MoveInput { forward: 127, ..MoveInput::default() };
 
@@ -3694,7 +3702,7 @@ mod tests {
         use mork_core::protocol::BuildOutcome;
         use mork_core::world::VoxelPos;
 
-        let mut fx = StateFixture::start(2);
+        let mut fx = StateFixture::start_with_actors(2);
         let stone = fx.stone();
         let still = MoveInput::default();
         fx.feed_actors(110, 0, 0);
@@ -3751,7 +3759,7 @@ mod tests {
         // (a) Horizontal move + active StepLag: Builds(Refused) then Actors(T1 == P2) in one pump.
         // StepLag must not be wiped and fallback_jumps must be judged against T1 (0 jumps, not 1).
         {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let stone = fx.stone();
             let player_kind = fx.shared.actors().player_kind();
             let forward = MoveInput { forward: 127, ..MoveInput::default() };
@@ -3799,7 +3807,7 @@ mod tests {
 
         // (b) Climbed step on T0 -> T1 already shown by prediction: Refused then Actors(T1) must not double StepLag.
         {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let stone = fx.stone();
             let player_kind = fx.shared.actors().player_kind();
             let still = MoveInput::default();
@@ -3849,7 +3857,7 @@ mod tests {
         const RISE: f32 = 0.25;
         const CLIMB_FRAME: usize = 2;
         for walked in [false, true] {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let player_kind = fx.shared.actors().player_kind();
             let below = fx.standing;
             let mut above = below;
@@ -3935,7 +3943,7 @@ mod tests {
         use mork_core::world::store::EditEvent;
 
         const FRAME: f32 = 1.0 / 60.0;
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let player_kind = fx.shared.actors().player_kind();
         let table = fx.shared.table();
         let toward_z = Facing::all().next().expect("a ladder facing");
@@ -4028,7 +4036,7 @@ mod tests {
         use crate::actors::MORK_ACTOR_KIND_MIXED;
 
         for (count, scripted) in [(0, 0), (1, 3)] {
-            let mut fx = StateFixture::start(4);
+            let mut fx = StateFixture::start_with_actors(4);
             let corner = fx.standing;
             let api = fx.api();
             api.actors.stand_crowd(count, MORK_ACTOR_KIND_MIXED, &corner).expect("room for the crowd");
@@ -4138,7 +4146,7 @@ mod tests {
         use mork_core::movement::MoveInput;
         use mork_core::protocol::BuildOutcome;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let stone = fx.stone();
         let forward = MoveInput { forward: 127, ..MoveInput::default() };
 
@@ -4174,7 +4182,7 @@ mod tests {
     fn a_player_without_a_replay_is_shown_where_the_server_holds_it_and_aims_from_where_it_told() {
         use mork_core::protocol::ActorsHeader;
 
-        let mut fx = StateFixture::start(4);
+        let mut fx = StateFixture::start_with_actors(4);
         let exact = off_grid(&fx);
         let told = fx.standing;
         // An unknown kind has no habitus to replay by, so the word is shown as heard.
@@ -4648,7 +4656,7 @@ mod tests {
     impl StateFixture {
         /// A player whose choice is among `small_offers`, none kept yet.
         fn choosing() -> Self {
-            let mut fx = Self::start(4);
+            let mut fx = Self::start_with_actors(4);
             let folder = fx.dirs.0.path().to_path_buf();
             let api = fx.api();
             api.kept_view = KeptView::load(&folder, small_offers()).expect("the path is held");

@@ -9,7 +9,7 @@ use std::cell::RefCell;
 use super::block::MorkBlockId;
 use super::chunk::{Blocks, air};
 use super::codec::chunk_hash;
-use super::coords::{ChunkPos, MIN_Y, SHIFT, VOLUME, VoxelPos};
+use super::coords::{ChunkPos, ColumnPos, MAX_CHUNK_Y, MIN_CHUNK_Y, MIN_Y, SHIFT, VOLUME, VoxelPos};
 use super::ground::{MapSquares, map_column_top, map_voxel_at};
 use super::light::NO_TOP;
 use super::table::PosTable;
@@ -257,6 +257,14 @@ impl ChunkStore {
         Ok(())
     }
 
+    /// `restore`, marking the slot dirty so a subsequent `capture` writes it to disk.
+    #[cfg(feature = "test-hooks")]
+    pub fn restore_dirty(&mut self, saved: &SavedChunk) -> Result<(), RestoreError> {
+        self.restore(saved)?;
+        self.chunks[self.used - 1].dirty = true;
+        Ok(())
+    }
+
     fn edited(&self, pos: ChunkPos) -> Option<&Edited> {
         self.index.get(pos).map(|at| &self.chunks[at as usize])
     }
@@ -326,6 +334,26 @@ impl ChunkStore {
             |chunk_y| self.edited(ChunkPos::new(column.x, chunk_y, column.z)).is_some(),
             |y| is(self.voxel(VoxelPos::new(at.x, y, at.z)).block()),
         )
+    }
+
+    /// The edited chunks of `column`, highest `y` first, with their `chunk_y` and blocks.
+    pub(crate) fn edited_in_column<'a>(&'a self, column: ColumnPos, out: &mut Vec<(i32, &'a Blocks)>) {
+        out.clear();
+        let layers = usize::try_from(MAX_CHUNK_Y - MIN_CHUNK_Y).expect("positive world height");
+        if self.used <= layers {
+            for chunk in &self.chunks[..self.used] {
+                if chunk.pos.column() == column {
+                    out.push((chunk.pos.y, &chunk.blocks));
+                }
+            }
+            out.sort_unstable_by_key(|a| std::cmp::Reverse(a.0));
+        } else {
+            for chunk_y in (MIN_CHUNK_Y..MAX_CHUNK_Y).rev() {
+                if let Some(chunk) = self.edited(ChunkPos::new(column.x, chunk_y, column.z)) {
+                    out.push((chunk_y, &chunk.blocks));
+                }
+            }
+        }
     }
 
     /// Copies the edited chunk `pos` into `out`, and says which state that is: the copy a worker

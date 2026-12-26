@@ -18,10 +18,13 @@ use mork_core::movement::{Collider, MAX_PITCH, MorkMovementMode, SKIN, pitch_rad
 use mork_core::protocol::{ActorsHeader, Departure, Part, ToldFlags, actors_in, encode_actors};
 use mork_core::world::coords::VOXEL_METRES;
 
+mod cost;
+mod walk;
+
 const OWN: u16 = 99;
 const TICK_HZ: u32 = 20;
 const CAMERA: MorkPosition = MorkPosition { chunk: [100_000, 0, -50_000], offset: [4.0, 0.0, 4.0] };
-const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, carry_ms: 200, step_ms: 200, snap_m: 3 };
+const EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 8, step_ms: 200, snap_m: 3 };
 
 /// The slots of the server the tests hear: the own actor's, `OWN`, is the last.
 const SLOTS: usize = OWN as usize + 1;
@@ -89,8 +92,8 @@ fn told(header: ActorsHeader, actors: &[ActorWire]) -> Vec<u8> {
     bytes
 }
 
-/// The voxels about the actors told, as far as a climber's ladder is read from them: the ladders `ladders` places and
-/// air about them, or, while their chunks are not held, what the replica answers for a chunk it lacks: solid, and no
+/// The voxels about the actors told, as far as a climber's ladder is read from them: the ladders `ladders` places,
+/// a floor under the height the actors stand at and air about them, or, while their chunks are not held, what the replica answers for a chunk it lacks: solid, and no
 /// ladder.
 struct Voxels {
     ladders: Vec<([i32; 3], Facing)>,
@@ -98,8 +101,8 @@ struct Voxels {
 }
 
 impl Solids for Voxels {
-    fn solid(&self, _: [i32; 3]) -> bool {
-        !self.held
+    fn solid(&self, [_, y, _]: [i32; 3]) -> bool {
+        !self.held || y < 0
     }
 }
 
@@ -1435,16 +1438,17 @@ fn walking_from(from: u64, speed: f32) -> impl Fn(u64) -> (f32, f32) {
 }
 
 /// A zombie told in its turn, once each floor interval, two of whose words are lost: it has walked 4.5 m between the
-/// words that arrive, which it could have, and is drawn a metre past the first of them.
+/// words that arrive, which it could have, and is drawn 1.5 m past the first of them, where its carry ended.
 #[test]
 fn a_walker_out_of_word_until_it_is_metres_from_where_it_is_drawn_is_placed() {
     with_trace(|rigs, table, trace, _| {
         let kind = kind_of_speed(rigs, trace, 3.0);
+        trace.remotes = eased_with(MorkRemoteEasing { snap_m: 2, ..EASING }, 30);
         let told = |tick: u64| tick.is_multiple_of(15) && tick != 60 && tick != 75;
         let heard = play(rigs, table, trace, kind, 15..=90, walking_from(0, 3.0), told);
         let last = heard.last().expect("words");
         assert_eq!(last.tick, 90);
-        assert!(last.off_m > 3.0, "{last:?}");
+        assert!(last.off_m > 2.0, "{last:?}");
         assert!(last.placed, "drawn {} m from where it is told, after 45 ticks without word", last.off_m);
     });
 }
@@ -1469,7 +1473,7 @@ fn a_walker_that_loses_a_word_or_two_is_eased() {
         let told = |tick: u64| tick.is_multiple_of(15) && tick != 60;
         let heard = play(rigs, table, trace, kind, 15..=120, walking_from(0, 3.0), told);
         let late = heard.iter().find(|word| word.tick == 75).expect("the word after the lost one");
-        assert!(late.off_m > 1.5, "silence past the floor interval leaves it well behind: {late:?}");
+        assert!(late.off_m > 1.0, "silence past the floor interval leaves it well behind: {late:?}");
         assert!(placed(&heard).is_empty(), "told in its turn: {:?}", placed(&heard));
     });
 }
@@ -1495,6 +1499,12 @@ fn an_actor_at_rest_that_starts_to_walk_is_eased() {
     });
 }
 
+/// An actor that moves at `speed` from the start and whose words tell no velocity, as one that sets off anew after each:
+/// nothing carries it on, so it is drawn as far behind as it moved since its last word.
+fn unforeseen(speed: f32) -> impl Fn(u64) -> (f32, f32) {
+    move |tick| (walking_from(0, speed)(tick).0, 0.0)
+}
+
 /// An actor heard on schedule that moved as it can is eased however far behind it is drawn, whatever `snap_m`
 /// content sets: here the tightest, with a flier at its fastest and a walker, each told once a floor interval.
 #[test]
@@ -1505,7 +1515,7 @@ fn a_flier_and_a_runner_told_on_schedule_are_eased_however_far_they_are_drawn() 
             let kind = if speed > 3.0 { player } else { kind_of_speed(rigs, trace, speed) };
             trace.remotes = eased_with(MorkRemoteEasing { snap_m: 1, ..EASING }, 30);
             let told = |tick: u64| tick.is_multiple_of(15);
-            let heard = play(rigs, table, trace, kind, 15..=120, walking_from(0, speed), told);
+            let heard = play(rigs, table, trace, kind, 15..=120, unforeseen(speed), told);
             // The flier is drawn past the snap distance at every word, so only its schedule keeps it from being placed.
             assert!(speed <= 3.0 || heard.iter().all(|word| word.off_m > 1.0), "past the snap distance: {heard:?}");
             assert!(placed(&heard).is_empty(), "at {speed} m/s: {:?}", placed(&heard));
@@ -1549,7 +1559,7 @@ fn a_missed_turn_does_not_count_against_later_words() {
 fn a_skipped_period_is_not_a_silence() {
     with_trace(|rigs, table, trace, player| {
         // Tick 31 is skipped: nothing is sent of it and nothing moves in it.
-        let flown = walking_from(0, 20.0);
+        let flown = unforeseen(20.0);
         let moved = |tick: u64| flown(tick - u64::from(tick > 31));
         let told = |tick: u64| [15, 30, 46, 61].contains(&tick);
         let heard = play(rigs, table, trace, player, (15..=61).filter(|&tick| tick != 31), moved, told);
@@ -1571,14 +1581,16 @@ fn an_aged_word_is_judged_and_placed_where_easing_would_take_the_body() {
         let handle = entry(&trace.remotes, 5).handle;
         let mut flying = at(5, 0, player, 2.8);
         flying.state.velocity = [10.0, 0.0, 0.0];
-        // Tick 45's word, heard in one pump with the eight ticks after it, after the word of tick 30 was lost.
+        // Tick 45's word, heard in one pump with the twenty ticks after it, after the word of tick 30 was lost.
         let told = [flying];
         let ticks: Vec<(u64, &[ActorWire], &[Departure])> =
-            (45..=53).map(|tick| (tick, if tick == 45 { &told[..] } else { &[] }, &[][..])).collect();
+            (45..=65).map(|tick| (tick, if tick == 45 { &told[..] } else { &[] }, &[][..])).collect();
         trace.pump(rigs, table, own, &ticks);
-        // Carried for the content's 200 ms, not the whole 8 ticks.
-        let goal = flying.state.position.moved([2.0, 0.0, 0.0]).expect("near");
-        assert_eq!(table.position_of(handle), Ok(goal), "placed where easing would take it");
+        // Carried until the next turn was due, half a second on, not the whole 20 ticks.
+        let goal = flying.state.position.moved([5.0, 0.0, 0.0]).expect("near");
+        let placed = table.position_of(handle).expect("drawn");
+        // Within the millimetre it stands off the floor.
+        assert!(metres_between(&placed, &goal) < 2e-3, "placed where easing would take it: {placed:?}");
     });
 }
 
@@ -1709,7 +1721,7 @@ impl Pair<'_, '_, '_, '_> {
 }
 
 /// The easing and the tick rate the game ships.
-const SHIPPED_EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 12, carry_ms: 250, step_ms: 200, snap_m: 3 };
+const SHIPPED_EASING: MorkRemoteEasing = MorkRemoteEasing { blend_per_s: 12, step_ms: 200, snap_m: 3 };
 const SHIPPED_TICK_HZ: u32 = 30;
 
 fn with_pair(easing: MorkRemoteEasing, tick_hz: u32, run: impl FnOnce(&mut Pair<'_, '_, '_, '_>, &MorkHabitus, u8)) {
@@ -1846,15 +1858,15 @@ fn a_jump_onto_a_block_rises_onto_it_and_rests_there() {
 fn a_body_eased_into_a_thick_wall_goes_on_down_with_its_actor() {
     with_pair(SHIPPED_EASING, SHIPPED_TICK_HZ, |pair, habitus, kind| {
         let ground = Ground(vec![below(0.0), [[4.0, 6.0], [0.0, 10.0]]]);
-        pair.hear(&ground, 1, falling(kind, 4.0 - habitus.radius - 0.01, 5.1, [5.0, -6.0, 0.0]));
+        pair.hear(&ground, 1, falling(kind, 4.0 - habitus.radius - 0.01, 9.1, [5.0, -6.0, 0.0]));
         let mut last = pair.drawn();
         for _ in SECOND {
             let drawn = pair.frame(&ground, 1.0 / 60.0);
             assert!(height(drawn) <= height(last) + SKIN + 1e-4, "rose to {}", height(drawn));
             last = drawn;
         }
-        // The carry of 250 ms and the pump's run of a twelfth of a second after it, at 6 m/s.
-        assert!((height(last) - 3.1).abs() < 0.05, "at {}", height(last));
+        // Half a second's fall from 6 m/s under the zombie's gravity, as the server's ticks take it: 6.2 m.
+        assert!((height(last) - 2.9).abs() < 0.05, "at {}", height(last));
     });
 }
 
@@ -1959,11 +1971,18 @@ fn a_walker_a_climber_and_a_flier_are_drawn_as_with_no_world() {
             let ground = floors(-1);
             let mut actor = falling(kind, EDGE_X - 0.1, NEAR_TOP + 0.1, [4.0, -6.0, 0.0]);
             actor.state.mode = mode;
-            actor.state.grounded = mode == MorkMovementMode::Walk;
+            if mode == MorkMovementMode::Walk {
+                // A walker on flat ground, clear of the edge, whose way the ground has no say in.
+                actor = standing(kind, 1.0, NEAR_TOP + 0.001);
+                actor.state.velocity = [2.0, 0.0, 0.0];
+            }
             pair.hear(&ground, 1, actor);
             for _ in 0..30 {
-                let drawn = pair.frame(&ground, 1.0 / 60.0);
-                assert_eq!(drawn, pair.as_free(), "{mode:?}");
+                advance_over(&mut pair.over, pair.rigs, pair.held, 1.0 / 60.0, &ground);
+                advance(&mut pair.free, pair.rigs, pair.none, 1.0 / 60.0);
+                let drawn = pair.held.position_of(entry(&pair.over, 1).handle).expect("drawn");
+                // The carry through the ground adds its parts up, which is the straight one to a rounding.
+                assert!(metres_between(&drawn, &pair.as_free()) < 1e-4, "{mode:?}: {drawn:?}");
             }
         });
     }
