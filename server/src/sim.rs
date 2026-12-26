@@ -1844,9 +1844,9 @@ impl Sim {
     }
 
     /// Keeps the character's place, takes its actor out, lets the character go as of this tick and empties the
-    /// seat and its queues, which leaves the seat free or held. Nothing waits for a generation thread, whose timing must not decide what happens: an
-    /// answer it still holds is marked dropped, so it is passed on unbuilt or unsent, and `reclaim` takes slot and
-    /// buffer back without learning from it.
+    /// seat and its queues, which leaves the seat free or held. Nothing waits for a generation thread, whose timing
+    /// must not decide what happens: an answer it still holds is marked dropped, so it is passed on unbuilt or
+    /// unsent, and `reclaim` takes slot and buffer back without learning from it.
     fn vacate_seat(&mut self, seat: usize, lane: &Lane, shared: &Shared, tick: u64) {
         let client = &mut self.clients[seat];
         if let Some(actor) = client.actor.take() {
