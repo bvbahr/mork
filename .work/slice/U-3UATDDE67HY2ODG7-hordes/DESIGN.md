@@ -222,8 +222,8 @@ In the world scenario, end to end:
 - **no legal ground,** the third phase above: nothing comes out, and nobody is lost
 - **two players from opposite sides** of one horde
 - **the live table full**, then a slot freed
-- **a kill in the second phase,** and a start: live and folded add up to the last save's count
-- **crossing the edge on foot,** on a clean link and through 100 ms with 2 % lost. It would disprove the figures above if one were first drawn nearer than 91 m, other than one whose first word was lost twice in a row, about 1 in 2,500 *est.*
+- **a kill in the second phase,** and a start: live and folded add up to the last save's count. For the kill stands a copy of the save the server wrote while hordes came out and folded: a new server starts from it as it would after one. It does not show a server broken off while it writes
+- **crossing the edge at walking pace,** on a clean link and through 100 ms with 2 % lost. The player flies, since the base land is too uneven to walk 320 m straight on, so the walk itself is not tested here. It would disprove the figures above if one were first drawn nearer than 91 m, other than one whose first word was lost twice in a row, about 1 in 2,500 *est.*
 - **joining beside live zombies.** They are drawn wherever they stand. What is judged is that none of them came out within the reach of the one who joined
 
 ## What is most likely wrong

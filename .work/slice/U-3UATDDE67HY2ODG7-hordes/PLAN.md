@@ -25,9 +25,9 @@ Not planned: coming out nearer, behind hills and walls. The owner chose only out
 One task a step, coded by the coder role and reviewed by the reviewer role.
 
 ## Verification
-- *Meeting one, and the rule about 96 m*: the owner plays step 1b on the demo server. The test on every placement stands behind it, and the scenario's two tests of what is first drawn: crossing the edge on foot, and joining.
+- *Meeting one, and the rule about 96 m*: the owner plays step 1b on the demo server. The test on every placement stands behind it, and the scenario's two tests of what is first drawn: crossing the edge at walking pace, and joining.
 - *As many as before*: steps 2 and 3, by the report, by the test that counts on every tick, and by the one at the full sum.
-- *Restart and kill*: the tests that save and start afresh, and one killed server in the scenario.
+- *Restart and kill*: the tests that save and start afresh, and in the scenario a server started from the save another wrote while it ran.
 - *Empty and stopped server*: the module test, and the demo world left overnight.
 - *Legal places*: the tests over houses, under overhangs, with no ground, and by changed ground.
 - *8 ms*: step 4.

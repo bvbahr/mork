@@ -13,7 +13,7 @@
 ## Verification
 What would disprove each, written before any run:
 - Criterion 1: a limit of D-CBCY4M2MH23FPM7A missed in any of step 2's runs, each as it is stated there: the graphics card's and the main thread's at p99, one system's 3 ms in every frame. A window in which one frame misses a gate of step 2 is no answer, however fast it was.
-- Criterion 2: a client that ends unsound, a picture of the night without a horde in it, or a server that names no folded horde or no live zombie in the far tier while the two play. The two counts are taken apart, since a folded horde has no live zombie.
+- Criterion 2: a client that ends unsound, a picture of the night without a horde in it, or a server that, while the two play, counts no live zombie in the far tier, or no more folded zombies than the four near hordes hold together. The server counts folded zombies, not hordes, and a horde may be part folded and part out; so only a count above those four hordes' 240 shows that hordes lie folded beyond them.
 - Criterion 3: a failed check in the log of the whole scenario.
 - Criterion 4: a verdict that does not say which build and set were played, that it was night, that two players were in it with their lights, and which hordes they met. What the scripted players saw is kept apart from it.
 - The slice does not close on step 3 unanswered: either arm's length holds, or the owner's ruling on it is in the Evidence.
