@@ -28,10 +28,14 @@ Out: hordes that walk (step 3); a count of looks that outlives a restart.
 - The pass runs on the simulation's thread and allocates nothing (D-PSG42SGCEEZ762OS).
 
 ## Next
-Written (40ab0bf3f), reviewed before its first build (no fault in what it does; six small findings in tests, bench and a comment), mended (163fcc0cd) and joined with task/horde-come-out (d44069a83). Now its turn at the compiling place, before the turn easing since it is the game's: tests, each seen to fail without its rule, checks, then the reference machine, the merge, and the owner's look.
+On main as soon as its gate's run is through. Then the reference machine's timing (0.1 ms and 0.2 ms), and the demo server afresh, so that the owner can leave a horde, wait a minute and come back to it.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Criteria 1 and 2, at 1eb86b9cd (the same code as d35832a76, which has main merged in): 13 tests in server/src/sim/herds/fold_tests.rs, each seen to fail with its rule taken out. The sum holds on every tick over out, in and out again; at every fold the horde it joins lies outside every player's reach for coming out.
+- On a live server of the set demo-hordes the headless client walked out, back past the start and waited 68 s: 48 came out, 48 folded into their own horde, none stayed live.
+- d35832a76: check 13 s, analysis 23 s, and the counted suite run on the measuring host 136 s of 158, other processes 3.0 %.
+- The bench on the busy build host, for its order of size only: looks without a fold 0.029 ms, the most folds a tick allows 0.059 and 0.063 ms, at the 99th percentile. The reference machine's run is queued behind another project's.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
