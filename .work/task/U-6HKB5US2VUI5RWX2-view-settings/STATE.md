@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-GDMOOBYYAQMSTGHX
 owner:
   - BR
@@ -11,8 +11,6 @@ success_criteria:
   - A window UI scenario's shots show the pane changing the view distance, coarse steps and fog, a longer pick's rejoin with the character where it stood, and a restart keeping the choice
   - 'Only offers the plan would grant can be picked, by one rule with the join''s, each other shown with its reason: module tests bind the server, the memory and the GPU'
   - The owner has tried it in play and approved the pane and its words
-awaiting: owner
-awaiting_since: 2026-12-26
 ---
 
 # task/view-settings
@@ -47,14 +45,14 @@ The owner (2026-12-17, laptop playtest at 192 m by 128 m) wants to feel out the 
 
 
 ## Next
-Hold: The owner tries the view pane (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question view-pane)
-
-The owner tries the pane (criterion 5: its words, its key and how a farther view feels). Then a timed suite run, owed since view-and-gates, the harvest and close.
+Closed with the owner's answers of 2026-12-26.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - The owner, 2026-12-22 (sheet view-and-gates): suite-time-gate = defer, so it merges and is owed a timed suite run.
 - Merged as 132ab31c: branch run 51196324439, main's CI 51200217972, both green. On this unmeasured host keeping a choice took 1.5 to 6.8 ms and a rejoin 119, 191 and 227 ms.
+- The owner, 2026-12-26 (sheet drive-calls/2026-12-26-open-questions on the shelf, view-pane = fine): the pane, its key, its words and the farther view are fine as they are. The last criterion holds.
+- The timed suite run owed since view-and-gates: the counted runs on the measuring host of 2026-12-26 (1da6a2673: 138 s of the 158 allowed) hold this pane's window UI scenario, as 132ab31c lies below them and the suite's step 'window ui' runs it.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -63,5 +61,6 @@ The owner tries the pane (criterion 5: its words, its key and how a farther view
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] learning: a scripted press in the window UI that changes nothing hangs until the run's guard ends it
+- [x] learning (in L-ZOUWXX64CTXKEWKL): a scripted press in the window UI that changes nothing hangs until the run's guard ends it
 - [x] backlog: `net::client::tests::probe_retry_does_not_apply_to_another_address` failed once and passed when run again (mended in 499d9e39: the refusal is counted before it is sent)
+- [x] perf: the pane draws only while open; keeping a choice took 1.5 to 6.8 ms and a rejoin 119 to 227 ms on the loaded build host, once per choice, so neither was measured further

@@ -39,7 +39,7 @@ Windows is a target (D-ZUBHZMHMKQ6HQSFA), but its client draws no terrain, sky, 
 
 
 ## Next
-Hold: A run on a real Windows PC with a GPU, criterion 3 (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question windows-pc)
+Hold: A run on a real Windows PC with a GPU, criterion 3. The owner, 2026-12-26: likely able to do it on Monday 28 or Tuesday 29 December, so the folder and the list of what to look at are ready by then
 
 On main as b9bc1c95. The steps for the PC were given in chat on 2026-12-22. Then close.
 

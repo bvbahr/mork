@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-3UATDDE67HY2ODG7
 owner:
   - BR
@@ -11,8 +11,6 @@ success_criteria:
   - The same seed and the same inputs give the same trips on the same ticks, also across a restart
   - With 64 hordes the pass stays within the 0.1 ms at the 99th percentile that it has while nobody is near, on the reference machine
   - The owner has met on a demo server a horde that stands, goes past them and is gone
-awaiting: owner
-awaiting_since: 2026-12-26
 ---
 
 # task/horde-travel
@@ -31,9 +29,7 @@ Out: goals at towns and farms (they come with the new map), anything that draws 
 - A live zombie walks 0.9 m/s with pauses, about 0.56 m/s over legs of 6 m, against the horde's 0.5. The margin is small, so the bounds on how far it may fall behind are written before the first run.
 
 ## Next
-Hold: The owner sees a horde come, pass and be gone (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question horde-comes-and-goes)
-
-On main as 8b04dbba3 and served on :7777 since 2026-12-26 09:35. Waits for the owner's word on a horde that comes, passes and is gone (the last criterion); then harvest and close.
+Closed with the owner's answers of 2026-12-26.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -41,6 +37,7 @@ On main as 8b04dbba3 and served on :7777 since 2026-12-26 09:35. Waits for the o
 - Live zombies on open ground, near and far tier, at the base game's numbers: at most 16.1 m behind on a 140 m trip (64 allowed), all within 7.2 m after the shortest rest (13.96 allowed). The same with a trip of 340 m before the test was shortened: 6.2 m after the rest.
 - Reference machine, a8a6f266a, 64 hordes on the way and 504 live zombies looked at: 0.053 ms at the 99th percentile of 0.1 (0.039 before they travelled); no case over its limit, no allocation (deploy U-GDEXE25B2UO4OCDZ-travel, herd_unfold::bench).
 - The gate of the merge, 2026-12-26, at a8a6f266a, main's code of 2a5f722e8 joined in: check 13 s, analysis 20 s, and the counted suite run 138 s of 158 on the measuring host.
+- The owner, 2026-12-26 (sheet drive-calls/2026-12-26-open-questions on the shelf, horde-comes-and-goes = feels-right): a horde that comes, passes and is gone feels right, and so does the one found on return. The last criterion holds.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -49,3 +46,4 @@ On main as 8b04dbba3 and served on :7777 since 2026-12-26 09:35. Waits for the o
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
+- [x] perf: the pass with 64 hordes on the way and 504 live zombies looked at takes 0.053 of 0.1 ms at the 99th percentile on the reference machine; no gap left

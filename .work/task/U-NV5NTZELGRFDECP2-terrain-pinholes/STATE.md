@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-BG2G5L2AFA3Y5FQD
 owner:
   - BR
@@ -10,8 +10,6 @@ success_criteria:
   - No new fringes, flicker, light leaks or lost openings against a conforming reference; the owner judges the look
   - The suite, dispatched CI and the existing light checks (enclosed-sky, glow-cave, glow-cave-day, glow-beam, glow-beam-coarse, darkened-terrain) pass, unrelaxed
   - A measured scenarios run on the reference machine against main shows terrain GPU p99 and the frame budgets held
-awaiting: owner
-awaiting_since: 2026-12-26
 ---
 
 # task/terrain-pinholes
@@ -31,9 +29,7 @@ measured baseline. Merging is a mesher choice no content can name, so no switch:
 is warranted, and none is, since a switch would keep the defect reachable.
 
 ## Next
-Hold: The owner says whether it may close with three clears left (shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question three-specks)
-
-Merged at 3185b51c, CI 49916947796 green; the owner judged the look clean (drive-calls/2026-12-17-demo-looks, gone-clean). Left: the first criterion, as three interior ridge clears are not merging's; it stays open until they are explained (the coarse-to-fine backlog item) or the owner revises it.
+Closed with the owner's answers of 2026-12-26.
 
 ## Evidence
 Everything below is on the project's dert shelf, `terrain-pinholes/` (tally.txt, the shots, the capture sets and
@@ -124,6 +120,7 @@ drawn steps sit close to their budget, so the 7 % more runs in software may cost
 **Not done:** the owner's look in play (fringes, flicker, lost openings against a conforming reference), which comes
 after the merge, on the demo.
 - owner, drive-calls/2026-12-17-demo-looks pinholes-look = gone-clean: on the demo at a28e0e9e the specks are gone and nothing new shows (no fringes, flicker, leaks or lost openings); the look criterion holds
+- The owner, 2026-12-26 (sheet drive-calls/2026-12-26-open-questions on the shelf, three-specks = close-and-repeat): the work closes with the three interior clears left, and the same views are repeated on the new ground (the backlog item under Harvest). That revises the first criterion.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -132,21 +129,21 @@ after the merge, on the demo.
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: the terrain mesher never merges faces; merging can make a T-junction wherever neighbouring segmentation
+- [x] decision (D-OOURY6SFPK5UVMSN): the terrain mesher never merges faces; merging can make a T-junction wherever neighbouring segmentation
   differs, and no-merge costs 5 % pages, 7 % runs and 0.2 to 0.6 ms of terrain GPU p99 on the reference machine,
   against 14 ms of budget. It is not a watertightness guarantee: across coarse levels it changes nothing.
-- [ ] learning: in the sampled views (cave, chunk borders, grazing, level-border rings, a settled east) removing merging
+- [x] learning (L-YFDPLITJFN2NWAC6): in the sampled views (cave, chunk borders, grazing, level-border rings, a settled east) removing merging
   removed the isolated pinholes (33 to 14 on the ridge, 3 to 0, 4 to 0), and a settled view is stable to a pixel; the
   ridge's residuals depend on the coarse levels and are not shown to be merging's. A clear-colour capture of the native
   target (magenta) is the cheap way to see them, a view must keep its eye in open air (the facing cull shows rock from
   inside as holes), and a merged-against-unmerged view needs the eye settled in place, or the terrain differs
-- [ ] backlog: ridge views keep a few isolated clears that depend on the coarse levels, (720,228) and (1129,181) in
+- [x] backlog (B-UWYWBNX6R6JEGO25): ridge views keep a few isolated clears that depend on the coarse levels, (720,228) and (1129,181) in
   the ridge set; probably coarse-to-fine border cracks, not looked at
-- [ ] backlog: the server tick figures hunt32, hunt128 and run (12 to 17 ms cpu p99 against 8 ms) break `world.tick` on
+- [x] dropped, as the whole load scenario has no failed check on main since (318951ee5, 2026-12-26): the server tick figures hunt32, hunt128 and run (12 to 17 ms cpu p99 against 8 ms) break `world.tick` on
   main, so every scenarios run fails on them; they need their own unit
-- [ ] backlog: the mesher's quad format still carries a width and height for fine quads, which are now always 1 by 1; a
+- [x] dropped, as nothing asks for it: the mesher's quad format still carries a width and height for fine quads, which are now always 1 by 1; a
   coarse quad needs them, so they stay until the coarse path is looked at again
-- [ ] perf: done: runs, pages and a scenarios run measured against main; not done: the reference machine's own native
+- [x] perf: done: runs, pages and a scenarios run measured against main; not done: the reference machine's own native
   captures, a repeat run of the scenarios for noise; gaps: terrain GPU p99 up to +14 % (frame-eyes), inside budget
 
 ## Log

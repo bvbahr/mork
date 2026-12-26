@@ -1,6 +1,5 @@
 ---
 created: 2026-12-14
-needs: owner
 ---
 
 # B-YINKYJDCGP5NEBNM Edits and shown meshes near the player wait behind streaming
@@ -20,3 +19,4 @@ Proposed by U-QHM4TBWF5HEOY3EL: an urgent band in the worker pool, an urgent mes
 - Owner, 2026-12-15, sheet 2026-12-15-owner-gates (join-build-feel = no): judge it at rtt-100 in play; pull only if play shows a problem. Left unpicked until the owner's play says so (needs: owner).
 - Ruling (2026-12-15, pending, sheet drive-calls/2026-12-15-horde-and-backlog.ask.json): stays pending until the owner tries building during loading on the impaired server; needs: owner kept.
 - 2026-12-26: asked again with a server to try it on (gpc21, port 7796, 100 ms there and back): shelf sheet drive-calls/2026-12-26-open-questions/open-questions.ask.json, question build-while-loading.
+- 2026-12-26, the owner (sheet drive-calls/2026-12-26-open-questions, build-while-loading = lags): it bothers, and "measure how big change it is". So the size of the change is worked out first and told to the owner, before anything is built. Building at will is a playtest tool (D-NVOJ2FN3W5UURZRF), so whether digging, doors or bashing beside a loading player wait the same way decides what it is worth.
