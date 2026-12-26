@@ -1219,6 +1219,45 @@ mod carried_picture {
         "v_block |= INTERIOR | FACET_SURFACE;",
     ];
 
+    /// `terrain.c`'s facet crack coordinates (`TERRAIN_VS_FACET` + `TERRAIN_VS_MAIN`, `#ifdef CRACKS`).
+    const FACET_CRACK_GLSL: [&str; 9] = [
+        "vec3 chunk_off = vec3(header.xyz & 3) * float(\" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) \");",
+        "if (is_cut) {",
+        "normal[face >> 1] = (face & 1u) == 1u ? 1.0 : -1.0;",
+        "uvec3 voxel = uvec3(clamp(floor((p0 + p1 + p2) / 3.0 - normal * 0.25), vec3(0.0), vec3(15.0)));",
+        "v_crack = crack_point(place, voxel) + chunk_off;",
+        "float nlen = length(n);",
+        "vec3 inward = nlen > 0.0 ? n / nlen * (1.0 / 512.0) : vec3(0.0);",
+        "v_crack = clamp(place - inward, vec3(1.0 / 1024.0), vec3(float(\" GLSL_VALUE(MORK_CHUNK_EDGE_VOXELS) \") - 1.0 / 1024.0)) + chunk_off;",
+        "v_block |= (grid & 31u) << 11 | (grid >> 5) << 18;",
+    ];
+
+    /// Mirror of `draw_facet`'s `#ifdef CRACKS` coordinate calculation for vertex `id` (`0..3`) in chunk `chunk`.
+    fn facet_crack(quad: Quad, chunk: [i32; 3], id: usize, grid: u32) -> ([f32; 3], u32) {
+        let v = [0, 1, 2].map(|k| facet_vertex(quad, k));
+        let (p0, p1, p2) = (v[0].place, v[1].place, v[2].place);
+        let place = v[id.min(2)].place;
+        let is_cut = quad.0[1] & (1 << 27) != 0;
+        let face = quad.face();
+        let chunk_off = chunk.map(|c| ((c & 3) * 16) as f32);
+        let v_crack = if is_cut {
+            let mut normal = [0.0f32; 3];
+            normal[face >> 1] = if face & 1 == 1 { 1.0 } else { -1.0 };
+            let voxel: [f32; 3] =
+                std::array::from_fn(|k| (((p0[k] + p1[k] + p2[k]) / 3.0 - normal[k] * 0.25).floor()).clamp(0.0, 15.0));
+            std::array::from_fn(|k| place[k] + (voxel[k] + 0.5 - place[k]) / 1024.0 + chunk_off[k])
+        } else {
+            let e1: [f32; 3] = std::array::from_fn(|k| p1[k] - p0[k]);
+            let e2: [f32; 3] = std::array::from_fn(|k| p2[k] - p0[k]);
+            let n = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            let nlen = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            let inward = if nlen > 0.0 { n.map(|c| c / nlen / 512.0) } else { [0.0; 3] };
+            std::array::from_fn(|k| (place[k] - inward[k]).clamp(1.0 / 1024.0, 16.0 - 1.0 / 1024.0) + chunk_off[k])
+        };
+        let v_block = v[id.min(2)].block | ((grid & 31) << 11) | ((grid >> 5) << 18);
+        (v_crack, v_block)
+    }
+
     /// What `draw_facet` in `terrain.c` hands on for one vertex `id` (`0..4`) of a `FACET` quad.
     pub(super) struct FacetVertex {
         /// Chunk-local position in voxels (exact multiples of 1/64).
@@ -2191,9 +2230,10 @@ mod carried_picture {
             .and_then(|(_, rest)| rest.split_once("static const char *const TERRAIN_FS_HEAD ="))
             .and_then(|(vertex, rest)| Some((vertex, rest.split_once("typedef struct TerrainPlacement")?.0)))
             .expect("terrain.c declares its vertex stage, then its fragment stage, then what places them");
-        let sources: [(&str, &str, &[&str]); 17] = [
+        let sources: [(&str, &str, &[&str]); 18] = [
             ("terrain.c", vertex, &VERTEX_GLSL),
             ("terrain.c", vertex, &FACET_VERTEX_GLSL),
+            ("terrain.c", vertex, &FACET_CRACK_GLSL),
             ("terrain.c", vertex, &LADDER_VERTEX_GLSL),
             ("terrain.c", fragment, &FLAT_BITS_GLSL),
             ("sky.h", SKY_H, &SKY_LIT_GLSL),
@@ -2412,6 +2452,55 @@ mod carried_picture {
                 assert!(drawn >= sim - 1e-4, "at {p:?}: {drawn} < {sim}");
             }
         }
+    }
+
+    /// Facet crack coordinates land inside the exact voxel on clipped cut faces (all 6 facings,
+    /// chunk borders, negative chunks) and inside the solid side of flat and sloped natural facets,
+    /// while `v_block`'s grid bits never collide with `FACET_SURFACE` or `INTERIOR`.
+    #[test]
+    fn facet_cracks_map_cut_faces_and_natural_facets_to_their_voxels_without_bit_collisions() {
+        for chunk in [[0, 0, 0], [-1, -2, -3]] {
+            let cuts_low = [
+                (0usize, [[0, 0, 0], [0, 0, 64], [0, 32, 0]]),
+                (2usize, [[0, 0, 0], [64, 0, 0], [0, 0, 32]]),
+                (4usize, [[0, 0, 0], [0, 64, 0], [32, 0, 0]]),
+            ];
+            for (face, verts) in cuts_low {
+                let q = Quad::facet([0, 0, 0], verts, 3, face, [0xf0; 3], true);
+                for id in 0..3 {
+                    let (vc, vb) = facet_crack(q, chunk, id, 128);
+                    let local = vc.map(|c| (c.floor() as u32) & 15);
+                    assert_eq!(local, [0, 0, 0], "low cut face {face} chunk {chunk:?} v{id}");
+                    let grid = (vb >> 11 & 31) | ((vb >> 18 & 7) << 5);
+                    assert_eq!(grid, 128, "max crack grid 128 unpacks intact");
+                    assert_eq!(vb & (INTERIOR | FACET_SURFACE), 0);
+                }
+            }
+            let cuts_high = [
+                (1usize, [[256, 192, 192], [256, 256, 192], [256, 192, 224]]),
+                (3usize, [[192, 256, 192], [192, 256, 256], [224, 256, 192]]),
+                (5usize, [[192, 192, 256], [224, 192, 256], [192, 256, 256]]),
+            ];
+            for (face, verts) in cuts_high {
+                let q = Quad::facet([3, 3, 3], verts, 3, face, [0xf0; 3], true);
+                for id in 0..3 {
+                    let (vc, vb) = facet_crack(q, chunk, id, 97);
+                    let local = vc.map(|c| (c.floor() as u32) & 15);
+                    assert_eq!(local, [15, 15, 15], "high cut face {face} chunk {chunk:?} v{id}");
+                    let grid = (vb >> 11 & 31) | ((vb >> 18 & 7) << 5);
+                    assert_eq!(grid, 97);
+                }
+            }
+        }
+        let flat_top = Quad::facet([0, 0, 0], [[0, 256, 0], [0, 256, 64], [64, 256, 0]], 1, 3, [0xf0; 3], false);
+        let (vc, vb) = facet_crack(flat_top, [-1, 0, 0], 1, 128);
+        assert_eq!((vc[1].floor() as u32) & 15, 3, "flat top at y=4 reads voxel y=3");
+        assert_eq!((vb >> 11 & 31) | ((vb >> 18 & 7) << 5), 128, "natural facet grid 128 intact");
+        assert_eq!(vb & (INTERIOR | FACET_SURFACE), INTERIOR | FACET_SURFACE, "natural flags intact");
+
+        let roof = Quad::facet([0, 1, 0], [[0, 0, 0], [64, 0, 0], [0, 0, 64]], 2, 2, [0x00; 3], false);
+        let (vc, _) = facet_crack(roof, [0, 0, 0], 0, 5);
+        assert_eq!((vc[1].floor() as u32) & 15, 4, "tunnel roof at y=4 reads voxel y=4");
     }
 }
 

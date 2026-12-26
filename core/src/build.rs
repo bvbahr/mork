@@ -249,6 +249,14 @@ pub struct Aim {
     pub side: Option<[i32; 3]>,
     /// The look the line was walked along, which a build aimed by it carries.
     pub look: Look,
+    /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel.
+    pub mark_low: [i8; 3],
+    /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel.
+    pub mark_high: [i8; 3],
+    /// Whether the aim outline should also draw through intervening ground so a slope does not hide it.
+    pub mark_over: bool,
 }
 
 impl Aim {
@@ -295,7 +303,7 @@ pub fn aim(
     loop {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         if table.solid(block(at)?) {
-            return Some(Aim { hit: at, before, side, look });
+            return Some(Aim { hit: at, before, side, look, mark_low: [0; 3], mark_high: [0; 3], mark_over: false });
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
         if next[axis] > reach {
@@ -522,7 +530,22 @@ pub fn aim_faceted(
         }
         true
     });
-    Some(Aim { hit: hit.voxel, before, side, look })
+    let (mark_low, mark_high, mark_over) = match expand_dig_faceted(hit.voxel, table, ground, &voxel) {
+        Ok(plan) => {
+            let (mut low, mut high) = ([0i8; 3], [0i8; 3]);
+            for edit in plan.iter() {
+                let d = [edit.at.x - hit.voxel.x, edit.at.y - hit.voxel.y, edit.at.z - hit.voxel.z];
+                for axis in 0..3 {
+                    let off = i8::try_from(d[axis]).expect("expanded dig stays within two voxels of hit");
+                    low[axis] = low[axis].min(off);
+                    high[axis] = high[axis].max(off);
+                }
+            }
+            (low, high, matches!(hit.kind, HitKind::Facet(_)) || plan.len > 1)
+        }
+        Err(_) => ([0; 3], [0; 3], matches!(hit.kind, HitKind::Facet(_))),
+    };
+    Some(Aim { hit: hit.voxel, before, side, look, mark_low, mark_high, mark_over })
 }
 
 impl EditPlan {
@@ -1021,7 +1044,15 @@ mod tests {
         let ahead = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 5], [0, 3, 6]])).expect("a block ahead");
         assert_eq!(
             ahead,
-            Aim { hit: voxel([0, 3, 5]), before: Some(voxel([0, 3, 4])), side: Some([0, 0, -1]), look: z }
+            Aim {
+                hit: voxel([0, 3, 5]),
+                before: Some(voxel([0, 3, 4])),
+                side: Some([0, 0, -1]),
+                look: z,
+                mark_low: [0; 3],
+                mark_high: [0; 3],
+                mark_over: false,
+            }
         );
         let down = aim(&eye, look([0.0, -2.0, 0.0]), 4.0, &table(), world(&[[0, -1, 0]])).expect("the ground");
         assert_eq!((down.hit, down.before), (voxel([0, -1, 0]), Some(voxel([0, 0, 0]))));
@@ -1085,7 +1116,18 @@ mod tests {
         let unheld = |at: VoxelPos| (at.z < 2).then_some(AIR);
         assert_eq!(aim(&eye, z, 4.0, &table(), unheld), None);
         let inside = aim(&eye, z, 4.0, &table(), world(&[[0, 3, 0]])).expect("the block it is in");
-        assert_eq!(inside, Aim { hit: voxel([0, 3, 0]), before: None, side: None, look: z });
+        assert_eq!(
+            inside,
+            Aim {
+                hit: voxel([0, 3, 0]),
+                before: None,
+                side: None,
+                look: z,
+                mark_low: [0; 3],
+                mark_high: [0; 3],
+                mark_over: false,
+            }
+        );
     }
 
     mod faceted {
@@ -1439,6 +1481,83 @@ mod tests {
                 }
             }
             assert!(hits > 15, "only {hits} faceted aims hit");
+        }
+
+        #[test]
+        fn aim_outline_follows_expand_dig_faceted_on_slopes_slivers_cuts_and_walls() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            let c0 = ChunkPos::new(0, 0, 0);
+            // Gentle slope where voxel [6, 3, 4] is filled and owns a top sliver at [6, 4, 4]:
+            // depth = (4.25 + 0.15*(x - 6) - y) * 256 (at x=6..7, y=4..5: bottom depth > 0, mid < 0).
+            let depth = |x: i32, y: i32, _z: i32| 256 * (4 - y) + 64 + 40 * (x - 6);
+            world.add_chunk(c0, stone(), depth);
+
+            let owner = VoxelPos::new(6, 3, 4);
+            let sliver = VoxelPos::new(6, 4, 4);
+            assert!(world.chunks[&c0].0.filled(local_of(owner)));
+            assert!(world.chunks[&c0].0.sliver(local_of(sliver)));
+            assert_eq!(ground::sliver_owner(&world, sliver), SliverOwner::Owned(owner));
+
+            let h = habitus();
+            // 1. Aiming at the sliver on the slope spans [owner, sliver] and draws over ground.
+            let actor = standing_at([4, 5, 4]);
+            let eye = eyes(&h, &actor.position).unwrap();
+            let on_sliver = MorkPosition::of_voxel_centre([6, 4, 4]).moved([0.0, -0.2, 0.0]).unwrap();
+            let aimed_sliver =
+                aim_faceted(&h, &tbl, &actor.position, look(eye.to(&on_sliver)), &world, |p| world.voxel(p))
+                    .expect("hits sliver");
+            assert_eq!(aimed_sliver.hit, sliver);
+            let plan = expand_dig_faceted(sliver, &tbl, &world, |p| world.voxel(p)).unwrap();
+            assert!(plan.len >= 2, "sliver dig takes owner too");
+            assert_eq!(aimed_sliver.mark_low, [0, -1, 0], "includes owner below sliver");
+            assert_eq!(aimed_sliver.mark_high, [0, 0, 0]);
+            assert!(aimed_sliver.mark_over, "slope outline draws over ground");
+
+            // 2. A house wall (Mark::Whole) standing in open air keeps the single-block depth-tested box.
+            let wall = VoxelPos::new(5, 5, 4);
+            world.set_voxel(wall, Voxel::new(brick(), PLAYER_WORK).unwrap());
+            let wall_aim = aim_faceted(
+                &h,
+                &tbl,
+                &actor.position,
+                look(eye.to(&MorkPosition::of_voxel_centre([5, 5, 4]))),
+                &world,
+                |p| world.voxel(p),
+            )
+            .expect("hits house wall");
+            assert_eq!(wall_aim.hit, wall);
+            assert_eq!(wall_aim.mark_low, [0, 0, 0]);
+            assert_eq!(wall_aim.mark_high, [0, 0, 0]);
+            assert!(!wall_aim.mark_over, "wall keeps plain depth-tested box");
+
+            // 3. Digging a pit into solid ground exposes a vertical cut face with no slivers -> plain 1-block box.
+            world.set_voxel(VoxelPos::new(4, 2, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            world.set_voxel(VoxelPos::new(5, 2, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            let pit_actor = ActorState {
+                position: MorkPosition { chunk: [0, 0, 0], offset: [2.25, 0.0, 2.25] }, // eyes at x=4.5, y=3.2? wait
+                ..ActorState::default()
+            };
+            // Place eyes directly inside [4, 2, 4] looking +x at [6, 2, 4]'s vertical cut face (y=2 is deep underground, no slivers).
+            let deep_eye_feet = MorkPosition::of_voxel_centre([4, 2, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
+            let _ = pit_actor;
+            let cut_aim = aim_faceted(&h, &tbl, &deep_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
+                .expect("hits vertical cut");
+            assert_eq!(cut_aim.hit, VoxelPos::new(6, 2, 4));
+            assert_eq!(cut_aim.mark_low, [0, 0, 0]);
+            assert_eq!(cut_aim.mark_high, [0, 0, 0]);
+            assert!(!cut_aim.mark_over, "deep cut without slivers keeps plain box");
+
+            // 4. Digging next to `owner` ([5, 3, 4]) exposes `owner`'s cut face while `owner` still owns `sliver`:
+            //    hitting `owner`'s cut face follows `expand_dig_faceted` and includes `sliver` above it.
+            world.set_voxel(VoxelPos::new(5, 3, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
+            let owner_eye_feet = MorkPosition::of_voxel_centre([5, 3, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
+            let owner_cut = aim_faceted(&h, &tbl, &owner_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
+                .expect("hits owner cut face");
+            assert_eq!(owner_cut.hit, owner);
+            assert_eq!(owner_cut.mark_low, [0, 0, 0]);
+            assert_eq!(owner_cut.mark_high, [0, 1, 0], "cut face owning a sliver includes that sliver");
+            assert!(owner_cut.mark_over, "expanded cut draws over ground so sliver isn't hidden");
         }
     }
 }

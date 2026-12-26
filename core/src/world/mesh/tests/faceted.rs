@@ -9,7 +9,7 @@ use super::carried_picture::{facet_vertex, vertex};
 use super::*;
 use crate::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
 use crate::world::block::{MORK_SHAPE_CUBE, MorkBlock, MorkBlockTable};
-use crate::world::coords::column_index;
+use crate::world::coords::{column_index, local_index};
 use crate::world::ground::chunk_ground_from;
 use crate::world::light::ColumnTops;
 use mork_test_support::thread_allocations;
@@ -518,4 +518,93 @@ fn real_map_tunnel_mouth_and_hill_are_watertight_and_lit() {
         (0, 0, 0, 0),
         "real tunnel+hill mesh: {chk:?}, dark_outdoor={dark_outdoor}"
     );
+}
+
+/// Ladders beside and under slanted natural ground emit their panels cleanly onto `PAGE_LADDERS`
+/// (last), join across chunk borders, suppress top faces buried inside unmarked natural slivers,
+/// emit open top faces, and allocate nothing on the meshing hot path.
+#[test]
+fn ladders_beside_slanted_ground_join_suppress_buried_tops_and_stay_last_zero_alloc() {
+    let table = palette();
+    let c0 = ChunkPos::new(0, 0, 0);
+    let c1 = ChunkPos::new(1, 0, 0);
+    // Natural ground rises steeply in +y as z increases, covering [15, 5, 6] completely across its
+    // bottom face y=5 while leaving [14, 5, 6] open air (and [15, 5, 6] is a sliver: bottom y=5
+    // has depth > 0, mid y=5.5 has depth <= 0!).
+    // depth(x, y, z) = (5 - y) * 256 + 100 + (x - 14) * 120 - 128
+    // At x=14..15, y=5: corners at y=5 are (-28, +92) -> mixed (not all > 0), mid at (14.5, 5.5) = -96 <= 0.
+    // At x=15..16, y=5: corners at y=5 are (+92, +212) -> ALL > 0! Mid at (15.5, 5.5) = +24 > 0 (filled).
+    // Make mid at (15.5, 5.5) <= 0 so [15, 5, 6] is specifically an UNMARKED SLIVER (sampled AIR, !opaque)
+    // whose bottom face at y=5 has ALL 4 corners depth > 0!
+    // depth = (5 - y) * 256 + 60 + (x - 15) * 40:
+    //   at x=15..16, y=5: corners are (+60, +100) -> all > 0; mid (15.5, 5.5) = -128 + 60 + 20 = -48 <= 0 (SLIVER!).
+    //   at x=14..15, y=5: corners are (+20, +60) -> all > 0 too.
+    // Instead vary in z so ladder at (15, 4, 5) has open sky above while ladder at (15, 4, 6) has
+    // a sliver ceiling covering y=5!
+    // Let's use a 1-chunk depth function: depth = (5 - y) * 256 + 40 + (z - 6) * 200:
+    //   at z=6..7, y=5: z=6 -> +40, z=7 -> +240 -> ALL 4 corners of y=5 are > 0!
+    //                   mid (y=5.5, z=6.5) -> -128 + 40 + 100 = +12 (slightly filled). Use (z - 6) * 80:
+    //                   z=6 -> +40, z=7 -> +120 -> ALL 4 corners > 0; mid (y=5.5, z=6.5) = -128 + 40 + 40 = -48 <= 0 (SLIVER!)
+    //   at z=3..4, y=5: z=3 -> -200, z=4 -> -120 -> ALL 4 corners < 0 (OPEN SKY!).
+    let depth = |_x: i32, y: i32, z: i32| ((5 - y) * Q + 40 + (z - 6) * 80) as i16;
+    let ladder_vox = Voxel::new(LADDER, RampMode::Off).unwrap();
+    let wall_vox = Voxel::new(WALL, RampMode::Off).unwrap();
+
+    // Two joined ladders at x=15 (chunk 0) and x=16 (chunk 1), both at y=4:
+    // - at z=3 (open above, against wall at z=4) -> emits panel + top face, joined across chunk border!
+    // - at z=6 (buried under unmarked natural sliver at [15, 5, 6]) -> emits panel, NO buried top face!
+    let overrides = |wx: i32, wy: i32, wz: i32| -> Option<Voxel> {
+        if (wx == 15 || wx == 16) && wy == 4 && (wz == 3 || wz == 6) {
+            return Some(ladder_vox);
+        }
+        if (wx == 15 || wx == 16) && wy == 4 && wz == 4 {
+            return Some(wall_vox);
+        }
+        None
+    };
+
+    let (b0, g0) = make_chunk(c0, &table, &depth, &|_, _, _| GRASS, &overrides);
+    let (b1, g1) = make_chunk(c1, &table, &depth, &|_, _, _| GRASS, &overrides);
+    assert!(g0.sliver([15, 5, 6]), "[15, 5, 6] must be an unmarked natural sliver");
+    assert_eq!(b0[local_index(15, 5, 6)].block(), AIR, "sliver above ladder is sampled as AIR (!opaque)");
+
+    let mut volume = LightVolume::new();
+    let tops = [NO_TOP; AREA];
+    volume.begin(c0, [&tops; NEIGHBOUR_COLUMNS]);
+    let mut slot0 = vec![0u8; SLOT_BYTES];
+    let mut slot1 = vec![0u8; SLOT_BYTES];
+    store(&b0, &mut slot0);
+    store(&b1, &mut slot1);
+    volume.lay(neighbour(0, 0, 0), blocks(&slot0), &table);
+    volume.lay(neighbour(1, 0, 0), blocks(&slot1), &table);
+    volume.flood(&table);
+
+    let mut mesher = Mesher::new();
+    let mut quads = Vec::with_capacity(MAX_QUADS);
+    let adj = [None, Some(&g1), None, None, None, None];
+    let allocs_before = thread_allocations();
+    mesher.mesh_faceted(&volume, &g0, adj, |_, _| GRASS, 0, &mut quads);
+    let allocs_after = thread_allocations();
+    assert_eq!(allocs_after, allocs_before, "mesh_faceted with ladders allocates nothing");
+
+    // All ladder quads appear strictly at the tail of `quads` (required by `session::paged`).
+    let first_ladder = quads.iter().position(|q| q.is_ladder()).expect("ladders emitted");
+    assert!(quads[first_ladder..].iter().all(|q| q.is_ladder()), "all ladder quads must be contiguous at the end");
+
+    let ladders: Vec<Quad> = quads[first_ladder..].to_vec();
+    let at_open: Vec<Quad> = ladders
+        .iter()
+        .copied()
+        .filter(|q| ((q.0[0] & 15) == 15) && ((q.0[0] >> 4 & 15) == 4) && ((q.0[0] >> 8 & 15) == 3))
+        .collect();
+    let at_sliver: Vec<Quad> = ladders
+        .iter()
+        .copied()
+        .filter(|q| ((q.0[0] & 15) == 15) && ((q.0[0] >> 4 & 15) == 4) && ((q.0[0] >> 8 & 15) == 6))
+        .collect();
+
+    assert_eq!(at_open.len(), 2, "open-top ladder emits panel + top face");
+    assert!(at_open.iter().any(|q| q.face() == 3), "open-top ladder has +y top face");
+    assert_eq!(at_sliver.len(), 1, "ladder under natural sliver suppresses buried top face");
+    assert_ne!(at_sliver[0].face(), 3, "only side panel emitted under natural sliver");
 }

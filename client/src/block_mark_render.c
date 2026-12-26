@@ -11,6 +11,7 @@ static const char *const MARK_VS =
     "#version 410\n"
     "uniform mat4 view_proj;\n"
     "uniform vec4 corner;\n"
+    "uniform vec4 extent;\n"
     "const vec2 CORNERS[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(0, 1));\n"
     /* Where on its side a point is, from 0 to 1 each way. */
     "out vec2 v_at;\n"
@@ -28,7 +29,7 @@ static const char *const MARK_VS =
     "  place[(axis + 2) % 3] = across.y;\n"
     "  v_side = vec3(0.0);\n"
     "  v_side[axis] = high ? 1.0 : -1.0;\n"
-    "  gl_Position = view_proj * vec4(corner.xyz + place * corner.w, 1.0);\n"
+    "  gl_Position = view_proj * vec4(corner.xyz + place * extent.xyz, 1.0);\n"
     "}\n";
 
 /* The outline is as many pixels wide however near the block is and however slanted the side, which a
@@ -62,6 +63,7 @@ bool block_mark_init(BlockMarkRenderer *renderer)
             .glsl_uniforms = {
                 [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "corner" },
+                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "extent" },
             },
         },
         .uniform_blocks[1] = {
@@ -81,7 +83,7 @@ bool block_mark_init(BlockMarkRenderer *renderer)
         fprintf(stderr, "block mark: the GPU refused its shader\n");
         return false;
     }
-    renderer->pipeline = sg_make_pipeline(&(sg_pipeline_desc){
+    sg_pipeline_desc desc = {
         .shader = shader,
         .colors[0] = {
             .pixel_format = WORLD_COLOUR_FORMAT,
@@ -98,9 +100,17 @@ bool block_mark_init(BlockMarkRenderer *renderer)
         .cull_mode = SG_CULLMODE_BACK,
         .face_winding = SG_FACEWINDING_CCW,
         .label = "block mark pipeline",
-    });
+    };
+    renderer->pipeline = sg_make_pipeline(&desc);
     if (sg_query_pipeline_state(renderer->pipeline) != SG_RESOURCESTATE_VALID) {
         fprintf(stderr, "block mark: the GPU refused its pipeline\n");
+        return false;
+    }
+    desc.depth.compare = SG_COMPAREFUNC_GREATER_EQUAL;
+    desc.label = "block mark hidden pipeline";
+    renderer->hidden_pipeline = sg_make_pipeline(&desc);
+    if (sg_query_pipeline_state(renderer->hidden_pipeline) != SG_RESOURCESTATE_VALID) {
+        fprintf(stderr, "block mark: the GPU refused its hidden pipeline\n");
         return false;
     }
     return true;
@@ -112,4 +122,13 @@ void block_mark_draw(const BlockMarkRenderer *renderer, const BlockMark *mark)
     sg_apply_uniforms(0, &SG_RANGE(mark->placement));
     sg_apply_uniforms(1, &SG_RANGE(mark->shade));
     sg_draw(0, CUBE_VERTICES, 1);
+    if (mark->over_ground) {
+        BlockMarkShade hidden = mark->shade;
+        hidden.tint[3] = 0.0f;
+        hidden.outline[3] *= 0.65f;
+        sg_apply_pipeline(renderer->hidden_pipeline);
+        sg_apply_uniforms(0, &SG_RANGE(mark->placement));
+        sg_apply_uniforms(1, &SG_RANGE(hidden));
+        sg_draw(0, CUBE_VERTICES, 1);
+    }
 }

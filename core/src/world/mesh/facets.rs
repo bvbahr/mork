@@ -12,7 +12,7 @@
 use std::cmp::Ordering;
 
 use super::super::block::{AIR, MorkBlockId};
-use super::super::coords::{ChunkPos, EDGE, VoxelPos};
+use super::super::coords::{ChunkPos, EDGE, VOLUME, VoxelPos, local_xyz};
 use super::super::ground::{AdjacentGround, sliver_block, sliver_owner};
 use super::super::light::{CENTRE, Gather, LightVolume, Store, volume_index};
 use super::{AXES, Cell, Grid, MAX_QUADS, Mesher, Quad, STEP, brighter, corners, face_light, shows};
@@ -877,6 +877,50 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
         }
     }
 
+    /// Whether `v`'s `+y` top face is completely covered or coplanar with solid unmarked natural
+    /// ground in the voxel above `v` (even if `above` is a sliver whose sampled block is air).
+    fn above_covered_by_natural(&self, v: [usize; 3]) -> bool {
+        let above = [v[0] as i32, v[1] as i32 + 1, v[2] as i32];
+        if !matches!(mark_at(self.ground, &self.adj, above), (true, None)) {
+            return false;
+        }
+        let cell_d = self.ground.cell_depths(cell_index(v[0] / 4, v[1] / 4, v[2] / 4));
+        let quad_pts = face_quad_pts(v, 3);
+        let depths = quad_pts.map(|p| corner_depth(&cell_d, p));
+        depths.iter().all(|&d| d > 0)
+            || (depths.iter().all(|&d| d >= 0) && beside_solid_at_zero(self.ground, &self.adj, v, 3, &quad_pts))
+    }
+
+    /// Emits all ladder quads for this chunk on faceted ground, obeying `MAX_QUADS` and suppressing
+    /// top faces that would lie buried inside or coplanar with unmarked natural ground above.
+    fn emit_ladders(&mut self, out: &mut impl Gather<Quad>) {
+        for i in 0..VOLUME {
+            let (x, y, z) = local_xyz(i);
+            let voxel = volume_index(CENTRE + x, CENTRE + y, CENTRE + z);
+            let Some(facing) = self.volume.ladder(voxel) else {
+                continue;
+            };
+            let block = self.volume.id(voxel);
+            let (axis, toward_wall) = facing.direction();
+            let (_, ua, va) = AXES[axis];
+            let face = 2 * axis + usize::from(!toward_wall);
+            let lit = corners(self.volume, voxel, (STEP[ua], STEP[va]));
+            let across = STEP[super::rungs_axis(facing)];
+            let joined =
+                [-across, across].map(|step| self.volume.ladder(voxel.wrapping_add_signed(step)) == Some(facing));
+            self.push(out, Quad::new(Grid::FINE, [x, y, z], face, block, lit).of_ladder(facing, joined));
+            let above = voxel.wrapping_add_signed(STEP[1]);
+            if self.volume.ladder(above) != Some(facing)
+                && !self.volume.opaque(above)
+                && !self.above_covered_by_natural([x, y, z])
+            {
+                let (axis, ua, va) = AXES[1];
+                let lit = corners(self.volume, above, (STEP[ua], STEP[va]));
+                self.push(out, Quad::new(Grid::FINE, [x, y, z], 2 * axis + 1, block, lit).of_ladder(facing, joined));
+            }
+        }
+    }
+
     /// Emits natural-ground cut faces at coarse levels so dug holes stay watertight from afar.
     fn emit_coarse_cuts(&mut self, out: &mut impl Gather<Quad>) {
         for cy in 0..CHUNK_CELLS {
@@ -1521,7 +1565,7 @@ pub(super) fn mesh<S: Store>(
     if level == 0 {
         ctx.emit_fine_faces(out);
         // Ladders come LAST so `session::paged` separates them onto `PAGE_LADDERS`.
-        Mesher::ladders(volume, out);
+        ctx.emit_ladders(out);
     } else {
         ctx.emit_coarse_cuts(out);
         let mut emitted = ctx.emitted;

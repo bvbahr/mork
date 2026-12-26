@@ -1509,6 +1509,11 @@ impl Replica {
         self.api.worldgen().is_faceted()
     }
 
+    /// What each block in the session's world is.
+    pub fn table(&self) -> &crate::world::block::MorkBlockTable {
+        self.api.table()
+    }
+
     /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
     /// non-faceted worlds.
     pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {

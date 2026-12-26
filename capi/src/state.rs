@@ -646,12 +646,23 @@ pub struct MorkAim {
     /// The look the aim was walked along, which the direction asked for is rounded to: a build
     /// carries it, for the server to walk the same.
     pub look: [i16; 3],
+    /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel.
+    pub mark_low: [i8; 3],
+    /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
+    /// `[0; 3]` for a single voxel.
+    pub mark_high: [i8; 3],
+    /// 1 when the aim outline also draws through intervening ground so a slope does not hide it,
+    /// 0 for a plain depth-tested single-block box.
+    pub mark_over: u8,
 }
 
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before, side, look }) = aim else { return Self::default() };
+        let Some(Aim { hit, before, side, look, mark_low, mark_high, mark_over }) = aim else {
+            return Self::default();
+        };
         Self {
             hits: 1,
             hit: voxel(hit),
@@ -659,6 +670,9 @@ impl From<Option<Aim>> for MorkAim {
             before: before.map_or([0; 3], voxel),
             side: side.unwrap_or_default(),
             look: look.parts(),
+            mark_low,
+            mark_high,
+            mark_over: u8::from(mark_over),
         }
     }
 }
@@ -2723,12 +2737,25 @@ mod tests {
     #[test]
     fn an_aim_reaches_c_with_the_side_it_meets_whether_or_not_a_block_fits_there() {
         let look = Look::new([0, -1, 0]).expect("a look down");
-        let ground = Aim { hit: VoxelPos::new(-17, 3, 40), before: None, side: Some([0, 1, 0]), look };
+        let ground = Aim {
+            hit: VoxelPos::new(-17, 3, 40),
+            before: None,
+            side: Some([0, 1, 0]),
+            look,
+            mark_low: [0; 3],
+            mark_high: [0; 3],
+            mark_over: false,
+        };
         let under = MorkAim { hits: 1, hit: [-17, 3, 40], side: [0, 1, 0], look: look.parts(), ..MorkAim::default() };
         assert_eq!(MorkAim::from(Some(ground)), under);
         let room = Aim { before: Some(VoxelPos::new(-17, 4, 40)), ..ground };
         assert_eq!(MorkAim::from(Some(room)), MorkAim { places: 1, before: [-17, 4, 40], ..under });
         assert_eq!(MorkAim::from(Some(Aim { side: None, ..ground })), MorkAim { side: [0; 3], ..under });
+        let slope = Aim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: true, ..ground };
+        assert_eq!(
+            MorkAim::from(Some(slope)),
+            MorkAim { mark_low: [0, -1, 0], mark_high: [1, 0, 0], mark_over: 1, ..under }
+        );
         assert_eq!(MorkAim::from(None), MorkAim::default());
     }
 
