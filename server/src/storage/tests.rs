@@ -1341,10 +1341,12 @@ fn plant_removals_round_trip_preserve_pools_zero_alloc_and_refuse_malformed_or_o
         resign(&mut bad);
         refuse(&bad, room, "DigReserve without an edited chunk");
     }
-    // Out-of-world column position.
+    // Out-of-world column position on a FellingPool entry (so the DigReserve edited-column guard
+    // does not answer ahead of `PlantRemovalStore::restore`'s `InvalidPosition`).
     {
         let mut bad = baseline.clone();
-        bad[section_start..section_start + 4].copy_from_slice(&(1_i32 << 27).to_le_bytes());
+        let entry1 = section_start + SavedPlantRemoval::ENCODED_BYTES;
+        bad[entry1..entry1 + 4].copy_from_slice(&(1_i32 << 27).to_le_bytes());
         resign(&mut bad);
         refuse(&bad, room, "InvalidPosition");
     }
