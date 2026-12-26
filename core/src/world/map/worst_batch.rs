@@ -577,7 +577,7 @@ const WALL_CASES: [RealCase; 14] = [
     rc(MapId::WallT36_150O256, 5, [104, 98]),
 ];
 
-const LONE_CASES: [RealCase; 2] = [rc(MapId::LoneP950Flat, 23, [98, 105]), rc(MapId::LoneP950Flat, 5, [103, 102])];
+const LONE_CASES: [RealCase; 2] = [rc(MapId::LoneP950Flat, 23, [98, 105]), rc(MapId::LoneP950Flat, 7, [97, 104])];
 
 /// Summary of one real square included in a phase, printed in the report.
 ///

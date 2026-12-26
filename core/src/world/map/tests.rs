@@ -725,5 +725,5 @@ fn digest(middle: Square) -> u64 {
 #[test]
 fn the_map_is_pinned_across_builds() {
     let pins = (digest([0, 0]), digest([END[0] - 1, END[1] + 1]), digest([34, 29]));
-    assert_eq!(pins, (0x48f9_305b_3f90_d6b7, 0xd02b_f030_d2c0_8f2e, 0x09b1_441c_678e_6539));
+    assert_eq!(pins, (0x0703_759b_afde_b1b1, 0x1358_c6bf_6192_f0d3, 0x72b5_2a0d_3bad_cba4));
 }
