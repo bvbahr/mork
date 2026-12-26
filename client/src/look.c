@@ -146,6 +146,8 @@ static struct {
     int unseen_kind;
     int *tops;
     int *tops_before;
+    /* What a column casts its shadow from: its top, or where that hangs out over the ground, what lies under it. */
+    int *casting;
     uint8_t *whats;
     float *hidden;
     Column *columns;
@@ -1623,11 +1625,12 @@ bool look_init(int width, int height, uint32_t pages)
     constexpr size_t COLUMNS = (size_t)SIDE * SIDE;
     look.tops = malloc(COLUMNS * sizeof *look.tops);
     look.tops_before = malloc(COLUMNS * sizeof *look.tops);
+    look.casting = calloc(COLUMNS, sizeof *look.tops);
     look.whats = calloc(COLUMNS, 1);
     look.hidden = calloc(COLUMNS, sizeof *look.hidden);
     look.columns = calloc(COLUMNS, sizeof *look.columns);
-    if (look.tops == nullptr || look.tops_before == nullptr || look.whats == nullptr || look.hidden == nullptr
-        || look.columns == nullptr) {
+    if (look.tops == nullptr || look.tops_before == nullptr || look.casting == nullptr || look.whats == nullptr
+        || look.hidden == nullptr || look.columns == nullptr) {
         return false;
     }
     for (size_t i = 0; i < COLUMNS; i++) {
@@ -1700,6 +1703,7 @@ void look_shutdown(void)
     free(look.tops);
     free(look.heights);
     free(look.tops_before);
+    free(look.casting);
     free(look.whats);
     free(look.hidden);
     free(look.casts);
@@ -1788,6 +1792,50 @@ static void take_tops(const MorkTerrain *terrain, int eye_x, int eye_z)
                 }
             }
         }
+    }
+}
+
+/* What each column casts from, by its faces: a block or a few that hang over air, as a roof does past its wall, would
+   else shade that wall down to its foot, as if they stood on the ground. The walls and gables under a roof still cast. */
+static void take_casting(const MorkTerrain *terrain, int eye_x, int eye_z)
+{
+    enum { THIN = 4 };
+    static int under[LOOK_SIDE * LOOK_SIDE];
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        under[i] = look.casting[i] = NOTHING;
+    }
+    /* First the lowest face of what each column's top belongs to, and then the highest top beneath that. */
+    for (int pass = 0; pass < 2; pass++) {
+        for (uint32_t s = 0; s < terrain->sector_count; s++) {
+            uint32_t page = terrain->sectors[s].first;
+            for (uint32_t n = 0; n < terrain->sectors[s].pages; n++, page = terrain->next_live[page]) {
+                const int32_t *header = &terrain->page_headers[(size_t)page * 4];
+                int bx = header[0] * MORK_CHUNK_EDGE_VOXELS, by = header[1] * MORK_CHUNK_EDGE_VOXELS,
+                    bz = header[2] * MORK_CHUNK_EDGE_VOXELS;
+                if (abs(bx - eye_x) > REACH || abs(bz - eye_z) > REACH) {
+                    continue;
+                }
+                uint32_t count = (uint32_t)header[3] & ((1u << MORK_PAGE_COUNT_BITS) - 1);
+                const uint32_t *quads = &terrain->pages[(size_t)page * MORK_PAGE_QUADS * MORK_QUAD_WORDS];
+                for (uint32_t q = 0; q < count; q++, quads += MORK_QUAD_WORDS) {
+                    uint32_t face = quads[0] >> 15 & 7;
+                    if (face != (pass == 0 ? 2 : 3) || quads[0] >> 26 & 1 || look_quad_level(quads) != 0) {
+                        continue;
+                    }
+                    int c = at_column(bx + (int)(quads[0] & 31), bz + (int)(quads[0] >> 10 & 31)), y = by + (int)(quads[0] >> 5 & 31);
+                    if (pass == 0) {
+                        /* A slanted block's top is told by its foot, which is where its lowest face lies too. */
+                        bool thin = !(look.whats[c] & NATURAL_BIT) && y <= look.tops[c] && y >= look.tops[c] - THIN;
+                        under[c] = thin && y > under[c] ? y : under[c];
+                    } else if (under[c] != NOTHING && y < under[c] && y > look.casting[c]) {
+                        look.casting[c] = y;
+                    }
+                }
+            }
+        }
+    }
+    for (int i = 0; i < SIDE * SIDE; i++) {
+        look.casting[i] = look.casting[i] == NOTHING ? look.tops[i] : look.casting[i];
     }
 }
 
@@ -1917,7 +1965,7 @@ static void sweep_shadows(void)
     /* The trees cast as cones of columns, which carry the ground's own height where there are none. */
     static float casts[LOOK_SIDE * LOOK_SIDE];
     for (int i = 0; i < SIDE * SIDE; i++) {
-        casts[i] = look_field_on() ? look.heights[i] : (float)look.tops[i];
+        casts[i] = look_field_on() ? look.heights[i] : (float)look.casting[i];
     }
     for (int i = 0; look.parts[LOOK_TREES] && i < look.placed_count; i++) {
         const Figure *tree = &look.placed[i];
@@ -2052,6 +2100,7 @@ static void map_ground(const MorkTerrain *terrain, const int32_t *chunk)
     memcpy(look.eye_chunk, chunk, sizeof look.eye_chunk);
     int eye_x = chunk[0] * MORK_CHUNK_EDGE_VOXELS + 8, eye_z = chunk[2] * MORK_CHUNK_EDGE_VOXELS + 8;
     take_tops(terrain, eye_x, eye_z);
+    take_casting(terrain, eye_x, eye_z);
     /* The chunks whose tops changed, and those beside them, are eased anew. */
     enum { CHUNKS = LOOK_SIDE / 16 };
     static bool changed[CHUNKS][CHUNKS];
