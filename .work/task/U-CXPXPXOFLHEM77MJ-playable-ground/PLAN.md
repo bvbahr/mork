@@ -8,11 +8,20 @@ The build of the first version is done and stands in the branch's history. This 
 3. **The voxel's word is unchanged** (D-WAOXUGTAMGD2HA2M): a mark is whole or nothing, read from the ramp's mode. So neither the wire nor the save knows of facets.
 4. **An edit is one voxel on the wire.** Both sides work out its slivers alike, at most 7 voxels in 4 chunks. The answer names the version of the first chunk only, which can leave a sliver standing for a second or two when a message is lost.
 5. **Sight, sound, sky and light read whole voxels.** Right enough for the first version; how far that may stay is a question for main.
-6. **Material follows steepness**, by the 2 m cell, with the walking limit as the border, so that one sees where one can walk. Waits for the owner's word.
+6. **A block is drawn as what it is, and steepness never decides what it is** (D-A5UPBR5U7245ETQY). Its layer does, and the country says what the layers are made of. This replaces rock by the steepness of the 2 m cell (987c72732).
+
+## Rock as a country's own ground
+The owner's yes of 2026-12-26. It starts when task/ground-fixes is in task/new-ground, since both change the same lines of `core/src/world/ground.rs`.
+- **Content:** a country may name its own `surface` and `subsoil`; without them it has those of `worldgen.roles`. Crags and mountains name rock for both. No code names a country or a material.
+- **Which country:** the nearest one (`Map::nearest_country`), judged for the column of half a metre and not for the 2 m cell, or the border would run in the steps of 2 m that rock by steepness had. One function answers for near and coarse chunks and for a sliver whose owner isn't loaded.
+- **Cost:** the slow fields are asked once a node today. Where the corners of a chunk lie clearly in one country the whole chunk has one answer; only chunks at a border ask for each column. The generator's bench says before and after.
+- **What comes with it, to be looked at and not guessed:** digging there is digging rock, with rock's toughness and yield; pines root in bare rock; farms and villages in crags and mountains stand on it; the start is farmland, so a new player meets none of it at once.
+- **Pictures first,** for the owner, on task/woods-and-rocks so that the trees are in them: crags and mountains from near and afar, a border with grass, a wood and a farm on rock. It goes in when they have seen them.
+- It changes the world, so `WORLDGEN_VERSION` goes up with it.
 
 ## Steps
 1. The owner plays it. What they say comes first in the next step.
-2. One round of fixes, from their word and from the list "Before main".
+2. One round of fixes, from their word and from the list "Before main". Rock as a country's own ground comes right after it.
 3. Trees and rocks (`task/woods-and-rocks`) go on top, on a branch of their own.
 4. The horde's lead lets hordes come out on facets: `PointReader::ground_height`, and `open_land_solid` with it.
 5. The reference machine measures a tick with 256 hunters on facets (8 ms) and the frame (terrain 7 ms, all 14 ms; D-CBCY4M2MH23FPM7A).
