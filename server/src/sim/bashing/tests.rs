@@ -1261,7 +1261,8 @@ fn ground_the_server_does_not_hold_is_no_floor_and_no_ceiling() {
     assert!(!met(far, 2.5) && !met(far, -2.5));
 }
 
-/// Ground 1 m high everywhere but over a trench 1 m wide, in the voxels 0 and 1 across x and -2 to 2 across z.
+/// Ground 1 m high everywhere but over a trench 1 m wide, in the voxels 0 and 1 across x and -2 to 2 across z. It is
+/// of wood, so that hits at it would show.
 fn trench(arena: &mut Arena, deep: i32) -> Vec<VoxelPos> {
     let (cx, cz) = arena.centre;
     let ground: Vec<VoxelPos> = (-8..=8)
@@ -1271,7 +1272,7 @@ fn trench(arena: &mut Arena, deep: i32) -> Vec<VoxelPos> {
         .map(|[x, y, z]| VoxelPos::new(cx + x, arena.floor_y + y, cz + z))
         .collect();
     for &at in &ground {
-        let _ = arena.sim.edit(at, block("brick"), &arena.shared).expect("room");
+        let _ = arena.sim.edit(at, block("wood"), &arena.shared).expect("room");
     }
     ground
 }
