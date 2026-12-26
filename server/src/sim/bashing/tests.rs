@@ -2217,3 +2217,68 @@ fn faceted_hunter_at_wall_and_doorway_on_a_slope() {
     check_faceted_sliver_toughness(&mut arena, z_kind, dirt, brick, stone);
     check_faceted_way_down(&mut arena, z_kind, dirt);
 }
+
+#[test]
+fn faceted_bash_dig_uses_shared_expansion_and_refuses_missing_neighbour_chunk() {
+    use mork_core::movement::facets::{Ground as FacetGround, Mark};
+    use mork_core::world::coords::local_xyz;
+    use mork_core::world::ground::{SliverOwner, sliver_owner};
+
+    let options = new_ground_options(8);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    let (sx, sz) = (options.content.players.spawn_x, options.content.players.spawn_z);
+    let squares = arena.shared.squares.as_ref().expect("faceted world has MapSquares");
+    let (owner, sliver) = find_cross_border_sliver(squares, sx, sz);
+    arena.centre = (owner.x, owner.z);
+    arena.floor_y = owner.y;
+    let _player = arena.add_player(0, 0.0, 0.0);
+    arena.settle();
+
+    // Part A: Find an unmarked filled voxel on the +X outer face of residency whose +X neighbour
+    // chunk is in-world and unloaded. Breaking it must refuse the entire dig rather than skipping
+    // the missing neighbour chunk.
+    let base = owner.chunk();
+    let max_cx = (base.x..base.x + 32)
+        .take_while(|&cx| arena.sim.residency.chunk_ground(ChunkPos::new(cx, base.y, base.z)).is_some())
+        .last()
+        .expect("resident chunk row");
+    let edge_chunk = ChunkPos::new(max_cx, base.y, base.z);
+    let missing_neighbour = ChunkPos::new(max_cx + 1, base.y, base.z);
+    assert!(missing_neighbour.in_world(), "neighbour chunk beyond residency edge is in world");
+    assert!(arena.sim.residency.chunk_ground(missing_neighbour).is_none(), "neighbour chunk is not resident");
+
+    let edge_voxel = (0..16i32)
+        .flat_map(|ly| (0..16i32).map(move |lz| (ly, lz)))
+        .find_map(|(ly, lz)| {
+            let g = FacetGround::chunk(&arena.sim.residency, edge_chunk)?;
+            let (uy, uz) = (usize::try_from(ly).expect("0..16"), usize::try_from(lz).expect("0..16"));
+            (g.mark([15, uy, uz]).is_none() && g.filled([15, uy, uz])).then(|| {
+                let low = edge_chunk.voxel(0);
+                VoxelPos::new(low.x + 15, low.y + ly, low.z + lz)
+            })
+        })
+        .expect("outer edge chunk has an unmarked filled natural voxel on its +X face");
+
+    let before_voxel = arena.sim.residency.voxel(edge_voxel).expect("edge voxel resident");
+    let before_refused = arena.stats().bash_breaks_refused;
+    arena.sim.bashing.as_mut().expect("new-ground zombies bash").due.push(edge_voxel);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.edited_chunks(), 0, "missing neighbour chunk must refuse entire bash dig");
+    assert_eq!(arena.sim.residency.voxel(edge_voxel), Some(before_voxel), "edge voxel must stay untouched");
+    assert_eq!(arena.stats().bash_breaks_refused, before_refused + 1, "refused bash dig must be counted");
+
+    // Part B: Breaking an unmarked natural sliver directly through `break_due` expands by C1's
+    // rule, clearing both the sliver and its solid owner atomically.
+    assert_eq!(sliver_owner(&arena.sim.residency, sliver), SliverOwner::Owned(owner));
+    assert_ne!(arena.sim.store.voxel(owner).block(), AIR);
+    arena.sim.bashing.as_mut().expect("bashing").due.push(sliver);
+    arena.sim.break_due(&arena.shared);
+    assert_eq!(arena.sim.store.voxel(owner).block(), AIR, "breaking a sliver must clear its solid owner");
+    let (slx, sly, slz) = local_xyz(sliver.index());
+    assert_eq!(
+        FacetGround::chunk(&arena.sim.residency, sliver.chunk()).expect("resident").mark([slx, sly, slz]),
+        Some(Mark::Nothing),
+        "sliver itself must be marked Nothing"
+    );
+}

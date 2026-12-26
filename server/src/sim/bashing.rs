@@ -17,7 +17,7 @@
 use std::num::NonZeroU64;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{EditPlan, MAX_EDIT_VOXELS, VoxelEdit};
+use mork_core::build::expand_dig_faceted;
 use mork_core::content::{HuntTable, ServerBashContent, ServerConfig, Toughness, ToughnessTable};
 use mork_core::movement::facets::{self, VOXEL};
 use mork_core::movement::{duration_ticks, overlaps_solid};
@@ -25,7 +25,7 @@ use mork_core::protocol::Deed;
 use mork_core::world::VoxelPos;
 use mork_core::world::block::{AIR, MorkBlockId};
 use mork_core::world::coords::local_xyz;
-use mork_core::world::ground::{SLIVER_SIDES, SliverOwner, sliver_block, sliver_owner};
+use mork_core::world::ground::{SliverOwner, sliver_block, sliver_owner};
 use mork_core::world::voxel::{PLAYER_WORK, Voxel};
 
 use crate::actors::{ActorHandle, Done};
@@ -226,38 +226,16 @@ impl Sim {
     }
 
     /// Makes air of the blocks this tick's hits broke, once every mob has stepped.
-    /// On faceted ground, each broken voxel clears its owned unmarked natural slivers atomically
-    /// in the same tick (`apply_edit_plan`).
+    /// On faceted ground, each broken voxel expands by [`expand_dig_faceted`] and refuses the
+    /// whole dig whenever a needed chunk is missing.
     pub(super) fn break_due(&mut self, shared: &Shared) {
         let due = self.bashing.as_ref().map_or(0, |bashing| bashing.due.len());
         let faceted = self.store.worldgen().is_faceted();
-        let cleared = Voxel::new(AIR, PLAYER_WORK).expect("air with off mode fits");
         for next in 0..due {
             let Some(at) = self.bashing.as_ref().map(|bashing| bashing.due[next]) else { return };
             let ok = if faceted {
-                let mut plan = EditPlan::default();
-                plan.edits[0] = Some(VoxelEdit { at, voxel: cleared });
-                let mut len = 1usize;
-                for [dx, dy, dz] in SLIVER_SIDES {
-                    if len >= MAX_EDIT_VOXELS {
-                        break;
-                    }
-                    let n = VoxelPos::new(at.x.wrapping_add(dx), at.y.wrapping_add(dy), at.z.wrapping_add(dz));
-                    if !n.chunk().in_world() {
-                        continue;
-                    }
-                    let Some(chunk) = self.residency.chunk_ground(n.chunk()) else { continue };
-                    let (lx, ly, lz) = local_xyz(n.index());
-                    if chunk.mark([lx, ly, lz]).is_none()
-                        && chunk.sliver([lx, ly, lz])
-                        && sliver_owner(&self.residency, n) == SliverOwner::Owned(at)
-                    {
-                        plan.edits[len] = Some(VoxelEdit { at: n, voxel: cleared });
-                        len += 1;
-                    }
-                }
-                plan.len = u8::try_from(len).expect("MAX_EDIT_VOXELS fits u8");
-                self.apply_edit_plan(&plan, EditCause::Bash, shared).is_ok()
+                expand_dig_faceted(at, &shared.options.blocks, &self.residency, |p| self.residency.voxel(p))
+                    .is_ok_and(|plan| self.apply_edit_plan(&plan, EditCause::Bash, shared).is_ok())
             } else {
                 self.set_voxel(at, AIR, PLAYER_WORK, EditCause::Bash, shared).is_ok()
             };
