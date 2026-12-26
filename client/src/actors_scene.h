@@ -39,9 +39,15 @@ typedef struct ActorsScene {
     ActorsSpread window_drawn;
     ActorsSpread window_levels[MORK_MAX_ACTOR_LEVELS];
     ActorsSpread window_posed;
-    /* The actors submitted to the GPU, those the view may see, and of them those that skip a beam's walk. */
+    /* The actors submitted to the GPU, those the view may see, and of them those in a live beam that walked
+       on the GPU for want of a valid shade record. */
     ActorsSpread window_submitted;
-    ActorsSpread window_proven;
+    ActorsSpread window_walked;
+    /* Across every frame uploaded in the run: how many submitted actors in a live beam walked on the GPU
+       for want of a valid shade record, so timed runs without a measured window report it too. */
+    uint64_t walked_frames;
+    uint64_t walked_total;
+    ActorsSpread walked;
     /* The actors whose feet were on the picture and were not submitted. */
     ActorsSpread window_left_out;
     /* The crowd's actors at the nearest level that a beam lit in each of those frames, and of those the ones not
@@ -99,13 +105,13 @@ bool actors_scene_update(ActorsScene *scene, MorkPosition corner, float dt, cons
 
 /* With no actor call since the update, among the frame's uploads (gpu.h): this frame's composition,
    if there is one, and of the actors last composed those `camera` may see, the camera of the frame's
-   draw, after the frame's beams are uploaded. False, after saying why on stderr, when the core gives an
-   error. */
-bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect);
+   draw, after the frame's beams are uploaded (`beams_live` being the live beam mask). False, after saying
+   why on stderr, when the core gives an error. */
+bool actors_scene_upload(ActorsScene *scene, const Camera *camera, float aspect, uint64_t beams_live);
 
 /* For each frame of an open measured window, after its upload: counts the actors the renderer holds drawn, in all
-   and at each level, those submitted to the GPU, those on the picture that were not, those of the submitted a beam is
-   proved clear to, those the pump posed
+   and at each level, those submitted to the GPU, those on the picture that were not, those of the submitted in a
+   live beam that walked on the GPU for want of a valid shade record, those the pump posed
    afresh, and those of the crowd at the nearest level that a beam lights as seen from `eye`, so that the report says the fewest and the most over the window and not only the last frame's.
    False, after saying why on stderr, when the core gives an error. */
 bool actors_scene_window_frame(ActorsScene *scene, const MorkPosition *eye);
@@ -117,12 +123,13 @@ void actors_scene_draw(const ActorsScene *scene, const Camera *camera, float asp
                        const BeamUniforms *beamed);
 
 /* Prints the load the last upload drew, as `actors: <n> drawn, <v> vertices, <t> triangles, <d> draws,
-   <b> bones`, the vertices, triangles and draws being those submitted, and `actors: <n> submitted`, then
+   <b> bones`, the vertices, triangles and draws being those submitted, and `actors: <n> submitted`,
+   `actors: walked <fewest> to <most> (<total> over <n> frames)` when any upload ran, then
    `actors: kind <k> drawn <n>` for each kind and `actors: level <l> drawn <n>` for each level with any drawn, when
    the renderer is made; then, when a measured window counted any,
    `actors: window drawn <fewest> to <most> over <n> frames`, `actors: window level <l> drawn <fewest> to <most>` for
    each level drawn in any of them, `actors: window submitted <fewest> to <most>`,
-   `actors: window left out <fewest> to <most>`, `actors: window proven <fewest> to <most>`, `actors: window posed <fewest> to <most>` and
+   `actors: window left out <fewest> to <most>`, `actors: window walked <fewest> to <most>`, `actors: window posed <fewest> to <most>` and
    `actors: window beamed <fewest> to <most>` and `actors: window beamed-left-out <fewest> to <most>`. */
 void actors_scene_report(const ActorsScene *scene);
 

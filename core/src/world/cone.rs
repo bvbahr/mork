@@ -18,6 +18,18 @@ use crate::actors::position::MorkPosition;
 use crate::content::ConeContent;
 use crate::movement::{heading_radians, pitch_radians};
 
+mod shade;
+pub use shade::{
+    ShadeActorPose, ShadeSnapshot, middle_same, shade_beam_snapshot, shade_snapshots_match, shade_words_for,
+};
+
+/// How far outside the cone's angle a beam's light fades out, in thousandths of a cosine: the
+/// picture's soft edge, shared with the shader (`MORK_BEAM_EDGE_PER_MILLE` -> `BEAM_EDGE_COSINE`).
+pub const BEAM_EDGE_PER_MILLE: u32 = 60;
+/// `BEAM_EDGE_PER_MILLE` as a cosine.
+pub const BEAM_EDGE_COSINE: f32 = BEAM_EDGE_PER_MILLE as f32 / 1000.0;
+const _: () = assert!(BEAM_EDGE_COSINE.to_bits() == 0.06_f32.to_bits());
+
 /// The furthest a cone light reaches: a bound of the mechanism, which sizes a beam's box.
 pub const MAX_CONE_RANGE_M: u8 = 20;
 /// The widest a cone's half angle is: short of a half space, so a cone has a look.
@@ -96,10 +108,17 @@ impl Beam {
     }
 
     /// Whether the box from `low` to `high` comes within the range and may hold a point inside the angle.
-    fn looks_into(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+    pub fn looks_into(&self, low: [f32; 3], high: [f32; 3]) -> bool {
         let apart: [f32; 3] =
             std::array::from_fn(|axis| self.eye[axis].clamp(low[axis], high[axis].max(low[axis])) - self.eye[axis]);
         apart.iter().map(|d| d * d).sum::<f32>() < self.range * self.range && self.meets(low, high)
+    }
+
+    /// Whether the box from `low` to `high` comes within the range and may hold a point inside the
+    /// cone widened by `BEAM_EDGE_COSINE` (the shader's soft edge).
+    pub fn looks_into_widened(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        let widened = Self { cos_half_angle: (self.cos_half_angle - BEAM_EDGE_COSINE).max(-1.0), ..*self };
+        widened.looks_into(low, high)
     }
 
     /// The light the beam gives `point`: its reach rounded down, so that a picture drawing it
@@ -230,12 +249,12 @@ pub const BEAM_BOX_CHUNKS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(3);
 pub const BEAM_BOX_COLUMNS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(2);
 const _: () = assert!(BLOCK_VOXELS.is_multiple_of(32), "a block's bits are whole words");
 
-/// How far the volume `OpacityBox::mark_clear` tests is widened, in voxels: more than a picture's point and
+/// How far the volume `OpacityBox::clear_to` tests is widened, in voxels: more than a picture's point and
 /// walk, in `f32`, stray from the segments it stands for, or a tie steps past them.
 const CLEAR_MARGIN: f32 = 1.0 / 16.0;
 
-/// The heights over a figure's feet, in voxels, from which `OpacityBox::mark_clear` tries to prove it, lowest first,
-/// as the lower it holds the less of the figure walks: just over the margin, so that the ground stood on stays out;
+/// The heights over a figure's feet, in voxels, from which `OpacityBox::shade_actor` tries to prove it, lowest first,
+/// as the lower it holds the fewer bones need walking: just over the margin, so that the ground stood on stays out;
 /// one voxel; and two, over ground a voxel higher beside the figure.
 const PROOF_FLOORS: [f32; 3] = [1.5 * CLEAR_MARGIN, 1.0, 2.0];
 
@@ -246,7 +265,7 @@ const PROOF_REACH: f32 = 4096.0;
 /// `at` in the frame `frame`, in voxels, as `Beam::point` gives it, for a place within `PROOF_REACH`; `None` past
 /// it, whatever the chunks.
 #[allow(clippy::cast_precision_loss)] // one past the reach is refused however it rounds
-fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
+pub(crate) fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
     let frame = [frame.x, frame.y, frame.z];
     let from: [f32; 3] = std::array::from_fn(|axis| {
         let chunks = i64::from(at.chunk[axis]) - i64::from(frame[axis]);
@@ -257,7 +276,7 @@ fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
 
 /// A box by its lowest and highest corners, in metres from a position: what a drawn figure lies within.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkBounds {
     pub low: [f32; 3],
     pub high: [f32; 3],
@@ -419,39 +438,6 @@ impl OpacityBox<'_> {
         }
         let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
         if (sub >> vox) & 1 != 0 { Cell::Opaque } else { Cell::Clear(1) }
-    }
-
-    /// Sets bit `slot` of `masks[i]` where `beam`'s walk, through this box, to every point of `standing[i]` from
-    /// some height up is clear; a picture need not walk the beam there. `standing[i]` holds a figure from its feet,
-    /// `low[1]`, in metres from `at`. The height is the lowest of `PROOF_FLOORS` over the feet that holds, and
-    /// `above[i]`, in the same metres, is raised to it: one height serves all the bits of a mask, the highest any of
-    /// its beams holds from, as a beam clear to all over a height is clear to all over a greater one. Figures past
-    /// the beam's range or outside its cone are not looked into, and are left as they are, as are those nothing is
-    /// proved of: all of them where `at` lies past `PROOF_REACH` of the beam's frame.
-    pub fn mark_clear(
-        &self,
-        slot: u32,
-        beam: &Beam,
-        at: &MorkPosition,
-        standing: &[MorkBounds],
-        masks: &mut [u32],
-        above: &mut [f32],
-    ) {
-        let Some(from) = proof_from(beam.frame, at) else { return };
-        let voxels = VOXELS_PER_METRE as f32;
-        for ((bounds, mask), above) in standing.iter().zip(masks).zip(above) {
-            let low: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.low[axis] * voxels);
-            let high: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.high[axis] * voxels);
-            let over = |floor: f32| [low[0], low[1] + floor, low[2]];
-            // The lowest floor's box holds the others: a beam that does not look into it is asked nothing of them.
-            if !beam.looks_into(over(PROOF_FLOORS[0]), high) {
-                continue;
-            }
-            if let Some(floor) = PROOF_FLOORS.into_iter().find(|&floor| self.clear_to(beam, over(floor), high)) {
-                *mask |= 1 << slot;
-                *above = above.max(bounds.low[1] + floor / voxels);
-            }
-        }
     }
 
     /// Whether every voxel from `first` to `last`, the box's own, is open: a block with none opaque is passed

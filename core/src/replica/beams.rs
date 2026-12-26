@@ -18,10 +18,10 @@
 
 use crate::actors::position::MorkPosition;
 use crate::clock;
-use crate::session::{ConeJob, LIGHT_SLOTS, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
+use crate::session::{BEAM_BUFFERS, ConeJob, LIGHT_SLOTS, MAX_CONE_JOBS_OUT, NO_SLOT, SlotState, Task};
 use crate::world::cone::{
-    BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, BEAM_BOX_WORDS, Beam, MorkBounds,
-    OpacityBox, beam_box_chunk_offset, beam_box_origin,
+    BEAM_BOX_CHUNKS, BEAM_BOX_CHUNKS_A_SIDE, BEAM_BOX_COLUMNS, BEAM_BOX_SIDE, BEAM_BOX_WORDS, Beam, OpacityBox,
+    beam_box_chunk_offset, beam_box_origin,
 };
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
@@ -50,16 +50,21 @@ pub(super) struct BeamSlot {
     due: bool,
     pub(super) published: Option<BeamBox>,
     /// The pose drawn with the published box: the newest look, from an eye in its centre voxel.
-    pose: Option<BeamLight>,
+    pub(super) pose: Option<BeamLight>,
     /// The beam the job under way was asked for, its eye in the job's centre voxel.
     pub(super) asked: Option<BeamLight>,
+    /// Monotonic revision bumped whenever a new box is published for this beam.
+    pub(super) box_rev: u64,
+    /// Monotonic revision bumped whenever `pose` changes for this beam.
+    pub(super) pose_rev: u64,
 }
 
-/// A cone job out: the light slot it is for, and the slot's tenancy then.
+/// A cone job out: the light slot it is for, and the slot's tenancy and beam life then.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ConeOut {
     pub(super) light: u8,
     tenancy: u32,
+    beam_life: u32,
 }
 
 /// A published beam, for the client to draw.
@@ -85,15 +90,38 @@ impl Replica {
     /// What slot `at`'s actor wields now changes its beam: the pose follows its look, and its eye
     /// while that stays in the published box's centre voxel; a box is due for an eye in another.
     pub(super) fn tell_beam(&mut self, at: usize) {
-        let light = &mut self.tables.lights[at];
-        let Some(wielded) = light.actor.and_then(|actor| actor.beam) else {
+        let wielded = self.tables.lights[at].actor.and_then(|actor| actor.beam);
+        let Some(wielded) = wielded else {
             // Forget even an unpublished request: changes while put away do not mark it due.
-            let withdrawn = std::mem::take(&mut light.beam);
-            if withdrawn.published.is_some() {
+            let cone = self.cone_out(at);
+            if let Some(cone) = cone {
+                self.api.cancel(Task::Cone(cone));
+            }
+            let light = &mut self.tables.lights[at];
+            let had_beam = light.beam.published.is_some();
+            let had_any = had_beam
+                || light.beam.asked.is_some()
+                || light.shade.in_flight.is_some()
+                || light.shade.published.is_some()
+                || light.shade.due;
+            if had_any {
+                light.beam_life = light.beam_life.wrapping_add(1);
+            }
+            light.beam = BeamSlot::default();
+            light.shade.due = false;
+            light.shade.published = None;
+            if light.shade.in_flight.is_some() {
+                self.api.cancel(Task::Shade(at as u32));
+            }
+            if had_beam {
                 self.light_changed(at);
+            }
+            if self.shade.has_poses && !self.has_live_beam() {
+                self.shade.snap_dirty = true;
             }
             return;
         };
+        let light = &mut self.tables.lights[at];
         let beam = &mut light.beam;
         let (eye, before) = (wielded.beam.eye_voxel(), beam.pose);
         if let Some(held) = beam.published {
@@ -108,6 +136,8 @@ impl Replica {
         let due = building.or(beam.published.map(|held| held.centre)) != Some(eye);
         beam.due |= due;
         if beam.pose != before {
+            beam.pose_rev += 1;
+            light.shade.due = true;
             // What a frame draws moved, though nothing needs mirroring anew.
             self.unsettle();
         }
@@ -183,16 +213,19 @@ impl Replica {
             for column in job.columns.into_iter().filter(|&column| column != NO_SLOT) {
                 self.tables.columns[column as usize].pins += 1;
             }
-            self.lights.cones[cone as usize] = Some(ConeOut { light: at as u8, tenancy: slot.tenancy });
+            self.lights.cones[cone as usize] =
+                Some(ConeOut { light: at as u8, tenancy: slot.tenancy, beam_life: slot.beam_life });
             let beam = &mut self.tables.lights[at].beam;
             (beam.due, beam.asked) = (false, Some(wielded));
         }
     }
 
-    /// The job that builds the box of slot `at`'s beam around `centre` as held, into the buffer not
-    /// published; `None` while a chunk of the box the client wants is yet to arrive, or the tops of
-    /// a column it follows are being found.
-    pub(super) fn cone_job_for(&self, at: usize, centre: VoxelPos, published: Option<BeamBox>) -> Option<ConeJob> {
+    /// The held chunk slots and column records for a beam box centred on `centre`; `None` while a
+    /// wanted chunk is yet to arrive or a followed column's tops are being found.
+    pub(super) fn cone_sources_for(
+        &self,
+        centre: VoxelPos,
+    ) -> Option<([u32; BEAM_BOX_CHUNKS], [u32; BEAM_BOX_COLUMNS])> {
         let (first, _) = box_chunks(centre);
         let mut sources = [NO_SLOT; BEAM_BOX_CHUNKS];
         for (n, source) in sources.iter_mut().enumerate() {
@@ -215,7 +248,18 @@ impl Replica {
             }
             *column = record;
         }
-        let buffer = published.map_or(0, |held| 1 - held.buffer);
+        Some((sources, columns))
+    }
+
+    /// The job that builds the box of slot `at`'s beam around `centre` as held, into a buffer that
+    /// is neither published nor pinned by an in-flight shade job; `None` while no buffer is free, a
+    /// chunk of the box the client wants is yet to arrive, or the tops of a column it follows are
+    /// being found.
+    pub(super) fn cone_job_for(&self, at: usize, centre: VoxelPos, published: Option<BeamBox>) -> Option<ConeJob> {
+        let pins = self.tables.lights[at].beam_pins;
+        let buffer = (0..BEAM_BUFFERS)
+            .find(|&buf| published.is_none_or(|held| held.buffer != buf) && pins[buf as usize] == 0)?;
+        let (sources, columns) = self.cone_sources_for(centre)?;
         Some(ConeJob { centre, light: at as u32, buffer, sources, columns })
     }
 
@@ -239,7 +283,10 @@ impl Replica {
         let out = self.lights.cones[cone as usize].take().expect("a cone job delivered was out");
         let at = usize::from(out.light);
         let slot = &mut self.tables.lights[at];
-        let current = slot.actor.and_then(|actor| actor.beam).filter(|_| slot.tenancy == out.tenancy);
+        let current = slot
+            .actor
+            .and_then(|actor| actor.beam)
+            .filter(|_| slot.tenancy == out.tenancy && slot.beam_life == out.beam_life);
         let Some((wielded, asked)) = current.zip(slot.beam.asked.take()) else {
             self.stats.jobs_orphaned += 1;
             return;
@@ -256,9 +303,12 @@ impl Replica {
         }
         let held = BeamBox { buffer: job.buffer, centre: job.centre };
         let eye = if now == job.centre { wielded.beam } else { asked.beam };
-        let beam = &mut self.tables.lights[at].beam;
-        beam.published = Some(held);
-        beam.pose = Some(BeamLight { beam: Beam { frame: eye.frame, eye: eye.eye, ..wielded.beam }, ..wielded });
+        let slot = &mut self.tables.lights[at];
+        slot.beam.published = Some(held);
+        slot.beam.pose = Some(BeamLight { beam: Beam { frame: eye.frame, eye: eye.eye, ..wielded.beam }, ..wielded });
+        slot.beam.box_rev += 1;
+        slot.beam.pose_rev += 1;
+        slot.shade.due = true;
         self.light_changed(at);
     }
 
@@ -284,20 +334,6 @@ impl Replica {
             let beam = view.pose.beam;
             self.drawn_box(&view).light_at(&beam, beam.point(at)) > 0
         })
-    }
-
-    /// Stores in each of `masks` a bit for each light slot whose published beam's walk to every point of the
-    /// figure of the same place in `standing`, in metres from `from`, is clear from the height stored in `above`
-    /// up (`OpacityBox::mark_clear`).
-    pub fn beams_clear(&self, from: &MorkPosition, standing: &[MorkBounds], masks: &mut [u32], above: &mut [f32]) {
-        masks.fill(0);
-        for (above, figure) in above.iter_mut().zip(standing) {
-            *above = figure.low[1];
-        }
-        for view in self.beams() {
-            let beam = view.pose.beam;
-            self.drawn_box(&view).mark_clear(view.slot, &beam, from, standing, masks, above);
-        }
     }
 
     /// The box `view`'s beam is drawn with.

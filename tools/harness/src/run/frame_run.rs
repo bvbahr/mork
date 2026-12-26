@@ -603,12 +603,10 @@ pub const CROWD_D256_NIGHT: FrameRun =
 pub const CROWD_D256_NEAR: FrameRun = FrameRun { set: "trial-crowd-d256-near", gates: RunGates::Framed, ..CROWD_D256 };
 pub const CROWD_D256_NIGHT_NEAR: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near", gates: RunGates::Framed, ..CROWD_D256_NIGHT };
-/// `CROWD_D256_NIGHT_NEAR` where the bench's player stands on the crowd's ground, so that its beam falls on the horde.
+/// `CROWD_D256_NIGHT_NEAR` where the bench's player stands on stepped ground among the horde, so that its beam falls on
+/// the horde over steps.
 pub const CROWD_D256_NIGHT_NEAR_LIT: FrameRun =
     FrameRun { set: "trial-crowd-d256-night-near-lit", gates: RunGates::Lit, ..CROWD_D256_NIGHT };
-/// `CROWD_D256_NIGHT_NEAR_LIT` with its horde on ground that steps, which a beam's walk is less often proved clear over.
-pub const CROWD_D256_NIGHT_NEAR_LIT_ROUGH: FrameRun =
-    FrameRun { set: "trial-crowd-d256-night-near-lit-rough", ..CROWD_D256_NIGHT_NEAR_LIT };
 
 /// `CROWD_D128` told by the server (`content/sets/trial.ts`'s `told`): its 126 zombies hunt the two players, a headless
 /// seat and the bench's own, standing where they join, and the client draws what it is told. The run fails unless the
@@ -749,12 +747,15 @@ pub fn compute_guards(
     FrameGuards { client: client_g, seat_join, server: server_g }
 }
 
-fn client_args(def: &FrameRun, visit: &Visit, paths: &RunPaths<'_>, address: &str) -> Vec<String> {
+fn client_args(def: &FrameRun, visit: &Visit, paths: &RunPaths<'_>, address: &str, measures: bool) -> Vec<String> {
     let path = |path: &Path| path.to_string_lossy().into_owned();
     let mut args = vec!["--ui-clicks".to_owned(), "trust".to_owned(), "--shot".to_owned(), path(paths.shot_png)];
     match def.shots {
         Shots::Viewpoints => args.extend(["--viewpoint-shots".to_owned(), path(paths.viewpoints_dir)]),
         Shots::Eyes => args.extend(["--eyes".to_owned(), path(paths.eyes_png)]),
+    }
+    if measures {
+        args.push("--shade-async".to_owned());
     }
     if let Some(check) = def.check {
         args.push("--check-light".to_owned());
@@ -885,6 +886,7 @@ fn run_window_client(
     paths: &RunPaths<'_>,
     ready: &Preflight,
     address: &str,
+    measures: bool,
     shot: &mut Shot,
     failure: &Failure,
 ) {
@@ -897,7 +899,7 @@ fn run_window_client(
         report_err(err.into(), &mut shot.status, failure);
         return;
     }
-    let cargs = client_args(def, visit, paths, address);
+    let cargs = client_args(def, visit, paths, address, measures);
     let carg_refs: Vec<&str> = cargs.iter().map(String::as_str).collect();
     match WindowClient::start(
         layout,
@@ -929,6 +931,7 @@ fn run_body(
     visit: &Visit,
     paths: &RunPaths<'_>,
     ready: &Preflight,
+    measures: bool,
     failure: &Failure,
 ) -> Shot {
     let mut shot = Shot { status: 0, render_path: String::new() };
@@ -985,7 +988,7 @@ fn run_body(
     }
 
     if shot.status == 0 && sys::caught_signal().is_none() {
-        run_window_client(layout, def, visit, paths, ready, server.address(), &mut shot, failure);
+        run_window_client(layout, def, visit, paths, ready, server.address(), measures, &mut shot, failure);
     }
 
     if sys::caught_signal().is_none() && seats.iter_mut().any(|seat| !seat.playing()) {
@@ -1127,7 +1130,7 @@ fn run_supervised(entry: runs::Run, def: &FrameRun, visit: &Visit, out: &mut dyn
     gate::run_stamped(
         &stamped,
         || preflight(entry, def, visit, &layout),
-        |ready| run_body(&layout, def, visit, &paths, &ready, &failure),
+        |ready| run_body(&layout, def, visit, &paths, &ready, entry.measures, &failure),
         judge,
         out,
     )
@@ -1305,7 +1308,8 @@ mod tests {
             viewpoints_dir: &viewpoints_dir,
             eyes_png: &eyes_png,
         };
-        client_args(def, &visit(name, def, &[]).unwrap(), &paths, "127.0.0.1:7777")
+        let measures = runs::find(name).expect("named run in table").measures;
+        client_args(def, &visit(name, def, &[]).unwrap(), &paths, "127.0.0.1:7777", measures)
     }
 
     #[test]
@@ -1579,7 +1583,6 @@ mod tests {
             ("crowd-d256-near", framed("trial-crowd-d256-near", &[])),
             ("crowd-d256-night-near", framed("trial-crowd-d256-night-near", &[""])),
             ("crowd-d256-night-near-lit", lit("trial-crowd-d256-night-near-lit", &[""])),
-            ("crowd-d256-night-near-lit-rough", lit("trial-crowd-d256-night-near-lit-rough", &[""])),
             (
                 "crowd-d128-told",
                 Spelled { seats: vec![String::new()], gates: RunGates::Drawn(128), ..workload("trial-told-d128", &[]) },
@@ -1656,6 +1659,7 @@ mod tests {
             let entry = runs::find(name).unwrap_or_else(|| panic!("missing table entry {name}"));
             assert!(entry.measures && entry.drawn && !entry.recorded, "{name} is a drawn, unrecorded measurement");
             let How::Frames(def) = entry.how else { panic!("{name} must be How::Frames") };
+            assert!(def.check.is_none(), "measured run {name} must not combine --shade-async with --check-light");
             assert_eq!(Spelled::of(def), spelled, "definition mismatch for {name}");
             let content_file = repo_root.join("content/sets").join(format!("{}.content.ts", def.set));
             assert!(content_file.is_file(), "missing content set file {}", content_file.display());
@@ -1666,15 +1670,26 @@ mod tests {
     fn measured_client_arguments_follow_the_shells_words_in_the_harness_order() {
         assert_eq!(
             client_args_of("frame-build", &FRAME_BUILD).join(" "),
-            "--ui-clicks trust --shot /run/frame-build.png --eyes /run/frame-build-eyes.png \
+            "--ui-clicks trust --shot /run/frame-build.png --eyes /run/frame-build-eyes.png --shade-async \
              --latency-ms 50 --loss-permille 20 --seed 2 --settle --place-every 21 --break-every 30 \
              --ticks 600 127.0.0.1:7777"
         );
         assert_eq!(
             client_args_of("dig", &DIG).join(" "),
-            "--ui-clicks trust --shot /run/dig.png --viewpoint-shots /run/dig-viewpoints \
+            "--ui-clicks trust --shot /run/dig.png --viewpoint-shots /run/dig-viewpoints --shade-async \
              --break-every 6 --place-every 10 --ticks 600 127.0.0.1:7777"
         );
+        for run in runs::TABLE {
+            if let How::Frames(def) = run.how {
+                let args = client_args_of(run.name, def);
+                assert_eq!(
+                    args.iter().any(|arg| arg == "--shade-async"),
+                    run.measures,
+                    "{} passes --shade-async iff it measures",
+                    run.name
+                );
+            }
+        }
     }
 
     #[test]
