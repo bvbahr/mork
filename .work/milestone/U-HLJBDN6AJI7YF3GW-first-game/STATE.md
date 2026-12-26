@@ -37,9 +37,11 @@ Out:
 
 ## Next
 PLAN.md (the order of work) and DESIGN.md (what the save remembers of persons, goods and work) are written and reviewed
-three times; the last five findings are worked in and were not looked at again. The two other leads have the order and
-are asked whether they agree. Then slices 1 and 3 get their own designs, and slice/buildings' lead is asked for spots and
-rooms in the plans' format. Nothing compiles before milestone/horde is finished.
+three times, and the two other leads agree to the order (2026-12-26). What came after the last review was not looked at
+again: its own five findings, and what the horde's lead found in the code (who counts as a player, the bodies' slots).
+Slices 1 and 3 get their own designs next, with a review each. Slice 3 needs nothing of the engine's present state;
+slice 1 is built on task/leave-and-rejoin. Nothing compiles before milestone/horde is finished: what is left there is in
+slice/horde-night's PLAN.md, and the owner's answers on slice/bashing and slice/hordes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->

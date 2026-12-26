@@ -13,16 +13,16 @@ cleared its own list of faults.
 
 | # | Slice | Slot | After | Criteria | Needs from others |
 |---|---|---|---|---|---|
-| 1 | one-day | frontier | horde finished | 2 | none |
+| 1 | one-day | frontier | horde finished | 2 | task/leave-and-rejoin, which rewrites the joins and leavings that this slice then moves |
 | 2 | goods | depth | 1 | 2 | none |
 | 3 | rules | depth | horde finished | 2; moddable's 2 | none |
 | 4 | reasons | frontier | 2, 3 | 2 | none |
 | 5 | word-of-mouth | frontier | 4 | 2 | none |
 | 6 | use-and-ask | frontier | 5 | 2 | none |
-| 7 | spots | depth | 1 | 2 | slice/buildings; the new ground on main, with roads the server can ask for |
+| 7 | spots | depth | 1 | 2 | slice/buildings: the format, real buildings, the way from a road to a door; the new ground on main; task/map-squares: roads as lines, and the pin on a square's list |
 | 8 | first-step | frontier | 6, 7 | 1, 3 | the buildings' new look, approved by the owner; clothed persons, which no unit makes yet (milestone/own-art) |
 | 9 | trade-and-jobs | frontier | 6 | 2 | none |
-| 10 | away | depth | 9 | 2 | task/leave-and-rejoin; slice/doors |
+| 10 | away | depth | 9 | 2 | slice/doors |
 | 11 | second-step | frontier | 8, 10 | 1, 3 | none |
 | 12 | harm | frontier | 10 | 1, 2 | shares its rule of death with milestone/survival-loop |
 | 13 | wheels | frontier | 11 | 1, 2, 3 | milestone/vehicles: the engine decision, a car that drives |
@@ -91,14 +91,20 @@ Done when:
 - On the course every trip of a person who is watched from 10 to 90 m away arrives, around a corner and through a
   doorway. If the straight walk doesn't do it, the slice's design weighs ways drawn with the course against routes, and
   says what it measured.
+- With every seat taken and every body out beside a horde, it comes out and folds as it does without them, every seated
+  player is seen by hunters, and a client is told of its hunters as often as without them.
+- With as many bodies out as there may be, and others folding on every tick, whoever must come out finds a slot on that
+  tick. No join is declined for it.
 - The developer's desk shows any person's row: where, doing what, until when.
 - 64 persons with bodies in one player's interest keep the tick within the standing 8 ms on the reference machine. What
   a cut takes is measured for the persons' table and for a block of 1 MB that stands for the tables to come.
 - The owner has seen it on the demo server.
 
-Steps: a design of its own for coming out, folding and walking to a spot, reviewed. The persons' table with place,
-facing, kit and hand of characters moved into it, its save and its content. The step by game time. Bodies. The desk's
-window. The demo.
+Steps: a design of its own for coming out, folding and walking to a spot, reviewed. A player is found by their seat in
+the three places DESIGN.md names, which changes tests of the hordes too: shown to the horde's lead before it is built.
+The bodies' share of the actors' table, with its reserve, settled against the hold of task/leave-and-rejoin. The
+persons' table with place, facing, kit and hand of characters moved into it, its save and its content. The step by game
+time. Bodies. The desk's window. The demo.
 
 ## 2. goods: amounts, holders and the two ways to move them [2]
 
@@ -175,8 +181,10 @@ Done when:
 - A deed seen by a body and the same deed settled out of sight reach the same number of persons, within the slice's
   bounds.
 
-Steps: taking, and the mark on what was taken. Witnessing, from the mobs' sight for bodies and by place for persons out
-of sight. Telling. Forgetting. Regards. Whose a thing seems to be.
+Steps: taking, and the mark on what was taken. Witnessing: by the mobs' rules of sight for bodies, and by place for
+persons out of sight. Those rules judge players only today, each on every fourth tick, and each costs the light on a
+body. So sight is asked for the deed: once, for its doer, by the bodies near. Telling. Forgetting. Regards. Whose a
+thing seems to be.
 
 ## 6. use-and-ask: point at somebody and hear why [2]
 
@@ -205,10 +213,14 @@ Done when:
 - A plan with two spots on one cell, a spot nobody can stand at or a room with a gap is refused at load by name.
 - A save made before a hand-placed spot was moved, renamed or taken away is refused, and one made before its hours were
   changed isn't.
-- The road from a place to the next, and from the road to a door, can be asked for as a line, and a person walks it.
+- The way from any place to any other that content's days can ask for is there as one line with its length, also over
+  several roads and up to a door. A person walks it, and one out of sight takes as long for it, within the slice's
+  bounds. The trips out of sight ask for no square of the map.
 
 Steps: agreed with the lead of slice/buildings first: spots and rooms in the plans' format, which needs the format and
-not the new look. Who builds the server's way to ask for roads is settled with the lead of the ground's map.
+not the new look. The roads as lines come from the ground's map and the way to a door from slice/buildings (agreed with
+mork-core-2 on 2026-12-26 for the roads). A design of its own for the ways: how many pairs, what they cost at load, and
+what it weighs against.
 
 ## 8. first-step: the first version's size on the new ground [1, 3]
 
@@ -216,8 +228,10 @@ Goal: the game's first step is played where it is meant to be.
 
 Done when:
 - The private content for this step loads at its full size and runs a day without a full table.
-- With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the
-  frame hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run.
+- With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the frame
+  hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run. A
+  client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters, their reserve
+  included.
 - The long run of the private content holds those of its limits that concern what is built so far. Which these are is
   written down before the run.
 - **The owner has played the first step,** and what they say is worked in or laid down as work.
@@ -274,12 +288,15 @@ Done when:
 - At the return the player is told what was taken off the character, up to the bound, and how much more there was. They
   are not told who it was, nor of anything that happened elsewhere.
 - With every seat taken, absent characters take none, and neither the actors' table nor a tick pays for one nobody is
-  near. Others walk through one that lies in a doorway.
+  near. No horde comes out or stays out for one. Others walk through one that lies in a doorway.
+- Hunters beside a wooden wall with an absent character behind it leave it and the wall alone. With its player back they
+  go for both.
 - A door that is locked keeps persons and players without the right outside, and opens for who has it.
 
 Steps: claims, locks and rooms placed by hand. The one question whether something is left alone, asked by the exchange.
-The body that stays, and is taken over again. The telling at the return. Blows and hunters ask the same question from
-slice 12 on, as nothing hurts anybody before.
+The body that stays, and is taken over again. The telling at the return. Hunters leave every absent character alone
+here, since without health a hunt would never end. From slice 12 on blows and hunters ask the same question as the
+exchange, and hunt one that isn't left alone until it is at its lowest health.
 
 ## 11. second-step: trade and work at full size [1, 3]
 

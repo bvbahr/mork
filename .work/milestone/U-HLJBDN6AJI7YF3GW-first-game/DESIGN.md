@@ -98,6 +98,20 @@ ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one plac
   walked to from there, so never one behind a wall. An absent player's character is not moved at all (see "While a
   player is away").
 - Content declares how many may have a body at once. When more are near, the nearest have one, and that is counted.
+- There is always a slot for it. Bodies get a share of the actors' table beside the seats' and the mobs', which today
+  have all of it between them. A freed slot is held back for a while (D-PLHL4VJV6T22U665), so the share is larger than
+  the bodies by a reserve, and a body due to fold stays out as long as the reserve is used up. Folding can wait, coming
+  out can't.
+
+**A body is neither a mob nor a player.** The cut saves every mob, and a body isn't saved. And a player is whoever has a
+seat. Three places on main go by something else, and would take bodies and absent characters for players:
+- which players a horde comes out and folds for goes by the actor's kind (`PlayerPositions::gather`), and stops the
+  server above 64 of them
+- whom the mobs look at goes by the kind too (`take_looks`), with one entry for each seat, so bodies could take a seated
+  player's
+- whom a client is told of first goes by not being a mob (`Stance::Player`), so bodies near by would push out hunters
+
+All three are to go by the seats.
 
 **One person, one body.** A player who leaves gives up the seat and not the body: the actor goes on as the person's.
 A player who comes back takes over the body that stands there, and only if there is none is one made.
@@ -179,14 +193,23 @@ taking.
   content in a hand-built course.
 - A **room** is what a door can lock. A plan says which cells are one, or content does for a hand-built course.
 - **Their names.** In a plan: the map's square, the building in it, and the spot or room in its plan. A place's square
-  never moves, and what a square holds follows from the seed and the content (D-TE7AWNQDQ62GY3AB). A save brings its
-  own seeds, and is refused under another generator or another structure. So the building may be named by its place in
-  the square's list, as long as the golden test that pins `WORLDGEN_VERSION` covers those lists. Spot and room are
-  given in the plan's own cells, before it is turned, mirrored or stretched. By hand: content's key. Key and place are
-  structure then, as goods and claims hang on them.
+  never moves, and what a square holds follows from the seed and the content (D-TE7AWNQDQ62GY3AB). A save brings its own
+  seeds, and is refused under another generator or another structure. How the building is named is settled when real
+  ones replace the stand-ins. Its place in the square's list will do if one test pins the whole list, houses of
+  settlements included, on one line with `WORLDGEN_VERSION`, which none does yet. Spot and room are given in the plan's
+  own cells, before it is turned, mirrored or stretched. By hand: content's key. Key and place are structure then, as
+  goods and claims hang on them.
 
 On main there are no plans yet, so the first slices use only spots and rooms placed by hand. The type has both forms
 from the start.
+
+**Ways.** A trip follows a way: a line with its length. The map gives its roads only for squares that are held, and only
+actors with a body ask for squares. A person out of sight has none. So the way between two places is worked out once
+when the world is loaded, for each pair that content's days and jobs can ask for, and kept beside the tables without
+being saved, as it follows from seed and content. Then a trip out of sight reads no square, and how many there are at
+once doesn't matter. The last stretch, from the road to a door, is walked by a body and so on squares that are held; out
+of sight only its length counts, and that is kept with the way. Nobody has measured what this costs at load. Slice 7's
+design does, and holds it against ways asked for when a trip begins.
 
 ### What people know
 
@@ -307,8 +330,9 @@ knowing yet is still a player who is there. That task takes the actor out. This 
   simple to say and to test, and an absent player can't mend a wall.
 - *Never killed.* Health changes in one function, whatever the cause: a blow, a wound that goes on, hunger, a fall. For
   a character whose player is away it stops at content's lowest health. The end by death refuses such a character, and
-  counts it, as no path should lead there. Nothing hunts it at its lowest health. Otherwise a crowd would stand round
-  it for days.
+  counts it, as no path should lead there. Nothing hunts it at its lowest health. Otherwise a crowd would stand round it
+  for days. Nor does anything hunt one that is left alone, or hunters would break the walls to get to it, as they do for
+  a player.
 - *Leaving in a fight* needs no rule of its own: who pulls the plug can be struck down and robbed, and keeps their life.
 - *It stays exactly where it is.* Others pass through the body, so it bars no way. Nobody can build into its place,
   which today they could. An edit asks the rows for that and not the bodies, as there may be more characters near than
