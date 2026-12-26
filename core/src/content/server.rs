@@ -42,8 +42,9 @@ pub const MAX_JOIN_PATIENCE_MS: u32 = 60_000;
 /// that leaves room for the stage on a fast link, and so for the hello.
 pub const MIN_CONTENT_PATIENCE_MS: u32 = 1000;
 
-/// Two minutes takes the largest content (`MAX_SHARED_CONTENT_BYTES`) over a slow link and a slow
-/// load; a client longer about it holds its place among the joins in flight past any use.
+/// Two minutes takes the largest content (`MAX_SHARED_CONTENT_BYTES`) over a slow link (about
+/// 70 kbit/s) and a slow load; a client longer about it holds its place among the joins in
+/// flight past any use.
 pub const MAX_CONTENT_PATIENCE_MS: u32 = 120_000;
 
 /// A day of play: a longer threshold would let a stranger replace a player who has made the

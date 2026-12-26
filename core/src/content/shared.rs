@@ -21,10 +21,11 @@ use crate::world::map::Map;
 use crate::world::plants::PlantRules;
 use crate::world::worldgen::MorkWorldgen;
 
-/// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
-/// for content that names every block and actor kind it may (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`),
-/// each kind a doll. A test holds the base set under a quarter of it.
-pub const MAX_SHARED_CONTENT_BYTES: usize = 256 * 1024;
+/// The most bytes a payload holds: a bound of the mechanism, room for dozens of building plans
+/// (the base set's largest part) and mods' plans beside the blocks, actor kinds and dolls they
+/// may name (`MORK_BLOCK_KINDS`, `MORK_MAX_ACTOR_KINDS`). Only a client receives a payload, one
+/// at a time. A test holds the base set under a quarter of it.
+pub const MAX_SHARED_CONTENT_BYTES: usize = 1024 * 1024;
 
 /// The width of a shared file's length, before its text.
 const LENGTH_BYTES: usize = size_of::<u32>();
