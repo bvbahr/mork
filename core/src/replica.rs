@@ -1467,7 +1467,7 @@ impl Replica {
         (written, overflow)
     }
 
-    fn note_plant_column_dirty(&mut self, pos: ColumnPos) {
+    pub(crate) fn note_plant_column_dirty(&mut self, pos: ColumnPos) {
         if !self.dirty_plant_columns[..self.dirty_plant_len].contains(&pos) {
             if self.dirty_plant_len < DIRTY_PLANT_COLUMNS {
                 self.dirty_plant_columns[self.dirty_plant_len] = pos;

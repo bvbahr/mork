@@ -2169,7 +2169,7 @@ impl CoreApi {
         let (Some(squares), Some(rules)) = (self.squares.as_ref(), self.actors.plants()) else {
             return Ok((0, true));
         };
-        let mask = if replica.column_is_followed(column) {
+        let replica_mask = if replica.column_is_followed(column) {
             let Some(mask) = replica.column_plant_mask(column) else {
                 return Ok((0, false));
             };
@@ -2177,6 +2177,7 @@ impl CoreApi {
         } else {
             0
         };
+        let mask = replica_mask | self.walking.predicted_plant_mask(column);
         let edge = i64::try_from(EDGE).expect("chunk edge fits i64");
         let sq = [(i64::from(column.x) * edge).div_euclid(SQUARE), (i64::from(column.z) * edge).div_euclid(SQUARE)];
         let Some(col) = squares

@@ -1229,10 +1229,12 @@ fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly(
     // A1: `FacetedOverlaid` directly sets `note_gap` during `step_actor`.
     let builds = Builds::new();
     let patched = PatchedGrounds::new();
+    let patched_plants = PatchedPlants::new();
     scene.clear_gap();
     let view = FacetedOverlaid {
         overlaid: Overlaid { terrain: &scene, builds: &builds },
         patched: &patched,
+        patched_plants: &patched_plants,
         plants: None,
         strict_ground: true,
     };
@@ -1438,4 +1440,402 @@ fn faceted_extend_drops_cached_plants_after_removal_between_rebase_and_extend() 
         extended_pos[0] > blocked_pos[0] + 0.4 && extended_pos[2] > blocked_pos[2] + 0.4,
         "extend must drop stale cached plants after removal: rebase={at_trunk_pos:?}, control_blocked={blocked_pos:?}, extended={extended_pos:?}"
     );
+}
+
+/// Builds `four_chunk_border_dig_scene` with two short plants whose support voxels are the primary
+/// voxel `(15, 15, 15)` in column `(0, 0)` and the owned cross-column natural sliver `(16, 15, 15)`
+/// in column `(1, 0)`. Both stand below the player's platform (`y = 9.0 m`).
+fn two_column_plant_dig_scene() -> (FacetScene, ActorState, Look, VoxelPos, VoxelPos) {
+    use crate::content::Toughness;
+    use crate::world::map::Q;
+
+    let (mut scene, start, look, primary) = four_chunk_border_dig_scene();
+    let sliver_x = VoxelPos::new(16, 15, 15);
+    let t = Toughness { threshold: 6, durability: 80 };
+    scene.plant_rules = Some(PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::RockLow,
+            radius_mm: 300,
+            height_mm: 400,
+            tree: false,
+            toughness: t,
+        }],
+        countries: Vec::new(),
+    });
+    let plant_at = |v: VoxelPos| {
+        let p = Plant {
+            at: [i64::from(v.x) * Q + Q / 2, i64::from(v.z) * Q + Q / 2],
+            height: i64::from(v.y + 1) * Q,
+            steep: 0,
+            kind: 0,
+            large: false,
+            look: 0,
+        };
+        assert_eq!(p.support_voxel(), v, "plant support_voxel matches {v:?}");
+        p
+    };
+    let mut col0 = ColumnPlants::EMPTY;
+    col0.plants[3] = Some(plant_at(primary));
+    scene.plant_columns.insert(ColumnPos::new(0, 0), col0);
+    let mut col1 = ColumnPlants::EMPTY;
+    col1.plants[2] = Some(plant_at(sliver_x));
+    scene.plant_columns.insert(ColumnPos::new(1, 0), col1);
+    (scene, start, look, primary, sliver_x)
+}
+
+/// Must fail without per-voxel/per-plant confirmation (`DESIGN-obstacles.md` commit 4b):
+/// 1. Same plan over two columns settles without flashing back in BOTH arrival orders (chunks
+///    before columns, and columns before chunks).
+/// 2. Differing plans over two columns — client predicts clearing both `primary` (col 0) and
+///    `sliver_x` (col 1), server clears only `primary` (either because another player placed stone
+///    on `sliver_x` OR because the server never touched chunk 1 / col 1 at all) — settle cleanly in
+///    BOTH arrival orders without flashing `P1` back and without waiting forever for `P2`.
+#[test]
+fn patched_plants_two_column_differing_plans_settle_in_both_orders_of_arrival() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let col0 = ColumnPos::new(0, 0);
+    let col1 = ColumnPos::new(1, 0);
+    let air = Voxel::new(AIR, PLAYER_WORK).expect("air");
+
+    // Helper: creates a fresh predictor with `seq 1` predicted Landed removing P1 (col0 bit 3) and
+    // P2 (col1 bit 2).
+    let start_dig = || {
+        let (scene, start, look, primary, sliver_x) = two_column_plant_dig_scene();
+        let base = Base {
+            tick: START_TICK,
+            state: start,
+            held: Held::default(),
+            applied_seq: 0,
+            refused_seq: 0,
+            stalled_seq: 0,
+        };
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput::neutral(),
+            build: Some(Build::Break { at: primary, look }),
+        });
+        assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "col0 plant speculatively removed");
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2, "col1 cross-seam plant speculatively removed");
+        assert_eq!(p.patched_plants_len(), 2);
+        (scene, base, p, primary, sliver_x)
+    };
+
+    // --- Part A1: Same plan, chunks arrive BEFORE columns -> neither plant flashes back! ---
+    {
+        let (mut scene, base, mut p, primary, sliver_x) = start_dig();
+        let v1 = scene.apply_edit(primary, air);
+        let v2 = scene.apply_edit(sliver_x, air);
+        p.hear(&ChunkEntry { pos: primary.chunk(), version: v1, index: primary.index() as u16, voxel: air });
+        p.hear(&ChunkEntry { pos: sliver_x.chunk(), version: v2, index: sliver_x.index() as u16, voxel: air });
+        assert!(!p.on_build_outcome(BuildOutcome::Landed { seq: 1, version: v1 }));
+        let next_base = Base { tick: START_TICK + 1, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&next_base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        // `Builds` has dropped seq 1 because primary chunk reached v1, yet BOTH plants stay masked
+        // until their `PlantSection`s arrive!
+        assert_eq!(p.pending_builds(), 0, "Builds retired landed seq 1 once primary chunk reached v1");
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "P1 must not flash back before col0 plant arrives");
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2, "P2 must not flash back before col1 plant arrives");
+        // Now columns confirm both removals -> PatchedPlants drains to 0 cleanly.
+        scene.plant_columns.remove(&col0);
+        scene.plant_columns.remove(&col1);
+        let later = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&later, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.patched_plants_len(), 0, "both removals confirmed by plant masks");
+    }
+
+    // --- Part A2: Same plan, columns arrive BEFORE chunks -> immediate confirmation, zero flash ---
+    {
+        let (mut scene, base, mut p, primary, sliver_x) = start_dig();
+        scene.plant_columns.remove(&col0);
+        scene.plant_columns.remove(&col1);
+        let next_base = Base { tick: START_TICK + 1, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&next_base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.patched_plants_len(), 0, "columns arriving first confirm both patches immediately");
+        let v1 = scene.apply_edit(primary, air);
+        let v2 = scene.apply_edit(sliver_x, air);
+        p.hear(&ChunkEntry { pos: primary.chunk(), version: v1, index: primary.index() as u16, voxel: air });
+        p.hear(&ChunkEntry { pos: sliver_x.chunk(), version: v2, index: sliver_x.index() as u16, voxel: air });
+        assert!(!p.on_build_outcome(BuildOutcome::Landed { seq: 1, version: v1 }));
+        let later = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&later, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.patched_plants_len(), 0);
+    }
+
+    // --- Part B1: Differing plans (another player placed stone on `sliver_x` in col 1), chunks first ---
+    {
+        let (mut scene, base, mut p, primary, sliver_x) = start_dig();
+        let stone = Voxel::new(scene.stone, PLAYER_WORK).expect("stone");
+        let v1 = scene.apply_edit(primary, air);
+        let v2 = scene.apply_edit(sliver_x, stone);
+        p.hear(&ChunkEntry { pos: primary.chunk(), version: v1, index: primary.index() as u16, voxel: air });
+        p.hear(&ChunkEntry { pos: sliver_x.chunk(), version: v2, index: sliver_x.index() as u16, voxel: stone });
+        assert!(!p.on_build_outcome(BuildOutcome::Landed { seq: 1, version: v1 }));
+        let next_base = Base { tick: START_TICK + 1, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&next_base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        // P1 confirmed cleared by voxel -> held until col0 plant arrives; P2 contradicted by stone -> dropped NOW!
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "P1 held while col0 plant is still in flight");
+        assert_eq!(p.predicted_plant_mask(col1), 0, "P2 restored immediately when server kept sliver_x solid");
+        assert_eq!(p.patched_plants_len(), 1);
+        scene.plant_columns.remove(&col0);
+        let later = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&later, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.patched_plants_len(), 0, "P1 confirmed once col0 plant arrives");
+    }
+
+    // --- Part B2: Differing plans (stone on `sliver_x`), col0 plant arrives BEFORE chunks ---
+    {
+        let (mut scene, base, mut p, primary, sliver_x) = start_dig();
+        let stone = Voxel::new(scene.stone, PLAYER_WORK).expect("stone");
+        scene.plant_columns.remove(&col0);
+        let t1 = Base { tick: START_TICK + 1, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&t1, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.predicted_plant_mask(col0), 0, "P1 already confirmed by col0");
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2, "P2 still held while awaiting server outcome");
+        let v1 = scene.apply_edit(primary, air);
+        let v2 = scene.apply_edit(sliver_x, stone);
+        p.hear(&ChunkEntry { pos: primary.chunk(), version: v1, index: primary.index() as u16, voxel: air });
+        p.hear(&ChunkEntry { pos: sliver_x.chunk(), version: v2, index: sliver_x.index() as u16, voxel: stone });
+        assert!(!p.on_build_outcome(BuildOutcome::Landed { seq: 1, version: v1 }));
+        let t2 = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&t2, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.predicted_plant_mask(col1), 0, "P2 restored cleanly once chunks arrive");
+        assert_eq!(p.patched_plants_len(), 0);
+    }
+
+    // --- Part B3: Differing plans where server NEVER touches chunk 1 / col 1 at all (both orders) ---
+    for col_first in [false, true] {
+        let (mut scene, base, mut p, primary, _sliver_x) = start_dig();
+        if col_first {
+            scene.plant_columns.remove(&col0);
+            let t1 = Base { tick: START_TICK + 1, applied_seq: 1, ..base };
+            assert!(matches!(p.rebase(&t1, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+            assert_eq!(p.predicted_plant_mask(col0), 0);
+        }
+        let v1 = scene.apply_edit(primary, air);
+        p.hear(&ChunkEntry { pos: primary.chunk(), version: v1, index: primary.index() as u16, voxel: air });
+        assert!(!p.on_build_outcome(BuildOutcome::Landed { seq: 1, version: v1 }));
+        let t2 = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&t2, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+        if !col_first {
+            assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "P1 held before col0 plant arrives");
+            scene.plant_columns.remove(&col0);
+        }
+        // Advance past the bounded reorder window (`BUILD_OUTCOME_REPEATS`): untouched P2 must
+        // settle and NOT wait forever!
+        let settled_tick = START_TICK + 2 + u64::from(BUILD_OUTCOME_REPEATS) + 1;
+        let t_end = Base { tick: settled_tick, applied_seq: 1, ..base };
+        assert!(matches!(p.rebase(&t_end, settled_tick, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(
+            p.predicted_plant_mask(col1),
+            0,
+            "col_first={col_first}: P2 in untouched col 1 must never wait without end"
+        );
+        assert_eq!(p.patched_plants_len(), 0, "col_first={col_first}: all speculative plant patches settled");
+    }
+}
+
+/// Must fail without rollback on negative outcomes & expiry (`DESIGN-obstacles.md` commit 4b):
+/// `Denied`, `Unstored`, `Dropped`, `Refused`, and missed-outcome expiry each drop every
+/// speculative plant removal of that dig immediately.
+#[test]
+fn patched_plants_restores_on_denied_unstored_dropped_refused_and_expiry() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let col0 = ColumnPos::new(0, 0);
+    let col1 = ColumnPos::new(1, 0);
+
+    enum Reject {
+        Denied,
+        Unstored,
+        Dropped,
+        Refused,
+        Expired,
+    }
+
+    for mode in [Reject::Denied, Reject::Unstored, Reject::Dropped, Reject::Refused, Reject::Expired] {
+        let (scene, start, look, primary, _) = two_column_plant_dig_scene();
+        let base = Base {
+            tick: START_TICK,
+            state: start,
+            held: Held::default(),
+            applied_seq: 0,
+            refused_seq: 0,
+            stalled_seq: 0,
+        };
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput::neutral(),
+            build: Some(Build::Break { at: primary, look }),
+        });
+        assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+        assert_eq!(p.predicted_plant_mask(col0), 1 << 3);
+        assert_eq!(p.predicted_plant_mask(col1), 1 << 2);
+
+        match mode {
+            Reject::Denied => {
+                assert!(!p.on_build_outcome(BuildOutcome::Denied { seq: 1, reason: crate::build::Denied::Empty }));
+            }
+            Reject::Unstored => {
+                assert!(!p.on_build_outcome(BuildOutcome::Unstored { seq: 1 }));
+            }
+            Reject::Dropped => {
+                assert!(!p.on_build_outcome(BuildOutcome::Dropped { first: 1, last: 1 }));
+            }
+            Reject::Refused => {
+                assert!(p.on_build_outcome(BuildOutcome::Refused { first: 1, last: 1 }));
+            }
+            Reject::Expired => {
+                let covered = Base { tick: START_TICK + 2, applied_seq: 1, ..base };
+                assert!(matches!(p.rebase(&covered, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+                let expired_tick = START_TICK + 2 + u64::from(BUILD_OUTCOME_REPEATS) + 1;
+                let expired = Base { tick: expired_tick, applied_seq: 1, ..base };
+                assert!(matches!(p.rebase(&expired, expired_tick, &r, &scene), Shown::Predicted(_)));
+            }
+        }
+        assert_eq!(p.predicted_plant_mask(col0), 0, "col0 plant restored immediately");
+        assert_eq!(p.predicted_plant_mask(col1), 0, "col1 plant restored immediately");
+        assert_eq!(p.patched_plants_len(), 0, "no leaked speculative plant patch");
+    }
+}
+
+/// Must fail without `restore_pending` for `PatchedPlants` (`DESIGN-obstacles.md` commit 4b):
+/// when a replay aborts over an unready chunk (`Why::Missing`), every pending speculative plant
+/// removal that had landed in the previous replay is preserved rather than lost.
+#[test]
+fn patched_plants_keeps_pending_bit_on_replay_abandonment() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let col0 = ColumnPos::new(0, 0);
+    let col1 = ColumnPos::new(1, 0);
+
+    let (mut scene, start, look, primary, _) = two_column_plant_dig_scene();
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+    let mut p = Predictor::new();
+    p.begin_world(16);
+    assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+    p.record(Sent {
+        seq: 1,
+        stamp: START_TICK + 1,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: primary, look }),
+    });
+    assert!(matches!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+    assert_eq!(p.predicted_plant_mask(col0), 1 << 3);
+    assert_eq!(p.predicted_plant_mask(col1), 1 << 2);
+
+    // Make a chunk needed by the replay unready so the next rebase aborts with `Why::Missing`.
+    scene.unready_chunks.insert(ChunkPos::new(1, 1, 0));
+    assert_eq!(p.rebase(&base, START_TICK + 1, &r, &scene), Shown::Authority(Why::Missing));
+    assert_eq!(p.predicted_plant_mask(col0), 1 << 3, "pending col0 plant bit kept across replay abandonment");
+    assert_eq!(p.predicted_plant_mask(col1), 1 << 2, "pending col1 plant bit kept across replay abandonment");
+    assert_eq!(p.patched_plants_len(), 2);
+}
+
+/// Must fail without client-side pre-step grounding recheck (`DESIGN-obstacles.md` commit 4b):
+/// a grounded player standing on a cross-seam rock owned by a neighbouring column cannot launch a
+/// predicted jump from mid-air either (A) on the same tick their predicted dig clears the rock's
+/// support voxel, or (B) on `extend` right after a live removal clears the rock.
+#[test]
+fn patched_plants_client_grounding_recheck_prevents_midair_jump_on_dug_rock() {
+    use crate::content::Toughness;
+    use crate::world::map::Q;
+
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let mut scene = FacetScene::from_height([-1, -1, -1], [2, 1, 1], |_, _| 4.0);
+    let t = Toughness { threshold: 8, durability: 100 };
+    scene.plant_rules = Some(PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::StoneHigh,
+            radius_mm: 200,
+            height_mm: 500,
+            tree: false,
+            toughness: t,
+        }],
+        countries: Vec::new(),
+    });
+    // Cross-seam rock owned by column (1, 0) at x = 8.0625 m, z = 4.0625 m (west edge x = 7.8625 m,
+    // top at y = 2.5 m above the y = 2.0 m flat ground). Support voxel is (16, 3, 8) in col (1, 0),
+    // whose (+x, +z) top corner at (8.45, 2.0, 4.45) stays unobstructed outside the rock cylinder.
+    let rock = Plant {
+        at: [16 * Q + Q / 8, 8 * Q + Q / 8],
+        height: 4 * Q,
+        steep: 0,
+        kind: 0,
+        large: false,
+        look: 0,
+    };
+    let support = rock.support_voxel();
+    assert_eq!(support, VoxelPos::new(16, 3, 8));
+    let mut col1 = ColumnPlants::EMPTY;
+    col1.plants[0] = Some(rock);
+    scene.plant_columns.insert(ColumnPos::new(1, 0), col1);
+
+    // Stand in column (0, 0) at x = 7.80 m, z = 4.0625 m on top of the cross-seam rock (y = 2.5 m).
+    let start = scene.stand_at(&habitus, [7.80, 5.0, 4.0625]);
+    assert!(start.grounded);
+    let start_y = MorkPosition::default().to(&start.position)[1];
+    assert!((start_y - 2.5).abs() < 0.05, "expected to stand on rock top at y=2.5 m, got {start_y}");
+
+    let feet = MorkPosition::default().to(&start.position);
+    let eye = [feet[0], feet[1] + habitus.eye_height, feet[2]];
+    let aim_at = [8.45, 1.99, 4.45];
+    let look = Look::along([aim_at[0] - eye[0], aim_at[1] - eye[1], aim_at[2] - eye[2]]).expect("look");
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+
+    // Part A: speculative dig of the rock's support voxel + jump on the same tick -> must fall, not jump!
+    {
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+        assert_eq!(p.aim(&habitus, look, &start.position, &scene).map(|a| a.hit), Some(support));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput { jump: true, ..MoveInput::neutral() },
+            build: Some(Build::Break { at: support, look }),
+        });
+        let Shown::Predicted(after) = p.rebase(&base, START_TICK + 1, &r, &scene) else {
+            panic!("expected predicted pose after digging cross-seam rock");
+        };
+        assert_eq!(p.predicted_plant_mask(ColumnPos::new(1, 0)), 1, "cross-seam rock speculatively removed");
+        assert!(
+            after.velocity[1] < 0.0 && !after.grounded,
+            "pre-step grounding recheck must prevent mid-air jump after speculative rock dig: {after:?}"
+        );
+    }
+
+    // Part B: live removal arrives between `rebase` and `extend`, player jumps in `extend` -> must fall!
+    {
+        let mut live_scene = scene.clone();
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(&base, START_TICK, &r, &live_scene), Shown::Predicted(start));
+        live_scene.plant_columns.remove(&ColumnPos::new(1, 0));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput { jump: true, ..MoveInput::neutral() },
+            build: None,
+        });
+        let Some(Shown::Predicted(after)) = p.extend(START_TICK + 1, &r, &live_scene) else {
+            panic!("expected predicted pose on extend after live cross-seam rock removal");
+        };
+        assert!(
+            after.velocity[1] < 0.0 && !after.grounded,
+            "pre-step grounding recheck must prevent mid-air jump on extend after live removal: {after:?}"
+        );
+    }
 }

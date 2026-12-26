@@ -325,4 +325,35 @@ impl ColumnPlants {
     pub fn count(&self) -> usize {
         self.plants.iter().filter(|p| p.is_some()).count()
     }
+
+    /// 4-bit mask with bit `cell` set for every standing plant in this column.
+    #[inline]
+    pub const fn standing_mask(&self) -> u8 {
+        let mut mask = 0u8;
+        let mut cell = 0usize;
+        while cell < CELLS_PER_COLUMN {
+            if self.plants[cell].is_some() {
+                mask |= 1u8 << cell;
+            }
+            cell += 1;
+        }
+        mask
+    }
+
+    /// Returns a copy with every cell whose bit is set in `removed_mask` cleared to `None`.
+    #[inline]
+    #[must_use]
+    pub const fn without_mask(mut self, removed_mask: u8) -> Self {
+        if removed_mask == 0 {
+            return self;
+        }
+        let mut cell = 0usize;
+        while cell < CELLS_PER_COLUMN {
+            if (removed_mask & (1u8 << cell)) != 0 {
+                self.plants[cell] = None;
+            }
+            cell += 1;
+        }
+        self
+    }
 }

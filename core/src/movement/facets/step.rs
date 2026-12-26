@@ -1597,6 +1597,18 @@ impl<'a> Replay<'a> {
         (!self.cells.replay_exhausted()).then_some(next)
     }
 
+    /// Whether the standing actor at `state` is borne by `ground`, charged against the shared
+    /// replay sweep budget. Returns `None` once the replay asks for a sweep past [`REPLAY_SWEEPS`].
+    #[must_use]
+    pub fn bears(&mut self, reach: &Reach, state: &ActorState, ground: &impl Ground) -> Option<bool> {
+        if self.cells.replay_exhausted() {
+            return None;
+        }
+        let borne = bears(self.cells, reach, state, ground);
+        self.total = self.total.saturating_add(self.cells.sweeps.get());
+        (!self.cells.replay_exhausted()).then_some(borne)
+    }
+
     /// Whether the replay budget has been exhausted.
     #[must_use]
     pub fn exhausted(&self) -> bool {

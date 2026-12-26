@@ -15,22 +15,27 @@ use std::cell::{Cell, RefCell};
 use super::builds::{Builds, Cause, State};
 use super::{Crowd, Other, Rules, Terrain};
 use crate::actors::position::MorkPosition;
-use crate::build::{self, Aim, Build, Denied, EditPlan, Look, MAX_EDIT_CHUNKS};
+use crate::build::{self, Aim, Build, Denied, EditPlan, Look, MAX_EDIT_CHUNKS, MAX_EDIT_VOXELS};
 use crate::content::{MAX_PREDICTED_BUILDS, MorkHabitus};
-use crate::movement::facets::{self, ChunkGround};
+use crate::movement::facets::{self, ChunkGround, Mark};
 use crate::movement::{ActorState, Ladders, Solids};
-use crate::protocol::told_position;
-use crate::replica::{ChunkHeld, Collision};
-use crate::world::block::{Facing, MorkBlockId};
+use crate::protocol::{BUILD_OUTCOME_REPEATS, told_position};
+use crate::replica::{ChunkHeld, Collision, Replica};
+use crate::world::block::{AIR, Facing, MorkBlockId, MorkBlockTable};
 use crate::world::coords::local_xyz;
 use crate::world::ground;
-use crate::world::plants::{ColumnPlants, PlantRules};
-use crate::world::voxel::Voxel;
+use crate::world::plants::{ColumnPlants, PlantId, PlantRules};
+use crate::world::voxel::{RampMode, Voxel};
 use crate::world::{ChunkPos, ColumnPos, VoxelPos};
 
 /// The most distinct chunks that active predicted builds may touch at once: up to
 /// [`MAX_EDIT_CHUNKS`] per build across [`MAX_PREDICTED_BUILDS`] entries.
 pub const MAX_PATCHED_GROUND_CHUNKS: usize = MAX_PREDICTED_BUILDS as usize * MAX_EDIT_CHUNKS;
+
+/// The most speculative plant removals held at once: up to [`MAX_EDIT_VOXELS`] cleared voxels per
+/// build across [`MAX_PREDICTED_BUILDS`] active builds, plus headroom for in-flight
+/// `AwaitingPlant` confirmations whose primary chunk already left `Builds`.
+pub const MAX_PATCHED_PLANTS: usize = MAX_PREDICTED_BUILDS as usize * MAX_EDIT_VOXELS * 2;
 
 /// Owned copies of resident [`ChunkGround`]s touched by active predicted builds, patched with
 /// predicted marks before each replay so [`Overlaid`] can lend `&ChunkGround` out through
@@ -84,6 +89,444 @@ impl PatchedGrounds {
         }
         self.entries.push((at, base.clone()));
         self.entries.last_mut().map(|(_, ground)| ground)
+    }
+}
+
+/// What the server currently says about one plant during [`PatchedPlants::reconcile`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum ServerPlant {
+    /// Column is no longer tracked by the client.
+    Unfollowed,
+    /// Column state is still loading or its map square is cold.
+    Cold,
+    /// Plant is still standing in the server's authoritative state.
+    Standing,
+    /// Plant is already removed in the server's authoritative state.
+    Removed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PlantPatchPhase {
+    /// Derived from a `State::Pending` dig; writes only once the replay reaches `seq`.
+    Pending,
+    /// The build's pending input was stalled by the server (`Builds::stall`); silent until dropped.
+    Stalled,
+    /// Server applied `seq` (`State::Applied`), waiting for `BuildOutcome`.
+    Applied,
+    /// Server sent `BuildOutcome::Landed { seq, version }` for `primary_chunk`; `support_voxel`
+    /// has not yet been confirmed cleared on the server.
+    Landed {
+        primary_version: u32,
+        /// First frame tick at which `primary_chunk` reached `primary_version` while a second
+        /// chunk's `support_voxel` had not yet cleared, bounding waiting when plans diverged.
+        settle_tick: Option<u64>,
+    },
+    /// Server confirmed `support_voxel` became `Mark::Nothing`; held independently of `seq` until
+    /// the server's plant mask confirms `id` is removed or the column/chunk leaves.
+    AwaitingPlant,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PlantPatch {
+    seq: u32,
+    id: PlantId,
+    support_voxel: VoxelPos,
+    primary_chunk: ChunkPos,
+    /// Whether `support_voxel` was an unmarked natural sliver when cleared (a server edit turning
+    /// it `Mark::Whole` immediately contradicts the speculative removal).
+    was_sliver: bool,
+    /// Whether `Predictor::hear` observed an edit setting `support_voxel` to `AIR` (`RampMode::Off`).
+    heard_air: bool,
+    /// Last non-`AIR` `RampMode::Off` block heard on `support_voxel` (judged against `table.solid`
+    /// during reconciliation).
+    heard_off_block: Option<MorkBlockId>,
+    phase: PlantPatchPhase,
+    writes: bool,
+}
+
+/// Preallocated speculative plant removals derived from predicted digs' cleared voxels
+/// (`DESIGN-obstacles.md` §4). Lives alongside [`PatchedGrounds`] in `Predictor`, allocates once in
+/// [`Self::open`], and never allocates during play (`D-PSG42SGCEEZ762OS`).
+#[derive(Clone, Debug, Default)]
+pub struct PatchedPlants {
+    entries: Vec<PlantPatch>,
+    /// Preallocated snapshot of `Pending` patches saved at `start_replay` for `restore_pending`
+    /// and `restore_untaken`.
+    saved_pending: Vec<PlantPatch>,
+    /// Last active `(ColumnPos, mask)` set published to `Replica` via `sync_dirty_columns`.
+    published: Vec<(ColumnPos, u8)>,
+    /// Scratch buffer for `sync_dirty_columns` so dirty reconciliation never allocates.
+    current_cols: Vec<(ColumnPos, u8)>,
+}
+
+impl PatchedPlants {
+    /// An empty table with no allocation.
+    pub const fn new() -> Self {
+        Self { entries: Vec::new(), saved_pending: Vec::new(), published: Vec::new(), current_cols: Vec::new() }
+    }
+
+    /// Reserves room for `build_capacity` predicted builds (clamped to [`MAX_PATCHED_PLANTS`])
+    /// when a world opens, clearing prior entries.
+    pub fn open(&mut self, build_capacity: usize) {
+        self.entries.clear();
+        self.saved_pending.clear();
+        self.published.clear();
+        self.current_cols.clear();
+        let cap = (build_capacity.saturating_mul(MAX_EDIT_VOXELS).saturating_mul(2)).min(MAX_PATCHED_PLANTS);
+        let col_cap = (build_capacity.saturating_mul(MAX_EDIT_CHUNKS).saturating_mul(2)).min(MAX_PATCHED_PLANTS);
+        self.entries.reserve(cap);
+        self.saved_pending.reserve(cap);
+        self.published.reserve(col_cap);
+        self.current_cols.reserve(col_cap);
+    }
+
+    /// Drops all entries and frees storage when a world ends.
+    pub fn close(&mut self) {
+        self.entries.clear();
+        self.entries.shrink_to_fit();
+        self.saved_pending.clear();
+        self.saved_pending.shrink_to_fit();
+        self.published.clear();
+        self.published.shrink_to_fit();
+        self.current_cols.clear();
+        self.current_cols.shrink_to_fit();
+    }
+
+    /// Number of tracked speculative plant removals (active, paused mid-replay, or awaiting plant).
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether no speculative plant removals are currently tracked.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// Active 4-bit speculative removal mask for `column` (bits `0..4`).
+    pub fn active_mask(&self, column: ColumnPos) -> u8 {
+        let mut mask = 0u8;
+        for entry in &self.entries {
+            if entry.writes && entry.id.column == column {
+                mask |= 1u8 << entry.id.cell;
+            }
+        }
+        mask
+    }
+
+    /// Masks any actively removed speculative plants out of `plants` for `column`.
+    #[inline]
+    pub fn apply(&self, column: ColumnPos, plants: ColumnPlants) -> ColumnPlants {
+        plants.without_mask(self.active_mask(column))
+    }
+
+    /// Saves `Pending` patches before a replay and deactivates untaken pending ones (`seq >= from`)
+    /// so each replay applies them at their own `seq`.
+    pub(super) fn start_replay(&mut self, from: Option<u32>) {
+        self.saved_pending.clear();
+        for entry in &mut self.entries {
+            if entry.phase == PlantPatchPhase::Pending {
+                if self.saved_pending.len() < self.saved_pending.capacity() {
+                    self.saved_pending.push(*entry);
+                }
+                if from.is_some_and(|seq| entry.seq >= seq) {
+                    entry.writes = false;
+                }
+            }
+        }
+    }
+
+    /// Restores the saved `Pending` patches when a replay aborts over a gap (`Why::Missing`).
+    pub(super) fn restore_pending(&mut self) {
+        self.entries.retain(|entry| entry.phase != PlantPatchPhase::Pending);
+        for &saved in &self.saved_pending {
+            if self.entries.len() < self.entries.capacity() {
+                self.entries.push(saved);
+            }
+        }
+        self.saved_pending.clear();
+    }
+
+    /// Restores `writes` on untaken `Pending` patches (`seq >= from`) after a replay finishes.
+    pub(super) fn restore_untaken(&mut self, from: Option<u32>) {
+        if let Some(from) = from {
+            for entry in &mut self.entries {
+                if entry.phase == PlantPatchPhase::Pending && entry.seq >= from {
+                    entry.writes = self
+                        .saved_pending
+                        .iter()
+                        .any(|saved| saved.seq == entry.seq && saved.id == entry.id && saved.writes);
+                }
+            }
+        }
+        self.saved_pending.clear();
+    }
+
+    /// Records one speculative removal for pending build `seq`, active immediately in the current
+    /// replay step. Returns `false` if reserved capacity is full (never reallocates during play).
+    pub(super) fn insert_pending(
+        &mut self,
+        seq: u32,
+        id: PlantId,
+        support_voxel: VoxelPos,
+        primary_chunk: ChunkPos,
+        was_sliver: bool,
+    ) -> bool {
+        if let Some(existing) = self
+            .entries
+            .iter_mut()
+            .find(|entry| entry.phase == PlantPatchPhase::Pending && entry.seq == seq && entry.id == id)
+        {
+            existing.support_voxel = support_voxel;
+            existing.primary_chunk = primary_chunk;
+            existing.was_sliver = was_sliver;
+            existing.writes = true;
+            return true;
+        }
+        if self.entries.len() == self.entries.capacity() {
+            return false;
+        }
+        self.entries.push(PlantPatch {
+            seq,
+            id,
+            support_voxel,
+            primary_chunk,
+            was_sliver,
+            heard_air: false,
+            heard_off_block: None,
+            phase: PlantPatchPhase::Pending,
+            writes: true,
+        });
+        true
+    }
+
+    /// Activates existing `Pending` patches of `seq` when `judge_faceted` kept its prior `Landed`
+    /// judgement without re-judging anew.
+    pub(super) fn activate_pending_seq(&mut self, seq: u32) {
+        for entry in &mut self.entries {
+            if entry.phase == PlantPatchPhase::Pending && entry.seq == seq {
+                entry.writes = true;
+            }
+        }
+    }
+
+    /// Drops `Pending` patches of `seq` (before re-deriving on a fresh judgement, or when denied).
+    pub(super) fn remove_pending_seq(&mut self, seq: u32) {
+        self.entries.retain(|entry| !(entry.phase == PlantPatchPhase::Pending && entry.seq == seq));
+    }
+
+    /// Drops all unresolved (`Pending | Stalled | Applied`) patches of `seq` on
+    /// `Denied`/`Unstored`/expiry.
+    pub(super) fn remove_seq(&mut self, seq: u32) {
+        self.entries.retain(|entry| {
+            !(entry.seq == seq
+                && matches!(entry.phase, PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied))
+        });
+    }
+
+    /// Drops all unresolved (`Pending | Stalled | Applied`) patches whose sequence lies in
+    /// `first..=last` on `Dropped`/`Refused`.
+    pub(super) fn remove_unresolved_in(&mut self, first: u32, last: u32) {
+        self.entries.retain(|entry| {
+            !(entry.seq >= first
+                && entry.seq <= last
+                && matches!(entry.phase, PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied))
+        });
+    }
+
+    /// Silences `Pending` patches of stalled inputs (`applied_seq < seq <= stalled_seq`).
+    pub(super) fn stall(&mut self, applied_seq: u32, stalled_seq: u32) {
+        for entry in &mut self.entries {
+            if entry.phase == PlantPatchPhase::Pending && entry.seq > applied_seq && entry.seq <= stalled_seq {
+                entry.phase = PlantPatchPhase::Stalled;
+                entry.writes = false;
+            }
+        }
+    }
+
+    /// Retires `Pending` patches with `seq <= applied_seq` to `Applied`.
+    pub(super) fn retire(&mut self, applied_seq: u32) {
+        for entry in &mut self.entries {
+            if entry.phase == PlantPatchPhase::Pending && entry.seq <= applied_seq {
+                entry.phase = PlantPatchPhase::Applied;
+                entry.writes = true;
+            }
+        }
+    }
+
+    /// Marks unresolved patches of `seq` as landed with primary chunk version `version`.
+    pub(super) fn land(&mut self, seq: u32, version: u32) {
+        for entry in &mut self.entries {
+            if entry.seq == seq
+                && matches!(entry.phase, PlantPatchPhase::Pending | PlantPatchPhase::Stalled | PlantPatchPhase::Applied)
+            {
+                entry.phase = PlantPatchPhase::Landed { primary_version: version, settle_tick: None };
+                entry.writes = true;
+            }
+        }
+    }
+
+    /// Drops `Pending` patches on teleport/reset (`Predictor::reset`).
+    pub(super) fn drop_pending(&mut self) {
+        self.entries.retain(|entry| entry.phase != PlantPatchPhase::Pending);
+        self.saved_pending.clear();
+    }
+
+    /// Notes an authoritative server edit heard for voxel `at` (`Predictor::hear`).
+    pub(super) fn hear(&mut self, at: VoxelPos, voxel: Voxel) {
+        if voxel.mode() != RampMode::Off {
+            return;
+        }
+        for entry in &mut self.entries {
+            if entry.support_voxel == at {
+                if voxel.block() == AIR {
+                    entry.heard_air = true;
+                } else {
+                    entry.heard_off_block = Some(voxel.block());
+                }
+            }
+        }
+    }
+
+    /// Drops patches whose `support_voxel` chunk (or `primary_chunk` before `AwaitingPlant`) is
+    /// no longer held by the replica.
+    pub(super) fn leave_absent(&mut self, mut held: impl FnMut(ChunkPos) -> ChunkHeld) {
+        self.entries.retain(|entry| {
+            let support_chunk = entry.support_voxel.chunk();
+            if matches!(held(support_chunk), ChunkHeld::Absent) {
+                return false;
+            }
+            if !matches!(entry.phase, PlantPatchPhase::AwaitingPlant)
+                && support_chunk != entry.primary_chunk
+                && matches!(held(entry.primary_chunk), ChunkHeld::Absent)
+            {
+                return false;
+            }
+            true
+        });
+    }
+
+    /// Drops patches tied to a chunk leaving the replica (`Predictor::leave_chunk`).
+    pub(super) fn leave_chunk(&mut self, chunk: ChunkPos) {
+        self.entries.retain(|entry| {
+            if entry.support_voxel.chunk() == chunk {
+                return false;
+            }
+            if !matches!(entry.phase, PlantPatchPhase::AwaitingPlant) && entry.primary_chunk == chunk {
+                return false;
+            }
+            true
+        });
+    }
+
+    /// Reconciles every speculative removal against what the server says of *that plant* and *that
+    /// voxel* (`DESIGN-obstacles.md` §4), never promoting solely on the primary chunk's version:
+    /// - Confirmed removed by the server's plant mask -> dropped immediately.
+    /// - Confirmed cleared (`Mark::Nothing`) on `support_voxel` after `Landed` -> promoted to
+    ///   `AwaitingPlant` so the plant never returns when the chunk arrives before the column.
+    /// - Uncleared once `support_voxel`'s own chunk settled (or contradicted / past the reorder
+    ///   window for a second chunk) -> dropped so a removal that never happened cannot hang.
+    pub(super) fn reconcile(
+        &mut self,
+        table: &MorkBlockTable,
+        frame_tick: u64,
+        mut chunk_held: impl FnMut(ChunkPos) -> ChunkHeld,
+        mut heard_version: impl FnMut(ChunkPos) -> Option<u32>,
+        mut voxel: impl FnMut(VoxelPos) -> Option<Voxel>,
+        mut server_plant: impl FnMut(PlantId) -> ServerPlant,
+    ) {
+        self.entries.retain_mut(|entry| {
+            match server_plant(entry.id) {
+                ServerPlant::Removed | ServerPlant::Unfollowed => return false,
+                ServerPlant::Cold | ServerPlant::Standing => {}
+            }
+            let support_chunk = entry.support_voxel.chunk();
+            let support_held = chunk_held(support_chunk);
+            if matches!(support_held, ChunkHeld::Absent) {
+                return false;
+            }
+            if !matches!(entry.phase, PlantPatchPhase::AwaitingPlant)
+                && support_chunk != entry.primary_chunk
+                && matches!(chunk_held(entry.primary_chunk), ChunkHeld::Absent)
+            {
+                return false;
+            }
+            let current_mark = voxel(entry.support_voxel).and_then(|v| ground::voxel_mark(v, table));
+            let heard_non_air_mark =
+                entry.heard_off_block.map(|b| if table.solid(b) { Mark::Whole } else { Mark::Nothing });
+            let voxel_cleared =
+                entry.heard_air || current_mark == Some(Mark::Nothing) || heard_non_air_mark == Some(Mark::Nothing);
+            match &mut entry.phase {
+                PlantPatchPhase::AwaitingPlant
+                | PlantPatchPhase::Pending
+                | PlantPatchPhase::Stalled
+                | PlantPatchPhase::Applied => true,
+                PlantPatchPhase::Landed { primary_version, settle_tick } => {
+                    if voxel_cleared {
+                        entry.phase = PlantPatchPhase::AwaitingPlant;
+                        entry.writes = true;
+                        return true;
+                    }
+                    if support_chunk == entry.primary_chunk {
+                        let reached = heard_version(entry.primary_chunk).is_some_and(|h| h >= *primary_version)
+                            || matches!(support_held, ChunkHeld::Resident(rv) if rv >= *primary_version);
+                        return !reached;
+                    }
+                    if entry.was_sliver && (current_mark == Some(Mark::Whole) || heard_non_air_mark == Some(Mark::Whole))
+                    {
+                        return false;
+                    }
+                    let primary_reached = heard_version(entry.primary_chunk).is_some_and(|h| h >= *primary_version)
+                        || matches!(chunk_held(entry.primary_chunk), ChunkHeld::Resident(rv) if rv >= *primary_version);
+                    if primary_reached {
+                        let start = *settle_tick.get_or_insert(frame_tick);
+                        if frame_tick > start.saturating_add(u64::from(BUILD_OUTCOME_REPEATS)) {
+                            return false;
+                        }
+                    }
+                    true
+                }
+            }
+        });
+    }
+
+    /// Notifies `replica` of any column whose effective `(replica_mask | predicted_mask)` changed
+    /// since the last sync, using preallocated buffers so play never allocates.
+    pub(super) fn sync_dirty_columns(&mut self, replica: &mut Replica) {
+        self.current_cols.clear();
+        for entry in &self.entries {
+            if !entry.writes {
+                continue;
+            }
+            let col = entry.id.column;
+            let bit = 1u8 << entry.id.cell;
+            if let Some((_, mask)) = self.current_cols.iter_mut().find(|(c, _)| *c == col) {
+                *mask |= bit;
+            } else if self.current_cols.len() < self.current_cols.capacity() {
+                self.current_cols.push((col, bit));
+            }
+        }
+        for &(col, cur_mask) in &self.current_cols {
+            let prev_mask = self.published.iter().find(|&&(c, _)| c == col).map_or(0, |&(_, m)| m);
+            let rep_mask = replica.column_plant_mask(col).unwrap_or(0);
+            if (rep_mask | prev_mask) != (rep_mask | cur_mask) {
+                replica.note_plant_column_dirty(col);
+            }
+        }
+        for &(col, prev_mask) in &self.published {
+            if self.current_cols.iter().any(|&(c, _)| c == col) {
+                continue;
+            }
+            let rep_mask = replica.column_plant_mask(col).unwrap_or(0);
+            if (rep_mask | prev_mask) != rep_mask {
+                replica.note_plant_column_dirty(col);
+            }
+        }
+        self.published.clear();
+        for &item in &self.current_cols {
+            if self.published.len() < self.published.capacity() {
+                self.published.push(item);
+            }
+        }
     }
 }
 
@@ -189,10 +632,12 @@ impl ReplayPlants {
 }
 
 /// Faceted world view pairing [`Overlaid`] with owned patched copies of resident [`ChunkGround`]s
-/// so `facets::Ground::chunk` lends `&ChunkGround` with predicted marks applied.
+/// and speculative [`PatchedPlants`] removals so `facets::Ground` reads predicted terrain and
+/// plants together.
 pub(super) struct FacetedOverlaid<'a, T> {
     pub overlaid: Overlaid<'a, T>,
     pub patched: &'a PatchedGrounds,
+    pub patched_plants: &'a PatchedPlants,
     /// Optional per-replay plant cache shared with `holds_faceted_box` (`None` outside a replay).
     pub plants: Option<&'a RefCell<ReplayPlants>>,
     /// True for replay and judging (any unready or missing in-world chunk notes a gap);
@@ -243,8 +688,37 @@ impl<T: Terrain> facets::Ground for FacetedOverlaid<'_, T> {
         if found.is_none() && self.strict_ground {
             self.overlaid.terrain.note_gap();
         }
-        found
+        found.map(|col| self.patched_plants.apply(at, col))
     }
+}
+
+/// Whether replacing the current voxel at `at` with `next` clears solid ground or an unmarked
+/// natural sliver that may support a standing plant, matching `server/src/sim.rs`'s
+/// `clears_plant_support`. Returns `Some(was_sliver)` when it clears support, else `None`.
+pub(super) fn clears_plant_support<T: Terrain>(
+    view: &FacetedOverlaid<'_, T>,
+    at: VoxelPos,
+    next: Voxel,
+) -> Option<bool> {
+    let table = view.overlaid.terrain.table();
+    if ground::voxel_mark(next, table) != Some(Mark::Nothing) {
+        return None;
+    }
+    let Collision::Voxel(current) = view.overlaid.collision(at) else {
+        return None;
+    };
+    if current == next {
+        return None;
+    }
+    if table.solid(current.block()) {
+        return Some(false);
+    }
+    if ground::voxel_mark(current, table).is_some() {
+        return None;
+    }
+    let cg = facets::Ground::chunk(view, at.chunk())?;
+    let (lx, ly, lz) = local_xyz(at.index());
+    cg.sliver([lx, ly, lz]).then_some(true)
 }
 
 /// Rebuilds `patched` from authoritative queued edits not yet baked into resident
