@@ -69,3 +69,7 @@ Suite budget: `137 s / 158 s` (*measured*); new module tests `< 0.5 s` (*guessed
 - **GPU shader delta on the 4-word quad** in `crowd-d256-night-near-lit` (leaves `~0.41–0.48 ms` of `7 ms`, *measured* baseline) and cracked/dense wall scenes: *guessed* `<= 0.1 ms` from the trial's `0.02–0.04 ms` on easy ground; measured first in Commit 1, repeated in Commit 5, and re-judged once `task/air-and-sun` lands (criterion 2).
 - **Mesh-job CPU delta on wall-heavy chunks** across both slope and faceted paths: *worked out* `+7–14%` (`+0.07–0.13 ms` on `0.96 ms` slope baseline); faceted wall-heavy cost and real-chunk delta stay *guessed* until Commit 3's interleaved A/B.
 - **New module test wall time** (`< 0.5 s` total) and **owner's judgement of the farmhouse** (criterion 4, Commit 4) stay *guessed* until run and seen.
+
+## Before main
+- **Modded finish on natural stone:** a mod that gives natural stone a finish sees it on wholly exposed faces only, not on faces the ground has cut into triangles (player cost: in such a mod, natural rock changes look where faceted ground partially clips a block; base content leaves natural stone plain).
+- **Near-to-far chunk join with slid corners:** no test yet checks an adjoining fine/coarse chunk pair or a missing neighbour arriving later with slides enabled (player cost: none expected while chunk borders stay pinned at `0`/`16`, though a border-pinning regression at a near/far boundary would escape the current single-level tests).
