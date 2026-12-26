@@ -1308,4 +1308,55 @@ mod tests {
             })
             .expect("sq is built");
     }
+
+    #[test]
+    fn new_ground_set_spawns_on_open_road_clear_of_houses() {
+        use crate::content::{ServerLocal, SharedContent};
+
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared content loads");
+        let local = ServerLocal::load(&folder, &shared).expect("new-ground server content loads");
+        let wg = shared.worldgen();
+        assert!(wg.is_faceted(), "new-ground must enable faceted ground");
+        let map = shared.map().expect("new-ground keeps the map");
+        let table = shared.table();
+        let seed = local.server.world.terrain_seed;
+        let squares = MapSquares::new(map.clone(), seed);
+        let players = &local.server.players;
+        assert!(!local.mob_spawns.is_empty(), "new-ground places mobs ahead of spawn");
+
+        let mut cols = vec![
+            ("seat 0", players.spawn_x, players.spawn_z),
+            ("seat 1", players.spawn_x + players.spawn_spacing_voxels, players.spawn_z),
+        ];
+        for mob in &local.mob_spawns {
+            cols.push(("mob", mob.x, mob.z));
+        }
+        for (label, x, z) in cols {
+            let sq = MapSquares::square_of_voxel(x, z);
+            squares.warm(sq);
+            squares
+                .with_square(sq, |built| {
+                    let in_house = built.houses.iter().any(|h| {
+                        (h.min[0] - 1..=h.min[0] + h.size[0]).contains(&x)
+                            && (h.min[1] - 1..=h.min[1] + h.size[1]).contains(&z)
+                    });
+                    assert!(!in_house, "{label} at ({x}, {z}) overlaps a stand-in house");
+                    if label == "seat 0" {
+                        assert!(built.list.tread(&map, i64::from(x), i64::from(z)).is_some(), "seat 0 sits on a road");
+                    }
+                    let top = map_column_top(&wg, &map, built, seed, x, z, |b| table.solid(b));
+                    assert_ne!(top, NO_TOP, "{label} at ({x}, {z}) has solid ground");
+                    for dy in 1..=4 {
+                        assert_eq!(
+                            map_block_at(&wg, &map, built, seed, VoxelPos::new(x, top + dy, z)),
+                            AIR,
+                            "{label} headroom at ({x}, {}, {z})",
+                            top + dy
+                        );
+                    }
+                })
+                .expect("square warmed");
+        }
+    }
 }
