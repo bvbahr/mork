@@ -589,8 +589,9 @@ pub const MS_PER_SECOND: u32 = 1000;
 
 /// The fastest the players' actors may be eased: past it a frame closes the whole gap.
 const MAX_REMOTE_BLEND_PER_S: u32 = 1000;
-/// The longest a silent actor may be carried on, in milliseconds.
-const MAX_REMOTE_CARRY_MS: u32 = 5000;
+/// The most of its gap another actor told in turn may still have when its next word is due, in
+/// percent: at 0 every word is a jump, at 100 the gap never closes.
+const MAX_TURN_LEFT_PERCENT: u32 = 99;
 /// The longest the own actor may take to rise up a step, in milliseconds: past it the view lags a walk up stairs by
 /// more than a step.
 const MAX_STEP_EASE_MS: u32 = 1000;
@@ -605,23 +606,22 @@ const MAX_REMOTE_SNAP_M: u32 = 1000;
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct MorkRemoteEasing {
-    /// How fast the actors close on where the server has them, as the whole number of times a
-    /// second would close the gap if it were alone: higher follows the server more closely and
-    /// shows its steps more, lower is smoother and lags more.
+    /// How fast actors told often, and any walker in the air even when told in turn, close on where the server has
+    /// them, as the whole number of times a second would close the gap if it were alone: higher follows the server
+    /// more closely and shows its steps more, lower is smoother and lags more.
     pub blend_per_s: u32,
-    /// How long, in milliseconds, an actor the server has gone quiet on is carried on at the
-    /// velocity it was last told, before it is held where it is: past it the server is gone, or
-    /// the actor, and walking on would only walk it through walls.
-    pub carry_ms: u32,
+    /// The share of its gap, in percent (1 to 99), another actor told in turn (less often than every half floor
+    /// interval) still has left when its next word is due: lower follows the word sooner and shows the turn as a
+    /// tug, higher is evener and leaves a body off its way for longer.
+    pub turn_left_percent: u32,
     /// How long, in milliseconds, the player's own actor seen from its eyes, and the eye with it,
     /// take to rise up a step the sim lifted it up at once (D-4DJW22T654YXHX4K): quick at first,
-    /// settling at the end. The others are eased by `blend_per_s` already.
+    /// settling at the end. The others are eased by `blend_per_s` or `turn_left_percent` already.
     pub step_ms: u32,
-    /// How far, in metres, another actor that missed a turn of the server's may be drawn from where the word that
-    /// ends the silence (two floor intervals or more after its last) puts it and still be eased there: farther, it is
-    /// drawn there at once. A teleport, a step longer than the actor can have moved, is drawn there at once too,
-    /// whether or not a turn was missed. Every other word is eased however far it puts the actor, the punctual one that
-    /// follows a late word at once included.
+    /// How far, in metres, another actor whose words lie two floor intervals or more apart may be drawn from where
+    /// the new word puts it and still be eased there: farther, it is drawn there at once. A teleport, a step longer
+    /// than the actor can have moved, is drawn there at once too, whatever the gap. Every other word is eased however
+    /// far it puts the actor, the punctual one that follows a late word at once included.
     pub snap_m: u32,
 }
 
@@ -630,7 +630,7 @@ impl MorkRemoteEasing {
     /// a client hands it to the same bounds as the content it came from.
     pub fn validate(&self) -> Result<(), String> {
         within("blend_per_s", self.blend_per_s, MAX_REMOTE_BLEND_PER_S)?;
-        within("carry_ms", self.carry_ms, MAX_REMOTE_CARRY_MS)?;
+        within("turn_left_percent", self.turn_left_percent, MAX_TURN_LEFT_PERCENT)?;
         within("step_ms", self.step_ms, MAX_STEP_EASE_MS)?;
         within("snap_m", self.snap_m, MAX_REMOTE_SNAP_M)
     }
@@ -1209,7 +1209,7 @@ mod tests {
                            "actor_lod": [], "actor_pose": {{"far_from_m": 35, "every": 2}}, "spare_slots": {spare}, "actors": 0, "actor_kind": null, "actor_counts": {{}},
                            "crowd_bands": {{"percent": [], "nearest_m": 2, "depth_m": 15, "front_percent": 80, "front_degrees": 90}},
                            "remote_actors": 0,
-                           "remote_easing": {{"blend_per_s": 12, "carry_ms": 250, "step_ms": 200, "snap_m": 3}},
+                           "remote_easing": {{"blend_per_s": 12, "turn_left_percent": 5, "step_ms": 200, "snap_m": 3}},
                            "mesh_pages_per_column": [4, 2, 1], "predicted_builds": 8, "predicted_slots": 0}},
                 "input_lead_margin_ticks": 0,
                 "controls": {{"full_turn_ms": 2850, "hold_ms": 500, "place_block": "t:brick", "kit_slot_keys": ["1", "2"],
@@ -1944,5 +1944,33 @@ mod tests {
         assert!(profiled(MorkProfiling { window_ms: MAX_FIGURES_WINDOW_MS + 1, ..kept }).is_err());
         assert!(profiled(MorkProfiling { profiles_kept: 0, ..kept }).is_err(), "the profile just written is kept");
         assert!(profiled(MorkProfiling { profiles_kept: MAX_PROFILES_KEPT + 1, ..kept }).is_err());
+    }
+
+    #[test]
+    fn remote_easing_holds_each_field_to_its_bounds() {
+        let base = ClientContent::load(&base()).expect("the base client content loads");
+        let eased = |remote_easing: MorkRemoteEasing| {
+            ClientContent { world: ClientWorldContent { remote_easing, ..base.world.clone() }, ..base.clone() }
+                .validate()
+        };
+        let shipped = base.world.remote_easing;
+        assert_eq!(shipped.turn_left_percent, 5);
+        assert!(eased(shipped).is_ok());
+        assert!(eased(MorkRemoteEasing { blend_per_s: 0, ..shipped }).is_err());
+        assert!(eased(MorkRemoteEasing { blend_per_s: MAX_REMOTE_BLEND_PER_S, ..shipped }).is_ok());
+        assert!(eased(MorkRemoteEasing { blend_per_s: MAX_REMOTE_BLEND_PER_S + 1, ..shipped }).is_err());
+        let zero = eased(MorkRemoteEasing { turn_left_percent: 0, ..shipped }).expect_err("a jump at every word");
+        assert!(zero.contains("world.remote_easing.turn_left_percent 0 is outside 1..=99"), "{zero}");
+        assert!(eased(MorkRemoteEasing { turn_left_percent: 1, ..shipped }).is_ok());
+        assert!(eased(MorkRemoteEasing { turn_left_percent: MAX_TURN_LEFT_PERCENT, ..shipped }).is_ok());
+        let hundred = eased(MorkRemoteEasing { turn_left_percent: MAX_TURN_LEFT_PERCENT + 1, ..shipped })
+            .expect_err("a gap that never closes");
+        assert!(hundred.contains("world.remote_easing.turn_left_percent 100 is outside 1..=99"), "{hundred}");
+        assert!(eased(MorkRemoteEasing { step_ms: 0, ..shipped }).is_err());
+        assert!(eased(MorkRemoteEasing { step_ms: MAX_STEP_EASE_MS, ..shipped }).is_ok());
+        assert!(eased(MorkRemoteEasing { step_ms: MAX_STEP_EASE_MS + 1, ..shipped }).is_err());
+        assert!(eased(MorkRemoteEasing { snap_m: 0, ..shipped }).is_err());
+        assert!(eased(MorkRemoteEasing { snap_m: MAX_REMOTE_SNAP_M, ..shipped }).is_ok());
+        assert!(eased(MorkRemoteEasing { snap_m: MAX_REMOTE_SNAP_M + 1, ..shipped }).is_err());
     }
 }

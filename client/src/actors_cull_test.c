@@ -251,47 +251,59 @@ static void the_rows_left_out_are_those_on_the_picture_not_submitted(const Camer
 }
 
 /* The bytes a plan counts for a store are the ones it allocates, which its arrays fill, each in the block and past the
-   one before. */
+   one before, scaled to the loaded rigs' largest bone count rather than a fixed bone cap. */
 static void a_store_takes_the_bytes_a_plan_counts_for_it(void)
 {
-    static const uint32_t BONES[] = { 3, 0, 17 };
-    constexpr uint32_t KINDS = sizeof BONES / sizeof *BONES;
+    static_assert(sizeof(ActorInstance) == 3 * sizeof(uint32_t), "ActorInstance holds sky, block, row only");
+    static const uint32_t BONE_SETS[][3] = { { 3, 0, 17 }, { 3, 0, 70 } };
+    constexpr uint32_t KINDS = 3;
     static const uint32_t SLOTS[] = { 0, 1, 640 };
-    for (size_t s = 0; s < sizeof SLOTS / sizeof *SLOTS; s++) {
-        uint32_t slots = SLOTS[s];
-        ActorsStore store = {};
-        if (!check(actors_store_make(&store, slots, KINDS, BONES), "a store for %u slots is made", (unsigned)slots)) {
-            continue;
+    check(actors_shade_slot_words(17) == 2 + MORK_LIGHT_SLOTS * 1, "17 bones take 1 word per beam record");
+    check(actors_shade_slot_words(70) == 2 + MORK_LIGHT_SLOTS * 3, "70 bones take 3 words per beam record");
+    check(actors_store_slot_bytes(70) > actors_store_slot_bytes(17), "slot bytes scale with loaded max_bones");
+    for (size_t b = 0; b < sizeof BONE_SETS / sizeof *BONE_SETS; b++) {
+        const uint32_t *bones = BONE_SETS[b];
+        uint32_t max_bones = actors_max_bones(KINDS, bones);
+        for (size_t s = 0; s < sizeof SLOTS / sizeof *SLOTS; s++) {
+            uint32_t slots = SLOTS[s];
+            ActorsStore store = {};
+            if (!check(actors_store_make(&store, slots, KINDS, bones), "a store for %u slots is made",
+                       (unsigned)slots)) {
+                continue;
+            }
+            size_t planned = actors_store_kinds_bytes(KINDS, bones) + slots * actors_store_slot_bytes(max_bones);
+            check(store.bytes == planned, "a store of %u slots allocates %zu bytes, and a plan counts %zu",
+                  (unsigned)slots, store.bytes, planned);
+            uint32_t expected_shade_cap = slots * actors_shade_slot_words(max_bones);
+            check(store.shade_capacity == expected_shade_cap,
+                  "shade_capacity is %u, expected %u for %u slots and %u max_bones", (unsigned)store.shade_capacity,
+                  (unsigned)expected_shade_cap, (unsigned)slots, (unsigned)max_bones);
+            const struct {
+                const void *array;
+                size_t bytes;
+            } arrays[] = {
+                { store.spheres[0], bones[0] * sizeof(ActorSphere) },
+                { store.spheres[1], bones[1] * sizeof(ActorSphere) },
+                { store.spheres[2], bones[2] * sizeof(ActorSphere) },
+                { store.boxes, slots * sizeof(MorkBounds) },
+                { store.row_placements, slots * sizeof(MorkPlacement) },
+                { store.row_instances, slots * sizeof(ActorInstance) },
+                { store.row_submitted, slots * sizeof(uint32_t) },
+                { store.seen_placements, slots * sizeof(MorkPlacement) },
+                { store.seen_instances, slots * sizeof(ActorInstance) },
+                { store.shade_words, (size_t)store.shade_capacity * sizeof(uint32_t) },
+            };
+            const unsigned char *next = store.block;
+            for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {
+                check(arrays[i].array == next, "array %zu of %u slots does not follow the one before", i,
+                      (unsigned)slots);
+                next += arrays[i].bytes;
+            }
+            check(next == (const unsigned char *)store.block + store.bytes,
+                  "the arrays of %u slots do not fill the block", (unsigned)slots);
+            actors_store_free(&store);
+            check(store.block == nullptr && store.bytes == 0, "a freed store holds nothing");
         }
-        size_t planned = actors_store_kinds_bytes(KINDS, BONES) + slots * actors_store_slot_bytes();
-        check(store.bytes == planned, "a store of %u slots allocates %zu bytes, and a plan counts %zu",
-              (unsigned)slots, store.bytes, planned);
-        const struct {
-            const void *array;
-            size_t bytes;
-        } arrays[] = {
-            { store.spheres[0], BONES[0] * sizeof(ActorSphere) },
-            { store.spheres[1], BONES[1] * sizeof(ActorSphere) },
-            { store.spheres[2], BONES[2] * sizeof(ActorSphere) },
-            { store.boxes, slots * sizeof(MorkBounds) },
-            { store.row_placements, slots * sizeof(MorkPlacement) },
-            { store.row_instances, slots * sizeof(ActorInstance) },
-            { store.row_submitted, slots * sizeof(uint32_t) },
-            { store.seen_placements, slots * sizeof(MorkPlacement) },
-            { store.seen_instances, slots * sizeof(ActorInstance) },
-            { store.seen_bounds, slots * sizeof(MorkBounds) },
-            { store.seen_proven, slots * sizeof(uint32_t) },
-            { store.seen_above, slots * sizeof(float) },
-        };
-        const unsigned char *next = store.block;
-        for (size_t i = 0; i < sizeof arrays / sizeof *arrays; i++) {
-            check(arrays[i].array == next, "array %zu of %u slots does not follow the one before", i, (unsigned)slots);
-            next += arrays[i].bytes;
-        }
-        check(next == (const unsigned char *)store.block + store.bytes, "the arrays of %u slots do not fill the block",
-              (unsigned)slots);
-        actors_store_free(&store);
-        check(store.block == nullptr && store.bytes == 0, "a freed store holds nothing");
     }
 }
 

@@ -22,14 +22,11 @@ typedef struct ActorSphere {
 } ActorSphere;
 
 /* What the vertex stage takes of each instance beside its placement: the sky light and the block light its
-   body stands in, its row of the palette, and the beams whose walk its fragments skip, a bit a light slot, those
-   at or above `above`, relative to the eye. */
+   body stands in, and its row of the palette (and of the flashlight-shade header table). */
 typedef struct ActorInstance {
     float sky;
     float block;
     uint32_t row;
-    uint32_t proven;
-    float above;
 } ActorInstance;
 
 /* Writes into `out` the sphere of each of a kind's `bones`, from the vertices of its `levels` meshes,
@@ -82,15 +79,21 @@ typedef struct ActorsStore {
     /* The frame's visible actors, as they are written to the buffers. */
     MorkPlacement *seen_placements;
     ActorInstance *seen_instances;
-    /* Of those, the figures the core judges the beams' walks to, and what it says: the beams proved clear, and
-       from what height. */
-    MorkBounds *seen_bounds;
-    uint32_t *seen_proven;
-    float *seen_above;
+    /* Packed flashlight-shade headers and per-beam bone bit-records, written by
+       mork_core_actor_shades and uploaded to the GPU when any beam is live. */
+    uint32_t *shade_words;
+    uint32_t shade_capacity;
 } ActorsStore;
 
-/* What each slot of the table adds to a store. */
-size_t actors_store_slot_bytes(void);
+/* The bone count of the largest rig among `kinds` kinds. */
+uint32_t actors_max_bones(uint32_t kinds, const uint32_t bones[]);
+
+/* Worst-case uint32_t words in the packed flashlight-shade buffer for one actor slot, given the
+   largest rig's bone count `max_bones`: 2 header words plus one bit-record per light slot. */
+uint32_t actors_shade_slot_words(uint32_t max_bones);
+
+/* What each slot of the table adds to a store, given the largest rig's bone count `max_bones`. */
+size_t actors_store_slot_bytes(uint32_t max_bones);
 
 /* What the spheres of `kinds` kinds, of `bones[kind]` bones each, add to a store. */
 size_t actors_store_kinds_bytes(uint32_t kinds, const uint32_t bones[]);

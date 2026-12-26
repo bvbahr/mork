@@ -18,17 +18,17 @@ The owner's word (D-4CAVBY52XNUR55NB): zombie_1 finds no routes. It walks straig
 - zombie_1's `hunt.give_up_s` goes from 5 to 60 in step 3, before P256 runs, for the owner to tune ("i think we might tune the 5 seconds memory to a higher value, like 60 seconds"). The runs report how many hunters stand at an empty place, which grows with it.
 - zombie_1 loses `navigation` and gets `spacing` with today's numbers. The base set drops its three navigation sizes, so a mod that adds a routing enemy is told at load what to state.
 
-With no routing kind loaded the server makes no graphs, fields, queues or follower tables, spends no navigation budget, and an edit marks nothing for rebuilding. Only the spacing table is left: 15,056 B for 264 actors.
+With no routing kind loaded the server makes no graphs, fields, queues or follower tables, spends no navigation budget, and an edit marks nothing for rebuilding. Only the spacing table is left: 18,224 B for 264 actors, each hunter's last commanded move included.
 
 ### 2. What a hunter does each tick near a player
 
 | It has | It walks to | It stops |
 |---|---|---|
-| a player in sight | the place its last look or noise gave | within its reach of that place, 1.5 m |
+| a player in sight | the place its last look or noise gave | about its reach of that place, 1.5 m: it slows over a short stretch round the reach, 0.15 m for the zombie, and stands at the near end of it (`brake_distance` in `server/src/sim/states.rs`) |
 | a player it lost | the place it last saw or heard them | within its kind's `hunt.arrive_m` across (0.25 m for the zombie, as wherever 0.25 m is written here), and forgets when its memory runs out |
 | a noise that woke it | where the noise was made | the same |
 
-All as today. Then spacing pushes it, the jump rule is asked, and the shared `movement::step` moves it. The jump rule does not change (D-ZJUQEWFEX5COOMCE); zombie_1 jumps some 0.65 m, so it never gets up two whole blocks.
+It slows because one that went from full pace to rest at its reach was pushed out and walked in again on every few ticks, and the crowd round a player trembled. Then spacing pushes it, the jump rule is asked, and the shared `movement::step` moves it. The jump rule does not change (D-ZJUQEWFEX5COOMCE); zombie_1 jumps some 0.65 m, so it never gets up two whole blocks.
 
 **What the ground does to it.** Each row is a course. The hunter starts at (0, 0) on level ground and heads for a goal it goes on knowing; the wall's near face is at x = 3 m, and it is one block thick and four high unless said. Its body is 0.7 m wide, so it stands at x = 2.65 when it touches the wall. Places are across, in metres.
 
@@ -65,9 +65,9 @@ The reduced tier walks straight, forgets by the same count and goes over edges. 
 **On a change of tier** the target, its place and its count of unseen ticks stay as they are. Section 5's sample starts anew, in both directions.
 
 ### 4. Spreading
-The spacing table moves out of `Routes` to the sim and exists when any kind has `spacing`. The push itself is unchanged.
+The spacing table moves out of `Routes` to the sim and exists when any kind has `spacing`. How the push joins a hunter's wish has changed since: outside a door's lane it is damped along the lines to its neighbours, from what the hunter was last told to do, so that a dense crowd settles (`joined` in `server/src/spacing.rs`).
 
-The owner's spacing criterion stays, and a straight pack is held to it as a routing one is: outside the door's zone no pair is nearer than 0.5 m on more than a tenth of its ticks, nor after both have left the zone, and a push is left out only within the zone.
+The owner's spacing criterion stays, and a straight pack is held to it as a routing one is: outside the door's zone no pair is nearer than 0.5 m on more than a tenth of its ticks, nor after both have left the zone, and a push is left out only within the zone. For a horde that follows a walking player the tenth is a quarter (the owner, 2026-12-25, crowd-apart = good-enough).
 
 **The doubt is the door itself.** D-RKBGQLEFAYO4LGIZ found that the push can cancel the walk in a one-lane passage, and relaxes it for a hunter whose route goes there. A straight hunter has no route to say so. A course decided it: two ranks of four, at a 1 m door on the line of their goal. One alone passes well within the arrival bound of `sim/pack.rs`; of the eight none had passed after 400 ticks. So the door rule is in: a hunter that is stopped and pushed looks along the wall in front of it, and if a one-lane opening its body fits is within 1 m, it moves by its wish alone. That is inside the agreed zone, which reaches 2 m. Along an unbroken wall the push always stays.
 
@@ -181,7 +181,6 @@ All are module tests; none starts a server.
 ## Decisions this amends
 - **D-RKBGQLEFAYO4LGIZ:** spacing gets its own entry. Its rule by routes stays for routing kinds; a straight hunter gets one of its own inside the same zone, and steps to the door.
 - **D-4CAVBY52XNUR55NB:** stepping to a door is its one exception, which the owner allowed.
-- **D-T5XZ24HUDQ6WR2KP:** it still says deadvox's enemies "use the shared flow field". D-4CAVBY52XNUR55NB replaced that without naming it.
 - **D-SAINYWY2CZTTDPCV:** `spacing` joins the entries by which a kind selects its mechanisms.
 
 No cornerstone is touched.

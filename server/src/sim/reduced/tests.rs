@@ -428,7 +428,7 @@ fn a_fall_over_held_ground_is_the_tick_s_only_one_and_is_counted_apart() {
     assert_eq!(after.reduced_reads, before.reduced_reads, "none against the allowance");
     assert!(after.reduced_reads_most <= u64::from(TICK_READS));
     let report = after.to_string();
-    let line = format!("{} most in a tick, {held} over held ground", after.reduced_reads_most);
+    let line = format!("against allowance ({} most in a tick), {held} over held ground", after.reduced_reads_most);
     assert!(report.contains(&line), "{line:?} in {report}");
 }
 
@@ -498,4 +498,97 @@ fn ticks_of_falls_far_from_every_player_allocate_nothing() {
     assert!(falling > 20, "ticks with a fall: {falling}");
     assert!(state(&arena, far).grounded && state(&arena, edited).grounded);
     assert!(arena.stats().reduced_reads > 0);
+}
+
+#[test]
+fn faceted_far_mob_tracks_chunk_ground_surface_and_holds_on_cold_square() {
+    use mork_core::actors::position::MorkPosition;
+    use mork_core::content::{ServerLocal, SharedContent};
+    use mork_core::movement::facets::{self, Limit, Reach};
+    use mork_core::world::ground::MapSquares;
+
+    let folder = mork_test_support::content::compiled("new-ground");
+    let shared_content = SharedContent::load(&folder).expect("new-ground loads");
+    let ServerLocal { server, ramp_cap, .. } = ServerLocal::load(&folder, &shared_content).expect("server config");
+    let mut cfg = server.config();
+    cfg.capacity.players = 2;
+    cfg.capacity.actors = 8;
+    cfg.capacity.characters = 4;
+    cfg.world.max_edited_chunks = 8;
+    cfg.world.generation_threads = 1;
+    cfg.world.sim_reach.horizontal_m = 16;
+    cfg.world.sim_reach.vertical_m = 16;
+    cfg.world.load_ticks = 1;
+    let options = crate::block::options_of(&shared_content, &cfg, ramp_cap);
+    let block = crate::block::Block::allocate(&options, &[], &[]);
+    let mut arena = Arena::on(&options, block);
+    let squares = arena.shared.squares.as_ref().expect("faceted block carries MapSquares").clone();
+
+    // Spawn a mob at spawn (warm square), then relocate it into a cold far square (no players).
+    let zombie_kind = shared_content.actors().kind_number("mork.bestiary:zombie_1").expect("zombie_1");
+    let spawned = arena
+        .sim
+        .spawn_mob(&arena.shared, zombie_kind, cfg.players.spawn_x, cfg.players.spawn_z, 0.0)
+        .expect("spawns zombie");
+    let mob = spawned.handle;
+
+    // Move the mob into an unwarmed far square [3, 3] (voxel ~ (1600, 1600)) mid-air.
+    let cold_x = 3 * 512 + 64;
+    let cold_z = 3 * 512 + 64;
+    let cold_sq = MapSquares::square_of_voxel(cold_x, cold_z);
+    let cold_pos = MorkPosition { chunk: [cold_x >> 4, 6, cold_z >> 4], offset: [0.5, 4.0, 0.5] };
+    {
+        let actor = arena.sim.actors.get_mut(mob).expect("mob");
+        actor.state.position = cold_pos;
+        actor.state.grounded = false;
+        actor.state.velocity = [0.0; 3];
+    }
+
+    // Tick while square is cold: mob must NOT fall and the cold square MUST be queued for workers.
+    arena.step_tick();
+    assert_eq!(state(&arena, mob).position, cold_pos, "cold square holds far mob in place");
+    assert_eq!(squares.take_requested(), Some(cold_sq), "reduced tier queued cold square for workers");
+
+    // Build the square, then step until the far mob lands on the faceted ChunkGround surface.
+    squares.build_square(cold_sq);
+    for _ in 0..LANDS_WITHIN {
+        arena.step_tick();
+        if state(&arena, mob).grounded {
+            break;
+        }
+    }
+    let landed = state(&arena, mob);
+    assert!(landed.grounded, "far mob landed once square built");
+
+    // Step far-mob reduced walk for a few ticks (hunting a distant point across the slope) so
+    // `walk::clear_faceted` steps waypoints along `ChunkGround`.
+    let goal = landed.position.moved([6.0, 0.0, 4.0]).expect("in world");
+    if let Some(hunt) = arena.sim.mobs.get_mut(mob).and_then(|m| m.hunt.as_mut()) {
+        hunt.target = Some(crate::mobs::Target { handle: mob, last_seen: goal, ticks_unseen: 0 });
+    }
+    for _ in 0..10 {
+        arena.step_tick();
+    }
+    let walked = state(&arena, mob);
+    let [dx, _, dz] = landed.position.to(&walked.position);
+    assert!(dx.hypot(dz) > 0.1, "far mob advanced along faceted slope in reduced tier");
+
+    // Verify walked position matches ChunkGround (overlaps == false, bears == true) and does not drop on promotion.
+    let habitus = options.habitus_table.of(zombie_kind).expect("zombie habitus");
+    let reach = Reach::of(habitus, cfg.tick_hz, Limit::walk());
+    let mut cells = facets::Cells::new(Limit::walk());
+    // Move a player near the walked mob so residency holds its StepBox and promotes it to Tier::Full.
+    let player = arena.add_player(0, 0.0, 0.0);
+    arena.sim.actors.get_mut(player).expect("player").state.position = walked.position;
+    for _ in 0..40 {
+        arena.step_tick();
+        if tier_of(&arena, mob) == Tier::Full {
+            break;
+        }
+    }
+    let promoted = state(&arena, mob);
+    assert_eq!(tier_of(&arena, mob), Tier::Full, "far mob promotes cleanly to full tier");
+    assert!(promoted.grounded, "promoted mob stays grounded on ChunkGround without dropping");
+    assert!(!facets::overlaps_solid(&mut cells, habitus, &promoted.position, &arena.sim.residency));
+    assert!(facets::bears(&mut cells, &reach, &promoted, &arena.sim.residency));
 }

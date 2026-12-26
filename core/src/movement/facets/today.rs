@@ -1,0 +1,591 @@
+//! The step as step 3 ended with it, which a changed step is held against in pairs of walks (`pairs`). Only tests see
+//! it, and nothing in it is changed with the step.
+
+use super::reach::{PART, PROBE, Reach, Tick, units};
+use super::slide::{Faces, Normal};
+use super::{Aabb, Axis, BodyBox, Cells, Face, Ground, METRE, Purpose, Sweep, VOXEL, Watch};
+use crate::actors::position::MorkPosition;
+use crate::movement::{ActorState, MoveInput, walking};
+use crate::world::ChunkPos;
+use crate::world::coords::EDGE;
+
+/// The most parts a leg is walked in: past them it ends where it is.
+const PARTS: usize = 64;
+/// A climb that gets less than this of a longer way ends the leg for this tick.
+const CRAWL: i32 = METRE / 1024;
+/// The most times a fall is turned.
+const TURNS: usize = 8;
+/// The units a slide's rounding may leave between a body and the face it lies on.
+const ROUNDING: i32 = 2;
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "a handful of voxels")]
+const CHUNK: i32 = EDGE as i32 * VOXEL;
+
+/// The feet of a body at `position`, in units from its chunk's low corner. A position is put on the grid here.
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "a chunk is 2^23 units")]
+fn feet_of(position: &MorkPosition) -> [i32; 3] {
+    position.offset.map(|metres| (metres * METRE as f32).round() as i32)
+}
+
+#[allow(clippy::cast_precision_loss, reason = "within a chunk, so exact in f32")]
+fn position_of(chunk: [i32; 3], feet: [i32; 3]) -> MorkPosition {
+    MorkPosition {
+        chunk: std::array::from_fn(|i| chunk[i].wrapping_add(feet[i].div_euclid(CHUNK))),
+        offset: feet.map(|c| c.rem_euclid(CHUNK) as f32 / METRE as f32),
+    }
+}
+
+/// The quotient away from zero.
+fn away(of: i128, by: i128) -> i128 {
+    (of.abs() + by - 1) / by * of.signum()
+}
+
+fn narrow(value: i128) -> i32 {
+    i32::try_from(value).expect("no more than the way it is a share of")
+}
+
+/// The box and whether it is known to rest on what bears it, to go back to.
+#[derive(Clone, Copy)]
+struct At {
+    body: Aabb,
+    rests: bool,
+}
+
+/// What a fall did.
+struct Fall {
+    /// Whether it began against what was under the box.
+    touched: bool,
+    sank: i32,
+    faces: Faces,
+}
+
+struct Walker<'a, W> {
+    cells: &'a Cells,
+    watch: &'a mut W,
+    body: Aabb,
+    /// The box lies against a face under it that bears it by itself, so no sweep has to ask.
+    rests: bool,
+    /// Where the body was last let down to see whether it is borne, and the answer: a leg asks at its end, and the
+    /// step asks again there.
+    asked: Option<([i32; 3], bool)>,
+    /// What the sweeps being made are for, as the watch is told.
+    why: Purpose,
+}
+
+impl<'a, W: Watch> Walker<'a, W> {
+    fn new(cells: &'a Cells, watch: &'a mut W, body: Aabb) -> Self {
+        Self { cells, watch, body, rests: false, asked: None, why: Purpose::Walk }
+    }
+
+    /// The rise and the two legs of a tick. Says whether the body came off what bears it, and along which axes the
+    /// walk as it was asked for was stopped.
+    fn advance(&mut self, way: [i32; 2], rise: i32, walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+        self.why = Purpose::Walk;
+        // A body that rises does so first, or the slope it jumps from would stop it going along.
+        if velocity[1] > 0.0 && self.go(Axis::Y, rise).met.is_some() {
+            velocity[1] = 0.0;
+        }
+        self.legs(way, walks, velocity)
+    }
+
+    /// The state the tick that sets out as `aim` ends in, and the axes its walk was stopped along.
+    fn tick(&mut self, aim: Aim, state: &ActorState, input: MoveInput) -> (ActorState, [bool; 2]) {
+        let (mut velocity, walks) = (aim.velocity, aim.walks(state));
+        let (loose, blocked) = self.advance(aim.way, aim.rise, walks, &mut velocity);
+        let grounded = velocity[1] <= 0.0 && {
+            (walks && !loose && self.borne()) || {
+                self.why = Purpose::Fall;
+                let fall = self.fall(aim.rise.min(0).saturating_neg());
+                let borne = self.borne();
+                if !borne {
+                    held_off(&mut velocity, &fall.faces);
+                }
+                borne
+            }
+        };
+        if grounded {
+            velocity[1] = 0.0;
+        }
+        let position = position_of(state.position.chunk, self.feet());
+        (ActorState { position, velocity, grounded, yaw: input.yaw, pitch: input.pitch, ..*state }, blocked)
+    }
+
+    fn go(&mut self, axis: Axis, by: i32) -> Sweep {
+        if by == 0 {
+            return Sweep { moved: 0, met: None };
+        }
+        let found = self.cells.sweep(&self.body, axis, by);
+        self.watch.swept(self.why, &self.body, axis, by, found);
+        self.body = self.body.moved(axis, found.moved);
+        self.rests &= found.moved == 0;
+        self.rests |= axis == Axis::Y && by < 0 && found.met.is_some_and(|face| self.bears(face));
+        found
+    }
+
+    fn at(&self) -> At {
+        At { body: self.body, rests: self.rests }
+    }
+
+    fn back(&mut self, at: At) {
+        (self.body, self.rests) = (at.body, at.rests);
+    }
+
+    fn feet(&self) -> [i32; 3] {
+        let [x, z] = [0, 2].map(|i| i32::midpoint(self.body.low[i], self.body.high[i]));
+        [x, self.body.low[1], z]
+    }
+
+    /// Whether a face under a body bears it, whatever else is about.
+    fn bears(&self, face: Face) -> bool {
+        match face {
+            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Facet(grows) => self.cells.limit.holds(grows),
+        }
+    }
+
+    /// Lets the body down by `far`, turning the fall along every face that does not bear it.
+    fn fall(&mut self, far: i32) -> Fall {
+        let top = self.body.low[1];
+        let first = self.go(Axis::Y, -far);
+        // A slide rounds what it goes down to whole units, which may leave a body a unit or two over its face.
+        let touched = first.moved >= -ROUNDING && first.met.is_some();
+        let mut faces = Faces::default();
+        // The fall that is still to be turned, and where the turns have taken the body sideways.
+        let mut left = far + first.moved;
+        let mut aside = [0; 2];
+        let mut on = match first.met {
+            Some(face) if !self.bears(face) => {
+                faces.add(normal(face, Axis::Y, false));
+                true
+            }
+            _ => false,
+        };
+        for _ in 0..TURNS {
+            if !on || left <= 0 {
+                break;
+            }
+            let Some(way) = faces.way().filter(|way| way[1] != 0) else { break };
+            let square: i128 = way.iter().map(|&c| i128::from(c) * i128::from(c)).sum();
+            let down = i128::from(-way[1]);
+            let drop = narrow(i128::from(left) * down * down / square);
+            let across = [0, 2].map(|i| narrow(away(i128::from(left) * down * i128::from(way[i]), square)));
+            if drop == 0 && across == [0; 2] {
+                break;
+            }
+            (on, left) = self.turned(&mut faces, far, left, drop, across, &mut aside);
+        }
+        // `borne` reads how far a body sank, and would take a rise for support.
+        debug_assert!(self.body.low[1] <= top, "a fall gained {} units", self.body.low[1] - top);
+        Fall { touched, sank: top - self.body.low[1], faces }
+    }
+
+    /// Takes the body `across` along x and z and `drop` down, as far as it goes, and adds to `faces` what it comes
+    /// against. Whether the fall goes on, and what is left of it.
+    fn turned(
+        &mut self,
+        faces: &mut Faces,
+        far: i32,
+        left: i32,
+        drop: i32,
+        across: [i32; 2],
+        aside: &mut [i32; 2],
+    ) -> (bool, i32) {
+        let begun = self.at();
+        let met = *faces;
+        // One axis at a time enters a face that the two together run along, so the body goes over it, higher by what
+        // either alone would sink into a face, and comes down again. By no more than the fall was: into a face that is
+        // all but a wall it would have to go over its top, and the reach ends there.
+        let over = faces.held().iter().filter(|n| n[1] > 0).fold(0, |over, n| {
+            let into: i64 = [(n[0], across[0]), (n[2], across[1])]
+                .map(|(n, by)| (-i64::from(n) * i64::from(by)).max(0))
+                .iter()
+                .sum();
+            let need = if into == 0 { 0 } else { into / i64::from(n[1]) + 2 };
+            over.max(i32::try_from(need).unwrap_or(i32::MAX / 2))
+        });
+        let raised = self.go(Axis::Y, over.min(far)).moved;
+        let share = |used: i32, of: i32| {
+            i32::try_from(i64::from(left) * i64::from(used) / i64::from(of)).expect("no more than what is left")
+        };
+        let start = self.at();
+        // The way along x and z, as far as something stands in it: how much of the turn was gone by then, and of what.
+        let mut moved = [0; 2];
+        let mut stopped = None;
+        // The turns of one fall take the body no further from where it began than half the fall along each axis, what
+        // a face at 45 degrees turns and what the reach counts on. There and back again takes none of it. The short
+        // look for what bears a body lies within the reach's margin whatever it turns, and a lower bound would stop it
+        // short in a crease and find the body borne.
+        let most = (far / 2).max(PROBE) + ROUNDING;
+        let held = |i: usize, by: i32| by.clamp(-most - aside[i], most - aside[i]);
+        for (i, axis) in [Axis::X, Axis::Z].into_iter().enumerate() {
+            let by = held(i, across[i]);
+            let found = self.go(axis, by);
+            moved[i] = found.moved;
+            let Some(face) = found.met else { continue };
+            let against = normal(face, axis, by > 0);
+            faces.add(against);
+            // Both axes keep the same share of the turn, or the one that was free would take the body off its way.
+            let (mut gone, mut of) = (i128::from(found.moved.abs()), i128::from(across[i].abs().max(1)));
+            // Another slope comes nearer as the body goes down, so the turn meets it lower and sooner than the sweep,
+            // which went level, found it: where the way down reaches the face's plane.
+            if against[1] > 0 {
+                let [x, y, z] = against.map(i128::from);
+                let level = x * i128::from(moved[0]) + z * i128::from(moved[1]);
+                let down = x * i128::from(across[0]) - y * i128::from(drop) + z * i128::from(across[1]);
+                if level < 0 && down < level {
+                    (gone, of) = (-level, -down);
+                }
+            }
+            let part = |whole: i32| narrow(i128::from(whole) * gone / of);
+            self.back(start);
+            let cut = |i: usize| held(i, part(across[i]));
+            moved = [self.go(Axis::X, cut(0)).moved, self.go(Axis::Z, cut(1)).moved];
+            stopped = Some(part(drop));
+            break;
+        }
+        if raised > 0 {
+            self.watch.raised(stopped.is_some());
+        }
+        // As far down as the face it went along falls in the way it got.
+        let due = stopped.unwrap_or(drop);
+        let found = self.go(Axis::Y, -(due + raised));
+        // A fall gains no height. Cut short, the turn may still have met something that keeps the body up: it is not
+        // taken, costs neither fall nor way sideways, and what it met turns the next one.
+        if self.body.low[1] > begun.body.low[1] {
+            self.back(begun);
+            if let Some(face) = found.met {
+                faces.add(normal(face, Axis::Y, false));
+            }
+            return (faces.held() != met.held(), left);
+        }
+        for i in 0..2 {
+            aside[i] += moved[i];
+        }
+        // What is left is what it has not yet sunk: where the body touched a face already, the turn has cost nothing.
+        let left = left - share((-found.moved - raised).clamp(0, drop), drop.max(1));
+        match found.met {
+            Some(face) if self.bears(face) => (false, left),
+            Some(face) => {
+                faces.add(normal(face, Axis::Y, false));
+                (true, left)
+            }
+            // It has left what it slid along, unless something stood in its way sideways.
+            None => (stopped.is_some(), left),
+        }
+    }
+
+    /// Whether something bears the body where it is: what is right under it, or, where that alone is too steep, that it
+    /// cannot slide down from rest. The one answer for standing, jumping and promotion, and it asks no speed and no
+    /// tick.
+    fn borne(&mut self) -> bool {
+        if self.rests {
+            return true;
+        }
+        if let Some((low, borne)) = self.asked
+            && low == self.body.low
+        {
+            return borne;
+        }
+        let at = self.at();
+        let was = std::mem::replace(&mut self.why, Purpose::Borne);
+        let fall = self.fall(PROBE);
+        self.why = was;
+        self.back(at);
+        let squared = self.cells.limit.squared_tangent();
+        // A body sinks by the squared sine of the slope it slides down, of the way it falls.
+        let borne = fall.touched && i64::from(fall.sank) * (65536 + squared) <= i64::from(PROBE) * squared;
+        self.asked = Some((self.body.low, borne));
+        borne
+    }
+
+    /// Keeps a walker on the ground after it went `moved` along `axis` from `before`: down by at most a part. Says how
+    /// far the leg got and whether nothing bears the body now.
+    fn follow(&mut self, axis: Axis, before: At, mut moved: i32) -> (i32, bool) {
+        let mut found = self.go(Axis::Y, -PART);
+        // A part's way down the steepest slope that bears: further on, the ground may be out of reach for no slope's sake.
+        let short = i32::try_from((i64::from(PART) << 16) / self.cells.limit.tangent().max(1)).unwrap_or(i32::MAX);
+        if found.met.is_none() && moved.abs() > short {
+            moved = short * moved.signum();
+            self.back(before);
+            // Within what the sweep just went through.
+            self.body = self.body.moved(axis, moved);
+            self.rests = false;
+            found = self.go(Axis::Y, -PART);
+        }
+        match found.met {
+            None => {
+                self.body = self.body.moved(Axis::Y, PART);
+                (moved, true)
+            }
+            Some(face) => (moved, !self.bears(face) && !self.borne()),
+        }
+    }
+
+    /// Climbs the facet that faces up in the way of a leg, one part. The part is kept only if the body is borne where
+    /// it ends and has risen no faster than the limit. Says how far it got, whether it came off the ground and what
+    /// cut a longer part short, or what stops it.
+    fn climb(&mut self, axis: Axis, left: i32) -> Result<(i32, bool, Option<Face>), Option<Face>> {
+        let tangent = self.cells.limit.tangent().max(1);
+        let start = self.at();
+        // The highest ground under a box rises no faster than its steepest facet, so where all of it bears this much
+        // is lift enough for a part.
+        let lift_of = |part: i64| i32::try_from(((part * tangent) >> 16) + 2).expect("about a part");
+        let mut part = i64::from(left.abs()).min((i64::from(PART) << 16) / tangent);
+        let up = self.go(Axis::Y, lift_of(part));
+        let (mut stop, mut cut) = (None, None);
+        for _ in 0..4 {
+            let mut raise = lift_of(part);
+            if raise > up.moved {
+                // Under a roof the climb goes on by as much as the lift it got allows.
+                (part, raise, stop) = (((i64::from(up.moved) - 2).max(0) << 16) / tangent, up.moved, up.met);
+            }
+            if part == 0 {
+                break;
+            }
+            self.back(start);
+            // Within what the sweep up went through.
+            self.body = self.body.moved(Axis::Y, raise);
+            self.rests = false;
+            let along = self.go(axis, i32::try_from(part).expect("at most a part") * left.signum());
+            self.watch.raised(along.met.is_some());
+            if along.moved == 0 {
+                stop = along.met;
+                break;
+            }
+            let down = self.go(Axis::Y, -(raise + PART));
+            let Some(on) = down.met else {
+                // Over a crest, and past what a walker follows.
+                self.body = self.body.moved(Axis::Y, start.body.low[1] - self.body.low[1]);
+                return Ok((along.moved, true, cut));
+            };
+            let rose = i64::from(self.body.low[1] - start.body.low[1]);
+            // One unit of play, as both ends are rounded to the grid.
+            let fast = (rose - 1) << 16 > i64::from(along.moved.abs()) * tangent;
+            if !fast && (self.bears(on) || self.borne()) {
+                let from = [start.body.low[0], start.body.low[2]];
+                let to = self.feet();
+                let half = (start.body.high[0] - start.body.low[0]) / 2;
+                self.watch.lifted([from[0] + half, start.body.low[1], from[1] + half], to);
+                // A face that stopped the part itself short stands before one that cut a longer part.
+                return Ok((along.moved, false, along.met.or(cut)));
+            }
+            // Too much at once, or onto what does not bear it: something further along than a shorter part reaches.
+            cut = if fast { along.met.or(Some(on)) } else { Some(on) };
+            stop = cut;
+            part = i64::from(along.moved.abs() / 2);
+        }
+        self.back(start);
+        Err(stop)
+    }
+
+    /// Walks along one axis on the ground. What is left of the way, and what stops it. `loose` is set where the body
+    /// comes off what bears it, from where on it goes straight.
+    fn walk(&mut self, axis: Axis, by: i32, loose: &mut bool) -> (i32, Option<Face>) {
+        let width = self.body.high[0] - self.body.low[0];
+        let mut left = by;
+        for _ in 0..PARTS {
+            if left == 0 {
+                return (0, None);
+            }
+            let before = self.at();
+            let found = self.go(axis, left.clamp(-width, width));
+            if found.moved != 0 {
+                let mut moved = found.moved;
+                let mut again = true;
+                if !*loose {
+                    let height = self.body.low[1];
+                    self.why = Purpose::Follow;
+                    (moved, *loose) = self.follow(axis, before, moved);
+                    self.why = Purpose::Walk;
+                    again = moved != found.moved || self.body.low[1] != height;
+                }
+                left -= moved;
+                // Where the body is as the sweep left it, what stopped it is still in the way and is not asked again.
+                if again || found.met.is_none() {
+                    continue;
+                }
+            }
+            let mut stop = found.met;
+            if let Some(Face::Facet(grows)) = stop
+                && grows[1] < 0
+                && !*loose
+            {
+                self.why = Purpose::Climb;
+                let climbed = self.climb(axis, left);
+                self.why = Purpose::Walk;
+                match climbed {
+                    Ok((along, off, cut)) => {
+                        left -= along;
+                        *loose = off;
+                        // A body squeezed into a corner gets on by less each time, at some thirty sweeps a go.
+                        if along.abs() >= CRAWL || left == 0 || off {
+                            continue;
+                        }
+                        // What cut its parts short is what stands in its way, and what it is turned along.
+                        if let Some(face) = cut {
+                            self.watch.ended(face);
+                        }
+                        stop = cut.or(stop);
+                    }
+                    Err(what) => {
+                        if let Some(face) = what {
+                            self.watch.ended(face);
+                        }
+                        stop = what.or(stop);
+                    }
+                }
+            }
+            if let Some(face) = found.met {
+                self.watch.ended(face);
+            }
+            return (left, stop);
+        }
+        (left, None)
+    }
+
+    /// The two legs of a walk, and where a facet that stands across both stops them, what is left of them along its
+    /// level line. `velocity` loses what was stopped, but not what was turned: each axis gains speed by itself, so a
+    /// speed cut to the line would never gain the walk's share of it. Says whether the body came off what bears it,
+    /// and along which axes the first walk was stopped.
+    fn legs(&mut self, mut way: [i32; 2], mut walks: bool, velocity: &mut [f32; 3]) -> (bool, [bool; 2]) {
+        let mut loose = false;
+        let mut blocked = [false; 2];
+        let mut order = [0, 1];
+        for round in 0..2 {
+            let mut left = [0; 2];
+            let mut wall = None;
+            for i in order {
+                let axis = [Axis::X, Axis::Z][i];
+                let (rest, met) = if walks && !loose {
+                    self.walk(axis, way[i], &mut loose)
+                } else {
+                    let found = self.go(axis, way[i]);
+                    if let Some(face) = found.met {
+                        self.watch.ended(face);
+                    }
+                    (way[i] - found.moved, found.met)
+                };
+                left[i] = rest;
+                // A leg that ran out of parts has way left that nothing stopped.
+                blocked[i] |= round == 0 && rest != 0 && met.is_some();
+                if rest != 0 {
+                    match met {
+                        Some(Face::Facet(grows)) if grows[0] != 0 && grows[2] != 0 && walks => wall = Some(grows),
+                        _ => velocity[2 * i] = 0.0,
+                    }
+                }
+            }
+            let Some(grows) = wall else { break };
+            let (x, z) = (i64::from(grows[0]), i64::from(grows[2]));
+            if round == 1 {
+                break;
+            }
+            let along = i64::from(left[1]) * x - i64::from(left[0]) * z;
+            let square = x * x + z * z;
+            way = [-z * along / square, x * along / square]
+                .map(|c| i32::try_from(c).expect("no more than the two that were left"));
+            // The axis that leads away from the facet goes first: the other is blocked until it has.
+            order = if i64::from(way[0]) * x < 0 { [0, 1] } else { [1, 0] };
+            walks = !loose;
+        }
+        (loose, blocked)
+    }
+}
+
+/// The way out of a face that stopped a move along `axis`.
+fn normal(face: Face, axis: Axis, up: bool) -> Normal {
+    if let Face::Facet(grows) = face
+        && grows != [0; 3]
+    {
+        return grows.map(|c| -c);
+    }
+    let mut out = [0; 3];
+    out[axis as usize] = if up { -1 } else { 1 };
+    out
+}
+
+/// Takes from the velocity what goes into the faces. It gives no speed upward: a face that leans back would turn a
+/// walk's speed into a throw up it, past the limit of a climb.
+#[allow(clippy::cast_precision_loss, reason = "rounded once, in a fixed order")]
+fn held_off(velocity: &mut [f32; 3], faces: &Faces) {
+    let rising = velocity[1].max(0.0);
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let held = || faces.held().iter().map(|&n| n.map(|c| c as f32));
+    for n in held() {
+        let into = dot(*velocity, n);
+        if into < 0.0 {
+            let share = into / dot(n, n);
+            *velocity = std::array::from_fn(|i| velocity[i] - n[i] * share);
+        }
+    }
+    // Held off one, it may go into another again: then only what runs along both is left.
+    if held().any(|n| dot(*velocity, n) < -1e-3 * dot(n, n).sqrt()) {
+        let way = faces.way().map_or([0.0; 3], |way| way.map(|c| c as f32));
+        let square = dot(way, way);
+        let share = if square > 0.0 { (dot(*velocity, way) / square).max(0.0) } else { 0.0 };
+        *velocity = way.map(|c| c * share);
+    }
+    velocity[1] = velocity[1].min(rising);
+}
+
+/// Gathers the cells of `bounds`, and lets nothing past them be read.
+fn gather(cells: &mut Cells, ground: &impl Ground, chunk: [i32; 3], bounds: Aabb) -> bool {
+    let origin = ChunkPos::new(chunk[0], chunk[1], chunk[2]);
+    let held = cells.gather(ground, origin, &bounds).is_ok();
+    if held {
+        cells.confine(bounds);
+    }
+    held
+}
+
+/// One tick of a walking actor on `ground`: `movement::step` for faceted ground. `reach` is its kind's, and `cells` is
+/// scratch whose limit, the reach's, says what is too steep. An actor of a kind whose tick reaches further than cells
+/// may be gathered stays; no kind that `walks_on_facets` lets through does.
+#[must_use]
+pub fn step(
+    cells: &mut Cells,
+    reach: &Reach,
+    state: &ActorState,
+    input: MoveInput,
+    ground: &impl Ground,
+    watch: &mut impl Watch,
+) -> ActorState {
+    debug_assert_eq!(cells.limit, reach.limit);
+    let aim = Aim::of(reach, state, input);
+    if !gather(cells, ground, state.position.chunk, reach.bounds(&aim.body, aim.tick(state.grounded, 0))) {
+        return stays(state, input);
+    }
+    Walker::new(cells, watch, aim.body).tick(aim, state, input).0
+}
+
+/// What a tick sets out to do: the body where it is, the velocity it takes on and the way that is in whole units.
+#[derive(Clone, Copy)]
+struct Aim {
+    body: Aabb,
+    velocity: [f32; 3],
+    way: [i32; 2],
+    rise: i32,
+}
+
+impl Aim {
+    fn of(reach: &Reach, state: &ActorState, input: MoveInput) -> Self {
+        let (habitus, dt) = (&reach.habitus, reach.dt);
+        let mut velocity = walking(habitus, dt, state, input);
+        reach.hold(&mut velocity, state.grounded, input.jump);
+        let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
+        let way = [units(velocity[0], dt), units(velocity[2], dt)];
+        Self { body, velocity, way, rise: units(velocity[1], dt) }
+    }
+
+    fn tick(self, grounded: bool, apex: i32) -> Tick {
+        Tick { way: self.way, rise: self.rise, grounded, apex }
+    }
+
+    fn walks(self, state: &ActorState) -> bool {
+        state.grounded && self.velocity[1] <= 0.0
+    }
+}
+
+/// The state of an actor whose tick cannot be made.
+fn stays(state: &ActorState, input: MoveInput) -> ActorState {
+    ActorState { velocity: [0.0; 3], yaw: input.yaw, pitch: input.pitch, ..*state }
+}

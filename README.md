@@ -64,8 +64,9 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   the wall stops farther from the door stays there and hits the wall. It steps to no door twice while you stay about
   where you are. Step out of its sight and it goes to where it last saw you, and gives up after the minute it
   remembers, unless it hears your steps, landings or building (each within its own radius of it, set in the content),
-  which turn it toward where you made them. Shut the door with blocks and it breaks its way in: a zombie hits the
-  block that stops it until it gives, and hits that get somewhere keep it at it. It swings before it hits, though you
+  which turn it toward where you made them. Shut the door with wood and it breaks its way in, while tougher walls such
+  as the building's brick and concrete hold: a zombie hits the block that stops it, damaging only what its strength
+  beats, and hits that get somewhere keep it at it. It swings before it hits, though you
   may see the swing of a zombie that is far off or after someone else only partway through, or not at all. How hard
   and how often a kind hits and how long it winds up is its `bash` (`content/packs/mork.bestiary.ts`), what a block
   stands up to is its `toughness` (`content/packs`), and what a server holds for it is `world.bash`
@@ -77,9 +78,22 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   so they do not hold one another in balance outside it: a zombie that a wall stops within a metre beside the door
   steps sideways to it at full pace, still facing you, and goes through, pushed by others or alone, while one that the
   wall stops farther from the door stays there and hits the wall, and none steps to a door twice while you stay about
-  where you are. Once in the door's lane the pack pushes them apart again, so they come out apart. Judge it by eye:
+  where you are. Once a zombie that stepped to the door is in its lane the pack pushes it apart again without stopping
+  it, so they come out apart. Judge it by eye:
   stand in the room on the door's line and let them come in. Like the horde, it is placed only when the server makes a
   new world.
+- **The hordes.** A server of the `demo-hordes` set (`content/sets/demo-hordes.content.ts`) starts a new world in the
+  morning with room for 256 actors (8 players and up to 248 live zombies) and twenty zombie herds in its table: one of
+  48 at a fixed place 250 m due south (`+z`, straight ahead as you join), and nineteen more of 8 to 96 scattered over a
+  4 km square about the start, none nearer than 400 m. This first horde stands on laid ground, and the others on the
+  land. Walk straight south for 250 m to meet the first horde: once you come within 160 m, its zombies come out on
+  ground beyond 96 m (outside the reach at which your client is told of others), so they are already standing there
+  when you get close. Turn round, walk back past the start (more than 224 m from the horde, the 96 m reach plus 128 m,
+  while staying on the laid ground, which ends 57 m behind the start), wait a minute, and come back: those left behind
+  fold back into a herd and come out again as you return, while whoever still sees or hunts you comes along and does
+  not fold. On stopping, the server's report says how many are folded and how many are live. Herds are seeded only when
+  the server creates a new world; a reused `--data` folder restores what it saved, so a fresh start needs an empty
+  `--data` folder.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

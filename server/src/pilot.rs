@@ -748,7 +748,7 @@ mod tests {
     }
 
     #[test]
-    fn every_build_a_client_can_have_pending_survives_a_link_that_held_them_all() {
+    fn every_build_a_client_can_predict_survives_a_link_that_held_them_all() {
         let builds = MAX_PREDICTED_BUILDS;
         let mut pilot = Pilot::new(input_room(LEAD));
         // The link held what the client sent, a walk before every build, and lets it all through as tick `now` begins:

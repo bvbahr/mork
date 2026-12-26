@@ -39,14 +39,17 @@ mod collision;
 mod crack_tests;
 mod lights;
 mod queue;
+mod shade;
 mod shown;
 pub use beams::{BeamBox, BeamLight, BeamView};
 pub use check::{
     ACTOR_SAMPLE, BadSamples, COARSE_SAMPLE, LightCheck, MorkLightCheck, MorkLightFrame, MorkLightSample, SLOPE_SAMPLE,
 };
+pub(crate) use collision::ChunkCollision;
 pub use collision::{ChunkHeld, Collision};
 pub use lights::{Carried, LightSlotView, LitActor};
 use queue::{EditPool, EditQueue, LOOSE_EDITS, LooseEdits, POOLED_EDITS, Queued};
+pub use shade::{MAX_SHADE_AGE_PUMPS, ShadeBufferTooSmall, ShadeMode, ShadePackInput};
 #[cfg(any(test, feature = "test-hooks"))]
 pub use shown::DrawnChecks;
 use shown::{BuildingPhase, NO_SHOWN, ShownState};
@@ -69,6 +72,7 @@ use crate::session::{
 use crate::shared::{Command, Event, Shared};
 use crate::stack::{Stack, Worklist};
 use crate::workers::Pool;
+use crate::world::block::AIR;
 use crate::world::coords::{AREA, SHIFT};
 use crate::world::light::{
     MAX_LIGHT, NEIGHBOUR_COLUMNS, NEIGHBOURS, NO_TOP, neighbour, neighbour_column_offset, neighbour_offset,
@@ -914,11 +918,15 @@ pub struct Replica {
     #[cfg(any(test, feature = "test-hooks"))]
     drawn_observer: shown::DrawnObserver,
     lights: lights::Lights,
+    shade: shade::ShadeState,
     /// Raised by every change to what a frame draws from the replica: a chunk's or column's, an
     /// edit heard, a mesh, light or actor light published, a light slot's actor or box changed. A
     /// frame drawn while `settled` holds is the replica's state for as long as it does not move
     /// (D-XDQ52J3CWCCNGQVL), which the never-darker check judges against.
     settle_epoch: u64,
+    /// Raised as `collision` first reads an edit that fills a voxel of a chunk held, and by nothing else: what may
+    /// now stand where an actor was about to go. A chunk that arrives or is repaired whole raises nothing.
+    placed_epoch: u64,
     stats: MorkWorldStats,
     /// The section being heard.
     staged: Staged,
@@ -939,7 +947,9 @@ enum NotMeshed {
 
 impl Replica {
     /// The replica of the session `api` is the handle of, which was set up for `spec`, doing no
-    /// more in a pump than `limits` say, counting how soon its edits show in `edits_shown`.
+    /// more in a pump than `limits` say, counting how soon its edits show in `edits_shown`, and
+    /// running flashlight limb shading in `shade_mode` (fixed for the session's life).
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         shared: &'static Shared,
         pool: &'static Pool,
@@ -948,6 +958,7 @@ impl Replica {
         spec: &MorkSessionSpec,
         limits: MorkPumpLimits,
         edits_shown: &'static Histogram,
+        shade_mode: ShadeMode,
     ) -> Self {
         let tables = Tables::lay(&api.tables_arena(), spec).expect("the session's layout measured the tables");
         let Welcomed { terrain_seed, ramp_cap } = welcomed;
@@ -985,7 +996,9 @@ impl Replica {
             #[cfg(any(test, feature = "test-hooks"))]
             drawn_observer: shown::DrawnObserver::default(),
             lights: lights::Lights::default(),
+            shade: shade::ShadeState::new(shade_mode),
             settle_epoch: 0,
+            placed_epoch: 0,
             stats: MorkWorldStats::default(),
             staged: Staged::Nothing,
             edits_shown,
@@ -1457,6 +1470,11 @@ impl Replica {
             && self.shown_meshes == 0
     }
 
+    /// Differs when a block has been put down since it was last read, in what `collision` reads.
+    pub fn placed_epoch(&self) -> u64 {
+        self.placed_epoch
+    }
+
     pub fn settle_epoch(&self) -> u64 {
         self.settle_epoch
     }
@@ -1491,6 +1509,47 @@ impl Replica {
         }
         let resident = self.tables.entries[self.entry_of(pos)?].resident?;
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
+    }
+
+    /// Whether the current world uses map-driven faceted ground.
+    pub fn is_faceted(&self) -> bool {
+        self.api.worldgen().is_faceted()
+    }
+
+    /// What each block in the session's world is.
+    pub fn table(&self) -> &crate::world::block::MorkBlockTable {
+        self.api.table()
+    }
+
+    /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
+    /// non-faceted worlds.
+    pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let resident = self.tables.entries[self.entry_of(at)?].resident?;
+        Some(self.api.ground(resident.slot))
+    }
+
+    /// The faceted ground matching what is currently drawn for chunk `at`: the ready shown
+    /// overlay slot once a mesh built from it has been drawn (so predicted digs and placements
+    /// take effect at once under drawn actors), else the authoritative resident slot. `None` when
+    /// not held, ending, or on non-faceted worlds.
+    pub fn drawn_chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {
+        if self.ending || !self.api.worldgen().is_faceted() {
+            return None;
+        }
+        let entry = &self.tables.entries[self.entry_of(at)?];
+        if entry.shown != shown::NO_SHOWN {
+            let state = &self.tables.shown_states[entry.shown as usize];
+            if state.drawn
+                && let Some(slot) = state.current
+            {
+                return Some(self.api.ground(slot));
+            }
+        }
+        let resident = entry.resident?;
+        Some(self.api.ground(resident.slot))
     }
 
     /// The voxel at `at` in the world as the server last said, which what the player aims at reads,
@@ -1862,6 +1921,7 @@ impl Replica {
         let first = section.last - (u32::from(section.count) - 1);
         let head = entry.head();
         let held_version = entry.held_version();
+        let mut filled = false;
         if unseen && known && head.is_none_or(|head| section.last > head) {
             // Ahead of the head by more than one: what is between was missed.
             if head.is_some_and(|head| head + 1 < first) {
@@ -1888,10 +1948,16 @@ impl Replica {
                     self.stats.edit_pool_full += (edits.len() - at) as u64;
                     break;
                 }
+                filled |= voxel.block() != AIR;
             }
         }
         if entry.server.is_none_or(|known| target.version > known.version) {
             entry.server = Some(target);
+        }
+        // A section queued is the server's newest word, so `collision` reads it from here on where the chunk is current:
+        // one that is not waits to be repaired whole.
+        if filled && entry.is_current() {
+            self.placed_epoch += 1;
         }
         if known {
             self.keep_unqueued(index, section, edits);
@@ -2124,6 +2190,9 @@ impl Replica {
     /// Takes what the workers have finished, tries again what found no room, follows the view
     /// distance and meshes what is due, each as far as a pump may.
     pub fn advance(&mut self) {
+        while let Some(light) = self.pool.next_shade_done() {
+            self.complete_shade(light);
+        }
         for _ in 0..self.limits.completions {
             let Some(task) = self.pool.next_done() else { break };
             match task {
@@ -2132,6 +2201,7 @@ impl Replica {
                 Task::Column(column) => self.complete_column(column),
                 Task::Light(light) => self.complete_light(light),
                 Task::Cone(cone) => self.complete_cone(cone),
+                Task::Shade(light) => self.complete_shade(light),
             }
         }
         self.try_again();
@@ -2142,6 +2212,10 @@ impl Replica {
         self.light_due();
         self.beam_due();
         self.merge_lights();
+        match self.shade.mode() {
+            ShadeMode::InStep => self.shade_in_step_due(),
+            ShadeMode::Workers => self.shade_due(),
+        }
     }
 
     /// Tries again the work that found no slot or no room in a queue. Work that finds none again
@@ -2680,6 +2754,9 @@ impl Replica {
                 }
             }
         }
+        while let Some(light) = self.pool.next_shade_done() {
+            self.retire_shade(light);
+        }
         true
     }
 }
@@ -2791,7 +2868,7 @@ pub(crate) mod tests {
         pool.attach(unsafe { session.as_ref() });
         let edits_shown = Box::leak(Box::new(Histogram::default()));
         let welcomed = Welcomed { terrain_seed: 1, ramp_cap: SERVER_CAP };
-        (Replica::new(shared, pool, api, welcomed, spec, base_pump(), edits_shown), &*pool)
+        (Replica::new(shared, pool, api, welcomed, spec, base_pump(), edits_shown, ShadeMode::Workers), &*pool)
     }
 
     /// A replica that wants the chunk at the home column's origin, and so every column around it.
@@ -3558,6 +3635,38 @@ pub(crate) mod tests {
         assert_eq!((replica.heard(at), replica.voxel(at)), (None, Some(voxel)), "the chunk held has it");
         assert_eq!(replica.voxel(VoxelPos::new(0, 0, -1)), None, "a chunk not held");
         assert_eq!(replica.edits_shown.summary().count, 1);
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    #[test]
+    fn only_a_block_put_down_is_counted_as_one() {
+        use crate::world::block::AIR;
+
+        clock::start();
+        let (mut replica, pool) = replica_and_pool(&SPEC);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let mut blocks = generated_at_origin();
+        let hash = |blocks: &Blocks| crate::world::codec::chunk_hash(blocks.iter().copied());
+        let untouched = ChunkState { version: 0, hash: hash(&blocks) };
+        replica.want(ORIGIN).expect("room");
+        let placed = replica.placed_epoch();
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        advance_until(&mut replica, "the chunk to be held", |replica| replica.chunk(ORIGIN).is_some());
+        assert_eq!(replica.placed_epoch(), placed, "a chunk that arrives");
+
+        let mut edit = |replica: &mut Replica, version, block| {
+            blocks[0] = bare(block);
+            let hash = hash(&blocks);
+            replica.hear_edit(EditEvent { pos: ORIGIN, version, index: 0, voxel: blocks[0], hash });
+        };
+        edit(&mut replica, 1, AIR);
+        assert_eq!(replica.placed_epoch(), placed, "a block that goes");
+        edit(&mut replica, 2, 1);
+        assert_eq!(replica.placed_epoch(), placed + 1, "a block put down, read before its job is done");
+        advance_until(&mut replica, "the edits to be held", |replica| replica.stats().edits_applied == 2);
+        assert_eq!(replica.placed_epoch(), placed + 1, "building it in adds nothing");
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -5927,13 +6036,19 @@ pub(crate) mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// A beam's light is judged on the sides it lights and inside the voxels an actor is drawn in,
-    /// against its walk through a box built afresh: drawn at the level the sim's walk gives it
-    /// passes, a hair darker it fails.
+    /// A beam's light is judged on the terrain sides it lights against its walk through a box built
+    /// afresh, while actor pixels are judged against sky and carried torches alone and the beam's
+    /// published shade records are held to a fresh walk through the rebuilt box (Change 10 Option B).
     #[test]
+    #[allow(unsafe_code)]
     fn a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh() {
         use crate::actors::position::MorkPosition;
-        let (mut replica, pool, worker) = drawing_the_ground(256);
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::ShadeSizing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+        use crate::world::coords::VOXELS_PER_METRE;
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool, worker) = drawing_the_ground_with_shade(256, shade, ShadeMode::InStep);
         let feet = standing_place();
         let level_walker = beam_carrier(3, feet, [0.0; 3], 0);
         let eyes = MorkPosition::of_voxel_centre([level_walker.eye.x, level_walker.eye.y, level_walker.eye.z]);
@@ -5944,38 +6059,61 @@ pub(crate) mod tests {
         advance_until(&mut replica, "the beam settled", |replica| replica.settled() && !beams(replica).is_empty());
         let beam = beams(&replica)[0].pose.beam;
         let eye = MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
-        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
-
-        // A side in the open air ahead of the beam, in its cone, on the plane between two voxels.
         let eye_voxel = [walker.eye.x, walker.eye.y, walker.eye.z].map(|at| f64::from(at) + 0.5);
+
+        // Pose one actor in the open ahead of the beam so in-step shading publishes a valid record.
+        let bone_at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.0, eye_voxel[2] + 2.3];
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        let rel: [f32; 3] =
+            std::array::from_fn(|axis| ((bone_at[axis] - eye_voxel[axis]) / f64::from(VOXELS_PER_METRE)) as f32);
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: rel.map(|v| v - 0.1), high: rel.map(|v| v + 0.1) },
+            bones: 2,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = rel;
+        replica.update_shade_poses_test(1, eye, &[actor], &middles);
+
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
-        // And an actor's surface, inside a voxel and on a plane between two, which its shader walks to
-        // as it is, with no nudge to a side.
-        for (shown, at, actors) in [
-            ("a side", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5], false),
-            ("an actor's surface", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.0, eye_voxel[2] + 2.3], true),
-            ("an actor's surface on a plane", [eye_voxel[0] + 0.3, eye_voxel[1] - 2.5, eye_voxel[2] + 2.3], true),
-        ] {
-            #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
-            let level = beam.light_at(at.map(|voxels| voxels as f32), |_| false);
-            assert!(level > 0, "{shown}: the point is in the cone, in the open air");
-            let mut judged = |drawn_level: f32| {
-                let samples = [if actors {
-                    actor_pixel(&drawn.eye, at, drawn_level)
-                } else {
-                    pixel_at(&drawn.eye, at, drawn_level)
-                }];
-                judged_at_midnight(&replica, &mut check, &drawn, &samples).expect("a pixel the core can read")
-            };
-            let sim = f32::from(level);
-            let as_drawn = judged(sim);
-            assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1), "{shown}");
-            assert_eq!((as_drawn.actors, as_drawn.carried, as_drawn.darker), (u32::from(actors), 0, 0), "{shown}");
-            let darker = judged(sim - 0.1);
-            assert_eq!((darker.judged, darker.darker), (1, 1), "{shown}");
-            assert!((darker.worst - 0.1).abs() < 0.01, "{shown}: a tenth of a level short: {}", darker.worst);
-        }
+
+        // A terrain side in open air ahead of the beam is judged against the fresh beam walk.
+        let side_at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5];
+        #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
+        let side_level = beam.light_at(side_at.map(|voxels| voxels as f32), |_| false);
+        assert!(side_level > 0, "the terrain side is in the cone, in the open air");
+        let sim = f32::from(side_level);
+        let as_drawn =
+            judged_at_midnight(&replica, &mut check, &drawn, &[pixel_at(&drawn.eye, side_at, sim)]).expect("ok");
+        assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1));
+        assert_eq!((as_drawn.actors, as_drawn.carried, as_drawn.darker), (0, 0, 0));
+        let darker =
+            judged_at_midnight(&replica, &mut check, &drawn, &[pixel_at(&drawn.eye, side_at, sim - 0.1)]).expect("ok");
+        assert_eq!((darker.judged, darker.darker), (1, 1));
+        assert!((darker.worst - 0.1).abs() < 0.01, "a tenth of a level short: {}", darker.worst);
+
+        // Actor pixels skip the beam's per-pixel walk (limb shading may darken part of a limb) and
+        // are judged against sky and carried torches alone, while the published shade record itself
+        // is held to a fresh walk through the rebuilt box.
+        let actor_dark =
+            judged_at_midnight(&replica, &mut check, &drawn, &[actor_pixel(&drawn.eye, bone_at, 0.0)]).expect("ok");
+        assert_eq!((actor_dark.settled, actor_dark.judged, actor_dark.actors, actor_dark.beamed), (1, 1, 1, 0));
+        assert_eq!(actor_dark.darker, 0, "valid shade record passes and actor pixel checks sky/torches only");
+
+        // Corrupting the published shade record's lit bone bit to 0 fails the check against a fresh walk.
+        #[allow(clippy::cast_possible_truncation)]
+        let bone_level = beam.light_at(bone_at.map(|voxels| voxels as f32), |_| false);
+        assert!(bone_level > 0, "the actor's bone middle is lit in open air");
+        let pub_out = replica.tables.lights[0].shade.published.expect("shaded in step").output;
+        // SAFETY: in-step mode has no shade workers reading or writing `pub_out`.
+        let (_, rec_words) = unsafe { replica.api.shade_output_mut(0, pub_out) };
+        rec_words[0] = 0;
+        let bad_record =
+            judged_at_midnight(&replica, &mut check, &drawn, &[pixel_at(&drawn.eye, side_at, sim)]).expect("ok");
+        assert_eq!(bad_record.darker, 1, "corrupted shade record caught by fresh walk");
+        assert!((bad_record.worst - f32::from(bone_level)).abs() < 0.01, "worst shortfall: {}", bad_record.worst);
 
         // A side at the farthest a sample may lie, on a plane between two voxels: the point on its far
         // side, nudged off the plane, is farther than the eye's position can move, and is refused, not
@@ -5986,6 +6124,86 @@ pub(crate) mod tests {
         let limit = crate::actors::position::MAX_MOVE_METRES;
         assert_eq!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit)]), Err(BadSamples));
         assert!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit - 1.0)]).is_ok());
+
+        pool.stop();
+        worker.join().expect("the worker ends");
+    }
+
+    /// A published shade record's 0 bit is wrong wherever the straight walk from the lamp to the
+    /// bone's middle is clear in the rebuilt box, even when that middle lies outside the cone while
+    /// the limb's surface reaches into it; a bone blocked by a wall keeps bit 0 cleanly.
+    #[test]
+    #[allow(unsafe_code)]
+    fn a_shade_record_check_reports_a_clear_bone_whose_middle_lies_outside_the_cone() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::ShadeSizing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose, shade_words_for};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let spec = MorkSessionSpec { mesh_pages: 64, ..SPEC };
+        let (mut replica, pool) = replica_and_pool_with_shade(&spec, shade, ShadeMode::InStep);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        install_wall_chunk(&mut replica);
+        let carrier = beam_carrier(3, VoxelPos::new(5, 5, 2), [0.0; 3], 0);
+        frame(&mut replica, &[carrier]);
+        advance_until(&mut replica, "the beam settled", |r| r.settled() && !beams(r).is_empty());
+        let beam = beams(&replica)[0].pose.beam;
+        let eye = MorkPosition::of_voxel_centre([carrier.eye.x, carrier.eye.y, carrier.eye.z]);
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+
+        // Beam eye is [5.5, 8.5, 2.5], looking along +z with 30-degree half-angle. At z = 6.5 the
+        // cone edge is at x = 5.5 + 4 * tan(30 deg) ~= 7.81: a limb spanning x = 7.2..8.8 reaches
+        // into the illuminated cone while its middle at [8.5, 8.5, 6.5] lies outside the cone with
+        // a clear walk through open air.
+        let surface_in_cone = [7.2_f32, 8.5, 6.5];
+        let middle_outside_cone = [8.5_f32, 8.5, 6.5];
+        assert!(beam.light_at(surface_in_cone, |_| false) > 0, "the limb's surface reaches into the cone");
+        assert!(beam.reach(middle_outside_cone).is_none(), "the limb's middle lies outside the cone");
+        assert_eq!(beam.light_at(middle_outside_cone, |_| false), 0);
+
+        let straddling = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [3.6, 4.0, 3.0], high: [4.4, 4.5, 3.5] },
+            bones: 1,
+        };
+        // A second actor behind the wall at (5, 5..=8, 6): its bone bit is legitimately 0.
+        let behind_wall = ShadeActorPose {
+            handle: MorkActorHandle { slot: 1, generation: 1 },
+            bounds: MorkBounds { low: [2.5, 2.5, 5.0], high: [3.0, 4.0, 5.5] },
+            bones: 1,
+        };
+        let mut middles = [[f32::NAN; 3]; 16];
+        middles[0] = middle_outside_cone.map(|v| v / 2.0);
+        middles[8] = [2.75, 3.25, 5.25];
+        replica.update_shade_poses_test(1, cam, &[straddling, behind_wall], &middles);
+
+        let pub_out = replica.tables.lights[0].shade.published.expect("shaded in step").output;
+        let wpr = shade_words_for(8);
+        // SAFETY: in-step mode has no shade workers reading or writing `pub_out`.
+        let (gens, rec_words) = unsafe { replica.api.shade_output_mut(0, pub_out) };
+        assert_eq!(gens[0], 1, "straddling actor has a shade record");
+        assert_eq!(rec_words[0] & 1, 1, "clear outside-cone bone is lit in the valid record");
+        assert_eq!(gens[1], 1, "behind-wall actor has a shade record");
+        assert_eq!(rec_words[wpr] & 1, 0, "wall-shadowed bone is legitimately 0");
+
+        let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let surface_sample = [actor_pixel(&drawn.eye, surface_in_cone.map(f64::from), 0.0)];
+        let clean = judged_at_midnight(&replica, &mut check, &drawn, &surface_sample).expect("ok");
+        assert_eq!((clean.settled, clean.judged, clean.actors, clean.darker), (1, 1, 1, 0));
+
+        // Corrupt the outside-cone clear bone's bit to 0: the check asks for the walk, not the
+        // middle's brightness, so it must report the cleared bit.
+        // SAFETY: in-step mode has no shade workers reading or writing `pub_out`.
+        let (_, rec_words) = unsafe { replica.api.shade_output_mut(0, pub_out) };
+        rec_words[0] = 0;
+        let bad = judged_at_midnight(&replica, &mut check, &drawn, &surface_sample).expect("ok");
+        assert_eq!((bad.settled, bad.darker), (1, 1), "cleared bit on clear outside-cone bone reported");
+        assert!(bad.worst >= 1.0, "shortfall recorded: {}", bad.worst);
+        assert_eq!(bad.worst_voxel, [8, 8, 6]);
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -6141,7 +6359,7 @@ pub(crate) mod tests {
     #[test]
     #[allow(unsafe_code)]
     fn a_beam_turns_in_the_pump_its_frame_is_read_and_its_box_follows_the_eyes_voxel() {
-        use crate::world::cone::{BEAM_BOX_WORDS, MorkBounds, OpacityBox};
+        use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox};
         let (mut replica, pool, worker) = drawing_the_ground(256);
         let feet = standing_place();
         let walker = beam_carrier(3, feet, [0.0; 3], 0);
@@ -6178,17 +6396,11 @@ pub(crate) mod tests {
         assert_eq!((now.pose, now.held), (turned.beam.expect("a beam"), first.held));
         assert!(replica.tables.lights[0].beam.asked.is_none(), "no job was asked for");
 
-        // A box in the open air ahead of the beam is proved clear to in its light slot; one behind is not.
+        // A point in the open air ahead of the beam is lit; one behind is not.
         let from = crate::actors::position::MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
-        let at = |metres: f32| {
-            let middle = now.pose.beam.look.map(|look| look * metres);
-            MorkBounds { low: middle.map(|at| at - 0.1), high: middle.map(|at| at + 0.1) }
-        };
-        let (mut masks, mut above) = ([u32::MAX; 2], [0.0; 2]);
-        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks, &mut above);
-        assert_eq!(masks, [1 << now.slot, 0]);
-        let feet_up = above[0] - at(2.0).low[1];
-        assert!(feet_up > 0.0 && feet_up < 0.1, "open air holds from the lowest height: {feet_up}");
+        let ahead = from.moved(now.pose.beam.look.map(|look| look * 2.0)).expect("near");
+        let behind = from.moved(now.pose.beam.look.map(|look| look * -2.0)).expect("near");
+        assert!(replica.beam_lit(&ahead) && !replica.beam_lit(&behind));
 
         // A step into the next voxel keeps the eye inside the box until the new box is published.
         let stepped = beam_carrier(3, VoxelPos::new(feet.x + 1, feet.y, feet.z), [0.0; 3], quarter);
@@ -6217,9 +6429,7 @@ pub(crate) mod tests {
         // Put away: withdrawn at once.
         frame(&mut replica, &[LitActor { beam: None, ..stepped }]);
         assert_eq!(beams(&replica), []);
-        let mut masks = [u32::MAX; 2];
-        replica.beams_clear(&from, &[at(2.0), at(-2.0)], &mut masks, &mut above);
-        assert_eq!(masks, [0, 0], "no beam, nothing proved");
+        assert!(!replica.beam_lit(&ahead), "no beam, nothing lit");
         advance_until(&mut replica, "nothing under way", Replica::lights_settled);
         assert!(replica.tables.pins.iter().all(|&pins| pins == 0), "the cone jobs are done with the chunks");
         assert!(replica.tables.columns.iter().all(|column| column.pins == 0));
@@ -9148,5 +9358,1140 @@ pub(crate) mod tests {
         );
         pool.stop();
         worker.join().expect("worker stops");
+    }
+
+    /// `Replica::chunk_ground` returns `None` on non-faceted worlds, `Some(&ChunkGround)` for a
+    /// resident chunk on a faceted world (reflecting edits), and `None` once `begin_end` runs.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_chunk_ground_returns_ground_only_on_faceted_worlds() {
+        use crate::movement::facets::Mark;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 1,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 32,
+            predicted_builds: 0,
+            predicted_slots: 0,
+        };
+        // Non-faceted world always returns None even when ORIGIN is resident.
+        let (mut plain, plain_pool) = replica_and_pool(&spec);
+        let plain_worker = crate::workers::spawn(0, plain_pool, &plain.shared.inbox);
+        let plain_blocks = generated_at_origin();
+        let plain_state =
+            ChunkState { version: 0, hash: crate::world::codec::chunk_hash(plain_blocks.iter().copied()) };
+        plain.want(ORIGIN).expect("fits");
+        plain.on_event(Event::ChunkState { pos: ORIGIN, state: plain_state, parcel: None });
+        advance_until(&mut plain, "plain resident", |r| r.chunk(ORIGIN).is_some());
+        assert!(plain.chunk_ground(ORIGIN).is_none(), "non-faceted world returns None");
+        plain_pool.stop();
+        plain_worker.join().expect("plain worker stops");
+
+        // Faceted world exposes resident slot's ChunkGround, reflects edits, and hides it on begin_end.
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica =
+            Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, ShadeMode::Workers);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "not held yet");
+        let mut blocks = crate::world::chunk::air();
+        let wall_pos = VoxelPos::new(4, 4, 4);
+        let wall = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        blocks[wall_pos.index()] = wall;
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        advance_until(&mut replica, "faceted resident", |r| r.chunk(ORIGIN).is_some());
+
+        let ground = replica.chunk_ground(ORIGIN).expect("faceted resident exposes ChunkGround");
+        assert_eq!(ground.mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(ground.mark([0, 0, 0]), None);
+
+        replica.begin_end();
+        assert!(replica.chunk_ground(ORIGIN).is_none(), "ending replica returns None");
+        assert!(replica.drawn_chunk_ground(ORIGIN).is_none(), "ending replica drawn_chunk_ground returns None");
+        pool.stop();
+        worker.join().expect("faceted worker stops");
+    }
+
+    /// `Replica::drawn_chunk_ground` serves the ready shown overlay slot's `ChunkGround` once its
+    /// mesh is drawn (so a predicted floor dug a moment ago takes effect immediately under remote
+    /// actors' drawn feet), while `chunk_ground` keeps the authoritative resident slot, and reverts
+    /// once the overlay is released.
+    #[allow(unsafe_code)]
+    #[test]
+    fn replica_drawn_chunk_ground_reflects_drawn_shown_overlay_and_reverts() {
+        use crate::movement::facets::Mark;
+        use crate::session::OverlayVoxel;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        clock::start();
+        let spec = MorkSessionSpec {
+            resident_chunks: 2,
+            spare_slots: 2,
+            actors: 0,
+            remote_actors: 0,
+            columns: 9,
+            mesh_pages: 64,
+            predicted_builds: 2,
+            predicted_slots: 2,
+        };
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+        let size = footprint(&spec).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+        // SAFETY: Non-zero aligned layout; leaked intentionally for the duration of the unit test
+        // alongside the static-lifetime `Shared`/`Pool` handles, matching sibling replica tests.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+        let session = unsafe { Session::init(block, size, &spec, &table, &wg) }.expect("fits");
+        // SAFETY: `session` was initialised above and lives for the duration of the test.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: `session` is initialised and remains pinned at `block` while `pool` is attached.
+        pool.attach(unsafe { session.as_ref() });
+        pool.attach_map(MapSquares::new(map, 1));
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+        let mut replica =
+            Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, ShadeMode::Workers);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+        let mut blocks = crate::world::chunk::air();
+        let floor_pos = VoxelPos::new(4, 4, 4);
+        blocks[floor_pos.index()] = Voxel::new(wg.slab, crate::world::voxel::RampMode::Off).expect("fits");
+        let mut encoded = Vec::new();
+        crate::world::codec::encode(&blocks, &mut encoded);
+        let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+        let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        replica.want(ORIGIN).expect("fits");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                let col = ColumnPos::new(cx, cz);
+                if replica.column_index(col).is_some() {
+                    let heights = [SEEDED; AREA];
+                    let mut bytes = Vec::new();
+                    encode_heights(&heights, &mut bytes);
+                    let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                    replica.on_event(Event::ColumnState {
+                        column: col,
+                        state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                        parcel: Some(p),
+                    });
+                }
+            }
+        }
+        advance_until(&mut replica, "resident meshed", |r| r.mesh_version(ORIGIN) == Some(1));
+        assert_eq!(replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]), Some(Mark::Whole));
+        assert_eq!(replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]), Some(Mark::Whole));
+
+        // Predict digging the floor voxel: once the shown mesh is drawn, `drawn_chunk_ground`
+        // reflects `Mark::Nothing` while authoritative `chunk_ground` stays `Mark::Whole`.
+        let dug = OverlayVoxel {
+            index: u16::try_from(floor_pos.index()).expect("index"),
+            voxel: Voxel::new(AIR, crate::world::voxel::RampMode::Off).expect("dug air"),
+        };
+        replica.begin_overlay_sync();
+        replica.set_overlay(ORIGIN, &[dug], 0);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown mesh drawn", |r| r.drawn_checks().shown_meshes_drawn >= 1);
+
+        assert_eq!(
+            replica.chunk_ground(ORIGIN).expect("resident").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "authoritative resident ground stays untouched",
+        );
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("drawn").mark([4, 4, 4]),
+            Some(Mark::Nothing),
+            "drawn_chunk_ground reflects the predicted dug floor at once",
+        );
+
+        // Clearing the overlay reverts `drawn_chunk_ground` once the resident mesh is redrawn.
+        replica.begin_overlay_sync();
+        replica.clear_unwritten_overlays(|_, _| false);
+        replica.finish_overlay_sync();
+        advance_until(&mut replica, "shown slot released", |r| r.shown_slots_in_use() == 0);
+        assert_eq!(
+            replica.drawn_chunk_ground(ORIGIN).expect("reverted").mark([4, 4, 4]),
+            Some(Mark::Whole),
+            "drawn_chunk_ground reverts to resident once shown slot releases",
+        );
+
+        pool.stop();
+        worker.join().expect("worker stops");
+    }
+
+    #[allow(unsafe_code)]
+    fn replica_and_pool_with_shade(
+        spec: &MorkSessionSpec,
+        shade: crate::session::ShadeSizing,
+        shade_mode: ShadeMode,
+    ) -> (Replica, &'static Pool) {
+        let world = crate::content::tests_support::test_shared();
+        let table = world.table();
+        let size = crate::session::footprint_with_shade(spec, shade).expect("accepted");
+        let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
+        // SAFETY: a non-zero size.
+        let block = unsafe { alloc_zeroed(memory) };
+        // SAFETY: the block is `size` bytes, aligned, and never freed.
+        let session = unsafe { Session::init_with_shade(block, size, spec, shade, &table, &world.worldgen()) };
+        let session = session.expect("fits");
+        // SAFETY: the one handle, and the block outlives it.
+        let api = unsafe { ApiSide::new(session) };
+        let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+        // SAFETY: the session is never freed. No worker serves it unless a test starts one.
+        pool.attach(unsafe { session.as_ref() });
+        let edits_shown = Box::leak(Box::new(Histogram::default()));
+        let welcomed = Welcomed { terrain_seed: 1, ramp_cap: SERVER_CAP };
+        let replica = Replica::new(shared, pool, api, welcomed, spec, base_pump(), edits_shown, shade_mode);
+        (replica, &*pool)
+    }
+
+    fn drawing_the_ground_with_shade(
+        mesh_pages: u32,
+        shade: crate::session::ShadeSizing,
+        shade_mode: ShadeMode,
+    ) -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+        clock::start();
+        let (mut replica, pool) =
+            replica_and_pool_with_shade(&MorkSessionSpec { mesh_pages, ..SPEC }, shade, shade_mode);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        let generated = generated_at_origin();
+        let untouched = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(generated.iter().copied()) };
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state: untouched, parcel: None });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        advance_until(&mut replica, "the chunk's mesh", |replica| replica.mesh_version(ORIGIN) == Some(0));
+        (replica, pool, worker)
+    }
+
+    /// Installs a chunk with flat stone floor at `y <= 4` and a stone wall at `x = 5, z = 6, y = 5..=8`.
+    fn install_wall_chunk(replica: &mut Replica) {
+        let stone = bare(crate::content::tests_support::test_block("stone"));
+        let mut blocks = crate::world::chunk::air();
+        for x in 0..16 {
+            for z in 0..16 {
+                for y in 0..=4 {
+                    blocks[local_index(x, y, z)] = stone;
+                }
+            }
+        }
+        for y in 5..=8 {
+            blocks[local_index(5, y, 6)] = stone;
+        }
+        let mut bytes = Vec::new();
+        crate::world::codec::encode(&blocks, &mut bytes);
+        let state = ChunkState { version: 0, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+        let parcel = replica.shared.inbox.put(&bytes).expect("a free buffer");
+        replica.want(ORIGIN).expect("room");
+        replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+        for c in 0..NEIGHBOUR_COLUMNS {
+            let [x, z] = neighbour_column_offset(c);
+            let state = ColumnState { version: 0, hash: 0 };
+            replica.on_event(Event::ColumnState { column: ColumnPos::new(x, z), state, parcel: None });
+        }
+        advance_until(replica, "the wall chunk meshed", |r| r.mesh_version(ORIGIN) == Some(0));
+    }
+
+    /// Worker shading and in-step shading agree bit-for-bit on wall, beside-wall, open, and
+    /// vertexless bones across non-64 bone capacities (5 and 50), and queued shade jobs never hold
+    /// `is_at_rest` or `settled`.
+    #[test]
+    #[allow(clippy::too_many_lines)]
+    fn shade_worker_and_in_step_agree_on_wall_beside_wall_open_vertexless_and_non_64_bones() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::ShadeSizing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose, shade_words_for};
+
+        clock::start();
+        let origin_cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+        let carrier = beam_carrier(3, VoxelPos::new(5, 5, 2), [0.0; 3], 0);
+        for max_bones in [5usize, 50usize] {
+            let wpr = shade_words_for(max_bones);
+            let shade = ShadeSizing { actors: 4, max_bones: u32::try_from(max_bones).expect("few") };
+            let spec = MorkSessionSpec { mesh_pages: 64, ..SPEC };
+            let (mut async_r, async_pool) = replica_and_pool_with_shade(&spec, shade, ShadeMode::Workers);
+            let async_worker = crate::workers::spawn(0, async_pool, &async_r.shared.inbox);
+            install_wall_chunk(&mut async_r);
+            frame(&mut async_r, &[carrier]);
+            advance_until(&mut async_r, "async beam published", |r| !beams(r).is_empty() && r.is_at_rest());
+
+            let (mut step_r, step_pool) = replica_and_pool_with_shade(&spec, shade, ShadeMode::InStep);
+            let step_worker = crate::workers::spawn(0, step_pool, &step_r.shared.inbox);
+            install_wall_chunk(&mut step_r);
+            frame(&mut step_r, &[carrier]);
+            advance_until(&mut step_r, "step beam published", |r| !beams(r).is_empty() && r.is_at_rest());
+
+            // 0: behind wall (low bones dark, last bone above wall lit, bone 1 vertexless)
+            // 1: beside wall (all bones lit)
+            // 2: open ahead of wall (feet-up proved, bone 1 vertexless stays 0)
+            let actors = [
+                ShadeActorPose {
+                    handle: MorkActorHandle { slot: 0, generation: 1 },
+                    bounds: MorkBounds { low: [2.5, 2.5, 5.0], high: [3.0, 5.5, 5.5] },
+                    bones: u32::try_from(max_bones).expect("few"),
+                },
+                ShadeActorPose {
+                    handle: MorkActorHandle { slot: 1, generation: 1 },
+                    bounds: MorkBounds { low: [3.75, 2.5, 5.0], high: [4.25, 4.5, 5.5] },
+                    bones: u32::try_from(max_bones).expect("few"),
+                },
+                ShadeActorPose {
+                    handle: MorkActorHandle { slot: 2, generation: 1 },
+                    bounds: MorkBounds { low: [2.6, 3.6, 2.1], high: [2.9, 4.4, 2.4] },
+                    bones: u32::try_from(max_bones).expect("few"),
+                },
+            ];
+            let mut middles = vec![[f32::NAN; 3]; 3 * max_bones];
+            for b in 0..max_bones {
+                middles[b] = if b == 1 {
+                    [f32::NAN; 3]
+                } else if b == max_bones - 1 {
+                    [2.75, 5.25, 5.25] // over wall: lit
+                } else {
+                    [2.75, 3.25, 5.25] // behind wall: dark
+                };
+                middles[max_bones + b] = [4.0, 3.75, 5.25]; // beside wall: lit
+                middles[2 * max_bones + b] = if b == 1 { [f32::NAN; 3] } else { [2.75, 4.0, 2.25] };
+            }
+
+            let lit_before_step = step_pool.stats().lit;
+            step_r.update_shade_poses_test(1, origin_cam, &actors, &middles);
+            assert_eq!(step_pool.stats().lit, lit_before_step, "in-step submits no shade jobs");
+            assert!(!step_pool.has_shade_out());
+
+            async_r.update_shade_poses_test(1, origin_cam, &actors, &middles);
+            advance_until(&mut async_r, "async shade finished", |r| r.tables.lights[0].shade.published.is_some());
+
+            let handles: Vec<_> = actors.iter().map(|a| a.handle).collect();
+            let bounds: Vec<_> = actors.iter().map(|a| a.bounds).collect();
+            let submitted = [1_u32; 3];
+            let input = ShadePackInput {
+                camera: &origin_cam,
+                handles: &handles,
+                bounds: &bounds,
+                placements: None,
+                submitted: &submitted,
+                drawn_pump: 1,
+            };
+            let mut async_words = vec![0_u32; 3 * (2 + wpr)];
+            let mut step_words = vec![0_u32; 3 * (2 + wpr)];
+            let async_res = async_r.pack_shades(&input, &mut async_words).expect("fits");
+            let step_res = step_r.pack_shades(&input, &mut step_words).expect("fits");
+            assert_eq!(async_res, step_res, "max_bones={max_bones}: packed counts agree");
+            assert_eq!(async_res.1, 0, "no actor walked");
+            assert_eq!(async_words, step_words, "max_bones={max_bones}: bit-for-bit identical");
+
+            let bit = |row: usize, bone: usize| -> bool {
+                let first = (async_words[2 * row + 1] & 0x00ff_ffff) as usize;
+                ((async_words[first + bone / 32] >> (bone % 32)) & 1) != 0
+            };
+            assert!(!bit(0, 0), "behind wall low bone is dark");
+            assert!(!bit(0, 1), "vertexless bone bit is 0");
+            assert!(bit(0, max_bones - 1), "high bone over wall is lit (bone {})", max_bones - 1);
+            assert!(bit(1, 0) && bit(1, max_bones - 1), "beside wall is lit");
+            assert!(bit(2, 0) && !bit(2, 1) && bit(2, max_bones - 1), "open feet-up clears all finite bones");
+
+            // Stop worker and submit another shade job: `is_at_rest` and `settled` stay true.
+            async_pool.stop();
+            async_worker.join().expect("worker ends");
+            middles[0][0] += 0.01;
+            async_r.update_shade_poses_test(2, origin_cam, &actors, &middles);
+            assert!(async_pool.has_shade_out(), "shade job is queued while no worker runs");
+            assert!(async_r.is_at_rest() && async_r.settled(), "shade jobs do not block is_at_rest or settled");
+
+            step_pool.stop();
+            step_worker.join().expect("worker ends");
+        }
+    }
+
+    /// With no flashlight nothing is shaded or packed; with all eight light slots wielding beams,
+    /// all eight pack together cleanly and unsubmitted rows take no record words.
+    #[test]
+    fn shade_with_no_flashlight_does_nothing_and_eight_flashlights_pack_together() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::ShadeSizing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose, shade_words_for};
+
+        clock::start();
+        let max_bones = 12;
+        let wpr = shade_words_for(max_bones);
+        let (mut replica, pool, worker) = drawing_the_ground_with_shade(
+            256,
+            ShadeSizing { actors: 4, max_bones: u32::try_from(max_bones).expect("few") },
+            ShadeMode::Workers,
+        );
+        let feet = standing_place();
+        let cam = MorkPosition::of_voxel_centre([feet.x, feet.y + 3, feet.z]);
+        let actor0 = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.0], high: [0.2, 0.4, 1.4] },
+            bones: 4,
+        };
+        let actor1 = ShadeActorPose {
+            handle: MorkActorHandle { slot: 1, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.5], high: [0.2, 0.4, 1.9] },
+            bones: 4,
+        };
+        let mut middles = vec![[f32::NAN; 3]; 2 * max_bones];
+        for b in 0..4 {
+            middles[b] = [0.0, 0.0, 1.2];
+            middles[max_bones + b] = [0.0, 0.0, 1.7];
+        }
+
+        // No flashlight: zero shade work, zero packed words.
+        assert!(!replica.has_live_beam());
+        let mut words = vec![0_u32; 2 * (2 + LIGHT_SLOTS as usize * wpr)];
+        let input = ShadePackInput {
+            camera: &cam,
+            handles: &[actor0.handle, actor1.handle],
+            bounds: &[actor0.bounds, actor1.bounds],
+            placements: None,
+            submitted: &[1, 0],
+            drawn_pump: 1,
+        };
+        assert_eq!(replica.pack_shades(&input, &mut words), Ok((0, 0)));
+        assert!(!pool.has_shade_out());
+
+        // Eight flashlights live at once.
+        let eight: Vec<_> =
+            (0..LIGHT_SLOTS).map(|i| beam_carrier(u16::try_from(i + 1).expect("few"), feet, [0.0; 3], 0)).collect();
+        frame(&mut replica, &eight);
+        advance_until(&mut replica, "all eight beams published", |r| beams(r).len() == LIGHT_SLOTS as usize);
+        replica.update_shade_poses_test(2, cam, &[actor0, actor1], &middles);
+        advance_until(&mut replica, "all eight beams shaded", |r| {
+            r.tables.lights.iter().all(|slot| slot.shade.published.is_some())
+        });
+        let input = ShadePackInput { drawn_pump: 2, ..input };
+        let (used, walked) = replica.pack_shades(&input, &mut words).expect("fits");
+        assert_eq!(walked, 0);
+        // Row 0 is submitted (8 records), row 1 is unsubmitted (0 records).
+        assert_eq!(used as usize, 2 * 2 + LIGHT_SLOTS as usize * wpr);
+        assert_eq!(words[0], (1_u32 << LIGHT_SLOTS) - 1, "all eight beam slots present for submitted row");
+        assert_eq!(words[2], 0, "unsubmitted row has mask 0");
+
+        pool.stop();
+        worker.join().expect("worker ends");
+    }
+
+    /// A changed actor slot generation never reuses the last holder's shadow (fragments walk), and a
+    /// withdrawn/reused light slot drops a late shade job and releases its pins.
+    #[test]
+    fn changed_actor_slot_never_shows_last_holders_shadow_and_changed_light_slot_drops_late_job() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::ShadeSizing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool) =
+            replica_and_pool_with_shade(&MorkSessionSpec { mesh_pages: 64, ..SPEC }, shade, ShadeMode::Workers);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        install_wall_chunk(&mut replica);
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+        let carrier1 = beam_carrier(1, VoxelPos::new(5, 5, 2), [0.0; 3], 0);
+        frame(&mut replica, &[carrier1]);
+        advance_until(&mut replica, "beam published", |r| !beams(r).is_empty());
+
+        let old_actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [2.5, 2.5, 5.0], high: [3.0, 4.0, 5.5] },
+            bones: 2,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = [2.75, 3.25, 5.25];
+        middles[1] = [2.75, 3.25, 5.25];
+        replica.update_shade_poses_test(1, cam, &[old_actor], &middles);
+        advance_until(&mut replica, "shaded", |r| r.tables.lights[0].shade.published.is_some());
+
+        // Slot 0 changes hands from generation 1 to generation 2 before poses re-shade.
+        let new_handle = MorkActorHandle { slot: 0, generation: 2 };
+        let mut words = [0_u32; 16];
+        let (used, walked) = replica
+            .pack_shades(
+                &ShadePackInput {
+                    camera: &cam,
+                    handles: &[new_handle],
+                    bounds: &[old_actor.bounds],
+                    placements: None,
+                    submitted: &[1],
+                    drawn_pump: 1,
+                },
+                &mut words,
+            )
+            .expect("fits");
+        assert_eq!((used, words[0], walked), (2, 0, 1), "new holder in slot 0 never sees old holder's shadow");
+
+        // Now pause workers, queue a shade job, withdraw and reuse the light slot with a new actor.
+        pool.stop();
+        worker.join().expect("worker stops");
+        middles[0][1] += 0.05;
+        replica.update_shade_poses_test(2, cam, &[old_actor], &middles);
+        assert!(replica.tables.lights[0].shade.in_flight.is_some());
+        let carrier2 = beam_carrier(2, VoxelPos::new(5, 5, 2), [0.0; 3], 0);
+        frame(&mut replica, &[carrier2]);
+        assert!(replica.tables.lights[0].shade.published.is_none(), "withdrawn slot dropped published shade");
+        assert_eq!(replica.tables.lights[0].beam_pins.iter().sum::<u16>(), 1, "pin held while job is in flight");
+        let orphaned_before = replica.stats().jobs_orphaned;
+        let Task::Shade(light) = pool.pop_work_for_test().expect("shade job queued") else {
+            panic!("expected shade job");
+        };
+        assert_eq!(light, 0);
+        // SAFETY: no worker thread is running.
+        #[allow(unsafe_code)]
+        unsafe {
+            replica.api.worker_side(Task::Shade(0)).finish(crate::session::Outcome::Built);
+        }
+        replica.complete_shade(0);
+        assert_eq!(replica.tables.lights[0].beam_pins, [0, 0], "pins released even on withdrawn slot");
+        assert_eq!(replica.shade.snap_pins, [0, 0], "snapshot pin released");
+        assert!(replica.tables.lights[0].shade.published.is_none(), "late job for withdrawn holder was dropped");
+        assert_eq!(replica.stats().jobs_orphaned, orphaned_before + 1);
+    }
+
+    /// Completes any `Task::Light` ahead of the next `Task::Cone` in the ordinary queue so tests
+    /// can drive cone and shade ordering deterministically without a worker thread.
+    #[allow(unsafe_code)]
+    fn pop_cone_for_test(replica: &mut Replica, pool: &Pool) -> u32 {
+        loop {
+            match pool.pop_work_for_test().expect("cone job queued") {
+                Task::Cone(cone) => return cone,
+                Task::Light(light) => {
+                    // SAFETY: no worker thread is running.
+                    unsafe { replica.api.worker_side(Task::Light(light)) }.finish(crate::session::Outcome::Built);
+                    replica.complete_light(light);
+                }
+                other => panic!("unexpected task {other:?} while waiting for cone"),
+            }
+        }
+    }
+
+    /// Putting a beam away and taking it up again while its shade job is out publishes the new
+    /// beam's box first, then delivers the old result and rejects it by `beam_life`, leaving
+    /// nothing published and no pin held; the new beam then shades cleanly.
+    #[test]
+    #[allow(unsafe_code)]
+    fn beam_put_away_and_taken_up_again_while_shade_job_is_out() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::{Outcome, ShadeSizing};
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool) = replica_and_pool_with_shade(&SPEC, shade, ShadeMode::Workers);
+        let far = VoxelPos::new(100, 20, -100);
+        let cam = MorkPosition::of_voxel_centre([far.x, far.y + 3, far.z]);
+        let with_beam = beam_carrier(1, far, [0.0; 3], 0);
+        frame(&mut replica, &[with_beam]);
+        replica.advance();
+        let cone = pop_cone_for_test(&mut replica, pool);
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(cone)) }.finish(Outcome::Built);
+        replica.complete_cone(cone);
+        assert_eq!(beams(&replica).len(), 1);
+
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.0], high: [0.2, 0.4, 1.4] },
+            bones: 2,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = [0.0, 0.0, 1.2];
+        replica.update_shade_poses_test(1, cam, &[actor], &middles);
+        let first_life = replica.tables.lights[0].beam_life;
+        let first_tenancy = replica.tables.lights[0].tenancy;
+        assert!(replica.tables.lights[0].shade.in_flight.is_some());
+        // Take the old shade job off the queue as a worker running it before the beam is put away.
+        let Task::Shade(0) = pool.pop_work_for_test().expect("old shade job") else {
+            panic!("expected old shade job");
+        };
+
+        // Put beam away without withdrawing the light slot, then take beam up again and publish
+        // the replacement beam's box before the old shade job returns.
+        frame(&mut replica, &[LitActor { beam: None, ..with_beam }]);
+        assert_eq!(replica.tables.lights[0].tenancy, first_tenancy, "light slot was not withdrawn");
+        assert_ne!(replica.tables.lights[0].beam_life, first_life, "putting beam away bumps beam_life");
+        frame(&mut replica, &[with_beam]);
+        replica.advance();
+        let new_cone = pop_cone_for_test(&mut replica, pool);
+        assert_ne!(replica.api.cone_job(new_cone).buffer, 0, "replacement cone leaves pinned buffer untouched");
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(new_cone)) }.finish(Outcome::Built);
+        replica.complete_cone(new_cone);
+        assert!(replica.tables.lights[0].beam.published.is_some(), "replacement beam box is published");
+        assert!(replica.tables.lights[0].shade.published.is_none());
+
+        // Deliver the old shade job now that the replacement beam is live and published: only
+        // `slot.beam_life == out.beam_life` rejects it.
+        let orphaned_before = replica.stats().jobs_orphaned;
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Shade(0)) }.finish(Outcome::Built);
+        replica.complete_shade(0);
+        assert_eq!(replica.tables.lights[0].beam_pins, [0, 0], "beam pins released");
+        assert_eq!(replica.shade.snap_pins, [0, 0], "snapshot pins released");
+        assert!(replica.tables.lights[0].shade.published.is_none(), "old beam_life result rejected");
+        assert_eq!(replica.stats().jobs_orphaned, orphaned_before + 1);
+
+        // Start a worker, refresh poses, and verify the new beam shades under its own life.
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        replica.update_shade_poses_test(2, cam, &[actor], &middles);
+        advance_until(&mut replica, "new beam shaded", |r| r.tables.lights[0].shade.published.is_some());
+        assert_eq!(
+            replica.tables.lights[0].shade.published.expect("shaded").beam_life,
+            replica.tables.lights[0].beam_life
+        );
+        pool.stop();
+        worker.join().expect("worker ends");
+    }
+
+    /// A published shade record stays valid indefinitely while inputs are unchanged, counts as
+    /// missing once drawn more than `MAX_SHADE_AGE_PUMPS` pumps after inputs changed, and a late
+    /// job returning after inputs moved stamps its submission pump rather than the current pump.
+    #[test]
+    #[allow(unsafe_code)]
+    fn shade_record_ages_out_after_two_pumps_when_changed_but_not_when_still() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::{Outcome, ShadeSizing};
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool) = replica_and_pool_with_shade(&SPEC, shade, ShadeMode::Workers);
+        let far = VoxelPos::new(100, 20, -100);
+        let cam = MorkPosition::of_voxel_centre([far.x, far.y + 3, far.z]);
+        frame(&mut replica, &[beam_carrier(1, far, [0.0; 3], 0)]);
+        replica.advance();
+        let cone = pop_cone_for_test(&mut replica, pool);
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(cone)) }.finish(Outcome::Built);
+        replica.complete_cone(cone);
+
+        let run_shade = |r: &Replica, light: u32| {
+            let job = r.api.shade_job(light);
+            // SAFETY: no worker running.
+            let side = unsafe { r.api.worker_side(Task::Shade(light)) };
+            // SAFETY: no worker running; buffers are disjoint.
+            let (words, snapshot, (gens_out, words_out)) = unsafe {
+                (
+                    side.beam_buffer(light, job.box_buffer),
+                    side.shade_pose_snapshot(job.snapshot),
+                    side.shade_output_mut(light, job.output),
+                )
+            };
+            let box_ = crate::world::cone::OpacityBox { words, centre: job.centre };
+            crate::world::cone::shade_beam_snapshot(&box_, &job.beam, &snapshot, gens_out, words_out);
+            side.finish(Outcome::Built);
+        };
+
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.0], high: [0.2, 0.4, 1.4] },
+            bones: 2,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = [0.0, 0.0, 1.2];
+        replica.update_shade_poses_test(10, cam, &[actor], &middles);
+        let Task::Shade(0) = pool.pop_work_for_test().expect("shade") else { panic!("expected shade") };
+        run_shade(&replica, 0);
+        replica.complete_shade(0);
+
+        let pack_at = |r: &Replica, pump: u64| {
+            let mut words = [0_u32; 16];
+            let (_, walked) = r
+                .pack_shades(
+                    &ShadePackInput {
+                        camera: &cam,
+                        handles: &[actor.handle],
+                        bounds: &[actor.bounds],
+                        placements: None,
+                        submitted: &[1],
+                        drawn_pump: pump,
+                    },
+                    &mut words,
+                )
+                .expect("fits");
+            (words[0], walked)
+        };
+
+        // Still for 5 pumps: valid_pump advances and the record never expires.
+        for pump in 11..=15 {
+            replica.update_shade_poses_test(pump, cam, &[actor], &middles);
+            assert_eq!(pack_at(&replica, pump), (1, 0), "still at pump {pump}");
+        }
+
+        // Poses change at pump 16; new shade job waits uncompleted.
+        middles[0][0] = 0.05;
+        replica.update_shade_poses_test(16, cam, &[actor], &middles);
+        assert_eq!(pack_at(&replica, 16), (1, 0), "1 pump behind is valid");
+        assert_eq!(pack_at(&replica, 15 + MAX_SHADE_AGE_PUMPS), (1, 0), "2 pumps behind is valid");
+        assert_eq!(pack_at(&replica, 15 + MAX_SHADE_AGE_PUMPS + 1), (0, 1), "3 pumps behind expires and walks");
+
+        // Advance poses again at pump 20, then let the pump-16 job finish late: its valid_pump is 16,
+        // so at drawn_pump 20 it is immediately past MAX_SHADE_AGE_PUMPS and marked due again.
+        middles[0][0] = 0.1;
+        replica.update_shade_poses_test(20, cam, &[actor], &middles);
+        let Task::Shade(0) = pool.pop_work_for_test().expect("pump 16 shade") else { panic!("expected shade") };
+        run_shade(&replica, 0);
+        replica.complete_shade(0);
+        assert!(replica.tables.lights[0].shade.due, "late job leaves slot due for newer poses");
+        assert_eq!(pack_at(&replica, 20), (0, 1), "late pump-16 record is already past age at pump 20");
+    }
+
+    /// When both pose snapshots are pinned by in-flight shade jobs and poses change, `snap_dirty`
+    /// blocks new shade submissions until a pin drops and `refresh_dirty_shade_poses` writes the
+    /// newest poses.
+    #[test]
+    #[allow(unsafe_code)]
+    fn both_pose_snapshots_pinned_while_poses_change_defers_until_unpin() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::{Outcome, ShadeSizing};
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool) = replica_and_pool_with_shade(&SPEC, shade, ShadeMode::Workers);
+        let far = VoxelPos::new(100, 20, -100);
+        let cam = MorkPosition::of_voxel_centre([far.x, far.y + 3, far.z]);
+        let b0 = beam_carrier(1, far, [0.0; 3], 0);
+        let b1 = beam_carrier(2, far, [0.0; 3], 0);
+        frame(&mut replica, &[b0]);
+        replica.advance();
+        let c0 = pop_cone_for_test(&mut replica, pool);
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(c0)) }.finish(Outcome::Built);
+        replica.complete_cone(c0);
+
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.0], high: [0.2, 0.4, 1.4] },
+            bones: 2,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = [0.0, 0.0, 1.2];
+        // Beam 0 pins snapshot 0.
+        replica.update_shade_poses_test(1, cam, &[actor], &middles);
+        assert_eq!(replica.shade.snap_pins, [1, 0]);
+
+        // Add beam 1, build its box, then change poses -> writes snapshot 1 and beam 1 pins it.
+        frame(&mut replica, &[b0, b1]);
+        replica.advance();
+        let Task::Shade(0) = pool.pop_work_for_test().expect("shade 0") else { panic!("expected shade 0") };
+        let c1 = pop_cone_for_test(&mut replica, pool);
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(c1)) }.finish(Outcome::Built);
+        replica.complete_cone(c1);
+        middles[0][0] = 0.05;
+        replica.update_shade_poses_test(2, cam, &[actor], &middles);
+        assert_eq!(replica.shade.snap_pins, [1, 1], "both pose snapshots are now pinned");
+        let Task::Shade(1) = pool.pop_work_for_test().expect("shade 1") else { panic!("expected shade 1") };
+
+        // Change poses a third time while both snapshots are pinned: marked dirty, nothing free yet.
+        middles[0][0] = 0.25;
+        replica.update_shade_poses_test(3, cam, &[actor], &middles);
+        assert!(replica.shade.snap_dirty);
+        assert!(!replica.needs_pose_snapshot(), "both snapshots still pinned");
+
+        // Finish beam 0's shade job: snapshot 0 unpins, `needs_pose_snapshot` turns true, and
+        // `advance()` does not submit stale snapshot 1 before refresh.
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Shade(0)) }.finish(Outcome::Built);
+        replica.complete_shade(0);
+        replica.advance();
+        assert!(replica.tables.lights[0].shade.in_flight.is_none(), "blocked while snap_dirty");
+        assert!(replica.needs_pose_snapshot());
+
+        replica.refresh_dirty_shade_poses_test(3, cam, &[actor], &middles);
+        assert!(!replica.shade.snap_dirty);
+        let out = replica.tables.lights[0].shade.in_flight.expect("beam 0 submitted on refreshed snapshot");
+        assert_eq!(out.snapshot, 0);
+        assert_eq!(replica.api.shade_pose_snapshot(0).middles[0][0].to_bits(), 0.25_f32.to_bits());
+    }
+
+    /// When a beam's non-published opacity-box buffer is pinned by a shade job, moving to a new
+    /// voxel keeps the published box and eye without overwriting the pinned buffer, and retries
+    /// the newest eye once the shade pin drops.
+    #[test]
+    #[allow(unsafe_code)]
+    fn both_beam_box_buffers_occupied_waits_for_shade_pin_then_retries_newest_eye() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::{Outcome, ShadeSizing};
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool) = replica_and_pool_with_shade(&SPEC, shade, ShadeMode::Workers);
+        let a = VoxelPos::new(100, 20, -100);
+        let b = VoxelPos::new(101, 20, -100);
+        let c = VoxelPos::new(102, 20, -100);
+        let d = VoxelPos::new(103, 20, -100);
+        let cam = MorkPosition::of_voxel_centre([a.x, a.y + 3, a.z]);
+
+        // Publish buffer 0 at eye A and pin buffer 0 with a shade job.
+        frame(&mut replica, &[beam_carrier(1, a, [0.0; 3], 0)]);
+        replica.advance();
+        let cone = pop_cone_for_test(&mut replica, pool);
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(cone)) }.finish(Outcome::Built);
+        replica.complete_cone(cone);
+        let buf_a = beams(&replica)[0].held.buffer;
+
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.0], high: [0.2, 0.4, 1.4] },
+            bones: 1,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = [0.0, 0.0, 1.2];
+        replica.update_shade_poses_test(1, cam, &[actor], &middles);
+        assert_eq!(replica.tables.lights[0].beam_pins[buf_a as usize], 1);
+        let Task::Shade(0) = pool.pop_work_for_test().expect("shade on buf A") else { panic!("expected shade") };
+
+        // Step to B: builds into the other buffer (1 - buf_a) and publishes it.
+        frame(&mut replica, &[beam_carrier(1, b, [0.0; 3], 0)]);
+        replica.advance();
+        let cone = pop_cone_for_test(&mut replica, pool);
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Cone(cone)) }.finish(Outcome::Built);
+        replica.complete_cone(cone);
+        let held_b = beams(&replica)[0].held;
+        assert_ne!(held_b.buffer, buf_a);
+
+        // Step to C, then D while buf_a is still pinned: neither buffer is free, so no cone job starts
+        // and the beam keeps buffer B and its eye in B.
+        frame(&mut replica, &[beam_carrier(1, c, [0.0; 3], 0)]);
+        replica.advance();
+        assert!(replica.tables.lights[0].beam.asked.is_none(), "no free buffer for C");
+        frame(&mut replica, &[beam_carrier(1, d, [0.0; 3], 0)]);
+        replica.advance();
+        assert!(replica.tables.lights[0].beam.asked.is_none(), "no free buffer for D");
+        assert_eq!(beams(&replica)[0].held, held_b);
+
+        // Drop the shade pin on buf_a: next advance builds the newest eye (D) into buf_a.
+        // SAFETY: no worker running.
+        unsafe { replica.api.worker_side(Task::Shade(0)) }.finish(Outcome::Built);
+        replica.complete_shade(0);
+        assert_eq!(replica.tables.lights[0].beam_pins, [0, 0]);
+        replica.advance();
+        let asked = replica.tables.lights[0].beam.asked.expect("cone D asked once pin dropped");
+        assert_eq!(asked.beam.eye_voxel(), VoxelPos::new(d.x, d.y + 3, d.z), "retried newest eye D");
+        let Task::Shade(0) = pool.pop_work_for_test().expect("fresh shade for buf B") else {
+            panic!("expected shade job for buf B");
+        };
+        let cone = pop_cone_for_test(&mut replica, pool);
+        assert_eq!(replica.api.cone_job(cone).buffer, buf_a, "reused unpinned buffer");
+    }
+
+    /// Ending a session with both an in-flight shade job and a finished shade job waiting in
+    /// `shade_done` waits until workers are quiet, then retires every waiting completion's ticket,
+    /// `in_flight` record and pins without publishing or asking again.
+    #[test]
+    fn session_ending_with_shade_jobs_out_and_finished_ones_waiting_drains_cleanly() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::session::ShadeSizing;
+        use crate::world::cone::{MorkBounds, ShadeActorPose};
+
+        clock::start();
+        let shade = ShadeSizing { actors: 4, max_bones: 8 };
+        let (mut replica, pool) = replica_and_pool_with_shade(&SPEC, shade, ShadeMode::Workers);
+        let far = VoxelPos::new(100, 20, -100);
+        let cam = MorkPosition::of_voxel_centre([far.x, far.y + 3, far.z]);
+        let b0 = beam_carrier(1, far, [0.0; 3], 0);
+        let b1 = beam_carrier(2, far, [0.0; 3], 0);
+        frame(&mut replica, &[b0, b1]);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        advance_until(&mut replica, "both beams published", |r| beams(r).len() == 2);
+
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds { low: [-0.2, -0.2, 1.0], high: [0.2, 0.4, 1.4] },
+            bones: 2,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = [0.0, 0.0, 1.2];
+        // Let the worker finish both shade jobs into `shade_done`, without calling `advance()` so
+        // they stay waiting in `shade_done`, then stop the worker.
+        replica.update_shade_poses_test(1, cam, &[actor], &middles);
+        let guard = HangGuard::start();
+        while !pool.is_quiet() {
+            guard.check("worker finishes shade jobs into shade_done");
+            std::thread::sleep(Duration::from_millis(1)); // wall: pace
+        }
+        pool.stop();
+        worker.join().expect("worker stops");
+        assert!(pool.has_shade_out(), "finished shade jobs wait in shade_done");
+
+        // Drain one finished job so its slot is free for a new queued job while the other stays
+        // waiting in `shade_done` (holding its ticket, in_flight and both pins).
+        let one = pool.next_shade_done().expect("one finished shade job");
+        let other = 1 - one;
+        replica.complete_shade(one);
+        let published_one = replica.tables.lights[one as usize].shade.published;
+        assert!(published_one.is_some());
+        assert!(replica.tables.lights[other as usize].shade.published.is_none());
+        assert!(pool.has_shade_out(), "other finished shade job still waiting in shade_done");
+
+        middles[0][0] = 0.1;
+        replica.update_shade_poses_test(2, cam, &[actor], &middles);
+        assert!(!pool.is_quiet(), "new shade job is in flight");
+        assert!(replica.tables.lights[one as usize].shade.in_flight.is_some());
+        assert!(replica.tables.lights[other as usize].shade.in_flight.is_some());
+
+        replica.begin_end();
+        assert!(!replica.finish_end(), "cannot finish while shade job is in flight");
+        // Complete the remaining queued shade job through a real worker (which drains pending work
+        // before observing `stop`, finishing it as cancelled into `shade_done`).
+        let drainer = crate::workers::spawn(1, pool, &replica.shared.inbox);
+        drainer.join().expect("drainer finishes queued shade job and stops");
+        assert!(pool.is_quiet());
+        assert!(replica.finish_end(), "finishes once quiet");
+        assert_eq!(pool.next_shade_done(), None, "finish_end drained waiting shade completions");
+        assert!(!pool.has_shade_out());
+        for light in [0_u32, 1_u32] {
+            assert_eq!(replica.api.state(Task::Shade(light)), SlotState::Free, "ticket {light} released");
+            assert!(replica.tables.lights[light as usize].shade.in_flight.is_none(), "in_flight {light} cleared");
+            assert_eq!(replica.tables.lights[light as usize].beam_pins, [0, 0], "beam pins {light} released");
+        }
+        assert_eq!(replica.shade.snap_pins, [0, 0], "snapshot pins released");
+        assert_eq!(replica.tables.lights[one as usize].shade.published, published_one, "shutdown does not republish");
+        assert!(
+            replica.tables.lights[other as usize].shade.published.is_none(),
+            "shutdown does not publish waiting job"
+        );
+    }
+
+    /// On faceted ground, worker shading and in-step shading agree bit-for-bit on a limb inside a
+    /// naturally filled straddling slope voxel (lit) and a limb behind a `Mark::Whole` wall (dark),
+    /// and `Replica::check_light` rebuilds the same faceted box in `light_beams` and still judges
+    /// each bone by the walk to its own middle.
+    #[test]
+    #[allow(unsafe_code, clippy::too_many_lines)]
+    fn faceted_replica_check_light_and_in_step_agree_with_worker_shading() {
+        use crate::actors::position::MorkPosition;
+        use crate::actors::table::MorkActorHandle;
+        use crate::movement::facets::{CELL_VOXELS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+        use crate::session::{Outcome, ShadeSizing};
+        use crate::world::cone::{MorkBounds, ShadeActorPose, shade_words_for};
+        use crate::world::coords::EDGE;
+        use crate::world::ground::MapSquares;
+        use std::sync::Arc;
+
+        clock::start();
+        let world = crate::content::tests_support::base_shared();
+        let table = world.table();
+        let mut wg = world.worldgen();
+        wg.faceted = 1;
+        let map = Arc::new(world.map().expect("base map"));
+
+        // 45-degree natural slope `y_surf(z) = 4.3 + (z - 8)` plus a `Mark::Whole` stone wall at
+        // `x = 5..=7, y = 6..=10, z = 9`. Voxel `[8, 7, 11]` is naturally filled and straddling
+        // over solid earth `[8, 6, 11]`.
+        let mut nodes = [0_i16; NODES];
+        for iy in 0..NODES_A_SIDE {
+            for iz in 0..NODES_A_SIDE {
+                for ix in 0..NODES_A_SIDE {
+                    let wy = i32::try_from(iy * CELL_VOXELS).expect("small");
+                    let wz = i32::try_from(iz * CELL_VOXELS).expect("small");
+                    let d = (4 * 256 + 77 + (wz - 8) * 256 - wy * 256).clamp(i32::from(i16::MIN), i32::from(i16::MAX));
+                    nodes[ix + NODES_A_SIDE * (iz + NODES_A_SIDE * iy)] = i16::try_from(d).expect("clamped");
+                }
+            }
+        }
+        let mut ground = ChunkGround::new(nodes);
+        let mut blocks = crate::world::chunk::air();
+        let natural_rock = bare(wg.rock);
+        for y in 0..EDGE {
+            for z in 0..EDGE {
+                for x in 0..EDGE {
+                    if ground.filled([x, y, z]) {
+                        blocks[local_index(x, y, z)] = natural_rock;
+                    }
+                }
+            }
+        }
+        let wall_vox = Voxel::new(wg.slab, RampMode::Off).expect("wall fits");
+        for y in 6..=10 {
+            for x in 5..=7 {
+                blocks[local_index(x, y, 9)] = wall_vox;
+                ground.set_mark([x, y, 9], Some(Mark::Whole));
+            }
+        }
+        assert!(ground.filled([8, 7, 11]) && !ground.wholly_ground([8, 7, 11]) && ground.wholly_ground([8, 6, 11]));
+
+        let max_bones = 8_usize;
+        let wpr = shade_words_for(max_bones);
+        let shade = ShadeSizing { actors: 4, max_bones: u32::try_from(max_bones).expect("few") };
+        let spec = MorkSessionSpec { mesh_pages: 64, ..SPEC };
+        let carrier = beam_carrier(3, VoxelPos::new(8, 5, 4), [0.0; 3], 0);
+        let make_faceted = |shade_mode: ShadeMode| -> (Replica, &'static Pool, std::thread::JoinHandle<()>) {
+            let size = crate::session::footprint_with_shade(&spec, shade).expect("accepted");
+            let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("layout");
+            // SAFETY: non-zero aligned layout leaked for the unit test alongside static handles.
+            let block = unsafe { alloc_zeroed(memory) };
+            // SAFETY: `block` holds `size` zeroed bytes aligned to `BLOCK_ALIGNMENT`.
+            let session = unsafe { Session::init_with_shade(block, size, &spec, shade, &table, &wg) }.expect("fits");
+            // SAFETY: `session` was initialised above and lives for the test.
+            let api = unsafe { ApiSide::new(session) };
+            let (shared, pool) = (Box::leak(Box::new(Shared::new())), Box::leak(Box::new(Pool::new())));
+            // SAFETY: `session` stays pinned at `block` while `pool` is attached.
+            pool.attach(unsafe { session.as_ref() });
+            pool.attach_map(MapSquares::new(Arc::clone(&map), 1));
+            let edits_shown = Box::leak(Box::new(Histogram::default()));
+            let welcomed = Welcomed { terrain_seed: 1, ramp_cap: 0 };
+            let mut replica = Replica::new(shared, pool, api, welcomed, &spec, base_pump(), edits_shown, shade_mode);
+            let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+
+            let mut encoded = Vec::new();
+            crate::world::codec::encode(&blocks, &mut encoded);
+            let parcel = replica.shared.inbox.put(&encoded).expect("parcel");
+            let state = ChunkState { version: 1, hash: crate::world::codec::chunk_hash(blocks.iter().copied()) };
+            replica.want(ORIGIN).expect("fits");
+            replica.on_event(Event::ChunkState { pos: ORIGIN, state, parcel: Some(parcel) });
+            for cx in -1..=1 {
+                for cz in -1..=1 {
+                    let col = ColumnPos::new(cx, cz);
+                    if replica.column_index(col).is_some() {
+                        let heights = [SEEDED; AREA];
+                        let mut bytes = Vec::new();
+                        encode_heights(&heights, &mut bytes);
+                        let p = replica.shared.inbox.put(&bytes).expect("column buffer");
+                        replica.on_event(Event::ColumnState {
+                            column: col,
+                            state: ColumnState { version: 0, hash: heights_hash(&heights) },
+                            parcel: Some(p),
+                        });
+                    }
+                }
+            }
+            advance_until(&mut replica, "faceted origin meshed", |r| r.mesh_version(ORIGIN) == Some(1) && r.settled());
+            let slot = replica.tables.entries[replica.entry_of(ORIGIN).expect("origin")].resident.expect("held").slot;
+            // SAFETY: replica is settled and no job reads `slot` before the beam frame below.
+            unsafe {
+                let writer = replica.api.worker_side(Task::Chunk(slot));
+                crate::world::chunk::store(&blocks, writer.payload_mut(slot));
+                writer.write_ground(slot, ground.clone());
+                writer.finish(Outcome::Built);
+            }
+            replica.api.delivered(Task::Chunk(slot));
+            frame(&mut replica, &[carrier]);
+            advance_until(&mut replica, "faceted beam settled", |r| !beams(r).is_empty() && r.settled());
+            (replica, pool, worker)
+        };
+
+        let (mut async_r, async_pool, async_worker) = make_faceted(ShadeMode::Workers);
+        let (mut step_r, step_pool, step_worker) = make_faceted(ShadeMode::InStep);
+
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+        let actors = [
+            ShadeActorPose {
+                handle: MorkActorHandle { slot: 0, generation: 1 },
+                bounds: MorkBounds { low: [4.0, 3.7, 5.3], high: [4.5, 4.7, 5.8] },
+                bones: 2,
+            },
+            ShadeActorPose {
+                handle: MorkActorHandle { slot: 1, generation: 1 },
+                bounds: MorkBounds { low: [3.0, 3.7, 5.3], high: [3.5, 4.7, 5.8] },
+                bones: 2,
+            },
+        ];
+        let mut middles = [[f32::NAN; 3]; 16];
+        // Actor 0 bone 0 sits at `[8.5, 7.75, 11.1]` voxels (inside naturally filled straddling
+        // `[8, 7, 11]`, above `y_surf(11.1) = 7.40`); actor 1 bone 0 sits behind the stone wall.
+        middles[0] = [4.25, 3.875, 5.55];
+        middles[max_bones] = [3.25, 3.875, 5.55];
+
+        step_r.update_shade_poses_test(1, cam, &actors, &middles);
+        assert!(!step_pool.has_shade_out(), "in-step submits no shade jobs");
+        async_r.update_shade_poses_test(1, cam, &actors, &middles);
+        advance_until(&mut async_r, "async shade finished", |r| r.tables.lights[0].shade.published.is_some());
+
+        let handles = [actors[0].handle, actors[1].handle];
+        let bounds = [actors[0].bounds, actors[1].bounds];
+        let submitted = [1_u32; 2];
+        let input = ShadePackInput {
+            camera: &cam,
+            handles: &handles,
+            bounds: &bounds,
+            placements: None,
+            submitted: &submitted,
+            drawn_pump: 1,
+        };
+        let mut async_words = vec![0_u32; 2 * (2 + wpr)];
+        let mut step_words = vec![0_u32; 2 * (2 + wpr)];
+        assert_eq!(async_r.pack_shades(&input, &mut async_words), step_r.pack_shades(&input, &mut step_words));
+        assert_eq!(async_words, step_words, "worker and in-step faceted shading match bit-for-bit");
+        let bit = |row: usize, bone: usize| -> bool {
+            let first = (step_words[2 * row + 1] & 0x00ff_ffff) as usize;
+            ((step_words[first + bone / 32] >> (bone % 32)) & 1) != 0
+        };
+        assert!(bit(0, 0), "limb inside straddling slope voxel above drawn ground is lit");
+        assert!(!bit(1, 0), "limb behind Mark::Whole stone wall stays dark");
+
+        // `check_light` rebuilds the faceted box in `light_beams` and still judges each bone by the
+        // walk to its own middle: valid records pass, and clearing the lit slope bone fails at `[8, 7, 11]`.
+        let eye = MorkPosition::of_voxel_centre([carrier.eye.x, carrier.eye.y, carrier.eye.z]);
+        let drawn = MorkLightFrame { eye, settle_epoch: step_r.settle_epoch(), clock_tick: 0 };
+        let mut storage = light_check(4);
+        let mut check = laid(&mut storage, 4);
+        let sample = [actor_pixel(&drawn.eye, [8.5, 8.5, 6.5], 0.0)];
+        let clean = judged_at_midnight(&step_r, &mut check, &drawn, &sample).expect("ok");
+        assert_eq!((clean.settled, clean.judged, clean.actors, clean.darker), (1, 1, 1, 0));
+
+        let pub_out = step_r.tables.lights[0].shade.published.expect("shaded in step").output;
+        // SAFETY: in-step mode has no shade workers touching `pub_out`.
+        let (_, rec_words) = unsafe { step_r.api.shade_output_mut(0, pub_out) };
+        rec_words[0] = 0;
+        let bad = judged_at_midnight(&step_r, &mut check, &drawn, &sample).expect("ok");
+        assert_eq!((bad.settled, bad.darker), (1, 1), "check_light catches cleared lit bone in straddling voxel");
+        assert_eq!(bad.worst_voxel, [8, 7, 11]);
+
+        async_pool.stop();
+        async_worker.join().expect("async worker stops");
+        step_pool.stop();
+        step_worker.join().expect("step worker stops");
     }
 }

@@ -32,7 +32,7 @@ fn a_tuned_value_keeps_the_structural_identity_and_changes_the_full_digest() {
         ("emission", "{ 'blocks.json': { 'mork.test:lamp': { emission: 13 } } }"),
         ("solid", "{ 'blocks.json': { 'mork.test:glass': { solid: false } } }"),
         ("colour", "{ 'blocks.json': { 'mork.test:stone': { colour: [1, 2, 3] } } }"),
-        ("threshold", "{ 'blocks.json': { 'mork.test:stone': { toughness: { threshold: 9 } } } }"),
+        ("threshold", "{ 'blocks.json': { 'mork.test:stone': { toughness: { threshold: 21 } } } }"),
         ("durability", "{ 'blocks.json': { 'mork.test:stone': { toughness: { durability: 241 } } } }"),
         ("toughness", "{ 'blocks.json': { 'mork.test:stone': { toughness: null } } }"),
         ("release", "{ 'assets.json': { release: 'v9' } }"),
@@ -115,6 +115,15 @@ fn a_structural_change_moves_the_structural_identity() {
         "tuned wander",
         "{ 'actors.json': { kinds: { 'mork.test:hunter': { wander: overlay.added({ pace_m_per_s: 1.2, pause_min_s: 3.0, pause_max_s: 5.0, radius_m: 8.0 }) } } } }",
     ));
+    // A kind's herd mechanism selection is structural, and its values are tuning (D-JVZKFAZKHJMQBQBJ).
+    cases.push((
+        "added herd",
+        "{ 'actors.json': { kinds: { 'mork.test:hunter': { wander: overlay.added({ pace_m_per_s: 0.9, pause_min_s: 2.0, pause_max_s: 4.0, radius_m: 6.0 }), herd: overlay.added({ pace_m_per_s: 0.5, rest_min_s: 300.0, rest_max_s: 900.0, roam_radius_m: 600.0 }) } } } }",
+    ));
+    cases.push((
+        "tuned herd",
+        "{ 'actors.json': { kinds: { 'mork.test:hunter': { wander: overlay.added({ pace_m_per_s: 0.9, pause_min_s: 2.0, pause_max_s: 4.0, radius_m: 6.0 }), herd: overlay.added({ pace_m_per_s: 0.6, rest_min_s: 200.0, rest_max_s: 800.0, roam_radius_m: 500.0 }) } } } }",
+    ));
     let all = identities_batch(&scratch, &cases);
     let base = all[0];
     for ((name, _), identities) in structural.iter().zip(&all[1..=structural.len()]) {
@@ -124,4 +133,9 @@ fn a_structural_change_moves_the_structural_identity() {
     let tuned_wander = all[structural.len() + 1];
     assert_eq!(tuned_wander.structural, added_wander.structural, "wander values are tuning");
     assert_ne!(tuned_wander.full, added_wander.full, "wander values enter the full digest");
+    let added_herd = all[structural.len() + 2];
+    let tuned_herd = all[structural.len() + 3];
+    assert_ne!(added_herd.structural, added_wander.structural, "adding herd is structural");
+    assert_eq!(tuned_herd.structural, added_herd.structural, "herd values are tuning");
+    assert_ne!(tuned_herd.full, added_herd.full, "herd values enter the full digest");
 }

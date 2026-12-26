@@ -9,7 +9,10 @@ use std::sync::atomic::AtomicBool;
 use bytes::Bytes;
 use std::sync::atomic::Ordering::{Acquire, Release};
 
-use mork_core::content::{HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit};
+use mork_core::content::{
+    HerdSeed, HerdTable, HuntTable, MobSpawn, MorkHabitusTable, ServerConfig, ServerWorldConfig, SpawnKit,
+};
+use mork_core::world::ground::MapSquares;
 use mork_core::world::perception::sight_reach;
 use tokio::sync::{Notify, Semaphore};
 
@@ -74,6 +77,9 @@ pub(crate) struct Shared {
     pub(crate) jobs: Jobs,
     /// The slots the sim's pool of chunks is generated in.
     pub(crate) loads: Loads,
+    /// Map squares shared between the store, sim, and generation workers on faceted worlds (`None`
+    /// on non-faceted worlds, adding zero heap bytes).
+    pub(crate) squares: Option<MapSquares>,
     pub(crate) stats: Counters,
     pub(crate) saves: crate::storage::writer::Exchange,
     stopping: AtomicBool,
@@ -81,13 +87,18 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn]) -> Self {
+    fn new(options: &ServerOptions, payload: &[u8], spawns: &[MobSpawn], squares: Option<MapSquares>) -> Self {
         let capacity = &options.content.capacity;
         let answers = capacity.players as usize * capacity.answers_in_flight as usize;
         // Made shared now, so that the clone of each answer allocates nothing.
         let payload = Bytes::from_owner(Box::<[u8]>::from(payload));
+        let loads = if options.worldgen.is_faceted() {
+            Loads::new_faceted(capacity.loads_in_flight as usize)
+        } else {
+            Loads::new(capacity.loads_in_flight as usize)
+        };
         Self {
-            options: *options,
+            options: options.clone(),
             lanes: (0..capacity.players).map(|_| Lane::new(capacity)).collect(),
             gates: (0..capacity.pending_joins).map(|_| Gate::new()).collect(),
             joining: Semaphore::new(capacity.pending_joins as usize),
@@ -97,7 +108,8 @@ impl Shared {
             mob_spawns: MobSpawns::new(capacity.mob_room(), spawns),
             desk: Desk::new(capacity.operator_requests as usize),
             jobs: Jobs::new(answers + capacity.loads_in_flight as usize),
-            loads: Loads::new(capacity.loads_in_flight as usize),
+            loads,
+            squares,
             stats: Counters::with_stage_room(
                 StageLog::new(options.stage_ticks as usize, capacity.actors as usize)
                     .telling(options.stage_ticks as usize, capacity.players as usize),
@@ -179,18 +191,30 @@ impl Block {
             options.blocks.kinds,
             world.max_edited_chunks as usize,
         );
-        Self::from_world(options, payload, spawns, store, None).expect("new world")
+        Self::from_world(options, payload, spawns, &[], store, None).expect("new world")
     }
 
     pub(crate) fn from_world(
         options: &ServerOptions,
         payload: &[u8],
         spawns: &[MobSpawn],
-        store: mork_core::world::store::ChunkStore,
+        herd_seeds: &[HerdSeed],
+        mut store: mork_core::world::store::ChunkStore,
         saved: Option<&crate::storage::Image>,
     ) -> std::io::Result<Self> {
         let content = &options.content;
-        let shared = Arc::new(Shared::new(options, payload, spawns));
+        let squares = if options.worldgen.is_faceted() {
+            let map = options.map.clone().ok_or_else(|| {
+                std::io::Error::new(std::io::ErrorKind::InvalidInput, "worldgen: faceted is set without map")
+            })?;
+            let squares = MapSquares::new(map, store.terrain_seed());
+            warm_startup_squares(&squares, options, spawns, saved);
+            store.attach_squares(squares.clone());
+            Some(squares)
+        } else {
+            None
+        };
+        let shared = Arc::new(Shared::new(options, payload, spawns, squares));
         let navigation = Sim::nav_plan(content, &options.habitus_table, &options.hunt_table)
             .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidInput, format!("navigation: {why:?}")))?;
         let reach = sight_reach(&options.day, options.sight_table.seen_from_level());
@@ -199,7 +223,9 @@ impl Block {
             sim.restore(&shared, image)?;
         } else {
             sim.spawn_content_mobs(&shared);
+            sim.seed_herds(&shared, herd_seeds);
         }
+        sim.publish_herds(&shared);
         Ok(Self { shared, sim, workshops: (0..content.world.generation_threads).map(|_| Workshop::new()).collect() })
     }
 
@@ -211,14 +237,56 @@ impl Block {
         content: &ServerConfig,
         habitus: &MorkHabitusTable,
         hunt: &HuntTable,
+        herd: &HerdTable,
         spawn_kit: &SpawnKit,
         payload_bytes: usize,
         stage_ticks: u32,
     ) -> usize {
         let navigation = Sim::nav_plan(content, habitus, hunt).ok().flatten();
         Shared::bytes(content, payload_bytes, stage_ticks)
-            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, navigation.as_ref())
+            + Sim::heap_bytes(content, spawn_kit.slots(), hunt, herd, navigation.as_ref())
             + workshops_bytes(&content.world)
+    }
+}
+
+fn warm_around(squares: &MapSquares, x: i32, z: i32) {
+    const MARGIN: i32 = 32;
+    for dx in [-MARGIN, MARGIN] {
+        for dz in [-MARGIN, MARGIN] {
+            squares.warm(MapSquares::square_of_voxel(x.saturating_add(dx), z.saturating_add(dz)));
+        }
+    }
+}
+
+/// Warms every map square needed before tick 0 (player spawn seats, content mob spawns, and on
+/// restore every edited chunk, character, and mob) so startup never hits a cold square.
+fn warm_startup_squares(
+    squares: &MapSquares,
+    options: &ServerOptions,
+    spawns: &[MobSpawn],
+    saved: Option<&crate::storage::Image>,
+) {
+    let players = &options.content.players;
+    for seat in 0..i32::try_from(options.content.capacity.players).unwrap_or(i32::MAX) {
+        let x = players.spawn_x.saturating_add(seat.saturating_mul(players.spawn_spacing_voxels));
+        warm_around(squares, x, players.spawn_z);
+    }
+    if let Some(image) = saved {
+        for chunk in image.edited() {
+            squares.warm(MapSquares::square_of(chunk.pos));
+        }
+        for ch in &image.characters.rows {
+            let v = ch.position.voxel();
+            warm_around(squares, v[0], v[2]);
+        }
+        for mob in &image.mobs {
+            let v = mob.state.position.voxel();
+            warm_around(squares, v[0], v[2]);
+        }
+    } else {
+        for spawn in spawns {
+            warm_around(squares, spawn.x, spawn.z);
+        }
     }
 }
 
@@ -249,6 +317,62 @@ pub(crate) fn test_block(name: &str) -> mork_core::world::block::MorkBlockId {
     test_shared().blocks().id(&format!("mork.test:{name}")).expect("the test content pack has the block")
 }
 
+/// The test content pack's shared content with `wander` and `herd` added to `mork.test:hunter` and
+/// `mork.test:steerer` (leaving `mork.test:crawler` and `mork.test:player` without `herd`).
+#[cfg(test)]
+pub(crate) fn herding_test_shared() -> &'static mork_core::content::SharedContent {
+    static SHARED: std::sync::OnceLock<mork_core::content::SharedContent> = std::sync::OnceLock::new();
+    SHARED.get_or_init(|| {
+        let mut rest = test_shared().payload();
+        let mut files: Vec<Vec<u8>> = Vec::with_capacity(7);
+        while !rest.is_empty() {
+            let len = usize::try_from(u32::from_le_bytes(rest[..4].try_into().expect("length"))).expect("fits");
+            files.push(rest[4..4 + len].to_vec());
+            rest = &rest[4 + len..];
+        }
+        let mut actors: serde_json::Value = serde_json::from_slice(&files[2]).expect("actors json");
+        let kinds = actors["kinds"].as_object_mut().expect("kinds object");
+        let wander = serde_json::json!({
+            "pace_m_per_s": 0.8,
+            "pause_min_s": 1.0,
+            "pause_max_s": 2.0,
+            "radius_m": 4.0
+        });
+        let herd = serde_json::json!({
+            "pace_m_per_s": 0.5,
+            "rest_min_s": 5.0,
+            "rest_max_s": 15.0,
+            "roam_radius_m": 600.0
+        });
+        for key in ["mork.test:hunter", "mork.test:steerer"] {
+            let kind = kinds.get_mut(key).expect("test kind").as_object_mut().expect("kind object");
+            kind.insert("wander".to_owned(), wander.clone());
+            kind.insert("herd".to_owned(), herd.clone());
+        }
+        files[2] = serde_json::to_vec(&actors).expect("serialize actors");
+        let mut payload = Vec::new();
+        for file in files {
+            payload.extend_from_slice(&u32::try_from(file.len()).expect("fits").to_le_bytes());
+            payload.extend_from_slice(&file);
+        }
+        mork_core::content::SharedContent::from_payload(&payload).expect("herding test shared content loads")
+    })
+}
+
+/// Options of the herding test content, as `change` leaves it.
+#[cfg(test)]
+pub(crate) fn herding_test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
+    use mork_core::content::ServerLocal;
+
+    let folder = mork_test_support::content::compiled("test");
+    let shared = herding_test_shared();
+    let ServerLocal { server, ramp_cap, .. } =
+        ServerLocal::load(&folder, shared).expect("the herding test content loads");
+    let mut content = server.config();
+    change(&mut content);
+    options_of(shared, &content, ramp_cap)
+}
+
 /// Options of the test content, as `change` leaves it.
 #[cfg(test)]
 pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOptions {
@@ -267,7 +391,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
 
 /// Options for `content`, a server config of the set whose shared content is `shared`, which was
 /// held to `ramp_cap` when it was loaded.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) fn options_of(
     shared: &mork_core::content::SharedContent,
     content: &ServerConfig,
@@ -281,11 +405,13 @@ pub(crate) fn options_of(
         blocks: shared.table(),
         toughness: shared.toughness(),
         worldgen: shared.worldgen(),
+        map: shared.map().map(Arc::new),
         habitus_table: shared.actors().habitus_table(),
         sight_table: shared.actors().sight_table(),
         hunt_table: shared.actors().hunt_table(),
         wander_table: shared.actors().wander_table(),
         hearing_table: shared.actors().hearing_table(),
+        herd_table: shared.actors().herd_table(),
         game_time_at_start_ms: u64::from(shared.time().day().start_ms()),
         day: shared.time().day(),
         item_lights: shared.items().wielded_lights(),
@@ -328,6 +454,7 @@ mod tests {
             &options.content,
             &options.habitus_table,
             &options.hunt_table,
+            &options.herd_table,
             &options.spawn_kit,
             payload_bytes,
             options.stage_ticks,
@@ -337,7 +464,7 @@ mod tests {
     #[test]
     fn room_for_stages_is_in_the_declared_bytes_and_the_block_follows_it() {
         let plain = options(|_| {});
-        let staged = ServerOptions { stage_ticks: 100, ..plain };
+        let staged = ServerOptions { stage_ticks: 100, ..plain.clone() };
         let payload = test_shared().payload().len();
         let (without, with) = (declared_by(&plain, payload), declared_by(&staged, payload));
         assert!(with > without, "the room is in the bytes");
@@ -432,11 +559,55 @@ mod tests {
         let more = 2;
         let mut items = test_shared().items().clone();
         items.kit_slots += more;
-        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain };
+        let other = ServerOptions { spawn_kit: items.spawn_kit(), ..plain.clone() };
         let more = usize::from(more);
         let payload = test_shared().payload().len();
         let (plain_bytes, other_bytes) = (declared_by(&plain, payload), declared_by(&other, payload));
         assert_eq!(other_bytes - plain_bytes, more * plain.content.capacity.characters as usize);
         assert_eq!(allocated(&other, &[]), other_bytes);
+    }
+
+    #[test]
+    fn herd_table_sizes_the_block_only_where_a_kind_herds() {
+        use crate::sim::herds::Herd;
+
+        // Where no kind has `herd` (test pack), changing `world.herds.max_herds` adds 0 bytes.
+        let plain = options(|_| {});
+        let more_unused = options(|content| content.world.herds.as_mut().expect("herds").max_herds += 10);
+        let payload = test_shared().payload();
+        assert_eq!(declared_by(&more_unused, payload.len()), declared_by(&plain, payload.len()));
+        assert_eq!(allocated(&more_unused, &[]), declared_by(&plain, payload.len()));
+
+        // Where a kind has `herd`, raising `max_herds` by 10 adds 10 lines to the block and 10 to the image.
+        let herding = herding_test_options(|_| {});
+        let herding_more = herding_test_options(|content| content.world.herds.as_mut().expect("herds").max_herds += 10);
+        let h_payload = herding_test_shared().payload();
+        let before_block = declared_by(&herding, h_payload.len());
+        let after_block = declared_by(&herding_more, h_payload.len());
+        assert_eq!(after_block - before_block, 10 * size_of::<Herd>());
+        let before = thread_live_bytes();
+        let block = Block::allocate(&herding_more, h_payload, &[]);
+        let taken = usize::try_from(thread_live_bytes() - before).expect("allocated");
+        drop(block);
+        assert_eq!(taken, after_block);
+        let full_before = crate::block_bytes(
+            &herding.content,
+            &herding.habitus_table,
+            &herding.hunt_table,
+            &herding.herd_table,
+            &herding.spawn_kit,
+            h_payload.len(),
+            herding.stage_ticks,
+        );
+        let full_after = crate::block_bytes(
+            &herding_more.content,
+            &herding_more.habitus_table,
+            &herding_more.hunt_table,
+            &herding_more.herd_table,
+            &herding_more.spawn_kit,
+            h_payload.len(),
+            herding_more.stage_ticks,
+        );
+        assert_eq!(full_after - full_before, 10 * 2 * size_of::<Herd>());
     }
 }

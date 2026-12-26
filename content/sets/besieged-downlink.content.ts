@@ -6,11 +6,11 @@ import { ids } from '../packs.ts';
 import buildingBlocks from '../packs/mork.building-blocks.ts';
 import besieged from './besieged.content.ts';
 
-const toughness = { ...buildingBlocks.blocks.brick.toughness, durability: 120 };
+const toughness = { ...buildingBlocks.blocks.wood.toughness, durability: 120 };
 
 export default change(besieged, {
   'blocks.json': {
-    [`${ids.buildingBlocks}:brick`]: { toughness },
+    [`${ids.buildingBlocks}:wood`]: { toughness },
     [`${ids.structures}:glass`]: { toughness },
   },
 });

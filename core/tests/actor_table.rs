@@ -1476,3 +1476,127 @@ fn a_held_actor_that_changes_level_and_a_slot_stood_again_as_another_kind_are_dr
     }
     assert!(stagger.stale > 0);
 }
+
+#[test]
+fn shade_poses_use_drawn_transform_including_first_person_doll_and_omit_first_person_mob() {
+    use mork_core::actors::rigs::Figure;
+    use mork_core::actors::table::{FirstPerson, MorkFirstPersonEye};
+    use mork_core::world::cone::ShadeActorPose;
+
+    let files = files();
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("measured"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("the kinds fit");
+    let doll_kind = rigs.kinds.iter().position(|k| matches!(k.figure, Figure::Doll(_))).expect("content has a doll");
+    let mob_kind = rigs.kinds.iter().position(|k| matches!(k.figure, Figure::Mob { .. })).expect("content has a mob");
+    let mut table_block = OwnedBlock::new(Table::footprint(4, &rigs).expect("measured"));
+    let mut table = Table::new(&table_block.arena(), 4, &rigs, 1).expect("table fits");
+    let doll = table.spawn(&rigs, u32::try_from(doll_kind).expect("kind"), 1, FAR, 0.3).expect("room");
+    let mob = table.spawn(&rigs, u32::try_from(mob_kind).expect("kind"), 2, FAR, 0.0).expect("room");
+    let eye_pos = FAR.moved([0.2, 1.6, 0.3]).expect("short");
+    let fp = |actor| Some(FirstPerson { actor, eye: MorkFirstPersonEye { position: eye_pos, yaw: 0.7, pitch: -0.2 } });
+
+    // First-person mob is omitted from drawn rows and therefore from shade poses.
+    pump(&mut table, &rigs, FAR, fp(mob));
+    let mut actors = vec![ShadeActorPose::default(); 4];
+    let mut middles = vec![[0.0f32; 3]; 4 * rigs.max_bones];
+    let count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    assert_eq!(count, 1);
+    assert_eq!(actors[0].handle, doll);
+    assert!(table.shade_poses_match(&rigs, &actors[..count], &middles));
+
+    // First-person doll uses its shifted placement and collapsed hidden bones (distinct from third-person).
+    pump(&mut table, &rigs, FAR, None);
+    let third_count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    assert_eq!(third_count, 2);
+    let doll_third_row = (0..third_count).find(|&r| actors[r].handle == doll).expect("doll row");
+    let doll_third_bounds = actors[doll_third_row].bounds;
+    let doll_third_middles =
+        middles[doll_third_row * rigs.max_bones..][..actors[doll_third_row].bones as usize].to_vec();
+
+    pump(&mut table, &rigs, FAR, fp(doll));
+    let fp_count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    assert_eq!(fp_count, 2);
+    assert!(table.shade_poses_match(&rigs, &actors[..fp_count], &middles));
+    let doll_fp_row = (0..fp_count).find(|&r| actors[r].handle == doll).expect("doll row");
+    assert_ne!(actors[doll_fp_row].bounds, doll_third_bounds, "first-person shift changes bounds");
+    let doll_fp_middles = &middles[doll_fp_row * rigs.max_bones..][..actors[doll_fp_row].bones as usize];
+    assert!(
+        doll_fp_middles.iter().zip(&doll_third_middles).any(|(&a, &b)| !mork_core::world::cone::middle_same(a, b)),
+        "first-person draw transform moves bone middles"
+    );
+    // Feet stay at placement.offset[1].
+    assert_eq!(actors[doll_fp_row].bounds.low[1].to_bits(), table.placements()[doll_fp_row].offset[1].to_bits());
+
+    // Any bone without vertices carries NaN, and shade_poses_match treats it as unchanged.
+    assert!(
+        rigs.kinds[doll_kind]
+            .bone_spheres
+            .iter()
+            .enumerate()
+            .all(|(b, s)| (s.radius < 0.0) != doll_fp_middles[b][1].is_finite()),
+        "vertexless bones have non-finite middles and vertex-bearing bones have finite ones"
+    );
+    // Changing one finite middle breaks shade_poses_match (no threshold).
+    let finite_bone = doll_fp_middles.iter().position(|m| m[1].is_finite()).expect("at least one vertex-bearing bone");
+    middles[doll_fp_row * rigs.max_bones + finite_bone][0] += 1e-5;
+    assert!(!table.shade_poses_match(&rigs, &actors[..fp_count], &middles));
+}
+
+#[test]
+fn shade_poses_follow_render_y_offset() {
+    use mork_core::world::cone::ShadeActorPose;
+
+    let files = files();
+    let mut rigs_block = OwnedBlock::new(Rigs::footprint(&files, &[]).expect("measured"));
+    let rigs = Rigs::load(&rigs_block.arena(), &files, &[]).expect("the kinds fit");
+    let doll_kind = rigs.kinds.iter().position(|k| matches!(k.figure, Figure::Doll(_))).expect("doll");
+    let mob_kind = rigs.kinds.iter().position(|k| matches!(k.figure, Figure::Mob { .. })).expect("mob");
+    let mut table_block = OwnedBlock::new(Table::footprint(4, &rigs).expect("measured"));
+    let mut table = Table::new(&table_block.arena(), 4, &rigs, 1).expect("table fits");
+    let doll = table.spawn(&rigs, u32::try_from(doll_kind).expect("kind"), 1, FAR, 0.0).expect("room");
+    let mob = table.spawn(&rigs, u32::try_from(mob_kind).expect("kind"), 2, FAR, 0.0).expect("room");
+
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    let mut base_actors = vec![ShadeActorPose::default(); 4];
+    let mut base_middles = vec![[f32::NAN; 3]; 4 * rigs.max_bones];
+    let base_count = table.write_shade_poses(&rigs, &mut base_actors, &mut base_middles);
+    assert_eq!(base_count, 2);
+
+    let (mob_shift, doll_shift) = (-0.35_f32, 0.25_f32);
+    table.set_render_y_offset(mob, mob_shift).expect("live");
+    table.set_render_y_offset(doll, doll_shift).expect("live");
+    table.pump(&rigs, 0.0, FAR, None).expect("pumped");
+    let mut actors = vec![ShadeActorPose::default(); 4];
+    let mut middles = vec![[f32::NAN; 3]; 4 * rigs.max_bones];
+    let count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    assert_eq!(count, 2);
+    assert!(table.shade_poses_match(&rigs, &actors[..count], &middles));
+    assert!(!table.shade_poses_match(&rigs, &base_actors[..base_count], &base_middles));
+
+    for (handle, shift) in [(mob, mob_shift), (doll, doll_shift)] {
+        let base_row = (0..base_count).find(|&r| base_actors[r].handle == handle).expect("base row");
+        let row = (0..count).find(|&r| actors[r].handle == handle).expect("row");
+        assert_eq!(actors[row].bounds.low[1].to_bits(), table.placements()[row].offset[1].to_bits());
+        assert!((actors[row].bounds.low[1] - (base_actors[base_row].bounds.low[1] + shift)).abs() < 1e-5);
+        assert!((actors[row].bounds.high[1] - (base_actors[base_row].bounds.high[1] + shift)).abs() < 1e-5);
+        for b in 0..actors[row].bones as usize {
+            let before = base_middles[base_row * rigs.max_bones + b];
+            let after = middles[row * rigs.max_bones + b];
+            if before[1].is_finite() {
+                assert!((after[0] - before[0]).abs() < 1e-5);
+                assert!((after[1] - (before[1] + shift)).abs() < 1e-5);
+                assert!((after[2] - before[2]).abs() < 1e-5);
+            } else {
+                assert!(!after[1].is_finite());
+            }
+        }
+    }
+
+    // First-person doll ignores render_y_offset, and its shade pose follows its drawn placement.
+    let eye = MorkFirstPersonEye { position: FAR.moved([0.0, 1.6, 0.0]).expect("short"), yaw: 0.0, pitch: 0.0 };
+    table.pump(&rigs, 0.0, FAR, Some(FirstPerson { actor: doll, eye })).expect("pumped");
+    let fp_count = table.write_shade_poses(&rigs, &mut actors, &mut middles);
+    let doll_row = (0..fp_count).find(|&r| actors[r].handle == doll).expect("doll row");
+    assert_eq!(actors[doll_row].bounds.low[1].to_bits(), table.placements()[doll_row].offset[1].to_bits());
+    assert_eq!(actors[doll_row].bounds.low[1].to_bits(), 0.0_f32.to_bits());
+}

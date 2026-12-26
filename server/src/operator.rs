@@ -33,7 +33,7 @@ fn open(shared: &SharedContent, content: &ServerConfig, data: &Path) -> io::Resu
     if !WorldFile::exists(data)? {
         return Err(missing("saved world"));
     }
-    let room = Room::new(content, shared.items().spawn_kit().slots());
+    let room = Room::new(content, shared.items().spawn_kit().slots(), shared.actors().herds());
     let (file, _store) = WorldFile::open(data, shared, room, || Seeds { terrain: 0, secret: 0 })?;
     if file.created {
         return Err(missing("saved world")); // it was removed since the look above
@@ -152,7 +152,7 @@ mod tests {
     /// A saved world whose table is full of characters played `KEEP_AFTER` seconds, each with a
     /// position and kit of its own, besides an edited chunk and a mob; and the table as it stood.
     fn full_world(folder: &Path, content: &ServerConfig) -> Characters {
-        let room = Room::new(content, test_shared().items().spawn_kit().slots());
+        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
         let (mut file, mut store) =
             WorldFile::open(folder, test_shared(), room, || Seeds { terrain: 3, secret: 4 }).expect("create");
         let (at, terrain, worldgen) = (EDITED, store.terrain_seed(), *store.worldgen());
@@ -181,7 +181,7 @@ mod tests {
             saved.hands[n as usize] = hand;
         }
         let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
-        file.image.mobs.push(SavedMob { kind, state: state(3) });
+        file.image.mobs.push(SavedMob { kind, state: state(3), herd: None });
         file.capture(&mut store, Cut { game_ms: 77, stopped_at: Some(5) });
         file.publish().expect("save");
         table
@@ -198,7 +198,7 @@ mod tests {
     }
 
     fn the_rest(folder: &Path, content: &ServerConfig) -> TheRest {
-        let room = Room::new(content, test_shared().items().spawn_kit().slots());
+        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
         let (file, _) = WorldFile::open(folder, test_shared(), room, || unreachable!()).expect("open");
         TheRest {
             chunks: file.image.edited().iter().map(|chunk| (chunk.pos, chunk.version, chunk.blocks.to_vec())).collect(),
@@ -210,7 +210,7 @@ mod tests {
 
     /// The table a restart builds from the saved world.
     fn reload(folder: &Path, content: &ServerConfig) -> Characters {
-        let room = Room::new(content, test_shared().items().spawn_kit().slots());
+        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
         let (file, _) = WorldFile::open(folder, test_shared(), room, || unreachable!()).expect("reload");
         let mut table = table(content);
         table.restore(&file.image.characters);
@@ -299,7 +299,7 @@ mod tests {
         let folder = Scratch::new("operator-locked");
         full_world(folder.path(), &content);
         let unchanged = untouched(folder.path());
-        let room = Room::new(&content, test_shared().items().spawn_kit().slots());
+        let room = Room::new(&content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
         let (held, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("the server");
         let whole = player(7).to_string();
         let refused = remove_character(test_shared(), &content, folder.path(), &whole).expect_err("held");
@@ -322,5 +322,85 @@ mod tests {
         let refused = list_characters(test_shared(), &content, &gone).expect_err("no folder");
         assert_eq!(refused.kind(), ErrorKind::NotFound);
         assert!(!gone.exists());
+    }
+
+    #[test]
+    fn character_removal_carries_the_herd_table_next_id_and_mob_herds_intact() {
+        use crate::block::{herding_test_options, herding_test_shared};
+        use crate::sim::herds::{Herd, HerdId, HerdPos, SearchProgress};
+        use std::num::NonZeroU32;
+
+        let shared = herding_test_shared();
+        let content = herding_test_options(|content| {
+            content.capacity.characters = 4;
+            content.players.keep_character_after_s = KEEP_AFTER;
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.max_herds = 4;
+            herds.max_per_herd = 20;
+            herds.max_members = 40;
+        })
+        .content;
+        let folder = Scratch::new("operator-herds");
+        let room = Room::new(&content, shared.items().spawn_kit().slots(), shared.actors().herds());
+        let (mut file, mut store) =
+            WorldFile::open(folder.path(), shared, room, || Seeds { terrain: 11, secret: 22 }).expect("create");
+        let mut chars = Characters::new(4, u64::from(KEEP_AFTER), content.tick_hz, shared.items().spawn_kit());
+        chars.create(player(1), &state(1)).expect("p1");
+        chars.create(player(2), &state(2)).expect("p2");
+        chars.capture(&mut file.image.characters, 0, |_| None);
+
+        let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
+        let steerer = shared.actors().kind_number("mork.test:steerer").expect("steerer");
+        let id1 = HerdId::new(NonZeroU32::new(5).expect("non-zero"));
+        let id2 = HerdId::new(NonZeroU32::new(12).expect("non-zero"));
+        let expected_herds = vec![
+            Herd {
+                place: HerdPos { x: 1_111_111, z: -2_222_222 },
+                home: HerdPos { x: 3_333_333, z: -4_444_444 },
+                goal: HerdPos { x: 5_555_555, z: -6_666_666 },
+                id: id1,
+                trips: 9,
+                rest_ticks: 123,
+                wait_ticks: 456,
+                search: SearchProgress { spot: 78, turn: 9 },
+                quiet_ticks: 321,
+                folded: 14,
+                kind: hunter,
+            },
+            Herd {
+                place: HerdPos { x: -7_777_777, z: 8_888_888 },
+                home: HerdPos { x: -9_999_999, z: 10_101_010 },
+                goal: HerdPos { x: 11_111_111, z: -12_121_212 },
+                id: id2,
+                trips: 4,
+                rest_ticks: 55,
+                wait_ticks: 66,
+                search: SearchProgress { spot: 7, turn: 8 },
+                quiet_ticks: 99,
+                folded: 6,
+                kind: steerer,
+            },
+        ];
+        file.image.herds.next_id = NonZeroU32::new(77).expect("non-zero");
+        file.image.herds.last_served = Some(id1);
+        file.image.herds.rows.extend_from_slice(&expected_herds);
+        let expected_mobs = vec![
+            SavedMob { kind: hunter, state: state(10), herd: Some(id1) },
+            SavedMob { kind: steerer, state: state(14), herd: None },
+        ];
+        file.image.mobs.extend_from_slice(&expected_mobs);
+        file.capture(&mut store, Cut { game_ms: 88, stopped_at: Some(9) });
+        file.publish().expect("save");
+        drop((file, store));
+
+        remove_character(shared, &content, folder.path(), &player(1).to_string()).expect("remove");
+
+        let (reopened, _) = WorldFile::open(folder.path(), shared, room, || unreachable!()).expect("reopen");
+        assert_eq!(reopened.image.characters.rows.len(), 1);
+        assert_eq!(reopened.image.characters.rows[0].player, player(2));
+        assert_eq!(reopened.image.herds.next_id.get(), 77);
+        assert_eq!(reopened.image.herds.last_served, Some(id1));
+        assert_eq!(reopened.image.herds.rows, expected_herds);
+        assert_eq!(reopened.image.mobs, expected_mobs);
     }
 }

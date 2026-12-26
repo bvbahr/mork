@@ -44,7 +44,7 @@ fn open(folder: &Path) -> (WorldFile, Block) {
 fn open_with(folder: &Path, change: impl FnOnce(&mut ServerOptions)) -> (WorldFile, Block) {
     let mut options = test_options(|content| content.world.max_edited_chunks = 2);
     change(&mut options);
-    let capacity = Room::new(&options.content, options.spawn_kit.slots());
+    let capacity = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
     let (file, store) = WorldFile::open(folder, test_shared(), capacity, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
@@ -52,7 +52,7 @@ fn open_with(folder: &Path, change: impl FnOnce(&mut ServerOptions)) -> (WorldFi
     .expect("open");
     restoring(&file, &mut options, folder);
     let block =
-        Block::from_world(&options, test_shared().payload(), &[], store, (!file.created).then_some(&file.image))
+        Block::from_world(&options, test_shared().payload(), &[], &[], store, (!file.created).then_some(&file.image))
             .expect("block");
     (file, block)
 }
@@ -314,18 +314,18 @@ fn a_restart_keeps_a_block_hits_broke_and_no_damage() {
     const DAMAGED: VoxelPos = VoxelPos::new(2, 100, -1);
     let dir = Scratch::new("restart-bashed");
     let folder = dir.path();
-    let brick = test_block("brick");
+    let wood = test_block("wood");
     let bashing = |options: &mut ServerOptions| {
         customize_hunter(options, |hunter| {
             hunter.bash = Some(mork_core::content::BashContent { strength: 10, interval_s: 1.0, windup_s: 0.5 });
         });
     };
-    let toughness = test_shared().toughness()[usize::from(brick)];
+    let toughness = test_shared().toughness()[usize::from(wood)];
 
     let (mut file, mut block) = open_with(folder, bashing);
     let sim = &mut block.sim;
     for at in [BROKEN, DAMAGED] {
-        sim.edit(at, brick, &block.shared).expect("room").expect("laid");
+        sim.edit(at, wood, &block.shared).expect("room").expect("laid");
     }
     let damage = &mut sim.bashing.as_mut().expect("a kind bashes").damage;
     assert_eq!(damage.hit(DAMAGED, 10, toughness, 0), Hit::Damaged);
@@ -351,7 +351,7 @@ fn a_restart_keeps_a_block_hits_broke_and_no_damage() {
     let position = block.sim.actors.get(mob).expect("mob").state.position;
     assert_eq!(block.sim.mobs.sample_mut(mob).stood_for(&position, 1000, 0.15), 0);
     let sim = &block.sim;
-    assert_eq!((sim.store.voxel(BROKEN).block(), sim.store.voxel(DAMAGED).block()), (AIR, brick));
+    assert_eq!((sim.store.voxel(BROKEN).block(), sim.store.voxel(DAMAGED).block()), (AIR, wood));
     assert_eq!(sim.bashing.as_ref().expect("a kind bashes").damage.taken(DAMAGED, 0), 0);
 }
 

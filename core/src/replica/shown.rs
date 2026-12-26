@@ -15,8 +15,7 @@
 //! entries as they stand at that moment.
 
 use crate::clock;
-use crate::content::MAX_PREDICTED_BUILDS;
-use crate::session::{Job, JobKind, OverlayVoxel, SlotState, Task};
+use crate::session::{Job, JobKind, MAX_OVERLAY_VOXELS, OverlayVoxel, SlotState, Task};
 use crate::world::ChunkPos;
 use crate::world::block::AIR;
 use crate::world::voxel::Voxel;
@@ -51,13 +50,13 @@ pub struct DrawnChecks {
     pub shown_slots_high_water: u32,
 }
 
-const MAX_VOXELS: usize = MAX_PREDICTED_BUILDS as usize;
+const MAX_VOXELS: usize = MAX_OVERLAY_VOXELS;
 
 /// A place in a list of overrides that holds none.
 const NO_VOXEL: OverlayVoxel = OverlayVoxel { index: 0, voxel: Voxel::bare(AIR).unwrap() };
 
 #[cfg(any(test, feature = "test-hooks"))]
-const MAX_OBSERVED: usize = 256;
+const MAX_OBSERVED: usize = 512;
 
 /// Independent test-only observer of the predictor's writing state and drawn/landed floor per
 /// chunk, kept separate from `ShownState` so `DrawnChecks` counters trip if `ShownState` or
@@ -259,17 +258,38 @@ impl Replica {
     }
 
     /// Whether a predicted build in `pos` can be drawn: true when the chunk already holds a shown
-    /// slot (active or still pinned after release), or when the shown-slot pool has a free slot.
+    /// slot and state, or when the shown-slot and shown-state pools have room for it.
     pub fn can_show_chunk(&self, pos: ChunkPos) -> bool {
+        self.can_show_chunks(&[pos])
+    }
+
+    /// Whether a predicted build touching every chunk in `chunks` (up to `MAX_EDIT_CHUNKS`) can be
+    /// drawn without overflowing either the shown-slot pool or the `ShownState` pool: counts
+    /// distinct chunks in `chunks` that do not already hold a shown slot or `ShownState`.
+    pub fn can_show_chunks(&self, chunks: &[ChunkPos]) -> bool {
         if self.ending || self.predicted_slots == 0 {
             return false;
         }
-        if let Some(index) = self.entry_of(pos)
-            && self.tables.entries[index].shown_slots > 0
-        {
-            return true;
+        let mut needed_slots = 0usize;
+        let mut needed_states = 0usize;
+        for (i, &pos) in chunks.iter().enumerate() {
+            if chunks[..i].contains(&pos) {
+                continue;
+            }
+            if let Some(index) = self.entry_of(pos) {
+                let entry = &self.tables.entries[index];
+                if entry.shown_slots == 0 {
+                    needed_slots += 1;
+                }
+                if entry.shown == NO_SHOWN {
+                    needed_states += 1;
+                }
+            } else {
+                needed_slots += 1;
+                needed_states += 1;
+            }
         }
-        !self.tables.free_shown_slots.is_empty()
+        needed_slots <= self.tables.free_shown_slots.len() && needed_states <= self.tables.free_shown_states.len()
     }
 
     /// Shown slots currently held by entries or still pinned by in-flight meshes.
@@ -690,6 +710,17 @@ impl Replica {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::replica::tests::{SPEC, replica_and_pool};
+    use crate::replica::{ChunkState, Resident};
+    use crate::session::{MAX_OVERLAY_VOXELS, MorkSessionSpec, OverlayRecord, Task};
+    use crate::world::voxel::{PLAYER_WORK, Voxel};
+
+    fn hold_resident(replica: &mut Replica, pos: ChunkPos) {
+        replica.want(pos).expect("room");
+        let index = replica.entry_of(pos).expect("wanted");
+        replica.tables.entries[index].resident = Some(Resident { slot: 0, state: ChunkState { version: 1, hash: 0 } });
+        replica.tables.entries[index].drawing.due = false;
+    }
 
     #[test]
     #[should_panic(expected = "DrawnObserver capacity")]
@@ -698,5 +729,74 @@ mod tests {
         for i in 0..=MAX_OBSERVED {
             observer.observe_overlay(ChunkPos::new(i32::try_from(i).expect("small"), 0, 0), true, 0, 1);
         }
+    }
+
+    /// Guards `c2-review.md` point 3 and `plan-review.md` point 7: `can_show_chunks` counts
+    /// distinct chunks together against both `free_shown_slots` and `free_shown_states`, and
+    /// `OverlayRecord` holds up to `MAX_OVERLAY_VOXELS` (448) voxels cleanly.
+    #[test]
+    fn can_show_chunks_counts_slots_and_states_together_and_overlay_record_holds_448_voxels() {
+        let spec = MorkSessionSpec { predicted_slots: 3, predicted_builds: 64, ..SPEC };
+        let (mut replica, _) = replica_and_pool(&spec);
+        let chunks = [ChunkPos::new(0, 0, 0), ChunkPos::new(1, 0, 0), ChunkPos::new(0, 1, 0), ChunkPos::new(0, 0, 1)];
+        for pos in chunks {
+            hold_resident(&mut replica, pos);
+        }
+        // Each chunk alone fits, and 3 distinct chunks fit, but all 4 together do not fit 3 slots.
+        for pos in chunks {
+            assert!(replica.can_show_chunk(pos), "single chunk {pos:?} fits 3 slots");
+        }
+        assert!(replica.can_show_chunks(&chunks[..3]), "3 distinct chunks fit 3 free slots");
+        assert!(replica.can_show_chunks(&[chunks[0], chunks[0], chunks[1], chunks[2]]), "duplicate chunks count once");
+        assert!(!replica.can_show_chunks(&chunks), "4 distinct chunks exceed 3 free slots");
+
+        // Once chunks[0] already holds a shown slot + ShownState, 2 slots remain for 2 more chunks,
+        // so [c0, c1, c2] still fits (only 2 additional) while [c0, c1, c2, c3] needs 3 > 2.
+        let v = OverlayVoxel { index: 5, voxel: Voxel::new(1, PLAYER_WORK).expect("voxel") };
+        replica.begin_overlay_sync();
+        replica.set_overlay(chunks[0], &[v], 0);
+        replica.finish_overlay_sync();
+        assert!(replica.can_show_chunks(&chunks[..3]), "existing shown chunk does not double-count");
+        assert!(!replica.can_show_chunks(&chunks), "3 new chunks still exceed 2 remaining slots");
+
+        // If `free_shown_states` is exhausted even with free slots left, `can_show_chunks` declines.
+        let mut drained = Vec::new();
+        while let Some(idx) = replica.tables.free_shown_states.pop() {
+            drained.push(idx);
+        }
+        assert!(replica.can_show_chunks(&[chunks[0]]), "chunk already holding ShownState still allowed");
+        assert!(!replica.can_show_chunks(&[chunks[1]]), "no free ShownState declines new chunk");
+        assert!(!replica.can_show_chunk(chunks[1]), "can_show_chunk shares ShownState guard");
+        for idx in drained {
+            replica.tables.free_shown_states.push(idx);
+        }
+
+        // `OverlayRecord` fits up to `MAX_OVERLAY_VOXELS` (448) voxels (> 64).
+        let slot = replica.tables.free_shown_slots.pop().expect("free shown slot");
+        let many: Vec<OverlayVoxel> = (0..MAX_OVERLAY_VOXELS)
+            .map(|i| OverlayVoxel {
+                index: u16::try_from(i).expect("fits u16"),
+                voxel: Voxel::new(1, PLAYER_WORK).expect("voxel"),
+            })
+            .collect();
+        let job = Job {
+            kind: JobKind::Overlay,
+            pos: chunks[0],
+            seed: 0,
+            version: 1,
+            expected_hash: 0,
+            source: 0,
+            input_len: 0,
+            record: 0,
+        };
+        assert!(replica.api.request_overlay(slot, &job, &many, 1), "448-voxel overlay fits OverlayRecord");
+        // SAFETY: no worker thread runs in this unit test, and `request_overlay` initialized the record.
+        #[allow(unsafe_code)]
+        let worker = unsafe { replica.api.worker_side(Task::Chunk(slot)) };
+        // SAFETY: `request_overlay` just wrote `slot`'s `OverlayRecord` and no worker is active.
+        #[allow(unsafe_code)]
+        let record: &OverlayRecord = unsafe { worker.overlay_input(slot) };
+        assert_eq!(record.len as usize, MAX_OVERLAY_VOXELS);
+        assert_eq!(record.voxels[MAX_OVERLAY_VOXELS - 1], many[MAX_OVERLAY_VOXELS - 1]);
     }
 }

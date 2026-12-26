@@ -32,8 +32,8 @@ use mork_capi::state::{
 use mork_capi::timings::{MORK_TIMINGS, MorkRecent, MorkRecentHeap, MorkTiming};
 use mork_capi::walk_report::{MORK_BUILDS_REPORT_BYTES, MORK_WALK_REPORT_BYTES};
 use mork_capi::{
-    mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actors_pump, mork_core_actors_view,
-    mork_core_aim, mork_core_beams_clear, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder,
+    mork_core_actor_kinds, mork_core_actor_levels, mork_core_actor_mesh, mork_core_actor_shades, mork_core_actors_pump,
+    mork_core_actors_view, mork_core_aim, mork_core_build_id, mork_core_builds_report, mork_core_cache_folder,
     mork_core_check_digest, mork_core_check_light, mork_core_choose_view, mork_core_chunk, mork_core_connect,
     mork_core_content, mork_core_content_footprint, mork_core_content_load, mork_core_content_release,
     mork_core_content_seed, mork_core_crowd_stand, mork_core_crowd_stand_counts, mork_core_decline_join,
@@ -1526,6 +1526,97 @@ fn light_slots(core: *mut MorkCore) -> Result<MorkLightSlots, MorkResult> {
     }
 }
 
+/// Checks `mork_core_actor_shades` argument validation and empty-session behaviour on a live `core`.
+fn assert_actor_shades_contract(core: *mut MorkCore) {
+    let camera = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+    let bounds = [MorkBounds { low: [1.0; 3], high: [2.0; 3] }];
+    let endless = [MorkBounds { low: [1.0; 3], high: [f32::INFINITY; 3] }];
+    let submitted = [1_u32];
+    let mut words = [0_u32; 16];
+    let shades = |core,
+                  camera: *const MorkPosition,
+                  boxes: *const MorkBounds,
+                  sub: *const u32,
+                  rows,
+                  buf: *mut u32,
+                  cap,
+                  used: *mut u32,
+                  walked: *mut u32| {
+        // SAFETY: the handle is live or null; pointers are null or hold their declared counts.
+        unsafe { mork_core_actor_shades(core, camera, boxes, sub, rows, buf, cap, used, walked) }
+    };
+    let (mut used, mut walked) = (u32::MAX, u32::MAX);
+    assert_eq!(
+        shades(
+            core,
+            &raw const camera,
+            bounds.as_ptr(),
+            submitted.as_ptr(),
+            1,
+            words.as_mut_ptr(),
+            16,
+            &raw mut used,
+            &raw mut walked
+        ),
+        MorkResult::Ok
+    );
+    assert_eq!((used, walked), (0, 0), "no actors table and no beams");
+    (used, walked) = (u32::MAX, u32::MAX);
+    assert_eq!(
+        shades(core, &raw const camera, null(), null(), 0, null_mut(), 0, &raw mut used, &raw mut walked),
+        MorkResult::Ok,
+        "nothing asked"
+    );
+    assert_eq!((used, walked), (0, 0));
+    let (mut su, mut sw) = (0x5e5e_u32, 0x7a7a_u32);
+    let cases: [(&str, *mut MorkCore, *const MorkPosition, *const MorkBounds, *const u32, *mut u32); 6] = [
+        ("null core", null_mut(), &raw const camera, bounds.as_ptr(), submitted.as_ptr(), words.as_mut_ptr()),
+        ("null camera", core, null(), bounds.as_ptr(), submitted.as_ptr(), words.as_mut_ptr()),
+        ("null boxes", core, &raw const camera, null(), submitted.as_ptr(), words.as_mut_ptr()),
+        ("null submitted", core, &raw const camera, bounds.as_ptr(), null(), words.as_mut_ptr()),
+        ("null words", core, &raw const camera, bounds.as_ptr(), submitted.as_ptr(), null_mut()),
+        ("non-finite bounds", core, &raw const camera, endless.as_ptr(), submitted.as_ptr(), words.as_mut_ptr()),
+    ];
+    for (why, handle, cam, bx, sub, buf) in cases {
+        assert_eq!(
+            shades(handle, cam, bx, sub, 1, buf, 16, &raw mut su, &raw mut sw),
+            MorkResult::BadArgument,
+            "{why}"
+        );
+        assert_eq!((su, sw), (0x5e5e, 0x7a7a), "{why} leaves out-params untouched");
+    }
+    assert_eq!(
+        shades(
+            core,
+            &raw const camera,
+            bounds.as_ptr(),
+            submitted.as_ptr(),
+            1,
+            words.as_mut_ptr(),
+            16,
+            null_mut(),
+            &raw mut sw
+        ),
+        MorkResult::BadArgument,
+        "null out_used"
+    );
+    assert_eq!(
+        shades(
+            core,
+            &raw const camera,
+            bounds.as_ptr(),
+            submitted.as_ptr(),
+            1,
+            words.as_mut_ptr(),
+            16,
+            &raw mut su,
+            null_mut()
+        ),
+        MorkResult::BadArgument,
+        "null out_walked"
+    );
+}
+
 /// The light slots cross whole, and only while a session's world is held; a session no server has
 /// told of an actor holds none, and acknowledges no change it has not made. The slots filled from a
 /// server's actors are read back by the night scenarios (server/tests/night.rs).
@@ -1558,31 +1649,31 @@ fn the_light_slots_are_read_and_taken_through_the_c_api_within_their_bounds() {
     assert!(MORK_LIGHT_SLOTS as usize <= u64::BITS as usize, "a slot is a bit of the masks");
     assert_eq!(taken(1), MorkResult::BadArgument, "a change not made");
     assert_eq!(taken(0), MorkResult::Ok);
-
-    // Which walks of the beams are clear: with no beam, none, and no error either without a session.
-    let camera = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
-    let bounds = [MorkBounds { low: [1.0; 3], high: [2.0; 3] }];
-    let clear = |core, camera: &MorkPosition, standing: *const MorkBounds, count, masks: *mut u32, above: *mut f32| {
-        // SAFETY: the handle is live or null; `standing`, `masks` and `above` are null or hold `count`.
-        unsafe { mork_core_beams_clear(core, camera, standing, count, masks, above) }
-    };
-    let (mut mask, mut above) = (u32::MAX, f32::NAN);
-    let (masks, heights) = (&raw mut mask, &raw mut above);
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, masks, heights), MorkResult::Ok);
-    assert_eq!(mask, 0, "no beam");
-    assert_eq!(clear(core, &camera, null(), 0, null_mut(), null_mut()), MorkResult::Ok, "nothing asked");
-    assert_eq!(clear(null_mut(), &camera, bounds.as_ptr(), 1, masks, heights), MorkResult::BadArgument);
-    assert_eq!(clear(core, &camera, null(), 1, masks, heights), MorkResult::BadArgument);
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, null_mut(), heights), MorkResult::BadArgument);
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, masks, null_mut()), MorkResult::BadArgument);
-    let endless = [MorkBounds { low: [1.0; 3], high: [f32::INFINITY; 3] }];
-    assert_eq!(clear(core, &camera, endless.as_ptr(), 1, masks, heights), MorkResult::BadArgument);
+    assert_actor_shades_contract(core);
 
     // SAFETY: the handle is live.
     assert_eq!(unsafe { mork_core_session_end(core) }, MorkResult::Ok);
-    mask = u32::MAX;
-    assert_eq!(clear(core, &camera, bounds.as_ptr(), 1, &raw mut mask, &raw mut above), MorkResult::Ok, "ending");
-    assert_eq!(mask, 0, "holds no beam");
+    let camera = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
+    let bounds = [MorkBounds { low: [1.0; 3], high: [2.0; 3] }];
+    let submitted = [1_u32];
+    let mut words = [0_u32; 16];
+    let (mut used, mut walked) = (u32::MAX, u32::MAX);
+    // SAFETY: the handle is live and pointers hold their declared counts.
+    let ending_shades = unsafe {
+        mork_core_actor_shades(
+            core,
+            &raw const camera,
+            bounds.as_ptr(),
+            submitted.as_ptr(),
+            1,
+            words.as_mut_ptr(),
+            16,
+            &raw mut used,
+            &raw mut walked,
+        )
+    };
+    assert_eq!(ending_shades, MorkResult::Ok, "ending");
+    assert_eq!((used, walked), (0, 0), "holds no beam while ending");
     assert_eq!(light_slots(core), Err(MorkResult::BadState), "a session ending holds no slots");
     assert_eq!(taken(0), MorkResult::BadState);
     assert_eq!(shutdown(core), MorkResult::Ok);
@@ -1911,7 +2002,17 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
     let _content = hold_content(core);
 
     let ahead = [0.0f32, 0.0, 1.0];
-    let untouched = MorkAim { hits: 1, hit: [7; 3], places: 1, before: [7; 3], side: [7; 3], look: [7; 3] };
+    let untouched = MorkAim {
+        hits: 1,
+        hit: [7; 3],
+        places: 1,
+        before: [7; 3],
+        side: [7; 3],
+        look: [7; 3],
+        mark_low: [-1; 3],
+        mark_high: [1; 3],
+        mark_over: 1,
+    };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;
         // SAFETY: the handle is null or live; the pointers are null or references.
@@ -2163,9 +2264,20 @@ fn the_footprint_counts_the_checks_storage_in_the_process_block() {
 #[test]
 fn the_footprint_gives_an_error_for_a_bad_config() {
     assert!(footprint(&config()).is_ok());
+    assert!(
+        footprint(&MorkConfig { check_pixels: 0, check_light_exponent: 0.0, shade_in_step: 0, ..config() }).is_ok(),
+        "shade_in_step 0 accepted without a light check"
+    );
+    assert_eq!(
+        footprint(&MorkConfig { shade_in_step: 2, ..config() }).err(),
+        Some(MorkResult::BadArgument),
+        "shade_in_step past 1 refused"
+    );
     assert_eq!(footprint(&MorkConfig { net_threads: 0, ..config() }).err(), Some(MorkResult::BadArgument));
     let no_curve = MorkConfig { check_light_exponent: 0.0, ..config() };
     assert_eq!(footprint(&no_curve).err(), Some(MorkResult::BadArgument), "a check by no light curve");
+    let check_async = MorkConfig { shade_in_step: 0, ..config() };
+    assert_eq!(footprint(&check_async).err(), Some(MorkResult::BadArgument), "a check without shading in step");
     // SAFETY: null is allowed for both.
     assert_eq!(unsafe { mork_core_footprint(null(), null_mut()) }, MorkResult::BadArgument);
 }

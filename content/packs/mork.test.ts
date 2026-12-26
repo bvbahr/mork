@@ -78,7 +78,7 @@ const navigation = {
 const spacing = {
   separation_m: 0.5,
   separation_weight: 4.0,
-  separation_candidates: 8,
+  separation_candidates: 24,
   door_reach_m: 1.0,
   door_again_m: 2.0,
 };
@@ -88,9 +88,10 @@ export default {
   // This content pack's actors are mobs, so no dolls.json entry is permitted.
   'dolls.json': { kinds: {} as Record<string, unknown> },
   'blocks.json': keyed(ids.test, {
-    stone: block([128, 128, 128], tough(8, 240)),
+    stone: block([128, 128, 128], tough(20, 240)),
     dirt: block([120, 90, 60], tough(1, 40)),
-    brick: block([150, 70, 55], tough(4, 80)),
+    brick: block([150, 70, 55], tough(12, 80)),
+    wood: block([196, 156, 108], tough(9, 80)),
     glass: block([180, 210, 225], tough(0, 20), { opaque: false }),
     lamp: block([255, 240, 200], tough(0, 10), { opaque: false, emission: 14 }),
     // Neither stops light nor an actor, and nothing damages it.

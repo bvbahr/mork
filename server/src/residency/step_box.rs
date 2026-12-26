@@ -98,7 +98,7 @@ impl<S: Fn([i32; 3]) -> bool, L: Fn([i32; 3]) -> Option<Facing>> Ladders for Rec
     }
 }
 
-/// The tick a mob runs on a body: the jump probe it asks and the step it takes.
+/// What moving reads of the world: the jump probe and the step.
 fn tick<S: Solids + Ladders>(habitus: &MorkHabitus, state: &ActorState, input: MoveInput, world: &S) {
     let dt = step_seconds(HZ);
     let _ = jump_clears_step(habitus, dt, state, input, world);
@@ -119,7 +119,7 @@ fn voxels(chunk: [i32; 3], (low, high): ([f32; 3], [f32; 3])) -> ([i32; 3], [i32
     )
 }
 
-/// Runs a mob's tick from every start: each chunk, place and phase, with the body in `state` and the voxels
+/// Runs the movement reads from every start: each chunk, place and phase, with the body in `state` and the voxels
 /// around its feet as `solid` and `ladder` say. Every voxel asked lies in the box, in its voxels and in its
 /// chunks; `met` gathers the sides whose last voxel was asked. The most chunks above its own any read went.
 fn reads_stay_inside(
@@ -320,6 +320,103 @@ fn the_box_of_a_content_with_ramps_holds_what_the_slope_under_its_farthest_read_
                 // And it does ask that far: the run beside, and two above.
                 assert_eq!(reached(0, i32::max), at[0] + i32::from(RUN));
                 assert_eq!(reached(1, i32::max), at[1] + 2);
+            }
+        }
+    }
+}
+
+/// Faceted ground that records every chunk and ladder voxel asked during a step.
+struct FacetRecorder<L> {
+    chunk: mork_core::movement::facets::ChunkGround,
+    chunks: RefCell<Vec<mork_core::world::ChunkPos>>,
+    ladders: L,
+}
+
+impl<L> mork_core::movement::facets::Ground for FacetRecorder<L> {
+    fn chunk(&self, at: mork_core::world::ChunkPos) -> Option<&mork_core::movement::facets::ChunkGround> {
+        self.chunks.borrow_mut().push(at);
+        Some(&self.chunk)
+    }
+}
+
+impl<L: Fn([i32; 3]) -> Option<Facing>> Ladders for FacetRecorder<L> {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.chunks.borrow_mut().push(VoxelPos::new(voxel[0], voxel[1], voxel[2]).chunk());
+        (self.ladders)(voxel)
+    }
+}
+
+#[test]
+fn faceted_step_box_covers_every_chunk_read_by_facet_step() {
+    use mork_core::movement::facets::{self, ChunkGround, Limit, NODES, Reach};
+
+    let open = ChunkGround::new([-256; NODES]);
+    // A realistic zombie-speed walker whose terminal fall slides sideways faster than its walk.
+    let walker = MorkHabitus {
+        walk_speed: 4.0,
+        ground_acceleration: 30.0,
+        air_acceleration: 8.0,
+        gravity: 24.0,
+        jump_speed: 8.0,
+        terminal_speed: 40.0,
+        step_height: 0.5,
+        radius: 0.35,
+        height: 1.8,
+        eye_height: 1.6,
+        reach: 3.0,
+        flight: NO_FLIGHT,
+        fly_through: NO_FLIGHT,
+        climbing: NO_CLIMBING,
+    };
+    let mut cells = facets::Cells::new(Limit::walk());
+    for habitus in [walker, climber()] {
+        let reach = Reach::of(&habitus, HZ, Limit::walk());
+        let read = StepBox::of_faceted(&reach, HZ);
+        let cases: &[(ActorState, MoveInput)] = &[
+            (
+                ActorState { velocity: [0.0, -habitus.terminal_speed, 0.0], grounded: false, ..ActorState::default() },
+                MoveInput::neutral(),
+            ),
+            (
+                ActorState {
+                    velocity: [habitus.walk_speed, 0.0, habitus.walk_speed],
+                    grounded: true,
+                    ..ActorState::default()
+                },
+                MoveInput { forward: 127, yaw: 1 << 13, ..MoveInput::neutral() },
+            ),
+            (
+                ActorState { mode: MorkMovementMode::Climb, ladder: Facing::of_shape(1), ..ActorState::default() },
+                MoveInput { forward: 127, ..MoveInput::neutral() },
+            ),
+            (
+                ActorState::default(),
+                MoveInput { action: Action::Grab, grabbing: true, yaw: 1 << 14, ..MoveInput::neutral() },
+            ),
+        ];
+        for &(state, input) in cases {
+            for chunk in CHUNKS {
+                for place in PLACES_M {
+                    let position = MorkPosition { chunk, offset: [place; 3] };
+                    let world =
+                        FacetRecorder { chunk: open.clone(), chunks: RefCell::new(Vec::new()), ladders: nothing };
+                    let _ = facets::step_jumping_actor(
+                        &mut cells,
+                        &reach,
+                        &ActorState { position, ..state },
+                        input,
+                        &world,
+                    );
+                    let (low, high) = read.chunks(&position);
+                    for asked in world.chunks.into_inner() {
+                        assert!(
+                            (low.x..=high.x).contains(&asked.x)
+                                && (low.y..=high.y).contains(&asked.y)
+                                && (low.z..=high.z).contains(&asked.z),
+                            "facet step at {position:?} (state={state:?}) read chunk {asked:?} outside StepBox {low:?}..={high:?}"
+                        );
+                    }
+                }
             }
         }
     }

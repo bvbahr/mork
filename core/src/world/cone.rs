@@ -12,11 +12,25 @@
 #![allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
 
 use super::block::{MorkBlockId, MorkBlockTable};
+use super::chunk;
 use super::coords::{ChunkPos, EDGE, SHIFT, VOXELS_PER_METRE, VoxelPos, local_index};
 use super::light::ColumnTops;
 use crate::actors::position::MorkPosition;
 use crate::content::ConeContent;
+use crate::movement::facets::{BURIED_NEIGHBOURS, CELL_VOXELS, CHUNK_CELLS, CellCorners, ChunkGround, Mark};
 use crate::movement::{heading_radians, pitch_radians};
+
+mod shade;
+pub use shade::{
+    ShadeActorPose, ShadeSnapshot, middle_same, shade_beam_snapshot, shade_snapshots_match, shade_words_for,
+};
+
+/// How far outside the cone's angle a beam's light fades out, in thousandths of a cosine: the
+/// picture's soft edge, shared with the shader (`MORK_BEAM_EDGE_PER_MILLE` -> `BEAM_EDGE_COSINE`).
+pub const BEAM_EDGE_PER_MILLE: u32 = 60;
+/// `BEAM_EDGE_PER_MILLE` as a cosine.
+pub const BEAM_EDGE_COSINE: f32 = BEAM_EDGE_PER_MILLE as f32 / 1000.0;
+const _: () = assert!(BEAM_EDGE_COSINE.to_bits() == 0.06_f32.to_bits());
 
 /// The furthest a cone light reaches: a bound of the mechanism, which sizes a beam's box.
 pub const MAX_CONE_RANGE_M: u8 = 20;
@@ -96,10 +110,17 @@ impl Beam {
     }
 
     /// Whether the box from `low` to `high` comes within the range and may hold a point inside the angle.
-    fn looks_into(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+    pub fn looks_into(&self, low: [f32; 3], high: [f32; 3]) -> bool {
         let apart: [f32; 3] =
             std::array::from_fn(|axis| self.eye[axis].clamp(low[axis], high[axis].max(low[axis])) - self.eye[axis]);
         apart.iter().map(|d| d * d).sum::<f32>() < self.range * self.range && self.meets(low, high)
+    }
+
+    /// Whether the box from `low` to `high` comes within the range and may hold a point inside the
+    /// cone widened by `BEAM_EDGE_COSINE` (the shader's soft edge).
+    pub fn looks_into_widened(&self, low: [f32; 3], high: [f32; 3]) -> bool {
+        let widened = Self { cos_half_angle: (self.cos_half_angle - BEAM_EDGE_COSINE).max(-1.0), ..*self };
+        widened.looks_into(low, high)
     }
 
     /// The light the beam gives `point`: its reach rounded down, so that a picture drawing it
@@ -230,12 +251,12 @@ pub const BEAM_BOX_CHUNKS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(3);
 pub const BEAM_BOX_COLUMNS: usize = BEAM_BOX_CHUNKS_A_SIDE.pow(2);
 const _: () = assert!(BLOCK_VOXELS.is_multiple_of(32), "a block's bits are whole words");
 
-/// How far the volume `OpacityBox::mark_clear` tests is widened, in voxels: more than a picture's point and
+/// How far the volume `OpacityBox::clear_to` tests is widened, in voxels: more than a picture's point and
 /// walk, in `f32`, stray from the segments it stands for, or a tie steps past them.
 const CLEAR_MARGIN: f32 = 1.0 / 16.0;
 
-/// The heights over a figure's feet, in voxels, from which `OpacityBox::mark_clear` tries to prove it, lowest first,
-/// as the lower it holds the less of the figure walks: just over the margin, so that the ground stood on stays out;
+/// The heights over a figure's feet, in voxels, from which `OpacityBox::shade_actor` tries to prove it, lowest first,
+/// as the lower it holds the fewer bones need walking: just over the margin, so that the ground stood on stays out;
 /// one voxel; and two, over ground a voxel higher beside the figure.
 const PROOF_FLOORS: [f32; 3] = [1.5 * CLEAR_MARGIN, 1.0, 2.0];
 
@@ -246,7 +267,7 @@ const PROOF_REACH: f32 = 4096.0;
 /// `at` in the frame `frame`, in voxels, as `Beam::point` gives it, for a place within `PROOF_REACH`; `None` past
 /// it, whatever the chunks.
 #[allow(clippy::cast_precision_loss)] // one past the reach is refused however it rounds
-fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
+pub(crate) fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
     let frame = [frame.x, frame.y, frame.z];
     let from: [f32; 3] = std::array::from_fn(|axis| {
         let chunks = i64::from(at.chunk[axis]) - i64::from(frame[axis]);
@@ -257,7 +278,7 @@ fn proof_from(frame: ChunkPos, at: &MorkPosition) -> Option<[f32; 3]> {
 
 /// A box by its lowest and highest corners, in metres from a position: what a drawn figure lies within.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkBounds {
     pub low: [f32; 3],
     pub high: [f32; 3],
@@ -297,6 +318,67 @@ const fn block_index(x: usize, y: usize, z: usize) -> usize {
 
 fn bit(words: &[u32], at: usize) -> bool {
     words[at / 32] >> (at % 32) & 1 != 0
+}
+
+/// One held chunk of a beam's opacity box: its packed voxel payload (`chunk::voxel`) and, on a
+/// faceted world, its `ChunkGround`.
+#[derive(Clone, Copy)]
+pub struct BeamChunk<'a> {
+    pub bytes: &'a [u8],
+    pub ground: Option<&'a ChunkGround>,
+}
+
+/// Whether the neighbour at `[lx, ly, lz] + [ox, oy, oz]` of chunk `[dx, dy, dz]` holds an opaque
+/// block; a neighbour whose chunk is not held in `chunks` counts as not opaque.
+#[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // chunk edge is 16, box is a few chunks
+fn neighbour_opaque(
+    bytes: &[u8],
+    [dx, dy, dz]: [usize; 3],
+    [lx, ly, lz]: [usize; 3],
+    [ox, oy, oz]: [isize; 3],
+    chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+    table: &MorkBlockTable,
+) -> bool {
+    let edge = EDGE as isize;
+    let (nx, ny, nz) = (lx as isize + ox, ly as isize + oy, lz as isize + oz);
+    if (0..edge).contains(&nx) && (0..edge).contains(&ny) && (0..edge).contains(&nz) {
+        return table.opaque(chunk::voxel(bytes, local_index(nx as usize, ny as usize, nz as usize)).block());
+    }
+    let side = BEAM_BOX_CHUNKS_A_SIDE as isize;
+    let (cx, cy, cz) = (dx as isize + ox, dy as isize + oy, dz as isize + oz);
+    if !(0..side).contains(&cx) || !(0..side).contains(&cy) || !(0..side).contains(&cz) {
+        return false;
+    }
+    let Some(neighbour) = chunks[beam_box_chunk(cx as usize, cy as usize, cz as usize)] else {
+        return false;
+    };
+    let wrap = |c: isize| c.rem_euclid(edge) as usize;
+    table.opaque(chunk::voxel(neighbour.bytes, local_index(wrap(nx), wrap(ny), wrap(nz))).block())
+}
+
+/// Whether the voxel directly above `[lx, ly, lz]` of chunk `[dx, dy, dz]` holds an opaque block
+/// marked `Mark::Whole`, or lies in a chunk above that is not held in `chunks` (which stays opaque).
+fn whole_wall_above(
+    entry: BeamChunk<'_>,
+    ground: &ChunkGround,
+    [dx, dy, dz]: [usize; 3],
+    [lx, ly, lz]: [usize; 3],
+    chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+    table: &MorkBlockTable,
+) -> bool {
+    if ly + 1 < EDGE {
+        return ground.mark([lx, ly + 1, lz]) == Some(Mark::Whole)
+            && table.opaque(chunk::voxel(entry.bytes, local_index(lx, ly + 1, lz)).block());
+    }
+    if dy + 1 >= BEAM_BOX_CHUNKS_A_SIDE {
+        return true;
+    }
+    let Some(above) = chunks[beam_box_chunk(dx, dy + 1, dz)] else {
+        return true;
+    };
+    let above_ground = above.ground.expect("faceted beam box carries ChunkGround");
+    above_ground.mark([lx, 0, lz]) == Some(Mark::Whole)
+        && table.opaque(chunk::voxel(above.bytes, local_index(lx, 0, lz)).block())
 }
 
 /// Builds a beam's box in `words`, `BEAM_BOX_WORDS` long, from the chunks and column tops it meets,
@@ -353,6 +435,145 @@ impl<'a> OpacityBoxWriter<'a> {
                     let at = voxel_bit(x as usize, y as usize, z as usize);
                     let word = &mut self.words[at / 32];
                     *word = *word & !(1 << (at % 32)) | u32::from(opaque) << (at % 32);
+                }
+            }
+        }
+    }
+
+    /// Builds a beam's whole opacity box from its held chunks and column tops, shared by the
+    /// worker's cone job and `Replica::check_light`'s `light_beams`. With `faceted` off, lays every
+    /// chunk through [`Self::lay`] unchanged to the bit.
+    pub fn build(
+        words: &'a mut [u32],
+        centre: VoxelPos,
+        tops: [&ColumnTops; BEAM_BOX_COLUMNS],
+        chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+        faceted: bool,
+        table: &MorkBlockTable,
+    ) {
+        let mut writer = Self::begin(words, centre, tops);
+        if faceted {
+            for (n, entry) in chunks.iter().enumerate() {
+                let Some(&entry) = entry.as_ref() else { continue };
+                writer.lay_faceted(n, entry, chunks, table);
+            }
+        } else {
+            for (n, entry) in chunks.iter().enumerate() {
+                let Some(entry) = entry else { continue };
+                writer.lay(n, |index| chunk::voxel(entry.bytes, index).block(), table);
+            }
+        }
+        writer.finish();
+    }
+
+    /// Lays in the box's voxels of its chunk `n` (`beam_box_chunk`) on faceted ground. Marked
+    /// voxels (`Mark::Whole`, `Mark::Nothing`) keep `table.opaque(block)` as-is. An unmarked
+    /// natural opaque voxel filled only in part (`!wholly_ground`) clears unless:
+    /// - one of its five non-top neighbours (`-y`, `-x`, `+x`, `-z`, `+z`) is not opaque (an unheld
+    ///   neighbour chunk counts as not opaque) and the face between the two lies wholly underground
+    ///   (all four corners have `depth >= 0`); or
+    /// - the voxel directly above holds an opaque block marked `Mark::Whole` (or lies in an unheld
+    ///   chunk above), sealing the foot of a wall built on a slope.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // a box is a few chunks
+    fn lay_faceted(
+        &mut self,
+        n: usize,
+        entry: BeamChunk<'_>,
+        chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+        table: &MorkBlockTable,
+    ) {
+        let ground = entry.ground.expect("faceted beam box carries ChunkGround");
+        let solid_cells = ground.solid_cells();
+        if solid_cells == u64::MAX {
+            self.lay(n, |index| chunk::voxel(entry.bytes, index).block(), table);
+            return;
+        }
+        let first = self.origin.chunk();
+        let [dx, dy, dz] = beam_box_chunk_offset(n);
+        let chunk = [first.x + dx as i32, first.y + dy as i32, first.z + dz as i32];
+        let origin = [self.origin.x, self.origin.y, self.origin.z];
+        let low = [0, 1, 2].map(|axis| (chunk[axis] << SHIFT) - origin[axis]);
+        let mut l_start = [0_usize; 3];
+        let mut l_end = [0_usize; 3];
+        for axis in 0..3 {
+            let start = low[axis].max(0);
+            let end = (low[axis] + EDGE as i32).min(BEAM_BOX_SIDE as i32);
+            if start >= end {
+                return;
+            }
+            l_start[axis] = (start - low[axis]) as usize;
+            l_end[axis] = (end - low[axis]) as usize;
+        }
+        let c_start = l_start.map(|at| at / CELL_VOXELS);
+        let c_end = l_end.map(|at| (at - 1) / CELL_VOXELS);
+        for cy in c_start[1]..=c_end[1] {
+            let y0 = (cy * CELL_VOXELS).max(l_start[1]);
+            let y1 = ((cy + 1) * CELL_VOXELS).min(l_end[1]);
+            for cz in c_start[2]..=c_end[2] {
+                let z0 = (cz * CELL_VOXELS).max(l_start[2]);
+                let z1 = ((cz + 1) * CELL_VOXELS).min(l_end[2]);
+                for cx in c_start[0]..=c_end[0] {
+                    let x0 = (cx * CELL_VOXELS).max(l_start[0]);
+                    let x1 = ((cx + 1) * CELL_VOXELS).min(l_end[0]);
+                    let cell = cx + CHUNK_CELLS * (cz + CHUNK_CELLS * cy);
+                    let cell_solid = (solid_cells >> cell) & 1 != 0;
+                    let mut marked_mask: Option<u64> = None;
+                    let mut cell_corners: Option<CellCorners> = None;
+                    for ly in y0..y1 {
+                        let by = (low[1] + ly as i32) as usize;
+                        let sub_y = ly % CELL_VOXELS;
+                        for lz in z0..z1 {
+                            let bz = (low[2] + lz as i32) as usize;
+                            let sub_z = lz % CELL_VOXELS;
+                            for lx in x0..x1 {
+                                let bx = (low[0] + lx as i32) as usize;
+                                let mut opaque =
+                                    table.opaque(chunk::voxel(entry.bytes, local_index(lx, ly, lz)).block());
+                                if opaque && !cell_solid {
+                                    let sub_x = lx % CELL_VOXELS;
+                                    let vbit = 1_u64 << (sub_x + CELL_VOXELS * (sub_z + CELL_VOXELS * sub_y));
+                                    let marked = *marked_mask
+                                        .get_or_insert_with(|| ground.whole_mask(cell) | ground.dug_mask(cell));
+                                    if marked & vbit == 0 {
+                                        let corners = *cell_corners.get_or_insert_with(|| ground.cell_corners(cell));
+                                        let sub = [sub_x, sub_y, sub_z];
+                                        if !corners.wholly_ground(sub) {
+                                            let mut seal = whole_wall_above(
+                                                entry,
+                                                ground,
+                                                [dx, dy, dz],
+                                                [lx, ly, lz],
+                                                chunks,
+                                                table,
+                                            );
+                                            if !seal {
+                                                let buried = corners.buried_faces(sub);
+                                                for (bit, offset) in BURIED_NEIGHBOURS.into_iter().enumerate() {
+                                                    if (buried >> bit) & 1 != 0
+                                                        && !neighbour_opaque(
+                                                            entry.bytes,
+                                                            [dx, dy, dz],
+                                                            [lx, ly, lz],
+                                                            offset,
+                                                            chunks,
+                                                            table,
+                                                        )
+                                                    {
+                                                        seal = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            opaque = seal;
+                                        }
+                                    }
+                                }
+                                let at = voxel_bit(bx, by, bz);
+                                let word = &mut self.words[at / 32];
+                                *word = *word & !(1 << (at % 32)) | u32::from(opaque) << (at % 32);
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -419,39 +640,6 @@ impl OpacityBox<'_> {
         }
         let vox = (at[0] & 1) | ((at[2] & 1) << 1) | ((at[1] & 1) << 2);
         if (sub >> vox) & 1 != 0 { Cell::Opaque } else { Cell::Clear(1) }
-    }
-
-    /// Sets bit `slot` of `masks[i]` where `beam`'s walk, through this box, to every point of `standing[i]` from
-    /// some height up is clear; a picture need not walk the beam there. `standing[i]` holds a figure from its feet,
-    /// `low[1]`, in metres from `at`. The height is the lowest of `PROOF_FLOORS` over the feet that holds, and
-    /// `above[i]`, in the same metres, is raised to it: one height serves all the bits of a mask, the highest any of
-    /// its beams holds from, as a beam clear to all over a height is clear to all over a greater one. Figures past
-    /// the beam's range or outside its cone are not looked into, and are left as they are, as are those nothing is
-    /// proved of: all of them where `at` lies past `PROOF_REACH` of the beam's frame.
-    pub fn mark_clear(
-        &self,
-        slot: u32,
-        beam: &Beam,
-        at: &MorkPosition,
-        standing: &[MorkBounds],
-        masks: &mut [u32],
-        above: &mut [f32],
-    ) {
-        let Some(from) = proof_from(beam.frame, at) else { return };
-        let voxels = VOXELS_PER_METRE as f32;
-        for ((bounds, mask), above) in standing.iter().zip(masks).zip(above) {
-            let low: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.low[axis] * voxels);
-            let high: [f32; 3] = std::array::from_fn(|axis| from[axis] + bounds.high[axis] * voxels);
-            let over = |floor: f32| [low[0], low[1] + floor, low[2]];
-            // The lowest floor's box holds the others: a beam that does not look into it is asked nothing of them.
-            if !beam.looks_into(over(PROOF_FLOORS[0]), high) {
-                continue;
-            }
-            if let Some(floor) = PROOF_FLOORS.into_iter().find(|&floor| self.clear_to(beam, over(floor), high)) {
-                *mask |= 1 << slot;
-                *above = above.max(bounds.low[1] + floor / voxels);
-            }
-        }
     }
 
     /// Whether every voxel from `first` to `last`, the box's own, is open: a block with none opaque is passed

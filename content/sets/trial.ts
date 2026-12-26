@@ -7,7 +7,7 @@ import { added, change, type Changes } from '../lib/overlay.ts';
 import { viewDistance } from '../lib/view_distance.ts';
 import { ids } from '../packs.ts';
 import base from './base.content.ts';
-import { hordeServer, SPAWN_VOXELS } from './horde.ts';
+import { hordeServer, SPAWN_VOXELS, type SpawnVoxels } from './horde.ts';
 
 // The ground at the horde's spawn, in metres: the terrain's height there is -5.5 to 2.5 m within the ring (worldgen).
 const GROUND_M = -2;
@@ -20,11 +20,11 @@ interface Viewpoint {
   target_m: number[];
 }
 
-// The base set with `changes` laid over it, held on the one measured viewpoint `viewpoint`.
-function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base>) {
+// `source` (the base set by default) with `changes` laid over it, held on the one measured viewpoint `viewpoint`.
+export function trialSet(viewpoint: Viewpoint, changes: Changes<typeof base> = {}, source: typeof base = base) {
   // Not written inline: the base's viewpoints have no `measure`, which a literal's excess check would refuse.
   const measured = { ...viewpoint, hold_ms: 1500, measure };
-  return change(change(base, { 'view.json': { camera: { viewpoints: [measured] } } }), changes);
+  return change(change(source, { 'view.json': { camera: { viewpoints: [measured] } } }), changes);
 }
 
 // The actors trial: the crowd stands on its grid from the visit's centre chunk's corner, all of one kind, the
@@ -60,9 +60,10 @@ function nearViewpoint(corner: Corner): Viewpoint {
 }
 
 // A corner over a building whose roof is the crowd's plane, half a metre under it, where the near framing's own stands
-// tens of metres over a valley: the bench's player stands on the roof among the horde, so that the beam it carries,
-// level along +z from its eyes, crosses the nearest band (`harness run crowd-d256-night-near-lit`). About as much of
-// the far bands is behind terrain as from CORNER_M. A corner is a chunk's, 8 m.
+// tens of metres over a valley: `lit` steps that plane under the horde and places the bench's player on flat ground at
+// the roof's level, so that the beam it carries, level along +z from its eyes, crosses the nearest band over steps
+// (`harness run crowd-d256-night-near-lit`). About as much of the far bands is behind terrain as from CORNER_M. A
+// corner is a chunk's, 8 m.
 const LEVEL_CORNER_M: Corner = { x: -336, y: 24, z: -208 };
 // The bench's player, the second to join, a metre behind the camera so that its doll does not fill the view, and the
 // other doll 4 m beside it as in the other night runs; in voxels, two a metre.
@@ -104,15 +105,11 @@ export function workload(zombies: number, columns: number, night: boolean, near 
   });
 }
 
-// The near framing by night where the beam falls on the horde (LEVEL_CORNER_M).
+// The near framing by night where the beam falls on the horde (LEVEL_CORNER_M) on uneven ground, since beams walked
+// over it are what a night's horde is met on: over the roof's plane, out to past the farthest band, squares of 2 m
+// stand a step of 0.5 m up or not. The ground is flat about the bench's own player, so that its eyes and beam stand at
+// the roof's level.
 export function lit(zombies: number, columns: number) {
-  return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), { 'server.json': { players: LEVEL_SPAWN } });
-}
-
-// `lit` with the horde on uneven ground, since beams walked over it are what a night's horde is met on: over the
-// roof's plane, out to past the farthest band, squares of 2 m stand a step of 0.5 m up or not. The ground is flat about
-// the bench's own player, so that its eyes and beam are where `lit` has them.
-export function litRough(zombies: number, columns: number) {
   const [x, z] = [LEVEL_CORNER_M.x * 2, LEVEL_CORNER_M.z * 2];
   const stepped = {
     x,
@@ -125,21 +122,38 @@ export function litRough(zombies: number, columns: number) {
     flat_reach: 3,
   };
   // Not written inline: the base's worldgen has no `stepped`, which a literal's excess check would refuse.
-  const changes = { 'worldgen.json': { stepped: added(stepped) } };
-  return change(lit(zombies, columns), changes);
+  const changes = { 'server.json': { players: LEVEL_SPAWN }, 'worldgen.json': { stepped: added(stepped) } };
+  return change(workload(zombies, columns, true, true, LEVEL_CORNER_M), changes);
 }
 
-// The D128 workload told by the server by day (`harness run crowd-d128-told`): the zombies of a horde (horde.ts)
-// standing about the spawn, hunting the two players who join there, a seat and the bench's own player, so the 126
-// zombies and the two dolls are what the server tells and the client draws; the client's crowd is none. The camera
-// stands 52 m off, past the 35 m where the far level starts, as the crowd's does (every actor at level 2), and looks
-// down at where the horde closes on the players.
-export function told(zombies: number) {
-  const [x, z] = [SPAWN_VOXELS.x / 2, SPAWN_VOXELS.z / 2];
-  return trialSet({ name: 'horde', eye_m: [x - 30, GROUND_M + 30, z - 30], target_m: [x, GROUND_M, z] }, {
-    'server.json': hordeServer(zombies),
-    'time.json': { day: { start_hour: 12 } },
-  });
+interface ToldOptions {
+  source?: typeof base;
+  spawn?: SpawnVoxels;
+  groundM?: number;
+  centreAtEye?: boolean;
+}
+
+// A daytime horde told by the server (`harness run crowd-d128-told`, `harness run frame-unsynced trial-new-ground-d256`):
+// the zombies of a horde (horde.ts) standing about `spawn`, hunting the players who join there, so the horde and the
+// joined players are what the server tells and the client draws; the client's crowd is none. The camera stands 52 m
+// off, past the 35 m where the far level starts, as the crowd's does (every actor at level 2), and looks down at where
+// the horde closes on the players.
+export function told(
+  zombies: number,
+  { source = base, spawn = SPAWN_VOXELS, groundM = GROUND_M, centreAtEye = false }: ToldOptions = {},
+) {
+  const [x, z] = [spawn.x / 2, spawn.z / 2];
+  const eye_m = [x - 30, groundM + 30, z - 30];
+  const visit = centreAtEye ? { 'client.json': { visit: { centre: eye_m.map((m) => Math.floor(m / 8)) } } } : {};
+  return trialSet(
+    { name: 'horde', eye_m, target_m: [x, groundM, z] },
+    {
+      ...visit,
+      'server.json': hordeServer(zombies, spawn),
+      'time.json': { day: { start_hour: 12 } },
+    },
+    source,
+  );
 }
 
 // The view trial's frame of a view statement: no crowd, so the frame is the terrain's, on a viewpoint that stands

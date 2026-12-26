@@ -356,7 +356,7 @@ fn base_and_test_sets_load_with_zombie_and_hunter() {
     let spacing = SpacingContent {
         separation_m: 0.5,
         separation_weight: 4.0,
-        separation_candidates: 8,
+        separation_candidates: 24,
         door_reach_m: 1.0,
         door_again_m: 2.0,
     };
@@ -890,15 +890,47 @@ fn whether_a_kind_bashes_is_structural_and_how_hard_is_tuning() {
     }
 }
 
-/// No wall of the base game holds its zombie for good.
+/// Every block of the base set is classified by name as one `zombie_1` breaks or one that holds against it; any
+/// block added to the base set must be put in one list or the other.
 #[test]
-fn zombie_1_damages_every_block_of_the_base_set() {
+fn zombie_1_breaks_soft_and_wooden_blocks_and_tougher_walls_hold() {
     let set = base_shared();
     let bash = set.actors().kinds["mork.bestiary:zombie_1"].bash.expect("zombie_1 bashes");
+    let breaks = [
+        "mork.building-blocks:wood",
+        "mork.natural-world:dirt",
+        "mork.natural-world:grass",
+        "mork.structures:glass",
+        "mork.structures:ladder_nx",
+        "mork.structures:ladder_nz",
+        "mork.structures:ladder_px",
+        "mork.structures:ladder_pz",
+        "mork.structures:lamp",
+    ];
+    let holds = ["mork.building-blocks:brick", "mork.manufactured-blocks:concrete", "mork.natural-world:stone"];
+    let mut seen = std::collections::BTreeSet::new();
     for (name, block) in set.blocks().in_id_order() {
         let toughness = block.block.toughness.unwrap_or_else(|| panic!("{name} has no toughness"));
-        assert!(bash.strength > toughness.threshold, "{name}: threshold {}", toughness.threshold);
+        assert!(seen.insert(name), "duplicate block {name}");
+        match (breaks.contains(&name), holds.contains(&name)) {
+            (true, false) => assert!(
+                bash.strength > toughness.threshold,
+                "{name} should break: strength {} <= threshold {}",
+                bash.strength,
+                toughness.threshold
+            ),
+            (false, true) => assert!(
+                bash.strength <= toughness.threshold,
+                "{name} should hold: strength {} > threshold {}",
+                bash.strength,
+                toughness.threshold
+            ),
+            (true, true) => panic!("{name} is in both breaks and holds"),
+            (false, false) => panic!("{name} is in neither breaks nor holds"),
+        }
     }
+    let expected: std::collections::BTreeSet<&str> = breaks.into_iter().chain(holds).collect();
+    assert_eq!(seen, expected, "every listed block is in the base set");
 }
 
 #[test]
@@ -919,4 +951,124 @@ fn a_content_without_one_hunting_kind_names_the_kinds_that_hunt() {
     let mut named = vec!["mork.bestiary:zombie_1", other.as_str()];
     named.sort_unstable();
     assert_eq!(two.hunting_kind(), Err(named));
+}
+
+#[test]
+fn herd_requires_wander_and_each_of_its_values_is_stated_and_bounded() {
+    let kind = |herd: serde_json::Value, wandering: bool| {
+        let mut mob = serde_json::json!({
+            "model": "p/m",
+            "habitus": habitus(3.0),
+            "herd": herd,
+        });
+        if wandering {
+            mob["wander"] =
+                serde_json::json!({ "pace_m_per_s": 0.9, "pause_min_s": 2.5, "pause_max_s": 5.5, "radius_m": 6.0 });
+        }
+        parse_alone::<ActorsContent>(
+            &serde_json::json!({
+                "player": "t:player",
+                "seen_from_level": 4,
+                "seen_range_at_threshold": 0.4,
+                "kinds": { "t:player": { "model": "p/m", "habitus": habitus(5.0) }, "t:mob": mob },
+            })
+            .to_string(),
+        )
+    };
+    let fine =
+        serde_json::json!({ "pace_m_per_s": 0.5, "rest_min_s": 300.0, "rest_max_s": 900.0, "roam_radius_m": 600.0 });
+    assert!(kind(fine.clone(), true).is_ok_and(|actors| actors.herds() && actors.herd_table().any()));
+    assert!(kind(fine.clone(), false).is_err_and(|why| why.contains("t:mob") && why.contains("herd requires wander")));
+
+    for name in ["pace_m_per_s", "rest_min_s", "rest_max_s", "roam_radius_m"] {
+        let mut missing = fine.clone();
+        missing.as_object_mut().expect("an object").remove(name);
+        assert!(kind(missing, true).is_err_and(|why| why.contains(name)), "{name} stated");
+        let mut non_number = fine.clone();
+        non_number[name] = serde_json::json!("not_a_number");
+        assert!(kind(non_number, true).is_err(), "{name} must be a number");
+    }
+    let changed = |name: &str, value: serde_json::Value| {
+        let mut changed = fine.clone();
+        changed[name] = value;
+        kind(changed, true)
+    };
+    for (name, value) in [
+        ("pace_m_per_s", serde_json::json!(0.0)),
+        ("pace_m_per_s", serde_json::json!(-0.5)),
+        ("pace_m_per_s", serde_json::json!(MIN_HERD_PACE_M_PER_S / 2.0)),
+        ("pace_m_per_s", serde_json::json!(3.01)),
+        ("rest_min_s", serde_json::json!(0.0)),
+        ("rest_min_s", serde_json::json!(-1.0)),
+        ("rest_min_s", serde_json::json!(MAX_HERD_REST_S + 1.0)),
+        ("rest_max_s", serde_json::json!(299.0)),
+        ("rest_max_s", serde_json::json!(MAX_HERD_REST_S + 1.0)),
+        ("roam_radius_m", serde_json::json!(0.0)),
+        ("roam_radius_m", serde_json::json!(-10.0)),
+        ("roam_radius_m", serde_json::json!(MAX_HERD_ROAM_RADIUS_M + 1.0)),
+    ] {
+        let named = format!("t:mob: herd.{name} ");
+        assert!(changed(name, value.clone()).is_err_and(|why| why.contains(&named)), "{name} {value}");
+    }
+    // Non-finite floats are refused directly on the struct.
+    let valid_herd = HerdContent { pace_m_per_s: 0.5, rest_min_s: 300.0, rest_max_s: 900.0, roam_radius_m: 600.0 };
+    for bad in [
+        HerdContent { pace_m_per_s: f32::NAN, ..valid_herd },
+        HerdContent { pace_m_per_s: f32::INFINITY, ..valid_herd },
+        HerdContent { rest_min_s: f32::NAN, ..valid_herd },
+        HerdContent { rest_max_s: f32::INFINITY, ..valid_herd },
+        HerdContent { roam_radius_m: f32::NAN, ..valid_herd },
+    ] {
+        assert!(bad.validate().is_err(), "{bad:?}");
+    }
+    // Exact bounds succeed.
+    assert!(changed("pace_m_per_s", serde_json::json!(MIN_HERD_PACE_M_PER_S)).is_ok());
+    assert!(changed("pace_m_per_s", serde_json::json!(3.0)).is_ok());
+    assert!(changed("rest_max_s", serde_json::json!(300.0)).is_ok());
+    assert!(changed("rest_max_s", serde_json::json!(MAX_HERD_REST_S)).is_ok());
+    assert!(changed("roam_radius_m", serde_json::json!(MAX_HERD_ROAM_RADIUS_M)).is_ok());
+    assert!(changed("extra", serde_json::json!(1.0)).is_err(), "unknown fields refused");
+
+    // Rest below one server tick is refused against tick_hz.
+    let mut brief = fine;
+    (brief["rest_min_s"], brief["rest_max_s"]) = (serde_json::json!(0.01), serde_json::json!(1.0));
+    let short = kind(brief, true).expect("positive rest_min_s parses alone");
+    assert!(short.validate_against_tick(30).is_err_and(|why| why.contains("herd.rest_min_s")));
+    assert_eq!(short.validate_against_tick(100), Ok(()));
+
+    // Base zombie_1 carries the designed herd defaults.
+    let base = base_shared();
+    assert_eq!(base.actors().kinds["mork.bestiary:zombie_1"].herd, Some(valid_herd));
+}
+
+#[test]
+fn whether_a_kind_herds_is_structural_and_its_values_are_tuning() {
+    use crate::content::{Identified, Structural};
+    use crate::identity::IdentityHasher;
+
+    let identity = |actors: &ActorsContent| {
+        let (mut structural, mut tuning) = (IdentityHasher::new(), IdentityHasher::new());
+        actors.feed_structural(&mut structural);
+        actors.feed_tunable(&mut tuning);
+        (structural.finish(), tuning.finish())
+    };
+    let base = base_shared().actors().clone();
+    let with = |herd: Option<HerdContent>| {
+        let mut actors = base.clone();
+        actors.kinds.get_mut("mork.bestiary:zombie_1").expect("the base zombie").herd = herd;
+        identity(&actors)
+    };
+    let base_herd = HerdContent { pace_m_per_s: 0.5, rest_min_s: 300.0, rest_max_s: 900.0, roam_radius_m: 600.0 };
+    let herded = with(Some(base_herd));
+    assert_ne!(with(None).0, herded.0);
+    for retuned in [
+        HerdContent { pace_m_per_s: 0.6, ..base_herd },
+        HerdContent { rest_min_s: 240.0, ..base_herd },
+        HerdContent { rest_max_s: 1200.0, ..base_herd },
+        HerdContent { roam_radius_m: 800.0, ..base_herd },
+    ] {
+        let retuned = with(Some(retuned));
+        assert_eq!(retuned.0, herded.0);
+        assert_ne!(retuned.1, herded.1);
+    }
 }

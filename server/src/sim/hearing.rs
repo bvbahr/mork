@@ -364,7 +364,7 @@ fn a_hunter_keeps_its_target_when_another_player_it_never_saw_makes_the_nearer_n
     let ahead = position_of(&arena, target_player);
     {
         let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
-        state.yaw = steer_towards(&state.position, &ahead, 0.0, false, state.yaw).yaw;
+        state.yaw = steer_towards(&state.position, &ahead, 0.0, state.yaw).yaw;
     }
     arena.step_to_look(target_player);
     let held = hunted(&arena, mob).expect("seen");
@@ -418,7 +418,7 @@ fn a_hunter_that_hears_nothing_forgets_its_target_as_before_and_a_deaf_one_hears
         let ahead = position_of(&arena, player);
         {
             let state = &mut arena.sim.actors.get_mut(mob).expect("mob").state;
-            state.yaw = steer_towards(&state.position, &ahead, 0.0, false, state.yaw).yaw;
+            state.yaw = steer_towards(&state.position, &ahead, 0.0, state.yaw).yaw;
         }
         arena.step_to_look(player);
         assert!(hunted(&arena, mob).is_some());
@@ -665,7 +665,7 @@ fn course(kind: &str, moves_on: bool) -> Course {
         assert_eq!((held.handle, held.last_seen, held.ticks_unseen), (player, seen_at, 0), "until the look");
     });
     for n in 0..give_up + 150 {
-        let steer = steer_towards(&position_of(arena, player), &goal, 0.1, false, 0);
+        let steer = steer_towards(&position_of(arena, player), &goal, 0.1, 0);
         if moves_on && n > 0 && steer.forward != 0 {
             drive(arena, 0, steer.yaw, PACE, None);
         } else {
@@ -908,7 +908,7 @@ fn walk_in_and_out(arena: &mut Arena, ground: &Ground, player: ActorHandle, wake
     for goal in &WAKING_WALK[1..] {
         let goal = ground.spot(arena, *goal);
         while unheard < UNHEARD_STEPS {
-            let steer = steer_towards(&position_of(arena, player), &goal, 0.1, false, 0);
+            let steer = steer_towards(&position_of(arena, player), &goal, 0.1, 0);
             if steer.forward == 0 {
                 break;
             }

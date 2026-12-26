@@ -19,7 +19,7 @@ use crate::actors::arena::{Arena, Full};
 use crate::actors::position::{MAX_MOVE_METRES, MorkPosition};
 use crate::session::{BLOCK_ALIGNMENT, LIGHT_SLOTS, NO_SLOT, OPEN_TOPS};
 use crate::world::chunk;
-use crate::world::cone::{BEAM_BOX_WORDS, OpacityBox, OpacityBoxWriter};
+use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_WORDS, BeamChunk, OpacityBox, OpacityBoxWriter};
 use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 use crate::world::light::{
     ActorBox, CARRIED_GRID_SIDE, CARRIED_GRID_VOXELS, ColumnTops, LightVolume, MAX_LIGHT, SkyLevels, Store,
@@ -339,11 +339,11 @@ impl Replica {
         if self.ending || !self.settled() || frame.settle_epoch != self.settle_epoch {
             return Ok(MorkLightCheck::default());
         }
+        let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
         let carried = self.flood_carried(check);
-        if !carried || !self.light_beams(check, &frame.eye, samples)? {
+        if !carried || !self.light_beams(check, &frame.eye, samples, &mut out)? {
             return Ok(MorkLightCheck { unheld_carrier: 1, ..MorkLightCheck::default() });
         }
-        let mut out = MorkLightCheck { settled: 1, ..MorkLightCheck::default() };
         let order = &mut check.order[..samples.len()];
         for (index, (at, sample)) in order.iter_mut().zip(samples).enumerate() {
             *at = Order { chunk: front_chunk(&frame.eye, sample), index: index as u32 };
@@ -404,37 +404,47 @@ impl Replica {
         true
     }
 
-    /// Finds the level the beams give each of `samples`, seen from `eye`, afresh: each published
-    /// beam walked from its pose through a box built again from the chunks and tops held, never the
-    /// box the picture read. False when a beam's box is not all held; `BadSamples` when a sample's side
-    /// point, nudged off its plane, lies where the eye's position cannot move to (a sample at the edge of
-    /// what `within_view` allows).
+    /// Finds the level the beams give each terrain sample of `samples`, seen from `eye`, afresh:
+    /// each published beam walked from its pose through a box built again from the chunks and tops
+    /// held, never the box the picture read. Actor samples have no bone id in `MorkLightSample`, so
+    /// their pixels are held to sky, blocks and carried torches alone while the published limb shade
+    /// records themselves are held to a fresh walk through the same rebuilt box. False when a beam's
+    /// box is not all held; `BadSamples` when a sample's side point, nudged off its plane, lies
+    /// where the eye's position cannot move to.
     fn light_beams(
         &self,
         check: &mut LightCheck,
         eye: &MorkPosition,
         samples: &[MorkLightSample],
+        out: &mut MorkLightCheck,
     ) -> Result<bool, BadSamples> {
         let table = self.api.table();
         let levels = &mut check.beamed[..samples.len()];
         levels.fill([0; 2]);
         for view in self.beams() {
-            let Some(job) = self.cone_job_for(view.slot as usize, view.held.centre, None) else { return Ok(false) };
-            let tops = job.columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
-            let mut writer = OpacityBoxWriter::begin(check.box_words, job.centre, tops);
-            for (n, source) in job.sources.into_iter().enumerate().filter(|(_, source)| *source != NO_SLOT) {
-                let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
-                writer.lay(n, |index| chunk::voxel(bytes, index).block(), table);
+            let Some((sources, columns)) = self.cone_sources_for(view.held.centre) else { return Ok(false) };
+            let tops = columns.map(|column| if column == NO_SLOT { &OPEN_TOPS } else { self.settled_tops(column) });
+            let faceted = self.is_faceted();
+            let mut chunks = [None; BEAM_BOX_CHUNKS];
+            for (entry, source) in chunks.iter_mut().zip(sources) {
+                if source != NO_SLOT {
+                    let Some(bytes) = self.api.held_chunk(source) else { return Ok(false) };
+                    *entry = Some(BeamChunk { bytes, ground: faceted.then(|| self.api.ground(source)) });
+                }
             }
-            writer.finish();
-            let held = OpacityBox { words: check.box_words, centre: job.centre };
+            OpacityBoxWriter::build(check.box_words, view.held.centre, tops, &chunks, faceted, table);
+            let held = OpacityBox { words: check.box_words, centre: view.held.centre };
             let beam = view.pose.beam;
             for (levels, sample) in levels.iter_mut().zip(samples) {
+                if sample.is_actor() {
+                    continue;
+                }
                 for (level, side) in levels.iter_mut().zip([Side::Front, Side::Behind]) {
                     let at = eye.moved(nudged_into(eye, sample, side)).ok_or(BadSamples)?;
                     *level = (*level).max(held.light_at(&beam, beam.point(&at)));
                 }
             }
+            self.check_shade_records_for_beam(view.slot as usize, &beam, &held, out);
         }
         Ok(true)
     }

@@ -36,13 +36,12 @@ fn declared_fields(why: &str) -> Option<Vec<&str>> {
     Some(expected.split('`').skip(1).step_by(2).collect())
 }
 
-/// Lists each object of the base set's file `T`, one at a time, and holds `parse` to refusing it: one that is read
-/// as a struct by its path, its values in the declared order, which is the list serde would take for it.
-fn refuses_its_structs_listed<T: Content>(parse: impl Fn(&str) -> Result<T, String>) -> &'static str {
-    let text = std::fs::read_to_string(base().join(T::FILE)).expect("the base set's file");
-    let file: Value = serde_json::from_str(&text).expect("the file is JSON");
+/// Lists each object of `file`, one at a time, and holds `parse` to refusing it: one that is read as a struct by
+/// its path, its values in the declared order, which is the list serde would take for it. Returns how many structs
+/// were checked.
+fn refuses_structs_listed<T>(file: &Value, root: &str, parse: impl Fn(&str) -> Result<T, String>) -> usize {
     let mut found = Vec::new();
-    objects(&file, T::FILE.trim_end_matches(".json"), "", &mut found);
+    objects(file, root, "", &mut found);
     let mut structs = 0;
     for (path, pointer) in found {
         let replaced = |by: &dyn Fn(&Map<String, Value>) -> Value| {
@@ -70,6 +69,14 @@ fn refuses_its_structs_listed<T: Content>(parse: impl Fn(&str) -> Result<T, Stri
         let refusal = format!("{path}: expected named fields, found a list at line ");
         assert!(why.as_ref().is_some_and(|why| why.starts_with(&refusal)), "{path} listed: {why:?}");
     }
+    structs
+}
+
+/// Lists each object of the base set's file `T`, one at a time, and holds `parse` to refusing it.
+fn refuses_its_structs_listed<T: Content>(parse: impl Fn(&str) -> Result<T, String>) -> &'static str {
+    let text = std::fs::read_to_string(base().join(T::FILE)).expect("the base set's file");
+    let file: Value = serde_json::from_str(&text).expect("the file is JSON");
+    let structs = refuses_structs_listed(&file, T::FILE.trim_end_matches(".json"), parse);
     assert!(structs > 0, "{} has no struct", T::FILE);
     T::FILE
 }
@@ -101,6 +108,51 @@ fn every_struct_of_the_base_set_is_refused_as_a_list() {
         .filter(|name| std::path::Path::new(name).extension() == Some("json".as_ref()))
         .collect();
     assert_eq!(held, files, "every content file of the base set");
+}
+
+#[test]
+fn every_struct_of_the_map_is_refused_as_a_list() {
+    let text = std::fs::read_to_string(base().join(WorldgenContent::FILE)).expect("the base set's worldgen");
+    let mut file: Value = serde_json::from_str(&text).expect("the file is JSON");
+    file["map"] = Value::Null;
+    let without_map = refuses_structs_listed(&file, "worldgen", parse_alone::<WorldgenContent>);
+    file["map"] = crate::content::worldgen::tests::map();
+    let loaded = parse_alone::<WorldgenContent>(&file.to_string()).expect("the worldgen with a full map loads");
+    // Exhaustively destructure every map content struct so adding any new field or optional struct to the
+    // map schema fails to compile until the fixture populates it and the list-refusal pass covers it.
+    let MapContent { countries, blend: _, start, places, crossroads, spacing, centre, roads, way, lone, lone_density } =
+        loaded.map.as_ref().expect("worldgen.map is populated");
+    assert!(!countries.is_empty(), "countries populated");
+    for CountryContent { home: _, base: _, octaves: _, push: _, settled: _, sizes } in countries.values() {
+        assert!(!sizes.is_empty(), "country.sizes populated");
+    }
+    let StartContent { country: _, calm: _, fade: _ } = start.as_ref().expect("start populated");
+    let places = places.as_ref().expect("places populated");
+    assert!(!places.is_empty(), "places populated");
+    for PlaceContent { level_radius: _, rank: _, asks } in places.values() {
+        assert!(asks.is_some(), "place.asks populated");
+    }
+    let CrossroadsContent { level_radius: _, asks } = crossroads.as_ref().expect("crossroads populated");
+    assert!(asks.is_some(), "crossroads.asks populated");
+    let PlaceSpacingContent { least: _, more: _, stretch: _ } = spacing.as_ref().expect("spacing populated");
+    let CentreContent { place: _, joined_by } = centre.as_ref().expect("centre populated");
+    assert!(joined_by.is_some(), "centre.joined_by populated");
+    assert!(!roads.is_empty(), "roads populated");
+    assert!(
+        roads
+            .values()
+            .any(|RoadContent { half_width: _, rise: _, cut: _, tunnel: _, surface: _, otherwise }| otherwise.is_some()),
+        "road.else populated"
+    );
+    let WayContent { steep: _, across: _, turn: _, lean: _, wild: _, climb: _ } = way.as_ref().expect("way populated");
+    let lone = lone.as_ref().expect("lone populated");
+    assert!(!lone.is_empty(), "lone populated");
+    for LoneContent { sides: _, odds } in lone.values() {
+        assert!(!odds.is_empty(), "lone.odds populated");
+    }
+    assert!(lone_density.is_some(), "lone_density populated");
+    let with_map = refuses_structs_listed(&file, "worldgen", parse_alone::<WorldgenContent>);
+    assert_eq!(with_map - without_map, 13, "all ten map content structs, thirteen instances");
 }
 
 /// The shapes a content type may take, those no file has among them.

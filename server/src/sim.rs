@@ -16,11 +16,12 @@ use std::time::Duration;
 use std::time::Instant;
 
 use mork_core::actors::position::MorkPosition;
-use mork_core::build::{Build, judge};
+use mork_core::build::{Build, Denied, EditPlan, MAX_EDIT_VOXELS, judge, plan_faceted};
 use mork_core::content::{
-    HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS, MORK_MAX_ACTOR_KINDS,
-    MorkHabitus, MorkHabitusTable, ServerConfig,
+    HerdSeed, HerdTable, HuntTable, KindSight, LightContent, LightShape, MAX_PLAYERS, MAX_PREDICTED_BUILDS,
+    MORK_MAX_ACTOR_KINDS, MorkHabitus, MorkHabitusTable, ServerConfig,
 };
+use mork_core::movement::facets;
 use mork_core::movement::{
     ActorState, MorkModeAdmission, MorkMovementMode, MoveInput, held_to_speeds, jump_clears_step, overlaps_solid, step,
     step_seconds, stepping_mode, walking,
@@ -49,7 +50,8 @@ use mork_core::world::{ChunkPos, ColumnPos, VoxelPos};
 
 use crate::ServerOptions;
 use crate::actors::{
-    Actor, ActorHandle, ActorTable, Done, Interest, NoSlot, Reach, Stance, rejoin_state, spawn_mob_state, spawn_state,
+    Actor, ActorHandle, ActorTable, Done, Interest, NoSlot, Reach, Stance, rejoin_state, rejoin_state_faceted,
+    spawn_mob_state, spawn_mob_state_faceted, spawn_state, spawn_state_faceted,
 };
 use crate::block::Shared;
 use crate::characters::{CharacterId, Characters, Placed};
@@ -62,15 +64,15 @@ use crate::generation::Job;
 use crate::hearing::{Noise, Noises, loudest};
 use crate::lane::{AnswerKind, AnswerSlot, Datagram, Lane, Phase, Want};
 use crate::mobs::{
-    Allowance, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target, Tier,
-    Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
+    Allowance, FoldBlock, LightCache, Look, Looks, Mob, Mobs, NotStepped, PerceptionScratch, Sample, SightMark, Target,
+    Tier, Verdicts, WanderParams, WanderState, WanderStream, Way, looked_at, steer_towards,
 };
 use crate::nav::{Heading, Plan, Routes, SizingError};
 use crate::pilot::{Exhausted, Pilot, Received};
 use crate::residency::Residency;
-use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door};
+use crate::spacing::{Bound, DoorStep, SpacingTable, to_a_door, to_a_door_faceted};
 use crate::stages::{self, Cracks, Laps, Stage, TickStages, ToldTick};
-use crate::stats::{ActorsTold, EditCause, HuntWord, MobState, MobStates};
+use crate::stats::{ActorsTold, EditCause, HerdStats, HerdStayedLive, HuntWord, MobState, MobStates};
 use crate::told::{Outbox, Sender};
 
 /// How often a sleeping sim looks up to see whether it has been asked to stop.
@@ -514,6 +516,8 @@ pub(crate) struct Sim {
     edits: TickEdits,
     /// The damage blocks have taken and what hits are dealt by, where a kind bashes.
     bashing: Option<Bashing>,
+    /// Fixed table of herds, where a kind takes part in herds.
+    herds: Option<herds::Herds>,
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
     column_digests: [ColumnDigest; MAX_DIGESTS],
@@ -539,6 +543,10 @@ pub(crate) struct Sim {
     characters: Characters,
     /// The chunks around the players, which their steps collide with.
     residency: Residency,
+    /// Reusable scratch for faceted body sweeps and queries (inline, zero heap allocation).
+    facet_cells: facets::Cells,
+    /// Faceted step reach by actor kind, built once at load (inline, zero heap allocation).
+    facet_reaches: [Option<facets::Reach>; MORK_MAX_ACTOR_KINDS],
     /// What a mob's step can read, by the kind's number.
     step_boxes: [Option<StepBox>; MORK_MAX_ACTOR_KINDS],
     /// The routes of the mobs whose kinds navigate; `None` where no kind does.
@@ -556,13 +564,13 @@ pub(crate) struct Sim {
     reduced: Reduced,
 }
 
-/// How many inputs a player's queue holds: what a client can owe at once, when a link that held its inputs lets
-/// them all through. Overdue, an input that carries a build keeps its place (`Pilot::receive`), and there is room
-/// for the `MAX_PREDICTED_BUILDS` a client can predict at once. The walks between two of them fold into the later
-/// one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick from
-/// now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes, so
-/// it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full is
-/// refused.
+/// How many inputs a player's queue holds: every build a client can predict at once (`MAX_PREDICTED_BUILDS`),
+/// plus the walks between them and the lead window ahead, when a link that held its inputs lets them all through.
+/// Overdue, an input that carries a build keeps its place (`Pilot::receive`), the walks between two fold into the
+/// later one, and those after the last into one place. An input stamped ahead waits in its own, one for each tick
+/// from now to the end of the lead window. The queue then applies a build a tick while about an input a tick comes,
+/// so it grows no further. A ladder action keeps its place too and shares the room. One that finds the queue full
+/// is refused.
 pub(crate) fn input_room(lead_ticks: u32) -> usize {
     MAX_PREDICTED_BUILDS as usize + lead_ticks as usize + 2
 }
@@ -586,20 +594,31 @@ impl Sim {
         sight_reach_voxels: usize,
     ) -> Self {
         let ServerOptions { content, blocks, habitus_table: habitus, worldgen, spawn_kit, .. } = options;
-        let edits = tick_edits(content, &options.hunt_table);
+        let faceted = worldgen.is_faceted();
+        let edits = tick_edits(content, &options.hunt_table, faceted);
         let (worldgen, spawn_kit) = (*worldgen, *spawn_kit);
         let most = Follows::of(content);
         let input_room = input_room(content.players.input_lead_ticks);
         let world = &content.world;
         let edited = world.max_edited_chunks as usize;
         let longest_run = blocks.blocks.iter().map(|block| block.ramp_length).max().unwrap_or(0);
+        let facet_reaches = std::array::from_fn(|kind| {
+            let kind = u8::try_from(kind).expect("a kind's number is a byte");
+            habitus.of(kind).map(|habitus| facets::Reach::of(habitus, content.tick_hz, facets::Limit::walk()))
+        });
         let step_boxes = std::array::from_fn(|kind| {
             let kind = u8::try_from(kind).expect("a kind's number is a byte");
-            habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
+            if faceted {
+                facet_reaches[usize::from(kind)].map(|reach| StepBox::of_faceted(&reach, content.tick_hz))
+            } else {
+                habitus.of(kind).map(|habitus| StepBox::of(habitus, content.tick_hz, longest_run))
+            }
         });
+        let step_seconds = step_seconds(content.tick_hz);
         Self {
             reduced: Reduced::new(&store, edits),
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
+            herds: herds::Herds::of(content, &options.herd_table),
             store,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
@@ -629,22 +648,37 @@ impl Sim {
                 content.tick_hz,
                 spawn_kit,
             ),
-            residency: Residency::new(
-                resident_places(content),
-                resident_column_places(content),
-                content.capacity.players as usize,
-                content.capacity.loads_in_flight as usize,
-                content.world.sim_reach_chunks(),
-                content.world.chunk_loads_per_tick as usize,
-                u64::from(content.world.load_ticks),
-                blocks,
-            ),
+            residency: if worldgen.is_faceted() {
+                Residency::new_faceted(
+                    resident_places(content),
+                    resident_column_places(content),
+                    content.capacity.players as usize,
+                    content.capacity.loads_in_flight as usize,
+                    content.world.sim_reach_chunks(),
+                    content.world.chunk_loads_per_tick as usize,
+                    u64::from(content.world.load_ticks),
+                    blocks,
+                )
+            } else {
+                Residency::new(
+                    resident_places(content),
+                    resident_column_places(content),
+                    content.capacity.players as usize,
+                    content.capacity.loads_in_flight as usize,
+                    content.world.sim_reach_chunks(),
+                    content.world.chunk_loads_per_tick as usize,
+                    u64::from(content.world.load_ticks),
+                    blocks,
+                )
+            },
+            facet_cells: facets::Cells::new(facets::Limit::walk()),
+            facet_reaches,
             step_boxes,
             navigation: navigation.as_ref().map(|plan| Routes::new(plan, content.capacity.actors as usize)),
-            spacing: SpacingTable::of(&options.hunt_table, content.capacity.actors as usize),
+            spacing: SpacingTable::of(&options.hunt_table, habitus, step_seconds, content.capacity.actors as usize),
             interest: Interest::new(content.capacity.actors as usize),
             outbox: Outbox::new(&most.told),
-            step_seconds: step_seconds(content.tick_hz),
+            step_seconds,
             laps: Laps::default(),
         }
     }
@@ -655,6 +689,7 @@ impl Sim {
         content: &ServerConfig,
         kit_slots: usize,
         hunt: &HuntTable,
+        herd: &HerdTable,
         navigation: Option<&Plan>,
     ) -> usize {
         content.capacity.players as usize
@@ -662,8 +697,9 @@ impl Sim {
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
-            + TickEdits::bytes(tick_edits(content, hunt))
+            + TickEdits::bytes(tick_edits(content, hunt, false))
             + Bashing::bytes(content, hunt)
+            + herds::Herds::bytes(content, herd)
             + ActorTable::bytes(content.capacity.actors as usize)
             + Interest::bytes(content.capacity.actors as usize)
             + Outbox::bytes(&content.told_budget())
@@ -671,7 +707,7 @@ impl Sim {
             + LightCache::bytes(content.capacity.actors as usize)
             + Verdicts::bytes(content.capacity.actors as usize)
             + Looks::bytes(content.capacity.players as usize)
-            + Reduced::bytes(tick_edits(content, hunt))
+            + Reduced::bytes(tick_edits(content, hunt, false))
             + PerceptionScratch::heap_bytes(content.capacity.actors as usize)
             + Noises::bytes(content.capacity.players as usize)
             + Characters::bytes(content.capacity.characters as usize, kit_slots)
@@ -691,11 +727,20 @@ impl Sim {
             self.sky.restore_column(chunk.pos.column(), &self.store, &mut self.generator, &mut scratch);
         }
         self.characters.restore(&image.characters);
+        let faceted = self.store.worldgen().is_faceted();
+        if let Some(herds) = self.herds.as_mut() {
+            herds.restore(&image.herds);
+        }
         for mob in &image.mobs {
             let restored = |habitus: &MorkHabitus, _: &ChunkStore| {
-                Ok(ActorState { velocity: held_to_speeds(habitus, mob.state.velocity), ..mob.state })
+                let velocity = if faceted {
+                    facets::held_to_speeds(habitus, mob.state.velocity)
+                } else {
+                    held_to_speeds(habitus, mob.state.velocity)
+                };
+                Ok(ActorState { velocity, ..mob.state })
             };
-            self.register_mob(shared, mob.kind, restored).map_err(|why| {
+            self.register_mob(shared, mob.kind, mob.herd, restored).map_err(|why| {
                 std::io::Error::new(
                     std::io::ErrorKind::InvalidData,
                     format!("Cannot restore mob kind {}: {why:?}. Check content and actor capacity.", mob.kind),
@@ -703,6 +748,67 @@ impl Sim {
             })?;
         }
         Ok(())
+    }
+
+    /// Populates a new world's herd table from `seeds`, after content's own mobs are spawned.
+    pub(crate) fn seed_herds(&mut self, shared: &Shared, seeds: &[HerdSeed]) {
+        if let Some(herds) = self.herds.as_mut() {
+            let options = &shared.options;
+            herds.seed_new_world(
+                options.secret_seed,
+                options.content.tick_hz,
+                &options.content.players,
+                &options.herd_table,
+                seeds,
+            );
+        }
+    }
+
+    /// Snapshot of current herd gauges and cumulative unfolding/folding counters.
+    pub(crate) fn herd_stats(&self) -> HerdStats {
+        let Some(herds) = self.herds.as_ref() else {
+            return HerdStats::default();
+        };
+        let mut live = 0_u32;
+        let mut far_from_herd = 0_u32;
+        let mut stayed_live = HerdStayedLive::default();
+        if self.mobs.count() > 0 {
+            let join_radius_m = herds.limits.join_radius_m;
+            let mut cached: Option<(herds::HerdId, MorkPosition)> = None;
+            for (id, mob) in self.mobs.iter() {
+                if let Some(block) = mob.fold_block {
+                    match block {
+                        FoldBlock::NoLine => stayed_live.no_line += 1,
+                        FoldBlock::NoRoom => stayed_live.no_room += 1,
+                    }
+                }
+                if let Some(herd_id) = mob.herd {
+                    live += 1;
+                    let place = match cached {
+                        Some((cached_id, place)) if cached_id == herd_id => place,
+                        _ => {
+                            let place = herds
+                                .get(herd_id)
+                                .expect("live mob references an existing herd line")
+                                .place
+                                .to_position();
+                            cached = Some((herd_id, place));
+                            place
+                        }
+                    };
+                    let (_, actor) = self.actors.occupant(id).expect("mob slot holds an actor");
+                    if !herds::within_join_radius(&actor.state.position, &place, join_radius_m) {
+                        far_from_herd += 1;
+                    }
+                }
+            }
+        }
+        herds.stats(live, far_from_herd, stayed_live)
+    }
+
+    /// Publishes current herd gauges and unfolding/folding counters to the server's stats.
+    pub(crate) fn publish_herds(&self, shared: &Shared) {
+        shared.stats.publish_herds(self.herd_stats());
     }
 
     /// Refreshes the image of the world as the cut `cut`, taken at `tick`; what it did to the chunk image.
@@ -719,8 +825,19 @@ impl Sim {
         file.image.mobs.clear();
         for (handle, actor) in self.actors.iter() {
             if self.mobs.is_mob(handle.id) {
-                file.image.mobs.push(crate::storage::SavedMob { kind: actor.kind, state: actor.state });
+                file.image.mobs.push(crate::storage::SavedMob {
+                    kind: actor.kind,
+                    state: actor.state,
+                    herd: self.mobs.herd_of(handle.id),
+                });
             }
+        }
+        if let Some(herds) = self.herds.as_ref() {
+            herds.capture(&mut file.image.herds);
+        } else {
+            file.image.herds.rows.clear();
+            file.image.herds.next_id = std::num::NonZeroU32::MIN;
+            file.image.herds.last_served = None;
         }
         captured
     }
@@ -818,6 +935,10 @@ impl Sim {
             self.step_player(order(turn), shared, tick);
         }
         self.laps.lap(Stage::Stepping);
+        if self.herds.is_some() {
+            self.step_herds(shared);
+            self.laps.lap(Stage::Herds);
+        }
         self.tier_mobs(shared);
         self.laps.lap(Stage::Stepping);
         self.step_navigation(shared, tick);
@@ -895,8 +1016,9 @@ impl Sim {
         shared.stats.publish_pursuit(nav, spacing, self.states);
     }
 
-    /// Perceives, thinks and steps every mob in ascending actor-id order, after players have
-    /// stepped. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
+    /// Steps the mobs after players, tiering and navigation: takes looks, gathers the pack, walks
+    /// the reduced tier, steps the full tier in ascending actor-id order, and applies due bash
+    /// breaks. Publishes `hunt_ticks` and `perception_lights` together in one atomic word when at
     /// least one mob in the table has sight.
     fn step_mobs(&mut self, shared: &Shared, tick: u64) {
         self.take_looks(shared, tick);
@@ -943,8 +1065,9 @@ impl Sim {
         self.laps.lap(Stage::Reduced);
     }
 
-    /// Says whose each mob's tick is, and then has the reduced tier's round, so that one it passes is stepped on
-    /// this tick, and so that routing and the pack leave out the ones it keeps.
+    /// Says whose each mob's tick is, and then runs the reduced tier's round of falls and checks
+    /// from the first actor that was not served, so that one it promotes participates in routing,
+    /// the pack and stepping on this tick, and those it keeps are left out.
     fn tier_mobs(&mut self, shared: &Shared) {
         self.touch_reduced(shared);
         self.laps.lap(Stage::Reduced);
@@ -1067,8 +1190,26 @@ impl Sim {
     ///
     /// It is told standing while it is held. As a far mob's release has it, one let out over nothing is in the air in
     /// `state` from this tick, with neither a step up nor a jump.
-    fn held_by_a_block(&mut self, handle: ActorHandle, habitus: &MorkHabitus, state: &mut ActorState) -> bool {
+    fn held_by_a_block(
+        &mut self,
+        handle: ActorHandle,
+        kind: u8,
+        habitus: &MorkHabitus,
+        state: &mut ActorState,
+    ) -> bool {
         let flies_through = habitus.fly_through().is_some() && state.mode == MorkMovementMode::FlyThrough;
+        if self.store.worldgen().is_faceted() {
+            let inside = !flies_through
+                && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &self.residency);
+            let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
+            if was && !inside {
+                let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
+                if !facets::bears(&mut self.facet_cells, &reach, state, &self.residency) {
+                    state.grounded = false;
+                }
+            }
+            return inside;
+        }
         let inside = !flies_through && overlaps_solid(habitus, &state.position, &self.residency);
         let was = std::mem::replace(&mut self.mobs.with_way(handle).expect("mob exists").1.look, inside);
         if was && !inside && !reduced::bears(habitus, self.step_seconds, state, &self.residency) {
@@ -1083,7 +1224,7 @@ impl Sim {
         let &Actor { kind, mut state, .. } = self.actors.get(handle)?;
         let habitus = shared.options.habitus_table.of(kind).expect("a mob is only spawned of a kind the content has");
         let viewer = mob_copy.sight.map(|sight| viewer_of(sight, habitus, &state).ok_or(())).transpose().ok()?;
-        let held = self.held_by_a_block(handle, habitus, &mut state);
+        let held = self.held_by_a_block(handle, kind, habitus, &mut state);
         self.laps.lap(Stage::Stepping);
         let senses = self.sense(handle, &mob_copy, &state.position, kind, viewer.as_ref(), shared, tick);
         self.laps.lap(Stage::Sensing);
@@ -1100,14 +1241,29 @@ impl Sim {
             shared.stats.mob_hunting();
             reset_sample |= self.pursuing(handle, kind, habitus, &state, &mut intent, target.last_seen);
         }
-        let stepped = stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency);
+        let (stepped, tried) = if self.store.worldgen().is_faceted() {
+            let reach = self.facet_reaches[usize::from(kind)].expect("mob kind has facet reach");
+            let next = if held {
+                ActorState { yaw: intent.yaw, pitch: intent.pitch, ..reduced::in_a_block(&state) }
+            } else if target.is_some() && intent.forward > 0 {
+                facets::step_jumping_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+            } else {
+                facets::step_actor(&mut self.facet_cells, &reach, &state, intent, &self.residency)
+            };
+            (next, facets::tried(&reach, &state, intent))
+        } else {
+            (
+                stepped_or_held(held, habitus, self.step_seconds, &state, intent, &self.residency),
+                walking(habitus, self.step_seconds, &state, intent),
+            )
+        };
         self.keep_step(handle, stepped, target.is_some());
         let target = target?;
         let stepped = Stepped {
             habitus,
             hunt: shared.options.hunt_table.of(kind).expect("a mob with a target hunts"),
             // A hunter walks: nothing asks a mob to fly, and it grabs no ladder.
-            tried: walking(habitus, self.step_seconds, &state, intent),
+            tried,
             after: stepped,
             intent,
             place: target.last_seen,
@@ -1154,14 +1310,20 @@ impl Sim {
                 shared.stats.noise_heard_in_sight();
             }
             hunt.target = Some(Target { handle: sight.target, last_seen: place, ticks_unseen: 0 });
-            let straight = states::straight_to_seen(habitus, arrive_m(), state, &place, &self.residency);
-            // A target within reach is stood before, whatever route there is.
-            let [dx, dy, dz] = state.position.to(&place);
-            if turned || dx * dx + dy * dy + dz * dz <= habitus.reach * habitus.reach {
-                straight
-            } else {
-                routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
-            }
+            // A target within reach is stood before, whatever route there is; beyond reach, cap a routed step by the
+            // distance-only braking wish so a navigator neither snaps back to full speed near reach nor stalls beneath
+            // an overhead target.
+            let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+            states::steer_seen(
+                habitus,
+                arrive_m(),
+                self.step_seconds,
+                state,
+                &place,
+                &self.residency,
+                facet_cells,
+                || (!turned).then(|| routed(&mut self.navigation, &self.residency, kind, handle.id, state)).flatten(),
+            )
         } else if let Some(hunt) = hunt.as_mut()
             && let Some(ref mut target) = hunt.target
         {
@@ -1188,7 +1350,9 @@ impl Sim {
                     MoveInput { yaw: state.yaw, ..MoveInput::default() }
                 } else {
                     let goal = target.last_seen;
-                    let straight = states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency);
+                    let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+                    let straight =
+                        states::straight_to_remembered(habitus, arrive_m(), state, &goal, &self.residency, facet_cells);
                     routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
                 }
             }
@@ -1198,7 +1362,7 @@ impl Sim {
             // Woken: it hunts the player who made the noise, from where they made it.
             hunt.target = Some(Target { handle: noise.source, last_seen: noise.place, ticks_unseen: 0 });
             shared.stats.mob_woken_by_hearing();
-            let straight = steer_towards(&state.position, &noise.place, arrive_m(), false, state.yaw);
+            let straight = steer_towards(&state.position, &noise.place, arrive_m(), state.yaw);
             routed(&mut self.navigation, &self.residency, kind, handle.id, state).unwrap_or(straight)
         } else if let Some(wander) = wander {
             wander.step_intent(&state.position, state.yaw, tick_hz)
@@ -1223,30 +1387,46 @@ impl Sim {
     ) -> bool {
         let wish = *intent;
         let mut began_door = false;
+        let faceted = self.store.worldgen().is_faceted();
         if let Some(spacing) = self.spacing.as_mut() {
             // A kind that follows routes is told by them that a door is ahead; any other looks for one.
             let routes = self.navigation.as_ref().filter(|routes| routes.navigates(kind));
             let door = self.mobs.door_mut(handle);
             let was_holding = door.is_holding();
-            *intent = spacing.separated(kind, handle.id, &state.position, wish, |kind_spacing| {
+            *intent = spacing.separated(kind, handle.id, state, wish, |kind_spacing| {
                 routes.map_or_else(
                     || {
-                        to_a_door(
-                            habitus,
-                            kind_spacing,
-                            self.step_seconds,
-                            state,
-                            (wish, &place),
-                            door,
-                            &self.residency,
-                        )
+                        if faceted {
+                            to_a_door_faceted(
+                                habitus,
+                                kind_spacing,
+                                self.step_seconds,
+                                state,
+                                (wish, &place),
+                                door,
+                                (&mut self.facet_cells, &self.residency),
+                            )
+                        } else {
+                            to_a_door(
+                                habitus,
+                                kind_spacing,
+                                self.step_seconds,
+                                state,
+                                (wish, &place),
+                                door,
+                                &self.residency,
+                            )
+                        }
                     },
                     |routes| routes.bound(usize::from(handle.id)).then_some(Bound { input: wish, lane: None }),
                 )
             });
             began_door = !was_holding && door.is_holding();
         }
-        if intent.forward > 0 && jump_clears_step(habitus, self.step_seconds, state, *intent, &self.residency) {
+        if !self.store.worldgen().is_faceted()
+            && intent.forward > 0
+            && jump_clears_step(habitus, self.step_seconds, state, *intent, &self.residency)
+        {
             intent.jump = true;
         }
         began_door
@@ -1403,7 +1583,13 @@ impl Sim {
             Request::SpawnMob { kind, x, z, heading_deg } => {
                 Reply::SpawnMob(self.spawn_mob(shared, kind, x, z, heading_deg))
             }
-            Request::DespawnMob { handle } => Reply::DespawnMob(self.despawn_mob(handle)),
+            Request::DespawnMob { handle } => {
+                let result = self.despawn_mob(handle);
+                if result.is_ok() && self.herds.is_some() {
+                    self.publish_herds(shared);
+                }
+                Reply::DespawnMob(result)
+            }
             Request::Occupant { id, incarnation } => Reply::Occupant(self.occupant(id, incarnation)),
             Request::MobIdle { handle } => Reply::MobIdle(self.mobs.get(handle).map(|mob| mob.idle)),
             Request::Perception { mob, target } => Reply::Perception(self.perception(mob, target)),
@@ -1449,8 +1635,15 @@ impl Sim {
     ) -> Result<SpawnedMob, SpawnMobError> {
         let mut tally = crate::SearchTally::default();
         let mut position = MorkPosition::default();
-        let handle = self.register_mob(shared, kind, |habitus, store| {
-            let (state, work) = spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks);
+        let faceted = self.store.worldgen().is_faceted();
+        let reach = self.facet_reaches.get(usize::from(kind)).copied().flatten();
+        let handle = self.register_mob(shared, kind, None, |habitus, store| {
+            let (state, work) = if faceted {
+                let reach = reach.expect("validated mob kind has facet reach");
+                spawn_mob_state_faceted(x, z, heading_deg, &reach, store, &shared.options.blocks)
+            } else {
+                spawn_mob_state(x, z, heading_deg, habitus, store, &shared.options.blocks)
+            };
             tally = work;
             let state = state.ok_or(SpawnMobError::NoPlace(work))?;
             position = state.position;
@@ -1463,6 +1656,7 @@ impl Sim {
         &mut self,
         shared: &Shared,
         kind: u8,
+        herd: Option<herds::HerdId>,
         place: impl FnOnce(&MorkHabitus, &ChunkStore) -> Result<ActorState, SpawnMobError>,
     ) -> Result<ActorHandle, SpawnMobError> {
         let options = &shared.options;
@@ -1488,12 +1682,23 @@ impl Sim {
             WanderState::new(params, state.position, stream)
         });
         let (sight, hunt) = (options.sight_table.spec(kind).copied(), options.hunt_table.of(kind));
-        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, self.ran));
+        self.mobs.insert(handle, Mob::new(sight, hunt, options.content.tick_hz, wander, herd, self.ran));
         Ok(handle)
     }
 
     /// Removes the mob `handle` names, refusing free slots, players and slots another actor holds.
+    /// If the mob was the last remaining member (folded or live) of its herd, removes that line too.
     pub(crate) fn despawn_mob(&mut self, handle: ActorHandle) -> Result<(), DespawnMobError> {
+        self.despawn_mob_checked(handle, None)
+    }
+
+    /// Shared exit door for removing a live mob. When `owner_live_after` is `Some`, uses that
+    /// pre-counted remaining live total for the mob's herd rather than rescanning `self.mobs`.
+    fn despawn_mob_checked(
+        &mut self,
+        handle: ActorHandle,
+        owner_live_after: Option<u32>,
+    ) -> Result<(), DespawnMobError> {
         let Some((held, _)) = self.actors.occupant(handle.id) else { return Err(DespawnMobError::NotFound) };
         if !self.mobs.is_mob(handle.id) {
             return Err(DespawnMobError::NotAMob);
@@ -1501,8 +1706,21 @@ impl Sim {
         if held != handle {
             return Err(DespawnMobError::StaleHandle);
         }
+        let owner = self.mobs.get(handle).and_then(|mob| mob.herd);
         self.mobs.remove(handle);
+        if let Some(spacing) = self.spacing.as_mut() {
+            spacing.forget(handle.id);
+        }
         self.actors.despawn(handle);
+        if let Some(herd_id) = owner
+            && let Some(herds) = self.herds.as_mut()
+            && herds.get(herd_id).is_some_and(|row| row.folded == 0)
+        {
+            let remaining = owner_live_after.unwrap_or_else(|| self.mobs.live_in_herd(herd_id));
+            if remaining == 0 {
+                herds.remove(herd_id);
+            }
+        }
         Ok(())
     }
 
@@ -1598,13 +1816,42 @@ impl Sim {
         cause: EditCause,
         shared: &Shared,
     ) -> Result<Option<EditEvent>, EditError> {
-        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
-        let before = at.chunk().in_world().then(|| self.store.voxel(at).block());
-        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let worldgen = *self.store.worldgen();
+        // Desk edits on a non-resident chunk of a faceted world may touch a cold square; warm it
+        // once so `before`, `unedited`, and `sky.edit` see the real terrain.
+        if worldgen.is_faceted()
+            && at.chunk().in_world()
+            && self.residency.chunk(at.chunk()).is_none()
+            && let Some(squares) = shared.squares.as_ref()
+        {
+            squares.build_square(mork_core::world::ground::MapSquares::square_of(at.chunk()));
+        }
+        // What the voxel was is the block table's to compare, and only a voxel of the world has one.
+        let before =
+            at.chunk().in_world().then(|| self.residency.voxel(at).unwrap_or_else(|| self.store.voxel(at)).block());
+        let (residency, generator, seed) = (&self.residency, &mut self.generator, self.store.terrain_seed());
         let unedited = |blocks: &mut Blocks| {
             if !residency.copy(at.chunk(), blocks) {
-                generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
+                if worldgen.is_faceted() {
+                    let squares = shared.squares.as_ref().expect("faceted world carries MapSquares");
+                    let sq = mork_core::world::ground::MapSquares::square_of(at.chunk());
+                    squares.build_square(sq);
+                    squares
+                        .with_square(sq, |built| {
+                            let _ = mork_core::world::ground::generate_map_chunk(
+                                &worldgen,
+                                &shared.options.blocks,
+                                squares.map(),
+                                built,
+                                squares.seed(),
+                                at.chunk(),
+                                blocks,
+                            );
+                        })
+                        .expect("square was just built");
+                } else {
+                    generator.generate_chunk(&worldgen, seed, at.chunk(), blocks);
+                }
                 shared.stats.sim_generated();
             }
         };
@@ -1630,6 +1877,71 @@ impl Sim {
             }
         }
         edit
+    }
+
+    /// Applies every voxel write in `plan` atomically within one tick: pre-checks bounds, palette,
+    /// residency, chunk store room, and version room before mutating any voxel. Returns the final
+    /// [`EditEvent`] of the primary chunk (`plan.edits[0]`) — or the first changing edit's event
+    /// if the primary chunk had no change — or `Ok(None)` if every write is a no-op.
+    pub(super) fn apply_edit_plan(
+        &mut self,
+        plan: &EditPlan,
+        cause: EditCause,
+        shared: &Shared,
+    ) -> Result<Option<EditEvent>, PlanError> {
+        let mut touched = [(ChunkPos::new(0, 0, 0), 0u32); MAX_EDIT_VOXELS];
+        let mut touched_len = 0usize;
+        let mut new_chunks = 0usize;
+        let kinds = self.store.kinds();
+        for edit in plan.iter() {
+            let pos = edit.at.chunk();
+            if !pos.in_world() {
+                return Err(PlanError::Store(EditError::OutOfWorld));
+            }
+            if u32::from(edit.voxel.block()) >= kinds {
+                return Err(PlanError::Store(EditError::UnknownBlock));
+            }
+            let Some(current) = self.residency.voxel(edit.at) else {
+                return Err(PlanError::NotHeld);
+            };
+            if current == edit.voxel {
+                continue;
+            }
+            if let Some((_, bumps)) = touched[..touched_len].iter_mut().find(|(c, _)| *c == pos) {
+                *bumps += 1;
+            } else {
+                if self.store.edited_state(pos).is_none() {
+                    new_chunks += 1;
+                }
+                touched[touched_len] = (pos, 1);
+                touched_len += 1;
+            }
+        }
+        if self.store.edited_chunks() + new_chunks > self.store.capacity() {
+            return Err(PlanError::Store(EditError::StoreFull));
+        }
+        for &(pos, bumps) in &touched[..touched_len] {
+            let base_version = self.store.edited_state(pos).map_or(0, |s| s.version);
+            if base_version.checked_add(bumps).is_none() {
+                return Err(PlanError::Store(EditError::VersionExhausted));
+            }
+        }
+        let primary_chunk = plan.edits[0].map(|e| e.at.chunk());
+        let mut primary: Option<EditEvent> = None;
+        let mut fallback: Option<EditEvent> = None;
+        for edit in plan.iter() {
+            let event = self
+                .set_voxel(edit.at, edit.voxel.block(), edit.voxel.mode(), cause, shared)
+                .map_err(PlanError::Store)?;
+            if let Some(ev) = event {
+                if Some(ev.pos) == primary_chunk {
+                    primary = Some(ev);
+                } else if fallback.is_none() {
+                    fallback = Some(ev);
+                }
+            }
+        }
+        Ok(primary.or(fallback))
     }
 
     /// Answers every join waiting at a gate.
@@ -1677,15 +1989,37 @@ impl Sim {
         // seat whose spawn has room, so a seat a build walls in stays vacant and the join tries
         // the next (owner, walled-seat-0: next-seat), searching at most every seat once. One left
         // inside blocks is stood on its column.
+        let faceted = self.store.worldgen().is_faceted();
+        let player_reach = self.facet_reaches[usize::from(options.habitus_table.player_kind())];
         let placed = match character {
             Some(id) => {
                 let left = self.characters.get(id).state();
-                Some((first, rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)))
+                let placed = if faceted {
+                    rejoin_state_faceted(
+                        left,
+                        &player_reach.expect("player has facet reach"),
+                        &self.store,
+                        &options.blocks,
+                    )
+                } else {
+                    rejoin_state(left, options.habitus_table.player(), &self.store, &options.blocks)
+                };
+                Some((first, placed))
             }
             None => iter::once(first).chain(vacant.map(|(seat, _)| seat)).find_map(|seat| {
                 let players = &options.content.players;
-                spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
-                    .map(|state| (seat, state))
+                let placed = if faceted {
+                    spawn_state_faceted(
+                        players,
+                        &player_reach.expect("player has facet reach"),
+                        seat,
+                        &self.store,
+                        &options.blocks,
+                    )
+                } else {
+                    spawn_state(players, options.habitus_table.player(), seat, &self.store, &options.blocks)
+                };
+                placed.map(|state| (seat, state))
             }),
         };
         let Some((seat, state)) = placed else {
@@ -1886,8 +2220,20 @@ impl Sim {
             }
         }
         let asked = self.clients[seat].pilot.asked();
-        let mode = stepping_mode(habitus, &state, asked, &self.residency);
-        let stepped = step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency);
+        let stepped = if self.store.worldgen().is_faceted() {
+            let reach = self.facet_reaches[usize::from(kind)].expect("player kind has facet reach");
+            let mode = facets::stepping_mode(&mut self.facet_cells, habitus, &state, asked, &self.residency);
+            facets::step_actor(
+                &mut self.facet_cells,
+                &reach,
+                &ActorState { mode, ..state },
+                due.intent,
+                &self.residency,
+            )
+        } else {
+            let mode = stepping_mode(habitus, &state, asked, &self.residency);
+            step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency)
+        };
         if let Some(actor) = self.actors.get_mut(id) {
             actor.state = stepped;
             if let Some(wielded) = wielded {
@@ -1923,6 +2269,31 @@ impl Sim {
             (habitus, &other.state)
         });
         let residency = &self.residency;
+        if self.store.worldgen().is_faceted() {
+            let read = |at| residency.voxel(at);
+            let planned = plan_faceted(habitus, &options.blocks, build, actor, residency, read, standing);
+            return match planned {
+                Err(denied) => {
+                    shared.stats.build_denied(denied);
+                    BuildOutcome::Denied { seq, reason: denied }
+                }
+                Ok(plan) => match self.apply_edit_plan(&plan, EditCause::Player, shared) {
+                    Err(PlanError::NotHeld) => {
+                        shared.stats.build_denied(Denied::NotHeld);
+                        BuildOutcome::Denied { seq, reason: Denied::NotHeld }
+                    }
+                    Err(PlanError::Store(EditError::StoreFull | EditError::VersionExhausted)) => {
+                        shared.stats.build_unstored();
+                        BuildOutcome::Unstored { seq }
+                    }
+                    Ok(Some(event)) => {
+                        shared.stats.build_applied(build);
+                        BuildOutcome::Landed { seq, version: event.version }
+                    }
+                    other => unreachable!("an allowed faceted build made {other:?}"),
+                },
+            };
+        }
         let read = |at| residency.voxel(at).map(Voxel::block);
         let judged = judge(habitus, &options.blocks, build, actor, read, standing);
         match judged.map(|block| self.edit(build.at(), block, shared)) {
@@ -2363,7 +2734,7 @@ fn routed(
 ) -> Option<MoveInput> {
     let routes = navigation.as_mut().filter(|routes| routes.navigates(kind))?;
     match routes.heading(usize::from(id), kind, &state.position, residency) {
-        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, false, state.yaw)),
+        Heading::Toward(anchor) => Some(steer_towards(&state.position, &anchor, 0.0, state.yaw)),
         Heading::Arrived | Heading::Lost => None,
     }
 }
@@ -2384,9 +2755,19 @@ fn resident_column_places(content: &ServerConfig) -> usize {
     content.world.resident_columns_per_player() as usize * content.capacity.players as usize
 }
 
+/// Why an atomic multi-voxel [`EditPlan`] was refused before any voxel changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum PlanError {
+    NotHeld,
+    Store(EditError),
+}
+
 /// The most changes of each kind a tick makes: the desk's edits, a build of each player, and the blocks hits break.
-fn tick_edits(content: &ServerConfig, hunt: &HuntTable) -> usize {
-    content.world.desk_requests_per_tick as usize + content.capacity.players as usize + Bashing::breaks(content, hunt)
+/// On faceted ground each player build and bash break may clear up to [`MAX_EDIT_VOXELS`] voxels.
+fn tick_edits(content: &ServerConfig, hunt: &HuntTable, faceted: bool) -> usize {
+    let mult = if faceted { MAX_EDIT_VOXELS } else { 1 };
+    content.world.desk_requests_per_tick as usize
+        + (content.capacity.players as usize + Bashing::breaks(content, hunt)) * mult
 }
 
 /// The changes of one tick, the chunks' and the columns' of heights, in room taken once.
@@ -2535,6 +2916,8 @@ use cracks::CrackSet;
 
 mod bashing;
 use bashing::Bashing;
+
+pub(crate) mod herds;
 
 mod reduced;
 use reduced::Reduced;
@@ -3981,10 +4364,10 @@ mod tests {
             use mork_core::content::{ServerLocal, SharedContent};
             let folder = mork_test_support::content::compiled(set);
             let shared = SharedContent::load(&folder).expect("the set's shared content loads");
-            let ServerLocal { server, mob_spawns, ramp_cap } =
+            let ServerLocal { server, mob_spawns, herd_seeds, ramp_cap } =
                 ServerLocal::load(&folder, &shared).expect("the set loads");
             let spawns = server.resolve_mob_spawns(shared.actors()).expect("the set's mobs resolve");
-            let _ = mob_spawns;
+            let _ = (mob_spawns, herd_seeds);
             let mut options = crate::block::options_of(&shared, &server.config(), ramp_cap);
             customize(&mut options);
             let Block { shared, sim, .. } = Block::allocate(&options, &[], &spawns);
@@ -4066,7 +4449,7 @@ mod tests {
             });
             self.sim.mobs.insert(
                 handle,
-                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, self.sim.ran),
+                crate::mobs::Mob::new(sight, hunt, self.shared.options.content.tick_hz, wander, None, self.sim.ran),
             );
             handle
         }
@@ -4083,12 +4466,13 @@ mod tests {
                 while lane.outbox.pop().is_some() {}
             }
             while let Some(Job::Load { slot }) = self.shared.jobs.take() {
-                self.shared.loads.build(
+                self.shared.loads.build_with_squares(
                     slot as usize,
                     &mut self.sim.generator,
                     &self.shared.options.worldgen,
                     self.seed,
                     &self.shared.options.blocks,
+                    self.shared.squares.as_ref(),
                 );
             }
         }
@@ -4644,6 +5028,7 @@ mod tests {
                 options.hunt_table.of(kind),
                 options.content.tick_hz,
                 None,
+                None,
                 sim.ran,
             ),
         );
@@ -4727,13 +5112,13 @@ mod tests {
         let first = mork_core::content::MobSpawn { kind, x, z, heading_deg: 90.0 };
         let spawns = [first, mork_core::content::MobSpawn { x: x + 4, ..first }];
         let open = || {
-            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
             let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(&options, &[], &spawns, store, (!file.created).then_some(&file.image))
+            let block = Block::from_world(&options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
                 .expect("restore");
             (file, block)
         };
@@ -4778,13 +5163,13 @@ mod tests {
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
         let spawns = [0, 4, 8].map(|east| mork_core::content::MobSpawn { kind, x: x + east, z, heading_deg: 90.0 });
         let open = |options: &crate::ServerOptions| {
-            let room = Room::new(&options.content, options.spawn_kit.slots());
+            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
             let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(options, &[], &spawns, store, (!file.created).then_some(&file.image))
+            let block = Block::from_world(options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
                 .expect("restore");
             (file, block)
         };
@@ -4906,7 +5291,7 @@ mod tests {
         let hunter = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         let m_handle = sim.actors.spawn(Actor::new(hunter, standing(0.0, 0.0))).expect("room");
         let (sight, hunt) = (options.sight_table.spec(hunter).copied(), options.hunt_table.of(hunter));
-        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, sim.ran));
+        sim.mobs.insert(m_handle, Mob::new(sight, hunt, options.content.tick_hz, None, None, sim.ran));
         let nobody = |id| ActorHandle { id, generation: 1 };
 
         // Before any tick: NotEvaluated, plus NoSuchMob / NoSuchTarget checks.
@@ -5223,6 +5608,7 @@ mod tests {
         options.hunt_table = actors.hunt_table();
         options.hearing_table = actors.hearing_table();
         options.wander_table = actors.wander_table();
+        options.herd_table = actors.herd_table();
     }
 
     #[test]
@@ -5945,7 +6331,7 @@ mod tests {
         }
         let breaks = Bashing::breaks(&options.content, &options.hunt_table);
         assert_eq!(breaks > 0, bashing, "hits break blocks only where a kind bashes");
-        let edits = tick_edits(&options.content, &options.hunt_table);
+        let edits = tick_edits(&options.content, &options.hunt_table, options.worldgen.is_faceted());
         let least = u32::try_from(edits).expect("few") + 7;
         assert_eq!(options.content.capacity.outbox, least, "the edits, two parts of the tick and five beside");
         let Block { shared, mut sim, .. } = Block::allocate(&options, &[], &[]);

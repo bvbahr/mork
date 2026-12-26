@@ -12,11 +12,12 @@
 use super::block::{MorkBlockId, MorkBlockTable};
 use super::chunk::Blocks;
 use super::coords::{AREA, ColumnPos, EDGE, MAX_Y, SHIFT, VoxelPos};
+use super::ground::{MapSquares, map_column_top};
 use super::hash::{OFFSET_BASIS, fnv1a_step};
 use super::light::NO_TOP;
 use super::store::{ChunkState, ChunkStore};
 use super::table::PosTable;
-use super::worldgen::{Generator, MorkWorldgen, column_top};
+use super::worldgen::{Generator, MorkWorldgen};
 
 /// What a chunk column is at a moment, as a chunk is: how many times its heights changed, and the
 /// hash of what the edits made of them.
@@ -97,8 +98,6 @@ struct Record {
 /// column holds a record once an edit has changed one of its heights; that edit's chunk is stored,
 /// so the store's capacity for edited chunks is room enough for the records. The sim thread's alone.
 pub struct SkyStore {
-    terrain_seed: u64,
-    worldgen: MorkWorldgen,
     table: MorkBlockTable,
     /// Where each column's record is in `records`.
     index: PosTable<u32>,
@@ -110,15 +109,9 @@ pub struct SkyStore {
 impl SkyStore {
     /// A store with room for `capacity` columns, all allocated now.
     pub fn new(terrain_seed: u64, worldgen: MorkWorldgen, table: MorkBlockTable, capacity: usize) -> Self {
+        let _ = (terrain_seed, worldgen);
         let record = || Record { column: ColumnPos::new(0, 0), version: 0, hash: 0, heights: Box::new([SEEDED; AREA]) };
-        Self {
-            terrain_seed,
-            worldgen,
-            table,
-            index: PosTable::new(capacity),
-            records: (0..capacity).map(|_| record()).collect(),
-            used: 0,
-        }
+        Self { table, index: PosTable::new(capacity), records: (0..capacity).map(|_| record()).collect(), used: 0 }
     }
 
     /// The bytes a store of `capacity` columns allocates.
@@ -165,7 +158,7 @@ impl SkyStore {
         let slot = self.index.get(column.key()).map(|slot| slot as usize);
         let current = match slot.map(|slot| self.records[slot].heights[index]) {
             Some(top) if top != SEEDED => top,
-            _ => column_top(&self.worldgen, self.terrain_seed, at.x, at.z, |block| self.table.opaque(block)),
+            _ => world.seed_top(at.x, at.z, |block| self.table.opaque(block)),
         };
         let top = if opaque {
             current.max(at.y)
@@ -206,9 +199,28 @@ impl SkyStore {
         if edited.is_empty() {
             return;
         }
-        let seed_tops =
-            generator.column_tops(&self.worldgen, self.terrain_seed, column.x, column.z, &self.table, scratch);
         let opaque = |block| self.table.opaque(block);
+        let seed_tops = if world.worldgen().is_faceted() {
+            let mut tops = [NO_TOP; AREA];
+            if let Some(squares) = world.squares() {
+                let (low_x, low_z) = column.voxel_column(0);
+                let sq = MapSquares::square_of_voxel(low_x, low_z);
+                squares.warm(sq);
+                if let Some(built_tops) = squares.with_square(sq, |built| {
+                    let mut col_tops = [NO_TOP; AREA];
+                    for (index, slot) in col_tops.iter_mut().enumerate() {
+                        let (x, z) = column.voxel_column(index);
+                        *slot = map_column_top(world.worldgen(), squares.map(), built, squares.seed(), x, z, opaque);
+                    }
+                    col_tops
+                }) {
+                    tops = built_tops;
+                }
+            }
+            tops
+        } else {
+            generator.column_tops(world.worldgen(), world.terrain_seed(), column.x, column.z, &self.table, scratch)
+        };
         let mut changed = false;
         // The next free record is the scratch: it only becomes the column's if a height differs.
         let spare = self.records.get_mut(self.used).expect("every column with a record holds an edited chunk");
@@ -267,7 +279,7 @@ mod tests {
     use crate::world::chunk::air;
     use crate::world::coords::MIN_Y;
     use crate::world::voxel::RampMode;
-    use crate::world::worldgen::{Generator, surface_height};
+    use crate::world::worldgen::{Generator, column_top, surface_height};
 
     const SEED: u64 = 9;
 
@@ -498,5 +510,77 @@ mod tests {
             let got = if height == SEEDED { seed } else { height };
             assert_eq!(got, want, "at ({vx}, {vz})");
         }
+    }
+
+    #[test]
+    fn restore_column_on_faceted_ground_uses_map_tops_for_roofs_and_dug_columns() {
+        use crate::content::{ServerLocal, SharedContent};
+        use crate::world::ground::generate_map_chunk;
+
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared content loads");
+        let local = ServerLocal::load(&folder, &shared).expect("new-ground server content loads");
+        let wg = shared.worldgen();
+        assert!(wg.is_faceted());
+        let table = shared.table();
+        let seed = local.server.world.terrain_seed;
+        let squares = MapSquares::new(shared.map().expect("new-ground map").clone(), seed);
+        let (sx, sz) = (local.server.players.spawn_x, local.server.players.spawn_z);
+        let sq = MapSquares::square_of_voxel(sx, sz);
+        squares.warm(sq);
+
+        let mut store = ChunkStore::with_squares(seed, wg, table.kinds, 16, Some(squares.clone()));
+        let col = VoxelPos::new(sx, 0, sz).chunk().column();
+        let (x1, z1) = col.voxel_column(0);
+        let (x2, z2) = col.voxel_column(1);
+        let top1 = store.seed_top(x1, z1, |b| table.opaque(b));
+        let top2 = store.seed_top(x2, z2, |b| table.opaque(b));
+        assert_ne!(top1, NO_TOP);
+        assert_ne!(top2, NO_TOP);
+
+        // Place a roof over (x1, z1) and dig completely through the seed_top chunk at (x2, z2).
+        let edit_at = |store: &mut ChunkStore, at: VoxelPos, block: MorkBlockId| {
+            store
+                .edit(at, block, RampMode::Off, |blocks| {
+                    squares
+                        .with_square(sq, |built| {
+                            generate_map_chunk(&wg, &table, squares.map(), built, seed, at.chunk(), blocks);
+                        })
+                        .expect("warm square");
+                })
+                .expect("room");
+        };
+        let roof = VoxelPos::new(x1, top1 + 20, z1);
+        edit_at(&mut store, roof, wg.slab);
+        let low2 = (top2 >> SHIFT) << SHIFT;
+        for y in low2..low2 + i32::try_from(EDGE).expect("edge") {
+            edit_at(&mut store, VoxelPos::new(x2, y, z2), AIR);
+        }
+
+        // Restore into a fresh SkyStore and verify heights match a full scan of every voxel column.
+        let mut restored = SkyStore::new(seed, wg, table, 16);
+        let mut generator = Generator::new();
+        let mut scratch = air();
+        restored.restore_column(col, &store, &mut generator, &mut scratch);
+        let heights = restored.heights(col).expect("faceted column has a record");
+        assert_eq!(heights[roof.column_index()], roof.y, "roof height restored");
+        for (index, &height) in heights.iter().enumerate() {
+            let (vx, vz) = col.voxel_column(index);
+            let want = scanned(&store, &table, vx, vz);
+            let seed_y = store.seed_top(vx, vz, |b| table.opaque(b));
+            let got = if height == SEEDED { seed_y } else { height };
+            assert_eq!(got, want, "at ({vx}, {vz})");
+        }
+        // Also ensure restoring on an initially cold MapSquares warms the square and yields the same hash.
+        let cold_squares = MapSquares::new(shared.map().expect("new-ground map").clone(), seed);
+        let mut restore_store = ChunkStore::with_squares(seed, wg, table.kinds, 16, Some(cold_squares));
+        let mut img = vec![crate::world::store::SavedChunk::empty(); store.edited_chunks()];
+        store.capture(&mut img);
+        for saved in &img {
+            restore_store.restore(saved).expect("restore chunk");
+        }
+        let mut restored_cold = SkyStore::new(seed, wg, table, 16);
+        restored_cold.restore_column(col, &restore_store, &mut generator, &mut scratch);
+        assert_eq!(restored_cold.state(col), restored.state(col), "cold square warmed by restore_column");
     }
 }

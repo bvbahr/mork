@@ -18,10 +18,14 @@
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use mork_core::content::STEP_REACH_CHUNKS as STEP_REACH;
+use mork_core::movement::facets::{self, ChunkGround};
 use mork_core::movement::{Ladders, Solids};
 use mork_core::world::block::{Facing, MorkBlockTable};
 use mork_core::world::chunk::{Blocks, air};
-use mork_core::world::coords::AREA;
+use mork_core::world::coords::{AREA, local_xyz};
+use mork_core::world::ground::{
+    MapSquares, chunk_ground_from, chunk_nodes, generate_map_chunk, map_column_top, voxel_mark,
+};
 use mork_core::world::light::{ColumnTops, NO_TOP};
 use mork_core::world::sky::{SEEDED, SkyStore};
 use mork_core::world::store::ChunkStore;
@@ -65,6 +69,8 @@ struct Load {
     target: LoadTarget,
     blocks: Box<Blocks>,
     tops: Box<ColumnTops>,
+    /// Faceted ground built alongside `blocks` (`None` on non-faceted worlds, zero heap cost).
+    ground: Option<Box<ChunkGround>>,
 }
 
 /// A chunk or column a load slot is building, and the tick it is held from.
@@ -125,12 +131,21 @@ struct LoadSlot {
 
 impl Loads {
     pub(crate) fn new(slots: usize) -> Self {
+        Self::allocate(slots, false)
+    }
+
+    pub(crate) fn new_faceted(slots: usize) -> Self {
+        Self::allocate(slots, true)
+    }
+
+    fn allocate(slots: usize, faceted: bool) -> Self {
         let slot = || LoadSlot {
             handoff: Handoff::new(),
             load: Mutex::new(Load {
                 target: LoadTarget::Chunk(ChunkPos::new(0, 0, 0)),
                 blocks: air(),
                 tops: Box::new([NO_TOP; AREA]),
+                ground: faceted.then(|| Box::new(ChunkGround::new([0; facets::NODES]))),
             }),
             built: Condvar::new(),
         };
@@ -150,8 +165,8 @@ impl Loads {
         self.slots[slot].load.lock().expect("a panic aborts the process, so no lock is ever poisoned")
     }
 
-    /// Generation thread: builds the chunk or column tops the sim left in the slot, and gives the
-    /// slot back.
+    /// Test helper: builds a non-faceted chunk or column slot without map squares.
+    #[cfg(test)]
     pub(crate) fn build(
         &self,
         slot: usize,
@@ -160,12 +175,64 @@ impl Loads {
         seed: u64,
         table: &MorkBlockTable,
     ) {
+        self.build_with_squares(slot, generator, worldgen, seed, table, None);
+    }
+
+    pub(crate) fn build_with_squares(
+        &self,
+        slot: usize,
+        generator: &mut Generator,
+        worldgen: &MorkWorldgen,
+        seed: u64,
+        table: &MorkBlockTable,
+        squares: Option<&MapSquares>,
+    ) {
         let mut load = self.load(slot);
         match load.target {
-            LoadTarget::Chunk(pos) => generator.generate_chunk(worldgen, seed, pos, &mut load.blocks),
+            LoadTarget::Chunk(pos) => {
+                if worldgen.is_faceted() {
+                    let squares = squares.expect("faceted world carries MapSquares");
+                    let sq = MapSquares::square_of(pos);
+                    squares.build_square(sq);
+                    let ground = squares
+                        .with_square(sq, |built| {
+                            generate_map_chunk(
+                                worldgen,
+                                table,
+                                squares.map(),
+                                built,
+                                squares.seed(),
+                                pos,
+                                &mut load.blocks,
+                            )
+                        })
+                        .expect("square was just built");
+                    **load.ground.as_mut().expect("faceted load slot holds ChunkGround") = ground;
+                } else {
+                    generator.generate_chunk(worldgen, seed, pos, &mut load.blocks);
+                }
+            }
             LoadTarget::Column(col) => {
-                let tops = generator.column_tops(worldgen, seed, col.x, col.z, table, &mut load.blocks);
-                *load.tops = tops;
+                if worldgen.is_faceted() {
+                    let squares = squares.expect("faceted world carries MapSquares");
+                    let (low_x, low_z) = col.voxel_column(0);
+                    let sq = MapSquares::square_of_voxel(low_x, low_z);
+                    squares.build_square(sq);
+                    squares
+                        .with_square(sq, |built| {
+                            for index in 0..AREA {
+                                let (x, z) = col.voxel_column(index);
+                                load.tops[index] =
+                                    map_column_top(worldgen, squares.map(), built, squares.seed(), x, z, |b| {
+                                        table.opaque(b)
+                                    });
+                            }
+                        })
+                        .expect("square was just built");
+                } else {
+                    let tops = generator.column_tops(worldgen, seed, col.x, col.z, table, &mut load.blocks);
+                    *load.tops = tops;
+                }
             }
         }
         // Under the lock the sim waits on, so that it is either not yet checking or already asleep.
@@ -253,6 +320,9 @@ impl Loads {
 
 pub(crate) struct Residency {
     places: Box<[Resident]>,
+    /// Faceted ground parallel to `places` (empty slice on non-faceted worlds, zero heap cost).
+    grounds: Box<[ChunkGround]>,
+    faceted: bool,
     /// Where each held chunk is in `places`.
     index: PosTable<u32>,
     /// Held seed tops of chunk columns around players, sized from `sim_reach.horizontal_m` and seats.
@@ -349,8 +419,41 @@ impl Residency {
         load_ticks: u64,
         table: &MorkBlockTable,
     ) -> Self {
+        Self::allocate(places, column_places, seats, slots, reach, loads_per_tick, load_ticks, table, false)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new_faceted(
+        places: usize,
+        column_places: usize,
+        seats: usize,
+        slots: usize,
+        reach: (i32, i32),
+        loads_per_tick: usize,
+        load_ticks: u64,
+        table: &MorkBlockTable,
+    ) -> Self {
+        Self::allocate(places, column_places, seats, slots, reach, loads_per_tick, load_ticks, table, true)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn allocate(
+        places: usize,
+        column_places: usize,
+        seats: usize,
+        slots: usize,
+        reach: (i32, i32),
+        loads_per_tick: usize,
+        load_ticks: u64,
+        table: &MorkBlockTable,
+        faceted: bool,
+    ) -> Self {
+        let grounds: Box<[ChunkGround]> =
+            if faceted { (0..places).map(|_| ChunkGround::new([0; facets::NODES])).collect() } else { Box::new([]) };
         Self {
             places: (0..places).map(|_| Resident { pos: None, wanted: 0, blocks: air() }).collect(),
+            grounds,
+            faceted,
             index: PosTable::new(places),
             column_places: (0..column_places)
                 .map(|_| ResidentColumn { pos: None, wanted: 0, tops: Box::new([NO_TOP; AREA]) })
@@ -471,9 +574,26 @@ impl Residency {
     /// A chunk that is not `near`, one no step reads yet, leaves the last slot to ones that are.
     fn start(&mut self, pos: ChunkPos, near: bool, tick: u64, store: &ChunkStore, loads: &Loads, jobs: &Jobs) -> bool {
         let Some(at) = self.free_place(tick) else { return false };
-        if store.copy_edited(pos, &mut self.places[at].blocks).is_some() {
-            self.hold(at, pos, tick);
-            return true;
+        if store.edited_state(pos).is_some() {
+            if self.faceted {
+                let sq = MapSquares::square_of(pos);
+                let nodes = store.squares().and_then(|squares| {
+                    squares.with_square(sq, |built| chunk_nodes(squares.map(), built, squares.seed(), pos))
+                });
+                if let Some(nodes) = nodes {
+                    let copied = store.copy_edited(pos, &mut self.places[at].blocks);
+                    debug_assert!(copied.is_some());
+                    self.grounds[at] = chunk_ground_from(nodes, &self.places[at].blocks, &self.table);
+                    self.hold(at, pos, tick);
+                    return true;
+                }
+                // Cold square: leave `self.places[at]` untouched and dispatch through a worker.
+            } else {
+                let copied = store.copy_edited(pos, &mut self.places[at].blocks);
+                debug_assert!(copied.is_some());
+                self.hold(at, pos, tick);
+                return true;
+            }
         }
         let free = self.pending.iter().filter(|pending| pending.is_none()).count();
         if free == 0 || (!near && self.pending.len() > SLOTS_FOR_STEPS && free <= SLOTS_FOR_STEPS) {
@@ -527,10 +647,21 @@ impl Residency {
                     // whose player has gone on is let go, as it would take the place of one that is wanted.
                     let wanted = self.centres.iter().flatten().any(|centre| near(*centre, pos, self.reach));
                     if let Some(at) = self.free_place(tick).filter(|_| wanted) {
+                        let load = loads.load(slot);
                         let place = &mut self.places[at];
-                        if store.copy_edited(pos, &mut place.blocks).is_none() {
-                            place.blocks.copy_from_slice(&loads.load(slot).blocks[..]);
+                        let edited = store.copy_edited(pos, &mut place.blocks).is_some();
+                        if !edited {
+                            place.blocks.copy_from_slice(&load.blocks[..]);
                         }
+                        if self.faceted {
+                            let load_ground = load.ground.as_ref().expect("faceted load slot holds ChunkGround");
+                            self.grounds[at] = if edited {
+                                chunk_ground_from(*load_ground.nodes(), &place.blocks, &self.table)
+                            } else {
+                                (**load_ground).clone()
+                            };
+                        }
+                        drop(load);
                         self.hold(at, pos, tick);
                     }
                 }
@@ -600,7 +731,12 @@ impl Residency {
     /// what clients are told.
     pub(crate) fn edited(&mut self, pos: ChunkPos, index: usize, voxel: Voxel) {
         if let Some(at) = self.index.get(pos) {
-            self.places[at as usize].blocks[index] = voxel;
+            let at = at as usize;
+            self.places[at].blocks[index] = voxel;
+            if self.faceted {
+                let (x, y, z) = local_xyz(index);
+                self.grounds[at].set_mark([x, y, z], voxel_mark(voxel, &self.table));
+            }
             self.revision += 1;
         }
     }
@@ -723,6 +859,33 @@ impl Ladders for Residency {
         // What is not held has no ladder, as it is solid.
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         self.voxel(at).and_then(|voxel| self.table.ladder(voxel.block()))
+    }
+}
+
+impl facets::Ground for Residency {
+    fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+        self.chunk_ground(at)
+    }
+}
+
+impl Residency {
+    /// The held [`ChunkGround`] at `pos` on faceted worlds, or `None` when not held or non-faceted.
+    pub(crate) fn chunk_ground(&self, pos: ChunkPos) -> Option<&ChunkGround> {
+        if !self.faceted {
+            return None;
+        }
+        let held = pos.in_world().then(|| self.index.get(pos)).flatten()?;
+        Some(&self.grounds[held as usize])
+    }
+
+    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests.
+    #[cfg(test)]
+    pub(crate) fn replace_test_chunk(&mut self, pos: ChunkPos, blocks: Box<Blocks>, ground: ChunkGround) {
+        assert!(self.faceted, "replace_test_chunk requires faceted residency");
+        let at = self.index.get(pos).expect("test chunk must be resident") as usize;
+        self.places[at].blocks = blocks;
+        self.grounds[at] = ground;
+        self.revision += 1;
     }
 }
 
@@ -1143,5 +1306,183 @@ mod tests {
         assert_eq!(quick_due, 27 + 9, "all 27 chunks and 9 columns fall due within ticks 1..=25");
         assert_eq!(quick_overruns, 0, "built between ticks, none is late");
         assert_eq!(slow_overruns, slow_due, "every due load overran and was waited for");
+    }
+
+    fn base_shared() -> &'static mork_core::content::SharedContent {
+        static SHARED: std::sync::OnceLock<mork_core::content::SharedContent> = std::sync::OnceLock::new();
+        SHARED.get_or_init(|| {
+            let folder = mork_test_support::content::compiled("base");
+            mork_core::content::SharedContent::load(&folder).expect("base content loads")
+        })
+    }
+
+    fn warm_base_squares() -> &'static MapSquares {
+        static SQUARES: std::sync::OnceLock<MapSquares> = std::sync::OnceLock::new();
+        SQUARES.get_or_init(|| {
+            const MAP_SEED: u64 = 1_618_033_988_749;
+            let shared = base_shared();
+            let squares = MapSquares::new(shared.map().expect("base has map"), MAP_SEED);
+            squares.warm([0, 0]);
+            squares
+        })
+    }
+
+    fn faceted_fixture(warm: bool) -> (MorkWorldgen, MorkBlockTable, MapSquares, ChunkStore, Residency, Loads, Jobs) {
+        const MAP_SEED: u64 = 1_618_033_988_749;
+        let shared = base_shared();
+        let mut wg = shared.worldgen();
+        wg.faceted = 1;
+        let table = shared.table();
+        let squares = if warm {
+            warm_base_squares().clone()
+        } else {
+            MapSquares::new(shared.map().expect("base has map"), MAP_SEED)
+        };
+        let store = ChunkStore::with_squares(MAP_SEED, wg, table.kinds, 8, Some(squares.clone()));
+        let residency = Residency::new_faceted(4, 4, 1, 4, (0, 0), 4, 1, &table);
+        let loads = Loads::new_faceted(4);
+        let jobs = Jobs::new(4);
+        (wg, table, squares, store, residency, loads, jobs)
+    }
+
+    #[test]
+    fn faceted_residency_refreshes_chunk_ground_marks_on_edit() {
+        use mork_core::movement::facets::{Ground, Mark};
+        use mork_core::world::block::AIR;
+        use mork_core::world::coords::local_xyz;
+        use mork_core::world::ground::chunk_nodes;
+
+        let (wg, table, squares, store, mut residency, loads, jobs) = faceted_fixture(true);
+        let pos = ChunkPos::new(0, 0, 0);
+        residency.centre(0, Some(pos));
+        let mut generator = Generator::new();
+        for tick in 1..=8 {
+            residency.keep(tick, &store, &loads, &jobs);
+            while let Some(Job::Load { slot }) = jobs.take() {
+                loads.build_with_squares(slot as usize, &mut generator, &wg, squares.seed(), &table, Some(&squares));
+            }
+        }
+        let expected_nodes =
+            squares.with_square([0, 0], |sq| chunk_nodes(squares.map(), sq, squares.seed(), pos)).expect("warm");
+        let ground = Ground::chunk(&residency, pos).expect("faceted resident chunk holds ChunkGround");
+        assert_eq!(*ground.nodes(), expected_nodes);
+
+        let local = [3, 4, 5];
+        let idx = mork_core::world::coords::local_index(local[0], local[1], local[2]);
+        assert_eq!(local_xyz(idx), (local[0], local[1], local[2]));
+
+        residency.edited(pos, idx, Voxel::new(AIR, RampMode::Off).unwrap());
+        assert_eq!(Ground::chunk(&residency, pos).unwrap().mark(local), Some(Mark::Nothing));
+
+        residency.edited(pos, idx, Voxel::new(wg.slab, RampMode::Off).unwrap());
+        assert_eq!(Ground::chunk(&residency, pos).unwrap().mark(local), Some(Mark::Whole));
+
+        residency.edited(pos, idx, Voxel::new(wg.ladder, RampMode::Off).unwrap());
+        assert_eq!(Ground::chunk(&residency, pos).unwrap().mark(local), Some(Mark::Nothing));
+
+        residency.edited(pos, idx, Voxel::bare(wg.surface).unwrap());
+        assert_eq!(Ground::chunk(&residency, pos).unwrap().mark(local), None);
+    }
+
+    #[test]
+    fn saved_dug_and_built_chunk_reloads_identical_chunk_ground() {
+        use mork_core::movement::facets::Ground;
+        use mork_core::world::block::AIR;
+        use mork_core::world::ground::generate_map_chunk;
+        use mork_core::world::store::SavedChunk;
+
+        let (wg, table, squares, mut store, mut residency, loads, jobs) = faceted_fixture(true);
+        let pos = ChunkPos::new(0, 0, 0);
+        residency.centre(0, Some(pos));
+        let mut generator = Generator::new();
+        for tick in 1..=8 {
+            residency.keep(tick, &store, &loads, &jobs);
+            while let Some(Job::Load { slot }) = jobs.take() {
+                loads.build_with_squares(slot as usize, &mut generator, &wg, squares.seed(), &table, Some(&squares));
+            }
+        }
+        let low = pos.voxel(0);
+        let edits = [
+            (VoxelPos::new(low.x + 2, low.y + 3, low.z + 4), AIR, RampMode::Off),
+            (VoxelPos::new(low.x + 5, low.y + 6, low.z + 7), wg.slab, RampMode::Off),
+            (VoxelPos::new(low.x + 8, low.y + 9, low.z + 10), wg.ladder, RampMode::Off),
+        ];
+        for (at, block, mode) in edits {
+            let ev = store
+                .edit(at, block, mode, |blocks| {
+                    squares
+                        .with_square([0, 0], |sq| {
+                            let _ = generate_map_chunk(&wg, &table, squares.map(), sq, squares.seed(), pos, blocks);
+                        })
+                        .expect("warm");
+                })
+                .expect("room")
+                .expect("changed");
+            residency.edited(ev.pos, usize::from(ev.index), ev.voxel);
+        }
+        let original = Ground::chunk(&residency, pos).expect("original ChunkGround").clone();
+
+        // Capture into SavedChunk and restore into a brand-new store & residency (save/rejoin).
+        let mut saved = [SavedChunk::empty()];
+        assert_eq!(store.capture(&mut saved).used, 1);
+        let mut restored_store = ChunkStore::with_squares(squares.seed(), wg, table.kinds, 8, Some(squares.clone()));
+        restored_store.restore(&saved[0]).expect("restores");
+        let mut restored_residency = Residency::new_faceted(4, 4, 1, 4, (0, 0), 4, 1, &table);
+        let restored_loads = Loads::new_faceted(4);
+        let restored_jobs = Jobs::new(4);
+        restored_residency.centre(0, Some(pos));
+        for tick in 1..=8 {
+            restored_residency.keep(tick, &restored_store, &restored_loads, &restored_jobs);
+            while let Some(Job::Load { slot }) = restored_jobs.take() {
+                restored_loads.build_with_squares(
+                    slot as usize,
+                    &mut generator,
+                    &wg,
+                    squares.seed(),
+                    &table,
+                    Some(&squares),
+                );
+            }
+        }
+        let reloaded = Ground::chunk(&restored_residency, pos).expect("reloaded ChunkGround");
+        assert_eq!(*reloaded, original, "reloaded ChunkGround must match original bit-for-bit");
+    }
+
+    #[test]
+    fn cold_square_never_blocks_residency_for_unedited_or_edited_chunks() {
+        use mork_core::movement::facets::{Ground, Mark};
+        use mork_core::world::block::AIR;
+        use mork_core::world::store::SavedChunk;
+
+        let (wg, table, squares, mut store, mut residency, loads, jobs) = faceted_fixture(false);
+        let pos = ChunkPos::new(0, 0, 0);
+        // Put an edited chunk in `store` while square [0, 0] is still cold.
+        let mut saved = SavedChunk::empty();
+        saved.pos = pos;
+        saved.version = 1;
+        let dug_local = [2, 3, 4];
+        let dug_idx = mork_core::world::coords::local_index(dug_local[0], dug_local[1], dug_local[2]);
+        saved.blocks[dug_idx] = Voxel::new(AIR, RampMode::Off).unwrap();
+        store.restore(&saved).expect("restore edited chunk");
+
+        // Tick 1: keep() must NOT hold the edited chunk while [0, 0] is cold, and must dispatch a worker load.
+        residency.centre(0, Some(pos));
+        residency.keep(1, &store, &loads, &jobs);
+        assert!(residency.chunk(pos).is_none(), "edited chunk must wait for worker while square is cold");
+        assert!(residency.held() == 0, "no chunk held before worker finishes");
+
+        let mut dispatched = 0;
+        let mut generator = Generator::new();
+        while let Some(Job::Load { slot }) = jobs.take() {
+            dispatched += 1;
+            loads.build_with_squares(slot as usize, &mut generator, &wg, squares.seed(), &table, Some(&squares));
+        }
+        assert!(dispatched > 0, "cold edited chunk dispatched to worker");
+
+        // Tick 2: now due and built -> resident with saved edit AND real map corner depths.
+        residency.keep(2, &store, &loads, &jobs);
+        let ground = Ground::chunk(&residency, pos).expect("resident after worker builds square");
+        assert_eq!(ground.mark(dug_local), Some(Mark::Nothing));
+        assert!(ground.nodes().iter().any(|&d| d != 0), "corner depths came from built map square");
     }
 }

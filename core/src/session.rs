@@ -18,6 +18,9 @@
 //! - one `OverlayRecord` per shown chunk slot (`predicted_slots`), holding the voxel list a
 //!   `JobKind::Overlay` worker applies over its resident source chunk;
 //! - one `EditRecord` per edit job out at once (`EDIT_RECORDS`), holding the run of edits it makes;
+//! - when actors and bones are sized (`ShadeSizing`), the flashlight-shading records: one
+//!   `ShadeHeader` per light slot, `SHADE_SNAPSHOTS` pose snapshots (headers, actor bounds, bone
+//!   middles) and `SHADE_OUTPUTS` per light slot of generation arrays and bone-bit words;
 //! - the replica's tables, which only the API thread touches (`replica::Tables`).
 //!
 //! Who touches what, which is the whole synchronisation story:
@@ -47,12 +50,16 @@ use std::sync::atomic::{
 };
 
 use crate::actors::arena::Arena;
+use crate::actors::position::MorkPosition;
 use crate::content::{MAX_PREDICTED_BUILDS, MAX_SLOTS};
+use crate::movement::facets::ChunkGround;
 use crate::replica::Tables;
 use crate::world::ChunkPos;
 use crate::world::block::MorkBlockTable;
 use crate::world::chunk::{self, SLOT_BYTES};
-use crate::world::cone::{BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS};
+use crate::world::cone::{
+    BEAM_BOX_CHUNKS, BEAM_BOX_COLUMNS, BEAM_BOX_WORDS, Beam, ShadeActorPose, ShadeSnapshot, shade_words_for,
+};
 use crate::world::coords::{AREA, CHUNK_EDGE_METRES, VOXEL_METRES, VoxelPos};
 use crate::world::light::{
     ACTOR_BOX_CHUNKS, ACTOR_BOX_COLUMNS, ActorLight, Body, CARRIED_LIGHT_BYTES, ColumnTops, NEIGHBOUR_COLUMNS,
@@ -125,6 +132,27 @@ pub const CONE_SLOT_RESERVE: u32 = MAX_CONE_JOBS_OUT * BEAM_BOX_CHUNKS as u32;
 pub const BEAM_BUFFER_BYTES: usize = (BEAM_BOX_WORDS * size_of::<u32>()).next_multiple_of(BLOCK_ALIGNMENT);
 /// A light slot's beam buffers: the published box and the one its next cone job writes.
 pub const BEAM_BUFFERS: u32 = 2;
+/// Pose snapshots kept for flashlight shading: one workers read while the main thread writes the
+/// other.
+pub const SHADE_SNAPSHOTS: u32 = 2;
+/// Shade output buffers per light slot: one drawn from while a worker writes the other.
+pub const SHADE_OUTPUTS: u32 = 2;
+
+/// Sizes the session block's flashlight-shading buffers from the declared actor slots and the
+/// largest loaded rig's bones (D-PSG42SGCEEZ762OS). Zero on either reserves nothing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShadeSizing {
+    pub actors: u32,
+    pub max_bones: u32,
+}
+
+impl ShadeSizing {
+    pub const NONE: Self = Self { actors: 0, max_bones: 0 };
+
+    pub const fn active(self) -> bool {
+        self.actors > 0 && self.max_bones > 0
+    }
+}
 /// The tops of a column no chunk the client wants is lit from, which a light job reads as open sky:
 /// the brightest it can be, so a light near the held volume's edge is never darker for want of it.
 pub static OPEN_TOPS: ColumnTops = [NO_TOP; AREA];
@@ -216,6 +244,8 @@ pub enum Task {
     Light(u32),
     /// A cone job's record, one of `MAX_CONE_JOBS_OUT`.
     Cone(u32),
+    /// A light slot's flashlight-shading job, one of `LIGHT_SLOTS`.
+    Shade(u32),
 }
 
 const TASK_KIND_SHIFT: u32 = 29;
@@ -230,6 +260,7 @@ impl Task {
             Self::Column(index) => 2 << TASK_KIND_SHIFT | index,
             Self::Light(index) => 3 << TASK_KIND_SHIFT | index,
             Self::Cone(index) => 4 << TASK_KIND_SHIFT | index,
+            Self::Shade(index) => 5 << TASK_KIND_SHIFT | index,
         }
     }
 
@@ -241,6 +272,7 @@ impl Task {
             2 => Self::Column(index),
             3 => Self::Light(index),
             4 => Self::Cone(index),
+            5 => Self::Shade(index),
             _ => unreachable!("a task word is one `encode` made"),
         }
     }
@@ -268,9 +300,9 @@ impl JobKind {
     }
 }
 
-/// The most edits one `JobKind::Edit` job builds: a tick's worth of the heaviest building the rules
-/// allow, which is the server desk's edits and one of each player's, so a chunk that took them all
-/// is brought up to date by one job.
+/// The most edits one `JobKind::Edit` job builds (matching `MAX_SECTION_EDITS`). How many edits a
+/// tick can make to a chunk follows from the content's desk, its player count and what hunters may
+/// break in a tick, so one tick can fill more than one job.
 pub const MAX_RUN_EDITS: usize = 32;
 /// The edit jobs out at once, each with an `EditRecord` of its own; a chunk whose run finds none free
 /// waits, as one that finds no free slot does.
@@ -284,13 +316,17 @@ pub struct OverlayVoxel {
     pub voxel: Voxel,
 }
 
+/// The most voxels a single `JobKind::Overlay` job may write: up to `MAX_EDIT_VOXELS` per
+/// predicted build across `MAX_PREDICTED_BUILDS` entries (`plan-review.md` point 7).
+pub const MAX_OVERLAY_VOXELS: usize = MAX_PREDICTED_BUILDS as usize * crate::build::MAX_EDIT_VOXELS;
+
 /// The voxel list a `JobKind::Overlay` job lays over its source chunk: lives in the session block's
 /// overlay-record region, one record per shown slot, so `SlotHeader` does not widen.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverlayRecord {
     pub len: u32,
-    pub voxels: [OverlayVoxel; MAX_PREDICTED_BUILDS as usize],
+    pub voxels: [OverlayVoxel; MAX_OVERLAY_VOXELS],
 }
 
 /// The edits a `JobKind::Edit` job builds into its source chunk, in the order the server made them:
@@ -406,6 +442,27 @@ pub struct ConeJob {
     /// The column record of each chunk column of the box, x fastest; `NO_SLOT` for one the client
     /// follows no column of.
     pub columns: [u32; BEAM_BOX_COLUMNS],
+}
+
+/// What a worker is asked to build in a light slot's shade record: limb shadow bit-records for
+/// every actor of `snapshot` that `beam` looks into, walked through `box_buffer` (centred on
+/// `centre`) and written to `output`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ShadeJob {
+    pub beam: Beam,
+    pub centre: VoxelPos,
+    pub box_buffer: u32,
+    pub snapshot: u32,
+    pub output: u32,
+}
+
+/// Header of one pose snapshot in the session block: the camera origin the snapshot's camera-
+/// relative actor bounds and bone middles are expressed from, and how many actors are present.
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ShadePoseHeader {
+    pub origin: MorkPosition,
+    pub count: u32,
 }
 
 /// The tops a column job changed, as the range of heights they moved among: those between the
@@ -569,10 +626,26 @@ struct ConeHeader {
     columns: [AtomicU32; BEAM_BOX_COLUMNS],
 }
 
+#[repr(C, align(64))]
+struct ShadeHeader {
+    ticket: Ticket,
+    frame: [AtomicI32; 3],
+    centre: [AtomicI32; 3],
+    eye: [AtomicU32; 3],
+    look: [AtomicU32; 3],
+    cos_half_angle: AtomicU32,
+    range: AtomicU32,
+    level: AtomicU32,
+    box_buffer: AtomicU32,
+    snapshot: AtomicU32,
+    output: AtomicU32,
+}
+
 const _: () = assert!(size_of::<SlotHeader>() == 2 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<LightHeader>() == 7 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<MeshHeader>() == 4 * BLOCK_ALIGNMENT);
 const _: () = assert!(size_of::<ColumnHeader>() == BLOCK_ALIGNMENT);
+const _: () = assert!(size_of::<ShadeHeader>() == 2 * BLOCK_ALIGNMENT);
 
 /// A mesh page's header: the chunk's position, and a word of how many of the page's quads are its,
 /// `PAGE_COUNT_BITS` wide, above which each run has a bit for each facing its quads have, run by run,
@@ -620,6 +693,9 @@ pub struct Session {
     columns: u32,
     pages: u32,
     kinds: u32,
+    shade_actors: u32,
+    shade_max_bones: u32,
+    shade_words_per_record: u32,
     table: MorkBlockTable,
     worldgen: MorkWorldgen,
     /// How many pages the free stack holds; the stack is the bottom of its region.
@@ -631,6 +707,11 @@ pub struct Session {
 unsafe impl Sync for Session {}
 // SAFETY: as above; the session is handed to the workers by pointer and outlives their use of it.
 unsafe impl Send for Session {}
+
+const _: () = assert!(
+    !std::mem::needs_drop::<ChunkGround>() && align_of::<ChunkGround>() <= BLOCK_ALIGNMENT,
+    "per-slot ChunkGround lives directly in the session block without Drop"
+);
 
 #[derive(Clone, Copy)]
 struct Layout {
@@ -652,49 +733,107 @@ struct Layout {
     beam_buffers_offset: usize,
     overlays_offset: usize,
     edits_offset: usize,
+    shades_offset: usize,
+    shade_pose_headers_offset: usize,
+    shade_pose_actors_offset: usize,
+    shade_pose_actors_stride: usize,
+    shade_pose_middles_offset: usize,
+    shade_pose_middles_stride: usize,
+    shade_output_gens_offset: usize,
+    shade_output_gens_stride: usize,
+    shade_output_words_offset: usize,
+    shade_output_words_stride: usize,
     tables_offset: usize,
     tables_bytes: usize,
+    /// One `ChunkGround` per chunk slot for faceted worlds, placed at the end of the session block.
+    grounds_offset: usize,
+    ground_stride: usize,
     total: usize,
 }
 
-fn layout(spec: &MorkSessionSpec) -> Option<Layout> {
+fn layout_with_shade(spec: &MorkSessionSpec, shade: ShadeSizing) -> Option<Layout> {
     let slots = spec.slots()? as usize;
     let (columns, pages) = (spec.columns as usize, spec.mesh_pages as usize);
+    let (shade_actors, shade_max_bones, shade_wpr) = if shade.active() {
+        let max_bones = shade.max_bones as usize;
+        (shade.actors as usize, max_bones, shade_words_for(max_bones))
+    } else {
+        (0, 0, 0)
+    };
+    let shade_pose_actors_stride =
+        shade_actors.checked_mul(size_of::<ShadeActorPose>())?.checked_next_multiple_of(BLOCK_ALIGNMENT)?;
+    let shade_pose_middles_stride = shade_actors
+        .checked_mul(shade_max_bones)?
+        .checked_mul(size_of::<[f32; 3]>())?
+        .checked_next_multiple_of(BLOCK_ALIGNMENT)?;
+    let shade_output_gens_stride =
+        shade_actors.checked_mul(size_of::<u32>())?.checked_next_multiple_of(BLOCK_ALIGNMENT)?;
+    let shade_output_words_stride = shade_actors
+        .checked_mul(shade_wpr)?
+        .checked_mul(size_of::<u32>())?
+        .checked_next_multiple_of(BLOCK_ALIGNMENT)?;
+    let shade_headers_bytes = if shade.active() { LIGHT_SLOTS as usize * size_of::<ShadeHeader>() } else { 0 };
+    let shade_pose_headers_bytes =
+        if shade.active() { SHADE_SNAPSHOTS as usize * size_of::<ShadePoseHeader>() } else { 0 };
+    let shade_pose_actors_bytes = (SHADE_SNAPSHOTS as usize).checked_mul(shade_pose_actors_stride)?;
+    let shade_pose_middles_bytes = (SHADE_SNAPSHOTS as usize).checked_mul(shade_pose_middles_stride)?;
+    let shade_outputs_count = LIGHT_SLOTS as usize * SHADE_OUTPUTS as usize;
+    let shade_output_gens_bytes = shade_outputs_count.checked_mul(shade_output_gens_stride)?;
+    let shade_output_words_bytes = shade_outputs_count.checked_mul(shade_output_words_stride)?;
+
     let mut at = size_of::<Session>().next_multiple_of(BLOCK_ALIGNMENT);
-    let mut region = |bytes: usize| {
+    let mut region = |bytes: usize| -> Option<usize> {
         let start = at;
-        at = (at + bytes).next_multiple_of(BLOCK_ALIGNMENT);
-        start
+        at = at.checked_add(bytes)?.checked_next_multiple_of(BLOCK_ALIGNMENT)?;
+        Some(start)
     };
     let payload_stride = SLOT_BYTES.next_multiple_of(BLOCK_ALIGNMENT);
+    let ground_stride = size_of::<ChunkGround>().next_multiple_of(BLOCK_ALIGNMENT);
     let tables_bytes = Tables::bytes(spec)?;
     Some(Layout {
-        slots_offset: region(slots * size_of::<SlotHeader>()),
-        payloads_offset: region(slots * payload_stride),
+        slots_offset: region(slots * size_of::<SlotHeader>())?,
+        payloads_offset: region(slots * payload_stride)?,
         payload_stride,
-        columns_offset: region(columns * size_of::<ColumnHeader>()),
-        tops_offset: region(columns * size_of::<ColumnTops>()),
-        heights_offset: region(columns * size_of::<Heights>()),
-        meshes_offset: region(slots * size_of::<MeshHeader>()),
-        page_headers_offset: region(pages * size_of::<PageHeader>()),
-        page_links_offset: region(pages * size_of::<u32>()),
-        free_pages_offset: region(pages * size_of::<u32>()),
-        pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>()),
-        lights_offset: region(LIGHT_SLOTS as usize * size_of::<LightHeader>()),
-        light_buffers_offset: region(LIGHT_SLOTS as usize * LIGHT_BUFFERS as usize * LIGHT_BUFFER_BYTES),
-        cones_offset: region(MAX_CONE_JOBS_OUT as usize * size_of::<ConeHeader>()),
-        beam_buffers_offset: region(LIGHT_SLOTS as usize * BEAM_BUFFERS as usize * BEAM_BUFFER_BYTES),
-        overlays_offset: region(spec.predicted_slots as usize * size_of::<OverlayRecord>()),
-        edits_offset: region(EDIT_RECORDS as usize * size_of::<EditRecord>()),
-        tables_offset: region(tables_bytes),
+        columns_offset: region(columns * size_of::<ColumnHeader>())?,
+        tops_offset: region(columns * size_of::<ColumnTops>())?,
+        heights_offset: region(columns * size_of::<Heights>())?,
+        meshes_offset: region(slots * size_of::<MeshHeader>())?,
+        page_headers_offset: region(pages * size_of::<PageHeader>())?,
+        page_links_offset: region(pages * size_of::<u32>())?,
+        free_pages_offset: region(pages * size_of::<u32>())?,
+        pages_offset: region(pages * PAGE_QUADS * size_of::<Quad>())?,
+        lights_offset: region(LIGHT_SLOTS as usize * size_of::<LightHeader>())?,
+        light_buffers_offset: region(LIGHT_SLOTS as usize * LIGHT_BUFFERS as usize * LIGHT_BUFFER_BYTES)?,
+        cones_offset: region(MAX_CONE_JOBS_OUT as usize * size_of::<ConeHeader>())?,
+        beam_buffers_offset: region(LIGHT_SLOTS as usize * BEAM_BUFFERS as usize * BEAM_BUFFER_BYTES)?,
+        overlays_offset: region(spec.predicted_slots as usize * size_of::<OverlayRecord>())?,
+        edits_offset: region(EDIT_RECORDS as usize * size_of::<EditRecord>())?,
+        shades_offset: region(shade_headers_bytes)?,
+        shade_pose_headers_offset: region(shade_pose_headers_bytes)?,
+        shade_pose_actors_offset: region(shade_pose_actors_bytes)?,
+        shade_pose_actors_stride,
+        shade_pose_middles_offset: region(shade_pose_middles_bytes)?,
+        shade_pose_middles_stride,
+        shade_output_gens_offset: region(shade_output_gens_bytes)?,
+        shade_output_gens_stride,
+        shade_output_words_offset: region(shade_output_words_bytes)?,
+        shade_output_words_stride,
+        tables_offset: region(tables_bytes)?,
         tables_bytes,
+        grounds_offset: region(slots.checked_mul(ground_stride)?)?,
+        ground_stride,
         total: at,
     })
 }
 
-/// What the block must hold for `spec`; `None` when it is refused.
+/// What the block must hold for `spec` with no flashlight shading; `None` when it is refused.
 pub fn footprint(spec: &MorkSessionSpec) -> Option<usize> {
-    Some(layout(spec)?.total)
+    footprint_with_shade(spec, ShadeSizing::NONE)
+}
+
+/// What the block must hold for `spec` and `shade`; `None` when refused.
+pub fn footprint_with_shade(spec: &MorkSessionSpec, shade: ShadeSizing) -> Option<usize> {
+    Some(layout_with_shade(spec, shade)?.total)
 }
 
 impl Session {
@@ -708,7 +847,25 @@ impl Session {
         table: &MorkBlockTable,
         worldgen: &MorkWorldgen,
     ) -> Result<NonNull<Session>, InitError> {
-        let Some(layout) = layout(spec)
+        // SAFETY: delegated to `init_with_shade` with the same block contract.
+        unsafe { Self::init_with_shade(block, len, spec, ShadeSizing::NONE, table, worldgen) }
+    }
+
+    /// As `init`, reserving flashlight-shading regions sized by `shade`.
+    ///
+    /// # Safety
+    /// `block` must be valid for writes of `len` bytes and stay untouched by the caller until the
+    /// core reports the session closed.
+    #[allow(clippy::cast_possible_truncation)] // `words_per_record` is at most `u32::MAX / 32 + 1`
+    pub unsafe fn init_with_shade(
+        block: *mut u8,
+        len: usize,
+        spec: &MorkSessionSpec,
+        shade: ShadeSizing,
+        table: &MorkBlockTable,
+        worldgen: &MorkWorldgen,
+    ) -> Result<NonNull<Session>, InitError> {
+        let Some(layout) = layout_with_shade(spec, shade)
             .filter(|_| table.validate().is_ok())
             .filter(|_| worldgen.validate_against_blocks(table).is_ok())
         else {
@@ -718,10 +875,15 @@ impl Session {
             return Err(InitError::BadBlock);
         }
         let session = NonNull::new(block).ok_or(InitError::BadBlock)?.cast::<Session>();
+        let (shade_actors, shade_max_bones, shade_words_per_record) = if shade.active() {
+            (shade.actors, shade.max_bones, shade_words_for(shade.max_bones as usize) as u32)
+        } else {
+            (0, 0, 0)
+        };
         // SAFETY: the block is large enough and aligned, checked above. Zero is a valid state of
-        // every record header (all atomics), so zeroing the headers sets them up; the free stack
-        // is filled below, highest page first, so pages are taken from the lowest up and the
-        // client's copy stays dense.
+        // every record header (all atomics) and of the initial shade snapshots and outputs; the
+        // free stack is filled below, highest page first, so pages are taken from the lowest up
+        // and the client's copy stays dense.
         unsafe {
             block.write_bytes(0, layout.payloads_offset);
             block.add(layout.columns_offset).write_bytes(0, layout.tops_offset - layout.columns_offset);
@@ -729,6 +891,7 @@ impl Session {
             block.add(layout.lights_offset).write_bytes(0, layout.light_buffers_offset - layout.lights_offset);
             block.add(layout.cones_offset).write_bytes(0, layout.beam_buffers_offset - layout.cones_offset);
             block.add(layout.overlays_offset).write_bytes(0, layout.tables_offset - layout.overlays_offset);
+            block.add(layout.grounds_offset).write_bytes(0, layout.total - layout.grounds_offset);
             #[allow(clippy::cast_ptr_alignment)] // the region is 64-byte aligned
             let stack = block.add(layout.free_pages_offset).cast::<u32>();
             for (at, page) in (0..spec.mesh_pages).rev().enumerate() {
@@ -742,6 +905,9 @@ impl Session {
                 columns: spec.columns,
                 pages: spec.mesh_pages,
                 kinds: table.kinds,
+                shade_actors,
+                shade_max_bones,
+                shade_words_per_record,
                 table: *table,
                 worldgen: *worldgen,
                 free_pages: Mutex::new(spec.mesh_pages),
@@ -749,6 +915,22 @@ impl Session {
             });
         }
         Ok(session)
+    }
+
+    pub fn has_shade(&self) -> bool {
+        self.shade_actors > 0 && self.shade_max_bones > 0
+    }
+
+    pub fn shade_actors(&self) -> u32 {
+        self.shade_actors
+    }
+
+    pub fn shade_max_bones(&self) -> u32 {
+        self.shade_max_bones
+    }
+
+    pub fn shade_words_per_record(&self) -> u32 {
+        self.shade_words_per_record
     }
 
     pub fn slot_count(&self) -> u32 {
@@ -811,6 +993,61 @@ impl Session {
         unsafe { &*self.record(self.layout.cones_offset, MAX_CONE_JOBS_OUT, cone) }
     }
 
+    fn shade_header(&self, light: u32) -> &ShadeHeader {
+        assert!(self.has_shade(), "session has no shade region");
+        // SAFETY: a header region, set up by init when `has_shade()`.
+        unsafe { &*self.record(self.layout.shades_offset, LIGHT_SLOTS, light) }
+    }
+
+    fn shade_pose_header_ptr(&self, snapshot: u32) -> *mut ShadePoseHeader {
+        assert!(self.has_shade(), "session has no shade region");
+        self.record(self.layout.shade_pose_headers_offset, SHADE_SNAPSHOTS, snapshot)
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // 64-byte aligned region and stride
+    fn shade_pose_actors_ptr(&self, snapshot: u32) -> *mut ShadeActorPose {
+        assert!(self.has_shade() && snapshot < SHADE_SNAPSHOTS, "shade pose snapshot {snapshot} out of range");
+        // SAFETY: init reserved `SHADE_SNAPSHOTS` snapshots at this stride inside the block.
+        unsafe {
+            self.base
+                .add(self.layout.shade_pose_actors_offset + snapshot as usize * self.layout.shade_pose_actors_stride)
+                .cast::<ShadeActorPose>()
+        }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // 64-byte aligned region and stride
+    fn shade_pose_middles_ptr(&self, snapshot: u32) -> *mut [f32; 3] {
+        assert!(self.has_shade() && snapshot < SHADE_SNAPSHOTS, "shade pose snapshot {snapshot} out of range");
+        // SAFETY: init reserved `SHADE_SNAPSHOTS` snapshots at this stride inside the block.
+        unsafe {
+            self.base
+                .add(self.layout.shade_pose_middles_offset + snapshot as usize * self.layout.shade_pose_middles_stride)
+                .cast::<[f32; 3]>()
+        }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // 64-byte aligned region and stride
+    fn shade_output_gens_ptr(&self, light: u32, output: u32) -> *mut u32 {
+        assert!(
+            self.has_shade() && light < LIGHT_SLOTS && output < SHADE_OUTPUTS,
+            "shade output ({light}, {output}) out of range"
+        );
+        let at = (light as usize * SHADE_OUTPUTS as usize + output as usize) * self.layout.shade_output_gens_stride;
+        // SAFETY: init reserved `LIGHT_SLOTS * SHADE_OUTPUTS` buffers inside the block.
+        unsafe { self.base.add(self.layout.shade_output_gens_offset + at).cast::<u32>() }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // 64-byte aligned region and stride
+    fn shade_output_words_ptr(&self, light: u32, output: u32) -> *mut u32 {
+        assert!(
+            self.has_shade() && light < LIGHT_SLOTS && output < SHADE_OUTPUTS,
+            "shade output ({light}, {output}) out of range"
+        );
+        let at = (light as usize * SHADE_OUTPUTS as usize + output as usize) * self.layout.shade_output_words_stride;
+        // SAFETY: init reserved `LIGHT_SLOTS * SHADE_OUTPUTS` buffers inside the block.
+        unsafe { self.base.add(self.layout.shade_output_words_offset + at).cast::<u32>() }
+    }
+
     fn ticket(&self, task: Task) -> &Ticket {
         match task {
             Task::Chunk(slot) => &self.header(slot).ticket,
@@ -818,6 +1055,7 @@ impl Session {
             Task::Column(column) => &self.column_header(column).ticket,
             Task::Light(light) => &self.light_header(light).ticket,
             Task::Cone(cone) => &self.cone_header(cone).ticket,
+            Task::Shade(light) => &self.shade_header(light).ticket,
         }
     }
 
@@ -848,6 +1086,15 @@ impl Session {
         assert!(slot < self.slots, "slot {slot} is outside the session");
         // SAFETY: init reserved this slot's payload inside the block.
         unsafe { self.base.add(self.layout.payloads_offset + slot as usize * self.layout.payload_stride) }
+    }
+
+    #[allow(clippy::cast_ptr_alignment)] // grounds_offset and ground_stride are 64-byte aligned
+    fn ground_ptr(&self, slot: u32) -> *mut ChunkGround {
+        assert!(slot < self.slots, "slot {slot} is outside the session");
+        // SAFETY: init reserved this slot's `ChunkGround` inside the block.
+        unsafe {
+            self.base.add(self.layout.grounds_offset + slot as usize * self.layout.ground_stride).cast::<ChunkGround>()
+        }
     }
 
     fn tops(&self, column: u32) -> *mut ColumnTops {
@@ -948,6 +1195,27 @@ impl Session {
             buffer: header.buffer.load(Relaxed),
             sources: header.sources.each_ref().map(|source| source.load(Relaxed)),
             columns: header.columns.each_ref().map(|column| column.load(Relaxed)),
+        }
+    }
+
+    /// The job a light slot's shade record was given.
+    pub fn shade_job(&self, light: u32) -> ShadeJob {
+        let header = self.shade_header(light);
+        let [fx, fy, fz] = header.frame.each_ref().map(|a| a.load(Relaxed));
+        let [cx, cy, cz] = header.centre.each_ref().map(|a| a.load(Relaxed));
+        ShadeJob {
+            beam: Beam {
+                frame: ChunkPos::new(fx, fy, fz),
+                eye: header.eye.each_ref().map(|a| f32::from_bits(a.load(Relaxed))),
+                look: header.look.each_ref().map(|a| f32::from_bits(a.load(Relaxed))),
+                cos_half_angle: f32::from_bits(header.cos_half_angle.load(Relaxed)),
+                range: f32::from_bits(header.range.load(Relaxed)),
+                level: u8::try_from(header.level.load(Relaxed)).expect("a light level was stored"),
+            },
+            centre: VoxelPos::new(cx, cy, cz),
+            box_buffer: header.box_buffer.load(Relaxed),
+            snapshot: header.snapshot.load(Relaxed),
+            output: header.output.load(Relaxed),
         }
     }
 
@@ -1072,7 +1340,7 @@ impl ApiSide {
     /// dedicated overlay record (`slot - regular_slots`); false when the slot is not free.
     pub fn request_overlay(&self, slot: u32, job: &Job, voxels: &[OverlayVoxel], now_ns: u64) -> bool {
         assert!(job.kind == JobKind::Overlay, "request_overlay requires JobKind::Overlay");
-        assert!(voxels.len() <= MAX_PREDICTED_BUILDS as usize, "overlay voxels fit in OverlayRecord");
+        assert!(voxels.len() <= MAX_OVERLAY_VOXELS, "overlay voxels fit in OverlayRecord");
         let record_ptr = self.overlay_record_for_slot(slot);
         let header = self.header(slot);
         self.request(Task::Chunk(slot), now_ns, || {
@@ -1087,7 +1355,7 @@ impl ApiSide {
             header.hash.store(0, Relaxed);
             let mut record = OverlayRecord {
                 len: u32::try_from(voxels.len()).expect("overlay len fits u32"),
-                voxels: [OverlayVoxel::default(); MAX_PREDICTED_BUILDS as usize],
+                voxels: [OverlayVoxel::default(); MAX_OVERLAY_VOXELS],
             };
             record.voxels[..voxels.len()].copy_from_slice(voxels);
             // SAFETY: the slot is the API thread's until the request is queued, and each shown
@@ -1169,6 +1437,28 @@ impl ApiSide {
         })
     }
 
+    pub fn request_shade(&self, light: u32, job: &ShadeJob, now_ns: u64) -> bool {
+        let header = self.shade_header(light);
+        self.request(Task::Shade(light), now_ns, || {
+            store_pos(&header.frame, job.beam.frame);
+            for (cell, axis) in header.centre.iter().zip([job.centre.x, job.centre.y, job.centre.z]) {
+                cell.store(axis, Relaxed);
+            }
+            for (cell, axis) in header.eye.iter().zip(job.beam.eye) {
+                cell.store(axis.to_bits(), Relaxed);
+            }
+            for (cell, axis) in header.look.iter().zip(job.beam.look) {
+                cell.store(axis.to_bits(), Relaxed);
+            }
+            header.cos_half_angle.store(job.beam.cos_half_angle.to_bits(), Relaxed);
+            header.range.store(job.beam.range.to_bits(), Relaxed);
+            header.level.store(u32::from(job.beam.level), Relaxed);
+            header.box_buffer.store(job.box_buffer, Relaxed);
+            header.snapshot.store(job.snapshot, Relaxed);
+            header.output.store(job.output, Relaxed);
+        })
+    }
+
     /// Undoes a request whose job the queue refused.
     pub fn unrequest(&self, task: Task) {
         let ticket = self.ticket(task);
@@ -1228,6 +1518,15 @@ impl ApiSide {
         self.payload(slot).cast_const()
     }
 
+    /// The slot's faceted ground, for the client to read. Only a delivered Ready slot on a faceted
+    /// world holds one, and it is untouched until the slot is released.
+    pub fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: init zeroed the grounds region (all fields are plain integers), and a delivered
+        // Ready slot's ground is written whole before release-publishing Ready and untouched until
+        // this side releases the slot.
+        unsafe { &*self.ground_ptr(slot) }
+    }
+
     /// The voxel at `index` of the slot's chunk; `None` while the slot holds none.
     pub fn chunk_voxel(&self, slot: u32, index: usize) -> Option<Voxel> {
         self.held_chunk(slot).map(|bytes| chunk::voxel(bytes, index))
@@ -1275,6 +1574,77 @@ impl ApiSide {
         // SAFETY: the buffer is `CARRIED_LIGHT_BYTES` long inside the block, and no worker writes
         // `MERGED_BUFFER`; the client reads it only between pumps, and `&mut self` holds the API side.
         unsafe { std::slice::from_raw_parts_mut(self.light_buffer_ptr(light, MERGED_BUFFER), CARRIED_LIGHT_BYTES) }
+    }
+
+    /// Mutable access to pose snapshot `snapshot` on the API thread.
+    ///
+    /// # Safety
+    /// No in-flight shade job reads `snapshot` (its pin count is 0).
+    pub unsafe fn shade_pose_snapshot_mut(
+        &mut self,
+        snapshot: u32,
+    ) -> (&mut ShadePoseHeader, &mut [ShadeActorPose], &mut [[f32; 3]]) {
+        let actors = self.shade_actors as usize;
+        let max_bones = self.shade_max_bones as usize;
+        // SAFETY: from the caller; `&mut self` excludes other API-thread references and the three
+        // regions are disjoint inside the block.
+        unsafe {
+            (
+                &mut *self.shade_pose_header_ptr(snapshot),
+                std::slice::from_raw_parts_mut(self.shade_pose_actors_ptr(snapshot), actors),
+                std::slice::from_raw_parts_mut(self.shade_pose_middles_ptr(snapshot), actors * max_bones),
+            )
+        }
+    }
+
+    /// Read-only view of pose snapshot `snapshot` on the API thread.
+    pub fn shade_pose_snapshot(&self, snapshot: u32) -> ShadeSnapshot<'_> {
+        let max_bones = self.shade_max_bones as usize;
+        // SAFETY: only the API thread mutates pose snapshots, and `&self` prevents concurrent writes.
+        unsafe {
+            let header = &*self.shade_pose_header_ptr(snapshot);
+            let count = (header.count as usize).min(self.shade_actors as usize);
+            ShadeSnapshot {
+                origin: header.origin,
+                actors: std::slice::from_raw_parts(self.shade_pose_actors_ptr(snapshot), count),
+                middles: std::slice::from_raw_parts(self.shade_pose_middles_ptr(snapshot), count * max_bones),
+                max_bones,
+            }
+        }
+    }
+
+    /// Read-only view of shade output `(light, output)` (`gens`, `words`) on the API thread.
+    ///
+    /// # Safety
+    /// No in-flight shade job writes `(light, output)`.
+    pub unsafe fn shade_output(&self, light: u32, output: u32) -> (&[u32], &[u32]) {
+        let actors = self.shade_actors as usize;
+        let wpr = self.shade_words_per_record as usize;
+        // SAFETY: from the caller; both slices lie inside the block's reserved output regions.
+        unsafe {
+            (
+                std::slice::from_raw_parts(self.shade_output_gens_ptr(light, output), actors),
+                std::slice::from_raw_parts(self.shade_output_words_ptr(light, output), actors * wpr),
+            )
+        }
+    }
+
+    /// Mutable access to shade output `(light, output)` (`gens`, `words`) on the API thread, used
+    /// by the in-step shading path when no worker job is in flight.
+    ///
+    /// # Safety
+    /// No in-flight shade job writes `(light, output)`.
+    pub unsafe fn shade_output_mut(&mut self, light: u32, output: u32) -> (&mut [u32], &mut [u32]) {
+        let actors = self.shade_actors as usize;
+        let wpr = self.shade_words_per_record as usize;
+        // SAFETY: from the caller; `&mut self` excludes other API-thread references and both slices
+        // are disjoint inside the block.
+        unsafe {
+            (
+                std::slice::from_raw_parts_mut(self.shade_output_gens_ptr(light, output), actors),
+                std::slice::from_raw_parts_mut(self.shade_output_words_ptr(light, output), actors * wpr),
+            )
+        }
     }
 
     /// The mesh a delivered Ready mesh slot holds.
@@ -1359,6 +1729,24 @@ impl WorkerSide<'_> {
         unsafe { std::slice::from_raw_parts(self.session.payload(slot), SLOT_BYTES) }
     }
 
+    /// Writes the slot's faceted ground, for the worker that owns the slot.
+    ///
+    /// # Safety
+    /// The slot is Writing and owned by the calling worker, and nothing else reads or writes it.
+    pub unsafe fn write_ground(&self, slot: u32, ground: ChunkGround) {
+        // SAFETY: from the caller; `ChunkGround` has no Drop impl so overwriting is sound.
+        unsafe { self.session.ground_ptr(slot).write(ground) };
+    }
+
+    /// Another slot's faceted ground, for a job that builds on it or meshes beside it.
+    ///
+    /// # Safety
+    /// The slot is delivered and Ready, and the API thread leaves it alone until the job finishes.
+    pub unsafe fn ground(&self, slot: u32) -> &ChunkGround {
+        // SAFETY: from the caller.
+        unsafe { &*self.session.ground_ptr(slot) }
+    }
+
     /// The column record's tops, for the worker that owns it to write.
     ///
     /// # Safety
@@ -1419,6 +1807,52 @@ impl WorkerSide<'_> {
     pub unsafe fn beam_buffer_mut(&self, light: u32, buffer: u32) -> &mut [u32] {
         // SAFETY: from the caller; the buffer is `BEAM_BOX_WORDS` long inside the block.
         unsafe { std::slice::from_raw_parts_mut(self.session.beam_buffer_ptr(light, buffer), BEAM_BOX_WORDS) }
+    }
+
+    /// A published beam box buffer pinned for a shade job to read.
+    ///
+    /// # Safety
+    /// The API thread pinned `(light, buffer)` for this shade job's life, so no cone job writes it.
+    pub unsafe fn beam_buffer(&self, light: u32, buffer: u32) -> &[u32] {
+        // SAFETY: from the caller; the buffer is `BEAM_BOX_WORDS` long inside the block.
+        unsafe { std::slice::from_raw_parts(self.session.beam_buffer_ptr(light, buffer), BEAM_BOX_WORDS) }
+    }
+
+    /// A pose snapshot pinned for a shade job to read.
+    ///
+    /// # Safety
+    /// The API thread pinned `snapshot` for this shade job's life, so it will not overwrite it.
+    pub unsafe fn shade_pose_snapshot(&self, snapshot: u32) -> ShadeSnapshot<'_> {
+        let max_bones = self.session.shade_max_bones as usize;
+        // SAFETY: from the caller; the API thread wrote `snapshot` before queueing this job.
+        unsafe {
+            let header = &*self.session.shade_pose_header_ptr(snapshot);
+            let count = (header.count as usize).min(self.session.shade_actors as usize);
+            ShadeSnapshot {
+                origin: header.origin,
+                actors: std::slice::from_raw_parts(self.session.shade_pose_actors_ptr(snapshot), count),
+                middles: std::slice::from_raw_parts(self.session.shade_pose_middles_ptr(snapshot), count * max_bones),
+                max_bones,
+            }
+        }
+    }
+
+    /// The shade output buffers (`gens`, `words`) a shade job writes to.
+    ///
+    /// # Safety
+    /// The shade job's record is Writing and owned by the calling worker, and `(light, output)` is
+    /// the un-published output buffer named by its job.
+    #[allow(clippy::mut_from_ref)]
+    pub unsafe fn shade_output_mut(&self, light: u32, output: u32) -> (&mut [u32], &mut [u32]) {
+        let actors = self.session.shade_actors as usize;
+        let wpr = self.session.shade_words_per_record as usize;
+        // SAFETY: from the caller; both regions are disjoint inside the block.
+        unsafe {
+            (
+                std::slice::from_raw_parts_mut(self.session.shade_output_gens_ptr(light, output), actors),
+                std::slice::from_raw_parts_mut(self.session.shade_output_words_ptr(light, output), actors * wpr),
+            )
+        }
     }
 
     /// Says what light the light job found its actor's body stands in.
@@ -1519,14 +1953,19 @@ pub(crate) mod tests_support {
 
     /// A session of `spec` in a block of its own, and the block's layout to free it with.
     pub fn session_of(spec: &MorkSessionSpec) -> (ApiSide, *mut u8, Layout) {
+        session_of_with_shade(spec, ShadeSizing::NONE)
+    }
+
+    /// A session of `spec` and `shade` in a block of its own, and the block's layout to free it with.
+    pub fn session_of_with_shade(spec: &MorkSessionSpec, shade: ShadeSizing) -> (ApiSide, *mut u8, Layout) {
         let world = crate::content::tests_support::test_shared();
         let table = world.table();
-        let size = footprint(spec).expect("accepted");
+        let size = footprint_with_shade(spec, shade).expect("accepted");
         let memory = Layout::from_size_align(size, BLOCK_ALIGNMENT).expect("a layout");
         // SAFETY: a non-zero size.
         let block = unsafe { alloc_zeroed(memory) };
         // SAFETY: the block is `size` bytes, aligned, and freed only by the test that made it.
-        let session = unsafe { Session::init(block, size, spec, &table, &world.worldgen()) };
+        let session = unsafe { Session::init_with_shade(block, size, spec, shade, &table, &world.worldgen()) };
         // SAFETY: the one handle, and the block outlives it.
         (unsafe { ApiSide::new(session.expect("fits")) }, block, memory)
     }
@@ -1582,7 +2021,7 @@ mod tests {
 
     #[test]
     fn the_footprint_follows_the_slot_count() {
-        let lights = layout(&SPEC).expect("accepted");
+        let lights = layout_with_shade(&SPEC, ShadeSizing::NONE).expect("accepted");
         let slots = (SPEC.resident_chunks + SPEC.spare_slots + CONE_SLOT_RESERVE) as usize;
         assert_eq!(
             lights.columns_offset - lights.payloads_offset,
@@ -1625,6 +2064,44 @@ mod tests {
     }
 
     #[test]
+    fn the_shade_footprint_scales_with_declared_actors_and_bones() {
+        let base = footprint(&SPEC).expect("accepted");
+        assert_eq!(footprint_with_shade(&SPEC, ShadeSizing::NONE), Some(base));
+        assert_eq!(footprint_with_shade(&SPEC, ShadeSizing { actors: 0, max_bones: 50 }), Some(base));
+        assert_eq!(footprint_with_shade(&SPEC, ShadeSizing { actors: 64, max_bones: 0 }), Some(base));
+        let small = footprint_with_shade(&SPEC, ShadeSizing { actors: 64, max_bones: 5 }).expect("fits");
+        let medium = footprint_with_shade(&SPEC, ShadeSizing { actors: 64, max_bones: 50 }).expect("fits");
+        let large = footprint_with_shade(&SPEC, ShadeSizing { actors: 256, max_bones: 50 }).expect("fits");
+        assert!(base < small && small < medium && medium < large, "{base} < {small} < {medium} < {large}");
+        let (api, block, memory) =
+            tests_support::session_of_with_shade(&SPEC, ShadeSizing { actors: 8, max_bones: 18 });
+        assert!(api.has_shade());
+        assert_eq!((api.shade_actors(), api.shade_max_bones(), api.shade_words_per_record()), (8, 18, 1));
+        let job = ShadeJob {
+            beam: Beam {
+                frame: ChunkPos::new(1, -2, 3),
+                eye: [4.5, 5.5, 6.5],
+                look: [0.0, 0.0, 1.0],
+                cos_half_angle: 0.75,
+                range: 40.0,
+                level: 15,
+            },
+            centre: VoxelPos::new(20, -27, 54),
+            box_buffer: 1,
+            snapshot: 1,
+            output: 1,
+        };
+        assert!(api.request_shade(3, &job, 99));
+        assert!(!api.request_shade(3, &job, 99), "busy shade record is refused");
+        assert_eq!(
+            (api.shade_job(3), api.state(Task::Shade(3)), api.requested_ns(Task::Shade(3))),
+            (job, SlotState::Queued, 99)
+        );
+        // SAFETY: allocated by `session_of_with_shade` with this layout.
+        unsafe { dealloc(block, memory) };
+    }
+
+    #[test]
     fn a_task_survives_its_trip_through_a_word() {
         for task in [
             Task::Chunk(0),
@@ -1632,6 +2109,7 @@ mod tests {
             Task::Column(7),
             Task::Light(LIGHT_SLOTS - 1),
             Task::Cone(MAX_CONE_JOBS_OUT - 1),
+            Task::Shade(LIGHT_SLOTS - 1),
         ] {
             assert_eq!(Task::decode(task.encode()), task);
         }
@@ -1722,7 +2200,7 @@ mod tests {
 
     #[test]
     fn a_page_header_holds_the_count_and_each_runs_facings() {
-        let facing = |face: u32| Quad([0, face << 28, 0]);
+        let facing = |face: u32| Quad([0, face << 28, 0, 0]);
         // Two runs of -x faces, then one that turns to +y, and a last run of one +z face.
         let quads: Vec<_> = (0..2 * RUN_QUADS)
             .map(|_| facing(0))
@@ -1738,7 +2216,7 @@ mod tests {
         assert_eq!(word & PAGE_LADDERS, 0, "a page of no ladder");
         assert_eq!(page_header(ChunkPos::new(0, 0, 0), &[])[3], 0, "an empty page has no run to draw");
         // A page of ladders' faces says so, above its count and its runs' facings, which stay as they were.
-        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0])).collect();
+        let ladders: Vec<_> = quads.iter().map(|quad| Quad([0, quad.0[1] | LADDER_BIT, 0, 0])).collect();
         let [.., ladders_word] = page_header(ChunkPos::new(-1, 2, -3), &ladders);
         assert_eq!(ladders_word.cast_unsigned(), word | PAGE_LADDERS);
     }
@@ -1797,6 +2275,60 @@ mod tests {
         assert!(seen > 10_000 && under_the_floor > 100, "{seen} {under_the_floor}");
     }
 
+    /// Every faceted-ground triangle (slopes, cliffs, overhangs, downward tunnel roofs) sets every
+    /// normal-sign bit in its page header's run facings so `facing_eye` never culls a visible facet.
+    #[test]
+    #[allow(clippy::cast_precision_loss, clippy::many_single_char_names)]
+    fn a_run_says_every_way_its_facets_tilt() {
+        let mut state = 0x71e3_9b4d_u32;
+        let mut roll = move |below: u32| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state % below
+        };
+        let edge = EDGE as f32;
+        let [mut seen, mut downward] = [0, 0];
+        for _ in 0..2000 {
+            let cell = [roll(4) as usize, roll(4) as usize, roll(4) as usize];
+            let verts: [[u16; 3]; 3] =
+                std::array::from_fn(|_| std::array::from_fn(|_| u16::try_from(roll(9) * 32).expect("<= 256")));
+            let pts: [[f32; 3]; 3] =
+                verts.map(|v| std::array::from_fn(|k| (cell[k] * 4) as f32 + f32::from(v[k]) / 64.0));
+            let e1: [f32; 3] = std::array::from_fn(|k| pts[1][k] - pts[0][k]);
+            let e2: [f32; 3] = std::array::from_fn(|k| pts[2][k] - pts[0][k]);
+            let normal = [e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]];
+            if normal.iter().map(|c| c * c).sum::<f32>() < 1e-3 {
+                continue;
+            }
+            let dom_axis = (0..3).max_by(|&a, &b| normal[a].abs().total_cmp(&normal[b].abs())).unwrap_or(1);
+            let face = 2 * dom_axis + usize::from(normal[dom_axis] > 0.0);
+            let quad = Quad::facet(cell, verts, 1, face, [0xf0; 3], false);
+            let word = page_header(ChunkPos::new(0, 0, 0), &[quad])[3].cast_unsigned();
+            let listed = word >> PAGE_COUNT_BITS & 0x3f;
+            let expected_signs = (0..3).fold(0u32, |mask, k| {
+                mask | u32::from(normal[k] < -1e-6) << (2 * k) | u32::from(normal[k] > 1e-6) << (2 * k + 1)
+            });
+            assert_eq!(listed, expected_signs, "exact normal sign bits for {verts:?} n {normal:?}");
+            for _ in 0..20 {
+                let eye: [f32; 3] = std::array::from_fn(|_| roll(96) as f32 - 40.0 + 0.5);
+                if (0..3).map(|k| normal[k] * (eye[k] - pts[0][k])).sum::<f32>() <= 0.01 {
+                    continue;
+                }
+                let may_point = (0..3).fold(0, |facing, k| {
+                    facing | u32::from(eye[k] <= edge) << (2 * k) | u32::from(eye[k] >= 0.0) << (2 * k + 1)
+                });
+                assert!(
+                    listed & may_point != 0,
+                    "cell {cell:?} verts {verts:?} n {normal:?} from {eye:?}: {listed:#b}"
+                );
+                seen += 1;
+                downward += u32::from(normal[1] < -0.01);
+            }
+        }
+        assert!(seen > 10_000 && downward > 2000, "{seen} {downward}");
+    }
+
     /// The culler's test (`client/src/terrain_cull_test.c`) is told no quad, only a header: the floor
     /// slope it draws is the one the mesher makes, and the facings it gives the culler are the ones
     /// `page_header` gives that slope's run.
@@ -1823,13 +2355,13 @@ mod tests {
     #[test]
     #[should_panic(expected = "a page holds ladders' faces alone or none")]
     fn a_page_of_ladders_and_other_faces_is_refused() {
-        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0]), Quad([0, LADDER_BIT, 0])]);
+        page_header(ChunkPos::new(0, 0, 0), &[Quad([0, 0, 0, 0]), Quad([0, LADDER_BIT, 0, 0])]);
     }
 
     #[test]
     fn a_mesh_s_ladders_take_pages_of_their_own_flagged_as_such() {
         let (api, block, memory) = session();
-        let (other, ladder) = (Quad([1, 2, 3]), Quad([1, LADDER_BIT | 2, 3]));
+        let (other, ladder) = (Quad([1, 2, 3, 0]), Quad([1, LADDER_BIT | 2, 3, 0]));
         // Other quads that fill their last page and that do not, each before ladders that fill
         // theirs and that do not, and a mesh of ladders alone.
         let meshes = [(PAGE_QUADS + 6, 5), (PAGE_QUADS, PAGE_QUADS + 1), (0, 3)];
@@ -1868,7 +2400,7 @@ mod tests {
         let (api, block, memory) = session();
         // SAFETY: the test plays the worker, holding the mesh slots it writes.
         let worker = unsafe { api.worker_side(Task::Mesh(0)) };
-        let quads = vec![Quad([1, 2, 3]); 2 * PAGE_QUADS + 1];
+        let quads = vec![Quad([1, 2, 3, 0]); 2 * PAGE_QUADS + 1];
         let mut pages = [0; MAX_PAGES_PER_MESH];
         assert!(worker.store_mesh(0, ChunkPos::new(1, 2, 3), &quads, &mut pages));
         assert_eq!(pages[..3], [0, 1, 2]);

@@ -54,18 +54,19 @@ export default {
       // wall at that pace is still a way on. It goes on for a minute to where it last saw or heard a player: a
       // value to tune in play.
       hunt: { give_up_s: 60.0, arrive_m: 0.25, stuck_m: 0.15, stuck_s: 0.5 },
-      // A hit a second that is over every block's threshold, so that no wall of the base game holds for good, and
-      // low enough that stone takes a lone zombie many times what a lamp does. The wind-up is how far into its clip the
-      // model's attack hits, so that a swing is seen from its first key and lands as it looks to.
+      // A hit a second strong enough to damage wood and softer blocks while brick, concrete and stone hold, leaving
+      // room for stronger kinds to break tougher walls first. The wind-up is how far into its clip the model's attack
+      // hits, so that a swing is seen from its first key and lands as it looks to.
       bash: { strength: 10, interval_s: 1.0, windup_s: 0.45 },
       // A pack keeps half a metre apart (bodies are 0.7 m wide and soft, so they overlap a little), each pushed by
-      // the others it reads, at most eight, so a pack in one spot costs eight reads a zombie. A push of strength 4
-      // is what holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on
-      // one another.
+      // the others it reads, at most 24, so a pack in one spot costs 24 reads a zombie: some 23 stand about one in
+      // the cells read at half a metre apart, and a crowd read short of that piles up. A push of strength 4 is what
+      // holds a convoy at its minimum while every member wishes ahead: a weaker one lets a pair close on one
+      // another.
       spacing: {
         separation_m: 0.5,
         separation_weight: 4.0,
-        separation_candidates: 8,
+        separation_candidates: 24,
         door_reach_m: 1.0,
         door_again_m: 2.0,
       },
@@ -75,6 +76,9 @@ export default {
       // 0.9 m/s stays well above the 0.3 m/s walk clip threshold while clearly below chase speed,
       // and 2.5–5.5 s pauses hold the slack idle stance long enough to read as idle.
       wander: { pace_m_per_s: 0.9, pause_min_s: 2.5, pause_max_s: 5.5, radius_m: 6.0 },
+      // Folded herds walk slowly enough that live wanderers keep up (~0.52 m/s average with pauses),
+      // rest 5 to 15 minutes at each goal, and roam up to 600 m from their home so the land never empties.
+      herd: { pace_m_per_s: 0.5, rest_min_s: 300.0, rest_max_s: 900.0, roam_radius_m: 600.0 },
     },
   },
 };

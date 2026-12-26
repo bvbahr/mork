@@ -33,7 +33,7 @@ The hit is dealt in that tick, but a block it breaks falls only after the tick's
 - **With a block inside its body:** the solid blocks its body overlaps, and no others. Nothing ahead of it frees it.
 - **Within reach, with a block between:** the obstruction on the line to the remembered place, and nothing else, since only the line has to open for it to be at you. Without this it would stand still at a window with you behind it.
 - **A ladder** lets a body through, so it is a target only where it is in the way: its top, when that is what a zombie stands on above its place (section 3).
-- **Among several:** the one with the least durability left, if any is damaged; then the one nearest the middle of its body; then by position. Neighbours finish one block together, and every run picks the same one.
+- **Among several:** first those it can break, or it would beat on brick with wood beside it for good; of them the one with the least durability left, if any is damaged; then the one nearest the middle of its body; then by position. Neighbours finish one block together, and every run picks the same one.
 
 It goes on until its body fits. In a tall wall one block thick that is about 8 blocks (2 wide, 4 high), 12 if it stands badly.
 
@@ -74,14 +74,14 @@ It cannot climb through a hole in a ceiling. What it gains is that the floor goe
 | wood | 8 | about 1 min |
 | brick, concrete, stone | hold | never |
 
-These are starting numbers for one hit a second, and arithmetic, not play. A crowd is faster. That concrete and stone hold too is the lead's reading of the owner's word on brick, as both are harder than brick; task/walls-that-hold builds the table and asks.
+These are starting numbers for one hit a second, and arithmetic, not play. A crowd is faster. Which blocks hold, and why, is D-SZX7757CNX3HFAQY.
 
 **Damage** is one table on the server, sized at freeze: place, damage, tick of the last hit, in the order of the last hit. Nothing is added to the voxels (D-WAOXUGTAMGD2HA2M). A block not hit for `damage_lasts_s` is whole again. A full table forgets sooner: it drops the block hit longest ago, and counts it. Any change of a voxel clears its damage, in `Sim::set_voxel`.
 
 **Breaking** is `set_voxel` to air, so saving, light, far mobs standing there and the word to clients follow as for any edit. A tick's breaks are made together, once its mobs have stepped (section 1). At most `breaks_per_tick`, 4 to start; the room for a tick's edits and the smallest outbox grow by it. `set_voxel` is told the cause (player, desk or bash) and each is counted; clients are not told. If the store of edited chunks is full, the block stays and it is counted.
 
 ### 5. Keeping at it, and changes of tier
-A zombie forgets a player it neither sees nor hears after `hunt.give_up_s`. That was 5 s when this was designed, where a brick takes one zombie 8, so **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The shipped zombie remembers for 60 s now, by their wish; the rule stays, since a wall may hold one zombie for longer. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count, so at a wall that holds it gives up like anywhere else.
+A zombie forgets a player it neither sees nor hears after `hunt.give_up_s`. That was 5 s when this was designed, where a block of a wall takes one zombie 8, so **a hit that does damage sets the unseen count back to zero** (the owner's answer 1). The shipped zombie remembers for 60 s now, by their wish; the rule stays, since a wall may hold one zombie for longer. The remembered place does not move. Once it stands there it has nothing to hit, and forgets once its memory runs out. A hit that does nothing does not count, so at a wall that holds it gives up like anywhere else.
 
 | | Near to far | Far to near | Restart |
 |---|---|---|---|
@@ -110,7 +110,7 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 
 ## What it costs
 
-**The tick.** Direct work only, all estimates, for 256 hunters at brick walls: hits 0.01 ms, 0.3 ms if all fall in one tick; breaks 0.2 ms, 0.6 at the cap. **What the whole tick takes is unknown.** Each break also makes the light of every player be worked out anew at their next look, hashes its chunk, and may search a column for its new top. A pursuit with one edit in every tick took 9.9 ms raw on slice/tiers' prototype. Brick at 256 hits a second breaks one block a tick, which is just that. So step 2 measures it before anything is built on it. First remedy if it misses: breaks fall together on every fourth tick, which cuts how often light starts anew and delays a break by a tenth of a second.
+**The tick.** Direct work only, all estimates, for 256 hunters at walls of eight hits a block: hits 0.01 ms, 0.3 ms if all fall in one tick; breaks 0.2 ms, 0.6 at the cap. **What the whole tick takes is unknown.** Each break also makes the light of every player be worked out anew at their next look, hashes its chunk, and may search a column for its new top. A pursuit with one edit in every tick took 9.9 ms raw on slice/tiers' prototype. Such a wall at 256 hits a second loses one block a tick, which is just that. So step 2 measures it before anything is built on it. First remedy if it misses: breaks fall together on every fourth tick, which cuts how often light starts anew and delays a break by a tenth of a second.
 
 **The downlink**, to one client that has everything in its interest:
 
@@ -120,16 +120,16 @@ A far zombie deals no hits and so renews nothing; it may forget there. "Far" als
 | Four a tick in four columns, at the cap | 15 + 4 × 30 = 135 B, 32.4 kbit/s | 46.3 kbit/s |
 | Cracks, 8 in 8 chunks, 15 a second | at most 93 B, taken from the digests | 0.4 kbit/s more, 7 if it never shares a packet |
 
-Together some 25 to 32 kbit/s at a brick wall and 47 to 53 at the cap, if nothing shares a packet.
+Together some 25 to 32 kbit/s at a wall of wood and 47 to 53 at the cap, if nothing shares a packet.
 
 **Memory:** 2,048 places at 72 B, the index by voxel among them, 144 KiB. **Edited chunks:** every chunk a horde breaks into is stored whole for good, out of 1,024 for the world. The runs count them.
 
 ## The runs
 **B256, the tick.** Four sites with 64 hunters and two players each, as P256. The hunters are the game's own zombie, with the push of its pack: a kind without it does less work and hits almost three times as often.
-- *Wall:* before any hunter is spawned, a square ring about each pair, inner side 4 m, twelve blocks thick and six high: three layers of brick, and three of glass as tough as brick, which only this run's content set has.
+- *Wall:* before any hunter is spawned, a square ring about each pair, inner side 4 m, twelve blocks thick and six high: three layers of wood, and three of glass as tough as they are, which only this run's content set has.
   - Six high, since a wall of three is no wall for long: the first trial's hunters broke it into stairs and were over it in eleven seconds. They break only what their body needs, four layers, so the two on top leave them no room to step up.
-  - Glass on top, so that they see the players through it as they saw them over the low wall. Brick below, so that a break still takes a column's top.
-  - Six hits to a block, in this run's content set, where a brick of the game's takes eight. The hunters land some 170 hits a second. At eight to a block that breaks one in just about half of the ticks, which is the floor below, so chance would decide a fifth. At six it clears the floor by three standard deviations of a fifth's 200 ticks, and the tick has more to do, not less.
+  - Glass on top, so that they see the players through it as they saw them over the low wall. Wood below, so that a break still takes a column's top.
+  - Six hits to a block, in this run's content set, where the game's wood takes eight. The hunters land some 170 hits a second. At eight to a block that breaks one in just about half of the ticks, which is the floor below, so chance would decide a fifth. At six it clears the floor by three standard deviations of a fifth's 200 ticks, and the tick has more to do, not less.
   - Twelve thick, so that it outlasts the run whatever the hunters' push does: without it they were through six in 30 s.
 - *Admission:* as P256's: a hunter is kept if it sees a player from outside the ring, on ground laid level as R256's is. The run starts at noon, since at dusk, the base world's start, a zombie does not see that far. The hunters' ring reaches 11 m, so they are spawned between the wall and there, a few at each site in turn: site by site, the first wall would be half gone when the last was reached.
 - *Keeping it up:* the hunters see the players through the glass, so the siege does not depend on section 5's rule. The players stand still and each lays and digs a block inside the ring every 2 s, which is heard as well.
@@ -173,7 +173,8 @@ All are module tests.
 | Strength one below, equal to and one above the threshold; a thousand hits at equal; two zombies' hits add up | An off-by-one threshold; a weak kind that grinds through; a crowd that does not help |
 | Damage is gone after its time and not a tick sooner; any edit clears it; a full table forgets the oldest and counts it | Old damage on a new wall, or growth |
 | No hit from: a hunter that has slid 0.15 m; one moving within reach behind glass; one in the air; one whose obstruction went this tick | Bashing while passing an opening, or at nothing |
-| Through a brick wall, only blocks its body needed are gone; behind glass at reach, the glass goes; two at one wall finish the same block first | Useless breaking, standing at a window, thinly spread damage |
+| Through a wall of wood, only blocks its body needed are gone; behind glass at reach, the glass goes; two at one wall finish the same block first | Useless breaking, standing at a window, thinly spread damage |
+| At a wall of brick nothing breaks, and the pack gives up and wanders; with wood beside the brick the wood goes | A wall that holds only for one, or that holds them for good; a zombie that beats on brick beside a way in |
 | The hit lands a wind-up after its swing is told; one no longer blocked by then deals nothing, and its next swing keeps the interval | Damage before the arm, a hit from afar, faster hits after a miss |
 | The player moves on unseen behind the wall: every hit and step still goes to the remembered place | It tracks a hidden player |
 | Hits with effect keep the target, hits without do not, arrival ends it | Endless sieges |

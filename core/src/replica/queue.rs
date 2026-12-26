@@ -9,15 +9,14 @@ use crate::world::voxel::Voxel;
 
 use super::Word;
 
-/// The edits that may wait across the whole replica, queued or in a job: sixteen ticks of the
-/// heaviest building the rules allow (`MAX_RUN_EDITS`). An edit that finds the pool full costs its
-/// chunk a fetch of the whole of it.
+/// The edits that may wait across the whole replica, queued or in a job: sixteen full edit jobs
+/// (`MAX_RUN_EDITS`). An edit that finds the pool full costs its chunk a fetch of the whole of it.
 pub(super) const POOLED_EDITS: usize = 512;
 
 /// The loose edits (`LooseEdits`) that may be kept across the whole replica, which bounds what the
-/// aim reads beyond the runs: four ticks of the heaviest building (`MAX_RUN_EDITS`), as they wait
-/// only for the chunk asked for over their gap. A chunk whose edit finds no room keeps none until
-/// it is held anew (`LooseEdits::lost_through`).
+/// aim reads beyond the runs: four full edit jobs (`MAX_RUN_EDITS`), as they wait only for the
+/// chunk asked for over their gap. A chunk whose edit finds no room keeps none until it is held
+/// anew (`LooseEdits::lost_through`).
 pub(super) const LOOSE_EDITS: usize = 128;
 
 const NO_NODE: u32 = u32::MAX;

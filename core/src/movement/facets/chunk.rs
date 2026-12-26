@@ -1,0 +1,260 @@
+//! What the ground keeps of a chunk: the depths at the corners of its cells, its borders' among them, so that a cell
+//! never waits for a neighbour, and the marks of its voxels. An edit marks voxels and never changes a depth, so the
+//! copies of a border's depths cannot drift apart.
+
+use super::depth;
+use super::{CELL_VOXELS, CHUNK_CELLS, VOXEL};
+
+/// The nodes along one side of a chunk (`CHUNK_CELLS + 1 = 5`).
+pub const NODES_A_SIDE: usize = CHUNK_CELLS + 1;
+/// The depths a chunk keeps: x varies fastest, then z, then y, as the voxels of a chunk do.
+pub const NODES: usize = NODES_A_SIDE * NODES_A_SIDE * NODES_A_SIDE;
+/// The cells of a chunk, numbered in the same order (`4×4×4 = 64`).
+pub const CELLS: usize = CHUNK_CELLS * CHUNK_CELLS * CHUNK_CELLS;
+
+const _: () = assert!(CELLS <= 64 && CELL_VOXELS.pow(3) <= 64, "a bit for each cell and for each voxel of one");
+const _: () = assert!((CELL_VOXELS + 1).pow(3) <= 128, "a cell's voxel corners fit a u128");
+
+const CORNERS_A_SIDE: usize = CELL_VOXELS + 1;
+/// The 8 corners of voxel `(0, 0, 0)` in a cell's 5×5×5 corner lattice (`px + 5 * (pz + 5 * py)`).
+const VOXEL_CORNERS: u128 = 1 | (1 << 1) | (1 << 5) | (1 << 6) | (1 << 25) | (1 << 26) | (1 << 30) | (1 << 31);
+/// The five non-top neighbours (`-y`, `-x`, `+x`, `-z`, `+z`), matching [`CellCorners::buried_faces`].
+pub const BURIED_NEIGHBOURS: [[isize; 3]; 5] = [[0, -1, 0], [-1, 0, 0], [1, 0, 0], [0, 0, -1], [0, 0, 1]];
+/// The four corners of each face in [`BURIED_NEIGHBOURS`] on voxel `(0, 0, 0)`.
+const BURIED_FACES: [u128; 5] = [
+    1 | (1 << 1) | (1 << 5) | (1 << 6),          // -y
+    1 | (1 << 5) | (1 << 25) | (1 << 30),        // -x
+    (1 << 1) | (1 << 6) | (1 << 26) | (1 << 31), // +x
+    1 | (1 << 1) | (1 << 25) | (1 << 26),        // -z
+    (1 << 5) | (1 << 6) | (1 << 30) | (1 << 31), // +z
+];
+
+/// Sign bits (`depth >= 0` and `depth > 0`) at all 125 voxel corners of one `4×4×4` cell, computed
+/// once per mixed cell when building a beam's opacity box.
+#[derive(Clone, Copy, Debug)]
+pub struct CellCorners {
+    ge0: u128,
+    gt0: u128,
+}
+
+impl CellCorners {
+    /// Whether natural ground fills all of voxel `sub` (`0..CELL_VOXELS` on each axis).
+    #[must_use]
+    pub const fn wholly_ground(&self, sub: [usize; 3]) -> bool {
+        let shift = sub[0] + CORNERS_A_SIDE * (sub[2] + CORNERS_A_SIDE * sub[1]);
+        ((self.ge0 >> shift) & VOXEL_CORNERS) == VOXEL_CORNERS && ((self.gt0 >> shift) & VOXEL_CORNERS) != 0
+    }
+
+    /// Bitmask over [`BURIED_NEIGHBOURS`] of the non-top faces of voxel `sub` whose four corners
+    /// all have `depth >= 0` (the face lies wholly underground).
+    #[must_use]
+    pub fn buried_faces(&self, sub: [usize; 3]) -> u8 {
+        let shift = sub[0] + CORNERS_A_SIDE * (sub[2] + CORNERS_A_SIDE * sub[1]);
+        let bits = self.ge0 >> shift;
+        let mut mask = 0_u8;
+        for (face, &corners) in BURIED_FACES.iter().enumerate() {
+            if (bits & corners) == corners {
+                mask |= 1_u8 << face;
+            }
+        }
+        mask
+    }
+}
+
+/// What a voxel is instead of what the ground's depth makes of it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mark {
+    Nothing,
+    Whole,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChunkGround {
+    nodes: [i16; NODES],
+    /// The voxels marked in each cell, a bit each, x fastest.
+    pub(super) dug: [u64; CELLS],
+    pub(super) whole: [u64; CELLS],
+    /// The cells whose depths say they are all ground, and all open, a bit each.
+    pub(super) solid: u64,
+    pub(super) open: u64,
+}
+
+/// The number of a voxel within its cell and that cell's within the chunk.
+fn places([x, y, z]: [usize; 3]) -> (usize, usize) {
+    let number = |x: usize, y: usize, z: usize, side: usize| x + side * (z + side * y);
+    let cell = number(x / CELL_VOXELS, y / CELL_VOXELS, z / CELL_VOXELS, CHUNK_CELLS);
+    (cell, number(x % CELL_VOXELS, y % CELL_VOXELS, z % CELL_VOXELS, CELL_VOXELS))
+}
+
+impl ChunkGround {
+    #[must_use]
+    pub fn new(nodes: [i16; NODES]) -> Self {
+        let mut out = Self { nodes, dug: [0; CELLS], whole: [0; CELLS], solid: 0, open: 0 };
+        for cell in 0..CELLS {
+            let depths = out.cell(cell);
+            out.solid |= u64::from(depths.iter().all(|&d| d > 0)) << cell;
+            out.open |= u64::from(depths.iter().all(|&d| d <= 0)) << cell;
+        }
+        out
+    }
+
+    /// Marks the voxel, at its place within the chunk, or takes its mark away.
+    pub fn set_mark(&mut self, voxel: [usize; 3], mark: Option<Mark>) {
+        let (cell, bit) = places(voxel);
+        self.dug[cell] &= !(1 << bit);
+        self.whole[cell] &= !(1 << bit);
+        match mark {
+            Some(Mark::Nothing) => self.dug[cell] |= 1 << bit,
+            Some(Mark::Whole) => self.whole[cell] |= 1 << bit,
+            None => {}
+        }
+    }
+
+    /// The voxel's mark, at its place within the chunk.
+    #[must_use]
+    pub fn mark(&self, voxel: [usize; 3]) -> Option<Mark> {
+        let (cell, bit) = places(voxel);
+        if self.dug[cell] >> bit & 1 != 0 {
+            Some(Mark::Nothing)
+        } else {
+            (self.whole[cell] >> bit & 1 != 0).then_some(Mark::Whole)
+        }
+    }
+
+    /// Whether the depth fills the voxel's middle, whatever its mark.
+    #[must_use]
+    pub fn filled(&self, voxel: [usize; 3]) -> bool {
+        let (cell, _) = places(voxel);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "within a cell")]
+        let middle = voxel.map(|c| (c % CELL_VOXELS) as i32 * VOXEL + VOXEL / 2);
+        depth::at(&self.cell(cell).map(i32::from), middle) > 0
+    }
+
+    /// Whether any point of the voxel's cube has natural depth above zero, whatever its mark.
+    /// The field is piecewise linear on tetrahedra whose planes meet unit voxel cubes only at
+    /// voxel corners, so the maximum over the cube lies at one of its 8 corners.
+    #[must_use]
+    pub fn holds_ground(&self, voxel: [usize; 3]) -> bool {
+        let (cell, _) = places(voxel);
+        let depths = self.cell(cell).map(i32::from);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "within a cell")]
+        let base = voxel.map(|c| (c % CELL_VOXELS) as i32);
+        (0..8).any(|k| {
+            let corner = [0, 1, 2].map(|axis| (base[axis] + (k >> axis & 1)) * VOXEL);
+            depth::at(&depths, corner) > 0
+        })
+    }
+
+    /// Whether natural ground enters `voxel`'s cube (`holds_ground`) though its middle is open
+    /// (`!filled`), regardless of mark.
+    #[must_use]
+    pub fn sliver(&self, voxel: [usize; 3]) -> bool {
+        !self.filled(voxel) && self.holds_ground(voxel)
+    }
+
+    /// Whether natural ground fills all of `voxel`'s cube (`depth >= 0` at all 8 corners and
+    /// `depth > 0` at least once), whatever its mark. The field is piecewise linear on tetrahedra
+    /// whose planes meet unit voxel cubes only at voxel corners, so both extremes over the cube
+    /// lie at its 8 corners.
+    #[must_use]
+    pub fn wholly_ground(&self, voxel: [usize; 3]) -> bool {
+        let (cell, _) = places(voxel);
+        if self.solid >> cell & 1 != 0 {
+            return true;
+        }
+        if self.open >> cell & 1 != 0 {
+            return false;
+        }
+        let depths = self.cell(cell).map(i32::from);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "within a cell")]
+        let base = voxel.map(|c| (c % CELL_VOXELS) as i32);
+        let mut any_pos = false;
+        for k in 0..8 {
+            let corner = [0, 1, 2].map(|axis| (base[axis] + (k >> axis & 1)) * VOXEL);
+            let d = depth::at(&depths, corner);
+            if d < 0 {
+                return false;
+            }
+            any_pos |= d > 0;
+        }
+        any_pos
+    }
+
+    /// Sign bits (`depth >= 0` and `depth > 0`) at all 125 voxel corners of `cell` (`0..CELLS`).
+    #[must_use]
+    pub fn cell_corners(&self, cell: usize) -> CellCorners {
+        if self.solid >> cell & 1 != 0 {
+            return CellCorners { ge0: u128::MAX, gt0: u128::MAX };
+        }
+        let shape = depth::Shape::of(&self.cell(cell));
+        let (mut ge0, mut gt0) = (0_u128, 0_u128);
+        for py in 0..=CELL_VOXELS {
+            for pz in 0..=CELL_VOXELS {
+                for px in 0..=CELL_VOXELS {
+                    #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "0..=4")]
+                    let place = [px as i32 * VOXEL, py as i32 * VOXEL, pz as i32 * VOXEL];
+                    let d = depth::of(&shape, place);
+                    let bit = 1_u128 << (px + CORNERS_A_SIDE * (pz + CORNERS_A_SIDE * py));
+                    if d >= 0 {
+                        ge0 |= bit;
+                        if d > 0 {
+                            gt0 |= bit;
+                        }
+                    }
+                }
+            }
+        }
+        CellCorners { ge0, gt0 }
+    }
+
+    /// All `NODES` (125) corner depths in `Q`ths of a voxel, `x` fastest, then `z`, then `y`.
+    #[must_use]
+    pub const fn nodes(&self) -> &[i16; NODES] {
+        &self.nodes
+    }
+
+    /// The depths at `cell`'s 8 corners (`cell` in `0..CELLS`): bit 0 is x, bit 1 y, bit 2 z.
+    #[must_use]
+    pub fn cell_depths(&self, cell: usize) -> [i16; 8] {
+        self.cell(cell)
+    }
+
+    /// The natural depth (times `CELL`) at `place` (in movement units `0..=CELL` from `cell`'s low
+    /// corner) inside `cell` (`0..CELLS`). Above 0 is inside ground.
+    #[must_use]
+    pub fn depth_at(&self, cell: usize, place: [i32; 3]) -> i64 {
+        depth::at(&self.cell(cell).map(i32::from), place)
+    }
+
+    /// Bitmask of voxels in `cell` (`0..CELLS`) marked `Mark::Nothing`, bit `lx + 4*(lz + 4*ly)`.
+    #[must_use]
+    pub const fn dug_mask(&self, cell: usize) -> u64 {
+        self.dug[cell]
+    }
+
+    /// Bitmask of voxels in `cell` (`0..CELLS`) marked `Mark::Whole`, bit `lx + 4*(lz + 4*ly)`.
+    #[must_use]
+    pub const fn whole_mask(&self, cell: usize) -> u64 {
+        self.whole[cell]
+    }
+
+    /// Bitmask of cells (`0..CELLS`) whose 8 corners all have natural depth above zero.
+    #[must_use]
+    pub const fn solid_cells(&self) -> u64 {
+        self.solid
+    }
+
+    /// Bitmask of cells (`0..CELLS`) whose 8 corners all have natural depth at or below zero.
+    #[must_use]
+    pub const fn open_cells(&self) -> u64 {
+        self.open
+    }
+
+    /// The depths at a cell's corners: bit 0 of a corner's number is x, bit 1 y, bit 2 z.
+    pub(super) fn cell(&self, cell: usize) -> [i16; 8] {
+        let (x, z, y) = (cell % CHUNK_CELLS, cell / CHUNK_CELLS % CHUNK_CELLS, cell / CHUNK_CELLS / CHUNK_CELLS);
+        let low = x + NODES_A_SIDE * (z + NODES_A_SIDE * y);
+        let (up, along) = (NODES_A_SIDE * NODES_A_SIDE, NODES_A_SIDE);
+        [0, 1, up, up + 1, along, along + 1, along + up, along + up + 1].map(|step| self.nodes[low + step])
+    }
+}
