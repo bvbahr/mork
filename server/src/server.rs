@@ -302,6 +302,25 @@ impl Server {
     pub fn chunk_state(&self, pos: ChunkPos) -> ChunkState {
         self.shared.desk.edited_state(pos).unwrap_or_else(|| {
             let options = &self.shared.options;
+            if let Some(squares) = self.shared.squares.as_ref() {
+                let sq = mork_core::world::ground::MapSquares::square_of(pos);
+                squares.build_square(sq);
+                let mut blocks = mork_core::world::chunk::air();
+                squares
+                    .with_square(sq, |built| {
+                        let _ = mork_core::world::ground::generate_map_chunk(
+                            &options.worldgen,
+                            &options.blocks,
+                            squares.map(),
+                            built,
+                            squares.seed(),
+                            pos,
+                            &mut blocks,
+                        );
+                    })
+                    .expect("square was just built");
+                return ChunkState { version: 0, hash: mork_core::world::codec::chunk_hash(blocks.iter().copied()) };
+            }
             generated_state(&options.worldgen, options.content.world.terrain_seed, pos)
         })
     }

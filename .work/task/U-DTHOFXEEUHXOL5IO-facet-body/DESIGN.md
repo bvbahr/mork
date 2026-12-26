@@ -310,7 +310,7 @@ What a tick reads past the box:
 - *Below:* the fall; on the ground also the way down at the limit along both axes, the parts of the legs that end short of what they drop, and two voxels.
 - *Above:* the rise or the fall, whichever is more; on the ground the way up at the limit, then the step or, where it is more, the jump's apex.
 
-**Every mode** reaches the walking step through the speed it brings. A flight's and a ladder's own steps are not built on facets. **The ladder's ray** is a line and gets an extension of its own (`Ray`), as cells for a box of 5 m each way would not fit.
+**Every mode** reaches the walking step through the speed it brings, and step 5 builds climbing, flight and fly-through over the same facet sweeps (`facets::step_actor`, `replay_actor`, `step_jumping_actor`). **The ladder's ray** is a line and gets an extension of its own (`Ray`), as cells for a box of 5 m each way would not fit; `walks_on_facets` holds both the ray and the ladder's rung reads to the chunks held around the body.
 
 **The base set, at 30 Hz,** in cells walking, falling and rising: every kind takes 3 by 4 by 3, 4 by 4 by 4 and 3 by 3 by 3. The falling one is the most that fits the 64 cells, and it is the half of the terminal speed that decides it.
 
@@ -453,21 +453,24 @@ A mob there should ask the same sweeps of the same cells, and section 2's questi
 
 ## 10. Who asks the step and its questions
 
-| Caller | Asks |
-|---|---|
-| `server/src/sim.rs`, player and `step_mob` | `step`, `stepping_mode`, `jump_clears_step`, `held_to_speeds`, `StepBox::of` |
-| `server/src/sim/reduced.rs` | `step` (falling), `overlaps_solid`, `rests_on` |
-| `server/src/actors.rs`, rejoin and spawn | `overlaps_solid`, `rests_on`, `stand`, `reach_columns` |
-| `server/src/nav/graph.rs`, `nav/class.rs` | `Collider` directly (routes, off for the zombie) |
-| `server/src/residency.rs`, `residency/step_box.rs` | answers `Solids` and `Ladders`; the box a step reads |
-| `core/src/world/slope/reach.rs` | the step's reach, for `StepBox` |
-| `core/src/predict.rs`, `predict/view.rs` | `step` and `stepping_mode` in the replay, over predicted edits |
-| `core/src/predict.rs`, `holds_box` | which chunks a body's box touches, before the client steps it |
-| `core/src/predict/view.rs`, `crowded` | how far another body may have come since it was last told of |
-| `core/src/build.rs` | `stands_in`, `stands_within`, for the server's judge and prediction's |
-| `core/src/content/habitus.rs`, `validate_against_tick` | whether a tick's movement fits the held chunks, and whether it moves at all |
-| `core/src/movement/climb.rs` | `Collider`'s slide, rest and overlap, on ladders |
-| `capi/src/actors.rs`, `capi/src/remotes.rs` | the ladder seen; easing of a step |
+Every facet call takes a reusable scratch `cells: &mut facets::Cells` (sized to `Limit`, zero allocations per tick) and either `reach: &facets::Reach` (built once per actor kind at load via `facets::walks_on_facets`) or `habitus: &MorkHabitus`, over a ground implementing `facets::Ground` (and `movement::Ladders` where ladders or ladder tops apply).
+
+| Caller | Call today | Call on facets |
+|---|---|---|
+| `server/src/sim.rs`, player | `stepping_mode(habitus, &state, asked, &self.residency)`; `step(habitus, self.step_seconds, &ActorState { mode, ..state }, due.intent, &self.residency)` | `facets::stepping_mode(cells, habitus, &state, asked, ground)`; `facets::step_actor(cells, reach, &ActorState { mode, ..state }, due.intent, ground)` |
+| `server/src/sim.rs`, `step_mob` | `overlaps_solid(habitus, &state.position, &self.residency)`; `jump_clears_step` then `step`; `walking(habitus, dt, &state, intent)` for `Stepped::tried`; `held_to_speeds(habitus, velocity)`; `StepBox::of(habitus, tick_hz, longest_run)` | `facets::overlaps_solid(cells, habitus, &state.position, ground)`; `facets::step_jumping_actor(cells, reach, &state, intent, ground)` when chasing (else `facets::step_actor`; `facets::jump_clears` if asked alone); `facets::tried(reach, &state, intent)`; `facets::held_to_speeds(habitus, velocity)`; `StepBox` from `Reach::most`, `Reach::ray` and climbing rungs |
+| `server/src/sim/states.rs` | `overlaps_solid(habitus, &there, ground)` (judged against `Stepped::tried` from `movement::walking`) | `facets::overlaps_solid(cells, habitus, &there, ground)` (judged against `Stepped::tried` from `facets::tried`) |
+| `server/src/sim/reduced.rs`, `reduced/walk.rs` | `step(habitus, dt, state, no_input, ground)` (falling); `overlaps_solid(habitus, &pos, &ground)`; `rests_on(habitus, &pos, &ground)`; local `bears` | `facets::step_actor(cells, reach, state, no_input, ground)`; `facets::overlaps_solid(cells, habitus, &pos, &ground)`; `facets::rests(cells, reach, &pos, &ground)`; `facets::bears(cells, reach, state, &ground)` (reduced walk sweeps cells via `Ground` in `slice/faceted-ground`) |
+| `server/src/actors.rs`, rejoin and spawn | `overlaps_solid(habitus, &pos, &solids)`; `rests_on(habitus, &pos, &solids)`; `stand(habitus, x, z, &mut top, &mut solid_at)`; `reach_columns(habitus)` | `facets::overlaps_solid(cells, habitus, &pos, ground)`; `facets::rests(cells, reach, &pos, ground)` (or `facets::bears` if airborne/climbing); `facets::stand(cells, reach, x, z, y_voxels, ground)` (`y_voxels: Range<i32>` replaces `top`/`solid_at` closures: `seed_top..MAX_Y` for `Ground::Seed`, `MIN_Y..MAX_Y` for `Ground::Whole`); `facets::reach_columns(habitus)` |
+| size / pose change (crouch → stand, promotion) | `!overlaps_solid(new_habitus, &pos, ground)` | `facets::fits(cells, new_habitus, &pos, ground)` |
+| `server/src/nav/graph.rs`, `nav/class.rs` | `Collider::of(&class.habitus, chunk, solids)` (`walk`, `slide`, `fall`), `SKIN` | `facets::Cells` sweeps, `facets::overlaps_solid`, `facets::rests` and `facets::step_actor` with no `SKIN` (routes off for zombies; updated in `slice/faceted-ground`) |
+| `server/src/residency.rs`, `residency/step_box.rs` | implements `Solids` and `Ladders`; `StepBox::of(habitus, tick_hz, longest_run)` | implements `facets::Ground` and `Ladders`; `StepBox` sized from `facets::Reach::most`, `Reach::ray` and climbing rungs |
+| `core/src/world/slope/reach.rs` | `StepBox::of`, `body_reads`, `consumers`, `run_allowed` | reads `facets::Reach::of(habitus, tick_hz, limit)` (`most` and `ray`), including `terminal_speed / 2` slide sideways and level/bearing margins |
+| `core/src/predict.rs`, `predict/view.rs` | `step(rules.habitus, rules.step_seconds, &cursor.state, intent, &world)` in loop; `holds_box(habitus, &state, terrain)`; `crowded` with `habitus.highest_speed()` | `facets::replay_actor(cells, reach, &base, inputs, &world)` (or `facets::step_actor` per tick while judging builds, counting toward `REPLAY_SWEEPS`); `facets::stepping_mode(cells, habitus, &state, asked, &world)`; `holds_box` from `facets::BodyBox` in whole units and `Reach::most`; `crowded` with `highest_speed().max(terminal_speed / 2.0)` |
+| `core/src/build.rs` | `stands_in(habitus, feet, at)`, `stands_within(habitus, feet, at, margin)` | same names using `facets::BodyBox` in whole units, open-box convention (step 6); judge checks every voxel an act marks whole |
+| `core/src/content/habitus.rs`, `validate_against_tick` | `habitus.validate_against_tick(tick_hz)` (called from `server/src/server.rs`) | `facets::walks_on_facets(kind, habitus, tick_hz, limit)` beside `validate_against_tick` (stores the returned `Reach` per kind; drops `off_the_seams` once skin is gone) |
+| `core/src/movement/climb.rs` | `Collider`'s `slide`, `fall`, `rests_on`, `overlaps_solid`, `panel_along` | internal to `facets::climb`, called through `facets::step_actor`, `facets::replay_actor`, `facets::step_jumping_actor`, `facets::rests` and `facets::ladder_seen` |
+| `capi/src/actors.rs`, `capi/src/remotes.rs` | `ladder_seen(habitus, &wire.state, terrain)`; `carry_fallen` via `Collider::slide`/`fall`; `teleported` using `highest_speed` and `step_height` | `facets::ladder_seen(habitus, &wire.state, terrain)`; `carry_fallen` via `facets::Cells` X/Z/Y sweeps (or neutral `facets::step_actor`); `teleported` uses `2 * VOXEL_METRES` (1.0 m) per tick for `step_height >= VOXEL_METRES` and `highest_speed().max(terminal_speed / 2.0)` |
 
 What changes for them later:
 
@@ -589,6 +592,9 @@ Each is first run with its fault put in, and must fail. A fault that leaves its 
 | 4b | rows of one and of two, pressed on at 45° | put down once a tick |
 | 4b | a leg of 1 m at one cube and at two | a lift by the whole leg |
 | 4b | a rim of 0.65 m under a roof at 2.5 m, for 1.8 m and 1.9 m of body; a dug tunnel 2 m high, level and stepped; under the overhang | a lift to fixed heights |
+| 5 | a climb over a natural-facet-to-cube seam, through a two-voxel shaft with a hatch, and every way of taking hold and letting go | ladder pull snagging on a gentle facet slope; ladder run tops ignored (`RunTops::ACTIVE = false`) |
+| 5 | a flier pressed against a steep facet and under a sloping roof, never overlapping, falling on loss; noclip reading zero cells and clamping `MIN_Y..MAX_Y` | Y sweep skipped under roof; world-height clamp omitted |
+| 5 | random bodies told clear and borne across patches, gullies, wedges and ladder tops stay in the next step; `stand` across slopes, overhangs, exact-fit cavities, gullies and unheld chunks; `fits`, `stepping_mode`, `bears`, `held_to_speeds`, `tried`, `reach_columns`, `ladder_seen` | `rests` ignoring bearing; `stand` skipping `rests_on`; `stepping_mode` releasing buried `FlyThrough` |
 | 5 | nothing is read outside the box through mode changes, on ladders and by the ladder's ray | the ray left out of the reach |
 | 5 | the least speeds, for climbing and flight | as in step 2 |
 | 6 | a block's ground made whole under somebody's feet; a body inside the ground can leave | the judge asks of the block alone |

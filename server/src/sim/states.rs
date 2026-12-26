@@ -6,6 +6,7 @@ use std::cell::RefCell;
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::{HuntContent, MorkHabitus};
+use mork_core::movement::facets;
 use mork_core::movement::{
     ActorState, Ladders, MoveInput, SKIN, Solids, bearing_voxels, duration_ticks, overhead_voxels, overlaps_solid,
     wish_direction,
@@ -58,7 +59,9 @@ impl Sim {
             *sample = Sample::NONE;
         }
         let stood = sample.stood_for(&stepped.after.position, self.ran, stepped.hunt.stuck_m);
-        let state = state_of(stepped, stood >= duration_ticks(stepped.hunt.stuck_s, tick_hz), &self.residency);
+        let stuck = stood >= duration_ticks(stepped.hunt.stuck_s, tick_hz);
+        let facet_cells = self.store.worldgen().is_faceted().then_some(&mut self.facet_cells);
+        let state = state_of_with(stepped, stuck, &self.residency, facet_cells);
         let trying = match state {
             MobState::Blocked | MobState::HeldByPack | MobState::OnItsWay => true,
             MobState::UnderOrOver => !across(&stepped.after.position, &stepped.place, stepped.hunt.arrive_m),
@@ -108,13 +111,24 @@ impl Sim {
 }
 
 /// The first of the states that fits.
+#[cfg(test)]
 fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState {
+    state_of_with(stepped, stuck, ground, None)
+}
+
+fn state_of_with(
+    stepped: &Stepped<'_>,
+    stuck: bool,
+    ground: &Residency,
+    mut facet_cells: Option<&mut facets::Cells>,
+) -> MobState {
     let Stepped { habitus, hunt, after, place, in_sight, held, .. } = *stepped;
     if !after.grounded {
         return MobState::InAir;
     }
-    let obstructed_at_reach =
-        at_reach(stepped).then(|| in_line(habitus, &after, &place, ground).is_some() || ahead(stepped, ground));
+    let obstructed_at_reach = at_reach(stepped).then(|| {
+        in_line(habitus, &after, &place, ground).is_some() || ahead(stepped, ground, facet_cells.as_deref_mut())
+    });
     // Over an open way down it has not arrived: the question its walk asks.
     let open = over_an_open_way_down(habitus, hunt.arrive_m, &after.position, &place, ground);
     // One a block in its body holds cannot move at all, and hits that block with no wait.
@@ -135,7 +149,7 @@ fn state_of(stepped: &Stepped<'_>, stuck: bool, ground: &Residency) -> MobState 
     }
     if !stuck {
         MobState::OnItsWay
-    } else if held || obstructed_at_reach.unwrap_or_else(|| ahead(stepped, ground)) {
+    } else if held || obstructed_at_reach.unwrap_or_else(|| ahead(stepped, ground, facet_cells)) {
         MobState::Blocked
     } else if near_under_or_over(habitus, &after.position, &place)
         && lies_between(habitus, &after.position, &place, ground)
@@ -309,8 +323,11 @@ pub(super) fn stopped_towards(stepped: &Stepped<'_>) -> impl Iterator<Item = (us
 }
 
 /// Whether the body would enter a solid block within a voxel along an axis the step was stopped on.
-fn ahead(stepped: &Stepped<'_>, ground: &Residency) -> bool {
-    stopped_towards(stepped).any(|(_, there)| overlaps_solid(stepped.habitus, &there, ground))
+fn ahead(stepped: &Stepped<'_>, ground: &Residency, mut facet_cells: Option<&mut facets::Cells>) -> bool {
+    stopped_towards(stepped).any(|(_, there)| match facet_cells.as_deref_mut() {
+        Some(cells) => facets::overlaps_solid(cells, stepped.habitus, &there, ground),
+        None => overlaps_solid(stepped.habitus, &there, ground),
+    })
 }
 
 /// The ground, telling `each` of the solid blocks asked about and answering that there is none, so that a probe

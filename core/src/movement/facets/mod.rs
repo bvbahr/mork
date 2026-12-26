@@ -17,15 +17,25 @@ use crate::world::coords::{EDGE, VOXELS_PER_METRE};
 mod cap_tests;
 mod cells;
 mod chunk;
+mod climb;
+#[cfg(test)]
+mod climb_tests;
 mod depth;
 #[cfg(test)]
 mod fall_tests;
+mod flight;
+#[cfg(test)]
+mod flight_tests;
 #[cfg(test)]
 mod pairs;
 #[cfg(any(test, feature = "test-hooks"))]
 pub mod patches;
+mod questions;
+#[cfg(test)]
+mod questions_tests;
 #[cfg(test)]
 mod raised_tests;
+pub mod ray;
 mod reach;
 #[cfg(test)]
 mod reach_tests;
@@ -43,8 +53,14 @@ mod walk_tests;
 
 pub use cells::{Cells, Gathered, MOST_CELLS, REPLAY_SWEEPS, TooLarge};
 pub use chunk::{CELLS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+pub use questions::{
+    bears, fits, held_to_speeds, ladder_seen, overlaps_solid, reach_columns, rests, stand, stepping_mode, tried,
+};
 pub use reach::{Ray, Reach, Room, least_speed, walks_on_facets};
-pub use step::{Purpose, Refused, Watch, jump_clears, overlaps, replay, rests_on, step, step_jumping};
+pub use step::{
+    Purpose, Refused, Watch, jump_clears, overlaps, replay, replay_actor, rests_on, step, step_actor, step_jumping,
+    step_jumping_actor,
+};
 pub use sweep::{Face, Limit, Sweep};
 
 /// Units to a metre.

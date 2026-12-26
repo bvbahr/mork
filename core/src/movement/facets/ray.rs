@@ -1,0 +1,444 @@
+//! Exact ray intersection against faceted ground: shares the `i16` corner depths, voxel marks and
+//! strict `depth > 0` tie of [`ChunkGround`] and [`super::step`] so what a ray hits is what the
+//! mesh draws and what a body stands on.
+//!
+//! All arithmetic is IEEE-754 basic operations (`+`, `-`, `*`, `/`, `sqrt`) on `f64` with no
+//! trigonometry, anchored at the ray's starting chunk so client and server walk the same ray to
+//! the bit from any place in the world (`D-6YBFH3WEBI7SLHEA`, `D-NSOU4ADVCOQXUYOB`).
+
+use super::depth::{self, TETRAHEDRA};
+use super::{CELL_VOXELS, CHUNK_CELLS, ChunkGround, Ground, Mark};
+use crate::actors::position::MorkPosition;
+use crate::world::coords::{ChunkPos, EDGE, SHIFT, VOXEL_METRES, VoxelPos};
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "chunk edge is 16 voxels")]
+const CHUNK_VOXELS: i32 = EDGE as i32;
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "cell edge is 4 voxels")]
+const CELL_SPAN: i32 = CELL_VOXELS as i32;
+
+/// How a ray met solid matter inside a voxel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HitKind {
+    /// The ray started inside a whole cube or strictly inside natural ground (`depth > 0`).
+    Inside,
+    /// The ray entered a whole cube or the solid cut face of an unmarked voxel through a voxel
+    /// face; holds the outward unit normal of the face entered.
+    Face([i32; 3]),
+    /// The ray crossed the natural ground's depth-zero facet inside an unmarked voxel; holds the
+    /// tetrahedron's depth gradient (pointing into the ground, so `-gradient` faces outward).
+    Facet([i32; 3]),
+}
+
+/// The first solid voxel a ray meets on faceted ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Hit {
+    /// The hit voxel in world coordinates.
+    pub voxel: VoxelPos,
+    /// Distance along the ray in metres (`<= reach`).
+    pub distance: f32,
+    /// How the ray met the voxel.
+    pub kind: HitKind,
+    /// The voxel the ray stepped from to enter `voxel`, or `None` when the ray started inside
+    /// `voxel`.
+    pub before: Option<VoxelPos>,
+}
+
+/// Outcome of casting a ray against faceted ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Cast {
+    /// Hit solid ground or a whole cube within reach.
+    Hit(Hit),
+    /// Nothing solid was hit within reach; every chunk visited was held.
+    Miss,
+    /// The ray entered a voxel whose chunk or voxel state was not held before hitting anything.
+    Unheld(VoxelPos),
+}
+
+/// The voxel face that a tetrahedron's outward plane normal (`-gradient`) faces most, breaking
+/// ties in `Y > X > Z` order (matching `look_ground::field::faces`).
+#[must_use]
+pub fn face_of_gradient(grows: [i32; 3]) -> [i32; 3] {
+    let outward = grows.map(|g| -i64::from(g));
+    if outward == [0; 3] {
+        return [0, 1, 0];
+    }
+    let most = (0..3).fold(1, |m, i| if outward[i].abs() > outward[m].abs() { i } else { m });
+    let mut side = [0; 3];
+    side[most] = if outward[most] < 0 { -1 } else { 1 };
+    side
+}
+
+/// Casts a ray from `from` along `direction` up to `reach` metres against `ground`, reading voxel
+/// marks directly from [`ChunkGround::mark`].
+#[must_use]
+pub fn cast(from: &MorkPosition, direction: [i16; 3], reach: f32, ground: &impl Ground) -> Cast {
+    cast_inner(from, direction, reach, ground, |_, chunk, in_chunk| Some(chunk.mark(in_chunk)))
+}
+
+/// Casts a ray from `from` along `direction` up to `reach` metres against `ground`, resolving each
+/// visited voxel's mark through `mark` (`None` signals an unheld voxel and stops the ray as
+/// [`Cast::Unheld`]).
+#[must_use]
+pub fn cast_with_marks(
+    from: &MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: &impl Ground,
+    mark: impl Fn(VoxelPos) -> Option<Option<Mark>>,
+) -> Cast {
+    cast_inner(from, direction, reach, ground, |at, _, _| mark(at))
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "local offsets lie in 0..16")]
+fn cast_inner<G: Ground>(
+    from: &MorkPosition,
+    direction: [i16; 3],
+    reach: f32,
+    ground: &G,
+    mark: impl Fn(VoxelPos, &ChunkGround, [usize; 3]) -> Option<Option<Mark>>,
+) -> Cast {
+    if !reach.is_finite() || reach < 0.0 || !from.is_valid() || direction == [0; 3] {
+        return Cast::Miss;
+    }
+    let raw = direction.map(f64::from);
+    let length = (raw[0] * raw[0] + raw[1] * raw[1] + raw[2] * raw[2]).sqrt();
+    if !(length.is_finite() && length > 0.0) {
+        return Cast::Miss;
+    }
+    let dir = raw.map(|part| part / length);
+    let voxel_m = f64::from(VOXEL_METRES);
+    // `VOXEL_METRES` is 0.5 (a power of two), so converting offsets and reach to voxel lengths is exact.
+    let eyes = from.offset.map(|c| f64::from(c) / voxel_m);
+    let reach_v = f64::from(reach) / voxel_m;
+    let step = dir.map(|d| {
+        if d > 0.0 {
+            1
+        } else if d < 0.0 {
+            -1
+        } else {
+            0
+        }
+    });
+    let exit_t = |axis: usize, v: i32| -> f64 {
+        if step[axis] == 0 {
+            f64::INFINITY
+        } else {
+            let face = f64::from(v + i32::from(step[axis] > 0));
+            (face - eyes[axis]) / dir[axis]
+        }
+    };
+
+    let base_chunk = from.chunk;
+    let base_voxel = base_chunk.map(|c| c << SHIFT);
+    let mut voxel = eyes.map(|c| c.floor() as i32);
+    let mut next = [exit_t(0, voxel[0]), exit_t(1, voxel[1]), exit_t(2, voxel[2])];
+    let mut t_enter = 0.0_f64;
+    let mut entered: Option<(VoxelPos, [i32; 3])> = None;
+    let mut cached: Option<(ChunkPos, Option<&ChunkGround>)> = None;
+
+    loop {
+        let world_at = VoxelPos::new(
+            base_voxel[0].wrapping_add(voxel[0]),
+            base_voxel[1].wrapping_add(voxel[1]),
+            base_voxel[2].wrapping_add(voxel[2]),
+        );
+        let chunk_pos = ChunkPos::new(
+            base_chunk[0].wrapping_add(voxel[0].div_euclid(CHUNK_VOXELS)),
+            base_chunk[1].wrapping_add(voxel[1].div_euclid(CHUNK_VOXELS)),
+            base_chunk[2].wrapping_add(voxel[2].div_euclid(CHUNK_VOXELS)),
+        );
+        let held = match cached {
+            Some((pos, ch)) if pos == chunk_pos => ch,
+            _ => {
+                let ch = ground.chunk(chunk_pos);
+                cached = Some((chunk_pos, ch));
+                ch
+            }
+        };
+        let Some(chunk) = held else {
+            return Cast::Unheld(world_at);
+        };
+        let in_chunk = voxel.map(|c| c.rem_euclid(CHUNK_VOXELS) as usize);
+        let Some(voxel_mark) = mark(world_at, chunk, in_chunk) else {
+            return Cast::Unheld(world_at);
+        };
+
+        let axis = [0, 1, 2].into_iter().min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
+        let t_next = next[axis].max(t_enter);
+        let t_exit = t_next.min(reach_v);
+
+        if let Some(hit) =
+            hit_in_voxel(world_at, voxel, in_chunk, chunk, voxel_mark, eyes, dir, t_enter, t_exit, entered, voxel_m)
+        {
+            return Cast::Hit(hit);
+        }
+
+        if t_next > reach_v || !t_next.is_finite() {
+            return Cast::Miss;
+        }
+        let side = std::array::from_fn(|along| if along == axis { -step[axis] } else { 0 });
+        entered = Some((world_at, side));
+        voxel[axis] = voxel[axis].wrapping_add(step[axis]);
+        t_enter = t_next;
+        next[axis] = exit_t(axis, voxel[axis]);
+    }
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::too_many_arguments)]
+fn hit_in_voxel(
+    world_at: VoxelPos,
+    voxel: [i32; 3],
+    in_chunk: [usize; 3],
+    chunk: &ChunkGround,
+    voxel_mark: Option<Mark>,
+    eyes: [f64; 3],
+    dir: [f64; 3],
+    t_enter: f64,
+    t_exit: f64,
+    entered: Option<(VoxelPos, [i32; 3])>,
+    voxel_m: f64,
+) -> Option<Hit> {
+    let entry_hit = |t: f64| -> Hit {
+        let (before, kind) = match entered {
+            Some((prev, side)) => (Some(prev), HitKind::Face(side)),
+            None => (None, HitKind::Inside),
+        };
+        Hit { voxel: world_at, distance: (t * voxel_m) as f32, kind, before }
+    };
+    match voxel_mark {
+        Some(Mark::Whole) => Some(entry_hit(t_enter)),
+        Some(Mark::Nothing) => None,
+        None => {
+            let cell_idx = in_chunk[0] / CELL_VOXELS
+                + CHUNK_CELLS * (in_chunk[2] / CELL_VOXELS + CHUNK_CELLS * (in_chunk[1] / CELL_VOXELS));
+            if chunk.solid >> cell_idx & 1 != 0 {
+                return Some(entry_hit(t_enter));
+            }
+            if chunk.open >> cell_idx & 1 != 0 || !chunk.holds_ground(in_chunk) {
+                return None;
+            }
+            let cell_base = voxel.map(|c| f64::from(c.div_euclid(CELL_SPAN) * CELL_SPAN));
+            let q0 = std::array::from_fn(|i| eyes[i] - cell_base[i]);
+            let nodes = chunk.cell(cell_idx).map(i32::from);
+            let (t_hit, mixed) = mixed_ray_hit(&nodes, q0, dir, t_enter, t_exit)?;
+            Some(match mixed {
+                MixedHit::AtEntry => entry_hit(t_hit),
+                MixedHit::Facet(grows) => Hit {
+                    voxel: world_at,
+                    distance: (t_hit * voxel_m) as f32,
+                    kind: HitKind::Facet(grows),
+                    before: entered.map(|(prev, _)| prev),
+                },
+            })
+        }
+    }
+}
+
+enum MixedHit {
+    /// Depth was already strictly positive at `t_enter` (either inside ground or on a cut face).
+    AtEntry,
+    /// Crossed from `depth <= 0` into `depth > 0` across a tetrahedron's zero plane.
+    Facet([i32; 3]),
+}
+
+/// Earliest `t` in `[t_enter, t_exit]` where the cell's piecewise-linear depth at `q0 + t * dir`
+/// is strictly above 0.
+fn mixed_ray_hit(nodes: &[i32; 8], q0: [f64; 3], dir: [f64; 3], t_enter: f64, t_exit: f64) -> Option<(f64, MixedHit)> {
+    let mut splits = [t_enter, t_exit, 0.0, 0.0, 0.0];
+    let mut len = 2_usize;
+    for (a, b) in [(0, 1), (0, 2), (1, 2)] {
+        let dv = dir[a] - dir[b];
+        if dv != 0.0 {
+            let t = -(q0[a] - q0[b]) / dv;
+            if t > t_enter && t < t_exit {
+                splits[len] = t;
+                len += 1;
+            }
+        }
+    }
+    for i in 1..len {
+        let key = splits[i];
+        let mut j = i;
+        while j > 0 && splits[j - 1] > key {
+            splits[j] = splits[j - 1];
+            j -= 1;
+        }
+        splits[j] = key;
+    }
+
+    let cell_span = f64::from(CELL_SPAN);
+    let base_depth = f64::from(nodes[0]) * cell_span;
+    let eval = |t: f64, grows: [i32; 3]| -> f64 {
+        (0..3).fold(base_depth, |sum, i| sum + f64::from(grows[i]) * (q0[i] + dir[i] * t))
+    };
+
+    for k in 0..len - 1 {
+        let (a_t, b_t) = (splits[k], splits[k + 1]);
+        let mid_t = f64::midpoint(a_t, b_t);
+        let qm: [f64; 3] = std::array::from_fn(|i| q0[i] + dir[i] * mid_t);
+        let tet = (0..TETRAHEDRA)
+            .find(|&t| {
+                let [a, b, c] = depth::axes(t);
+                qm[a] >= qm[b] && qm[b] >= qm[c]
+            })
+            .unwrap_or(0);
+        let grows = depth::gradient(nodes, tet);
+        let d_a = eval(a_t, grows);
+        if d_a > 0.0 {
+            let kind = if k == 0 { MixedHit::AtEntry } else { MixedHit::Facet(grows) };
+            return Some((a_t, kind));
+        }
+        if b_t > a_t {
+            let d_b = eval(b_t, grows);
+            if d_b > 0.0 {
+                let frac = (-d_a) / (d_b - d_a);
+                return Some((a_t + (b_t - a_t) * frac, MixedHit::Facet(grows)));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::*;
+    use crate::movement::facets::{NODES, NODES_A_SIDE};
+    use crate::world::coords::local_xyz;
+
+    struct MapGround(BTreeMap<ChunkPos, ChunkGround>);
+
+    impl Ground for MapGround {
+        fn chunk(&self, at: ChunkPos) -> Option<&ChunkGround> {
+            self.0.get(&at)
+        }
+    }
+
+    /// Builds a chunk whose corner depths come from `f(wx, wy, wz)` in world voxel coordinates.
+    fn chunk_from(pos: ChunkPos, f: impl Fn(i32, i32, i32) -> i32) -> ChunkGround {
+        let mut nodes = [0_i16; NODES];
+        let base = pos.voxel(0);
+        for y in 0..NODES_A_SIDE {
+            for z in 0..NODES_A_SIDE {
+                for x in 0..NODES_A_SIDE {
+                    let wx = base.x + i32::try_from(x * CELL_VOXELS).expect("node fits i32");
+                    let wy = base.y + i32::try_from(y * CELL_VOXELS).expect("node fits i32");
+                    let wz = base.z + i32::try_from(z * CELL_VOXELS).expect("node fits i32");
+                    nodes[x + NODES_A_SIDE * (z + NODES_A_SIDE * y)] =
+                        i16::try_from(f(wx, wy, wz)).expect("depth fits i16");
+                }
+            }
+        }
+        ChunkGround::new(nodes)
+    }
+
+    fn look(dir: [f32; 3]) -> [i16; 3] {
+        crate::build::Look::along(dir).expect("non-zero").parts()
+    }
+
+    #[test]
+    fn ray_hits_sloped_facet_and_matches_depth_zero_surface() {
+        // Plane `y = 4.0 + 0.5 * (x - 4.0)`: depth = (4 + 0.5*(x - 4) - y) * 256 = (256*(4 - y) + 128*(x - 4)).
+        let origin = ChunkPos::new(0, 0, 0);
+        let cg = chunk_from(origin, |x, y, _| 256 * (4 - y) + 128 * (x - 4));
+        let mut map = BTreeMap::new();
+        map.insert(origin, cg);
+        let ground = MapGround(map);
+
+        // Straight down at x = 6.5 (surface at y = 5.25 -> inside voxel y = 5) from y = 9.0 (4.5 m).
+        let from = MorkPosition::of_voxel_centre([6, 9, 4]); // (3.25, 4.75, 2.25) m -> voxel (6.5, 9.5, 4.5)
+        let Cast::Hit(hit) = cast(&from, look([0.0, -1.0, 0.0]), 4.0, &ground) else {
+            panic!("expected slope hit");
+        };
+        assert_eq!(hit.voxel, VoxelPos::new(6, 5, 4));
+        // Distance from y = 9.5 to y = 5.25 is 4.25 voxels = 2.125 m.
+        assert!((hit.distance - 2.125).abs() < 1e-4, "got {}", hit.distance);
+        let HitKind::Facet(grows) = hit.kind else {
+            panic!("expected facet hit, got {:?}", hit.kind);
+        };
+        // Normal points up and -x, strongest along +y.
+        assert_eq!(face_of_gradient(grows), [0, 1, 0]);
+        assert!(grows[0] > 0 && grows[1] < 0);
+    }
+
+    #[test]
+    fn ray_hits_unmarked_sliver_and_tunnel_roof() {
+        let origin = ChunkPos::new(0, 0, 0);
+        // Gentle floor `y = 2.2`: voxel y=2 has middle at 2.5 (depth = -0.3 <= 0 -> open middle),
+        // bottom at 2.0 (depth = +0.2 > 0 -> sliver!).
+        let cg = chunk_from(origin, |_, y, _| 256 * (2 - y) + 51);
+        let (lx, ly, lz) = local_xyz(VoxelPos::new(4, 2, 4).index());
+        assert!(cg.sliver([lx, ly, lz]), "voxel y=2 must be a sliver");
+        let mut map = BTreeMap::new();
+        map.insert(origin, cg);
+        let ground = MapGround(map);
+
+        let from = MorkPosition::of_voxel_centre([4, 6, 4]);
+        let Cast::Hit(hit) = cast(&from, look([0.0, -1.0, 0.0]), 4.0, &ground) else {
+            panic!("expected sliver hit");
+        };
+        assert_eq!(hit.voxel, VoxelPos::new(4, 2, 4));
+        assert!(matches!(hit.kind, HitKind::Facet(_)));
+
+        // Overhanging tunnel roof: solid above y = 6.25 (`depth = (y - 6.25) * 256`).
+        let roof = chunk_from(origin, |_, y, _| 256 * (y - 6) - 64);
+        let mut roof_map = BTreeMap::new();
+        roof_map.insert(origin, roof);
+        let roof_ground = MapGround(roof_map);
+
+        let from_below = MorkPosition::of_voxel_centre([4, 2, 4]);
+        let Cast::Hit(roof_hit) = cast(&from_below, look([0.0, 1.0, 0.0]), 4.0, &roof_ground) else {
+            panic!("expected tunnel roof hit");
+        };
+        assert_eq!(roof_hit.voxel, VoxelPos::new(4, 6, 4));
+        let HitKind::Facet(grows) = roof_hit.kind else {
+            panic!("expected roof facet, got {:?}", roof_hit.kind);
+        };
+        assert_eq!(face_of_gradient(grows), [0, -1, 0]);
+    }
+
+    #[test]
+    fn ray_hits_cut_face_of_dug_natural_ground_and_respects_depth_zero_open_tie() {
+        let origin = ChunkPos::new(0, 0, 0);
+        // Solid natural ground everywhere, with voxel [4, 4, 4] dug out (`Mark::Nothing`).
+        let mut cg = ChunkGround::new([256; NODES]);
+        let (lx, ly, lz) = local_xyz(VoxelPos::new(4, 4, 4).index());
+        cg.set_mark([lx, ly, lz], Some(Mark::Nothing));
+        let mut map = BTreeMap::new();
+        map.insert(origin, cg);
+        let ground = MapGround(map);
+
+        let from = MorkPosition::of_voxel_centre([4, 4, 4]);
+        let Cast::Hit(hit) = cast(&from, look([1.0, 0.0, 0.0]), 4.0, &ground) else {
+            panic!("expected cut face hit");
+        };
+        assert_eq!(hit.voxel, VoxelPos::new(5, 4, 4));
+        assert_eq!(hit.kind, HitKind::Face([-1, 0, 0]));
+        assert_eq!(hit.before, Some(VoxelPos::new(4, 4, 4)));
+
+        // Depth == 0 everywhere is open, never hit.
+        let mut zero_map = BTreeMap::new();
+        zero_map.insert(origin, ChunkGround::new([0; NODES]));
+        assert_eq!(cast(&from, look([1.0, 0.0, 0.0]), 4.0, &MapGround(zero_map)), Cast::Miss);
+
+        // Ray grazing along the exact `depth == 0` plane (`y = 2.5`, inside mixed voxel y=2
+        // where depth is +128 at y=2 and -128 at y=3) never hits because depth == 0 is open.
+        let flat = chunk_from(origin, |_, y, _| 256 * (2 - y) + 128);
+        let mut flat_map = BTreeMap::new();
+        flat_map.insert(origin, flat);
+        let on_plane = MorkPosition { chunk: [0, 0, 0], offset: [2.25, 1.25, 2.25] }; // y = 2.5 voxels
+        assert_eq!(cast(&on_plane, look([1.0, 0.0, 0.0]), 4.0, &MapGround(flat_map)), Cast::Miss);
+    }
+
+    #[test]
+    fn ray_stops_at_unheld_chunk_with_unheld() {
+        let origin = ChunkPos::new(0, 0, 0);
+        let mut map = BTreeMap::new();
+        map.insert(origin, ChunkGround::new([-256; NODES]));
+        let ground = MapGround(map);
+
+        let from = MorkPosition::of_voxel_centre([14, 4, 4]);
+        assert_eq!(cast(&from, look([1.0, 0.0, 0.0]), 4.0, &ground), Cast::Unheld(VoxelPos::new(16, 4, 4)));
+    }
+}

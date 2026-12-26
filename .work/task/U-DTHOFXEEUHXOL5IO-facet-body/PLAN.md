@@ -302,13 +302,13 @@ DESIGN.md's section 2 for a fall's way, section 3 for the step up, section 8 for
 
 **Settled (owner, sheet `hanging-blocks`, 2026-12-25): a block that hangs in the air, with nothing under it, counts as two and is not walked up.** That matches `cube_level` in `cells.rs` as built; hanging blocks A and B are criterion 2's accepted exception and no longer open.
 
-## 5. The questions beside the step, ladders and flight
+## 5. The questions beside the step, ladders and flight — Built
 
-Overlap, clearance for a changed mode and for a mob's promotion; whether a jump clears what the step refuses; ladders and flight over the same sweeps.
+Built in `core/src/movement/facets/{climb,flight,questions,reach,step,mod}.rs` (`e857a1f1e`, `94aded9d5`, `fad166dc8`, `8f35ecf0d`, and the final docs/table commit): ladders (taking hold along a facet/cube ray via `Reach::ray`, rung bounds in `walks_on_facets`, pulling onto the hold line including gentle walkable facet slopes, climbing up/down, hatch and top step-off, sideways release, jumping off, `RunTops`), flight and noclip (`Fly` over facet sweeps + `RunTops`; `FlyThrough` with zero ground reads and exact `MIN_Y..MAX_Y` clamp), all questions beside the step (`overlaps_solid`, `fits`, `rests`, `bears`, `stepping_mode`, `held_to_speeds`, `tried`, `ladder_seen`, `reach_columns`, `stand`), unified all-mode entries (`step_actor`, `replay_actor`, `step_jumping_actor`), and the DESIGN.md section 10 caller table for `task/playable-ground`.
 
-- *Proves:* the questions and the step never disagree.
-- *Tests:* a random body for which "clear and borne" is true stays where it is in the next step, those in gullies and wedges included; ladders at a seam between facet and cube; section 12's for step 5.
-- *Stops the task:* nothing expected. If ladders need more than the sweeps give, they become a step of their own.
+- *Proves:* the questions and `step_actor` never disagree (random clear-and-borne bodies across patches, gullies, wedges and ladder tops stay put in the next step; `stand` agrees with `step_actor`), and ladders need nothing beyond the sweeps.
+- *Tests:* 10 new tests across `climb_tests.rs` (4), `flight_tests.rs` (3) and `questions_tests.rs` (3), `0.02 s` total (`--test-threads=1`, well under the `0.3 s` budget), each verified red on its named fault alone; walking and all 120 pre-existing facet tests untouched; all 130 facet tests run once at 300× on seed 71 (STATE.md).
+- *Left for callers / later:* wiring callers in DESIGN.md section 10 (`task/playable-ground` / `slice/faceted-ground`); the gully held-walk rule (`trial/facet-gully`, step 4c2), six fresh seeds (4d), edit agreement (step 6), and reference-machine runs (step 7).
 
 ## 6. Agreement over edits
 
