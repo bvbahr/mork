@@ -27,7 +27,7 @@ Out: harm in either direction between players and zombies (survival-loop's), a h
 - A client plays sets of 256 actors at most, players and zombies together (D-PAK4L33SHA4XJCYR). The frame's D256 is 254 zombies and two players, as the milestone's workloads have it; the night to play keeps eight seats.
 
 ## Next
-The owner plays the night (`demo-horde-night`, step 1 of PLAN.md); the frame of step 2 waits for a coder.
+Step 1: the owner's look at the night (set demo-horde-night, branch task/horde-night), then the layout tests over this set too and its merge, after the overarching review that is due. Steps 2 and 3 wait for a coder: first the bench of a horde at arm's length (B-P7NVUMM65PAO6QLC), then the told frame on top of it; both briefs are reviewed.
 
 ## Evidence
 
