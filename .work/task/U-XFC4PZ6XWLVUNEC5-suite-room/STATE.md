@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-B532JDNQTHES4YSY
 owner:
   - BR
@@ -34,7 +34,7 @@ Where the 416 test-seconds go:
 What waits for the room besides this milestone's own steps: task/map-squares, 2 to 3 s of the run; task/moving-zombie, little; task/facet-body, not counted yet. So 15 s is the least.
 
 ## Next
-It merges now. Then its learnings and its close.
+Merged as 16f4ab36a, CI green. It closes.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
