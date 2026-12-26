@@ -99,9 +99,13 @@ ground anybody changed (`server/src/sim/herds/unfold.rs`). A person has one plac
   player is away").
 - Content declares how many may have a body at once. When more are near, the nearest have one, and that is counted.
 - There is always a slot for it. Bodies get a share of the actors' table beside the seats' and the mobs', which today
-  have all of it between them. A freed slot is held back for a while (D-PLHL4VJV6T22U665), so the share is larger than
-  the bodies by a reserve, and a body due to fold stays out as long as the reserve is used up. Folding can wait, coming
-  out can't.
+  have all of it between them. A freed slot is held back for a while (D-PLHL4VJV6T22U665). So each share counts its live
+  and its held slots together, and nobody gets a slot while their own share is full. Today the mobs' room counts live
+  mobs only (`Mobs::has_room`) and any free slot will do (`ActorTable::vacancy`), so a horde that comes out as another
+  folds would take the others' slots.
+- The bodies' share is larger than the bodies by a reserve, and a body due to fold stays out as long as the reserve is
+  used up. Folding can wait, coming out can't. The price is the hordes': after a fold the next one waits out the hold,
+  unless the mobs' share gets a reserve too.
 
 **A body is neither a mob nor a player.** The cut saves every mob, and a body isn't saved. And a player is whoever has a
 seat. Three places on main go by something else, and would take bodies and absent characters for players:

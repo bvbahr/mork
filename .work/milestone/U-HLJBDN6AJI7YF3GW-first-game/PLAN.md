@@ -94,7 +94,8 @@ Done when:
 - With every seat taken and every body out beside a horde, it comes out and folds as it does without them, every seated
   player is seen by hunters, and a client is told of its hunters as often as without them.
 - With as many bodies out as there may be, and others folding on every tick, whoever must come out finds a slot on that
-  tick. No join is declined for it.
+  tick. No join is declined for it. The same while a full horde folds and another that waited for room comes out on the
+  ticks after.
 - The developer's desk shows any person's row: where, doing what, until when.
 - 64 persons with bodies in one player's interest keep the tick within the standing 8 ms on the reference machine. What
   a cut takes is measured for the persons' table and for a block of 1 MB that stands for the tables to come.
@@ -102,9 +103,10 @@ Done when:
 
 Steps: a design of its own for coming out, folding and walking to a spot, reviewed. A player is found by their seat in
 the three places DESIGN.md names, which changes tests of the hordes too: shown to the horde's lead before it is built.
-The bodies' share of the actors' table, with its reserve, settled against the hold of task/leave-and-rejoin. The
-persons' table with place, facing, kit and hand of characters moved into it, its save and its content. The step by game
-time. Bodies. The desk's window. The demo.
+The shares of the actors' table, live and held slots counted together, settled against the hold of
+task/leave-and-rejoin. This changes the hordes' code and is shown to their lead with the change to seats. The persons'
+table with place, facing, kit and hand of characters moved into it, its save and its content. The step by game time.
+Bodies. The desk's window. The demo.
 
 ## 2. goods: amounts, holders and the two ways to move them [2]
 
@@ -219,8 +221,10 @@ Done when:
 
 Steps: agreed with the lead of slice/buildings first: spots and rooms in the plans' format, which needs the format and
 not the new look. The roads as lines come from the ground's map and the way to a door from slice/buildings (agreed with
-mork-core-2 on 2026-12-26 for the roads). A design of its own for the ways: how many pairs, what they cost at load, and
-what it weighs against.
+mork-core-2 on 2026-12-26 for the roads). The map gives one road's course, heights and length, and the way over several
+is this slice's. A design of its own for the ways: how many pairs, what they cost at load, and what it weighs against.
+It is measured once the roads have their bends and wider spacing. For the reckoning: a square built to the map's caps
+took up to 48.8 ms on the reference machine (task/map-squares).
 
 ## 8. first-step: the first version's size on the new ground [1, 3]
 
@@ -231,7 +235,7 @@ Done when:
 - With every person it has, eight players and the horde's 128 hunters in one place, the tick, the downlink and the frame
   hold their standing budgets on the reference machine. The numbers of this load are fixed before the first run. A
   client draws at most 256 actors (D-PAK4L33SHA4XJCYR), so 120 are left for persons and absent characters, their reserve
-  included.
+  included, and the hordes' reserve if they get one.
 - The long run of the private content holds those of its limits that concern what is built so far. Which these are is
   written down before the run.
 - **The owner has played the first step,** and what they say is worked in or laid down as work.
