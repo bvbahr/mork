@@ -25,7 +25,7 @@ This inventory is the pre-told baseline (plan drafted 2026-12-15), kept as the e
   - The test view (`CoreApi::told_actors`) returns the last complete frame.
   - The replica's actor lights: `capi/src/state.rs` opens a light frame with each actors header and feeds it every actor heard. `core/src/replica/lights.rs#Replica::light_frame` clears every slot's membership, and `end_light_frame` withdraws the light of every actor the frame did not name. `tell_light` assumes a frame tells of no more actors than there are slots, and panics otherwise. A later part, or a silent tick for an actor at the refresh floor, would withdraw every light that part did not carry.
 - **Client actors.**
-  - `capi/src/remotes.rs#Remotes` eases each told actor, carrying it on at its velocity for `carry_ms` (250 ms in `content/local/client.ts`). Its entries are a `Vec` found by a linear search, outside the session block (B-YPZKNWQ6F4WOIWVI).
+  - `capi/src/remotes.rs#Remotes` eases each told actor, carrying it on at its velocity for `carry_ms` (250 ms in `content/local/client.ts`; now until its next turn is due, D-HKFKA4OYWIGSJOTG). Its entries are a `Vec` found by a linear search, outside the session block (B-YPZKNWQ6F4WOIWVI).
   - Light slots are sized by `MAX_ACTORS` (`core/src/session.rs#LIGHT_SLOTS`). The C API restates them as `MORK_LIGHT_SLOTS` 31, each slot a bit of a 64-bit mask (`capi/src/lights.rs`).
   - An actor with no slot is drawn by the slotless default of full sky light (`core/src/actors/table.rs#MorkActorLight::slotless`).
   - The actors pump (posing in `core/src/actors/compose.rs`, palette assembly and upload) costs about 7,000 cycles an actor (B-YQYKVBXID4UQALRM).
@@ -145,7 +145,7 @@ Regression tests for every consumer, the lights' included, come before the sende
      - **Failure.** A candidate that fails moves to the next candidate in order. With none left within the permitted displacement, the member stays pending.
      - **Reduced tier.** A reduced-tier actor beyond the reach moves over the world's own ground and only between places it can stand at. Its promotion to the full tier passes the same two checks against held blocks, or it stays reduced and is counted.
      - No actor takes a full step against ground that is not held (D-7ZSMOGYIDFXYGOEJ).
-4. **Priorities.** Covered above. Plus the verdict on prediction, which compares remote error by refresh class with today's easing. Its 250 ms carry is shorter than the 0.5 s floor, so its behaviour at the refresh floor must be measured.
+4. **Priorities.** Covered above. Plus the verdict on prediction, which compared remote error by refresh class with the easing: no client predicts a zombie (D-RCY6ZJRXVPRCO5TQ). One told in turn is carried on at its told velocity until its next turn is due (D-HKFKA4OYWIGSJOTG).
 
 ## Risks, and what is measured first
 
