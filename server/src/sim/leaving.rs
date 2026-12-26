@@ -1,5 +1,5 @@
 //! Players leaving and joining again: what happens in the world is the tick's to decide, whatever the generation
-//! threads do (`.work`, task/leave-and-rejoin).
+//! threads do.
 
 use std::future::Future;
 use std::pin::pin;

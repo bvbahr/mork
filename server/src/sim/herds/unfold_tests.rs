@@ -940,7 +940,7 @@ fn waiting_player_join_takes_first_free_slot_ahead_of_unfolding_herds() {
 
 /// A player who left while knocking to come back has the first slot free of its hold, ahead of a newcomer asked
 /// before them and of a horde that would come out: seat and character are theirs through the wait, and no time of
-/// play runs (`.work`, task/leave-and-rejoin).
+/// play runs.
 #[test]
 fn a_player_coming_back_has_the_first_free_slot_ahead_of_a_newcomer_and_a_horde() {
     const NEWCOMER_GATE: usize = 0;
