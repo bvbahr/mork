@@ -40,6 +40,27 @@ fn every_role_names_a_block_and_every_shape_is_bounded() {
     );
     let open = WorldgenContent { shape: MorkShape { cave_skin: -1, ..base.shape }, ..base.clone() };
     assert!(open.validate().is_err_and(|why| why.starts_with("shape.cave_skin -1 ")));
+    let bad_soil = WorldgenContent { shape: MorkShape { soil_angle: -1, ..base.shape }, ..base.clone() };
+    assert_eq!(bad_soil.validate(), Err("shape.soil_angle -1 is outside 0..=89".to_owned()));
+    let inverted =
+        WorldgenContent { shape: MorkShape { soil_angle: 55, rock_angle: 50, ..base.shape }, ..base.clone() };
+    assert_eq!(inverted.validate(), Err("shape.rock_angle 50 is outside 55..=89".to_owned()));
+    let too_steep = WorldgenContent { shape: MorkShape { rock_angle: 90, ..base.shape }, ..base.clone() };
+    assert_eq!(too_steep.validate(), Err("shape.rock_angle 90 is outside 50..=89".to_owned()));
+    // A shape JSON omitting soil_angle/rock_angle gets the defaults.
+    let legacy_shape: MorkShape = serde_json::from_value(json!({
+        "overhang": 32,
+        "cave_skin": 8,
+        "subsoil_depth": 3,
+        "plot_margin": 8,
+        "storey": 8,
+        "foundation": 6,
+        "door_height": 4,
+        "roof_wall_rise": 2
+    }))
+    .expect("legacy shape without slope angles deserializes with defaults");
+    assert_eq!(legacy_shape.soil_angle, crate::world::worldgen::DEFAULT_SOIL_ANGLE);
+    assert_eq!(legacy_shape.rock_angle, crate::world::worldgen::DEFAULT_ROCK_ANGLE);
     let not_a_ladder = MorkWorldgen { ladder: resolved.slab, ..resolved };
     assert_eq!(
         not_a_ladder.validate_against_blocks(&blocks.table()),

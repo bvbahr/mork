@@ -118,6 +118,8 @@ export default {
       overhang: 32,
       cave_skin: 8,
       subsoil_depth: 3,
+      soil_angle: 50,
+      rock_angle: 50,
       plot_margin: 8,
       storey: 8,
       foundation: 6,

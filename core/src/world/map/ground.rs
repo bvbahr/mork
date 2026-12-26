@@ -50,6 +50,11 @@ pub struct Foot {
 }
 
 impl Foot {
+    /// Whether any tunnel bore passes through this column.
+    pub const fn has_bores(self) -> bool {
+        self.bored != 0
+    }
+
     /// How deep the point of this column at height `y` voxels lies in the ground, in 256ths of a voxel,
     /// above 0 inside it.
     pub fn depth(self, y: i64) -> i64 {

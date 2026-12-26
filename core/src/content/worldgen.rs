@@ -69,14 +69,26 @@ impl Structural for WorldgenContent {
             overhang,
             cave_skin,
             subsoil_depth,
+            soil_angle,
+            rock_angle,
             plot_margin,
             storey,
             foundation,
             door_height,
             roof_wall_rise,
         } = *shape;
-        for number in [overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height, roof_wall_rise]
-        {
+        for number in [
+            overhang,
+            cave_skin,
+            subsoil_depth,
+            soil_angle,
+            rock_angle,
+            plot_margin,
+            storey,
+            foundation,
+            door_height,
+            roof_wall_rise,
+        ] {
             into.u32(number.cast_unsigned());
         }
     }

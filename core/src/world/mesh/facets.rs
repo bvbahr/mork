@@ -13,7 +13,7 @@ use std::cmp::Ordering;
 
 use super::super::block::{AIR, MorkBlockId};
 use super::super::coords::{ChunkPos, EDGE, VOLUME, VoxelPos, local_xyz};
-use super::super::ground::{AdjacentGround, sliver_block, sliver_owner};
+use super::super::ground::{AdjacentGround, SliverOwner, sliver_block, sliver_owner};
 use super::super::light::{CENTRE, Gather, LightVolume, Store, volume_index};
 use super::{AXES, Cell, Grid, MAX_QUADS, Mesher, Quad, STEP, brighter, corners, face_light, shows};
 use crate::movement::facets::{CELL_VOXELS, CELLS, CHUNK_CELLS, ChunkGround, Mark};
@@ -260,7 +260,7 @@ fn mark_at(ground: &ChunkGround, adj: &[Option<&ChunkGround>; 6], p: [i32; 3]) -
 }
 
 /// Context shared across all helpers in one `mesh_faceted` call.
-struct Ctx<'a, S: Store, F: Fn(i32, i32) -> MorkBlockId> {
+struct Ctx<'a, S: Store, F: Fn(VoxelPos) -> MorkBlockId> {
     centre: ChunkPos,
     volume: &'a LightVolume<S>,
     ground: &'a ChunkGround,
@@ -270,7 +270,7 @@ struct Ctx<'a, S: Store, F: Fn(i32, i32) -> MorkBlockId> {
     emitted: usize,
 }
 
-impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
+impl<S: Store, F: Fn(VoxelPos) -> MorkBlockId> Ctx<'_, S, F> {
     fn push(&mut self, out: &mut impl Gather<Quad>, quad: Quad) {
         if self.emitted < MAX_QUADS {
             out.push(quad);
@@ -294,7 +294,7 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
     fn natural_block(&self, v: [usize; 3]) -> MorkBlockId {
         let base = self.centre.voxel(0);
         let world_v = VoxelPos::new(base.x + v[0] as i32, base.y + v[1] as i32, base.z + v[2] as i32);
-        let fallback = || (self.surface_at)(world_v.x, world_v.z);
+        let fallback = || (self.surface_at)(world_v);
         if self.ground.filled(v) {
             let id = self.volume.id(volume_index(CENTRE + v[0], CENTRE + v[1], CENTRE + v[2]));
             if id != AIR {
@@ -303,6 +303,13 @@ impl<S: Store, F: Fn(i32, i32) -> MorkBlockId> Ctx<'_, S, F> {
             return fallback();
         }
         let owner = sliver_owner(&self.adj_ground, world_v);
+        // Never borrow material across a 2 m (cx, cz) cell boundary onto a steep cliff's top sliver.
+        if let SliverOwner::Owned(at) = owner
+            && (at.x.div_euclid(CELL_VOXELS as i32) != world_v.x.div_euclid(CELL_VOXELS as i32)
+                || at.z.div_euclid(CELL_VOXELS as i32) != world_v.z.div_euclid(CELL_VOXELS as i32))
+        {
+            return fallback();
+        }
         sliver_block(owner, |pos| self.read_volume_block(pos), fallback())
     }
 
@@ -1296,7 +1303,7 @@ fn split_cell_poly_on_faces(poly: &Poly, d: &[i16; 8], t: usize, split_faces: u8
 /// Checks whether a mixed unmarked cell has a uniform surface block (returning `Some(block)` if it
 /// can stay at cell resolution, or `None` if it must split to unit voxels because multiple block
 /// IDs appear on its surface or a flat `depth == 0` outer face touches a `Mark::Whole` neighbour).
-fn uniform_cell_block<S: Store, F: Fn(i32, i32) -> MorkBlockId>(
+fn uniform_cell_block<S: Store, F: Fn(VoxelPos) -> MorkBlockId>(
     ctx: &Ctx<'_, S, F>,
     cell_pos: [usize; 3],
     d: &[i16; 8],
@@ -1495,7 +1502,7 @@ pub(super) fn mesh<S: Store>(
     volume: &LightVolume<S>,
     ground: &ChunkGround,
     adj: [Option<&ChunkGround>; 6],
-    surface_at: impl Fn(i32, i32) -> MorkBlockId,
+    surface_at: impl Fn(VoxelPos) -> MorkBlockId,
     level: usize,
     out: &mut impl Gather<Quad>,
 ) {

@@ -227,7 +227,7 @@ fn mesh_scene(
         let ground = &map[&c].1;
         let adj = ADJ.map(|[dx, dy, dz]| map.get(&ChunkPos::new(c.x + dx, c.y + dy, c.z + dz)).map(|(_, g)| g));
         let before = thread_allocations();
-        mesher.mesh_faceted(&volume, ground, adj, |x, z| natural_block(x, 8, z), level, &mut quads_buf);
+        mesher.mesh_faceted(&volume, ground, adj, |v| natural_block(v.x, v.y, v.z), level, &mut quads_buf);
         total_allocs += thread_allocations() - before;
         let produced: Vec<Quad> = quads_buf.to_vec();
         all_tris.extend(world_triangles(c, &produced));
@@ -367,7 +367,7 @@ fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_
     // Owner below is unloaded -> fallback to `surface_at` (ROAD).
     let mut mesher = Mesher::new();
     let mut quads = Vec::new();
-    mesher.mesh_faceted(&volume, &ground, [None; 6], |_, _| ROAD, 0, &mut quads);
+    mesher.mesh_faceted(&volume, &ground, [None; 6], |_| ROAD, 0, &mut quads);
     assert!(!quads.is_empty(), "sliver-only chunk must emit triangles");
     assert!(quads.iter().all(|q| q.block() == ROAD), "unloaded owner uses column surface fallback");
 
@@ -379,7 +379,7 @@ fn a_sliver_only_chunk_has_faces_and_falls_back_to_surface_colour_when_owner_is_
     volume.flood(&table);
     let mut adj = [None; 6];
     adj[2] = Some(&below_ground);
-    mesher.mesh_faceted(&volume, &ground, adj, |_, _| ROAD, 0, &mut quads);
+    mesher.mesh_faceted(&volume, &ground, adj, |_| ROAD, 0, &mut quads);
     assert!(!quads.is_empty(), "loaded owner sliver emits triangles");
     assert!(quads.iter().all(|q| q.block() == STONE), "loaded owner supplies its block");
 }
@@ -496,7 +496,7 @@ fn real_map_tunnel_mouth_and_hill_are_watertight_and_lit() {
                     let np = ChunkPos::new(cx + ADJ[f][0], cy + ADJ[f][1], cz + ADJ[f][2]);
                     grounds.get(&np)
                 });
-                mesher.mesh_faceted(&volume, &grounds[&pos], adj, |_, _| wg.surface, 0, &mut quads);
+                mesher.mesh_faceted(&volume, &grounds[&pos], adj, |_| wg.surface, 0, &mut quads);
                 for &q in &quads {
                     if q.is_facet() {
                         let lights = [0, 1, 2].map(|id| facet_vertex(q, id).light[0]);
@@ -583,7 +583,7 @@ fn ladders_beside_slanted_ground_join_suppress_buried_tops_and_stay_last_zero_al
     let mut quads = Vec::with_capacity(MAX_QUADS);
     let adj = [None, Some(&g1), None, None, None, None];
     let allocs_before = thread_allocations();
-    mesher.mesh_faceted(&volume, &g0, adj, |_, _| GRASS, 0, &mut quads);
+    mesher.mesh_faceted(&volume, &g0, adj, |_| GRASS, 0, &mut quads);
     let allocs_after = thread_allocations();
     assert_eq!(allocs_after, allocs_before, "mesh_faceted with ladders allocates nothing");
 

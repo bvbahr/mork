@@ -585,21 +585,18 @@ fn mesh_chunk(pool: &Pool, side: &WorkerSide, session: &Session, mesh: u32, scra
                     (s != NO_SLOT).then(|| unsafe { side.ground(s) })
                 });
                 scratch.volume.flood(table);
-                let default_surface = session.worldgen().surface;
+                let wg = session.worldgen();
+                let default_surface = wg.surface;
                 if let Some(squares) = pool.squares() {
                     let sq = MapSquares::square_of(job.pos);
+                    let seed = squares.seed();
                     with_built_square(&squares, sq, |built| {
                         let map = squares.map();
                         scratch.mesher.mesh_faceted(
                             &scratch.volume,
                             centre_ground,
                             adj,
-                            |x, z| {
-                                built
-                                    .list
-                                    .tread(map, i64::from(x), i64::from(z))
-                                    .map_or(default_surface, |r| map.roads[r.kind].surface)
-                            },
+                            |v| ground::cell_surface_block(wg, map, built, seed, v),
                             job.level as usize,
                             &mut scratch.quads,
                         );
@@ -609,7 +606,7 @@ fn mesh_chunk(pool: &Pool, side: &WorkerSide, session: &Session, mesh: u32, scra
                         &scratch.volume,
                         centre_ground,
                         adj,
-                        |_, _| default_surface,
+                        |_| default_surface,
                         job.level as usize,
                         &mut scratch.quads,
                     );
