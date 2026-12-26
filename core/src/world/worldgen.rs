@@ -132,21 +132,7 @@ impl MorkSteppedGround {
     }
 }
 
-/// Default slope angles (whole degrees) for faceted ground: grass up to `DEFAULT_SOIL_ANGLE`,
-/// subsoil up to `DEFAULT_ROCK_ANGLE`, and bare rock steeper than `DEFAULT_ROCK_ANGLE` (matching
-/// `Limit::walk()` at 50 degrees).
-pub const DEFAULT_SOIL_ANGLE: i32 = 50;
-pub const DEFAULT_ROCK_ANGLE: i32 = 50;
-
-const fn default_soil_angle() -> i32 {
-    DEFAULT_SOIL_ANGLE
-}
-
-const fn default_rock_angle() -> i32 {
-    DEFAULT_ROCK_ANGLE
-}
-
-/// The numbers worldgen's shapes are sized by, in voxels (and whole degrees for slope angles).
+/// The numbers worldgen's shapes are sized by, in voxels.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -157,14 +143,6 @@ pub struct MorkShape {
     pub cave_skin: i32,
     /// How deep the subsoil goes under the surface voxel.
     pub subsoil_depth: i32,
-    /// Steepest ground angle (whole degrees) that keeps grass on top; steeper up to `rock_angle`
-    /// shows subsoil (set equal to `rock_angle` for no soil band).
-    #[serde(default = "default_soil_angle")]
-    pub soil_angle: i32,
-    /// Steepest ground angle (whole degrees) before bare rock; steeper ground is bare rock over
-    /// its whole face and underneath.
-    #[serde(default = "default_rock_angle")]
-    pub rock_angle: i32,
     /// The least gap between a building and the edge of its plot.
     pub plot_margin: i32,
     /// One storey's height, slab included.
@@ -181,23 +159,11 @@ impl MorkShape {
     /// Fails with the reason when worldgen cannot draw these shapes: a number outside what its
     /// arithmetic holds.
     pub fn validate(&self) -> Result<(), String> {
-        let Self {
-            overhang,
-            cave_skin,
-            subsoil_depth,
-            soil_angle,
-            rock_angle,
-            plot_margin,
-            storey,
-            foundation,
-            door_height,
-            roof_wall_rise,
-        } = *self;
+        let Self { overhang, cave_skin, subsoil_depth, plot_margin, storey, foundation, door_height, roof_wall_rise } =
+            *self;
         within("overhang", overhang, 64)?;
         within("cave_skin", cave_skin, 64)?;
         within("subsoil_depth", subsoil_depth, 16)?;
-        between("soil_angle", soil_angle, 0, 89)?;
-        between("rock_angle", rock_angle, soil_angle, 89)?;
         // The widest building, 39 voxels, fits a plot inside its margins.
         between("plot_margin", plot_margin, 0, 32)?;
         // A storey holds windows on its fourth to sixth voxels, slab first, and a lamp above them.
