@@ -12,7 +12,7 @@ pub(super) const TETRAHEDRA: usize = 6;
 
 /// A tetrahedron's axes, from the one its places lie furthest along to the one they lie least along.
 #[inline]
-fn axes(t: usize) -> [usize; 3] {
+pub(super) fn axes(t: usize) -> [usize; 3] {
     [FIRST[t], NEXT[t], 3 - FIRST[t] - NEXT[t]]
 }
 
