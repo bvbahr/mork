@@ -19,7 +19,7 @@ use super::{BodyFootprint, HerdStream, SearchProgress};
 use crate::actors::ActorTable;
 use crate::block::Shared;
 use crate::sim::Sim;
-use crate::sim::reduced::{self, GroundCheck};
+use crate::sim::reduced::{self, GroundCheck, Prepared};
 
 /// Maximum spot attempts across all herds in one tick.
 pub const MAX_TRIES_PER_TICK: u32 = 64;
@@ -422,9 +422,28 @@ impl Sim {
             ladder: None,
         };
         let allowed = MAX_READS_PER_SPOT.min(remaining_reads);
-        let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, Some(allowed));
-        let verdict = reduced::check_standing(habitus, self.step_seconds, &state, &ground);
-        let (reads, _) = ground.end();
+        let (verdict, reads) = if self.store.worldgen().is_faceted() {
+            let reach = self.facet_reaches[usize::from(kind)].expect("herd kind has facet reach");
+            let step_box = self.step_boxes[usize::from(kind)].expect("herd kind has step box");
+            let (low, high) = step_box.chunks(&state.position);
+            let faceted = self.reduced.faceted_mut().expect("faceted world carries ReducedFaceted");
+            match faceted.prepare(low, high, &self.residency, &self.store, &shared.options.blocks, false) {
+                Prepared::Cold => {
+                    shared.jobs.wake_one();
+                    (GroundCheck::NoGround, 0)
+                }
+                Prepared::Ready { chunks_built } => {
+                    let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, false);
+                    let verdict = reduced::check_standing_faceted(&mut self.facet_cells, &reach, &state, &view);
+                    (verdict, (chunks_built * 16).clamp(1, MAX_READS_PER_SPOT))
+                }
+            }
+        } else {
+            let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, Some(allowed));
+            let verdict = reduced::check_standing(habitus, self.step_seconds, &state, &ground);
+            let (reads, _) = ground.end();
+            (verdict, reads)
+        };
         match verdict {
             GroundCheck::TooManyReads => {
                 if allowed < MAX_READS_PER_SPOT {

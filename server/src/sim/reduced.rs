@@ -266,10 +266,14 @@ impl Reduced {
             let squares = store.squares().expect("faceted ChunkStore carries MapSquares").clone();
             ReducedFaceted::new(squares, *store.worldgen())
         });
+        let reader = match store.squares() {
+            Some(squares) => PointReader::with_squares(*store.worldgen(), squares.clone()),
+            None => PointReader::new(*store.worldgen(), store.terrain_seed()),
+        };
         Self {
             next: 0,
             turn: 0,
-            reader: PointReader::new(*store.worldgen(), store.terrain_seed()),
+            reader,
             remembered: vec![None; REMEMBERED].into_boxed_slice(),
             faceted,
             walked_m: 0.0,
@@ -305,6 +309,11 @@ impl Reduced {
     /// and voxel reads.
     pub(super) fn reader_mut(&mut self) -> &mut PointReader {
         &mut self.reader
+    }
+
+    /// Non-resident `ChunkGround` cache on faceted worlds (`None` on non-faceted worlds).
+    pub(super) fn faceted_mut(&mut self) -> Option<&mut ReducedFaceted> {
+        self.faceted.as_mut()
     }
 
     /// The world as a turn that may read `allowed` voxels sees it; with no allowance, the held chunks alone, as
@@ -377,6 +386,23 @@ pub(super) fn check_standing(habitus: &MorkHabitus, dt: f32, state: &ActorState,
     } else if inside {
         GroundCheck::InBlock
     } else if !borne {
+        GroundCheck::NoGround
+    } else {
+        GroundCheck::Clear
+    }
+}
+
+/// Faceted-ground [`check_standing`]: nothing solid in the body and something bearing it on
+/// `ChunkGround`, shared by the reduced tier and herd unfolding so ground rules stay in one place.
+pub(super) fn check_standing_faceted(
+    cells: &mut facets::Cells,
+    reach: &facets::Reach,
+    state: &ActorState,
+    view: &FacetView<'_>,
+) -> GroundCheck {
+    if facets::overlaps_solid(cells, reach.habitus(), &state.position, view) {
+        GroundCheck::InBlock
+    } else if !facets::bears(cells, reach, state, view) {
         GroundCheck::NoGround
     } else {
         GroundCheck::Clear
@@ -773,57 +799,63 @@ impl Sim {
         let verify = ready || !way.checked;
         way.drop_places();
         let mut state = actor.state;
-        let (inside, borne) = {
+        let check = if verify {
             let view = faceted.view(&self.residency, &self.store, &shared.options.blocks, held_only);
-            let inside = verify && facets::overlaps_solid(&mut self.facet_cells, habitus, &state.position, &view);
-            let borne = !verify || (!inside && facets::bears(&mut self.facet_cells, &reach, &state, &view));
-            (inside, borne)
+            check_standing_faceted(&mut self.facet_cells, &reach, &state, &view)
+        } else {
+            GroundCheck::Clear
         };
         let waited = ran - ask_at;
         let again = ran + ASK_AGAIN_TICKS;
-        if inside {
-            served.held_back += u64::from(ready);
-            (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
-            way.checked = false;
-            mob.tier = Tier::Standing { ask_at: again, allowance };
-        } else if !borne {
-            served.held_back += u64::from(ready);
-            *way = Way::NONE;
-            state.grounded = false;
-            mob.tier = Tier::Falling(Allowance::Turn);
-        } else if ready {
-            served.moved += 1;
-            *way = Way::NONE;
-            mob.tier = Tier::Full;
-        } else {
-            way.checked = true;
-            let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
-            let next = if walks {
-                let hunt = shared.options.hunt_table.of(actor.kind);
-                let (next_ticks, walked_built, hit_cold) = walk::clear_faceted(
-                    mob,
-                    way,
-                    &reach,
-                    step_box,
-                    hunt,
-                    &state,
-                    self.step_seconds,
-                    shared.options.content.tick_hz,
-                    faceted,
-                    &mut self.facet_cells,
-                    &self.residency,
-                    &self.store,
-                    &shared.options.blocks,
-                );
-                chunks_built += walked_built;
-                if hit_cold {
-                    shared.jobs.wake_one();
-                }
-                if hit_cold && way.ahead().is_empty() { 1 } else { next_ticks }
-            } else {
-                ASK_AGAIN_TICKS
-            };
-            mob.tier = Tier::Standing { ask_at: ran + next, allowance: Allowance::Turn };
+        match check {
+            GroundCheck::TooManyReads => unreachable!("faceted standing check uses prepared ChunkGround"),
+            GroundCheck::InBlock => {
+                served.held_back += u64::from(ready);
+                (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
+                way.checked = false;
+                mob.tier = Tier::Standing { ask_at: again, allowance };
+            }
+            GroundCheck::NoGround => {
+                served.held_back += u64::from(ready);
+                *way = Way::NONE;
+                state.grounded = false;
+                mob.tier = Tier::Falling(Allowance::Turn);
+            }
+            GroundCheck::Clear if ready => {
+                served.moved += 1;
+                *way = Way::NONE;
+                mob.tier = Tier::Full;
+            }
+            GroundCheck::Clear => {
+                way.checked = true;
+                let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
+                let next = if walks {
+                    let hunt = shared.options.hunt_table.of(actor.kind);
+                    let (next_ticks, walked_built, hit_cold) = walk::clear_faceted(
+                        mob,
+                        way,
+                        &reach,
+                        step_box,
+                        hunt,
+                        &state,
+                        self.step_seconds,
+                        shared.options.content.tick_hz,
+                        faceted,
+                        &mut self.facet_cells,
+                        &self.residency,
+                        &self.store,
+                        &shared.options.blocks,
+                    );
+                    chunks_built += walked_built;
+                    if hit_cold {
+                        shared.jobs.wake_one();
+                    }
+                    if hit_cold && way.ahead().is_empty() { 1 } else { next_ticks }
+                } else {
+                    ASK_AGAIN_TICKS
+                };
+                mob.tier = Tier::Standing { ask_at: ran + next, allowance: Allowance::Turn };
+            }
         }
         served.turns += 1;
         served.longest_wait = served.longest_wait.max(waited);
