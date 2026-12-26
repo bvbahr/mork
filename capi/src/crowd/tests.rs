@@ -537,10 +537,31 @@ fn a_lit_actor_the_renderer_left_out_is_counted_apart() {
         let count = u32::try_from(near.len()).expect("a few");
         let lit = |_: &MorkPosition| true;
         let mut submitted = vec![1; COUNT as usize];
-        assert_eq!(near_lit(table, crowd, &CORNER, lit, &submitted), (count, 0));
-        assert_eq!(near_lit(table, crowd, &CORNER, |_| false, &submitted), (0, 0));
+        assert_eq!(near_lit(table, crowd, None, &CORNER, lit, &submitted), (count, 0));
+        assert_eq!(near_lit(table, crowd, None, &CORNER, |_| false, &submitted), (0, 0));
         submitted[near[1]] = 0;
-        assert_eq!(near_lit(table, crowd, &CORNER, lit, &submitted), (count, 1), "one short");
-        assert_eq!(near_lit(table, crowd, &CORNER, lit, &submitted[..near[0]]).1, count, "rows past the end");
+        assert_eq!(near_lit(table, crowd, None, &CORNER, lit, &submitted), (count, 1), "one short");
+        assert_eq!(near_lit(table, crowd, None, &CORNER, lit, &submitted[..near[0]]).1, count, "rows past the end");
+    });
+}
+
+#[test]
+fn near_lit_counts_remote_actors_excluding_own_when_no_crowd_stands() {
+    let client = ClientContent::load(&mork_test_support::content::compiled("base")).expect("the base client content");
+    let (lods, pose) = (client.world.actor_lod, client.world.actor_pose);
+    with_drawn_table(8, 1, &lods, Some(pose), |rigs, table, crowd, mob| {
+        assert!(crowd.is_empty());
+        let own = table.spawn(rigs, 0, 1, CORNER, 0.0).expect("own slot");
+        let first = table.spawn(rigs, mob, 2, CORNER.moved([0.0, 0.0, 4.0]).expect("near"), 0.0).expect("mob");
+        let second = table.spawn(rigs, mob, 3, CORNER.moved([1.0, 0.0, 6.0]).expect("near"), 0.0).expect("mob");
+        table.pump(rigs, 0.1, CORNER, None).expect("a pump");
+        let lit = |_: &MorkPosition| true;
+        let mut submitted = vec![1; 8];
+        assert_eq!(near_lit(table, crowd, Some(own), &CORNER, lit, &submitted), (2, 0), "own doll is excluded");
+        let second_row = table.row_handles().iter().position(|&handle| handle == second).expect("row");
+        let first_row = table.row_handles().iter().position(|&handle| handle == first).expect("row");
+        assert_ne!(first_row, second_row);
+        submitted[second_row] = 0;
+        assert_eq!(near_lit(table, crowd, Some(own), &CORNER, lit, &submitted), (2, 1), "unsubmitted remote flagged");
     });
 }

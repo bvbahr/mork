@@ -52,19 +52,21 @@ Out, each because the approved plan does not ask for it here:
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
+- Step 1a (48567f3ce, closed): `dp dig U-TCRCVR6GRVWY3DEU` holds its proof: hordes stand in a new world from content and are saved with it.
+- Steps 1b, 2 and 3: the Evidence of their tasks (U-LBVJNB4KJ6E7O6NP, U-M2PIULBUS7FBKHEV, U-GDEXE25B2UO4OCDZ), with the passes measured alone on the reference machine: with nobody near 0.006 ms at the 99th percentile, looking at 504 live zombies while 64 hordes travel 0.053 of 0.1, on ticks on which zombies come out or are refused at most 0.13 of 0.5, on ticks on which the most fold at most 0.053 of 0.2.
+- Step 4 (318951ee5, closed): `dp dig U-X47IRIN7LWA45W7D` holds its proof. On the reference machine the tick's CPU p99 is 2.08 of 8 ms with 504 live, eight players and 2,048 folded, 2.00 on 1,120 ticks that brought zombies out, 1.82 on 1,200 that refused every spot. Over a real link nobody first sees a zombie nearer than 92.7 m, and a killed server has as many as its last save.
+- For the owner to judge: the first and third criterion, and whether the turning up at 96 m is right.
 
 ## Harvest
-- [ ] decision: a horde is a kind, a count and a place, with no record of any one member; its line lives as long as any of its zombies, folded or out (structural; DESIGN.md, "What a horde is")
-- [ ] decision: a zombie comes out only strictly outside the reach in which any player is told of others, so that no look at the ground has to prove it unseen (structural; the owner's `beyond-96`, 2026-12-25, with the comment that 96 is variable: coming out and folding are stated as what they add to the server's reach; replaces the wording of call 5)
-- [ ] decision: a mob folds by distance and sixty looks a second apart, not by leaving the interest: the two distances and the wait are content (amends D-JVZKFAZKHJMQBQBJ, which draws the line at the interest's edge)
-- [ ] decision: hordes, how far each has come with coming out, and which horde a live member belongs to are saved, in one image with the mobs, and seeds are used for a new world only (extends D-REPCQO4RHZF3I3F3, whose refs gain where hordes are seeded and memberships restored)
-- [ ] decision: a live member keeps to its horde's place, which goes on travelling (the owner's `walks-on`, 2026-12-25)
-- [ ] learning: a round that is bounded by what it reads is not bounded at all while a try can fail before its first read; tries need a bound of their own
-- [ ] learning: proving a body hidden by lines of sight takes thousands of reads, and is still no proof: an opening can lie between two lines
-- [ ] backlog: the base game gets hordes, with a live table of 256, once zombies can hurt (waits on survival-loop, U-QPVAAEMLDG63AZ3I)
+- [x] decision: what a horde is (D-VBGHA6VMZZCGBCYK)
+- [x] decision: where a zombie comes out (D-TIRTXQGYAHLUCKXA)
+- [x] decision: when a mob folds (D-7TQRQBIMBRWXHF4O, named by D-JVZKFAZKHJMQBQBJ)
+- [x] decision: hordes in the save, and seeds for a new world only (D-DHDMDPN52CKK33XM)
+- [x] decision: a horde's place travels on, and its live zombies keep to it (D-PR3F3LIQMHX42BNI)
+- [x] learning: a round bounded by its reads (L-46ZV54AJHLADVFCU)
+- [x] learning: lines of sight are no proof (L-LIXZRQ5MVKT7PT43)
+- [x] backlog: hordes in the base game, land beyond the seeded area, pits and pens (B-IH23URLKV364VHOD)
 - [ ] backlog: a zombie fades in over the last metres before the edge of what is told, if the owner dislikes how they turn up in step 1's demo. How it is drawn and what it costs the horde night's frame are not known
-- [ ] backlog: a noise, a light or a siege sets where a horde goes (with B-P4QVZO3FSG7XQSKZ)
-- [ ] backlog: hordes in land beyond the seeded area
-- [ ] backlog: a pit or a pen holds no zombie once everybody has left it, if play shows that it matters
-- [ ] perf: to be stated at finalize: the bounded pass by itself (step 1), the tick with 2,048 folded beside L512, on the ticks on which zombies come out and on those that refuse every try (step 4), all on the reference machine, and the size of the save
-- [ ] learning: on the base land neither a player nor a zombie can walk far, so what a horde does on open ground is judged on laid (stepped) ground until the new ground is on main. Measured 2026-12-26 over 1.6 million columns: a quarter of the neighbouring ones differ by two blocks or more, and the longest straight way three metres wide without such a step is 33.5 m. A demo set checked by coordinates and a headless visit had hidden it; a client that holds one key found it
+- [x] backlog: a noise, a light or a siege sets where a horde goes (noted in B-P4QVZO3FSG7XQSKZ)
+- [x] perf, on the reference machine, p99, each beside the limit written before its run: the hordes' part of a tick 0.055 of 0.1 ms with 504 live and 2,048 folded that wait, 0.137 of 0.5 where zombies come out, 0.335 of 0.5 where every spot is read and refused. The whole tick 2.1 of 8 ms at most in all three. In the save a horde takes 79 bytes, so the 64 of a full table some 5 kB
+- [x] learning: nobody walks far on the base land (L-CWE57WA43TW3LTLT)

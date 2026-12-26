@@ -24,7 +24,7 @@ use mork_heap::HeapCounts;
 /// How many timing codes there are: a client reads every timing by asking for codes 0 up to it.
 /// Named as a literal because the header takes constants as literals; `MorkTiming::ALL`'s type
 /// holds it to the list.
-pub const MORK_TIMINGS: usize = 23;
+pub const MORK_TIMINGS: usize = 24;
 
 /// What the GPU's timings count by, as a report names it: the GPU's own timer queries.
 const GPU_TIMER: &str = "gpu timer";
@@ -114,6 +114,8 @@ pub enum MorkTiming {
     /// poses and each figure's box handed on, the figures the camera may see listed, the beams' walks proved
     /// clear for them, and the GPU given what is drawn.
     ActorsUpload = 22,
+    /// The worker thread's CPU on a cone job, from its start to its end: a flashlight beam's opacity box built.
+    ConeJob = 23,
 }
 
 impl MorkTiming {
@@ -142,6 +144,7 @@ impl MorkTiming {
         Self::TerrainPages,
         Self::TerrainCull,
         Self::ActorsUpload,
+        Self::ConeJob,
     ];
 
     /// The timing a code from C names; `None` for a code that names none.
@@ -175,6 +178,7 @@ impl MorkTiming {
             Self::TerrainPages => "terrain-pages",
             Self::TerrainCull => "terrain-cull",
             Self::ActorsUpload => "actors-upload",
+            Self::ConeJob => "cone-job",
         }
     }
 
@@ -198,7 +202,8 @@ impl MorkTiming {
             | Self::Ui
             | Self::UiScript
             | Self::ColumnJob
-            | Self::LightJob => thread_cpu::CLOCK,
+            | Self::LightJob
+            | Self::ConeJob => thread_cpu::CLOCK,
             Self::Gpu | Self::GpuActors | Self::GpuUpload | Self::GpuTerrain => GPU_TIMER,
         }
     }
@@ -504,12 +509,13 @@ impl FrameRing {
 /// histogram it holds: each enters a row as what its histogram's running totals grew by between the
 /// frame's boundary and the next (`Timings::begin_frame`), so a job lands in the row of the frame it
 /// finished in, and no other.
-const BETWEEN_FRAMES: [MorkTiming; 6] = [
+const BETWEEN_FRAMES: [MorkTiming; 7] = [
     MorkTiming::WorkerJob,
     MorkTiming::WorkerLatency,
     MorkTiming::MeshJob,
     MorkTiming::ColumnJob,
     MorkTiming::LightJob,
+    MorkTiming::ConeJob,
     MorkTiming::EditShown,
 ];
 
@@ -734,7 +740,8 @@ impl Timings {
             | MorkTiming::MeshJob
             | MorkTiming::ColumnJob
             | MorkTiming::EditShown
-            | MorkTiming::LightJob => {
+            | MorkTiming::LightJob
+            | MorkTiming::ConeJob => {
                 return None;
             }
         })
@@ -799,6 +806,7 @@ impl Timings {
             MorkTiming::WorkerJob => Place::Pool(jobs.service),
             MorkTiming::WorkerLatency => Place::Pool(jobs.latency),
             MorkTiming::LightJob => Place::Pool(jobs.lighting),
+            MorkTiming::ConeJob => Place::Pool(jobs.coning),
         }
     }
 
@@ -891,6 +899,7 @@ mod tests {
             MorkTiming::ColumnJob,
             MorkTiming::EditShown,
             MorkTiming::LightJob,
+            MorkTiming::ConeJob,
         ];
         for timing in MorkTiming::ALL {
             let recorded = timings.record_clients(timing, Duration::from_micros(5));
@@ -914,7 +923,7 @@ mod tests {
         timings.record_actors_pump(Duration::from_micros(5));
         timings.edits_shown().record(Duration::from_micros(5));
         let jobs = pool.jobs();
-        for histogram in [jobs.service, jobs.latency, jobs.meshing, jobs.topping, jobs.lighting] {
+        for histogram in [jobs.service, jobs.latency, jobs.meshing, jobs.topping, jobs.lighting, jobs.coning] {
             histogram.record(Duration::from_micros(5));
         }
         timings.clear(&pool);
@@ -1051,7 +1060,7 @@ mod tests {
     #[test]
     fn a_row_keeps_what_the_recent_figures_walk_at_its_start() {
         // The process block's rows are this size each (`state::footprint`).
-        assert_eq!(size_of::<FrameRow>(), 232);
+        assert_eq!(size_of::<FrameRow>(), 240);
         assert_eq!(std::mem::offset_of!(FrameRow, capture), 8);
         assert!(std::mem::offset_of!(FrameRow, allocations) > std::mem::offset_of!(FrameRow, counts));
     }
@@ -1069,11 +1078,13 @@ mod tests {
         timings.begin_frame(2000, &pool);
         timings.begin_frame(3000, &pool);
         jobs.meshing.record(Duration::from_micros(7));
+        jobs.coning.record(Duration::from_micros(13));
         timings.edits_shown().record(Duration::from_micros(9));
         timings.begin_frame(4000, &pool);
         assert_eq!(column(&timings, MorkTiming::MeshJob), [(11, 2), (0, 0), (7, 1), (0, 0)], "none before the first");
         assert_eq!(column(&timings, MorkTiming::WorkerLatency), [(40, 1), (0, 0), (0, 0), (0, 0)]);
         assert_eq!(column(&timings, MorkTiming::EditShown), [(0, 0), (0, 0), (9, 1), (0, 0)]);
+        assert_eq!(column(&timings, MorkTiming::ConeJob), [(0, 0), (0, 0), (13, 1), (0, 0)]);
         assert_eq!(column(&timings, MorkTiming::LightJob), [(0, 0); 4]);
     }
 

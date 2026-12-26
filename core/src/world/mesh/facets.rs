@@ -1268,9 +1268,19 @@ fn split_cell_poly_on_faces(poly: &Poly, d: &[i16; 8], t: usize, split_faces: u8
                 if v.q == a.q || v.q == b.q || mids[..n_mids].iter().any(|(_, m)| m.q == v.q) {
                     return;
                 }
-                let param =
-                    ((v.f[0] - a.f[0]) * dir[0] + (v.f[1] - a.f[1]) * dir[1] + (v.f[2] - a.f[2]) * dir[2]) / len2;
-                if param > 1e-9 && param < 1.0 - 1e-9 && n_mids < mids.len() {
+                let delta = [v.f[0] - a.f[0], v.f[1] - a.f[1], v.f[2] - a.f[2]];
+                let param = (delta[0] * dir[0] + delta[1] * dir[1] + delta[2] * dir[2]) / len2;
+                if param <= 1e-9 || param >= 1.0 - 1e-9 {
+                    return;
+                }
+                // Only insert crossings that actually lie on the exact segment `a -> b`.
+                let rx = delta[0] - param * dir[0];
+                let ry = delta[1] - param * dir[1];
+                let rz = delta[2] - param * dir[2];
+                if rx * rx + ry * ry + rz * rz > 1e-12 * len2 {
+                    return;
+                }
+                if n_mids < mids.len() {
                     mids[n_mids] = (param, v);
                     n_mids += 1;
                 }
@@ -1300,9 +1310,47 @@ fn split_cell_poly_on_faces(poly: &Poly, d: &[i16; 8], t: usize, split_faces: u8
     out
 }
 
+/// Returns true if any cell-level Kuhn tetrahedron crossing quantizes onto a cell outer face
+/// (`0` or `256`) that it does not lie on in exact arithmetic, or collides with another crossing
+/// of the same tetrahedron. Such a grazing cell must be voxel-split so a collapsed tetrahedron
+/// cannot expose an unsplit interior edge across a split neighbour or chunk border.
+fn has_quantized_boundary_snap(d: &[i16; 8]) -> bool {
+    for t in 0..6 {
+        let corners = tet_corners(t);
+        let mut qs = [[0u16; 3]; 6];
+        let mut n = 0usize;
+        for i in 0..4 {
+            for j in (i + 1)..4 {
+                let (ca, cb) = (corners[i], corners[j]);
+                let (da, db) = (i64::from(d[ca]) * 4, i64::from(d[cb]) * 4);
+                if (da > 0) == (db > 0) {
+                    continue;
+                }
+                let pa = cell_corner_pos(ca);
+                let pb = cell_corner_pos(cb);
+                let v = cross_int(pa, da, pb, db);
+                for k in 0..3 {
+                    let on_lo = (pa[k] == 0 && (pb[k] == 0 || da == 0)) || (pb[k] == 0 && db == 0);
+                    let on_hi = (pa[k] == 4 && (pb[k] == 4 || da == 0)) || (pb[k] == 4 && db == 0);
+                    if (v.q[k] == 0 && !on_lo) || (v.q[k] == 256 && !on_hi) {
+                        return true;
+                    }
+                }
+                if da != 0 && db != 0 && qs[..n].contains(&v.q) {
+                    return true;
+                }
+                qs[n] = v.q;
+                n += 1;
+            }
+        }
+    }
+    false
+}
+
 /// Checks whether a mixed unmarked cell has a uniform surface block (returning `Some(block)` if it
 /// can stay at cell resolution, or `None` if it must split to unit voxels because multiple block
-/// IDs appear on its surface or a flat `depth == 0` outer face touches a `Mark::Whole` neighbour).
+/// IDs appear on its surface, a crossing snaps onto an outer face under quantization, or a flat
+/// `depth == 0` outer face touches a `Mark::Whole` neighbour).
 fn uniform_cell_block<S: Store, F: Fn(VoxelPos, &[i16; 8]) -> MorkBlockId>(
     ctx: &Ctx<'_, S, F>,
     cell_pos: [usize; 3],
@@ -1312,7 +1360,7 @@ fn uniform_cell_block<S: Store, F: Fn(VoxelPos, &[i16; 8]) -> MorkBlockId>(
         [[0, 2, 4, 6], [1, 3, 5, 7], [0, 1, 4, 5], [2, 3, 6, 7], [0, 1, 2, 3], [4, 5, 6, 7]];
     let [cx, cy, cz] = cell_pos;
     let ci = cell_index(cx, cy, cz);
-    if ctx.ground.dug_mask(ci) != 0 || ctx.ground.whole_mask(ci) != 0 {
+    if ctx.ground.dug_mask(ci) != 0 || ctx.ground.whole_mask(ci) != 0 || has_quantized_boundary_snap(d) {
         return None;
     }
     // If any outer face of the cell is an exact flat `depth == 0` plane, check whether the cell

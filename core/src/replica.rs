@@ -5938,13 +5938,25 @@ pub(crate) mod tests {
             let seen = (at[axis] / f64::from(VOXELS_PER_METRE) - metres(eye.chunk[axis], eye.offset[axis])) as f32;
             seen
         });
-        MorkLightSample { brightness: (level / f32::from(MAX_LIGHT)).powf(CURVE), seen }
+        MorkLightSample { brightness: (level / f32::from(MAX_LIGHT)).powf(CURVE), seen, ..MorkLightSample::default() }
     }
 
-    /// A check run's pixel showing an actor's surface at `at`, in voxels, as `pixel_at` shows terrain's.
-    fn actor_pixel(eye: &crate::actors::position::MorkPosition, at: [f64; 3], level: f32) -> MorkLightSample {
+    /// A check run's pixel showing an actor's surface at `at`, in voxels, as `pixel_at` shows terrain's,
+    /// naming drawn row `row` and bone `bone`.
+    fn actor_part_pixel(
+        eye: &crate::actors::position::MorkPosition,
+        at: [f64; 3],
+        level: f32,
+        row: u32,
+        bone: u32,
+    ) -> MorkLightSample {
         let sample = pixel_at(eye, at, level);
-        MorkLightSample { brightness: sample.brightness + ACTOR_SAMPLE, ..sample }
+        MorkLightSample { brightness: sample.brightness + ACTOR_SAMPLE, actor_row: row, actor_bone: bone, ..sample }
+    }
+
+    /// A check run's pixel showing an actor's surface at `at`, in voxels, on row 0, bone 0.
+    fn actor_pixel(eye: &crate::actors::position::MorkPosition, at: [f64; 3], level: f32) -> MorkLightSample {
+        actor_part_pixel(eye, at, level, 0, 0)
     }
 
     const CURVE: f32 = 1.6;
@@ -6036,91 +6048,197 @@ pub(crate) mod tests {
         worker.join().expect("the worker ends");
     }
 
-    /// A beam's light is judged on the terrain sides it lights against its walk through a box built
-    /// afresh, while actor pixels are judged against sky and carried torches alone and the beam's
-    /// published shade records are held to a fresh walk through the rebuilt box (Change 10 Option B).
+    /// A beam's light is judged on terrain sides against a walk through a box built afresh; on an
+    /// actor's pixel, it is judged against the sim's light at the pixel's point where the fresh walk
+    /// to its part's middle is clear (or where no snapshot holds the actor), and asks nothing where
+    /// that walk is blocked (D-3X5JCTHQJTKKMLS6). Published limb-shade records are checked apart into
+    /// `bad_records` so pixel shortfalls and record failures stay separate.
     #[test]
-    #[allow(unsafe_code)]
+    #[allow(unsafe_code, clippy::too_many_lines)]
     fn a_pixel_a_beam_lights_is_judged_against_the_walk_found_afresh() {
         use crate::actors::position::MorkPosition;
         use crate::actors::table::MorkActorHandle;
         use crate::session::ShadeSizing;
         use crate::world::cone::{MorkBounds, ShadeActorPose};
         use crate::world::coords::VOXELS_PER_METRE;
+        clock::start();
         let shade = ShadeSizing { actors: 4, max_bones: 8 };
-        let (mut replica, pool, worker) = drawing_the_ground_with_shade(256, shade, ShadeMode::InStep);
-        let feet = standing_place();
-        let level_walker = beam_carrier(3, feet, [0.0; 3], 0);
-        let eyes = MorkPosition::of_voxel_centre([level_walker.eye.x, level_walker.eye.y, level_walker.eye.z]);
-        let cone = crate::content::ConeContent { half_angle_degrees: 30, range_m: 20 };
-        let slanted = crate::world::cone::Beam::new(cone, 15, &eyes, 0, -8192); // 45 degrees down
-        let walker = LitActor { beam: Some(BeamLight { beam: slanted, colour: [255, 241, 216] }), ..level_walker };
+        let spec = MorkSessionSpec { mesh_pages: 64, ..SPEC };
+        let (mut replica, pool) = replica_and_pool_with_shade(&spec, shade, ShadeMode::InStep);
+        let worker = crate::workers::spawn(0, pool, &replica.shared.inbox);
+        install_wall_chunk(&mut replica);
+        let walker = beam_carrier(3, VoxelPos::new(5, 5, 2), [0.0; 3], 0);
         frame(&mut replica, &[walker]);
         advance_until(&mut replica, "the beam settled", |replica| replica.settled() && !beams(replica).is_empty());
         let beam = beams(&replica)[0].pose.beam;
         let eye = MorkPosition::of_voxel_centre([walker.eye.x, walker.eye.y, walker.eye.z]);
-        let eye_voxel = [walker.eye.x, walker.eye.y, walker.eye.z].map(|at| f64::from(at) + 0.5);
+        let cam = MorkPosition { chunk: [0; 3], offset: [0.0; 3] };
 
-        // Pose one actor in the open ahead of the beam so in-step shading publishes a valid record.
-        let bone_at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.0, eye_voxel[2] + 2.3];
-        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-        let rel: [f32; 3] =
-            std::array::from_fn(|axis| ((bone_at[axis] - eye_voxel[axis]) / f64::from(VOXELS_PER_METRE)) as f32);
-        let actor = ShadeActorPose {
-            handle: MorkActorHandle { slot: 0, generation: 1 },
-            bounds: MorkBounds { low: rel.map(|v| v - 0.1), high: rel.map(|v| v + 0.1) },
-            bones: 2,
-        };
-        let mut middles = [[f32::NAN; 3]; 8];
-        middles[0] = rel;
-        replica.update_shade_poses_test(1, eye, &[actor], &middles);
+        // Wall at (5, 5..=8, 6); beam eye at [5.5, 8.5, 2.5] looking along +z.
+        // Bone 0's middle lies in open air inside the beam; bone 1's middle lies behind the wall,
+        // while a surface point of bone 1 reaches out into the same open beam.
+        let clear_at = [7.0_f64, 7.5, 10.5];
+        let blocked_mid = [5.5_f64, 7.5, 10.5];
+        #[allow(clippy::cast_possible_truncation)]
+        let clear_level = beam.light_at(clear_at.map(|v| v as f32), |_| false);
+        assert!(clear_level > 0, "the open-air point is lit by the beam");
+        let clear_sim = f32::from(clear_level);
 
         let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
 
+        // Before any pose snapshot holds the actor, it is drawn by per-pixel walk, so the whole rule
+        // holds for it: a black pixel in the beam fails and a lit one passes.
+        let no_snap_dark =
+            judged_at_midnight(&replica, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, clear_at, 0.0, 0, 0)])
+                .expect("ok");
+        assert_eq!((no_snap_dark.settled, no_snap_dark.judged, no_snap_dark.actors, no_snap_dark.beamed), (1, 1, 1, 1));
+        assert_eq!((no_snap_dark.darker, no_snap_dark.bad_records), (1, 0));
+        let no_snap_lit = judged_at_midnight(
+            &replica,
+            &mut check,
+            &drawn,
+            &[actor_part_pixel(&drawn.eye, clear_at, clear_sim, 0, 0)],
+        )
+        .expect("ok");
+        assert_eq!((no_snap_lit.darker, no_snap_lit.bad_records), (0, 0));
+
+        // Pose the actor with bone 0 clear, bone 1 behind the wall and bone 2 vertexless, so in-step
+        // shading publishes a valid record (bit 0 = 1, bit 1 = 0, bit 2 = 0).
+        let to_metres = |v: [f64; 3]| {
+            #[allow(clippy::cast_possible_truncation)]
+            let out: [f32; 3] = std::array::from_fn(|axis| (v[axis] / f64::from(VOXELS_PER_METRE)) as f32);
+            out
+        };
+        let clear_m = to_metres(clear_at);
+        let blocked_m = to_metres(blocked_mid);
+        let actor = ShadeActorPose {
+            handle: MorkActorHandle { slot: 0, generation: 1 },
+            bounds: MorkBounds {
+                low: [blocked_m[0] - 0.1, blocked_m[1] - 0.1, blocked_m[2] - 0.1],
+                high: [clear_m[0] + 0.1, clear_m[1] + 0.1, clear_m[2] + 0.1],
+            },
+            bones: 3,
+        };
+        let mut middles = [[f32::NAN; 3]; 8];
+        middles[0] = clear_m;
+        middles[1] = blocked_m;
+        replica.update_shade_poses_test(1, cam, &[actor], &middles);
+
+        let pub_out = replica.tables.lights[0].shade.published.expect("shaded in step").output;
+        // SAFETY: in-step mode has no shade workers reading or writing `pub_out`.
+        let (gens, rec_words) = unsafe { replica.api.shade_output_mut(0, pub_out) };
+        assert_eq!(gens[0], 1, "actor has a valid shade record");
+        assert_eq!(rec_words[0] & 0b111, 0b001, "bone 0 clear, bone 1 blocked, bone 2 vertexless");
+
         // A terrain side in open air ahead of the beam is judged against the fresh beam walk.
-        let side_at = [eye_voxel[0] + 0.3, eye_voxel[1] - 2.2, eye_voxel[2] + 2.5];
-        #[allow(clippy::cast_possible_truncation)] // a few voxels from the eye
-        let side_level = beam.light_at(side_at.map(|voxels| voxels as f32), |_| false);
+        let side_at = [7.5_f64, 5.0, 10.5];
+        #[allow(clippy::cast_possible_truncation)]
+        let side_level = beam.light_at([7.5, 5.0 + 1.0 / 256.0, 10.5], |_| false);
         assert!(side_level > 0, "the terrain side is in the cone, in the open air");
         let sim = f32::from(side_level);
         let as_drawn =
             judged_at_midnight(&replica, &mut check, &drawn, &[pixel_at(&drawn.eye, side_at, sim)]).expect("ok");
         assert_eq!((as_drawn.settled, as_drawn.judged, as_drawn.lit, as_drawn.beamed), (1, 1, 1, 1));
-        assert_eq!((as_drawn.actors, as_drawn.carried, as_drawn.darker), (0, 0, 0));
+        assert_eq!((as_drawn.actors, as_drawn.carried, as_drawn.darker, as_drawn.bad_records), (0, 0, 0, 0));
         let darker =
             judged_at_midnight(&replica, &mut check, &drawn, &[pixel_at(&drawn.eye, side_at, sim - 0.1)]).expect("ok");
-        assert_eq!((darker.judged, darker.darker), (1, 1));
+        assert_eq!((darker.judged, darker.darker, darker.bad_records), (1, 1, 0));
         assert!((darker.worst - 0.1).abs() < 0.01, "a tenth of a level short: {}", darker.worst);
 
-        // Actor pixels skip the beam's per-pixel walk (limb shading may darken part of a limb) and
-        // are judged against sky and carried torches alone, while the published shade record itself
-        // is held to a fresh walk through the rebuilt box.
-        let actor_dark =
-            judged_at_midnight(&replica, &mut check, &drawn, &[actor_pixel(&drawn.eye, bone_at, 0.0)]).expect("ok");
-        assert_eq!((actor_dark.settled, actor_dark.judged, actor_dark.actors, actor_dark.beamed), (1, 1, 1, 0));
-        assert_eq!(actor_dark.darker, 0, "valid shade record passes and actor pixel checks sky/torches only");
+        // A lit pixel on bone 0 (clear middle) passes; a black pixel on bone 0 fails, with the
+        // published record completely right.
+        let clear_lit = judged_at_midnight(
+            &replica,
+            &mut check,
+            &drawn,
+            &[actor_part_pixel(&drawn.eye, clear_at, clear_sim, 0, 0)],
+        )
+        .expect("ok");
+        assert_eq!((clear_lit.judged, clear_lit.actors, clear_lit.beamed, clear_lit.darker), (1, 1, 1, 0));
+        assert_eq!(clear_lit.bad_records, 0);
 
-        // Corrupting the published shade record's lit bone bit to 0 fails the check against a fresh walk.
-        #[allow(clippy::cast_possible_truncation)]
-        let bone_level = beam.light_at(bone_at.map(|voxels| voxels as f32), |_| false);
-        assert!(bone_level > 0, "the actor's bone middle is lit in open air");
-        let pub_out = replica.tables.lights[0].shade.published.expect("shaded in step").output;
+        let clear_black =
+            judged_at_midnight(&replica, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, clear_at, 0.0, 0, 0)])
+                .expect("ok");
+        assert_eq!((clear_black.judged, clear_black.actors, clear_black.beamed), (1, 1, 1));
+        assert_eq!((clear_black.darker, clear_black.bad_records), (1, 0), "black pixel on clear limb fails");
+        assert!((clear_black.worst - clear_sim).abs() < 0.01, "shortfall: {}", clear_black.worst);
+        assert_eq!(clear_black.worst_voxel, [7, 7, 10]);
+
+        // A pixel dark by the flashlight on bone 1 (middle behind the wall) passes, though its own
+        // point lies in the open beam.
+        let blocked_dark =
+            judged_at_midnight(&replica, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, clear_at, 0.0, 0, 1)])
+                .expect("ok");
+        assert_eq!((blocked_dark.judged, blocked_dark.actors, blocked_dark.beamed), (1, 1, 0));
+        assert_eq!((blocked_dark.darker, blocked_dark.bad_records), (0, 0), "blocked limb dark pixel passes");
+
+        // A legitimately dark pixel on blocked bone 1 does not excuse a black pixel on clear bone 0
+        // (e.g. a shader reading the wrong part's bit while the published record itself is right).
+        let mixed = judged_at_midnight(
+            &replica,
+            &mut check,
+            &drawn,
+            &[actor_part_pixel(&drawn.eye, clear_at, 0.0, 0, 1), actor_part_pixel(&drawn.eye, clear_at, 0.0, 0, 0)],
+        )
+        .expect("ok");
+        assert_eq!((mixed.judged, mixed.actors, mixed.beamed), (2, 2, 1));
+        assert_eq!((mixed.darker, mixed.bad_records), (1, 0), "blocked part never excuses a clear part drawn black");
+        assert!((mixed.worst - clear_sim).abs() < 0.01, "shortfall: {}", mixed.worst);
+
+        // Samples naming a nonexistent row, a nonexistent bone, or a vertexless bone are refused.
+        assert_eq!(
+            judged_at_midnight(
+                &replica,
+                &mut check,
+                &drawn,
+                &[actor_part_pixel(&drawn.eye, clear_at, clear_sim, 1, 0)]
+            ),
+            Err(BadSamples)
+        );
+        assert_eq!(
+            judged_at_midnight(
+                &replica,
+                &mut check,
+                &drawn,
+                &[actor_part_pixel(&drawn.eye, clear_at, clear_sim, 0, 3)]
+            ),
+            Err(BadSamples)
+        );
+        assert_eq!(
+            judged_at_midnight(
+                &replica,
+                &mut check,
+                &drawn,
+                &[actor_part_pixel(&drawn.eye, clear_at, clear_sim, 0, 2)]
+            ),
+            Err(BadSamples)
+        );
+
+        // Corrupting the published shade record's clear bone bit to 0 is counted in `bad_records`,
+        // not `darker`, leaving pixel metrics untouched.
         // SAFETY: in-step mode has no shade workers reading or writing `pub_out`.
         let (_, rec_words) = unsafe { replica.api.shade_output_mut(0, pub_out) };
         rec_words[0] = 0;
-        let bad_record =
-            judged_at_midnight(&replica, &mut check, &drawn, &[pixel_at(&drawn.eye, side_at, sim)]).expect("ok");
-        assert_eq!(bad_record.darker, 1, "corrupted shade record caught by fresh walk");
-        assert!((bad_record.worst - f32::from(bone_level)).abs() < 0.01, "worst shortfall: {}", bad_record.worst);
+        let bad_record = judged_at_midnight(
+            &replica,
+            &mut check,
+            &drawn,
+            &[actor_part_pixel(&drawn.eye, clear_at, clear_sim, 0, 0)],
+        )
+        .expect("ok");
+        assert_eq!((bad_record.darker, bad_record.bad_records), (0, 1), "corrupted record counted apart from pixels");
+        assert!(bad_record.worst <= LEVEL_TOLERANCE, "pixel worst untouched: {}", bad_record.worst);
 
         // A side at the farthest a sample may lie, on a plane between two voxels: the point on its far
         // side, nudged off the plane, is farther than the eye's position can move, and is refused, not
         // judged, where a point a little nearer is read.
         let mut on_plane = drawn;
         on_plane.eye.offset[0] += 0.25;
-        let at_limit = |metres: f32| MorkLightSample { brightness: 0.0, seen: [metres, 0.0, 0.0] };
+        let at_limit =
+            |metres: f32| MorkLightSample { brightness: 0.0, seen: [metres, 0.0, 0.0], ..MorkLightSample::default() };
         let limit = crate::actors::position::MAX_MOVE_METRES;
         assert_eq!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit)]), Err(BadSamples));
         assert!(judged_at_midnight(&replica, &mut check, &on_plane, &[at_limit(limit - 1.0)]).is_ok());
@@ -6159,7 +6277,8 @@ pub(crate) mod tests {
         // a clear walk through open air.
         let surface_in_cone = [7.2_f32, 8.5, 6.5];
         let middle_outside_cone = [8.5_f32, 8.5, 6.5];
-        assert!(beam.light_at(surface_in_cone, |_| false) > 0, "the limb's surface reaches into the cone");
+        let surface_level = beam.light_at(surface_in_cone, |_| false);
+        assert!(surface_level > 0, "the limb's surface reaches into the cone");
         assert!(beam.reach(middle_outside_cone).is_none(), "the limb's middle lies outside the cone");
         assert_eq!(beam.light_at(middle_outside_cone, |_| false), 0);
 
@@ -6191,19 +6310,34 @@ pub(crate) mod tests {
         let drawn = MorkLightFrame { eye, settle_epoch: replica.settle_epoch(), clock_tick: 0 };
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
-        let surface_sample = [actor_pixel(&drawn.eye, surface_in_cone.map(f64::from), 0.0)];
-        let clean = judged_at_midnight(&replica, &mut check, &drawn, &surface_sample).expect("ok");
-        assert_eq!((clean.settled, clean.judged, clean.actors, clean.darker), (1, 1, 1, 0));
+        // The straddling bone's middle is clear, so a black surface pixel in the cone fails, while
+        // a lit surface pixel passes; on the behind-wall actor a dark pixel at the same point passes.
+        let surface_lit =
+            [actor_part_pixel(&drawn.eye, surface_in_cone.map(f64::from), f32::from(surface_level), 0, 0)];
+        let clean = judged_at_midnight(&replica, &mut check, &drawn, &surface_lit).expect("ok");
+        assert_eq!(
+            (clean.settled, clean.judged, clean.actors, clean.beamed, clean.darker, clean.bad_records),
+            (1, 1, 1, 1, 0, 0)
+        );
+        let surface_black = [actor_part_pixel(&drawn.eye, surface_in_cone.map(f64::from), 0.0, 0, 0)];
+        let dark_clear = judged_at_midnight(&replica, &mut check, &drawn, &surface_black).expect("ok");
+        assert_eq!((dark_clear.darker, dark_clear.bad_records), (1, 0), "black pixel on clear straddling bone fails");
+        let behind_dark = [actor_part_pixel(&drawn.eye, surface_in_cone.map(f64::from), 0.0, 1, 0)];
+        let shadowed = judged_at_midnight(&replica, &mut check, &drawn, &behind_dark).expect("ok");
+        assert_eq!((shadowed.darker, shadowed.bad_records), (0, 0), "dark pixel on behind-wall actor passes");
 
         // Corrupt the outside-cone clear bone's bit to 0: the check asks for the walk, not the
-        // middle's brightness, so it must report the cleared bit.
+        // middle's brightness, so it must count the cleared bit in `bad_records`, apart from pixels.
         // SAFETY: in-step mode has no shade workers reading or writing `pub_out`.
         let (_, rec_words) = unsafe { replica.api.shade_output_mut(0, pub_out) };
         rec_words[0] = 0;
-        let bad = judged_at_midnight(&replica, &mut check, &drawn, &surface_sample).expect("ok");
-        assert_eq!((bad.settled, bad.darker), (1, 1), "cleared bit on clear outside-cone bone reported");
-        assert!(bad.worst >= 1.0, "shortfall recorded: {}", bad.worst);
-        assert_eq!(bad.worst_voxel, [8, 8, 6]);
+        let bad = judged_at_midnight(&replica, &mut check, &drawn, &surface_lit).expect("ok");
+        assert_eq!(
+            (bad.settled, bad.darker, bad.bad_records),
+            (1, 0, 1),
+            "cleared bit on clear outside-cone bone reported as a record"
+        );
+        assert!(bad.worst <= LEVEL_TOLERANCE, "pixel worst untouched: {}", bad.worst);
 
         pool.stop();
         worker.join().expect("the worker ends");
@@ -9720,6 +9854,19 @@ pub(crate) mod tests {
             assert_eq!(async_res.1, 0, "no actor walked");
             assert_eq!(async_words, step_words, "max_bones={max_bones}: bit-for-bit identical");
 
+            // A buffer one word short must be refused without writing a single word; one word
+            // longer is accepted with identical words.
+            let pattern = 0xa5a5_5a5a_u32;
+            let mut short = vec![pattern; step_res.0 as usize - 1];
+            assert_eq!(step_r.pack_shades(&input, &mut short), Err(ShadeBufferTooSmall));
+            assert!(
+                short.iter().all(|&word| word == pattern),
+                "max_bones={max_bones}: refused pack_shades left words untouched: {short:#x?}"
+            );
+            let mut exact = vec![pattern; step_res.0 as usize];
+            assert_eq!(step_r.pack_shades(&input, &mut exact), Ok(step_res));
+            assert_eq!(exact, step_words);
+
             let bit = |row: usize, bone: usize| -> bool {
                 let first = (async_words[2 * row + 1] & 0x00ff_ffff) as usize;
                 ((async_words[first + bone / 32] >> (bone % 32)) & 1) != 0
@@ -10471,23 +10618,55 @@ pub(crate) mod tests {
         assert!(bit(0, 0), "limb inside straddling slope voxel above drawn ground is lit");
         assert!(!bit(1, 0), "limb behind Mark::Whole stone wall stays dark");
 
-        // `check_light` rebuilds the faceted box in `light_beams` and still judges each bone by the
-        // walk to its own middle: valid records pass, and clearing the lit slope bone fails at `[8, 7, 11]`.
+        // `check_light` rebuilds the faceted box in `light_beams` and judges each actor pixel by
+        // the walk to its part's middle while checking published records apart in `bad_records`:
+        // actor 0 bone 0 (middle in cleared straddling slope voxel `[8, 7, 11]`) requires beam
+        // light, actor 1 bone 0 (behind the stone wall) passes dark, and clearing actor 0's
+        // published bit reports `bad_records = 1` apart from pixel `darker`.
         let eye = MorkPosition::of_voxel_centre([carrier.eye.x, carrier.eye.y, carrier.eye.z]);
         let drawn = MorkLightFrame { eye, settle_epoch: step_r.settle_epoch(), clock_tick: 0 };
+        let beam = beams(&step_r)[0].pose.beam;
+        let sample_at = [8.5, 8.5, 6.5];
+        let sim = f32::from(beam.light_at([8.5, 8.5, 6.5], |_| false));
+        assert!(sim > 0.0, "sample point lies in the open beam");
         let mut storage = light_check(4);
         let mut check = laid(&mut storage, 4);
-        let sample = [actor_pixel(&drawn.eye, [8.5, 8.5, 6.5], 0.0)];
-        let clean = judged_at_midnight(&step_r, &mut check, &drawn, &sample).expect("ok");
-        assert_eq!((clean.settled, clean.judged, clean.actors, clean.darker), (1, 1, 1, 0));
+
+        let lit_slope = [actor_part_pixel(&drawn.eye, sample_at, sim, 0, 0)];
+        let clean = judged_at_midnight(&step_r, &mut check, &drawn, &lit_slope).expect("ok");
+        assert_eq!(
+            (clean.settled, clean.judged, clean.actors, clean.beamed, clean.darker, clean.bad_records),
+            (1, 1, 1, 1, 0, 0)
+        );
+        let dark_slope =
+            judged_at_midnight(&step_r, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, sample_at, 0.0, 0, 0)])
+                .expect("ok");
+        assert_eq!(
+            (dark_slope.settled, dark_slope.judged, dark_slope.actors, dark_slope.beamed, dark_slope.darker),
+            (1, 1, 1, 1, 1),
+            "black pixel on clear limb in straddling slope voxel fails"
+        );
+        assert_eq!(dark_slope.bad_records, 0);
+        let blocked_dark =
+            judged_at_midnight(&step_r, &mut check, &drawn, &[actor_part_pixel(&drawn.eye, sample_at, 0.0, 1, 0)])
+                .expect("ok");
+        assert_eq!(
+            (blocked_dark.settled, blocked_dark.judged, blocked_dark.actors, blocked_dark.beamed, blocked_dark.darker),
+            (1, 1, 1, 0, 0),
+            "dark pixel on wall-blocked limb on slope passes"
+        );
+        assert_eq!(blocked_dark.bad_records, 0);
 
         let pub_out = step_r.tables.lights[0].shade.published.expect("shaded in step").output;
         // SAFETY: in-step mode has no shade workers touching `pub_out`.
         let (_, rec_words) = unsafe { step_r.api.shade_output_mut(0, pub_out) };
         rec_words[0] = 0;
-        let bad = judged_at_midnight(&step_r, &mut check, &drawn, &sample).expect("ok");
-        assert_eq!((bad.settled, bad.darker), (1, 1), "check_light catches cleared lit bone in straddling voxel");
-        assert_eq!(bad.worst_voxel, [8, 7, 11]);
+        let bad = judged_at_midnight(&step_r, &mut check, &drawn, &lit_slope).expect("ok");
+        assert_eq!(
+            (bad.settled, bad.darker, bad.bad_records),
+            (1, 0, 1),
+            "check_light catches cleared lit bone in straddling voxel as a bad record"
+        );
 
         async_pool.stop();
         async_worker.join().expect("async worker stops");

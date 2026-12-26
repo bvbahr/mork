@@ -1729,6 +1729,55 @@ pub unsafe extern "C" fn mork_core_near_crowd_beamed(
     }
 }
 
+/// FFI marshaling body of `mork_core_actor_shades`, kept apart so crate tests can exercise all
+/// three outputs (`words`, `out_used`, `out_walked`) against live shade records without touching
+/// the process-global handle.
+///
+/// # Safety
+/// Same pointer validity requirements as `mork_core_actor_shades`, with `out_used` and `out_walked`
+/// already checked non-null.
+#[allow(clippy::too_many_arguments)] // mirrors mork_core_actor_shades's C signature
+pub(crate) unsafe fn actor_shades_into(
+    api: &CoreApi,
+    camera: *const MorkPosition,
+    boxes: *const MorkBounds,
+    submitted: *const u32,
+    rows: u32,
+    words: *mut u32,
+    capacity: u32,
+    out_used: *mut u32,
+    out_walked: *mut u32,
+) -> MorkResult {
+    // SAFETY: caller guarantees pointer validity for the declared counts and non-null out-params.
+    unsafe {
+        let Some(camera) = camera.as_ref().filter(|camera| camera.is_valid()) else {
+            return MorkResult::BadArgument;
+        };
+        if rows == 0 {
+            out_used.write(0);
+            out_walked.write(0);
+            return MorkResult::Ok;
+        }
+        if boxes.is_null() || submitted.is_null() || words.is_null() {
+            return MorkResult::BadArgument;
+        }
+        let boxes = std::slice::from_raw_parts(boxes, rows as usize);
+        if !boxes.iter().all(|b| b.low.iter().chain(&b.high).all(|at| at.is_finite())) {
+            return MorkResult::BadArgument;
+        }
+        let submitted = std::slice::from_raw_parts(submitted, rows as usize);
+        let words = std::slice::from_raw_parts_mut(words, capacity as usize);
+        match api.actor_shades(camera, boxes, submitted, words) {
+            Ok((used, walked)) => {
+                out_used.write(used);
+                out_walked.write(walked);
+                MorkResult::Ok
+            }
+            Err(error) => error,
+        }
+    }
+}
+
 /// Packs the published per-bone flashlight shade records for the `rows` drawn actors into `words`,
 /// storing the words written in `out_used` and the count of submitted actors in a live beam that
 /// had no valid record (and will walk on the GPU) in `out_walked`. Both are 0 when no session's
@@ -1741,7 +1790,7 @@ pub unsafe extern "C" fn mork_core_near_crowd_beamed(
 /// `MorkResult_BadArgument` for a null `out_used` or `out_walked`, an invalid `camera`, non-finite
 /// `boxes`, a null `boxes`, `submitted` or `words` with `rows > 0`, or `rows` past the actors'
 /// table's drawn rows; `MorkResult_NoRoom` when `capacity` cannot hold the packed words. Every
-/// error leaves `out_used` and `out_walked` untouched.
+/// error leaves `words`, `out_used` and `out_walked` untouched.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `camera` null or valid; `boxes` and
@@ -1767,33 +1816,7 @@ pub unsafe extern "C" fn mork_core_actor_shades(
     // SAFETY: the caller guarantees the handle, pointers null or valid for their counts, and
     // `out_used`/`out_walked` valid for writes.
     unsafe {
-        enter(core, |api| {
-            let Some(camera) = camera.as_ref().filter(|camera| camera.is_valid()) else {
-                return MorkResult::BadArgument;
-            };
-            if rows == 0 {
-                out_used.write(0);
-                out_walked.write(0);
-                return MorkResult::Ok;
-            }
-            if boxes.is_null() || submitted.is_null() || words.is_null() {
-                return MorkResult::BadArgument;
-            }
-            let boxes = std::slice::from_raw_parts(boxes, rows as usize);
-            if !boxes.iter().all(|b| b.low.iter().chain(&b.high).all(|at| at.is_finite())) {
-                return MorkResult::BadArgument;
-            }
-            let submitted = std::slice::from_raw_parts(submitted, rows as usize);
-            let words = std::slice::from_raw_parts_mut(words, capacity as usize);
-            match api.actor_shades(camera, boxes, submitted, words) {
-                Ok((used, walked)) => {
-                    out_used.write(used);
-                    out_walked.write(walked);
-                    MorkResult::Ok
-                }
-                Err(error) => error,
-            }
-        })
+        enter(core, |api| actor_shades_into(api, camera, boxes, submitted, rows, words, capacity, out_used, out_walked))
     }
 }
 
@@ -1809,15 +1832,20 @@ pub unsafe extern "C" fn mork_core_light_slots_taken(core: *mut MorkCore, throug
     unsafe { enter(core, |api| api.light_slots_taken(through)) }
 }
 
-/// The never-darker check (D-YFHP4XFISQ2KNXGW): judges `count` pixels of a check run's picture
-/// of `frame`, each the light its colour is built from and the point it shows, against the sim's
-/// light there, and stores what it found in `out`. A frame not drawn from a settled view, or drawn at
-/// another epoch than the replica's now, is not judged: `out` says it was not settled.
+/// The never-darker check (D-YFHP4XFISQ2KNXGW, D-3X5JCTHQJTKKMLS6): judges `count` pixels of a
+/// check run's picture of `frame`, each the light its colour is built from, the point it shows and
+/// (for an actor) its drawn row and bone, against the sim's light there, and stores what it found
+/// in `out`. A frame not drawn from a settled view, or drawn at another epoch than the replica's
+/// now, is not judged: `out` says it was not settled. The epoch covers the world and its lights,
+/// not actor poses: actor parts are judged by the newest pumped poses, so a picture must be judged
+/// before actors are pumped again, as the window client does.
 /// `MorkResult_BadArgument` for a null `frame` or `out`, a null `samples` with `count > 0`, more
 /// pixels than `MorkConfig::check_pixels`, a core started without them, or a sample whose brightness
 /// is not within 0 to 1 (a fine terrain face's), 2 to 3 (an actor's surface, 2 added to its
-/// brightness) or 4 to 5 (a coarse face's, 4 added) or whose point is not finite or lies past the view distance;
-/// `MorkResult_BadState` while no connected session's world is held. Either leaves `out` untouched.
+/// brightness), 4 to 5 (a coarse face's, 4 added) or 6 to 7 (a slope's, 6 added), whose point is
+/// not finite or lies past the view distance, or an actor sample under a live beam naming a row or
+/// bone not in the frame's poses; `MorkResult_BadState` while no connected session's world is held.
+/// Either leaves `out` untouched.
 ///
 /// # Safety
 /// `core` must be null or a handle from `mork_core_init`; `frame` null or valid for a read;

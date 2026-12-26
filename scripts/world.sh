@@ -17,9 +17,10 @@
 # step on faceted ground beside today's, `--ignored --exact heap::bench` the client's counting
 # allocator, and `--ignored --exact map_squares::bench` the world map's costliest squares handed out
 # at each pace beside chunk generation. With `--ignored --exact scenario::world`,
-# MORK_WORLD_ALONE names one group of its phases to run alone (world.rs's `ALONE`). When it measures, as budget.sh's
-# budget_run_measures says by its name, it waits for a quiet host first and is void (exit 3) by the
-# void rule's limits (budget.sh's gate, budget_run_wait and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
+# MORK_WORLD_ALONE names one group of its phases to run alone (world.rs's `ALONE`, including
+# `hordes`). When it measures, as budget.sh's budget_run_measures says by its name, it waits for a
+# quiet host first and is void (exit 3) by the void rule's limits (budget.sh's gate, budget_run_wait
+# and budget_run_verdict; D-V5L3RY3OGNJDL3DT).
 # The binary runs as one process, so a panic, which aborts it, ends the tests after it too: the log
 # names the first failure only, and a run after its fix may find the next.
 set -euo pipefail

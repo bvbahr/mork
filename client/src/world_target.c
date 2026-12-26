@@ -85,8 +85,18 @@ bool world_target_init(WorldTarget *target, int width, int height, bool checked)
             .label = "world light check",
         });
         target->check_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = target->check });
+        target->check_part = sg_make_image(&(sg_image_desc){
+            .usage.color_attachment = true,
+            .width = width,
+            .height = height,
+            .pixel_format = LIGHT_CHECK_PART_FORMAT,
+            .label = "world light check part",
+        });
+        target->check_part_attachment = sg_make_view(&(sg_view_desc){ .color_attachment.image = target->check_part });
         if (sg_query_image_state(target->check) != SG_RESOURCESTATE_VALID
-            || sg_query_view_state(target->check_attachment) != SG_RESOURCESTATE_VALID) {
+            || sg_query_view_state(target->check_attachment) != SG_RESOURCESTATE_VALID
+            || sg_query_image_state(target->check_part) != SG_RESOURCESTATE_VALID
+            || sg_query_view_state(target->check_part_attachment) != SG_RESOURCESTATE_VALID) {
             fprintf(stderr, "world: the GPU refused the %dx%d target of the light check\n", width, height);
             return false;
         }
@@ -100,10 +110,11 @@ void world_target_begin(const WorldTarget *target, sg_color sky)
         .action = {
             .colors[0] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = sky },
             .colors[1] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { LIGHT_CHECK_NOTHING, 0, 0, 0 } },
+            .colors[2] = { .load_action = SG_LOADACTION_CLEAR, .clear_value = { 0, 0, 0, 0 } },
             .depth = { .load_action = SG_LOADACTION_CLEAR, .clear_value = 1.0f },
         },
         .attachments = {
-            .colors = { target->colour_attachment, target->check_attachment },
+            .colors = { target->colour_attachment, target->check_attachment, target->check_part_attachment },
             .depth_stencil = target->depth_attachment,
         },
         .label = "world pass",
