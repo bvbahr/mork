@@ -31,7 +31,7 @@ Out: what the server tells and how often (D-PLHL4VJV6T22U665), predicting what a
 - task/moving-zombie (not on main) builds on how a body moves between its words: its legs go by the told speed, as every actor's do, so a planted foot stays within the 50 mm it may wander only while the drawn place keeps that speed, and a swing may start at any age. mork-looks-1 checks the clips against the new way before this merges.
 
 ## Next
-Reviewed and taken by the owner. It waits for task/suite-room, since its tests lengthen the suite. Then main is merged in, the full gate runs, and it is squashed; with the merge the decision and the backlog item of Harvest are recorded. mork-looks-1 is told when it starts and ends.
+It is on main with the merge after these records. When its CI is green the unit closes: every item of Harvest is recorded, and the legs' way is task/moving-zombie's.
 
 ## Evidence
 - The fault, 2026-12-24 (ec42742b, its test in `capi/src/remotes/tests/walk.rs`; figures in gpc21:/scratch/agent1/mork-lead-1/steady/U-QFL3DSOTLBVFB7LV-ways.log and -probe.log). At 3 m/s with a word every 15 ticks a body is shown at 0.06 to 3.01 times its speed, 61 % of the frames outside the first criterion's bounds; the legs run up to 0.51 m away from it. With no new word it settles 0.28 m past its carried goal, and it is drawn up to 1 m inside a wall. In a horde of 256 near one player 91 % of the walking time lies between words more than 250 ms apart, 82 to 90 % within 3 m too.
@@ -47,6 +47,7 @@ Reviewed and taken by the owner. It waits for task/suite-room, since its tests l
 - Criterion 4 holds, 2026-12-25: the owner answered `even-walking` with `take-it` (the shelf's drive-calls/2026-12-24-walkers), and took with it 0.13 ms a frame, a zombie that stands for a single frame now and then, and 0.460 m where 0.450 was allowed. Criteria 1 and 2 say so since.
 - Fault (a) is mended with its test (33056be79): whether a part of the way counts as passed is asked of the ground, not of the walk's direction. Its review ended in MERGE (briefs/steady-walkers-verify-2-result.md on the shelf) after a sweep of 4,800 courses past a pillar of one block, against today's build: deeper than 10 mm in 488 where it was in 1,388, 100 s inside in all where it was 389, at most 0.454 m where it was 0.500. 298 single courses are deeper than today, by 0.170 m at most. A pillar put down beside the way differs from one that stood there by 7 mm at most (gpc21:/scratch/agent1/mork-lead-1/steady/pillar-new.log and pillar-today.log).
 - The feet, measured by mork-looks-1 on the new zombie's clips: a planted foot wanders 16 mm with words on time, and up to 164 mm at 3.0 m/s with a word 35 ms late. Its task/moving-zombie has the legs go by the way the body is drawn going, so this lands without it.
+- The commit that merges, 2026-12-26 (ba9d6fa58, main with the cheaper suite and the last gates in it): the counted suite run on the measuring host takes 139 s of 158 with 2.4 % other load; check and analysis pass; the named suite passes, 3 of 3.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:
@@ -55,6 +56,6 @@ Reviewed and taken by the owner. It waits for task/suite-room, since its tests l
      - [ ] backlog: …    → record backlog
      - [ ] process: …    → retrospective (change the process, or drop it)
 -->
-- [ ] decision: an actor told in turn is carried over the ground until its next turn is due, and no longer (relates to D-KCYC5KS6ADOPLJ67 and D-RCY6ZJRXVPRCO5TQ)
-- [ ] backlog: a body drawn far off its line closes its gap straight across, through a pillar beside the way
-- [ ] learning: a "what lies ahead" told by the direction of a walk misses a body drawn off its line, and told by each axis it draws back one that has passed; ask the ground whether the body can get from where it is to there
+- [x] decision (D-HKFKA4OYWIGSJOTG): an actor told in turn is carried over the ground until its next turn is due, and no longer (relates to D-KCYC5KS6ADOPLJ67 and D-RCY6ZJRXVPRCO5TQ)
+- [x] backlog (B-47N6KFZQWTATFZK4): a body drawn far off its line closes its gap straight across, through a pillar beside the way
+- [x] learning (L-2QHUYKA4PB3D2EXH): a "what lies ahead" told by the direction of a walk misses a body drawn off its line, and told by each axis it draws back one that has passed; ask the ground whether the body can get from where it is to there

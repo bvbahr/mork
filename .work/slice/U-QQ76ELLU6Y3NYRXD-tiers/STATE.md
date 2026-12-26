@@ -32,11 +32,9 @@ Out: abstract hordes and their catch-up (slice 6), predicting mobs (slice 7), ba
 
 
 ## Next
-agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). The straight walk is on main with the step to a door (e1d827614), review 92's fixes (d4db80da6) and the push in a door's lane (step 12b). In this order:
-1. PLAN.md's step 9; the brief is the shelf's `briefs/last-gates.md`. A site's 48 m is judged on where L512's hunters are placed, and through the hold each client must be told exactly its own site's 128: a hunter started at 44.6 m may stroll 6.
-2. task/crowd-spacing and task/crowd-at-rest take the push in the lane in with main, and only then the step with a memory: the second fails the pack's test at the door without it.
-The suite takes 157 s of 158 at 298d1ee0a, so what brings tests waits for task/suite-room. A crowd that slides far away (step 4) costs L512 0.20 ms a tick on average where it took 0.19.
-What each branch holds of the ones before it was squashed on main, so a merge is made with `git merge-tree --merge-base` from the commit they share, not with a plain squash.
+agent2's session has ended and its branches are on the remotes; mork-lead-1 leads from here (the owner, 2026-12-23). Every step of PLAN.md is on main, the last gates with becfb54cc. What is left before the slice closes, in this order:
+1. The whole load scenario once on the reference machine, on main with task/crowd-spacing and task/crowd-at-rest in it, since both change where hunters stand. A merge before that runs only the groups it can move (the owner, 2026-12-26).
+2. Harvest: each open item recorded or dropped.
 Tick times are judged on the performance governor (hunt-gates, U-QXXWBQOAMUIVSB2O).
 
 ## Evidence
@@ -202,6 +200,7 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - P256 on main with bashing and the push in the lane, 2026-12-25 (298d1ee0a's code, alone on rob1, governor performance, others 0.0 %): tick CPU p99 4,159 of 8,000 µs, no missed tick, no failed check, 256 of 256 hunting before, during and after the burst. Its walls stop 51 hunters (20, 0, 18 and 13 by site) and bury 2, which is reported and not judged. After the burst, on average, 137 are on their way, 71 at a player, 35 in the air, 11 blocked and 2 under or over their place (gpc21:/scratch/agent1/mork-lead-1/alone/rob1-p256-298d1ee0a.log).
 - Step 9's load runs on the reference machine, 2026-12-25 (task/last-gates 9a95a114f, each alone on rob1, governor performance, others 0.0 %; gpc21:/scratch/agent1/mork-lead-1/alone/rob1-l512-9a95a114f.log and rob1-r256-9a95a114f.log). No failed check in either. L512 at its full load, each of the eight players told of its own site's 128 and of no other: tick CPU p99 2,079 us of 8,000, no missed tick; its close phase, all 504 hunters placed: the tick's busy CPU 4,915 us at the 99th, reported and not judged. R256: 425 kbit/s of 500 for the busiest client, 382 with the zombies spread, 30 of 64 up; its edits 470 and 497 of 500, and at a desk 515 of 530 and 635 of 650, with no missed tick. R256's own phases give no tick figure, so its tick is not judged by this run. The review's four low findings are B-5MHRYGKKIKJJICDR.
 - Step 9 on task/last-gates a463d48d5, main taken in: the counted run on the measuring host 137 s of 158 (governor performance, 2.5 % other load), check and analysis pass on the build host. Its two reviews ended with nothing open.
+- Step 9 is on main (becfb54cc, CI run 51875071168 green): L512 and R256 gathered and spread are asserted in the scenario, and the four close groups' tick is recorded there and judges nothing.
 
 ## Harvest
 - [x] learning: a mob steering straight at its player ignores `drop_limit_m` and walks off cliffs, where a route never drops more than it; a hunt that counts time not hunted favours the mobs that fall
@@ -249,3 +248,6 @@ Relief is much of the long spells and little of the rest: the first cold heading
 - [ ] learning: no seed of some two billion gives level ground before a generated building's door, so a place to judge walking in is laid by edits into a saved world, and glass is drawn solid, so what one must see goes behind a low wall
 - [ ] backlog: the tracked demos demo-pack and demo-doorway have that pit before their door, and README sends people there
 - [ ] backlog: a content entry refused for a missing field names the field and not the entry (`core/src/content/named.rs` passes serde's error on as it is), so whoever writes a pack with many kinds has to look for it (the review of review 92's fixes, low)
+- [ ] learning: a load scenario stands on its world's seed: the base set's own seed puts L512's four sites up to 135 m above and 62 m below each other, and a seed good for one phase's bounds can break another's placement; the test helpers read a default seed of their own, not the server's (step 9)
+- [ ] learning: raising some 250 to 500 hunters runs at one spawn a tick, and the players, who jump meanwhile, drift tens of metres downhill, so a placement is judged at the spot it was made for (step 9)
+- [ ] learning: the core's panic hook aborts before `catch_unwind` sees a panic, so a phase that is recorded and judges nothing needs a way past the hook on its own thread, as the close groups' phase has in `server/tests/world.rs` (step 9)
