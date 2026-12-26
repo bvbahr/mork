@@ -1374,6 +1374,7 @@ static void report_window(MorkCore *core, const MorkView *view)
 {
     actors_scene_report(&app.actors);
     report_timings(core);
+    measure_report_pre_window(&app.measure, core);
     printf("untimed gpu frames: %" PRIu64 " of %" PRIu64 "\n", gpu_timer_dropped(), app.measure.frames);
     terrain_cracked_report(&app.cracked);
     beam_exposure_report(&app.exposure);

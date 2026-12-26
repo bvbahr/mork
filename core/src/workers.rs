@@ -175,6 +175,8 @@ pub struct Pool {
     topping: Histogram,
     /// The worker thread's CPU on each light job: what lighting the box around an actor costs.
     lighting: Histogram,
+    /// The worker thread's CPU on each cone job: what building a flashlight beam's opacity box costs.
+    coning: Histogram,
 }
 
 /// The workers' histograms (`Pool::jobs`), as `Pool` describes each.
@@ -184,6 +186,7 @@ pub struct JobHistograms<'a> {
     pub meshing: &'a Histogram,
     pub topping: &'a Histogram,
     pub lighting: &'a Histogram,
+    pub coning: &'a Histogram,
 }
 
 impl Default for Pool {
@@ -214,6 +217,7 @@ impl Pool {
             meshing: Histogram::default(),
             topping: Histogram::default(),
             lighting: Histogram::default(),
+            coning: Histogram::default(),
         }
     }
 
@@ -361,6 +365,7 @@ impl Pool {
             meshing: &self.meshing,
             topping: &self.topping,
             lighting: &self.lighting,
+            coning: &self.coning,
         }
     }
 
@@ -369,7 +374,7 @@ impl Pool {
     /// `Timings::clear`, which takes the frames' running totals again with them.
     pub fn clear_timings(&self) {
         let _clear = self.timing_gate.write().expect("a panic aborts, so the lock is never poisoned");
-        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting] {
+        for histogram in [&self.service, &self.latency, &self.meshing, &self.topping, &self.lighting, &self.coning] {
             histogram.clear();
         }
     }
@@ -385,7 +390,8 @@ impl Pool {
             match work {
                 Some(Work::Mesh) => self.meshing.record(took),
                 Some(Work::Column) => self.topping.record(took),
-                Some(Work::Light | Work::Cone | Work::Shade) => self.lighting.record(took),
+                Some(Work::Light | Work::Shade) => self.lighting.record(took),
+                Some(Work::Cone) => self.coning.record(took),
                 Some(Work::Chunk(_)) | None => {}
             }
         }
@@ -447,7 +453,7 @@ enum Work {
     Mesh,
     Column,
     Light,
-    /// A beam's box: light work, counted and timed with the light slots'.
+    /// A beam's opacity box: counted with the light slots and timed apart in `coning`.
     Cone,
     /// Limb-by-limb flashlight shading of actors for one beam: light work, timed with the light slots'.
     Shade,
@@ -1238,6 +1244,10 @@ mod tests {
             (1, 1, 1, 1, 9, 3, 2),
             "every job did its work"
         );
+        let jobs = pool.jobs();
+        if jobs.service.summary().count > 0 {
+            assert_eq!((jobs.lighting.summary().count, jobs.coning.summary().count), (1, 1));
+        }
         assert_outputs_written(&api);
         assert_eq!((making, allocations), (0, 0), "the scratch or the worker allocated");
         // SAFETY: allocated by `session_of` with this layout, and the worker has ended.
@@ -1453,6 +1463,20 @@ mod tests {
         assert_eq!(service.count(), 0);
         assert_eq!(pool.jobs().meshing.summary().count, 0);
         assert_eq!(latency.count(), 1);
+    }
+
+    #[test]
+    fn cone_jobs_are_timed_apart_from_light_jobs() {
+        let pool = Pool::new();
+        pool.record_job_timings(Some(Work::Light), Some(Duration::from_micros(10)), Duration::from_micros(20));
+        pool.record_job_timings(Some(Work::Shade), Some(Duration::from_micros(15)), Duration::from_micros(25));
+        pool.record_job_timings(Some(Work::Cone), Some(Duration::from_micros(40)), Duration::from_micros(60));
+        let jobs = pool.jobs();
+        assert_eq!(jobs.service.summary().count, 3);
+        assert_eq!(jobs.lighting.summary().count, 2);
+        assert_eq!(jobs.coning.summary().count, 1);
+        pool.clear_timings();
+        assert_eq!(jobs.coning.summary().count, 0);
     }
 
     /// Installs slot 0 on a faceted session and stamps distinct sloped nodes into its `ChunkGround`

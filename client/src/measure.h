@@ -57,6 +57,9 @@ typedef struct Measure {
     uint32_t open_resident;
     uint32_t open_meshed;
     uint32_t open_chunks;
+    /* A standing carrier builds its flashlight's opacity box before `measure-open` clears timings;
+       kept here so window close can report `cone-job` when no cone job ran inside the window. */
+    MorkText pre_window_cone;
 } Measure;
 
 void measure_init(Measure *measure, const MorkViewSettings *view);
@@ -76,5 +79,9 @@ bool measure_frame_begin(Measure *measure, MorkCore *core, uint64_t now_ns);
    covers. A window that closes unopened prints its line and returns
    false: it covers no figures, and the run's end prints the whole run's. */
 bool measure_frame_end(Measure *measure, bool at_viewpoint, const MorkView *view, uint32_t runs_drawn);
+
+/* Prints the pre-window `cone-job` summary kept before `measure-open` cleared timings, when no cone
+   job ran inside the window itself. */
+void measure_report_pre_window(const Measure *measure, MorkCore *core);
 
 #endif
