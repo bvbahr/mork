@@ -20,7 +20,7 @@ constexpr int GL_NEEDS_BINDINGS = 6;
    most of any program's; GL 4.3 promises 1,024 of each, fewer than the fragment stages declare
    (tools/harness/tests/checkout/uniforms.rs counts the shaders'). */
 constexpr int GL_NEEDS_VERTEX_COMPONENTS = 32;
-constexpr int GL_NEEDS_FRAGMENT_COMPONENTS = 1300;
+constexpr int GL_NEEDS_FRAGMENT_COMPONENTS = 1556;
 
 typedef struct GlCaps {
     /* Whether a first context, of any version, could be made at all. */

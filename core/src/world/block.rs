@@ -18,6 +18,10 @@ pub const AIR: MorkBlockId = 0;
 /// own, which the terrain shader holds an array of.
 pub const MORK_BLOCK_KINDS: usize = 64;
 
+/// The farthest a wall finish may slide a corner along any axis, in millimetres: packed into 3
+/// signed bits in the mesh quad, so every block's slide shares one step size.
+pub const MAX_SLIDE_MM: u8 = 70;
+
 /// `MorkBlock::shape` of a cube.
 pub const MORK_SHAPE_CUBE: u8 = 0;
 
@@ -121,6 +125,28 @@ impl MorkBlock {
     }
 }
 
+/// How a wall block's faces are finished: panel size, tone variation, dirt, and corner slide. All
+/// zero means no finish; a client uploads the dirt colour and tone spread to the terrain shader
+/// once per content load.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MorkFinish {
+    pub panel: [u8; 2],
+    pub rows: [u8; 2],
+    pub upright: u8,
+    pub tone_percent: u8,
+    pub dirt_colour: [u8; 3],
+    pub dirt_percent: u8,
+    pub slide_mm: u8,
+}
+
+impl MorkFinish {
+    /// Whether this entry states a finish; an all-zero entry leaves the block unfinished.
+    pub const fn is_stated(&self) -> bool {
+        self.panel[0] != 0
+    }
+}
+
 /// What every block id is, indexed by id: plain data, so that it crosses the C API from the
 /// client's content to the session that lights its chunks.
 #[repr(C)]
@@ -129,16 +155,24 @@ pub struct MorkBlockTable {
     /// How many ids the palette uses, air included: those past it are no block.
     pub kinds: u32,
     pub blocks: [MorkBlock; MORK_BLOCK_KINDS],
+    pub finish: [MorkFinish; MORK_BLOCK_KINDS],
 }
 
 /// Air alone: a palette with nothing in it, which nothing loaded has replaced.
 impl Default for MorkBlockTable {
     fn default() -> Self {
-        Self { kinds: 1, blocks: [MorkBlock::default(); MORK_BLOCK_KINDS] }
+        Self {
+            kinds: 1,
+            blocks: [MorkBlock::default(); MORK_BLOCK_KINDS],
+            finish: [MorkFinish::default(); MORK_BLOCK_KINDS],
+        }
     }
 }
 
 impl MorkBlockTable {
+    pub fn finish(&self, id: MorkBlockId) -> MorkFinish {
+        self.finish[usize::from(id)]
+    }
     pub fn opaque(&self, id: MorkBlockId) -> bool {
         self.blocks[usize::from(id)].opaque != 0
     }

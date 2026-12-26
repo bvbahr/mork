@@ -39,6 +39,8 @@ typedef struct TerrainLight {
     float faces[8];
     /* Each block kind's colour, in linear terms. */
     float colours[MORK_BLOCK_KINDS][4];
+    /* Each block kind's dirt colour in linear terms, and its tone spread in w. */
+    float dirts[MORK_BLOCK_KINDS][4];
 } TerrainLight;
 
 /* How cracks are drawn (MorkCrackLook), laid out as the fragment stage of their pipelines takes it:

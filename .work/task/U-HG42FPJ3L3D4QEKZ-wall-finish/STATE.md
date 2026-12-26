@@ -1,15 +1,15 @@
 ---
-phase: initialize
+phase: execute
 parent: U-5CYSGGUJYWKSCQW2
 owner:
   - BR
   - claude
 created: 2026-12-25
 success_criteria:
-  - 'A block whose content states a finish is drawn with it in the shipped client, near and far, whether the generator laid it or a player placed it, and a block that states none is drawn as before'
-  - 'Terrain and sky stay within 7 ms p99 and the whole frame within 14 on the reference machine, at the measured view, with the cracks and the new light in the same build, by a run that checks that the walls were drawn'
-  - 'The tests that DESIGN.md, section 5 says the real build owes are in the suite, and breaking or placing a block changes only what section 3 allows'
-  - 'The farmhouse in the shipped client is still the one the owner said yes to, by their word'
+  - A block whose content states a finish is drawn with it in the shipped client, near and far, whether the generator laid it or a player placed it, and a block that states none is drawn as before
+  - Terrain and sky stay within 7 ms p99 and the whole frame within 14 on the reference machine, at the measured view, with the cracks and the new light in the same build, by a run that checks that the walls were drawn
+  - The tests that DESIGN.md, section 5 says the real build owes are in the suite, and breaking or placing a block changes only what section 3 allows
+  - The farmhouse in the shipped client is still the one the owner said yes to, by their word
 ---
 
 # task/wall-finish
