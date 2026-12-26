@@ -56,6 +56,14 @@ pub const CHECKPOINT_SECONDS: std::ops::RangeInclusive<u32> = 10..=30;
 /// The most chunks a store pools: each is a whole chunk, so this bounds the server's memory.
 pub const MAX_EDITED_CHUNKS: u32 = 1 << 16;
 
+/// Default and maximum columns held by the felling pool of `PlantRemovalStore` (`DESIGN-obstacles.md` §4).
+pub const DEFAULT_MAX_FELLED_COLUMNS: u32 = 1 << 16;
+pub const MAX_FELLED_COLUMNS: u32 = 1 << 18;
+
+fn default_max_felled_columns() -> u32 {
+    DEFAULT_MAX_FELLED_COLUMNS
+}
+
 /// The most chunks one client may follow; it bounds that client's subscription list.
 pub const MAX_SUBSCRIPTIONS: u32 = 1 << 16;
 
@@ -493,6 +501,7 @@ pub struct ServerWorldConfig {
     pub checkpoint_s: u32,
     pub terrain_seed: u64,
     pub max_edited_chunks: u32,
+    pub max_felled_columns: u32,
     pub view_distance: ExtentContent,
     pub generation_threads: u32,
     pub digests_per_tick: u32,
@@ -553,6 +562,9 @@ pub struct ServerWorldContent {
     pub terrain_seed: u64,
     /// How many chunks may be edited at once.
     pub max_edited_chunks: u32,
+    /// How many columns may hold felled plants in the felling pool on faceted worlds.
+    #[serde(default = "default_max_felled_columns")]
+    pub max_felled_columns: u32,
     /// How far the server lets a client see, which it announces (the base set states the client's offers in
     /// `content/local/view_distance.ts`, and this is the largest). Each client may follow every chunk within it,
     /// and one that asks for more is refused the extra ones and stays connected.
@@ -641,6 +653,7 @@ impl ServerWorldContent {
             checkpoint_s: self.checkpoint_s,
             terrain_seed: self.terrain_seed,
             max_edited_chunks: self.max_edited_chunks,
+            max_felled_columns: self.max_felled_columns,
             view_distance: self.view_distance,
             generation_threads: self.generation_threads,
             digests_per_tick: self.digests_per_tick,
@@ -1110,6 +1123,22 @@ impl ServerContent {
         .find_map(|(name, absent)| absent.then_some(name));
         missing.map_or(Ok(()), |name| Err(format!("{name} is required where an actor kind navigates")))
     }
+
+    fn validate_players(&self) -> Result<(), String> {
+        let players = &self.players;
+        within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
+        within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
+        between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
+        let last_x =
+            i64::from(players.spawn_x) + i64::from(self.capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
+        let columns = [
+            ("spawn_x", players.spawn_x.into()),
+            ("spawn_x of the last seat", last_x),
+            ("spawn_z", players.spawn_z.into()),
+        ];
+        let most = i64::from(MAX_SPAWN_VOXELS);
+        columns.into_iter().try_for_each(|(name, voxel)| between(&format!("players.{name}"), voxel, -most, most))
+    }
 }
 
 impl Content for ServerContent {
@@ -1155,6 +1184,7 @@ impl Content for ServerContent {
         let world = &self.world;
         at_least("world.look_every_ticks", world.look_every_ticks, 1)?;
         within("world.max_edited_chunks", world.max_edited_chunks, MAX_EDITED_CHUNKS)?;
+        within("world.max_felled_columns", world.max_felled_columns, MAX_FELLED_COLUMNS)?;
         world.view_distance.validate().map_err(|why| format!("world.view_distance.{why}"))?;
         within("the view distance's chunks", world.max_subscriptions(), MAX_SUBSCRIPTIONS)?;
         within("world.generation_threads", world.generation_threads, MAX_GENERATION_THREADS)?;
@@ -1209,19 +1239,7 @@ impl Content for ServerContent {
             between(&format!("world.mobs.{key}.z"), spawn.z, -MAX_SPAWN_VOXELS, MAX_SPAWN_VOXELS)?;
             between(&format!("world.mobs.{key}.heading_deg"), spawn.heading_deg, -360.0, 360.0)?;
         }
-        let players = &self.players;
-        within("players.input_lead_ticks", players.input_lead_ticks, MAX_INPUT_LEAD_TICKS)?;
-        within("players.stale_after_ticks", players.stale_after_ticks, MAX_STALE_AFTER_TICKS)?;
-        between("players.keep_character_after_s", players.keep_character_after_s, 0, MAX_KEEP_CHARACTER_AFTER_S)?;
-        let last_x =
-            i64::from(players.spawn_x) + i64::from(capacity.players - 1) * i64::from(players.spawn_spacing_voxels);
-        let columns = [
-            ("spawn_x", players.spawn_x.into()),
-            ("spawn_x of the last seat", last_x),
-            ("spawn_z", players.spawn_z.into()),
-        ];
-        let most = i64::from(MAX_SPAWN_VOXELS);
-        columns.into_iter().try_for_each(|(name, voxel)| between(&format!("players.{name}"), voxel, -most, most))
+        self.validate_players()
     }
 }
 

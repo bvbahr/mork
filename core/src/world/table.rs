@@ -10,7 +10,7 @@
 use std::marker::PhantomData;
 use std::ops::DerefMut;
 
-use super::coords::{ChunkPos, VoxelPos};
+use super::coords::{ChunkPos, ColumnPos, VoxelPos};
 use crate::actors::arena::{Arena, Full};
 
 /// The table is full: at its capacity it rejects, never grows.
@@ -31,6 +31,12 @@ impl Position for ChunkPos {
 impl Position for VoxelPos {
     fn axes(self) -> [i32; 3] {
         [self.x, self.y, self.z]
+    }
+}
+
+impl Position for ColumnPos {
+    fn axes(self) -> [i32; 3] {
+        [self.x, 0, self.z]
     }
 }
 

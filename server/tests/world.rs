@@ -2793,6 +2793,7 @@ mod scenario {
             support::shared().payload().len(),
             // A released server's, which keeps no stages.
             0,
+            support::shared().worldgen().is_faceted(),
         )
     }
 }

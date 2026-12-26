@@ -102,6 +102,134 @@ const map = {
   }),
 };
 
+const st = (name: string) => site(name);
+
+const leafTrees = [{ kind: st('leaf'), weight: 256 }];
+const smallStones = [
+  { kind: st('stone_low'), weight: 128 },
+  { kind: st('stone_high'), weight: 128 },
+];
+const largeStones = [
+  { kind: st('boulder'), weight: 128 },
+  { kind: st('rock_high'), weight: 128 },
+];
+
+// Generic plant kinds (small collision radii capped <= 500 mm, toughness tunable) and per-country
+// round-3 placement rules. Inactive unless `worldgen.faceted` is set.
+const plants = {
+  kinds: keyed(ids.deadvoxSiteGeneration, {
+    pine_low: { shape: 'pine_low', radius_mm: 500, height_mm: 5210, tree: true, toughness: { threshold: 6, durability: 80 } },
+    pine_mid: { shape: 'pine_mid', radius_mm: 500, height_mm: 7810, tree: true, toughness: { threshold: 6, durability: 80 } },
+    pine_tall: { shape: 'pine_tall', radius_mm: 470, height_mm: 10420, tree: true, toughness: { threshold: 6, durability: 120 } },
+    leaf: { shape: 'leaf', radius_mm: 320, height_mm: 4710, tree: true, toughness: { threshold: 6, durability: 80 } },
+    dead: { shape: 'dead', radius_mm: 500, height_mm: 6030, tree: true, toughness: { threshold: 4, durability: 50 } },
+    rock_low: { shape: 'rock_low', radius_mm: 500, height_mm: 440, tree: false, toughness: { threshold: 8, durability: 100 } },
+    rock_mid: { shape: 'rock_mid', radius_mm: 500, height_mm: 490, tree: false, toughness: { threshold: 8, durability: 100 } },
+    rock_high: { shape: 'rock_high', radius_mm: 1500, height_mm: 1730, tree: false, toughness: { threshold: 9, durability: 160 } },
+    boulder: { shape: 'boulder', radius_mm: 1500, height_mm: 1800, tree: false, toughness: { threshold: 9, durability: 180 } },
+    crooked_pine: { shape: 'crooked_pine', radius_mm: 380, height_mm: 4500, tree: true, toughness: { threshold: 6, durability: 80 } },
+    thin_pine: { shape: 'thin_pine', radius_mm: 480, height_mm: 6800, tree: true, toughness: { threshold: 6, durability: 80 } },
+    snag: { shape: 'snag', radius_mm: 370, height_mm: 4400, tree: true, toughness: { threshold: 4, durability: 50 } },
+    stone_low: { shape: 'stone_low', radius_mm: 500, height_mm: 700, tree: false, toughness: { threshold: 8, durability: 100 } },
+    stone_high: { shape: 'stone_high', radius_mm: 500, height_mm: 1000, tree: false, toughness: { threshold: 8, durability: 100 } },
+    block: { shape: 'block', radius_mm: 1500, height_mm: 2500, tree: false, toughness: { threshold: 9, durability: 200 } },
+    tor: { shape: 'tor', radius_mm: 1500, height_mm: 4000, tree: false, toughness: { threshold: 9, durability: 240 } },
+  }),
+  countries: keyed(ids.deadvoxSiteGeneration, {
+    crags: {
+      edge: 188,
+      thick: 110,
+      lone: 2,
+      rock: 24,
+      steep: 232,
+      dead: 62,
+      small_trees: [
+        { kind: st('pine_low'), weight: 90 },
+        { kind: st('pine_mid'), weight: 166 },
+      ],
+      large_trees: [{ kind: st('pine_mid'), weight: 256 }],
+      dead_tree: st('dead'),
+      small_rocks: smallStones,
+      large_rocks: [
+        { kind: st('block'), weight: 150 },
+        { kind: st('tor'), weight: 106 },
+      ],
+    },
+    farmland: {
+      edge: 178,
+      thick: 200,
+      lone: 1,
+      rock: 0,
+      steep: 4,
+      dead: 22,
+      small_trees: leafTrees,
+      large_trees: leafTrees,
+      dead_tree: st('dead'),
+      small_rocks: smallStones,
+      large_rocks: largeStones,
+    },
+    gullies: {
+      edge: 164,
+      thick: 90,
+      lone: 8,
+      rock: 3,
+      steep: 20,
+      dead: 166,
+      small_trees: [
+        { kind: st('pine_mid'), weight: 95 },
+        { kind: st('pine_low'), weight: 161 },
+      ],
+      large_trees: [{ kind: st('pine_tall'), weight: 256 }],
+      dead_tree: st('dead'),
+      small_rocks: smallStones,
+      large_rocks: largeStones,
+    },
+    mountains: {
+      edge: 146,
+      thick: 130,
+      lone: 10,
+      rock: 26,
+      steep: 72,
+      dead: 126,
+      treeline: { from: 170, to: 230 },
+      small_trees: [
+        { kind: st('crooked_pine'), weight: 49 },
+        { kind: st('thin_pine'), weight: 207 },
+      ],
+      large_trees: [
+        { kind: st('crooked_pine'), weight: 49 },
+        { kind: st('thin_pine'), weight: 207 },
+      ],
+      dead_tree: st('snag'),
+      small_rocks: [
+        { kind: st('rock_low'), weight: 85 },
+        { kind: st('stone_low'), weight: 85 },
+        { kind: st('stone_high'), weight: 86 },
+      ],
+      large_rocks: [
+        { kind: st('block'), weight: 128 },
+        { kind: st('rock_high'), weight: 128 },
+      ],
+    },
+    wooded_hills: {
+      edge: 112,
+      thick: 235,
+      lone: 6,
+      rock: 1,
+      steep: 12,
+      dead: 31,
+      small_trees: [
+        { kind: st('pine_mid'), weight: 194 },
+        { kind: st('pine_low'), weight: 62 },
+      ],
+      large_trees: [{ kind: st('pine_tall'), weight: 256 }],
+      dead_tree: st('dead'),
+      small_rocks: smallStones,
+      large_rocks: largeStones,
+    },
+  }),
+};
+
 export default {
   worldgen: {
     roles: {
@@ -127,5 +255,6 @@ export default {
       roof_wall_rise: 2,
     },
     map,
+    plants,
   },
 };

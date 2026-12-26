@@ -126,14 +126,15 @@ fn a_hunter_beside_a_wanderer_hunts_as_it_does_without_it() {
 
 /// The world file at `folder` and the arena of the world in it, a new world's floor laid.
 fn open_world(folder: &std::path::Path, options: &crate::ServerOptions, spawns: &[MobSpawn]) -> (WorldFile, Arena) {
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(folder, test_shared(), room, || Seeds {
+    let room =
+        Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), options.worldgen.is_faceted());
+    let (file, store, plants) = WorldFile::open(folder, test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let block =
-        Block::from_world(options, &[], spawns, &[], store, (!file.created).then_some(&file.image)).expect("block");
+    let block = Block::from_world(options, &[], spawns, &[], store, plants, (!file.created).then_some(&file.image))
+        .expect("block");
     let mut arena = Arena::on(options, block);
     if file.created {
         arena.edit_floor();

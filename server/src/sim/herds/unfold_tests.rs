@@ -161,7 +161,9 @@ fn new_block(shared: &SharedContent, options: &ServerOptions, seeds: &[HerdSeed]
     let world = &options.content.world;
     let store =
         ChunkStore::new(world.terrain_seed, options.worldgen, options.blocks.kinds, world.max_edited_chunks as usize);
-    Block::from_world(options, shared.payload(), &[], seeds, store, None).expect("new block")
+    let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+    let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+    Block::from_world(options, shared.payload(), &[], seeds, store, plants, None).expect("new block")
 }
 
 fn open_saved(
@@ -170,14 +172,16 @@ fn open_saved(
     options: &ServerOptions,
     seeds: &[HerdSeed],
 ) -> (WorldFile, Block) {
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-    let (file, store) = WorldFile::open(folder, shared, room, || Seeds {
+    let room =
+        Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), options.worldgen.is_faceted());
+    let (file, store, plants) = WorldFile::open(folder, shared, room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open world");
-    let block = Block::from_world(options, shared.payload(), &[], seeds, store, (!file.created).then_some(&file.image))
-        .expect("from_world");
+    let block =
+        Block::from_world(options, shared.payload(), &[], seeds, store, plants, (!file.created).then_some(&file.image))
+            .expect("from_world");
     (file, block)
 }
 
@@ -1511,8 +1515,11 @@ fn faceted_unfold_uses_faceted_standing_check() {
     let (vx, vz) = (-446, 4218);
     let (x_m, z_m) = (vx / 2, vz / 2);
     let store = ChunkStore::new(seed, wg, options.blocks.kinds, options.content.world.max_edited_chunks as usize);
-    let mut block = Block::from_world(&options, shared.payload(), &[], &[place_seed(zombie, 4, x_m, z_m)], store, None)
-        .expect("faceted block");
+    let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+    let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+    let mut block =
+        Block::from_world(&options, shared.payload(), &[], &[place_seed(zombie, 4, x_m, z_m)], store, plants, None)
+            .expect("faceted block");
 
     // 1. Cold square: `try_unfold_one` refuses nonblockingly and queues the square instead of
     // blocking or placing against legacy voxel ground.

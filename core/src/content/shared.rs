@@ -16,6 +16,7 @@ use super::{
 };
 use crate::world::block::MorkBlockTable;
 use crate::world::map::Map;
+use crate::world::plants::PlantRules;
 use crate::world::worldgen::MorkWorldgen;
 
 /// The most bytes a payload holds: a bound of the mechanism, the base set's few kilobytes with room
@@ -191,6 +192,16 @@ impl SharedContent {
     pub fn map(&self) -> Option<Map> {
         let map = self.worldgen.map.as_ref()?;
         Some(map.resolve(&self.blocks).expect("the one load resolved the map's surfaces"))
+    }
+
+    /// The resolved plant rules content asks for, or `None` when non-faceted or omitted.
+    pub fn plants(&self) -> Option<PlantRules> {
+        if !self.worldgen.faceted {
+            return None;
+        }
+        let map = self.worldgen.map.as_ref()?;
+        let plants = self.worldgen.plants.as_ref()?;
+        Some(plants.resolve(map))
     }
 
     /// Every block's name by id, air's first.

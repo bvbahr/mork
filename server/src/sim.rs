@@ -40,6 +40,7 @@ use mork_core::world::codec::MAX_ENCODED_BYTES;
 use mork_core::world::cone::Beam;
 use mork_core::world::light::{ActorBox, Body, SkyLevels};
 use mork_core::world::perception::{BodyLight, Verdict, Viewer};
+use mork_core::world::plants::PlantRemovalStore;
 use mork_core::world::sky::{ColumnEdit, MAX_HEIGHTS_BYTES, SkyStore, UNTOUCHED, encode_heights};
 use mork_core::world::slope::reach::StepBox;
 use mork_core::world::store::{Captured, ChunkState, ChunkStore, EditError, EditEvent};
@@ -521,6 +522,8 @@ pub(crate) struct Sim {
     /// What a tick's digests are written into.
     digests: [ChunkDigest; MAX_DIGESTS],
     column_digests: [ColumnDigest; MAX_DIGESTS],
+    /// Preallocated, persisted record of removed plants on faceted worlds (0 bytes when non-faceted).
+    plant_removals: PlantRemovalStore,
     /// How many answers have been dispatched, which is the order they go out in.
     dispatched: u64,
     actors: ActorTable,
@@ -590,6 +593,7 @@ impl Sim {
     pub(crate) fn new(
         options: &ServerOptions,
         store: ChunkStore,
+        plant_removals: PlantRemovalStore,
         navigation: Option<&Plan>,
         sight_reach_voxels: usize,
     ) -> Self {
@@ -620,6 +624,7 @@ impl Sim {
             bashing: Bashing::of(content, &options.hunt_table, &options.toughness),
             herds: herds::Herds::of(content, &options.herd_table),
             store,
+            plant_removals,
             sky: SkyStore::new(world.terrain_seed, worldgen, *blocks, edited),
             generator: Generator::new(),
             clients: (0..content.capacity.players).map(|_| Client::new(most, input_room)).collect(),
@@ -691,10 +696,13 @@ impl Sim {
         hunt: &HuntTable,
         herd: &HerdTable,
         navigation: Option<&Plan>,
+        has_plants: bool,
     ) -> usize {
+        let plant_room = crate::storage::PlantRoom::of(content, has_plants);
         content.capacity.players as usize
             * Client::bytes(Follows::of(content), input_room(content.players.input_lead_ticks))
             + ChunkStore::bytes(content.world.max_edited_chunks as usize)
+            + PlantRemovalStore::bytes(plant_room.dig, plant_room.fell)
             + SkyStore::bytes(content.world.max_edited_chunks as usize)
             + Generator::heap_bytes()
             + TickEdits::bytes(tick_edits(content, hunt, false))
@@ -777,7 +785,7 @@ impl Sim {
         tick: u64,
         cut: crate::storage::Cut,
     ) -> Captured {
-        let captured = file.capture(&mut self.store, cut);
+        let captured = file.capture(&mut self.store, &mut self.plant_removals, cut);
         self.characters.capture(&mut file.image.characters, tick, |seat| {
             self.actors.get(self.clients[seat].actor?).map(|actor| actor.state)
         });
@@ -5057,14 +5065,20 @@ mod tests {
         let first = mork_core::content::MobSpawn { kind, x, z, heading_deg: 90.0 };
         let spawns = [first, mork_core::content::MobSpawn { x: x + 4, ..first }];
         let open = || {
-            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-            let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
+            let room = Room::new(
+                &options.content,
+                options.spawn_kit.slots(),
+                options.herd_table.any(),
+                options.worldgen.is_faceted(),
+            );
+            let (file, store, plants) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(&options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
-                .expect("restore");
+            let block =
+                Block::from_world(&options, &[], &spawns, &[], store, plants, (!file.created).then_some(&file.image))
+                    .expect("restore");
             (file, block)
         };
         let (mut file, Block { shared, mut sim, .. }) = open();
@@ -5108,14 +5122,20 @@ mod tests {
         let (x, z) = (options.content.players.spawn_x, options.content.players.spawn_z);
         let spawns = [0, 4, 8].map(|east| mork_core::content::MobSpawn { kind, x: x + east, z, heading_deg: 90.0 });
         let open = |options: &crate::ServerOptions| {
-            let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
-            let (file, store) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
+            let room = Room::new(
+                &options.content,
+                options.spawn_kit.slots(),
+                options.herd_table.any(),
+                options.worldgen.is_faceted(),
+            );
+            let (file, store, plants) = WorldFile::open(folder.path(), test_shared(), room, || Seeds {
                 terrain: options.content.world.terrain_seed,
                 secret: options.secret_seed,
             })
             .expect("open");
-            let block = Block::from_world(options, &[], &spawns, &[], store, (!file.created).then_some(&file.image))
-                .expect("restore");
+            let block =
+                Block::from_world(options, &[], &spawns, &[], store, plants, (!file.created).then_some(&file.image))
+                    .expect("restore");
             (file, block)
         };
         let (mut file, Block { mut sim, .. }) = open(&options);

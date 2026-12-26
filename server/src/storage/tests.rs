@@ -17,7 +17,8 @@ use mork_test_support::{Scratch, thread_allocations, thread_live_bytes};
 use super::*;
 use crate::block::{test_block, test_shared};
 
-const ROOM: Room = Room { chunks: 2, characters: 2, slots: 3, mobs: 2, herds: HerdRoom::NONE, tick_hz: 30 };
+const ROOM: Room =
+    Room { chunks: 2, characters: 2, slots: 3, mobs: 2, herds: HerdRoom::NONE, plants: PlantRoom::NONE, tick_hz: 30 };
 const OLD: Cut = Cut { game_ms: 123, stopped_at: None };
 const NEW: Cut = Cut { game_ms: 456, stopped_at: Some(0) };
 const PLACES: [VoxelPos; 2] = [VoxelPos::new(33, 100, -1), VoxelPos::new(-7, 100, 0)];
@@ -30,7 +31,7 @@ fn existing() -> Seeds {
     panic!("a committed world cannot become a new one")
 }
 
-fn open(folder: &Path) -> (WorldFile, ChunkStore) {
+fn open(folder: &Path) -> (WorldFile, ChunkStore, PlantRemovalStore) {
     WorldFile::open(folder, test_shared(), ROOM, existing).expect("reopen")
 }
 
@@ -55,14 +56,14 @@ fn change(store: &mut ChunkStore) {
 }
 
 fn first(folder: &Path) {
-    let (mut file, mut store) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
+    let (mut file, mut store, mut plants) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
     change(&mut store);
-    file.capture(&mut store, OLD);
+    file.capture(&mut store, &mut plants, OLD);
     file.publish().expect("first commit");
 }
 
 fn compare(folder: &Path, expected: &ChunkStore, cut: Cut) {
-    let (file, store) = open(folder);
+    let (file, store, _) = open(folder);
     assert_eq!(file.cut(), cut);
     assert_eq!(file.seeds().secret, seeds().secret);
     assert_eq!(store.terrain_seed(), seeds().terrain);
@@ -83,7 +84,7 @@ fn compare(folder: &Path, expected: &ChunkStore, cut: Cut) {
 
 /// Saves a new world in `folder` with stone in `mode` at each of `PLACES`, and lets go of it.
 fn save_marked(folder: &Path, modes: [RampMode; 2]) {
-    let (mut file, mut store) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
+    let (mut file, mut store, mut plants) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
     for (at, mode) in PLACES.into_iter().zip(modes) {
         let (seed, worldgen) = (store.terrain_seed(), *store.worldgen());
         store
@@ -93,7 +94,7 @@ fn save_marked(folder: &Path, modes: [RampMode; 2]) {
             .expect("room")
             .expect("changed");
     }
-    file.capture(&mut store, OLD);
+    file.capture(&mut store, &mut plants, OLD);
     file.publish().expect("save");
 }
 
@@ -111,18 +112,18 @@ fn marks_survive_a_save_and_an_older_format_is_refused() {
     let folder = dir.path();
     let modes = [RampMode::Off, RampMode::On(15)];
     save_marked(folder, modes);
-    let (file, store) = open(folder);
+    let (file, store, _) = open(folder);
     for (at, mode) in PLACES.into_iter().zip(modes) {
         let marked = Voxel::new(test_block("stone"), mode).expect("it fits");
         assert_eq!(store.voxel(at), marked);
     }
     drop(file);
-    // Format 4 (before last_served): older worlds are refused rather than silently migrated.
+    // Format 5 (before plant removals): older worlds are refused rather than silently migrated.
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    bytes[8..12].copy_from_slice(&4_u32.to_le_bytes());
+    bytes[8..12].copy_from_slice(&5_u32.to_le_bytes());
     put_resigned(folder, bytes);
     let message = refusal(folder, ROOM);
-    assert!(message.contains("save format") && message.contains("saved 4, expected 5"), "{message}");
+    assert!(message.contains("save format") && message.contains("saved 5, expected 6"), "{message}");
 }
 
 #[test]
@@ -131,8 +132,8 @@ fn a_save_with_no_such_mode_is_refused() {
     let folder = dir.path();
     save_marked(folder, [RampMode::On(15), RampMode::Off]);
     let mut bytes = fs::read(folder.join("world.save")).expect("saved");
-    // The first chunk's words follow the header of 85 bytes and the chunk's position and version.
-    let at = 85 + 16 + 2 * PLACES[0].index();
+    // The first chunk's words follow the header of 89 bytes and the chunk's position and version.
+    let at = 89 + 16 + 2 * PLACES[0].index();
     let word = Voxel::new(test_block("stone"), RampMode::On(15)).expect("it fits").bits();
     assert_eq!(bytes[at..at + 2], word.to_le_bytes(), "the marked voxel");
     // The mode after the last there is.
@@ -176,7 +177,7 @@ fn a_retune_keeps_every_marks_word_and_changes_only_the_slope_drawn() {
     let rock = test_block("stone");
     let dir = Scratch::new("world-retune");
     let folder = dir.path();
-    let (mut file, mut store) = WorldFile::open(folder, test_shared(), room, seeds).expect("new");
+    let (mut file, mut store, mut plants) = WorldFile::open(folder, test_shared(), room, seeds).expect("new");
     let mut saved = Vec::new();
     for (lane, mode, _) in LANES {
         for z in lane {
@@ -193,15 +194,16 @@ fn a_retune_keeps_every_marks_word_and_changes_only_the_slope_drawn() {
             }
         }
     }
-    file.capture(&mut store, OLD);
+    file.capture(&mut store, &mut plants, OLD);
     file.publish().expect("save");
-    drop((file, store));
+    drop((file, store, plants));
 
     let server = mork_test_support::content::compiled("test");
     for (reach, cap) in [(5, 5), (6, 0), (5, 5)] {
         let tuned = reaching(reach);
         assert_eq!(ServerLocal::load(&server, &tuned).expect("legal tuning").ramp_cap, cap, "a reach of {reach} m");
-        let (mut file, mut store) = WorldFile::open(folder, &tuned, room, existing).expect("tuning opens the save");
+        let (mut file, mut store, mut plants) =
+            WorldFile::open(folder, &tuned, room, existing).expect("tuning opens the save");
         for &(at, word) in &saved {
             assert_eq!(store.voxel(at), word, "at {at:?} with a reach of {reach} m");
         }
@@ -222,7 +224,7 @@ fn a_retune_keeps_every_marks_word_and_changes_only_the_slope_drawn() {
             assert_eq!(drawn, expected, "{mode:?} with a reach of {reach} m");
         }
         assert!(!sloped(OFF), "marked off");
-        file.capture(&mut store, NEW);
+        file.capture(&mut store, &mut plants, NEW);
         file.publish().expect("save again");
     }
 }
@@ -232,15 +234,15 @@ fn a_cut_does_not_follow_edits_while_the_writer_has_it() {
     let dir = Scratch::new("world-capture");
     let folder = dir.path();
     first(folder);
-    let (mut file, mut store) = open(folder);
+    let (mut file, mut store, mut plants) = open(folder);
     let mut expected =
         ChunkStore::new(seeds().terrain, test_shared().worldgen(), test_shared().table().kinds, ROOM.chunks as usize);
     change(&mut expected);
-    file.capture(&mut store, OLD);
+    file.capture(&mut store, &mut plants, OLD);
     change(&mut store);
     file.publish().expect("old cut");
     let committed = fs::read(&file.committed).expect("old bytes");
-    file.capture(&mut store, NEW);
+    file.capture(&mut store, &mut plants, NEW);
     file.publish().expect("next cut");
     drop(file);
     compare(folder, &store, NEW);
@@ -253,7 +255,7 @@ fn lock_survives_replacement_and_no_draft_is_a_commit() {
     let dir = Scratch::new("world-lock");
     let folder = dir.path();
     fs::write(folder.join("world.tmp"), b"orphan").expect("abandoned draft");
-    let (mut file, _) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
+    let (mut file, _, _) = WorldFile::open(folder, test_shared(), ROOM, seeds).expect("new");
     assert!(refusal(folder, ROOM).contains("Cannot lock"));
     for _ in 0..2 {
         file.publish().expect("replace");
@@ -265,7 +267,7 @@ fn lock_survives_replacement_and_no_draft_is_a_commit() {
         .expect("complete draft");
     assert_ne!(fs::read(folder.join("world.tmp")).expect("draft"), committed);
     drop(file);
-    let (file, store) = open(folder);
+    let (file, store, _) = open(folder);
     assert_eq!(store.edited_chunks(), 0);
     assert_eq!(file.cut(), Cut::default());
     drop(file);
@@ -345,13 +347,13 @@ fn the_last_two_versions_survive_and_the_next_change_cannot_wrap() {
     let dir = Scratch::new("world-versions");
     let folder = dir.path();
     first(folder);
-    let (mut file, _) = open(folder);
+    let (mut file, _, _) = open(folder);
     file.image.chunks[0].version = u32::MAX - 2;
     file.publish().expect("near exhaustion");
     drop(file);
     let at = PLACES[0];
     for version in u32::MAX - 2..=u32::MAX {
-        let (mut file, mut store) = open(folder);
+        let (mut file, mut store, mut plants) = open(folder);
         let before = store.edited_state(at.chunk()).expect("stored");
         assert_eq!(before.version, version);
         let block = store.voxel(at).block();
@@ -365,7 +367,7 @@ fn the_last_two_versions_survive_and_the_next_change_cannot_wrap() {
         } else {
             assert_eq!(result.expect("room").expect("changed").version, version + 1);
         }
-        file.capture(&mut store, NEW);
+        file.capture(&mut store, &mut plants, NEW);
         file.publish().expect("save");
     }
     assert_eq!(open(folder).1.edited_state(at.chunk()).expect("stored").version, u32::MAX);
@@ -377,8 +379,11 @@ fn the_complete_image_is_pinned_to_its_format() {
     use crate::sim::herds::{Herd, HerdId, HerdPos, SearchProgress};
     use mork_core::actors::position::MorkPosition;
     use mork_core::net::trust::Fingerprint;
+    use mork_core::world::ColumnPos;
+    use mork_core::world::plants::{Pool, SavedPlantRemoval};
     use std::num::NonZeroU32;
-    let room = Room { herds: HerdRoom { herds: 2, members: 64, per_herd: 32 }, ..ROOM };
+    let room =
+        Room { herds: HerdRoom { herds: 2, members: 64, per_herd: 32 }, plants: PlantRoom { dig: 2, fell: 2 }, ..ROOM };
     let mut image = Image::new(7, seeds(), room);
     image.cut = NEW;
     image.used = 1;
@@ -419,12 +424,17 @@ fn the_complete_image_is_pinned_to_its_format() {
         folded: 19,
         kind: 3,
     });
+    image.plant_removals_used = 2;
+    image.plant_removals[0] =
+        SavedPlantRemoval { column: ColumnPos::new(-5, 9), version: 3, mask: 0b0101, pool: Pool::DigReserve };
+    image.plant_removals[1] =
+        SavedPlantRemoval { column: ColumnPos::new(12, -4), version: 7, mask: 0b1010, pool: Pool::FellingPool };
     let mut bytes = Vec::new();
     codec::write(&mut bytes, &image, || Ok(())).expect("fixture");
     let format = u32::from_le_bytes(bytes[8..12].try_into().expect("format"));
     let (body, trailer) = bytes.split_at(bytes.len() - 8);
     let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
-    assert_eq!((format, body.len(), hash), (5, 8828, 0xc8c1_a65e_2fa5_2a86));
+    assert_eq!((format, body.len(), hash), (6, 8858, 8_807_389_840_016_724_842));
     assert_eq!(trailer, hash.to_le_bytes());
 }
 
@@ -435,11 +445,11 @@ fn one_slot_per_chunk_and_no_heap_scratch() {
     assert_eq!(usize::try_from(thread_live_bytes() - before).expect("allocated"), ROOM.bytes());
     drop(image);
     let dir = Scratch::new("world-bounds");
-    let (mut file, mut store) = WorldFile::open(dir.path(), test_shared(), ROOM, seeds).expect("new");
+    let (mut file, mut store, mut plants) = WorldFile::open(dir.path(), test_shared(), ROOM, seeds).expect("new");
     for cut in [OLD, NEW] {
         change(&mut store);
         let before = thread_allocations();
-        file.capture(&mut store, cut);
+        file.capture(&mut store, &mut plants, cut);
         codec::write(io::sink(), &file.image, || Ok(())).expect("encode");
         file.publish().expect("publish");
         assert_eq!(thread_allocations(), before);
@@ -519,9 +529,9 @@ pub(crate) fn run_child(folder: &Path, test: &str, phase: &'static str, kill: bo
 #[test]
 fn crash_at_publication() {
     if let Some(folder) = child_folder() {
-        let (mut file, mut store) = open(&folder);
+        let (mut file, mut store, mut plants) = open(&folder);
         change(&mut store);
-        file.capture(&mut store, NEW);
+        file.capture(&mut store, &mut plants, NEW);
         file.at = hold;
         file.publish().expect("publish");
         panic!("missed barrier");
@@ -529,7 +539,7 @@ fn crash_at_publication() {
     let dir = Scratch::new("world-crash");
     let folder = dir.path();
     first(folder);
-    let (_, mut expected) = open(folder);
+    let (_, mut expected, _) = open(folder);
     run_child(folder, "storage::tests::crash_at_publication", "partial", true);
     compare(folder, &expected, OLD);
     change(&mut expected);
@@ -542,12 +552,12 @@ fn publish_failures_before_and_after_replacement_preserve_a_complete_cut() {
     let dir = Scratch::new("world-publish-faults");
     let folder = dir.path();
     first(folder);
-    let (_, original) = open(folder);
+    let (_, original, _) = open(folder);
 
     // Failure before replacement leaves the partial draft behind and the committed old cut intact.
-    let (mut file, mut store) = open(folder);
+    let (mut file, mut store, mut plants) = open(folder);
     change(&mut store);
-    file.capture(&mut store, NEW);
+    file.capture(&mut store, &mut plants, NEW);
     file.at = |stage| {
         if stage == "partial" { Err(io::Error::other("injected write error before replace")) } else { Ok(()) }
     };
@@ -558,9 +568,9 @@ fn publish_failures_before_and_after_replacement_preserve_a_complete_cut() {
     compare(folder, &original, OLD);
 
     // Failure after replacement still returns an error, while the committed name holds the complete new cut.
-    let (mut file, mut store) = open(folder);
+    let (mut file, mut store, mut plants) = open(folder);
     change(&mut store);
-    file.capture(&mut store, NEW);
+    file.capture(&mut store, &mut plants, NEW);
     file.at = |stage| {
         if stage == "replaced" { Err(io::Error::other("injected dir sync error after replace")) } else { Ok(()) }
     };
@@ -584,7 +594,8 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     let path = folder.join("world.save");
     let shared = test_shared();
     let slots = shared.items().spawn_kit().slots();
-    let room = Room { chunks: 2, characters: 2, slots, mobs: 2, herds: HerdRoom::NONE, tick_hz: 30 };
+    let room =
+        Room { chunks: 2, characters: 2, slots, mobs: 2, herds: HerdRoom::NONE, plants: PlantRoom::NONE, tick_hz: 30 };
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("the test set's hunter");
     let stone = test_block("stone");
     let structural = MorkContentIdentity::of(shared).structural;
@@ -662,7 +673,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     // Baseline fixture loads cleanly.
     let baseline = encode(&valid_image());
     fs::write(&path, &baseline).expect("baseline");
-    let (loaded, chunks) = WorldFile::open(folder, shared, room, existing).expect("baseline loads");
+    let (loaded, chunks, _) = WorldFile::open(folder, shared, room, existing).expect("baseline loads");
     assert_eq!(loaded.cut(), Cut { game_ms: 500, stopped_at: Some(1_700_000_000) });
     assert_eq!(chunks.edited_chunks(), 2);
     assert_eq!(loaded.image.characters.rows.len(), 2);
@@ -686,7 +697,7 @@ fn malformed_sections_duplicates_invalid_fields_and_insufficient_capacities_stay
     }
 
     // Truncations inside header, chunk section, character section, mob section and trailer.
-    let header_len = stopped_flag_at + 9 + 28; // flag + stamp + 4 section counts + next_herd_id + last_served + tick_hz
+    let header_len = stopped_flag_at + 9 + 32; // flag + stamp + 4 counts + next_herd_id + last_served + tick_hz + plant_count
     let chunk_bytes = 16 + size_of::<mork_core::world::chunk::Blocks>();
     let char_bytes = 32 + 24 + 2 + 8 + 168 * 2 + slots + 1;
     let mob_bytes = 1 + 24 + 12 + 1 + 2 + 2 + 4 + 4;
@@ -823,7 +834,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
 
     let shared = herding_test_shared();
     let options = herding_test_options(|_| {});
-    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any(), false);
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
     let steerer = shared.actors().kind_number("mork.test:steerer").expect("steerer");
 
@@ -834,7 +845,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
     drop(probe);
 
     let dir = Scratch::new("world-herds-roundtrip");
-    let (mut file, mut store) = WorldFile::open(dir.path(), shared, room, seeds).expect("create");
+    let (mut file, mut store, mut plants) = WorldFile::open(dir.path(), shared, room, seeds).expect("create");
     let id1 = HerdId::new(NonZeroU32::new(7).expect("non-zero"));
     let id2 = HerdId::new(NonZeroU32::new(19).expect("non-zero"));
     let herd1 = Herd {
@@ -871,20 +882,21 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
     file.image.mobs.push(SavedMob { kind: hunter, state: pos(1), herd: Some(id1) });
     file.image.mobs.push(SavedMob { kind: steerer, state: pos(5), herd: Some(id2) });
     file.image.mobs.push(SavedMob { kind: hunter, state: pos(9), herd: None });
-    file.capture(&mut store, NEW);
+    file.capture(&mut store, &mut plants, NEW);
     let allocs = thread_allocations();
     codec::write(io::sink(), &file.image, || Ok(())).expect("encode");
     file.publish().expect("publish");
     assert_eq!(thread_allocations(), allocs, "encoding and publishing herds allocate nothing");
-    drop((file, store));
+    drop((file, store, plants));
 
     // Fresh start into Sim: restore every line, next_id, and each mob's herd, then re-capture and re-open.
-    let (mut file, store) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 1");
+    let (mut file, store, plants) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 1");
     assert_eq!(file.image.herds.next_id.get(), 42);
     assert_eq!(file.image.herds.last_served, Some(id1));
     assert_eq!(file.image.herds.rows, [herd1, herd2]);
     assert_eq!(file.image.mobs.iter().map(|m| m.herd).collect::<Vec<_>>(), [Some(id1), Some(id2), None]);
-    let mut block = Block::from_world(&options, shared.payload(), &[], &[], store, Some(&file.image)).expect("restore");
+    let mut block =
+        Block::from_world(&options, shared.payload(), &[], &[], store, plants, Some(&file.image)).expect("restore");
     let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
     assert_eq!(stats.herds, HerdStats { herds: 2, folded: 48, live: 2, ..HerdStats::default() });
 
@@ -894,7 +906,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
     assert_eq!(thread_allocations(), allocs, "sim capture and publish with herds allocate nothing");
     drop((file, block));
 
-    let (file2, _) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 2");
+    let (file2, _, _) = WorldFile::open(dir.path(), shared, room, existing).expect("reopen 2");
     assert_eq!(file2.image.herds.next_id.get(), 42);
     assert_eq!(file2.image.herds.last_served, Some(id1));
     assert_eq!(file2.image.herds.rows, [herd1, herd2]);
@@ -919,6 +931,7 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
         slots,
         mobs: 4,
         herds: HerdRoom { herds: 2, members: 20, per_herd: 12 },
+        plants: PlantRoom::NONE,
         tick_hz: 30,
     };
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
@@ -1071,7 +1084,7 @@ fn herd_save_refusals_check_capacities_and_broken_invariants() {
         let removed = HerdId::new(NonZeroU32::new(5).expect("non-zero"));
         img.herds.last_served = Some(removed);
         fs::write(&path, encode(&img)).expect("write");
-        let (reopened, _) = WorldFile::open(folder, shared, room, existing).expect("removed last_served loads");
+        let (reopened, _, _) = WorldFile::open(folder, shared, room, existing).expect("removed last_served loads");
         assert_eq!(reopened.image.herds.last_served, Some(removed));
     }
     // Broken: saved tick_hz == 0 or > MAX_TICK_HZ in header (offset 81..85).
@@ -1148,6 +1161,7 @@ fn herd_durations_scale_across_tick_rates_stay_exact_at_same_rate_and_clamp_at_b
         slots,
         mobs: 2,
         herds: HerdRoom { herds: 4, members: 32, per_herd: 16 },
+        plants: PlantRoom::NONE,
         tick_hz,
     };
     let hunter = shared.actors().kind_number("mork.test:hunter").expect("hunter");
@@ -1167,56 +1181,161 @@ fn herd_durations_scale_across_tick_rates_stay_exact_at_same_rate_and_clamp_at_b
 
     // Save at 30 Hz: herd 1 holds 10 s (300 ticks) on all three timers; herd 2 tests rounding.
     let dir = Scratch::new("world-herds-rate");
-    let (mut file, mut store) = WorldFile::open(dir.path(), shared, room_at(30), seeds).expect("create");
+    let (mut file, mut store, mut plants) = WorldFile::open(dir.path(), shared, room_at(30), seeds).expect("create");
     let h1 = make_herd(1, 300, 300, 300);
     let h2 = make_herd(2, 1, 2, 4);
     file.image.herds.next_id = NonZeroU32::new(3).expect("non-zero");
     file.image.herds.rows.extend_from_slice(&[h1, h2]);
-    file.capture(&mut store, Cut::default());
+    file.capture(&mut store, &mut plants, Cut::default());
     file.publish().expect("save 30 Hz");
-    drop((file, store));
+    drop((file, store, plants));
 
     // Same rate (30 Hz): durations come back identically.
-    let (same, _) = WorldFile::open(dir.path(), shared, room_at(30), existing).expect("reopen 30 Hz");
+    let (same, _, _) = WorldFile::open(dir.path(), shared, room_at(30), existing).expect("reopen 30 Hz");
     assert_eq!(same.image.herds.rows, [h1, h2]);
     drop(same);
 
     let ticks = |h: &Herd| (h.rest_ticks, h.wait_ticks, h.quiet_ticks);
 
     // Faster rate (60 Hz): 10 s becomes 600 ticks; saving again writes 60 Hz so reopening at 30 Hz returns 300.
-    let (fast, _) = WorldFile::open(dir.path(), shared, room_at(60), existing).expect("reopen 60 Hz");
+    let (fast, _, _) = WorldFile::open(dir.path(), shared, room_at(60), existing).expect("reopen 60 Hz");
     assert_eq!(ticks(&fast.image.herds.rows[0]), (600, 600, 600));
     assert_eq!(ticks(&fast.image.herds.rows[1]), (2, 4, 8));
     let dir_fast = Scratch::new("world-herds-rate-resave");
     fs::copy(dir.path().join(COMMITTED), dir_fast.path().join(COMMITTED)).expect("copy");
     drop(fast);
-    let (mut resaved, _) = WorldFile::open(dir_fast.path(), shared, room_at(60), existing).expect("open 60 Hz");
+    let (mut resaved, _, _) = WorldFile::open(dir_fast.path(), shared, room_at(60), existing).expect("open 60 Hz");
     resaved.publish().expect("republish at 60 Hz");
     drop(resaved);
-    let (back, _) = WorldFile::open(dir_fast.path(), shared, room_at(30), existing).expect("reopen at 30 Hz");
+    let (back, _, _) = WorldFile::open(dir_fast.path(), shared, room_at(30), existing).expect("reopen at 30 Hz");
     assert_eq!(ticks(&back.image.herds.rows[0]), (300, 300, 300));
     drop(back);
 
     // Slower non-integer ratio (30 Hz -> 20 Hz): exact 200 and nearest rounding (2/3->1, 4/3->1, 8/3->3).
-    let (slow, _) = WorldFile::open(dir.path(), shared, room_at(20), existing).expect("reopen 20 Hz");
+    let (slow, _, _) = WorldFile::open(dir.path(), shared, room_at(20), existing).expect("reopen 20 Hz");
     assert_eq!(ticks(&slow.image.herds.rows[0]), (200, 200, 200));
     assert_eq!(ticks(&slow.image.herds.rows[1]), (1, 1, 3));
     drop(slow);
 
     // Scaling up near ceilings clamps at bounds rather than overflowing or exceeding them.
     let dir_cap = Scratch::new("world-herds-rate-clamp");
-    let (mut file, mut store) = WorldFile::open(dir_cap.path(), shared, room_at(30), seeds).expect("create cap");
+    let (mut file, mut store, mut plants) =
+        WorldFile::open(dir_cap.path(), shared, room_at(30), seeds).expect("create cap");
     file.image.herds.next_id = NonZeroU32::new(2).expect("non-zero");
     file.image.herds.rows.push(make_herd(1, MAX_HERD_REST_TICKS, u32::MAX - 5, MAX_HERD_QUIET_TICKS));
-    file.capture(&mut store, Cut::default());
+    file.capture(&mut store, &mut plants, Cut::default());
     file.publish().expect("save cap");
-    drop((file, store));
+    drop((file, store, plants));
 
-    let (mut clamped, _) = WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("reopen clamped");
+    let (mut clamped, _, _) = WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("reopen clamped");
     assert_eq!(clamped.image.herds.rows[0].rest_ticks, MAX_HERD_REST_TICKS);
     assert_eq!(clamped.image.herds.rows[0].wait_ticks, u32::MAX);
     assert_eq!(clamped.image.herds.rows[0].quiet_ticks, MAX_HERD_QUIET_TICKS);
     clamped.publish().expect("clamped save remains valid");
     drop(clamped);
     WorldFile::open(dir_cap.path(), shared, room_at(60), existing).expect("clamped save reloads");
+}
+
+#[test]
+fn plant_removals_round_trip_preserve_pools_zero_alloc_and_refuse_malformed_or_over_cap_saves() {
+    use mork_core::world::ColumnPos;
+    use mork_core::world::plants::{PlantId, Pool, SavedPlantRemoval};
+
+    let shared = test_shared();
+    let room = Room { plants: PlantRoom { dig: 2, fell: 2 }, ..ROOM };
+    let before = thread_live_bytes();
+    let probe = Image::new(0, seeds(), room);
+    assert_eq!(usize::try_from(thread_live_bytes() - before).expect("allocated"), room.bytes());
+    drop(probe);
+
+    let dir = Scratch::new("world-plants-roundtrip");
+    let folder = dir.path();
+    let (mut file, mut store, mut plants) = WorldFile::open(folder, shared, room, seeds).expect("create");
+    let col_a = ColumnPos::new(-3, 7);
+    let col_b = ColumnPos::new(11, -19);
+    let col_c = ColumnPos::new(0, 0);
+    assert_eq!(plants.remove(PlantId::new(col_a, 0), Pool::DigReserve).expect("a0").expect("changed").version, 1);
+    assert_eq!(plants.remove(PlantId::new(col_a, 3), Pool::FellingPool).expect("a3").expect("changed").version, 2);
+    assert_eq!(plants.remove(PlantId::new(col_b, 1), Pool::FellingPool).expect("b1").expect("changed").version, 1);
+    assert_eq!(plants.remove(PlantId::new(col_c, 2), Pool::FellingPool).expect("c2").expect("changed").version, 1);
+    assert_eq!((plants.dig_used(), plants.fell_used()), (1, 2));
+
+    let allocs = thread_allocations();
+    file.capture(&mut store, &mut plants, NEW);
+    codec::write(io::sink(), &file.image, || Ok(())).expect("encode");
+    file.publish().expect("publish");
+    assert_eq!(thread_allocations(), allocs, "capturing, encoding and publishing plant removals allocate nothing");
+    drop((file, store, plants));
+
+    let (reopened, _, restored) = WorldFile::open(folder, shared, room, existing).expect("reopen");
+    assert_eq!(reopened.image.plant_removals_used, 3);
+    assert_eq!((restored.dig_used(), restored.fell_used()), (1, 2));
+    assert_eq!(
+        restored.entry(col_a),
+        Some(SavedPlantRemoval { column: col_a, version: 2, mask: 0b1001, pool: Pool::DigReserve })
+    );
+    assert_eq!(
+        restored.entry(col_b),
+        Some(SavedPlantRemoval { column: col_b, version: 1, mask: 0b0010, pool: Pool::FellingPool })
+    );
+    assert_eq!(
+        restored.entry(col_c),
+        Some(SavedPlantRemoval { column: col_c, version: 1, mask: 0b0100, pool: Pool::FellingPool })
+    );
+    drop(reopened);
+
+    // Per-pool capacity enforcement on load: total cap (3) still fits, but fell_cap = 1 rejects
+    // the 2 FellingPool entries while dig_cap = 0 rejects the 1 DigReserve entry.
+    let path = folder.join(COMMITTED);
+    let baseline = fs::read(&path).expect("saved");
+    let refuse = |bytes: &[u8], test_room: Room, reason: &str| {
+        fs::write(&path, bytes).expect("write fixture");
+        let error = WorldFile::open(folder, shared, test_room, existing).err().expect("must refuse");
+        assert_eq!(error.kind(), ErrorKind::InvalidData, "{error}");
+        let message = error.to_string();
+        assert!(message.contains(reason), "expected {reason:?} in {message:?}");
+        assert_eq!(fs::read(&path).expect("intact"), bytes);
+    };
+    let resign = |bytes: &mut [u8]| {
+        let len = bytes.len();
+        let (body, trailer) = bytes.split_at_mut(len - size_of::<u64>());
+        let hash = body.iter().copied().fold(OFFSET_BASIS, fnv1a_step);
+        trailer.copy_from_slice(&hash.to_le_bytes());
+    };
+
+    refuse(&baseline, Room { plants: PlantRoom { dig: 2, fell: 1 }, ..room }, "Increase max_felled_columns");
+    refuse(&baseline, Room { plants: PlantRoom { dig: 0, fell: 3 }, ..room }, "Increase max_edited_chunks");
+    refuse(&baseline[..baseline.len() - 8 - 5], room, "truncated world save");
+
+    let section_start = baseline.len() - 8 - 3 * SavedPlantRemoval::ENCODED_BYTES;
+    // Mask == 0 (with DigReserve or FellingPool bit).
+    for bad_mask in [0x00_u8, 0x10_u8, 0x21_u8, 0x81_u8] {
+        let mut bad = baseline.clone();
+        bad[section_start + 12] = bad_mask;
+        resign(&mut bad);
+        refuse(&bad, room, "bad mask/pool byte");
+    }
+    // Version == 0.
+    {
+        let mut bad = baseline.clone();
+        bad[section_start + 8..section_start + 12].copy_from_slice(&0_u32.to_le_bytes());
+        resign(&mut bad);
+        refuse(&bad, room, "ZeroVersion");
+    }
+    // Out-of-world column position.
+    {
+        let mut bad = baseline.clone();
+        bad[section_start..section_start + 4].copy_from_slice(&(1_i32 << 27).to_le_bytes());
+        resign(&mut bad);
+        refuse(&bad, room, "InvalidPosition");
+    }
+    // Duplicate column position (copy entry 0's column over entry 1).
+    {
+        let mut bad = baseline.clone();
+        let col0: [u8; 8] = bad[section_start..section_start + 8].try_into().expect("8");
+        bad[section_start + SavedPlantRemoval::ENCODED_BYTES..section_start + SavedPlantRemoval::ENCODED_BYTES + 8]
+            .copy_from_slice(&col0);
+        resign(&mut bad);
+        refuse(&bad, room, "DuplicatePosition");
+    }
 }

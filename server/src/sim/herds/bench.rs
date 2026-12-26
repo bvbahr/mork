@@ -47,7 +47,10 @@ impl HerdBench {
             options.blocks.kinds,
             world.max_edited_chunks as usize,
         );
-        let block = Block::from_world(&options, shared.payload(), &[], seeds, store, None).expect("bench world");
+        let plant_room = crate::storage::PlantRoom::of(&options.content, options.worldgen.is_faceted());
+        let plants = mork_core::world::plants::PlantRemovalStore::new(plant_room.dig, plant_room.fell);
+        let block =
+            Block::from_world(&options, shared.payload(), &[], seeds, store, plants, None).expect("bench world");
         Self { block, actor_tick: 0 }
     }
 

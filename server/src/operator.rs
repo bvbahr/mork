@@ -33,8 +33,9 @@ fn open(shared: &SharedContent, content: &ServerConfig, data: &Path) -> io::Resu
     if !WorldFile::exists(data)? {
         return Err(missing("saved world"));
     }
-    let room = Room::new(content, shared.items().spawn_kit().slots(), shared.actors().herds());
-    let (file, _store) = WorldFile::open(data, shared, room, || Seeds { terrain: 0, secret: 0 })?;
+    let room =
+        Room::new(content, shared.items().spawn_kit().slots(), shared.actors().herds(), shared.worldgen().is_faceted());
+    let (file, _store, _plants) = WorldFile::open(data, shared, room, || Seeds { terrain: 0, secret: 0 })?;
     if file.created {
         return Err(missing("saved world")); // it was removed since the look above
     }
@@ -152,8 +153,8 @@ mod tests {
     /// A saved world whose table is full of characters played `KEEP_AFTER` seconds, each with a
     /// position and kit of its own, besides an edited chunk and a mob; and the table as it stood.
     fn full_world(folder: &Path, content: &ServerConfig) -> Characters {
-        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
-        let (mut file, mut store) =
+        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds(), false);
+        let (mut file, mut store, mut plants) =
             WorldFile::open(folder, test_shared(), room, || Seeds { terrain: 3, secret: 4 }).expect("create");
         let (at, terrain, worldgen) = (EDITED, store.terrain_seed(), *store.worldgen());
         let solid = test_block("stone");
@@ -182,7 +183,7 @@ mod tests {
         }
         let kind = test_shared().actors().kind_number("mork.test:hunter").expect("hunter");
         file.image.mobs.push(SavedMob { kind, state: state(3), herd: None });
-        file.capture(&mut store, Cut { game_ms: 77, stopped_at: Some(5) });
+        file.capture(&mut store, &mut plants, Cut { game_ms: 77, stopped_at: Some(5) });
         file.publish().expect("save");
         table
     }
@@ -198,8 +199,8 @@ mod tests {
     }
 
     fn the_rest(folder: &Path, content: &ServerConfig) -> TheRest {
-        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
-        let (file, _) = WorldFile::open(folder, test_shared(), room, || unreachable!()).expect("open");
+        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds(), false);
+        let (file, _, _) = WorldFile::open(folder, test_shared(), room, || unreachable!()).expect("open");
         TheRest {
             chunks: file.image.edited().iter().map(|chunk| (chunk.pos, chunk.version, chunk.blocks.to_vec())).collect(),
             mobs: file.image.mobs.clone(),
@@ -210,8 +211,8 @@ mod tests {
 
     /// The table a restart builds from the saved world.
     fn reload(folder: &Path, content: &ServerConfig) -> Characters {
-        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
-        let (file, _) = WorldFile::open(folder, test_shared(), room, || unreachable!()).expect("reload");
+        let room = Room::new(content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds(), false);
+        let (file, _, _) = WorldFile::open(folder, test_shared(), room, || unreachable!()).expect("reload");
         let mut table = table(content);
         table.restore(&file.image.characters);
         table
@@ -299,8 +300,9 @@ mod tests {
         let folder = Scratch::new("operator-locked");
         full_world(folder.path(), &content);
         let unchanged = untouched(folder.path());
-        let room = Room::new(&content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds());
-        let (held, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("the server");
+        let room =
+            Room::new(&content, test_shared().items().spawn_kit().slots(), test_shared().actors().herds(), false);
+        let (held, _, _) = WorldFile::open(folder.path(), test_shared(), room, || unreachable!()).expect("the server");
         let whole = player(7).to_string();
         let refused = remove_character(test_shared(), &content, folder.path(), &whole).expect_err("held");
         assert!(refused.to_string().contains("Stop any other world owner first"), "{refused}");
@@ -341,8 +343,8 @@ mod tests {
         })
         .content;
         let folder = Scratch::new("operator-herds");
-        let room = Room::new(&content, shared.items().spawn_kit().slots(), shared.actors().herds());
-        let (mut file, mut store) =
+        let room = Room::new(&content, shared.items().spawn_kit().slots(), shared.actors().herds(), false);
+        let (mut file, mut store, mut plants) =
             WorldFile::open(folder.path(), shared, room, || Seeds { terrain: 11, secret: 22 }).expect("create");
         let mut chars = Characters::new(4, u64::from(KEEP_AFTER), content.tick_hz, shared.items().spawn_kit());
         chars.create(player(1), &state(1)).expect("p1");
@@ -389,13 +391,13 @@ mod tests {
             SavedMob { kind: steerer, state: state(14), herd: None },
         ];
         file.image.mobs.extend_from_slice(&expected_mobs);
-        file.capture(&mut store, Cut { game_ms: 88, stopped_at: Some(9) });
+        file.capture(&mut store, &mut plants, Cut { game_ms: 88, stopped_at: Some(9) });
         file.publish().expect("save");
-        drop((file, store));
+        drop((file, store, plants));
 
         remove_character(shared, &content, folder.path(), &player(1).to_string()).expect("remove");
 
-        let (reopened, _) = WorldFile::open(folder.path(), shared, room, || unreachable!()).expect("reopen");
+        let (reopened, _, _) = WorldFile::open(folder.path(), shared, room, || unreachable!()).expect("reopen");
         assert_eq!(reopened.image.characters.rows.len(), 1);
         assert_eq!(reopened.image.characters.rows[0].player, player(2));
         assert_eq!(reopened.image.herds.next_id.get(), 77);

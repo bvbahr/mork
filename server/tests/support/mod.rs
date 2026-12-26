@@ -2115,6 +2115,7 @@ fn serve_under(
         toughness: served.toughness(),
         worldgen: served.worldgen(),
         map: served.map().map(Arc::new),
+        plants: served.plants().map(Arc::new),
         habitus_table: served.actors().habitus_table(),
         sight_table: served.actors().sight_table(),
         hunt_table: served.actors().hunt_table(),
