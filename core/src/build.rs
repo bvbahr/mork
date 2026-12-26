@@ -249,14 +249,11 @@ pub struct Aim {
     pub side: Option<[i32; 3]>,
     /// The look the line was walked along, which a build aimed by it carries.
     pub look: Look,
-    /// Inclusive low voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
-    /// `[0; 3]` for a single voxel, or greater than `mark_high` on any axis when digging `hit` is
-    /// refused and no outline should be drawn.
-    pub mark_low: [i8; 3],
-    /// Inclusive high voxel offset from `hit` of what breaking `hit` takes away (`expand_dig_faceted`),
-    /// `[0; 3]` for a single voxel, or less than `mark_low` on any axis when digging `hit` is refused.
-    pub mark_high: [i8; 3],
-    /// Whether the aim outline should also draw through intervening ground so a slope does not hide it.
+    /// The block to frame as the one a break digs: `hit`, or the block that owns it when `hit` is a
+    /// sliver of ground ([`dug_voxel`]). Always one block, though its slivers go with it. `None`
+    /// when digging `hit` is refused.
+    pub mark: Option<VoxelPos>,
+    /// Whether the mark also draws through the ground lying over it, so that a slope does not hide it.
     pub mark_over: bool,
 }
 
@@ -304,7 +301,7 @@ pub fn aim(
     loop {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         if table.solid(block(at)?) {
-            return Some(Aim { hit: at, before, side, look, mark_low: [0; 3], mark_high: [0; 3], mark_over: false });
+            return Some(Aim { hit: at, before, side, look, mark: Some(at), mark_over: false });
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
         if next[axis] > reach {
@@ -531,23 +528,11 @@ pub fn aim_faceted(
         }
         true
     });
-    let (mark_low, mark_high, mark_over) = match expand_dig_faceted(hit.voxel, table, ground, &voxel) {
-        Ok(plan) => {
-            let (mut low, mut high) = ([0i8; 3], [0i8; 3]);
-            for edit in plan.iter() {
-                let d = [edit.at.x - hit.voxel.x, edit.at.y - hit.voxel.y, edit.at.z - hit.voxel.z];
-                for axis in 0..3 {
-                    let off = i8::try_from(d[axis]).expect("expanded dig stays within two voxels of hit");
-                    low[axis] = low[axis].min(off);
-                    high[axis] = high[axis].max(off);
-                }
-            }
-            (low, high, matches!(hit.kind, HitKind::Facet(_)) || plan.len > 1)
-        }
-        // Refused dig (e.g. an unheld neighbour chunk): empty range suppresses the dig outline.
-        Err(_) => ([1; 3], [0; 3], false),
-    };
-    Some(Aim { hit: hit.voxel, before, side, look, mark_low, mark_high, mark_over })
+    // A dig that would be refused (e.g. for an unheld neighbour chunk) marks nothing.
+    let plan = expand_dig_faceted(hit.voxel, table, ground, &voxel).ok();
+    let mark = plan.and_then(|_| dug_voxel(hit.voxel, table, ground, &voxel).ok());
+    let mark_over = plan.is_some_and(|plan| matches!(hit.kind, HitKind::Facet(_)) || plan.len > 1);
+    Some(Aim { hit: hit.voxel, before, side, look, mark, mark_over })
 }
 
 impl EditPlan {
@@ -611,6 +596,27 @@ pub fn plan_faceted<'a>(
     }
 }
 
+/// The one block a dig of `at` on faceted ground is of: the solid block that owns `at` when `at` is
+/// an unmarked natural sliver, else `at` itself. `Err(Denied::NotHeld)` when what tells is not held.
+fn dug_voxel(
+    at: VoxelPos,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+) -> Result<VoxelPos, Denied> {
+    if !unmarked_sliver(at, table, ground, voxel).ok_or(Denied::NotHeld)? {
+        return Ok(at);
+    }
+    match ground::sliver_owner(ground, at) {
+        SliverOwner::Owned(owner) => match solid_faceted(owner, table, ground, voxel) {
+            Some(true) => Ok(owner),
+            Some(false) => Ok(at),
+            None => Err(Denied::NotHeld),
+        },
+        SliverOwner::Unloaded(_) => Err(Denied::NotHeld),
+    }
+}
+
 /// Expands a dig of `at` on faceted ground into up to [`MAX_EDIT_VOXELS`] atomic clears: `at` in
 /// slot 0, its solid owner when `at` is an unmarked natural sliver, and every owned unmarked
 /// neighbour sliver of the dug voxel.
@@ -625,20 +631,7 @@ pub fn expand_dig_faceted(
     ground: &impl facets::Ground,
     voxel: impl Fn(VoxelPos) -> Option<Voxel>,
 ) -> Result<EditPlan, Denied> {
-    let at_sliver = unmarked_sliver(at, table, ground, &voxel).ok_or(Denied::NotHeld)?;
-    let dug = if at_sliver {
-        match ground::sliver_owner(ground, at) {
-            SliverOwner::Owned(owner) => match solid_faceted(owner, table, ground, &voxel) {
-                Some(true) => owner,
-                Some(false) => at,
-                None => return Err(Denied::NotHeld),
-            },
-            SliverOwner::Unloaded(_) => return Err(Denied::NotHeld),
-        }
-    } else {
-        at
-    };
-
+    let dug = dug_voxel(at, table, ground, &voxel)?;
     let cleared = Voxel::new(AIR, PLAYER_WORK).expect("air fits");
     let mut plan = EditPlan::default();
     // Always place `at` in slot 0 so the primary chunk's edit is first, then the owner (if `at`
@@ -1051,8 +1044,7 @@ mod tests {
                 before: Some(voxel([0, 3, 4])),
                 side: Some([0, 0, -1]),
                 look: z,
-                mark_low: [0; 3],
-                mark_high: [0; 3],
+                mark: Some(voxel([0, 3, 5])),
                 mark_over: false,
             }
         );
@@ -1125,8 +1117,7 @@ mod tests {
                 before: None,
                 side: None,
                 look: z,
-                mark_low: [0; 3],
-                mark_high: [0; 3],
+                mark: Some(voxel([0, 3, 0])),
                 mark_over: false,
             }
         );
@@ -1485,8 +1476,46 @@ mod tests {
             assert!(hits > 15, "only {hits} faceted aims hit");
         }
 
+        /// Looked at all over, a steep slope never marks more than the block a break there digs,
+        /// whether the look meets the block, its sliver above it or its sliver beside it.
         #[test]
-        fn aim_outline_follows_expand_dig_faceted_on_slopes_slivers_cuts_and_walls() {
+        fn a_steep_slope_marks_one_dug_block_wherever_it_is_aimed_at() {
+            let tbl = table();
+            let mut world = TestGround::new(&tbl);
+            // Rises two and a half voxels in one along +x, so some slivers have their block beside them.
+            world.add_chunk(ChunkPos::new(0, 0, 0), stone(), |x, y, _z| 256 * (4 - y) + 640 * (x - 6) + 100);
+            let h = habitus();
+            let feet = MorkPosition::of_voxel_centre([4, 5, 6]);
+            let (mut with_slivers, mut below, mut beside) = (0, 0, 0);
+            for iy in -10..=4_i16 {
+                for iz in -6..=6_i16 {
+                    let dir = look([1.0, 0.15 * f32::from(iy), 0.1 * f32::from(iz)]);
+                    let Some(aimed) = aim_faceted(&h, &tbl, &feet, dir, &world, |p| world.voxel(p)) else { continue };
+                    let Ok(plan) = expand_dig_faceted(aimed.hit, &tbl, &world, |p| world.voxel(p)) else {
+                        assert_eq!(aimed.mark, None);
+                        continue;
+                    };
+                    let mark = aimed.mark.expect("a dig that is taken marks its block");
+                    assert!(plan.iter().any(|edit| edit.at == mark), "the mark {mark:?} is dug");
+                    let depths = &world.chunks[&mark.chunk()].0;
+                    assert!(depths.filled(local_of(mark)), "the mark {mark:?} of {:?} is a whole block", aimed.hit);
+                    if mark != aimed.hit {
+                        assert!(world.chunks[&aimed.hit.chunk()].0.sliver(local_of(aimed.hit)));
+                        assert_eq!(ground::sliver_owner(&world, aimed.hit), SliverOwner::Owned(mark));
+                    }
+                    with_slivers += u32::from(mark == aimed.hit && plan.len > 1);
+                    below += u32::from(mark.y < aimed.hit.y);
+                    beside += u32::from(mark != aimed.hit && mark.y == aimed.hit.y);
+                }
+            }
+            assert!(
+                with_slivers > 0 && below > 0 && beside > 0,
+                "aimed at {with_slivers} blocks with slivers, {below} slivers over their block and {beside} beside it"
+            );
+        }
+
+        #[test]
+        fn aim_mark_is_the_one_block_dug_on_slopes_slivers_cuts_and_walls() {
             let tbl = table();
             let mut world = TestGround::new(&tbl);
             let c0 = ChunkPos::new(0, 0, 0);
@@ -1502,7 +1531,7 @@ mod tests {
             assert_eq!(ground::sliver_owner(&world, sliver), SliverOwner::Owned(owner));
 
             let h = habitus();
-            // 1. Aiming at the sliver on the slope spans [owner, sliver] and draws over ground.
+            // 1. Aiming at the sliver on the slope marks its owner alone and draws over ground.
             let actor = standing_at([4, 5, 4]);
             let eye = eyes(&h, &actor.position).unwrap();
             let on_sliver = MorkPosition::of_voxel_centre([6, 4, 4]).moved([0.0, -0.2, 0.0]).unwrap();
@@ -1512,8 +1541,7 @@ mod tests {
             assert_eq!(aimed_sliver.hit, sliver);
             let plan = expand_dig_faceted(sliver, &tbl, &world, |p| world.voxel(p)).unwrap();
             assert!(plan.len >= 2, "sliver dig takes owner too");
-            assert_eq!(aimed_sliver.mark_low, [0, -1, 0], "includes owner below sliver");
-            assert_eq!(aimed_sliver.mark_high, [0, 0, 0]);
+            assert_eq!(aimed_sliver.mark, Some(owner), "the sliver's owner is the block dug");
             assert!(aimed_sliver.mark_over, "slope outline draws over ground");
 
             // 2. A house wall (Mark::Whole) standing in open air keeps the single-block depth-tested box.
@@ -1529,8 +1557,7 @@ mod tests {
             )
             .expect("hits house wall");
             assert_eq!(wall_aim.hit, wall);
-            assert_eq!(wall_aim.mark_low, [0, 0, 0]);
-            assert_eq!(wall_aim.mark_high, [0, 0, 0]);
+            assert_eq!(wall_aim.mark, Some(wall));
             assert!(!wall_aim.mark_over, "wall keeps plain depth-tested box");
 
             // 3. Digging a pit into solid ground exposes a vertical cut face with no slivers -> plain 1-block box.
@@ -1546,24 +1573,23 @@ mod tests {
             let cut_aim = aim_faceted(&h, &tbl, &deep_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
                 .expect("hits vertical cut");
             assert_eq!(cut_aim.hit, VoxelPos::new(6, 2, 4));
-            assert_eq!(cut_aim.mark_low, [0, 0, 0]);
-            assert_eq!(cut_aim.mark_high, [0, 0, 0]);
+            assert_eq!(cut_aim.mark, Some(cut_aim.hit));
             assert!(!cut_aim.mark_over, "deep cut without slivers keeps plain box");
 
             // 4. Digging next to `owner` ([5, 3, 4]) exposes `owner`'s cut face while `owner` still owns `sliver`:
-            //    hitting `owner`'s cut face follows `expand_dig_faceted` and includes `sliver` above it.
+            //    hitting `owner`'s cut face digs both, and marks `owner` alone.
             world.set_voxel(VoxelPos::new(5, 3, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
             let owner_eye_feet = MorkPosition::of_voxel_centre([5, 3, 4]).moved([0.0, -h.eye_height, 0.0]).unwrap();
             let owner_cut = aim_faceted(&h, &tbl, &owner_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
                 .expect("hits owner cut face");
             assert_eq!(owner_cut.hit, owner);
-            assert_eq!(owner_cut.mark_low, [0, 0, 0]);
-            assert_eq!(owner_cut.mark_high, [0, 1, 0], "cut face owning a sliver includes that sliver");
-            assert!(owner_cut.mark_over, "expanded cut draws over ground so sliver isn't hidden");
+            let owner_plan = expand_dig_faceted(owner, &tbl, &world, |p| world.voxel(p)).unwrap();
+            assert!(owner_plan.iter().any(|edit| edit.at == sliver), "the dig still takes the sliver");
+            assert_eq!(owner_cut.mark, Some(owner), "the mark is the block without its sliver");
+            assert!(owner_cut.mark_over, "the mark is seen through the sliver over it");
 
             // 5. Refused dig (neighbour chunk (1, 0, 0) is unheld while aiming at filled border voxel
-            //    [15, 2, 4]): `expand_dig_faceted` returns `Err(NotHeld)` and `aim_faceted` emits an
-            //    empty mark range (`mark_high < mark_low`, `!mark_over`) so nothing is outlined.
+            //    [15, 2, 4]): `expand_dig_faceted` returns `Err(NotHeld)` and nothing is marked.
             world.set_voxel(VoxelPos::new(14, 2, 4), Voxel::new(AIR, PLAYER_WORK).unwrap());
             let border = VoxelPos::new(15, 2, 4);
             assert_eq!(
@@ -1576,12 +1602,7 @@ mod tests {
                 aim_faceted(&h, &tbl, &border_eye_feet, look([1.0, 0.0, 0.0]), &world, |p| world.voxel(p))
                     .expect("still hits border voxel");
             assert_eq!(refused_aim.hit, border);
-            assert!(
-                (0..3).all(|axis| refused_aim.mark_high[axis] < refused_aim.mark_low[axis]),
-                "refused dig emits an empty mark range: low={:?} high={:?}",
-                refused_aim.mark_low,
-                refused_aim.mark_high,
-            );
+            assert_eq!(refused_aim.mark, None, "a refused dig marks nothing");
             assert!(!refused_aim.mark_over, "refused dig does not draw over ground");
         }
     }

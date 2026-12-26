@@ -11,7 +11,6 @@ static const char *const MARK_VS =
     "#version 410\n"
     "uniform mat4 view_proj;\n"
     "uniform vec4 corner;\n"
-    "uniform vec4 extent;\n"
     "const vec2 CORNERS[6] = vec2[6](vec2(0, 0), vec2(1, 0), vec2(1, 1), vec2(0, 0), vec2(1, 1), vec2(0, 1));\n"
     /* Where on its side a point is, from 0 to 1 each way. */
     "out vec2 v_at;\n"
@@ -29,7 +28,7 @@ static const char *const MARK_VS =
     "  place[(axis + 2) % 3] = across.y;\n"
     "  v_side = vec3(0.0);\n"
     "  v_side[axis] = high ? 1.0 : -1.0;\n"
-    "  gl_Position = view_proj * vec4(corner.xyz + place * extent.xyz, 1.0);\n"
+    "  gl_Position = view_proj * vec4(corner.xyz + place * corner.w, 1.0);\n"
     "}\n";
 
 /* The outline is as many pixels wide however near the block is and however slanted the side, which a
@@ -63,7 +62,6 @@ bool block_mark_init(BlockMarkRenderer *renderer)
             .glsl_uniforms = {
                 [0] = { .type = SG_UNIFORMTYPE_MAT4, .glsl_name = "view_proj" },
                 [1] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "corner" },
-                [2] = { .type = SG_UNIFORMTYPE_FLOAT4, .glsl_name = "extent" },
             },
         },
         .uniform_blocks[1] = {

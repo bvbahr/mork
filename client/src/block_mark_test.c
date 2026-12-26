@@ -25,24 +25,22 @@ static Camera camera_at(const MorkPosition *eye)
     return (Camera){ .eye = *eye, .forward = { 0, 0, 1 }, .fov_y = 1.2f, .near = 0.05f, .far = 64.0f };
 }
 
-/* Where `hit`'s mark lies for an eye at `eye`: its low corner from the eye is `wanted`. */
-static void check_place(const char *what, const MorkPosition *eye, const int32_t hit[3], const float wanted[3])
+/* Where the mark on the block `at` lies for an eye at `eye`: its low corner from the eye is `wanted`. */
+static void check_place(const char *what, const MorkPosition *eye, const int32_t at[3], const float wanted[3])
 {
-    MorkAim aim = { .hits = 1, .hit = { hit[0], hit[1], hit[2] }, .side = { 0, 1, 0 } };
+    MorkAim aim = { .hits = 1, .marks = 1, .mark = { at[0], at[1], at[2] }, .side = { 0, 1, 0 } };
     Camera camera = camera_at(eye);
     BlockMark mark = {};
     bool drawn = block_mark_of(&SHOWN, &aim, &camera, 1.5f, &mark);
     const float *corner = mark.placement.corner;
-    const float *extent = mark.placement.extent;
     /* The voxel itself, seen from the eye: smaller, and nearer by as much, so not at the depth of its sides. */
-    float nearer = extent[0] / EDGE;
+    float nearer = corner[3] / EDGE;
     bool placed = drawn && !mark.over_ground && nearer < 1.0f && nearer > 1.0f - NEAR_ENOUGH;
     for (int axis = 0; axis < 3; axis++) {
-        placed = placed && fabsf(extent[axis] - EDGE * nearer) < 1e-5f
-              && fabsf(corner[axis] - wanted[axis] * nearer) < 1e-5f;
+        placed = placed && fabsf(corner[axis] - wanted[axis] * nearer) < 1e-5f;
     }
     check(placed, "%s: the mark is on the voxel aimed at: its corner at (%g, %g, %g), %g wide, for (%g, %g, %g)",
-          what, (double)corner[0], (double)corner[1], (double)corner[2], (double)extent[0], (double)wanted[0],
+          what, (double)corner[0], (double)corner[1], (double)corner[2], (double)corner[3], (double)wanted[0],
           (double)wanted[1], (double)wanted[2]);
 }
 
@@ -68,19 +66,16 @@ static void check_seen(void)
     MorkPosition eye = { .chunk = { 7, -3, 11 }, .offset = { 7.75f, 4.25f, 7.0f } };
     MorkAim aim = {
         .hits = 1,
-        .hit = { 7 * MORK_CHUNK_EDGE_VOXELS + 15, -3 * MORK_CHUNK_EDGE_VOXELS + 8, 12 * MORK_CHUNK_EDGE_VOXELS + 2 },
+        .marks = 1,
+        .mark = { 7 * MORK_CHUNK_EDGE_VOXELS + 15, -3 * MORK_CHUNK_EDGE_VOXELS + 8, 12 * MORK_CHUNK_EDGE_VOXELS + 2 },
         .side = { 0, 0, -1 },
     };
     Camera camera = camera_at(&eye);
     BlockMark mark = {};
     bool drawn = block_mark_of(&SHOWN, &aim, &camera, 1.5f, &mark);
     const BlockMarkPlacement *at = &mark.placement;
-    const float middle[4] = {
-        at->corner[0] + at->extent[0] * 0.5f,
-        at->corner[1] + at->extent[1] * 0.5f,
-        at->corner[2],
-        1.0f,
-    };
+    const float half = at->corner[3] * 0.5f;
+    const float middle[4] = { at->corner[0] + half, at->corner[1] + half, at->corner[2], 1.0f };
     float clip[4] = {};
     for (int row = 0; row < 4; row++) {
         for (int column = 0; column < 4; column++) {
@@ -94,7 +89,7 @@ static void check_seen(void)
 
 /* How much of a side's front the eye sees: above 0 when the corners the vertex stage gives the side's first
    triangle (block_mark_render.c) go round counterclockwise from the eye, as the pipeline draws. */
-static float facing(const float corner[4], const float extent[4], int axis, bool high)
+static float facing(const float corner[4], int axis, bool high)
 {
     const float ACROSS[3][2] = { { 0, 0 }, { 1, 0 }, { 1, 1 } };
     float at[3][3];
@@ -104,7 +99,7 @@ static float facing(const float corner[4], const float extent[4], int axis, bool
         place[(axis + 1) % 3] = ACROSS[i][high ? 0 : 1];
         place[(axis + 2) % 3] = ACROSS[i][high ? 1 : 0];
         for (int part = 0; part < 3; part++) {
-            at[i][part] = corner[part] + place[part] * extent[part];
+            at[i][part] = corner[part] + place[part] * corner[3];
         }
     }
     float seen = 0.0f;
@@ -121,13 +116,13 @@ static float facing(const float corner[4], const float extent[4], int axis, bool
    face the eye, and whether one is tinted. */
 static void check_facing(const char *what, const float eye[3], int sides, bool tinted)
 {
-    MorkAim aim = { .hits = 1, .hit = { 4, 5, 6 }, .side = { 0, 1, 0 } };
+    MorkAim aim = { .hits = 1, .marks = 1, .mark = { 4, 5, 6 }, .side = { 0, 1, 0 } };
     Camera camera = camera_at(&(MorkPosition){ .offset = { eye[0], eye[1], eye[2] } });
     BlockMark mark = {};
     bool drawn = block_mark_of(&SHOWN, &aim, &camera, 1.5f, &mark);
     int faced = 0;
     for (int side = 0; side < 6; side++) {
-        faced += facing(mark.placement.corner, mark.placement.extent, side / 2, side % 2 == 1) > 0.0f ? 1 : 0;
+        faced += facing(mark.placement.corner, side / 2, side % 2 == 1) > 0.0f ? 1 : 0;
     }
     check(drawn && faced == sides, "%s: %d of the block's sides face the eye, for %d", what, faced, sides);
     const float *side = mark.shade.side;
@@ -137,13 +132,11 @@ static void check_facing(const char *what, const float eye[3], int sides, bool t
     /* The cube keeps its place whichever corner tells it. */
     const float LOW[3] = { 2.0f, 2.5f, 3.0f };
     const float *corner = mark.placement.corner;
-    const float *extent = mark.placement.extent;
-    float nearer = fabsf(extent[0]) / EDGE;
+    float nearer = fabsf(corner[3]) / EDGE;
     bool placed = nearer < 1.0f && nearer > 1.0f - NEAR_ENOUGH;
     for (int axis = 0; axis < 3; axis++) {
-        float low = fminf(corner[axis], corner[axis] + extent[axis]);
-        placed = placed && fabsf(fabsf(extent[axis]) - EDGE * nearer) < 1e-5f
-              && fabsf(low - (LOW[axis] - eye[axis]) * nearer) < 1e-5f;
+        float low = fminf(corner[axis], corner[axis] + corner[3]);
+        placed = placed && fabsf(low - (LOW[axis] - eye[axis]) * nearer) < 1e-5f;
     }
     check(placed, "%s: the mark is on the block", what);
 }
@@ -159,48 +152,31 @@ static void check_inside(void)
     check_facing("in a corner of the block", (float[]){ 2.001f, 2.999f, 3.001f }, 6, false);
 }
 
-/* A faceted slope dig expands over the block and its owned slivers and draws over intervening ground. */
-static void check_expanded_box(void)
+/* On a slope the aim meets a sliver of ground, and the mark is on the block that owns it: one block's size
+   there, whatever was hit, and drawn through the ground over it. */
+static void check_on_a_slope(void)
 {
-    MorkPosition eye = { .offset = { 1.0f, 2.0f, 3.0f } };
     MorkAim aim = {
         .hits = 1,
         .hit = { 4, 5, 6 },
         .side = { 0, 1, 0 },
-        .mark_low = { 0, -1, 0 },
-        .mark_high = { 1, 0, 0 },
+        .marks = 1,
+        .mark = { 4, 4, 6 },
         .mark_over = 1,
     };
-    Camera camera = camera_at(&eye);
+    Camera camera = camera_at(&(MorkPosition){ .offset = { 1.0f, 3.0f, 2.0f } });
     BlockMark mark = {};
     bool drawn = block_mark_of(&SHOWN, &aim, &camera, 1.5f, &mark);
-    float nearer = mark.placement.extent[2] / EDGE;
-    check(drawn && mark.over_ground && nearer < 1.0f && nearer > 1.0f - NEAR_ENOUGH,
-          "expanded mark draws over ground with nearer=%g", (double)nearer);
-    /* Low corner is hit + (0, -1, 0) = (4, 4, 6) -> metres (2.0, 2.0, 3.0), relative to eye (1.0, 0.0, 0.0).
-       Spans are (2, 2, 1) voxels -> (1.0, 1.0, 0.5) metres. */
-    const float wanted_corner[3] = { 1.0f, 0.0f, 0.0f };
-    const float wanted_extent[3] = { 1.0f, 1.0f, 0.5f };
+    const float WANTED[3] = { 1.0f, -1.0f, 1.0f };
+    const float *corner = mark.placement.corner;
+    float nearer = corner[3] / EDGE;
+    bool placed = nearer < 1.0f && nearer > 1.0f - NEAR_ENOUGH;
     for (int axis = 0; axis < 3; axis++) {
-        check(fabsf(mark.placement.corner[axis] - wanted_corner[axis] * nearer) < 1e-5f
-              && fabsf(mark.placement.extent[axis] - wanted_extent[axis] * nearer) < 1e-5f,
-              "expanded axis %d: corner=%g extent=%g", axis, (double)mark.placement.corner[axis],
-              (double)mark.placement.extent[axis]);
+        placed = placed && fabsf(corner[axis] - WANTED[axis] * nearer) < 1e-5f;
     }
-    /* Eye inside the expanded box flips all three extents inside out. */
-    MorkPosition inside_eye = { .offset = { 2.75f, 2.25f, 3.25f } };
-    Camera inside_cam = camera_at(&inside_eye);
-    BlockMark inside_mark = {};
-    check(block_mark_of(&SHOWN, &aim, &inside_cam, 1.5f, &inside_mark), "eye inside expanded box still draws");
-    int faced = 0;
-    for (int side = 0; side < 6; side++) {
-        faced += facing(inside_mark.placement.corner, inside_mark.placement.extent, side / 2, side % 2 == 1) > 0.0f
-               ? 1
-               : 0;
-    }
-    check(faced == 6 && inside_mark.placement.extent[0] < 0.0f && inside_mark.placement.extent[1] < 0.0f
-          && inside_mark.placement.extent[2] < 0.0f,
-          "eye inside expanded box turns all 6 faces inward: faced=%d", faced);
+    check(drawn && placed, "the mark is on the block dug, one block wide: its corner at (%g, %g, %g), %g wide",
+          (double)corner[0], (double)corner[1], (double)corner[2], (double)corner[3]);
+    check(mark.over_ground, "it is drawn through the ground over it");
 }
 
 static void check_look(void)
@@ -210,7 +186,7 @@ static void check_look(void)
     Camera camera = camera_at(&(MorkPosition){});
     for (size_t i = 0; i < sizeof SIDES / sizeof *SIDES; i++) {
         const int32_t *side = SIDES[i];
-        MorkAim aim = { .hits = 1, .hit = { 0, 0, 4 }, .side = { side[0], side[1], side[2] } };
+        MorkAim aim = { .hits = 1, .marks = 1, .mark = { 0, 0, 4 }, .side = { side[0], side[1], side[2] } };
         BlockMark mark = {};
         bool drawn = block_mark_of(&SHOWN, &aim, &camera, 1.5f, &mark);
         const float *marked = mark.shade.side;
@@ -229,28 +205,14 @@ static void check_look(void)
 static void check_absent(void)
 {
     Camera camera = camera_at(&(MorkPosition){});
-    MorkAim aim = { .hits = 1, .hit = { 0, 0, 4 }, .side = { 0, 0, -1 } }, none = {};
-    MorkAim refused = {
-        .hits = 1,
-        .hit = { 0, 0, 4 },
-        .side = { 0, 0, -1 },
-        .mark_low = { 1, 1, 1 },
-        .mark_high = { 0, 0, 0 },
-    };
-    MorkAim one_axis_empty = {
-        .hits = 1,
-        .hit = { 0, 0, 4 },
-        .side = { 0, 0, -1 },
-        .mark_low = { 0, 1, 0 },
-        .mark_high = { 0, 0, 0 },
-    };
+    MorkAim aim = { .hits = 1, .marks = 1, .mark = { 0, 0, 4 }, .side = { 0, 0, -1 } }, none = {};
+    MorkAim refused = { .hits = 1, .hit = { 0, 0, 4 }, .side = { 0, 0, -1 } };
     MorkCrosshair off = SHOWN, unmarked = SHOWN;
     off.shown = 0;
     unmarked.block_mark.shown = 0;
     BlockMark mark;
     check(!block_mark_of(&SHOWN, &none, &camera, 1.5f, &mark), "an aim that holds nothing has no mark");
-    check(!block_mark_of(&SHOWN, &refused, &camera, 1.5f, &mark), "a refused dig has no mark");
-    check(!block_mark_of(&SHOWN, &one_axis_empty, &camera, 1.5f, &mark), "an empty mark range on any axis draws nothing");
+    check(!block_mark_of(&SHOWN, &refused, &camera, 1.5f, &mark), "a dig that would be refused has no mark");
     check(!block_mark_of(&off, &aim, &camera, 1.5f, &mark), "a crosshair that is not shown has no mark");
     check(!block_mark_of(&unmarked, &aim, &camera, 1.5f, &mark), "a mark the look turns off is not drawn");
 }
@@ -260,7 +222,7 @@ void block_mark_checks(void)
     check_places();
     check_seen();
     check_inside();
-    check_expanded_box();
+    check_on_a_slope();
     check_look();
     check_absent();
 }

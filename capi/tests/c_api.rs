@@ -2009,8 +2009,8 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         before: [7; 3],
         side: [7; 3],
         look: [7; 3],
-        mark_low: [-1; 3],
-        mark_high: [1; 3],
+        marks: 1,
+        mark: [7; 3],
         mark_over: 1,
     };
     let aim = |core: *mut MorkCore, direction: *const f32| {

@@ -9,12 +9,12 @@ constexpr float VOXEL_METRES = (float)MORK_CHUNK_EDGE_METRES / (float)MORK_CHUNK
    block's own surface by far more than the depth test tells apart. */
 constexpr float NEARER = 0.999f;
 
-/* Whether the eye, from which `corner` is told, is in the box of `extent` metres with its low corner there. An eye
-   on a side is in the box above that side, as a voxel holds its low sides only. */
-static bool eye_within(const float corner[static 3], const float extent[static 3])
+/* Whether the eye, from which `corner` is told, is in the cube of `edge` metres with its low corner there. An eye
+   on a side is in the block above that side, as a voxel holds its low sides only. */
+static bool eye_within(const float corner[static 3], float edge)
 {
     for (int axis = 0; axis < 3; axis++) {
-        if (corner[axis] > 0.0f || corner[axis] + extent[axis] <= 0.0f) {
+        if (corner[axis] > 0.0f || corner[axis] + edge <= 0.0f) {
             return false;
         }
     }
@@ -25,13 +25,8 @@ bool block_mark_of(const MorkCrosshair *crosshair, const MorkAim *aim, const Cam
                    BlockMark *out)
 {
     const MorkBlockMark *look = &crosshair->block_mark;
-    if (!aim->hits || !crosshair->shown || !look->shown) {
+    if (!aim->marks || !crosshair->shown || !look->shown) {
         return false;
-    }
-    for (int axis = 0; axis < 3; axis++) {
-        if (aim->mark_high[axis] < aim->mark_low[axis]) {
-            return false;
-        }
     }
     *out = (BlockMark){};
     camera_view_projection(camera, aspect, out->placement.view_proj);
@@ -39,22 +34,20 @@ bool block_mark_of(const MorkCrosshair *crosshair, const MorkAim *aim, const Cam
     for (int axis = 0; axis < 3; axis++) {
         /* Whole voxels from the eye's chunk first, which are few, so that nothing is rounded however far
            from the world's origin the two are. */
-        int64_t low = (int64_t)aim->hit[axis] + (int64_t)aim->mark_low[axis]
-                    - (int64_t)eye->chunk[axis] * MORK_CHUNK_EDGE_VOXELS;
-        int64_t span = (int64_t)aim->mark_high[axis] - (int64_t)aim->mark_low[axis] + 1;
-        out->placement.corner[axis] = ((float)low * VOXEL_METRES - eye->offset[axis]) * NEARER;
-        out->placement.extent[axis] = (float)span * VOXEL_METRES * NEARER;
+        int64_t from_chunk = (int64_t)aim->mark[axis] - (int64_t)eye->chunk[axis] * MORK_CHUNK_EDGE_VOXELS;
+        out->placement.corner[axis] = ((float)from_chunk * VOXEL_METRES - eye->offset[axis]) * NEARER;
         out->shade.side[axis] = (float)aim->side[axis];
     }
-    /* From within the box, which a player flying through the ground is, only the backs of its sides are seen,
-       which are not drawn. The same box told from its high corner with negated extents is turned inside
+    out->placement.corner[3] = VOXEL_METRES * NEARER;
+    /* From within the block, which a player flying through the ground is, only the backs of its sides are seen,
+       which are not drawn. The same cube told from its high corner with its edge the other way is turned inside
        out, so its sides face the eye; none of them is the one aimed at. */
-    if (eye_within(out->placement.corner, out->placement.extent)) {
+    if (eye_within(out->placement.corner, out->placement.corner[3])) {
         for (int axis = 0; axis < 3; axis++) {
-            out->placement.corner[axis] += out->placement.extent[axis];
-            out->placement.extent[axis] = -out->placement.extent[axis];
+            out->placement.corner[axis] += out->placement.corner[3];
             out->shade.side[axis] = 0.0f;
         }
+        out->placement.corner[3] = -out->placement.corner[3];
     }
     out->shade.side[3] = look->outline_px;
     memcpy(out->shade.outline, look->outline, sizeof look->outline);
