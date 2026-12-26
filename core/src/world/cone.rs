@@ -12,10 +12,12 @@
 #![allow(clippy::float_arithmetic, clippy::cast_precision_loss)]
 
 use super::block::{MorkBlockId, MorkBlockTable};
+use super::chunk;
 use super::coords::{ChunkPos, EDGE, SHIFT, VOXELS_PER_METRE, VoxelPos, local_index};
 use super::light::ColumnTops;
 use crate::actors::position::MorkPosition;
 use crate::content::ConeContent;
+use crate::movement::facets::{BURIED_NEIGHBOURS, CELL_VOXELS, CHUNK_CELLS, CellCorners, ChunkGround, Mark};
 use crate::movement::{heading_radians, pitch_radians};
 
 mod shade;
@@ -318,6 +320,67 @@ fn bit(words: &[u32], at: usize) -> bool {
     words[at / 32] >> (at % 32) & 1 != 0
 }
 
+/// One held chunk of a beam's opacity box: its packed voxel payload (`chunk::voxel`) and, on a
+/// faceted world, its `ChunkGround`.
+#[derive(Clone, Copy)]
+pub struct BeamChunk<'a> {
+    pub bytes: &'a [u8],
+    pub ground: Option<&'a ChunkGround>,
+}
+
+/// Whether the neighbour at `[lx, ly, lz] + [ox, oy, oz]` of chunk `[dx, dy, dz]` holds an opaque
+/// block; a neighbour whose chunk is not held in `chunks` counts as not opaque.
+#[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // chunk edge is 16, box is a few chunks
+fn neighbour_opaque(
+    bytes: &[u8],
+    [dx, dy, dz]: [usize; 3],
+    [lx, ly, lz]: [usize; 3],
+    [ox, oy, oz]: [isize; 3],
+    chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+    table: &MorkBlockTable,
+) -> bool {
+    let edge = EDGE as isize;
+    let (nx, ny, nz) = (lx as isize + ox, ly as isize + oy, lz as isize + oz);
+    if (0..edge).contains(&nx) && (0..edge).contains(&ny) && (0..edge).contains(&nz) {
+        return table.opaque(chunk::voxel(bytes, local_index(nx as usize, ny as usize, nz as usize)).block());
+    }
+    let side = BEAM_BOX_CHUNKS_A_SIDE as isize;
+    let (cx, cy, cz) = (dx as isize + ox, dy as isize + oy, dz as isize + oz);
+    if !(0..side).contains(&cx) || !(0..side).contains(&cy) || !(0..side).contains(&cz) {
+        return false;
+    }
+    let Some(neighbour) = chunks[beam_box_chunk(cx as usize, cy as usize, cz as usize)] else {
+        return false;
+    };
+    let wrap = |c: isize| c.rem_euclid(edge) as usize;
+    table.opaque(chunk::voxel(neighbour.bytes, local_index(wrap(nx), wrap(ny), wrap(nz))).block())
+}
+
+/// Whether the voxel directly above `[lx, ly, lz]` of chunk `[dx, dy, dz]` holds an opaque block
+/// marked `Mark::Whole`, or lies in a chunk above that is not held in `chunks` (which stays opaque).
+fn whole_wall_above(
+    entry: BeamChunk<'_>,
+    ground: &ChunkGround,
+    [dx, dy, dz]: [usize; 3],
+    [lx, ly, lz]: [usize; 3],
+    chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+    table: &MorkBlockTable,
+) -> bool {
+    if ly + 1 < EDGE {
+        return ground.mark([lx, ly + 1, lz]) == Some(Mark::Whole)
+            && table.opaque(chunk::voxel(entry.bytes, local_index(lx, ly + 1, lz)).block());
+    }
+    if dy + 1 >= BEAM_BOX_CHUNKS_A_SIDE {
+        return true;
+    }
+    let Some(above) = chunks[beam_box_chunk(dx, dy + 1, dz)] else {
+        return true;
+    };
+    let above_ground = above.ground.expect("faceted beam box carries ChunkGround");
+    above_ground.mark([lx, 0, lz]) == Some(Mark::Whole)
+        && table.opaque(chunk::voxel(above.bytes, local_index(lx, 0, lz)).block())
+}
+
 /// Builds a beam's box in `words`, `BEAM_BOX_WORDS` long, from the chunks and column tops it meets,
 /// as an actor box is laid (`light::ActorBox`).
 pub struct OpacityBoxWriter<'a> {
@@ -372,6 +435,145 @@ impl<'a> OpacityBoxWriter<'a> {
                     let at = voxel_bit(x as usize, y as usize, z as usize);
                     let word = &mut self.words[at / 32];
                     *word = *word & !(1 << (at % 32)) | u32::from(opaque) << (at % 32);
+                }
+            }
+        }
+    }
+
+    /// Builds a beam's whole opacity box from its held chunks and column tops, shared by the
+    /// worker's cone job and `Replica::check_light`'s `light_beams`. With `faceted` off, lays every
+    /// chunk through [`Self::lay`] unchanged to the bit.
+    pub fn build(
+        words: &'a mut [u32],
+        centre: VoxelPos,
+        tops: [&ColumnTops; BEAM_BOX_COLUMNS],
+        chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+        faceted: bool,
+        table: &MorkBlockTable,
+    ) {
+        let mut writer = Self::begin(words, centre, tops);
+        if faceted {
+            for (n, entry) in chunks.iter().enumerate() {
+                let Some(&entry) = entry.as_ref() else { continue };
+                writer.lay_faceted(n, entry, chunks, table);
+            }
+        } else {
+            for (n, entry) in chunks.iter().enumerate() {
+                let Some(entry) = entry else { continue };
+                writer.lay(n, |index| chunk::voxel(entry.bytes, index).block(), table);
+            }
+        }
+        writer.finish();
+    }
+
+    /// Lays in the box's voxels of its chunk `n` (`beam_box_chunk`) on faceted ground. Marked
+    /// voxels (`Mark::Whole`, `Mark::Nothing`) keep `table.opaque(block)` as-is. An unmarked
+    /// natural opaque voxel filled only in part (`!wholly_ground`) clears unless:
+    /// - one of its five non-top neighbours (`-y`, `-x`, `+x`, `-z`, `+z`) is not opaque (an unheld
+    ///   neighbour chunk counts as not opaque) and the face between the two lies wholly underground
+    ///   (all four corners have `depth >= 0`); or
+    /// - the voxel directly above holds an opaque block marked `Mark::Whole` (or lies in an unheld
+    ///   chunk above), sealing the foot of a wall built on a slope.
+    #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)] // a box is a few chunks
+    fn lay_faceted(
+        &mut self,
+        n: usize,
+        entry: BeamChunk<'_>,
+        chunks: &[Option<BeamChunk<'_>>; BEAM_BOX_CHUNKS],
+        table: &MorkBlockTable,
+    ) {
+        let ground = entry.ground.expect("faceted beam box carries ChunkGround");
+        let solid_cells = ground.solid_cells();
+        if solid_cells == u64::MAX {
+            self.lay(n, |index| chunk::voxel(entry.bytes, index).block(), table);
+            return;
+        }
+        let first = self.origin.chunk();
+        let [dx, dy, dz] = beam_box_chunk_offset(n);
+        let chunk = [first.x + dx as i32, first.y + dy as i32, first.z + dz as i32];
+        let origin = [self.origin.x, self.origin.y, self.origin.z];
+        let low = [0, 1, 2].map(|axis| (chunk[axis] << SHIFT) - origin[axis]);
+        let mut l_start = [0_usize; 3];
+        let mut l_end = [0_usize; 3];
+        for axis in 0..3 {
+            let start = low[axis].max(0);
+            let end = (low[axis] + EDGE as i32).min(BEAM_BOX_SIDE as i32);
+            if start >= end {
+                return;
+            }
+            l_start[axis] = (start - low[axis]) as usize;
+            l_end[axis] = (end - low[axis]) as usize;
+        }
+        let c_start = l_start.map(|at| at / CELL_VOXELS);
+        let c_end = l_end.map(|at| (at - 1) / CELL_VOXELS);
+        for cy in c_start[1]..=c_end[1] {
+            let y0 = (cy * CELL_VOXELS).max(l_start[1]);
+            let y1 = ((cy + 1) * CELL_VOXELS).min(l_end[1]);
+            for cz in c_start[2]..=c_end[2] {
+                let z0 = (cz * CELL_VOXELS).max(l_start[2]);
+                let z1 = ((cz + 1) * CELL_VOXELS).min(l_end[2]);
+                for cx in c_start[0]..=c_end[0] {
+                    let x0 = (cx * CELL_VOXELS).max(l_start[0]);
+                    let x1 = ((cx + 1) * CELL_VOXELS).min(l_end[0]);
+                    let cell = cx + CHUNK_CELLS * (cz + CHUNK_CELLS * cy);
+                    let cell_solid = (solid_cells >> cell) & 1 != 0;
+                    let mut marked_mask: Option<u64> = None;
+                    let mut cell_corners: Option<CellCorners> = None;
+                    for ly in y0..y1 {
+                        let by = (low[1] + ly as i32) as usize;
+                        let sub_y = ly % CELL_VOXELS;
+                        for lz in z0..z1 {
+                            let bz = (low[2] + lz as i32) as usize;
+                            let sub_z = lz % CELL_VOXELS;
+                            for lx in x0..x1 {
+                                let bx = (low[0] + lx as i32) as usize;
+                                let mut opaque =
+                                    table.opaque(chunk::voxel(entry.bytes, local_index(lx, ly, lz)).block());
+                                if opaque && !cell_solid {
+                                    let sub_x = lx % CELL_VOXELS;
+                                    let vbit = 1_u64 << (sub_x + CELL_VOXELS * (sub_z + CELL_VOXELS * sub_y));
+                                    let marked = *marked_mask
+                                        .get_or_insert_with(|| ground.whole_mask(cell) | ground.dug_mask(cell));
+                                    if marked & vbit == 0 {
+                                        let corners = *cell_corners.get_or_insert_with(|| ground.cell_corners(cell));
+                                        let sub = [sub_x, sub_y, sub_z];
+                                        if !corners.wholly_ground(sub) {
+                                            let mut seal = whole_wall_above(
+                                                entry,
+                                                ground,
+                                                [dx, dy, dz],
+                                                [lx, ly, lz],
+                                                chunks,
+                                                table,
+                                            );
+                                            if !seal {
+                                                let buried = corners.buried_faces(sub);
+                                                for (bit, offset) in BURIED_NEIGHBOURS.into_iter().enumerate() {
+                                                    if (buried >> bit) & 1 != 0
+                                                        && !neighbour_opaque(
+                                                            entry.bytes,
+                                                            [dx, dy, dz],
+                                                            [lx, ly, lz],
+                                                            offset,
+                                                            chunks,
+                                                            table,
+                                                        )
+                                                    {
+                                                        seal = true;
+                                                        break;
+                                                    }
+                                                }
+                                            }
+                                            opaque = seal;
+                                        }
+                                    }
+                                }
+                                let at = voxel_bit(bx, by, bz);
+                                let word = &mut self.words[at / 32];
+                                *word = *word & !(1 << (at % 32)) | u32::from(opaque) << (at % 32);
+                            }
+                        }
+                    }
                 }
             }
         }

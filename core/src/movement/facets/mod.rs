@@ -52,7 +52,7 @@ mod today;
 mod walk_tests;
 
 pub use cells::{Cells, Gathered, MOST_CELLS, REPLAY_SWEEPS, TooLarge};
-pub use chunk::{CELLS, ChunkGround, Mark, NODES, NODES_A_SIDE};
+pub use chunk::{BURIED_NEIGHBOURS, CELLS, CellCorners, ChunkGround, Mark, NODES, NODES_A_SIDE};
 pub use questions::{
     bears, fits, held_to_speeds, ladder_seen, overlaps_solid, reach_columns, rests, stand, stepping_mode, tried,
 };
