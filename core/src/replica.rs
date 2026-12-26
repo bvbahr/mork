@@ -1493,6 +1493,11 @@ impl Replica {
         Some(ChunkView { state: resident.state, data: self.api.chunk_bytes(resident.slot) })
     }
 
+    /// Whether the current world uses map-driven faceted ground.
+    pub fn is_faceted(&self) -> bool {
+        self.api.worldgen().is_faceted()
+    }
+
     /// The faceted ground for resident chunk `at`, or `None` when not held, ending, or on
     /// non-faceted worlds.
     pub fn chunk_ground(&self, at: ChunkPos) -> Option<&crate::movement::facets::ChunkGround> {

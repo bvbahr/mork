@@ -346,10 +346,25 @@ impl EditPlan {
 /// Whether the faceted open box of an actor of `habitus` at `feet` shares any volume with voxel
 /// `at`'s cube, in whole movement units (`2^-20` m; touching does not overlap).
 #[must_use]
-#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "offset in 0..8 m fits 2^23 units")]
 pub fn stands_in_faceted(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos) -> bool {
-    let feet_u = feet.offset.map(|c| (c * facets::METRE as f32).round() as i32);
-    let body = facets::BodyBox::new(habitus.radius, habitus.height).at(feet_u);
+    stands_within_faceted(habitus, feet, at, 0.0)
+}
+
+/// Whether the faceted open box of an actor of `habitus` at `feet`, grown by `margin` metres on
+/// every side, shares any volume with voxel `at`'s cube, in whole movement units (`2^-20` m).
+#[must_use]
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "bounded margin rounded up to units")]
+pub fn stands_within_faceted(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPos, margin: f32) -> bool {
+    if !margin.is_finite() || !feet.is_valid() {
+        return true;
+    }
+    let margin_m = f64::from(margin.max(0.0));
+    let margin_u = (margin_m * f64::from(facets::METRE)).ceil();
+    if margin_u >= (i64::MAX / 4) as f64 {
+        return true;
+    }
+    let margin_u = margin_u as i64;
+    let body = facets::BodyBox::new(habitus.radius, habitus.height).at(facets::feet_of(feet));
     let base = ChunkPos::new(feet.chunk[0], feet.chunk[1], feet.chunk[2]).voxel(0);
     let base_v = [base.x, base.y, base.z];
     let at_v = [at.x, at.y, at.z];
@@ -358,7 +373,7 @@ pub fn stands_in_faceted(habitus: &MorkHabitus, feet: &MorkPosition, at: VoxelPo
         let low = i64::from(at_v[axis]) - i64::from(base_v[axis]);
         let v_low = low * voxel;
         let v_high = v_low + voxel;
-        i64::from(body.low[axis]) < v_high && i64::from(body.high[axis]) > v_low
+        i64::from(body.low[axis]) - margin_u < v_high && i64::from(body.high[axis]) + margin_u > v_low
     })
 }
 

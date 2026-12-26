@@ -127,7 +127,25 @@ fn every_kind_of_the_base_set_may_walk_on_facets() {
         println!("{name}: cells {:?}, {:?}, ray {:?}", reach.cells, reach.most, reach.ray);
         assert!(reach.most_cells() <= MOST_CELLS);
         assert_eq!(reach.ray.is_some(), name == "player", "only the player climbs ladders");
+        assert_eq!(reach.rungs.is_some(), name == "player", "only the player has ladder rung reach");
     }
+}
+
+#[test]
+fn rungs_reach_is_populated_for_climbers_and_none_for_non_climbers() {
+    let body = BodyBox::new(player().radius, player().height).at([METRE, METRE, METRE]);
+    let climber = Reach::of(&player(), 30, LIMIT);
+    let rungs = climber.rungs.expect("player climbs ladders");
+    assert!(rungs.side[0] > 0 && rungs.side[1] > 0 && rungs.below > 0 && rungs.above > 0);
+    let bounds = climber.rung_bounds(&body).expect("climber has rung_bounds");
+    assert_eq!(bounds.low, [body.low[0] - rungs.side[0], body.low[1] - rungs.below, body.low[2] - rungs.side[1]]);
+    assert_eq!(bounds.high, [body.high[0] + rungs.side[0], body.high[1] + rungs.above, body.high[2] + rungs.side[1]]);
+    assert!(climber.ray_bounds(&body).is_some());
+
+    let zombie = Reach::of(&kind("zombie_1"), 30, LIMIT);
+    assert!(zombie.rungs.is_none());
+    assert!(zombie.rung_bounds(&body).is_none());
+    assert!(zombie.ray_bounds(&body).is_none());
 }
 
 #[test]
