@@ -200,8 +200,8 @@ Goal: a building's plan says where the bed, the counter and the board are, and w
 
 Done when:
 - Every spot of every plan can be reached on foot from outside, both ways, by the check that already walks the plans.
-- A spot's name is the same after a restart, on every platform, and whichever square is asked for first. A generator that
-  lists a square's buildings in another order fails the test that pins its version.
+- A spot's name is the same after a restart, on every platform, and whichever square is asked for first. A generator
+  that lists a square's buildings in another order fails the test that pins its version.
 - A plan with two spots on one cell, a spot nobody can stand at or a room with a gap is refused at load by name.
 - A save made before a hand-placed spot was moved, renamed or taken away is refused, and one made before its hours were
   changed isn't.
