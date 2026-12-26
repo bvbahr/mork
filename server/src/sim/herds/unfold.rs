@@ -104,46 +104,28 @@ fn player_within_horizontal(player: &MorkPosition, target: &MorkPosition, reach:
 }
 
 /// Snapshot of live player positions on this tick, held on the stack for up to `MAX_PLAYERS`
-/// players with an overflow fallback scanning `ActorTable`.
+/// players (the validated content ceiling).
 struct PlayerPositions {
     positions: [MorkPosition; MAX_PLAYERS as usize],
     len: usize,
-    overflow: bool,
-    kind: u8,
 }
 
 impl PlayerPositions {
     fn gather(actors: &ActorTable, kind: u8) -> Self {
-        let mut out =
-            Self { positions: [MorkPosition::default(); MAX_PLAYERS as usize], len: 0, overflow: false, kind };
+        let mut out = Self { positions: [MorkPosition::default(); MAX_PLAYERS as usize], len: 0 };
         for (_, actor) in actors.iter() {
             if actor.kind != kind {
                 continue;
             }
-            if out.len < out.positions.len() {
-                out.positions[out.len] = actor.state.position;
-                out.len += 1;
-            } else {
-                out.overflow = true;
-            }
+            assert!(out.len < out.positions.len(), "live players exceed MAX_PLAYERS");
+            out.positions[out.len] = actor.state.position;
+            out.len += 1;
         }
         out
     }
 
-    fn any_within(&self, actors: &ActorTable, target: &MorkPosition, reach: f32) -> bool {
-        if self.len == 0 {
-            return false;
-        }
-        if self.positions[..self.len].iter().any(|player| player_within_horizontal(player, target, reach)) {
-            return true;
-        }
-        if !self.overflow {
-            return false;
-        }
-        actors
-            .iter()
-            .filter(|(_, actor)| actor.kind == self.kind)
-            .any(|(_, actor)| player_within_horizontal(&actor.state.position, target, reach))
+    fn any_within(&self, target: &MorkPosition, reach: f32) -> bool {
+        self.positions[..self.len].iter().any(|player| player_within_horizontal(player, target, reach))
     }
 }
 
@@ -256,7 +238,6 @@ impl Sim {
         let mut active_bits = [0_u64; ACTIVE_WORDS];
         let mut active_count = 0usize;
         let herds = self.herds.as_mut().expect("herds present");
-        let actors = &self.actors;
         for (idx, herd) in herds.rows.iter_mut().enumerate() {
             if herd.folded == 0 {
                 herd.wait_ticks = 0;
@@ -265,7 +246,7 @@ impl Sim {
                 continue;
             }
             let place = herd.place.to_position();
-            if players.any_within(actors, &place, params.unfold_reach) {
+            if players.any_within(&place, params.unfold_reach) {
                 herd.quiet_ticks = 0;
                 active_bits[idx / 64] |= 1_u64 << (idx % 64);
                 active_count += 1;
@@ -404,7 +385,7 @@ impl Sim {
         };
 
         // 1. Strictly farther sideways than `world.interest.horizontal_m` from every player.
-        if players.any_within(&self.actors, &spot_xz, params.interest_h) {
+        if players.any_within(&spot_xz, params.interest_h) {
             return self.refuse_spot(idx, spot_search.spot, 0, |r| r.player += 1);
         }
 
@@ -461,7 +442,8 @@ impl Sim {
             let herds = self.herds.as_mut().expect("herds present");
             herds.rows[idx].folded -= 1;
             herds.rows[idx].search.spot = spot_search.spot + 1;
-            if *bodies_ready && herds.bodies.len() < herds.bodies.capacity() {
+            if *bodies_ready {
+                assert!(herds.bodies.len() < herds.bodies.capacity(), "live actors exceed body buffer capacity");
                 herds.bodies.push(BodyFootprint {
                     chunk_x: position.chunk[0],
                     chunk_z: position.chunk[2],

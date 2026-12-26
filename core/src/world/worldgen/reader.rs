@@ -3,7 +3,8 @@
 
 use super::{
     Building, CAVERN_SHIFT, MorkWorldgen, OVERHANG_SHIFT, PLOT_SHIFT, SALT_CAVERN, SALT_OVERHANG, SALT_TUNNEL_A,
-    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, plot_building, surface_of, terrain,
+    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, open_land_solid, plot_building, surface_of,
+    terrain,
 };
 use crate::world::block::MorkBlockId;
 use crate::world::coords::VoxelPos;
@@ -73,21 +74,11 @@ impl PointReader {
         }
         let surface = self.surface_at(x, z);
         let band = self.worldgen.shape.overhang;
-        if band == 0 {
-            return surface;
-        }
+        debug_assert!(band > 0, "validated shape.overhang is at least 1");
         let low = surface - band;
         let high = surface + band;
         let solid = |reader: &mut Self, y: i32| {
-            if y > high {
-                false
-            } else if y < low {
-                true
-            } else {
-                #[allow(clippy::cast_possible_wrap, reason = "noise output is in 0..=255")]
-                let overhang = reader.overhang_at(VoxelPos::new(x, y, z)) as i32;
-                4 * (surface - y) + overhang - 128 > 0
-            }
+            open_land_solid(y, surface, band, || reader.overhang_at(VoxelPos::new(x, y, z)))
         };
         #[allow(clippy::cast_possible_wrap, reason = "noise output is in 0..=255")]
         let o0 = self.overhang_at(VoxelPos::new(x, surface, z)) as i32;
