@@ -20,7 +20,7 @@ use crate::content::{MAX_PREDICTED_BUILDS, MorkHabitus};
 use crate::movement::facets::{self, ChunkGround};
 use crate::movement::{ActorState, Ladders, Solids};
 use crate::protocol::told_position;
-use crate::replica::Collision;
+use crate::replica::{ChunkHeld, Collision};
 use crate::world::block::{Facing, MorkBlockId};
 use crate::world::coords::local_xyz;
 use crate::world::ground;
@@ -180,8 +180,8 @@ impl<T: Terrain> facets::Ground for FacetedOverlaid<'_, T> {
     }
 }
 
-/// Rebuilds `patched` from the active writing or landed entries in `overlaid.builds`, copying each
-/// touched resident [`ChunkGround`] and applying the marks of the voxels seen through `overlaid`.
+/// Rebuilds `patched` from authoritative queued edits not yet baked into resident
+/// [`ChunkGround`] marks, then overlays every active predicted edit in `overlaid.builds`.
 /// Returns `false` if `patched` ran out of reserved capacity.
 pub(super) fn sync_patched<T: Terrain>(
     overlaid: &Overlaid<'_, T>,
@@ -189,15 +189,8 @@ pub(super) fn sync_patched<T: Terrain>(
     strict_ground: bool,
 ) -> bool {
     patched.clear();
-    if overlaid.builds.is_empty() {
-        return true;
-    }
     let table = overlaid.terrain.table();
-    for entry in overlaid.builds.iter() {
-        if !entry.writes() && !matches!(entry.state, State::Landed { .. }) {
-            continue;
-        }
-        let at = entry.build.at();
+    let mut apply = |at: VoxelPos| -> bool {
         let voxel = if strict_ground {
             match overlaid.collision(at) {
                 Collision::Voxel(v) => Some(v),
@@ -206,12 +199,38 @@ pub(super) fn sync_patched<T: Terrain>(
         } else {
             overlaid.voxel(at)
         };
-        let Some(voxel) = voxel else { continue };
+        let Some(voxel) = voxel else { return true };
         let chunk = at.chunk();
-        let Some(base) = overlaid.terrain.chunk_ground(chunk) else { continue };
+        let Some(base) = overlaid.terrain.chunk_ground(chunk) else { return true };
         let Some(ground) = patched.entry_or_clone(chunk, base) else { return false };
         let (lx, ly, lz) = local_xyz(at.index());
         ground.set_mark([lx, ly, lz], ground::voxel_mark(voxel, table));
+        true
+    };
+    let mut ok = true;
+    overlaid.terrain.for_each_queued_edit(!strict_ground, &mut |at| {
+        if ok && !apply(at) {
+            ok = false;
+        }
+    });
+    if !ok {
+        return false;
+    }
+    for entry in overlaid.builds.iter() {
+        if !entry.writes() {
+            continue;
+        }
+        for (i, edit) in entry.plan().iter().enumerate() {
+            if !entry.edit_writes(i) {
+                continue;
+            }
+            if overlaid.builds.written(edit.at, || overlaid.terrain.heard_version(edit.at.chunk())).is_none() {
+                continue;
+            }
+            if !apply(edit.at) {
+                return false;
+            }
+        }
     }
     true
 }
@@ -261,16 +280,40 @@ pub(super) fn judge_faceted<T: Terrain + Crowd>(
     } else if let Some(crowd) = crowded_faceted(terrain, rules, build, &result, stale_ticks) {
         Some(crowd)
     } else if let Ok(plan) = &result {
-        let mut chunks = [ChunkPos::new(0, 0, 0); MAX_EDIT_CHUNKS];
+        // Count every distinct chunk needing a shown slot across earlier writing builds (including
+        // earlier builds judged in this replay before `sync_overlays` runs) together with `plan`.
+        let mut chunks = [ChunkPos::new(0, 0, 0); MAX_PATCHED_GROUND_CHUNKS];
         let mut count = 0usize;
-        for edit in plan.iter() {
-            let chunk = edit.at.chunk();
-            if !chunks[..count].contains(&chunk) && count < MAX_EDIT_CHUNKS {
-                chunks[count] = chunk;
-                count += 1;
+        let mut overflow = false;
+        let mut push = |chunk: ChunkPos| {
+            if !chunks[..count].contains(&chunk) {
+                if count < chunks.len() {
+                    chunks[count] = chunk;
+                    count += 1;
+                } else {
+                    overflow = true;
+                }
+            }
+        };
+        for entry in view.overlaid.builds.iter() {
+            if !entry.writes() {
+                continue;
+            }
+            if let State::Landed { version } = entry.state
+                && matches!(terrain.chunk_held(entry.chunk()), ChunkHeld::Resident(rv) if rv >= version)
+            {
+                continue;
+            }
+            for (i, edit) in entry.plan().iter().enumerate() {
+                if entry.edit_writes(i) {
+                    push(edit.at.chunk());
+                }
             }
         }
-        (!terrain.has_shown_slots(&chunks[..count])).then_some(Cause::NoSlot)
+        for edit in plan.iter() {
+            push(edit.at.chunk());
+        }
+        (overflow || !terrain.has_shown_slots(&chunks[..count])).then_some(Cause::NoSlot)
     } else {
         None
     };
