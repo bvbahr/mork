@@ -293,6 +293,7 @@ pub struct BuildingPlan {
     pub depth: u16,
     pub storey_height: u8,
     pub allow_mirror: bool,
+    pub front: Dir,
     pub slab: SlabDef,
     pub foundation: FoundationDef,
     pub stretches: BTreeMap<String, StretchBand>,
@@ -436,6 +437,7 @@ fn feed_plan(into: &mut IdentityHasher, plan: &BuildingPlan) {
         depth,
         storey_height,
         allow_mirror,
+        front,
         slab: SlabDef { depth: slab_depth, role: slab_role },
         foundation: FoundationDef { max_depth: foundation_max_depth, role: foundation_role },
         stretches,
@@ -448,6 +450,7 @@ fn feed_plan(into: &mut IdentityHasher, plan: &BuildingPlan) {
     into.u32(u32::from(*depth));
     into.u32(u32::from(*storey_height));
     into.u32(u32::from(*allow_mirror));
+    into.u32(front.tag());
     into.u32(u32::from(*slab_depth));
     into.text(slab_role);
     into.u32(u32::from(*foundation_max_depth));

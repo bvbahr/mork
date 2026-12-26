@@ -139,7 +139,7 @@ fn a_lone_building_keeps_off_what_others_have_and_stands_on_its_ground() {
             let [px, pz] = low.map(|at| at / 128);
             let world_plot = [(corner[0] + low[0]).div_euclid(128), (corner[1] + low[1]).div_euclid(128)];
             let vseed = lone_variant_seed(seed, world_plot, u64::from(building.spot()));
-            let fp = map.buildings.pick_variant_footprint(plan_idx, vseed, None);
+            let fp = map.buildings.pick_variant_footprint(plan_idx, vseed);
             assert_eq!(fp.turn, building.turn());
             assert_eq!(fp.mirror_x, building.mirror_x());
             assert_eq!(fp.front_outward, building.door);

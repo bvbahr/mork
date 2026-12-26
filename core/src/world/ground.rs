@@ -1120,20 +1120,6 @@ fn road_direction(rdx: i64, rdz: i64) -> Option<Dir> {
     }
 }
 
-fn front_before_local(spec: &VariantSpec) -> [i32; 2] {
-    let Some(e) = spec.entrances.first() else {
-        return [i32::from(spec.out_w) / 2, -2];
-    };
-    let mid_x = (e.opening_min[0] + e.opening_max[0]) / 2;
-    let mid_z = (e.opening_min[1] + e.opening_max[1]) / 2;
-    match e.outward {
-        Dir::Nz => [mid_x, e.opening_min[1] - 2],
-        Dir::Pz => [mid_x, e.opening_max[1] + 1],
-        Dir::Nx => [e.opening_min[0] - 2, mid_z],
-        Dir::Px => [e.opening_max[0] + 1, mid_z],
-    }
-}
-
 /// Counts of candidate plots, spots, given-up plots, and step buckets produced while placing
 /// buildings in one map square.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -1142,6 +1128,7 @@ pub(crate) struct PlacementStats {
     pub plots_tried: usize,
     pub spots_tried: usize,
     pub given_up: usize,
+    pub road_given_up: usize,
     pub flat: usize,
     pub one_step: usize,
     pub two_steps: usize,
@@ -1753,15 +1740,15 @@ impl<'a> PlacementCtx<'a> {
         Some(BuiltBuilding { placed, accesses, bounds_min, bounds_max })
     }
 
-    fn place_settlement(
-        &mut self,
-        buildings: &mut Vec<BuiltBuilding>,
-        centre: [i32; 2],
-        radius: i32,
-        cfg: &PlaceBuildings,
-    ) {
-        const NUDGES: [[i32; 2]; PLACE_NUDGES] = [[0, 0], [8, 0], [-8, 0], [0, 8]];
-        let step = cfg.plot_step as i32;
+    fn road_facing_at(&self, x: i32, z: i32, road_search: i64, plot_step: i64) -> Option<Dir> {
+        self.list.nearest_road_point(i64::from(x), i64::from(z), road_search).and_then(|(r, [rdx, rdz])| {
+            (r.away <= (self.map.roads[r.kind].half_width + plot_step * 2) * Q)
+                .then(|| road_direction(rdx, rdz))
+                .flatten()
+        })
+    }
+
+    fn collect_settlement_plots(radius: i32, step: i32) -> ([[i32; 2]; MAX_PLACE_PLOTS], usize) {
         let reach_plots = radius / step + 1;
         let max_dist_sq = i64::from(radius + step) * i64::from(radius + step);
         let expected_plots = place_plot_count(i64::from(radius), i64::from(step));
@@ -1782,6 +1769,19 @@ impl<'a> PlacementCtx<'a> {
         }
         assert_eq!(plot_len, expected_plots, "settlement plot scan must match place_plot_count");
         plots[..plot_len].sort_unstable_by_key(|&[x, z]| (x * x + z * z, x, z));
+        (plots, plot_len)
+    }
+
+    fn place_settlement(
+        &mut self,
+        buildings: &mut Vec<BuiltBuilding>,
+        centre: [i32; 2],
+        radius: i32,
+        cfg: &PlaceBuildings,
+    ) {
+        const NUDGES: [[i32; 2]; PLACE_NUDGES] = [[0, 0], [8, 0], [-8, 0], [0, 8]];
+        let step = cfg.plot_step as i32;
+        let (plots, plot_len) = Self::collect_settlement_plots(radius, step);
 
         let has_main = self.list.has_main_road();
         let road_search = WIDEST + cfg.main_road_reach.max(cfg.plot_step * 2);
@@ -1799,11 +1799,6 @@ impl<'a> PlacementCtx<'a> {
                 && near.is_some_and(|(r, _)| {
                     (r.main || !has_main) && r.away <= (self.map.roads[r.kind].half_width + cfg.main_road_reach) * Q
                 });
-            let front_dir = near.and_then(|(r, [rdx, rdz])| {
-                (r.away <= (self.map.roads[r.kind].half_width + cfg.plot_step * 2) * Q)
-                    .then(|| road_direction(rdx, rdz))
-                    .flatten()
-            });
 
             let plot_h = mix(self.seed, SALT_PLACE, self.of[0] as i32, plot_ord as i32, self.of[1] as i32);
             let table = if use_along_road { &cfg.along_road } else { &cfg.plans };
@@ -1816,19 +1811,23 @@ impl<'a> PlacementCtx<'a> {
                 continue;
             }
             let var_seed = mix(self.seed, SALT_VARIANT, self.of[0] as i32, plot_ord as i32, self.of[1] as i32);
-            let spec = self.map.buildings.pick_variant_facing(plan_idx, var_seed, front_dir);
-            let (out_w, out_d) = (i32::from(spec.out_w), i32::from(spec.out_d));
-            let base_x = (ax - out_w / 2) & !1;
-            let base_z = (az - out_d / 2) & !1;
-            let front_before = front_before_local(&spec);
 
             let mut placed_any = false;
+            let mut road_turned = false;
             for (nudge, [nx, nz]) in NUDGES.into_iter().enumerate() {
                 self.stats.spots_tried += 1;
                 let jx = (((plot_h >> (20 + 6 * nudge)) as i32 & 3) * 2) - 2;
                 let jz = (((plot_h >> (22 + 6 * nudge)) as i32 & 3) * 2) - 2;
-                let ox = base_x + jx + nx;
-                let oz = base_z + jz + nz;
+                let [cand_x, cand_z] = [ax + jx + nx, az + jz + nz];
+                let front_dir = self.road_facing_at(cand_x, cand_z, road_search, cfg.plot_step);
+                if front_dir.is_some() {
+                    road_turned = true;
+                }
+                let spec = self.map.buildings.pick_variant_facing(plan_idx, var_seed, front_dir);
+                let (out_w, out_d) = (i32::from(spec.out_w), i32::from(spec.out_d));
+                let ox = (cand_x - out_w / 2) & !1;
+                let oz = (cand_z - out_d / 2) & !1;
+                let front_before = [i32::from(spec.front_before[0]), i32::from(spec.front_before[1])];
                 let inside_place = [[ox, oz], [ox + out_w, oz], [ox, oz + out_d], [ox + out_w, oz + out_d]]
                     .into_iter()
                     .all(|[x, z]| {
@@ -1854,6 +1853,9 @@ impl<'a> PlacementCtx<'a> {
             }
             if !placed_any {
                 self.stats.given_up += 1;
+                if road_turned {
+                    self.stats.road_given_up += 1;
+                }
             }
         }
     }
@@ -4000,17 +4002,22 @@ mod tests {
             for want in [Dir::Pz, Dir::Px, Dir::Nz, Dir::Nx] {
                 let spec = map.buildings.pick_variant_facing(two_door_plan, seed, Some(want));
                 assert_eq!(
+                    spec.front_outward, want,
+                    "seed={seed} mirror={} want={want:?}: front_outward must face requested road dir",
+                    spec.mirror_x
+                );
+                assert_eq!(
                     spec.entrances[0].outward, want,
                     "seed={seed} mirror={} want={want:?}: entrances[0] must face requested road dir",
                     spec.mirror_x
                 );
-                let fb = front_before_local(&spec);
+                let fb = [i32::from(spec.front_before[0]), i32::from(spec.front_before[1])];
                 let e = &spec.entrances[0];
                 let mid_x = (e.opening_min[0] + e.opening_max[0]) / 2;
                 let mid_z = (e.opening_min[1] + e.opening_max[1]) / 2;
                 let (dx, dz) = want.delta();
                 let proj = dx * (fb[0] - mid_x) + dz * (fb[1] - mid_z);
-                assert!(proj > 0, "front_before_local {fb:?} must sit outside entrances[0] along {want:?}");
+                assert!(proj > 0, "front_before {fb:?} must sit outside entrances[0] along {want:?}");
             }
             if saw_mirrored && saw_unmirrored {
                 break;
@@ -4178,5 +4185,165 @@ mod tests {
             }
         }
         assert!(swept > 0, "expected pitched layouts swept");
+    }
+
+    fn count_wall_blocks(
+        lib: &CompiledLibrary,
+        placed: &PlacedBuilding,
+        side: Dir,
+        dy: i32,
+        target: MorkBlockId,
+    ) -> usize {
+        let [ox, oy, oz] = placed.origin;
+        let w = i32::from(placed.out_w);
+        let d = i32::from(placed.out_d);
+        let wy = oy + dy;
+        let mut hits = 0_usize;
+        match side {
+            Dir::Nz | Dir::Pz => {
+                let wz = if side == Dir::Nz { oz } else { oz + d - 1 };
+                for wx in ox..(ox + w) {
+                    if lib.sample_voxel(placed, wx, wy, wz, oy - 1) == Some(target) {
+                        hits += 1;
+                    }
+                }
+            }
+            Dir::Nx | Dir::Px => {
+                let wx = if side == Dir::Nx { ox } else { ox + w - 1 };
+                for wz in oz..(oz + d) {
+                    if lib.sample_voxel(placed, wx, wy, wz, oy - 1) == Some(target) {
+                        hits += 1;
+                    }
+                }
+            }
+        }
+        hits
+    }
+
+    fn check_settlement_road_facing(
+        shared: &crate::content::SharedContent,
+        map: &Map,
+        built: &BuiltSquare,
+        sq: Square,
+        target: (&str, usize),
+        glass_id: MorkBlockId,
+    ) {
+        let (label, kind) = target;
+        let place = built.list.own_place().expect("settlement square has own_place");
+        let cfg = map
+            .places
+            .as_ref()
+            .and_then(|p| p.kinds.get(kind))
+            .and_then(|k| k.buildings.as_ref())
+            .expect("settlement kind has buildings config");
+        let mut settle_ctx = PlacementCtx::new(map, TEST_SEED, &built.list, sq);
+        let mut settle_only = Vec::new();
+        settle_ctx.place_settlement(
+            &mut settle_only,
+            [place.at[0] as i32, place.at[1] as i32],
+            place.level_radius as i32,
+            cfg,
+        );
+        assert_eq!(&built.buildings[..settle_only.len()], settle_only.as_slice());
+
+        let road_search = WIDEST + cfg.main_road_reach.max(cfg.plot_step * 2);
+        let mut near_road = 0_usize;
+        let mut facing_road = 0_usize;
+        let mut shops_checked = 0_usize;
+
+        for b in &settle_only {
+            let cx = b.placed.origin[0] + i32::from(b.placed.out_w) / 2;
+            let cz = b.placed.origin[2] + i32::from(b.placed.out_d) / 2;
+            let Some(want) = settle_ctx.road_facing_at(cx, cz, road_search, cfg.plot_step) else {
+                continue;
+            };
+            near_road += 1;
+            let plan_name = map.buildings.plan_name(usize::from(b.placed.plan_idx)).expect("placed plan name");
+            let raw_plan = &shared.buildings().plans[plan_name];
+            let actual = map.buildings.front_outward(&b.placed);
+            assert_eq!(actual, raw_plan.front.transform(b.placed.mirror_x, b.placed.turn));
+            assert_eq!(
+                b.accesses[0].outward, actual,
+                "{label} {sq:?} {plan_name} {:?}: front steps must lie on front {actual:?}",
+                b.placed.origin
+            );
+            assert_eq!(
+                actual, want,
+                "{label} {sq:?} {plan_name} {:?}: front {actual:?} does not face road {want:?}",
+                b.placed.origin
+            );
+            facing_road += 1;
+
+            if plan_name == "mork.deadvox:shop" {
+                let front_glass = count_wall_blocks(&map.buildings, &b.placed, actual, 2, glass_id);
+                let back_glass = count_wall_blocks(&map.buildings, &b.placed, actual.opposite(), 2, glass_id);
+                assert!(
+                    front_glass > back_glass,
+                    "{label} {sq:?} shop {:?}: front wall ({front_glass} glass) must be glazed shopfront, not back wall ({back_glass} glass)",
+                    b.placed.origin
+                );
+                shops_checked += 1;
+            }
+        }
+
+        println!(
+            "road-facing {label} {sq:?}: placed={} near_road={near_road} facing_road={facing_road} shops_checked={shops_checked} road_turned_did_not_fit={} given_up={}",
+            settle_only.len(),
+            settle_ctx.stats.road_given_up,
+            settle_ctx.stats.given_up
+        );
+        assert!(near_road > 0, "{label} {sq:?}: expected buildings within road reach");
+        assert!(shops_checked > 0, "{label} {sq:?}: expected road-facing shops");
+    }
+
+    /// Real-content check on the first village and first town near spawn: every settlement
+    /// building within road reach turns its declared front (and front door steps; glazed
+    /// shopfront for shops) toward that road, printing how many turned plots did not fit.
+    #[test]
+    fn settlement_buildings_within_road_reach_face_the_road() {
+        let shared = base_shared();
+        let map = shared.map().expect("base content has a map");
+        let glass_id = shared.blocks().id("mork.structures:glass").expect("base content has glass");
+        let place_names = shared
+            .worldgen
+            .map
+            .as_ref()
+            .and_then(|m| m.places.as_ref())
+            .expect("base content has places");
+        let village_kind = place_names.keys().position(|k| k.ends_with(":village")).expect("village place kind");
+        let town_kind = place_names.keys().position(|k| k.ends_with(":town")).expect("town place kind");
+
+        let spawn = [-692_i64, 316_i64];
+        let mut builder = Box::new(Builder::new());
+        let mut list = Box::new(List::new());
+        let mut nearest = [None::<(i64, Square)>; 2];
+        for sz in -4..=4 {
+            for sx in -4..=4 {
+                let sq = [sx, sz];
+                builder.build(&map, TEST_SEED, sq, &mut list);
+                if let Some(place) = list.own_place().filter(|p| !p.crossroads) {
+                    for (slot, target_kind) in [village_kind, town_kind].into_iter().enumerate() {
+                        if place.kind == Some(target_kind) {
+                            let d2 = (place.at[0] - spawn[0]).pow(2) + (place.at[1] - spawn[1]).pow(2);
+                            if nearest[slot].is_none_or(|(best, _)| d2 < best) {
+                                nearest[slot] = Some((d2, sq));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let squares = MapSquares::new(map, TEST_SEED);
+        let map = squares.map();
+        for (slot, (label, kind)) in [("village", village_kind), ("town", town_kind)].into_iter().enumerate() {
+            let (_, sq) = nearest[slot].expect("expected nearest settlement within [-4..=4]^2");
+            squares.warm(sq);
+            squares
+                .with_square(sq, |built| {
+                    check_settlement_road_facing(&shared, map, built, sq, (label, kind), glass_id);
+                })
+                .expect("settlement square warm");
+        }
     }
 }

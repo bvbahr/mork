@@ -133,6 +133,7 @@ fn sample_buildings() -> BuildingsContent {
             depth: 8,
             storey_height: 6,
             allow_mirror: true,
+            front: Dir::Pz,
             slab: SlabDef { depth: 1, role: "slab".into() },
             foundation: FoundationDef { max_depth: 6, role: "foundation".into() },
             stretches,
@@ -455,6 +456,7 @@ fn hand_drawn_plan() -> BuildingsContent {
             depth: 6,
             storey_height: 6,
             allow_mirror: true,
+            front: Dir::Nx,
             slab: SlabDef { depth: 1, role: "slab".into() },
             foundation: FoundationDef { max_depth: 4, role: "foundation".into() },
             stretches,
@@ -755,4 +757,133 @@ fn compiled_sampler_matches_hand_drawn_four_turns_stretched_pitched() {
     assert_hand_drawn_turn0(&lib, &shared.blocks, origin);
     assert_hand_drawn_turn1(&lib, &shared.blocks, origin);
     assert_hand_drawn_turns23_and_mirror(&lib, &shared.blocks, origin);
+}
+
+fn multi_front_plan() -> BuildingsContent {
+    let mut letters = BTreeMap::new();
+    letters.insert("#".into(), LetterDef::Column { bands: vec![Band { from: 0, to: 6, role: "outer".into() }] });
+    letters.insert(".".into(), LetterDef::Column { bands: vec![] });
+    letters.insert(
+        "D".into(),
+        LetterDef::Door {
+            height: 4,
+            open_toward: Dir::Nz,
+            hinge_toward: Dir::Px,
+            role: "door".into(),
+            above: vec![Band { from: 4, to: 6, role: "outer".into() }],
+        },
+    );
+    letters.insert(
+        "B".into(),
+        LetterDef::Door {
+            height: 4,
+            open_toward: Dir::Pz,
+            hinge_toward: Dir::Px,
+            role: "door".into(),
+            above: vec![Band { from: 4, to: 6, role: "outer".into() }],
+        },
+    );
+
+    let mut storeys = BTreeMap::new();
+    // Width 16: back door on Nz (row 0), two front doors on Pz (row 7) at x=2..4 (off-centre)
+    // and x=8..10 (closest to middle 8).
+    storeys.insert(
+        "ground".into(),
+        StoreyDef {
+            rows: vec![
+                "##BB############".into(),
+                "#..............#".into(),
+                "#..............#".into(),
+                "#..............#".into(),
+                "#..............#".into(),
+                "#..............#".into(),
+                "#..............#".into(),
+                "##DD####DD######".into(),
+            ],
+        },
+    );
+    let mut layouts = BTreeMap::new();
+    layouts.insert(
+        "flat".into(),
+        LayoutDef {
+            weight: 1,
+            storeys: vec!["ground".into()],
+            roof: RoofDef::Flat { parapet_height: 2, parapet_role: "outer".into(), bulkhead: None },
+        },
+    );
+    let mut looks = BTreeMap::new();
+    looks.insert("base".into(), LookDef { weight: 1, blocks: sample_blocks() });
+    let mut plans = BTreeMap::new();
+    plans.insert(
+        "mork.test:multi_front".into(),
+        BuildingPlan {
+            width: 16,
+            depth: 8,
+            storey_height: 6,
+            allow_mirror: true,
+            front: Dir::Pz,
+            slab: SlabDef { depth: 1, role: "slab".into() },
+            foundation: FoundationDef { max_depth: 4, role: "foundation".into() },
+            stretches: BTreeMap::new(),
+            letters,
+            storeys,
+            layouts,
+            looks,
+        },
+    );
+    BuildingsContent {
+        capacities: BuildingCapacities {
+            plans: 4,
+            storeys: 4,
+            layouts: 4,
+            looks: 4,
+            letters_per_plan: 16,
+            max_footprint: 32,
+            max_storeys: 4,
+            max_doors: 8,
+            max_variants_per_plan: 32,
+            max_placed_buildings: 64,
+        },
+        plans,
+    }
+}
+
+#[test]
+fn front_side_with_multiple_entrances_picks_closest_to_middle() {
+    let shared = test_shared();
+    let content = multi_front_plan();
+    let lib = CompiledLibrary::compile(&content, &shared.blocks);
+
+    let (mut saw_plain, mut saw_mirrored) = (false, false);
+    for seed in 0..64_u64 {
+        let fp = lib.pick_variant_footprint(0, seed);
+        let free_spec = lib.pick_variant(0, seed, None);
+        assert_eq!(fp.front_outward, free_spec.front_outward.to_index() as u8);
+        assert_eq!(fp.front_before, free_spec.front_before);
+        if free_spec.mirror_x {
+            saw_mirrored = true;
+        } else {
+            saw_plain = true;
+        }
+
+        for want in [Dir::Pz, Dir::Px, Dir::Nz, Dir::Nx] {
+            let spec = lib.pick_variant_facing(0, seed, Some(want));
+            assert_eq!(spec.front_outward, want);
+            assert_eq!(spec.entrances.len(), 3);
+            let front = &spec.entrances[0];
+            assert_eq!(front.outward, want, "entrances[0] must lie on the requested front side");
+
+            // Middle-most entrance on the front side: x=8..10 (plain) or x=6..8 (mirrored),
+            // never the off-centre x=2..4 / x=12..14 door (distance 5 from centre vs 1).
+            let mid_dist2 = match want {
+                Dir::Nz | Dir::Pz => ((front.opening_min[0] + front.opening_max[0]) - i32::from(spec.out_w)).abs(),
+                Dir::Nx | Dir::Px => ((front.opening_min[1] + front.opening_max[1]) - i32::from(spec.out_d)).abs(),
+            };
+            assert_eq!(mid_dist2, 2, "seed={seed} want={want:?} mirror={}: picked off-centre {front:?}", spec.mirror_x);
+        }
+        if saw_plain && saw_mirrored {
+            break;
+        }
+    }
+    assert!(saw_plain && saw_mirrored, "expected both unmirrored and mirrored seeds");
 }

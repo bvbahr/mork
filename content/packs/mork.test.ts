@@ -235,6 +235,7 @@ export default {
         depth: 8,
         storey_height: 6,
         allow_mirror: true,
+        front: 'pz',
         slab: { depth: 1, role: 'slab' },
         foundation: { max_depth: 8, role: 'foundation' },
         stretches: {},

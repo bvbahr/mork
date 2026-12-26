@@ -9,7 +9,7 @@ use super::{
     MAX_BUILDING_ERRORS, MAX_BUILDING_FOOTPRINT, MAX_BUILDING_HEIGHT, MAX_BUILDING_LAYOUTS,
     MAX_BUILDING_LETTERS_PER_PLAN, MAX_BUILDING_LIBRARY_BYTES, MAX_BUILDING_LOOKS, MAX_BUILDING_OVERHANG,
     MAX_BUILDING_PLANS, MAX_BUILDING_STOREYS, MAX_BUILDING_TOTAL_STOREYS, MAX_BUILDING_VARIANTS_PER_PLAN,
-    MAX_PLACED_BUILDINGS_LIMIT, MAX_STRETCH_BANDS_PER_AXIS, RoofDef,
+    MAX_PLACED_BUILDINGS_LIMIT, MAX_STRETCH_BANDS_PER_AXIS, RoofDef, StoreyDef,
 };
 use crate::content::{BlocksContent, Content, SharedFile, validate_entry_key};
 use crate::world::block::MorkBlockTable;
@@ -1175,6 +1175,60 @@ fn validate_plan_shape(
     (errors.len() == start).then_some(max_dims)
 }
 
+fn storey_has_entrance_on_side(
+    storey: &StoreyDef,
+    width: usize,
+    depth: usize,
+    side: Dir,
+    letter_chars: &BTreeMap<char, &LetterDef>,
+) -> bool {
+    let is_entrance =
+        |ch: char| matches!(letter_chars.get(&ch), Some(LetterDef::Door { .. } | LetterDef::Gate { .. }));
+    match side {
+        Dir::Nz => storey.rows[0].chars().any(is_entrance),
+        Dir::Pz => storey.rows[depth - 1].chars().any(is_entrance),
+        Dir::Nx => storey.rows.iter().any(|row| row.chars().next().is_some_and(is_entrance)),
+        Dir::Px => storey.rows.iter().any(|row| row.chars().nth(width - 1).is_some_and(is_entrance)),
+    }
+}
+
+fn validate_plan_front(
+    plan_name: &str,
+    plan: &BuildingPlan,
+    letter_chars: &BTreeMap<char, &LetterDef>,
+    errors: &mut ErrorBag,
+) {
+    let width = usize::from(plan.width);
+    let depth = usize::from(plan.depth);
+    let mut checked_storeys = BTreeSet::new();
+    for (layout_name, layout) in &plan.layouts {
+        if errors.is_full() {
+            return;
+        }
+        let Some(ground_name) = layout.storeys.first() else {
+            continue;
+        };
+        if !checked_storeys.insert(ground_name.as_str()) {
+            continue;
+        }
+        let Some(ground) = plan.storeys.get(ground_name) else {
+            continue;
+        };
+        if !storey_has_entrance_on_side(ground, width, depth, plan.front, letter_chars) {
+            errors.push(check_error(
+                "C02",
+                plan_name,
+                "static",
+                "front",
+                format!(
+                    "front side '{}' has no exterior door or gate on layout '{layout_name}' ground storey '{ground_name}'",
+                    plan.front.name()
+                ),
+            ));
+        }
+    }
+}
+
 fn validate_plan_static(
     plan_name: &str,
     plan: &BuildingPlan,
@@ -1201,6 +1255,10 @@ fn validate_plan_static(
         return;
     }
     validate_plan_storeys(plan_name, plan, &letter_chars, &normal_storeys, &bulkhead_storeys, errors);
+    if errors.len() > start {
+        return;
+    }
+    validate_plan_front(plan_name, plan, &letter_chars, errors);
     if errors.len() > start {
         return;
     }

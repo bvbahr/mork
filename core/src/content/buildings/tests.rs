@@ -26,6 +26,7 @@ fn sample_json() -> Value {
                 "depth": 8,
                 "storey_height": 6,
                 "allow_mirror": true,
+                "front": "pz",
                 "slab": { "depth": 1, "role": "slab" },
                 "foundation": { "max_depth": 4, "role": "foundation" },
                 "stretches": {
@@ -188,6 +189,27 @@ fn unknown_fields_bad_tags_listed_structs_and_omitted_nullables_are_refused() {
     })
     .expect_err("listed struct");
     assert!(listed_slab.contains("expected named fields, found a list"), "{listed_slab}");
+
+    let missing_front = parsed(|v| {
+        v["plans"]["mork.test:cabin"].as_object_mut().expect("plan").remove("front");
+    })
+    .expect_err("missing front");
+    assert!(missing_front.contains("missing field `front`"), "{missing_front}");
+
+    let bad_front = parsed(|v| {
+        v["plans"]["mork.test:cabin"]["front"] = json!("up");
+    })
+    .expect_err("bad front dir");
+    assert!(bad_front.contains("unknown variant `up`"), "{bad_front}");
+
+    let empty_front = parsed(|v| {
+        v["plans"]["mork.test:cabin"]["front"] = json!("nz");
+    })
+    .expect_err("front side without entrance");
+    assert!(
+        empty_front.contains("mork.test:cabin") && empty_front.contains("front") && empty_front.contains("'nz'"),
+        "{empty_front}"
+    );
 }
 
 #[test]

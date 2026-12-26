@@ -197,6 +197,12 @@ impl EntranceList {
         self.len += 1;
     }
 
+    pub fn swap(&mut self, a: usize, b: usize) {
+        let len = usize::from(self.len);
+        assert!(a < len && b < len, "entrance swap index out of bounds");
+        self.items.swap(a, b);
+    }
+
     pub fn as_slice(&self) -> &[ExteriorEntrance] {
         &self.items[..usize::from(self.len)]
     }
@@ -260,9 +266,13 @@ pub struct VariantSpec {
     /// Per-side horizontal extension `[-x, +x, -z, +z]` beyond `[0..out_w) × [0..out_d)` covering
     /// both roof overhang and every exterior entrance's 1 m (`2`-voxel) approach landing.
     pub envelope_pad: [u8; 4],
-    /// Real ground-storey exterior doors and gates in canonical plan-space order (`entrances[0]`
-    /// is always the plan's front entrance regardless of mirror or turn), with world-oriented
-    /// local `(lx, lz)` coordinates.
+    /// World-oriented outward direction of the plan's declared `front` side.
+    pub front_outward: Dir,
+    /// Local `(lx, lz)` voxel 2 voxels outside the chosen front entrance on `front_outward`
+    /// (nearest to the middle of that side when it has several entrances).
+    pub front_before: [i16; 2],
+    /// Real ground-storey exterior doors and gates with world-oriented local `(lx, lz)`
+    /// coordinates; `entrances[0]` is always the chosen front entrance on `front_outward`.
     pub entrances: EntranceList,
 }
 

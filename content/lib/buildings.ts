@@ -155,6 +155,8 @@ export interface BuildingPlan {
   storey_height: number;
   /** Whether the seed may mirror the plan across X. */
   allow_mirror: boolean;
+  /** Cardinal side of the base plan that faces the road (must carry at least one ground-storey exterior entrance). */
+  front: Dir;
   slab: SlabDef;
   foundation: FoundationDef;
   stretches: Record<string, StretchBand>;

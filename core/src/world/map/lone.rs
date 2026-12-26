@@ -146,7 +146,7 @@ impl List {
             return None;
         }
         let drawn = lone_variant_seed(seed, plot, spot);
-        let fp = map.buildings.pick_variant_footprint(plan_idx, drawn, None);
+        let fp = map.buildings.pick_variant_footprint(plan_idx, drawn);
         let sides = [i64::from(fp.out_w), i64::from(fp.out_d)];
         let corner = self.square.map(|n| n * SQUARE);
         let pad_lo = [i64::from(fp.envelope_pad[0]), i64::from(fp.envelope_pad[2])];

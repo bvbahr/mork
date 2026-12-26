@@ -78,6 +78,7 @@ pub struct CompiledPlan {
     pub slab_depth: u8,
     pub foundation_max_depth: u8,
     pub allow_mirror: bool,
+    pub front: Dir,
     pub storeys: Vec<Vec<u8>>,
     pub block_lut: Vec<MorkBlockId>,
     pub letter_ladder_facing: Vec<Option<u8>>,
@@ -111,10 +112,11 @@ pub struct VariantFootprint {
     /// Per-side horizontal extension `[-x, +x, -z, +z]` covering overhang and every exterior
     /// entrance's 1 m (`2`-voxel) approach landing.
     pub envelope_pad: [u8; 4],
-    /// Local `(lx, lz)` voxel immediately outside the middle of the first exterior entrance
-    /// (`2` voxels past the opening wall), where ground height before the front door is read.
+    /// Local `(lx, lz)` voxel immediately outside the middle of the chosen front entrance on
+    /// `front_outward` (`2` voxels past the opening wall), where ground height before the front
+    /// door is read.
     pub front_before: [i16; 2],
-    /// Outward `Dir::to_index()` (`0..4`) of the first exterior entrance.
+    /// Outward `Dir::to_index()` (`0..4`) of the plan's declared `front` side after mirror and turn.
     pub front_outward: u8,
 }
 
@@ -329,6 +331,7 @@ fn compile_plan(plan: &BuildingPlan, blocks: &BlocksContent) -> CompiledPlan {
         slab_depth: plan.slab.depth,
         foundation_max_depth: plan.foundation.max_depth,
         allow_mirror: plan.allow_mirror,
+        front: plan.front,
         storeys,
         block_lut,
         letter_ladder_facing,
@@ -448,6 +451,25 @@ fn front_before_of(e: &ExteriorEntrance) -> [i16; 2] {
     [bx as i16, bz as i16]
 }
 
+fn side_center_before(front_outward: Dir, out_w: i32, out_d: i32) -> [i16; 2] {
+    let [bx, bz] = match front_outward {
+        Dir::Nz => [out_w / 2, -2],
+        Dir::Pz => [out_w / 2, out_d + 1],
+        Dir::Nx => [-2, out_d / 2],
+        Dir::Px => [out_w + 1, out_d / 2],
+    };
+    [bx as i16, bz as i16]
+}
+
+/// Twice the distance from an oriented entrance's centre to the middle of its side (`out_w` on
+/// `Nz`/`Pz`, `out_d` on `Nx`/`Px`), invariant under mirror and turn.
+fn entrance_mid_dist2(e: &ExteriorEntrance, out_w: i32, out_d: i32) -> i32 {
+    match e.outward {
+        Dir::Nz | Dir::Pz => ((e.opening_min[0] + e.opening_max[0]) - out_w).abs(),
+        Dir::Nx | Dir::Px => ((e.opening_min[1] + e.opening_max[1]) - out_d).abs(),
+    }
+}
+
 #[derive(Clone, Copy)]
 struct OrientedGrid {
     w: i32,
@@ -463,10 +485,23 @@ fn scan_edge_entrances(
     zb: &[(i32, i32, i32)],
     grid: OrientedGrid,
 ) -> EntranceList {
-    // Keep pre-turn, pre-mirror plan-space visit order so `entrances[0]` is always the plan's own
-    // front entrance regardless of turn or mirror.
+    let (out_w, out_d) = if (grid.turn & 1) == 0 { (grid.w, grid.d) } else { (grid.d, grid.w) };
+    let front_outward = plan.front.transform(grid.mirror_x, grid.turn);
     let mut entrances = EntranceList::EMPTY;
-    visit_edge_entrances(plan, ground_grid, xb, zb, grid, |e| entrances.push(e));
+    let mut front_best: Option<(usize, i32)> = None;
+    visit_edge_entrances(plan, ground_grid, xb, zb, grid, |e| {
+        let idx = entrances.len();
+        entrances.push(e);
+        if e.outward == front_outward {
+            let d2 = entrance_mid_dist2(&e, out_w, out_d);
+            if front_best.is_none_or(|(_, best)| d2 < best) {
+                front_best = Some((idx, d2));
+            }
+        }
+    });
+    if let Some((idx, _)) = front_best {
+        entrances.swap(0, idx);
+    }
     entrances
 }
 
@@ -656,6 +691,7 @@ fn box_plan(w: i32, d: i32) -> CompiledPlan {
         slab_depth: 1,
         foundation_max_depth: 8,
         allow_mirror: false,
+        front: Dir::Nz,
         storeys: vec![grid],
         block_lut,
         letter_ladder_facing: vec![None; num_letters],
@@ -773,9 +809,14 @@ impl CompiledLibrary {
             (i32::from(bands.z_bands[1].0), i32::from(bands.z_bands[1].1), i32::from(bands.z_bands[1].2)),
         ];
         let grid = OrientedGrid { w: bands.stretched_w, d: bands.stretched_d, mirror_x, turn };
+        let front_outward = plan.front.transform(mirror_x, turn);
         let entrances = layout.storey_indices.first().map_or(EntranceList::EMPTY, |&ground_idx| {
             scan_edge_entrances(plan, &plan.storeys[ground_idx], &xb_buf[..bands.x_n], &zb_buf[..bands.z_n], grid)
         });
+        let front_before = entrances
+            .first()
+            .filter(|e| e.outward == front_outward)
+            .map_or_else(|| side_center_before(front_outward, out_w, out_d), front_before_of);
         let envelope_pad = envelope_pad_of(overhang, out_w, out_d, &entrances);
 
         VariantSpec {
@@ -799,15 +840,17 @@ impl CompiledLibrary {
             x_bands: bands.x_bands,
             z_bands: bands.z_bands,
             envelope_pad,
+            front_outward,
+            front_before,
             entrances,
         }
     }
 
     /// Zero-allocation variant summary matching [`Self::pick_variant`] bit-for-bit, used by
     /// `world::map::lone` under the zero-allocation square build rule.
-    pub fn pick_variant_footprint(&self, plan_idx: usize, seed: u64, turn_override: Option<u8>) -> VariantFootprint {
+    pub fn pick_variant_footprint(&self, plan_idx: usize, seed: u64) -> VariantFootprint {
         let plan = &self.plans[plan_idx];
-        let picked = pick_indices(plan, seed, turn_override);
+        let picked = pick_indices(plan, seed, None);
         let bands = resolve_bands(plan, &picked.repeats[..picked.repeat_count]);
         let (out_w, out_d) = if (picked.turn & 1) == 0 {
             (bands.stretched_w, bands.stretched_d)
@@ -820,7 +863,8 @@ impl CompiledLibrary {
             roof_envelope(&layout.roof, top_y, plan.storey_height, bands.stretched_w, bands.stretched_d);
         let oh = overhang.max(0) as u8;
         let mut pad = [oh, oh, oh, oh];
-        let mut first: Option<ExteriorEntrance> = None;
+        let front_outward = plan.front.transform(picked.mirror_x, picked.turn);
+        let mut front_best: Option<(ExteriorEntrance, i32)> = None;
 
         if let Some(&ground_idx) = layout.storey_indices.first() {
             let xb_buf = [
@@ -845,16 +889,17 @@ impl CompiledLibrary {
                 grid,
                 |e| {
                     update_pad(&mut pad, out_w, out_d, &e);
-                    if first.is_none() {
-                        first = Some(e);
+                    if e.outward == front_outward {
+                        let d2 = entrance_mid_dist2(&e, out_w, out_d);
+                        if front_best.is_none_or(|(_, best)| d2 < best) {
+                            front_best = Some((e, d2));
+                        }
                     }
                 },
             );
         }
-        let (front_before, front_outward) = match first {
-            Some(e) => (front_before_of(&e), e.outward.to_index() as u8),
-            None => ([(out_w / 2) as i16, -2], Dir::Nz.to_index() as u8),
-        };
+        let front_before = front_best
+            .map_or_else(|| side_center_before(front_outward, out_w, out_d), |(e, _)| front_before_of(&e));
         VariantFootprint {
             plan_idx: plan_idx as u16,
             layout_idx: picked.layout_idx as u8,
@@ -866,7 +911,7 @@ impl CompiledLibrary {
             out_d: out_d as i16,
             envelope_pad: pad,
             front_before,
-            front_outward,
+            front_outward: front_outward.to_index() as u8,
         }
     }
 
@@ -885,16 +930,23 @@ impl CompiledLibrary {
         )
     }
 
-    /// Deterministically resolves a variant whose first exterior entrance faces `front_dir` (when
+    /// Deterministically resolves a variant whose declared `front` side faces `front_dir` (when
     /// `Some`), falling back to the seed's own turn when `front_dir` is `None`.
     pub fn pick_variant_facing(&self, plan_idx: usize, seed: u64, front_dir: Option<Dir>) -> VariantSpec {
         let Some(want) = front_dir else {
             return self.pick_variant(plan_idx, seed, None);
         };
-        let base = self.pick_variant_footprint(plan_idx, seed, Some(0));
-        let base_dir = Dir::from_index(usize::from(base.front_outward));
+        let plan = &self.plans[plan_idx];
+        let mirror_x = plan.allow_mirror && (mix64(seed ^ SALT_MIRROR) & 1) == 1;
+        let base_dir = plan.front.transform(mirror_x, 0);
         let turn = ((want.to_index() + 4 - base_dir.to_index()) & 3) as u8;
         self.pick_variant(plan_idx, seed, Some(turn))
+    }
+
+    /// World-oriented outward direction of a placed building's declared `front` side.
+    #[must_use]
+    pub fn front_outward(&self, placed: &PlacedBuilding) -> Dir {
+        self.plans[usize::from(placed.plan_idx)].front.transform(placed.mirror_x, placed.turn)
     }
 
     /// Binds a resolved [`VariantSpec`] to an even world origin `(ox, oy, oz)` where `oy` is the

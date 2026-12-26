@@ -96,6 +96,7 @@ fn test_hut_plan() -> BuildingPlan {
         depth: 8,
         storey_height: 6,
         allow_mirror: true,
+        front: Dir::Pz,
         slab: SlabDef { depth: 1, role: "slab".into() },
         foundation: FoundationDef { max_depth: 8, role: "foundation".into() },
         stretches: BTreeMap::new(),
@@ -281,6 +282,7 @@ fn test_house_plan() -> BuildingPlan {
         depth: 12,
         storey_height: 6,
         allow_mirror: true,
+        front: Dir::Pz,
         slab: SlabDef { depth: 1, role: "slab".into() },
         foundation: FoundationDef { max_depth: 8, role: "foundation".into() },
         stretches,
@@ -368,6 +370,7 @@ fn test_shop_plan() -> BuildingPlan {
         depth: 16,
         storey_height: 6,
         allow_mirror: true,
+        front: Dir::Pz,
         slab: SlabDef { depth: 1, role: "slab".into() },
         foundation: FoundationDef { max_depth: 8, role: "foundation".into() },
         stretches: BTreeMap::new(),
@@ -458,6 +461,7 @@ fn test_twin_stair_plan() -> BuildingPlan {
         depth: 12,
         storey_height: 6,
         allow_mirror: true,
+        front: Dir::Pz,
         slab: SlabDef { depth: 1, role: "slab".into() },
         foundation: FoundationDef { max_depth: 8, role: "foundation".into() },
         stretches: BTreeMap::new(),
@@ -531,6 +535,7 @@ fn test_gate_hut_plan() -> BuildingPlan {
         depth: 10,
         storey_height: 6,
         allow_mirror: true,
+        front: Dir::Pz,
         slab: SlabDef { depth: 1, role: "slab".into() },
         foundation: FoundationDef { max_depth: 8, role: "foundation".into() },
         stretches: BTreeMap::new(),
@@ -586,6 +591,7 @@ fn heavy_lut_plan() -> BuildingPlan {
         depth: 8,
         storey_height: 200,
         allow_mirror: true,
+        front: Dir::Pz,
         slab: SlabDef { depth: 1, role: "slab".into() },
         foundation: FoundationDef { max_depth: 8, role: "foundation".into() },
         stretches: BTreeMap::new(),
@@ -994,8 +1000,41 @@ fn negative_cases_part_e() -> Vec<NegativeCase> {
             expected_variant: "single/timber/t0",
             expected_spot: "storey 0",
             mutate: |c| {
-                c.plans.get_mut("mork.test:hut").unwrap().storeys.get_mut("ground").unwrap().rows =
-                    vec!["########".into(); 8];
+                let hut = c.plans.get_mut("mork.test:hut").unwrap();
+                hut.letters.insert("G".into(), LetterDef::Gate { height: 4, above: vec![band(4, 6, "outer")] });
+                hut.storeys.get_mut("ground").unwrap().rows = vec![
+                    "########".into(),
+                    "########".into(),
+                    "########".into(),
+                    "########".into(),
+                    "########".into(),
+                    "########".into(),
+                    "##..####".into(),
+                    "##GG####".into(),
+                ];
+            },
+        },
+        NegativeCase {
+            id: "N_front_side_without_entrance",
+            expected_code: "C02",
+            expected_plan: "mork.test:hut",
+            expected_variant: "static",
+            expected_spot: "front",
+            mutate: |c| {
+                c.plans.get_mut("mork.test:hut").unwrap().front = Dir::Nz;
+            },
+        },
+        NegativeCase {
+            id: "N_front_side_missing_on_second_layout",
+            expected_code: "C02",
+            expected_plan: "mork.test:house",
+            expected_variant: "static",
+            expected_spot: "front",
+            mutate: |c| {
+                let rows =
+                    &mut c.plans.get_mut("mork.test:house").unwrap().storeys.get_mut("ground_stair").unwrap().rows;
+                replace_char(rows, 6, 11, '#');
+                replace_char(rows, 7, 11, '#');
             },
         },
         NegativeCase {
