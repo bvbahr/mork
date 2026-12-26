@@ -49,8 +49,10 @@ Steps 0, 0b, 1a, 1a′, and **1b** are built on `task/map-squares`.
 **Before main, and not before the first play:**
 - Step 1b's fix round. Its review found it not sound (`review.md` in the share's `mork/map-squares/shorter-tunnels/`; the brief is `briefs/looks-map-squares-shorter-tunnels-fixes.md` there): a bore whose only whole cell lies at the strip's side is refused, which costs a road and nothing else; the bound on a cover's nodes rests on an error of `near` that nobody has proven; some figures in the documents are from another version of the test.
 - Step 4, the worst batch on the reference machine.
+- `WORLDGEN_VERSION` on one line with the map's pins, in `the_map_is_pinned_across_builds` (`core/src/world/map/tests.rs`). Today new pins go in without a new number, and an old save would load onto another map. The buildings that a square ends up with are pinned by task/building-plans (agreed with mork-looks-2, 2026-12-26).
+- Roads as lines that the server can ask for: one road's course, heights and length. Milestone/first-game's slice 7 needs them (its PLAN.md on main). The list holds them, but `LinkRoad` is private to the map and the walk along a road's middle is in the tests. The way over several roads is that slice's own, and the way from a road to a door is slice/buildings'.
 
-Next, once the first version is played: step 2 (bends and the wider spacing, whose price in main roads the owner hears first: 59 to 61 broken of 576 on seeds 5 to 22) and step 3. The branch lands with the slice.
+Next: step 2 (bends and the wider spacing) and step 3. Neither waits for the owner any more. They have played the first version and said yes to the bends, to the wider spacing at its price (59 to 61 main roads broken of 576 on seeds 5 to 22), to the limits on tunnels and to floors at whole metres (2026-12-26, sheet `drive-calls/2026-12-26-new-looks` on the shelf). The branch lands with the slice.
 
 ## Evidence
 - Bound: written in DESIGN.md, 251 000 lands, 19 800 bytes a list and 61 494 of scratch at most, every other kind of work capped beside them. The core's tests prove the partners, the 44 pairs that can shape a square and what a square's map asks for; and a test holds each row under its cap.
