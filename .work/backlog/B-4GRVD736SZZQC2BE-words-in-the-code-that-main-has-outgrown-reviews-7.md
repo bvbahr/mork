@@ -39,3 +39,7 @@ Each tells a reader something the code no longer does.
 - server/tests/servers.txt, `world::scenario::world`: `r256.spread` has a world of its own too, from a seed of its own, on whose ground every cell of the spread can hold a hunter (95).
 - capi/src/remotes.rs, its opening: the server sends of actors every tick, not of every actor every tick (95).
 - core/src/content/client.rs, on `step_ms`: `blend_per_s` eases the others only while they are told often; one told in turn closes its gap over the time to its next word (95).
+- server/src/sim/herds.rs, its opening: a horde's tick counts are unchanged by a restart at the same tick rate only. At another rate the reader of the save rescales them (96; L-GX5ZKLXHTUFOKJFP).
+- server/src/sim/herds.rs, on `draw_in_area`: no drawn point is thrown away, but the bounded numbers it is made of still are, in `below` (96).
+- server/src/sim/states.rs, on `steer_seen`: within its reach a hunter takes no route, but it need not stand yet, since it slows over a stretch on both sides of the reach (96).
+- README.md, on the pack: that the push comes back in the door's lane without stopping anyone holds for a zombie that stepped to the door, not for every one in a lane (96, as 94.3).

@@ -301,9 +301,15 @@ impl Reduced {
         }
     }
 
+    /// The shared point reader, reused so noise cell and plot caches carry between height lookups
+    /// and voxel reads.
+    pub(super) fn reader_mut(&mut self) -> &mut PointReader {
+        &mut self.reader
+    }
+
     /// The world as a turn that may read `allowed` voxels sees it; with no allowance, the held chunks alone, as
     /// a full step sees them.
-    fn ground<'a>(
+    pub(super) fn ground<'a>(
         &'a mut self,
         residency: &'a Residency,
         store: &'a ChunkStore,
@@ -340,11 +346,41 @@ fn place_of(layer: i32, span: usize) -> usize {
 }
 
 /// The world's ground, read a voxel at a time and counted. A voxel past the allowance is solid, which ends a sweep.
-struct Ground<'a> {
+pub(super) struct Ground<'a> {
     residency: &'a Residency,
     store: &'a ChunkStore,
     table: &'a MorkBlockTable,
     turn: RefCell<Turn<'a>>,
+}
+
+/// Result of checking whether a body may stand at a place over `Ground`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum GroundCheck {
+    /// Nothing solid overlaps the body and something bears it.
+    Clear,
+    /// A solid voxel overlaps the body.
+    InBlock,
+    /// Nothing solid overlaps the body, and nothing bears it.
+    NoGround,
+    /// Checking asked for more voxel reads than the allowance permitted.
+    TooManyReads,
+}
+
+/// Checks whether `habitus` may stand at `state` over `ground`: nothing solid in the body and
+/// something bearing it, shared by the reduced tier and herd unfolding so ground rules stay in one
+/// place.
+pub(super) fn check_standing(habitus: &MorkHabitus, dt: f32, state: &ActorState, ground: &Ground<'_>) -> GroundCheck {
+    let inside = overlaps_solid(habitus, &state.position, ground);
+    let borne = !inside && bears(habitus, dt, state, ground);
+    if ground.refused() {
+        GroundCheck::TooManyReads
+    } else if inside {
+        GroundCheck::InBlock
+    } else if !borne {
+        GroundCheck::NoGround
+    } else {
+        GroundCheck::Clear
+    }
 }
 
 impl Ground<'_> {
@@ -380,12 +416,12 @@ impl Ground<'_> {
     }
 
     /// Whether a voxel has been asked for past what the turn is allowed.
-    fn refused(&self) -> bool {
+    pub(super) fn refused(&self) -> bool {
         self.turn.borrow().refused
     }
 
     /// How many voxels the turn read, and whether it asked for more than it was allowed.
-    fn end(self) -> (u32, bool) {
+    pub(super) fn end(self) -> (u32, bool) {
         let turn = self.turn.into_inner();
         (turn.read, turn.refused)
     }
@@ -589,41 +625,55 @@ impl Sim {
         way.drop_places();
         let mut state = actor.state;
         let ground = self.reduced.ground(&self.residency, &self.store, &shared.options.blocks, reads_of(allowance));
-        let inside = verify && overlaps_solid(habitus, &state.position, &ground);
-        let borne = !verify || (!inside && bears(habitus, self.step_seconds, &state, &ground));
-        let refused = ground.refused();
+        let check =
+            if verify { check_standing(habitus, self.step_seconds, &state, &ground) } else { GroundCheck::Clear };
         let mut waited = ran - ask_at;
         let again = ran + ASK_AGAIN_TICKS;
-        if refused {
-            waited += 1;
-            mob.tier = Tier::Standing { ask_at, allowance: more_than(allowance) };
-        } else if inside {
-            served.held_back += u64::from(ready);
-            // One that was walking when the block was laid is not told walking while it stands in it.
-            (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
-            way.checked = false;
-            mob.tier = Tier::Standing { ask_at: again, allowance };
-        } else if !borne {
-            served.held_back += u64::from(ready);
-            *way = Way::NONE;
-            state.grounded = false;
-            mob.tier = Tier::Falling(Allowance::Turn);
-        } else if ready {
-            served.moved += 1;
-            *way = Way::NONE;
-            mob.tier = Tier::Full;
-        } else {
-            way.checked = true;
-            // A turn given more than a turn's reads checks and no more; a piece that does not fit a turn's is not
-            // taken.
-            let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
-            let next = if walks {
-                let hunt = shared.options.hunt_table.of(actor.kind);
-                walk::clear(mob, way, habitus, hunt, &state, self.step_seconds, shared.options.content.tick_hz, &ground)
-            } else {
-                ASK_AGAIN_TICKS
-            };
-            mob.tier = Tier::Standing { ask_at: ran + next, allowance: Allowance::Turn };
+        match check {
+            GroundCheck::TooManyReads => {
+                waited += 1;
+                mob.tier = Tier::Standing { ask_at, allowance: more_than(allowance) };
+            }
+            GroundCheck::InBlock => {
+                served.held_back += u64::from(ready);
+                // One that was walking when the block was laid is not told walking while it stands in it.
+                (state.velocity[0], state.velocity[2]) = (0.0, 0.0);
+                way.checked = false;
+                mob.tier = Tier::Standing { ask_at: again, allowance };
+            }
+            GroundCheck::NoGround => {
+                served.held_back += u64::from(ready);
+                *way = Way::NONE;
+                state.grounded = false;
+                mob.tier = Tier::Falling(Allowance::Turn);
+            }
+            GroundCheck::Clear if ready => {
+                served.moved += 1;
+                *way = Way::NONE;
+                mob.tier = Tier::Full;
+            }
+            GroundCheck::Clear => {
+                way.checked = true;
+                // A turn given more than a turn's reads checks and no more; a piece that does not fit a turn's is not
+                // taken.
+                let walks = allowance == Allowance::Turn && state.mode == MorkMovementMode::Walk;
+                let next = if walks {
+                    let hunt = shared.options.hunt_table.of(actor.kind);
+                    walk::clear(
+                        mob,
+                        way,
+                        habitus,
+                        hunt,
+                        &state,
+                        self.step_seconds,
+                        shared.options.content.tick_hz,
+                        &ground,
+                    )
+                } else {
+                    ASK_AGAIN_TICKS
+                };
+                mob.tier = Tier::Standing { ask_at: ran + next, allowance: Allowance::Turn };
+            }
         }
         served.turns += 1;
         served.longest_wait = served.longest_wait.max(waited);

@@ -5871,6 +5871,388 @@ mod actors_pump {
     }
 }
 
+/// The herd unfolding pass alone (`Sim::step_herds`) on the base content's unmodified worldgen,
+/// over four cases: quiet (64 herds, 8 players, nobody near any), cold ground with spots far apart,
+/// blocked ground spending all voxel reads every tick, and every try refused before its first read
+/// with 1,024 edited chunks and 504 bodies in the world. Prints each case's thread-CPU p50, p99
+/// and worst beside its ticks, tries, reads and placements, asserting each case did the work it is
+/// for and made zero allocations; times are judged on the reference machine, not here. Run alone
+/// through `scripts/world.sh`: `--ignored --exact herd_unfold::bench`.
+mod herd_unfold {
+    use mork_core::content::{
+        HerdSeed, HerdSeedPlace, HerdSeedPlacement, ServerConfig, ServerHerdsContent, SharedContent,
+    };
+    use mork_core::thread_cpu;
+    use mork_core::world::ChunkPos;
+    use mork_server::herd_bench::{
+        BlockedHerds, HerdBench, MAX_READS_PER_TICK, MAX_TRIES_PER_TICK, find_blocked_herds,
+    };
+    use mork_server::stats::HerdRefusals;
+    use mork_test_support::thread_allocations;
+    use mork_test_support::wall::percentile;
+
+    use super::*;
+
+    const WARMUP_TICKS: u32 = 64;
+    const TIMED_TICKS: u32 = 2_000;
+    const PLAYERS: usize = 8;
+    const HERDS_PER_PLAYER: usize = 8;
+    const HERDS: usize = PLAYERS * HERDS_PER_PLAYER;
+    const PRE_READ_BODIES: usize = 504;
+    const PRE_READ_EDITED_CHUNKS: usize = 1_024;
+    const QUIET_BUDGET_MS: f64 = 0.1;
+    const ACTIVE_BUDGET_MS: f64 = 0.5;
+
+    /// Eight chunk-centred offsets at Chebyshev distance 140 m from a chunk-aligned player: inside
+    /// `interest (96) + unfold_margin (64) = 160 m` while staying past 96 m even at `wide_radius_m`
+    /// (32 m), and spaced >= 136 m apart so their wide disks and edited-chunk rings stay disjoint.
+    const RING_OFFSETS: [(i32, i32); HERDS_PER_PLAYER] =
+        [(-140, -140), (4, -140), (140, -140), (-140, 4), (140, 4), (-140, 140), (4, 140), (140, 140)];
+
+    /// Eight mob parking offsets 36 m from a herd's centre: strictly outside `wide_radius_m` (32 m)
+    /// so no mob overlaps any spiral spot while still sitting in adjacent chunks for outer spots.
+    const PARK_OFFSETS: [(i32, i32); 8] =
+        [(36, 0), (-36, 0), (0, 36), (0, -36), (36, 36), (-36, 36), (36, -36), (-36, -36)];
+
+    fn configure_base(content: &mut ServerConfig) {
+        content.tick_hz = 30;
+        content.capacity.players = u32::try_from(PLAYERS).expect("players fit");
+        content.capacity.actors = 512;
+        content.world.interest.horizontal_m = 96;
+        content.world.max_edited_chunks = u32::try_from(PRE_READ_EDITED_CHUNKS).expect("edited chunks fit");
+        content.world.herds = Some(ServerHerdsContent {
+            max_herds: u32::try_from(HERDS).expect("herds fit"),
+            max_members: 2048,
+            max_per_herd: 128,
+            unfold_margin_m: 64,
+            fold_margin_m: 128,
+            join_radius_m: 64,
+            near_radius_m: 8,
+            wide_radius_m: 32,
+            widen_after_s: 10,
+            fold_after_s: 60,
+            body_area_m2: 4.0,
+            edited_margin_m: 16,
+        });
+    }
+
+    fn fixed_seeds(kind: u8, folded: u32, places: &[(i32, i32)]) -> Vec<HerdSeed> {
+        places
+            .iter()
+            .map(|&(x_m, z_m)| HerdSeed {
+                kind,
+                min_count: folded,
+                max_count: folded,
+                placement: HerdSeedPlacement::Place(HerdSeedPlace { x_m, z_m }),
+            })
+            .collect()
+    }
+
+    fn refusals_since(after: HerdRefusals, before: HerdRefusals) -> HerdRefusals {
+        HerdRefusals {
+            player: after.player - before.player,
+            body: after.body - before.body,
+            changed_ground: after.changed_ground - before.changed_ground,
+            no_ground: after.no_ground - before.no_ground,
+            in_block: after.in_block - before.in_block,
+            reads: after.reads - before.reads,
+            no_slot: after.no_slot - before.no_slot,
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss)] // small durations in nanoseconds
+    fn ms(duration: Duration) -> f64 {
+        duration.as_nanos() as f64 / 1_000_000.0
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn report_case(
+        name: &str,
+        budget_ms: f64,
+        ticks: u32,
+        tries: u64,
+        reads: u64,
+        placed: u64,
+        refused: HerdRefusals,
+        each: &mut [Duration],
+    ) {
+        each.sort_unstable();
+        let p50 = percentile(each, 0.5);
+        let p99 = percentile(each, 0.99);
+        let worst = *each.last().expect("timed ticks");
+        println!(
+            "herd-unfold bench [{}] {name} (budget p99 <= {budget_ms:.1} ms): \
+             ticks {ticks}, tries {tries}, reads {reads}, placed {placed}; \
+             p50 {:.3} ms ({} us), p99 {:.3} ms ({} us), worst {:.3} ms ({} us); \
+             refused player={} body={} changed={} no_ground={} in_block={} reads={} no_slot={}",
+            thread_cpu::CLOCK,
+            ms(p50),
+            p50.as_micros(),
+            ms(p99),
+            p99.as_micros(),
+            ms(worst),
+            worst.as_micros(),
+            refused.player,
+            refused.body,
+            refused.changed_ground,
+            refused.no_ground,
+            refused.in_block,
+            refused.reads,
+            refused.no_slot,
+        );
+    }
+
+    fn run_quiet(base: &std::path::Path, kind: u8) {
+        let coords: Vec<(i32, i32)> = (0..HERDS).map(|i| (i32::try_from(i).expect("fits") * 200, 2_000)).collect();
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 11);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 200, 0);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let after = bench.stats();
+        let refused = refusals_since(after.refused, before);
+        report_case("quiet", QUIET_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "quiet pass must allocate nothing");
+        assert_eq!(tries, 0, "quiet pass must try no spots");
+        assert_eq!(reads, 0, "quiet pass must read no voxels");
+        assert_eq!(placed, 0, "quiet pass must place no mobs");
+        assert_eq!(after.waiting, 0, "quiet pass must have no waiting members");
+        assert_eq!(after.unfolded, 0, "quiet pass must unfold nothing");
+    }
+
+    fn run_cold_ground(base: &std::path::Path, kind: u8) {
+        let mut coords = Vec::with_capacity(HERDS);
+        // Interleave by player (10 km apart) so consecutive round-robin tries cross every noise cell.
+        for &(dx, dz) in &RING_OFFSETS {
+            for p in 0..PLAYERS {
+                let px = i32::try_from(p).expect("fits") * 10_000;
+                coords.push((px + dx, dz));
+            }
+        }
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 22);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 10_000, 0);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+            bench.clear_mobs_and_holds();
+            bench.shift_z_and_refill(512, 32);
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+            // Reset outside the timed span so slots stay free and every tick enters fresh 512 m cells.
+            bench.clear_mobs_and_holds();
+            bench.shift_z_and_refill(512, 32);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case("cold_ground", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "cold_ground pass must allocate nothing");
+        assert!(tries >= u64::from(TIMED_TICKS) * 10, "cold_ground must try many spots per tick: {tries}");
+        assert!(
+            tries < u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK),
+            "cold_ground must be bounded by reads rather than trivial 0-read refusals: {tries}"
+        );
+        assert!(
+            reads >= u64::from(TIMED_TICKS) * 480,
+            "cold_ground must spend nearly all voxel reads each tick: {reads}"
+        );
+        assert!(placed >= tries / 2, "cold_ground must unfold mobs onto real open ground: {placed}/{tries}");
+        assert_eq!(refused.player, 0, "cold_ground spots stay past interest reach");
+        assert_eq!(refused.body, 0, "cold_ground spots stay clear of other bodies");
+        assert_eq!(refused.changed_ground, 0, "cold_ground has no edited chunks");
+        assert_eq!(refused.no_slot, 0, "cold_ground keeps free mob slots");
+    }
+
+    fn run_blocked_reads(base: &std::path::Path, kind: u8) {
+        // Every herd sits on a verified natural open-land cave-mouth patch of unmodified base
+        // worldgen so every spot runs full body + footing 3D noise reads and returns NoGround.
+        const BLOCKED_NEAR_RADIUS_M: u32 = 1;
+        let BlockedHerds { players, herds } =
+            find_blocked_herds(base, kind, PLAYERS, HERDS_PER_PLAYER, BLOCKED_NEAR_RADIUS_M, 110, 150);
+        let seeds = fixed_seeds(kind, 32, &herds);
+        let mut bench = HerdBench::new(
+            base,
+            |content| {
+                configure_base(content);
+                let cfg = content.world.herds.as_mut().expect("herds");
+                cfg.near_radius_m = BLOCKED_NEAR_RADIUS_M;
+                // Keep all timed ticks inside the verified blocked patch without widening out of it.
+                cfg.widen_after_s = 3_600;
+            },
+            &seeds,
+            33,
+        );
+        for &(px, pz) in &players {
+            bench.spawn_player(px, pz);
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PLAYERS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case("blocked_reads", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        assert_eq!(allocs, 0, "blocked_reads pass must allocate nothing");
+        assert_eq!(placed, 0, "every spot in blocked_reads must be blocked");
+        assert_eq!(
+            reads,
+            u64::from(TIMED_TICKS) * u64::from(MAX_READS_PER_TICK),
+            "blocked_reads must spend every tick's full read budget"
+        );
+        assert!(
+            tries > 0 && tries < u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK),
+            "blocked_reads must stop on the read cap before the try cap: {tries}"
+        );
+        assert_eq!(refused.player, 0, "blocked_reads spots stay past interest reach");
+        assert_eq!(refused.body, 0, "blocked_reads has no blocking bodies");
+        assert_eq!(refused.changed_ground, 0, "blocked_reads has no edited chunks");
+        assert_eq!(refused.no_slot, 0, "blocked_reads keeps free mob slots");
+        assert!(refused.no_ground + refused.in_block > 0, "blocked_reads must refuse on real ground");
+    }
+
+    fn run_pre_read_refused(base: &std::path::Path, kind: u8) {
+        let mut coords = Vec::with_capacity(HERDS);
+        for &(dx, dz) in &RING_OFFSETS {
+            for p in 0..PLAYERS {
+                let px = i32::try_from(p).expect("fits") * 2_000;
+                coords.push((px + dx, dz));
+            }
+        }
+        let seeds = fixed_seeds(kind, 32, &coords);
+        let mut bench = HerdBench::new(base, configure_base, &seeds, 44);
+        for p in 0..PLAYERS {
+            bench.spawn_player(i32::try_from(p).expect("fits") * 2_000, 0);
+        }
+        // Populate 504 total live bodies (8 players + 496 mobs) while keeping 8 mob slots free.
+        let mut mobs_spawned = 0usize;
+        'park: for &(hx, hz) in &coords {
+            for &(ox, oz) in &PARK_OFFSETS {
+                if PLAYERS + mobs_spawned == PRE_READ_BODIES {
+                    break 'park;
+                }
+                bench.spawn_mob(kind, hx + ox, hz + oz);
+                mobs_spawned += 1;
+            }
+        }
+        // Four edited chunks around each chunk-centred herd cover its full 32 m wide disk under
+        // edited_margin_m = 16; pad with distinct distant columns to reach 1,024 edited chunks.
+        for &(hx, hz) in &coords {
+            let cx = hx.div_euclid(8);
+            let cz = hz.div_euclid(8);
+            for (step_east, step_south) in [(-2, -2), (2, -2), (-2, 2), (2, 2)] {
+                assert!(bench.ensure_edited_chunk(ChunkPos::new(cx + step_east, 0, cz + step_south)));
+            }
+        }
+        let extra = PRE_READ_EDITED_CHUNKS - bench.edited_chunks();
+        for i in 0..extra {
+            let cx = 100_000 + i32::try_from(i).expect("fits");
+            assert!(bench.ensure_edited_chunk(ChunkPos::new(cx, 0, 100_000)));
+        }
+        assert_eq!(bench.herd_count(), HERDS);
+        assert_eq!(bench.live_actors(), PRE_READ_BODIES);
+        assert_eq!(bench.edited_chunks(), PRE_READ_EDITED_CHUNKS);
+
+        for _ in 0..WARMUP_TICKS {
+            let _ = bench.step_herds();
+        }
+        let before = bench.stats().refused;
+        let mut each = Vec::with_capacity(TIMED_TICKS as usize);
+        let (mut tries, mut reads, mut placed, mut allocs) = (0_u64, 0_u64, 0_u64, 0_u64);
+        for _ in 0..TIMED_TICKS {
+            let alloc_before = thread_allocations();
+            let started = thread_cpu::used();
+            let out = bench.step_herds();
+            let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
+            allocs += thread_allocations() - alloc_before;
+            each.push(took);
+            tries += u64::from(out.tries);
+            reads += u64::from(out.reads);
+            placed += u64::from(out.placed);
+        }
+        let refused = refusals_since(bench.stats().refused, before);
+        report_case("pre_read_refused", ACTIVE_BUDGET_MS, TIMED_TICKS, tries, reads, placed, refused, &mut each);
+
+        let expected_tries = u64::from(TIMED_TICKS) * u64::from(MAX_TRIES_PER_TICK);
+        assert_eq!(allocs, 0, "pre_read_refused pass must allocate nothing");
+        assert_eq!(tries, expected_tries, "pre_read_refused must run all 64 tries every tick");
+        assert_eq!(reads, 0, "pre_read_refused must end every try before its first voxel read");
+        assert_eq!(placed, 0, "pre_read_refused must place no mobs");
+        assert_eq!(
+            refused.changed_ground, expected_tries,
+            "every try must pass player and 504-body checks and refuse on the 1,024 edited chunks"
+        );
+        assert_eq!(refused.player, 0);
+        assert_eq!(refused.body, 0);
+        assert_eq!(refused.no_slot, 0);
+    }
+
+    #[test]
+    #[ignore = "a measurement, run by name through scripts/world.sh"]
+    fn bench() {
+        let base = mork_test_support::content::compiled("base");
+        let shared = SharedContent::load(&base).expect("base shared content loads");
+        let herd_table = shared.actors().herd_table();
+        let kind = (0..=u8::MAX).find(|&k| herd_table.of(k).is_some()).expect("base content has a herding kind");
+        run_quiet(&base, kind);
+        run_cold_ground(&base, kind);
+        run_blocked_reads(&base, kind);
+        run_pre_read_refused(&base, kind);
+    }
+}
+
 /// A view of 10 chunks whose near part is 4 of them, with `resident` of the view held, `meshed` of
 /// it meshed and `near` of the near part meshed.
 fn opening_view(resident: u32, meshed: u32, near: u32) -> MorkWorldStats {

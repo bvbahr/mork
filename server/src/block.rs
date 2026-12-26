@@ -391,7 +391,7 @@ pub(crate) fn test_options(change: impl FnOnce(&mut ServerConfig)) -> ServerOpti
 
 /// Options for `content`, a server config of the set whose shared content is `shared`, which was
 /// held to `ramp_cap` when it was loaded.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-hooks"))]
 pub(crate) fn options_of(
     shared: &mork_core::content::SharedContent,
     content: &ServerConfig,

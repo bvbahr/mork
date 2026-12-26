@@ -56,6 +56,8 @@ pub enum Stage {
     Stepping,
     /// The reduced tier: the edits' pass over its ways, its round of turns, falls and checks, and its mobs' walk.
     Reduced,
+    /// Unfolding folded herd members into live mobs.
+    Herds,
     /// Holding the ground around players.
     Ground,
     /// Telling the clients.
@@ -63,7 +65,7 @@ pub enum Stage {
 }
 
 impl Stage {
-    pub const COUNT: usize = 8;
+    pub const COUNT: usize = 9;
     pub const ALL: [Self; Self::COUNT] = [
         Self::Light,
         Self::Goals,
@@ -71,6 +73,7 @@ impl Stage {
         Self::Sensing,
         Self::Stepping,
         Self::Reduced,
+        Self::Herds,
         Self::Ground,
         Self::Telling,
     ];
@@ -83,6 +86,7 @@ impl Stage {
             Self::Sensing => "sensing",
             Self::Stepping => "stepping",
             Self::Reduced => "reduced",
+            Self::Herds => "herds",
             Self::Ground => "ground",
             Self::Telling => "telling",
         }
@@ -319,6 +323,8 @@ pub(crate) struct Laps {
     recording: Option<u64>,
     at: Option<Duration>,
     pub(crate) cpu: [Duration; Stage::COUNT],
+    #[cfg(test)]
+    pub(crate) lapped: [u32; Stage::COUNT],
     pub(crate) routes: RouteAges,
     pub(crate) edits: EditCounts,
     pub(crate) bashes: BashCounts,
@@ -347,6 +353,10 @@ impl Laps {
     pub(crate) fn lap(&mut self, stage: Stage) {
         if self.recording.is_none() {
             return;
+        }
+        #[cfg(test)]
+        {
+            self.lapped[stage as usize] += 1;
         }
         let now = cpu_now();
         if let (Some(now), Some(before)) = (now, self.at) {

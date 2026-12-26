@@ -3,7 +3,8 @@
 
 use super::{
     Building, CAVERN_SHIFT, MorkWorldgen, OVERHANG_SHIFT, PLOT_SHIFT, SALT_CAVERN, SALT_OVERHANG, SALT_TUNNEL_A,
-    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, plot_building, surface_of, terrain,
+    SALT_TUNNEL_B, TUNNEL_SHIFT, blend2, blend3, corners2, corners3, open_land_solid, plot_building, surface_of,
+    terrain,
 };
 use crate::world::block::MorkBlockId;
 use crate::world::coords::VoxelPos;
@@ -72,33 +73,81 @@ impl PointReader {
         Some(self.block(v))
     }
 
-    /// The generated block at `v`, `block_at`'s.
-    pub fn block(&mut self, v: VoxelPos) -> MorkBlockId {
-        let Self { worldgen, seed, squares: _, surface, overhang, caves, plot } = self;
-        let (worldgen, seed) = (&*worldgen, *seed);
-        if worldgen.stepped.fills(v) {
-            return worldgen.slab;
-        }
-        let at = [v.x >> PLOT_SHIFT, v.z >> PLOT_SHIFT];
-        let building = match *plot {
+    fn building_at(&mut self, x: i32, z: i32) -> Option<Building> {
+        let at = [x >> PLOT_SHIFT, z >> PLOT_SHIFT];
+        let building = match self.plot {
             Some((kept, building)) if kept == at => building,
             _ => {
-                let building = plot_building(worldgen, seed, at[0], at[1]);
-                *plot = Some((at, building));
+                let building = plot_building(&self.worldgen, self.seed, at[0], at[1]);
+                self.plot = Some((at, building));
                 building
             }
         };
-        if let Some(block) = building.filter(|b| b.contains_column(v.x, v.z)).and_then(|b| b.block(worldgen, seed, v)) {
+        building.filter(|b| b.contains_column(x, z))
+    }
+
+    fn surface_at(&mut self, x: i32, z: i32) -> i32 {
+        let seed = self.seed;
+        let mut octave = 0;
+        surface_of(|salt, shift| {
+            let cell = [x >> shift, z >> shift];
+            let corners = kept(&mut self.surface[octave], cell, || corners2(seed, salt, cell));
+            octave += 1;
+            blend2(corners, x, z, shift)
+        })
+    }
+
+    fn overhang_at(&mut self, v: VoxelPos) -> u32 {
+        let cell = [v.x >> OVERHANG_SHIFT, v.y >> OVERHANG_SHIFT, v.z >> OVERHANG_SHIFT];
+        let seed = self.seed;
+        blend3(kept(&mut self.overhang, cell, || corners3(seed, SALT_OVERHANG, cell)), v, OVERHANG_SHIFT)
+    }
+
+    /// The generator's ground height in column (`x`, `z`): stepped ground where laid, a building's
+    /// ground floor slab inside a building (never its roof), or the open-land terrain transition
+    /// (ignoring caves and edits, so a later ground check rejects cave mouths and overhangs).
+    pub fn ground_height(&mut self, x: i32, z: i32) -> i32 {
+        if let Some(top) = self.worldgen.stepped.top(x, z) {
+            return top;
+        }
+        if let Some(b) = self.building_at(x, z) {
+            return b.base;
+        }
+        let surface = self.surface_at(x, z);
+        let band = self.worldgen.shape.overhang;
+        debug_assert!(band > 0, "validated shape.overhang is at least 1");
+        let low = surface - band;
+        let high = surface + band;
+        let solid = |reader: &mut Self, y: i32| {
+            open_land_solid(y, surface, band, || reader.overhang_at(VoxelPos::new(x, y, z)))
+        };
+        #[allow(clippy::cast_possible_wrap, reason = "noise output is in 0..=255")]
+        let o0 = self.overhang_at(VoxelPos::new(x, surface, z)) as i32;
+        let mut y = (surface + (o0 - 129).div_euclid(4)).clamp(low - 1, high);
+        if solid(self, y) {
+            while y < high && solid(self, y + 1) {
+                y += 1;
+            }
+            y
+        } else {
+            while y >= low && !solid(self, y) {
+                y -= 1;
+            }
+            y
+        }
+    }
+
+    /// The generated block at `v`, `block_at`'s.
+    pub fn block(&mut self, v: VoxelPos) -> MorkBlockId {
+        if self.worldgen.stepped.fills(v) {
+            return self.worldgen.slab;
+        }
+        if let Some(block) = self.building_at(v.x, v.z).and_then(|b| b.block(&self.worldgen, self.seed, v)) {
             return block;
         }
-        // Each octave of the surface has its own cell size, so its own slot, taken in the order they are asked in.
-        let mut octave = 0;
-        let height = surface_of(|salt, shift| {
-            let cell = [v.x >> shift, v.z >> shift];
-            let corners = kept(&mut surface[octave], cell, || corners2(seed, salt, cell));
-            octave += 1;
-            blend2(corners, v.x, v.z, shift)
-        });
+        let height = self.surface_at(v.x, v.z);
+        let Self { worldgen, seed, overhang, caves, .. } = self;
+        let (worldgen, seed) = (&*worldgen, *seed);
         let field = |slot: &mut Kept<3, 8>, salt, shift| {
             let cell = [v.x >> shift, v.y >> shift, v.z >> shift];
             blend3(kept(slot, cell, || corners3(seed, salt, cell)), v, shift)
@@ -189,5 +238,54 @@ mod tests {
             }
         }
         assert!(in_buildings > 1000 && crossed_plots > 100, "{in_buildings} in buildings, {crossed_plots} crossings");
+    }
+
+    #[test]
+    fn ground_height_gives_stepped_ground_building_floor_and_open_land_transition() {
+        let mut worldgen = base_shared().worldgen();
+        let seed = 11;
+        let mut reader = PointReader::new(worldgen, seed);
+
+        // Inside a building, ground_height returns the ground floor slab, never the roof.
+        let (bx, bz, building) = (0..4000)
+            .find_map(|off| building_at(&worldgen, seed, off, off).map(|b| (off, off, b)))
+            .expect("a building within reach");
+        assert_eq!(reader.ground_height(bx, bz), building.base);
+        assert_ne!(building.base, building.roof);
+
+        // On open land, ground_height lands on a terrain transition where y is solid (ignoring
+        // caves) and y + 1 is air.
+        let mut open = 0;
+        for sample in 0..400u64 {
+            let x = drawn(sample, 11, 4000) - 2000;
+            let z = drawn(sample, 12, 4000) - 2000;
+            if building_at(&worldgen, seed, x, z).is_some() {
+                continue;
+            }
+            open += 1;
+            let y = reader.ground_height(x, z);
+            let mut no_caves = worldgen;
+            no_caves.shape.cave_skin = 64;
+            let at = block_at(&no_caves, seed, VoxelPos::new(x, y, z));
+            let above = block_at(&no_caves, seed, VoxelPos::new(x, y + 1, z));
+            assert_ne!(at, crate::world::block::AIR, "ground_height {y} at ({x}, {z}) must be solid");
+            assert_eq!(above, crate::world::block::AIR, "voxel above ground_height {y} at ({x}, {z}) must be air");
+        }
+        assert!(open > 100);
+
+        // Stepped ground overrides buildings and open land where laid.
+        worldgen.stepped = crate::world::worldgen::MorkSteppedGround {
+            x: bx,
+            z: bz,
+            reach: 8,
+            floor: 20,
+            tile: 4,
+            flat_x: bx,
+            flat_z: bz,
+            flat_reach: 2,
+        };
+        let mut stepped_reader = PointReader::new(worldgen, seed);
+        assert_eq!(stepped_reader.ground_height(bx, bz), 20);
+        assert_eq!(stepped_reader.ground_height(bx + 4, bz + 4), worldgen.stepped.top(bx + 4, bz + 4).unwrap());
     }
 }

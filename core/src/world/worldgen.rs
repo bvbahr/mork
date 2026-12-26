@@ -521,6 +521,22 @@ pub fn building_at(worldgen: &MorkWorldgen, seed: u64, x: i32, z: i32) -> Option
     plot_building(worldgen, seed, x >> PLOT_SHIFT, z >> PLOT_SHIFT).filter(|b| b.contains_column(x, z))
 }
 
+/// Whether open-land terrain at height `y` is solid before caves, given column `surface`,
+/// overhang `band` (`1..=64`), and lazy 3D overhang noise in `0..=255`. Shared between chunk
+/// generation and `PointReader::ground_height` so both agree on the open-land surface.
+#[inline]
+pub(super) fn open_land_solid(y: i32, surface: i32, band: i32, overhang: impl FnOnce() -> u32) -> bool {
+    if y > surface + band {
+        false
+    } else if y < surface - band {
+        true
+    } else {
+        #[allow(clippy::cast_possible_wrap, reason = "noise output is in 0..=255")]
+        let noise = overhang() as i32;
+        4 * (surface - y) + noise - 128 > 0
+    }
+}
+
 /// Terrain without buildings, given the column's surface height and the voxel's 3D noise fields
 /// (evaluated only where needed, so the chunk path and the voxel path agree).
 fn terrain(
@@ -537,10 +553,7 @@ fn terrain(
         shape: MorkShape { subsoil_depth, cave_skin, overhang: band, .. },
         ..
     } = worldgen;
-    if v.y > surface + band {
-        return AIR;
-    }
-    if v.y >= surface - band && 4 * (surface - v.y) + overhang() as i32 - 128 <= 0 {
+    if !open_land_solid(v.y, surface, band, overhang) {
         return AIR;
     }
     if v.y < surface - cave_skin {

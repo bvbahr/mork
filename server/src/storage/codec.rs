@@ -20,8 +20,8 @@ use mork_core::movement::{ActorState, MorkMovementMode, pitch_is_valid};
 use mork_core::net::trust::Fingerprint;
 
 const MAGIC: &[u8; 8] = b"MORKSAVE";
-// 4: the save holds the herd table, next herd id, saved tick rate, and each live mob's optional herd id.
-const FORMAT: u32 = 4;
+// 5: the save adds the last herd id served by unfolding so turn order carries across restarts.
+const FORMAT: u32 = 5;
 // One chunk's worth of voxels on the codec's stack regardless of the store capacity.
 type Scratch = [u8; size_of::<Blocks>()];
 
@@ -102,6 +102,7 @@ pub(super) fn write(file: impl Write, image: &Image, partial: impl FnOnce() -> i
     out.put(&u32::try_from(image.mobs.len()).expect("bounded actors").to_le_bytes())?;
     out.put(&u32::try_from(image.herds.rows.len()).expect("bounded herds").to_le_bytes())?;
     out.put(&image.herds.next_id.get().to_le_bytes())?;
+    out.put(&HerdId::raw(image.herds.last_served).to_le_bytes())?;
     out.put(&image.tick_hz.to_le_bytes())?;
     partial()?;
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
@@ -209,6 +210,15 @@ pub(super) fn read(
     let herds = u32::from_le_bytes(input.take()?) as usize;
     let next_herd_id =
         NonZeroU32::new(u32::from_le_bytes(input.take()?)).ok_or_else(|| invalid("invalid next herd id: 0"))?;
+    let last_served_herd = HerdId::from_raw(u32::from_le_bytes(input.take()?));
+    if let Some(id) = last_served_herd
+        && id.get() >= next_herd_id.get()
+    {
+        return Err(io::Error::new(
+            ErrorKind::InvalidData,
+            format!("last served herd id {} is not below next herd id {}", id.get(), next_herd_id.get()),
+        ));
+    }
     let saved_tick_hz = u32::from_le_bytes(input.take()?);
     if saved_tick_hz == 0 || saved_tick_hz > MAX_TICK_HZ {
         return Err(io::Error::new(
@@ -235,6 +245,7 @@ pub(super) fn read(
     image.cut = Cut { game_ms, stopped_at };
     image.used = count as usize;
     image.herds.next_id = next_herd_id;
+    image.herds.last_served = last_served_herd;
     let mut store = ChunkStore::new(seeds.terrain, shared.worldgen(), shared.table().kinds, capacity as usize);
     let mut scratch: Scratch = [0; size_of::<Blocks>()];
     for chunk in &mut image.chunks[..image.used] {
