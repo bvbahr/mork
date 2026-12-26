@@ -9,7 +9,7 @@ use std::f64::consts::{FRAC_PI_2, PI, TAU};
 use super::arena::{Arena, Full};
 use super::compose::{
     Action, ActorInput, CommonInput, DollInput, FigureInput, MobInput, Scratch, advance_stance_weight,
-    attack_clip_time, target_stance_weight,
+    attack_clip_time, lower_body_unwind, target_stance_weight,
 };
 use super::doll::Doll;
 use super::glb::MorkActorVertex;
@@ -189,6 +189,9 @@ struct Actor {
     /// Whether its slot's entry of the table's `poses` holds its last pose: set by a pose it made far, cleared in
     /// every pump it is not far in, and not yet by a spawn.
     held: bool,
+    /// The heading (`MorkPlacement::yaw`) the pose held in `poses` was composed for; reused on held frames for
+    /// figures with `lower_body` so a facing turn between poses does not swing turned legs in world space.
+    held_yaw: f32,
 }
 
 /// What an actor's figure keeps between pumps, its kind's figure's: fixed size, so every slot holds either.
@@ -202,6 +205,22 @@ enum FigureState {
 struct MobState {
     /// Radians, wrapping at the walk's period (`MobInput::gait_phase`).
     gait_phase: f64,
+    /// Where the mob was last drawn, so the next pump drives gait and walk blend from drawn motion.
+    last_drawn: MorkPosition,
+    /// Exponentially smoothed drawn forward speed (m/s), capped at `2 * idle_blend_speed`, fed to
+    /// compose as `CommonInput::speed` once `drawn` is set.
+    blend_speed: f64,
+    /// Whether a pump with `dt > 0` has seeded `blend_speed` from drawn motion; until then compose
+    /// keeps `motion.speed()`.
+    drawn: bool,
+    /// Exponentially smoothed drawn horizontal velocity (m/s) in world XZ, for lower-body turning.
+    smoothed_velocity: [f64; 2],
+    /// World-space heading (radians, `[-PI, PI)`) the legs currently point along; `None` until the
+    /// first `dt > 0` pump seeds it from the actor's facing so spawn-then-`set_motion` starts aligned.
+    leg_heading: Option<f64>,
+    /// Radians the lower body is turned from facing toward drawn travel (`[-PI, PI)`; `0.0` when
+    /// the figure defines no `lower_body`).
+    lower_body_turn: f64,
     stance_weight: f64,
     attack: Option<Attack>,
     flinch_time: Option<f64>,
@@ -232,6 +251,41 @@ struct DollState {
 /// playing its gait, so that the wire's quantised yaw and velocity cannot flip it back and forth.
 const REVERSE_SLACK: f64 = PI / 18.0;
 
+/// Time constant (seconds) of the exponential smoother driving a mob's walk/idle blend from drawn
+/// forward speed: crosses a 35 ms late-word stall above full walk (`w = 1`) and settles a pinned
+/// stop to rest in ~0.3 s.
+const MOB_BLEND_TAU: f64 = 0.08;
+
+/// Floor fraction of `idle_blend_speed` below which a mob's decaying `blend_speed` snaps to `0.0`
+/// once drawn forward motion ceases, so a standing mob reaches exact rest instead of an asymptotic
+/// tail.
+const MOB_BLEND_ZERO_FRACTION: f64 = 1e-4;
+
+/// Time constant (seconds) of the exponential smoother on drawn horizontal velocity (`u`) driving a
+/// mob's lower-body turn toward sustained travel while cancelling side-to-side shoves.
+const MOB_TURN_VELOCITY_TAU: f64 = 0.10;
+
+/// Smoothed drawn speed range (m/s) over which the turn rate rises continuously from 0 at
+/// `MOB_TURN_SPEED_LOW` to the full walking rate at `MOB_TURN_SPEED_HIGH` (and back to the full
+/// walking rate toward facing at 0 m/s), so the rate never jumps where the two goals meet.
+const MOB_TURN_SPEED_LOW: f64 = 0.60;
+const MOB_TURN_SPEED_HIGH: f64 = 1.00;
+
+/// Greatest angular speed (rad/s) at which a walking mob turns its legs (540 deg/s).
+const MOB_TURN_WALK_RATE: f64 = 3.0 * PI;
+
+/// Greatest angular speed (rad/s) at which a standing mob (`w < 0.1`, `|u| >= MOB_TURN_SPEED_HIGH`)
+/// turns its legs and chest (1440 deg/s, 24 deg/frame at 60 fps): slowest of `{720, 900, 1440}`
+/// keeping B2(b) still-leg stretches at or under `0.585 m` without a one-frame jump.
+const MOB_TURN_STAND_RATE: f64 = 8.0 * PI;
+
+/// Walk share below which a mob setting off from rest turns at `MOB_TURN_STAND_RATE`.
+const MOB_STAND_TURN_WEIGHT: f64 = 0.1;
+
+/// Deadband around facing (0.5 deg): when both the turn goal and the legs lie within it, the legs
+/// take the facing exactly so off-axis rounding keeps straight walks on the unturned composer path.
+const MOB_TURN_STRAIGHT_SNAP: f64 = 0.5 * PI / 180.0;
+
 #[derive(Clone, Copy)]
 struct Slot {
     generation: u32,
@@ -260,10 +314,91 @@ fn turned_toward(from: f64, to: f64, step: f64) -> f64 {
     if off.abs() <= step { to } else { from + step.copysign(off) }
 }
 
+/// Caps a leg-heading step `delta` (in `[-PI, PI]`) from relative angle `a0 = wrapped(leg - heading)`
+/// so the upper-body turn `c(a) = a - lower_body_unwind(a, yaw_limit)` changes by at most `max_chest`
+/// radians. Past `PI - yaw_limit`, `c(a)` has slope `2`, so a full stand-rate leg step would turn the
+/// chest at `2 * MOB_TURN_STAND_RATE`; capping guarantees `|delta_chest| <= max_chest + |delta_facing|`.
+fn cap_lower_body_chest_step(a0: f64, delta: f64, max_chest: f64, yaw_limit: f64) -> f64 {
+    if delta == 0.0 || max_chest >= PI {
+        return delta;
+    }
+    let chest = |a: f64| {
+        let w = wrapped(a);
+        w - lower_body_unwind(w, yaw_limit)
+    };
+    let c0 = chest(a0);
+    let c1 = chest(a0 + delta);
+    let mut dc = wrapped(c1 - c0);
+    if delta > 0.0 && dc < -1e-12 {
+        dc += TAU;
+    } else if delta < 0.0 && dc > 1e-12 {
+        dc -= TAU;
+    }
+    if dc.abs() <= max_chest + 1e-12 {
+        return delta;
+    }
+    let c_cap = wrapped(c0 + max_chest.copysign(delta));
+    let m = c_cap.abs();
+    let a_cap = if m == 0.0 {
+        yaw_limit.copysign(delta)
+    } else {
+        let a_mag = if m <= PI - 2.0 * yaw_limit { m + yaw_limit } else { f64::midpoint(m, PI) };
+        a_mag.copysign(c_cap)
+    };
+    let mut d_cap = wrapped(a_cap - wrapped(a0));
+    if delta > 0.0 && d_cap < 0.0 {
+        d_cap += TAU;
+    } else if delta < 0.0 && d_cap > 0.0 {
+        d_cap -= TAU;
+    }
+    if delta > 0.0 { d_cap.clamp(0.0, delta) } else { d_cap.clamp(delta, 0.0) }
+}
+
+impl MobState {
+    /// Advances the mob's world-space `leg_heading` toward sustained drawn velocity `u` (when
+    /// `|u| > MOB_TURN_SPEED_LOW`) or back toward `heading` (when `|u| <= MOB_TURN_SPEED_LOW`) with
+    /// a rate continuous through zero at `MOB_TURN_SPEED_LOW` and bounded so neither legs nor chest
+    /// exceed `MOB_TURN_STAND_RATE`.
+    fn advance_lower_body_turn(&mut self, dx: f64, dz: f64, heading: f64, blend: f64, yaw_limit: f64, dt: f64) {
+        let alpha_u = -(-dt / MOB_TURN_VELOCITY_TAU).exp_m1();
+        self.smoothed_velocity[0] += (dx / dt - self.smoothed_velocity[0]) * alpha_u;
+        self.smoothed_velocity[1] += (dz / dt - self.smoothed_velocity[1]) * alpha_u;
+        let u_len = self.smoothed_velocity[0].hypot(self.smoothed_velocity[1]);
+        let heading_w = wrapped(heading);
+        let leg = self.leg_heading.unwrap_or(heading_w);
+        let walk_share = if self.drawn { (self.blend_speed / blend).clamp(0.0, 1.0) } else { 0.0 };
+        let (goal, rate) = if u_len >= MOB_TURN_SPEED_HIGH {
+            let r = if walk_share < MOB_STAND_TURN_WEIGHT { MOB_TURN_STAND_RATE } else { MOB_TURN_WALK_RATE };
+            (self.smoothed_velocity[0].atan2(self.smoothed_velocity[1]), r)
+        } else if u_len > MOB_TURN_SPEED_LOW {
+            let frac = (u_len - MOB_TURN_SPEED_LOW) / (MOB_TURN_SPEED_HIGH - MOB_TURN_SPEED_LOW);
+            (self.smoothed_velocity[0].atan2(self.smoothed_velocity[1]), MOB_TURN_WALK_RATE * frac)
+        } else {
+            let frac = (MOB_TURN_SPEED_LOW - u_len) / MOB_TURN_SPEED_LOW;
+            (heading_w, MOB_TURN_WALK_RATE * frac)
+        };
+        let next_leg = if wrapped(goal - heading_w).abs() <= MOB_TURN_STRAIGHT_SNAP
+            && wrapped(leg - heading_w).abs() <= MOB_TURN_STRAIGHT_SNAP
+        {
+            heading_w
+        } else {
+            let diff = wrapped(goal - leg);
+            let max_step = rate * dt;
+            let raw_delta = if diff.abs() <= max_step { diff } else { max_step.copysign(diff) };
+            let delta =
+                cap_lower_body_chest_step(wrapped(leg - heading_w), raw_delta, MOB_TURN_STAND_RATE * dt, yaw_limit);
+            if (delta - diff).abs() < 1e-15 { wrapped(goal) } else { wrapped(leg + delta) }
+        };
+        self.leg_heading = Some(next_leg);
+        self.lower_body_turn =
+            if next_leg.to_bits() == heading_w.to_bits() { 0.0 } else { wrapped(next_leg - heading_w) };
+    }
+}
+
 impl FigureState {
-    fn of(figure: &Figure<'_>) -> Self {
+    fn of(figure: &Figure<'_>, position: MorkPosition) -> Self {
         match figure {
-            Figure::Mob { .. } => Self::Mob(MobState::default()),
+            Figure::Mob { .. } => Self::Mob(MobState { last_drawn: position, ..MobState::default() }),
             Figure::Doll(_) => Self::Doll(DollState::default()),
         }
     }
@@ -288,33 +423,77 @@ impl Actor {
             (Figure::Doll(_), FigureState::Doll(doll)) => FigureInput::Doll(doll.input(self.motion)),
             _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
         };
-        let common = CommonInput {
-            id: Some(self.seed),
-            seed: f64::from(self.seed),
-            speed: self.motion.speed(),
-            idle_time: Some(self.idle_time),
+        let speed = match &self.figure {
+            FigureState::Mob(mob) if mob.drawn => mob.blend_speed,
+            _ => self.motion.speed(),
         };
+        let common =
+            CommonInput { id: Some(self.seed), seed: f64::from(self.seed), speed, idle_time: Some(self.idle_time) };
         ActorInput { common, figure }
     }
 
-    /// Advances the clocks by `dt` seconds, and the position by the velocity unless it is `placed` each pump by the
-    /// one who knows better, as the first person's own row is.
+    /// Advances the position by the velocity unless it is `placed` each pump by the one who knows
+    /// better, as the first person's own row is.
     #[allow(clippy::cast_possible_truncation)] // a step of one frame, in metres
-    fn advance(&mut self, kind: &Kind<'_>, dt: f64, placed: bool) {
-        let travelled = self.motion.speed() * dt;
+    fn step_position(&mut self, dt: f64, placed: bool) {
         let step = self.motion.velocity.map(|speed| (f64::from(speed) * dt) as f32);
         // A step the position cannot take, past the world's edge or longer than one move may be,
         // leaves the actor where it stands.
         if let Some(moved) = self.position.moved(step).filter(|_| !placed) {
             self.position = moved;
         }
+    }
+
+    /// Advances the clocks and figure state by `dt` seconds once the pump's drawn `position` (after
+    /// any `stand` callback) is final. When the figure defines `lower_body`, the legs keep a world
+    /// heading turning toward smoothed drawn velocity (rate continuous through 0 at
+    /// `MOB_TURN_SPEED_LOW`, up to `MOB_TURN_STAND_RATE` from standing and `MOB_TURN_WALK_RATE` while
+    /// walking), and gait and walk blend follow `max(0, drawn_way · leg_heading)`. Without
+    /// `lower_body`, `lower_body_turn` stays 0 and gait and walk blend follow the horizontal length
+    /// of the drawn way (`dx.hypot(dz)`) so figures that cannot turn their legs still walk when
+    /// pushed sideways at a door.
+    fn advance_figure(&mut self, kind: &Kind<'_>, dt: f64) {
         self.idle_time += dt;
         match (&kind.figure, &mut self.figure) {
-            (Figure::Mob { humanoid, stride_metres, gait_period }, FigureState::Mob(mob)) => {
-                mob.gait_phase = (mob.gait_phase + travelled / stride_metres * TAU) % gait_period;
+            (Figure::Mob { humanoid, stride_metres, clip_distance, gait_period }, FigureState::Mob(mob)) => {
+                let [dx, _, dz] = mob.last_drawn.to(&self.position).map(f64::from);
+                mob.last_drawn = self.position;
+                let blend = humanoid.walk.idle_blend_speed.expect("validated at kind load");
+                let step = if let Some(lower) = humanoid.lower_body {
+                    let heading = f64::from(self.motion.heading);
+                    if dt > 0.0 {
+                        mob.advance_lower_body_turn(dx, dz, heading, blend, lower.yaw_limit, dt);
+                    }
+                    let leg_heading = if mob.lower_body_turn == 0.0 { heading } else { heading + mob.lower_body_turn };
+                    let (sin, cos) = leg_heading.sin_cos();
+                    (dx * sin + dz * cos).max(0.0)
+                } else {
+                    dx.hypot(dz)
+                };
+                if step > 0.0 {
+                    let delta = (step % clip_distance) / stride_metres * TAU;
+                    let next = (mob.gait_phase + delta).rem_euclid(*gait_period);
+                    mob.gait_phase = if next < *gait_period { next } else { 0.0 };
+                }
+                if dt > 0.0 {
+                    let sample = (step / dt).min(2.0 * blend);
+                    if mob.drawn {
+                        let alpha = -(-dt / MOB_BLEND_TAU).exp_m1();
+                        mob.blend_speed += (sample - mob.blend_speed) * alpha;
+                    } else {
+                        mob.blend_speed = sample;
+                        mob.drawn = true;
+                    }
+                    if sample <= 0.0 && mob.blend_speed < MOB_BLEND_ZERO_FRACTION * blend {
+                        mob.blend_speed = 0.0;
+                    }
+                }
                 mob.advance(humanoid, self.motion.chasing, dt);
             }
-            (Figure::Doll(doll), FigureState::Doll(state)) => state.advance(doll, self.motion, travelled, dt),
+            (Figure::Doll(doll), FigureState::Doll(state)) => {
+                let travelled = self.motion.speed() * dt;
+                state.advance(doll, self.motion, travelled, dt);
+            }
             _ => unreachable!("an actor's figure state is its kind's figure's, from its spawn"),
         }
     }
@@ -328,6 +507,7 @@ impl MobState {
             stance_weight: Some(self.stance_weight),
             hit_flinch_time: self.flinch_time,
             head_yaw: self.head_yaw,
+            lower_body_turn: self.lower_body_turn,
             ..MobInput::default()
         };
         if let Some(attack) = &self.attack {
@@ -470,6 +650,19 @@ pub struct Table<'a> {
     xforms: &'a mut [BoneXform],
 }
 
+/// Writes one composed actor's bone transforms into its f32 GPU palette row.
+#[allow(clippy::cast_possible_truncation)] // GPU palette rows are f32
+fn write_palette_row(palette: &mut [f32], xforms: &[BoneXform]) {
+    for (out, BoneXform { r, t }) in palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter()) {
+        for axis in 0..3 {
+            for column in 0..3 {
+                out[axis * 4 + column] = r[axis * 3 + column] as f32;
+            }
+            out[axis * 4 + 3] = t[axis] as f32;
+        }
+    }
+}
+
 impl Table<'_> {
     /// The bytes `new` places for `capacity` slots and `rigs`.
     pub fn footprint(capacity: u32, rigs: &Rigs<'_>) -> Result<usize, Full> {
@@ -550,13 +743,14 @@ impl<'a> Table<'a> {
             position,
             motion: Motion::walking(0.0, heading, false).expect("the heading was checked"),
             idle_time: 0.0,
-            figure: FigureState::of(&rigs.kinds[kind].figure),
+            figure: FigureState::of(&rigs.kinds[kind].figure, position),
             wielded: 0,
             light: MorkActorLight::slotless(),
             level: 0,
             phase: None,
             far: false,
             held: false,
+            held_yaw: heading,
         });
         Ok(MorkActorHandle { slot, generation: entry.generation })
     }
@@ -599,8 +793,12 @@ impl<'a> Table<'a> {
     /// climbs, or its look. One put somewhere new is not seen turning from where it was.
     pub fn face_at_once(&mut self, handle: MorkActorHandle) -> Result<(), ActorError> {
         let actor = self.actor_mut(handle)?;
-        if let FigureState::Doll(doll) = &mut actor.figure {
-            doll.body_heading = actor.motion.body_heading.map(f64::from);
+        match &mut actor.figure {
+            FigureState::Doll(doll) => doll.body_heading = actor.motion.body_heading.map(f64::from),
+            FigureState::Mob(mob) => {
+                mob.leg_heading = None;
+                mob.lower_body_turn = 0.0;
+            }
         }
         Ok(())
     }
@@ -653,6 +851,23 @@ impl<'a> Table<'a> {
             return Err(ActorError::BadArgument);
         }
         self.actor_mut(handle)?.position = position;
+        Ok(())
+    }
+
+    /// Moves the actor directly to `position` as a teleport or snap rather than walked motion:
+    /// for a mob, re-anchors `last_drawn` so the jump does not advance its gait or walk blend and
+    /// clears any far-held pose so the next pump poses it afresh; dolls stay as `place` leaves them.
+    pub fn place_at_once(&mut self, handle: MorkActorHandle, position: MorkPosition) -> Result<(), ActorError> {
+        if !position.is_valid() {
+            return Err(ActorError::BadArgument);
+        }
+        let actor = self.actor_mut(handle)?;
+        actor.position = position;
+        if let FigureState::Mob(mob) = &mut actor.figure {
+            mob.last_drawn = position;
+            mob.smoothed_velocity = [0.0; 2];
+            actor.held = false;
+        }
         Ok(())
     }
 
@@ -719,8 +934,9 @@ impl<'a> Table<'a> {
     /// nothing moves.
     ///
     /// An actor far from the camera (`Rigs::is_far`) is posed in one pump of `Rigs::pose_every` and drawn as last
-    /// posed in the others, its placement and clocks following every pump. Each takes its pump, a phase, on entering
-    /// the far actors: the least held by them, the lowest of those, so that while the phases stay balanced the
+    /// posed in the others, its position and clocks following every pump (figures with `lower_body` also keep the
+    /// held pose's yaw until posed anew so turned legs do not swing in world space). Each takes its pump, a phase, on
+    /// entering the far actors: the least held by them, the lowest of those, so that while the phases stay balanced the
     /// share a pump poses is even whichever slots they stand in (departures can empty a phase, so it is no bound on
     /// every pump). One with no held pose, a new actor or one that was near in the last pump, is posed at once,
     /// off its phase, as is everybody in the first pump.
@@ -750,23 +966,20 @@ impl<'a> Table<'a> {
         }
         let dt = f64::from(dt);
         // The slot of the actor seen from its eye, and the eye.
-        let seen_from = match first_person {
-            Some(FirstPerson { actor, eye }) => {
-                self.actor(actor)?;
-                Some((actor.slot as usize, eye))
-            }
-            None => None,
-        };
+        let seen_from = first_person
+            .map(|FirstPerson { actor, eye }| self.actor(actor).map(|_| (actor.slot as usize, eye)))
+            .transpose()?;
         for (slot, entry) in self.slots.iter_mut().enumerate() {
             let Some(actor) = entry.actor.as_mut() else { continue };
             let eye = seen_from.filter(|(at, _)| *at == slot).map(|(_, eye)| eye);
             if let Some(eye) = eye {
                 (actor.motion.heading, actor.motion.pitch) = (eye.yaw, eye.pitch);
             }
-            actor.advance(&rigs.kinds[actor.kind], dt, eye.is_some());
+            actor.step_position(dt, eye.is_some());
             if let Some(stand) = stand.as_mut() {
                 stand(MorkActorHandle { slot: slot as u32, generation: entry.generation }, &mut actor.position);
             }
+            actor.advance_figure(&rigs.kinds[actor.kind], dt);
             let offset = camera.to(&actor.position);
             actor.level = rigs.level_at(actor.kind, offset);
             actor.far = eye.is_none() && rigs.is_far(offset);
@@ -810,37 +1023,33 @@ impl<'a> Table<'a> {
                 // Past its kind's bones a row holds no other actor's, so that a row is a function of its actor.
                 unused.fill(0.0);
                 let pose = &mut self.poses[slot * self.row_floats..][..floats];
+                let mut yaw = actor.body_heading();
                 if actor.held && actor.phase != Some(self.schedule) {
                     palette.copy_from_slice(pose);
+                    if matches!(&kind.figure, Figure::Mob { humanoid, .. } if humanoid.lower_body.is_some()) {
+                        yaw = actor.held_yaw;
+                    }
                 } else {
                     kind.figure.compose(&actor.input(kind), &mut self.scratch, xforms);
                     if let (Some(eye), Figure::Doll(doll)) = (seen, &kind.figure) {
                         let [x, _, z] = doll.posed_eye(xforms);
                         doll.hide_for_first_person(xforms);
-                        let (sin, cos) = f64::from(actor.body_heading()).sin_cos();
+                        let (sin, cos) = f64::from(yaw).sin_cos();
                         // The posed eye turned into the world as the renderer turns the row (`MorkPlacement::yaw`).
                         let (eye_x, eye_z) = (cos * x + sin * z, cos * z - sin * x);
                         let [to_x, _, to_z] = camera.to(&eye.position);
                         offset[0] = to_x - eye_x as f32;
                         offset[2] = to_z - eye_z as f32;
                     }
-                    for (out, BoneXform { r, t }) in
-                        palette.as_chunks_mut::<FLOATS_PER_BONE>().0.iter_mut().zip(xforms.iter())
-                    {
-                        for axis in 0..3 {
-                            for column in 0..3 {
-                                out[axis * 4 + column] = r[axis * 3 + column] as f32;
-                            }
-                            out[axis * 4 + 3] = t[axis] as f32;
-                        }
-                    }
+                    write_palette_row(palette, xforms);
                     actor.held = actor.phase.is_some();
                     if actor.held {
                         pose.copy_from_slice(palette);
+                        actor.held_yaw = yaw;
                     }
                     posed += 1;
                 }
-                self.placements[row] = MorkPlacement { offset, yaw: actor.body_heading() };
+                self.placements[row] = MorkPlacement { offset, yaw };
                 self.handles[row] = MorkActorHandle { slot: slot as u32, generation };
                 self.wielded[row] = actor.wielded;
                 self.lights[row] = actor.light;
@@ -1048,5 +1257,1203 @@ impl Kind<'_> {
             index_count: mesh.indices.len() as u32,
             bones: self.figure.body().bones.len() as u32,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::f32::consts::{FRAC_PI_2, FRAC_PI_4};
+    use std::f64::consts::FRAC_1_SQRT_2;
+
+    use super::*;
+    use crate::actors::arena::OwnedBlock;
+    use crate::actors::glb::Mesh;
+    use crate::actors::lod::Lods;
+    use crate::actors::math::{IDENTITY_Q, Mat3, Vec3, euler_to_mat, mat_to_quat, mul_mm, rot_x, rot_y, transpose};
+    use crate::actors::rig::{
+        Body, Bone, Easing, Extent, Frame, Idle, Look, MobLowerBody, OverlayClip, OverlayFrames, PoseClip,
+        QuatOverlayFrame, RolePaths, SpineShare,
+    };
+    use crate::content::ActorPoseRate;
+
+    const STRIDE: f64 = 1.34;
+    const BLEND_SPEED: f64 = 0.30;
+    const ORIGIN: MorkPosition = MorkPosition { chunk: [0, 0, 0], offset: [4.0, 0.0, 4.0] };
+
+    fn synthetic_body<'a>(arena: &Arena<'a>) -> Body<'a> {
+        let names = arena.collect(["hip", "leg_l", "leg_r", "arm"].into_iter(), |s| arena.str(s)).expect("names");
+        let bones = arena
+            .collect(
+                [
+                    Bone { parent: None, head: [0.0, 0.9, 0.0], joint: None },
+                    Bone { parent: Some(0), head: [-0.12, 0.85, 0.0], joint: None },
+                    Bone { parent: Some(0), head: [0.12, 0.85, 0.0], joint: None },
+                    Bone { parent: Some(0), head: [0.25, 1.3, 0.0], joint: None },
+                ]
+                .into_iter(),
+                Ok::<_, Full>,
+            )
+            .expect("bones");
+        let extents = arena
+            .collect(
+                [
+                    Extent { bone: 1, min: [-0.18, 0.0, -0.08], max: [-0.06, 0.08, 0.14] },
+                    Extent { bone: 2, min: [0.06, 0.0, -0.08], max: [0.18, 0.08, 0.14] },
+                ]
+                .into_iter(),
+                Ok::<_, Full>,
+            )
+            .expect("extents");
+        Body { names, bones, extents, head: 0, look: Look { yaw_limit: 0.5, turn_rate: 2.0 } }
+    }
+
+    fn synthetic_mob_kind<'a>(arena: &Arena<'a>, name: &'a str, cycles: f64, with_lower_body: bool) -> Kind<'a> {
+        let body = synthetic_body(arena);
+        let names = body.names;
+        let frame = |root: Vec3, rots: [f64; 4]| -> Frame<'a> {
+            let mat = arena.collect(rots.into_iter().map(rot_x), Ok::<_, Full>).expect("mat");
+            let quat = arena.collect(mat.iter().map(mat_to_quat), Ok::<_, Full>).expect("quat");
+            Frame { root, quat, mat }
+        };
+        let phases = arena.collect((0..4).map(|k| f64::from(k) / 4.0), Ok::<_, Full>).expect("phases");
+        let easing = arena.slice(4, Easing::Linear).expect("easing");
+        let idle = PoseClip {
+            looping: true,
+            frames: arena
+                .collect(
+                    [
+                        frame([0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]),
+                        frame([0.0, 0.0, 0.0], [4.0, 6.0, -4.0, 10.0]),
+                        frame([0.0, 0.0, 0.0], [8.0, 12.0, -2.0, 20.0]),
+                        frame([0.0, 0.0, 0.0], [4.0, 6.0, -8.0, 10.0]),
+                    ]
+                    .into_iter(),
+                    Ok::<_, Full>,
+                )
+                .expect("idle"),
+            phases,
+            easing,
+            span: 1.0,
+            cycles: None,
+            idle_blend_speed: None,
+            stride_metres: None,
+        };
+        let walk = PoseClip {
+            looping: true,
+            frames: arena
+                .collect(
+                    [
+                        frame([0.0, 0.0, 0.0], [5.0, -35.0, 35.0, 25.0]),
+                        frame([0.0, 0.0, 0.0], [10.0, 0.0, 0.0, 0.0]),
+                        frame([0.0, 0.0, 0.0], [5.0, 35.0, -35.0, -25.0]),
+                        frame([0.0, 0.0, 0.0], [10.0, 0.0, 0.0, 0.0]),
+                    ]
+                    .into_iter(),
+                    Ok::<_, Full>,
+                )
+                .expect("walk"),
+            phases,
+            easing,
+            span: 1.0,
+            cycles: Some(cycles),
+            idle_blend_speed: Some(BLEND_SPEED),
+            stride_metres: Some(STRIDE),
+        };
+        let overlay_frame = QuatOverlayFrame {
+            present: arena.slice(4, false).expect("present"),
+            rotations: arena.slice(4, IDENTITY_Q).expect("rotations"),
+            walk_blend_weight: 1.0,
+            drop_metres: 0.0,
+        };
+        let overlay = |duration: f64, hit_at: Option<f64>| OverlayClip {
+            duration,
+            hit_at,
+            side_scales_z: false,
+            walk_blend: arena.slice(4, false).expect("walk_blend"),
+            frames: OverlayFrames::Quat(arena.slice(2, overlay_frame).expect("overlay frames")),
+        };
+        let lower_body = with_lower_body.then(|| MobLowerBody {
+            yaw_limit: 60.0_f64.to_radians(),
+            spine: arena.slice(1, SpineShare { bone: 3, share: 1.0 }).expect("spine"),
+        });
+        let humanoid = Humanoid {
+            body,
+            idle: Idle::Loop(idle),
+            walk,
+            attack: overlay(0.5, Some(0.25)),
+            flinch: overlay(0.3, None),
+            lower_body,
+            roles: RolePaths { walk: "walk", attack: "attack", flinch: "flinch" },
+        };
+        Kind {
+            name: arena.str(name).expect("name"),
+            figure: Figure::Mob {
+                humanoid,
+                stride_metres: STRIDE,
+                clip_distance: STRIDE * cycles,
+                gait_period: TAU * cycles,
+            },
+            mesh: Mesh { vertices: &[], indices: &[], bones: names },
+            lods: Lods { levels: &[], mixed_bone_faces: false },
+            bone_spheres: arena.slice(4, BoneSphere { centre: [0.0; 3], radius: -1.0 }).expect("spheres"),
+        }
+    }
+
+    fn mob_phase_and_speed(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> (f64, f64) {
+        let input = table.input_of(rigs, handle).expect("live mob");
+        let FigureInput::Mob(mob) = input.figure else { panic!("expected mob") };
+        (mob.gait_phase, input.common.speed)
+    }
+
+    fn phase_wrap_err(got: f64, want: f64, period: f64) -> f64 {
+        let diff = (got - want).rem_euclid(period);
+        diff.min(period - diff)
+    }
+
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn check_stall_and_catchup(rigs: &Rigs<'_>) {
+        let mut block = OwnedBlock::new(Table::footprint(4, rigs).expect("footprint"));
+        let mut table = Table::new(&block.arena(), 4, rigs, 1).expect("table");
+        for speed in [0.9_f32, 3.0] {
+            for fps in [60_u32, 144] {
+                let dt = 1.0 / fps as f32;
+                for stall_ms in [0_u32, 1, 17, 35] {
+                    let h = table.spawn(rigs, 0, 1, ORIGIN, 0.0).expect("spawn");
+                    table.set_motion(h, Motion::walking(speed, 0.0, false).expect("valid")).expect("motion");
+                    let warm = (0.4 * fps as f32).round() as u32;
+                    for _ in 0..warm {
+                        table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                    }
+                    let stall_pos = table.position_of(h).expect("pos");
+                    let stall_frames =
+                        if stall_ms == 0 { 0 } else { ((f64::from(stall_ms) / 1000.0) * f64::from(fps)).ceil() as u32 };
+                    let mut prev_phase = mob_phase_and_speed(&table, rigs, h).0;
+                    for _ in 0..stall_frames {
+                        let mut pin = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = stall_pos;
+                        table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut pin)).expect("pin");
+                        let (phase, blend) = mob_phase_and_speed(&table, rigs, h);
+                        let delta = (phase - prev_phase).rem_euclid(TAU);
+                        assert!(delta < 1e-12, "stall {stall_ms} ms @ {speed} m/s {fps} fps moved gait by {delta}");
+                        assert!(
+                            blend >= BLEND_SPEED,
+                            "stall {stall_ms} ms @ {speed} m/s {fps} fps dipped w < 1: blend={blend}"
+                        );
+                        prev_phase = phase;
+                    }
+                    // Catch up smoothly over 0.25 s by advancing drawn position across the missed distance + walk.
+                    let catch_frames = (0.25 * fps as f32).round() as u32;
+                    let extra_per_frame = speed * (stall_frames as f32 * dt) / catch_frames as f32;
+                    for _ in 0..catch_frames {
+                        let before = table.position_of(h).expect("pos");
+                        table.place(h, before.moved([0.0, 0.0, extra_per_frame]).expect("move")).expect("place");
+                        table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                    }
+                    let end_pos = table.position_of(h).expect("pos");
+                    let total_z = f64::from(ORIGIN.to(&end_pos)[2]);
+                    let (end_phase, _) = mob_phase_and_speed(&table, rigs, h);
+                    let expected = (total_z / STRIDE * TAU).rem_euclid(TAU);
+                    let err = phase_wrap_err(end_phase, expected, TAU);
+                    assert!(
+                        err < 1e-4,
+                        "catch-up {stall_ms} ms @ {speed} m/s {fps} fps phase err {err:.6} (got {end_phase}, want {expected})"
+                    );
+                    table.despawn(h).expect("despawn");
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::cast_precision_loss, clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    fn check_pack_hold_and_release(rigs: &Rigs<'_>) {
+        let mut block = OwnedBlock::new(Table::footprint(4, rigs).expect("footprint"));
+        let mut table = Table::new(&block.arena(), 4, rigs, 1).expect("table");
+        for speed in [0.5_f32, 0.9, 3.0] {
+            for fps in [60_u32, 144] {
+                let dt = 1.0 / fps as f32;
+                let h = table.spawn(rigs, 0, 2, ORIGIN, 0.0).expect("spawn");
+                table.set_motion(h, Motion::walking(speed, 0.0, true).expect("valid")).expect("motion");
+                for _ in 0..fps {
+                    table.pump(rigs, dt, ORIGIN, None).expect("warm");
+                }
+                let pinned = table.position_of(h).expect("pos");
+                let hold_start_phase = mob_phase_and_speed(&table, rigs, h).0;
+                let (mut t_below_0_1, mut t_zero) = (None::<f64>, None::<f64>);
+                let hold_frames = (1.2 * fps as f32).round() as u32;
+                for step in 1..=hold_frames {
+                    let mut pin = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = pinned;
+                    table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut pin)).expect("pin");
+                    let (phase, blend) = mob_phase_and_speed(&table, rigs, h);
+                    assert!(
+                        phase_wrap_err(phase, hold_start_phase, TAU) < 1e-12,
+                        "pinned mob @ {speed} m/s {fps} fps advanced gait"
+                    );
+                    let elapsed = f64::from(step) * f64::from(dt);
+                    if blend / BLEND_SPEED < 0.1 {
+                        t_below_0_1.get_or_insert(elapsed);
+                    }
+                    if blend <= 0.0 {
+                        t_zero.get_or_insert(elapsed);
+                    }
+                }
+                assert!(t_below_0_1.is_some_and(|t| t <= 0.30), "hold decay too slow: {t_below_0_1:?}");
+                assert!(t_zero.is_some_and(|t| t <= 1.0), "hold zero-snap did not trigger: {t_zero:?}");
+                assert!(mob_phase_and_speed(&table, rigs, h).1 <= 0.0, "blend_speed must be 0.0 at release");
+
+                // Release from rest: 0.08 s smoothing ramps from 0 through (0, 1) to full walk.
+                if speed >= 0.9 {
+                    let mut t_full = None::<f64>;
+                    let release_frames = (0.5 * fps as f32).round() as u32;
+                    for step in 1..=release_frames {
+                        table.pump(rigs, dt, ORIGIN, None).expect("release");
+                        let (_, blend) = mob_phase_and_speed(&table, rigs, h);
+                        let w = (blend / BLEND_SPEED).clamp(0.0, 1.0);
+                        if step == 1 {
+                            assert!(w > 0.0 && w < 1.0, "first release frame must ramp smoothly: w={w}");
+                        }
+                        if blend >= BLEND_SPEED {
+                            t_full.get_or_insert(f64::from(step) * f64::from(dt));
+                        }
+                    }
+                    assert!(
+                        t_full.is_some_and(|t| (0.04..=0.09).contains(&t)),
+                        "release @ {speed} m/s {fps} fps reached full walk at {t_full:?} s"
+                    );
+                    let (_, settled_blend) = mob_phase_and_speed(&table, rigs, h);
+                    assert!(settled_blend > 0.95 * 2.0 * BLEND_SPEED, "release did not reach cap: {settled_blend}");
+                }
+                table.despawn(h).expect("despawn");
+            }
+        }
+        // Backward push via stand while facing +Z: figure without `lower_body` (kind 0, Rule A)
+        // walks by drawn-way length `dx.hypot(dz)` instead of gliding on still legs; figure with
+        // `lower_body` (kind 2) below turn speed keeps 0 gait and 0 blend.
+        let dt = 1.0 / 60.0_f32;
+        let h_no = table.spawn(rigs, 0, 3, ORIGIN, 0.0).expect("spawn no_lower");
+        table.set_motion(h_no, Motion::walking(2.0, 0.0, false).expect("valid")).expect("motion");
+        let mut pos_now = ORIGIN;
+        let mut back_dist = 0.0_f64;
+        for _ in 0..70 {
+            pos_now = pos_now.moved([0.0, 0.0, -0.02]).expect("back");
+            back_dist += 0.02;
+            let mut push = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = pos_now;
+            table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut push)).expect("push");
+            let (phase, blend) = mob_phase_and_speed(&table, rigs, h_no);
+            let want = (back_dist / STRIDE * TAU).rem_euclid(TAU);
+            assert!(phase_wrap_err(phase, want, TAU) < 1e-4, "Rule A backward push phase {phase:.5} != {want:.5}");
+            assert!(blend > 0.0, "Rule A backward push must lift blend: {blend}");
+        }
+        table.despawn(h_no).expect("despawn");
+
+        let h_lb = table.spawn(rigs, 2, 3, ORIGIN, 0.0).expect("spawn with_lower");
+        table.set_motion(h_lb, Motion::walking(2.0, 0.0, false).expect("valid")).expect("motion");
+        let back_one = ORIGIN.moved([0.0, 0.0, -0.02]).expect("back one");
+        let mut push_one = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = back_one;
+        table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut push_one)).expect("push one");
+        assert!(mob_phase_and_speed(&table, rigs, h_lb).0 < 1e-12, "lower_body single backward shove must give 0 gait");
+        assert!(mob_phase_and_speed(&table, rigs, h_lb).1 <= 0.0, "lower_body single backward shove must give 0 blend");
+        table.despawn(h_lb).expect("despawn");
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_shoves_angles_and_forward_easing(rigs: &Rigs<'_>) {
+        let mut block = OwnedBlock::new(Table::footprint(4, rigs).expect("footprint"));
+        let mut table = Table::new(&block.arena(), 4, rigs, 1).expect("table");
+        let dt = 1.0 / 60.0_f32;
+
+        // 1. Figure with `lower_body` (kind 2): alternating sideways shoves (|u| < v_lo) give 0 gait/blend;
+        //    figure without `lower_body` (kind 0, Rule A): steady/alternating sideways shoves advance by |dx|.
+        for speed in [0.30_f32, 3.0] {
+            let h_lb = table.spawn(rigs, 2, 4, ORIGIN, 0.0).expect("spawn");
+            table.set_motion(h_lb, Motion::walking(speed, 0.0, false).expect("valid")).expect("motion");
+            let mut cur = ORIGIN;
+            for step in 0..70_u32 {
+                let sign = if step.is_multiple_of(2) { 1.0_f32 } else { -1.0 };
+                cur = cur.moved([sign * speed * dt, 0.0, 0.0]).expect("side");
+                let mut shove = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = cur;
+                table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut shove)).expect("shove");
+                let (phase, blend) = mob_phase_and_speed(&table, rigs, h_lb);
+                assert!(phase < 1e-12, "lower_body alternating sideways shove advanced gait: {phase}");
+                assert!(blend <= 0.0, "lower_body alternating sideways shove raised blend: {blend}");
+            }
+            table.despawn(h_lb).expect("despawn");
+
+            let h_no = table.spawn(rigs, 0, 4, ORIGIN, 0.0).expect("spawn");
+            table.set_motion(h_no, Motion::walking(speed, 0.0, false).expect("valid")).expect("motion");
+            let mut cur_no = ORIGIN;
+            let mut dist = 0.0_f64;
+            for _ in 0..30_u32 {
+                let dx = speed * dt;
+                cur_no = cur_no.moved([dx, 0.0, 0.0]).expect("side");
+                dist += f64::from(dx);
+                let mut shove = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = cur_no;
+                table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut shove)).expect("shove");
+                let (phase, blend) = mob_phase_and_speed(&table, rigs, h_no);
+                let want = (dist / STRIDE * TAU).rem_euclid(TAU);
+                assert!(phase_wrap_err(phase, want, TAU) < 1e-4, "Rule A sideways shove phase {phase:.5} != {want:.5}");
+                assert!(blend > 0.0, "Rule A sideways shove must lift blend: {blend}");
+            }
+            table.despawn(h_no).expect("despawn");
+        }
+
+        // 2. Single sideways push (+50 mm along +X) with oblique told velocity (+45 deg [2, 0, 2]):
+        //    kind 2 (`lower_body`, |u| < v_lo) gives 0 gait/blend; kind 0 (Rule A) advances by 50 mm.
+        let oblique = Motion {
+            velocity: [2.0, 0.0, 2.0],
+            heading: 0.0,
+            body_heading: None,
+            climbing: false,
+            pitch: 0.0,
+            grounded: true,
+            chasing: true,
+        };
+        let deflected = ORIGIN.moved([0.05, 0.0, 0.0]).expect("side");
+        for (kind_idx, want_dist) in [(2_u32, 0.0_f64), (0, 0.05)] {
+            let h = table.spawn(rigs, kind_idx, 5, ORIGIN, 0.0).expect("spawn");
+            table.set_motion(h, oblique).expect("motion");
+            let mut shove = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = deflected;
+            table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut shove)).expect("oblique shove");
+            let (phase, blend) = mob_phase_and_speed(&table, rigs, h);
+            let want = (want_dist / STRIDE * TAU).rem_euclid(TAU);
+            assert!(phase_wrap_err(phase, want, TAU) < 1e-5, "kind {kind_idx}: oblique shove {phase} != {want}");
+            assert_eq!(blend > 0.0, want_dist > 0.0, "kind {kind_idx}: unexpected blend {blend}");
+            table.despawn(h).expect("despawn");
+        }
+
+        // 3. Diagonal (+45 deg, 50 mm): kind 2 advances by d * cos(45 deg), kind 0 (Rule A) by full d.
+        let diag_d = 0.05_f64;
+        let step_comp = (diag_d * FRAC_1_SQRT_2) as f32;
+        let target = ORIGIN.moved([step_comp, 0.0, step_comp]).expect("diag");
+        for (kind_idx, want_dist) in [(2_u32, f64::from(step_comp)), (0, diag_d)] {
+            let h = table.spawn(rigs, kind_idx, 6, ORIGIN, 0.0).expect("spawn");
+            let mut move_diag = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = target;
+            table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut move_diag)).expect("diag");
+            let want = (want_dist / STRIDE * TAU).rem_euclid(TAU);
+            assert!(phase_wrap_err(mob_phase_and_speed(&table, rigs, h).0, want, TAU) < 1e-5);
+            table.despawn(h).expect("despawn");
+        }
+
+        // 4. Forward easing with zero told velocity steps forward along facing on both kinds.
+        for kind_idx in [0_u32, 2] {
+            let h = table.spawn(rigs, kind_idx, 7, ORIGIN, 0.0).expect("spawn");
+            table.place(h, ORIGIN.moved([0.0, 0.0, 0.05]).expect("ease")).expect("place");
+            table.pump(rigs, dt, ORIGIN, None).expect("ease pump");
+            let (phase, blend) = mob_phase_and_speed(&table, rigs, h);
+            let expected_ease = 0.05 / STRIDE * TAU;
+            assert!(phase_wrap_err(phase, expected_ease, TAU) < 1e-5, "forward ease phase {phase} != {expected_ease}");
+            assert!(blend > 0.0, "forward ease with v_told=0 must lift walk blend: {blend}");
+            table.despawn(h).expect("despawn");
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_headings_east_west_and_slant(rigs: &Rigs<'_>) {
+        let mut block = OwnedBlock::new(Table::footprint(4, rigs).expect("footprint"));
+        let mut table = Table::new(&block.arena(), 4, rigs, 1).expect("table");
+        let dt = 1.0 / 60.0_f32;
+        let sqrt3_over_2 = 3.0_f64.sqrt() / 2.0;
+        let step_d = 0.05_f64;
+
+        for (label, heading) in [("east", FRAC_PI_2), ("west", -FRAC_PI_2), ("slant", FRAC_PI_4)] {
+            let (sin, cos) = f64::from(heading).sin_cos();
+            let walk = Motion::walking(2.0, heading, false).expect("valid");
+            let oblique = Motion {
+                velocity: [(2.0 * (sin + cos)) as f32, 0.0, (2.0 * (cos - sin)) as f32],
+                heading,
+                body_heading: None,
+                climbing: false,
+                pitch: 0.0,
+                grounded: true,
+                chasing: true,
+            };
+            let cases = [
+                ("fwd", walk, [step_d * sin, step_d * cos], step_d),
+                ("perp+", oblique, [step_d * cos, -step_d * sin], 0.0),
+                ("perp-", oblique, [-step_d * cos, step_d * sin], 0.0),
+                ("back", walk, [-step_d * sin, -step_d * cos], 0.0),
+                (
+                    "+60deg",
+                    walk,
+                    [step_d * (0.5 * sin + sqrt3_over_2 * cos), step_d * (0.5 * cos - sqrt3_over_2 * sin)],
+                    0.5 * step_d,
+                ),
+            ];
+            for (tag, motion, [dx, dz], projected_dist) in cases {
+                let moved = ORIGIN.moved([dx as f32, 0.0, dz as f32]).expect("move");
+                // Kind 2 (`lower_body`, |u| < v_lo): facing-projected distance; kind 0 (Rule A): full length.
+                for (kind_idx, want_dist) in [(2_u32, projected_dist), (0, step_d)] {
+                    let h = table.spawn(rigs, kind_idx, 20, ORIGIN, heading).expect("spawn");
+                    table.set_motion(h, motion).expect("motion");
+                    let mut push = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = moved;
+                    table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut push)).expect("pump");
+                    let (phase, blend) = mob_phase_and_speed(&table, rigs, h);
+                    let want = (want_dist / STRIDE * TAU).rem_euclid(TAU);
+                    assert!(
+                        phase_wrap_err(phase, want, TAU) < 1e-5,
+                        "{label} {tag} kind {kind_idx}: phase {phase:.6} != {want:.6}"
+                    );
+                    if want_dist > 0.0 {
+                        assert!(blend > 0.0, "{label} {tag} kind {kind_idx}: expected blend > 0, got {blend}");
+                    } else {
+                        // `MorkPosition::moved` rounds slant steps to f32 (~1e-7 m / dt ~ 1e-5 m/s).
+                        assert!(blend <= 1e-4, "{label} {tag} kind {kind_idx}: expected blend <= 1e-4, got {blend}");
+                    }
+                    table.despawn(h).expect("despawn");
+                }
+            }
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_multi_cycle_clip(rigs: &Rigs<'_>) {
+        let mut block = OwnedBlock::new(Table::footprint(2, rigs).expect("footprint"));
+        let mut table = Table::new(&block.arena(), 2, rigs, 1).expect("table");
+        let h = table.spawn(rigs, 1, 8, ORIGIN, 0.0).expect("spawn 2-cycle mob");
+        let period = 2.0 * TAU;
+        let half_stride = (0.5 * STRIDE) as f32;
+        let mut cur = ORIGIN;
+        for (steps, want) in [(2, TAU), (1, 1.5 * TAU), (1, 0.0), (1, 0.5 * TAU)] {
+            for _ in 0..steps {
+                cur = cur.moved([0.0, 0.0, half_stride]).expect("step");
+                table.place(h, cur).expect("place");
+                table.pump(rigs, 1.0 / 60.0, ORIGIN, None).expect("pump");
+            }
+            let (got, _) = mob_phase_and_speed(&table, rigs, h);
+            let err = phase_wrap_err(got, want, period);
+            assert!(err < 1e-5, "2-cycle clip expected {want:.5}, got {got:.5} (err {err:.6})");
+        }
+        table.despawn(h).expect("despawn");
+
+        // Single drawn step longer than one stride and shorter than the 2-cycle clip (clip_distance = 2 * STRIDE)
+        // must land in the second half of the clip rather than reducing modulo `stride_metres`.
+        for (strides, want) in [(1.5_f64, 1.5 * TAU), (1.25, 1.25 * TAU), (2.5, 0.5 * TAU)] {
+            let h = table.spawn(rigs, 1, 14, ORIGIN, 0.0).expect("spawn 2-cycle single-step mob");
+            let jumped = ORIGIN.moved([0.0, 0.0, (strides * STRIDE) as f32]).expect("single multi-stride step");
+            table.place(h, jumped).expect("place");
+            table.pump(rigs, 1.0 / 60.0, ORIGIN, None).expect("pump");
+            let (got, _) = mob_phase_and_speed(&table, rigs, h);
+            let err = phase_wrap_err(got, want, period);
+            assert!(err < 1e-5, "2-cycle single step of {strides} strides expected {want:.5}, got {got:.5}");
+            table.despawn(h).expect("despawn");
+        }
+    }
+
+    fn check_place_at_once_and_dt_zero(rigs: &Rigs<'_>) {
+        let mut block = OwnedBlock::new(Table::footprint(4, rigs).expect("footprint"));
+        let mut table = Table::new(&block.arena(), 4, rigs, 1).expect("table");
+        let dt = 1.0 / 60.0_f32;
+
+        // 1. Along-travel teleport via `place_at_once` produces 0 gait jump and preserves `blend_speed`.
+        let h = table.spawn(rigs, 0, 9, ORIGIN, 0.0).expect("spawn");
+        table.set_motion(h, Motion::walking(2.0, 0.0, false).expect("valid")).expect("motion");
+        for _ in 0..20 {
+            table.pump(rigs, dt, ORIGIN, None).expect("walk");
+        }
+        let (phase_before, blend_before) = mob_phase_and_speed(&table, rigs, h);
+        let jumped = table.position_of(h).expect("pos").moved([0.0, 0.0, 20.0]).expect("jump");
+        table.place_at_once(h, jumped).expect("place_at_once");
+        let (_, blend_right_after) = mob_phase_and_speed(&table, rigs, h);
+        assert!((blend_right_after - blend_before).abs() < 1e-12, "place_at_once must preserve blend_speed");
+        table.set_motion(h, Motion::walking(0.0, 0.0, false).expect("still")).expect("motion");
+        table.pump(rigs, dt, ORIGIN, None).expect("post-jump pump");
+        let (phase_after, _) = mob_phase_and_speed(&table, rigs, h);
+        assert!(phase_wrap_err(phase_after, phase_before, TAU) < 1e-12, "place_at_once must not jump gait");
+        table.despawn(h).expect("despawn");
+
+        // 2. `dt == 0.0` before first timed pump preserves `motion.speed()` and produces no NaN.
+        let h = table.spawn(rigs, 0, 10, ORIGIN, 0.0).expect("spawn");
+        table.set_motion(h, Motion::walking(2.0, 0.0, false).expect("valid")).expect("motion");
+        table.pump(rigs, 0.0, ORIGIN, None).expect("dt zero");
+        let (phase_z, speed_z) = mob_phase_and_speed(&table, rigs, h);
+        assert!(phase_z.is_finite() && phase_z < 1e-12);
+        assert!((speed_z - 2.0).abs() < 1e-12, "dt=0 must preserve motion.speed(): got {speed_z}");
+        assert!(table.palette_row(0).iter().all(|v| v.is_finite()));
+        table.despawn(h).expect("despawn");
+
+        // 3. Far-held `place_at_once` on an off-phase pump clears `held` and re-poses afresh.
+        let rigs_far = (*rigs).with_far_pose(ActorPoseRate { far_from_m: 10, every: 3 });
+        let mut far_block = OwnedBlock::new(Table::footprint(2, &rigs_far).expect("fp"));
+        let mut ref_block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+        let mut far_table = Table::new(&far_block.arena(), 2, &rigs_far, 1).expect("far");
+        let mut ref_table = Table::new(&ref_block.arena(), 2, rigs, 1).expect("ref");
+        let far_start = ORIGIN.moved([0.0, 0.0, 30.0]).expect("far");
+        let h_far = far_table.spawn(&rigs_far, 0, 11, far_start, 0.0).expect("spawn");
+        let h_ref = ref_table.spawn(rigs, 0, 11, far_start, 0.0).expect("spawn");
+        let walking = Motion::walking(2.0, 0.0, false).expect("walk");
+        far_table.set_motion(h_far, walking).expect("motion");
+        ref_table.set_motion(h_ref, walking).expect("motion");
+        // Pump 0 (schedule 0 -> posed, phase 0, held=true), Pump 1 (schedule 1 -> held stale pose).
+        for _ in 0..2 {
+            far_table.pump(&rigs_far, dt, ORIGIN, None).expect("far");
+            ref_table.pump(rigs, dt, ORIGIN, None).expect("ref");
+        }
+        assert_eq!(far_table.posed(), 0, "pump 1 should hold far pose");
+        let stale = far_table.palette_row(0).to_vec();
+        // Pump 2 (schedule 2 != phase 0): `place_at_once` must clear `held` and force a fresh pose.
+        let snap_to = far_table.position_of(h_far).expect("pos").moved([0.0, 0.0, 5.0]).expect("snap");
+        far_table.place_at_once(h_far, snap_to).expect("snap far");
+        ref_table.place_at_once(h_ref, snap_to).expect("snap ref");
+        far_table.pump(&rigs_far, dt, ORIGIN, None).expect("far pump 2");
+        ref_table.pump(rigs, dt, ORIGIN, None).expect("ref pump 2");
+        assert_eq!(far_table.posed(), 1, "place_at_once must clear held and pose afresh off-phase");
+        assert_eq!(far_table.palette_row(0), ref_table.palette_row(0), "re-posed far mob must match reference");
+        assert_ne!(far_table.palette_row(0), stale.as_slice(), "re-posed far mob must differ from stale pose");
+    }
+
+    fn check_far_mobs_and_vertical_stand(rigs: &Rigs<'_>) {
+        let dt = 1.0 / 60.0_f32;
+        for every in [2_u32, 3, 5] {
+            let rigs_far = (*rigs).with_far_pose(ActorPoseRate { far_from_m: 10, every });
+            let mut far_block = OwnedBlock::new(Table::footprint(2, &rigs_far).expect("fp"));
+            let mut ref_block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut far_table = Table::new(&far_block.arena(), 2, &rigs_far, 1).expect("far");
+            let mut ref_table = Table::new(&ref_block.arena(), 2, rigs, 1).expect("ref");
+            let far_start = ORIGIN.moved([0.0, 0.0, 30.0]).expect("far");
+            let h_far = far_table.spawn(&rigs_far, 0, 12, far_start, 0.0).expect("spawn");
+            let h_ref = ref_table.spawn(rigs, 0, 12, far_start, 0.0).expect("spawn");
+            let walking = Motion::walking(1.8, 0.0, false).expect("walk");
+            far_table.set_motion(h_far, walking).expect("motion");
+            ref_table.set_motion(h_ref, walking).expect("motion");
+            let mut saw_held = false;
+            for _ in 0..15 {
+                far_table.pump(&rigs_far, dt, ORIGIN, None).expect("far");
+                ref_table.pump(rigs, dt, ORIGIN, None).expect("ref");
+                if far_table.posed() > 0 {
+                    assert_eq!(far_table.palette_row(0), ref_table.palette_row(0));
+                    assert_eq!(far_table.input_of(&rigs_far, h_far), ref_table.input_of(rigs, h_ref));
+                } else {
+                    saw_held = true;
+                }
+            }
+            assert!(saw_held, "every={every} should hold pose on off-phase pumps");
+        }
+        // Vertical-only `stand` adjustment contributes 0 to horizontal drawn walk.
+        let mut block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+        let mut table = Table::new(&block.arena(), 2, rigs, 1).expect("table");
+        let h = table.spawn(rigs, 0, 13, ORIGIN, 0.0).expect("spawn");
+        let mut y_pos = ORIGIN;
+        for _ in 0..10 {
+            y_pos = y_pos.moved([0.0, 0.1, 0.0]).expect("lift");
+            let mut lift = |_: MorkActorHandle, pos: &mut MorkPosition| *pos = y_pos;
+            table.pump_standing(rigs, dt, ORIGIN, None, Some(&mut lift)).expect("lift");
+            let (phase, blend) = mob_phase_and_speed(&table, rigs, h);
+            assert!(phase < 1e-12, "vertical stand moved gait: {phase}");
+            assert!(blend <= 0.0, "vertical stand raised blend: {blend}");
+        }
+    }
+
+    #[test]
+    fn mob_drawn_gait_blend_and_shoves() {
+        let mut block = OwnedBlock::new(64 * 1024);
+        let arena = block.arena();
+        let kinds = arena
+            .collect(
+                [
+                    synthetic_mob_kind(&arena, "mob_1", 1.0, false),
+                    synthetic_mob_kind(&arena, "mob_2", 2.0, false),
+                    synthetic_mob_kind(&arena, "mob_lower", 1.0, true),
+                ]
+                .into_iter(),
+                Ok::<_, Full>,
+            )
+            .expect("kinds");
+        let rigs = Rigs::from_kinds(kinds);
+        check_stall_and_catchup(&rigs);
+        check_pack_hold_and_release(&rigs);
+        check_shoves_angles_and_forward_easing(&rigs);
+        check_headings_east_west_and_slant(&rigs);
+        check_multi_cycle_clip(&rigs);
+        check_place_at_once_and_dt_zero(&rigs);
+        check_far_mobs_and_vertical_stand(&rigs);
+    }
+
+    fn synthetic_turning_mob_kind<'a>(arena: &Arena<'a>, name: &'a str, with_lower_body: bool) -> Kind<'a> {
+        // 6-bone pitched rig: 0:pelvis -> 1:spine_01 -> 2:spine_02 -> 3:spine_03 (chest), 4:head (3), 5:leg (0).
+        let names = arena
+            .collect(["pelvis", "spine_01", "spine_02", "spine_03", "head", "leg"].into_iter(), |s| arena.str(s))
+            .expect("names");
+        let bones = arena
+            .collect(
+                [
+                    Bone { parent: None, head: [0.01, 0.86, -0.17], joint: None },
+                    Bone { parent: Some(0), head: [0.01, 0.98, -0.16], joint: None },
+                    Bone { parent: Some(1), head: [0.01, 1.12, -0.12], joint: None },
+                    Bone { parent: Some(2), head: [0.01, 1.28, -0.06], joint: None },
+                    Bone { parent: Some(3), head: [0.22, 1.32, -0.04], joint: None },
+                    Bone { parent: Some(0), head: [0.10, 0.80, -0.17], joint: None },
+                ]
+                .into_iter(),
+                Ok::<_, Full>,
+            )
+            .expect("bones");
+        let extents = arena
+            .collect([Extent { bone: 5, min: [0.05, 0.0, -0.10], max: [0.15, 0.08, 0.20] }].into_iter(), Ok::<_, Full>)
+            .expect("extents");
+        let body = Body { names, bones, extents, head: 4, look: Look { yaw_limit: 0.5, turn_rate: 2.0 } };
+        let rots = [
+            euler_to_mat(12.0, -5.0, 3.0),
+            euler_to_mat(16.0, 4.0, -2.0),
+            euler_to_mat(10.0, -3.0, 2.0),
+            euler_to_mat(-6.0, 2.0, -1.0),
+            euler_to_mat(20.0, -10.0, 8.0),
+            rot_x(-20.0),
+        ];
+        let mat = arena.collect(rots.into_iter(), Ok::<_, Full>).expect("mat");
+        let quat = arena.collect(mat.iter().map(mat_to_quat), Ok::<_, Full>).expect("quat");
+        let f0 = Frame { root: [0.02, 0.0, -0.02], quat, mat };
+        let clip = PoseClip {
+            looping: true,
+            frames: arena.slice(2, f0).expect("frames"),
+            phases: arena.collect([0.0, 0.5].into_iter(), Ok::<_, Full>).expect("phases"),
+            easing: arena.slice(2, Easing::Linear).expect("easing"),
+            span: 1.0,
+            cycles: Some(1.0),
+            idle_blend_speed: Some(BLEND_SPEED),
+            stride_metres: Some(STRIDE),
+        };
+        let empty = QuatOverlayFrame {
+            present: arena.slice(6, false).expect("p"),
+            rotations: arena.slice(6, IDENTITY_Q).expect("r"),
+            walk_blend_weight: 1.0,
+            drop_metres: 0.0,
+        };
+        let overlay = |duration: f64, hit_at: Option<f64>| OverlayClip {
+            duration,
+            hit_at,
+            side_scales_z: false,
+            walk_blend: arena.slice(6, false).expect("wb"),
+            frames: OverlayFrames::Quat(arena.slice(2, empty).expect("f")),
+        };
+        let lower_body = with_lower_body.then(|| {
+            let spine = arena
+                .collect(
+                    [
+                        SpineShare { bone: 1, share: 1.0 / 3.0 },
+                        SpineShare { bone: 2, share: 1.0 / 3.0 },
+                        SpineShare { bone: 3, share: 1.0 / 3.0 },
+                    ]
+                    .into_iter(),
+                    Ok::<_, Full>,
+                )
+                .expect("spine");
+            MobLowerBody { yaw_limit: 60.0_f64.to_radians(), spine }
+        });
+        let humanoid = Humanoid {
+            body,
+            idle: Idle::Loop(clip),
+            walk: clip,
+            attack: overlay(0.5, Some(0.25)),
+            flinch: overlay(0.3, None),
+            lower_body,
+            roles: RolePaths { walk: "walk", attack: "attack", flinch: "flinch" },
+        };
+        Kind {
+            name: arena.str(name).expect("name"),
+            figure: Figure::Mob { humanoid, stride_metres: STRIDE, clip_distance: STRIDE, gait_period: TAU },
+            mesh: Mesh { vertices: &[], indices: &[], bones: names },
+            lods: Lods { levels: &[], mixed_bone_faces: false },
+            bone_spheres: arena.slice(6, BoneSphere { centre: [0.0; 3], radius: -1.0 }).expect("spheres"),
+        }
+    }
+
+    fn palette_bone_rot(row: &[f32], bone: usize) -> Mat3 {
+        let base = bone * MORK_FLOATS_PER_BONE as usize;
+        [
+            f64::from(row[base]),
+            f64::from(row[base + 1]),
+            f64::from(row[base + 2]),
+            f64::from(row[base + 4]),
+            f64::from(row[base + 5]),
+            f64::from(row[base + 6]),
+            f64::from(row[base + 8]),
+            f64::from(row[base + 9]),
+            f64::from(row[base + 10]),
+        ]
+    }
+
+    fn rot_angle_deg(a: &Mat3, b: &Mat3) -> f64 {
+        let d = mul_mm(&transpose(a), b);
+        let trace = d[0] + d[4] + d[8];
+        (((trace - 1.0) * 0.5).clamp(-1.0, 1.0)).acos().to_degrees()
+    }
+
+    fn mob_turn(table: &Table<'_>, rigs: &Rigs<'_>, handle: MorkActorHandle) -> f64 {
+        let input = table.input_of(rigs, handle).expect("mob");
+        let FigureInput::Mob(mob) = input.figure else { panic!("expected mob") };
+        mob.lower_body_turn
+    }
+
+    fn step_piece1_ref(
+        prev: &mut MorkPosition,
+        pos: MorkPosition,
+        heading: f32,
+        dt: f64,
+        state: &mut (f64, f64, bool),
+    ) {
+        let [dx, _, dz] = prev.to(&pos).map(f64::from);
+        *prev = pos;
+        let (sin_h, cos_h) = f64::from(heading).sin_cos();
+        let fwd = (dx * sin_h + dz * cos_h).max(0.0);
+        if fwd > 0.0 {
+            let delta = (fwd % STRIDE) / STRIDE * TAU;
+            let next = (state.0 + delta).rem_euclid(TAU);
+            state.0 = if next < TAU { next } else { 0.0 };
+        }
+        let sample = (fwd / dt).min(2.0 * BLEND_SPEED);
+        if state.2 {
+            let alpha = -(-dt / MOB_BLEND_TAU).exp_m1();
+            state.1 += (sample - state.1) * alpha;
+        } else {
+            state.1 = sample;
+            state.2 = true;
+        }
+        if sample <= 0.0 && state.1 < MOB_BLEND_ZERO_FRACTION * BLEND_SPEED {
+            state.1 = 0.0;
+        }
+    }
+
+    fn check_straight_walk_matches_piece1(rigs: &Rigs<'_>) -> Mat3 {
+        let dt = 1.0 / 60.0_f32;
+        // Fault: turning on straight walk at any heading (axis or slant) would diverge from Piece 1.
+        let mut base_chest_rot = [0.0_f64; 9];
+        for heading in [0.0_f32, FRAC_PI_2, -FRAC_PI_2, FRAC_PI_4, 0.7] {
+            let mut tb = OwnedBlock::new(Table::footprint(4, rigs).expect("fp"));
+            let mut t = Table::new(&tb.arena(), 4, rigs, 1).expect("table");
+            let h_on = t.spawn(rigs, 0, 1, ORIGIN, heading).expect("on");
+            let h_off = t.spawn(rigs, 1, 1, ORIGIN, heading).expect("off");
+            let walk = Motion::walking(1.5, heading, false).expect("walk");
+            t.set_motion(h_on, walk).expect("m");
+            t.set_motion(h_off, walk).expect("m");
+            let mut p1_last = ORIGIN;
+            let mut p1_state = (0.0_f64, 0.0_f64, false);
+            for _ in 0..90 {
+                t.pump(rigs, dt, ORIGIN, None).expect("pump");
+                step_piece1_ref(&mut p1_last, t.position_of(h_on).expect("pos"), heading, f64::from(dt), &mut p1_state);
+                assert_eq!(mob_turn(&t, rigs, h_on), 0.0, "heading {heading}: straight walk must keep 0.0 turn");
+                let (phase_on, speed_on) = mob_phase_and_speed(&t, rigs, h_on);
+                assert_eq!(
+                    (phase_on.to_bits(), speed_on.to_bits()),
+                    (p1_state.0.to_bits(), p1_state.1.to_bits()),
+                    "heading {heading}: straight walk diverged from Piece 1"
+                );
+                let (phase_off, speed_off) = mob_phase_and_speed(&t, rigs, h_off);
+                if heading == 0.0 {
+                    assert_eq!((phase_on, speed_on), (phase_off, speed_off));
+                    assert_eq!(t.palette_row(0), t.palette_row(1), "heading 0: straight walk palette differed");
+                } else {
+                    let phase_err = phase_wrap_err(phase_on, phase_off, TAU);
+                    assert!(
+                        phase_err < 1e-8,
+                        "heading {heading}: phase_on {phase_on:.12} vs phase_off {phase_off:.12} (err {phase_err:.3e})"
+                    );
+                    assert!(
+                        (speed_on - speed_off).abs() < 1e-8,
+                        "heading {heading}: speed_on {speed_on:.12} vs speed_off {speed_off:.12}"
+                    );
+                }
+            }
+            if heading == 0.0 {
+                base_chest_rot = palette_bone_rot(t.palette_row(0), 3);
+            }
+        }
+        base_chest_rot
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_turn_angles_and_chest_aim(rigs: &Rigs<'_>) {
+        let dt = 1.0 / 60.0_f32;
+        let base_chest_rot = check_straight_walk_matches_piece1(rigs);
+        // Fault: snapping when only legs (not goal) lie within 0.5 deg would trap a slow turn (< 0.5 deg/frame) at 0.
+        {
+            let mut tb = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut t = Table::new(&tb.arena(), 2, rigs, 1).expect("t");
+            let h = t.spawn(rigs, 0, 1, ORIGIN, 0.0).expect("s");
+            let rad = 15.0_f64.to_radians();
+            let (sx, sz) = (rad.sin() * 0.62, rad.cos() * 0.62);
+            let mut pos = ORIGIN;
+            for _ in 0..120 {
+                pos = pos.moved([(sx * f64::from(dt)) as f32, 0.0, (sz * f64::from(dt)) as f32]).expect("step");
+                t.place(h, pos).expect("place");
+                t.pump(rigs, dt, ORIGIN, None).expect("pump");
+            }
+            assert!(
+                mob_turn(&t, rigs, h).to_degrees() > 14.0,
+                "slow turn trapped at start: {:.2} deg",
+                mob_turn(&t, rigs, h).to_degrees()
+            );
+        }
+
+        // Faults: wrong turn convergence at 45/90/105/150/180 deg, 90 deg clamp or backward freeze, chest moving
+        // within 60 deg spine allowance, or chest missing Rule 4's ramp back to 0 unwind at 180 deg.
+        for angle_deg in [45.0_f64, 90.0, 105.0, 150.0, 180.0] {
+            let mut b2 = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut t2 = Table::new(&b2.arena(), 2, rigs, 1).expect("t2");
+            let h = t2.spawn(rigs, 0, 2, ORIGIN, 0.0).expect("spawn");
+            let rad = angle_deg.to_radians();
+            let (sx, sz) = (rad.sin() * 1.2, rad.cos() * 1.2);
+            let mut pos = ORIGIN;
+            for _ in 0..120 {
+                pos = pos.moved([(sx * f64::from(dt)) as f32, 0.0, (sz * f64::from(dt)) as f32]).expect("step");
+                t2.place(h, pos).expect("place");
+                t2.pump(rigs, dt, ORIGIN, None).expect("pump");
+            }
+            let turn = mob_turn(&t2, rigs, h);
+            let err_deg = wrapped(turn - rad).abs().to_degrees();
+            assert!(
+                err_deg < 0.5,
+                "angle={angle_deg}: turn {:.2} deg missed target (err {err_deg:.2})",
+                turn.to_degrees()
+            );
+            let (phase_before, blend) = mob_phase_and_speed(&t2, rigs, h);
+            assert!((blend - 2.0 * BLEND_SPEED).abs() < 1e-2, "angle={angle_deg}: blend {blend} did not walk");
+            pos = pos.moved([(sx * f64::from(dt)) as f32, 0.0, (sz * f64::from(dt)) as f32]).expect("step2");
+            t2.place(h, pos).expect("place2");
+            t2.pump(rigs, dt, ORIGIN, None).expect("pump2");
+            let (phase_after, _) = mob_phase_and_speed(&t2, rigs, h);
+            let expected_step = 1.2 * f64::from(dt) / STRIDE * TAU;
+            assert!(
+                phase_wrap_err(phase_after, (phase_before + expected_step).rem_euclid(TAU), TAU) < 1e-3,
+                "angle={angle_deg}: gait did not advance along turned legs"
+            );
+            let chest_rot = palette_bone_rot(t2.palette_row(0), 3);
+            let leftover = (turn - lower_body_unwind(turn, 60.0_f64.to_radians())).to_degrees();
+            let want_chest = mul_mm(&rot_y(leftover), &base_chest_rot);
+            let chest_err = rot_angle_deg(&chest_rot, &want_chest);
+            assert!(
+                chest_err < 0.05,
+                "angle={angle_deg}: chest drifted {chest_err:.4} deg from expected leftover {leftover:.2}"
+            );
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_across_back_and_stand_turn(rigs: &Rigs<'_>) {
+        let dt = 1.0 / 60.0_f32;
+        // 1. Setting off from standing (w < 0.1, |u| >= 1.0) turns faster than walking (up to MOB_TURN_STAND_RATE)
+        //    but never past MOB_TURN_STAND_RATE * dt; while walking (w >= 0.1), rate-limited at MOB_TURN_WALK_RATE.
+        // Fault: stand turn instant (jump > 24 deg/frame), stand turn capped at walk rate, or walk rate bypassed.
+        {
+            let mut block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut table = Table::new(&block.arena(), 2, rigs, 1).expect("t");
+            let h = table.spawn(rigs, 0, 4, ORIGIN, 0.0).expect("s");
+            table.pump(rigs, dt, ORIGIN, None).expect("stand");
+            // Push sideways-back (105 deg) at 3.0 m/s: while legs start at 0 deg, drawn_way · leg_hat <= 0 so w stays
+            // 0 (< 0.1) as |u| crosses 1.0 m/s, firing MOB_TURN_STAND_RATE (24 deg/frame), faster than
+            // MOB_TURN_WALK_RATE (9 deg/frame) and never instant.
+            let mut pos = ORIGIN;
+            let mut prev = mob_turn(&table, rigs, h);
+            let mut max_step_deg = 0.0_f64;
+            let (s105, c105) = 105.0_f64.to_radians().sin_cos();
+            for _ in 0..8 {
+                pos = pos
+                    .moved([(3.0 * s105 * f64::from(dt)) as f32, 0.0, (3.0 * c105 * f64::from(dt)) as f32])
+                    .expect("mv");
+                table.place(h, pos).expect("p");
+                table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                let cur = mob_turn(&table, rigs, h);
+                max_step_deg = max_step_deg.max(wrapped(cur - prev).abs().to_degrees());
+                prev = cur;
+            }
+            let walk_step_deg = MOB_TURN_WALK_RATE.to_degrees() * f64::from(dt);
+            let stand_step_deg = MOB_TURN_STAND_RATE.to_degrees() * f64::from(dt);
+            assert!(
+                max_step_deg > walk_step_deg + 5.0 && max_step_deg <= stand_step_deg + 1e-4,
+                "stand turn step {max_step_deg:.2} deg outside ({:.2}, {:.2}]",
+                walk_step_deg + 5.0,
+                stand_step_deg
+            );
+
+            // Walk straight ahead to full w == 1.0, then switch 90 deg sideways and verify walking rate cap holds.
+            let mut b2 = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut t2 = Table::new(&b2.arena(), 2, rigs, 1).expect("t2");
+            let h2 = t2.spawn(rigs, 0, 5, ORIGIN, 0.0).expect("s2");
+            let mut p2 = ORIGIN;
+            for _ in 0..30 {
+                p2 = p2.moved([0.0, 0.0, (1.5 * f64::from(dt)) as f32]).expect("fwd");
+                t2.place(h2, p2).expect("p");
+                t2.pump(rigs, dt, ORIGIN, None).expect("pump");
+            }
+            let mut prev_w = mob_turn(&t2, rigs, h2);
+            for _ in 0..30 {
+                p2 = p2.moved([(1.5 * f64::from(dt)) as f32, 0.0, 0.0]).expect("side");
+                t2.place(h2, p2).expect("p");
+                t2.pump(rigs, dt, ORIGIN, None).expect("pump");
+                let cur = mob_turn(&t2, rigs, h2);
+                assert!(
+                    wrapped(cur - prev_w).abs() <= MOB_TURN_WALK_RATE * f64::from(dt) + 1e-6,
+                    "walking turn exceeded rate cap"
+                );
+                prev_w = cur;
+            }
+        }
+    }
+
+    fn world_bone_rots(table: &Table<'_>) -> (f64, [Mat3; 3]) {
+        let yaw = f64::from(table.placements()[0].yaw);
+        let world_yaw = rot_y(yaw.to_degrees());
+        let row = table.palette_row(0);
+        let rots = [0, 3, 4].map(|bone| mul_mm(&world_yaw, &palette_bone_rot(row, bone)));
+        (yaw, rots)
+    }
+
+    fn assert_b5_step(label: &str, max_rate_deg: f64, prev: (f64, [Mat3; 3]), cur: (f64, [Mat3; 3])) {
+        let d_facing = wrapped(cur.0 - prev.0).abs().to_degrees();
+        let leg_deg = rot_angle_deg(&prev.1[0], &cur.1[0]);
+        let chest_deg = rot_angle_deg(&prev.1[1], &cur.1[1]);
+        let head_deg = rot_angle_deg(&prev.1[2], &cur.1[2]);
+        assert!(leg_deg <= max_rate_deg + 1e-2, "{label}: legs jumped {leg_deg:.2} deg > {max_rate_deg:.2}");
+        assert!(
+            chest_deg <= max_rate_deg + d_facing + 1e-2,
+            "{label}: chest jumped {chest_deg:.2} deg > {:.2}",
+            max_rate_deg + d_facing
+        );
+        assert!(
+            head_deg <= max_rate_deg + d_facing + 1e-2,
+            "{label}: head jumped {head_deg:.2} deg > {:.2}",
+            max_rate_deg + d_facing
+        );
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_b5_no_jumps(rigs: &Rigs<'_>) {
+        let dt = 1.0 / 60.0_f32;
+        let max_rate_deg = MOB_TURN_STAND_RATE.to_degrees() * f64::from(dt);
+
+        // Point 1: +179 -> -179 deg moves legs, chest, and head smoothly (red on 5dcb14419: 120 deg chest/head jump).
+        {
+            let mut block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut table = Table::new(&block.arena(), 2, rigs, 1).expect("t");
+            let h = table.spawn(rigs, 0, 11, ORIGIN, 0.0).expect("s");
+            let mut pos = ORIGIN;
+            let mut prev = None;
+            for frame in 0..160 {
+                let rad = (if frame < 80 { 179.0_f64 } else { -179.0 }).to_radians();
+                let step = [(rad.sin() * 1.5 * f64::from(dt)) as f32, 0.0, (rad.cos() * 1.5 * f64::from(dt)) as f32];
+                pos = pos.moved(step).expect("mv");
+                table.place(h, pos).expect("p");
+                table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                let cur = world_bone_rots(&table);
+                if let Some(p) = prev {
+                    assert_b5_step("B5 point 1 (+179 -> -179)", max_rate_deg, p, cur);
+                }
+                if frame >= 80 {
+                    assert!(mob_turn(&table, rigs, h).abs().to_degrees() > 165.0, "swung through front across back");
+                }
+                prev = Some(cur);
+            }
+            assert!((mob_turn(&table, rigs, h).to_degrees() + 179.0).abs() < 1.0, "did not reach -179 deg");
+        }
+
+        // Point 2: backward oscillation across 180 deg at 0.62, 0.80, 1.05 m/s (red on 5dcb14419: 146 deg flip).
+        for speed in [0.62_f64, 0.80, 1.05] {
+            let mut block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut table = Table::new(&block.arena(), 2, rigs, 1).expect("t");
+            let h = table.spawn(rigs, 0, 12, ORIGIN, 0.0).expect("s");
+            let mut pos = ORIGIN;
+            let mut prev = None;
+            for frame in 0..180 {
+                let rad = (if (frame / 20) % 2 == 0 { 179.0_f64 } else { -179.0 }).to_radians();
+                let d = speed * f64::from(dt);
+                let step = [(rad.sin() * d) as f32, 0.0, (rad.cos() * d) as f32];
+                pos = pos.moved(step).expect("mv");
+                table.place(h, pos).expect("p");
+                table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                let cur = world_bone_rots(&table);
+                if let Some(p) = prev {
+                    assert_b5_step("B5 point 2 (backward osc)", max_rate_deg, p, cur);
+                }
+                prev = Some(cur);
+            }
+        }
+
+        // Point 3: 90 deg facing jump while walking straight (red on 5dcb14419: 85 deg leg jump and gait drop).
+        {
+            let mut block = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut table = Table::new(&block.arena(), 2, rigs, 1).expect("t");
+            let h = table.spawn(rigs, 0, 13, ORIGIN, 0.0).expect("s");
+            let mut pos = ORIGIN;
+            let mut prev = None;
+            for frame in 0..120 {
+                if frame == 60 {
+                    table.set_motion(h, Motion::walking(0.0, FRAC_PI_2, false).expect("m")).expect("set");
+                }
+                let (phase_before, _) = mob_phase_and_speed(&table, rigs, h);
+                pos = pos.moved([0.0, 0.0, (1.5 * f64::from(dt)) as f32]).expect("mv");
+                table.place(h, pos).expect("p");
+                table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                let cur = world_bone_rots(&table);
+                if let Some(p) = prev {
+                    assert_b5_step("B5 point 3 (90 deg facing jump)", max_rate_deg, p, cur);
+                    if frame == 60 {
+                        let leg_jump = rot_angle_deg(&p.1[0], &cur.1[0]);
+                        assert!(leg_jump < 1e-2, "legs moved {leg_jump:.3} deg on facing jump while walking straight");
+                        let (phase_after, _) = mob_phase_and_speed(&table, rigs, h);
+                        let want = 1.5 * f64::from(dt) / STRIDE * TAU;
+                        assert!(
+                            phase_wrap_err(phase_after, (phase_before + want).rem_euclid(TAU), TAU) < 1e-3,
+                            "facing jump shortened straight-walk stride"
+                        );
+                    }
+                }
+                prev = Some(cur);
+            }
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_no_entry_shoves_and_far(rigs: &Rigs<'_>) {
+        let dt = 1.0 / 60.0_f32;
+        // 3. Figure without `lower_body` (kind 1) stays at 0 turn and follows drawn-way length (Rule A)
+        // on sideways pushes (fails on 2b70cafe8, which held 0 gait); alternating shoves cancel in u.
+        // Fault: turning a figure without lowerBody, gliding sideways on still legs, or turning on alternating shoves.
+        {
+            let mut block = OwnedBlock::new(Table::footprint(4, rigs).expect("fp"));
+            let mut table = Table::new(&block.arena(), 4, rigs, 1).expect("t");
+            let h_no = table.spawn(rigs, 1, 6, ORIGIN, 0.0).expect("no");
+            let h_shove = table.spawn(rigs, 0, 7, ORIGIN, 0.0).expect("shove");
+            let mut p_no = ORIGIN;
+            let mut expected_dist = 0.0_f64;
+            let side_dx = (1.2 * f64::from(dt)) as f32;
+            for step in 0..60 {
+                p_no = p_no.moved([side_dx, 0.0, 0.0]).expect("side");
+                expected_dist += f64::from(side_dx);
+                table.place(h_no, p_no).expect("p");
+                let sx = if step % 2 == 0 { 0.015_f32 } else { -0.015_f32 };
+                table.place(h_shove, ORIGIN.moved([sx, 0.0, 0.0]).expect("sh")).expect("psh");
+                table.pump(rigs, dt, ORIGIN, None).expect("pump");
+                assert_eq!(mob_turn(&table, rigs, h_no), 0.0, "figure without lower_body must not turn");
+                let (phase_no, blend_no) = mob_phase_and_speed(&table, rigs, h_no);
+                let want_phase = (expected_dist / STRIDE * TAU).rem_euclid(TAU);
+                assert!(
+                    phase_wrap_err(phase_no, want_phase, TAU) < 1e-4,
+                    "figure without lower_body must advance gait by drawn-way length on sideways push: \
+                     got {phase_no:.5}, want {want_phase:.5}"
+                );
+                assert!(blend_no > 0.0, "figure without lower_body must lift walk blend on sideways push: {blend_no}");
+                assert_eq!(mob_turn(&table, rigs, h_shove), 0.0, "alternating shoves must cancel in u");
+            }
+            let (_, end_blend) = mob_phase_and_speed(&table, rigs, h_no);
+            assert!(
+                end_blend >= BLEND_SPEED,
+                "sustained sideways push on figure without lower_body must reach full walk: {end_blend}"
+            );
+        }
+
+        // 4. Far zombie (`every = 2, 3`) walking sideways advances turn/gait/blend every pump with 0 posed-frame drift.
+        // Fault: pass 1 skipping lower_body_turn on held far pumps.
+        for every in [2_u32, 3] {
+            let rigs_far = (*rigs).with_far_pose(ActorPoseRate { far_from_m: 10, every });
+            let mut fb = OwnedBlock::new(Table::footprint(2, &rigs_far).expect("fp"));
+            let mut rb = OwnedBlock::new(Table::footprint(2, rigs).expect("fp"));
+            let mut ft = Table::new(&fb.arena(), 2, &rigs_far, 1).expect("ft");
+            let mut rt = Table::new(&rb.arena(), 2, rigs, 1).expect("rt");
+            let mut pos = ORIGIN.moved([0.0, 0.0, 30.0]).expect("far");
+            let hf = ft.spawn(&rigs_far, 0, 8, pos, 0.0).expect("hf");
+            let hr = rt.spawn(rigs, 0, 8, pos, 0.0).expect("hr");
+            let mut saw_held = false;
+            for _ in 0..45 {
+                pos = pos.moved([(1.2 * f64::from(dt)) as f32, 0.0, 0.0]).expect("mv");
+                ft.place(hf, pos).expect("pf");
+                rt.place(hr, pos).expect("pr");
+                ft.pump(&rigs_far, dt, ORIGIN, None).expect("f");
+                rt.pump(rigs, dt, ORIGIN, None).expect("r");
+                if ft.posed() > 0 {
+                    assert_eq!(ft.input_of(&rigs_far, hf), rt.input_of(rigs, hr));
+                    assert_eq!(ft.palette_row(0), rt.palette_row(0));
+                } else {
+                    saw_held = true;
+                }
+            }
+            assert!(saw_held, "every={every} must hold off-phase far poses");
+            assert!(mob_turn(&ft, &rigs_far, hf).to_degrees() > 80.0, "far zombie must turn sideways");
+        }
+    }
+
+    #[allow(clippy::cast_possible_truncation)]
+    fn check_far_held_yaw_stays_fixed(rigs: &Rigs<'_>) {
+        let dt = 1.0 / 60.0_f32;
+        let rigs_far = (*rigs).with_far_pose(ActorPoseRate { far_from_m: 10, every: 3 });
+        let mut fb = OwnedBlock::new(Table::footprint(2, &rigs_far).expect("fp"));
+        let mut ft = Table::new(&fb.arena(), 2, &rigs_far, 1).expect("ft");
+        let mut pos = ORIGIN.moved([0.0, 0.0, 30.0]).expect("far");
+        let hf = ft.spawn(&rigs_far, 0, 14, pos, 0.0).expect("hf");
+        for frame in 0..45 {
+            pos = pos.moved([(1.2 * f64::from(dt)) as f32, 0.0, 0.0]).expect("mv");
+            ft.place(hf, pos).expect("pf");
+            ft.pump(&rigs_far, dt, ORIGIN, None).expect("pump");
+            if frame >= 30 && ft.posed() > 0 {
+                break;
+            }
+        }
+        assert_eq!(ft.posed(), 1, "expected fresh pose before held facing turn");
+        assert!(mob_turn(&ft, &rigs_far, hf).to_degrees() > 80.0, "legs must be turned sideways");
+        let hips_before = world_bone_rots(&ft).1[0];
+        let yaw_before = ft.placements()[0].yaw;
+
+        // Fault: placing a held far pose with live facing swings turned legs 90 deg in world space.
+        ft.set_motion(hf, Motion::walking(0.0, FRAC_PI_2, false).expect("m")).expect("set");
+        for _ in 0..2 {
+            pos = pos.moved([(1.2 * f64::from(dt)) as f32, 0.0, 0.0]).expect("mv");
+            ft.place(hf, pos).expect("pf");
+            ft.pump(&rigs_far, dt, ORIGIN, None).expect("pump held");
+            assert_eq!(ft.posed(), 0, "expected held frame");
+            assert_eq!(ft.placements()[0].offset, ORIGIN.to(&pos), "held far actor must keep updating position");
+            assert_eq!(ft.placements()[0].yaw.to_bits(), yaw_before.to_bits(), "held yaw must match held pose");
+            let hips_held = world_bone_rots(&ft).1[0];
+            assert!(
+                rot_angle_deg(&hips_before, &hips_held) < 1e-6,
+                "far held hips swung {:.3} deg on facing turn",
+                rot_angle_deg(&hips_before, &hips_held)
+            );
+        }
+
+        pos = pos.moved([(1.2 * f64::from(dt)) as f32, 0.0, 0.0]).expect("mv");
+        ft.place(hf, pos).expect("pf");
+        ft.pump(&rigs_far, dt, ORIGIN, None).expect("pump posed");
+        assert_eq!(ft.posed(), 1, "expected fresh pose on schedule");
+        assert_eq!(ft.placements()[0].yaw.to_bits(), FRAC_PI_2.to_bits(), "fresh pose must take new facing");
+        let hips_after = world_bone_rots(&ft).1[0];
+        assert!(
+            rot_angle_deg(&hips_before, &hips_after) < 1.0,
+            "freshly posed far hips drifted {:.3} deg from +X",
+            rot_angle_deg(&hips_before, &hips_after)
+        );
+
+        // A figure without `lower_body` (kind 1) keeps taking the new facing on held frames to the bit.
+        let mut nb = OwnedBlock::new(Table::footprint(2, &rigs_far).expect("fp"));
+        let mut nt = Table::new(&nb.arena(), 2, &rigs_far, 1).expect("nt");
+        let far_no = ORIGIN.moved([0.0, 0.0, 30.0]).expect("far");
+        let hn = nt.spawn(&rigs_far, 1, 15, far_no, 0.0).expect("hn");
+        nt.pump(&rigs_far, dt, ORIGIN, None).expect("pose no_lower");
+        assert_eq!(nt.posed(), 1);
+        nt.set_motion(hn, Motion::walking(0.0, FRAC_PI_2, false).expect("m")).expect("set no_lower");
+        nt.pump(&rigs_far, dt, ORIGIN, None).expect("held no_lower");
+        assert_eq!(nt.posed(), 0, "expected held frame for figure without lower_body");
+        assert_eq!(
+            nt.placements()[0].yaw.to_bits(),
+            FRAC_PI_2.to_bits(),
+            "figure without lower_body must keep using live facing on held frames"
+        );
+    }
+
+    #[test]
+    fn mob_lower_body_turn_and_spine_unwind() {
+        let mut block = OwnedBlock::new(64 * 1024);
+        let arena = block.arena();
+        let kinds = arena
+            .collect(
+                [
+                    synthetic_turning_mob_kind(&arena, "turning", true),
+                    synthetic_turning_mob_kind(&arena, "no_lower", false),
+                ]
+                .into_iter(),
+                Ok::<_, Full>,
+            )
+            .expect("kinds");
+        let rigs = Rigs::from_kinds(kinds);
+        check_turn_angles_and_chest_aim(&rigs);
+        check_across_back_and_stand_turn(&rigs);
+        check_b5_no_jumps(&rigs);
+        check_no_entry_shoves_and_far(&rigs);
+        check_far_held_yaw_stays_fixed(&rigs);
     }
 }

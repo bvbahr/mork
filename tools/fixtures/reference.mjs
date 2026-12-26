@@ -177,15 +177,10 @@ export const DOLLS = models.map(dollOf).filter((doll) => doll !== undefined).map
   ).map((motions) => ({ id: motions.id, path: path.join(UNPACKED, motions.pack, motions.path) })),
 }));
 
-// The fixtures hold the mobs the client draws: every kind not drawn as a doll. The mob build makes one asset pack, so
-// every mob's model must come from it.
-const mobs = models.filter((model) => !dollOf(model));
-const assetPacks = [...new Set(mobs.map(([assetPack]) => assetPack))];
-if (assetPacks.length !== 1) {
-  throw new Error(`the mobs' models come from the asset packs ${assetPacks.join(', ')}, not one`);
-}
-export const [ASSET_PACK] = assetPacks;
-export const KINDS = mobs.map(([, name]) => name);
+// Skelly's mob models are named explicitly rather than inferred from every non-doll kind so that
+// mork's own figures in mork.figures stay separate from skelly's conformance fixtures.
+export const ASSET_PACK = 'skelly.bestiary';
+export const KINDS = ['bogling', 'gorehorn', 'shambler'];
 
 /** The commits reference.pin names, by repository: { tag, commit } for each. */
 export const PINNED = (() => {

@@ -2762,7 +2762,9 @@ fn a_kind_whose_model_cannot_be_drawn_fails_at_load_naming_the_kind_and_the_mode
         (decline, why),
         (
             MorkDecline::ContentUnusable,
-            format!("actor kind {key}: model skelly.bestiary/nobody is neither a mob nor a doll of the release")
+            format!(
+                "actor kind {key}: manifest.json: model skelly.bestiary/nobody is none of a mob, a figure or a doll of the release"
+            )
         )
     );
     let (key, decline, why) = reason("skelly.body/bogling");

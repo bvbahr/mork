@@ -1,13 +1,308 @@
 # Design
 
+*Built and verified through step 3b part 1 (core reader, limits, UAL fetcher, canonical box bake, combined asset inventory, and `demo-zombie-own` preview set in the client) and step 3c Piece 1 (drawn-way legs, pushed); step 3c Piece 2 (lower-body turn) is written uncompiled.* Independent second-reading conformance (step 3b part 2), faceted look (step 4), and reference-machine crowd runs (step 5) follow.
+
 ## Problem
-TODO
+mork needs one zombie of its own that moves in the game, on UAL's skeleton and clips, to decide whether its models leave skelly's behind (D-7DNZCEYDB75XLWS6). What this one takes is what every later model takes, so the door matters more than the zombie.
 
-## Approach
-TODO
+## Approach in short
+- Shapes, clip choice and a few facts are written in TypeScript. A bake turns them and UAL's files into **one GLB for each figure**.
+- The core reads that GLB into the form the mob composer already takes. Composer, derived levels, table and renderer stay as they are (keeping skelly's composer held to upstream fixtures, D-BRIC4XEFD4VCJ7SO), with four additions: a looping idle fitted once after locomotion at every speed, late-start attack age, a table-side mob gait rule driven from the drawn step (Piece 1), and optional `extras.mork.lowerBody` turning the whole figure toward smoothed drawn travel while unwinding the spine up to 60° (Piece 2).
+- The figure is an uncompressed asset pack of mork's own, `mork.figures`. A kind names it as it names the shambler today.
+- Motion was judged first on plain boxes with no product code. The owner then meets the finished figure in a demo set; `zombie_1` keeps the shambler until the owner says yes.
 
-## Alternatives considered
-TODO: and why they lost. These are harvest candidates for decision records.
+## 1. From source to screen
 
-## Risks & open questions
-- TODO
+Built: shapes, clip choices, and all UAL bone names live in `art/figures/zombie_1.ts` (none outside `art/`), with pure TypeScript helpers in `art/lib/` under the pinned node (D-AMIDXHPWYNKEHYTE). `tools/figures/bake.mjs` (driven by `scripts/figures.sh`, type-checked by `scripts/check.sh`) runs its synthetic curve self-check (`curve-check.mjs`), bakes canonical uncompressed files into `$MORK_OUT/figures/mork.figures/` (`98,912 B` GLB + `manifest.json`), and checks them against `assets/figures.json`.
+
+**Why a committed digest and uncompressed bytes.** `scripts/content.sh` compiles `assets.json` (hashed into the handshake) before unpack, including headless server builds and `scripts/windows-stage.sh`. Pinning sizes, sha256s, and the sorted-listing pack digest in `assets/figures.json` keeps content compilation, server builds, and Windows staging decoupled from UAL and node. Uncompressed canonical bytes avoid archive drift across hosts. `scripts/figures.sh` stamps its sources before baking (refreshing only the pin half on `--write-pin`) so mid-bake edits still rebuild, and skips work when stamp and outputs match. Cross-CPU identity is checked across `gpc21`, `rob1`, `deb19`, and CI with `--force`.
+
+**One pack inventory (`tools/assets`, `content/shared/assets.ts`).**
+- `mork-assets ual` fetches and verifies `assets/ual.json` into `$MORK_CACHE` before baking.
+- `Inventory` joins `assets/skelly-release.json` and `assets/figures.json` (disjoint pack names). `mork-assets fetch` refuses any remote archive entry outside its own pack, resolves every kind against the merged manifest, and compares each resolved path as the client opens it (no separator rewriting) before unpack.
+- `mork-assets unpack` verifies local packs against `assets/figures.json`, copies them beside unpacked skelly archives, merges manifests via `core::actors::manifest::merge`, and writes the standing stamp (`core/src/actors/stamp.rs` unchanged; 8-pack cap).
+- `scripts/env.sh` and `mise-tasks/assets` run `scripts/figures.sh` before `mork-assets` (`MORK_FIGURES`, defaulting to `$MORK_OUT/figures`); `scripts/windows-stage.sh` stays headless.
+
+### Where UAL's files come from
+Both CC0 files are pinned unchanged by sha256 in `assets/ual.json` on `bvbahr/mork` tag `ual-source-1` (owner, 2026-12-25), because the artist's page gives no durable URL:
+- **UAL1 (`UAL1_Standard.glb`, `7,618,436 B`, sha256 `69591853d817488edaa8fd9bf8fc1d821eaeaf789f8627b3cd23b41c4ed67997`):** from skelly-assets `a06b3d53`, `models/references/ual1/`.
+- **UAL2 (`UAL2_Standard.glb`, `8,091,444 B`, sha256 `8cee20ab1bc55130092447e810e26df22dd2803eccc54f52137a7d54d7ab88a8`):** artist's 2026-06-16 download (`Unreal-Godot/UAL2_Standard.glb`), replacing an older third-party posting whose knees differed by up to 42°.
+
+## 2. What the core reads
+
+**The same internal form, by a second door.** Skelly's JSON and our GLB both end as a `Humanoid` and a `Mesh`. Layers (strike over walk, flinch, head turn, ground fit) stay the code skelly's fixtures already hold.
+
+**A narrow form of glTF is read, and all else is refused by name** (every error names the file and the offending mesh, primitive, triangle, clip, channel, or accessor index; `extensionsRequired` is read alone before the schema so compressed files like Draco that omit `bufferView` fail by extension name; every pass over nodes, scene roots, and vertices is linear in file size):
+
+**Table of limits** (`core/src/actors/figure.rs` holds every count and numeric bound in one place; every accepted extreme composes to finite f32 palettes):
+
+| Quantity | Limit | Why |
+|---|---|---|
+| Scenes, buffers, skins, meshes, primitives, mesh nodes | `1` each (`scene == 0`, no `uri`, no morph targets/weights, no `extensionsRequired`) | Single rigid skinned figure subset |
+| BIN trailing padding past `buffers[0].byteLength` | `0..=3` zero bytes (JSON padded with ASCII spaces) | glTF 4-byte chunk alignment |
+| Skin joints (`MAX_BONES`) | `1..=64` (acyclic single-parent forest, reached from `scenes[0].nodes`) | GPU palette row capacity |
+| Clip keys (`idle`, `walk`, `attack`, `flinch`) | `2..=1024` (checked on input and output accessors before decoding) | `< 7 MB` on 64 bones, `~17 s` at 60 Hz |
+| Spatial length (vertices, rest translations, rest heads, clip root displacements & drops, ground extents) | `[-100, 100]` m | Keeps IBMs inside f32 precision (`<= 7.6e-6 <= TOL`) and guarantees finite palettes across 64-bone FK, ground fit, and both drops |
+| Numerical tolerance (`TOL`) | `1e-5` | Unit scales, unit normals, unit quaternions, identity transforms, IBMs, timestamps, vertex weights, loop spans, overlay horizontal root checks |
+| Vertex `COLOR_0` | `0.0..=1.0` linear RGBA | glTF 2.0 valid colour range |
+| `lookAt` (`yawLimitDeg`, `turnRateDegPerSecond`) | `0..=180` deg, `0..=3600` deg/s (`> 0` when yaw limit `> 0`) | Keeps `turn_rate * dt` finite at every pump step |
+| `strideMetres`, `idleBlendSpeed` | `0.01..=100` m, `0.01..=100` m/s | Physical bounds keeping gait phase and blend ratios finite |
+| `clips.walk.cycles` | `1..=64` | Bounded gait period |
+| Uniform key spacing `dt` | `1 ms..=10 s` (± `f32::EPSILON` relative edge rounding) | Above `2 * TOL` so channels rise strictly; caps clip span with `MAX_CLIP_KEYS` |
+| Attack duration (`MAX_ATTACK_SECONDS`) | `<= 65.535 s` (`LONGEST_DEED_CLIP_SECONDS`) | Longest swing age the protocol carries at the fastest tick rate; refused by reader by file and clip name |
+| Overlay `releaseSeconds` | `0` (no freed bones) or `1 ms..=duration`; `hitAtSimSeconds` in `0..=duration`; freed bones unique | Keeps walk-release division conditioned and bounded |
+
+- **Container, padding, and accessors:** binary glTF 2.0 (GLB) whose header length matches the file length, aligned chunks, one `JSON` chunk (no zero bytes), one `BIN` chunk. Accessors referencing buffer `!= 0`, `normalized`, `sparse`, overlapping `byteStride`, or overflowing/out-of-bounds views (including `count == 0`) are refused.
+- **Attributes & rigid ownership:** `POSITION`/`NORMAL` (`VEC3` `FLOAT`), `COLOR_0` (`VEC4` `FLOAT`), `JOINTS_0` (`VEC4` `UNSIGNED_BYTE`|`UNSIGNED_SHORT`), `WEIGHTS_0` (`VEC4` `FLOAT`), `INDICES` (`SCALAR` `UNSIGNED_SHORT`|`UNSIGNED_INT`, non-empty triangles), `inverseBindMatrices` (`MAT4` `FLOAT`). Each vertex lies wholly on one joint (`1.0 ± 1e-5`, others `0.0`), and every triangle's three vertices resolve to the same joint (so derived LODs never fall back on mixed-bone faces).
+- **Joint order and rest geometry:** `skin.joints` may be in any order and are remapped parent-first. No matrix or non-unit scale on any joint; identity transform on mesh node and non-joint ancestors above mesh or root joint; optional `skin.skeleton` is the root joint or an ancestor of it; IBMs match rest world transforms within `1e-5`.
+- **Clips and loop seam:** required roles `idle`, `walk`, `attack`, `flinch`, `LINEAR` interpolation, rotations on any joint, translations on the root alone. Every channel in a clip shares timestamps (`t[0] == 0.0 ± 1e-5`, `|t[k] - k·dt| <= 1e-5`). Loop clips (`idle`, `walk`) store `N` distinct keys (no duplicated terminal key) with `spanSeconds == N·dt ± 1e-5`, and `Idle::Loop` derives each actor's phase in turns from `phase_for(seed, 0.0) / TAU`. Overlays store finite `duration = (N - 1)·dt` and vertical `drop_metres = t_rest.y - t_file.y` (refusing horizontal root movement `> 1e-5 m`). Unknown `extras.mork` fields are refused (`deny_unknown_fields`); optional `lowerBody` waits for step 3c Piece 2.
+
+**Turns are normalised in 64 bits on read.** `quat_to_mat` does not renormalise, and skelly's arithmetic stays untouched.
+
+**One rule for every clip.** With `W(b)` a joint's world turn at rest and `p` its parent, the core's turn is `W(p) · q(t) · W(b)⁻¹`, where `q` is the file's local turn. For idle and walk that is the pose. For a layer it is the delta `E`, applied on the right of what lies beneath: `R' = R · E`. Rule for authors: *rest the figure as it stands idle, and author strike or flinch as if it began from that rest.*
+
+What the bake works out, so the reader need not know:
+- **Strike:** `E(b) = W(b) · q_idle(b)⁻¹ · q(t) · W(b)⁻¹`, where `q_idle` is the idle's first key. The hip's delta is folded into `spine_01`: `E(hip) · E(spine_01)`.
+- **Flinch:** the same with the flinch clip's own first key in place of `q_idle`, as it starts from a different stance. `W` stays the zombie's.
+- *Measured:* laid over a moving walk key, both match UAL's own joint tree to `4.6e-14` degrees.
+
+What the reader works out:
+- **Quaternion overlays.** Overlay clips carry `OverlayFrames::{Euler, Quat}` once per clip beside `Idle`. Skelly clips keep `Euler` degrees bit-for-bit untouched; glTF figure overlays keep normalised 64-bit quaternions (`QuatOverlayFrame`) and slerp between keys as glTF `LINEAR` rotation specifies.
+- **Letting go of the walk.** At key `k` of a layer, each freed joint keeps `max(0, 1 − min(k, last − k) · step / release)` of its walk turn; freed joints are marked present on every overlay frame (with identity rotation if the clip has no rotation channel for them) so `apply_overlay` releases their walk turn. Figure layers release by slerping from identity to the base's quaternion, which is finite at 180° but not smooth across it: a joint that passes half a turn from its rest while it is let go changes sides in one picture. No way of letting go is free of that, and UAL's arms stay far from it. Skelly layers keep their axis-angle formula where its sine is well-conditioned and read the axis from the base quaternion near 180°. The strike frees `clavicle`, `upperarm`, `lowerarm`, and `hand` on both sides with `release = 0.125 s`. The flinch frees none.
+- **One ground fit.** For `Idle::Loop` figures, `compose_pose` applies locomotion, strike rotations, `apply_head_yaw`, and flinch rotations, then runs `ground_offset` once less both layers' drops. `apply_overlay` splits into rotation application (returning drop) and the per-layer fit that skelly's `Idle::Stance` keeps bit-for-bit; even when a figure's `head` carries a tilted ground bone, flinch edges do not jump when the head turns.
+- **Extents:** the axis-aligned box around each ground joint's own rest vertices.
+
+| Touched | Change |
+|---|---|
+| `core/src/actors/glb.rs` | harden container/padding/accessor bounds; extend `elements` with `UNSIGNED_BYTE` and `MAT4`; refuse morph `targets`/`weights`; share `triangle_indices` (adding empty-list refusal and context prefix); read `JOINTS_0`/`WEIGHTS_0` and verify single-joint vertices and triangles |
+| `core/src/actors/figure.rs` (new) | strict glTF figure reader reusing `glb.rs`'s `chunks`, `elements`, and `Store`, enforcing `MAX_CLIP_KEYS`, scene reachability, `skin.skeleton`, `extensionsRequired`, physical playback ranges, and emitting `OverlayFrames::Quat`; 3c Piece 2 parses optional `extras.mork.lowerBody` (`yawLimitDeg` in `(0, 90]`, non-empty unique strict parent-to-child spine shares summing to `1.0 ± 1e-5`) |
+| `core/src/actors/manifest.rs`, `rigs.rs` | `FIGURE` entry kind, `Drawn::Figure`, `KindFiles::Figure`, ending in `Figure::Mob`, and `Manifest::elsewhere` naming `manifest.json` and all three actor kinds (`manifest::merge` in 3b; 3c Piece 1 stores finite `clip_distance = stride_metres * cycles` on `Figure::Mob`; 3c Piece 2 validates `MobLowerBody` in `rigs.rs::finish_mob`) |
+| `core/src/actors/rig.rs`, `compose.rs`, `layers.rs` | `Idle::Loop(PoseClip)` beside `Idle::Stance`, `OverlayFrames::{Euler, Quat}` once per clip, per-actor `phase_for / TAU`, one ground fit after locomotion, overlays, and head turn for `Idle::Loop`, quaternion overlay slerp and identity-to-base walk release for figures, near-180° quaternion-axis fallback for skelly; 3c Piece 2 adds `SpineShare`/`MobLowerBody`, `Humanoid::lower_body` (`None` on skelly so D-BRIC4XEFD4VCJ7SO holds), `MobInput::lower_body_turn`, and `Humanoid::turn_lower_body` (world-frame conjugated spine unwind up to `yaw_limit` after ground fit) |
+| `core/src/actors/table.rs` | unchanged in step 3a (`Table::play_attack` is on `main`); 3c Piece 1 adds `Table::place_at_once` (re-anchoring `last_drawn` and clearing `actor.held` for mobs only, leaving dolls untouched), drawn-way facing-projected mob gait `s = max(0, Δp_xz · f_hat)` across multi-cycle clips, and smoothed mob walk/idle blend; 3c Piece 2 adds `smoothed_velocity` + `lower_body_turn` on `MobState` (zeroing `smoothed_velocity` in `place_at_once`) turning figures with `lower_body` toward smoothed drawn velocity (`Doll` untouched; `handles`, `ranges`, `placements`, palette rows, and everything between `rows()` and `pump_arguments_valid` stay untouched for lamp shadows) |
+| `art/lib/glb.ts`, `art/figures/zombie_1.ts`, `tools/figures/bake.mjs`, `assets/figures.json` | 3c Piece 2 authors `lowerBody: { yawLimitDeg: 60, spine: [{ bone: 'spine_01'|'spine_02'|'spine_03', share: 1/3 }] }` in `zombie_1.ts`, checks world-frame spine unwind (`< 1e-6°` & `< 1e-6 mm` Y) and `lowerBody` validation in `bake.mjs`, and re-pins `assets/figures.json` (`99,092 B`, pack `8fbb97834f71`) |
+| `capi/src/remotes.rs` | 3c Piece 1 changes one line in `Remotes::follow` (`table.place(handle, goal)` -> `table.place_at_once(handle, goal)`) for snaps and teleports; `Remotes::advance` stays untouched |
+| `server/tests/world.rs` | 3c Piece 1 sets `"far, as shipped"` `eye` to `[-700, 0, 0]` so far bench walkers walk naturally instead of decaying to idle, ties the posed-share check to `stand.shipped`, and removes dead `Stand::holds` / `Member::stands` / `hold` scaffolding |
+| `tools/assets`, `content/shared/assets.ts` | standalone `mork-assets ual`, combined pack inventory, uncompressed `mork.figures` verify/copy and `manifest::merge` (step 3b) |
+
+Three lines of `core/tests/actor_conformance.rs` spell `Idle::Stance`; no skelly expected value moves.
+
+**D-KRHM3ETE3FE6CWUA is amended with step 3.** Each asset pack brings its own manifest entries, and the placed manifest is all of them merged together. It remains the one authority, a duplicate model id is still an error, an own pack may only list entries in its own pack, and there is still no fallback. The lead accepted this on 2026-12-25. D-L5Z3CAXLHO5IQNRE is unchanged.
+
+## 3. Motion, proportions and settled rules
+
+Walk and idle are judged in play (every client hears the same place, heading, and speed; step phase is local); strike, flinch, and head turn are judged in the scripted crowd until `slice/bashing` announces swings in play (owner, 2026-12-24).
+
+### Skeleton and rest
+22 joints are kept from UAL's 65-joint skeleton (pelvis, 3 spine, neck, head, 4 arm and 4 leg joints per side; stationary root and 40 finger joints dropped). Rest is `Zombie_Idle_Loop[0]`, never UAL's T-pose, because overlay walk-release fades arms toward rest. Tradeoff: stiff claws and no jaw.
+
+### Feet, ground fit and leg correction
+Ground fit uses four ground boxes (`foot`/`ball` both sides) with `GROUND_SMOOTHING = 0.006 m`. Uncorrected artist UAL2 has flat planted soles (`L` keys `0..20`, `R` keys `20..40`), but left toe-off plunges `-43.3 mm` (lifting the planted right sole `47.4 mm`, past `30 mm`) and the stiff right swing drags `1282.7 mm` within `30 mm`. Swing-only two-bone ankle lifts (`+50 mm` L `[20, 23, 28, 31]`, `+34 mm` R `[0, 3, 17, 20]`, owner 2026-12-25) leave both planted stances untouched.
+
+`tools/figures/bake.mjs` enforces every limit below on the baked GLB as drawn (one key-to-key extrema/crossing helper, every toe corner while `<= 30 mm`, moving idle phases under standing overlays, and `1e-5` core readback parity):
+
+| Check (enforced by `bake.mjs`) | Baked value | Limit | Margin |
+|---|---|---|---|
+| Loop seam (`idle` / `walk`, non-duplicate, exact span) | `1.70° / 12.48°` (`0.40 / 22.93 mm`) | non-duplicate | exact span |
+| Rest corners vs T-pose transform | `0.000 mm` | `<= 1.0 mm` | `+1.000 mm` |
+| Knee bend side (L / R) | `cos 0.950 / 0.991` | `> 0` | `+0.950 / +0.991` |
+| Ankle correction step (L / R) | `26.22 / 18.85 mm/key` | `<= 28.0 mm/key` | `+1.78 / +9.15 mm` |
+| Knee speed vs hip (L / R) | `64.47 / 59.71 mm/key` | `<= 80.0 mm/key` | `+15.53 / +20.29 mm` |
+| Planted ball wander (L / R) | `16.55 / 13.24 mm` | `<= 50.0 mm` | `+33.45 / +36.76 mm` |
+| Planted sole gap (L @ `20.00` / R @ `40.00`) | `12.55 / 21.63 mm` | `<= 30.0 mm` | `+17.45 / +8.37 mm` |
+| Leaving toe `<= 30 mm` (L `[20.000..23.544]` / R `[0.000..1.210]`) | `44.41 / 26.71 mm` | `<= 50.0 mm` | `+5.59 / +23.29 mm` |
+| Landing toe `<= 30 mm` (L none / R `[18.363..20.000]`) | `0.00 / 73.94 mm` | `<= 75.0 mm` | `+75.00 / +1.06 mm` |
+| Mid-swing ball height (L @ `31.06` / R @ `10.47`) | `37.12 / 30.95 mm` | `> 30.0 mm` | `+7.12 / +0.95 mm` |
+| Lowest sole (standing, walk, slow blends, overlays) | `+3.64 mm` | `>= 0.0 mm` | `+3.64 mm` |
+
+The right foot's `73.94 mm` landing stretch is the artist's step, accepted by the owner (2026-12-25) and bounded at `75 mm` so it cannot grow. The tightest margin is `+0.95 mm` on `ball_r` mid-swing at sub-key `10.47`, constraining step 4's finished sole to `<= 0.9 mm` below the box sole plane (or `>= 8.3°` upward toe taper) unless step 4 raises the right lift in `art/figures/zombie_1.ts`.
+
+### Looping idle, ground fit, slow braking and reach
+For `Idle::Loop` figures, `compose_pose` fits `ground_offset` once after locomotion, overlays, and head turn, less both overlay drops (part 2). Stride is `1.34 m` (`idleBlendSpeed: 0.3 m/s`). Against a player at `reach = 1.50 m` (or `+7.5 cm` braking on `task/crowd-at-rest` at `d6ff26ae4`), the `0.824 m` claw leaves a `38..45 cm` visual gap; closing that belongs to player-hit combat, not the model. Any step reading `forward` or `reach` bases on `task/crowd-at-rest` at `d6ff26ae4`.
+
+### Drawn-way legs and walk/idle mixing (step 3c, Piece 1)
+
+Step 3c is split in two so the owner gets steady feet to play at once while the lower-body turn is designed on real exported server traces. **Piece 1** lives wholly in `core/src/actors/table.rs`, `core/src/actors/rigs.rs`, and one line of `capi/src/remotes.rs`: zero wire changes, zero changes to `compose.rs` (D-BRIC4XEFD4VCJ7SO), and **`DollState::advance` untouched**. Legs do not turn in Piece 1.
+
+#### Inputs, pass-1 order, and snaps (`Table::place_at_once`)
+- **Pass-1 order in `Table::pump_standing`** per occupied slot: (1) apply first-person eye heading/pitch if `eye.is_some()`; (2) advance `actor.position` by `motion.velocity * dt` (unless `eye.is_some()` or `moved` returns `None`) and `actor.idle_time += dt`; (3) call `stand(handle, &mut actor.position)` if given; (4) advance `actor.figure` (`Doll` unchanged; `Mob` reads the drawn step below).
+- **Inputs read per mob:**
+  - Drawn horizontal displacement $\Delta\mathbf{p}_{xz} = (\Delta x, \Delta z)$ in `f64` from `mob.last_drawn.to(&actor.position)` (`[0]`, `[2]`), immediately setting `mob.last_drawn = actor.position`. Vertical motion (falling or `stand`'s terrain snap) never enters $\Delta\mathbf{p}_{xz}$.
+  - Facing heading $\psi = \text{f64::from}(\text{actor.motion.heading})$ (radians about `+y`, `+z` toward `+x`), giving facing unit vector $\hat{\mathbf{f}} = (\sin\psi, \cos\psi)$. The told speed's direction drops out completely.
+  - Rig parameters from `Figure::Mob { humanoid, stride_metres, clip_distance, gait_period }`: $v_b = \text{humanoid.walk.idle\_blend\_speed}$ (`0.30 m/s` on `zombie_1`), `stride_metres` (`1.34 m`), `clip_distance = stride_metres * cycles` (validated finite and positive in `rigs.rs::finish_mob`), and `gait_period = TAU * cycles` (validated finite and positive).
+  - Frame step $\Delta t = \text{f64::from}(dt) \ge 0$.
+- **Snaps and teleports (`Table::place_at_once`):** `Remotes::advance` calls `table.place(handle, next)` every frame (placing `next` one `v * dt` short on `origin/main`'s `b9d4e3869` carry), so `Table::place` stays continuous placement touching `actor.position` alone. New `Table::place_at_once(handle, position)` (mirroring `Table::face_at_once`) sets `actor.position = position`, and for `MobState` only resets `mob.last_drawn = position` and clears `actor.held = false` (so a far mob teleport never retains its pre-snap held pose, while dolls stay bit-for-bit as `Table::place` leaves them, and `blend_speed` / `drawn` stay intact so a chasing mob snapping across a dropped packet does not flick to idle). `Table::spawn` initializes `MobState` with `last_drawn = position`, `blend_speed = 0.0`, `drawn = false`. `Remotes::follow` changes one line (`table.place(handle, goal)` -> `table.place_at_once(handle, goal)`) on `far || teleported`; `Remotes::advance` stays untouched.
+
+#### 1. Drawn-way facing-projected step $s$ (and what legs do on sideways shoves)
+Take the part of the drawn horizontal displacement $\Delta\mathbf{p}_{xz}$ that points where the zombie faces, and nothing when that is negative:
+
+$$s = \max\bigl(0,\; \Delta\mathbf{p}_{xz} \cdot \hat{\mathbf{f}}\bigr) = \max\bigl(0,\; \Delta x\sin\psi + \Delta z\cos\psi\bigr)$$
+
+The told velocity's direction drops out completely. Without lower-body turn, this is the simplest zero-parameter rule that holds under both wall constraints and carry corrections:
+- **Straight walk ($\Delta\mathbf{p}_{xz} \parallel \hat{\mathbf{f}}$):** $s = |\Delta\mathbf{p}_{xz}|$. Late-word stalls ($\Delta\mathbf{p}_{xz} = 0$) pause gait (`s = 0`); catch-up steps the exact eased distance.
+- **Sideways displacement ($\Delta\mathbf{p}_{xz} \perp \hat{\mathbf{f}}$, at any speed and regardless of told velocity direction) and backward displacement ($\Delta\mathbf{p}_{xz} \cdot \hat{\mathbf{f}} \le 0$):** $s = 0$ unconditionally — including when a wall or a carry correction pushes a zombie aside while its told velocity is oblique. The zombie **never marches ahead** on sideways or backward displacement; legs pause and relax into idle.
+- **Diagonal drawn displacement ($0^\circ < |\alpha| < 90^\circ$):** $s = |\Delta\mathbf{p}_{xz}|\cos\alpha$ unconditionally (`0 mm` extra forward slip regardless of told velocity direction); uncompensated sideways slip awaits Piece 2.
+- **Held by pack ($\Delta\mathbf{p}_{xz} = 0$, $v_{\text{told}} > 0$) or eased backward after stopping ($\Delta\mathbf{p}_{xz} \cdot \hat{\mathbf{f}} < 0$):** $s = 0$. Legs freeze and blend to idle.
+- **Eased forward (even with $v_{\text{told}} = 0$):** $\Delta\mathbf{p}_{xz} \cdot \hat{\mathbf{f}} > 0$, so the zombie steps along with its forward easing rather than sliding forward stiff-legged.
+
+#### 2. Multi-cycle gait phase advance
+When $s > 0$, reduce $s$ modulo the **full clip distance** `clip_distance = stride_metres * cycles` (never `stride_metres` alone, which would drop whole strides when `cycles > 1`; `main` already divides by `stride_metres` modulo `gait_period`):
+
+$$\Delta\varphi = \frac{s \bmod \text{clip\_distance}}{\text{stride\_metres}}\cdot 2\pi, \qquad \varphi' = (\varphi + \Delta\varphi) \bmod \text{gait\_period}$$
+
+(`rem_euclid(gait_period)`, clamped to `0.0` if `>= gait_period`). Reducing before dividing also keeps subnormal positive strides finite.
+
+#### 3. Mixing walk and idle (`blend_speed` -> `CommonInput::speed`)
+Constants scaling with $v_b$: $\tau_{\text{blend}} = 0.08\text{ s}$, cap $v_{\text{cap}} = 2.0\,v_b$ (`0.60 m/s` on `zombie_1`).
+- **While `!mob.drawn`:** `Actor::input` returns `self.motion.speed()`, so pre-pump and `dt == 0` callers see the told speed unchanged.
+- **On `dt > 0`:** compute $v_{\text{sample}} = \min(s / \Delta t,\; 2.0\,v_b)$. If `!mob.drawn`, set `mob.blend_speed = v_sample; mob.drawn = true;` (a walking mob entering view starts at full walk with no ramp). Else update `mob.blend_speed += (v_sample - mob.blend_speed) * -(-dt / 0.08).exp_m1()`. When `v_sample <= 0.0 && mob.blend_speed < 1e-4 * v_b`, snap `mob.blend_speed = 0.0` (restoring `compose.rs`'s `common.speed <= 0.0` fast path).
+- **On `dt == 0`:** skip the filter (no `0/0`) and preserve `drawn` and `blend_speed`.
+- **Timing:** capping at $2\,v_b$ holds $w = \text{clamp}(\text{blend\_speed} / v_b, 0, 1) = 1.000$ across up to $\tau_{\text{blend}}\ln 2 = 55.5\text{ ms}$ of stall when starting at the cap (`50.0 ms` / 3 frames at `60 fps`, `48.6 ms` / 7 frames at `144 fps` — zero idle flick across `1..35 ms` late-word stalls past the `0.5 s` carry horizon), ramps a standing/pack-held hunter from rest (`blend_speed = 0`) to full walk in `55.6–66.7 ms` when released, and when stopped, pack-held, or pushed sideways drops below `w = 0.1` in `0.243–0.250 s` and hits exact `0.0` in `0.799–0.800 s`.
+
+#### 4. Far zombies posed every $k$ pumps (`D-YZQBGPZWBIGG2DPM`)
+Pass 1 runs on **every pump** for every actor, even when pass 2 reuses a far actor's held palette row.
+- **Posed frames:** `gait_phase` and `blend_speed` accumulate the exact drawn displacement across all $k$ pumps since the last pose, keeping posed frames bit-for-bit identical between `every = k` and `every = 1` (`Stagger::check`).
+- **Held frames:** the cached palette row stays frozen while `MorkPlacement::offset` keeps moving, so a far actor's drawn foot rides with the placement until its next posed pump (see bound exceptions below). `Table::place_at_once` clears `actor.held = false` for mobs only so a far mob teleport is posed afresh immediately while far held dolls stay untouched.
+
+#### 5. Measurement, spec bound (`<= 50 mm`), and where it cannot hold in Piece 1
+Commit `3c-1` measures real drawn feet on the integrated branch (`origin/main` `ce5df30c3` merged in) with **zero new public `capi` API** (Piece 1 merges to `main` only together with Piece 2, since without sideways-stepping legs a hunter beside a door glides sideways with still legs where `main`'s zombies walk):
+- **Trace export (`server/src/sim/pack/feet_traces.rs`, `#[ignore]`):** reuses `pack.rs`'s `course_recorded` and `crowd_recorded` hooks where small and exports real server tick traces (3D wall/door voxel boxes preserving Z, player position on the 32-hunter crowd traces, and per-tick `ActorState`, `chasing`, `door_bound`, `holding_door`, and `spared`) from `sim::pack`'s doorway, pack-shove, 32-hunter standing/walking crowd, and 32-hunter walk-off (pack-held-then-released) scenarios. The exported doorway and shove traces are kept on disk to design Piece 2.
+- **Replay measurement (`capi/src/remotes/tests/feet.rs`, `#[ignore]`, beside `walk.rs`):** feeds every word through real `encode_actors` / `encode_actors_part` -> `actors_in` / `actors_part_in` (`core/src/protocol.rs`), runs `Remotes::follow` / `Remotes::advance` / `Table::pump`, and transforms `zombie_1`'s authored `ballRefRest` foot point (derived from `foot_{l,r}`'s front-bottom seam edge in the loaded GLB mesh, matching `art/figures/zombie_1.ts:360`, or the fixed foot sole centre for skelly) by the **real `Table::palette_row(row)` and `Table::placements()[row]` (`offset` + `yaw`)** on every frame — the exact vertex transform of `client/src/actors_render.c:128-136`. Synthetic `AsDrawn` phase recomposition is **asserted `<= 2 mm`** **only on frames posed anew**; frames that hold an old pose (far zombies) read which foot is planted from the shown pose's gait and are reported on their own line. Measures both `demo-zombie-own` (`zombie_1`) and `base` (`shambler`), including: straight walk (`0.9` & `3.0 m/s`, `60` & `144 fps`, `0..35 ms` late floor words + `LostOne`, plus asserted east, west, and `+45°` slant walks), whole stop starting braking where `walk.rs` starts it (`event = 46`, braking from tick 47 onward) until standing still, pack-held pinned, **pack-held then released** (`0.08 s` smoothing from rest), far mobs (`every = 2, 3`), exported `sim::pack` doorway traces (one continuous track per planted stay across `entry`/`slide`/`exit`/`crossing`/`overall`), shove/hold-release traces, and a second **cadenced replay** of `crowd32_standing`, `crowd32_walking`, and `crowd32_hold_release` (`ServerContent`'s `others_every_tick` nearest every tick and staggered `floor_interval` ticks for the rest through real client `Told`) beside today's rule, measuring in any 1-second window where a hunter's **drawn** body stays within `0.1 m` its excess `w = 0.5` crossings above the same rule on the zero-delay server path (`<= +1/s`) and its excess leg step distance above forward drawn body motion (`<= +0.1 m`).
+- **Failing acceptance checks:** after printing all figures, `drawn_feet` **asserts** `<= 50.0 mm` planted-foot slide on freshly posed `zombie_1` straight walks (`+Z`, east, west, slant; `0..35 ms` late floor words; near and far), `<= 2.0 mm` posed real-vs-synthetic agreement, and the cadenced player-seen standing-crowd bound. Straight walks fail on today's told-speed rule (`3c-1`: `163.7 / 137.8 mm` near `3 m/s 35 ms late`) and pass after `3c-2` (`15.2–16.5 mm`, `0.00 mm` synthetic match); Point 9 arrival/release crossings (`5/32` standing, `4/32` hold_release; excess leg steps already `<= 0.099 m <= 0.1 m`; Commit 3 `back_debt` also failed both crossings and `held_5s` floor glide `15/15 > 2/15`, `0.558 m > 0.3 m` and was dropped) are recorded under "Before main" in `PLAN.md` and `STATE.md`.
+
+**Where the `<= 50 mm` planted-foot bound holds in Piece 1:** steady straight walks of `zombie_1` at `0.9` and `3.0 m/s` (`60` and `144 fps`) across on-time and `1..35 ms` late floor words (measured `15.2–16.5 mm <= 50 mm`), and on every **freshly posed** frame of a far `zombie_1` (`15.2–16.5 mm <= 50 mm`).
+
+**Where `<= 50 mm` cannot hold in Piece 1 (and by how much — never tuned to observations):**
+1. **Shambler's own clip (`base`):** wanders `57.0 mm` (L) and `277.1 mm` (R) even at an exact steady pace (`demo-zombie-own`'s `zombie_1` is `16.4 / 13.0 mm`). Measured on `origin/main`'s integrated carry (`3.0 m/s, 35 ms` late floor words): **`392.3 -> 280.4 mm`** at `60 fps` and **`356.7 -> 282.2 mm`** at `144 fps` (`0.00 mm` posed real-vs-synthetic match; replacing earlier un-carried synthetic figures `381.8 -> 270.2 / 352.0 -> 271.1 mm`). `16.5 mm` belongs to `zombie_1`.
+2. **Sideways and diagonal travel (no turn yet):** pure `±90°` shoves and wall slides set $s = 0$ (no forward marching, even under oblique told velocity) and translate feet sideways by the full shove/slide distance (`~150 mm` over `0.5 s` at `0.30 m/s`; up to `~0.8–1.0 m` on a `door.rs` wall slide). Diagonal motion has `0 mm` extra forward slip and slides sideways by $\Delta s_{\text{stance}}\tan\alpha$ (`~670 mm` at `45°` over a `0.67 m` half-stride). Owned by Piece 2.
+3. **Whole stop (braking and residual ease until standing still):** starting to brake just after a 15-tick floor word at `3.0 m/s`, carry can advance up to `1.5 m` while the true walker travels `~0.2 m`, leaving up to **`~1.3 m`** of easing back to the true stop place (`D-HKFKA4OYWIGSJOTG`). During backward easing, $s = 0$ freezes gait while the walk-to-idle blend shifts feet to idle (`~0.10–0.35 m`); forward easing steps along with the body. Measured whole until standing still; outside the `50 mm` straight-walk limit.
+4. **Far mobs on held frames (`distance >= 35 m`, `every = k`, `D-YZQBGPZWBIGG2DPM`):** over `k - 1` held frames, the frozen pose rides $(k - 1)\,v\,\Delta t$ (`50.0 mm` steady at `k = 2, 3.0 m/s, 60 fps`, rising to `~100–155 mm` if a `17–35 ms` late-word catch-up lands on a held frame; `100.0 mm` steady at `k = 3, 3.0 m/s, 60 fps`). Reported on its own line, separate from freshly posed frames and synthetic comparison; ordinary distant cadence remains deferred.
+5. **`zombie_1` right-foot landing descent:** `73.94 mm` while descending through `30 -> 0 mm` height before planting (accepted by owner 2026-12-25, bounded `<= 75 mm` in `bake.mjs`), distinct from planted stance (`16.55 / 13.24 mm`).
+
+#### 6. Layout, cost, and branch state (`origin/main` merged at `ce5df30c3`)
+- **Layout and cost (Piece 1):** zero heap allocations. `MobState` adds `last_drawn: MorkPosition` (`24 B`), `blend_speed: f64` (`8 B`), and `drawn: bool` (`1 B`) — `+33 B` of fields (`+40 B` aligned). Per mob per pump: one `MorkPosition::to`, one 2D dot product, one scalar EMA.
+- **`origin/main` (`ce5df30c3`) is already merged into `task/moving-zombie`**, bringing:
+  - `b9d4e3869` (`task/steady-walkers`, `D-HKFKA4OYWIGSJOTG` carry over the `0.5 s` 15-tick floor, `LEFT_AFTER_A_TURN = 0.05`, placing `v * dt` short before `Table::pump`, `table.place(handle, goal)` at `capi/src/remotes.rs:711`),
+  - `16f4ab36a` (`lod.rs` `GridScratch`, `136 s / 158 s` suite, `22 s` headroom),
+  - `d6ff26ae4` (`task/crowd-at-rest` 32-hunter standing, walking, and walk-off crowds in `server/src/sim/pack.rs`), and
+  - the horde's limb-by-limb light (`core/src/actors/table.rs` `write_shade_poses` / `shade_poses_match`, `rigs.rs` `BoneSphere`, and 12-byte actor instances).
+
+#### List for the horde's session (changes in `core/src/actors/table.rs` and mob walking)
+1. **Lamp-shadows contract preserved:** what the horde's lamp shadows read stays as it is — `handles`, `ranges`, `placements`, and the palette's rows remain exactly as the last pump left them, and no row is drawn from a pose outside the palette. Piece 1 stays completely out of `core/src/actors/table.rs` between `rows()` and `pump_arguments_valid` (where `write_shade_poses`, `shade_poses_match`, and `pose_actor_with` live).
+2. **New `Table::place_at_once(handle, position)`** (mirroring `Table::face_at_once`): places a mob without advancing gait, resets `mob.last_drawn = position`, and clears `actor.held = false` for mobs only so a far mob teleport re-poses immediately while dolls stay untouched. `Table::place` remains continuous per-frame placement — `b9d4e3869`'s `Remotes::advance` (`capi/src/remotes.rs:1000-1097`) needs **zero edits** (the rare `> 1024 m` fallback at line 1072 is noted on `PLAN.md`'s "Before main" list). Only `Remotes::follow` changes one line (`line 711`: `table.place` -> `table.place_at_once`).
+3. **Drawn-way facing-projected mob gait applies to every mob (including shambler):** `gait_phase` advances by `s = max(0, Δp_xz · f_hat)` reduced modulo `clip_distance = stride_metres * cycles` (preserving multi-cycle behaviour when replacing `main`'s `motion.speed() * dt`). **Shambler's figures:** even at an even pace, shambler's own walk clip wanders `57.0 mm` (L) and `277.1 mm` (R); measured on `origin/main`'s integrated carry (`3.0 m/s, 35 ms` late words): **`392.3 -> 280.4 mm`** at `60 fps` and **`356.7 -> 282.2 mm`** at `144 fps`, whereas `<= 50 mm` (`16.5 mm` measured) belongs to `mork.figures/zombie_1`. Any sideways drawn displacement (`±90°`, even with oblique told velocity) and pack-held hunters advance `0.0` gait instead of marching ahead; forward easing steps along with the body.
+4. **Smoothed mob `CommonInput::speed` (incl. pack-held-then-released ramp):** once a mob has had its first `dt > 0` pump (`drawn == true`), `Actor::input` passes `mob.blend_speed` (`tau = 0.08 s`, `v_sample = min(s / dt, 2·v_b)`, zero-snap `< 1e-4·v_b`) instead of raw `motion.speed()`. Pre-pump calls (`!drawn`, e.g. `capi/src/crowd/tests.rs:264`) still see `motion.speed()`. A hunter held by its pack until standing still (`blend_speed == 0`) and then released ramps smoothly over `0.08 s` starting from rest (measured in `drawn_feet` and `mob_drawn_gait_blend_and_shoves`).
+5. **Compatibility with skelly fixtures, `Doll`, and `world.rs` bench:** upstream composer fixtures (`actor_conformance.rs`, D-BRIC4XEFD4VCJ7SO) stay bit-for-bit identical for identical inputs (`compose.rs` is untouched in Piece 1), while **actual mob poses through `Table::pump` change** because `gait_phase` and `CommonInput::speed` inputs change. `DollState::advance`, `Doll`'s `CommonInput::speed` path, and `Doll`'s far-held pose across `place_at_once` stay completely untouched. `server/tests/world.rs` (`actors_pump::bench` `"far, as shipped"`) moves `eye` to `[-700, 0, 0]` so far bench walkers keep walking across all `41,200` pumps, ties the posed-share assertion to `stand.shipped`, and drops dead `Stand::holds` / `Member::stands` / `hold` scaffolding.
+6. **No wire or server changes** in Piece 1 (only the on-demand ignored trace exporter in `server/src/sim/pack/feet_traces.rs`); `MobState` adds `+33 B` of fields (`0` heap allocs).
+
+#### Piece 2: lower-body turn (`3c-3..3c-6`, written uncompiled)
+Piece 2 lets a mob turn its legs (and, past the spine's `60°` allowance, its torso) toward sustained drawn travel so a hunter sliding along a wall to a door steps along the wall instead of gliding sideways with still legs, while keeping a standing shoving pack quiet, preventing one-frame jumps (B5), and keeping straight `0°` walks bit-for-bit identical to Piece 1.
+
+- **Composer (`core/src/actors/{rig,compose,figure,rigs}.rs`, `art/figures/zombie_1.ts`, `tools/figures/bake.mjs`):**
+  - Optional `extras.mork.lowerBody` (`{ yawLimitDeg, spine: [{ bone, share }] }`) is read by `figure.rs` and validated in `rigs.rs::finish_mob`: `yawLimitDeg` finite in `(0, 90]`, `spine` non-empty, unique bones below the root in strict parent-before-child order, finite positive shares summing to `1.0 ± 1e-5`. `zombie_1.ts` sets `yawLimitDeg: 60` across `spine_01`, `spine_02`, `spine_03` (`1/3` each); skelly keeps `lower_body: None` so `D-BRIC4XEFD4VCJ7SO` holds bit-for-bit.
+  - `Humanoid::turn_lower_body` runs **last** in `compose_pose`, after locomotion, overlays, head turn, and `ground_offset`. It wraps `a = wrapped(lower_body_turn) ∈ [-π, π)`, turns the root bone about the vertical through the **actor origin `(0, _, 0)`** (`pose.root[0,2] = (rot_y(a) · (head_0 + pose.root)) - head_0`, leaving `pose.root[1]` / `ground_offset` bit-for-bit invariant and keeping planted feet fixed in world space whenever facing turns under a steady world leg heading), and unwinds `lower.spine` parent-first in actor world frame by **`lower_body_unwind(a, yaw_limit) = sign(a) · min(|a|, yaw_limit, max(0, π - |a|))`** (`|a|` on `0..60°`, `60°` on `60..120°`, `180° - |a|` on `120..180°`, `0°` at `±180°`). Within `±60°` the chest, arms, and head stay aimed ahead (`1.7e-13°` in `bake.mjs`), and at `+180°` and `-180°` both sides yield the **exact same pose** with no `122°` spine reversal jump across the back.
+- **Table rule (`core/src/actors/table.rs`, `MobState` adds `smoothed_velocity: [f64; 2]`, `leg_heading: Option<f64>`, and `lower_body_turn: f64`; `place_at_once` resets `smoothed_velocity = [0.0; 2]` and keeps `leg_heading`; `face_at_once` clears `leg_heading` and `lower_body_turn`):**
+  - When `dt > 0` and `humanoid.lower_body.is_some()`:
+    1. Smooth drawn horizontal velocity independently of `blend_speed`: $\mathbf{u} \leftarrow \mathbf{u} + (\Delta\mathbf{p}_{xz}/\Delta t - \mathbf{u})\cdot(1 - e^{-\Delta t / \tau_u})$ with **`tau_u = 0.10 s`**. Alternating side-to-side pack shoves cancel in $\mathbf{u}$; late-word stalls do not disturb `blend_speed`.
+    2. **World-space leg heading (`leg_heading`):** seeded to `wrapped(heading)` on the first `dt > 0` pump (so spawn-then-`set_motion` starts aligned) and carried in world space from frame to frame. A facing jump never snaps the legs.
+    3. **Continuous rate line through `v_lo` (`v_lo = 0.60 m/s`, `v_hi = 1.00 m/s`, `omega_walk = 540 deg/s` = `3π rad/s`, `omega_stand = 1440 deg/s` = `8π rad/s`):** the gain controls turn **rate**, not target angle, so two goals never fight across `180°`:
+       - `|u| >= v_hi`: toward `atan2(u_x, u_z)` at `omega_stand` when `walk_share < 0.1` (`24 deg/frame` at `60 fps`, slowest of `{720, 900, 1440}` keeping B2(b) `<= 0.585 m`), else `omega_walk`.
+       - `v_lo < |u| < v_hi`: toward `atan2(u_x, u_z)` at `omega_walk · (|u| - v_lo) / (v_hi - v_lo)`.
+       - `|u| <= v_lo`: toward `wrapped(heading)` at `omega_walk · (v_lo - |u|) / v_lo`.
+    4. **Closed-form chest-rate cap (`cap_lower_body_chest_step`) and `0.5°` straight-ahead deadband (`MOB_TURN_STRAIGHT_SNAP`):** when both `goal` and `leg_heading` lie within `0.5°` of `wrapped(heading)`, `leg_heading` takes `wrapped(heading)` exactly so off-axis rounding never moves straight walks onto the lower-body-turn composer path (checking both prevents a slow turn from trapping at `0°`). Outside the deadband, past `180° - yaw_limit` (`120°`), `c(a) = a - unwind(a)` has slope `2`, so capping the leg step so `|Δc| <= omega_stand · dt` guarantees `|Δleg_world| <= omega_stand · dt` and `|Δchest_world|, |Δhead_world| <= omega_stand · dt + |Δfacing|` on every frame (walking turns at `540 deg/s` never hit it since `2 · 540 < 1440`).
+    5. **Far held poses (`Actor::held_yaw`):** for figures with `lower_body`, a far actor saves the yaw its held pose was composed for alongside `poses` and places held frames with that `held_yaw` (while `offset` keeps updating every pump) so a facing turn between posed frames never swings turned legs in world space; figures without `lower_body` stay unchanged to the bit.
+  - Drive gait and walk/idle blend from `leg_heading = if lower_body_turn == 0.0 { heading } else { heading + lower_body_turn }`, $s = \max(0, \Delta\mathbf{p}_{xz} \cdot \hat{\mathbf{f}}_{\text{leg}})$. On straight walks at every heading (axis or slant) and any figure with `lower_body: None`, `lower_body_turn == 0.0` and Piece 2 is bit-for-bit identical to Piece 1. `handles`, `ranges`, `placements`, palette rows, and everything between `rows()` and `pump_arguments_valid` remain untouched for lamp shadows.
+- **Why this rule:** world-space `leg_heading`, continuous rate through `0` at `v_lo`, actor-origin pivot, Rule 4's `±180°`-periodic spine unwind, and the closed-form chest-rate cap eliminate all three review jumps (`0.00°` B5 excess across all 10 traces and points 1–3) while cutting B1 to `46.7 mm` (`10.5%` covered), B2(a) to `0.275` vs `main` `0.352` (`8/10` + `3/3` beat `main`), B2(b) to `0.569 m` (all 5 doorways `<= 0.295 m`), B3 to `1` flip / `+1/s`, and B4 to `16.4 / 22.1 mm`.
+- **What is ruled out (one line each):**
+  - *`90°` leg clamp with `120°` backward freeze:* freezes legs into a long sideways/backward glide whenever a wall or pack pushes past `90°`.
+  - *Pivoting lower-body rotation at hip `restP[0]` (`z = -0.1728 m`) instead of actor origin `(0, _, 0)`:* swings planted feet `201 mm` on doorway facing turns and teleports feet `244 mm` on a `90°` facing jump with steady world legs.
+  - *Clamping spine unwind to `±60°` all the way to `±180°`:* reverses chest, head, and striking arms by `122°` in one frame when legs cross `+179° -> -179°`.
+  - *Scaling target angle by gain (`angle * gain`) or snapping instantly on `w < 0.1`:* splits `180°` travel into `±73°` at `0.62 m/s`, producing repeated `146°` instant swings.
+  - *Rate-limiting `lower_body_turn` relative to the new facing instead of a world `leg_heading`:* jumps legs `85°` in one frame and breaks stride on a `90°` facing jump.
+  - *Reversal latch (`DollState::advance`'s `REVERSE_SLACK`) or backward walk:* snaps legs `~170°` across the body at the reversal boundary or plays a forward walk backward.
+  - *Stand-turn rate `720` or `900 deg/s`:* extends B2(b) still-leg stretches to `0.792 / 0.706 m` (`> 0.585 m`).
+  - *Requiring `0.5 Hz ±10°` fast direction weave `<= 50 mm`:* a smoother fast enough to reject pack shoves lags a `2 s` oscillation (`136.7 mm`, printed beside `main`'s `118.6 mm` for reference).
+
+### Strike and flinch
+- **Strike (`Zombie_Scratch`, UAL2, `1.0 s`, 46 keys `0..45`):** upper body only (hip yaw folded into `spine_01`), keys `0..18` exact, keys `18..54` C1-warped into `18..45`, boundary keys neutral in turn (`4.4e-6° <= 1e-3°`), drop (`0.00 mm <= 0.01 mm`), and walk weight (`1.0`), restart checked at game `bash.interval_s = 1.0 s` (`0.00 mm <= 5.0 mm`), and `upperarm_r` held out `20°` over source keys `36..54` (15-axis SAT OBB hand-in-body `0.00 mm <= 10.0 mm`, max adjacent quat step `43.0° < 90°`). Hits at `0.400..0.407 s` (`0.406..0.407 s` across standing idle phases): never earlier than `windup_s = 0.40 s` and within `+1 key` (`22.2 ms`). `Table::play_attack` is on `main`; whether up-to-`1.21 m` late-start pop is acceptable stays open for step 6 / `slice/bashing`.
+- **Flinch (`Hit_Chest`, UAL1, `0.333 s`, 11 keys `0..10`):** relative to `Hit_Chest[0]`, faded to identity over its last third.
+- **Head turn:** `35°`, `120°/s` (stoop turns face `27°` and rolls `7°`).
+
+### Body height vs picture height for the stoop
+Collision/door body is **`height: 1.48`**, **`eye_height: 1.34`** (owner, 2026-12-24), keeping `server/src/spacing/door.rs` at 3 blocks (`1.50 m`). Walking picture height reaches `1.67 m` on boxes (`1.535 m` on UAL's mannequin; idle `1.58 m` box / `1.472 m` mannequin), so a box head clips `0.17 m` (`0.035 m` mannequin) into a `1.50 m` lintel. Step 4 checks `height <= 1.49 m` and finished-shape lintel penetration; acceptability stays open for step 6.
+
+## 4. Clips
+`idle` and `walk` (40 keys, `40/30 s`, `cycles = 1`), `attack` (`1.0 s`, `hit = 0.40 s`, `release = 0.125 s`, reader cap `65.535 s`, restart at `bash.interval_s`), and `flinch` (`1/3 s`, `release = 0`). Overlay ends stay neutral (turn, drop, walk weight); `extras.mork.lowerBody` (`yawLimitDeg: 60`, `spine_01..spine_03` `1/3` each) is baked into `zombie_1.glb` in step 3c Piece 2.
+
+## 5. How the owner meets it (and final-forms-only note)
+Built: `content/sets/demo-zombie-own.content.ts` adds `mork.bestiary:zombie_own`, derived from `bestiary.actors.zombie_1` via `change(...)` (overriding only `model: 'mork.figures/zombie_1'`, `habitus: { height: 1.48, eye_height: 1.34 }`, `bash: { windup_s: 0.40 }` so fields added on `main` flow through), standing beside `zombie_1` (shambler) in noon daylight on the flat roof stage (`walkers.content.ts`). Base content pins `mork.figures` while keeping `zombie_1` on the shambler; `tools/fixtures/reference.mjs` names skelly's mob kinds explicitly so skelly pose payloads stay byte-identical. On owner approval in step 6, `zombie_1` switches in `content/packs/mork.bestiary.ts` and `demo-zombie-own` is deleted.
+
+Only two pieces exist beside the old skelly path: `demo-zombie-own` (deleted at step 6) and `Idle::Stance`/`Humanoid::from_json`/`MobFiles` (kept while skelly mobs remain, D-L5Z3CAXLHO5IQNRE).
+
+## 6. How it is proven
+
+**Second reading (`tools/figures/poses.mjs`).** Reads UAL1 and UAL2 directly (never the baked GLB), shares no code with `tools/figures/bake.mjs`, and applies part 3 independently in 64-bit arithmetic. Runs during fixture prep (`scripts/fixtures.sh`) into its **own keyed folder `$MORK_OUT/fixtures-figures`** *after* skelly's `tools/fixtures/gen.mjs` (which replaces `$MORK_OUT/fixtures` whole); its cache key hashes `tools/figures/poses.mjs`, `assets/ual.json`, and the node version, and `fixtures.sh --key` prints the combined key. Emits reference joint turns, world positions, rest lift and all rest box corners, posed foot corners, hit moment, and poses across all five buckets below.
+
+**Bounds, derived on paper before comparison (metres and radians):**
+Let $\epsilon_q = 1.2\times 10^{-7}\text{ rad}$ (one f32 quaternion component rounds by $\le 3\times 10^{-8}$; after 64-bit normalisation, angle error $\le 4\cdot 3\times 10^{-8}$), $d_{\max} = 8$ (chain depth; 7 along arm, 5 along leg), $L_{\max} = 1.2\text{ m}$ (pelvis-to-extremity lever; leg $0.90\text{ m}$ + foot corner $0.12\text{ m} = 1.02\text{ m}$; upper-body arm lever $0.78\text{ m}$), $r_{\max} = 0.25\text{ m}$ (bone-to-corner lever), $\epsilon_v = 4.0\times 10^{-7}\text{ m}$ (f32 coordinate rounding), and $\delta_{\text{nlerp}} = 1.0145\times 10^{-6}\text{ rad}$ (exact max error of `compose.rs`'s `slerp` linear fallback for $\cos\theta > 0.9995$).
+1. **At clip keys (including rest & posed foot corners):** ancestor rest frames cancel for posed joint heads ($8\epsilon_q$), **not** for arbitrary rest vertices or foot corners at offset $r \le 0.25\text{ m}$, which incur rest rotation error $16\epsilon_q r_{\max} = 4.8\times 10^{-7}\text{ m}$. Joint orientation error over pose and rest chains is $16\epsilon_q = 1.92\times 10^{-6}\text{ rad}$. Direct head + corner error is $8\epsilon_q L_{\max} + 16\epsilon_q r_{\max} + 2\epsilon_v = 2.43\times 10^{-6}\text{ m}$; smooth-min `ground_offset` has exact $L_\infty$ Lipschitz constant $1$ ($\partial g/\partial h_j = -w_j$, $\sum w_j = 1$), adding at most the worst foot-corner vertical error plus root rounding ($2.43\times 10^{-6} + 0.40\times 10^{-6} = 2.83\times 10^{-6}\text{ m}$): total $\le 5.26\times 10^{-6}\text{ m}$.
+2. **Between clip keys (sub-key idle, walk, sidestep):** adds one `slerp` per bone ($+8\delta_{\text{nlerp}} = 8.12\times 10^{-6}\text{ rad}$; 64-bit `turn_lower_body` adds negligible rounding), adding $8\delta_{\text{nlerp}}(L_{\max}+r_{\max}) = 1.18\times 10^{-5}\text{ m}$ directly plus $5\delta_{\text{nlerp}}\cdot 1.02 = 5.17\times 10^{-6}\text{ m}$ via `ground_offset` ($+1.70\times 10^{-5}\text{ m}$): total $\le 1.00\times 10^{-5}\text{ rad}$ and $\le 2.22\times 10^{-5}\text{ m}$.
+3. **Slow blend ($0 < \text{speed} < 0.3\text{ m/s}$, with & without sidestep):** adds a second `slerp` between walk and idle ($+8\delta_{\text{nlerp}}$, $+1.70\times 10^{-5}\text{ m}$): total $\le 1.82\times 10^{-5}\text{ rad}$ and $\le 3.92\times 10^{-5}\text{ m}$.
+4. **Dual overlays (strike + flinch at overlay keys over sub-key walk):** each decoded overlay $E_b = W_b \cdot q_{\text{base}}^{-1} \cdot q(t) \cdot W_b^{-1}$ carries rounded ancestor rest frames on both sides ($2 d_b \epsilon_q$ per bone $b$); interleaved with walk rotations ($R'_b = \text{blend\_arm\_base}(R_b, w) \cdot E_b$), those rest frames do not telescope, summing $2\sum_{d=1}^7 d\,\epsilon_q = 56\epsilon_q = 6.72\times 10^{-6}\text{ rad}$ per overlay ($1.34\times 10^{-5}\text{ rad}$ for strike + flinch). Upper-body overlays do not move the legs (`ground_offset` unchanged), adding $1.34\times 10^{-5}\cdot 0.78 = 1.05\times 10^{-5}\text{ m}$ along the arm: total $\le 2.35\times 10^{-5}\text{ rad}$ and $\le 3.27\times 10^{-5}\text{ m}$.
+5. **Dual overlays over slow blend:** combines buckets 3 and 4: total $\le 3.16\times 10^{-5}\text{ rad}$ and $\le 4.97\times 10^{-5}\text{ m}$.
+
+| Bucket | Derived (turn / pos) | Stated bound | Observed on boxes (incl. all corners) |
+|---|---|---|---|
+| 1. At clip keys (idle, walk, rest corners) | `1.92e-6 rad` / `5.26e-6 m` | **`3.0e-6 rad` / `7.0e-6 m`** | `1.91e-7 rad` / `1.05e-7 m` — **PASS** |
+| 2. Between clip keys (idle, walk, sidestep) | `1.00e-5 rad` / `2.22e-5 m` | **`1.5e-5 rad` / `2.5e-5 m`** | `1.74e-6 rad` / `9.28e-7 m` — **PASS** |
+| 3. Slow blend (`0.05..0.25 m/s`, w/ & w/o sidestep) | `1.82e-5 rad` / `3.92e-5 m` | **`2.0e-5 rad` / `4.0e-5 m`** | `1.29e-6 rad` / `5.75e-7 m` — **PASS** |
+| 4. Strike + flinch at overlay keys over sub-key walk | `2.35e-5 rad` / `3.27e-5 m` | **`2.5e-5 rad` / `3.5e-5 m`** | `1.65e-6 rad` / `8.79e-7 m` — **PASS** |
+| 5. Strike + flinch at overlay keys over slow blend | `3.16e-5 rad` / `4.97e-5 m` | **`3.5e-5 rad` / `5.0e-5 m`** | `5.12e-7 rad` / `4.10e-7 m` — **PASS** |
+
+Between overlay keys, skelly figures use linear Euler interpolation (covered by skelly fixtures), while glTF figures slerp quaternions per glTF `LINEAR` rotation semantics.
+
+**Tests reaching the new figure (nextest runs one OS process per `#[test]`):**
+- `core/src/actors/figure.rs` unit tests (commit 2): build a tiny synthetic non-UAL GLB in memory (unrelated joint names, rotated rest, out-of-order joints) to prove both every refusal in part 2 **and** an accepted foreign figure loaded and played end-to-end through `Manifest` -> `Rigs::load` -> `Table::pump`.
+- `core/tests/actor_conformance.rs` (commit 4): 1 new `#[test]` process loads the baked ~60 KB GLB once and asserts all 5 buckets above against `$MORK_OUT/fixtures-figures/zombie_1.json`.
+- `core/tests/actor_table.rs` & `core/tests/actor_lod.rs` (commit 6): **1 consolidated `#[test]` process each** loading `demo-zombie-own` once (counted zero-alloc pump, walk, head turn, late strike, slow blend, derived LOD determinism, single-bone triangles). Base `zombie_1` keeps the shambler, so the 30 existing `actor_table`/`actor_lod` processes add zero figure loads.
+- `core/src/actors/table.rs`, `capi/src/remotes/tests/{mod,feet}.rs`, `server/src/sim/pack/feet_traces.rs` (commits 3c-1..3c-2): ignored trace exporter in `server/src/sim/pack/feet_traces.rs` (doorway + pack shoves + 32-hunter crowds with player positions, kept for Piece 2) and ignored real-palette / real-codec replay harness in `capi/src/remotes/tests/feet.rs` (measuring `zombie_1`'s authored `ballRefRest`, asserting `<= 50 mm` planted-foot slide on freshly posed straight walks across `+Z`/east/west/slant, asserting `<= 2 mm` posed synthetic agreement, tracking doorway stays in one track, reading held frames from shown gait, matching `walk.rs` braking start, measuring pack-held-then-released, and replaying cadenced 32-hunter crowds against today's rule and the standing-hunter bound); 1 new unit test in `table.rs` covering drawn-way gait `s = max(0, Δp_xz · f_hat)`, intermediate late-word stall/catch-up phases, `stand`-pinned pack holds and pack-held-then-released ramp from rest, sideways drawn displacement (aligned and oblique told velocity), east/west/slant headings + angled shoves, forward easing with `v_told == 0`, along-travel and far-held `place_at_once` teleports, single-step multi-cycle clips (`cycles = 2`), far `every = 2, 3, 5`, and `Doll` invariance (plus `actor_table.rs` verifying far-held dolls keep their pose across `place_at_once` and `capi/src/remotes/tests.rs` extension, `0` new processes).
+
+**Suite cost.** `cargo nextest` spawns 11 small new test processes across step 3 through 3c Piece 1 (8 unit tests at `1–5 ms` each, plus 3 integration processes loading the baked figure GLB once each: ~`10–15 ms` for conformance, ~`40–80 ms` each for `demo-zombie-own` table/LOD; Commit 3c-1's trace exporter and replay harness are `#[ignore]` and add `0` processes to the default suite). *Estimated:* **`+0.20..0.40 s` CPU, `+0.08..0.20 s` wall time** (`< 0.05 s` in 3c Piece 1). On `origin/main` (`ce5df30c3`, holding `16f4ab36a`'s `lod.rs`), the suite stands at `136 s` against the `158 s` budget (`22 s` headroom). Bake and `poses.mjs` run in prep outside the suite timer (D-SC4FSQVV67QKFLLA). Disproved by a measured run on `deb19` exceeding `158 s` or adding `> 0.5 s` wall time over baseline.
+
+**Reference-machine crowd runs (step 5).** Standing near runs `crowd-d256-near`, `-night-near`, and `-night-near-lit` on a build where `zombie_1` names `mork.figures/zombie_1`. Disproved if any budget in D-CBCY4M2MH23FPM7A is exceeded (`GPU p99 <= 14 ms`, `gpu-actors <= 4 ms`, `frame p99 <= 8 ms`, `any system <= 3 ms`, `resident <= 4 GiB`, `GPU mem <= 1 GiB`).
+
+## 7. A mod adds one by files and content alone
+A mod ships a GLB matching part 2, its pack's `manifest.json` entry, and a kind naming `<pack>/<name>`. No Rust code, and no dependency on UAL, our bake, or 22 joints (limits: 64 joints, 8 packs). Commit 2's positive non-UAL play-through test proves the door loads and plays a foreign figure end-to-end. Loading mod folders from disk belongs to `milestone/moddable`.
+
+## 8. Build order
+See `PLAN.md` for step 3's commits (1–6 and 3c Piece 1 commits 3c-1..3c-2, plus Piece 2's open questions), files, tests, nextest load costs, disproofs, and what each waits on.
+
+| Step | What | What would disprove it |
+|---|---|---|
+| **1. Boxes through today's door** | Done on artist UAL2 (scratch scripts `gpc21:/scratch/agent1/mork/moving-zombie/tools/U-47SFLRCQGVHL33H7-*`, 20 proven checks + 4 fix-round measurements) | — |
+| **2. Owner judges walk on artist file** | 10 films + 4 stills in `gpc21:/opt/coding/share/mork/moving-zombie/feet` and `moving-zombie-feet.tar.gz` | Owner rejects artist UAL2 walk or leg correction |
+| **3. The door** | `PLAN.md` commits 1–6, 3c Piece 1 (`3c-1..3c-2`: real-palette/codec measurement + trace export, facing-projected drawn-way mob gait across multi-cycle clips, smoothed blend, `Table::place_at_once`), and 3c Piece 2 (lower-body turn, designed after Piece 1's traces) | Non-identical bake bytes across CPUs; poses outside 5 bounds; skelly composer drift; `zombie_1` straight-walk planted foot `> 50 mm`; sideways shove marches ahead; suite overrun |
+| **4. The zombie** | Faceted shapes written anew in `art/figures/zombie_1.ts`, derived levels checked | `height > 1.49 m`; finished-sole foot/mid-swing limits missed; posed-shape hand-in-body `> 10 mm`; joint gaps; unreadable far LOD outline |
+| **5. The runs** | Crowd runs, measured suite run, and siege/hunt/door re-measurement based on `d6ff26ae4` (`task/crowd-at-rest`) | Any budget limit in part 6 |
+| **6. The owner meets it** | `demo-zombie-own` side by side with shambler (judging finished shapes, lintel clip, doorway turn once Piece 2 lands, late-start strike), then switch `zombie_1` and delete preview set | "worse than the shambler" |
+
+## After a yes
+Deferred without changing step 3's door: closing fingers and jaw; separate chase clip; shared clip table across kinds (like `dolls.json`); raw DCC GLB `extras` placement; player's 60° counter-turn split across spine; retargeting UAL clips to non-human proportions (`gorehorn`); remote player `Doll` drawn-way gait.
+
+## 9. Alternatives considered
+- **Packed `.tar.gz` figure archive:** rejected; adds compressor/tar header nondeterminism for zero gain on a local uncompressed build output.
+- **Baking idle hip height into the GLB:** rejected; interpolated idle height still deviates (`0.0109 mm` sub-key) when an overlay triggers `ground_offset`; fitting `Idle::Loop` once after locomotion at every speed eliminates the jump completely (`0.0000 mm`) and simplifies the GLB.
+- **Unprojected `s = max(0, Δp_xz · v_hat)` or two-step `max(0, Δp_xz · v_hat) * max(0, v_hat · f_hat)` in Piece 1:** rejected; unprojected marches forward on sideways shoves, and the two-step rule still advances forward when a wall or carry correction pushes sideways under oblique told velocity (e.g. `+75 mm` forward on `150 mm` sideways at `45°` told velocity). Projecting the drawn displacement directly onto facing (`s = max(0, Δp_xz · f_hat)`) stops every sideways or backward drawn displacement from marching ahead and steps naturally along forward easing with zero new parameters.
+- **Unclamped `blend_speed`:** rejected; starting from `3.0 m/s`, an unclamped filter coasts for `276 ms` past `v_b`, leaving stopped or pack-held legs walking too long. Capping `v_sample` at `2·v_b` holds full walk across `<= 55 ms` stalls while settling to idle in `0.25 / 0.80 s` at every prior speed.
+- **Making `Table::place` a teleport and adding a continuous `move_to`:** rejected; `Remotes::advance` (`b9d4e3869`) calls `table.place` every frame and `actor_table.rs:1454` tests continuous LOD change while held. Keeping `Table::place` continuous and adding `Table::place_at_once` (mirroring `Table::face_at_once`, clearing `actor.held` for mobs only) touches only one line in `Remotes::follow`.
+- **Separate composer path / keeping skelly JSON / full glTF reader / still idle with procedural sway:** rejected for the same reasons as before (third unverified path, violates D-7DNZCEYDB75XLWS6, hides malformed mod inputs, wastes authored idle clips).
+
+## Risks and open questions
+- **Settled by owner (2026-12-24):** build with this motion; fast walk in chase stays for now; body/sight fit the stoop; narrowed first criterion; use artist's own UAL2 file.
+- **Settled by owner (2026-12-25):** the artist's walk with the legs mended (`+50 mm` L / `+34 mm` R), its landing as it is; both UAL files on a GitHub release of mork's own.
+- **Left open for Piece 2 and later owner judgment:**
+  1. **Lower-body turn (step 3c Piece 2):** designed after Piece 1 exports real `sim::pack` doorway and shove traces; must resolve doorway entry/exit across stride phases (any `> 50 mm` exception is an owner decision), reversal crossing without a `169°` sweep, and sustained vs alternating sideways shoves (`PLAN.md`).
+  2. **Far-mob held-frame foot ride (`D-YZQBGPZWBIGG2DPM`):** stays deferred unless owner tightens far pose cadence.
+  3. **Remote player `Doll` drawn-way gait:** deferred unless late-word foot slide on other players matters in play.
+  4. **Up-to-`1.21 m` late-start strike jump:** judged in **step 6 / `slice/bashing` play** when live swings are seen.
+  5. **Head clipping into a 3-block (`1.50 m`) lintel** (`0.17 m` on boxes, `0.035 m` on UAL's mannequin): measured on finished shapes in step 4 and judged in **step 6**.
+- **Checked in step 3 / step 4:** cross-CPU uncompressed bake identity across `gpc21`, `rob1`, `deb19`, and CI (step 3 commit 3); core poses against 5-bucket second reading (step 3 commit 4); real-palette / real-codec replay on `origin/main`'s carry and exported `sim::pack` traces (step 3c-1); finished-sole refined foot margins, `height <= 1.49 m` + lintel clip, posed-shape hand-in-body `<= 10 mm`, joint gaps and far LOD outlines (step 4).

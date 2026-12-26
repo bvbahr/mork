@@ -183,7 +183,7 @@ impl<const N: usize> Pairs<N> {
 }
 
 /// What a course came to.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 struct Outcome {
     /// The tick each member first came within reach of the player, counted from the start tick.
     arrived: [Option<u64>; PACK],
@@ -357,6 +357,19 @@ fn course_ground(kind: &'static str, way: Way) -> (Arena, i32, ActorHandle) {
 /// The course with the pack's first `members` alone, held to the whole pack's bound, the pack starting `shift_m`
 /// south of its place.
 fn course_of(kind: &'static str, way: Way, members: usize, shift_m: f32) -> Outcome {
+    course_recorded(kind, way, members, shift_m, (LIMIT_TICKS, 0), |_, _, _, _| {})
+}
+
+/// Runs `course_of` for at most `max_ticks` (continuing `tail_ticks` after all members arrive) while invoking
+/// `on_tick` after each stepped tick.
+fn course_recorded(
+    kind: &'static str,
+    way: Way,
+    members: usize,
+    shift_m: f32,
+    (max_ticks, tail_ticks): (u64, u64),
+    mut on_tick: impl FnMut(&mut Arena, i32, &[ActorHandle], u64),
+) -> Outcome {
     let (mut arena, at, player) = course_ground(kind, way);
     // The separation the pack's kind asks of it is the navigator's, whatever kind is run: the steerer has none.
     let navigator = test_shared().actors().kind_number(NAVIGATOR).expect("the navigator kind");
@@ -387,27 +400,17 @@ fn course_of(kind: &'static str, way: Way, members: usize, shift_m: f32) -> Outc
     let bound = 1.5 * route / habitus.walk_speed * tick_hz + 2.0 * tick_hz;
     let (wall, zone) = (standing_voxel(&arena, [at, 1, 0]), way.zone());
     let mut outcome = Outcome {
-        arrived: [None; PACK],
-        window: 0,
-        counted: Pairs::default(),
-        strict: Pairs::default(),
-        approach: Pairs::default(),
-        spread: Pairs::default(),
-        pursued: 0,
-        exempted: 0,
-        gave_way: 0,
-        gave_way_outside: Vec::new(),
-        bound_outside: Vec::new(),
-        unreconciled: Vec::new(),
-        most_reads: 0,
         reads_bound: PACK as u64 * u64::from(spacing.separation_candidates),
         bound,
         tick_hz: arena.shared.options.content.tick_hz,
+        ..Outcome::default()
     };
     let (mut entered, mut left) = ([false; PACK], [false; PACK]);
     let mut stats = arena.stats().spacing;
-    for tick in 1..=LIMIT_TICKS {
+    let mut tail = None::<u64>;
+    for tick in 1..=max_ticks {
         arena.step_tick();
+        on_tick(&mut arena, at, &mobs, tick);
         let now = arena.stats().spacing;
         outcome.most_reads = outcome.most_reads.max(now.candidates - stats.candidates);
         // What the tick's give-ways and bound pursuers were, from the places the crowd read them at as the mobs
@@ -455,7 +458,9 @@ fn course_of(kind: &'static str, way: Way, members: usize, shift_m: f32) -> Outc
             entered[member] |= door;
         }
         outcome.window = tick;
-        if outcome.arrived[..members].iter().all(Option::is_some) {
+        if outcome.arrived[..members].iter().all(Option::is_some)
+            && (tail_ticks == 0 || tick >= *tail.get_or_insert(tick + tail_ticks))
+        {
             break;
         }
     }
@@ -1039,6 +1044,14 @@ struct Crowding {
 /// where they start: both courses grade pairwise spacing from `deadline` for `GRADED_S`, and the standing course then
 /// watches the crowd at rest for `WATCHED_S` from `SETTLE_S` after `deadline`.
 fn crowd(turn: f32, walking: bool) -> Crowding {
+    crowd_recorded(turn, walking, |_, _, _, _| {})
+}
+
+fn crowd_recorded(
+    turn: f32,
+    walking: bool,
+    mut on_tick: impl FnMut(&mut Arena, ActorHandle, &[ActorHandle], u64),
+) -> Crowding {
     let mut arena = Arena::open_with(|options| {
         // The set's players and the crowd.
         options.content.capacity.actors = options.content.capacity.players + u32::try_from(CROWD).expect("a few");
@@ -1084,6 +1097,7 @@ fn crowd(turn: f32, walking: bool) -> Crowding {
             drive(&arena, 0, yaw, FULL_INPUT, None);
         }
         arena.step_tick();
+        on_tick(&mut arena, player, &mobs, tick);
         let now = arena.stats().spacing.candidates;
         if tick <= deadline {
             record_arrivals(&arena, &mobs, &middle, near_m, &mut arrived);
@@ -2015,3 +2029,5 @@ fn hunters_stepping_to_one_door_from_opposite_sides_pass_one_another_within_the_
         }
     }
 }
+
+mod feet_traces;

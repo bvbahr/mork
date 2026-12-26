@@ -22,7 +22,7 @@ use mork_core::actors::layers::{
 use mork_core::actors::manifest::{Drawn, Manifest};
 use mork_core::actors::math::{Mat3, clamp};
 use mork_core::actors::pose::{BoneXform, blend, forward_kinematics, sample_clip};
-use mork_core::actors::rig::{Body, Humanoid, Pose, PoseClip, PoseRef};
+use mork_core::actors::rig::{Body, Humanoid, Idle, Pose, PoseClip, PoseRef};
 use mork_core::actors::stamp::STAMP_FILE;
 use mork_core::content::KindModel;
 use serde_json::{Value, json};
@@ -151,7 +151,8 @@ fn low_level_cases_match() {
             }
             "motion" => {
                 let figure = figure();
-                let stance = if case["stance"] == "slack" { &figure.slack } else { &figure.aggravated };
+                let Idle::Stance { slack, aggravated } = &figure.idle else { panic!("skelly mob uses stances") };
+                let stance = if case["stance"] == "slack" { slack } else { aggravated };
                 let (mut rot, root) = copied(stance.base.pose());
                 let mut pose = Pose { root, rot: &mut rot };
                 apply_motion(stance.motion, &mut pose, f(case, "time"), f(case, "seed"));
@@ -159,8 +160,9 @@ fn low_level_cases_match() {
             }
             "overlay" => {
                 let figure = figure();
+                let Idle::Stance { slack, .. } = &figure.idle else { panic!("skelly mob uses stances") };
                 let clip = if case["role"] == "attack" { &figure.attack } else { &figure.flinch };
-                let (mut rot, root) = copied(figure.slack.base.pose());
+                let (mut rot, root) = copied(slack.base.pose());
                 let mut pose = Pose { root, rot: &mut rot };
                 apply_overlay(&figure.body, clip, &mut pose, f(case, "time"), f(case, "side"), &mut fit);
                 check_pose(&mut worst, kind, case, figure, pose.as_ref());
@@ -174,12 +176,13 @@ fn low_level_cases_match() {
             }
             "walkToIdle" => {
                 let figure = figure();
+                let Idle::Stance { slack, aggravated } = &figure.idle else { panic!("skelly mob uses stances") };
                 let mut rot = rotations(figure);
                 let walk_root = sampled(&figure.walk, f(case, "cursor"), &mut rot);
                 let mut idle_rot = rotations(figure);
                 let mut idle = Pose { root: [0.0; 3], rot: &mut idle_rot };
-                blend(figure.slack.base.pose(), figure.aggravated.base.pose(), f(case, "stanceWeight"), &mut idle);
-                apply_motion(figure.slack.motion, &mut idle, 1.5, 9.0);
+                blend(slack.base.pose(), aggravated.base.pose(), f(case, "stanceWeight"), &mut idle);
+                apply_motion(slack.motion, &mut idle, 1.5, 9.0);
                 let t = clamp(1.0 - f(case, "speed") / figure.walk.idle_blend_speed.expect("a walk blend"), 0.0, 1.0);
                 let mut out_rot = rotations(figure);
                 let mut out = Pose { root: [0.0; 3], rot: &mut out_rot };
@@ -227,6 +230,7 @@ fn input_of(spec: &Value) -> (CommonInput, MobInput) {
         stance_weight: opt("stanceWeight"),
         hit_flinch_time: opt("hitFlinchTime"),
         head_yaw: required("headYaw"),
+        lower_body_turn: 0.0,
     };
     (common, mob)
 }

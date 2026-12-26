@@ -1,0 +1,17 @@
+{
+  "packs": {
+    "mork.figures": {
+      "files": {
+        "assets/models/actors/zombie_1.glb": {
+          "bytes": 99092,
+          "sha256": "eac446437bb9c1d6f0640c6b9e02f28e328404372015a60dae31ff18ad2e0c91"
+        },
+        "manifest.json": {
+          "bytes": 136,
+          "sha256": "da2192bc13c9d1a0791645355aae8ae7cb950f4eb37642fcac458a078ffb8557"
+        }
+      },
+      "sha256": "8fbb97834f71d0ae40e39f81edcb95ce1e97893ed9fe5e52259451bd2cfa5d3c"
+    }
+  }
+}

@@ -30,10 +30,10 @@ env:
 jobs:
   linux:
     runs-on: ubuntu-24.04
-    # The cold bound binds: 1.5× the cold run of 2026-12-08 (14.9 min) with the scenarios and the
-    # shots' upload added since (44 s, run 48162525368); 2.4× the slowest warm run, that one
-    # (10.0 min).
-    timeout-minutes: 24
+    # The cold bound binds: 1.5× a ~25 min cold run, rounded up — cold run 51950092285 of
+    # 2026-12-26 used 19.4 min before the scenarios, which take 5.3 min warm on main (run
+    # 51942068460).
+    timeout-minutes: 38
     # Reading main's runs and their kept test times takes actions: read (scripts/suite-times.sh).
     permissions:
       contents: read

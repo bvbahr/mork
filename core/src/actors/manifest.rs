@@ -26,6 +26,9 @@ pub const MANIFEST_FILE: &str = "manifest.json";
 /// The manifest's `kind` of a model drawn as a mob: one GLB of rigid bones, with its body and clips.
 const MOB: &str = "mob";
 
+/// The manifest's `kind` of a standalone figure: one binary GLB holding mesh, rig, clips and metadata.
+const FIGURE: &str = "figure";
+
 /// The asset pack's index of its things, which holds each model's anchors: the one file of a doll read
 /// from the asset pack's layout rather than from the manifest, which names no model's anchors. It is read
 /// for the bust's eyes until skelly-assets exports the eye with the rig (its issue 499).
@@ -83,7 +86,15 @@ pub struct MotionsEntry {
 #[derive(Clone, Copy, Debug)]
 pub enum Drawn<'m> {
     Mob(&'m ModelEntry),
+    Figure(&'m ModelEntry),
     Doll(&'m DollEntry),
+}
+
+/// Where one standalone figure's GLB is (`Manifest::figure_files`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FigureFiles {
+    pub name: String,
+    pub mesh: PathBuf,
 }
 
 /// Where one mob's files are: as the release's manifest names them (`Manifest::mob_files`),
@@ -114,6 +125,7 @@ impl MobFiles {
 #[derive(Clone, Debug, PartialEq)]
 pub enum KindFiles {
     Mob(MobFiles),
+    Figure(FigureFiles),
     Doll {
         /// The kind's key in content, which an error about its eye names.
         kind: String,
@@ -167,6 +179,11 @@ const LISTS: [&str; 3] = ["models", "dolls", "motions"];
 /// The release's manifest `text` trimmed to `LISTS`, and in them to the entries of `asset_packs`, in the same shape:
 /// what the asset tool places beside the asset packs, so a client start parses kilobytes, not the release's megabytes.
 pub fn trim(text: &str, asset_packs: &[&str]) -> Result<String, String> {
+    let trimmed = trim_lists(text, asset_packs)?;
+    serde_json::to_string(&trimmed).map_err(|error| format!("{MANIFEST_FILE}: {error}"))
+}
+
+fn trim_lists(text: &str, asset_packs: &[&str]) -> Result<serde_json::Map<String, serde_json::Value>, String> {
     let mut whole: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(text).map_err(|error| format!("{MANIFEST_FILE}: {error}"))?;
     let mut trimmed = serde_json::Map::new();
@@ -179,7 +196,78 @@ pub fn trim(text: &str, asset_packs: &[&str]) -> Result<String, String> {
         };
         trimmed.insert(list.to_owned(), entries.into_iter().filter(pinned).collect());
     }
-    serde_json::to_string(&trimmed).map_err(|error| format!("{MANIFEST_FILE}: {error}"))
+    Ok(trimmed)
+}
+
+/// Trims the release manifest `base_text` to `base_packs`, merges each own pack's `(pack_name, manifest_text)`
+/// from `own_packs`, enforces pack isolation (every entry in an own pack's manifest must name that pack), and
+/// enforces authority across the merged manifest (no duplicate `(pack, id)` among models or dolls, no entry
+/// listed as both a model and a doll, and no duplicate `(pack, rig, id)` among motions).
+pub fn merge(base_text: &str, base_packs: &[&str], own_packs: &[(&str, &str)]) -> Result<String, String> {
+    let mut merged = trim_lists(base_text, base_packs)?;
+    let mut seen_own = BTreeSet::new();
+    for &(pack_name, pack_text) in own_packs {
+        if base_packs.contains(&pack_name) {
+            return Err(format!("{MANIFEST_FILE}: own pack {pack_name} collides with a base pack"));
+        }
+        if !seen_own.insert(pack_name) {
+            return Err(format!("{MANIFEST_FILE}: own pack {pack_name} is listed more than once"));
+        }
+        let mut own: serde_json::Map<String, serde_json::Value> =
+            serde_json::from_str(pack_text).map_err(|error| format!("{pack_name}/{MANIFEST_FILE}: {error}"))?;
+        for list in LISTS {
+            let Some(serde_json::Value::Array(entries)) = own.remove(list) else {
+                return Err(format!("{pack_name}/{MANIFEST_FILE}: no list {list}"));
+            };
+            let target = merged.get_mut(list).and_then(serde_json::Value::as_array_mut).expect("trimmed list");
+            for entry in entries {
+                let claimed = entry.get("pack").and_then(serde_json::Value::as_str);
+                if claimed != Some(pack_name) {
+                    return Err(format!(
+                        "{pack_name}/{MANIFEST_FILE}: {list} entry claims pack {claimed:?}, expected {pack_name:?}"
+                    ));
+                }
+                target.push(entry);
+            }
+        }
+    }
+
+    let field_str = |list: &str, entry: &serde_json::Value, field: &str| -> Result<String, String> {
+        entry
+            .get(field)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+            .ok_or_else(|| format!("{MANIFEST_FILE}: {list} entry misses string field {field}"))
+    };
+    let mut seen_models = BTreeSet::new();
+    for entry in merged["models"].as_array().expect("models") {
+        let key = (field_str("models", entry, "pack")?, field_str("models", entry, "id")?);
+        if !seen_models.insert(key.clone()) {
+            return Err(format!("{MANIFEST_FILE}: duplicate model {}/{}", key.0, key.1));
+        }
+    }
+    let mut seen_dolls = BTreeSet::new();
+    for entry in merged["dolls"].as_array().expect("dolls") {
+        let key = (field_str("dolls", entry, "pack")?, field_str("dolls", entry, "id")?);
+        if !seen_dolls.insert(key.clone()) {
+            return Err(format!("{MANIFEST_FILE}: duplicate doll {}/{}", key.0, key.1));
+        }
+        if seen_models.contains(&key) {
+            return Err(format!("{MANIFEST_FILE}: {}/{} is listed as both a model and a doll", key.0, key.1));
+        }
+    }
+    let mut seen_motions = BTreeSet::new();
+    for entry in merged["motions"].as_array().expect("motions") {
+        let pack = field_str("motions", entry, "pack")?;
+        let id = field_str("motions", entry, "id")?;
+        let rig = entry.get("rig").and_then(serde_json::Value::as_str).unwrap_or("").to_owned();
+        if !seen_motions.insert((pack.clone(), rig.clone(), id.clone())) {
+            return Err(format!("{MANIFEST_FILE}: duplicate motions {pack}/{rig}/{id}"));
+        }
+    }
+
+    serde_json::to_string(&merged).map_err(|error| format!("{MANIFEST_FILE}: {error}"))
 }
 
 impl Manifest {
@@ -204,35 +292,49 @@ impl Manifest {
         let named = |asset_pack: &str, id: &str| asset_pack == model.asset_pack && id == model.name;
         let mobs: Vec<_> =
             self.models.iter().filter(|entry| entry.kind == MOB && named(&entry.asset_pack, &entry.id)).collect();
+        let figures: Vec<_> =
+            self.models.iter().filter(|entry| entry.kind == FIGURE && named(&entry.asset_pack, &entry.id)).collect();
         let dolls: Vec<_> = self.dolls.iter().filter(|entry| named(&entry.asset_pack, &entry.id)).collect();
         let listed_more_than_once = |what: &str, times: usize| {
             Err(LoadError::Broken(format!(
                 "{MANIFEST_FILE}: model {model} is listed {times} times as a {what} of the release"
             )))
         };
-        match (mobs.as_slice(), dolls.as_slice()) {
-            ([mob], []) => Ok(Drawn::Mob(mob)),
-            ([], [doll]) => Ok(Drawn::Doll(doll)),
-            ([], []) => Err(LoadError::unusable(self.elsewhere(model))),
-            ([_, ..], [_, ..]) => Err(LoadError::Broken(format!(
+        match (mobs.as_slice(), figures.as_slice(), dolls.as_slice()) {
+            ([mob], [], []) => Ok(Drawn::Mob(mob)),
+            ([], [figure], []) => Ok(Drawn::Figure(figure)),
+            ([], [], [doll]) => Ok(Drawn::Doll(doll)),
+            ([], [], []) => Err(LoadError::unusable(self.elsewhere(model))),
+            ([_, ..], [], [_, ..]) => Err(LoadError::Broken(format!(
                 "{MANIFEST_FILE}: model {model} is both a mob and a doll of the release"
             ))),
-            (mobs, []) => listed_more_than_once(MOB, mobs.len()),
-            ([], dolls) => listed_more_than_once("doll", dolls.len()),
+            (mobs, [], []) => listed_more_than_once(MOB, mobs.len()),
+            ([], figures, []) => listed_more_than_once(FIGURE, figures.len()),
+            ([], [], dolls) => listed_more_than_once("doll", dolls.len()),
+            _ => Err(LoadError::Broken(format!(
+                "{MANIFEST_FILE}: model {model} is listed as more than one kind of actor of the release"
+            ))),
         }
     }
 
-    /// Why `model`, of no mob or doll in its asset pack, is not found: the asset packs that have a mob or a
-    /// doll of its name, sorted, or that none does.
+    /// Why `model`, of no mob, figure or doll in its asset pack, is not found: the asset packs that have a
+    /// mob, figure or doll of its name, sorted, or that none does.
     fn elsewhere(&self, model: &KindModel) -> String {
-        let mobs = self.models.iter().filter(|entry| entry.kind == MOB).map(|entry| (&entry.asset_pack, &entry.id));
+        let mobs_and_figures = self
+            .models
+            .iter()
+            .filter(|entry| entry.kind == MOB || entry.kind == FIGURE)
+            .map(|entry| (&entry.asset_pack, &entry.id));
         let dolls = self.dolls.iter().map(|entry| (&entry.asset_pack, &entry.id));
-        let asset_packs: BTreeSet<&str> =
-            mobs.chain(dolls).filter(|(_, id)| **id == model.name).map(|(asset_pack, _)| asset_pack.as_str()).collect();
+        let asset_packs: BTreeSet<&str> = mobs_and_figures
+            .chain(dolls)
+            .filter(|(_, id)| **id == model.name)
+            .map(|(asset_pack, _)| asset_pack.as_str())
+            .collect();
         let asset_packs: Vec<_> = asset_packs.into_iter().collect();
         let not_in = &model.asset_pack;
         match asset_packs.as_slice() {
-            [] => format!("model {model} is neither a mob nor a doll of the release"),
+            [] => format!("{MANIFEST_FILE}: model {model} is none of a mob, a figure or a doll of the release"),
             [one] => format!("model {model} is in asset pack {one} of the release, not in {not_in}"),
             several => {
                 format!("model {model} is in asset packs {} of the release, not in {not_in}", several.join(", "))
@@ -242,10 +344,10 @@ impl Manifest {
 
     /// What each kind of `shared` is drawn as, in the order the kinds are numbered, the first that is not
     /// found named with its model; whether `dolls.json` covers the dolls: a doll has its entry and a mob
-    /// none; and that no doll bashes, as a doll shows no swing. Which kinds are dolls is the manifest's to say,
-    /// so this is the one place it is judged, for the asset tool's fetch and the client's load alike. A
-    /// `dolls.json` that does not cover the release's dolls, or a doll that bashes, is the shared content's
-    /// fault (`LoadError::Unusable`); a model's fault is as `resolve` says.
+    /// or figure none; and that no doll bashes, as a doll shows no swing. Which kinds are dolls is the
+    /// manifest's to say, so this is the one place it is judged, for the asset tool's fetch and the client's
+    /// load alike. A `dolls.json` that does not cover the release's dolls, or a doll that bashes, is the shared
+    /// content's fault (`LoadError::Unusable`); a model's fault is as `resolve` says.
     pub fn kinds<'a>(&'a self, shared: &SharedContent) -> Result<Vec<Drawn<'a>>, LoadError> {
         let dolls = &shared.dolls().kinds;
         shared
@@ -264,7 +366,7 @@ impl Manifest {
                     )));
                 }
                 match (&drawn, dolls.contains_key(key)) {
-                    (Drawn::Mob(_), true) => unusable(format!("actor kind {key} is not a doll")),
+                    (Drawn::Mob(_) | Drawn::Figure(_), true) => unusable(format!("actor kind {key} is not a doll")),
                     (Drawn::Doll(_), false) => unusable(format!("doll kind {key} has no entry")),
                     _ => Ok(drawn),
                 }
@@ -273,9 +375,9 @@ impl Manifest {
     }
 
     /// What each kind of `shared` is loaded from inside the unpacked `assets`, in the order the kinds are
-    /// numbered: a mob's files, or a doll's with its role map and its kind's eye height. Each kind's fault
-    /// is as `kinds` says; an entry of the manifest that does not say where its files are is the
-    /// manifest's (`LoadError::Broken`).
+    /// numbered: a mob's files, a standalone figure's GLB, or a doll's with its role map and its kind's eye
+    /// height. Each kind's fault is as `kinds` says; an entry of the manifest that does not say where its files
+    /// are is the manifest's (`LoadError::Broken`).
     pub fn kind_files(&self, assets: &Path, shared: &SharedContent) -> Result<Vec<KindFiles>, LoadError> {
         let drawn = self.kinds(shared)?;
         shared
@@ -285,6 +387,7 @@ impl Manifest {
             .zip(drawn)
             .map(|((key, kind), drawn)| match drawn {
                 Drawn::Mob(mob) => self.mob_files(assets, mob).map(KindFiles::Mob),
+                Drawn::Figure(figure) => self.figure_files(assets, figure).map(KindFiles::Figure),
                 Drawn::Doll(doll) => Ok(KindFiles::Doll {
                     kind: key.clone(),
                     files: self.doll_files(assets, doll)?,
@@ -294,6 +397,11 @@ impl Manifest {
             })
             .collect::<Result<_, String>>()
             .map_err(LoadError::Broken)
+    }
+
+    /// A standalone figure's GLB inside the unpacked `assets`.
+    pub fn figure_files(&self, assets: &Path, figure: &ModelEntry) -> Result<FigureFiles, String> {
+        Ok(FigureFiles { name: figure.id.clone(), mesh: in_asset_pack(assets, &figure.asset_pack, &figure.path)? })
     }
 
     /// A mob's files inside the unpacked `assets`.
@@ -383,7 +491,8 @@ mod tests {
             {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"},
             {"id": "dupe", "kind": "mob", "pack": "p", "path": "a/dupe.glb", "body": "b.json", "clips": "c.json"},
             {"id": "head", "kind": "item", "pack": "s", "path": "a/head.1.glb"},
-            {"id": "head", "kind": "item", "pack": "s", "path": "a/head.2.glb"}
+            {"id": "head", "kind": "item", "pack": "s", "path": "a/head.2.glb"},
+            {"id": "golem", "kind": "figure", "pack": "p", "path": "a/golem.glb"}
         ],
         "dolls": [
             {"id": "player", "pack": "q", "rig": "m/rig.json", "models": {"bust": "bust"}},
@@ -419,8 +528,11 @@ mod tests {
             LoadError::Unusable { why, .. } => why,
             broken @ LoadError::Broken(_) => panic!("{name}: the content's fault, not the manifest's: {broken}"),
         };
-        assert!(unusable("p/ghost").contains("p/ghost is neither a mob nor a doll"));
-        assert!(unusable("q/bust").contains("q/bust is neither"), "an item is not a mob");
+        assert!(unusable("p/ghost").contains("manifest.json: model p/ghost is none of a mob, a figure or a doll"));
+        assert!(
+            unusable("q/bust").contains("manifest.json: model q/bust is none of a mob, a figure or a doll"),
+            "an item is not a mob"
+        );
         assert!(unusable("p/player").contains("is in asset pack q of the release, not in p"));
         assert!(unusable("r/wanderer").contains("is in asset packs p, q of the release, not in r"));
         let broken = |name: &str| match refused(name) {
@@ -447,9 +559,11 @@ mod tests {
             "p/dupe",
             "s/two_headed",
             "s/rehearsed",
+            "p/golem",
         ];
         let outcome = |name: &str| match manifest.resolve(&model(name)) {
             Ok(Drawn::Mob(mob)) => format!("mob {}/{} at {}", mob.asset_pack, mob.id, mob.path),
+            Ok(Drawn::Figure(figure)) => format!("figure {}/{} at {}", figure.asset_pack, figure.id, figure.path),
             Ok(Drawn::Doll(doll)) => {
                 format!("doll {}/{}: {:?}", doll.asset_pack, doll.id, manifest.doll_files(Path::new("/assets"), doll))
             }
@@ -546,7 +660,9 @@ mod tests {
         let refused = manifest.kinds(&shared).expect_err("a model in neither list");
         assert_eq!(
             refused.why(),
-            format!("actor kind {key}: model p/ghost is neither a mob nor a doll of the release")
+            format!(
+                "actor kind {key}: manifest.json: model p/ghost is none of a mob, a figure or a doll of the release"
+            )
         );
     }
 
@@ -594,5 +710,81 @@ mod tests {
             serde_json::json!({"models": [{"id": "a", "pack": "p", "extra": 1}], "dolls": [{"id": "d", "pack": "q"}], "motions": []})
         );
         assert!(trim(r#"{"models": [], "dolls": []}"#, &["p"]).expect_err("no motions").contains("no list motions"));
+    }
+
+    #[test]
+    fn merge_enforces_authority_and_pack_isolation() {
+        let base = r#"{
+            "models": [
+                {"id": "shambler", "kind": "mob", "pack": "skelly.bestiary", "path": "a/s.glb", "body": "b.json", "clips": "c.json"},
+                {"id": "other", "kind": "mob", "pack": "unpinned", "path": "a/o.glb", "body": "b.json", "clips": "c.json"}
+            ],
+            "dolls": [{"id": "player", "pack": "skelly.body", "rig": "r.json", "models": {}}],
+            "motions": [{"id": "walk", "pack": "skelly.body", "path": "m.json", "rig": "r.json"}]
+        }"#;
+        let own = r#"{
+            "models": [{"id": "zombie_1", "kind": "figure", "pack": "mork.figures", "path": "assets/models/actors/zombie_1.glb"}],
+            "dolls": [],
+            "motions": []
+        }"#;
+        let merged_text = merge(base, &["skelly.bestiary", "skelly.body"], &[("mork.figures", own)]).expect("merges");
+        let parsed = Manifest::parse(&merged_text).expect("merged manifest parses");
+        assert!(matches!(parsed.resolve(&model("skelly.bestiary/shambler")), Ok(Drawn::Mob(_))));
+        assert!(matches!(parsed.resolve(&model("mork.figures/zombie_1")), Ok(Drawn::Figure(_))));
+        assert!(matches!(parsed.resolve(&model("skelly.body/player")), Ok(Drawn::Doll(_))));
+        assert!(parsed.resolve(&model("unpinned/other")).is_err(), "unpinned base pack stays trimmed");
+
+        // Pack isolation: an own pack cannot claim entries for another pack.
+        let foreign = r#"{"models": [{"id": "hijack", "kind": "figure", "pack": "skelly.bestiary", "path": "x.glb"}], "dolls": [], "motions": []}"#;
+        let err = merge(base, &["skelly.bestiary"], &[("mork.figures", foreign)]).expect_err("foreign pack");
+        assert!(err.contains("claims pack Some(\"skelly.bestiary\")"), "{err}");
+
+        // Colliding pack names and duplicate own pack names are refused.
+        assert!(
+            merge(base, &["skelly.bestiary"], &[("skelly.bestiary", own)])
+                .expect_err("collides with base")
+                .contains("collides with a base pack")
+        );
+        assert!(
+            merge(base, &["skelly.bestiary"], &[("mork.figures", own), ("mork.figures", own)])
+                .expect_err("duplicate own pack")
+                .contains("listed more than once")
+        );
+
+        // Authority: duplicate model id, model+doll clash, and duplicate motions id are refused.
+        let dup_model = r#"{
+            "models": [
+                {"id": "zombie_1", "kind": "figure", "pack": "mork.figures", "path": "a.glb"},
+                {"id": "zombie_1", "kind": "figure", "pack": "mork.figures", "path": "b.glb"}
+            ],
+            "dolls": [], "motions": []
+        }"#;
+        assert!(
+            merge(base, &["skelly.bestiary"], &[("mork.figures", dup_model)])
+                .expect_err("dup model")
+                .contains("duplicate model mork.figures/zombie_1")
+        );
+        let model_and_doll = r#"{
+            "models": [{"id": "twin", "kind": "figure", "pack": "mork.figures", "path": "a.glb"}],
+            "dolls": [{"id": "twin", "pack": "mork.figures", "rig": "r.json", "models": {}}],
+            "motions": []
+        }"#;
+        assert!(
+            merge(base, &["skelly.bestiary"], &[("mork.figures", model_and_doll)])
+                .expect_err("model and doll")
+                .contains("mork.figures/twin is listed as both a model and a doll")
+        );
+        let dup_motions = r#"{
+            "models": [], "dolls": [],
+            "motions": [
+                {"id": "walk", "pack": "mork.figures", "path": "a.json", "rig": "r.json"},
+                {"id": "walk", "pack": "mork.figures", "path": "b.json", "rig": "r.json"}
+            ]
+        }"#;
+        assert!(
+            merge(base, &["skelly.bestiary"], &[("mork.figures", dup_motions)])
+                .expect_err("dup motions")
+                .contains("duplicate motions mork.figures/r.json/walk")
+        );
     }
 }

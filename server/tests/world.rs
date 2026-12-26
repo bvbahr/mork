@@ -5026,20 +5026,17 @@ mod actors_pump {
         /// The client's own levels and far pose (`world.actor_lod`, `world.actor_pose`), as the client loads
         /// its rigs, or none: every actor drawn whole and posed every pump.
         shipped: bool,
-        /// Whether each actor is put back where it stood before every pump, outside the timed span, so that the
-        /// crowd stays as far as it was stood: its walking would carry some inside the far distance.
-        holds: bool,
         /// Where the eye stands from the crowd's corner, metres.
         eye: [f32; 3],
         counts: &'static [u32],
     }
 
     /// The crowd within the eye's reach, the worst a pump has (the first three rungs unchanged since the bench
-    /// began), and the crowd run's, every actor past the far pose's and the coarsest level's 35 m, which the
-    /// client's pump holds D256 to.
+    /// began), and the crowd run's, every actor kept past the far pose's and the coarsest level's 35 m across
+    /// both paces while walking freely (drawn-displacement gait runs unmodified).
     const STANDS: [Stand; 2] = [
-        Stand { name: "near", shipped: false, holds: false, eye: [0.0; 3], counts: &COUNTS },
-        Stand { name: "far, as shipped", shipped: true, holds: true, eye: [-37.0, 0.0, 0.0], counts: &[256] },
+        Stand { name: "near", shipped: false, eye: [0.0; 3], counts: &COUNTS },
+        Stand { name: "far, as shipped", shipped: true, eye: [-700.0, 0.0, 0.0], counts: &[256] },
     ];
 
     /// Pumps between an attacker's attacks and a flincher's flinches: about 3 s and 3.75 s at `DT`, the
@@ -5055,8 +5052,6 @@ mod actors_pump {
     /// each on a phase of its own, as the crowd run draws them.
     struct Member {
         handle: MorkActorHandle,
-        /// Where it was stood, which a standing that keeps the crowd where it is puts it back to.
-        stands: MorkPosition,
         attacks: bool,
         flinches: bool,
         phase: u32,
@@ -5076,18 +5071,14 @@ mod actors_pump {
                 let motion = Motion::walking(speed, heading, attacks).expect("a valid motion");
                 table.set_motion(handle, motion).expect("a live actor");
                 table.set_head_yaw(handle, (n % 9) as f32 * 0.2 - 0.8).expect("a live actor");
-                Member { handle, stands, attacks, flinches: n % 5 == 1, phase: n * 37 }
+                Member { handle, attacks, flinches: n % 5 == 1, phase: n * 37 }
             })
             .collect()
     }
 
-    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump, and puts
-    /// each back where it stood when `hold` says the standing keeps the crowd there (its walking animation runs on).
-    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32, hold: bool) {
+    /// Starts the attacks and flinches due at pump `pump`, as the crowd's script does before a pump.
+    fn script(table: &mut Table<'_>, crowd: &[Member], pump: u32) {
         for member in crowd {
-            if hold {
-                table.place(member.handle, member.stands).expect("a live actor");
-            }
             if member.attacks && (pump + member.phase).is_multiple_of(ATTACK_EVERY) {
                 table.start_attack(member.handle, 0.4).expect("a live actor");
             }
@@ -5147,7 +5138,7 @@ mod actors_pump {
                         if !idle.is_zero() {
                             std::thread::sleep(idle); // wall: measure
                         }
-                        script(&mut table, &crowd, pump, stand.holds);
+                        script(&mut table, &crowd, pump);
                         pump += 1;
                         // The counters are read outside the CPU clock's reads, so that their calls are not in its span.
                         let before = counters.map(read);
@@ -5156,10 +5147,14 @@ mod actors_pump {
                         let took = thread_cpu::since(started).expect("the system tells the thread's CPU");
                         let after = counters.map(read);
                         if timed {
-                            if stand.holds {
+                            if stand.shipped {
                                 // Every actor stays far and its phase balanced, so each pump poses its share exactly.
                                 let share = count as usize / client.world.actor_pose.every as usize;
-                                assert_eq!(table.posed(), share, "a warmed, held far crowd poses its share each pump");
+                                assert_eq!(
+                                    table.posed(),
+                                    share,
+                                    "a warmed far crowd as shipped poses its share each pump"
+                                );
                             }
                             let counts = after.zip(before).and_then(|(after, before)| after.since(&before));
                             each.push(Pump { cpu: took, counts, posed: table.posed() });

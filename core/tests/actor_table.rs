@@ -56,7 +56,7 @@ fn files() -> Vec<KindFiles> {
         .into_iter()
         .map(|files| match files {
             KindFiles::Mob(mob) => KindFiles::Mob(MobFiles::flat(&fixtures::mobs(), &mob.name)),
-            doll @ KindFiles::Doll { .. } => doll,
+            other @ (KindFiles::Figure(_) | KindFiles::Doll { .. }) => other,
         })
         .collect()
 }
@@ -1306,7 +1306,7 @@ fn an_actor_that_is_near_or_comes_near_or_is_new_is_posed_without_waiting_for_it
     assert_eq!(new, reference.spawn(&every_rigs, 1, 77, FAR, 0.3).expect("room"));
     handles.push(new);
     for table in [&mut table, &mut reference] {
-        table.place(wanderer, by_the_camera).expect("a live actor");
+        table.place_at_once(wanderer, by_the_camera).expect("a live actor");
     }
     let posed = pump_both(&mut table, &mut reference, &handles);
     assert!(posed >= 2 && posed < handles.len(), "the new actor, the one near and those whose turn it is: {posed}");
@@ -1317,7 +1317,7 @@ fn an_actor_that_is_near_or_comes_near_or_is_new_is_posed_without_waiting_for_it
     // Back far, in a pump that is not its phase's: its held pose was cleared by the pumps it was near in, so it is
     // posed at once and not drawn as it stood before it came near.
     for table in [&mut table, &mut reference] {
-        table.place(wanderer, FAR).expect("a live actor");
+        table.place_at_once(wanderer, FAR).expect("a live actor");
     }
     let posed = pump_both(&mut table, &mut reference, &handles);
     let phase = table.pose_phase(wanderer).expect("live").expect("far again");
@@ -1343,15 +1343,15 @@ fn an_actor_that_goes_far_as_another_goes_near_takes_the_phase_it_leaves() {
     let (rigs, mut table) = loaded.open_posing(16, ActorPoseRate { every: 2, ..FAR_POSES });
     let handles = crowd(&mut table, &rigs, 3);
     let [coming, staying, leaving] = [handles[0], handles[1], handles[2]];
-    table.place(coming, by_the_camera).expect("a live actor");
+    table.place_at_once(coming, by_the_camera).expect("a live actor");
     pump(&mut table, &rigs, camera, None);
     assert_eq!(table.pose_phase(coming), Ok(None));
     let kept = table.pose_phase(staying).expect("live");
     assert_eq!(kept, Some(0));
     assert_eq!(table.pose_phase(leaving).expect("live"), Some(1));
     // Slot 0 goes far and slot 2 near in one pump: slot 0 takes the phase slot 2 left.
-    table.place(coming, FAR).expect("a live actor");
-    table.place(leaving, by_the_camera).expect("a live actor");
+    table.place_at_once(coming, FAR).expect("a live actor");
+    table.place_at_once(leaving, by_the_camera).expect("a live actor");
     pump(&mut table, &rigs, camera, None);
     assert_eq!(table.pose_phase(staying).expect("live"), kept, "the one that stays far keeps its phase");
     assert_eq!(table.pose_phase(coming).expect("live"), Some(1), "the phase the one gone near left");
@@ -1475,6 +1475,29 @@ fn a_held_actor_that_changes_level_and_a_slot_stood_again_as_another_kind_are_dr
         stagger.check(&table, &reference, &handles);
     }
     assert!(stagger.stale > 0);
+
+    // `place_at_once` clears a far-held pose for mobs only: a far held doll keeps its held pose off its turn.
+    let doll_kind =
+        rigs.kinds.iter().position(|kind| matches!(kind.figure, Figure::Doll(_))).expect("content has a doll");
+    let doll = stand(&mut table, &rigs, doll_kind, [25.0, 0.0, 15.0]);
+    assert_eq!(stand(&mut reference, &every_rigs, doll_kind, [25.0, 0.0, 15.0]), doll);
+    pump(&mut reference, &every_rigs, FAR, None);
+    pump(&mut table, &rigs, FAR, None);
+    let mut held_doll_pose = pose_of(&table, doll);
+    let next_schedule = usize::try_from(table.pumps() % u64::from(pose.every)).expect("small phase");
+    if table.pose_phase(doll).expect("live") == Some(next_schedule) {
+        pump(&mut reference, &every_rigs, FAR, None);
+        pump(&mut table, &rigs, FAR, None);
+        held_doll_pose = pose_of(&table, doll);
+    }
+    let moved_doll = FAR.moved([28.0, 0.0, 15.0]).expect("a short move");
+    for table in [&mut table, &mut reference] {
+        table.place_at_once(doll, moved_doll).expect("live");
+    }
+    pump(&mut reference, &every_rigs, FAR, None);
+    pump(&mut table, &rigs, FAR, None);
+    assert_eq!(pose_of(&table, doll), held_doll_pose, "place_at_once must leave a far held doll's pose intact");
+    assert_ne!(pose_of(&table, doll), pose_of(&reference, doll), "doll stayed held off its turn");
 }
 
 #[test]

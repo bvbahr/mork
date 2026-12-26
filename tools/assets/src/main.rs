@@ -1,22 +1,27 @@
-//! `mork-assets fetch <content> [--remote]`: makes sure the cache holds every file the pin names,
-//! with the pinned digests, that the compiled content folder `<content>` and the pin agree, and that
-//! every actor kind's model is a mob or a doll of the release in an asset pack the content lists, each
-//! doll with its entry in `dolls.json` and no mob with one.
-//! `--remote` also checks, with `git ls-remote`, that the release's tag still points at the pinned
-//! commit.
-//! `mork-assets unpack <content> <dir>`: fetches, then unpacks the asset packs into `<dir>` for the client
-//! to load.
+//! `mork-assets fetch <content> [--remote]`: makes sure the cache holds every remote file the pin names,
+//! verifies every locally baked figure pack under `MORK_FIGURES` (or `$MORK_OUT/figures`), checks that the
+//! compiled content folder `<content>` and the combined inventory agree, and checks every actor kind's model
+//! against the merged manifest and every resolved file in its pack.
+//! `--remote` also checks, with `git ls-remote`, that skelly-assets' tag still points at the pinned commit.
+//! `mork-assets unpack <content> <dir>`: fetches, then unpacks the remote archives, copies verified figure
+//! packs, and places the merged manifest and stamp into `<dir>`.
+//! `mork-assets ual`: ensures the pinned UAL source files (`assets/ual.json`) are in the cache, verifies
+//! their byte lengths and digests, and prints `<name> <path>` for each.
 //! Run from the repository root; the cache location is `Cache::default_root`.
 
 use std::error::Error;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mork_assets::{Cache, CacheError, Pin, PinnedFile, download, unpack, verify_tag};
-use mork_core::actors::manifest::Manifest;
+use mork_assets::{
+    Cache, CacheError, Inventory, PinnedFile, UalPin, download, download_ual, ensure_ual, unpack_inventory,
+    verify_kind_files, verify_local_packs, verify_tag,
+};
 use mork_core::content::SharedContent;
 
 const PIN: &str = "assets/skelly-release.json";
+const FIGURES_PIN: &str = "assets/figures.json";
+const UAL_PIN: &str = "assets/ual.json";
 
 fn cache() -> Result<Cache, Box<dyn Error>> {
     let root = Cache::default_root().ok_or(
@@ -25,34 +30,62 @@ fn cache() -> Result<Cache, Box<dyn Error>> {
     Ok(Cache::new(root))
 }
 
+fn figures_dir() -> Result<PathBuf, Box<dyn Error>> {
+    if let Some(dir) = std::env::var_os("MORK_FIGURES").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(dir));
+    }
+    if let Some(out) = std::env::var_os("MORK_OUT").filter(|v| !v.is_empty()) {
+        return Ok(PathBuf::from(out).join("figures"));
+    }
+    Err("no figures folder: set MORK_FIGURES or MORK_OUT (run scripts/figures.sh first)".into())
+}
+
 fn unpack_into(content: &str, dir: &str) -> Result<(), Box<dyn Error>> {
     fetch(content, false)?;
-    let pin = Pin::load(Path::new(PIN))?;
-    if unpack(&cache()?, &pin, Path::new(dir))? {
-        println!("unpacked {} into {dir}", pin.tag);
+    let inventory = Inventory::load(Path::new(PIN), Path::new(FIGURES_PIN))?;
+    if unpack_inventory(&cache()?, &inventory, &figures_dir()?, Path::new(dir))? {
+        println!("unpacked {} into {dir}", inventory.skelly.tag);
     }
     Ok(())
 }
 
 fn fetch(content: &str, remote: bool) -> Result<(), Box<dyn Error>> {
-    let pin = Pin::load(Path::new(PIN))?;
+    let inventory = Inventory::load(Path::new(PIN), Path::new(FIGURES_PIN))?;
     let shared = SharedContent::load(Path::new(content))?;
-    pin.agrees_with(shared.assets())?;
+    inventory.agrees_with(shared.assets())?;
 
     let cache = cache()?;
+    let skelly = &inventory.skelly;
     let get = |name: &str, file: &PinnedFile| -> Result<Vec<u8>, CacheError> {
-        let bytes = cache.ensure(file, || download(&pin, file))?;
+        let bytes = cache.ensure(file, || download(skelly, file))?;
         println!("{name}: {} ({} bytes)", file.sha256, bytes.len());
         Ok(bytes)
     };
-    let manifest = get("manifest", &pin.manifest)?;
-    for (name, file) in &pin.asset_packs {
+    get("manifest", &skelly.manifest)?;
+    for (name, file) in &skelly.asset_packs {
         get(name, file)?;
     }
-    Manifest::parse(&String::from_utf8(manifest)?)?.kinds(&shared)?;
+
+    let local_packs = verify_local_packs(&inventory.figures, &figures_dir()?)?;
+    for (name, pack) in &inventory.figures.packs {
+        let total: u64 = pack.files.values().map(|f| f.bytes).sum();
+        println!("{name}: {} ({total} bytes, {} files)", pack.sha256, pack.files.len());
+    }
+
+    verify_kind_files(&cache, &inventory, &local_packs, &shared)?;
     if remote {
-        verify_tag(&pin)?;
-        println!("tag {} points at {}", pin.tag, pin.commit);
+        verify_tag(skelly)?;
+        println!("tag {} points at {}", skelly.tag, skelly.commit);
+    }
+    Ok(())
+}
+
+fn ual() -> Result<(), Box<dyn Error>> {
+    let pin = UalPin::load(Path::new(UAL_PIN))?;
+    let cache = cache()?;
+    let paths = ensure_ual(&cache, &pin, |file| download_ual(&pin, file))?;
+    for (name, path) in paths {
+        println!("{name} {}", path.display());
     }
     Ok(())
 }
@@ -63,8 +96,9 @@ fn main() -> ExitCode {
         ["fetch", content] => fetch(content, false),
         ["fetch", content, "--remote"] => fetch(content, true),
         ["unpack", content, dir] => unpack_into(content, dir),
+        ["ual"] => ual(),
         _ => {
-            eprintln!("usage: mork-assets fetch <content> [--remote] | unpack <content> <dir>");
+            eprintln!("usage: mork-assets fetch <content> [--remote] | unpack <content> <dir> | ual");
             return ExitCode::from(2);
         }
     };
