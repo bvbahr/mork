@@ -33,6 +33,7 @@ Out:
 - The trial is `trial/look-building-blocks` (a98f237e5, on the remotes, never merged). It stands on the study's branch, so it is a pattern to build from and nothing to merge. Two of its rules are known to be wrong: section 2, "It stays put", and the tests in section 5.
 - The cracks touch the same shader and the same words of a face, and their code is another lead's: the bits they may use are agreed (`v_block` 11–15 and 18–23, the upper 12 of a run's entry). They come to main first.
 - The finish cost 0.02 to 0.04 ms of terrain in the trial, by a run that judges nothing.
+- The owner, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf): yes, the walls still have the look they approved, and the known flaws can wait. Criterion 4 holds for the walls; what they miss on the buildings is the study's other parts (task/building-plans).
 
 ## Next
 Commits 1 to 4 of `PLAN.md` are built, on `task/building-plans`, where all further work on the finish happens.

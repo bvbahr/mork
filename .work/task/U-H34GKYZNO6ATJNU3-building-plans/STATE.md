@@ -31,12 +31,14 @@ Out:
 - What is settled is in slice/buildings' DESIGN.md: drawn plans, the order of stretch, mirror and turn, the rules for far cells.
 - A mod adds its own plan by the same format, and load names what is wrong with it.
 - Full faceted-ground stooping-zombie traversal awaits `task/moving-zombie` and exterior entrance steps (`slice/buildings` §3); basic exterior entrance reachability from natural ground is tested in Commit 5.
+- The owner has walked in it, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf): no to the buildings as they are. "they're OK demo stuff, but they're a far cry from the study spike's visuals". The measure is the study's pictures: roof, porch, frames, shutters and chimney caps, which gave most of the outline there, are missing here.
+  - A tall block's roof stays breakable, with the ladder and wooden deck as built (DESIGN.md, section 9, is settled).
 
 ## Next
 The five plans stand in the new world with the walls' finish, and the trees and boulders of `task/woods-and-rocks` with them. One world to walk: `mise run play-new-ground --fresh` (the village lies about 150 m ahead along the road, the town about 1.2 km), `--fresh wood`, `--fresh crags`. No trunk, crown or rock touches a building, and nothing stands within 1.5 m before a door.
 
-1. The owner walks through village, town and wood. One fix round on what that shows.
-2. After that, one sheet with what is expensive to reverse: the roofs' form (`task/roof-shape`) and the way to a tall block's roof (`DESIGN.md` §9; until then stairs to the last inhabited floor and a wooden deck).
+1. The owner has walked and said no to the look (Context, 2026-12-26). First: how the study's roofs, porches, frames, shutters and chimney caps come onto these plans, with `task/roof-shape`, as pictures from the real client beside the study's; what each costs is measured before it is built for all five.
+2. One sheet with those pictures and the roofs' form. The way to a tall block's roof is settled as built.
 3. With hordes on the new ground (`task/horde-on-facets`, by way of the trees) comes `ChunkStore::land_top`, which reads the stand-in `House` that this branch took out: here a building's floor is `placed.origin[1] - 1`, and a column under the overhang must give the land, or a horde comes out on the eaves. The horde bench's case of cold chunks over a town is then run again, since planned houses cost another amount per chunk.
 4. Before main, from `PLAN.md`: the first pass over limits with a review of its own, then the frame, chunk and load times with the finish on. The frame needs a set of its own that stands in a street of the town, by day and by night: `trial-new-ground-eyes` stands 150 m before the village and sees hardly a house. That review also judges the greatest size of shared content, raised to 1 MiB because one plan takes about 8 KB. A test must hold the trees' outlines (`PlantShape::envelope`) to the generated meshes, near and far form: until then a wider branch goes through a wall while every test passes.
 

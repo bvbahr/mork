@@ -34,9 +34,12 @@ Out:
 - The owner, 2026-12-25: "don't get too bogged down in the details in the first MVP revision". They agreed to have it playable first, with rare faults written down and mended after they have played. The rule that even the worst square fits the pace holds for main.
 - It is a first version of the final form and no stopgap. Where something is thrown away later, it stands behind the seam that the final part will fill.
 - The branch task/new-ground is main with task/facet-body and task/map-squares merged in.
+- The owner has played it, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf): moving, digging and building feel right.
+  - Fault they found: the mark on the aimed block is sometimes two blocks tall (picture `owner-tall-outline.png` beside the sheet). Their guess is a block that is slightly bigger than a standard one; the cause is not looked for yet.
+  - No to bare rock by steepness (987c72732): "the block should be what it _is_, so if it is grass, then it looks like grass - if it _is_ rock, then it looks like rock". So the drawn material follows the block and never the slope alone. That rule comes out, or the generator lays real rock there.
 
 ## Next
-The first version is whole and can be played, with main as of 2a5f722e8 in it, so with the smoother turning and the shadows limb by limb: `mise run play-new-ground --fresh` from task/new-ground-draw, `2` for a second player. The owner has been told (2026-12-26) and hasn't said yet how it plays. Their word leads the one round of fixes that is left; `PLAN.md` has the steps after it.
+The first version is whole and can be played, with main as of 2a5f722e8 in it, so with the smoother turning and the shadows limb by limb: `mise run play-new-ground --fresh` from task/new-ground-draw, `2` for a second player. The owner has played it and it feels right (Context, 2026-12-26). The round of fixes that is left is the aim mark two blocks tall and the ground's material, which follows the block; `PLAN.md` has the steps after it.
 
 Before that round: main with the hordes that travel (8b04dbba3) and the two mends of the flashlight's shadows comes in as one merge, and the view from a player's eyes and a flashlight at night are timed on the reference machine. Meanwhile the horde's lead writes the ground's height for hordes that come out, from 4b0f6c8d1, and trees and rocks are built on top of 02880c0f9.
 

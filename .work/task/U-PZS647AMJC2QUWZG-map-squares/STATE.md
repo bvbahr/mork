@@ -36,6 +36,7 @@ Out:
 - Bit-exact on every platform (D-276Z5EFVMZJ73CIW), nothing allocated after start (D-PSG42SGCEEZ762OS), and no game's word in the core (D-3POLEMZNRYHNLS6C).
 - It stays on a branch of its own until the slice lands, after the first version of bashing. Main's own generator is not touched.
 - The test suite's room on main is nearly used up, so the tests' time is counted from the start.
+- The owner, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf): yes to the gentle bends; yes to the wider spacing at its price (59 to 61 broken of 576); yes to the limits on tunnels (600 voxels, 2 bores); yes to floors at whole metres. Steps 2 and 3 no longer wait for them.
 
 ## Next
 Steps 0, 0b, 1a, 1a′, and **1b** are built on `task/map-squares`.

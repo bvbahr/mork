@@ -33,11 +33,15 @@ Out:
 - The owner, 2026-12-23: gentle ground with steep regions to find (D-EMEOATUI2UBTABFN); faceted shapes, toned down (D-CY5FH4CY3BX7P2ZV); country, places and roads by the seed (D-TE7AWNQDQ62GY3AB).
 - Terrain has 4 % to spare at the shipped view (B-4DRR7ZRHKC6N355G), and the new light wants that room too. So what woods cost has to be paid from somewhere that is named.
 - A zombie walks straight at what has its attention and finds no way round (D-4CAVBY52XNUR55NB).
+- The owner has walked in it, 2026-12-26 (sheet new-looks, drive-calls/2026-12-26-new-looks on the shelf):
+  - Trees and rocks: mostly right, but "the "damage indicator" doesn't look good - try again". The growing patch of bare wood or fresh stone is to be drawn anew and shown to them.
+  - An ordinary zombie does not break a boulder. Some boulders may then be a lasting refuge (H5 in DESIGN-obstacles.md), which needs another answer.
+  - Everyone sees the damage that zombies and other players do to a plant, not only their own blows.
 
 ## Next
 Piece 1 of `DESIGN-obstacles.md` stands on this branch and can be played: `mise run play-new-ground --fresh wood`, or `--fresh crags`. Trees and boulders stop players and zombies, near and far, are struck and felled by both, and stay felled. A struck one shows it by a patch of bare wood or fresh stone that grows with the damage.
 
-1. The owner walks in it and strikes something. One fix round on what that shows. Open questions for them: is it right that an ordinary zombie breaks a boulder but no brick wall, and that only a player's own blows mark a plant.
+1. The fix round after the owner's walk (Context, 2026-12-26): a new look for damage, shown to them in pictures first; boulders that an ordinary zombie does not break; everyone's blows shown (`Message::Cracks`' plant stages, from piece 2).
 2. `task/horde-on-facets` builds on this branch's tip (hordes that come out in a house, a tunnel or a wood); its diff comes into this branch once reviewed. It wants one more test here: a horde over a wood, no member overlapping a plant.
 3. `task/building-plans` takes this branch in, so that trees and houses stand in one world.
 4. The list below, then piece 2 of `DESIGN-obstacles.md`, before main.
