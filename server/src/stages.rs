@@ -56,7 +56,7 @@ pub enum Stage {
     Stepping,
     /// The reduced tier: the edits' pass over its ways, its round of turns, falls and checks, and its mobs' walk.
     Reduced,
-    /// Unfolding folded herd members into live mobs.
+    /// Herd looks, folding live mobs into herds, and unfolding folded members into live mobs.
     Herds,
     /// Holding the ground around players.
     Ground,

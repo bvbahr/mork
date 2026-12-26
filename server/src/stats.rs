@@ -191,8 +191,43 @@ pub struct HerdRefusals {
     pub no_slot: u64,
 }
 
-/// How many herds stand in the table, what is folded, live and waiting, and what unfolding has
-/// placed and refused since the server started. All zero where no kind takes part in herds.
+/// Members folded into a herd since the server started, split by where they went.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdFolds {
+    /// Folded back into their own herd.
+    pub own: u64,
+    /// Folded into another herd of their kind within `join_radius_m`.
+    pub near: u64,
+    /// Began a new herd line of their own.
+    pub new_line: u64,
+}
+
+impl HerdFolds {
+    /// Total members folded since the server started.
+    pub const fn total(self) -> u64 {
+        self.own + self.near + self.new_line
+    }
+}
+
+/// Live mobs currently away for at least `fold_after_s` looks that could not fold, split by what
+/// prevented folding.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdStayedLive {
+    /// Could not fold because no nearby herd had room and no line in `max_herds` was free.
+    pub no_line: u32,
+    /// Unherded mob that could not fold because `max_members` had no room.
+    pub no_room: u32,
+}
+
+impl HerdStayedLive {
+    /// Total live mobs currently away long enough that stayed live.
+    pub const fn total(self) -> u32 {
+        self.no_line + self.no_room
+    }
+}
+
+/// How many herds stand in the table, what is folded, live and waiting, and what unfolding and
+/// folding have done since the server started. All zero where no kind takes part in herds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HerdStats {
     /// Active lines in the herd table.
@@ -201,6 +236,9 @@ pub struct HerdStats {
     pub folded: u32,
     /// Live mobs currently belonging to a herd.
     pub live: u32,
+    /// Live herded mobs farther than `join_radius_m` from their herd's place, as of the tick's
+    /// herd pass (before mobs step).
+    pub far_from_herd: u32,
     /// Folded members currently in herds within unfolding reach of a player.
     pub waiting: u32,
     /// Active herds currently within unfolding reach of a player with folded members.
@@ -213,6 +251,10 @@ pub struct HerdStats {
     pub unfolded_wide: u64,
     /// Unfolding tries refused, counted apart by reason.
     pub refused: HerdRefusals,
+    /// Members folded into a herd since the server started, by destination.
+    pub folds: HerdFolds,
+    /// Live mobs currently away long enough that could not fold, by reason.
+    pub stayed_live: HerdStayedLive,
 }
 
 /// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
@@ -596,28 +638,7 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
-        let h = &self.herds;
-        let r = &h.refused;
-        writeln!(
-            f,
-            "herds: {} lines, {} folded, {} live; waiting {} ({} lines), longest wait {} ticks; \
-             unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} no slot {}",
-            h.herds,
-            h.folded,
-            h.live,
-            h.waiting,
-            h.waiting_herds,
-            h.longest_wait_ticks,
-            h.unfolded,
-            h.unfolded_wide,
-            r.player,
-            r.body,
-            r.changed_ground,
-            r.no_ground,
-            r.in_block,
-            r.reads,
-            r.no_slot,
-        )?;
+        self.fmt_herds(f)?;
         write!(f, "mob ticks by state:")?;
         for state in MobState::ALL {
             write!(f, " {} {}", state.name(), self.mob_states.of(state))?;
@@ -634,6 +655,43 @@ impl ServerStats {
             self.actors_exhausted,
             self.actors_shed,
             self.actors_repeated
+        )
+    }
+
+    /// Herd table counts, unfolding refusals and folding totals, as the stop's line gives them.
+    fn fmt_herds(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let h = &self.herds;
+        let r = &h.refused;
+        let fl = &h.folds;
+        let sl = &h.stayed_live;
+        writeln!(
+            f,
+            "herds: {} lines, {} folded, {} live ({} far); waiting {} ({} lines), longest wait {} ticks; \
+             unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} \
+             no slot {}; folded {} (own {} near {} new {}); stayed live {} (no line {} no room {})",
+            h.herds,
+            h.folded,
+            h.live,
+            h.far_from_herd,
+            h.waiting,
+            h.waiting_herds,
+            h.longest_wait_ticks,
+            h.unfolded,
+            h.unfolded_wide,
+            r.player,
+            r.body,
+            r.changed_ground,
+            r.no_ground,
+            r.in_block,
+            r.reads,
+            r.no_slot,
+            fl.total(),
+            fl.own,
+            fl.near,
+            fl.new_line,
+            sl.total(),
+            sl.no_line,
+            sl.no_room,
         )
     }
 }

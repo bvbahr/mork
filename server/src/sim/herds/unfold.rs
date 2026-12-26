@@ -46,9 +46,11 @@ const _: () = assert!(
     "overlapping bodies lie at most one chunk apart on each horizontal axis"
 );
 
-/// Per-tick unfolding counters returned to callers that inspect work done on a tick.
+/// Per-tick herd pass counters returned to callers that inspect work done on a tick.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct UnfoldTick {
+    pub looked: u32,
+    pub folded: u32,
     pub tries: u32,
     pub reads: u32,
     pub placed: u32,
@@ -105,13 +107,13 @@ fn player_within_horizontal(player: &MorkPosition, target: &MorkPosition, reach:
 
 /// Snapshot of live player positions on this tick, held on the stack for up to `MAX_PLAYERS`
 /// players (the validated content ceiling).
-struct PlayerPositions {
+pub(super) struct PlayerPositions {
     positions: [MorkPosition; MAX_PLAYERS as usize],
     len: usize,
 }
 
 impl PlayerPositions {
-    fn gather(actors: &ActorTable, kind: u8) -> Self {
+    pub(super) fn gather(actors: &ActorTable, kind: u8) -> Self {
         let mut out = Self { positions: [MorkPosition::default(); MAX_PLAYERS as usize], len: 0 };
         for (_, actor) in actors.iter() {
             if actor.kind != kind {
@@ -124,7 +126,7 @@ impl PlayerPositions {
         out
     }
 
-    fn any_within(&self, target: &MorkPosition, reach: f32) -> bool {
+    pub(super) fn any_within(&self, target: &MorkPosition, reach: f32) -> bool {
         self.positions[..self.len].iter().any(|player| player_within_horizontal(player, target, reach))
     }
 }
@@ -265,17 +267,19 @@ impl Sim {
         (active_bits, active_count)
     }
 
-    /// Runs the tick's herd unfolding pass: updates wait/quiet timers, serves active herds
-    /// round-robin within the tick's try and read limits, and publishes updated herd stats.
+    /// Runs the tick's herd pass: once-a-second folding looks and folds first, then wait/quiet
+    /// updates and round-robin unfolding within the tick's try and read limits, then publishes
+    /// updated herd stats.
     pub(crate) fn step_herds(&mut self, shared: &Shared) -> UnfoldTick {
         let Some(limits) = self.herds.as_ref().map(|herds| herds.limits) else {
             return UnfoldTick::default();
         };
         let players = PlayerPositions::gather(&self.actors, shared.options.habitus_table.player_kind());
+        let fold_out = self.step_fold(shared, &players, limits);
         let params = UnfoldParams::new(shared, &limits);
         let (mut active_bits, mut remaining_active) = self.classify_herds(&players, params);
 
-        let mut tick_out = UnfoldTick::default();
+        let mut tick_out = UnfoldTick { looked: fold_out.looked, folded: fold_out.folded, ..UnfoldTick::default() };
         let mut bodies_ready = false;
         if remaining_active > 0 {
             let row_count = self.herds.as_ref().expect("herds present").rows.len();

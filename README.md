@@ -87,8 +87,12 @@ The client's flags and their defaults are in its usage line (`client/src/launch.
   4 km square about the start, none nearer than 400 m. This first horde stands on laid ground, and the others on the
   land. Walk straight south for 250 m to meet the first horde: once you come within 160 m, its zombies come out on
   ground beyond 96 m (outside the reach at which your client is told of others), so they are already standing there
-  when you get close, and stay out once unfolded until folding is built. Herds are seeded only when the server creates
-  a new world; a reused `--data` folder restores what it saved, so a fresh start needs an empty `--data` folder.
+  when you get close. Turn round, walk back past the start (more than 224 m from the horde, the 96 m reach plus 128 m,
+  while staying on the laid ground, which ends 57 m behind the start), wait a minute, and come back: those left behind
+  fold back into a herd and come out again as you return, while whoever still sees or hunts you comes along and does
+  not fold. On stopping, the server's report says how many are folded and how many are live. Herds are seeded only when
+  the server creates a new world; a reused `--data` folder restores what it saved, so a fresh start needs an empty
+  `--data` folder.
 - **Walking before the server answers.** You move as soon as you press a key, and breaks and placings you judge valid
   are drawn at once rather than waiting on the link: the client sends each step stamped far enough ahead to cover the
   link's round trip, and shows where the server will say you stand and what your edits changed, from the world it holds.

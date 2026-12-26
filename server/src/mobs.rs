@@ -424,6 +424,15 @@ pub(crate) struct HuntState {
     pub(crate) swing_lands: Option<NonZeroU64>,
 }
 
+/// Why a mob that has been away for at least `fold_after_s` looks stayed live on its last look.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum FoldBlock {
+    /// No nearby herd had room and no line in `max_herds` was free.
+    NoLine,
+    /// Unherded mob with no room left in `max_members`.
+    NoRoom,
+}
+
 /// What a mob carries beyond its `Actor` entry, a part for each mechanism its kind has: its resolved sight
 /// parameters, its hunt brain state and its idle wander state; and, whatever its kind has, how long it has stood
 /// unstepped and which tier has it.
@@ -433,6 +442,11 @@ pub(crate) struct Mob {
     pub(crate) hunt: Option<HuntState>,
     pub(crate) wander: Option<WanderState>,
     pub(crate) herd: Option<HerdId>,
+    /// Consecutive once-a-second looks that found this mob strictly past folding reach, capped at
+    /// `fold_after_s` and never saved.
+    pub(crate) away_looks: u32,
+    /// Why this mob stayed live on its last eligible folding look, if any; never saved.
+    pub(crate) fold_block: Option<FoldBlock>,
     pub(crate) idle: MobIdle,
     pub(crate) tier: Tier,
     /// Whether what its step reads was all wanted and held on the last tick.
@@ -456,7 +470,17 @@ impl Mob {
             swing_lands: None,
         });
         let tier = Tier::Standing { ask_at: ran, allowance: Allowance::Turn };
-        Self { sight, hunt, wander, herd, idle: MobIdle::default(), tier, ready: false }
+        Self {
+            sight,
+            hunt,
+            wander,
+            herd,
+            away_looks: 0,
+            fold_block: None,
+            idle: MobIdle::default(),
+            tier,
+            ready: false,
+        }
     }
 
     /// Whom it hunts; `None` also for a mob that does not hunt.
@@ -651,9 +675,18 @@ impl Mobs {
     }
 
     /// How many live mobs currently belong to any herd.
+    #[cfg(test)]
     pub(crate) fn live_herded(&self) -> u32 {
         let count = self.slots.iter().filter(|slot| slot.as_ref().is_some_and(|(_, mob)| mob.herd.is_some())).count();
         u32::try_from(count).expect("live mobs fit u32")
+    }
+
+    /// Every live mob with its actor slot id, in ascending slot order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, &Mob)> {
+        self.slots.iter().enumerate().filter_map(|(id, slot)| {
+            let (_, mob) = slot.as_ref()?;
+            Some((u16::try_from(id).expect("actor id fits"), mob))
+        })
     }
 
     pub(crate) fn get(&self, actor: ActorHandle) -> Option<&Mob> {
