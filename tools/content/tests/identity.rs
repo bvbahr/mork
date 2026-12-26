@@ -102,6 +102,11 @@ fn a_structural_change_moves_the_structural_identity() {
         ("added item", "{ 'items.json': { kinds: { 'mork.a:first': overlay.added({ light: null }) } } }"),
         // A kept kit is that many slots.
         ("kit slots", "{ 'items.json': { kit_slots: 5 } }"),
+        // Building plans generate world chunks, so changing one moves the structural identity.
+        (
+            "building plan",
+            "{ 'buildings.json': { plans: { 'mork.test:hut': { looks: { timber: { blocks: { outer: 'mork.test:brick' } } } } } } }",
+        ),
         // A kind's wander mechanism selection is structural (D-JVZKFAZKHJMQBQBJ).
         (
             "added wander",

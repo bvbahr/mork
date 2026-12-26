@@ -85,6 +85,7 @@ fn every_struct_of_the_base_set_is_refused_as_a_list() {
             refuses_its_structs_listed::<DollsContent>(parse_alone),
             refuses_its_structs_listed::<TimeContent>(parse_alone),
             refuses_its_structs_listed::<ItemsContent>(parse_alone),
+            refuses_its_structs_listed::<BuildingsContent>(parse_alone),
             refuses_its_structs_listed::<ServerContent>(ServerContent::parse),
             refuses_its_structs_listed::<ClientContent>(ClientContent::parse),
             refuses_its_structs_listed::<ViewContent>(ViewContent::parse),

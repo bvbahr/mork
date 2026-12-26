@@ -106,7 +106,7 @@ pub const PROTOCOL_DIGEST: u64 = source_digest(&PROTOCOL_SOURCES);
 /// voxel is in them and the hashes their digests compare; and the shared content, which is a payload too: its one load, how
 /// it is identified, and each shared file's schema, so that two builds that read it otherwise
 /// decline each other at the hello rather than on what it holds.
-const PROTOCOL_SOURCES: [&[u8]; 17] = [
+const PROTOCOL_SOURCES: [&[u8]; 18] = [
     include_bytes!("protocol.rs"),
     include_bytes!("protocol/cracks.rs"),
     include_bytes!("protocol/edits.rs"),
@@ -120,6 +120,7 @@ const PROTOCOL_SOURCES: [&[u8]; 17] = [
     include_bytes!("content/actors.rs"),
     include_bytes!("content/assets.rs"),
     include_bytes!("content/blocks.rs"),
+    include_bytes!("content/buildings.rs"),
     include_bytes!("content/dolls.rs"),
     include_bytes!("content/items.rs"),
     include_bytes!("content/time.rs"),

@@ -2007,8 +2007,16 @@ pub fn payload_changing(file: &str, change: impl FnOnce(&str) -> String) -> Vec<
 
 /// The shared files of `payload`, in its order, each by its name: its text after its length.
 pub fn payload_texts(payload: &[u8]) -> Vec<(&'static str, String)> {
-    const NAMES: [&str; 7] =
-        ["blocks.json", "worldgen.json", "actors.json", "assets.json", "dolls.json", "time.json", "items.json"];
+    const NAMES: [&str; 8] = [
+        "blocks.json",
+        "worldgen.json",
+        "actors.json",
+        "assets.json",
+        "dolls.json",
+        "time.json",
+        "items.json",
+        "buildings.json",
+    ];
     let mut rest = payload;
     let texts = NAMES
         .iter()
@@ -2020,7 +2028,7 @@ pub fn payload_texts(payload: &[u8]) -> Vec<(&'static str, String)> {
             (*name, String::from_utf8(text.to_vec()).expect("a shared file is text"))
         })
         .collect();
-    assert!(rest.is_empty(), "the payload is its seven shared files and nothing else");
+    assert!(rest.is_empty(), "the payload is its eight shared files and nothing else");
     texts
 }
 

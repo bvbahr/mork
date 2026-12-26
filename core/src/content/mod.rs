@@ -26,6 +26,8 @@ macro_rules! in_load {
 mod actors;
 mod assets;
 mod blocks;
+#[deny(clippy::disallowed_methods, clippy::disallowed_types)]
+mod buildings;
 mod cache;
 mod client;
 mod crowd;
@@ -51,6 +53,7 @@ mod worldgen;
 pub use actors::*;
 pub use assets::*;
 pub use blocks::*;
+pub use buildings::*;
 pub use cache::*;
 pub use client::*;
 pub use crowd::*;
