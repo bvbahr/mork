@@ -16,8 +16,10 @@ use mork_core::movement::{ActorState, MorkMovementMode, SKIN};
 use mork_core::net::MorkLinkStats;
 use mork_core::net::trust::Fingerprint;
 use mork_core::world::block::AIR;
+use mork_core::world::chunk::air;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, SHIFT, VOXEL_METRES};
-use mork_core::world::store::ChunkStore;
+use mork_core::world::store::{ChunkStore, SavedChunk};
+use mork_core::world::voxel::Voxel;
 use mork_core::world::worldgen::{MorkWorldgen, PointReader, block_at, building_at};
 use mork_core::world::{ChunkPos, VoxelPos};
 use mork_test_support::{Scratch, thread_allocations};
@@ -39,62 +41,60 @@ const FLAT_FLOOR_Y: i32 = 200;
 const FLAT_STAND_Y: i32 = FLAT_FLOOR_Y + 1;
 const FLAT_REACH_VOXELS: i32 = 512;
 
-/// Herding test shared content with a flat slab at `FLAT_FLOOR_Y` over `[-256 m, +256 m]^2`.
-fn flat_herding_shared() -> &'static SharedContent {
-    static SHARED: OnceLock<SharedContent> = OnceLock::new();
-    SHARED.get_or_init(|| {
-        let mut rest = herding_test_shared().payload();
-        let mut files: Vec<Vec<u8>> = Vec::with_capacity(7);
-        while !rest.is_empty() {
-            let len = usize::try_from(u32::from_le_bytes(rest[..4].try_into().expect("length"))).expect("fits");
-            files.push(rest[4..4 + len].to_vec());
-            rest = &rest[4 + len..];
-        }
-        let mut worldgen: serde_json::Value = serde_json::from_slice(&files[1]).expect("worldgen json");
-        worldgen.as_object_mut().expect("worldgen object").insert(
-            "stepped".to_owned(),
-            serde_json::json!({
-                "x": 0,
-                "z": 0,
-                "reach": FLAT_REACH_VOXELS,
-                "floor": FLAT_FLOOR_Y,
-                "tile": 4,
-                "flat_x": 0,
-                "flat_z": 0,
-                "flat_reach": FLAT_REACH_VOXELS,
-            }),
-        );
-        files[1] = serde_json::to_vec(&worldgen).expect("serialize worldgen");
-        let mut payload = Vec::new();
-        for file in files {
-            payload.extend_from_slice(&u32::try_from(file.len()).expect("fits").to_le_bytes());
-            payload.extend_from_slice(&file);
-        }
-        SharedContent::from_payload(&payload).expect("flat herding shared content loads")
-    })
-}
-
-/// Shared content cloned from `flat_herding_shared` with `mork.test:hunter`'s habitus replaced.
-fn custom_habitus_flat_shared(radius: f32, height: f32, eye_height: f32) -> SharedContent {
-    let mut rest = flat_herding_shared().payload();
+/// Replaces one JSON file inside `base`'s shared content payload.
+fn patch_shared_payload(
+    base: &SharedContent,
+    file_index: usize,
+    patch: impl FnOnce(&mut serde_json::Value),
+) -> SharedContent {
+    let mut rest = base.payload();
     let mut files: Vec<Vec<u8>> = Vec::with_capacity(7);
     while !rest.is_empty() {
         let len = usize::try_from(u32::from_le_bytes(rest[..4].try_into().expect("length"))).expect("fits");
         files.push(rest[4..4 + len].to_vec());
         rest = &rest[4 + len..];
     }
-    let mut actors: serde_json::Value = serde_json::from_slice(&files[2]).expect("actors json");
-    let habitus = actors["kinds"]["mork.test:hunter"]["habitus"].as_object_mut().expect("hunter habitus");
-    habitus.insert("radius".to_owned(), serde_json::json!(radius));
-    habitus.insert("height".to_owned(), serde_json::json!(height));
-    habitus.insert("eye_height".to_owned(), serde_json::json!(eye_height));
-    files[2] = serde_json::to_vec(&actors).expect("serialize actors");
+    let mut json: serde_json::Value = serde_json::from_slice(&files[file_index]).expect("content json");
+    patch(&mut json);
+    files[file_index] = serde_json::to_vec(&json).expect("serialize content json");
     let mut payload = Vec::new();
     for file in files {
         payload.extend_from_slice(&u32::try_from(file.len()).expect("fits").to_le_bytes());
         payload.extend_from_slice(&file);
     }
-    SharedContent::from_payload(&payload).expect("custom habitus shared content loads")
+    SharedContent::from_payload(&payload).expect("patched shared content loads")
+}
+
+/// Herding test shared content with a flat slab at `FLAT_FLOOR_Y` over `[-256 m, +256 m]^2`.
+fn flat_herding_shared() -> &'static SharedContent {
+    static SHARED: OnceLock<SharedContent> = OnceLock::new();
+    SHARED.get_or_init(|| {
+        patch_shared_payload(herding_test_shared(), 1, |worldgen| {
+            worldgen.as_object_mut().expect("worldgen object").insert(
+                "stepped".to_owned(),
+                serde_json::json!({
+                    "x": 0,
+                    "z": 0,
+                    "reach": FLAT_REACH_VOXELS,
+                    "floor": FLAT_FLOOR_Y,
+                    "tile": 4,
+                    "flat_x": 0,
+                    "flat_z": 0,
+                    "flat_reach": FLAT_REACH_VOXELS,
+                }),
+            );
+        })
+    })
+}
+
+/// Shared content cloned from `flat_herding_shared` with `mork.test:hunter`'s habitus replaced.
+fn custom_habitus_flat_shared(radius: f32, height: f32, eye_height: f32) -> SharedContent {
+    patch_shared_payload(flat_herding_shared(), 2, |actors| {
+        let habitus = actors["kinds"]["mork.test:hunter"]["habitus"].as_object_mut().expect("hunter habitus");
+        habitus.insert("radius".to_owned(), serde_json::json!(radius));
+        habitus.insert("height".to_owned(), serde_json::json!(height));
+        habitus.insert("eye_height".to_owned(), serde_json::json!(eye_height));
+    })
 }
 
 fn hunter_kind(shared: &SharedContent) -> u8 {
@@ -132,9 +132,21 @@ fn build_options(shared: &SharedContent, change: impl FnOnce(&mut ServerConfig))
     content.capacity.players = 4;
     content.capacity.actors = 64;
     content.capacity.characters = 8;
+    content.capacity.pending_joins = 1;
+    content.capacity.joins_in_flight = 1;
+    content.capacity.answers_in_flight = 1;
+    content.capacity.chunk_answers_in_flight = 1;
+    content.capacity.loads_in_flight = 4;
+    content.capacity.operator_requests = 4;
+    content.capacity.input_ring = 16;
+    content.world.generation_threads = 0;
+    content.world.view_distance.horizontal_m = 16;
+    content.world.view_distance.vertical_m = 16;
+    content.world.sim_reach.horizontal_m = 16;
+    content.world.sim_reach.vertical_m = 16;
     content.world.interest.horizontal_m = 96;
     content.world.interest.vertical_m = 48;
-    content.world.max_edited_chunks = 512;
+    content.world.max_edited_chunks = 4;
     content.world.herds = Some(base_herds_limits());
     content.players.spawn_x = 0;
     content.players.spawn_z = 0;
@@ -234,6 +246,9 @@ fn edit_voxel(block: &mut Block, at: VoxelPos, id: mork_core::world::block::Mork
     block.sim.edit(at, id, &block.shared).expect("edit succeeds");
 }
 
+/// Replaces `y_vox` inside `[east_m - half_m, east_m + half_m] x [south_m - half_m, south_m + half_m]`
+/// on the flat slab layer by writing whole chunks into `ChunkStore`, avoiding per-voxel hashing and
+/// sky-top scans across hundreds of columns.
 fn fill_flat_column_box(
     block: &mut Block,
     east_m: i32,
@@ -242,13 +257,36 @@ fn fill_flat_column_box(
     y_vox: i32,
     id: mork_core::world::block::MorkBlockId,
 ) {
+    let cy = FLAT_FLOOR_Y >> SHIFT;
+    assert_eq!(y_vox >> SHIFT, cy, "flat box edit stays in the slab chunk layer");
     let vx0 = (east_m - half_m) * 2;
     let vx1 = (east_m + half_m) * 2;
     let vz0 = (south_m - half_m) * 2;
     let vz1 = (south_m + half_m) * 2;
-    for vz in vz0..=vz1 {
-        for vx in vx0..=vx1 {
-            edit_voxel(block, VoxelPos::new(vx, y_vox, vz), id);
+    let slab = Voxel::bare(block.shared.options.worldgen.slab).expect("slab voxel");
+    let fill = Voxel::bare(id).expect("fill voxel");
+    let empty = Voxel::bare(AIR).expect("air voxel");
+    let floor_local_y = FLAT_FLOOR_Y & 15;
+    let mut chunk = SavedChunk { pos: ChunkPos::new(0, cy, 0), version: 1, blocks: air() };
+    for cz in (vz0 >> SHIFT)..=(vz1 >> SHIFT) {
+        for cx in (vx0 >> SHIFT)..=(vx1 >> SHIFT) {
+            chunk.pos = ChunkPos::new(cx, cy, cz);
+            chunk.blocks.fill(empty);
+            for lz in 0..16 {
+                for lx in 0..16 {
+                    chunk.blocks[VoxelPos::new(lx, floor_local_y, lz).index()] = slab;
+                }
+            }
+            let x_lo = (cx << SHIFT).max(vx0);
+            let x_hi = ((cx << SHIFT) + 15).min(vx1);
+            let z_lo = (cz << SHIFT).max(vz0);
+            let z_hi = ((cz << SHIFT) + 15).min(vz1);
+            for vz in z_lo..=z_hi {
+                for vx in x_lo..=x_hi {
+                    chunk.blocks[VoxelPos::new(vx, y_vox, vz).index()] = fill;
+                }
+            }
+            block.sim.store.restore_dirty(&chunk).expect("chunk fits test store");
         }
     }
 }
@@ -313,14 +351,30 @@ fn folded_and_live_add_up_while_forty_come_out_without_allocating() {
 
     let herd_id = block.sim.herds.as_ref().expect("herds").rows[0].id;
     let mut ticks = 0u32;
-    let mut saw_stage_cpu = false;
     while block.sim.herds.as_ref().expect("herds").folded_total() > 0 {
         ticks += 1;
         assert!(ticks <= 20, "40 folded members on open ground should finish within 20 ticks");
-        let allocs_before = thread_allocations();
-        let out = block.sim.step_herds(&block.shared);
-        assert_eq!(thread_allocations(), allocs_before, "step_herds must not allocate (tick {ticks})");
-        assert!(out.placed > 0, "open ground should place at least one member on tick {ticks}");
+        if ticks == 2 {
+            // Run an active unfolding tick through `run_tick` with stage recording on so
+            // `Stage::Herds` is genuinely lapped while members are unfolding.
+            let folded_before = block.sim.herds.as_ref().expect("herds").folded_total();
+            step_run_tick(&mut block, u64::from(ticks));
+            assert!(
+                block.sim.herds.as_ref().expect("herds").folded_total() < folded_before,
+                "tick 2 must actively unfold members during run_tick"
+            );
+            assert_eq!(block.sim.laps.lapped[Stage::Herds as usize], 1, "run_tick must lap Stage::Herds");
+            #[cfg(not(windows))]
+            assert!(
+                block.sim.laps.cpu[Stage::Herds as usize] > std::time::Duration::ZERO,
+                "Stage::Herds must record non-zero thread CPU on an active unfolding tick"
+            );
+        } else {
+            let allocs_before = thread_allocations();
+            let out = block.sim.step_herds(&block.shared);
+            assert_eq!(thread_allocations(), allocs_before, "step_herds must not allocate (tick {ticks})");
+            assert!(out.placed > 0, "open ground should place at least one member on tick {ticks}");
+        }
 
         let folded = block.sim.herds.as_ref().expect("herds").folded_total();
         let live = block.sim.mobs.live_herded();
@@ -329,15 +383,9 @@ fn folded_and_live_add_up_while_forty_come_out_without_allocating() {
         assert_eq!((stats.folded, stats.live), (folded, live));
         assert_eq!(stats.waiting, folded, "waiting reflects remaining folded members while active");
     }
-
-    // Run one full `run_tick` with stage recording active to confirm `Stage::Herds` is lapped.
-    step_run_tick(&mut block, 1);
-    if block.sim.laps.cpu[Stage::Herds as usize] > std::time::Duration::ZERO {
-        saw_stage_cpu = true;
-    }
+    assert!(ticks >= 2, "40 members must span at least two ticks so Stage::Herds is exercised on tick 2");
     assert!(Stage::ALL.contains(&Stage::Herds));
     assert_eq!(Stage::Herds.name(), "herds");
-    assert!(saw_stage_cpu || block.sim.herds.is_some());
 
     let herd =
         block.sim.herds.as_ref().expect("herds").get(herd_id).expect("herd line still lives while members are live");
@@ -371,6 +419,7 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     let make_options = |wide_radius_m: u32| {
         build_options(shared, |content| {
             content.tick_hz = 10;
+            content.world.max_edited_chunks = 32;
             let herds = content.world.herds.as_mut().expect("herds");
             herds.near_radius_m = 4;
             herds.wide_radius_m = wide_radius_m;
@@ -379,11 +428,11 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
             herds.edited_margin_m = 0;
         })
     };
-    let options = make_options(20);
+    let options = make_options(12);
     let limits = options.content.world.herds.expect("herds");
     let near_spots = spiral_spots(limits.near_radius_m, limits.body_area_m2);
     let wide_spots = spiral_spots(limits.wide_radius_m, limits.body_area_m2);
-    assert!(wide_spots > near_spots + 100);
+    assert!(wide_spots > near_spots + MAX_TRIES_PER_TICK);
 
     // Probe where the search cursor lands right after tick 20 (the first widened tick) when every
     // spot is blocked, so we can carve the ONLY legal spot right at the next try (tick 21, try 0).
@@ -394,7 +443,7 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     let (carve_x, carve_z) = horizontal_voxel(&only_pos);
 
     let setup_block_ground = |block: &mut Block| {
-        fill_flat_column_box(block, 125, 0, 22, FLAT_STAND_Y, stone);
+        fill_flat_column_box(block, 125, 0, 14, FLAT_STAND_Y, stone);
         for dz in -2..=2 {
             for dx in -2..=2 {
                 edit_voxel(block, VoxelPos::new(carve_x + dx, FLAT_STAND_Y, carve_z + dz), AIR);
@@ -402,7 +451,7 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
         }
     };
 
-    let seeds = [place_seed(hunter, 3, 125, 0)];
+    let seeds = [place_seed(hunter, 8, 125, 0)];
 
     // Control run: uninterrupted across 25 ticks.
     let dir_ctrl = Scratch::new("herds-save-ctrl");
@@ -417,11 +466,11 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     }
     // Verify the legal spot really was hit on tick 21 (first tick after tick 20's 64-try budget)
     // and NOT earlier.
-    assert_eq!(ctrl_history[19].1, 3, "still waiting before widen_after_s (tick 19)");
+    assert_eq!(ctrl_history[19].1, 8, "still waiting before widen_after_s (tick 19)");
     assert_eq!(ctrl_history[19].2, 20, "wait_ticks reaches widen threshold at end of tick 19");
-    assert_eq!(ctrl_history[20].1, 3, "tick 20 ends right before the only legal spot");
+    assert_eq!(ctrl_history[20].1, 8, "tick 20 ends right before the only legal spot");
     assert_eq!(ctrl_history[20].3, only_spot, "cursor sits on the only legal spot before tick 21");
-    assert_eq!(ctrl_history[21].1, 2, "tick 21 places the member on the only legal spot");
+    assert_eq!(ctrl_history[21].1, 7, "tick 21 places the member on the only legal spot");
 
     // Restarted run: save and reopen after ticks 6, 19 (just before wait ends), 20 (just before
     // the only legal spot), and 21 (right after placement).
@@ -447,8 +496,10 @@ fn save_and_fresh_start_mid_unfold_before_widen_and_before_only_legal_spot() {
     }
 
     // Shrinking `wide_radius_m` below a saved `search.spot` wraps cleanly from the middle, turned.
-    // Step until `search.spot > 20` (if the last tick wrapped near 0, one more tick puts it past 64).
-    if block.sim.herds.as_ref().expect("herds").rows[0].search.spot <= 20 {
+    for _ in 0..5 {
+        if block.sim.herds.as_ref().expect("herds").rows[0].search.spot > 20 {
+            break;
+        }
         block.sim.step_herds(&block.shared);
     }
     let saved_spot = block.sim.herds.as_ref().expect("herds").rows[0].search;
@@ -542,19 +593,23 @@ fn player_inside_every_herd_caps_tick_at_sixty_four_tries_and_zero_reads() {
 fn no_ground_near_waits_before_widening_and_never_places_past_wide_radius() {
     let shared = flat_herding_shared();
     let hunter = hunter_kind(shared);
-    let options = build_options(shared, |content| {
-        content.tick_hz = 10;
-        let herds = content.world.herds.as_mut().expect("herds");
-        herds.near_radius_m = 8;
-        herds.wide_radius_m = 32;
-        herds.widen_after_s = 10; // 100 ticks
-        herds.body_area_m2 = 4.0;
-        herds.edited_margin_m = 0;
-    });
+    let make_options = |max_edited_chunks: u32| {
+        build_options(shared, |content| {
+            content.tick_hz = 10;
+            content.world.max_edited_chunks = max_edited_chunks;
+            let herds = content.world.herds.as_mut().expect("herds");
+            herds.near_radius_m = 8;
+            herds.wide_radius_m = 32;
+            herds.widen_after_s = 10; // 100 ticks
+            herds.body_area_m2 = 4.0;
+            herds.edited_margin_m = 0;
+        })
+    };
 
-    // Part A: remove floor within 9 m of herd at (135 m, 0), leaving (9, 32] open.
-    let mut block_a = new_block(shared, &options, &[place_seed(hunter, 12, 135, 0)]);
-    fill_flat_column_box(&mut block_a, 135, 0, 9, FLAT_FLOOR_Y, AIR);
+    // Part A: remove floor within 9 m of herd at (132 m, 4 m), leaving (9, 32] open.
+    let options_a = make_options(16);
+    let mut block_a = new_block(shared, &options_a, &[place_seed(hunter, 12, 132, 4)]);
+    fill_flat_column_box(&mut block_a, 132, 4, 9, FLAT_FLOOR_Y, AIR);
     spawn_player_at(&mut block_a, flat_pos(0.0, 0.0));
 
     for tick in 0..100u32 {
@@ -580,7 +635,7 @@ fn no_ground_near_waits_before_widening_and_never_places_past_wide_radius() {
     let after_widen = herd_stats(&block_a);
     assert!(after_widen.unfolded > 0);
     assert_eq!(after_widen.unfolded_wide, after_widen.unfolded, "every placement beyond 8 m counts as wide");
-    let herd_centre = HerdPos::from_metres(135, 0).to_position();
+    let herd_centre = HerdPos::from_metres(132, 4).to_position();
     for (handle, actor) in block_a.sim.actors.iter() {
         if block_a.sim.mobs.herd_of(handle.id).is_some() {
             let [dx, _, dz] = herd_centre.to(&actor.state.position);
@@ -590,17 +645,38 @@ fn no_ground_near_waits_before_widening_and_never_places_past_wide_radius() {
     }
 
     // Part B: remove floor across the full 32 m radius (33 m half-width), leaving > 33 m open.
-    let mut block_b = new_block(shared, &options, &[place_seed(hunter, 4, 135, 0)]);
-    fill_flat_column_box(&mut block_b, 135, 0, 33, FLAT_FLOOR_Y, AIR);
+    // Step through the full wide spiral until it wraps back to the centre with a new turn.
+    let options_b = make_options(96);
+    let wide_spots = spiral_spots(32, 4.0);
+    let mut block_b = new_block(shared, &options_b, &[place_seed(hunter, 4, 132, 4)]);
+    fill_flat_column_box(&mut block_b, 132, 4, 33, FLAT_FLOOR_Y, AIR);
     spawn_player_at(&mut block_b, flat_pos(0.0, 0.0));
 
-    for tick in 0..130u32 {
+    for tick in 0..100u32 {
         let out = block_b.sim.step_herds(&block_b.shared);
-        assert_eq!(out.placed, 0, "must never place beyond wide_radius_m (tick {tick})");
+        assert_eq!(out.placed, 0, "must not place before widening (tick {tick})");
+    }
+    let turn_at_widen = block_b.sim.herds.as_ref().expect("herds").rows[0].search.turn;
+    let mut max_wide_spot = 0u32;
+    let mut wrapped_wide = false;
+    for wide_tick in 0..80u32 {
+        let out = block_b.sim.step_herds(&block_b.shared);
+        assert_eq!(out.placed, 0, "must never place beyond wide_radius_m (wide tick {wide_tick})");
+        let search = block_b.sim.herds.as_ref().expect("herds").rows[0].search;
+        max_wide_spot = max_wide_spot.max(search.spot);
+        if search.turn > turn_at_widen {
+            wrapped_wide = true;
+            break;
+        }
+    }
+    assert!(wrapped_wide, "wide search must wrap past wide_spots ({wide_spots}) and turn the spiral");
+    assert!(max_wide_spot > wide_spots / 2, "wide search must sweep out to wide_spots before wrapping");
+    for extra in 0..5u32 {
+        let out = block_b.sim.step_herds(&block_b.shared);
+        assert_eq!(out.placed, 0, "turned wide spiral must still stay within 32 m (extra tick {extra})");
     }
     let row_b = block_b.sim.herds.as_ref().expect("herds").rows[0];
     assert_eq!(row_b.folded, 4);
-    assert!(row_b.search.turn > 0, "search wraps rather than stepping beyond 32 m");
     assert_eq!(herd_stats(&block_b).unfolded, 0);
 }
 
@@ -862,6 +938,7 @@ fn blocked_herd_does_not_starve_open_herd_beside_it() {
     let shared = flat_herding_shared();
     let hunter = hunter_kind(shared);
     let options = build_options(shared, |content| {
+        content.world.max_edited_chunks = 36;
         let herds = content.world.herds.as_mut().expect("herds");
         herds.near_radius_m = 8;
         herds.wide_radius_m = 16;
@@ -945,10 +1022,9 @@ fn find_natural_overhang(
     seed: u64,
     blocks: &mork_core::world::block::MorkBlockTable,
 ) -> (i32, i32) {
-    let is_solid = |vx, vy, vz| blocks.solid(block_at(worldgen, seed, VoxelPos::new(vx, vy, vz)));
     let mut reader = PointReader::new(*worldgen, seed);
-    for vz in (-1000..=1000).step_by(2) {
-        for vx in (-1000..=1000).step_by(2) {
+    for vz in (0..=1000).step_by(2) {
+        for vx in (0..=1000).step_by(2) {
             if building_at(worldgen, seed, vx, vz).is_some() {
                 continue;
             }
@@ -958,7 +1034,9 @@ fn find_natural_overhang(
                     h_max = h_max.max(reader.ground_height(vx + dx, vz + dz));
                 }
             }
-            if is_solid(vx, h_max + 2, vz) || is_solid(vx, h_max + 3, vz) {
+            if blocks.solid(reader.block(VoxelPos::new(vx, h_max + 2, vz)))
+                || blocks.solid(reader.block(VoxelPos::new(vx, h_max + 3, vz)))
+            {
                 return (vx / 2, vz / 2);
             }
         }
@@ -977,6 +1055,8 @@ fn house_ground_floor_overhang_and_edited_chunk_margins() {
     // 1. Over a multi-storey house on real worldgen: lands on the ground floor, never the roof;
     // a spot centred on the house's wall is refused (`in_block`), not placed on the roof.
     let house_opts = build_options(real_shared, |content| {
+        content.world.max_edited_chunks = 0;
+        content.capacity.actors = 8;
         let herds = content.world.herds.as_mut().expect("herds");
         herds.near_radius_m = 1;
         herds.wide_radius_m = 1;
@@ -1024,6 +1104,8 @@ fn house_ground_floor_overhang_and_edited_chunk_margins() {
 
     let flat_spot_opts = |edited_margin_m: u32| {
         build_options(flat_shared, |content| {
+            content.world.max_edited_chunks = 4;
+            content.capacity.actors = 8;
             let herds = content.world.herds.as_mut().expect("herds");
             herds.near_radius_m = 1;
             herds.wide_radius_m = 1;
@@ -1068,6 +1150,7 @@ fn quiet_wait_pauses_under_fold_after_and_resets_at_fold_after() {
     let hunter = hunter_kind(shared);
     let options = build_options(shared, |content| {
         content.tick_hz = 10;
+        content.world.max_edited_chunks = 16;
         let herds = content.world.herds.as_mut().expect("herds");
         herds.near_radius_m = 4;
         herds.wide_radius_m = 12;

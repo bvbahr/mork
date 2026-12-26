@@ -323,6 +323,8 @@ pub(crate) struct Laps {
     recording: Option<u64>,
     at: Option<Duration>,
     pub(crate) cpu: [Duration; Stage::COUNT],
+    #[cfg(test)]
+    pub(crate) lapped: [u32; Stage::COUNT],
     pub(crate) routes: RouteAges,
     pub(crate) edits: EditCounts,
     pub(crate) bashes: BashCounts,
@@ -351,6 +353,10 @@ impl Laps {
     pub(crate) fn lap(&mut self, stage: Stage) {
         if self.recording.is_none() {
             return;
+        }
+        #[cfg(test)]
+        {
+            self.lapped[stage as usize] += 1;
         }
         let now = cpu_now();
         if let (Some(now), Some(before)) = (now, self.at) {
