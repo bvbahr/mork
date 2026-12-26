@@ -27,7 +27,7 @@ deadvox let every actor break everything, so that no base was ever safe and a si
 ## Why
 - What a wall is made of becomes a choice with a consequence, and leaves room for kinds strong enough for brick.
 - Concrete and stone hold too because both were harder than brick before: a wall that is harder and yet falls first would be a riddle.
-- Players place wood because there is one block to place: of brick, anybody could wall themselves in for good, and sieges would end there.
+- Players place wood because there is one block to place. Nothing is balanced around it: placing at will is a playtest tool (D-NVOJ2FN3W5UURZRF).
 - Dumb enemies are cheaper and scarier in numbers.
 
 ## Consequences
