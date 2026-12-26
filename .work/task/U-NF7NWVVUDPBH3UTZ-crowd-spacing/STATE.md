@@ -28,7 +28,7 @@ Out: hard collision between actors (call 9), the push's shape and weight unless 
 - The number of zombies stopped by new walls in the pursuit of 256 depends on this. It is reported and no longer asked for (the owner, 2026-12-25).
 
 ## Next
-It lands as one merge with task/crowd-at-rest, which stands on it: one coder brings main into that branch and then the walking course back at the owner's quarter, with arrival seen at the middle of the player's leg (briefs/crowd-at-rest-main.md on the shelf). Then the review, the pursuit of 256 on the reference machine and the full gate; after task/suite-room.
+Everything has passed on f852cf733. It merges with task/crowd-at-rest as one commit, after task/horde-table.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -43,6 +43,7 @@ It lands as one merge with task/crowd-at-rest, which stands on it: one coder bri
 - bfa965ab9: a hunter reads its own bucket first, from the one after it round, and at most 24 others in place of 8. On the first walking course (32b1da28d, the one the review faults; 0.103 there), more reading changes nothing; a push of weight 6 gives 0.100 and 8 gives 0.047, and changes how the zombie moves.
 - At 40 starts of the ring in place of five (task/crowd-at-rest's probe, 2026-12-25), the standing crowd has a pair nearer than the minimum on more than 0.10 of the ticks at three: 0.11, 0.41 and 0.12 at turns 0.15, 0.3 and 0.825. The committed course stands at one start and does not see it. The rule of task/crowd-at-rest has none at any of the 40
 - The owner, 2026-12-25 (`crowd-apart` = `good-enough`, drive-calls/2026-12-25-horde-open on the shelf): the limit for a horde on the move becomes a quarter of the ticks; for one that stands it stays a tenth. Both changes to the crowd, this and task/crowd-at-rest, may go in once their last checks pass.
+- On f852cf733 with the owner's quarter for a player who walks to and fro, the first criterion holds but for its last sentence: the course fails on the old reading of eight in its standing half, and no longer in its walking half, where that reading stays under a quarter too. So the standing half alone guards how many a hunter reads. The gates are in task/crowd-at-rest's evidence.
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

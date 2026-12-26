@@ -27,7 +27,7 @@ Out: what a hunter reads (task/crowd-spacing), the walking crowd's bound (the ow
 - One rounding rule and order for all, no allocation after start (D-276Z5EFVMZJ73CIW, D-PSG42SGCEEZ762OS). The door's rule stays (D-RKBGQLEFAYO4LGIZ).
 
 ## Next
-Nothing waits on the owner. It lands as one merge with task/crowd-spacing, after task/suite-room. A coder is bringing main in, by 07e794d0c, and the walking course back (briefs/crowd-at-rest-main.md on the shelf). Then the review, the pursuit of 256 on the reference machine and the full gate.
+Everything has passed on f852cf733. It merges with task/crowd-spacing as one commit, after task/horde-table.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
@@ -50,6 +50,7 @@ Nothing waits on the owner. It lands as one merge with task/crowd-spacing, after
 - Its piles, three runs here with every place dumped, held to the bounds set for the prototype. Largest pile 8 in each (at most 10). A site's share within 0.25 m, the mean of the three and the old rule's range: 4.2 % in 5.8 to 11.1, 26.9 % in 30.8 to 35.1, 6.7 % in 9.6 to 12.9, 8.0 % in 4.4 to 10.6, so none over. One pair stayed together for 3.13 s, 3 pair-seconds in all three runs where the bound wished for none; the old rule had one of 6 in five runs, and 03509b8f2 171, 90 and 62. So criterion 3 holds, and the pockets are gone.
 - In the place laid for the owner's look, 48 round a player who stands, runs five metres and stands again, twice: with the rule all have settled within 18 s each time, and with task/crowd-spacing's 47 or 48 are restless after 20 s (briefs/crowd-play-stands-new.txt and -before.txt on the shelf).
 - Criterion 4 holds, 2026-12-25: the owner stood in the horde at :7792 (efdf7cbbe) and answered `crowd-look` with `looks-right` (the shelf's drive-calls/2026-12-25-crowd-play).
+- f852cf733, both units' change on the code of task/horde-table, 2026-12-26: the counted suite run takes 137 s of 158 (governor performance), check and analysis pass. The pursuit of 256 on the reference machine: tick p99 4,415 µs of 8,000 (main 4,159), no missed tick, no load over its time, all 4,096 edits done, no check failed. The review of the merged branch ended in MERGE (the shelf's briefs/crowd-main-verify-result.md).
 
 ## Harvest
 <!-- Candidates found along the way. Finalize promotes or drops every unchecked item:

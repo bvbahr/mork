@@ -26,11 +26,12 @@ Out: coming out and the demo set (step 1b), folding (step 2), travel (step 3). T
 - Older saves are refused once this merges (D-D6P6OYIFXHKOTV7Z), the owner's demo world among them. They are told before it merges.
 
 ## Next
-Reviewed: MERGE at 39b1e0c7f (shelf briefs/horde-table-verify-result.md). It waits for task/suite-room: then main merged in, the full gate, one squash. The owner is told before it merges that their demo world starts over. Step 1b (task/horde-come-out, shelf briefs/horde-come-out.md) builds on its branch meanwhile.
+Everything has passed on d8e73ff48. It is the next merge after task/steady-walkers; the owner is told just before that their demo world starts over.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - 39b1e0c7f, 2026-12-26: mork-core and mork-server 1,804 passed, 23 skipped, 4 doc tests; check and analysis green. Review: five findings, all fixed in 6696e1c06 and 39b1e0c7f, verified by a second read (shelf briefs/horde-table-verify-result.md).
+- d8e73ff48, on the code of steady-walkers, 2026-12-26: the counted suite run on the measuring host takes 134 s of 158 (governor performance), check and analysis pass.
 
 ## Harvest
 <!-- Candidates found along the way. -->

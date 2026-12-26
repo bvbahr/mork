@@ -29,9 +29,10 @@ Out: how buildings are laid out and what they are built of (slice/buildings), ho
 - D-T5XZ24HUDQ6WR2KP says that every actor breaks everything. By the owner's word that is no longer so: it is replaced when this merges.
 
 ## Next
-Built by a coder at the next free slot (briefs/walls-that-hold.md on the shelf), then reviewed. Then a stage of wood beside brick for the owner.
+The gates run once more on 301034046, which mends the review's two findings, and the besieged clients' load runs on the reference machine. It merges after the crowd. Then a stage of wood beside brick for the owner.
 
 ## Evidence
+- 963864170, 2026-12-26: the counted suite run takes 140 s of 158, check and analysis pass. The siege of 256 at walls of wood on the reference machine: tick p99 5,631 µs of 8,000, no missed tick, no check failed (5,440 at brick before). The review ended in MERGE with two low findings, both mended (the shelf's briefs/walls-that-hold-review-result.md).
 
 ## Harvest
 - [ ] decision: replaces D-T5XZ24HUDQ6WR2KP: a block gives way to whoever is strong enough for it, and an ordinary zombie is not strong enough for brick
