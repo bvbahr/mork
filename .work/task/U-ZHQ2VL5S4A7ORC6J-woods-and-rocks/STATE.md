@@ -42,6 +42,11 @@ DESIGN.md holds the second round's lists, the owner's answers (section 7), the m
 1. `DESIGN-obstacles.md` is reviewed, mended and checked, and the check's last sentences are in it: its first piece may be built once the horde's lead has read the section written for them. It stands on the new ground, so it is built on `task/new-ground` after main has come into it.
 2. The owner has the third round's pictures beside the second's (`woods-and-rocks/round-3/`). Unless they object, `MORK_LOOK_WOOD=round3` becomes the trial's default with the next change to it.
 
+## Before main
+- B5: the seam test picks any tree instead of specifically testing a tree astride a chunk/column seam.
+- P7: the light check takes plants for actors, so a broken flashlight shader on trees slips through.
+- P8: the damage/highlight tint is tested on a copy of its formula rather than the fragment shader.
+
 ## Evidence
 - The trial: `trial/woods` at `6fff852e9` (mended round 3 under `MORK_LOOK_WOOD=round3`, un-offset control under `MORK_LOOK_WOOD=round3-hard`; round 2 stays the default of `play.sh woods` from `0435ea392`, never merged). `client/look/play.sh woods list` names its places. Round-2 pictures and films: `woods-and-rocks/`; mended round-3 warm-day comparisons (7 PNGs): `woods-and-rocks/round-3/`; exact rule: `woods-and-rocks/rule.rs.txt`.
 - Rule & single-square evidence (`core/examples/woods_count.rs`, 8 seeds `1618033988749` and `5–11`, 16 regions, 144 squares, 151.0 km², `PLOT_MARGIN = 11`): 11,904,696 undirected near pairs (77,586 across 192 internal square borders, each plant queried from its own square's list), 0 too close (min 2.00 m small, 4.00 m with large); 87,081 plants within 16 m of those 192 seams checked against adjoining squares, giving 2,268 cross-square wall checks across 2,507 lone buildings (min clear 6.38 m, 0 violations), 0 place violations, and 0 adjoining-list yield violations (`adj.list.yields_spot`); 294,912 comparisons over the 292,608 border-strip cells of all 144 squares matched reversed-order vs forward and `column_plants` vs single-cell (0 differ). Round-2 rule parity was earlier checked step by step (`woods-and-rocks/sheet-review.md`).

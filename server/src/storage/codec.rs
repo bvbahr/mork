@@ -278,7 +278,7 @@ pub(super) fn read(
         image.mobs.push(read_mob(&mut input, shared, &herd_table)?);
     }
     read_herds(&mut input, &mut image, herds, saved_tick_hz, shared, &herd_table, room)?;
-    read_plant_removals(&mut input, &mut image, &mut plants, plant_removals)?;
+    read_plant_removals(&mut input, &mut image, &store, &mut plants, plant_removals)?;
     let mut trailer = [0; size_of::<u64>()];
     input.file.read_exact(&mut trailer)?;
     if u64::from_le_bytes(trailer) != input.checksum {
@@ -321,6 +321,7 @@ fn read_chunks(
 fn read_plant_removals(
     input: &mut Stream<impl Read>,
     image: &mut Image,
+    store: &ChunkStore,
     plants: &mut PlantRemovalStore,
     count: usize,
 ) -> io::Result<()> {
@@ -334,6 +335,14 @@ fn read_plant_removals(
                 format!("invalid plant removal column {column:?}: bad mask/pool byte {mask_and_pool:#04x}"),
             )
         })?;
+        // DigReserve entries are only written when an edited chunk clears a support voxel inside
+        // that same column, and edited chunks are never removed from `ChunkStore`.
+        if pool == Pool::DigReserve && !store.has_edited_column(column) {
+            return Err(io::Error::new(
+                ErrorKind::InvalidData,
+                format!("invalid plant removal column {column:?}: DigReserve without an edited chunk in that column"),
+            ));
+        }
         let saved = SavedPlantRemoval { column, version, mask, pool };
         plants.restore(saved).map_err(|why| {
             let extra = match why {

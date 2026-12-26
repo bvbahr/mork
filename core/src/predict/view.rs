@@ -10,7 +10,7 @@
 //! voxel another actor may have moved into since the frame the client saw it in, is not guessed at
 //! (`Cause`).
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use super::builds::{Builds, Cause, State};
 use super::{Crowd, Other, Rules, Terrain};
@@ -142,11 +142,59 @@ impl<T: Terrain> Ladders for Overlaid<'_, T> {
     }
 }
 
+/// Maximum distinct plant columns cached across one prediction replay. Even a full replay window
+/// with `+R_PLANT_MAX` border reaches far fewer than 32 columns; fixed inline storage allocates
+/// nothing during play (`D-PSG42SGCEEZ762OS`).
+const REPLAY_PLANT_CACHE: usize = 32;
+
+/// Per-replay fixed-size cache of [`ColumnPlants`] built from `Terrain::plant_column`. Cleared at
+/// the start of every `rebase_faceted` so removals arriving between replays are always seen, and
+/// shared between `holds_faceted_box` and [`FacetedOverlaid::plant_column`] so each column is
+/// worked out at most once per replay.
+pub(super) struct ReplayPlants {
+    entries: [(ColumnPos, Option<ColumnPlants>); REPLAY_PLANT_CACHE],
+    len: usize,
+    cursor: usize,
+}
+
+impl ReplayPlants {
+    pub const fn new() -> Self {
+        Self { entries: [(ColumnPos::new(0, 0), None); REPLAY_PLANT_CACHE], len: 0, cursor: 0 }
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+        self.cursor = 0;
+    }
+
+    pub fn get_or_fetch<T: Terrain>(&mut self, terrain: &T, at: ColumnPos) -> Option<ColumnPlants> {
+        if !at.in_chunk_world() {
+            return Some(ColumnPlants::EMPTY);
+        }
+        for &(col, plants) in &self.entries[..self.len] {
+            if col == at {
+                return plants;
+            }
+        }
+        let plants = terrain.plant_column(at);
+        if self.len < REPLAY_PLANT_CACHE {
+            self.entries[self.len] = (at, plants);
+            self.len += 1;
+        } else {
+            self.entries[self.cursor] = (at, plants);
+            self.cursor = (self.cursor + 1) % REPLAY_PLANT_CACHE;
+        }
+        plants
+    }
+}
+
 /// Faceted world view pairing [`Overlaid`] with owned patched copies of resident [`ChunkGround`]s
 /// so `facets::Ground::chunk` lends `&ChunkGround` with predicted marks applied.
 pub(super) struct FacetedOverlaid<'a, T> {
     pub overlaid: Overlaid<'a, T>,
     pub patched: &'a PatchedGrounds,
+    /// Optional per-replay plant cache shared with `holds_faceted_box` (`None` outside a replay).
+    pub plants: Option<&'a RefCell<ReplayPlants>>,
     /// True for replay and judging (any unready or missing in-world chunk notes a gap);
     /// false for aiming (reads resident chunks directly without requiring `is_current`).
     pub strict_ground: bool,
@@ -188,7 +236,10 @@ impl<T: Terrain> facets::Ground for FacetedOverlaid<'_, T> {
         if !at.in_chunk_world() {
             return Some(ColumnPlants::EMPTY);
         }
-        let found = self.overlaid.terrain.plant_column(at);
+        let found = match self.plants {
+            Some(cache) => cache.borrow_mut().get_or_fetch(self.overlaid.terrain, at),
+            None => self.overlaid.terrain.plant_column(at),
+        };
         if found.is_none() && self.strict_ground {
             self.overlaid.terrain.note_gap();
         }

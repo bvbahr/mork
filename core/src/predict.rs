@@ -34,7 +34,7 @@ mod view;
 pub use builds::{
     BuildReportLine, Builds, Cause, DENIED_REASONS, Entry, Judgement, MorkBuildCounts, MorkBuildRollup, State,
 };
-use view::{FacetedOverlaid, Overlaid};
+use view::{FacetedOverlaid, Overlaid, ReplayPlants};
 pub use view::{MAX_PATCHED_GROUND_CHUNKS, PatchedGrounds};
 
 #[cfg(test)]
@@ -607,7 +607,12 @@ fn tick_hz_of(step_seconds: f32) -> u32 {
 /// read (`BodyBox` expanded by `Reach::most`, plus `Reach::ray` and `Reach::rungs` for climbers),
 /// with current resident data and a loaded [`ChunkGround`], plus every in-world plant-owner column
 /// within `+R_PLANT_MAX` horizontally when standing plants are active.
-fn holds_faceted_box<T: Terrain>(reach: &facets::Reach, state: &ActorState, terrain: &T) -> bool {
+fn holds_faceted_box<T: Terrain>(
+    reach: &facets::Reach,
+    state: &ActorState,
+    terrain: &T,
+    plants: &RefCell<ReplayPlants>,
+) -> bool {
     if !state.position.is_valid() {
         return false;
     }
@@ -677,7 +682,7 @@ fn holds_faceted_box<T: Terrain>(reach: &facets::Reach, state: &ActorState, terr
         for cx in p_low_x..=p_high_x {
             for cz in p_low_z..=p_high_z {
                 let col = ColumnPos::new(cx, cz);
-                if col.in_chunk_world() && terrain.plant_column(col).is_none() {
+                if col.in_chunk_world() && plants.borrow_mut().get_or_fetch(terrain, col).is_none() {
                     terrain.note_gap();
                     return false;
                 }
@@ -738,6 +743,8 @@ pub struct Predictor {
     builds: Builds,
     /// Owned copies of resident faceted grounds touched by predicted edits (`PatchedGrounds`).
     patched: RefCell<PatchedGrounds>,
+    /// Fixed-size per-replay cache of `ColumnPlants`, cleared at every `rebase_faceted`.
+    replay_plants: RefCell<ReplayPlants>,
     /// Reusable facet cell scratch buffer for prediction replays, allocated once per world.
     cells: Option<Box<facets::Cells>>,
     /// The newest build whose first judgement lets the own strike play, drained by the caller.
@@ -771,6 +778,7 @@ impl Predictor {
             seeding: true,
             builds: Builds::new(),
             patched: RefCell::new(PatchedGrounds::new()),
+            replay_plants: RefCell::new(ReplayPlants::new()),
             cells: None,
             strike_to_start: None,
             frame_tick: 0,
@@ -905,7 +913,7 @@ impl Predictor {
             let _ = view::sync_patched(&overlaid, &mut patched, false);
             drop(patched);
             let patched = self.patched.borrow();
-            let view = FacetedOverlaid { overlaid, patched: &patched, strict_ground: false };
+            let view = FacetedOverlaid { overlaid, patched: &patched, plants: None, strict_ground: false };
             return view::aim_faceted(&view, habitus, look, &pose);
         }
         view::aim(&overlaid, habitus, look, &pose)
@@ -1363,6 +1371,7 @@ impl Predictor {
         terrain: &T,
     ) -> Result<RebaseOutcome, u32> {
         let reach = facets::Reach::of(rules.habitus, tick_hz_of(rules.step_seconds), facets::Limit::walk());
+        self.replay_plants.borrow_mut().clear();
         let synced = {
             let overlaid = Overlaid { terrain, builds: &self.builds };
             let mut patched = self.patched.borrow_mut();
@@ -1439,19 +1448,20 @@ impl Predictor {
                 cursor.held.intent()
             };
             terrain.clear_gap();
-            if !holds_faceted_box(reach, &cursor.state, terrain) {
+            if !holds_faceted_box(reach, &cursor.state, terrain, &self.replay_plants) {
                 return None;
             }
             let patched = self.patched.borrow();
             let world = FacetedOverlaid {
                 overlaid: Overlaid { terrain, builds: &self.builds },
                 patched: &patched,
+                plants: Some(&self.replay_plants),
                 strict_ground: true,
             };
             let next = replay.step_actor(reach, &cursor.state, intent, &world);
             drop(patched);
             let next = next?;
-            if terrain.gap() || !holds_faceted_box(reach, &next, terrain) {
+            if terrain.gap() || !holds_faceted_box(reach, &next, terrain, &self.replay_plants) {
                 return None;
             }
             cursor.state = next;
@@ -1482,6 +1492,7 @@ impl Predictor {
             let view = FacetedOverlaid {
                 overlaid: Overlaid { terrain, builds: &self.builds },
                 patched: &patched,
+                plants: Some(&self.replay_plants),
                 strict_ground: true,
             };
             view::judge_faceted(&view, rules, build, own, tick.saturating_sub(self.frame_tick))

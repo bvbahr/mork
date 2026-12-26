@@ -79,7 +79,7 @@ pub enum PlantRestoreError {
     InvalidPosition,
     DuplicatePosition,
     InvalidMask,
-    ZeroVersion,
+    InvalidVersion,
     DigPoolFull,
     FellingPoolFull,
 }
@@ -240,8 +240,9 @@ impl PlantRemovalStore {
         Captured { used, refreshed }
     }
 
-    /// Restores one saved record during world load, enforcing position bounds, non-zero mask and
-    /// version, uniqueness, and independent per-pool capacities.
+    /// Restores one saved record during world load, enforcing position bounds, non-zero mask,
+    /// version matching the count of removed plants (`mask.count_ones()`), uniqueness, and
+    /// independent per-pool capacities.
     pub fn restore(&mut self, saved: SavedPlantRemoval) -> Result<(), PlantRestoreError> {
         if !saved.column.in_chunk_world() {
             return Err(PlantRestoreError::InvalidPosition);
@@ -249,8 +250,8 @@ impl PlantRemovalStore {
         if saved.mask == 0 || (saved.mask & !0x0f) != 0 {
             return Err(PlantRestoreError::InvalidMask);
         }
-        if saved.version == 0 {
-            return Err(PlantRestoreError::ZeroVersion);
+        if saved.version != saved.mask.count_ones() {
+            return Err(PlantRestoreError::InvalidVersion);
         }
         if self.index.as_ref().and_then(|idx| idx.get(saved.column)).is_some() {
             return Err(PlantRestoreError::DuplicatePosition);

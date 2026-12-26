@@ -140,17 +140,20 @@ fn removal_store_enforces_independent_pools_and_zero_alloc_capture() {
         }),
         Err(PlantRestoreError::InvalidMask)
     );
-    assert_eq!(
-        restored.restore(SavedPlantRemoval {
-            column: ColumnPos::new(1, 1),
-            version: 0,
-            mask: 1,
-            pool: Pool::DigReserve
-        }),
-        Err(PlantRestoreError::ZeroVersion)
-    );
+    for (version, mask) in [(0_u32, 1_u8), (2, 1), (1, 0b11), (u32::MAX, 1)] {
+        assert_eq!(
+            restored.restore(SavedPlantRemoval {
+                column: ColumnPos::new(1, 1),
+                version,
+                mask,
+                pool: Pool::DigReserve,
+            }),
+            Err(PlantRestoreError::InvalidVersion),
+            "version {version} must match mask {mask:#06b} popcount"
+        );
+    }
     restored
-        .restore(SavedPlantRemoval { column: ColumnPos::new(1, 1), version: u32::MAX, mask: 1, pool: Pool::DigReserve })
+        .restore(SavedPlantRemoval { column: ColumnPos::new(1, 1), version: 1, mask: 1, pool: Pool::DigReserve })
         .expect("dig slot 0");
     assert_eq!(
         restored.restore(SavedPlantRemoval {
@@ -181,11 +184,6 @@ fn removal_store_enforces_independent_pools_and_zero_alloc_capture() {
             pool: Pool::FellingPool
         }),
         Err(PlantRestoreError::FellingPoolFull)
-    );
-    // VersionExhausted at u32::MAX.
-    assert_eq!(
-        restored.remove(PlantId::new(ColumnPos::new(1, 1), 1), Pool::DigReserve),
-        Err(PlantRemovalError::VersionExhausted)
     );
     // Packed bit validation.
     assert_eq!(Pool::from_packed(0x00), None);
@@ -598,8 +596,8 @@ fn build_region(
     let low_cell = origin.map(|n| n * CELLS_PER_SQUARE);
 
     let mut half_masks = vec![vec![false; pside * pside]; 5];
-    let mut near_crag = vec![false; pside * pside];
-    let mut near_hill = vec![false; pside * pside];
+    let mut not_crag = vec![false; pside * pside];
+    let mut not_hill = vec![false; pside * pside];
     let mut not_other = vec![false; pside * pside];
     for py in 0..pside {
         let cz = low_cell[1] + py as i64 - halo_cells as i64;
@@ -612,14 +610,14 @@ fn build_region(
             for c in 0..5 {
                 half_masks[c][idx] = sh[c] * 2 >= wh;
             }
-            near_crag[idx] = n0 == 0;
-            near_hill[idx] = n0 == 4;
+            not_crag[idx] = n0 != 0;
+            not_hill[idx] = n0 != 4;
             not_other[idx] = n0 == 0 || n0 == 4;
         }
     }
     let dist_pad: Vec<Vec<f64>> = (0..5).map(|c| edt_2d(pside, &half_masks[c])).collect();
-    let edt_in_crag = edt_2d(pside, &near_crag);
-    let edt_in_hill = edt_2d(pside, &near_hill);
+    let edt_to_crag = edt_2d(pside, &not_crag);
+    let edt_to_hill = edt_2d(pside, &not_hill);
     let edt_to_other = edt_2d(pside, &not_other);
 
     let mut dist_half: [Vec<f64>; 5] = std::array::from_fn(|_| vec![0.0; side * side]);
@@ -632,10 +630,12 @@ fn build_region(
             for c in 0..5 {
                 dist_half[c][ridx] = dist_pad[c][pidx];
             }
-            let signed = if near_crag[pidx] && edt_in_crag[pidx] <= 12.0 {
-                Some((edt_in_crag[pidx] - 0.5).max(0.0) * 4.0)
-            } else if near_hill[pidx] && edt_in_hill[pidx] <= 12.0 {
-                Some(-((edt_in_hill[pidx] - 0.5).max(0.0) * 4.0))
+            // Count only cells whose nearest other country is hills (for crags) or crags (for
+            // hills), so crags/farmland or hills/gullies borders never pollute the transition.
+            let signed = if !not_crag[pidx] && edt_to_hill[pidx] <= 12.0 && edt_to_hill[pidx] < edt_to_other[pidx] {
+                Some((edt_to_hill[pidx] - 0.5).max(0.0) * 4.0)
+            } else if !not_hill[pidx] && edt_to_crag[pidx] <= 12.0 && edt_to_crag[pidx] < edt_to_other[pidx] {
+                Some(-((edt_to_crag[pidx] - 0.5).max(0.0) * 4.0))
             } else {
                 None
             };
@@ -1131,6 +1131,14 @@ fn full_section_8_proof_and_timing() {
     let all_mean = set_all_pcts.iter().sum::<f64>() / 3.0;
     println!(
         "\nBorder step 3-set spread (>=25° incl >=50°): pure={set_pure_pcts:.1?} (mean {pure_mean:.1}%, range {pure_min:.1}..{pure_max:.1}%); all={set_all_pcts:.1?} (mean {all_mean:.1}%, range {all_min:.1}..{all_max:.1}%)"
+    );
+    assert!(
+        pure_max <= 50.0,
+        "pure crags/hills border step exceeded 50% mark: sets={set_pure_pcts:.1?}, mean={pure_mean:.1}%, max={pure_max:.1}%"
+    );
+    assert!(
+        all_max <= 50.0,
+        "all crags/hills border step exceeded 50% mark: sets={set_all_pcts:.1?}, mean={all_mean:.1}%, max={all_max:.1}%"
     );
 
     // --- 2. Border spill report ---

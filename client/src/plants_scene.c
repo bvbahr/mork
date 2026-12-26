@@ -186,7 +186,8 @@ bool plants_scene_prepare(PlantScene *scene, MorkCore *core, const PlantMeshTabl
     if (reach < 0) {
         reach = 0;
     } else if (reach > max_reach) {
-        reach = max_reach;
+        fprintf(stderr, "plants: view reach %d chunks exceeds cache capacity %d\n", reach, max_reach);
+        return false;
     }
 
     constexpr int64_t chunk_q = (int64_t)MORK_CHUNK_EDGE_VOXELS * (int64_t)MORK_PLANT_Q;

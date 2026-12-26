@@ -1255,6 +1255,17 @@ fn plant_removals_round_trip_preserve_pools_zero_alloc_and_refuse_malformed_or_o
     let col_a = ColumnPos::new(-3, 7);
     let col_b = ColumnPos::new(11, -19);
     let col_c = ColumnPos::new(0, 0);
+    // DigReserve requires an edited chunk in the same column (`col_a`); FellingPool does not.
+    let solid = test_block("stone");
+    let dig_at = VoxelPos::new(col_a.x * 16, 0, col_a.z * 16);
+    let dig_id = if store.voxel(dig_at).block() == solid { AIR } else { solid };
+    let (seed, worldgen) = (store.terrain_seed(), *store.worldgen());
+    store
+        .edit(dig_at, dig_id, RampMode::Default, |out| {
+            out.copy_from_slice(&*generated_chunk(&worldgen, seed, dig_at.chunk()));
+        })
+        .expect("room")
+        .expect("edited col_a");
     assert_eq!(plants.remove(PlantId::new(col_a, 0), Pool::DigReserve).expect("a0").expect("changed").version, 1);
     assert_eq!(plants.remove(PlantId::new(col_a, 3), Pool::FellingPool).expect("a3").expect("changed").version, 2);
     assert_eq!(plants.remove(PlantId::new(col_b, 1), Pool::FellingPool).expect("b1").expect("changed").version, 1);
@@ -1316,12 +1327,19 @@ fn plant_removals_round_trip_preserve_pools_zero_alloc_and_refuse_malformed_or_o
         resign(&mut bad);
         refuse(&bad, room, "bad mask/pool byte");
     }
-    // Version == 0.
+    // Version == 0 and version != mask.count_ones() (entry 0 has mask 0b1001, popcount 2).
+    for bad_ver in [0_u32, 1, 3, u32::MAX] {
+        let mut bad = baseline.clone();
+        bad[section_start + 8..section_start + 12].copy_from_slice(&bad_ver.to_le_bytes());
+        resign(&mut bad);
+        refuse(&bad, room, "InvalidVersion");
+    }
+    // DigReserve entry on a column with no edited chunk (flip entry 1's FellingPool bit off).
     {
         let mut bad = baseline.clone();
-        bad[section_start + 8..section_start + 12].copy_from_slice(&0_u32.to_le_bytes());
+        bad[section_start + SavedPlantRemoval::ENCODED_BYTES + 12] &= !0x10;
         resign(&mut bad);
-        refuse(&bad, room, "ZeroVersion");
+        refuse(&bad, room, "DigReserve without an edited chunk");
     }
     // Out-of-world column position.
     {

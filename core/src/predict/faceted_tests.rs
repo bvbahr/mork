@@ -73,6 +73,7 @@ struct FacetScene {
     plant_rules: Option<PlantRules>,
     plant_columns: BTreeMap<ColumnPos, ColumnPlants>,
     cold_plant_columns: BTreeSet<ColumnPos>,
+    plant_column_calls: Cell<u32>,
     gap: Cell<bool>,
 }
 
@@ -137,6 +138,7 @@ impl FacetScene {
             plant_rules: None,
             plant_columns: BTreeMap::new(),
             cold_plant_columns: BTreeSet::new(),
+            plant_column_calls: Cell::new(0),
             gap: Cell::new(false),
         }
     }
@@ -210,6 +212,7 @@ impl Ground for FacetScene {
     }
 
     fn plant_column(&self, at: ColumnPos) -> Option<ColumnPlants> {
+        self.plant_column_calls.set(self.plant_column_calls.get() + 1);
         if self.cold_plant_columns.contains(&at) {
             return None;
         }
@@ -1230,6 +1233,7 @@ fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly(
     let view = FacetedOverlaid {
         overlaid: Overlaid { terrain: &scene, builds: &builds },
         patched: &patched,
+        plants: None,
         strict_ground: true,
     };
     let reach = Reach::of(&habitus, TICK_HZ, Limit::walk());
@@ -1272,5 +1276,90 @@ fn cold_neighbour_plant_column_triggers_note_gap_and_warm_rock_predicts_cleanly(
         end_x <= max_x,
         "player stopped outside cross-seam boulder (centre 8.5 m, R = {} m -> max x {max_x:.2} m), got {end_x}",
         1.5 + habitus.radius
+    );
+}
+
+/// B3 (`looks-woods-part1-fixes.md`): a 12-tick replay crossing four plant columns `(0,0)`,
+/// `(1,0)`, `(0,1)`, `(1,1)` works out each column once (total `plant_column` calls == 4 across
+/// both `holds_faceted_box` and `FacetedOverlaid::plant_column`), and a plant removal arriving
+/// between replays is seen on the next replay.
+#[test]
+fn faceted_replay_caches_plant_columns_and_sees_between_replay_removals() {
+    use crate::content::Toughness;
+    use crate::world::map::Q;
+
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let mut scene = FacetScene::from_height([-1, -1, -1], [2, 2, 2], |_, _| 4.0);
+    let t = Toughness { threshold: 6, durability: 80 };
+    scene.plant_rules = Some(PlantRules {
+        kinds: vec![PlantKind {
+            shape: PlantShape::PineLow,
+            radius_mm: 500,
+            height_mm: 6_000,
+            tree: true,
+            toughness: t,
+        }],
+        countries: Vec::new(),
+    });
+    // Place a trunk in column (1, 1) at (8.3 m, 8.3 m), in front of a SOUTH_EAST walk from (7.5, 7.5).
+    let mut col11 = ColumnPlants::EMPTY;
+    col11.plants[0] = Some(Plant {
+        at: [(8.3 * 2.0 * Q as f64).round() as i64, (8.3 * 2.0 * Q as f64).round() as i64],
+        height: (2.0 * 2.0 * Q as f64).round() as i64,
+        steep: 0,
+        yaw: 0,
+        scale: 1_000,
+        kind: 0,
+        large: false,
+    });
+    scene.plant_columns.insert(ColumnPos::new(1, 1), col11);
+
+    let start = scene.stand_at(&habitus, [7.5, 6.0, 7.5]);
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    assert_eq!(predictor.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+
+    for step in 1..=12_u32 {
+        predictor.record(Sent {
+            seq: step,
+            stamp: START_TICK + u64::from(step),
+            input: MoveInput { forward: 127, yaw: SOUTH_EAST, ..MoveInput::neutral() },
+            build: None,
+        });
+    }
+
+    // Replay 1: 12 ticks over 4 columns -> exactly 4 `plant_column` derivations, stopped by trunk.
+    scene.plant_column_calls.set(0);
+    let Shown::Predicted(with_trunk) = predictor.rebase(&base, START_TICK + 12, &r, &scene) else {
+        panic!("expected predicted pose on 12-tick replay");
+    };
+    assert_eq!(
+        scene.plant_column_calls.get(),
+        4,
+        "12-tick replay over 4 columns must work out each column once, got {}",
+        scene.plant_column_calls.get()
+    );
+    let blocked_pos = MorkPosition::default().to(&with_trunk.position);
+
+    // Removal arrives between replays: clearing column (1, 1) must be observed on Replay 2.
+    scene.plant_columns.remove(&ColumnPos::new(1, 1));
+    scene.plant_column_calls.set(0);
+    let Shown::Predicted(after_removal) = predictor.rebase(&base, START_TICK + 12, &r, &scene) else {
+        panic!("expected predicted pose after plant removal");
+    };
+    assert_eq!(
+        scene.plant_column_calls.get(),
+        4,
+        "next replay refreshes cache and still works out each of the 4 columns once, got {}",
+        scene.plant_column_calls.get()
+    );
+    let clear_pos = MorkPosition::default().to(&after_removal.position);
+    assert!(
+        clear_pos[0] > blocked_pos[0] + 0.3 && clear_pos[2] > blocked_pos[2] + 0.3,
+        "removal between replays must be seen: blocked at {blocked_pos:?}, after removal at {clear_pos:?}"
     );
 }

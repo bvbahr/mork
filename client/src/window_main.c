@@ -201,7 +201,7 @@ static struct {
    part's light darkened where --check-darken names it. */
 static LightCheckShading check_shading(CheckDarken part)
 {
-    bool darkened = app.options.check_darken == part;
+    bool darkened = part != CHECK_DARKEN_NONE && app.options.check_darken == part;
     return (LightCheckShading){ .on = app.options.check_light, .darken = darkened ? CHECK_DARKENED : 1.0f };
 }
 

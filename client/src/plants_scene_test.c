@@ -312,6 +312,41 @@ static void check_damage_darken_and_aim_highlight(const PlantMeshTable *table)
     plants_scene_shutdown(&scene);
 }
 
+/* P4 (`looks-woods-part1-fixes.md`): plants draw past 248 m to the full content view distance and
+   kept ring (e.g. 256 m + 8 m ring and wider shallow views), and an out-of-range far plane fails
+   loudly instead of silently capping. */
+static void check_far_view_reach_covers_content_limit(const PlantMeshTable *table)
+{
+    mock_reset();
+    /* Column cz = 32 sits at z in [256, 264) m, past the old 31-column (248 m) cap. */
+    MockColumn *col_far = mock_add_column(0, 32, 0);
+    MockColumn *col_wider = mock_add_column(0, 63, 0);
+    if (col_far == nullptr || col_wider == nullptr) {
+        return;
+    }
+    col_far->count = 1;
+    col_far->plants[0] = make_plant_m(4.0f, 0.0f, 260.0f, 0, 0, 0, 0);
+    col_wider->count = 1;
+    col_wider->plants[0] = make_plant_m(4.0f, 0.0f, 508.0f, 0, 0, 0, 0);
+
+    PlantScene scene = {};
+    MorkCore *fake_core = (MorkCore *)&mock;
+
+    Camera c264 = make_camera(0, 0, 0, 4.0f, 1.5f, 0.0f, 0.0f, 0.0f, 1.0f, 264.0f);
+    check(plants_scene_prepare(&scene, fake_core, table, &c264, 16.0f / 9.0f, true, true), "264 m view prepares");
+    check(scene.frame_instances == 1u, "plant at 260 m draws within 256 m + 8 m ring view");
+
+    Camera c512 = make_camera(0, 0, 0, 4.0f, 1.5f, 0.0f, 0.0f, 0.0f, 1.0f, 512.0f);
+    check(plants_scene_prepare(&scene, fake_core, table, &c512, 16.0f / 9.0f, true, true), "512 m view prepares");
+    check(scene.frame_instances == 2u, "plants at 260 m and 508 m draw in wider shallow view");
+
+    Camera c_over = make_camera(0, 0, 0, 4.0f, 1.5f, 0.0f, 0.0f, 0.0f, 1.0f, 1200.0f);
+    check(!plants_scene_prepare(&scene, fake_core, table, &c_over, 16.0f / 9.0f, true, true),
+          "over-limit far plane is refused rather than silently capped");
+
+    plants_scene_shutdown(&scene);
+}
+
 void plants_scene_checks(void)
 {
     PlantMeshTable table = {};
@@ -324,5 +359,6 @@ void plants_scene_checks(void)
     check_cold_column_retry_and_cache(&table);
     check_hysteresis_and_frustum_cull(&table);
     check_damage_darken_and_aim_highlight(&table);
+    check_far_view_reach_covers_content_limit(&table);
     plants_mesh_table_free(&table, &verts);
 }

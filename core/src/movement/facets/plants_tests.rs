@@ -32,8 +32,11 @@ const KIND_SNAG: u8 = 4;
 const KIND_ROCK_JUMP: u8 = 5;
 
 const EAST: u16 = 16_384;
+const NORTH: u16 = 32_768;
+const WEST: u16 = 49_152;
 const SOUTH_EAST: u16 = 8_192;
-const NORTH_WEST: u16 = 40_960;
+const NORTH_EAST: u16 = 24_576;
+const SOUTH_WEST: u16 = 57_344;
 
 fn test_plant_rules() -> PlantRules {
     let t = Toughness { threshold: 6, durability: 80 };
@@ -372,11 +375,13 @@ fn grazing_diagonal_wedges_and_bare_ground_parity() {
     let mut cells = Cells::new(LIMIT);
 
     // 1. Mirrored grazing around trunk at (4.0, 4.0), R = 0.35 + 0.50 = 0.85 m:
-    //    (4.55, 4.65) -> heading toward (4.65, 4.55) and mirror (4.65, 4.55) -> (4.55, 4.65).
+    //    (4.55, 4.65) -> NORTH_EAST (+X, -Z) toward (4.65, 4.55), where round-0 X leads away first;
+    //    (4.65, 4.55) -> SOUTH_WEST (-X, +Z) toward (4.55, 4.65), where round-0 X hits the trunk
+    //    and round-1 tangent slide leads with Z away first.
     //    Notice 0.55^2 + 0.65^2 = 0.725 > 0.7225 = 0.85^2, so both starts are just outside R.
     let mut grazing = PlantedStore::new(under(|_, _| 4.0));
     grazing.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.0, 4.0, 2.0, 0, KIND_TRUNK));
-    for (start_xz, yaw) in [([4.55_f32, 4.65], SOUTH_EAST), ([4.65_f32, 4.55], NORTH_WEST)] {
+    for (start_xz, yaw) in [([4.55_f32, 4.65], NORTH_EAST), ([4.65_f32, 4.55], SOUTH_WEST)] {
         let mut s =
             ActorState { position: position([start_xz[0], 2.0, start_xz[1]]), grounded: true, ..ActorState::default() };
         assert!(!overlaps(&mut cells, &habitus, &s.position, &grazing), "grazing start clear: {start_xz:?}");
@@ -384,6 +389,12 @@ fn grazing_diagonal_wedges_and_bare_ground_parity() {
             s = step(&mut cells, &reach, &s, ahead(yaw), &grazing, &mut ());
             assert!(!overlaps(&mut cells, &habitus, &s.position, &grazing), "grazing overlap at tick {tick}: {s:?}");
             assert_eq!(cells.outside(), 0);
+        }
+        let [gx, _, gz] = metres(&s);
+        if yaw == NORTH_EAST {
+            assert!(gx > 5.0 && gz < 4.0, "NORTH_EAST grazing must advance past (4.65, 4.55): ended at ({gx}, {gz})");
+        } else {
+            assert!(gx < 4.0 && gz > 5.0, "SOUTH_WEST grazing must advance past (4.55, 4.65): ended at ({gx}, {gz})");
         }
     }
 
@@ -405,46 +416,7 @@ fn grazing_diagonal_wedges_and_bare_ground_parity() {
         }
     }
 
-    // 3a. Trunk wedged beside a Mark::Whole wall leaving a 0.50 m gap (< 0.70 m player diameter).
-    let mut wall_store = under(|_, _| 4.0);
-    // Wall spans x in [4.0, 5.0] (voxels 8..10), z in [0, 8] (voxels 0..16), y in [2.0, 5.0] (voxels 4..10).
-    fill_cubes(&mut wall_store, [8, 4, 0], [10, 10, 16]);
-    let mut wall_wedge = PlantedStore::new(wall_store);
-    // Trunk at x = 3.0 m (edge at 3.50 m -> 0.50 m gap to wall at 4.0 m).
-    wall_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(3.0, 4.0, 2.0, 0, KIND_TRUNK));
-    let mut ws = ActorState { position: position([3.65, 2.0, 2.8]), grounded: true, ..ActorState::default() };
-    for tick in 0..60 {
-        ws = step(&mut cells, &reach, &ws, ahead(0), &wall_wedge, &mut ());
-        assert!(!overlaps(&mut cells, &habitus, &ws.position, &wall_wedge), "wall wedge overlap at tick {tick}");
-        assert_eq!(cells.outside(), 0);
-    }
-    assert!(metres(&ws)[2] < 4.0, "player cannot squeeze through 0.50 m gap between trunk and wall");
-
-    // 3b. Trunk wedged beside a 55° bank.
-    let slope55 = tan(55.0);
-    let bank_store = under(move |x, _| if x <= 8.0 { 4.0 } else { 4.0 + (x - 8.0) * slope55 });
-    let mut bank_wedge = PlantedStore::new(bank_store);
-    bank_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(3.1, 4.0, 2.0, 0, KIND_TRUNK));
-    let mut bs = ActorState { position: position([3.65, 2.0, 2.8]), grounded: true, ..ActorState::default() };
-    for tick in 0..60 {
-        bs = step(&mut cells, &reach, &bs, ahead(0), &bank_wedge, &mut ());
-        assert!(!overlaps(&mut cells, &habitus, &bs.position, &bank_wedge), "bank wedge overlap at tick {tick}");
-        assert_eq!(cells.outside(), 0);
-    }
-
-    // 3c. Trunk under a low 2.0 m roof.
-    let mut low_roof_store = under(|_, _| 4.0);
-    fill_cubes(&mut low_roof_store, [4, 8, 4], [12, 9, 12]);
-    let mut roof_wedge = PlantedStore::new(low_roof_store);
-    roof_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.0, 4.0, 2.0, 0, KIND_TRUNK));
-    let mut rs = ActorState { position: position([2.8, 2.0, 3.85]), grounded: true, ..ActorState::default() };
-    for tick in 0..60 {
-        rs = step(&mut cells, &reach, &rs, ahead(EAST), &roof_wedge, &mut ());
-        assert!(!overlaps(&mut cells, &habitus, &rs.position, &roof_wedge), "roof wedge overlap at tick {tick}");
-        assert_eq!(cells.outside(), 0);
-    }
-
-    // 4. Bare-ground bit-exactness: `plant_rules == Some` with empty columns vs `plant_rules == None`.
+    // 3. Bare-ground bit-exactness: `plant_rules == Some` with empty columns vs `plant_rules == None`.
     let with_empty = PlantedStore::new(under(|x, z| 4.0 + 0.25 * x + 0.1 * z));
     let mut without = PlantedStore::new(under(|x, z| 4.0 + 0.25 * x + 0.1 * z));
     without.rules = None;
@@ -462,6 +434,111 @@ fn grazing_diagonal_wedges_and_bare_ground_parity() {
         assert_eq!(s_with, s_without, "bare-ground drift at tick {tick}");
     }
     assert!(s_with.grounded && metres(&s_with)[0] > 3.0);
+}
+
+/// B6 (`looks-woods-part1-fixes.md`, `DESIGN-obstacles.md` §2 case 1): a body pushed into a narrow
+/// wedge beside a wall, a steep 55° bank, a low 2.0 m roof, or between two trunks never overlaps
+/// and walks back out at least 1 m cleanly.
+#[test]
+fn wedged_against_trunks_walks_back_out() {
+    let habitus = player();
+    let reach = Reach::of(&habitus, 30, LIMIT);
+    let mut cells = Cells::new(LIMIT);
+
+    // 3a. Trunk wedged beside a Mark::Whole wall leaving a 0.50 m gap (< 0.70 m player diameter).
+    let mut wall_store = under(|_, _| 4.0);
+    // Wall spans x in [4.0, 5.0] (voxels 8..10), z in [0, 8] (voxels 0..16), y in [2.0, 5.0] (voxels 4..10).
+    fill_cubes(&mut wall_store, [8, 4, 0], [10, 10, 16]);
+    let mut wall_wedge = PlantedStore::new(wall_store);
+    // Trunk at x = 3.0 m (edge at 3.50 m -> 0.50 m gap to wall at 4.0 m).
+    wall_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(3.0, 4.0, 2.0, 0, KIND_TRUNK));
+    let mut ws = ActorState { position: position([3.65, 2.0, 2.8]), grounded: true, ..ActorState::default() };
+    for tick in 0..60 {
+        ws = step(&mut cells, &reach, &ws, ahead(0), &wall_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &ws.position, &wall_wedge), "wall wedge overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let wall_stuck = metres(&ws);
+    assert!(wall_stuck[2] < 4.0, "player cannot squeeze through 0.50 m gap between trunk and wall");
+    for tick in 0..60 {
+        ws = step(&mut cells, &reach, &ws, ahead(NORTH), &wall_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &ws.position, &wall_wedge), "wall retreat overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let wall_out = metres(&ws);
+    assert!(
+        (wall_out[0] - wall_stuck[0]).hypot(wall_out[2] - wall_stuck[2]) >= 1.0,
+        "player must walk >= 1 m out of wall wedge: {wall_stuck:?} -> {wall_out:?}"
+    );
+
+    // 3b. Trunk wedged beside a 55° bank.
+    let slope55 = tan(55.0);
+    let bank_store = under(move |x, _| if x <= 8.0 { 4.0 } else { 4.0 + (x - 8.0) * slope55 });
+    let mut bank_wedge = PlantedStore::new(bank_store);
+    bank_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(3.1, 4.0, 2.0, 0, KIND_TRUNK));
+    let mut bs = ActorState { position: position([3.65, 2.0, 2.8]), grounded: true, ..ActorState::default() };
+    for tick in 0..60 {
+        bs = step(&mut cells, &reach, &bs, ahead(0), &bank_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &bs.position, &bank_wedge), "bank wedge overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let bank_stuck = metres(&bs);
+    for tick in 0..60 {
+        bs = step(&mut cells, &reach, &bs, ahead(NORTH), &bank_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &bs.position, &bank_wedge), "bank retreat overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let bank_out = metres(&bs);
+    assert!(
+        (bank_out[0] - bank_stuck[0]).hypot(bank_out[2] - bank_stuck[2]) >= 1.0,
+        "player must walk >= 1 m out of bank wedge: {bank_stuck:?} -> {bank_out:?}"
+    );
+
+    // 3c. Trunk under a low 2.0 m roof.
+    let mut low_roof_store = under(|_, _| 4.0);
+    fill_cubes(&mut low_roof_store, [4, 8, 4], [12, 9, 12]);
+    let mut roof_wedge = PlantedStore::new(low_roof_store);
+    roof_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(4.0, 4.0, 2.0, 0, KIND_TRUNK));
+    let mut rs = ActorState { position: position([2.8, 2.0, 3.85]), grounded: true, ..ActorState::default() };
+    for tick in 0..60 {
+        rs = step(&mut cells, &reach, &rs, ahead(EAST), &roof_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &rs.position, &roof_wedge), "roof wedge overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let roof_stuck = metres(&rs);
+    for tick in 0..60 {
+        rs = step(&mut cells, &reach, &rs, ahead(WEST), &roof_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &rs.position, &roof_wedge), "roof retreat overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let roof_out = metres(&rs);
+    assert!(
+        (roof_out[0] - roof_stuck[0]).hypot(roof_out[2] - roof_stuck[2]) >= 1.0,
+        "player must walk >= 1 m out of roof wedge: {roof_stuck:?} -> {roof_out:?}"
+    );
+
+    // 3d. Body wedged between two trunks (0.50 m clear gap < 0.70 m body diameter) walks back out.
+    let mut twin_wedge = PlantedStore::new(under(|_, _| 4.0));
+    twin_wedge.add_plant(ColumnPos::new(0, 0), 0, make_plant(3.0, 4.0, 2.0, 0, KIND_TRUNK));
+    twin_wedge.add_plant(ColumnPos::new(0, 0), 1, make_plant(4.5, 4.0, 2.0, 0, KIND_TRUNK));
+    let mut ts = ActorState { position: position([3.75, 2.0, 2.8]), grounded: true, ..ActorState::default() };
+    for tick in 0..60 {
+        ts = step(&mut cells, &reach, &ts, ahead(0), &twin_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &ts.position, &twin_wedge), "two-trunk wedge overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let twin_stuck = metres(&ts);
+    assert!(twin_stuck[2] < 4.0, "player cannot squeeze through 0.50 m gap between two trunks");
+    for tick in 0..60 {
+        ts = step(&mut cells, &reach, &ts, ahead(NORTH), &twin_wedge, &mut ());
+        assert!(!overlaps(&mut cells, &habitus, &ts.position, &twin_wedge), "two-trunk retreat overlap at tick {tick}");
+        assert_eq!(cells.outside(), 0);
+    }
+    let twin_out = metres(&ts);
+    assert!(
+        (twin_out[0] - twin_stuck[0]).hypot(twin_out[2] - twin_stuck[2]) >= 1.0,
+        "player must walk >= 1 m out of two-trunk wedge: {twin_stuck:?} -> {twin_out:?}"
+    );
 }
 
 /// Rule 5a (`DESIGN-obstacles.md` commit 3a): `facets::stand` near a column seam returns `None`

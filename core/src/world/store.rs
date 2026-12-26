@@ -277,6 +277,12 @@ impl ChunkStore {
         self.index.get(pos).map(|at| &self.chunks[at as usize])
     }
 
+    /// Whether at least one chunk in `column` has been edited (chunks never leave the store once
+    /// edited, so this holds permanently once any voxel in the column is modified).
+    pub fn has_edited_column(&self, column: ColumnPos) -> bool {
+        self.columns.get(column.key()).is_some()
+    }
+
     /// The state of `pos` when it has been edited; `None` when it is the terrain seed's own.
     pub fn edited_state(&self, pos: ChunkPos) -> Option<ChunkState> {
         self.edited(pos).map(|chunk| ChunkState { version: chunk.version, hash: chunk.hash })

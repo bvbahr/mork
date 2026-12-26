@@ -732,10 +732,13 @@ pub(crate) fn rejoin_state_faceted(
     if !facets::overlaps_solid(&mut cells, habitus, &left.position, &store_ground) {
         return ActorState { grounded: facets::rests(&mut cells, reach, &left.position, &store_ground), ..left };
     }
+    let search = search_columns_faceted(0, habitus)
+        .max(if plants.is_some() { facets::reach_columns(habitus) + facets::R_PLANT_MAX / facets::VOXEL + 1 } else { 0 });
     let [x, _, z] = left.position.voxel();
-    spawn_state_at_faceted(x, z, 0, Ground::Whole, reach, world, table, plants, removals)
-        .0
-        .map_or(left, |stood| ActorState { yaw: left.yaw, pitch: left.pitch, ..stood })
+    let found = iter::once(0).chain((1..=search).flat_map(|d| [d, -d])).find_map(|dz| {
+        spawn_state_at_faceted(x, z.saturating_add(dz), search, Ground::Whole, reach, world, table, plants, removals).0
+    });
+    found.map_or(left, |stood| ActorState { yaw: left.yaw, pitch: left.pitch, ..stood })
 }
 
 fn search_columns_faceted(spacing_voxels: i32, habitus: &MorkHabitus) -> i32 {
@@ -1790,5 +1793,93 @@ mod tests {
             state.position
         );
         assert!(facets::rests(&mut cells, &reach, &state.position, &check_ground), "spawned player is borne");
+    }
+
+    /// B1 (`looks-woods-part1-fixes.md`): a player who left inside a tree trunk has no footing on
+    /// their saved voxel column and must be relocated beside the tree on rejoin (preserving yaw and
+    /// pitch), rather than falling back to the trapped position inside the trunk.
+    #[test]
+    fn faceted_rejoin_inside_tree_relocates_beside_trunk() {
+        const Q: i64 = mork_core::world::map::Q;
+        const CHUNK_Q: i64 = 16 * Q;
+
+        let folder = mork_test_support::content::compiled("new-ground");
+        let shared = SharedContent::load(&folder).expect("new-ground shared loads");
+        let ServerLocal { server: content, .. } = ServerLocal::load(&folder, &shared).expect("new-ground server loads");
+        let table = shared.table();
+        let worldgen = shared.worldgen();
+        let map = std::sync::Arc::new(shared.map().expect("new-ground has a map"));
+        let rules = shared.plants().expect("new-ground has plant rules");
+        let habitus_table = shared.actors().habitus_table();
+        let player_habitus = habitus_table.player();
+        let reach = facets::walks_on_facets("player", player_habitus, content.tick_hz, facets::Limit::walk())
+            .expect("player walks on facets");
+        let seed = content.world.terrain_seed;
+
+        let probe_squares = MapSquares::new(std::sync::Arc::clone(&map), seed);
+        let mut found_tree: Option<([i64; 2], i64)> = None;
+        'find: for cz in 8..40_i32 {
+            for cx in 8..40_i32 {
+                let col = ColumnPos::new(cx, cz);
+                let sq = MapSquares::square_of(col.key());
+                if probe_squares.with_square(sq, |_| ()).is_none() {
+                    probe_squares.warm(sq);
+                }
+                let plants = probe_squares
+                    .with_square(sq, |built| ColumnPlants::of(probe_squares.map(), &rules, &built.list, seed, col, 0))
+                    .expect("warmed");
+                for (_, p) in plants.iter(col) {
+                    if rules.kind(p.kind).tree {
+                        found_tree = Some((p.at, p.height));
+                        break 'find;
+                    }
+                }
+            }
+        }
+        let ([ax, az], ah) = found_tree.expect("new-ground map has at least one standing tree in search band");
+        let left_pos = MorkPosition {
+            chunk: [
+                ax.div_euclid(CHUNK_Q) as i32,
+                ah.div_euclid(CHUNK_Q) as i32,
+                az.div_euclid(CHUNK_Q) as i32,
+            ],
+            offset: [
+                ax.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),
+                ah.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),
+                az.rem_euclid(CHUNK_Q) as f32 / (2.0 * Q as f32),
+            ],
+        };
+        assert!(left_pos.is_valid());
+
+        let squares = MapSquares::new(map, seed);
+        let store = ChunkStore::with_squares(seed, worldgen, table.kinds, 16, Some(squares));
+        let removals = PlantRemovalStore::new(0, 0);
+
+        let left = ActorState { position: left_pos, yaw: 12_345, pitch: -678, grounded: true, ..ActorState::default() };
+        let mut cells = facets::Cells::new(reach.limit());
+        let mut check_ground = StoreFacetGround::new(&store, &table, Some(&rules), Some(&removals));
+        let [lcx, lcy, lcz] = left.position.chunk;
+        check_ground.populate(ChunkPos::new(lcx - 1, lcy - 1, lcz - 1), ChunkPos::new(lcx + 1, lcy + 1, lcz + 1));
+        assert!(
+            facets::overlaps_solid(&mut cells, player_habitus, &left.position, &check_ground),
+            "saved position must start inside the tree trunk"
+        );
+
+        let rejoined = rejoin_state_faceted(left, &reach, &store, &table, Some(&rules), Some(&removals));
+        assert_ne!(rejoined.position, left.position, "rejoin must move player out of the tree trunk");
+        assert_eq!((rejoined.yaw, rejoined.pitch), (left.yaw, left.pitch), "rejoin preserves look");
+        assert!(rejoined.grounded && rejoined.position.is_valid());
+
+        let [rcx, rcy, rcz] = rejoined.position.chunk;
+        check_ground.populate(ChunkPos::new(rcx - 1, rcy - 1, rcz - 1), ChunkPos::new(rcx + 1, rcy + 1, rcz + 1));
+        assert!(
+            !facets::overlaps_solid(&mut cells, player_habitus, &rejoined.position, &check_ground),
+            "rejoined player at {:?} must stand clear of the tree",
+            rejoined.position
+        );
+        assert!(facets::rests(&mut cells, &reach, &rejoined.position, &check_ground), "rejoined player is borne");
+        let delta = left.position.to(&rejoined.position);
+        let horiz = delta[0].hypot(delta[2]);
+        assert!(horiz > 0.1 && horiz <= 4.0, "rejoined beside the tree, not afar: horiz={horiz:.2} m");
     }
 }

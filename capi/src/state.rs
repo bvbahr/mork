@@ -20,9 +20,10 @@ use mork_core::actors::table::{MorkFirstPersonEye, pump_arguments_valid};
 use mork_core::announcement::MorkAnnouncement;
 use mork_core::build::{Aim, Build, Look};
 use mork_core::content::{
-    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_INPUT_LEAD_TICKS, MAX_THREADS,
-    MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MIN_RENDERED_VIEW_METRES, MorkHabitusTable,
-    MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, SharedContent, between, within,
+    CacheError, CacheNotes, ContentCache, ContentOrigin, MAX_CONTENT_CACHE_ENTRIES, MAX_INPUT_LEAD_TICKS, MAX_SLOTS,
+    MAX_THREADS, MAX_WINDOW_EDGE, MAX_WORKER_THREADS, MIN_CONTENT_CACHE_ENTRIES, MIN_RENDERED_VIEW_METRES,
+    MorkHabitusTable, MorkProfiling, MorkPumpLimits, MorkRemoteEasing, MorkSessionTuning, SharedContent, between,
+    within,
 };
 use mork_core::content::{ExtentContent, MorkExtent, MorkViewOffers};
 use mork_core::crack_grids::MorkCrackGrids;
@@ -224,6 +225,8 @@ pub const MORK_WORLD_HEIGHT_METRES: u32 = 1024;
 /// The shortest view distance on the ground a client that draws the world asks a plan for
 /// (`MorkSessionLimits::least_horizontal_m`).
 pub const MORK_MIN_RENDERED_VIEW_METRES: u32 = 8;
+/// The most slots a session block holds (bounds horizontal view distance and lit columns).
+pub const MORK_MAX_SLOTS: u32 = 1 << 16;
 /// The most mesh pages a session holds.
 pub const MORK_MAX_MESH_PAGES: u32 = 1 << 18;
 /// The facings a player's `yaw` tells apart: a whole turn.
@@ -256,6 +259,7 @@ const _: () = {
     assert!(MORK_CHUNK_EDGE_METRES == CHUNK_EDGE_METRES);
     assert!(MORK_WORLD_HEIGHT_METRES == WORLD_HEIGHT_METRES);
     assert!(MORK_MIN_RENDERED_VIEW_METRES == MIN_RENDERED_VIEW_METRES);
+    assert!(MORK_MAX_SLOTS == MAX_SLOTS);
     assert!(MORK_MAX_MESH_PAGES == MAX_MESH_PAGES);
 };
 

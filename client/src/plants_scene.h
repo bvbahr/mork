@@ -15,9 +15,15 @@
 /* Near (0 = full) and far (1 = simplified) procedural forms for every plant shape. */
 constexpr uint32_t PLANTS_FORMS = 2;
 constexpr uint32_t PLANTS_BUCKETS = (uint32_t)MORK_PLANT_SHAPES * PLANTS_FORMS;
-/* Toroidal column cache side (power of two): spans up to 248 m radius around the eye. */
-constexpr uint32_t PLANTS_SIDE = 64;
+/* Toroidal column cache side (power of two): tied to `MORK_MAX_SLOTS` so every horizontal view
+   distance (plus kept ring and plant pad) that content validation accepts fits without capping.
+   Core enforces `columns_lighting(horizontal_m + ring) = (2*(ceil(h/8) + 2) + 1)^2 <= MORK_MAX_SLOTS`,
+   so `PLANTS_SIDE^2 >= MORK_MAX_SLOTS` guarantees `reach <= PLANTS_SIDE/2 - 1` for every valid content. */
+constexpr uint32_t PLANTS_SIDE = 256;
 constexpr uint32_t PLANTS_SLOTS = PLANTS_SIDE * PLANTS_SIDE;
+static_assert((PLANTS_SIDE & (PLANTS_SIDE - 1u)) == 0u, "plant cache side must be a power of two");
+static_assert((uint64_t)PLANTS_SIDE * (uint64_t)PLANTS_SIDE >= (uint64_t)MORK_MAX_SLOTS,
+              "plant column cache must cover every horizontal view column allowed by MORK_MAX_SLOTS");
 /* Maximum visible plant instances submitted in a single frame. */
 constexpr uint32_t PLANTS_MAX_INSTANCES = 16384;
 /* Hysteresis thresholds (metres) between full and far forms so walking across the boundary never flickers. */
