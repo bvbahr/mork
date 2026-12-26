@@ -598,8 +598,8 @@ impl Mesher {
         }
     }
 
-    /// Emits diagonal 1 m slope quads for every `level == 1` cell whose eight voxels form an exact
-    /// 1 m slope (`Cell::slant`).
+    /// Emits diagonal 1 m slope quads for every `level == 1` cell whose voxels lie on and
+    /// under a 1 m slope (`Cell::slant`).
     fn coarse_slants(&self, grid: Grid, out: &mut Vec<Quad>) {
         let around = grid.cells + 2;
         let step = [1, around * around, around].map(usize::cast_signed);
@@ -747,7 +747,7 @@ fn coarse_cover(cell: Cell, face: usize, outside: bool, own_block: MorkBlockId) 
     }
 }
 
-/// A cell of a coarse mesh: a cube of voxels drawn as one block, or at `level == 1` an exact 1 m slope.
+/// A cell of a coarse mesh: a cube of voxels drawn as one block, or at `level == 1` a 1 m slope.
 #[derive(Clone, Copy)]
 struct Cell {
     /// The block the cell is drawn as: its topmost opaque one, which is what is seen of far ground
@@ -760,15 +760,17 @@ struct Cell {
     full: bool,
     /// The brightest light among the voxels of the cell that light passes.
     light: u8,
-    /// When `level == 1` and the cell's voxels form an exact 1 m slope, its facing.
+    /// When `level == 1` and the cell's voxels lie on and under a 1 m slope, its facing.
     slant: Option<Facing>,
 }
 
 impl Cell {
     /// Checks whether a `level == 1` cell (2×2×2, or a 1×2×2 / 2×2×1 chunk-border slice along a
-    /// slope's ridge axis) forms an exact 1 m slope: for every ridge slice, lower-back is an opaque
-    /// cube, lower-front and upper-back are matching slants of the same facing and kind, and
-    /// upper-front is air.
+    /// slope's ridge axis) is drawn as a 1 m slope: all it holds lies on one 1 m slant or under it. In every
+    /// ridge slice upper-front is air, lower-front and upper-back are slants of one facing and kind or air,
+    /// lower-back is an opaque cube or air, and the cell has such a slant at all. So a roof one block thick stays a
+    /// slope afar, and so do its eaves and gable ends where they fill half a cell; a cube there would stand out over
+    /// the slope.
     fn detect_slope(volume: &LightVolume, [xs, ys, zs]: &[Range<usize>; 3]) -> Option<(Facing, MorkBlockId)> {
         if ys.len() != 2 {
             return None;
@@ -794,20 +796,18 @@ impl Cell {
                 let lf = at(y0, front);
                 let ub = at(y0 + 1, back);
                 let uf = at(y0 + 1, front);
-                let lb_cube = volume.opaque(lb) && volume.slant(lb).is_none();
-                let lf_slant = volume.slant(lf) == Some(facing);
-                let ub_slant = volume.slant(ub) == Some(facing);
-                let uf_air = volume.id(uf) == AIR;
-                if !(lb_cube && lf_slant && ub_slant && uf_air) {
+                let under = volume.id(lb) == AIR || volume.opaque(lb) && volume.slant(lb).is_none();
+                if !under || volume.id(uf) != AIR {
                     ok = false;
                     break;
                 }
-                let id = volume.id(lf);
-                if volume.id(ub) != id || slant_block.is_some_and(|prev| prev != id) {
-                    ok = false;
+                for on in [lf, ub].into_iter().filter(|&on| volume.id(on) != AIR) {
+                    let id = volume.id(on);
+                    ok &= volume.slant(on) == Some(facing) && *slant_block.get_or_insert(id) == id;
+                }
+                if !ok {
                     break;
                 }
-                slant_block = Some(id);
             }
             if ok && let Some(id) = slant_block {
                 return Some((facing, id));
@@ -2458,7 +2458,7 @@ mod tests {
     }
 
     #[test]
-    fn a_1m_cell_of_eight_blocks_that_are_a_slope_draws_that_slope_and_with_one_gone_does_not() {
+    fn a_1m_cell_draws_a_slope_when_all_it_holds_lies_on_or_under_one() {
         let (table, slants) = slant_table();
         let stone = test_block("stone");
         for (f, &slant_id) in slants.iter().enumerate() {
@@ -2491,8 +2491,8 @@ mod tests {
                 2,
                 "facing {f}: both 1 m cut sides are drawn"
             );
-            // Removing any one of the six non-air blocks (or filling either air voxel) drops the
-            // cell out of slope detection.
+            // Any one of the six blocks may be gone, and all but one slant; a block in the open half, or no slant,
+            // makes a cube of it.
             for dy in 0..2 {
                 for dz in 0..2 {
                     for dx in 0..2 {
@@ -2500,11 +2500,15 @@ mod tests {
                         let altered = laid_with(&table, |at| {
                             if at == drop { if cell_block(at) == AIR { stone } else { AIR } } else { cell_block(at) }
                         });
-                        let altered_quads = meshed(&altered, 1);
-                        assert!(
-                            altered_quads.iter().all(|q| !q.is_slope()),
-                            "facing {f}: changing {drop:?} (front {front}) still drew a slope: {altered_quads:?}"
+                        let slopes = meshed(&altered, 1).iter().filter(|q| q.is_slope()).count();
+                        assert_eq!(
+                            slopes,
+                            usize::from(cell_block(drop) != AIR),
+                            "facing {f}: changing {drop:?} (front {front})"
                         );
+                        let only = laid_with(&table, |at| if at == drop { cell_block(at) } else { AIR });
+                        let slopes = meshed(&only, 1).iter().filter(|q| q.is_slope()).count();
+                        assert_eq!(slopes, usize::from(cell_block(drop) == slant_id), "facing {f}: {drop:?} alone");
                     }
                 }
             }

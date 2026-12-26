@@ -307,9 +307,9 @@ mod tests {
                 far.0 * 2 - far.1,
                 far.2,
             );
-            near.2
+            [near.2, far.2]
         });
-        assert_eq!(steps[0], 0, "the roof of today is of whole blocks");
-        assert!(steps[1..].iter().all(|slopes| *slopes > 0), "and slanted from then on");
+        assert_eq!(steps[0], [0, 0], "the roof of today is of whole blocks");
+        assert!(steps[1..].iter().flatten().all(|slopes| *slopes > 0), "and slanted from then on, near and afar");
     }
 }
