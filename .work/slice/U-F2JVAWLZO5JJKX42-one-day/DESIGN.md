@@ -57,8 +57,9 @@ Name, look, health, `numbers`, the why and the errand come with the slices that 
 player and no tick. Of the ways it asks one thing: which is the next piece ahead that can't be entered.
 
 **At `from_ms`,** as the ways may have changed since the last call, whoever is held and isn't kept from the next piece
-any more goes on. So does one who has no next piece, because content made the way shorter since the save. They arrive at
-once. Whoever goes goes on in any case, as only entering a piece can be barred.
+any more goes on. So does one who is in the last piece already, as content may have changed the way since the save. They
+walk what is left of it, and arrive at once if nothing is. Whoever goes goes on in any case, as only entering a piece
+can be barred.
 
 **Then one event after the other,** each at its own millisecond, until `to_ms`:
 
@@ -338,7 +339,7 @@ players' steps. Its rule that no slot is given out while a hold waits needn't co
 | A day step on the millisecond of an arrival, in the middle of a way, while held, after giving up, for the same spot and for another, and at midnight; at each of them the piece ahead, behind and where they are closed and opened, and a ledge before and behind them, the first and the last piece of a way among them | an event missing, twice or in another order; a place that jumps; somebody in a piece that couldn't be entered; a time held that begins anew though they neither moved nor gave up |
 | A way's last millisecond, with paces and factors that don't divide | an arrival one millisecond off the formula |
 | A cut in the middle of a trip, saved and read, against the run that wasn't cut; the same with the cut after missed periods in which somebody arrives, gives up and takes up a step | any difference at the same moment of game time |
-| The same with a faster pace, a shorter way and other hours in the content, for one who goes, one held and one who has given up, the way now ending before where they were | an event before the start, or one that never comes; somebody held who gives up at the spot they were bound for |
+| The same with a faster pace, a shorter way and other hours in the content, for one who goes, one held and one who has given up, the way now ending before where they were, and a little beyond it | an event before the start, or one that never comes; an arrival before the rest is walked; somebody held who gives up at the spot they were bound for |
 
 *In the sim's `Arena`,* on a laid course: a room with a doorway, a corner and a stair of one step:
 
