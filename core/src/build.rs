@@ -585,28 +585,24 @@ pub fn plan_faceted<'a>(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn plan_break_faceted(
+/// Expands a dig of `at` on faceted ground into up to [`MAX_EDIT_VOXELS`] atomic clears: `at` in
+/// slot 0, its solid owner when `at` is an unmarked natural sliver, and every owned unmarked
+/// neighbour sliver of the dug voxel.
+///
+/// Both player digs ([`plan_faceted`]) and mob bashing call this so both apply one dig rule.
+/// `voxel` returns `None` for voxels whose chunk is not held. Returns `Err(Denied::NotHeld)`
+/// whenever `at`, its owner, or any in-world neighbour needed to resolve sliver ownership is not
+/// held, refusing the entire dig.
+pub fn expand_dig_faceted(
     at: VoxelPos,
-    at_solid: bool,
-    at_sliver: bool,
     table: &MorkBlockTable,
     ground: &impl facets::Ground,
-    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
-    cast: impl FnOnce() -> Cast,
-    unless_too_far: &impl Fn(Denied) -> Denied,
+    voxel: impl Fn(VoxelPos) -> Option<Voxel>,
 ) -> Result<EditPlan, Denied> {
-    if !at_solid && !at_sliver {
-        return Err(Denied::Empty);
-    }
-    match cast() {
-        Cast::Unheld(_) => return Err(unless_too_far(Denied::NotHeld)),
-        Cast::Hit(hit) if hit.voxel == at => {}
-        Cast::Miss | Cast::Hit(_) => return Err(unless_too_far(Denied::Unseen)),
-    }
+    let at_sliver = unmarked_sliver(at, table, ground, &voxel).ok_or(Denied::NotHeld)?;
     let dug = if at_sliver {
         match ground::sliver_owner(ground, at) {
-            SliverOwner::Owned(owner) => match solid_faceted(owner, table, ground, voxel) {
+            SliverOwner::Owned(owner) => match solid_faceted(owner, table, ground, &voxel) {
                 Some(true) => owner,
                 Some(false) => at,
                 None => return Err(Denied::NotHeld),
@@ -632,7 +628,7 @@ fn plan_break_faceted(
             if !n.chunk().in_world() {
                 continue;
             }
-            let Some(is_sliver) = unmarked_sliver(n, table, ground, voxel) else {
+            let Some(is_sliver) = unmarked_sliver(n, table, ground, &voxel) else {
                 return Err(Denied::NotHeld);
             };
             if is_sliver {
@@ -647,6 +643,28 @@ fn plan_break_faceted(
         }
     }
     Ok(plan)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn plan_break_faceted(
+    at: VoxelPos,
+    at_solid: bool,
+    at_sliver: bool,
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+    cast: impl FnOnce() -> Cast,
+    unless_too_far: &impl Fn(Denied) -> Denied,
+) -> Result<EditPlan, Denied> {
+    if !at_solid && !at_sliver {
+        return Err(Denied::Empty);
+    }
+    match cast() {
+        Cast::Unheld(_) => return Err(unless_too_far(Denied::NotHeld)),
+        Cast::Hit(hit) if hit.voxel == at => {}
+        Cast::Miss | Cast::Hit(_) => return Err(unless_too_far(Denied::Unseen)),
+    }
+    expand_dig_faceted(at, table, ground, voxel)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1201,6 +1219,15 @@ mod tests {
                 std::iter::once((&h, &actor)),
             );
             assert_eq!(err, Err(Denied::NotHeld));
+            assert_eq!(expand_dig_faceted(sliver, &tbl, &missing, |p| missing.voxel(p)), Err(Denied::NotHeld));
+
+            // Missing an in-world neighbour chunk of a filled owner refuses `expand_dig_faceted`.
+            let mut missing_above = TestGround::new(&tbl);
+            missing_above.add_chunk(c_bot, stone(), depth);
+            assert_eq!(
+                expand_dig_faceted(owner, &tbl, &missing_above, |p| missing_above.voxel(p)),
+                Err(Denied::NotHeld)
+            );
         }
 
         #[test]

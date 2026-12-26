@@ -877,6 +877,16 @@ impl Residency {
         let held = pos.in_world().then(|| self.index.get(pos)).flatten()?;
         Some(&self.grounds[held as usize])
     }
+
+    /// Replaces a resident chunk's sampled blocks and [`ChunkGround`] for synthetic faceted tests.
+    #[cfg(test)]
+    pub(crate) fn replace_test_chunk(&mut self, pos: ChunkPos, blocks: Box<Blocks>, ground: ChunkGround) {
+        assert!(self.faceted, "replace_test_chunk requires faceted residency");
+        let at = self.index.get(pos).expect("test chunk must be resident") as usize;
+        self.places[at].blocks = blocks;
+        self.grounds[at] = ground;
+        self.revision += 1;
+    }
 }
 
 #[cfg(test)]

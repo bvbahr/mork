@@ -9,14 +9,23 @@
 
 use mork_core::actors::position::MorkPosition;
 use mork_core::content::MorkHabitus;
+use mork_core::movement::facets::{self, Aabb, Axis, BodyBox, Face, METRE, VOXEL};
 use mork_core::movement::{
     ActorState, FULL_INPUT, MoveInput, SKIN, Solids, heading_sin_cos, overlaps_solid, wish_direction,
 };
-use mork_core::world::coords::VOXEL_METRES;
+use mork_core::world::ChunkPos;
+use mork_core::world::coords::{EDGE, VOXEL_METRES};
 
 use crate::mobs::Across;
 
 use super::{Bound, Spacing, quantised};
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+const CHUNK_VOXELS: i32 = EDGE as i32;
+/// Squared tangent of `Limit::walk()` (50 degrees) in 65536ths.
+const WALK_SQ_TANGENT: i64 = 93_080;
+/// Tangent of `Limit::walk()` in 65536ths, rounded down.
+const WALK_TANGENT: i64 = (93_080_u64 << 16).isqrt().cast_signed();
 
 /// What a step presses into its wall, in parts of `FULL_INPUT`: more than rounding a wish to whole parts of a facing
 /// takes from any direction, so that no facing sends the walker off the wall.
@@ -74,10 +83,172 @@ impl DoorStep {
     }
 }
 
-fn blocked_ahead(habitus: &MorkHabitus, state: &ActorState, axis: usize, by_m: f32, solids: &impl Solids) -> bool {
-    let mut by = [0.0; 3];
-    by[axis] = by_m;
-    state.position.moved(by).is_some_and(|there| overlaps_solid(habitus, &there, solids))
+/// Ground queries used by [`to_a_door`] and [`to_a_door_faceted`]; all door-selection and memory
+/// rules stay shared.
+trait DoorProbe {
+    fn blocked_ahead(&mut self, habitus: &MorkHabitus, state: &ActorState, axis: usize, by_m: f32) -> bool;
+    fn column_free(&mut self, habitus: &MorkHabitus, state: &ActorState, span: &Span, layer: i32, column: i32) -> bool;
+}
+
+struct VoxelDoorProbe<'a, S>(&'a S);
+
+impl<S: Solids> DoorProbe for VoxelDoorProbe<'_, S> {
+    fn blocked_ahead(&mut self, habitus: &MorkHabitus, state: &ActorState, axis: usize, by_m: f32) -> bool {
+        let mut by = [0.0; 3];
+        by[axis] = by_m;
+        state.position.moved(by).is_some_and(|there| overlaps_solid(habitus, &there, self.0))
+    }
+
+    fn column_free(
+        &mut self,
+        _habitus: &MorkHabitus,
+        _state: &ActorState,
+        span: &Span,
+        layer: i32,
+        column: i32,
+    ) -> bool {
+        span.rows.clone().all(|up| {
+            let mut voxel = [0, span.here[1] + up, 0];
+            (voxel[span.axis], voxel[span.along]) =
+                (span.here[span.axis].wrapping_add(layer), span.here[span.along].wrapping_add(column));
+            !self.0.solid(voxel)
+        })
+    }
+}
+
+struct FacetDoorProbe<'a, G> {
+    cells: &'a mut facets::Cells,
+    ground: &'a G,
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+fn feet_of(position: &MorkPosition) -> [i32; 3] {
+    position.offset.map(|metres| (metres * METRE as f32).round() as i32)
+}
+
+fn limit_holds([x, y, z]: [i32; 3]) -> bool {
+    let sq = |c: i32| i64::from(c) * i64::from(c);
+    y < 0 && (sq(x) + sq(z)) << 16 <= WALK_SQ_TANGENT * sq(y)
+}
+
+#[allow(clippy::cast_possible_truncation)]
+fn slope_rise(dist: i32) -> i32 {
+    ((i64::from(dist.abs()) * WALK_TANGENT) >> 16) as i32 + 2
+}
+
+impl<G: facets::Ground> DoorProbe for FacetDoorProbe<'_, G> {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    fn blocked_ahead(&mut self, habitus: &MorkHabitus, state: &ActorState, axis: usize, by_m: f32) -> bool {
+        let sign = if by_m >= 0.0 { 1 } else { -1 };
+        let by = ((by_m.abs() * METRE as f32).round() as i32).max(1) * sign;
+        let origin = state.position.chunk;
+        let body = BodyBox::new(habitus.radius, habitus.height).at(feet_of(&state.position));
+        let lift = slope_rise(by);
+        let mut bounds = body;
+        if by > 0 {
+            bounds.high[axis] += by;
+        } else {
+            bounds.low[axis] += by;
+        }
+        bounds.low[1] -= VOXEL / 4;
+        bounds.high[1] += lift + VOXEL / 4;
+        if self.cells.gather(self.ground, ChunkPos::new(origin[0], origin[1], origin[2]), &bounds).is_err()
+            || self.cells.overlaps(&body)
+        {
+            return true;
+        }
+        let axis_enum = if axis == 0 { Axis::X } else { Axis::Z };
+        let hit = self.cells.sweep(&body, axis_enum, by);
+        if hit.moved == by {
+            return false;
+        }
+        let Some(Face::Facet(grows)) = hit.met else {
+            return true;
+        };
+        if !limit_holds(grows) {
+            return true;
+        }
+        // Climb a walkable natural slope over the short `touch` distance.
+        let cur = body.moved(axis_enum, hit.moved);
+        let rem = by - hit.moved;
+        let need = slope_rise(rem);
+        let up = self.cells.sweep(&cur, Axis::Y, need);
+        if up.moved < need {
+            return true;
+        }
+        let lifted = cur.moved(Axis::Y, need);
+        let along = self.cells.sweep(&lifted, axis_enum, rem);
+        if along.moved != rem {
+            return true;
+        }
+        let moved_box = lifted.moved(axis_enum, rem);
+        let down = self.cells.sweep(&moved_box, Axis::Y, -(need + 2));
+        let rose = moved_box.low[1] + down.moved - cur.low[1];
+        let bears = down.met.is_none_or(|face| match face {
+            Face::Cube(_) | Face::Cut | Face::Unread => true,
+            Face::Facet(g) => limit_holds(g),
+        });
+        !(rose <= need && bears)
+    }
+
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    fn column_free(&mut self, habitus: &MorkHabitus, state: &ActorState, span: &Span, layer: i32, column: i32) -> bool {
+        let origin = state.position.chunk;
+        let feet = feet_of(&state.position);
+        let body = BodyBox::new(habitus.radius, habitus.height);
+        let tall = body.height;
+        let mut world = [span.here[0], 0, span.here[2]];
+        world[span.axis] = span.here[span.axis].wrapping_add(layer);
+        world[span.along] = span.here[span.along].wrapping_add(column);
+        let vx = world[0].wrapping_sub(origin[0].wrapping_mul(CHUNK_VOXELS));
+        let vz = world[2].wrapping_sub(origin[2].wrapping_mul(CHUNK_VOXELS));
+        let (low_x, high_x) = (vx * VOXEL, (vx + 1) * VOXEL);
+        let (low_z, high_z) = (vz * VOXEL, (vz + 1) * VOXEL);
+
+        let dx = i64::from((low_x + VOXEL / 2 - feet[0]).abs()) + i64::from(VOXEL / 2);
+        let dz = i64::from((low_z + VOXEL / 2 - feet[2]).abs()) + i64::from(VOXEL / 2);
+        let dist = i32::try_from((dx * dx + dz * dz).isqrt()).unwrap_or(i32::MAX);
+        let max_rise = slope_rise(dist).min(3 * VOXEL);
+        let max_drop = max_rise;
+        let feet_y = feet[1];
+
+        let bounds = Aabb {
+            low: [low_x, feet_y - max_drop - VOXEL / 4, low_z],
+            high: [high_x, feet_y + max_rise + tall + VOXEL / 4, high_z],
+        };
+        if self.cells.gather(self.ground, ChunkPos::new(origin[0], origin[1], origin[2]), &bounds).is_err() {
+            return false;
+        }
+        let col_at = |y: i32| Aabb { low: [low_x, y, low_z], high: [high_x, y + tall, high_z] };
+        if !self.cells.overlaps(&col_at(feet_y)) {
+            return true;
+        }
+
+        let step_cap = ((habitus.step_height * METRE as f32).round() as i32).min(VOXEL - 1);
+        let slab_at = |y: i32| Aabb { low: [low_x, y, low_z], high: [high_x, y + 1, high_z] };
+        let try_from = |cells: &facets::Cells, probe_y: i32, allow_above_feet: bool| -> bool {
+            let slab = slab_at(probe_y);
+            if cells.overlaps(&slab) {
+                return false;
+            }
+            let drop = (probe_y - (feet_y - max_drop)).max(1);
+            let down = cells.sweep(&slab, Axis::Y, -drop);
+            let Some(face) = down.met else {
+                return false;
+            };
+            let floor_y = probe_y + down.moved;
+            let walkable = match face {
+                Face::Facet(grows) => limit_holds(grows) && (allow_above_feet || floor_y <= feet_y),
+                Face::Cube(_) | Face::Cut => floor_y <= feet_y + if allow_above_feet { step_cap } else { 0 },
+                Face::Unread => false,
+            };
+            walkable && !cells.overlaps(&col_at(floor_y))
+        };
+
+        // Try descending from the uphill walkable envelope first, then from feet level (for a
+        // downhill doorway under a lintel whose bottom sits below `feet_y + max_rise`).
+        try_from(self.cells, feet_y + max_rise, true) || try_from(self.cells, feet_y, false)
+    }
 }
 
 /// The bound move of the walker in `state` at a door, facing as `wish` has it, updating `memory`. `Bound::lane` holds
@@ -90,15 +261,41 @@ fn blocked_ahead(habitus: &MorkHabitus, state: &ActorState, axis: usize, by_m: f
 /// 6 openings, and 360 for the ways to them. A hunter that holds on reads at most 120: 30 for the opening and 90 for
 /// the way along the wall (three layers by six columns by five rows), dropping before any read once past reach by a
 /// voxel or behind the pre-wall layer.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
 pub(crate) fn to_a_door(
+    habitus: &MorkHabitus,
+    spacing: &Spacing,
+    dt: f32,
+    state: &ActorState,
+    wish_goal: (MoveInput, &MorkPosition),
+    memory: &mut DoorStep,
+    solids: &impl Solids,
+) -> Option<Bound> {
+    to_a_door_with(habitus, spacing, dt, state, wish_goal, memory, &mut VoxelDoorProbe(solids))
+}
+
+/// Faceted-ground counterpart of [`to_a_door`]: keeps every door-choice and memory rule identical
+/// while probing walls and doorway columns against `facets`'s `(Cells, Ground)`.
+pub(crate) fn to_a_door_faceted<G: facets::Ground>(
+    habitus: &MorkHabitus,
+    spacing: &Spacing,
+    dt: f32,
+    state: &ActorState,
+    wish_goal: (MoveInput, &MorkPosition),
+    memory: &mut DoorStep,
+    (cells, ground): (&mut facets::Cells, &G),
+) -> Option<Bound> {
+    to_a_door_with(habitus, spacing, dt, state, wish_goal, memory, &mut FacetDoorProbe { cells, ground })
+}
+
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+fn to_a_door_with(
     habitus: &MorkHabitus,
     spacing: &Spacing,
     dt: f32,
     state: &ActorState,
     (wish, goal_pos): (MoveInput, &MorkPosition),
     memory: &mut DoorStep,
-    solids: &impl Solids,
+    probe: &mut impl DoorProbe,
 ) -> Option<Bound> {
     let goal_across = Across::of(goal_pos);
     let again = spacing.door_again_m;
@@ -114,7 +311,7 @@ pub(crate) fn to_a_door(
     let goal = [gx, gz];
     let touch = 2.0 * SKIN + PRESS / f32::from(FULL_INPUT) * habitus.walk_speed * dt;
     if let Some(mut held) = memory.held.take() {
-        let out = continue_step(habitus, (touch, spacing.door_reach_m), state, (wish, wish_dir), goal, held, solids)?;
+        let out = continue_step(habitus, (touch, spacing.door_reach_m), state, (wish, wish_dir), goal, held, probe)?;
         held.ticks_left -= 1;
         memory.held = Some(held);
         return Some(out);
@@ -123,12 +320,14 @@ pub(crate) fn to_a_door(
     let (mut near_side, mut refused) = (false, false);
     let mut nearest: Option<(Span, WallDoor, [i32; 3], f32)> = None;
     for (axis, toward) in [(0, wish_dir[0]), (2, wish_dir[1])] {
-        if toward == 0.0 || !blocked_ahead(habitus, state, axis, touch.copysign(toward), solids) {
+        if toward == 0.0 || !probe.blocked_ahead(habitus, state, axis, touch.copysign(toward)) {
             continue;
         }
         let step = if toward > 0.0 { 1 } else { -1 };
         let span = Span::of(habitus, state, axis, step);
-        let Some((rel_wall, rel_from, width, off)) = span.opening(spacing.door_reach_m, solids) else { continue };
+        let Some((rel_wall, rel_from, width, off)) = span.opening(habitus, state, spacing.door_reach_m, probe) else {
+            continue;
+        };
         if (goal[axis / 2] - span.face_metres(rel_wall)) * toward <= 0.0 {
             near_side = true;
             continue;
@@ -166,7 +365,7 @@ fn continue_step(
     (wish, wish_dir): (MoveInput, [f32; 2]),
     goal: [f32; 2],
     held: Held,
-    solids: &impl Solids,
+    probe: &mut impl DoorProbe,
 ) -> Option<Bound> {
     if held.ticks_left == 0 {
         return None;
@@ -192,11 +391,11 @@ fn continue_step(
         return None;
     }
 
-    let ok = span.opening_open(rel_wall, rel_from, width, solids)
+    let ok = span.opening_open(habitus, state, rel_wall, rel_from, width, probe)
         && if span.inside_wall(rel_wall) || span.aligned(rel_from, width) {
-            !blocked_ahead(habitus, state, span.axis, touch * step_f, solids)
+            !probe.blocked_ahead(habitus, state, span.axis, touch * step_f)
         } else {
-            span.way_free(rel_wall, rel_from..rel_from + width, solids)
+            span.way_free(habitus, state, rel_wall, rel_from..rel_from + width, probe)
         };
     ok.then(|| span.step_move([rel_wall, rel_from, width], wish, wish_dir))
 }
@@ -304,36 +503,61 @@ impl Span {
         (within - self.radius).floor() as i32..(within + self.radius).ceil() as i32
     }
 
-    fn free(&self, layer: i32, column: i32, solids: &impl Solids) -> bool {
-        self.rows.clone().all(|up| {
-            let mut voxel = [0, self.here[1] + up, 0];
-            (voxel[self.axis], voxel[self.along]) =
-                (self.here[self.axis].wrapping_add(layer), self.here[self.along].wrapping_add(column));
-            !solids.solid(voxel)
-        })
+    fn free(
+        &self,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        layer: i32,
+        column: i32,
+        probe: &mut impl DoorProbe,
+    ) -> bool {
+        probe.column_free(habitus, state, self, layer, column)
     }
 
-    fn opening_open(&self, face: i32, from: i32, width: i32, solids: &impl Solids) -> bool {
-        !self.free(face, from - 1, solids)
-            && !self.free(face, from + width, solids)
-            && (0..self.fits)
-                .all(|deeper| (from..from + width).all(|column| self.free(face + self.step * deeper, column, solids)))
+    fn opening_open(
+        &self,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        face: i32,
+        from: i32,
+        width: i32,
+        probe: &mut impl DoorProbe,
+    ) -> bool {
+        !self.free(habitus, state, face, from - 1, probe)
+            && !self.free(habitus, state, face, from + width, probe)
+            && (0..self.fits).all(|deeper| {
+                (from..from + width).all(|column| self.free(habitus, state, face + self.step * deeper, column, probe))
+            })
     }
 
-    fn way_free(&self, face: i32, opening: std::ops::Range<i32>, solids: &impl Solids) -> bool {
+    fn way_free(
+        &self,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        face: i32,
+        opening: std::ops::Range<i32>,
+        probe: &mut impl DoorProbe,
+    ) -> bool {
         let body = self.columns(self.within_along);
         self.columns(self.within_axis).filter(|&layer| (face - layer) * self.step > 0).all(|layer| {
-            (body.start.min(opening.start)..body.end.max(opening.end)).all(|column| self.free(layer, column, solids))
+            (body.start.min(opening.start)..body.end.max(opening.end))
+                .all(|column| self.free(habitus, state, layer, column, probe))
         })
     }
 
     /// Nearest opening within `reach_m` along `along` in the wall ahead across `axis` as `(layer, from, width, off_m)`.
-    fn opening(&self, reach_m: f32, solids: &impl Solids) -> Option<(i32, i32, i32, f32)> {
+    fn opening(
+        &self,
+        habitus: &MorkHabitus,
+        state: &ActorState,
+        reach_m: f32,
+        probe: &mut impl DoorProbe,
+    ) -> Option<(i32, i32, i32, f32)> {
         let reach = (reach_m / VOXEL_METRES).ceil() as i32;
         let lead = self.lead();
-        let face = [lead, lead + self.step]
-            .into_iter()
-            .find(|&layer| !self.columns(self.within_along).all(|column| self.free(layer, column, solids)))?;
+        let face = [lead, lead + self.step].into_iter().find(|&layer| {
+            !self.columns(self.within_along).all(|column| self.free(habitus, state, layer, column, probe))
+        })?;
         let mut nearest: Option<(i32, i32, i32, f32)> = None;
         // By place and then by width, so that of two as near the lower is the one found first.
         for from in -reach - self.two_abreast..=reach + 1 {
@@ -341,8 +565,8 @@ impl Span {
                 let off = self.off_metres(from, width);
                 if off <= reach_m
                     && nearest.is_none_or(|(_, _, _, least)| off < least)
-                    && self.opening_open(face, from, width, solids)
-                    && self.way_free(face, from..from + width, solids)
+                    && self.opening_open(habitus, state, face, from, width, probe)
+                    && self.way_free(habitus, state, face, from..from + width, probe)
                 {
                     nearest = Some((face, from, width, off));
                 }
