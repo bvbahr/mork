@@ -217,6 +217,8 @@ pub trait Terrain: Solids + Ladders {
         true
     }
     /// Whether predicted builds spanning all distinct chunks in `chunks` can be drawn at once.
+    /// Implementors with a finite shown-slot pool must override this to count distinct chunks
+    /// together against available slots and states (`Replica::can_show_chunks`).
     fn has_shown_slots(&self, chunks: &[ChunkPos]) -> bool {
         chunks.iter().all(|&chunk| self.has_shown_slot(chunk))
     }
@@ -224,6 +226,10 @@ pub trait Terrain: Solids + Ladders {
     fn chunk_ground(&self, _chunk: ChunkPos) -> Option<&ChunkGround> {
         None
     }
+    /// Visits every voxel in a resident chunk that has an authoritative edit queued ahead of its
+    /// resident [`ChunkGround`] marks (`Replica::for_each_queued_edit`). `include_loose` is `true`
+    /// for aiming and `false` for replay and judging.
+    fn for_each_queued_edit(&self, _include_loose: bool, _visit: &mut dyn FnMut(VoxelPos)) {}
 }
 
 /// One of the actors the player builds among, as the server last told of it.
@@ -328,8 +334,16 @@ impl<C: Crowd> Terrain for ReplicaTerrain<'_, C> {
         self.replica.can_show_chunk(chunk)
     }
 
+    fn has_shown_slots(&self, chunks: &[ChunkPos]) -> bool {
+        self.replica.can_show_chunks(chunks)
+    }
+
     fn chunk_ground(&self, chunk: ChunkPos) -> Option<&ChunkGround> {
         self.replica.chunk_ground(chunk)
+    }
+
+    fn for_each_queued_edit(&self, include_loose: bool, visit: &mut dyn FnMut(VoxelPos)) {
+        self.replica.for_each_queued_edit(include_loose, visit);
     }
 }
 
@@ -1395,17 +1409,15 @@ impl Predictor {
                 verdict.result.as_ref().map_or_else(|&reason| Judgement::Denied(reason), |_| Judgement::Landed)
             }
         };
-        self.builds.judge(seq, judged);
+        let plan = if judged == Judgement::Landed { verdict.result.ok() } else { None };
+        self.builds.judge_plan(seq, judged, plan);
         if judged == Judgement::Landed {
             let mut patched = self.patched.borrow_mut();
-            if let Ok(plan) = verdict.result {
-                for edit in plan.iter() {
-                    if !view::patch_edit(terrain, &mut patched, edit.at, edit.voxel) {
-                        return false;
-                    }
+            let active_plan = plan.unwrap_or_else(|| entry.plan());
+            for edit in active_plan.iter() {
+                if !view::patch_edit(terrain, &mut patched, edit.at, edit.voxel) {
+                    return false;
                 }
-            } else if !view::patch_edit(terrain, &mut patched, entry.build.at(), entry.voxel()) {
-                return false;
             }
         }
         true

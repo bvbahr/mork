@@ -10,17 +10,19 @@
 
 use std::fmt;
 
-use crate::build::{Build, BuildKind, Denied};
+use crate::build::{Build, BuildKind, Denied, EditPlan, MAX_EDIT_CHUNKS, MAX_EDIT_VOXELS, VoxelEdit};
 use crate::content::MAX_PREDICTED_BUILDS;
 use crate::protocol::BUILD_OUTCOME_REPEATS;
 use crate::replica::ChunkHeld;
-use crate::session::OverlayVoxel;
+use crate::session::{MAX_OVERLAY_VOXELS, OverlayVoxel};
 use crate::world::block::AIR;
 use crate::world::voxel::{PLAYER_WORK, Voxel};
 use crate::world::{ChunkPos, VoxelPos};
 
 /// The table's room in entries.
 const TABLE: usize = MAX_PREDICTED_BUILDS as usize;
+/// Most distinct chunks active predicted builds may touch at once across the table.
+const MAX_TOUCHED_CHUNKS: usize = TABLE * MAX_EDIT_CHUNKS;
 
 /// How many `Denied` reasons there are, for the per-reason tables in `MorkBuildCounts`.
 pub const DENIED_REASONS: usize = 8;
@@ -313,6 +315,67 @@ pub enum State {
     Stalled,
 }
 
+/// The default primary voxel written by `build` (`AIR` for break, `block` for place).
+fn default_voxel(build: Build) -> Voxel {
+    let block = match build {
+        Build::Break { .. } => AIR,
+        Build::Place { block, .. } => block,
+    };
+    // An entry writes only for a build the judge or the server allowed.
+    Voxel::new(block, PLAYER_WORK).expect("an allowed block has a word")
+}
+
+/// Secondary edits beyond `plan[0]` (which is always `(build.at(), default_voxel(build))`),
+/// stored as compact `[-2..=2]` offsets from `build.at()` so `Builds` stays within its
+/// cache-locality budget (`<= 64 * 96` bytes) while retaining the complete faceted `EditPlan`.
+const MAX_SECONDARY: usize = MAX_EDIT_VOXELS - 1;
+const DELTA_SPAN: i32 = 5;
+const DELTA_RADIUS: i32 = 2;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SecondaryPlan {
+    voxels: [Voxel; MAX_SECONDARY],
+    deltas: [u8; MAX_SECONDARY],
+    len: u8,
+}
+
+impl SecondaryPlan {
+    fn from_plan(primary: VoxelPos, plan: &EditPlan) -> Self {
+        let mut out = Self::default();
+        for edit in plan.iter().skip(1) {
+            let dx = edit.at.x.wrapping_sub(primary.x) + DELTA_RADIUS;
+            let dy = edit.at.y.wrapping_sub(primary.y) + DELTA_RADIUS;
+            let dz = edit.at.z.wrapping_sub(primary.z) + DELTA_RADIUS;
+            debug_assert!(
+                (0..DELTA_SPAN).contains(&dx) && (0..DELTA_SPAN).contains(&dy) && (0..DELTA_SPAN).contains(&dz),
+                "secondary edit {:?} outside [-2..=2] of primary {:?}",
+                edit.at,
+                primary
+            );
+            let idx = usize::from(out.len);
+            if idx < MAX_SECONDARY {
+                out.voxels[idx] = edit.voxel;
+                #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+                let code = ((dx * DELTA_SPAN + dy) * DELTA_SPAN + dz) as u8;
+                out.deltas[idx] = code;
+                out.len += 1;
+            }
+        }
+        out
+    }
+
+    fn edit_at(&self, primary: VoxelPos, idx: usize) -> VoxelEdit {
+        let code = i32::from(self.deltas[idx]);
+        let dz = (code % DELTA_SPAN) - DELTA_RADIUS;
+        let dy = ((code / DELTA_SPAN) % DELTA_SPAN) - DELTA_RADIUS;
+        let dx = (code / (DELTA_SPAN * DELTA_SPAN)) - DELTA_RADIUS;
+        VoxelEdit {
+            at: VoxelPos::new(primary.x.wrapping_add(dx), primary.y.wrapping_add(dy), primary.z.wrapping_add(dz)),
+            voxel: self.voxels[idx],
+        }
+    }
+}
+
 /// A build sent and not yet settled.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
@@ -325,40 +388,55 @@ pub struct Entry {
     pub cover_tick: Option<u64>,
     /// Whether this build's stamp followed the previous input's stamp by more than one tick.
     pub after_stamp_gap: bool,
-    /// The newest version at which an edit of the entry's voxel has been heard while it is kept
-    /// (`Builds::hear`), if any has.
-    edited: Option<u32>,
-    /// Whether a newer build at the entry's voxel has landed: the server takes builds in the order they
-    /// were sent, so this one's block is no longer the voxel's, whether or not the newer is still kept.
-    passed: bool,
+    /// Secondary voxel edits beyond `build.at()` (`plan[1..]`) for faceted builds.
+    extra: SecondaryPlan,
+    /// The newest version at which an edit of a primary-chunk voxel in `plan` has been heard
+    /// (`Builds::hear`), valid for each edit index whose bit is set in `edited_mask`.
+    edited_version: u32,
+    edited_mask: u8,
+    /// Bit `i` is set when a newer build landed an edit at `plan[i]`: the server takes builds in
+    /// the order they were sent, so this entry no longer writes that voxel.
+    passed_mask: u8,
     writes: bool,
 }
 
 impl Entry {
-    /// Whether the entry's block is laid over the replica now.
-    pub const fn writes(&self) -> bool {
-        self.writes && !self.passed
+    /// Whether any edit of the entry is laid over the replica now.
+    pub fn writes(&self) -> bool {
+        let all_bits = (1u8 << (1 + usize::from(self.extra.len))) - 1;
+        self.writes && (self.passed_mask & all_bits) != all_bits
     }
 
-    /// The voxel a build that landed leaves where it was aimed.
-    pub(super) fn voxel(&self) -> Voxel {
-        let block = match self.build {
-            Build::Break { .. } => AIR,
-            Build::Place { block, .. } => block,
-        };
-        // An entry writes only for a build the judge or the server allowed.
-        Voxel::new(block, PLAYER_WORK).expect("an allowed block has a word")
+    /// Whether the `index`th edit of `plan` is actively laid over the replica now.
+    pub(super) fn edit_writes(&self, index: usize) -> bool {
+        self.writes && index <= usize::from(self.extra.len) && (self.passed_mask & (1u8 << index)) == 0
     }
 
-    fn chunk(&self) -> ChunkPos {
+    /// The deterministic edits this entry applies when it writes.
+    pub fn plan(&self) -> EditPlan {
+        let primary = self.build.at();
+        let mut out = EditPlan::default();
+        out.edits[0] = Some(VoxelEdit { at: primary, voxel: default_voxel(self.build) });
+        let extra_len = usize::from(self.extra.len);
+        for i in 0..extra_len {
+            out.edits[1 + i] = Some(self.extra.edit_at(primary, i));
+        }
+        out.len = 1 + self.extra.len;
+        out
+    }
+
+    /// The primary chunk of the build (whose version `BuildOutcome::Landed` reports).
+    pub(super) fn chunk(&self) -> ChunkPos {
         self.build.at().chunk()
     }
 }
 
-/// Pending entries' last judgements, saved before a replay starts so an aborted replay (`Why::Missing`)
-/// can restore them and keep their blocks drawn while the walk falls back to the server's pose.
+/// Pending entries' last judgements and secondary edit plans, saved before a replay starts so an
+/// aborted replay (`Why::Missing`) can restore them and keep their blocks drawn while the walk
+/// falls back to the server's pose.
 pub(super) struct SavedPending {
     judgements: [Option<Judgement>; TABLE],
+    extras: [SecondaryPlan; TABLE],
 }
 
 /// The table of entries.
@@ -437,8 +515,10 @@ impl Builds {
             state: State::Pending,
             cover_tick: None,
             after_stamp_gap,
-            edited: None,
-            passed: false,
+            extra: SecondaryPlan::default(),
+            edited_version: 0,
+            edited_mask: 0,
+            passed_mask: 0,
             writes: false,
         };
         let key = (build.at().chunk(), seq);
@@ -457,111 +537,163 @@ impl Builds {
         self.position(seq).map(|at| *self.entry(at))
     }
 
-    /// An edit of the voxel `at`, making its chunk's version `version`, was heard. It is noted on every
-    /// entry of that voxel, whatever its state: an edit can be heard before the outcome that says at
-    /// which version the build landed, and the replica keeps the edit no longer than it needs it.
+    /// An edit of the voxel `at`, making its chunk's version `version`, was heard. It is noted on
+    /// every entry whose plan touches that voxel, whatever its state: an edit can be heard before
+    /// the outcome that says at which version the build landed, and the replica keeps the edit no
+    /// longer than it needs it.
     pub(super) fn hear(&mut self, at: VoxelPos, version: u32) {
+        let chunk = at.chunk();
         for index in 0..self.len {
             let entry = self.entry_mut(index);
-            if entry.build.at() == at {
-                entry.edited = entry.edited.max(Some(version));
+            if chunk != entry.chunk() {
+                continue;
+            }
+            for (i, edit) in entry.plan().iter().enumerate() {
+                if edit.at == at {
+                    if entry.edited_mask == 0 || version > entry.edited_version {
+                        entry.edited_version = version;
+                    }
+                    entry.edited_mask |= 1u8 << i;
+                }
             }
         }
     }
 
-    /// The voxel the newest entry that writes at `at` leaves there, if one does and the replica's word
-    /// has not passed it. A landed entry yields to either of two: an edit of its voxel heard at a
-    /// version newer than the one it landed at (`hear`), or the chunk's `heard_version` reaching that
-    /// one. The first speaks of this voxel alone, holds past a gap, and holds for as long as the entry
-    /// is kept; the second says the chunk read has the build and all before it, whether or not any edit
-    /// of this voxel is still on its way. An entry not landed has no version, and yields to neither.
-    /// An entry older than one that has landed at its voxel writes nothing more (`land_unresolved`).
+    /// The voxel the newest entry (highest `seq`) that writes at `at` leaves there, if one does
+    /// and the replica's word has not passed it. For edits in the entry's primary chunk, a landed
+    /// entry yields to either an edit of its voxel heard at a version newer than the one it landed
+    /// at (`hear`), or the chunk's `heard_version` reaching that version. Secondary edits in
+    /// neighbouring chunks (cross-border faceted builds) keep writing until the entry leaves with
+    /// its primary chunk or a newer build lands on that voxel (`land_unresolved`).
     pub fn written(&self, at: VoxelPos, heard_version: impl FnOnce() -> Option<u32>) -> Option<Voxel> {
         if self.len == 0 {
             return None;
         }
-        let chunk = at.chunk();
-        let chunk_of = |held: &Option<Entry>| held.as_ref().expect("an entry below the table's length").chunk();
-        let entries = &self.entries[..self.len];
-        let first = entries.partition_point(|held| chunk_of(held) < chunk);
-        if first == self.len || chunk_of(&entries[first]) != chunk {
-            return None;
+        let mut best: Option<(&Entry, usize, Voxel)> = None;
+        for entry in self.entries[..self.len].iter().flatten() {
+            if !entry.writes {
+                continue;
+            }
+            if best.is_some_and(|(cur, _, _)| entry.seq <= cur.seq) {
+                continue;
+            }
+            for (i, edit) in entry.plan().iter().enumerate() {
+                if edit.at == at && (entry.passed_mask & (1u8 << i)) == 0 {
+                    best = Some((entry, i, edit.voxel));
+                    break;
+                }
+            }
         }
-        let rest = &entries[first..];
-        let end = rest.partition_point(|held| chunk_of(held) == chunk);
-        let entry = rest[..end].iter().flatten().rev().find(|entry| entry.writes() && entry.build.at() == at)?;
+        let (entry, edit_idx, voxel) = best?;
         if let State::Landed { version } = entry.state
-            && (entry.edited.is_some_and(|edit| edit > version)
+            && at.chunk() == entry.chunk()
+            && (((entry.edited_mask & (1u8 << edit_idx)) != 0 && entry.edited_version > version)
                 || heard_version().is_some_and(|heard| version <= heard))
         {
             return None;
         }
-        Some(entry.voxel())
+        Some(voxel)
     }
 
     /// Whether `chunk` currently has any entry that would write an overlay override when its
     /// resident chunk is at `resident` (matching `for_each_written_chunk`'s `count > 0` check).
     pub fn has_writing_entries(&self, chunk: ChunkPos, resident: Option<u32>) -> bool {
-        if self.len == 0 {
-            return false;
-        }
-        let chunk_of = |held: &Option<Entry>| held.as_ref().expect("an entry below the table's length").chunk();
-        let entries = &self.entries[..self.len];
-        let first = entries.partition_point(|held| chunk_of(held) < chunk);
-        if first == self.len || chunk_of(&entries[first]) != chunk {
-            return false;
-        }
-        let rest = &entries[first..];
-        let end = rest.partition_point(|held| chunk_of(held) == chunk);
-        rest[..end].iter().flatten().any(|entry| {
+        self.entries[..self.len].iter().flatten().any(|entry| {
+            if !entry.writes {
+                return false;
+            }
             if let State::Landed { version } = entry.state
+                && entry.chunk() == chunk
                 && resident.is_some_and(|rv| rv >= version)
             {
                 return false;
             }
-            entry.writes()
+            entry
+                .plan()
+                .iter()
+                .enumerate()
+                .any(|(i, edit)| (entry.passed_mask & (1u8 << i)) == 0 && edit.at.chunk() == chunk)
         })
     }
 
-    /// Visits each chunk that has entries writing the view (or landed entries), passing its
-    /// deduplicated `(voxel_index, voxel)` overrides in sequence order (newest wins) and the
-    /// highest landed chunk version among its entries (0 if none have landed yet).
+    /// Visits each chunk touched by writing or landed entries, passing its deduplicated
+    /// `(voxel_index, voxel)` overrides in ascending sequence order (newest `seq` wins across
+    /// primary and neighbouring chunks alike) and the highest landed version among entries whose
+    /// primary chunk is `chunk` (0 for neighbour-only chunks so the primary chunk's version never
+    /// constrains a neighbour's release floor).
     ///
-    /// A `State::Landed { version }` entry whose chunk is already resident at `>= version` never
-    /// writes an override, so a reordered `BuildOutcome::Landed` cannot overwrite a newer edit.
+    /// A `State::Landed { version }` entry whose primary chunk is already resident at `>= version`
+    /// never writes overrides to its primary or neighbouring chunks, so a reordered
+    /// `BuildOutcome::Landed` cannot overwrite a newer edit.
     pub fn for_each_written_chunk<C>(
         &self,
         ctx: &mut C,
         mut resident_version: impl FnMut(&C, ChunkPos) -> Option<u32>,
         mut visit: impl FnMut(&mut C, ChunkPos, &[OverlayVoxel], u32),
     ) {
-        let mut at = 0;
-        while at < self.len {
-            let chunk = self.entry(at).chunk();
-            let resident = resident_version(ctx, chunk);
-            let mut voxels = [OverlayVoxel::default(); TABLE];
+        if self.len == 0 {
+            return;
+        }
+        // Order entry indices by ascending `seq` so cross-chunk secondary edits resolve newest-wins.
+        let mut by_seq = [0usize; TABLE];
+        for (i, slot) in by_seq.iter_mut().enumerate().take(self.len) {
+            *slot = i;
+        }
+        by_seq[..self.len].sort_unstable_by_key(|&idx| self.entry(idx).seq);
+
+        // Gather all distinct touched chunks (primary and secondary) on the stack.
+        let mut chunks = [ChunkPos::new(0, 0, 0); MAX_TOUCHED_CHUNKS];
+        let mut chunk_count = 0usize;
+        for &idx in &by_seq[..self.len] {
+            let entry = self.entry(idx);
+            let primary = entry.chunk();
+            if matches!(entry.state, State::Landed { .. }) && !chunks[..chunk_count].contains(&primary) {
+                chunks[chunk_count] = primary;
+                chunk_count += 1;
+            }
+            if entry.writes {
+                for (i, edit) in entry.plan().iter().enumerate() {
+                    if (entry.passed_mask & (1u8 << i)) == 0 {
+                        let c = edit.at.chunk();
+                        if !chunks[..chunk_count].contains(&c) {
+                            chunks[chunk_count] = c;
+                            chunk_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        for &chunk in &chunks[..chunk_count] {
+            let mut voxels = [OverlayVoxel::default(); MAX_OVERLAY_VOXELS];
             let mut count = 0usize;
             let mut max_landed = 0u32;
-            while at < self.len && self.entry(at).chunk() == chunk {
-                let entry = self.entry(at);
+            for &idx in &by_seq[..self.len] {
+                let entry = self.entry(idx);
+                let primary = entry.chunk();
                 if let State::Landed { version } = entry.state {
-                    max_landed = max_landed.max(version);
-                    if resident.is_some_and(|rv| rv >= version) {
-                        at += 1;
+                    if primary == chunk {
+                        max_landed = max_landed.max(version);
+                    }
+                    if resident_version(ctx, primary).is_some_and(|rv| rv >= version) {
                         continue;
                     }
                 }
-                if entry.writes() {
-                    let index = u16::try_from(entry.build.at().index()).expect("voxel index fits u16");
-                    let voxel = entry.voxel();
+                if !entry.writes {
+                    continue;
+                }
+                for (i, edit) in entry.plan().iter().enumerate() {
+                    if (entry.passed_mask & (1u8 << i)) != 0 || edit.at.chunk() != chunk {
+                        continue;
+                    }
+                    let index = u16::try_from(edit.at.index()).expect("voxel index fits u16");
                     if let Some(existing) = voxels[..count].iter_mut().find(|v| v.index == index) {
-                        existing.voxel = voxel;
-                    } else {
-                        voxels[count] = OverlayVoxel { index, voxel };
+                        existing.voxel = edit.voxel;
+                    } else if count < MAX_OVERLAY_VOXELS {
+                        voxels[count] = OverlayVoxel { index, voxel: edit.voxel };
                         count += 1;
                     }
                 }
-                at += 1;
             }
             if count > 0 || max_landed > 0 {
                 visit(ctx, chunk, &voxels[..count], max_landed);
@@ -570,20 +702,23 @@ impl Builds {
     }
 
     /// A replay is about to run: untaken pending entries (`seq >= from`) write nothing until the
-    /// replay has taken them, each in its own step. Returns every pending entry's judgement before
-    /// the replay so `restore_pending` can put them back if the replay gives up over a gap.
+    /// replay has taken them, each in its own step. Returns every pending entry's judgement and
+    /// edit plan before the replay so `restore_pending` can put them back if the replay gives up
+    /// over a gap.
     pub(super) fn start_replay(&mut self, from: Option<u32>) -> SavedPending {
         let mut judgements = [None; TABLE];
-        for (at, saved) in judgements.iter_mut().enumerate().take(self.len) {
+        let mut extras = [SecondaryPlan::default(); TABLE];
+        for at in 0..self.len {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending {
-                *saved = entry.judgement;
+                judgements[at] = entry.judgement;
+                extras[at] = entry.extra;
                 if from.is_some_and(|seq| entry.seq >= seq) {
                     entry.writes = false;
                 }
             }
         }
-        SavedPending { judgements }
+        SavedPending { judgements, extras }
     }
 
     /// A replay finished without reaching the remaining untaken pending entries (`seq >= from`):
@@ -598,24 +733,51 @@ impl Builds {
         }
     }
 
-    /// A replay gave up over a gap (`Why::Missing`): every pending entry keeps the judgement it had
-    /// before that replay and stays writing if that judgement was landed.
+    /// A replay gave up over a gap (`Why::Missing`): every pending entry keeps the judgement and
+    /// edit plan it had before that replay and stays writing if that judgement was landed.
     pub(super) fn restore_pending(&mut self, saved: &SavedPending) {
-        for (at, &judgement) in saved.judgements.iter().enumerate().take(self.len) {
+        for at in 0..self.len {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending {
-                entry.judgement = judgement;
-                entry.writes = judgement == Some(Judgement::Landed);
+                entry.judgement = saved.judgements[at];
+                entry.extra = saved.extras[at];
+                entry.writes = saved.judgements[at] == Some(Judgement::Landed);
             }
         }
     }
 
-    /// The replay judged the pending build of `seq`.
+    /// The replay judged the pending build of `seq` (single-voxel path).
     pub fn judge(&mut self, seq: u32, judgement: Judgement) {
+        self.judge_plan(seq, judgement, None);
+    }
+
+    /// The replay judged the pending build of `seq`, optionally updating its deterministic
+    /// multi-voxel [`EditPlan`] when judged on faceted ground.
+    pub fn judge_plan(&mut self, seq: u32, judgement: Judgement, plan: Option<EditPlan>) {
         if let Some(at) = self.position(seq) {
             let entry = self.entry_mut(at);
             if entry.state == State::Pending {
                 (entry.judgement, entry.writes) = (Some(judgement), judgement == Judgement::Landed);
+                if let Some(new_plan) = plan {
+                    let old_plan = entry.plan();
+                    let old_edited = entry.edited_mask;
+                    let old_passed = entry.passed_mask;
+                    let mut edited_mask = 0u8;
+                    let mut passed_mask = 0u8;
+                    for (i, edit) in new_plan.iter().enumerate() {
+                        if let Some(prev) = old_plan.iter().position(|e| e.at == edit.at) {
+                            if (old_edited & (1u8 << prev)) != 0 {
+                                edited_mask |= 1u8 << i;
+                            }
+                            if (old_passed & (1u8 << prev)) != 0 {
+                                passed_mask |= 1u8 << i;
+                            }
+                        }
+                    }
+                    entry.extra = SecondaryPlan::from_plan(entry.build.at(), &new_plan);
+                    entry.edited_mask = edited_mask;
+                    entry.passed_mask = passed_mask;
+                }
             }
         }
     }
@@ -726,11 +888,15 @@ impl Builds {
         let prior = *entry;
         entry.judgement.get_or_insert(Judgement::Unjudged(Cause::Fallback));
         (entry.state, entry.writes) = (State::Landed { version }, true);
-        let voxel = entry.build.at();
+        let plan = entry.plan();
         for index in 0..self.len {
             let older = self.entry_mut(index);
-            if older.seq < seq && older.build.at() == voxel {
-                older.passed = true;
+            if older.seq < seq {
+                for (j, old_edit) in older.plan().iter().enumerate() {
+                    if plan.iter().any(|new_edit| new_edit.at == old_edit.at) {
+                        older.passed_mask |= 1u8 << j;
+                    }
+                }
             }
         }
         Some(prior)

@@ -21,12 +21,12 @@ use crate::movement::facets::{
     self, Axis, BodyBox, CELL_VOXELS, Cells, ChunkGround, Ground, Limit, METRE, NODES_A_SIDE, Reach, step_actor,
 };
 use crate::movement::{ActorState, MoveInput};
-use crate::protocol::{BuildOutcome, told_position};
+use crate::protocol::{BUILD_OUTCOME_REPEATS, BuildOutcome, told_position};
 use crate::world::block::{AIR, Facing, MorkBlockId, MorkBlockTable};
 use crate::world::chunk::Blocks;
 use crate::world::coords::{CHUNK_EDGE_METRES, EDGE, VOXEL_METRES, local_xyz};
 use crate::world::ground;
-use crate::world::voxel::Voxel;
+use crate::world::voxel::{PLAYER_WORK, Voxel};
 
 const TICK_HZ: u32 = 30;
 const DT: f32 = 1.0 / TICK_HZ as f32;
@@ -61,6 +61,12 @@ struct FacetScene {
     /// Chunks reported as `Collision::Unready` / `ChunkHeld::Loading`.
     unready_chunks: BTreeSet<ChunkPos>,
     version: BTreeMap<ChunkPos, u32>,
+    /// Authoritative edits queued ahead of resident `ChunkGround` marks (`c2-review.md` point 2).
+    queued_edits: BTreeMap<(i32, i32, i32), Voxel>,
+    /// Optional finite free shown-slot pool (`c2-review.md` point 3); `None` means unlimited.
+    free_shown_slots: Option<usize>,
+    /// Chunks that already hold a shown slot in this scene.
+    shown_chunks: BTreeSet<ChunkPos>,
     gap: Cell<bool>,
 }
 
@@ -119,6 +125,9 @@ impl FacetScene {
             cold_ground: BTreeSet::new(),
             unready_chunks: BTreeSet::new(),
             version,
+            queued_edits: BTreeMap::new(),
+            free_shown_slots: None,
+            shown_chunks: BTreeSet::new(),
             gap: Cell::new(false),
         }
     }
@@ -216,12 +225,18 @@ impl Terrain for FacetScene {
         if self.unready_chunks.contains(&at.chunk()) {
             return Collision::Unready;
         }
+        if let Some(&queued) = self.queued_edits.get(&(at.x, at.y, at.z)) {
+            return Collision::Voxel(queued);
+        }
         self.chunks.get(&at.chunk()).map_or(Collision::Unready, |(_, blocks)| Collision::Voxel(blocks[at.index()]))
     }
 
     fn voxel(&self, at: VoxelPos) -> Option<Voxel> {
         if self.unready_chunks.contains(&at.chunk()) {
             return None;
+        }
+        if let Some(&queued) = self.queued_edits.get(&(at.x, at.y, at.z)) {
+            return Some(queued);
         }
         self.chunks.get(&at.chunk()).map(|(_, blocks)| blocks[at.index()])
     }
@@ -240,8 +255,31 @@ impl Terrain for FacetScene {
         self.version.get(&chunk).copied()
     }
 
+    fn has_shown_slot(&self, chunk: ChunkPos) -> bool {
+        self.has_shown_slots(&[chunk])
+    }
+
+    fn has_shown_slots(&self, chunks: &[ChunkPos]) -> bool {
+        let Some(free) = self.free_shown_slots else {
+            return true;
+        };
+        let mut needed = 0usize;
+        for (i, &c) in chunks.iter().enumerate() {
+            if !chunks[..i].contains(&c) && !self.shown_chunks.contains(&c) {
+                needed += 1;
+            }
+        }
+        needed <= free
+    }
+
     fn chunk_ground(&self, chunk: ChunkPos) -> Option<&ChunkGround> {
         <Self as Ground>::chunk(self, chunk)
+    }
+
+    fn for_each_queued_edit(&self, _include_loose: bool, visit: &mut dyn FnMut(VoxelPos)) {
+        for &(x, y, z) in self.queued_edits.keys() {
+            visit(VoxelPos::new(x, y, z));
+        }
     }
 }
 
@@ -760,4 +798,355 @@ fn exhausted_faceted_replay_budget_falls_back_to_missing() {
         short.record(Sent { seq, stamp: START_TICK + u64::from(seq), input, build: None });
     }
     assert!(matches!(short.rebase(&base, START_TICK + 2, &r, &gully), Shown::Predicted(_)));
+}
+
+/// Builds a faceted scene where digging `(15, 15, 15)` in chunk `(0, 0, 0)` clears 3 owned
+/// cross-border slivers in chunks `(1, 0, 0)`, `(0, 1, 0)`, and `(0, 0, 1)` (4 distinct chunks).
+fn four_chunk_border_dig_scene() -> (FacetScene, ActorState, Look, VoxelPos) {
+    // Kuhn-tet linear interpolation: corner node (16, 16, 16) = +0.25 and inner node (12, 12, 12)
+    // = +2.0, all other nodes = -1.0. Thus (15, 15, 15) is filled (D = +0.47), while its +x/+y/+z
+    // cross-border neighbours (16, 15, 15), (15, 16, 15), (15, 15, 16) have D_center = -0.06 and
+    // corner (16, 16, 16) = +0.25, making them natural slivers owned solely by (15, 15, 15).
+    let mut scene = FacetScene::from_field([-1, 0, -1], [1, 1, 1], |[x, y, z]| {
+        if (x - 16.0).abs() < 0.01 && (y - 16.0).abs() < 0.01 && (z - 16.0).abs() < 0.01 {
+            0.25
+        } else if (x - 12.0).abs() < 0.01 && (y - 12.0).abs() < 0.01 && (z - 12.0).abs() < 0.01 {
+            2.0
+        } else {
+            -1.0
+        }
+    });
+    let primary = VoxelPos::new(15, 15, 15);
+    // Stand on a placed platform in open air at (13..=14, 17, 15..=16) with eye at (14.96, 21.2, 15.6)
+    // voxels: unobstructed lines of sight to (15, 15, 15), sliver (15, 16, 15), and chunk (1, 1, 0).
+    let stone = Voxel::new(scene.stone, PLAYER_WORK).expect("stone");
+    for dx in 13..=14 {
+        for dz in 15..=16 {
+            scene.apply_edit(VoxelPos::new(dx, 17, dz), stone);
+        }
+    }
+    let habitus = player_habitus();
+    let start = scene.stand_at(&habitus, [7.48, 9.5, 7.8]);
+    let feet = MorkPosition::default().to(&start.position);
+    let eye = [feet[0], feet[1] + habitus.eye_height, feet[2]];
+    let aim_at = [15.1 * VOXEL_METRES, 15.2 * VOXEL_METRES, 15.1 * VOXEL_METRES];
+    let look = Look::along([aim_at[0] - eye[0], aim_at[1] - eye[1], aim_at[2] - eye[2]]).expect("look");
+    (scene, start, look, primary)
+}
+
+/// Collects `(chunk, voxel_count, max_landed)` written overlays from `predictor.builds()`.
+fn written_overlays(predictor: &Predictor, scene: &FacetScene) -> BTreeMap<ChunkPos, (usize, u32)> {
+    let mut out = BTreeMap::new();
+    predictor.builds().for_each_written_chunk(
+        &mut out,
+        |_, chunk| scene.version.get(&chunk).copied(),
+        |map, chunk, voxels, max_landed| {
+            map.insert(chunk, (voxels.len(), max_landed));
+        },
+    );
+    out
+}
+
+/// Guards C3 + `c2-review.md` point 1: a multi-voxel cross-border dig stores its complete plan on
+/// the entry so movement, aiming, subsequent builds in the same replay, and overlay drawing all
+/// agree; an aborted replay restores the whole plan; and late confirmation, refusal, and expiry
+/// (when no server answer ever arrives) each retire every voxel of the plan cleanly.
+#[test]
+fn whole_plan_persists_across_replay_aim_abort_late_confirmation_refusal_and_expiry() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let (mut scene, start, look, primary) = four_chunk_border_dig_scene();
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+
+    // Verify the geometry produces a 4-chunk plan: primary + 3 cross-border slivers.
+    let told = ActorState { position: told_position(&start.position), ..start };
+    let expected_plan = plan_faceted(
+        &habitus,
+        scene.table(),
+        Build::Break { at: primary, look },
+        &told,
+        &scene,
+        |at| scene.voxel(at),
+        std::iter::once((&habitus, &start)),
+    )
+    .expect("4-chunk dig plan");
+    let slivers: Vec<VoxelPos> = expected_plan.iter().map(|e| e.at).filter(|&at| at != primary).collect();
+    let distinct_chunks: BTreeSet<ChunkPos> = expected_plan.iter().map(|e| e.at.chunk()).collect();
+    assert_eq!(distinct_chunks.len(), 4, "dig spans 4 distinct chunks: {expected_plan:?}");
+    let sliver = VoxelPos::new(15, 16, 15);
+    assert!(slivers.contains(&sliver), "cross-border sliver {sliver:?} in plan: {slivers:?}");
+
+    let mut predictor = Predictor::new();
+    predictor.begin_world(16);
+    assert_eq!(predictor.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+
+    // Tick 1: dig primary (4 chunks). Tick 2 (same replay): dig one of the cleared slivers -> must
+    // see it already cleared (`Denied::Empty`) because `Overlaid` reads all plan voxels!
+    let feet = MorkPosition::default().to(&start.position);
+    let eye = [feet[0], feet[1] + habitus.eye_height, feet[2]];
+    let sliver_look =
+        Look::along([15.9 * VOXEL_METRES - eye[0], 16.05 * VOXEL_METRES - eye[1], 15.9 * VOXEL_METRES - eye[2]])
+            .expect("sliver look");
+    assert_eq!(
+        predictor.aim(&habitus, sliver_look, &start.position, &scene).map(|a| a.hit),
+        Some(sliver),
+        "before digging primary, aiming at the cross-border sliver hits it"
+    );
+    predictor.record(Sent {
+        seq: 1,
+        stamp: START_TICK + 1,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: primary, look }),
+    });
+    predictor.record(Sent {
+        seq: 2,
+        stamp: START_TICK + 2,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: sliver, look: sliver_look }),
+    });
+    assert!(matches!(predictor.rebase(&base, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+    assert_eq!(predictor.entry(1).and_then(|e| e.judgement), Some(Judgement::Landed));
+    assert_eq!(
+        predictor.entry(2).and_then(|e| e.judgement),
+        Some(Judgement::Denied(crate::build::Denied::Empty)),
+        "second build in same replay sees sliver already cleared by first build's whole plan"
+    );
+
+    // Subsequent `extend` and `aim` still see every secondary sliver cleared (never reappearing).
+    assert!(matches!(predictor.extend(START_TICK + 3, &r, &scene), Some(Shown::Predicted(_))));
+    assert!(
+        predictor.aim(&habitus, sliver_look, &start.position, &scene).is_none_or(|a| a.hit != sliver),
+        "aim after extend does not re-hit cleared cross-border sliver"
+    );
+    let overlays = written_overlays(&predictor, &scene);
+    assert_eq!(overlays.len(), 4, "drawing overlays cover all 4 touched chunks: {overlays:?}");
+    for &c in &distinct_chunks {
+        assert_eq!(overlays[&c].1, 0, "pending entry sets no max_landed yet");
+    }
+
+    // Abort a replay over a cold chunk -> `restore_pending` must keep the whole 4-chunk plan.
+    let cold = ChunkPos::new(1, 0, 0);
+    scene.cold_ground.insert(cold);
+    assert_eq!(predictor.rebase(&base, START_TICK + 3, &r, &scene), Shown::Authority(Why::Missing));
+    scene.cold_ground.remove(&cold);
+    assert_eq!(written_overlays(&predictor, &scene).len(), 4, "aborted replay keeps all 4 chunks of the pending plan");
+    assert!(
+        predictor.aim(&habitus, sliver_look, &start.position, &scene).is_none_or(|a| a.hit != sliver),
+        "aim after aborted replay still sees cleared sliver"
+    );
+
+    // Late server confirmation: server applies past seq 1 & 2, outcome arrives 5 ticks late.
+    let late_base = Base { tick: START_TICK + 6, applied_seq: 2, ..base };
+    assert!(matches!(predictor.rebase(&late_base, START_TICK + 6, &r, &scene), Shown::Predicted(_)));
+    assert_eq!(written_overlays(&predictor, &scene).len(), 4, "Applied entry keeps all 4 chunks until outcome");
+    let _ = predictor.on_build_outcome(BuildOutcome::Denied { seq: 2, reason: crate::build::Denied::Empty });
+    let primary_ver = scene.version[&primary.chunk()] + 1;
+    let _ = predictor.on_build_outcome(BuildOutcome::Landed { seq: 1, version: primary_ver });
+    let landed_overlays = written_overlays(&predictor, &scene);
+    assert_eq!(landed_overlays.len(), 4, "Landed entry keeps all 4 chunks until primary version arrives");
+    assert_eq!(landed_overlays[&primary.chunk()].1, primary_ver, "primary chunk carries landed version");
+    for &c in &distinct_chunks {
+        if c != primary.chunk() {
+            assert_eq!(landed_overlays[&c].1, 0, "neighbour chunk {c:?} gets max_landed == 0");
+        }
+    }
+    // Resident catches up on all 4 chunks -> `leave` retires entry 1 and clears all 4 chunks.
+    for edit in expected_plan.iter() {
+        let _ = scene.apply_edit(edit.at, edit.voxel);
+    }
+    predictor.leave(|c| scene.chunk_held(c));
+    assert!(written_overlays(&predictor, &scene).is_empty(), "all 4 chunks retire after primary version lands");
+
+    // Refusal/denial and expiry (answer never comes) each clear all 4 chunks cleanly.
+    assert_retired_on_refusal_and_expiry(&habitus, &r, &base, start, look, primary);
+}
+
+fn assert_retired_on_refusal_and_expiry(
+    habitus: &MorkHabitus,
+    r: &Rules<'_>,
+    base: &Base,
+    start: ActorState,
+    look: Look,
+    primary: VoxelPos,
+) {
+    let (scene_fresh, _, _, _) = four_chunk_border_dig_scene();
+    for mode in ["denied", "expired"] {
+        let mut p = Predictor::new();
+        p.begin_world(16);
+        assert_eq!(p.rebase(base, START_TICK, r, &scene_fresh), Shown::Predicted(start));
+        p.record(Sent {
+            seq: 1,
+            stamp: START_TICK + 1,
+            input: MoveInput::neutral(),
+            build: Some(Build::Break { at: primary, look }),
+        });
+        assert!(matches!(p.rebase(base, START_TICK + 1, r, &scene_fresh), Shown::Predicted(_)));
+        assert_eq!(written_overlays(&p, &scene_fresh).len(), 4, "{mode}: 4 chunks written before outcome");
+        if mode == "denied" {
+            let _ = p.on_build_outcome(BuildOutcome::Denied { seq: 1, reason: crate::build::Denied::OutOfReach });
+            assert_eq!(p.build_counts().rollbacks, 1);
+        } else {
+            let covered = Base { tick: START_TICK + 2, applied_seq: 1, ..*base };
+            assert!(matches!(p.rebase(&covered, START_TICK + 2, r, &scene_fresh), Shown::Predicted(_)));
+            assert_eq!(written_overlays(&p, &scene_fresh).len(), 4, "still written before expiry");
+            let expired = Base { tick: START_TICK + 2 + u64::from(BUILD_OUTCOME_REPEATS) + 1, applied_seq: 1, ..*base };
+            assert!(matches!(p.rebase(&expired, expired.tick, r, &scene_fresh), Shown::Predicted(_)));
+            assert_eq!(p.build_counts().missed, 1, "unanswered build expires and counts missed");
+        }
+        assert!(written_overlays(&p, &scene_fresh).is_empty(), "{mode}: all 4 chunks cleared");
+        let after_aim = p.aim(habitus, look, &start.position, &scene_fresh).expect("aim restores original ground");
+        assert_eq!(after_aim.hit, primary, "{mode}: aim sees original primary ground again");
+    }
+}
+
+/// Guards `c2-review.md` point 2: an authoritative server edit queued ahead of resident
+/// `ChunkGround` marks (with no local predicted build) is applied to the movement ground before
+/// stepping so the player falls through a hole another player just dug instead of walking on
+/// yesterday's marks.
+#[test]
+fn queued_server_edit_updates_faceted_movement_and_aim_before_resident_marks_catch_up() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let mut scene = FacetScene::from_height([-1, 0, -1], [1, 1, 1], |_, _| 8.0);
+    let start = scene.stand_at(&habitus, [6.5, 10.0, 6.0]);
+    let start_y = metres_y(&start.position);
+
+    // Another player digs a 2x2 pit right under the player's feet; server edits are queued in the
+    // replica (visible in `collision`/`voxel` and `for_each_queued_edit`), while resident
+    // `ChunkGround` STILL has the untouched flat surface at y = 4.0 m.
+    let dug = Voxel::new(AIR, PLAYER_WORK).expect("dug air");
+    let under =
+        [VoxelPos::new(12, 7, 11), VoxelPos::new(12, 7, 12), VoxelPos::new(13, 7, 11), VoxelPos::new(13, 7, 12)];
+    for v in under {
+        scene.queued_edits.insert((v.x, v.y, v.z), dug);
+    }
+
+    // Server view with the edits already applied to `ChunkGround`.
+    let mut server_scene = scene.clone();
+    server_scene.queued_edits.clear();
+    for v in under {
+        server_scene.apply_edit(v, dug);
+    }
+
+    let mut predictor = Predictor::new();
+    predictor.begin_world(8);
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+    assert_eq!(predictor.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+    for seq in 1..=6u32 {
+        predictor.record(Sent { seq, stamp: START_TICK + u64::from(seq), input: MoveInput::neutral(), build: None });
+    }
+    let Shown::Predicted(client_pose) = predictor.rebase(&base, START_TICK + 6, &r, &scene) else {
+        panic!("expected predicted fall over queued server edits");
+    };
+
+    // Compare against the server stepping the exact same 6 ticks over the real edited `ChunkGround`.
+    let reach = Reach::of(&habitus, TICK_HZ, Limit::walk());
+    let mut server_cells = Cells::new(Limit::walk());
+    let mut server_pose = start;
+    for _ in 0..6 {
+        server_pose = step_actor(&mut server_cells, &reach, &server_pose, MoveInput::neutral(), &server_scene);
+    }
+    assert!(
+        metres_y(&client_pose.position) < start_y - 0.1,
+        "client falls into queued server dig ({start_y} -> {})",
+        metres_y(&client_pose.position)
+    );
+    assert_eq!(client_pose.position, server_pose.position, "client movement agrees bit-for-bit with server");
+
+    // Aiming straight down also passes through the queued dug voxel and hits the pit floor (y = 6).
+    let look_down = Look::along([0.0, -1.0, 0.0]).expect("down");
+    let aim = predictor.aim(&habitus, look_down, &start.position, &scene).expect("hits pit floor");
+    assert_eq!(aim.hit.y, 6, "aim reads through queued dig to pit floor, got {:?}", aim.hit);
+}
+
+/// Guards `c2-review.md` point 3: shown-slot capacity is checked for all distinct chunks of a
+/// multi-chunk edit together, including chunks already claimed by earlier builds in the same
+/// replay before `sync_overlays` runs.
+#[test]
+fn multi_chunk_shown_slots_count_distinct_chunks_together_across_same_replay() {
+    let habitus = player_habitus();
+    let r = rules(&habitus);
+    let (mut scene, start, look, primary) = four_chunk_border_dig_scene();
+    let base =
+        Base { tick: START_TICK, state: start, held: Held::default(), applied_seq: 0, refused_seq: 0, stalled_seq: 0 };
+
+    // Part A: 3 free shown slots cannot cover a 4-chunk dig, even though each chunk alone fits.
+    scene.free_shown_slots = Some(3);
+    let mut p_tight = Predictor::new();
+    p_tight.begin_world(8);
+    assert_eq!(p_tight.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+    p_tight.record(Sent {
+        seq: 1,
+        stamp: START_TICK + 1,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: primary, look }),
+    });
+    assert!(matches!(p_tight.rebase(&base, START_TICK + 1, &r, &scene), Shown::Predicted(_)));
+    assert_eq!(
+        p_tight.entry(1).and_then(|e| e.judgement),
+        Some(Judgement::Unjudged(Cause::NoSlot)),
+        "4-chunk dig declined with Cause::NoSlot when only 3 free slots exist"
+    );
+
+    // Part B: with exactly 4 free slots, the 4-chunk dig succeeds, and a second dig in a 5th
+    // distinct chunk during the SAME replay (before `sync_overlays`) is declined `Cause::NoSlot`.
+    scene.free_shown_slots = Some(4);
+    let fifth = VoxelPos::new(16, 17, 15);
+    assert_eq!(fifth.chunk(), ChunkPos::new(1, 1, 0), "5th distinct chunk");
+    scene.apply_edit(fifth, Voxel::new(scene.stone, PLAYER_WORK).expect("stone"));
+    let feet = MorkPosition::default().to(&start.position);
+    let eye = [feet[0], feet[1] + habitus.eye_height, feet[2]];
+    let fifth_look = Look::along([
+        (fifth.x as f32 + 0.5) * VOXEL_METRES - eye[0],
+        (fifth.y as f32 + 0.5) * VOXEL_METRES - eye[1],
+        (fifth.z as f32 + 0.5) * VOXEL_METRES - eye[2],
+    ])
+    .expect("fifth look");
+
+    let mut p_two = Predictor::new();
+    p_two.begin_world(8);
+    assert_eq!(p_two.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+    p_two.record(Sent {
+        seq: 1,
+        stamp: START_TICK + 1,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: primary, look }),
+    });
+    p_two.record(Sent {
+        seq: 2,
+        stamp: START_TICK + 2,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: fifth, look: fifth_look }),
+    });
+    assert!(matches!(p_two.rebase(&base, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+    assert_eq!(p_two.entry(1).and_then(|e| e.judgement), Some(Judgement::Landed), "first 4-chunk dig takes 4 slots");
+    assert_eq!(
+        p_two.entry(2).and_then(|e| e.judgement),
+        Some(Judgement::Unjudged(Cause::NoSlot)),
+        "second dig needing a 5th distinct chunk in the same replay declines with Cause::NoSlot"
+    );
+
+    // With 5 free slots, both edits in the same replay land cleanly (and a 2nd build on a chunk
+    // already claimed by seq 1 still fits when free_shown_slots == 4).
+    scene.free_shown_slots = Some(5);
+    let mut p_five = Predictor::new();
+    p_five.begin_world(8);
+    assert_eq!(p_five.rebase(&base, START_TICK, &r, &scene), Shown::Predicted(start));
+    p_five.record(Sent {
+        seq: 1,
+        stamp: START_TICK + 1,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: primary, look }),
+    });
+    p_five.record(Sent {
+        seq: 2,
+        stamp: START_TICK + 2,
+        input: MoveInput::neutral(),
+        build: Some(Build::Break { at: fifth, look: fifth_look }),
+    });
+    assert!(matches!(p_five.rebase(&base, START_TICK + 2, &r, &scene), Shown::Predicted(_)));
+    assert_eq!(p_five.entry(1).and_then(|e| e.judgement), Some(Judgement::Landed));
+    assert_eq!(p_five.entry(2).and_then(|e| e.judgement), Some(Judgement::Landed));
 }

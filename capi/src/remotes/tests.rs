@@ -110,6 +110,14 @@ impl Ladders for Voxels {
     }
 }
 
+impl facets::Ground for Voxels {
+    fn chunk(&self, _: ChunkPos) -> Option<&facets::ChunkGround> {
+        None
+    }
+}
+
+impl RemoteTerrain for Voxels {}
+
 /// A snapshot as the client takes it: the own actor of its frame, and the others as a told set of it alone, every one
 /// told at its tick.
 fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes: &[u8]) -> Option<ActorState> {
@@ -117,7 +125,7 @@ fn receive(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, bytes:
 }
 
 /// As `receive`, the world about the actors read from `voxels` where they are given.
-fn receive_in<S: Solids + Ladders>(
+fn receive_in<S: RemoteTerrain>(
     remotes: &mut Remotes,
     rigs: &Rigs<'_>,
     table: &mut Table<'_>,
@@ -145,13 +153,7 @@ fn advance(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f3
 }
 
 /// As `advance`, the world of `ground` held.
-fn advance_over<S: Solids + Ladders>(
-    remotes: &mut Remotes,
-    rigs: &Rigs<'_>,
-    table: &mut Table<'_>,
-    dt: f32,
-    ground: &S,
-) {
+fn advance_over<S: RemoteTerrain>(remotes: &mut Remotes, rigs: &Rigs<'_>, table: &mut Table<'_>, dt: f32, ground: &S) {
     remotes.advance(table, dt, false, Some(ground));
     table.pump(rigs, dt, CAMERA, None).expect("pump");
 }
@@ -1600,6 +1602,14 @@ impl Ladders for Ground {
     }
 }
 
+impl facets::Ground for Ground {
+    fn chunk(&self, _: ChunkPos) -> Option<&facets::ChunkGround> {
+        None
+    }
+}
+
+impl RemoteTerrain for Ground {}
+
 const ALL_ALONG: [f32; 2] = [f32::MIN, f32::MAX];
 
 /// Everything under `top`.
@@ -1957,4 +1967,173 @@ fn a_walker_a_climber_and_a_flier_are_drawn_as_with_no_world() {
             }
         });
     }
+}
+
+/// Faceted terrain around `CAMERA`'s chunk for testing remote actors on slanted facets, cold
+/// chunks, and ladders.
+struct FacetGround {
+    chunks: std::collections::BTreeMap<ChunkPos, facets::ChunkGround>,
+    ladders: Vec<([i32; 3], Facing)>,
+}
+
+impl FacetGround {
+    fn around_camera(height_voxels: impl Fn(f64, f64) -> f64) -> Self {
+        use mork_core::movement::facets::{CELL_VOXELS, ChunkGround, NODES, NODES_A_SIDE};
+        use mork_core::world::coords::EDGE;
+        let base = ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]);
+        let mut chunks = std::collections::BTreeMap::new();
+        for dx in -1..=1 {
+            for dy in -1..=1 {
+                for dz in -1..=1 {
+                    let pos = ChunkPos::new(base.x + dx, base.y + dy, base.z + dz);
+                    let mut nodes = [0_i16; NODES];
+                    for ny in 0..NODES_A_SIDE {
+                        for nz in 0..NODES_A_SIDE {
+                            for nx in 0..NODES_A_SIDE {
+                                let vx = f64::from(
+                                    dx * i32::try_from(EDGE).expect("edge")
+                                        + i32::try_from(nx * CELL_VOXELS).expect("cell"),
+                                );
+                                let vy = f64::from(
+                                    dy * i32::try_from(EDGE).expect("edge")
+                                        + i32::try_from(ny * CELL_VOXELS).expect("cell"),
+                                );
+                                let vz = f64::from(
+                                    dz * i32::try_from(EDGE).expect("edge")
+                                        + i32::try_from(nz * CELL_VOXELS).expect("cell"),
+                                );
+                                let depth = height_voxels(vx, vz) - vy;
+                                #[allow(clippy::cast_possible_truncation)]
+                                let q = (depth * 256.0).floor().clamp(f64::from(i16::MIN), f64::from(i16::MAX)) as i16;
+                                nodes[(ny * NODES_A_SIDE + nz) * NODES_A_SIDE + nx] = q;
+                            }
+                        }
+                    }
+                    chunks.insert(pos, ChunkGround::new(nodes));
+                }
+            }
+        }
+        Self { chunks, ladders: Vec::new() }
+    }
+}
+
+impl Solids for FacetGround {
+    fn solid(&self, _: [i32; 3]) -> bool {
+        // Deliberately false everywhere to prove faceted remotes never fall back to cube `Solids`.
+        false
+    }
+}
+
+impl Ladders for FacetGround {
+    fn ladder(&self, voxel: [i32; 3]) -> Option<Facing> {
+        self.ladders.iter().find(|(at, _)| *at == voxel).map(|&(_, facing)| facing)
+    }
+}
+
+impl facets::Ground for FacetGround {
+    fn chunk(&self, at: ChunkPos) -> Option<&facets::ChunkGround> {
+        self.chunks.get(&at)
+    }
+}
+
+impl RemoteTerrain for FacetGround {
+    fn is_faceted(&self) -> bool {
+        true
+    }
+}
+
+/// A falling remote on a slanted facet lands at the exact fractional facet height (not a 0.5 m
+/// cube plane), holds cleanly above a cold faceted chunk, and allocates nothing per frame.
+#[test]
+fn falling_remote_on_faceted_slope_lands_on_facet_height_holds_above_cold_chunk_and_allocates_nothing() {
+    use mork_test_support::{thread_allocations, thread_live_bytes};
+
+    with_tables(|rigs, table, _, kind| {
+        // Flat fractional surface at 8.36 voxels = 4.18 m (strictly between 4.0 m and 4.5 m).
+        let facet_y = 4.18_f32;
+        let ground = FacetGround::around_camera(|_, _| f64::from(facet_y / VOXEL_METRES));
+        let mut remotes = eased(TICK_HZ);
+        remotes.set_faceted(true);
+
+        let actor = falling(kind, 4.0, facet_y + 0.35, [0.0, -6.0, 0.0]);
+        let told = [ToldActor { wire: actor, silent: 0 }];
+        let (allocs_before, live_before) = (thread_allocations(), thread_live_bytes());
+        remotes.follow(rigs, table, &told, 1, OWN, Some(&ground));
+        for _ in 0..40 {
+            advance_over(&mut remotes, rigs, table, 1.0 / 60.0, &ground);
+        }
+        assert_eq!(thread_allocations(), allocs_before, "faceted follow/advance allocates nothing");
+        assert_eq!(thread_live_bytes(), live_before, "faceted follow/advance grows no heap");
+
+        let landed = entry(&remotes, 1).fallen;
+        let y = height(landed);
+        assert!((y - facet_y).abs() < 0.005, "falling remote stopped on fractional facet height {facet_y}, got {y}");
+
+        // Cold faceted chunk below: `ChunkGround` missing -> falling remote stops above cold chunk
+        // rather than falling through `Solids::solid == false`.
+        let mut cold = FacetGround::around_camera(|_, _| 2.0);
+        cold.chunks.remove(&ChunkPos::new(CAMERA.chunk[0], CAMERA.chunk[1], CAMERA.chunk[2]));
+        let actor_cold = falling(kind, 4.0, 4.0, [0.0, -6.0, 0.0]);
+        receive_in(&mut remotes, rigs, table, &snapshot(2, &[actor_cold]), Some(&cold));
+        for _ in 0..10 {
+            advance_over(&mut remotes, rigs, table, 1.0 / 60.0, &cold);
+        }
+        let stopped = height(entry(&remotes, 1).fallen);
+        assert!((stopped - 4.0).abs() < 0.01, "cold faceted chunk stops fall cleanly, got {stopped}");
+    });
+}
+
+/// On faceted terrain `teleported` allows a 2-voxel step rise (`<= 2 * VOXEL_METRES`) and sideways
+/// slide speed up to `terminal_speed / 2.0`, while non-faceted keeps `step_height`/`highest_speed`.
+#[test]
+fn faceted_teleported_allows_two_voxel_step_and_slide_speed_and_rejects_beyond() {
+    let shared = SharedContent::load(&mork_test_support::content::compiled("base")).expect("base content");
+    let table = shared.actors().habitus_table();
+    let habitus = table.player();
+    let base_pos = MorkPosition { chunk: [0, 0, 0], offset: [2.0, 2.0, 2.0] };
+    let from = ActorState { position: base_pos, grounded: true, ..ActorState::default() };
+
+    // A 0.95 m grounded rise in 1 tick exceeds 0.5 m `step_height` on cubes, but fits 2 voxels on facets.
+    let rise_ok = ActorState { position: base_pos.moved([0.0, 0.95, 0.0]).expect("moved"), grounded: true, ..from };
+    assert!(teleported(habitus, &from, &rise_ok, 0.05, 1, false), "cube mode rejects > step_height rise");
+    assert!(!teleported(habitus, &from, &rise_ok, 0.05, 1, true), "faceted mode allows 2-voxel step rise");
+
+    let rise_too_high =
+        ActorState { position: base_pos.moved([0.0, 1.15, 0.0]).expect("moved"), grounded: true, ..from };
+    assert!(teleported(habitus, &from, &rise_too_high, 0.05, 1, true), "faceted mode rejects > 2-voxel rise");
+
+    // Sideways slide at `0.45 * terminal_speed` exceeds `highest_speed`, fits `terminal_speed / 2.0`.
+    let dt = 0.1_f32;
+    let slide_dx = habitus.terminal_speed * 0.45 * dt;
+    let slid = ActorState { position: base_pos.moved([slide_dx, 0.0, 0.0]).expect("moved"), grounded: false, ..from };
+    assert!(teleported(habitus, &from, &slid, dt, 1, false), "cube mode rejects slide faster than highest_speed");
+    assert!(!teleported(habitus, &from, &slid, dt, 1, true), "faceted mode allows slide up to terminal_speed/2");
+
+    let too_fast = ActorState {
+        position: base_pos.moved([habitus.terminal_speed * 0.6 * dt, 0.0, 0.0]).expect("moved"),
+        grounded: false,
+        ..from
+    };
+    assert!(teleported(habitus, &from, &too_fast, dt, 1, true), "faceted mode rejects > terminal_speed/2");
+}
+
+/// A climbing remote actor on faceted terrain reads its ladder through `facets::ladder_seen` and
+/// turns its body to face the ladder wall.
+#[test]
+fn climbing_remote_on_faceted_terrain_faces_its_ladder() {
+    with_tables(|rigs, table, _, kind| {
+        let mut ground = FacetGround::around_camera(|_, _| 0.0);
+        let [vx, vy, vz] = CAMERA.voxel();
+        let facing = Facing::all().nth(1).expect("+x facing");
+        for row in vy..vy + 4 {
+            ground.ladders.push(([vx, row, vz], facing));
+        }
+        let mut remotes = eased(TICK_HZ);
+        remotes.set_faceted(true);
+        let mut climber = standing(kind, CAMERA.offset[0], CAMERA.offset[1]);
+        climber.state.mode = MorkMovementMode::Climb;
+        climber.state.grounded = false;
+        receive_in(&mut remotes, rigs, table, &snapshot(1, &[climber]), Some(&ground));
+        assert_eq!(entry(&remotes, 1).ladder, Some(facing), "faceted climber faces its ladder");
+    });
 }

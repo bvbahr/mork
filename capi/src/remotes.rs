@@ -44,16 +44,34 @@ use mork_core::actors::rigs::Rigs;
 use mork_core::actors::table::{MorkActorHandle, MorkActorLight, Table};
 use mork_core::build::BuildKind;
 use mork_core::content::{HuntTable, MS_PER_SECOND, MorkHabitus, MorkHabitusTable, MorkRemoteEasing};
+use mork_core::movement::facets;
 use mork_core::movement::{ActorState, Collider, Ladders, MorkMovementMode, Solids, heading_radians, ladder_seen};
+use mork_core::predict::{Crowd, ReplicaTerrain, Terrain};
 use mork_core::protocol::{ActorWire, ActorsHeader, Deed, LastDeed};
 use mork_core::told::floor_interval;
+use mork_core::world::ChunkPos;
 use mork_core::world::block::Facing;
+use mork_core::world::coords::VOXEL_METRES;
 use mork_core::world::light::ActorLight;
 
 use crate::told::ToldActor;
 
 #[cfg(test)]
 mod tests;
+
+/// World terrain read by [`Remotes`] for climbing ladders and falling remote actors.
+pub trait RemoteTerrain: Solids + Ladders + facets::Ground {
+    /// Whether this world uses faceted ground (`MorkWorldgen::is_faceted`).
+    fn is_faceted(&self) -> bool {
+        false
+    }
+}
+
+impl<C: Crowd> RemoteTerrain for ReplicaTerrain<'_, C> {
+    fn is_faceted(&self) -> bool {
+        Terrain::is_faceted(self)
+    }
+}
 
 /// How the drawn actors follow the server's words, from the client's content.
 #[derive(Clone, Copy)]
@@ -134,6 +152,66 @@ fn carry_fallen<S: Solids + Ladders>(remote: &mut Remote, habitus: &MorkHabitus,
     remote.fallen = to.moved([0.0; 3]).unwrap_or(from);
 }
 
+/// Carries `remote.fallen` on by `dt` seconds through faceted ground `terrain` using exact
+/// `facets::Cells` X, Z, Y sweeps. Never falls back to cube collision: cold chunks return `None`
+/// from `facets::Ground::chunk` and count as solid so falling remotes stop cleanly above unheld
+/// ground instead of sinking through it.
+fn carry_fallen_faceted<S: RemoteTerrain>(
+    cells: &mut facets::Cells,
+    remote: &mut Remote,
+    habitus: &MorkHabitus,
+    dt: f32,
+    limit: f32,
+    terrain: &S,
+) {
+    let step = dt.min(limit - remote.fallen_seconds).max(0.0);
+    remote.fallen_seconds += step;
+    if step == 0.0 {
+        return;
+    }
+    let from = remote.fallen;
+    if !from.is_valid() {
+        return;
+    }
+    let delta_m = remote.told.velocity.map(|speed| speed * step);
+    #[allow(clippy::cast_possible_truncation, reason = "small frame displacement clamped well within i32")]
+    let units = |metres: f32| (f64::from(metres) * f64::from(facets::METRE)).round().clamp(-1e9, 1e9) as i32;
+    let [dx, dy, dz] = delta_m.map(units);
+    let mut feet = facets::feet_of(&from);
+    let mut body = facets::BodyBox::new(habitus.radius, habitus.height).at(feet);
+    let bounds = facets::Aabb {
+        low: [
+            body.low[0].saturating_add(dx.min(0)),
+            body.low[1].saturating_add(dy.min(0)),
+            body.low[2].saturating_add(dz.min(0)),
+        ],
+        high: [
+            body.high[0].saturating_add(dx.max(0)),
+            body.high[1].saturating_add(dy.max(0)),
+            body.high[2].saturating_add(dz.max(0)),
+        ],
+    };
+    let origin = ChunkPos::new(from.chunk[0], from.chunk[1], from.chunk[2]);
+    if cells.gather(terrain, origin, &bounds).is_err() {
+        return;
+    }
+    if dx != 0 {
+        let s = cells.sweep(&body, facets::Axis::X, dx);
+        feet[0] += s.moved;
+        body = body.moved(facets::Axis::X, s.moved);
+    }
+    if dz != 0 {
+        let s = cells.sweep(&body, facets::Axis::Z, dz);
+        feet[2] += s.moved;
+        body = body.moved(facets::Axis::Z, s.moved);
+    }
+    if dy != 0 {
+        let s = cells.sweep(&body, facets::Axis::Y, dy);
+        feet[1] += s.moved;
+    }
+    remote.fallen = facets::position_of(from.chunk, feet);
+}
+
 /// `body`, at `above` metres over the height of `of`: its place across is kept to the bit.
 fn at_height(body: MorkPosition, of: MorkPosition, above: f32) -> MorkPosition {
     let Some(MorkPosition { chunk: [_, chunk, _], offset: [_, offset, _] }) = of.moved([0.0, above, 0.0]) else {
@@ -160,11 +238,22 @@ fn metres_between(from: &MorkPosition, to: &MorkPosition) -> f32 {
 /// fastest (`highest_speed`), whatever its mode: a flier that lands coasts at its flight's speed until the air slows
 /// it. The fastest counts the climb speeds too, which only loosens the test: a teleport it lets through is eased, and
 /// none exists yet. The wire carries no mark of a teleport: the words tell where an actor is, not how it came there.
-fn teleported(habitus: &MorkHabitus, from: &ActorState, to: &ActorState, seconds: f32, steps: u64) -> bool {
+fn teleported(
+    habitus: &MorkHabitus,
+    from: &ActorState,
+    to: &ActorState,
+    seconds: f32,
+    steps: u64,
+    faceted: bool,
+) -> bool {
     let [x, rise, z] = from.position.to(&to.position);
-    let moved = x.hypot(z) <= habitus.highest_speed() * seconds + MOVE_ROUNDING_METRES;
+    let across =
+        if faceted { habitus.highest_speed().max(habitus.terminal_speed / 2.0) } else { habitus.highest_speed() };
+    let moved = x.hypot(z) <= across * seconds + MOVE_ROUNDING_METRES;
+    let step_rise =
+        if faceted && habitus.step_height >= VOXEL_METRES { 2.0 * VOXEL_METRES } else { habitus.step_height };
     #[allow(clippy::cast_precision_loss)]
-    let climbable = habitus.step_height * steps as f32;
+    let climbable = step_rise * steps as f32;
     !moved || (from.grounded && to.grounded && rise > climbable)
 }
 
@@ -235,10 +324,11 @@ impl Remote {
         to: &ActorState,
         seconds: f32,
         step_seconds: f32,
+        faceted: bool,
     ) {
         let rise = from.position.to(&to.position)[1];
         let grounded = from.grounded && to.grounded;
-        if teleported(habitus, from, to, seconds, 1) {
+        if teleported(habitus, from, to, seconds, 1, faceted) {
             self.step = StepLag::default();
         } else if grounded && rise > 0.0 {
             self.step = StepLag { metres: self.step.metres + rise, seconds_left: step_seconds };
@@ -272,6 +362,10 @@ pub struct Remotes<'a> {
     heard: ActorsHeader,
     /// Sequence number of the own build currently swinging while awaiting its server outcome.
     own_build: Option<u32>,
+    /// Whether this session's world uses faceted ground (`MorkWorldgen::is_faceted`).
+    faceted: bool,
+    /// Pre-allocated scratch for faceted `carry_fallen` sweeps; allocated once when `faceted` is enabled.
+    cells: Option<Box<facets::Cells>>,
 }
 
 impl<'a> Remotes<'a> {
@@ -299,7 +393,18 @@ impl<'a> Remotes<'a> {
             expecting: 0,
             heard: ActorsHeader::default(),
             own_build: None,
+            faceted: false,
+            cells: None,
         })
+    }
+
+    /// Configures faceted-ground handling for this session and pre-allocates `facets::Cells` once
+    /// when `faceted` is true so `follow` and `advance` never allocate.
+    pub fn set_faceted(&mut self, faceted: bool) {
+        self.faceted = faceted;
+        if faceted && self.cells.is_none() {
+            self.cells = Some(Box::new(facets::Cells::new(facets::Limit::walk())));
+        }
     }
 
     /// The entries made, by slot.
@@ -352,7 +457,7 @@ impl<'a> Remotes<'a> {
     /// and stays. An actor's word that is no newer than the one it is drawn by changes nothing. A climber's ladder is
     /// read from `terrain` as its word is heard, where a world is held, a falling actor's word is carried through it by
     /// the word's age, and a falling body put somewhere at once is put at the height that has it.
-    pub fn follow<S: Solids + Ladders>(
+    pub fn follow<S: RemoteTerrain>(
         &mut self,
         rigs: &Rigs<'_>,
         table: &mut Table<'_>,
@@ -361,9 +466,15 @@ impl<'a> Remotes<'a> {
         own: u16,
         terrain: Option<&S>,
     ) {
+        if let Some(terrain) = terrain
+            && terrain.is_faceted()
+        {
+            self.set_faceted(true);
+        }
         self.round += 1;
         let tick_seconds = self.tick_seconds;
         let limit = self.fall_limit();
+        let faceted = self.faceted;
         for actor in told.iter().filter(|actor| actor.wire.id != own) {
             let wire = &actor.wire;
             let tick = newest - actor.silent;
@@ -375,14 +486,26 @@ impl<'a> Remotes<'a> {
                 let age = (actor.silent as f64 * tick_seconds) as f32;
                 let habitus = self.habitus.of(wire.kind).copied();
                 let seen = terrain.zip(habitus.as_ref());
-                let ladder = seen.and_then(|(terrain, habitus)| ladder_seen(habitus, &wire.state, terrain));
+                let ladder = seen.and_then(|(terrain, habitus)| {
+                    if faceted {
+                        facets::ladder_seen(habitus, &wire.state, terrain)
+                    } else {
+                        ladder_seen(habitus, &wire.state, terrain)
+                    }
+                });
                 let put = self.tell(rigs, table, wire, tick, Word::Other { age, ladder });
                 let mut fallen = None;
                 if let Some((terrain, habitus)) = seen
                     && airborne(&wire.state)
                     && let Some(Some(remote)) = self.entries.get_mut(usize::from(wire.id))
                 {
-                    carry_fallen(remote, habitus, age, limit, terrain);
+                    if faceted {
+                        let cells =
+                            self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+                        carry_fallen_faceted(cells, remote, habitus, age, limit, terrain);
+                    } else {
+                        carry_fallen(remote, habitus, age, limit, terrain);
+                    }
                     fallen = Some(remote.fallen);
                 }
                 if let Some((handle, goal)) = put {
@@ -421,11 +544,12 @@ impl<'a> Remotes<'a> {
     /// body turns to the ladder it holds.
     pub fn show_own(&mut self, table: &mut Table<'_>, pose: &ActorState, seconds: f32) {
         let step_seconds = self.easing.step_seconds;
+        let faceted = self.faceted;
         let Some(remote) = self.entries[..self.reach].iter_mut().flatten().find(|remote| remote.own) else { return };
         let Some(habitus) = self.habitus.of(remote.kind) else { return };
         let placed = remote.shown.is_none();
         let from = remote.shown.unwrap_or(remote.told);
-        remote.hear_step(habitus, &from, pose, seconds, step_seconds);
+        remote.hear_step(habitus, &from, pose, seconds, step_seconds, faceted);
         remote.shown = Some(*pose);
         remote.ladder = pose.ladder;
         // The handle is the table's own and the numbers are finite: the wire and the step made them.
@@ -572,10 +696,11 @@ impl<'a> Remotes<'a> {
             }
         };
         let mut put = None;
+        let faceted = self.faceted;
         match (self.habitus.of(wire.kind), own) {
             // The climb was shown as the core predicted it, which the step lag follows (`show_own`).
             (Some(_), true) if remote.shown.is_some() => {}
-            (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds),
+            (Some(habitus), true) => remote.hear_step(habitus, &from, &wire.state, seconds, step_seconds, faceted),
             (Some(habitus), false) => {
                 remote.step = StepLag::default();
                 // A turn of the floor's missed leaves two intervals between the words on either side of it. Words
@@ -589,7 +714,7 @@ impl<'a> Remotes<'a> {
                     && table
                         .position_of(remote.handle)
                         .is_ok_and(|drawn| metres_between(&drawn, &goal) > self.easing.snap_metres);
-                if far || teleported(habitus, &from, &wire.state, seconds, elapsed.max(1)) {
+                if far || teleported(habitus, &from, &wire.state, seconds, elapsed.max(1), faceted) {
                     put = Some((remote.handle, goal));
                 }
             }
@@ -651,16 +776,22 @@ impl<'a> Remotes<'a> {
     /// own, when it is seen `from_its_eyes`, goes where the server last said, lagging below it by its step lag, as the
     /// eye does over it this frame, and the lag then falls by `dt`. Where the world `terrain` is held, the height of
     /// another falling closes on where its word has it through that world, as that moves this frame.
-    pub fn advance<S: Solids + Ladders>(
+    pub fn advance<S: RemoteTerrain>(
         &mut self,
         table: &mut Table<'_>,
         dt: f32,
         from_its_eyes: bool,
         terrain: Option<&S>,
     ) {
+        if let Some(terrain) = terrain
+            && terrain.is_faceted()
+        {
+            self.set_faceted(true);
+        }
         let ease = 1.0 - (-self.easing.blend_per_second * dt).exp();
         let carry_seconds = self.easing.carry_seconds;
         let limit = self.fall_limit();
+        let faceted = self.faceted;
         for remote in self.entries[..self.reach].iter_mut().flatten() {
             remote.age = (remote.age + dt).min(carry_seconds);
             if remote.own && from_its_eyes {
@@ -682,7 +813,13 @@ impl<'a> Remotes<'a> {
             let next = match terrain.zip(self.habitus.of(remote.kind)) {
                 Some((terrain, habitus)) if !remote.own && airborne(&remote.told) => {
                     let (before, gap) = (remote.fallen, remote.fallen.to(&here)[1]);
-                    carry_fallen(remote, habitus, dt, limit, terrain);
+                    if faceted {
+                        let cells =
+                            self.cells.get_or_insert_with(|| Box::new(facets::Cells::new(facets::Limit::walk())));
+                        carry_fallen_faceted(cells, remote, habitus, dt, limit, terrain);
+                    } else {
+                        carry_fallen(remote, habitus, dt, limit, terrain);
+                    }
                     let mut over = gap * (1.0 - ease);
                     if gap < 0.0 {
                         // Under `fallen` it never goes down, or what is left of the gap takes it through the floor.

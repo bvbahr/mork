@@ -30,7 +30,7 @@ use mork_core::content::{
     CrowdFraming, HuntTable, Local, MorkHabitusTable, SharedContent, WieldedLights,
 };
 use mork_core::identity::MorkContentIdentity;
-use mork_core::movement::{ActorState, Ladders, Solids};
+use mork_core::movement::ActorState;
 use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{ActorWire, ActorsHeader};
 use mork_core::session::{self, BLOCK_ALIGNMENT, MorkSessionSpec};
@@ -41,7 +41,7 @@ use mork_core::world::map::Map;
 use mork_core::world::worldgen::{MorkSteppedGround, MorkWorldgen};
 
 use crate::crowd::{Crowd, CrowdError};
-use crate::remotes::{Easing, Remotes};
+use crate::remotes::{Easing, RemoteTerrain, Remotes};
 use crate::settings::{MORK_BLOCK_KINDS, srgb};
 use crate::state::{MorkDecline, MorkResult};
 use crate::told::ToldActor;
@@ -548,7 +548,7 @@ impl Actors {
         let arena = unsafe { Arena::fill(block.add(offset), len - offset) }.expect("a block at the block alignment");
         let (table, crowd) = Self::lay(&arena, drawn, rigs, self.next_generation)
             .expect("the block was checked to fit the table and the crowd");
-        let remotes = Remotes::new(
+        let mut remotes = Remotes::new(
             &arena,
             announcement.actors as usize,
             drawn.remotes as usize,
@@ -558,6 +558,7 @@ impl Actors {
             tick_hz,
         )
         .expect("the block was checked to fit the remotes");
+        remotes.set_faceted(content.content.worldgen.is_faceted());
         (self.table, self.crowd, self.remotes) = (Some(table), Some(crowd), Some(remotes));
     }
 
@@ -654,7 +655,7 @@ impl Actors {
 
     /// Advances and composes the actors relative to `camera`, the player's own seen from `eye` when one is given,
     /// the others' falling bodies against the world `terrain` holds (`Remotes::advance`).
-    pub fn pump<S: Solids + Ladders>(
+    pub fn pump<S: RemoteTerrain>(
         &mut self,
         dt: f32,
         camera: MorkPosition,
@@ -748,7 +749,7 @@ impl Actors {
 
     /// Draws the others as the told set says (`Remotes::follow`), `told` being the actors of it as of `newest`, the
     /// player's own being `own`, a climber's ladder read from `terrain` where a world is held.
-    pub fn follow<S: Solids + Ladders>(&mut self, told: &[ToldActor], newest: u64, own: u16, terrain: Option<&S>) {
+    pub fn follow<S: RemoteTerrain>(&mut self, told: &[ToldActor], newest: u64, own: u16, terrain: Option<&S>) {
         let rigs = self.content.as_ref().and_then(|held| held.rigs.as_ref());
         if let (Some(remotes), Some(table), Some(rigs)) = (&mut self.remotes, &mut self.table, rigs) {
             remotes.follow(rigs, table, told, newest, own, terrain);

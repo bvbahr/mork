@@ -284,13 +284,17 @@ pub struct OverlayVoxel {
     pub voxel: Voxel,
 }
 
+/// The most voxels a single `JobKind::Overlay` job may write: up to `MAX_EDIT_VOXELS` per
+/// predicted build across `MAX_PREDICTED_BUILDS` entries (`plan-review.md` point 7).
+pub const MAX_OVERLAY_VOXELS: usize = MAX_PREDICTED_BUILDS as usize * crate::build::MAX_EDIT_VOXELS;
+
 /// The voxel list a `JobKind::Overlay` job lays over its source chunk: lives in the session block's
 /// overlay-record region, one record per shown slot, so `SlotHeader` does not widen.
 #[repr(C, align(64))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OverlayRecord {
     pub len: u32,
-    pub voxels: [OverlayVoxel; MAX_PREDICTED_BUILDS as usize],
+    pub voxels: [OverlayVoxel; MAX_OVERLAY_VOXELS],
 }
 
 /// The edits a `JobKind::Edit` job builds into its source chunk, in the order the server made them:
@@ -1072,7 +1076,7 @@ impl ApiSide {
     /// dedicated overlay record (`slot - regular_slots`); false when the slot is not free.
     pub fn request_overlay(&self, slot: u32, job: &Job, voxels: &[OverlayVoxel], now_ns: u64) -> bool {
         assert!(job.kind == JobKind::Overlay, "request_overlay requires JobKind::Overlay");
-        assert!(voxels.len() <= MAX_PREDICTED_BUILDS as usize, "overlay voxels fit in OverlayRecord");
+        assert!(voxels.len() <= MAX_OVERLAY_VOXELS, "overlay voxels fit in OverlayRecord");
         let record_ptr = self.overlay_record_for_slot(slot);
         let header = self.header(slot);
         self.request(Task::Chunk(slot), now_ns, || {
@@ -1087,7 +1091,7 @@ impl ApiSide {
             header.hash.store(0, Relaxed);
             let mut record = OverlayRecord {
                 len: u32::try_from(voxels.len()).expect("overlay len fits u32"),
-                voxels: [OverlayVoxel::default(); MAX_PREDICTED_BUILDS as usize],
+                voxels: [OverlayVoxel::default(); MAX_OVERLAY_VOXELS],
             };
             record.voxels[..voxels.len()].copy_from_slice(voxels);
             // SAFETY: the slot is the API thread's until the request is queued, and each shown
