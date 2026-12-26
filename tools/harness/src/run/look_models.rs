@@ -4,7 +4,7 @@
 
 use std::fmt::Write as _;
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -77,6 +77,31 @@ const DAY: &[Scene] = &[
     Scene { name: "arms", cameras: &ITEMS },
 ];
 const NIGHT: &[Scene] = &[Scene { name: "rural-night", cameras: &YARD }];
+
+/// Where the pictures of the houses of blocks are taken from: the study's own camera and 30 m.
+const HOUSE: [Camera; 2] = [
+    fixed("near", [55.958, -6.8, 175.077, 54.3, -6.1, 161.884, 46.0]),
+    fixed("30m", [40.994, -3.993, 187.197, 49.354, -3.586, 163.640, 38.0]),
+];
+const HOUSE_NIGHT: [Camera; 1] = [fixed("near", [55.865, -6.5, 182.887, 58.033, -5.5, 159.723, 38.0])];
+/// The building that stands as blocks, its session, set and scenes (task/roof-shape): the study's farmhouse with its
+/// roof bare and with slates, and the game's own house, its dress alone and with the study's yard about it.
+const DRESSED: [(&str, &str, &str, &[Scene]); 4] = [
+    ("slants-look", "look-day", "farmhouse-slants", &[Scene { name: "rural-roof", cameras: &HOUSE }]),
+    ("slates-look", "look-day", "farmhouse-slates", &[Scene { name: "rural-slates", cameras: &HOUSE }]),
+    (
+        "house-look",
+        "look-day",
+        "house-study",
+        &[Scene { name: "house-study", cameras: &HOUSE }, Scene { name: "rural-house", cameras: &HOUSE }],
+    ),
+    (
+        "house-night-look",
+        "look-tour-night",
+        "house-study",
+        &[Scene { name: "rural-night-house", cameras: &HOUSE_NIGHT }],
+    ),
+];
 
 /// What a sample draws.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -271,19 +296,50 @@ fn sessions() -> Vec<Session> {
         all.push(Session { name: names[0].to_owned(), set, look: false, walls: None, samples: plain });
         all.push(Session { name: names[1].to_owned(), set, look: true, walls: None, samples: look });
     }
+    for (name, set, building, scenes) in DRESSED {
+        let sample = |scene: &Scene, camera, drawn| Sample {
+            drawn,
+            scene: scene.name,
+            camera,
+            torch: false,
+            night: set != "look-day",
+        };
+        let samples = scenes
+            .iter()
+            .flat_map(|scene| {
+                scene
+                    .cameras
+                    .iter()
+                    .flat_map(move |&camera| [Drawn::Bare, Drawn::Full].map(|d| sample(scene, camera, d)))
+            })
+            .collect();
+        all.push(Session { name: name.to_owned(), set, look: true, walls: Some((building, false)), samples });
+    }
     all
 }
 
-/// The figures a scene's file places: the draws it is to make (`client/src/look.c`, `load_figures`).
-// The file holds the count as a float, a small whole number.
+/// The draws a scene's file is to make (`client/src/look.c`, `load_figures`): one for each figure it places, and one
+/// for the dress of a building of blocks that may follow them.
+fn draws(figures: &Path) -> Result<u32, String> {
+    let bytes =
+        fs::read(figures).map_err(|error| format!("look-models: cannot read {}: {error}", figures.display()))?;
+    drawn_of(&bytes).ok_or_else(|| format!("look-models: {} places nothing", figures.display()))
+}
+
+// The file holds its counts as floats, small whole numbers.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn placed(figures: &Path) -> Result<u32, String> {
-    let mut head = [0u8; 16];
-    fs::File::open(figures)
-        .and_then(|mut file| file.read_exact(&mut head))
-        .map_err(|error| format!("look-models: cannot read {}: {error}", figures.display()))?;
-    let placed = f32::from_le_bytes([head[12], head[13], head[14], head[15]]);
-    if placed >= 1.0 { Ok(placed as u32) } else { Err(format!("look-models: {} places nothing", figures.display())) }
+fn drawn_of(bytes: &[u8]) -> Option<u32> {
+    /// A vertex, a bone's rows of one pose, and a figure's place (client/src/look.c).
+    const BYTES: [usize; 3] = [56, 48, 36];
+    let head = bytes.first_chunk::<16>()?;
+    let count =
+        |i: usize| f32::from_le_bytes([head[i * 4], head[i * 4 + 1], head[i * 4 + 2], head[i * 4 + 3]]) as usize;
+    let [vertices, bones, poses, placed] = [0, 1, 2, 3].map(count);
+    let figures = head.len() + vertices * BYTES[0] + bones * poses * BYTES[1] + placed * BYTES[2];
+    if placed == 0 || bytes.len() < figures {
+        return None;
+    }
+    u32::try_from(placed + usize::from(bytes.len() > figures)).ok()
 }
 
 /// A sample's line of the client's log: mean and p99 in µs.
@@ -424,7 +480,8 @@ fn ms(us: (f64, f64)) -> String {
     format!("{:5.2} {:5.2}", us.0 / 1000.0, us.1 / 1000.0)
 }
 
-/// The table: each view's three samples, and the models' cost, the full less the bare.
+/// The table: each view's three samples, and the models' cost, the full less the bare. The houses of blocks are not
+/// seen without the look.
 fn table(sessions: &[Session], logs: &[String]) -> String {
     let mut text = String::from(
         "look-models: GPU ms, mean and p99; models = full less bare; figures = the span round their draws alone\n\
@@ -435,20 +492,22 @@ fn table(sessions: &[Session], logs: &[String]) -> String {
     for session in sessions.iter().filter(|session| session.look) {
         for full in session.samples.iter().filter(|sample| sample.drawn == Drawn::Full) {
             let like = |drawn| Sample { drawn, ..*full }.label();
-            let (Some(plain), Some(bare), Some(with)) =
-                (find(&like(Drawn::Plain)), find(&like(Drawn::Bare)), find(&full.label()))
-            else {
+            let (Some(bare), Some(with)) = (find(&like(Drawn::Bare)), find(&full.label())) else {
                 continue;
+            };
+            let plain = if session.walls.is_none() { find(&like(Drawn::Plain)) } else { None };
+            let plain = |span: fn(&Taken) -> (f64, f64)| {
+                plain.as_ref().map_or_else(|| format!("{:>11}", "none"), |plain| ms(span(plain)))
             };
             let models = (with.frame.0 - bare.frame.0, with.frame.1 - bare.frame.1);
             let _ = writeln!(
                 text,
                 "{:24} | {} | {} | {} | {} / {} / {} | {} | {} | {:5} {:9} {:8} | {}/{}",
                 full.view(),
-                ms(plain.frame),
+                plain(|taken| taken.frame),
                 ms(bare.frame),
                 ms(with.frame),
-                ms(plain.terrain),
+                plain(|taken| taken.terrain),
                 ms(bare.terrain),
                 ms(with.terrain),
                 ms(models),
@@ -493,7 +552,7 @@ fn preflight(entry: runs::Run, root: &Path, layout: &Layout, sessions: &[Session
     };
     let scenes = root.join("client/look/scenes");
     for sample in sessions.iter().flat_map(|session| &session.samples) {
-        placed(&scenes.join(format!("{}.bin", sample.scene))).map_err(Exit::fail)?;
+        draws(&scenes.join(format!("{}.bin", sample.scene))).map_err(Exit::fail)?;
     }
     let contents =
         sessions.iter().map(|session| layout.content_dir(session.set)).collect::<Result<_, _>>().map_err(Exit::fail)?;
@@ -677,7 +736,7 @@ fn run_supervised(entry: runs::Run, out: &mut dyn Write) -> Done {
             let said = logs.iter().rfind(|log| !log.is_empty()).map(|log| log.trim_end().to_owned());
             return Err(Exit { status: shot.status, said });
         }
-        let draws = |scene: &str| placed(&root.join(format!("client/look/scenes/{scene}.bin"))).unwrap_or(0);
+        let draws = |scene: &str| draws(&root.join(format!("client/look/scenes/{scene}.bin"))).unwrap_or(0);
         for (session, log) in sessions.iter().zip(&logs) {
             gates(session, log, timed.get(), &draws)
                 .map_err(|why| Exit::fail(format!("look-models: {why}\n{}", log.trim_end())))?;
@@ -712,6 +771,28 @@ mod tests {
         labels.sort();
         labels.dedup();
         assert_eq!(labels.len(), all);
+    }
+
+    #[test]
+    fn a_scene_s_file_makes_a_draw_a_figure_and_one_for_its_dress() {
+        let head =
+            |placed: f32| [2.0, 3.0, 4.0, placed].iter().flat_map(|n: &f32| n.to_le_bytes()).collect::<Vec<u8>>();
+        let mut file = head(5.0);
+        assert_eq!(drawn_of(&file), None, "cut short");
+        file.resize(16 + 2 * 56 + 3 * 4 * 48 + 5 * 36, 0);
+        assert_eq!(drawn_of(&file), Some(5));
+        file.extend([0; 24]);
+        assert_eq!(drawn_of(&file), Some(6));
+        assert_eq!(drawn_of(&head(0.0)), None, "places nothing");
+    }
+
+    /// Every scene's file is there and is whole.
+    #[test]
+    fn every_scene_of_the_run_draws() {
+        let scenes = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../client/look/scenes");
+        for sample in sessions().iter().chain(&blocks_sessions()).flat_map(|session| &session.samples) {
+            assert!(draws(&scenes.join(format!("{}.bin", sample.scene))).is_ok(), "{}", sample.scene);
+        }
     }
 
     #[test]
