@@ -56,53 +56,79 @@ fn feet_bore_cut(feet: &[Foot; 4], y: i32) -> bool {
     feet.iter().any(|f| f.has_bores() && (f.depth(y0) < f.ground - y0 * Q || f.depth(y1) < f.ground - y1 * Q))
 }
 
-/// How high the unbored ground stands in one column of voxels inside a 2 m cell.
+/// One column of voxels in a 2 m cell, and where the ground's surface passes through it.
 #[derive(Clone, Copy)]
-struct ColumnHeights {
-    /// The lowest and the highest of the column's four `(px, pz)` corners, in `Q/4`ths of a voxel.
+struct Column {
+    feet: [Foot; 4],
+    /// The column within its cell.
+    local: [usize; 2],
+    has_bores: bool,
+    /// The lowest of the column's four `(px, pz)` corners, in `Q/4`ths of a voxel, and the column's
+    /// middle, exact, in `Q/8`ths. Both are of the land without its bores.
     lowest_g4: i64,
-    highest_g4: i64,
-    /// The column's middle, exact, in `Q/8`ths.
     centre_g8: i64,
 }
 
-impl ColumnHeights {
-    fn of(feet: &[Foot; 4], lx: usize, lz: usize) -> Self {
-        let (x0, z0) = (lx as i64, lz as i64);
+impl Column {
+    fn new(feet: &[Foot; 4], local: [usize; 2]) -> Self {
+        let [x0, z0] = local.map(|n| n as i64);
         let corners = [[0, 0], [1, 0], [0, 1], [1, 1]].map(|[dx, dz]| unbored_corner_g4(feet, x0 + dx, z0 + dz));
         let [g00, g10, g01, g11] = feet.map(|f| f.ground);
         let (fx, fz) = (2 * x0 + 1, 2 * z0 + 1);
-        let centre_g8 = if lx >= lz {
+        let centre_g8 = if x0 >= z0 {
             g00 * 8 + (g10 - g00) * fx + (g11 - g10) * fz
         } else {
             g00 * 8 + (g01 - g00) * fz + (g11 - g01) * fx
         };
-        let [first, rest @ ..] = corners;
         Self {
-            lowest_g4: rest.into_iter().fold(first, i64::min),
-            highest_g4: rest.into_iter().fold(first, i64::max),
+            feet: *feet,
+            local,
+            has_bores: feet.iter().any(|f| f.has_bores()),
+            lowest_g4: corners.into_iter().fold(i64::MAX, i64::min),
             centre_g8,
         }
     }
 
-    /// Whether the ground's surface cuts the filled voxel at `y`, or lies on it.
-    const fn surface_cuts(&self, y: i64) -> bool {
-        self.centre_g8 <= (2 * y + 3) * (4 * Q) || self.lowest_g4 <= (y + 1) * (4 * Q)
+    /// The cell's depths round the voxel at `y`, and the voxel within the cell.
+    fn within_cell(&self, y: i32) -> ([i16; 8], [usize; 3]) {
+        let [lx, lz] = self.local;
+        (cell_corners_from_feet(&self.feet, y.div_euclid(CELL) * CELL), [lx, y.rem_euclid(CELL) as usize, lz])
     }
 
-    /// Whether the voxel at `y` is a sliver with none of its own column's blocks under it, which
-    /// [`sliver_owner`] gives to a block beside it.
-    const fn sliver_of_a_block_beside(&self, y: i64) -> bool {
-        self.centre_g8 <= (2 * y - 1) * (4 * Q) && self.highest_g4 > y * (4 * Q)
+    /// Whether the ground fills the voxel at `y`.
+    fn filled(&self, y: i32) -> bool {
+        if self.has_bores {
+            let (corners, voxel) = self.within_cell(y);
+            cell_filled(corners, voxel)
+        } else {
+            self.centre_g8 > (2 * i64::from(y) + 1) * (4 * Q)
+        }
+    }
+
+    /// Whether the ground's surface cuts the filled voxel at `y`, or lies on it. Next to a bore the
+    /// surface is not the land's own: a cell with a bore under it has its whole surface drawn in.
+    fn surface_cuts(&self, y: i32) -> bool {
+        !self.filled(y + 1)
+            || if self.has_bores {
+                let (corners, voxel) = self.within_cell(y);
+                (0..8).any(|k| {
+                    let corner = [0, 1, 2].map(|axis| 2 * (voxel[axis] as i64 + (k >> axis & 1)));
+                    cell_depth(corners, corner) <= 0
+                })
+            } else {
+                self.lowest_g4 <= (i64::from(y) + 1) * (4 * Q)
+            }
     }
 }
 
-/// Whether a sliver in this cell can belong to a block beside it that the surface does not cut: the
-/// whole edge the two share is then a voxel and a half over the middle of the sliver's column, so the
-/// cell rises three voxels in one. Little but the walls of a tunnel's mouth does.
-fn is_sheer(feet: &[Foot; 4]) -> bool {
+/// Whether a block in this cell, or beside it, can own a sliver at its side though the surface does not
+/// cut the block. The land must be sheer for it: the whole edge the two share is a voxel and a half
+/// over the middle of the sliver's column, so the cell rises three voxels in one. Little but the walls
+/// of a tunnel's mouth does. A bore bends the ground as steeply whatever the land does.
+fn bares_sides(feet: &[Foot; 4]) -> bool {
     let [g00, g10, g01, g11] = feet.map(|f| f.ground);
     [g10 - g00, g11 - g10, g11 - g01, g01 - g00].iter().any(|rise| rise.abs() >= 3 * i64::from(CELL) * Q)
+        || feet.iter().any(|foot| foot.has_bores())
 }
 
 /// The six neighbour offsets in sliver-owner priority order:
@@ -552,11 +578,12 @@ fn tetra(within: [i64; 3]) -> usize {
 /// Evaluates whether the clamped 8-corner cell `corners` fills voxel `local` (`0..4` per axis) at
 /// its middle. Bit-exact with `ChunkGround::filled`.
 fn cell_filled(corners: [i16; 8], local: [usize; 3]) -> bool {
-    let within = [
-        i64::from(2 * (local[0] as i32) + 1),
-        i64::from(2 * (local[1] as i32) + 1),
-        i64::from(2 * (local[2] as i32) + 1),
-    ];
+    cell_depth(corners, local.map(|n| 2 * (n as i64) + 1)) > 0
+}
+
+/// The depth, times `EIGHTHS`, at the place `within` the clamped 8-corner cell `corners`, counted in
+/// halves of a voxel from its low corner.
+fn cell_depth(corners: [i16; 8], within: [i64; 3]) -> i64 {
     let t = tetra(within);
     let (first, next) = (FIRST[t], NEXT[t]);
     let (a, b, c) = (within[first], within[next], within[3 - first - next]);
@@ -564,7 +591,7 @@ fn cell_filled(corners: [i16; 8], local: [usize; 3]) -> bool {
     let n1 = i64::from(corners[1 << first]);
     let n2 = i64::from(corners[(1 << first) | (1 << next)]);
     let n3 = i64::from(corners[7]);
-    n0 * (EIGHTHS - a) + n1 * (a - b) + n2 * (b - c) + n3 * c > 0
+    n0 * (EIGHTHS - a) + n1 * (a - b) + n2 * (b - c) + n3 * c
 }
 
 fn cell_corners_from_feet(feet: &[Foot; 4], y_low: i32) -> [i16; 8] {
@@ -614,9 +641,9 @@ fn chunk_feet(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos) -> [Foot; 2
     feet
 }
 
-/// Whether any cell of the chunk whose feet these are, or of the cells beside its sides, is sheer
-/// ([`is_sheer`]). A cell of another map square counts for none ([`ColumnSampler::columns_beside`]).
-fn chunk_near_sheer(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos, feet: &[Foot; 25]) -> bool {
+/// Whether any cell of the chunk whose feet these are, or of the cells beside its sides,
+/// [`bares_sides`]. A cell of another map square counts for none ([`ColumnSampler::columns_beside`]).
+fn chunk_bares_sides(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos, feet: &[Foot; 25]) -> bool {
     let (low, of) = (pos.voxel(0), MapSquares::square_of(pos));
     let cells = facets::CHUNK_CELLS as i32;
     // The corner at node `(ix, iz)`, which may lie one past the chunk's own.
@@ -632,7 +659,7 @@ fn chunk_near_sheer(map: &Map, sq: &BuiltSquare, seed: u64, pos: ChunkPos, feet:
             let within = [cx, cz].map(|c| (0..cells).contains(&c));
             within.contains(&true)
                 && (within == [true; 2] || MapSquares::square_of_voxel(low.x + cx * CELL, low.z + cz * CELL) == of)
-                && is_sheer(&[at(cx, cz), at(cx + 1, cz), at(cx, cz + 1), at(cx + 1, cz + 1)])
+                && bares_sides(&[at(cx, cz), at(cx + 1, cz), at(cx, cz + 1), at(cx + 1, cz + 1)])
         })
     })
 }
@@ -694,14 +721,12 @@ struct ColumnSampler<'a> {
     x: i32,
     z: i32,
     col_ground: i64,
-    heights: ColumnHeights,
+    column: Column,
     /// The columns at `-x`, `+x`, `-z` and `+z`, once a voxel asks for them.
-    beside: Option<[ColumnHeights; 4]>,
-    /// Whether the cell of a column beside it may be sheer ([`is_sheer`]). To know that it is not
-    /// saves asking for them.
-    near_sheer: bool,
-    feet: [Foot; 4],
-    has_bores: bool,
+    beside: Option<[Column; 4]>,
+    /// Whether its cell or that of a column beside it may be one that [`bares_sides`]. To know that
+    /// none is saves asking for them.
+    may_bare_sides: bool,
     tread: TreadCache,
 }
 
@@ -718,8 +743,6 @@ impl<'a> ColumnSampler<'a> {
         let [x, z] = world_xz;
         let [lx, lz] = local_xz;
         let col_ground = column_ground_y(feet, lx, lz);
-        let heights = ColumnHeights::of(feet, lx, lz);
-        let has_bores = feet.iter().any(|f| f.has_bores());
         Self {
             wg,
             map,
@@ -728,44 +751,43 @@ impl<'a> ColumnSampler<'a> {
             x,
             z,
             col_ground,
-            heights,
+            column: Column::new(feet, local_xz),
             beside: None,
-            near_sheer: true,
-            feet: *feet,
-            has_bores,
+            may_bare_sides: true,
             tread: TreadCache::Unchecked,
         }
     }
 
     fn is_bore_cut(&self, y: i32) -> bool {
-        self.has_bores && feet_bore_cut(&self.feet, y)
+        self.column.has_bores && feet_bore_cut(&self.column.feet, y)
     }
 
     /// The columns at `-x`, `+x`, `-z` and `+z`. One in another map square, whose ground this
     /// square's list does not tell, counts as this column itself, which has no sliver beside it.
-    fn columns_beside(&mut self) -> &[ColumnHeights; 4] {
-        let (list, map, seed, x, z, own) = (&self.sq.list, self.map, self.seed, self.x, self.z, &self.feet);
-        let (of, heights) = (MapSquares::square_of_voxel(x, z), self.heights);
+    fn columns_beside(&mut self) -> &[Column; 4] {
+        let (list, map, seed, x, z, own) = (&self.sq.list, self.map, self.seed, self.x, self.z, self.column);
+        let of = MapSquares::square_of_voxel(x, z);
         self.beside.get_or_insert_with(|| {
             [[-1, 0], [1, 0], [0, -1], [0, 1]].map(|[dx, dz]| {
                 let (bx, bz) = (x + dx, z + dz);
                 if [bx, bz].map(|n| n.div_euclid(CELL)) == [x, z].map(|n| n.div_euclid(CELL)) {
-                    ColumnHeights::of(own, bx.rem_euclid(CELL) as usize, bz.rem_euclid(CELL) as usize)
+                    Column::new(&own.feet, [bx, bz].map(|n| n.rem_euclid(CELL) as usize))
                 } else if MapSquares::square_of_voxel(bx, bz) != of {
-                    heights
+                    own
                 } else {
                     let (feet, lx, lz) = column_feet(map, list, seed, bx, bz);
-                    ColumnHeights::of(&feet, lx, lz)
+                    Column::new(&feet, [lx, lz])
                 }
             })
         })
     }
 
     /// Whether the filled voxel at `y` is of the ground's skin: the surface cuts the voxel itself, or a
-    /// sliver beside it, which shows the voxel's block.
-    fn is_skin(&mut self, y: i64) -> bool {
-        self.heights.surface_cuts(y)
-            || (self.near_sheer && self.columns_beside().iter().any(|column| column.sliver_of_a_block_beside(y)))
+    /// sliver beside it, which shows the voxel's block when no block lies under it ([`sliver_owner`]).
+    fn is_skin(&mut self, y: i32) -> bool {
+        self.column.surface_cuts(y)
+            || (self.may_bare_sides
+                && self.columns_beside().iter().any(|column| !column.filled(y) && !column.filled(y - 1)))
     }
 
     fn natural_block(&mut self, y: i32, open: bool) -> MorkBlockId {
@@ -778,14 +800,13 @@ impl<'a> ColumnSampler<'a> {
         if self.is_bore_cut(y) {
             return self.wg.rock;
         }
-        let wy = i64::from(y);
-        if self.is_skin(wy) {
+        if self.is_skin(y) {
             return top_material(self.wg);
         }
         // Counted from the middle of the column, which the steepest skin reaches down past: subsoil
         // lies under it even so.
-        let depth = self.col_ground - wy;
-        if (0..=i64::from(self.wg.shape.subsoil_depth)).contains(&depth) || self.is_skin(wy + 1) {
+        let depth = self.col_ground - i64::from(y);
+        if (0..=i64::from(self.wg.shape.subsoil_depth)).contains(&depth) || self.is_skin(y + 1) {
             self.wg.subsoil
         } else {
             self.wg.rock
@@ -1123,14 +1144,14 @@ pub fn generate_map_chunk(
         return ground;
     }
 
-    let near_sheer = chunk_near_sheer(map, sq, seed, pos, &feet);
+    let may_bare_sides = chunk_bares_sides(map, sq, seed, pos, &feet);
     let above_y = i64::from(low.y + (facets::NODES_A_SIDE as i32) * CELL);
     let mut above_nodes = [0i16; 25];
     for (i, foot) in feet.iter().enumerate() {
         above_nodes[i] = clamp_depth(foot.depth(above_y));
     }
 
-    if !near_sheer && houses.len == 0 && ground.solid_cells() == u64::MAX && above_nodes.iter().all(|&d| d > 0) {
+    if !may_bare_sides && houses.len == 0 && ground.solid_cells() == u64::MAX && above_nodes.iter().all(|&d| d > 0) {
         let min_ground = feet.iter().map(|f| f.ground).min().unwrap_or(0).div_euclid(Q);
         if min_ground - i64::from(low.y + EDGE as i32 - 1) > i64::from(wg.shape.subsoil_depth) {
             out.fill(Voxel::bare(wg.rock).expect("rock block fits in voxel word"));
@@ -1152,7 +1173,7 @@ pub fn generate_map_chunk(
                     let wx = low.x + (cx * facets::CELL_VOXELS + lx) as i32;
                     let house = houses.at(&sq.houses, wx, wz);
                     let mut sampler = ColumnSampler::new(wg, map, sq, seed, [wx, wz], [lx, lz], &c_feet);
-                    sampler.near_sheer = near_sheer;
+                    sampler.may_bare_sides = may_bare_sides;
                     fill.fill_column(&mut sampler, house, [cx, cz], [lx, lz], top_corners);
                 }
             }
@@ -1585,7 +1606,7 @@ mod tests {
         walkable_cells: usize,
         steep_cells: usize,
         skin_not_top: Vec<(VoxelPos, MorkBlockId)>,
-        mouth_lip: usize,
+        over_bore_checked: usize,
         tunnel_wall_checked: usize,
         tunnel_roof_checked: usize,
         tunnel_non_rock: usize,
@@ -1603,14 +1624,11 @@ mod tests {
         seed: u64,
     }
 
-    /// Whether a bore bends the ground in the cell of the voxel at `at`, or of the one below it. At a
-    /// tunnel's mouth the bore, and not the land's surface, opens the side of such blocks, which are of
-    /// what lay that deep.
-    fn bore_shapes(env: &AuditEnv<'_>, at: VoxelPos) -> bool {
+    /// What the block at `at` must be of once it shows on the ground's skin: the rock round a tunnel, else
+    /// the top material.
+    fn block_of_skin(env: &AuditEnv<'_>, at: VoxelPos) -> MorkBlockId {
         let (feet, _, _) = column_feet(env.map, &env.built.list, env.seed, at.x, at.z);
-        let low = (at.y - 1).div_euclid(CELL) * CELL;
-        let high = (at.y.div_euclid(CELL) + 1) * CELL;
-        [low, high - CELL, high].map(i64::from).iter().any(|&y| feet.iter().any(|f| f.depth(y) != f.ground - y * Q))
+        if feet_bore_cut(&feet, at.y) { env.wg.rock } else { env.wg.surface }
     }
 
     /// The voxel whose block unmarked natural ground at `wv` is of, and that block: its own, or its
@@ -1816,9 +1834,6 @@ mod tests {
                     {
                         continue;
                     }
-                    if !feet_bore_cut(c_feet, wv.y) {
-                        continue;
-                    }
                     let on_road_tread = env
                         .built
                         .list
@@ -1827,8 +1842,15 @@ mod tests {
                     if on_road_tread {
                         continue;
                     }
-                    let (_, id) = block_of_ground(chunk.chunks, chunk.adj_ground, wv);
+                    let (of, id) = block_of_ground(chunk.chunks, chunk.adj_ground, wv);
                     if id == AIR {
+                        continue;
+                    }
+                    if !feet_bore_cut(c_feet, wv.y) {
+                        audit.over_bore_checked += 1;
+                        if id != block_of_skin(env, of) {
+                            audit.skin_not_top.push((wv, id));
+                        }
                         continue;
                     }
                     let below_filled = filled_at(VoxelPos::new(wv.x, wv.y - 1, wv.z));
@@ -1934,12 +1956,7 @@ mod tests {
                                     let wv =
                                         VoxelPos::new(low_x + v[0] as i32, low_y + v[1] as i32, low_z + v[2] as i32);
                                     let (of, id) = block_of_ground(chunks, &adj_ground, wv);
-                                    if id == AIR || id == env.wg.surface {
-                                        continue;
-                                    }
-                                    if bore_shapes(env, wv) || bore_shapes(env, of) {
-                                        audit.mouth_lip += 1;
-                                    } else {
+                                    if id != AIR && id != block_of_skin(env, of) {
                                         audit.skin_not_top.push((wv, id));
                                     }
                                 }
@@ -2000,7 +2017,7 @@ mod tests {
         assert!(audit.tunnel_wall_checked > 0, "expected tunnel wall voxels checked");
         assert!(audit.tunnel_roof_checked > 0, "expected tunnel roof voxels checked");
         assert_eq!(audit.skin_not_top, [], "the ground's whole skin is of the top material, steep or not");
-        assert!(audit.mouth_lip < 10, "{} voxels at tunnels' mouths are of what lay deeper", audit.mouth_lip);
+        assert!(audit.over_bore_checked > 100, "expected skin over tunnels' mouths, got {}", audit.over_bore_checked);
         assert_eq!(audit.tunnel_non_rock, 0, "tunnel bore walls and roof must stay rock");
         assert!(
             audit.gentle_dig_checked > 100 && audit.steep_dig_checked > 50,
