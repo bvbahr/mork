@@ -145,6 +145,31 @@ impl ChunkGround {
         })
     }
 
+    /// How far natural ground reaches into `voxel`'s cube toward its side `toward` (a unit way along one
+    /// axis), from the side opposite, whatever its mark: from 0 to 1 voxel. Where more than one plane
+    /// bounds the ground there it may be said to reach farther than it does, never less far.
+    #[must_use]
+    pub fn reach_into(&self, voxel: [usize; 3], toward: [i32; 3]) -> f32 {
+        let (cell, _) = places(voxel);
+        let depths = self.cell(cell).map(i32::from);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap, reason = "within a cell")]
+        let base = voxel.map(|c| (c % CELL_VOXELS) as i32);
+        // The greatest depths at the corners of the side opposite, and of the side `toward`.
+        let (mut from, mut to) = (i64::MIN, i64::MIN);
+        for k in 0..8 {
+            let high = [0, 1, 2].map(|axis| k >> axis & 1);
+            let depth = depth::at(&depths, [0, 1, 2].map(|axis| (base[axis] + high[axis]) * VOXEL));
+            let greatest = if (0..3).any(|axis| toward[axis] == 2 * high[axis] - 1) { &mut to } else { &mut from };
+            *greatest = depth.max(*greatest);
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a share of two depths, for the eye")]
+        match (from > 0, to > 0) {
+            (_, true) => 1.0,
+            (false, false) => 0.0,
+            (true, false) => from as f32 / (from - to) as f32,
+        }
+    }
+
     /// Whether natural ground enters `voxel`'s cube (`holds_ground`) though its middle is open
     /// (`!filled`), regardless of mark.
     #[must_use]

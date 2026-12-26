@@ -35,7 +35,8 @@ bool block_mark_of(const MorkCrosshair *crosshair, const MorkAim *aim, const Cam
         /* Whole voxels from the eye's chunk first, which are few, so that nothing is rounded however far
            from the world's origin the two are. */
         int64_t from_chunk = (int64_t)aim->mark[axis] - (int64_t)eye->chunk[axis] * MORK_CHUNK_EDGE_VOXELS;
-        out->placement.corner[axis] = ((float)from_chunk * VOXEL_METRES - eye->offset[axis]) * NEARER;
+        float from_eye = (float)from_chunk * VOXEL_METRES + aim->mark_slide[axis] - eye->offset[axis];
+        out->placement.corner[axis] = from_eye * NEARER;
         out->shade.side[axis] = (float)aim->side[axis];
     }
     out->placement.corner[3] = VOXEL_METRES * NEARER;

@@ -2012,6 +2012,7 @@ fn a_build_and_an_aim_are_checked_as_they_come_from_c() {
         marks: 1,
         mark: [7; 3],
         mark_over: 1,
+        mark_slide: [7.0; 3],
     };
     let aim = |core: *mut MorkCore, direction: *const f32| {
         let mut out = untouched;

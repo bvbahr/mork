@@ -152,8 +152,8 @@ static void check_inside(void)
     check_facing("in a corner of the block", (float[]){ 2.001f, 2.999f, 3.001f }, 6, false);
 }
 
-/* On a slope the aim meets a sliver of ground, and the mark is on the block that owns it: one block's size
-   there, whatever was hit, and drawn through the ground over it. */
+/* On a slope the aim meets a sliver of ground, and the mark is on the block that owns it: one block's size,
+   whatever was hit, slid as far as the aim says, and drawn through the ground over it. */
 static void check_on_a_slope(void)
 {
     MorkAim aim = {
@@ -163,18 +163,19 @@ static void check_on_a_slope(void)
         .marks = 1,
         .mark = { 4, 4, 6 },
         .mark_over = 1,
+        .mark_slide = { 0.0f, 0.375f, -0.125f },
     };
     Camera camera = camera_at(&(MorkPosition){ .offset = { 1.0f, 3.0f, 2.0f } });
     BlockMark mark = {};
     bool drawn = block_mark_of(&SHOWN, &aim, &camera, 1.5f, &mark);
-    const float WANTED[3] = { 1.0f, -1.0f, 1.0f };
+    const float WANTED[3] = { 1.0f, -0.625f, 0.875f };
     const float *corner = mark.placement.corner;
     float nearer = corner[3] / EDGE;
     bool placed = nearer < 1.0f && nearer > 1.0f - NEAR_ENOUGH;
     for (int axis = 0; axis < 3; axis++) {
         placed = placed && fabsf(corner[axis] - WANTED[axis] * nearer) < 1e-5f;
     }
-    check(drawn && placed, "the mark is on the block dug, one block wide: its corner at (%g, %g, %g), %g wide",
+    check(drawn && placed, "the mark is slid from the block dug, one block wide: its corner at (%g, %g, %g), %g wide",
           (double)corner[0], (double)corner[1], (double)corner[2], (double)corner[3]);
     check(mark.over_ground, "it is drawn through the ground over it");
 }

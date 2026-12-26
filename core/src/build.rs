@@ -237,7 +237,7 @@ fn beside(at: VoxelPos, [x, y, z]: [i32; 3]) -> VoxelPos {
 }
 
 /// What a line of sight ends at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Aim {
     /// The first voxel on the line that holds a block: what a break takes.
     pub hit: VoxelPos,
@@ -255,6 +255,9 @@ pub struct Aim {
     pub mark: Option<VoxelPos>,
     /// Whether the mark also draws through the ground lying over it, so that a slope does not hide it.
     pub mark_over: bool,
+    /// How far the mark is slid out of its block's place, in metres, to come out of the ground lying
+    /// over the block ([`mark_slide`]); all 0 for a block that none lies over.
+    pub mark_slide: [f32; 3],
 }
 
 impl Aim {
@@ -301,7 +304,7 @@ pub fn aim(
     loop {
         let at = VoxelPos::new(voxel[0], voxel[1], voxel[2]);
         if table.solid(block(at)?) {
-            return Some(Aim { hit: at, before, side, look, mark: Some(at), mark_over: false });
+            return Some(Aim { hit: at, before, side, look, mark: Some(at), mark_over: false, mark_slide: [0.0; 3] });
         }
         let axis = (0..3).min_by(|&a, &b| next[a].total_cmp(&next[b])).expect("three axes");
         if next[axis] > reach {
@@ -532,7 +535,40 @@ pub fn aim_faceted(
     let plan = expand_dig_faceted(hit.voxel, table, ground, &voxel).ok();
     let mark = plan.and_then(|_| dug_voxel(hit.voxel, table, ground, &voxel).ok());
     let mark_over = plan.is_some_and(|plan| matches!(hit.kind, HitKind::Facet(_)) || plan.len > 1);
-    Some(Aim { hit: hit.voxel, before, side, look, mark, mark_over })
+    let mark_slide = mark.map_or([0.0; 3], |block| {
+        let of_sliver = [hit.voxel.x - block.x, hit.voxel.y - block.y, hit.voxel.z - block.z];
+        let toward = if block == hit.voxel { side } else { Some(of_sliver) };
+        toward.map_or([0.0; 3], |toward| mark_slide(block, toward, table, ground, &voxel))
+    });
+    Some(Aim { hit: hit.voxel, before, side, look, mark, mark_over, mark_slide })
+}
+
+/// How far the mark on `block` is slid toward `side`, in metres: as far as the ground reaches into the
+/// block's own sliver on that side, which is a block at most, and not at all where it has none there.
+/// So the crosshair is on the mark when it is on the sliver. It goes by the block and the side alone,
+/// for the mark to hold still while the crosshair crosses them.
+///
+/// On ground steep along both x and z, what lies over one block can be higher than a block. No one
+/// place then holds all of it, and the lowest corner of the block's own ground is left out.
+fn mark_slide(
+    block: VoxelPos,
+    side: [i32; 3],
+    table: &MorkBlockTable,
+    ground: &impl facets::Ground,
+    voxel: &impl Fn(VoxelPos) -> Option<Voxel>,
+) -> [f32; 3] {
+    let at = beside(block, side);
+    let owned = unmarked_sliver(at, table, ground, voxel) == Some(true)
+        && ground::sliver_owner(ground, at) == SliverOwner::Owned(block);
+    let Some(chunk) = ground.chunk(at.chunk()).filter(|_| owned) else {
+        return [0.0; 3];
+    };
+    let reach = chunk.reach_into(local_of(at), side) * VOXEL_METRES;
+    side.map(|to| match to.signum() {
+        0 => 0.0,
+        1 => reach,
+        _ => -reach,
+    })
 }
 
 impl EditPlan {
@@ -1046,6 +1082,7 @@ mod tests {
                 look: z,
                 mark: Some(voxel([0, 3, 5])),
                 mark_over: false,
+                mark_slide: [0.0; 3],
             }
         );
         let down = aim(&eye, look([0.0, -2.0, 0.0]), 4.0, &table(), world(&[[0, -1, 0]])).expect("the ground");
@@ -1119,6 +1156,7 @@ mod tests {
                 look: z,
                 mark: Some(voxel([0, 3, 0])),
                 mark_over: false,
+                mark_slide: [0.0; 3],
             }
         );
     }
@@ -1512,6 +1550,155 @@ mod tests {
                 with_slivers > 0 && below > 0 && beside > 0,
                 "aimed at {with_slivers} blocks with slivers, {below} slivers over their block and {beside} beside it"
             );
+        }
+
+        /// Chunks all round the origin's, whose ground is as deep at a corner as `depth` says.
+        fn land(depth: impl Fn(i32, i32, i32) -> i32) -> TestGround {
+            let mut world = TestGround::new(&table());
+            for at in 0..27 {
+                let at = ChunkPos::new(at % 3 - 1, at / 3 % 3 - 1, at / 9 - 1);
+                world.add_chunk(at, stone(), &depth);
+            }
+            world
+        }
+
+        fn aimed_at(world: &TestGround, feet: &MorkPosition, dir: Look) -> Option<Aim> {
+            aim_faceted(&habitus(), &world.table, feet, dir, world, |p| world.voxel(p))
+        }
+
+        /// Whether the look along `aimed` from the eyes over `feet` meets its mark, where the mark is slid to.
+        fn crosshair_on_mark(aimed: &Aim, feet: &MorkPosition) -> bool {
+            const ROUNDING: f32 = 0.002;
+            let mark = aimed.mark.expect("a mark");
+            let eye = eyes(&habitus(), feet).expect("near");
+            let middle = eye.to(&MorkPosition::of_voxel_centre([mark.x, mark.y, mark.z]));
+            let along = aimed.look.direction();
+            let (mut from, mut to) = (0.0_f32, f32::INFINITY);
+            for axis in 0..3 {
+                let middle = middle[axis] + aimed.mark_slide[axis];
+                let half = HALF_VOXEL + ROUNDING;
+                let (a, b) = ((middle - half) / along[axis], (middle + half) / along[axis]);
+                (from, to) = (from.max(a.min(b)), to.min(a.max(b)));
+            }
+            from <= to
+        }
+
+        /// The mark comes out of the ground lying over its block as far as that ground goes, so that the
+        /// crosshair is on it, and stays in its place while the crosshair is on one side of one block.
+        #[test]
+        fn a_mark_is_slid_out_of_the_ground_over_its_block_and_holds_still() {
+            // The ground's height in 256ths of a voxel, over 4 voxels, and what it rises by in one along x and z.
+            let grounds = [("flat", 51, 0, 0), ("30 degrees", 100, 128, 64), ("steep along x", 100, 640, 0)];
+            for (name, over, rise_x, rise_z) in grounds {
+                let surface = |x: i32, z: i32| over + rise_x * (x - 4) + rise_z * (z - 4);
+                let world = land(|x, y, z| 256 * (4 - y) + surface(x, z));
+                let feet = MorkPosition::of_voxel_centre([3, 5, 3]);
+                let mut slides = BTreeMap::new();
+                let (mut on_block, mut over_block, mut beside_block) = (0, 0, 0);
+                for ix in -30..=30_i16 {
+                    for iy in -20..=6_i16 {
+                        let dir = look([1.0, 0.1 * f32::from(iy), 0.1 * f32::from(ix)]);
+                        let Some(aimed) = aimed_at(&world, &feet, dir) else { continue };
+                        let (hit, mark) = (aimed.hit, aimed.mark.expect("every chunk near is held"));
+                        assert!(crosshair_on_mark(&aimed, &feet), "{name}: the crosshair is on the mark: {aimed:?}");
+
+                        let to_sliver = [hit.x - mark.x, hit.y - mark.y, hit.z - mark.z];
+                        let toward = if hit == mark { aimed.side.expect("from outside") } else { to_sliver };
+                        let slid = *slides.entry(([mark.x, mark.y, mark.z], toward)).or_insert(aimed.mark_slide);
+                        assert_eq!(slid, aimed.mark_slide, "{name}: the mark on {mark:?} moved: {aimed:?}");
+                        if toward == [0, 1, 0] {
+                            let corners =
+                                [(0, 0), (1, 0), (0, 1), (1, 1)].map(|(x, z)| surface(mark.x + x, mark.z + z));
+                            let highest = corners.into_iter().max().expect("four") - 256 * (mark.y + 1 - 4);
+                            let highest = f32::from(i16::try_from(highest.clamp(0, 256)).expect("clamped"));
+                            let owned = world.chunks[&hit.chunk()].0.sliver(local_of(beside(mark, toward)));
+                            let wanted = if owned { highest / 256.0 * VOXEL_METRES } else { 0.0 };
+                            assert!(
+                                slid[0] == 0.0 && (slid[1] - wanted).abs() < 1e-5 && slid[2] == 0.0,
+                                "{name}: the mark on {mark:?} is slid by {slid:?} and not {wanted}"
+                            );
+                        } else if hit != mark {
+                            assert!(
+                                slid[0] < 0.0 && slid[1] == 0.0 && slid[2] == 0.0,
+                                "{name}: out of the face: {slid:?}"
+                            );
+                        }
+                        on_block += u32::from(hit == mark);
+                        over_block += u32::from(to_sliver == [0, 1, 0]);
+                        beside_block += u32::from(to_sliver[1] == 0 && hit != mark);
+                    }
+                }
+                assert!(over_block > 0, "{name}: no sliver over its block was aimed at");
+                assert_eq!(on_block > 0, rise_x > 0, "{name}: {on_block} aims at a block itself");
+                assert_eq!(beside_block > 0, rise_x > 256, "{name}: {beside_block} aims at a sliver beside its block");
+            }
+        }
+
+        /// A block that no ground lies over is framed exactly where it is.
+        #[test]
+        fn a_mark_is_not_slid_where_no_ground_lies_over_its_block() {
+            let feet = MorkPosition::of_voxel_centre([4, 5, 4]);
+            let eye = eyes(&habitus(), &feet).unwrap();
+            let toward = |[x, y, z]: [i32; 3], up: f32| {
+                look(eye.to(&MorkPosition::of_voxel_centre([x, y, z]).moved([0.0, up, 0.0]).unwrap()))
+            };
+            let mark_of = |world: &TestGround, dir: Look, at: VoxelPos| {
+                let aimed = aimed_at(world, &feet, dir).expect("in reach");
+                assert_eq!((aimed.hit, aimed.mark), (at, Some(at)));
+                aimed.mark_slide
+            };
+
+            // Placed on ground with slivers all over, and ground made whole by a placement.
+            let mut world = land(|_, y, _| 256 * (4 - y) + 51);
+            let placed = VoxelPos::new(6, 4, 4);
+            world.set_voxel(placed, Voxel::new(brick(), PLAYER_WORK).unwrap());
+            assert_eq!(mark_of(&world, toward([6, 4, 4], 0.2), placed), [0.0; 3], "a placed block");
+            let whole = VoxelPos::new(6, 3, 4);
+            world.set_voxel(placed, Voxel::new(AIR, PLAYER_WORK).unwrap());
+            world.set_voxel(whole, Voxel::new(stone(), PLAYER_WORK).unwrap());
+            assert_eq!(mark_of(&world, toward([6, 3, 4], 0.2), whole), [0.0; 3], "ground made whole");
+
+            // The surface is 0.3 of a voxel under the top of the block it is in, which has no sliver.
+            let world = land(|_, y, _| 256 * (4 - y) + 179);
+            let standing_out = VoxelPos::new(6, 4, 4);
+            assert!(world.chunks[&standing_out.chunk()].0.filled(local_of(standing_out)));
+            assert_eq!(mark_of(&world, toward([6, 4, 4], 0.1), standing_out), [0.0; 3], "never into the ground");
+
+            // The side of a block that a dig has bared, which has a sliver over it.
+            let mut world = land(|_, y, _| 256 * (4 - y) + 51);
+            let hole = VoxelPos::new(5, 3, 4);
+            world.set_voxel(hole, Voxel::new(AIR, PLAYER_WORK).unwrap());
+            let eye_in_hole = MorkPosition::of_voxel_centre([hole.x, hole.y, hole.z]);
+            let feet = eye_in_hole.moved([0.0, -habitus().eye_height, 0.0]).unwrap();
+            let cut = aimed_at(&world, &feet, look([1.0, 0.0, 0.0])).expect("in reach");
+            assert_eq!((cut.hit, cut.side), (whole, Some([-1, 0, 0])));
+            assert_eq!((cut.mark, cut.mark_slide), (Some(whole), [0.0; 3]), "a cut side");
+        }
+
+        /// At a chunk that is not held nothing is slid, whichever of a block and its sliver is in it.
+        #[test]
+        fn a_mark_is_not_slid_where_the_chunk_beside_is_not_held() {
+            // The surface is just over the border of two chunks, the block under it and its sliver over it.
+            let depth = |_: i32, y: i32, _: i32| -256 * y + 51;
+            let (block, sliver) = (VoxelPos::new(4, -1, 4), VoxelPos::new(4, 0, 4));
+            let feet = MorkPosition::of_voxel_centre([4, 1, 4]);
+            let down = look([0.0, -1.0, 0.0]);
+            let slide = |world: &TestGround| mark_slide(block, [0, 1, 0], &world.table, world, &|p| world.voxel(p));
+
+            let mut world = land(depth);
+            let held = aimed_at(&world, &feet, down).expect("in reach");
+            assert_eq!((held.hit, held.mark), (sliver, Some(block)));
+            assert!(held.mark_slide[1] > 0.0);
+            assert_eq!(slide(&world), held.mark_slide);
+
+            world.chunks.remove(&block.chunk());
+            let ownerless = aimed_at(&world, &feet, down).expect("the sliver is held");
+            assert_eq!((ownerless.hit, ownerless.mark, ownerless.mark_slide), (sliver, None, [0.0; 3]));
+            assert_eq!(slide(&world), [0.0; 3]);
+
+            let mut world = land(depth);
+            world.chunks.remove(&sliver.chunk());
+            assert_eq!(slide(&world), [0.0; 3]);
         }
 
         #[test]

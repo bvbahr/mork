@@ -890,3 +890,32 @@ fn a_box_is_rounded_to_the_nearest_unit() {
     // 0.35 m is 367001.6 units and 1.8 m is 1887436.75 in the f32 that content gives.
     assert_eq!(BodyBox::new(0.35, 1.8), BodyBox { radius: 367_002, height: 1_887_437 });
 }
+
+#[test]
+fn the_ground_reaches_into_a_voxel_as_far_as_its_highest_point_there() {
+    // The surface is `at` voxels along an axis from the chunk's low side and rises by `rise` in one across it, the
+    // ground on its low side or its high side.
+    let reach = |axis: usize, up: i32, at: f64, rise: f64, voxel: i32| {
+        let across = (axis + 1) % 3;
+        let ground = ground_of([0; 3], [1; 3], |p| f64::from(up) * (at + rise * (p[across] - 5.0) - p[axis]));
+        let (mut place, mut toward) = ([5; 3], [0; 3]);
+        (place[axis], toward[axis]) = (usize::try_from(voxel).expect("in the chunk"), up);
+        ground.chunk(ChunkPos::new(0, 0, 0)).expect("held").reach_into(place, toward)
+    };
+    for axis in 0..3 {
+        for (up, at, rise, voxel, wanted) in [
+            (1, 6.25, 0.0, 6, 0.25),
+            (1, 6.25, 0.5, 6, 0.75),
+            (1, 6.25, 1.0, 6, 1.0),
+            (1, 6.25, 0.0, 5, 1.0),
+            (1, 6.25, 0.0, 7, 0.0),
+            (-1, 6.25, 0.0, 6, 0.75),
+            (-1, 6.25, 0.5, 6, 0.75),
+            (-1, 6.25, 0.0, 7, 1.0),
+            (-1, 6.25, 0.0, 5, 0.0),
+        ] {
+            let got = reach(axis, up, at, rise, voxel);
+            assert!((got - wanted).abs() < 1e-6, "axis {axis}, {up}, {at} + {rise}, voxel {voxel}: {got} for {wanted}");
+        }
+    }
+}

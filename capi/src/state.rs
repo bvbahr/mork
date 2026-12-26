@@ -644,7 +644,7 @@ impl MorkBuild {
 
 /// What the player looks at within its reach.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MorkAim {
     /// 1 when a block is there, else 0; `hit` is its voxel, which a break takes.
     pub hits: u8,
@@ -666,12 +666,15 @@ pub struct MorkAim {
     /// 1 when the outline also draws through the ground lying over the block, so that a slope does
     /// not hide it, else 0.
     pub mark_over: u8,
+    /// How far the outline is slid out of the block's place, in metres, to come out of the ground lying
+    /// over the block; all 0 where none does.
+    pub mark_slide: [f32; 3],
 }
 
 impl From<Option<Aim>> for MorkAim {
     fn from(aim: Option<Aim>) -> Self {
         let voxel = |at: VoxelPos| [at.x, at.y, at.z];
-        let Some(Aim { hit, before, side, look, mark, mark_over }) = aim else {
+        let Some(Aim { hit, before, side, look, mark, mark_over, mark_slide }) = aim else {
             return Self::default();
         };
         Self {
@@ -684,6 +687,7 @@ impl From<Option<Aim>> for MorkAim {
             marks: u8::from(mark.is_some()),
             mark: mark.map_or([0; 3], voxel),
             mark_over: u8::from(mark_over),
+            mark_slide,
         }
     }
 }
@@ -2852,6 +2856,7 @@ mod tests {
             look,
             mark: Some(VoxelPos::new(-17, 3, 40)),
             mark_over: false,
+            mark_slide: [0.0; 3],
         };
         let under = MorkAim {
             hits: 1,
@@ -2866,8 +2871,9 @@ mod tests {
         let room = Aim { before: Some(VoxelPos::new(-17, 4, 40)), ..ground };
         assert_eq!(MorkAim::from(Some(room)), MorkAim { places: 1, before: [-17, 4, 40], ..under });
         assert_eq!(MorkAim::from(Some(Aim { side: None, ..ground })), MorkAim { side: [0; 3], ..under });
-        let slope = Aim { mark: Some(VoxelPos::new(-17, 2, 40)), mark_over: true, ..ground };
-        assert_eq!(MorkAim::from(Some(slope)), MorkAim { mark: [-17, 2, 40], mark_over: 1, ..under });
+        let mark_slide = [0.0, 0.25, 0.0];
+        let slope = Aim { mark: Some(VoxelPos::new(-17, 2, 40)), mark_over: true, mark_slide, ..ground };
+        assert_eq!(MorkAim::from(Some(slope)), MorkAim { mark: [-17, 2, 40], mark_over: 1, mark_slide, ..under });
         assert_eq!(MorkAim::from(Some(Aim { mark: None, ..ground })), MorkAim { marks: 0, mark: [0; 3], ..under });
         assert_eq!(MorkAim::from(None), MorkAim::default());
     }
