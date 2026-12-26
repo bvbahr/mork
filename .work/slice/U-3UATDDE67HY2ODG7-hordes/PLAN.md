@@ -13,7 +13,7 @@ Sizes are against each other: step 3 is 2.
    - *The owner sees:* they walk to a horde that nobody placed about them, and judge how zombies turn up at 96 m.
 - [x] 2. **Those left behind fold** [2]. task/horde-fold (U-M2PIULBUS7FBKHEV), on main with ce67c916c; the unit stays open until the owner has left a horde and come back. The looks once a second, back into their own horde or one near by, a line of their own, and staying live where none of that will do. *The owner sees:* they walk away, wait, and come back to as many as they left.
 - [x] 3. **Hordes travel** [2]. task/horde-travel (U-GDEXE25B2UO4OCDZ), on main with 8b04dbba3; the unit stays open until the owner has seen one come and go. Trips about a home, rests, the empty server, and live zombies that keep to their horde. *The owner sees:* they stand still, and one goes past and is gone.
-- [ ] 4. **The gate** [2]. The world scenario's phases under "Costs" and "Tests" in DESIGN.md, on the reference machine, with their limits written before the first run.
+- [x] 4. **The gate** [2]. task/horde-gate (U-X47IRIN7LWA45W7D), on main with 318951ee5 and closed. The world scenario's phases under "Costs" and "Tests" in DESIGN.md, on the reference machine, with their limits written before the first run.
    - *Judged, with the crowd live:* every tick on which a try was made. Ticks that placed one and ticks that refused every try are reported apart, at least 1,000 of each.
    - *The refused ones* come from the phase with no legal ground. It keeps a few slots free, and its ground is read before it is refused.
 

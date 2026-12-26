@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::{Duration, Instant};
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::build::{Build, Denied};
 use mork_core::metrics::{Distribution, Histogram};
 use mork_core::net::MorkLinkStats;
@@ -21,6 +22,7 @@ use mork_core::net::trust::Fingerprint;
 use mork_core::protocol::{DATAGRAM_ENVELOPE_BYTES, Decline, Tag};
 use mork_core::{clock, thread_cpu};
 
+use crate::actors::ActorHandle;
 use crate::stages::{Obstruction, Pursued, StageLog, TickStages, ToldTick};
 
 /// One entry for each reason a join is declined, indexed by `Decline::index`.
@@ -191,6 +193,28 @@ pub struct HerdRefusals {
     pub no_slot: u64,
 }
 
+impl HerdRefusals {
+    /// Refusals counted after `before`.
+    #[must_use]
+    pub(crate) const fn since(&self, before: &Self) -> Self {
+        Self {
+            player: self.player.saturating_sub(before.player),
+            body: self.body.saturating_sub(before.body),
+            changed_ground: self.changed_ground.saturating_sub(before.changed_ground),
+            no_ground: self.no_ground.saturating_sub(before.no_ground),
+            in_block: self.in_block.saturating_sub(before.in_block),
+            reads: self.reads.saturating_sub(before.reads),
+            no_slot: self.no_slot.saturating_sub(before.no_slot),
+        }
+    }
+
+    /// Sum of refused unfolding tries across every reason.
+    #[must_use]
+    pub const fn total(&self) -> u64 {
+        self.player + self.body + self.changed_ground + self.no_ground + self.in_block + self.reads + self.no_slot
+    }
+}
+
 /// Members folded into a herd since the server started, split by where they went.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HerdFolds {
@@ -320,6 +344,13 @@ pub struct MobStates([u64; MobState::ALL.len()]);
 impl MobStates {
     pub const fn of(&self, state: MobState) -> u64 {
         self.0[state as usize]
+    }
+
+    /// Copies these counts with `state` set to `count`.
+    #[must_use]
+    pub const fn with(mut self, state: MobState, count: u64) -> Self {
+        self.0[state as usize] = count;
+        self
     }
 
     pub(crate) fn count(&mut self, state: MobState) {
@@ -1115,16 +1146,23 @@ impl Counters {
         Some(self.recording.load(Relaxed)).filter(|recording| recording % 2 == 1)
     }
 
-    /// Keeps a tick that began in `recording`, with its pursuits: both, or neither where the log is full, that
-    /// recording has ended or another holds the log. It never waits, as the sim calls it.
-    pub(crate) fn keep_stages(&self, recording: u64, tick: &TickStages, pursuits: impl IntoIterator<Item = Pursued>) {
+    /// Keeps a tick that began in `recording`, with its pursuits and herd placements: all of them,
+    /// or none where the log is full, that recording has ended or another holds the log. It never
+    /// waits, as the sim calls it.
+    pub(crate) fn keep_stages(
+        &self,
+        recording: u64,
+        tick: &TickStages,
+        pursuits: impl IntoIterator<Item = Pursued>,
+        placements: &[(ActorHandle, MorkPosition)],
+    ) {
         let mut log = match self.stages.try_lock() {
             Ok(log) => log,
             Err(TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
             Err(TryLockError::WouldBlock) => return,
         };
         if self.recording_stages() == Some(recording) {
-            log.keep(tick, pursuits);
+            log.keep(tick, pursuits, placements);
         }
     }
 
@@ -1559,7 +1597,6 @@ mod tests {
     use std::sync::atomic::Ordering::Relaxed;
 
     use super::*;
-    use crate::actors::ActorHandle;
     use crate::stages::{RouteAges, Stage};
 
     fn keep(counters: &Counters, recording: u64, tick: u64, mob: ActorHandle) {
@@ -1574,10 +1611,12 @@ mod tests {
             told: 0,
             edits: crate::stages::EditCounts::default(),
             bashes: crate::stages::BashCounts::default(),
+            herds: crate::stages::HerdCounts::default(),
+            full_care_checks: 0,
             edited_chunks: 0,
             states: MobStates::default(),
         };
-        counters.keep_stages(recording, &figures, [(mob, true)]);
+        counters.keep_stages(recording, &figures, [(mob, true)], &[]);
     }
 
     #[test]
@@ -1659,5 +1698,20 @@ mod tests {
             (stats.actors_client_ticks, stats.actors_in_interest, stats.actors_told),
             (200_000, 27_200_000, 6_200_000)
         );
+    }
+
+    #[test]
+    fn herd_refusals_since_subtracts_saturating_and_total_sums_all_reasons() {
+        let before =
+            HerdRefusals { player: 10, body: 2, changed_ground: 5, no_ground: 3, in_block: 7, reads: 1, no_slot: 4 };
+        let after =
+            HerdRefusals { player: 13, body: 1, changed_ground: 5, no_ground: 9, in_block: 11, reads: 6, no_slot: 12 };
+        let delta = after.since(&before);
+        assert_eq!(
+            delta,
+            HerdRefusals { player: 3, body: 0, changed_ground: 0, no_ground: 6, in_block: 4, reads: 5, no_slot: 8 }
+        );
+        assert_eq!(delta.total(), 26);
+        assert_eq!(HerdRefusals::default().total(), 0);
     }
 }

@@ -476,6 +476,7 @@ struct Served {
     held_back: u64,
     longest_wait: u64,
     turns: u64,
+    full_care_checks: u32,
 }
 
 impl Sim {
@@ -570,6 +571,7 @@ impl Sim {
         );
         shared.stats.reduced_checked(served.moved, served.held_back, served.longest_wait);
         shared.stats.reduced_turns(served.turns);
+        self.laps.note_full_care_checks(served.full_care_checks);
     }
 
     /// One tick of a falling mob's fall, within what `allowance` allows it; what it read. A fall that asks for more
@@ -655,6 +657,7 @@ impl Sim {
             if verify { check_standing(habitus, self.step_seconds, &state, &ground) } else { GroundCheck::Clear };
         let mut waited = ran - ask_at;
         let again = ran + ASK_AGAIN_TICKS;
+        served.full_care_checks += u32::from(ready);
         match check {
             GroundCheck::TooManyReads => {
                 waited += 1;
@@ -808,6 +811,7 @@ impl Sim {
         };
         let waited = ran - ask_at;
         let again = ran + ASK_AGAIN_TICKS;
+        served.full_care_checks += u32::from(ready);
         match check {
             GroundCheck::TooManyReads => unreachable!("faceted standing check uses prepared ChunkGround"),
             GroundCheck::InBlock => {

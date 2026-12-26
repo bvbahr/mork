@@ -53,7 +53,9 @@ Out, each because the approved plan does not ask for it here:
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
 - Step 1a (48567f3ce, closed): `dp dig U-TCRCVR6GRVWY3DEU` holds its proof: hordes stand in a new world from content and are saved with it.
-- Steps 1b, 2 and 3: the Evidence of their tasks (U-LBVJNB4KJ6E7O6NP, U-M2PIULBUS7FBKHEV, U-GDEXE25B2UO4OCDZ), with the passes measured alone on the reference machine: with nobody near 0.006 ms at the 99th percentile, looking at 504 live zombies while 64 hordes travel 0.053 of 0.1, on ticks on which zombies come out or are refused at most 0.13 of 0.5, on ticks on which the most fold at most 0.053 of 0.2. The whole tick beside 2,048 folded is step 4's.
+- Steps 1b, 2 and 3: the Evidence of their tasks (U-LBVJNB4KJ6E7O6NP, U-M2PIULBUS7FBKHEV, U-GDEXE25B2UO4OCDZ), with the passes measured alone on the reference machine: with nobody near 0.006 ms at the 99th percentile, looking at 504 live zombies while 64 hordes travel 0.053 of 0.1, on ticks on which zombies come out or are refused at most 0.13 of 0.5, on ticks on which the most fold at most 0.053 of 0.2.
+- Step 4 (318951ee5, closed): `dp dig U-X47IRIN7LWA45W7D` holds its proof. On the reference machine the tick's CPU p99 is 2.08 of 8 ms with 504 live, eight players and 2,048 folded, 2.00 on 1,120 ticks that brought zombies out, 1.82 on 1,200 that refused every spot. Over a real link nobody first sees a zombie nearer than 92.7 m, and a killed server has as many as its last save.
+- For the owner to judge: the first and third criterion, and whether the turning up at 96 m is right.
 
 ## Harvest
 - [x] decision: what a horde is (D-VBGHA6VMZZCGBCYK)
@@ -66,5 +68,5 @@ Out, each because the approved plan does not ask for it here:
 - [x] backlog: hordes in the base game, land beyond the seeded area, pits and pens (B-IH23URLKV364VHOD)
 - [ ] backlog: a zombie fades in over the last metres before the edge of what is told, if the owner dislikes how they turn up in step 1's demo. How it is drawn and what it costs the horde night's frame are not known
 - [x] backlog: a noise, a light or a siege sets where a horde goes (noted in B-P4QVZO3FSG7XQSKZ)
-- [ ] perf: to be stated at finalize: the bounded pass by itself (step 1), the tick with 2,048 folded beside L512, on the ticks on which zombies come out and on those that refuse every try (step 4), all on the reference machine, and the size of the save
+- [x] perf, on the reference machine, p99, each beside the limit written before its run: the hordes' part of a tick 0.055 of 0.1 ms with 504 live and 2,048 folded that wait, 0.137 of 0.5 where zombies come out, 0.335 of 0.5 where every spot is read and refused. The whole tick 2.1 of 8 ms at most in all three. In the save a horde takes 79 bytes, so the 64 of a full table some 5 kB
 - [x] learning: nobody walks far on the base land (L-CWE57WA43TW3LTLT)
