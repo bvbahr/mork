@@ -11,7 +11,7 @@ success_criteria:
   - A player who joins at 2, 10 and 60 m from a person, after a restart too, is told of them before or with the ground they stand on
   - 'A trip goes on over a stop and start of the server: unseen with the same rows bit for bit, and held up by a wall on the near side of it, arriving once when it is gone or giving up after content''s time'
   - Every watched trip of the course arrives, around a corner and through a doorway
-  - Bodies change nothing for hordes, for what hunters see, or for how often a client is told of its hunters
+  - Bodies are taken for nobody's player, so hordes come out and fold, hunters look, and clients rank players and hunters as without them, and beside a full horde a close hunter's word gets at most 2 ticks older
   - 64 bodies in one player's interest hold the standing 8 ms tick on the reference machine, and what a cut costs is measured with 1 MB more of tables
   - The owner has seen a day of it on the demo server
 ---
@@ -26,7 +26,7 @@ In:
 - persons run by rules: their table, its save and its content, with a day for each role
 - trips along ways drawn with the course: by the clock while nobody is near, on foot while somebody is
 - a body that comes out before a client could be told of it, and folds again
-- a player found by their seat in the three places that go by the actor's kind today
+- a player told from a person by the slot, in the three places that go by the actor's kind today
 - place, facing, kit and hand of a character moved into its person's row
 - the desk's window on a person's row, and a day on the demo server
 
@@ -45,7 +45,7 @@ Out:
   before it does. Far mobs walk there already, by reading the ground a voxel at a time (`server/src/sim/reduced.rs`).
 - Taking and placing blocks at will is a playtest tool (D-NVOJ2FN3W5UURZRF). A wall across somebody's way is how a test
   holds them up, and nothing here is balanced around it.
-- The change from kind to seat touches the hordes' code and is shown to their lead before it is built.
+- The change from kind to slot touches the hordes' code. Their lead has agreed to it and sees the diff.
 - Nothing is compiled for this milestone until milestone/horde is finished.
 
 
