@@ -1,6 +1,6 @@
 use super::{
-    ActorsContent, BashContent, HearingContent, HuntContent, KindContent, KindModel, NavigationContent, NoiseContent,
-    SpacingContent, WanderContent,
+    ActorsContent, BashContent, HearingContent, HerdContent, HuntContent, KindContent, KindModel, NavigationContent,
+    NoiseContent, SpacingContent, WanderContent,
 };
 use crate::content::MorkHabitus;
 use crate::movement::FULL_INPUT;
@@ -69,6 +69,17 @@ pub const MAX_WANDER_PAUSE_S: f32 = 600.0;
 /// Half-voxel arrival tolerance in metres for an idle wander leg: below this distance a discrete-tick
 /// walker can overshoot and orbit its goal rather than settle on it.
 pub const WANDER_ARRIVAL_M: f32 = 0.25;
+
+/// Slowest pace any kind's herd may declare, in metres a second: a bound of the mechanism so a
+/// herd's per-tick step stays strictly positive in integer micrometres even at `MAX_TICK_HZ`.
+pub const MIN_HERD_PACE_M_PER_S: f32 = 0.01;
+
+/// Longest rest between a herd's trips any kind may declare, in seconds (one day): a bound of the
+/// mechanism that keeps saved remaining rest ticks within a `u32` even at `MAX_TICK_HZ`.
+pub const MAX_HERD_REST_S: f32 = 86_400.0;
+
+/// Farthest from home any kind's herd may draw a trip's goal, in metres: a bound of the mechanism.
+pub const MAX_HERD_ROAM_RADIUS_M: f32 = 65_536.0;
 
 impl WanderContent {
     /// Quantized `MoveInput::forward` in `1..=FULL_INPUT` matching `pace_m_per_s` against `habitus.walk_speed`.
@@ -281,6 +292,25 @@ impl WanderTable {
     }
 }
 
+/// Each herding kind's `HerdContent`, indexed by kind number; `None` for kinds without `herd` or
+/// past the loaded kinds.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HerdTable {
+    entries: [Option<HerdContent>; MORK_MAX_ACTOR_KINDS],
+}
+
+impl HerdTable {
+    /// The herd configuration of the kind numbered `kind`; `None` for a non-herding or unknown kind.
+    pub fn of(&self, kind: u8) -> Option<HerdContent> {
+        self.entries.get(usize::from(kind)).copied().flatten()
+    }
+
+    /// Whether any kind takes part in herds.
+    pub fn any(&self) -> bool {
+        self.entries.iter().any(Option::is_some)
+    }
+}
+
 /// Each kind's habitus by the kind's number, and which kind the players are, as plain data that a
 /// server's options and a client's content block hold, and C reads. Made only from validated
 /// content, so the players' kind is one of the kinds; Rust reads it through its methods.
@@ -455,6 +485,11 @@ impl ActorsContent {
         self.kinds.values().any(|kind| kind.bash.is_some())
     }
 
+    /// Whether any kind takes part in herds.
+    pub fn herds(&self) -> bool {
+        self.kinds.values().any(|kind| kind.herd.is_some())
+    }
+
     /// Each wandering kind's wander configuration by kind number.
     pub fn wander_table(&self) -> WanderTable {
         let mut entries = [None; MORK_MAX_ACTOR_KINDS];
@@ -462,5 +497,14 @@ impl ActorsContent {
             *slot = kind.wander;
         }
         WanderTable { entries }
+    }
+
+    /// Each herding kind's herd configuration by kind number.
+    pub fn herd_table(&self) -> HerdTable {
+        let mut entries = [None; MORK_MAX_ACTOR_KINDS];
+        for (slot, kind) in entries.iter_mut().zip(self.kinds.values()) {
+            *slot = kind.herd;
+        }
+        HerdTable { entries }
     }
 }

@@ -29,13 +29,13 @@ fn only_an_in_time_success_extends_admission_and_only_from_capture() {
 
 fn world(dir: &Scratch) -> (WorldFile, Block, Room) {
     let options = test_options(|content| content.world.max_edited_chunks = 1);
-    let room = Room::new(&options.content, options.spawn_kit.slots());
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
     let (file, store) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let block = Block::from_world(&options, &[], &[], store, None).expect("new");
+    let block = Block::from_world(&options, &[], &[], &[], store, None).expect("new");
     (file, block, room)
 }
 
@@ -129,7 +129,7 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
     let folder = dir.path().join("w".repeat(200)).join("x".repeat(200));
     std::fs::create_dir_all(&folder).expect("nested world");
     let options = test_options(|content| content.world.max_edited_chunks = 2);
-    let room = Room::new(&options.content, options.spawn_kit.slots());
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
     let content = test_shared();
     let before = thread_live_bytes();
     let (file, store) = WorldFile::open(&folder, content, room, || Seeds {
@@ -138,11 +138,12 @@ fn the_playable_block_and_repeated_full_cuts_stay_frozen() {
     })
     .expect("open");
     let Block { shared, mut sim, workshops } =
-        Block::from_world(&options, content.payload(), &[], store, None).expect("new");
+        Block::from_world(&options, content.payload(), &[], &[], store, None).expect("new");
     let bytes = crate::block_bytes(
         &options.content,
         &options.habitus_table,
         &options.hunt_table,
+        &options.herd_table,
         &options.spawn_kit,
         content.payload().len(),
         options.stage_ticks,
@@ -382,13 +383,13 @@ fn serve_gated<'scope, 'env>(
 
 fn world_with(dir: &Scratch, change: impl FnOnce(&mut mork_core::content::ServerConfig)) -> (WorldFile, Block, Room) {
     let options = test_options(change);
-    let room = Room::new(&options.content, options.spawn_kit.slots());
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
     let (file, store) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let block = Block::from_world(&options, &[], &[], store, None).expect("new");
+    let block = Block::from_world(&options, &[], &[], &[], store, None).expect("new");
     (file, block, room)
 }
 
@@ -486,13 +487,13 @@ fn period_extremes_skipped_periods_and_busy_coalescing() {
     let dir = Scratch::new("writer-game-ms-overflow");
     let mut options = test_options(|content| content.world.max_edited_chunks = 1);
     options.game_time_at_start_ms = u64::MAX;
-    let room = Room::new(&options.content, options.spawn_kit.slots());
+    let room = Room::new(&options.content, options.spawn_kit.slots(), options.herd_table.any());
     let (file, store) = WorldFile::open(dir.path(), test_shared(), room, || Seeds {
         terrain: options.content.world.terrain_seed,
         secret: options.secret_seed,
     })
     .expect("open");
-    let Block { shared, mut sim, .. } = Block::from_world(&options, &[], &[], store, None).expect("new");
+    let Block { shared, mut sim, .. } = Block::from_world(&options, &[], &[], &[], store, None).expect("new");
     let start = Instant::now(); // wall: synthetic
     let mut saves = Saves::launch(&shared, file, start);
     let at = start + saves.schedule.period;

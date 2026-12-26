@@ -2763,6 +2763,7 @@ mod scenario {
             &content.config(),
             &support::shared().actors().habitus_table(),
             &support::shared().actors().hunt_table(),
+            &support::shared().actors().herd_table(),
             &support::shared().items().spawn_kit(),
             support::shared().payload().len(),
             // A released server's, which keeps no stages.
