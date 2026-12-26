@@ -50,7 +50,7 @@ Out:
 
 
 ## Next
-The design's third round is with the reviewer. Then task persons-slots is opened and shown to the hordes' lead. Nothing compiles before milestone/horde is finished.
+The design's fifth round, on the six fixes of the fourth, is with the reviewer. Then task persons-slots is opened and shown to the hordes' lead. Nothing compiles before milestone/horde is finished.
 
 ## Evidence
 <!-- Proof against success_criteria: test runs, commits, measurements. -->
