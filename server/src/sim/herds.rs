@@ -14,6 +14,7 @@
 
 use std::num::NonZeroU32;
 
+use mork_core::actors::position::MorkPosition;
 use mork_core::content::{
     HerdSeed, HerdSeedArea, HerdSeedPlacement, HerdTable, MAX_HERD_REST_S, MAX_HERD_WAIT_S, MAX_TICK_HZ, ServerConfig,
     ServerHerdsContent, ServerPlayersContent,
@@ -21,7 +22,12 @@ use mork_core::content::{
 use mork_core::movement::duration_ticks;
 use mork_core::world::coords::{CHUNK_EDGE_METRES, MAX_CHUNK_XZ, VOXELS_PER_METRE};
 
+use crate::stats::{HerdRefusals, HerdStats};
 use crate::storage::SavedHerds;
+
+mod unfold;
+#[allow(unused_imports)]
+pub(crate) use unfold::UnfoldTick;
 
 /// Whole-number horizontal coordinate units per metre (micrometres).
 pub(crate) const HERD_UNITS_PER_METRE: i64 = 1_000_000;
@@ -103,6 +109,23 @@ impl HerdPos {
     /// Whether both horizontal coordinates lie within the world's horizontal chunk span.
     pub(crate) const fn in_world(self) -> bool {
         self.x >= MIN_WORLD_UM && self.x < MAX_WORLD_UM && self.z >= MIN_WORLD_UM && self.z < MAX_WORLD_UM
+    }
+
+    /// Nearest chunk-local `MorkPosition` at height 0, preserving exact chunk coordinates anywhere
+    /// in the world (D-NSOU4ADVCOQXUYOB).
+    pub(crate) fn to_position(self) -> MorkPosition {
+        let chunk_x = i32::try_from(self.x.div_euclid(CHUNK_UM)).expect("herd x chunk fits i32");
+        let chunk_z = i32::try_from(self.z.div_euclid(CHUNK_UM)).expect("herd z chunk fits i32");
+        #[allow(clippy::cast_precision_loss, reason = "chunk edge in metres is exact in f32")]
+        let edge = CHUNK_EDGE_METRES as f32;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "remainder in [0, 8) m")]
+        let off_x = ((self.x.rem_euclid(CHUNK_UM) as f64) / (HERD_UNITS_PER_METRE as f64)) as f32;
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss, reason = "remainder in [0, 8) m")]
+        let off_z = ((self.z.rem_euclid(CHUNK_UM) as f64) / (HERD_UNITS_PER_METRE as f64)) as f32;
+        MorkPosition {
+            chunk: [chunk_x, 0, chunk_z],
+            offset: [off_x.min(edge.next_down()), 0.0, off_z.min(edge.next_down())],
+        }
     }
 
     /// Horizontal Chebyshev distance to `other`, in micrometres.
@@ -193,6 +216,20 @@ impl HerdStream {
         Self { state: seeded }
     }
 
+    /// Deterministic facing (`0..65536`) for a member unfolding from `id` on `trips` at `search`,
+    /// derived from `secret_seed` in a domain separate from trip draws.
+    #[allow(clippy::cast_possible_truncation, reason = "top 16 bits of u64 fit u16")]
+    pub(crate) fn unfold_yaw(secret_seed: u64, id: HerdId, trips: u32, search: SearchProgress) -> u16 {
+        const FACE_DOMAIN: u64 = u64::from_le_bytes(*b"MORKFACE");
+        const SPOT_GAMMA: u64 = 0x9e37_79b9_7f4a_7c15;
+        let herd_tag = (u64::from(trips) << 32) | u64::from(id.get());
+        let spot_tag = (u64::from(search.turn) << 32) | u64::from(search.spot);
+        let mut mix = Self {
+            state: secret_seed ^ FACE_DOMAIN ^ herd_tag.wrapping_mul(Self::GAMMA) ^ spot_tag.wrapping_mul(SPOT_GAMMA),
+        };
+        (mix.next_u64() >> 48) as u16
+    }
+
     pub(crate) fn next_u64(&mut self) -> u64 {
         self.state = self.state.wrapping_add(Self::GAMMA);
         let mut z = self.state;
@@ -254,6 +291,17 @@ fn draw_in_area(stream: &mut HerdStream, origin: HerdPos, area: HerdSeedArea) ->
     HerdPos { x: origin.x + dx, z: origin.z + dz }
 }
 
+/// Compact horizontal footprint of one live actor, gathered once per tick that checks body
+/// clearance so up to 64 unfolding tries scan a small contiguous buffer.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct BodyFootprint {
+    pub(super) chunk_x: i32,
+    pub(super) chunk_z: i32,
+    pub(super) off_x: f32,
+    pub(super) off_z: f32,
+    pub(super) radius: f32,
+}
+
 /// Fixed-capacity table of herds, sized from `world.herds.max_herds` at load. Lines lie
 /// contiguously in creation (strictly ascending `HerdId`) order with no gaps; removing a line
 /// shifts trailing lines down without allocating, so table order never depends on restarts.
@@ -261,6 +309,16 @@ pub(crate) struct Herds {
     rows: Vec<Herd>,
     next_id: NonZeroU32,
     limits: ServerHerdsContent,
+    /// Last herd served a try in unfolding; the next tick resumes after it.
+    last_served: Option<HerdId>,
+    /// Reusable horizontal footprints of live actors, sized once to `capacity.actors`.
+    bodies: Vec<BodyFootprint>,
+    waiting: u32,
+    waiting_herds: u32,
+    longest_wait_ticks: u64,
+    unfolded: u64,
+    unfolded_wide: u64,
+    refused: HerdRefusals,
 }
 
 impl Herds {
@@ -271,15 +329,51 @@ impl Herds {
     }
 
     pub(crate) fn of(content: &ServerConfig, herd: &HerdTable) -> Option<Self> {
-        Self::limits(content, herd).map(Self::new)
+        Self::limits(content, herd).map(|limits| Self::new(limits, content.capacity.actors as usize))
     }
 
     pub(crate) fn bytes(content: &ServerConfig, herd: &HerdTable) -> usize {
-        Self::limits(content, herd).map_or(0, |limits| limits.max_herds as usize * size_of::<Herd>())
+        Self::limits(content, herd).map_or(0, |limits| {
+            limits.max_herds as usize * size_of::<Herd>()
+                + content.capacity.actors as usize * size_of::<BodyFootprint>()
+        })
     }
 
-    pub(crate) fn new(limits: ServerHerdsContent) -> Self {
-        Self { rows: Vec::with_capacity(limits.max_herds as usize), next_id: NonZeroU32::MIN, limits }
+    pub(crate) fn new(limits: ServerHerdsContent, actors: usize) -> Self {
+        Self {
+            rows: Vec::with_capacity(limits.max_herds as usize),
+            next_id: NonZeroU32::MIN,
+            limits,
+            last_served: None,
+            bodies: Vec::with_capacity(actors),
+            waiting: 0,
+            waiting_herds: 0,
+            longest_wait_ticks: 0,
+            unfolded: 0,
+            unfolded_wide: 0,
+            refused: HerdRefusals::default(),
+        }
+    }
+
+    /// Index of the first herd to serve on a tick: the one after `last_served` in `HerdId` order,
+    /// wrapping to 0 when none follows or nothing has been served yet.
+    pub(super) fn start_index(&self) -> usize {
+        self.last_served.and_then(|last| self.rows.iter().position(|herd| herd.id > last)).unwrap_or(0)
+    }
+
+    /// Snapshot of table gauges and cumulative unfolding counters, combined with `live`.
+    pub(crate) fn stats(&self, live: u32) -> HerdStats {
+        HerdStats {
+            herds: u32::try_from(self.rows.len()).expect("herd count fits u32"),
+            folded: self.folded_total(),
+            live,
+            waiting: self.waiting,
+            waiting_herds: self.waiting_herds,
+            longest_wait_ticks: self.longest_wait_ticks,
+            unfolded: self.unfolded,
+            unfolded_wide: self.unfolded_wide,
+            refused: self.refused,
+        }
     }
 
     pub(crate) fn len(&self) -> usize {
@@ -465,7 +559,7 @@ mod tests {
         ];
 
         let seed_once = |secret: u64| {
-            let mut table = Herds::new(limits);
+            let mut table = Herds::new(limits, 0);
             table.seed_new_world(
                 secret,
                 options.content.tick_hz,
@@ -608,7 +702,7 @@ mod tests {
         assert_eq!(rows1.len(), 4);
         let folded_total: u32 = rows1.iter().map(|h| u32::from(h.folded)).sum();
         let stats1 = block1.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-        assert_eq!(stats1.herds, HerdStats { herds: 4, folded: folded_total, live: 0 });
+        assert_eq!(stats1.herds, HerdStats { herds: 4, folded: folded_total, live: 0, ..HerdStats::default() });
         assert!(
             stats1.to_string().contains(&format!("herds: 4 lines, {folded_total} folded, 0 live")),
             "stop report missing herd line:\n{stats1}"
@@ -643,7 +737,7 @@ mod tests {
         assert!(!file_still_empty.created);
         assert_eq!(block_still_empty.sim.herds.as_ref().expect("herds").len(), 0);
         let stats_empty = block_still_empty.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-        assert_eq!(stats_empty.herds, HerdStats { herds: 0, folded: 0, live: 0 });
+        assert_eq!(stats_empty.herds, HerdStats::default());
     }
 
     #[test]
@@ -694,7 +788,7 @@ mod tests {
 
         let (_file, block) = open_world(dir.path(), &options, &[], &[]);
         let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-        assert_eq!(stats.herds, HerdStats { herds: 4, folded: 62, live: 2 });
+        assert_eq!(stats.herds, HerdStats { herds: 4, folded: 62, live: 2, ..HerdStats::default() });
     }
 
     #[test]
@@ -741,7 +835,7 @@ mod tests {
 
         let (_file, mut block) = open_world(dir.path(), &options, &[], &[]);
         let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-        assert_eq!(stats.herds, HerdStats { herds: 2, folded: 1, live: 3 });
+        assert_eq!(stats.herds, HerdStats { herds: 2, folded: 1, live: 3, ..HerdStats::default() });
         assert!(stats.to_string().contains("herds: 2 lines, 1 folded, 3 live"));
 
         // Find live handles belonging to id_a and id_b.
@@ -758,7 +852,7 @@ mod tests {
         assert!(block.sim.herds.as_ref().expect("herds").get(id_a).is_some());
         assert_eq!(
             block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).herds,
-            HerdStats { herds: 2, folded: 1, live: 2 }
+            HerdStats { herds: 2, folded: 1, live: 2, ..HerdStats::default() }
         );
 
         // Despawn last live of Herd A: Herd A (folded=0, live=0) is removed; next_id stays 3.
@@ -768,7 +862,7 @@ mod tests {
         assert_eq!(block.sim.herds.as_ref().expect("herds").next_id().get(), 3);
         assert_eq!(
             block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new()).herds,
-            HerdStats { herds: 1, folded: 1, live: 1 }
+            HerdStats { herds: 1, folded: 1, live: 1, ..HerdStats::default() }
         );
 
         // Despawn live of Herd B: Herd B still lives because folded == 1.
@@ -776,7 +870,7 @@ mod tests {
         block.sim.publish_herds(&block.shared);
         assert!(block.sim.herds.as_ref().expect("herds").get(id_b).is_some());
         let final_stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-        assert_eq!(final_stats.herds, HerdStats { herds: 1, folded: 1, live: 0 });
+        assert_eq!(final_stats.herds, HerdStats { herds: 1, folded: 1, live: 0, ..HerdStats::default() });
         assert!(final_stats.to_string().contains("herds: 1 lines, 1 folded, 0 live"));
     }
 

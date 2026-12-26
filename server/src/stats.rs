@@ -172,8 +172,27 @@ pub struct SpacingStats {
     pub spared: u64,
 }
 
-/// How many herds stand in the table and how many members are folded or live, as of the last change.
-/// All zero where no kind takes part in herds.
+/// Unfolding spot tries refused, each reason counted apart since the server started.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct HerdRefusals {
+    /// Spot lay within or on the edge of a player's horizontal reach.
+    pub player: u64,
+    /// Spot overlapped another actor's horizontal footprint.
+    pub body: u64,
+    /// Spot lay within `edited_margin_m` of an edited chunk.
+    pub changed_ground: u64,
+    /// Spot overlapped nothing solid, and nothing bore the body.
+    pub no_ground: u64,
+    /// A solid block overlapped the body at the generator's ground height.
+    pub in_block: u64,
+    /// The ground check asked for more than the per-spot voxel read limit.
+    pub reads: u64,
+    /// No free actor or mob slot was available (including despawn-held slots).
+    pub no_slot: u64,
+}
+
+/// How many herds stand in the table, what is folded, live and waiting, and what unfolding has
+/// placed and refused since the server started. All zero where no kind takes part in herds.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HerdStats {
     /// Active lines in the herd table.
@@ -182,6 +201,18 @@ pub struct HerdStats {
     pub folded: u32,
     /// Live mobs currently belonging to a herd.
     pub live: u32,
+    /// Folded members currently in herds within unfolding reach of a player.
+    pub waiting: u32,
+    /// Active herds currently within unfolding reach of a player with folded members.
+    pub waiting_herds: u32,
+    /// Longest unfolding wait observed on any herd since the server started, in ticks.
+    pub longest_wait_ticks: u64,
+    /// Members unfolded into live mobs since the server started.
+    pub unfolded: u64,
+    /// Of `unfolded`, those placed farther than `near_radius_m` from their herd's place.
+    pub unfolded_wide: u64,
+    /// Unfolding tries refused, counted apart by reason.
+    pub refused: HerdRefusals,
 }
 
 /// Where a mob stands on a tick (`sim::states`). A hunter of the full tier is in the first of the seven states that
@@ -565,7 +596,28 @@ impl ServerStats {
             nav.followers_missed,
         )?;
         writeln!(f, "spacing: candidates read {} spared {}", self.spacing.candidates, self.spacing.spared)?;
-        writeln!(f, "herds: {} lines, {} folded, {} live", self.herds.herds, self.herds.folded, self.herds.live)?;
+        let h = &self.herds;
+        let r = &h.refused;
+        writeln!(
+            f,
+            "herds: {} lines, {} folded, {} live; waiting {} ({} lines), longest wait {} ticks; \
+             unfolded {} ({} wide); refused: player {} body {} changed {} no ground {} in block {} reads {} no slot {}",
+            h.herds,
+            h.folded,
+            h.live,
+            h.waiting,
+            h.waiting_herds,
+            h.longest_wait_ticks,
+            h.unfolded,
+            h.unfolded_wide,
+            r.player,
+            r.body,
+            r.changed_ground,
+            r.no_ground,
+            r.in_block,
+            r.reads,
+            r.no_slot,
+        )?;
         write!(f, "mob ticks by state:")?;
         for state in MobState::ALL {
             write!(f, " {} {}", state.name(), self.mob_states.of(state))?;

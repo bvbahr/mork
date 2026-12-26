@@ -728,13 +728,9 @@ impl Sim {
         }
     }
 
-    /// Publishes current herd counts (lines, folded, live) to the server's stats.
+    /// Publishes current herd gauges and unfolding counters to the server's stats.
     pub(crate) fn publish_herds(&self, shared: &Shared) {
-        let stats = self.herds.as_ref().map_or(HerdStats::default(), |herds| HerdStats {
-            herds: u32::try_from(herds.len()).expect("herd count fits u32"),
-            folded: herds.folded_total(),
-            live: self.mobs.live_herded(),
-        });
+        let stats = self.herds.as_ref().map_or(HerdStats::default(), |herds| herds.stats(self.mobs.live_herded()));
         shared.stats.publish_herds(stats);
     }
 
@@ -861,6 +857,10 @@ impl Sim {
             self.step_player(order(turn), shared, tick);
         }
         self.laps.lap(Stage::Stepping);
+        if self.herds.is_some() {
+            self.step_herds(shared);
+            self.laps.lap(Stage::Herds);
+        }
         self.tier_mobs(shared);
         self.laps.lap(Stage::Stepping);
         self.step_navigation(shared, tick);

@@ -883,7 +883,7 @@ fn every_herd_field_next_id_and_mob_herd_round_trip_through_save_and_fresh_start
     assert_eq!(file.image.mobs.iter().map(|m| m.herd).collect::<Vec<_>>(), [Some(id1), Some(id2), None]);
     let mut block = Block::from_world(&options, shared.payload(), &[], &[], store, Some(&file.image)).expect("restore");
     let stats = block.shared.stats.snapshot(MorkLinkStats::default(), Vec::new());
-    assert_eq!(stats.herds, HerdStats { herds: 2, folded: 48, live: 2 });
+    assert_eq!(stats.herds, HerdStats { herds: 2, folded: 48, live: 2, ..HerdStats::default() });
 
     let allocs = thread_allocations();
     block.sim.capture(&mut file, 0, NEW);
