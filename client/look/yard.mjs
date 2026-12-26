@@ -9,6 +9,45 @@ import { holds, rack } from './arms.mjs';
 import { buildings } from './buildings.mjs';
 import { car } from './vehicle.mjs';
 
+/** Shifts a pose's bone translations along y by `dy`, leaving the static bone alone. */
+function shiftPose(rows, dy) {
+  const last = STATIC * 12;
+  return rows.map((v, i) => (i < last && i % 12 === 7 ? v + dy : v));
+}
+
+/** One of the study's people standing on the farmhouse front slope (`x = +0.5, z = 1.8` in building coords):
+    either upright at the height the 0.6 m upright box gives on `study`, `steps` or `slants`, or `posed` by hand
+    with both feet flat on the 45-degree slant. */
+function roofBody(mode, square) {
+  const upright = shiftPose(pose('Idle_Loop', 1.4, {
+    Head: [-9, 8, -3],
+    thigh_l: [13, 0, -2], calf_l: [3, 0, 0], foot_l: [-16, 0, 2],
+    thigh_r: [-16, 0, -1], calf_r: [12, 0, 0], foot_r: [4, 0, 1],
+    upperarm_l: [0, 16, 0], lowerarm_l: [-31, -5, 1],
+    upperarm_r: [-30, 9, -2], lowerarm_r: [16, -9, 0],
+  }), 0.008);
+  const posed = pose('Idle_Loop', 1.4, {
+    Head: [10, 0, 0], spine_02: [8, 0, 0],
+    upperarm_l: [10, 12, 0], lowerarm_l: [-28, -8, 0],
+    upperarm_r: [-18, 6, -4], lowerarm_r: [14, -10, 0],
+    thigh_l: [-8.7, 0, -2], calf_l: [17, 0, 0], foot_l: [36.7, 0, 2],
+    thigh_r: [-57.3, 0, -1], calf_r: [84.3, 0, 0], foot_r: [18, 0, 1],
+  });
+  const rows = mode === 'posed' ? posed : upright;
+  const at = stance(rows);
+  const mesh = clothes.farmHand([rows]);
+  // Height in building local metres:
+  // - study: 0.6 m box max y over [0.2..0.8] x [1.5..2.1] on the study roof model = 5.9758 (0.318 m above 5.6577)
+  // - steps: step d = 3 (z in [1.5, 2.0]) top = 5.50 (sole flat on step)
+  // - slants: 0.6 m box uphill edge z = 1.50 on y = 7.5 - z = 6.00 (0.30 m above slope 5.70)
+  // - posed: slope 5.70 lowered by 0.107 so all four sole corners of both boots rest within 0..4 mm of y = 7.5 - z
+  const localY = { study: 5.9758, steps: 5.5, slants: 6.0, posed: 5.7 - 0.107 }[mode];
+  if (localY === undefined) throw new Error(`unknown roof body mode ${mode}`);
+  const y = square.floor + localY;
+  // Floor far below and lifted back so stand_figures does not snap the feet down onto the roof facets.
+  return [mesh, at, square.origin[0] + 0.5, square.origin[1] + 1.8, 0, 20, y - 20];
+}
+
 const MIDDLE = [55, 165], YAW = -40;
 
 /** Someone holding one of the arms' holds, as the hold was made: at the library's own height. */
@@ -175,5 +214,7 @@ export function yard(name) {
     }
     return [mesh, at, ...place, turned, lift, floor];
   });
+  const bodyAt = flags.indexOf('body');
+  if (bodyAt >= 0 && square !== undefined) show.push(roofBody(flags[bodyAt + 1], square));
   return { models: Object.fromEntries(show.map(([mesh], i) => [i, mesh])), show };
 }
