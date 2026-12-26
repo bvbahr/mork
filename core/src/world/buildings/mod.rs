@@ -10,6 +10,9 @@ mod compile;
 mod expand;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+#[allow(clippy::float_arithmetic)]
+mod walk_tests;
 
 pub use compile::{CompiledLayout, CompiledLibrary, CompiledLoftWin, CompiledPlan, CompiledRoof};
 pub use expand::{

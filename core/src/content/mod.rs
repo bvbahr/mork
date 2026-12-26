@@ -54,6 +54,10 @@ pub use actors::*;
 pub use assets::*;
 pub use blocks::*;
 pub use buildings::*;
+#[cfg(test)]
+pub(crate) use buildings::{
+    DoorInstance, GateOpening, LadderRun, StairFlight, VariantSummary, validate_all, validate_variant,
+};
 pub use cache::*;
 pub use client::*;
 pub use crowd::*;
