@@ -2,10 +2,13 @@
 // JSON-representability rules (DESIGN.md sections 1 and 3).
 //
 // Usage: node --disallow-code-generation-from-strings tools/content/evaluate.mjs <repository> [--timeout-ms <ms>]
-//   [--view <name>]
+//   [--view <name>] [--private-root <dir>]
 // With a view, the statement `content/measured/<name>.ts` stands in for `content/local/view_distance.ts` where
 // content/local imports it, so the sets that inherit the view take it; a set that imports the shipped statement
 // itself keeps it. That is the measured tree's whole difference from the shipped one.
+// With `--private-root <dir>`, entrypoints are evaluated under `<dir>/sets/` and private modules may import
+// from `<dir>/{packs,sets,lib}` (and `<dir>/ui` for `.luau`) or fall back to `content/` at the same depth,
+// refusing escapes, symlinks outside `<dir>` or its content folders, and imported shadowing of `content/`.
 // Stdin: JSON array of `{ kind: 'file', path: string }` or `{ kind: 'given', name: string, source: string }`.
 // Stdout: one JSON line per set, in order: `{"ok":true,"value":...}` or `{"ok":false,"error":"..."}`.
 
@@ -21,13 +24,17 @@ const REQUIRED_NODE_MAJOR = 26;
 /** Per-Worker evaluation time limit, far above any real content set's evaluation time. */
 const WORKER_TIMEOUT_MS = 10_000;
 
+/** Subdirectories of a private game folder that may hold TypeScript or JSON content modules. */
+const PRIVATE_CONTENT_SUBDIRS = ['packs', 'sets', 'lib'];
+
 /**
  * @typedef {{ kind: 'file', path: string } | { kind: 'given', name: string, source: string }} SetRequest
  * @typedef {{ code: string } | { failure: string }} Stripped A module's JavaScript, or why it could
  *   not be read or its types not be stripped, which is the error of each set that imports it.
- * @typedef {{ repoRoot: string, request: SetRequest, modules: Map<string, Stripped>, given: Stripped | null, view: string | null }} WorkerInput
- *   `modules` holds every TypeScript module of `content/` by its absolute path, `given` the source
- *   of a given set, `view` the name of the measured statement that stands in for the shipped one.
+ * @typedef {{ repoRoot: string, privateRoot: string | null, request: SetRequest, modules: Map<string, Stripped>, given: Stripped | null, view: string | null }} WorkerInput
+ *   `modules` holds every TypeScript module of `content/` (and, when `privateRoot` is set, of
+ *   `<privateRoot>/{packs,sets,lib}`) by its absolute path, `given` the source of a given set,
+ *   `view` the name of the measured statement that stands in for the shipped one.
  */
 
 /**
@@ -112,6 +119,52 @@ function formatError(error, entryUrl, virtualPath, displayName) {
 function isInside(childPath, parentDir) {
   const rel = path.relative(parentDir, childPath);
   return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+/**
+ * @param {string} childPath
+ * @param {readonly string[]} parentDirs
+ * @returns {boolean}
+ */
+function isInsideAny(childPath, parentDirs) {
+  return parentDirs.some((dir) => isInside(childPath, dir));
+}
+
+/**
+ * Whether a directory entry exists at `filePath`, including a dangling symlink, so symlinks
+ * cannot hide behind a fallback to `content/`.
+ * @param {string} filePath
+ * @returns {boolean}
+ */
+function entryExists(filePath) {
+  try {
+    fs.lstatSync(filePath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resolves symlinks on `filePath`, falling back to lexical resolution of a dangling symlink's
+ * target so an escaping symlink is still refused at resolve time.
+ * @param {string} filePath
+ * @returns {string}
+ */
+function resolveTargetPath(filePath) {
+  try {
+    return fs.realpathSync(filePath);
+  } catch {
+    try {
+      const stat = fs.lstatSync(filePath);
+      if (stat.isSymbolicLink()) {
+        return path.resolve(path.dirname(filePath), fs.readlinkSync(filePath));
+      }
+    } catch {
+      // Missing path: validate lexically.
+    }
+    return filePath;
+  }
 }
 
 /**
@@ -360,7 +413,7 @@ async function runWorker() {
     throw new Error('worker started without parentPort');
   }
   const port = parentPort;
-  const { repoRoot, request, modules, given, view } = /** @type {WorkerInput} */ (workerData);
+  const { repoRoot, privateRoot, request, modules, given, view } = /** @type {WorkerInput} */ (workerData);
   const realRepo = fs.realpathSync(repoRoot);
   const contentDir = path.join(realRepo, 'content');
   const localDir = path.join(contentDir, 'local');
@@ -368,6 +421,10 @@ async function runWorker() {
   const measuredView = view === null ? null : path.join(contentDir, 'measured', `${view}.ts`);
   const assetsDir = path.join(realRepo, 'assets');
   const uiDir = path.join(contentDir, 'ui');
+  const privateTsDirs =
+    privateRoot === null ? [] : PRIVATE_CONTENT_SUBDIRS.map((sub) => path.join(privateRoot, sub));
+  const privateSetsDir = privateRoot === null ? null : path.join(privateRoot, 'sets');
+  const privateUiDir = privateRoot === null ? null : path.join(privateRoot, 'ui');
   const selfUrl = import.meta.url;
 
   /** @type {string} */
@@ -376,11 +433,21 @@ async function runWorker() {
   let virtualPath = null;
   /** @type {string} */
   let displayName;
+  /** @type {string | null} */
+  let entryFilePath = null;
 
   if (request.kind === 'file') {
-    const absPath = path.resolve(realRepo, request.path);
+    const baseRoot = privateRoot ?? realRepo;
+    const absPath = path.resolve(baseRoot, request.path);
+    entryFilePath = absPath;
     entryUrl = pathToFileURL(absPath).href;
     displayName = request.path;
+  } else if (privateSetsDir !== null) {
+    virtualPath = path.join(privateSetsDir, `${request.name}.content.ts`);
+    const url = pathToFileURL(virtualPath);
+    url.searchParams.set('given', '1');
+    entryUrl = url.href;
+    displayName = `sets/${request.name}.content.ts (given)`;
   } else {
     virtualPath = path.join(contentDir, 'sets', `${request.name}.content.ts`);
     const url = pathToFileURL(virtualPath);
@@ -390,6 +457,13 @@ async function runWorker() {
   }
 
   try {
+    if (privateRoot !== null && privateSetsDir !== null && entryFilePath !== null) {
+      const realEntry = resolveTargetPath(entryFilePath);
+      if (!isInside(entryFilePath, privateSetsDir) || !isInside(realEntry, privateSetsDir)) {
+        throw new Error(`entry refused (outside private sets/): ${request.kind === 'file' ? request.path : displayName}`);
+      }
+    }
+
     module.registerHooks({
       resolve(specifier, context, _nextResolve) {
         if (context.parentURL === selfUrl && specifier === entryUrl) {
@@ -403,22 +477,121 @@ async function runWorker() {
           throw new Error(`import refused: ${specifier}`);
         }
         const filePath = path.resolve(fileURLToPath(resolvedUrl));
+        const parentPath =
+          context.parentURL !== undefined ? path.resolve(fileURLToPath(context.parentURL)) : null;
+        const fromPrivate = privateRoot !== null && parentPath !== null && isInside(parentPath, privateRoot);
+
+        if (fromPrivate && privateRoot !== null && privateUiDir !== null) {
+          if (!isInside(filePath, privateRoot)) {
+            throw new Error(`import refused (escapes private root): ${specifier}`);
+          }
+          const rel = path.relative(privateRoot, filePath);
+          const relPosix = rel.split(path.sep).join('/');
+          const publicPath = path.join(contentDir, rel);
+          const privateExists = entryExists(filePath);
+          const publicExists = entryExists(publicPath);
+
+          if (filePath.endsWith('.ts')) {
+            if (privateExists) {
+              if (!isInsideAny(filePath, privateTsDirs)) {
+                throw new Error(`import refused (.ts in private root outside packs/, sets/, lib/): ${specifier}`);
+              }
+              const realTarget = resolveTargetPath(filePath);
+              if (!isInside(realTarget, privateRoot)) {
+                throw new Error(`import refused (escapes private root): ${specifier}`);
+              }
+              if (!isInsideAny(realTarget, privateTsDirs)) {
+                throw new Error(`import refused (.ts in private root outside packs/, sets/, lib/): ${specifier}`);
+              }
+              if (publicExists) {
+                throw new Error(`import refused (shadows public module content/${relPosix}): ${specifier}`);
+              }
+              return { url: pathToFileURL(filePath).href, shortCircuit: true };
+            }
+            if (publicExists) {
+              const checkPath = resolveTargetPath(publicPath);
+              if (!isInside(publicPath, contentDir) || !isInside(checkPath, contentDir)) {
+                throw new Error(`import refused (.ts outside content/): ${specifier}`);
+              }
+              return { url: pathToFileURL(publicPath).href, shortCircuit: true };
+            }
+            if (!isInsideAny(filePath, privateTsDirs)) {
+              throw new Error(`import refused (.ts in private root outside packs/, sets/, lib/): ${specifier}`);
+            }
+            return { url: pathToFileURL(filePath).href, shortCircuit: true };
+          }
+          if (filePath.endsWith('.json')) {
+            if (privateExists) {
+              if (!isInsideAny(filePath, privateTsDirs)) {
+                throw new Error(`import refused (.json in private root outside packs/, sets/, lib/): ${specifier}`);
+              }
+              const realTarget = resolveTargetPath(filePath);
+              if (!isInside(realTarget, privateRoot)) {
+                throw new Error(`import refused (escapes private root): ${specifier}`);
+              }
+              if (!isInsideAny(realTarget, privateTsDirs)) {
+                throw new Error(`import refused (.json in private root outside packs/, sets/, lib/): ${specifier}`);
+              }
+              if (publicExists) {
+                throw new Error(`import refused (shadows public module content/${relPosix}): ${specifier}`);
+              }
+              return { url: pathToFileURL(filePath).href, shortCircuit: true };
+            }
+            if (publicExists) {
+              const checkPath = resolveTargetPath(publicPath);
+              if (!isInside(publicPath, contentDir) || !isInside(checkPath, contentDir)) {
+                throw new Error(`import refused (.json outside content/ and assets/): ${specifier}`);
+              }
+              return { url: pathToFileURL(publicPath).href, shortCircuit: true };
+            }
+            if (!isInsideAny(filePath, privateTsDirs)) {
+              throw new Error(`import refused (.json in private root outside packs/, sets/, lib/): ${specifier}`);
+            }
+            return { url: pathToFileURL(filePath).href, shortCircuit: true };
+          }
+          if (filePath.endsWith('.luau')) {
+            if (privateExists) {
+              if (!isInside(filePath, privateUiDir)) {
+                throw new Error(`import refused (.luau in private root outside ui/): ${specifier}`);
+              }
+              const realTarget = resolveTargetPath(filePath);
+              if (!isInside(realTarget, privateRoot)) {
+                throw new Error(`import refused (escapes private root): ${specifier}`);
+              }
+              if (!isInside(realTarget, privateUiDir)) {
+                throw new Error(`import refused (.luau in private root outside ui/): ${specifier}`);
+              }
+              if (publicExists) {
+                throw new Error(`import refused (shadows public module content/${relPosix}): ${specifier}`);
+              }
+              return { url: pathToFileURL(filePath).href, shortCircuit: true };
+            }
+            if (publicExists) {
+              const checkPath = resolveTargetPath(publicPath);
+              if (!isInside(publicPath, uiDir) || !isInside(checkPath, uiDir)) {
+                throw new Error(`import refused (.luau outside content/ui/): ${specifier}`);
+              }
+              return { url: pathToFileURL(publicPath).href, shortCircuit: true };
+            }
+            if (!isInside(filePath, privateUiDir)) {
+              throw new Error(`import refused (.luau in private root outside ui/): ${specifier}`);
+            }
+            return { url: pathToFileURL(filePath).href, shortCircuit: true };
+          }
+          throw new Error(`import refused (disallowed file type): ${specifier}`);
+        }
+
         // Only content/local's own import of the statement is replaced, so that a set stating the shipped view
         // by a direct import of it (trial-view-shipped) keeps the shipped one under a measured tree.
         if (
           measuredView !== null &&
           filePath === shippedView &&
-          context.parentURL !== undefined &&
-          path.dirname(fileURLToPath(context.parentURL)) === localDir
+          parentPath !== null &&
+          path.dirname(parentPath) === localDir
         ) {
           return { url: pathToFileURL(measuredView).href, shortCircuit: true };
         }
-        let checkPath = filePath;
-        try {
-          checkPath = fs.realpathSync(filePath);
-        } catch {
-          // Missing file: still validate the lexical path against the allowed roots.
-        }
+        const checkPath = resolveTargetPath(filePath);
         if (filePath.endsWith('.ts')) {
           if (!isInside(filePath, contentDir) || !isInside(checkPath, contentDir)) {
             throw new Error(`import refused (.ts outside content/): ${specifier}`);
@@ -490,21 +663,25 @@ async function runWorker() {
 
 /**
  * @param {string} repoRoot
+ * @param {string | null} privateRoot
  * @param {SetRequest} request
  * @param {Map<string, Stripped>} modules
  * @param {number} timeoutMs
  * @param {string | null} view
  * @returns {Promise<string>}
  */
-function evaluateInWorker(repoRoot, request, modules, timeoutMs, view) {
+function evaluateInWorker(repoRoot, privateRoot, request, modules, timeoutMs, view) {
   return new Promise((resolve) => {
     const displayName =
       request.kind === 'file'
         ? request.path
-        : `content/sets/${request.name}.content.ts (given)`;
+        : privateRoot !== null
+          ? `sets/${request.name}.content.ts (given)`
+          : `content/sets/${request.name}.content.ts (given)`;
     const worker = new Worker(new URL(import.meta.url), {
       workerData: /** @type {WorkerInput} */ ({
         repoRoot,
+        privateRoot,
         request,
         modules,
         given: request.kind === 'given' ? strip(request.source) : null,
@@ -599,7 +776,9 @@ async function runMain() {
   const args = process.argv.slice(2);
   const repoArg = args[0];
   if (repoArg === undefined || repoArg.startsWith('-')) {
-    process.stderr.write('usage: evaluate.mjs <repository> [--timeout-ms <ms>] [--view <name>]\n');
+    process.stderr.write(
+      'usage: evaluate.mjs <repository> [--timeout-ms <ms>] [--view <name>] [--private-root <dir>]\n',
+    );
     process.exitCode = 2;
     return;
   }
@@ -607,9 +786,13 @@ async function runMain() {
   let timeoutMs = WORKER_TIMEOUT_MS;
   /** @type {string | null} */
   let view = null;
+  /** @type {string | null} */
+  let privateRootArg = null;
   for (let i = 1; i < args.length; i += 2) {
     if (args[i] === '--view' && args[i + 1] !== undefined) {
       view = String(args[i + 1]);
+    } else if (args[i] === '--private-root' && args[i + 1] !== undefined) {
+      privateRootArg = String(args[i + 1]);
     } else if (args[i] === '--timeout-ms' && args[i + 1] !== undefined) {
       const parsed = Number(args[i + 1]);
       if (!Number.isFinite(parsed) || parsed <= 0) {
@@ -626,6 +809,24 @@ async function runMain() {
   }
 
   const repoRoot = path.resolve(repoArg);
+  /** @type {string | null} */
+  let privateRoot = null;
+  if (privateRootArg !== null) {
+    try {
+      const resolved = fs.realpathSync(path.resolve(privateRootArg));
+      if (!fs.statSync(resolved).isDirectory()) {
+        process.stderr.write(`evaluate.mjs: --private-root is not a directory: ${privateRootArg}\n`);
+        process.exitCode = 1;
+        return;
+      }
+      privateRoot = resolved;
+    } catch (error) {
+      process.stderr.write(`evaluate.mjs: invalid --private-root (${privateRootArg}): ${String(error)}\n`);
+      process.exitCode = 1;
+      return;
+    }
+  }
+
   const raw = await readStdin();
   /** @type {unknown} */
   let parsed;
@@ -646,8 +847,21 @@ async function runMain() {
   /** @type {Map<string, Stripped>} */
   const modules = new Map();
   stripTree(path.join(fs.realpathSync(repoRoot), 'content'), modules);
+  if (privateRoot !== null) {
+    // Only content subfolders are stripped so design notes and throw-away TS programs beside them stay unread.
+    for (const sub of PRIVATE_CONTENT_SUBDIRS) {
+      const subDir = path.join(privateRoot, sub);
+      try {
+        if (fs.lstatSync(subDir).isDirectory()) {
+          stripTree(subDir, modules);
+        }
+      } catch {
+        // An absent content subfolder holds no modules; any import into it fails on its own.
+      }
+    }
+  }
   const lines = await Promise.all(
-    requests.map((request) => evaluateInWorker(repoRoot, request, modules, timeoutMs, view)),
+    requests.map((request) => evaluateInWorker(repoRoot, privateRoot, request, modules, timeoutMs, view)),
   );
 
   const output = lines.length === 0 ? '' : `${lines.join('\n')}\n`;

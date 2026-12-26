@@ -1,0 +1,335 @@
+#!/usr/bin/env bash
+#MISE description="Fetch, check or play a game from the private content repository: mise run private-content <fetch|check|play> ..."
+# Manages private game content at the commit named by content/private.pin (or a local clone via
+# MORK_PRIVATE_CONTENT_DIR). Raw git stderr is never printed so host-local URLs and credentials
+# never leak into terminal logs.
+#   private-content fetch [--fresh]
+#   private-content check <game> [--pinned [--fresh]]
+#   private-content play <game> <set> [--fresh] [--pinned]
+set -euo pipefail
+shopt -s inherit_errexit
+. "$(dirname "$0")/../scripts/env.sh"
+
+# Isolates git calls against the private clone or temp fetch dir from any outer git hook env
+# (L-ZMRLZ626O77GTHVD).
+# shellcheck disable=SC2046 # git's variable names are whitespace-separated words
+unset $(git rev-parse --local-env-vars)
+
+usage() {
+    cat >&2 <<'EOF'
+usage:
+  private-content fetch [--fresh]
+  private-content check <game> [--pinned [--fresh]]
+  private-content play <game> <set> [--fresh] [--pinned]
+EOF
+    exit 2
+}
+
+die() {
+    echo "private-content: $*" >&2
+    exit 1
+}
+
+die_usage() {
+    echo "private-content: $*" >&2
+    exit 2
+}
+
+made=""
+replaced=""
+err_shallow=""
+err_full=""
+tmp_tsconfig=""
+# shellcheck disable=SC2329 # invoked via EXIT trap
+cleanup() {
+    [ -z "$made" ] || rm -rf -- "$made"
+    [ -z "$replaced" ] || rm -rf -- "$replaced"
+    [ -z "$err_shallow" ] || rm -f -- "$err_shallow"
+    [ -z "$err_full" ] || rm -f -- "$err_full"
+    [ -z "$tmp_tsconfig" ] || rm -f -- "$tmp_tsconfig"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+pin_file=${MORK_PRIVATE_CONTENT_PIN:-$here/content/private.pin}
+pin=""
+source_root=""
+game_dir=""
+
+# Validates that content/private.pin exists and holds a single 40-lowercase-hex commit SHA.
+read_pin() {
+    if [ ! -f "$pin_file" ]; then
+        die_usage "missing $pin_file"
+    fi
+    local raw lines
+    raw=$(cat "$pin_file")
+    lines=$(awk 'END { print NR }' "$pin_file")
+    if [ "$lines" -ne 1 ] || [[ ! $raw =~ ^[0-9a-f]{40}$ ]]; then
+        die_usage "malformed $pin_file (expected one 40-lowercase-hex commit SHA)"
+    fi
+    pin=$raw
+}
+
+# Maps raw git fetch stderr into a coarse failure kind without echoing URLs or credentials.
+classify_git_error() {
+    local file=$1
+    if grep -Eiq 'permission denied|authentication failed|could not read username|terminal prompts disabled|access denied|repository not found|publickey|\b401\b|\b403\b|denied to' "$file"; then
+        echo "access denied"
+    elif grep -Eiq 'does not appear to be a git repository|could not resolve host|connection refused|network is unreachable|unable to access|no such file or directory|failed to connect|timed out|could not read from remote|not a git repository' "$file"; then
+        echo "unreachable repository"
+    elif grep -Eiq 'not our ref|unadvertised object|bad object|couldn'\''t find remote ref' "$file"; then
+        echo "unpushed commit"
+    else
+        echo "fetch failed"
+    fi
+}
+
+# Fetches the pinned commit into $build_root/private-content/<sha>, outside third-party/ so CI
+# caches and prune-builds ignore it. Always checks out the exact pin SHA rather than FETCH_HEAD.
+fetch_pin() {
+    local fresh=$1
+    local store_parent=$build_root/private-content
+    local target=$store_parent/$pin
+    if [ "$fresh" -eq 0 ] && [ -d "$target" ]; then
+        source_root=$target
+        return 0
+    fi
+    if [ -z "${MORK_PRIVATE_CONTENT_URL:-}" ]; then
+        die_usage "MORK_PRIVATE_CONTENT_URL is not set (required to fetch pin $pin)"
+    fi
+
+    mkdir -p "$store_parent"
+    made=$(mktemp -d "$target.XXXXXX")
+    err_shallow=$(mktemp)
+    err_full=$(mktemp)
+
+    if ! git -C "$made" init -q 2>/dev/null; then
+        die "failed to initialise temporary repository for pin $pin"
+    fi
+
+    if ! GIT_TERMINAL_PROMPT=0 git -C "$made" fetch -q --depth 1 -- "$MORK_PRIVATE_CONTENT_URL" "$pin" 2>"$err_shallow"; then
+        if ! GIT_TERMINAL_PROMPT=0 git -C "$made" fetch -q -- "$MORK_PRIVATE_CONTENT_URL" \
+            '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/tags/*' 2>"$err_full"; then
+            local kind
+            kind=$(classify_git_error "$err_full")
+            die "failed to fetch pin $pin from MORK_PRIVATE_CONTENT_URL ($kind)"
+        fi
+    fi
+
+    if [ "$(git -C "$made" cat-file -t "$pin" 2>/dev/null || true)" != commit ]; then
+        die "failed to fetch pin $pin from MORK_PRIVATE_CONTENT_URL (unpushed commit)"
+    fi
+    if ! git -C "$made" checkout -q --detach "$pin" 2>/dev/null; then
+        die "failed to check out pin $pin from MORK_PRIVATE_CONTENT_URL"
+    fi
+
+    rm -rf -- "$made/.git"
+    if [ "$fresh" -eq 1 ] && [ -d "$target" ]; then
+        replaced=$(mktemp -d "$target.old.XXXXXX")
+        rmdir -- "$replaced"
+        if ! mv -T "$target" "$replaced" 2>/dev/null; then
+            replaced=""
+        fi
+        store_put "$made" "$target"
+        made=""
+        if [ -n "$replaced" ]; then
+            rm -rf -- "$replaced"
+            replaced=""
+        fi
+    else
+        store_put "$made" "$target"
+        made=""
+    fi
+
+    rm -f -- "$err_shallow" "$err_full"
+    err_shallow=""
+    err_full=""
+    source_root=$target
+}
+
+# Resolves either the developer's local clone (printing one state warning against the pin) or the
+# fetched pin cache when --pinned is set or MORK_PRIVATE_CONTENT_DIR is unset.
+resolve_source() {
+    local pinned=$1
+    local fresh=$2
+    read_pin
+    if [ "$pinned" -eq 0 ] && [ -n "${MORK_PRIVATE_CONTENT_DIR:-}" ]; then
+        if [ ! -d "$MORK_PRIVATE_CONTENT_DIR" ]; then
+            die_usage "MORK_PRIVATE_CONTENT_DIR is not an existing directory"
+        fi
+        local clone_top clone_real top_real clone_head clone_status clone_state
+        if ! clone_top=$(git -C "$MORK_PRIVATE_CONTENT_DIR" rev-parse --show-toplevel 2>/dev/null); then
+            die_usage "MORK_PRIVATE_CONTENT_DIR is not a git clone"
+        fi
+        clone_real=$(cd "$MORK_PRIVATE_CONTENT_DIR" && pwd -P)
+        top_real=$(cd "$clone_top" && pwd -P)
+        if [ "$clone_real" != "$top_real" ]; then
+            die_usage "MORK_PRIVATE_CONTENT_DIR must point to the clone root"
+        fi
+        clone_head=$(git -C "$clone_real" rev-parse HEAD 2>/dev/null || echo unborn)
+        clone_status=$(git -C "$clone_real" status --porcelain 2>/dev/null || true)
+        if [ -n "$clone_status" ]; then
+            clone_state=dirty
+        else
+            clone_state=clean
+        fi
+        if [ "$clone_head" = "$pin" ]; then
+            echo "private-content: using local clone MORK_PRIVATE_CONTENT_DIR at pin ${pin:0:10} ($clone_state; pass --pinned to use fetched pin)" >&2
+        else
+            echo "private-content: using local clone MORK_PRIVATE_CONTENT_DIR at ${clone_head:0:10} ($clone_state), differs from pin ${pin:0:10} (pass --pinned to use pin)" >&2
+        fi
+        source_root=$clone_real
+    else
+        fetch_pin "$fresh"
+    fi
+}
+
+validate_name() {
+    local kind=$1
+    local value=$2
+    if [[ ! $value =~ ^[a-z0-9][a-z0-9-]*$ ]]; then
+        die_usage "invalid $kind name '$value' (expected lowercase letters, digits and '-')"
+    fi
+}
+
+resolve_game() {
+    local game=$1 root_real
+    validate_name game "$game"
+    if [ ! -d "$source_root/$game" ] || [ ! -d "$source_root/$game/sets" ]; then
+        die "game '$game' not found in private content"
+    fi
+    root_real=$(cd "$source_root" && pwd -P)
+    game_dir=$(cd "$source_root/$game" && pwd -P)
+    case "$game_dir" in
+        "$root_real"/*) ;;
+        *) die "game '$game' resolves outside private content" ;;
+    esac
+}
+
+# Generates $out/private-tsconfig-<game>.json covering content/ and only <game>/{packs,sets,lib}
+# so throw-away TypeScript beside content is never typechecked and concurrent game checks do not
+# overwrite each other's config, then runs tsc on it.
+typecheck_game() {
+    local game=$1
+    local dir=$2
+    local tsconfig=$out/private-tsconfig-$game.json
+    mkdir -p "$out"
+    tmp_tsconfig=$(mktemp "$out/private-tsconfig-$game.XXXXXX")
+    node -e '
+      const [repo, game] = process.argv.slice(1);
+      const cfg = {
+        extends: repo + "/content/tsconfig.json",
+        compilerOptions: { rootDirs: [repo + "/content", game] },
+        include: [
+          repo + "/content/**/*.ts",
+          game + "/packs/**/*.ts",
+          game + "/sets/**/*.ts",
+          game + "/lib/**/*.ts",
+        ],
+      };
+      process.stdout.write(JSON.stringify(cfg, null, 2) + "\n");
+    ' "$here" "$dir" > "$tmp_tsconfig"
+    mv -f -- "$tmp_tsconfig" "$tsconfig"
+    tmp_tsconfig=""
+    tsc -p "$tsconfig"
+}
+
+compile_game() {
+    local game=$1
+    local dir=$2
+    local compiled_root=$out/private-content/$game
+    CARGO_TARGET_DIR=$cargo_dir cargo run --quiet --manifest-path "$here/Cargo.toml" -p mork-content -- --private "$dir" "$compiled_root"
+}
+
+cmd_fetch() {
+    local fresh=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --fresh) fresh=1; shift ;;
+            *) usage ;;
+        esac
+    done
+    read_pin
+    fetch_pin "$fresh"
+    echo "$source_root"
+}
+
+cmd_check() {
+    [ "$#" -ge 1 ] || usage
+    local game=$1
+    shift
+    local pinned=0 fresh=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --pinned) pinned=1; shift ;;
+            --fresh) fresh=1; shift ;;
+            *) usage ;;
+        esac
+    done
+    if [ "$fresh" -eq 1 ] && [ "$pinned" -eq 0 ]; then
+        die_usage "check --fresh requires --pinned"
+    fi
+    validate_name game "$game"
+    resolve_source "$pinned" "$fresh"
+    resolve_game "$game"
+    typecheck_game "$game" "$game_dir"
+    compile_game "$game" "$game_dir"
+}
+
+cmd_play() {
+    [ "$#" -ge 2 ] || usage
+    local game=$1
+    local set_name=$2
+    shift 2
+    local fresh=0 pinned=0
+    while [ "$#" -gt 0 ]; do
+        case "$1" in
+            --fresh) fresh=1; shift ;;
+            --pinned) pinned=1; shift ;;
+            *) usage ;;
+        esac
+    done
+    validate_name game "$game"
+    validate_name set "$set_name"
+    resolve_source "$pinned" 0
+    resolve_game "$game"
+    if [ ! -f "$game_dir/sets/$set_name.content.ts" ]; then
+        die "set '$set_name' not found in game '$game'"
+    fi
+    compile_game "$game" "$game_dir"
+    local compiled_set=$out/private-content/$game/$set_name
+    if [ ! -d "$compiled_set" ]; then
+        die "compiled set '$set_name' missing at $compiled_set"
+    fi
+
+    local needs_build=0 built_id=""
+    if [ ! -x "$(variant_dir linux)/client-window" ] || [ ! -x "$(server_binary linux)" ]; then
+        needs_build=1
+    elif ! built_id=$(harness stamp built "$(client_identity linux)" "$(server_identity linux)" 2>/dev/null) \
+        || ! harness stamp unmoved "$built_id" >/dev/null 2>&1; then
+        needs_build=1
+    fi
+    if [ "$needs_build" -eq 1 ]; then
+        "$here/scripts/build.sh" linux
+    fi
+    if [ ! -f "$assets_dir/.unpacked" ]; then
+        [ -d "$content_root/base" ] || "$here/scripts/content.sh"
+        assets_unpack
+    fi
+
+    # Underscore separates game and set because neither valid name can contain it.
+    local play_args=(--content "$compiled_set" --slot "${game}_${set_name}")
+    [ "$fresh" -eq 0 ] || play_args+=(--fresh)
+    harness run play "${play_args[@]}"
+}
+
+[ "$#" -ge 1 ] || usage
+subcommand=$1
+shift
+case "$subcommand" in
+    fetch) cmd_fetch "$@" ;;
+    check) cmd_check "$@" ;;
+    play) cmd_play "$@" ;;
+    *) usage ;;
+esac
