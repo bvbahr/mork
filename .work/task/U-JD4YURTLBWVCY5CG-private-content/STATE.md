@@ -1,5 +1,5 @@
 ---
-phase: execute
+phase: finalize
 parent: U-HLJBDN6AJI7YF3GW
 owner:
   - BR
@@ -44,15 +44,15 @@ The workflow is already GitHub Actions syntax. CI moved to GitHub on 2026-12-04 
 
 
 ## Next
-The lead of the horde reads the guard, then the branch merges and CI shows the second criterion. After the merge the guard goes into the clone's shared hooks, and everyone who pushes from it is told.
+Nothing is left. All three criteria hold.
 
 ## Evidence
 All on gpc21, which is both a developer's machine and the build host, on the branch's tree with the pin (2026-12-26).
 
 - First criterion: `private-content fetch` brought the pinned commit from the real repository, and `check` typechecked and compiled a set of it, once from the local clone and once from the pin. The address stands in one host-local file.
-- Second criterion: check, analysis and the whole suite passed. The new step takes 6 s when it runs alone; the suite's time is counted on the measuring host. The first counted run stopped in the new step, on two things the test took from gpc21: a build folder outside the home folder, and mise in a folder of its own. Both were made to fail on gpc21 before they were mended. A green CI, which knows no private repository, is still to come.
+- Second criterion: CI knows no private repository and is green, on Linux and Windows, for the branch (run 51982922508) and for main (run 51985207497). On the measuring host the suite took 146 of its 158 s, 8 of them the new step. The first counted run there stopped in the new step, on two things the test took from gpc21: a build folder outside the home folder, and mise in a folder of its own. Both were made to fail on gpc21 before they were mended.
 - Third criterion: with an address where nothing answers, `fetch` ends with 1 and says "unreachable repository", without the address.
-- The guard, by a dry-run push to both addresses: 1.3 s for a branch both have, 4.3 s for a new one, and a listed word in a commit message refused at both. With the real list it read all 83 branches and tags, local and remote, and found nothing.
+- The guard, by a dry-run push to both addresses: 1.3 s for a branch both have, 4.3 s for a new one, and a listed word in a commit message refused at both. With the real list it read all 83 branches and tags, local and remote, and found nothing. It is installed in the clone's shared hooks: from a linked worktree a clean push passed in 5 s and one with a listed word was refused at both addresses, both as dry runs. The commit that closes this unit is the first real push through it.
 - Reviewed by astra: 8 findings, 7 mended. Left as it is: files of a private game outside its content folders are read before their import is refused, which shows nobody anything.
 
 ## Harvest
